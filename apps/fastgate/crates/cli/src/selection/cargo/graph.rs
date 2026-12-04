@@ -4,6 +4,7 @@ use super::{
     ChangedPath, cargo_settings_dir,
     metadata::{Inventory, Package},
 };
+use fastgate_config::RustScope;
 use fastgate_select::{Reason, Why};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::path::{Path, PathBuf};
@@ -14,6 +15,8 @@ pub(super) struct Graph {
     queried_root: bool,
     has_root_defaults: bool,
     reached: BTreeMap<PathBuf, Reach>,
+    precise: bool,
+    integration: Option<Integration>,
 }
 
 #[derive(Clone)]
@@ -22,17 +25,24 @@ struct Reach {
     owner: Option<String>,
 }
 
+struct Integration {
+    package: String,
+    test: String,
+}
+
 impl Graph {
     pub(super) fn new(
         inventory: Inventory,
         manifest: &Path,
         changes: &[ChangedPath<'_>],
     ) -> Option<Self> {
+        let mut inventory = inventory;
+        normalize_paths(&mut inventory);
         let root_manifest = inventory.workspace_root.join("Cargo.toml");
         let members: BTreeSet<_> = inventory.packages.iter().map(|p| p.id.clone()).collect();
-        if members.is_empty()
+        if inventory.workspace_members.is_empty()
             || members.len() != inventory.packages.len()
-            || members != inventory.workspace_members
+            || !inventory.workspace_members.is_subset(&members)
             || inventory
                 .packages
                 .iter()
@@ -40,27 +50,51 @@ impl Graph {
         {
             return None;
         }
-        let reached = Dependencies::new(&inventory)?.affected(&inventory, changes);
+        let dependencies = Dependencies::new(&inventory)?;
+        let precise = inventory.resolve.is_some()
+            && changes.iter().all(|path| dependencies.maps(&path.absolute));
+        let integration = precise
+            .then(|| dependencies.integration(&inventory, changes))
+            .flatten();
+        let reached = if let Some(integration) = &integration {
+            let package = inventory
+                .packages
+                .iter()
+                .find(|p| p.id == integration.package)?;
+            let dir = package.manifest_path.parent()?.to_path_buf();
+            [(
+                dir,
+                Reach {
+                    changed: changes[0].name.to_owned(),
+                    owner: Some(package.name.clone()),
+                },
+            )]
+            .into()
+        } else {
+            dependencies.affected(&inventory, changes)
+        };
         let queried_root = manifest == root_manifest;
         let has_root_defaults = queried_root
             && !inventory.workspace_default_members.is_empty()
-            && inventory.workspace_default_members.is_subset(&members);
+            && inventory
+                .workspace_default_members
+                .is_subset(&inventory.workspace_members);
         Some(Self {
             inventory,
             queried_root,
             has_root_defaults,
             root_manifest,
             reached,
+            precise,
+            integration,
         })
     }
 
     pub(super) fn contains(&self, manifest: &Path) -> bool {
         manifest == self.root_manifest
-            || self
-                .inventory
-                .packages
-                .iter()
-                .any(|p| p.manifest_path == manifest)
+            || self.inventory.packages.iter().any(|p| {
+                self.inventory.workspace_members.contains(&p.id) && p.manifest_path == manifest
+            })
     }
 
     pub(super) fn needs_root_defaults(&self, manifest: &Path) -> bool {
@@ -76,7 +110,7 @@ impl Graph {
         self.inventory
             .packages
             .iter()
-            .filter(|package| self.selected(package, manifest, specs, workspace))
+            .filter(|package| self.configured(package, manifest, specs, workspace))
             .find_map(|package| {
                 let reach = self.reached.get(package.manifest_path.parent()?)?;
                 Some(Reason {
@@ -89,13 +123,44 @@ impl Graph {
             })
     }
 
-    fn selected(
+    pub(super) fn scope(&self, manifest: &Path) -> Option<RustScope> {
+        if !self.precise || (manifest == self.root_manifest && !self.has_root_defaults) {
+            return None;
+        }
+        let members = self
+            .inventory
+            .packages
+            .iter()
+            .filter(|package| self.configured(package, manifest, &[], false));
+        if let Some(integration) = &self.integration {
+            let package = members.clone().find(|p| p.id == integration.package)?;
+            return Some(RustScope::Integration {
+                package: package.name.clone(),
+                test: integration.test.clone(),
+            });
+        }
+        let packages: BTreeSet<_> = members
+            .filter(|package| {
+                package
+                    .manifest_path
+                    .parent()
+                    .is_some_and(|dir| self.reached.contains_key(dir))
+            })
+            .map(|package| package.name.clone())
+            .collect();
+        (!packages.is_empty()).then(|| RustScope::Packages(packages.into_iter().collect()))
+    }
+
+    fn configured(
         &self,
         package: &Package,
         manifest: &Path,
         specs: &[String],
         workspace: bool,
     ) -> bool {
+        if !self.inventory.workspace_members.contains(&package.id) {
+            return false;
+        }
         if specs.is_empty() {
             return if manifest == self.root_manifest {
                 workspace
@@ -131,35 +196,53 @@ fn matches_spec(package: &Package, spec: &str) -> bool {
         || spec.split_once('@') == Some((package.name.as_str(), package.version.as_str()))
 }
 
+fn normalize_paths(inventory: &mut Inventory) {
+    fn canonicalize(path: &mut PathBuf) {
+        if let Ok(normalized) = path.canonicalize() {
+            *path = normalized;
+        }
+    }
+    canonicalize(&mut inventory.workspace_root);
+    for package in &mut inventory.packages {
+        if package.source.is_some() {
+            continue;
+        }
+        canonicalize(&mut package.manifest_path);
+        for dependency in &mut package.dependencies {
+            if let Some(path) = &mut dependency.path {
+                canonicalize(path);
+            }
+        }
+        for target in &mut package.targets {
+            canonicalize(&mut target.src_path);
+        }
+    }
+}
+
 #[derive(Default)]
 struct Dependencies<'a> {
     owners: BTreeMap<&'a Path, &'a str>,
     consumers: BTreeMap<&'a Path, Vec<&'a Path>>,
     entry_points: BTreeMap<&'a Path, Vec<&'a Path>>,
+    package_roots: BTreeSet<&'a Path>,
 }
 
 impl<'a> Dependencies<'a> {
     fn new(inventory: &'a Inventory) -> Option<Self> {
-        let members: BTreeMap<_, _> = inventory
+        let paths: BTreeMap<_, _> = inventory
             .packages
             .iter()
-            .map(|package| Some((package.name.as_str(), package.manifest_path.parent()?)))
+            .map(|p| Some((p.id.as_str(), p.manifest_path.parent()?)))
             .collect::<Option<_>>()?;
         let mut graph = Self::default();
-        for package in &inventory.packages {
-            let dir = members[package.name.as_str()];
+        for package in inventory
+            .packages
+            .iter()
+            .filter(|package| package.source.is_none())
+        {
+            let dir = paths[package.id.as_str()];
             graph.owners.insert(dir, &package.name);
-            for dep in &package.dependencies {
-                // A registry dependency can be patched to a workspace member of the same name.
-                if let Some(path) = dep
-                    .path
-                    .as_deref()
-                    .or_else(|| members.get(dep.name.as_str()).copied())
-                {
-                    graph.owners.entry(path).or_insert(&dep.name);
-                    graph.consumers.entry(path).or_default().push(dir);
-                }
-            }
+            graph.package_roots.insert(dir);
             for target in &package.targets {
                 graph
                     .entry_points
@@ -168,7 +251,88 @@ impl<'a> Dependencies<'a> {
                     .push(dir);
             }
         }
+        if let Some(resolve) = &inventory.resolve {
+            // Resolve names and edges by Cargo's package IDs, including renamed dependencies,
+            // build/dev dependencies, and paths through non-workspace crates.
+            let nodes: BTreeSet<_> = resolve.nodes.iter().map(|node| node.id.as_str()).collect();
+            if !inventory
+                .workspace_members
+                .iter()
+                .all(|id| nodes.contains(id.as_str()))
+            {
+                return None;
+            }
+            for node in &resolve.nodes {
+                let dir = *paths.get(node.id.as_str())?;
+                for dependency in &node.dependencies {
+                    let path = *paths.get(dependency.as_str())?;
+                    graph.consumers.entry(path).or_default().push(dir);
+                }
+            }
+        } else {
+            let workspace: BTreeMap<_, _> = inventory
+                .packages
+                .iter()
+                .map(|package| (package.name.as_str(), paths[package.id.as_str()]))
+                .collect();
+            for package in &inventory.packages {
+                let dir = paths[package.id.as_str()];
+                for dep in &package.dependencies {
+                    if let Some(path) = dep
+                        .path
+                        .as_deref()
+                        .or_else(|| workspace.get(dep.name.as_str()).copied())
+                    {
+                        graph.owners.entry(path).or_insert(&dep.name);
+                        graph.consumers.entry(path).or_default().push(dir);
+                    }
+                }
+            }
+        }
         Some(graph)
+    }
+
+    fn maps(&self, path: &Path) -> bool {
+        if !path.extension().is_some_and(|extension| extension == "rs") {
+            return false;
+        }
+        if self.entry_points.contains_key(path) {
+            return true;
+        }
+        // Stop at a nested Cargo package absent from the metadata rather than credit its
+        // changes to the nearest workspace ancestor.
+        path.ancestors()
+            .skip(1)
+            .find(|dir| self.package_roots.contains(dir) || dir.join("Cargo.toml").is_file())
+            .is_some_and(|dir| self.package_roots.contains(dir))
+    }
+
+    fn integration(
+        &self,
+        inventory: &Inventory,
+        changes: &[ChangedPath<'_>],
+    ) -> Option<Integration> {
+        let [path] = changes else {
+            return None;
+        };
+        let [dir] = self.entry_points.get(path.absolute.as_path())?.as_slice() else {
+            return None;
+        };
+        let package = inventory.packages.iter().find(|package| {
+            inventory.workspace_members.contains(&package.id)
+                && package.manifest_path.parent() == Some(*dir)
+        })?;
+        let target = package
+            .targets
+            .iter()
+            .find(|target| target.src_path == path.absolute)?;
+        if target.kind.as_slice() != ["test"] || !target.required_features.is_empty() {
+            return None;
+        }
+        Some(Integration {
+            package: package.id.clone(),
+            test: target.name.clone(),
+        })
     }
 
     fn affected(
@@ -189,8 +353,18 @@ impl<'a> Dependencies<'a> {
                 .into_iter()
                 .flatten()
                 .copied();
-            if shared_input(root, &path.absolute, owner.is_some()) {
-                for package in &inventory.packages {
+            let unknown_source = path.absolute.starts_with(root)
+                && path
+                    .absolute
+                    .extension()
+                    .is_some_and(|extension| extension == "rs")
+                && !self.maps(&path.absolute);
+            if unknown_source || shared_input(root, &path.absolute, owner.is_some()) {
+                for package in inventory
+                    .packages
+                    .iter()
+                    .filter(|package| inventory.workspace_members.contains(&package.id))
+                {
                     let dir = package.manifest_path.parent().expect("verified manifest");
                     reached.entry(dir.to_path_buf()).or_insert_with(|| Reach {
                         changed: path.name.to_owned(),

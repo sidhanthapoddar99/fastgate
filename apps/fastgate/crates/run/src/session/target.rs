@@ -7,18 +7,19 @@ use crate::CaseId;
 use crate::builds::{self, Placement, studio};
 use crate::cargo_test::CargoTestRunner;
 use crate::command::CommandRunner;
-use crate::contract::{Filter, Listing, RunCtx};
+use crate::contract::{Filter, Listing, RunCtx, Schedule};
 use crate::driver::{self, Driven, Event};
 use crate::folder::Folder;
 use crate::go_test::{GoRunner, cache::Source};
 use crate::judge::evidence::{Evidence, Pressure};
 use crate::judge::mask;
 use crate::machine::{CARGO_JOB_BYTES, LoadWatch, RUST_CASE_BYTES, memory_width};
-use crate::nextest::{NextestRunner, Schedule};
+use crate::nextest::NextestRunner;
 use crate::process::{Launcher, Retire};
+use crate::rust::RustRunner;
 use crate::verdict;
 use crate::verdict::TargetStatus;
-use fastgate_config::Run;
+use fastgate_config::{Run, RunKind};
 use fastgate_diag::{Diagnostic, codes::run as code};
 use fastgate_queue::{THREADS_ENV, TOOL_WIDTH_ENV_NAMES};
 use std::{collections::BTreeMap, time::Instant};
@@ -140,6 +141,12 @@ pub(super) fn run(
     progress: &mut dyn FnMut(Event<'_>),
     phase: &mut Phase,
 ) -> Leaf {
+    let scoped = scoped_run(req, t);
+    let scoped_target = In {
+        run: scoped.as_ref().unwrap_or(t.run),
+        ..*t
+    };
+    let t = &scoped_target;
     let log_name = format!("{}.log", t.name);
     let log = t.dir.path().join(&log_name);
     if let fastgate_config::RunKind::PerFile(settings) = &t.run.kind {
@@ -436,10 +443,20 @@ fn launcher(
     Ok((folder, launcher))
 }
 
+fn scoped_run(req: &Request<'_>, target: &In<'_>) -> Option<Run> {
+    let scope = req.rust_scopes.get(target.name)?;
+    let mut run = target.run.clone();
+    let RunKind::Rust(settings) = &mut run.kind else {
+        return None;
+    };
+    scope.apply_to(&mut settings.build);
+    Some(run)
+}
+
 fn uses_cargo(run: &Run) -> bool {
     matches!(
         run.kind,
-        fastgate_config::RunKind::Nextest(_) | fastgate_config::RunKind::CargoTest(_)
+        RunKind::Rust(_) | RunKind::Nextest(_) | RunKind::CargoTest(_)
     )
 }
 
@@ -450,7 +467,15 @@ fn drive(
     phase: &mut Phase,
     progress: &mut dyn FnMut(Event<'_>),
 ) -> Driven {
-    if let Some(r) = NextestRunner::of(&ctx.run.kind) {
+    if let RunKind::Rust(settings) = &ctx.run.kind {
+        driver::drive(
+            &RustRunner::new(settings).scheduled(schedule),
+            ctx,
+            filter,
+            phase,
+            progress,
+        )
+    } else if let Some(r) = NextestRunner::of(&ctx.run.kind) {
         driver::drive(&r.scheduled(schedule), ctx, filter, phase, progress)
     } else if let Some(r) = CargoTestRunner::of(&ctx.run.kind) {
         driver::drive(&r, ctx, filter, phase, progress)

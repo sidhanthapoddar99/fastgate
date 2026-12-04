@@ -1,12 +1,13 @@
 //! The target's common log and the retirement check shared by its file launches.
 
-use super::{GRACE, Launcher, Retire, owned, retire, scope, tree};
+use super::{GRACE, Launcher, Retire, lock, owned, redact::Redactor, retire, scope, tree};
 use crate::folder::Folder;
 use fastgate_diag::{Diagnostic, codes::run as code};
 use std::collections::BTreeMap;
 use std::fs::File;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, atomic::Ordering};
+use std::time::Instant;
 
 pub(crate) struct FileLog {
     file: Arc<Mutex<File>>,
@@ -32,10 +33,62 @@ impl FileLog {
         folder: &Folder,
         slice: Option<scope::Slice>,
     ) -> Launcher {
-        let mut launcher =
-            Launcher::with_shared_log(cwd, wrap, env, self.path.clone(), self.file.clone(), slice);
+        let mut launcher = Launcher::with_shared_log(
+            cwd,
+            wrap,
+            env,
+            self.path.clone(),
+            self.file.clone(),
+            slice,
+            Redactor::from_process(env).with_arguments(wrap),
+        );
         launcher.file_markers = Some(folder.path().join("case"));
         launcher
+    }
+}
+
+impl Launcher {
+    /// Keeps a case's working directory and process tree separate while sharing the target log.
+    pub(crate) fn for_case(
+        &self,
+        cwd: &Path,
+        folder: &Folder,
+        deadline: Instant,
+    ) -> fastgate_diag::Result<Self> {
+        let bad = |why| Diagnostic::error(&code::CANNOT_START, why);
+        let index = self.starts.fetch_add(1, Ordering::Relaxed);
+        let marker = folder.claim_child(&format!("rust-{index}")).map_err(bad)?;
+        let slice = lock(&self.slice)
+            .as_ref()
+            .map(|slice| slice.case(index as usize, deadline))
+            .transpose()
+            .map_err(bad)?;
+        let mut launcher = Self::with_shared_log(
+            cwd,
+            &self.wrap,
+            &self.env,
+            self.log_path.clone(),
+            self.log.clone(),
+            slice,
+            self.redactor.clone(),
+        );
+        launcher.file_markers = Some(marker.path().join("case"));
+        if launcher.scoped()
+            && let Some(lease) = self.env.get(fastgate_queue::LEASE_ENV)
+        {
+            use fastgate_process::process::capture::CASE_LEASE_ENV;
+            launcher
+                .env
+                .insert(CASE_LEASE_ENV.to_owned(), lease.clone());
+        }
+        launcher.work_check.clone_from(&self.work_check);
+        launcher.lease_slice.clone_from(&self.lease_slice);
+        launcher.hold_unit = self.hold_unit;
+        Ok(launcher)
+    }
+
+    pub(crate) fn configured_environment(&self, key: &str) -> Option<&str> {
+        self.env.get(key).map(String::as_str)
     }
 }
 

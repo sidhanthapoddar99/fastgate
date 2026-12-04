@@ -44,6 +44,8 @@ pub struct Request<'a> {
     pub part: Option<&'a String>,
     /// The checked tracked inventory for each per-file command target.
     pub file_cases: Option<&'a BTreeMap<String, crate::command::per_file::Plan>>,
+    /// Git-scoped Cargo selections for the affected Rust leaves.
+    pub rust_scopes: &'a BTreeMap<String, fastgate_config::RustScope>,
     /// The run's own folder: logs, reports and tool configs.
     pub dir: &'a Folder,
     pub run_id: &'a str,
@@ -320,6 +322,7 @@ pub fn run_redactor(config: &Config, filter: Option<&Filter>) -> crate::process:
             fastgate_config::RunKind::Command { argv, .. } => argv.as_slice(),
             fastgate_config::RunKind::PerFile(command) => command.argv.as_slice(),
             fastgate_config::RunKind::Nextest(nextest) => nextest.filter.as_slice(),
+            fastgate_config::RunKind::Rust(rust) => rust.filter.as_slice(),
             fastgate_config::RunKind::CargoTest(_)
             | fastgate_config::RunKind::Go(_)
             | fastgate_config::RunKind::Parts(_) => &[],

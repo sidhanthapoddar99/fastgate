@@ -261,15 +261,30 @@ fn verify_worker_selection(
 }
 
 fn verify_worker_recipe(
+    worker: Option<&crate::frame::WorkerPlan>,
     job: Option<&crate::frame::worker::TargetJob>,
     loaded: &Loaded,
     limits: &fastgate_queue::model::Limits,
     lease: &fastgate_queue::Lease,
+    rust_scopes: &std::collections::BTreeMap<String, fastgate_config::RustScope>,
 ) -> Result<(), Failure> {
     if let Some(job) = job {
         let input = job.input().map_err(machine::output_fault)?;
         lease.verify_job_worker(&job.registration, &job.invocation, &input)?;
-        return crate::frame::worker::Recipe::new(loaded, limits)
+    }
+    let sealed = matches!(
+        worker,
+        Some(crate::frame::WorkerPlan::Scoped(_) | crate::frame::WorkerPlan::Target(_))
+    );
+    if !sealed && worker.is_some() && !rust_scopes.is_empty() {
+        return Err(Diagnostic::error(
+            &code::CANNOT_START,
+            "the selected Cargo scope has no admitted recipe",
+        )
+        .into());
+    }
+    if sealed {
+        crate::frame::worker::Recipe::new(loaded, limits, rust_scopes)
             .verify_report()
             .map_err(|_| {
                 Diagnostic::error(
@@ -277,7 +292,7 @@ fn verify_worker_recipe(
                     "the job could not verify the coordinator's execution recipe",
                 )
             })
-            .map_err(Into::into);
+            .map_err(Failure::from)?;
     }
     Ok(())
 }
@@ -285,13 +300,17 @@ fn verify_worker_recipe(
 fn execute(ctx: &Ctx, m: &ArgMatches, (guard, loaded): &Prepared) -> Result<Outcome, Failure> {
     let guard = *guard;
     let mut picked = runview::pick(loaded, m)?;
+    let filter = filter_of(m);
+    if filter.is_some() {
+        // An explicit case can live outside the default affected crate or test executable.
+        picked.rust_scopes.clear();
+    }
     let target_job = ctx
         .run_worker
         .as_ref()
         .and_then(crate::frame::WorkerPlan::target);
     verify_worker_selection(ctx, &mut picked.targets, target_job)?;
     let rerun = rerun_of(m);
-    let filter = filter_of(m);
     let quiet = m.get_flag("quiet");
     let fail_fast = !m.get_flag("no-fail-fast") && loaded.config.fail_fast;
     let max_output = m.get_one::<usize>("max-output").copied().unwrap_or(30);
@@ -322,7 +341,14 @@ fn execute(ctx: &Ctx, m: &ArgMatches, (guard, loaded): &Prepared) -> Result<Outc
         let (mut queue, warnings) = super::queue::open_for(home)?;
         match queue.enclosing_for_run(ctx.run_worker.is_some())? {
             Some(lease) => {
-                verify_worker_recipe(target_job, loaded, &queue.limits, &lease)?;
+                verify_worker_recipe(
+                    ctx.run_worker.as_ref(),
+                    target_job,
+                    loaded,
+                    &queue.limits,
+                    &lease,
+                    &picked.rust_scopes,
+                )?;
                 let checkout = machine::verify_scope(
                     &queue,
                     &lease,
@@ -659,6 +685,7 @@ fn targets(
         targets: &picked.targets,
         part,
         file_cases: Some(&file_cases),
+        rust_scopes: &picked.rust_scopes,
         dir: run.run_dir,
         run_id: run.run_id,
         checkout_builds,
@@ -702,12 +729,11 @@ fn targets(
     let timing = if part.is_some() || keys.is_none() {
         None
     } else {
-        Some(record::Pending::from_report(
-            run.run_id,
-            run.commit,
-            run.started,
-            &report,
-        ))
+        let mut row = record::Pending::from_report(run.run_id, run.commit, run.started, &report);
+        if row.timing.filter.is_none() && !picked.rust_scopes.is_empty() {
+            row.timing.filter = Some("Cargo selection scope".into());
+        }
+        Some(row)
     };
     Ok((report, timing))
 }

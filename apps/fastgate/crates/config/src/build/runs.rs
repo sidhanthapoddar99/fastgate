@@ -53,6 +53,8 @@ pub enum RunKind {
     },
     /// A command target with one case for each matching tracked file.
     PerFile(PerFile),
+    /// Built-in per-case Rust tests over one Cargo manifest.
+    Rust(RustTest),
     /// `cargo nextest` over one Cargo manifest.
     Nextest(Nextest),
     /// `cargo test` over one Cargo manifest.
@@ -99,6 +101,38 @@ pub struct RustTargets {
 impl RustTargets {
     pub fn is_default(&self) -> bool {
         !self.lib && !self.bins && !self.tests && self.named.is_empty()
+    }
+}
+
+/// A built-in Rust test target.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RustTest {
+    pub build: RustBuild,
+    pub doc_only: bool,
+    pub filter: Option<String>,
+    pub run_ignored: target::RunIgnored,
+    pub threads: Option<NonZeroU32>,
+}
+
+/// A checked Cargo selection for an affected Rust target.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
+pub enum RustScope {
+    Packages(Vec<String>),
+    Integration { package: String, test: String },
+}
+
+impl RustScope {
+    pub fn apply_to(&self, build: &mut RustBuild) {
+        match self {
+            Self::Packages(packages) => build.packages.clone_from(packages),
+            Self::Integration { package, test } => {
+                build.packages = vec![package.clone()];
+                build.targets = RustTargets {
+                    named: vec![test.clone()],
+                    ..RustTargets::default()
+                };
+            }
+        }
     }
 }
 
@@ -426,21 +460,27 @@ fn rust_kind(
     let run_ignored = def.run_ignored.unwrap_or_default();
     let threads = def.threads.as_ref().map(|v| v.value);
     if let Some(filter) = &def.filter
-        && (scope == CargoTestScope::Doc || runner == RustRunner::CargoTest)
+        && (runner == RustRunner::CargoTest
+            || runner == RustRunner::Nextest && scope == CargoTestScope::Doc)
     {
         faults.push(filter.diagnostic(&codes::run::FOREIGN_KEY,
-            "`filter` is a nextest filterset for native tests; remove it or use `defaults.rust-runner = \"nextest\"` with a native selection"));
+            "`filter` applies to individual native test cases. Remove it or select the built-in Rust runner."));
     }
     Some(match (runner, scope) {
-        (RustRunner::Nextest | RustRunner::FastGate, CargoTestScope::Default) => {
-            RunKind::Nextest(Nextest {
-                embedded: runner == RustRunner::FastGate,
-                build,
-                filter: def.filter.as_ref().map(|f| f.value.clone()),
-                run_ignored,
-                threads,
-            })
-        }
+        (RustRunner::FastGate, scope) => RunKind::Rust(RustTest {
+            build,
+            doc_only: scope == CargoTestScope::Doc,
+            filter: def.filter.as_ref().map(|f| f.value.clone()),
+            run_ignored,
+            threads,
+        }),
+        (RustRunner::Nextest, CargoTestScope::Default) => RunKind::Nextest(Nextest {
+            embedded: false,
+            build,
+            filter: def.filter.as_ref().map(|f| f.value.clone()),
+            run_ignored,
+            threads,
+        }),
         _ => RunKind::CargoTest(CargoTest {
             build,
             run_ignored,

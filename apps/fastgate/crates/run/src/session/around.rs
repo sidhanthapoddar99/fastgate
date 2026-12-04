@@ -2,11 +2,11 @@
 
 use super::target::{Pass, judged};
 use crate::CaseId;
-use crate::contract::{Filter, Listing, RunCtx};
+use crate::contract::{Filter, Listing, RunCtx, Schedule};
 use crate::driver::Event;
 use crate::judge::evidence::Evidence;
 use crate::machine::LoadWatch;
-use crate::nextest::{NextestRunner, Schedule};
+use crate::nextest::NextestRunner;
 use crate::session::fail_fast::{
     CaseOutcome, Move, NativeStop, Phase, Stopped, TargetCompletion, neighbours,
 };
@@ -148,12 +148,12 @@ fn plan(
     if crate::nextest::is_doc(first) {
         return Vec::new();
     }
-    let Some(nextest) = NextestRunner::of(&ctx.run.kind) else {
-        return Vec::new();
-    };
     if let Some(stop) = native {
         return neighbours(first, stop.remaining.iter().flatten());
     }
+    let Some(nextest) = NextestRunner::of(&ctx.run.kind) else {
+        return Vec::new();
+    };
     match nextest.inventory(ctx) {
         Listing::Cases(cases) => {
             let ran: BTreeSet<_> = primary.verdict.cases.iter().map(|c| &c.result.id).collect();

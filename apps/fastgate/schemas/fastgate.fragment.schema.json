@@ -137,7 +137,7 @@
       "properties": {
         "rust-runner": {
           "$ref": "#/$defs/RustRunner",
-          "description": "Rust test engine. Defaults to bundled nextest (`fastgate`). Set `nextest` for\nexternal cargo-nextest or `cargo-test` for Cargo’s test harness.",
+          "description": "Rust test engine. Defaults to the built-in per-case runner (`fastgate`).\nUse `cargo-test` to run Cargo's test harness as a suite.",
           "default": "fastgate"
         },
         "tier": {
@@ -513,7 +513,7 @@
         },
         "filter": {
           "type": "string",
-          "description": "With the external or built-in nextest runner: a filterset that picks native cases, such as\n`not test(/slow/)`.",
+          "description": "Substring of the test names to run with the built-in Rust runner.\nA command-line `--filter` or `--case` overrides this default.",
           "minLength": 1
         },
         "run-ignored": {

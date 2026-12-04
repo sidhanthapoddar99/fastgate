@@ -1,0 +1,123 @@
+//! Exercise Cargo's actual build and execution from a changed-workspace plan.
+
+use super::{json_with, workspace};
+use crate::common::{LIGHT_JOBS, Sample, fixture, git, guard_off};
+use std::{fs, path::Path};
+
+#[test]
+fn changed_builds_follow_the_package_graph_and_named_test_source() {
+    let sample = scoped_workspace();
+    let root = sample.dir.path();
+    let calls = root.join(".git/build-calls");
+    let path = fixture::cargo_shim(
+        sample.home.path(),
+        &format!(r#"if [ "$1" = test ]; then printf '%s\n' "$*" >> {calls:?}; fi"#),
+    );
+    let env = [LIGHT_JOBS, ("PATH", path.as_str())];
+
+    for (file, packages, test) in [
+        ("consumer/src/lib.rs", &["consumer"][..], None),
+        ("provider/src/lib.rs", &["consumer", "provider"][..], None),
+        ("consumer/qa/check.rs", &["consumer"][..], Some("focused")),
+    ] {
+        let file = root.join(file);
+        let before = fs::read_to_string(&file).unwrap();
+        fs::write(&file, format!("{before}\n// a changed input\n")).unwrap();
+        let (plan, exit) = json_with(&sample, &["plan", "--changed", "HEAD"], &env);
+        assert_eq!(exit, 0, "{plan}");
+        assert_eq!(plan["targets"].as_array().unwrap().len(), 1, "{plan}");
+        assert_eq!(plan["targets"][0]["name"], "workspace");
+
+        fs::write(&calls, "").unwrap();
+        let (run, exit) = json_with(&sample, &["run", "--changed", "HEAD"], &env);
+        assert_eq!(exit, 0, "{run}");
+        assert_builds(&calls, packages, test);
+        if test.is_some() && !guard_off() {
+            fs::write(&calls, "").unwrap();
+            let (gate, _) = json_with(
+                &sample,
+                &["gate", "--delta", "HEAD", "--max-memory", "3GiB"],
+                &env,
+            );
+            assert_eq!(gate["rungs"][2]["status"], "passed", "{gate}");
+            assert_builds(&calls, packages, test);
+        }
+        fs::write(file, before).unwrap();
+    }
+
+    // Changes to the workspace manifest disable the scope. The full configured workspace
+    // checks the otherwise untouched red package as well.
+    let manifest = root.join("Cargo.toml");
+    let text = fs::read_to_string(&manifest).unwrap();
+    fs::write(manifest, format!("{text}\n# changed workspace settings\n")).unwrap();
+    fs::write(&calls, "").unwrap();
+    let (run, exit) = json_with(&sample, &["run", "--changed", "HEAD"], &env);
+    assert_eq!(exit, 1, "{run}");
+    assert_builds(&calls, &[], None);
+}
+
+fn scoped_workspace() -> Sample {
+    let sample = workspace();
+    let root = sample.dir.path();
+    fs::write(
+        root.join("provider/src/lib.rs"),
+        "pub fn value() -> u8 { 1 }\n",
+    )
+    .unwrap();
+    fs::write(
+        root.join("independent/src/lib.rs"),
+        "#[test]\nfn full_workspace_only() { panic!(\"independent test not selected\"); }\n",
+    )
+    .unwrap();
+    let consumer = root.join("consumer/Cargo.toml");
+    let manifest = fs::read_to_string(&consumer).unwrap();
+    fs::write(
+        consumer,
+        format!("{manifest}\n[[test]]\nname = 'focused'\npath = 'qa/check.rs'\n"),
+    )
+    .unwrap();
+    fs::create_dir_all(root.join("consumer/qa")).unwrap();
+    fs::write(
+        root.join("consumer/qa/check.rs"),
+        "#[test]\nfn selected_integration() {}\n",
+    )
+    .unwrap();
+    fs::write(
+        root.join("fastgate.toml"),
+        "[target.workspace]\nrunner = 'rust'\nowns = ['**/*.rs', 'Cargo.toml']\n",
+    )
+    .unwrap();
+    git(root, &["add", "-A"]);
+    git(root, &["commit", "-qm", "built-in Rust workspace"]);
+    sample
+}
+
+fn assert_builds(calls: &Path, packages: &[&str], test: Option<&str>) {
+    let output = fs::read_to_string(calls).unwrap();
+    let builds: Vec<Vec<_>> = output
+        .lines()
+        .map(|line| line.split_whitespace().collect::<Vec<_>>())
+        .filter(|args| args.contains(&"--no-run"))
+        .collect();
+    let [args] = builds.as_slice() else {
+        panic!("expected one discovery build: {output}");
+    };
+    let values = |flag| {
+        args.windows(2)
+            .filter_map(move |pair| (pair[0] == flag).then_some(pair[1]))
+    };
+    assert_eq!(values("-p").collect::<Vec<_>>(), packages, "{output}");
+    assert_eq!(
+        values("--test").collect::<Vec<_>>(),
+        test.into_iter().collect::<Vec<_>>(),
+        "{output}"
+    );
+    if test.is_some() {
+        assert!(
+            !output
+                .lines()
+                .any(|line| line.split_whitespace().any(|arg| arg == "--doc")),
+            "{output}"
+        );
+    }
+}

@@ -146,8 +146,8 @@ pub struct ProjectSection {
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields, rename_all = "kebab-case")]
 pub struct Defaults {
-    /// Rust test engine. Defaults to bundled nextest (`fastgate`). Set `nextest` for
-    /// external cargo-nextest or `cargo-test` for Cargo’s test harness.
+    /// Rust test engine. Defaults to the built-in per-case runner (`fastgate`).
+    /// Use `cargo-test` to run Cargo's test harness as a suite.
     #[serde(default)]
     pub rust_runner: Sourced<RustRunner>,
     /// The tier a target runs in when it sets none.

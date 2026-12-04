@@ -2,6 +2,8 @@ use crate::common::{LIGHT_JOBS, Sample, code, fixture, git, stdout};
 use serde_json::Value;
 use std::fs;
 
+mod scope;
+
 #[test]
 fn cargo_graph_widens_a_missed_dependent_and_explains_the_failed_run() {
     let sample = workspace();

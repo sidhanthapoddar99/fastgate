@@ -286,10 +286,19 @@ fn render(
             .unwrap_or(0),
         load_max: document["machine"]["load_max"].as_f64(),
         over_full: document["machine"]["over_full"] == true,
-        filter: driver.work.filter.map(|filter| {
-            fastgate_run::session::run_redactor(&driver.work.loaded.config, Some(filter))
-                .apply(filter.text())
-        }),
+        filter: driver
+            .work
+            .filter
+            .map(|filter| {
+                fastgate_run::session::run_redactor(&driver.work.loaded.config, Some(filter))
+                    .apply(filter.text())
+            })
+            .or_else(|| {
+                names
+                    .iter()
+                    .any(|name| driver.work.picked.rust_scopes.contains_key(name))
+                    .then(|| "Cargo selection scope".into())
+            }),
     };
     if !wall.is_zero() {
         driver.keep_timings([record::Pending {

@@ -37,6 +37,7 @@ pub struct Picked {
     pub selection: Option<fastgate_select::Outcome>,
     pub base: Option<String>,
     pub reasons: BTreeMap<String, Vec<fastgate_select::Reason>>,
+    pub(crate) rust_scopes: BTreeMap<String, fastgate_config::RustScope>,
 }
 
 /// Every automatic test target in a whole test rung.
@@ -84,6 +85,7 @@ pub fn named(loaded: &Loaded, names: &[String]) -> Result<Picked, Failure> {
         selection: None,
         base: None,
         reasons: BTreeMap::new(),
+        rust_scopes: BTreeMap::new(),
     })
 }
 
@@ -114,6 +116,7 @@ pub fn from_plan(loaded: &Loaded, plan: &Plan, header: String, base: Option<Stri
         left_out,
         selection: Some(plan.outcome),
         base,
+        rust_scopes: BTreeMap::new(),
         reasons: plan
             .run
             .iter()
@@ -260,6 +263,23 @@ pub fn log_place(
     })())
 }
 
+pub(crate) fn from_changed(loaded: &Loaded, made: crate::commands::plan::Made) -> Picked {
+    let mut picked = from_plan(loaded, &made.plan, made.header, made.base);
+    picked.rust_scopes = made.rust_scopes;
+    picked.rust_scopes.retain(|leaf, _| {
+        let contains = |target: &String| {
+            let run = &loaded.config.runs[target];
+            matches!(&run.kind, fastgate_config::RunKind::Parts(parts) if parts.contains(leaf))
+        };
+        let runs = picked.targets.iter().filter(|target| contains(target));
+        (picked.targets.contains(leaf) || runs.clone().next().is_some())
+            && runs
+                .into_iter()
+                .all(|target| loaded.config.runs[target].needs.is_empty())
+    });
+    picked
+}
+
 pub fn pick(loaded: &Loaded, m: &ArgMatches) -> Result<Picked, Failure> {
     let names: Vec<String> = m
         .get_many::<String>("targets")
@@ -280,7 +300,7 @@ pub fn choose(loaded: &Loaded, changed: Option<&str>) -> Result<Picked, Failure>
             reference,
             fastgate_select::Rung::Test,
         )?;
-        return Ok(from_plan(loaded, &made.plan, made.header, made.base));
+        return Ok(from_changed(loaded, made));
     }
     let plan = fastgate_select::full(compiled)?;
     Ok(from_plan(
@@ -358,6 +378,7 @@ mod tests {
             selection,
             base: None,
             reasons: BTreeMap::new(),
+            rust_scopes: BTreeMap::new(),
         };
         assert_eq!(
             nothing_to_run(&picked(Vec::new(), Some(Outcome::AllIgnored))),

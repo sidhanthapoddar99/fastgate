@@ -284,8 +284,18 @@ fn serial(
     let output = rustix::fs::memfd_create(c"fastgate-report", rustix::fs::MemfdFlags::CLOEXEC)
         .map(File::from)
         .map_err(output_fault)?;
+    let targets = work.picked.targets.clone();
+    let plan = if work.picked.rust_scopes.is_empty() {
+        crate::frame::WorkerPlan::Whole(targets)
+    } else {
+        use crate::frame::worker::{Recipe, ScopedRun};
+        Recipe::new(work.loaded, &queue.limits, &work.picked.rust_scopes)
+            .prepare_report(&output)
+            .map_err(output_fault)?;
+        crate::frame::WorkerPlan::Scoped(ScopedRun { targets })
+    };
     let mut peaks = vec![None; work.picked.targets.len()];
-    let finished = match supervised(ctx, &mut lease, &output, work, &mut peaks)? {
+    let finished = match supervised(ctx, &mut lease, &output, work, &plan, &mut peaks)? {
         Supervised::Ended(finished, interrupted) => (finished, interrupted),
         Supervised::Interrupted(fault) => {
             warnings.push(*fault);
@@ -392,7 +402,10 @@ pub(super) fn serial_width(work: &Work<'_>, ask: &mut Ask) {
 }
 
 pub(super) fn is_rust(kind: &RunKind) -> bool {
-    matches!(kind, RunKind::CargoTest(_) | RunKind::Nextest(_))
+    matches!(
+        kind,
+        RunKind::Rust(_) | RunKind::CargoTest(_) | RunKind::Nextest(_)
+    )
 }
 
 fn verify_command_widths(
@@ -439,6 +452,7 @@ pub(super) fn request(
     });
     if let [name] = work.picked.targets.as_slice() {
         match work.loaded.config.runs[name].kind {
+            fastgate_config::RunKind::Rust(_) => target.push_str(":rust"),
             fastgate_config::RunKind::Nextest(_) => target.push_str(":nextest"),
             fastgate_config::RunKind::CargoTest(_) => target.push_str(":cargo-test"),
             fastgate_config::RunKind::Go(_) => target.push_str(":go"),
@@ -519,6 +533,7 @@ fn supervised(
     lease: &mut Lease,
     output: &File,
     work: &Work<'_>,
+    plan: &crate::frame::WorkerPlan,
     peaks: &mut [Option<u64>],
 ) -> Result<Supervised, Failure> {
     let channel = crate::frame::events::worker::Channel::new(
@@ -529,7 +544,7 @@ fn supervised(
     );
     let args = work
         .worker_args(
-            &work.picked.targets,
+            plan,
             channel
                 .as_ref()
                 .map(crate::frame::events::worker::Channel::address),

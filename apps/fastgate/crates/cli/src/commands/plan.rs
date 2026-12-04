@@ -185,6 +185,7 @@ pub(crate) struct Made {
     pub(crate) header: String,
     /// The merge base, with --changed.
     pub(crate) base: Option<String>,
+    pub(crate) rust_scopes: selection::cargo::Scopes,
     /// Untracked paths `selection.ignore-untracked` left out, with --changed.
     skipped_untracked: Option<usize>,
     /// How many folders the project root sits below the git top level.
@@ -216,6 +217,7 @@ fn made(loaded: &Loaded, compiled: &Compiled, m: &ArgMatches) -> Result<Made, Fa
         plan,
         header,
         base: None,
+        rust_scopes: Default::default(),
         skipped_untracked: None,
         depth: 0,
     })
@@ -302,23 +304,38 @@ pub(super) fn changed_from(
         paths: changed.paths,
         outside: changed.outside,
     };
-    let plan = if let Some(link) = &changed.tracked_link {
-        fastgate_select::for_changed_link(compiled, &changes, rung, link)?
+    let (plan, rust_scopes) = if let Some(link) = &changed.tracked_link {
+        (
+            fastgate_select::for_changed_link(compiled, &changes, rung, link)?,
+            Default::default(),
+        )
     } else {
         let inputs = selection::inputs::unverified_with_tracked(loaded, tracked, &changes);
-        let plan = selection::cargo::widen(
-            loaded,
-            &changes,
-            Some(&repo.top),
-            select(compiled, &changes)?,
-            rung == Rung::Test,
-        );
-        fastgate_select::for_rung_with_inputs(compiled, plan, rung, &inputs)?
+        let plan = select(compiled, &changes)?;
+        let (plan, scopes) = if rung == Rung::Test && inputs.is_empty() {
+            selection::cargo::scope_changed(loaded, &changes, &repo.top, plan)
+        } else {
+            (
+                selection::cargo::widen(
+                    loaded,
+                    &changes,
+                    Some(&repo.top),
+                    plan,
+                    rung == Rung::Test,
+                ),
+                Default::default(),
+            )
+        };
+        (
+            fastgate_select::for_rung_with_inputs(compiled, plan, rung, &inputs)?,
+            scopes,
+        )
     };
     Ok(Made {
         plan,
         header: format!("for the changes since {reference}"),
         base: Some(changed.base),
+        rust_scopes,
         skipped_untracked: Some(changed.skipped_untracked),
         depth: repo.prefix.matches('/').count(),
     })

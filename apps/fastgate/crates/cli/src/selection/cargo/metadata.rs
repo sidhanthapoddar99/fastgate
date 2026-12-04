@@ -19,10 +19,11 @@ pub(super) struct Catalog<'a> {
     unavailable: BTreeSet<PathBuf>,
     session: OnceCell<Option<Session>>,
     deadline: Option<Instant>,
+    resolve: bool,
 }
 
 impl<'a> Catalog<'a> {
-    pub(super) fn new(root: &'a Path, changes: &'a [ChangedPath<'a>]) -> Self {
+    pub(super) fn new(root: &'a Path, changes: &'a [ChangedPath<'a>], resolve: bool) -> Self {
         Self {
             root,
             changes,
@@ -30,6 +31,7 @@ impl<'a> Catalog<'a> {
             unavailable: BTreeSet::new(),
             session: OnceCell::new(),
             deadline: None,
+            resolve,
         }
     }
 
@@ -53,10 +55,13 @@ impl<'a> Catalog<'a> {
         if self.unavailable.contains(&manifest) {
             return (None, manifest);
         }
-        if let Some(graph) = self
-            .read(&manifest)
-            .filter(|graph| graph.contains(&manifest))
-        {
+        let graph = if self.resolve {
+            self.read(&manifest, true)
+                .or_else(|| self.read(&manifest, false))
+        } else {
+            self.read(&manifest, false)
+        };
+        if let Some(graph) = graph.filter(|graph| graph.contains(&manifest)) {
             if let Some(index) = cached {
                 self.graphs[index] = graph;
                 return (Some(&self.graphs[index]), manifest);
@@ -68,7 +73,7 @@ impl<'a> Catalog<'a> {
         (None, manifest)
     }
 
-    fn read(&mut self, manifest: &Path) -> Option<Graph> {
+    fn read(&mut self, manifest: &Path, resolve: bool) -> Option<Graph> {
         // All metadata probes share one deadline. A stalled member cannot spend the
         // same budget again for every manifest in its workspace.
         let deadline = *self
@@ -84,12 +89,18 @@ impl<'a> Catalog<'a> {
             .args([
                 "metadata",
                 "--format-version=1",
-                "--no-deps",
                 "--offline",
                 "--locked",
                 "--manifest-path",
             ])
             .arg(manifest);
+        if resolve {
+            // Include feature-gated and platform-specific dependency edges. Cargo only reads
+            // metadata, so mutually exclusive build features are not compiled.
+            command.arg("--all-features");
+        } else {
+            command.arg("--no-deps");
+        }
         let remaining = deadline.checked_duration_since(Instant::now())?;
         let output = session
             .run(&command, false, Vec::new(), remaining, MAX_BYTES)
@@ -97,7 +108,10 @@ impl<'a> Catalog<'a> {
         if output.code != Some(0) {
             return None;
         }
-        let inventory = serde_json::from_str(&output.stdout).ok()?;
+        let inventory: Inventory = serde_json::from_str(&output.stdout).ok()?;
+        if resolve && inventory.resolve.is_none() {
+            return None;
+        }
         Graph::new(inventory, manifest, self.changes)
     }
 }
@@ -108,6 +122,7 @@ pub(super) struct Inventory {
     pub workspace_members: BTreeSet<String>,
     pub workspace_default_members: BTreeSet<String>,
     pub packages: Vec<Package>,
+    pub resolve: Option<Resolve>,
 }
 
 #[derive(Deserialize)]
@@ -116,6 +131,7 @@ pub(super) struct Package {
     pub name: String,
     pub version: String,
     pub manifest_path: PathBuf,
+    pub source: Option<String>,
     pub dependencies: Vec<Dependency>,
     pub targets: Vec<Target>,
 }
@@ -129,4 +145,19 @@ pub(super) struct Dependency {
 #[derive(Deserialize)]
 pub(super) struct Target {
     pub src_path: PathBuf,
+    pub name: String,
+    pub kind: Vec<String>,
+    #[serde(default, rename = "required-features")]
+    pub required_features: Vec<String>,
+}
+
+#[derive(Deserialize)]
+pub(super) struct Resolve {
+    pub nodes: Vec<Node>,
+}
+
+#[derive(Deserialize)]
+pub(super) struct Node {
+    pub id: String,
+    pub dependencies: Vec<String>,
 }

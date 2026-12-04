@@ -3,10 +3,10 @@
 mod graph;
 mod metadata;
 
-use fastgate_config::{Loaded, RunKind, RustBuild};
+use fastgate_config::{Loaded, Run, RunKind, RustBuild, RustScope};
 use fastgate_select::{Changes, Outcome, Plan, Planned, Reason, Rung, SelectionKind, Why};
 use metadata::Catalog;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 struct ChangedPath<'a> {
@@ -14,23 +14,89 @@ struct ChangedPath<'a> {
     absolute: PathBuf,
 }
 
+pub(crate) type Scopes = BTreeMap<String, RustScope>;
+
 pub(crate) fn widen(
+    loaded: &Loaded,
+    changes: &Changes,
+    outside: Option<&Path>,
+    plan: Plan,
+    tests_only: bool,
+) -> Plan {
+    analyze(loaded, changes, outside, plan, tests_only, false).0
+}
+
+pub(crate) fn scope_changed(
+    loaded: &Loaded,
+    changes: &Changes,
+    outside: &Path,
+    plan: Plan,
+) -> (Plan, Scopes) {
+    analyze(loaded, changes, Some(outside), plan, true, true)
+}
+
+fn analyze(
     loaded: &Loaded,
     changes: &Changes,
     outside: Option<&Path>,
     mut plan: Plan,
     tests_only: bool,
-) -> Plan {
+    scope: bool,
+) -> (Plan, Scopes) {
     let paths = changed_paths(&loaded.root, changes, outside);
-    if paths.is_empty() {
-        return plan;
-    }
-    let mut catalog = Catalog::new(&loaded.root, &paths);
-    widen_tests(loaded, &mut plan, &mut catalog, paths[0].name);
+    let Some(first) = paths.first() else {
+        return (plan, Scopes::new());
+    };
+    // Any other input can change the recipe or reach an unmodeled dependency.
+    let narrow = scope
+        && paths.len() == changes.paths.len() + changes.outside.len()
+        && paths
+            .iter()
+            .all(|change| change.absolute.extension().is_some_and(|ext| ext == "rs"))
+        && loaded
+            .config
+            .runs
+            .values()
+            .any(|run| automatic_scope(run).is_some());
+    let mut catalog = Catalog::new(&loaded.root, &paths, narrow);
+    widen_tests(loaded, &mut plan, &mut catalog, first.name);
     if !tests_only {
-        widen_checks(loaded, &mut plan, &mut catalog, paths[0].name);
+        widen_checks(loaded, &mut plan, &mut catalog, first.name);
     }
-    plan
+    let scopes = if narrow {
+        loaded
+            .config
+            .runs
+            .iter()
+            .filter_map(|(name, run)| {
+                let build = automatic_scope(run)?;
+                let (graph, manifest) = catalog.for_manifest(&build.manifest_declared, true);
+                Some((name.clone(), graph?.scope(&manifest)?))
+            })
+            .collect()
+    } else {
+        Scopes::new()
+    };
+    (plan, scopes)
+}
+
+fn automatic_scope(run: &Run) -> Option<&RustBuild> {
+    let RunKind::Rust(rust) = &run.kind else {
+        return None;
+    };
+    let build = &rust.build;
+    // Cargo interprets features and target selectors relative to the configured package
+    // set. Keep the exact selection when the user gives any of these options.
+    (build.packages.is_empty()
+        && build.features.is_empty()
+        && build.targets.is_default()
+        && !rust.doc_only
+        && rust.filter.is_none()
+        && run.cwd.is_none()
+        && run.env.is_empty()
+        && run.wrap.is_empty()
+        && run.needs.is_empty())
+    .then_some(build)
 }
 
 fn widen_tests(loaded: &Loaded, plan: &mut Plan, catalog: &mut Catalog<'_>, path: &str) {
@@ -115,8 +181,9 @@ fn rust_builds<'a>(loaded: &'a Loaded, kind: &'a RunKind) -> impl Iterator<Item 
     )
 }
 
-fn rust_build(kind: &RunKind) -> Option<&RustBuild> {
+pub(super) fn rust_build(kind: &RunKind) -> Option<&RustBuild> {
     match kind {
+        RunKind::Rust(test) => Some(&test.build),
         RunKind::CargoTest(test) => Some(&test.build),
         RunKind::Nextest(test) => Some(&test.build),
         RunKind::Command { .. } | RunKind::PerFile(_) | RunKind::Go(_) | RunKind::Parts(_) => None,
@@ -156,6 +223,12 @@ fn changed_paths<'a>(
             Some(ChangedPath { name, absolute })
         }))
         .filter(|change| cargo_input(&change.absolute))
+        .map(|mut change| {
+            if let Ok(path) = change.absolute.canonicalize() {
+                change.absolute = path;
+            }
+            change
+        })
         .collect()
 }
 

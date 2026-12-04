@@ -105,8 +105,17 @@ fn test_command(args: &ArgMatches, picked: &Picked) -> Vec<OsString> {
             words.extend([OsString::from(option.flag), OsString::from(value)]);
         }
     }
-    words.push("--".into());
-    words.extend(picked.targets.iter().map(OsString::from));
+    if let Some(base) = picked
+        .base
+        .as_ref()
+        .filter(|_| !picked.rust_scopes.is_empty())
+    {
+        // The child recomputes the scoped recipe against the same commit before its lease runs.
+        words.extend(["--changed".into(), base.into()]);
+    } else {
+        words.push("--".into());
+        words.extend(picked.targets.iter().map(OsString::from));
+    }
     words
 }
 

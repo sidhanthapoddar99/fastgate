@@ -28,7 +28,7 @@ pub(crate) mod workspace;
 use crate::case::{CaseId, Reported};
 use crate::contract::{
     Capabilities, DatabaseMode, Executed, Filter, Grain, Listing, PriorityRefusal, Report,
-    ResultSink, RunCtx, RunEnd, Runner, ToolObservation,
+    ResultSink, RunCtx, RunEnd, Runner, Schedule, ToolObservation,
 };
 use crate::folder::Producer;
 use crate::process::{Ended, Retire};
@@ -47,14 +47,6 @@ pub struct NextestRunner<'a> {
     schedule: Schedule<'a>,
 }
 
-/// The cases this invocation may start and when it stops admitting them.
-#[derive(Clone, Copy)]
-pub(crate) enum Schedule<'a> {
-    Full,
-    FailFast,
-    Around(&'a [CaseId]),
-}
-
 impl<'a> NextestRunner<'a> {
     /// The runner for a target whose kind is nextest.
     pub fn of(kind: &'a RunKind) -> Option<Self> {
@@ -65,6 +57,7 @@ impl<'a> NextestRunner<'a> {
             }),
             RunKind::Command { .. }
             | RunKind::PerFile(_)
+            | RunKind::Rust(_)
             | RunKind::CargoTest(_)
             | RunKind::Go(_)
             | RunKind::Parts(_) => None,

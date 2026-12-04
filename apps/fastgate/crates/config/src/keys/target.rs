@@ -109,8 +109,8 @@ pub struct TargetDef {
     /// For a Rust runner: Cargo features to turn on.
     #[serde(default)]
     pub features: Vec<Sourced<String>>,
-    /// With the external or built-in nextest runner: a filterset that picks native cases, such as
-    /// `not test(/slow/)`.
+    /// Substring of the test names to run with the built-in Rust runner.
+    /// A command-line `--filter` or `--case` overrides this default.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(length(min = 1))]
     pub filter: Option<Sourced<String>>,

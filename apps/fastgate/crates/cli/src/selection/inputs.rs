@@ -1,6 +1,6 @@
 //! Inputs a changed-only plan cannot compare with Git or a prior recorded result.
 
-use fastgate_config::{EXTRA_FILE, LOCAL_FILE, LayerKind, Loaded, RunKind};
+use fastgate_config::{EXTRA_FILE, LOCAL_FILE, LayerKind, Loaded};
 use fastgate_select::{Changes, SelectionKind, UnverifiedInput};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::ffi::OsString;
@@ -124,25 +124,12 @@ fn runner(
     if let Some(cwd) = &run.cwd {
         external(cwd, root, name, inputs);
     }
-    let rust = match &run.kind {
-        RunKind::Nextest(settings) => Some((
-            &settings.build.manifest,
-            &settings.build.manifest_declared,
-            &settings.build.target_dir,
-        )),
-        RunKind::CargoTest(settings) => Some((
-            &settings.build.manifest,
-            &settings.build.manifest_declared,
-            &settings.build.target_dir,
-        )),
-        RunKind::Command { .. } | RunKind::PerFile(_) | RunKind::Go(_) | RunKind::Parts(_) => None,
-    };
-    if let Some((manifest, declared, target_dir)) = rust {
-        let path = Path::new(manifest);
-        if !accounted_for(path, declared, root, tracked, changes) {
+    if let Some(build) = super::cargo::rust_build(&run.kind) {
+        let path = Path::new(&build.manifest);
+        if !accounted_for(path, &build.manifest_declared, root, tracked, changes) {
             add(inputs, name, path);
         }
-        if let Some(target_dir) = target_dir {
+        if let Some(target_dir) = &build.target_dir {
             external(Path::new(target_dir), root, name, inputs);
         }
     }

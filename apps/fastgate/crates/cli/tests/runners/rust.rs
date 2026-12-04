@@ -1,4 +1,4 @@
-//! Exercise the embedded runner through the same CLI used with external nextest.
+//! Exercise the built-in Rust runner through the CLI.
 
 use crate::common::{self, Sample, fixture};
 use serde_json::Value;
@@ -28,14 +28,6 @@ fn project_at(sample: Sample, source: &str) -> Sample {
     common::git(dir, &["add", "-A"]);
     common::git(dir, &["commit", "-qm", "fork fixture"]);
     sample
-}
-
-fn settings(sample: &Sample, runner: &str) {
-    fs::write(
-        sample.dir.path().join("fastgate.toml"),
-        format!("[defaults]\nrust-runner = '{runner}'\n{TARGET}"),
-    )
-    .expect("runner configuration");
 }
 
 fn run(sample: &Sample, expected: i32) -> Value {
@@ -68,28 +60,50 @@ fn run_with(sample: &Sample, expected: i32, extra: &[(&str, &str)]) -> Value {
 }
 
 #[test]
-fn embedded_nextest_agrees_on_pass_failure_and_ignore() {
+fn one_process_per_case_and_ignored_selection() {
     let sample = project(
-        "#[test] fn passes() {}\n         #[test] fn fails() { panic!(\"fixture panic\"); }\n         #[test] #[ignore] fn ignored() {}\n",
+        r#"fn check_pid() {
+            let pid = std::process::id();
+            std::fs::OpenOptions::new().write(true).create_new(true)
+                .open(format!("case-{pid}")).expect("each case runs in its own process");
+        }
+        #[test] fn passes() { check_pid(); }
+        #[test] fn fails() { check_pid(); panic!("fixture panic"); }
+        #[test] #[ignore] fn ignored() { check_pid(); }"#,
     );
-    let fork = run(&sample, 1);
-    assert_eq!(fork["targets"][0]["tool"], "fastgate nextest 0.9.152");
-    settings(&sample, "nextest");
-    let external = run(&sample, 1);
+    let report = run(&sample, 1);
+    assert_tool(&report);
+    let cases = &report["targets"][0]["cases"];
+    assert_eq!(cases["passed"], 1);
+    assert_eq!(cases["failed"], 1);
+    assert_eq!(cases["skipped"], 1);
+    assert_eq!(report["failures"][0]["case"], "fork-fixture fails");
 
-    assert_eq!(fork["targets"][0]["cases"], external["targets"][0]["cases"]);
-    assert_eq!(fork["targets"][0]["cases"]["passed"], 1);
-    assert_eq!(fork["targets"][0]["cases"]["failed"], 1);
-    assert_eq!(fork["targets"][0]["cases"]["skipped"], 1);
-    assert_eq!(fork["failures"][0]["case"], external["failures"][0]["case"]);
-    assert_eq!(
-        fork["failures"][0]["status"],
-        external["failures"][0]["status"]
+    let config = sample.dir.path().join("fastgate.toml");
+    fs::write(
+        config,
+        format!(
+            "{TARGET}run-ignored = 'only'
+"
+        ),
+    )
+    .unwrap();
+    let ignored = run(&sample, 0);
+    assert_eq!(ignored["targets"][0]["cases"]["passed"], 1, "{ignored}");
+    assert_eq!(ignored["targets"][0]["cases"]["failed"], 0, "{ignored}");
+}
+
+fn assert_tool(report: &Value) {
+    assert!(
+        report["targets"][0]["tool"]
+            .as_str()
+            .is_some_and(|tool| tool.starts_with("fastgate rust")),
+        "{report}"
     );
 }
 
 #[test]
-fn bundled_failure_output_keeps_the_whole_assertion_and_both_streams() {
+fn failure_output_keeps_the_whole_assertion_and_both_streams() {
     let sample = project(
         r#"#[test]
         fn fails() {
@@ -99,12 +113,7 @@ fn bundled_failure_output_keeps_the_whole_assertion_and_both_streams() {
         }"#,
     );
     let doc = run(&sample, 1);
-    assert!(
-        doc["targets"][0]["tool"]
-            .as_str()
-            .unwrap()
-            .starts_with("fastgate nextest")
-    );
+    assert_tool(&doc);
     let log = std::path::Path::new(doc["log"]["path"].as_str().unwrap());
     let run_log = fs::read_to_string(log).expect("run.log");
     let report = fs::read_to_string(log.with_file_name("report.json")).expect("report.json");
@@ -128,7 +137,7 @@ fn bundled_failure_output_keeps_the_whole_assertion_and_both_streams() {
 }
 
 #[test]
-fn embedded_nextest_passes_hyphenated_sibling_binary_variables() {
+fn native_runner_passes_hyphenated_sibling_binary_variables() {
     let sample = project("");
     let dir = sample.dir.path();
     fs::write(dir.join("src/main.rs"), "fn main() {}").expect("sibling binary");
@@ -138,9 +147,6 @@ fn embedded_nextest_passes_hyphenated_sibling_binary_variables() {
         r#"#[test]
         fn binary_environment() {
             let cargo = std::env::var_os("CARGO_BIN_EXE_fork-fixture").expect("Cargo binary path");
-            for key in ["NEXTEST_BIN_EXE_fork-fixture", "NEXTEST_BIN_EXE_fork_fixture"] {
-                assert_eq!(std::env::var_os(key).as_ref(), Some(&cargo), "{key}");
-            }
             assert!(std::path::Path::new(&cargo).is_file());
         }"#,
     )
@@ -167,22 +173,15 @@ budget = '30s'
 }
 
 #[test]
-fn embedded_nextest_and_external_nextest_reject_a_signalled_case() {
-    let sample = project(
-        "#[test] fn signalled() {\n            std::process::Command::new(\"/bin/kill\")\n                .args([\"-TERM\", &std::process::id().to_string()])\n                .status().expect(\"signal\");\n        }\n",
-    );
-    let bundled = run(&sample, 1);
-    assert_eq!(bundled["targets"][0]["tool"], "fastgate nextest 0.9.152");
-    settings(&sample, "nextest");
-    let external = run(&sample, 1);
-    assert_eq!(
-        bundled["failures"][0]["status"],
-        external["failures"][0]["status"]
-    );
+fn an_early_exit_zero_does_not_supply_a_test_verdict() {
+    let sample = project("#[test] fn no_result() { std::process::exit(0); }");
+    let report = run(&sample, 3);
+    assert_eq!(report["cases"]["passed"], 0, "{report}");
 }
 
+#[cfg(target_os = "linux")]
 #[test]
-fn embedded_nextest_cases_share_the_target_scope_and_keep_its_lease() {
+fn native_runner_cases_share_the_target_scope_and_keep_its_lease() {
     let sample = project(
         r#"
         #[test]
@@ -211,7 +210,7 @@ command = ["/bin/sh", "-c", "printf '%s' \"$FASTGATE_LEASE\" > nested-lease"]
     fs::write(&config, body).unwrap();
     let gate = env!("CARGO_BIN_EXE_fastgate");
     let result = run_with(&sample, 0, &[("FIXTURE_GATE", gate)]);
-    assert_eq!(result["targets"][0]["tool"], "fastgate nextest 0.9.152");
+    assert_tool(&result);
     let membership = |name| {
         let text = fs::read_to_string(sample.dir.path().join(name)).unwrap();
         std::path::PathBuf::from(text.trim().strip_prefix("0::").unwrap())
@@ -219,61 +218,26 @@ command = ["/bin/sh", "-c", "printf '%s' \"$FASTGATE_LEASE\" > nested-lease"]
     let a = membership("case-a");
     let b = membership("case-b");
     assert_ne!(a, b);
-    let scope = a.parent().expect("a case has an enclosing scope");
+    let target = a
+        .ancestors()
+        .find(|path| b.starts_with(path))
+        .expect("both cases are under the same target");
     assert_eq!(
-        scope.extension().and_then(|ext| ext.to_str()),
-        Some("scope")
+        target.extension().and_then(|ext| ext.to_str()),
+        Some("slice")
     );
-    assert_eq!(Some(scope), b.parent());
+    assert_ne!(a.parent(), b.parent(), "the cases have separate slices");
 }
 
 #[test]
-fn unsupported_native_start_uses_external_nextest_before_running_cases() {
-    let sample =
-        project("#[test] fn once() { std::fs::write(\"proof\", b\"external\").unwrap(); }");
-    let out = std::process::Command::new("rustc")
-        .arg("-vV")
-        .output()
-        .unwrap();
-    assert!(out.status.success());
-    let version = String::from_utf8(out.stdout).unwrap();
-    let host = version
-        .lines()
-        .find_map(|line| line.strip_prefix("host: "))
-        .unwrap();
-    let config = sample.dir.path().join(".cargo");
-    fs::create_dir(&config).unwrap();
-    fs::write(
-        config.join("config.toml"),
-        format!("[build]\ntarget = '{host}'\n"),
-    )
-    .unwrap();
-    let result = run(&sample, 0);
-    assert_eq!(result["targets"][0]["cases"]["passed"], 1);
-    assert!(
-        result["targets"][0]["tool"]
-            .as_str()
-            .unwrap()
-            .starts_with("cargo-nextest ")
-    );
-    assert_eq!(
-        fs::read(sample.dir.path().join("proof")).unwrap(),
-        b"external"
-    );
-}
-
-#[test]
-fn embedded_nextest_reports_case_timeout_without_switching_runners() {
+fn native_runner_reports_case_timeout_without_switching_runners() {
     let sample = project("#[test] fn blocked() { loop { std::thread::park(); } }");
     let config = sample.dir.path().join("fastgate.toml");
     let body = fs::read_to_string(&config).unwrap();
     fs::write(config, body.replace("budget = '30s'", "budget = '100ms'")).unwrap();
     let out = run_output(&sample, &[]);
     let result: Value = serde_json::from_slice(&out.stdout).expect("JSON run receipt");
-    assert_eq!(
-        result["targets"][0]["tool"], "fastgate nextest 0.9.152",
-        "{result}"
-    );
+    assert_tool(&result);
     assert_eq!(result["cases"]["selected"], 1, "{result}");
     let case = &result["failures"][0];
     assert_eq!(case["case"], "fork-fixture blocked", "{result}");
@@ -297,70 +261,19 @@ fn embedded_nextest_reports_case_timeout_without_switching_runners() {
     assert_eq!(errors, [Some(diagnostic)], "{result}");
 }
 
+#[cfg(target_os = "linux")]
 #[test]
-fn embedded_nextest_reaps_an_orphan_before_its_case_exits() {
-    let sample = project(
-        r#"#[test]
-        fn observes_orphan_retirement() {
-            use std::{path::PathBuf, process::Command, thread, time::{Duration, Instant}};
-            let child = Command::new("/bin/sh")
-                .args(["-c", "sleep 0.05 </dev/null >/dev/null 2>&1 & echo $!"])
-                .output().unwrap();
-            assert!(child.status.success());
-            let pid = String::from_utf8(child.stdout).unwrap();
-            let process = PathBuf::from("/proc").join(pid.trim());
-            let deadline = Instant::now() + Duration::from_secs(3);
-            while process.try_exists().unwrap() {
-                assert!(Instant::now() < deadline, "orphan {pid} persisted");
-                thread::sleep(Duration::from_millis(10));
-            }
-        }"#,
-    );
-    let result = run(&sample, 0);
-    assert_eq!(result["targets"][0]["tool"], "fastgate nextest 0.9.152");
-    assert_eq!(result["targets"][0]["cases"]["passed"], 1);
-}
-
-#[test]
-fn embedded_nextest_keeps_a_leak_note_and_honors_the_projects_policy() {
-    let sample = project(
-        r#"#[test]
-        fn leaks_a_child() {
-            std::process::Command::new("/bin/sleep")
-                .arg("600").spawn().expect("descendant");
-        }"#,
-    );
-    let passed = run(&sample, 0);
-    assert_eq!(passed["targets"][0]["cases"]["passed"], 1);
-    let log = passed["targets"][0]["log"].as_str().expect("target log");
-    assert!(
-        fs::read_to_string(log)
-            .expect("retained target log")
-            .contains("leaks_a_child: leaked a descendant or output handle; retirement verified")
-    );
-
-    let config = sample.dir.path().join(".config");
-    fs::create_dir(&config).expect("nextest config directory");
-    fs::write(
-        config.join("nextest.toml"),
-        "[profile.default]\nleak-timeout = { period = '100ms', result = 'fail' }\n",
-    )
-    .expect("strict leak policy");
-    let failed = run(&sample, 1);
-    assert_eq!(failed["targets"][0]["cases"]["failed"], 1);
-    assert_eq!(failed["targets"][0]["cases"]["unjudged"], 0);
-}
-
-#[test]
-fn embedded_nextest_attributes_a_detached_descendant_to_its_own_case() {
+fn native_runner_attributes_a_detached_descendant_to_its_own_case() {
     check_detached_lock("");
 }
 
+#[cfg(target_os = "linux")]
 #[test]
-fn embedded_nextest_still_fails_a_detached_survivor_when_a_pipe_holder_also_leaks() {
+fn native_runner_still_fails_a_detached_survivor_when_a_pipe_holder_also_leaks() {
     check_detached_lock("Command::new(\"/bin/sleep\").arg(\"600\").spawn().unwrap();");
 }
 
+#[cfg(target_os = "linux")]
 fn check_detached_lock(pipe_holder: &str) {
     let sample = project(
         &r#"
@@ -401,7 +314,7 @@ fn check_detached_lock(pipe_holder: &str) {
     fs::write(&config, format!("{TARGET}threads = 1\n")).unwrap();
 
     let result = run(&sample, 1);
-    assert_eq!(result["targets"][0]["tool"], "fastgate nextest 0.9.152");
+    assert_tool(&result);
     assert_eq!(result["targets"][0]["cases"]["failed"], 1);
     assert_eq!(result["targets"][0]["cases"]["passed"], 1);
     assert_eq!(
@@ -409,7 +322,6 @@ fn check_detached_lock(pipe_holder: &str) {
         "fork-fixture a_leaves_the_lock_held"
     );
     let log = result["targets"][0]["log"].as_str().expect("target log");
-    assert!(fs::read_to_string(log).unwrap().contains(
-        "a_leaves_the_lock_held: leaked a descendant or output handle; retirement verified"
-    ));
+    let output = fs::read_to_string(log).unwrap();
+    assert!(output.contains("a_leaves_the_lock_held"), "{output}");
 }

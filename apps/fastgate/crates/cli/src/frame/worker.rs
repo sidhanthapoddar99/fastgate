@@ -12,7 +12,14 @@ use std::os::unix::fs::FileExt;
 #[serde(untagged)]
 pub enum WorkerPlan {
     Whole(Vec<String>),
+    Scoped(ScopedRun),
     Target(Box<TargetJob>),
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ScopedRun {
+    pub targets: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -39,6 +46,7 @@ impl WorkerPlan {
     pub fn matches(&self, selected: &[String]) -> bool {
         match self {
             Self::Whole(plan) => plan == selected,
+            Self::Scoped(plan) => plan.targets == selected,
             Self::Target(job) => {
                 job.selection == selected && selected.iter().any(|name| name == &job.target)
             }
@@ -47,7 +55,7 @@ impl WorkerPlan {
 
     pub fn target(&self) -> Option<&TargetJob> {
         match self {
-            Self::Whole(_) => None,
+            Self::Whole(_) | Self::Scoped(_) => None,
             Self::Target(job) => Some(job),
         }
     }
@@ -75,7 +83,11 @@ pub struct JobEvidence {
 pub struct Recipe([u8; 32]);
 
 impl Recipe {
-    pub fn new(loaded: &Loaded, limits: &Limits) -> Self {
+    pub fn new(
+        loaded: &Loaded,
+        limits: &Limits,
+        rust_scopes: &std::collections::BTreeMap<String, fastgate_config::RustScope>,
+    ) -> Self {
         // Both ends run the same binary. The tree and resolved config use ordered maps.
         // Include direct shares because a merged share cannot represent both admission caps.
         let recipe = format!(
@@ -87,6 +99,7 @@ impl Recipe {
                 &loaded.config,
                 loaded.shares(),
                 limits,
+                rust_scopes,
             )
         );
         Self(Sha256::digest(recipe.as_bytes()).into())

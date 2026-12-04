@@ -1,4 +1,4 @@
-use super::{Sample, project_at};
+use super::{Sample, assert_tool, project_at};
 use crate::common::{code, fixture, stdout};
 use serde_json::Value;
 use std::{fs, io::Write, path::Path};
@@ -60,7 +60,7 @@ fn an_explicit_share_worker_builds_on_disk() {
     assert_eq!(code(&output), 0, "{}\n{log}", stdout(&output));
     let packet: Value = serde_json::from_str(&log).expect("worker packet");
     let target = &packet["document"]["targets"][0];
-    assert_eq!(target["tool"], "fastgate nextest 0.9.152", "{packet}");
+    assert_tool(&packet["document"]);
     assert_eq!(
         target["build_placement_reason"], "checkout builds preserve memory in the enclosing grant",
         "{target}"
@@ -109,7 +109,7 @@ fn assert_build_used_disk(root: &Path) {
     let report: Value =
         serde_json::from_slice(&fs::read(root.join("nested.json")).unwrap()).unwrap();
     let target = &report["targets"][0];
-    assert_eq!(target["tool"], "fastgate nextest 0.9.152", "{report}");
+    assert_tool(&report);
     let built_at = fs::read_to_string(root.join("built-at")).expect("Cargo OUT_DIR");
     let (before, after) = fs::read_to_string(root.join("shmem"))
         .expect("enclosing cgroup shmem samples")

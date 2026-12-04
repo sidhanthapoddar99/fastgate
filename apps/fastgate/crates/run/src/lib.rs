@@ -16,6 +16,7 @@ pub mod judge;
 pub mod machine;
 pub mod nextest;
 pub mod process;
+pub mod rust;
 pub mod session;
 
 pub use case::junit;

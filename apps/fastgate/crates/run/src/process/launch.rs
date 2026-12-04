@@ -139,6 +139,22 @@ impl Launcher {
                     })
             })
             .transpose()?;
+        // Package binary names may contain hyphens. Pass these Cargo-generated paths
+        // through env after the guard instead of asking bash to export an invalid identifier.
+        let mut cargo_binaries = Vec::new();
+        env.retain(|(key, value)| {
+            if key.starts_with("CARGO_BIN_EXE_")
+                && key.contains('-')
+                && key
+                    .bytes()
+                    .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'))
+            {
+                cargo_binaries.push(format!("{key}={value}"));
+                false
+            } else {
+                true
+            }
+        });
         let slice = lock(&self.slice);
         let (carried, mut env): (Vec<_>, Vec<_>) = env
             .into_iter()
@@ -167,6 +183,10 @@ impl Launcher {
             words.insert(end, "--property=Delegate=memory".into());
         }
         words.extend(sealed.into_iter().flatten());
+        if !cargo_binaries.is_empty() {
+            words.push("/usr/bin/env".to_owned());
+            words.extend(cargo_binaries);
+        }
         words.extend(self.wrap.iter().cloned());
         words.extend(argv.iter().cloned());
         Ok(ChildArgs {

@@ -66,7 +66,7 @@
       "properties": {
         "rust-runner": {
           "$ref": "#/$defs/RustRunner",
-          "description": "Rust test engine. Defaults to bundled nextest (`fastgate`). Set `nextest` for\nexternal cargo-nextest or `cargo-test` for Cargo’s test harness.",
+          "description": "Rust test engine. Defaults to the built-in per-case runner (`fastgate`).\nUse `cargo-test` to run Cargo's test harness as a suite.",
           "default": "fastgate"
         },
         "tier": {

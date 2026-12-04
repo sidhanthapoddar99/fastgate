@@ -62,7 +62,7 @@ impl Placement {
 }
 
 pub fn native(root: &Path, run: &Run) -> bool {
-    matches!(run.kind, RunKind::CargoTest(_) | RunKind::Nextest(_)) || studio::applies(root, run)
+    rust_build(run).is_some() || studio::applies(root, run)
 }
 
 /// Known disk outputs of this run, even when admission may place them on tmpfs later.
@@ -107,6 +107,7 @@ fn native_settings(run: &Run) -> Option<(&str, Option<&str>)> {
 
 fn rust_build(run: &Run) -> Option<&fastgate_config::RustBuild> {
     match &run.kind {
+        RunKind::Rust(test) => Some(&test.build),
         RunKind::Nextest(n) => Some(&n.build),
         RunKind::CargoTest(c) => Some(&c.build),
         _ => None,

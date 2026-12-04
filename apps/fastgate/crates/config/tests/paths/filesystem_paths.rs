@@ -34,8 +34,8 @@ fn a_runner_path_can_leave_the_project_only_through_a_declared_external_root() {
     let loaded = p.load(&[], &[]).expect("declared root");
     let target = &loaded.config.runs["t"];
     assert_eq!(target.cwd.as_deref(), Some(external.path()));
-    let RunKind::Nextest(settings) = &target.kind else {
-        panic!("nextest")
+    let RunKind::Rust(settings) = &target.kind else {
+        panic!("Rust")
     };
     assert_eq!(settings.build.manifest, config_path.to_str().unwrap());
     assert!(loaded.config.external[0].targets.contains("t"));
@@ -108,8 +108,8 @@ fn a_literal_relative_path_can_name_an_external_file_directly() {
         p.project.path().join("sub"),
     ));
     let loaded = fastgate_config::load(&options).expect("a directly named external manifest");
-    let RunKind::Nextest(settings) = &loaded.config.runs["t"].kind else {
-        panic!("nextest")
+    let RunKind::Rust(settings) = &loaded.config.runs["t"].kind else {
+        panic!("Rust")
     };
     assert_eq!(
         settings.build.manifest,
@@ -118,7 +118,7 @@ fn a_literal_relative_path_can_name_an_external_file_directly() {
 }
 
 #[test]
-fn a_nextest_target_directory_can_be_the_project_root() {
+fn a_rust_target_directory_can_be_the_project_root() {
     let p = Setup::new(
         &[(
             "fastgate.toml",
@@ -127,8 +127,8 @@ fn a_nextest_target_directory_can_be_the_project_root() {
         &[],
     );
     let loaded = p.load(&[], &[]).expect("project root is a directory");
-    let RunKind::Nextest(settings) = &loaded.config.runs["t"].kind else {
-        panic!("nextest")
+    let RunKind::Rust(settings) = &loaded.config.runs["t"].kind else {
+        panic!("Rust")
     };
     assert_eq!(settings.build.target_dir.as_deref(), Some("."));
 }
@@ -199,8 +199,8 @@ fn the_default_manifest_resolves_links_using_the_same_boundary_as_an_explicit_ma
     );
     std::fs::write(root.join("fastgate.toml"), declaration).expect("declared manifest root");
     let loaded = p.load(&[], &[]).expect("approved external manifest");
-    let RunKind::Nextest(settings) = &loaded.config.runs["t"].kind else {
-        panic!("expected nextest");
+    let RunKind::Rust(settings) = &loaded.config.runs["t"].kind else {
+        panic!("expected Rust");
     };
     assert_eq!(settings.build.manifest, manifest.to_str().unwrap());
     assert_eq!(settings.build.manifest_declared, root.join("Cargo.toml"));

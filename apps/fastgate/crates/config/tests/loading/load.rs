@@ -118,8 +118,8 @@ fn the_sample_with_every_key_loads_its_options() {
         Duration::from_secs(5 * 60)
     );
     assert_eq!(api.wrap, ["scripts/common/memory-scope.sh", "--"]);
-    let RunKind::Nextest(n) = &c.runs["gateway-crates"].kind else {
-        panic!("gateway-crates is a nextest target");
+    let RunKind::Rust(n) = &c.runs["gateway-crates"].kind else {
+        panic!("gateway-crates is a built-in Rust target");
     };
     assert_eq!(n.build.manifest, "apps/agent-gateway/Cargo.toml");
     assert_eq!(
@@ -193,7 +193,7 @@ fn neither_a_target_nor_prepare_can_override_lease_bindings() {
 #[test]
 fn rust_targets_take_shared_cargo_selectors_and_reject_foreign_keys() {
     let c = sample();
-    let RunKind::Nextest(rust) = &c.runs["cargo"].kind else {
+    let RunKind::Rust(rust) = &c.runs["cargo"].kind else {
         panic!("Rust target uses the project runner");
     };
     assert_eq!(rust.build.manifest, "Cargo.toml");
@@ -250,7 +250,7 @@ fn rust_runner_precedence_is_shared_with_config_show() {
         (loaded.config.runs["t"].kind.clone(), row)
     };
     let (kind, row) = read();
-    assert!(matches!(kind, RunKind::Nextest(_)));
+    assert!(matches!(kind, RunKind::Rust(_)));
     assert_eq!(row.value, "fastgate");
     assert_eq!(row.source, Source::Default);
 

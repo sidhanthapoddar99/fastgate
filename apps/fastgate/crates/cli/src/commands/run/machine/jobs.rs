@@ -61,10 +61,12 @@ fn workload(work: &Work<'_>, name: &str) -> Option<String> {
             return digest(work, &("command-width-v1", name, width, junit, overrides));
         }
         RunKind::Command { junit: false, .. } => name,
-        RunKind::Nextest(_) | RunKind::CargoTest(_) | RunKind::Go(_) => match work.filter {
-            Some(fastgate_run::contract::Filter::Case(case)) => &case.0,
-            _ => return None,
-        },
+        RunKind::Rust(_) | RunKind::Nextest(_) | RunKind::CargoTest(_) | RunKind::Go(_) => {
+            match work.filter {
+                Some(fastgate_run::contract::Filter::Case(case)) => &case.0,
+                _ => return None,
+            }
+        }
         _ => return None,
     };
     digest(work, &[case])
@@ -159,7 +161,7 @@ pub(super) fn dispatch(
     let handoff_waits = Mutex::default();
     let pending_timings = Mutex::default();
     let driver = Driver {
-        recipe: Recipe::new(work.loaded, &queue.limits),
+        recipe: Recipe::new(work.loaded, &queue.limits, &work.picked.rust_scopes),
         ctx,
         home,
         queue,
@@ -384,6 +386,7 @@ impl Driver<'_, '_> {
             selection: None,
             base: self.work.picked.base.clone(),
             reasons: Default::default(),
+            rust_scopes: Default::default(),
         };
         let work = Work {
             picked: &picked,
@@ -577,6 +580,7 @@ impl Driver<'_, '_> {
             selection: None,
             base: self.work.picked.base.clone(),
             reasons: Default::default(),
+            rust_scopes: Default::default(),
         };
         let work = Work {
             picked: &picked,
@@ -686,6 +690,7 @@ fn leaf_width(run: &fastgate_config::Run) -> u32 {
     let max = match &run.kind {
         RunKind::Command { .. } => return 1,
         RunKind::PerFile(test) => test.threads,
+        RunKind::Rust(test) => test.threads,
         RunKind::CargoTest(test) => test.threads,
         RunKind::Nextest(test) => test.threads,
         RunKind::Go(test) => test.threads,

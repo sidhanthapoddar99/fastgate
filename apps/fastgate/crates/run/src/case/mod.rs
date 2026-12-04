@@ -71,6 +71,9 @@ pub struct CaseResult {
     /// The case's own time, as the runner measured it.
     #[serde(serialize_with = "ms")]
     pub duration: Option<Duration>,
+    /// A verified suite timing upper bound fits this case's budget.
+    #[serde(skip)]
+    pub(crate) within_budget: bool,
     /// What the case printed, when it failed, as the runner kept it.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub output: String,
@@ -158,6 +161,7 @@ impl CaseResult {
             id,
             reported,
             duration,
+            within_budget: false,
             output: String::new(),
             output_bytes_dropped: 0,
             message: None,

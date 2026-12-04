@@ -149,7 +149,7 @@ pub(super) fn case(
                 (CaseStatus::Unjudged, Some(Why::OverBudget))
             }
             (Some(d), Some(b)) if d > b => (CaseStatus::Failed, Some(Why::OverBudget)),
-            (None, Some(_)) => (CaseStatus::Unjudged, Some(Why::NoTime)),
+            (None, Some(_)) if !r.within_budget => (CaseStatus::Unjudged, Some(Why::NoTime)),
             _ => (CaseStatus::Passed, None),
         },
     };

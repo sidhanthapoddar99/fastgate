@@ -183,12 +183,7 @@ impl Inputs {
                 changed.clone(),
                 Some(&inventory.tracked),
             )?;
-            Ok(runview::from_plan(
-                loaded,
-                &made.plan,
-                made.header,
-                made.base,
-            ))
+            Ok(runview::from_changed(loaded, made))
         } else {
             runview::named(loaded, &names)
         }
@@ -228,7 +223,7 @@ impl Inputs {
                 skipped_untracked: changed.skipped_untracked,
             }),
             snapshot,
-            tests.map(|picked| &picked.targets),
+            tests.map(|picked| (&picked.targets, &picked.rust_scopes)),
         ))
         .map_err(|error| super::supervisor::fault(error.to_string()))?;
         Ok(Sha256::digest(bytes)

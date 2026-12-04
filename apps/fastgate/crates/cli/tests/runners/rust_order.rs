@@ -1,6 +1,6 @@
-//! Dispatch from keyed history through the bundled runner's real scheduler.
+//! Dispatch from keyed history through the built-in Rust runner's real scheduler.
 
-use super::nextest_fork::project;
+use super::rust::project;
 use crate::common::{self, Sample, fixture};
 use fastgate_home::{Home, Located, Source, Store};
 use fastgate_timings::{CaseRow, Completion, RunRow, TargetRow, record};
@@ -13,7 +13,7 @@ fn mark(case: &str) {
     let mut trace = std::fs::OpenOptions::new().create(true).append(true).open("trace").unwrap();
     writeln!(trace, "{case}").unwrap();
 }
-#[test] fn a_project_priority() { mark("project"); }
+#[test] fn a_unseen() { mark("project"); }
 #[test] fn b_tied() { mark("tied-1"); }
 #[test] fn c_recovered() { mark("recovered"); }
 #[test] fn d_unknown() { mark("unknown"); }
@@ -32,16 +32,10 @@ mod seeded {
 fn sample(part: bool) -> (Sample, Home, &'static str) {
     let sample = project(SOURCE);
     let root = sample.dir.path();
-    let config = "[project]\nid = 'nextest-order-fixture'\n\
+    let config = "[project]\nid = 'rust-order-fixture'\n\
                   [target.rust]\nrunner = 'rust'\nselection = 'opt-in'\nlib = true\nthreads = 1\n";
     let parts = "[target.suite]\nrunner = 'parts'\nparts = ['rust']\n";
     fs::write(root.join("fastgate.toml"), format!("{config}{parts}")).unwrap();
-    fs::create_dir(root.join(".config")).unwrap();
-    fs::write(
-        root.join(".config/nextest.toml"),
-        "[[profile.default.overrides]]\nfilter = 'test(=a_project_priority)'\npriority = 10\n",
-    )
-    .unwrap();
     let home = Home::open(&Located {
         path: sample.home.path().join("fastgate"),
         source: Source::Variable,
@@ -94,7 +88,7 @@ fn seed(home: &Home, target: &str, part: bool) {
 fn seed_run(store: &mut Store, target: &str, now: Duration, index: usize, rows: &[CaseRow]) {
     let run = RunRow {
         id: format!("seed-{index}"),
-        project: "nextest-order-fixture".into(),
+        project: "rust-order-fixture".into(),
         started_ms: i64::try_from(now.as_millis()).unwrap() - 100 + index as i64,
         commit: None,
         worktree: "fixture".into(),
@@ -144,12 +138,12 @@ fn history_orders_direct_cases_and_cases_inside_parts() {
         assert_eq!(
             trace.lines().collect::<Vec<_>>(),
             [
-                "project",
                 "failed-first",
                 "slow",
                 "tied-1",
                 "tied-2",
                 "recovered",
+                "project",
                 "unknown",
                 "sibling"
             ]
@@ -166,7 +160,7 @@ fn the_prior_failure_stops_dispatch_and_keeps_the_neighbourhood() {
     let (report, trace) = run(&sample, &home, &args, true);
     assert_eq!(
         trace.lines().collect::<Vec<_>>(),
-        ["project", "failed-first", "sibling"]
+        ["failed-first", "sibling"]
     );
     assert_eq!(
         report["stopped"]["first_case"],

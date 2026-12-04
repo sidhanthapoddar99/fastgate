@@ -17,7 +17,7 @@ pub(super) fn eligible(work: &Work<'_>, plan: &TargetJob) -> bool {
     let name = plan.part.as_ref().unwrap_or(&plan.target);
     matches!(
         work.loaded.config.runs[name].kind,
-        RunKind::Nextest(_) | RunKind::CargoTest(_)
+        RunKind::Rust(_) | RunKind::Nextest(_) | RunKind::CargoTest(_)
     )
 }
 

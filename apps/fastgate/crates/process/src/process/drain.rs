@@ -91,6 +91,13 @@ pub struct Drained {
     pub child: Option<Child>,
 }
 
+impl Drained {
+    /// Returns both captured streams. The caller must also check for a read or exit fault.
+    pub fn take_captured(&mut self) -> [Vec<u8>; 2] {
+        std::mem::take(&mut self.captured).map(Option::unwrap_or_default)
+    }
+}
+
 /// The deadlines one wait keeps.
 pub struct Limits {
     pub cap: Option<Duration>,
@@ -126,7 +133,8 @@ pub fn wait(
     wait_with(child, limits, started, out, err, kill, &mut spawn)
 }
 
-pub(super) fn capture(
+/// Waits for a child with a shared byte allowance for both output streams.
+pub fn capture(
     child: Child,
     limits: &Limits,
     started: Instant,

@@ -42,6 +42,14 @@ pub struct Capabilities {
     pub filter: bool,
 }
 
+/// Which cases to admit and when to stop admitting them.
+#[derive(Clone, Copy)]
+pub(crate) enum Schedule<'a> {
+    Full,
+    FailFast,
+    Around(&'a [CaseId]),
+}
+
 /// The target's history snapshot for either nextest engine.
 #[derive(Default)]
 pub struct CasePriorities {

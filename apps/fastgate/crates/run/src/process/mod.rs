@@ -12,7 +12,7 @@ use launch::ChildArgs;
 pub mod redact;
 use charges::Charges;
 pub use fastgate_process::process::{Retire, guard, owned, scope, tree};
-use fastgate_process::process::{drain, retire, writes::Usage};
+use fastgate_process::process::{capture::ByteBudget, drain, retire, writes::Usage};
 
 use crate::folder::Folder;
 use fastgate_diag::{Diagnostic, codes::run as code};
@@ -102,6 +102,20 @@ pub struct Ended {
     pub wall: Duration,
 }
 
+pub(crate) struct Captured {
+    pub end: Ended,
+    pub stdout: Vec<u8>,
+    pub stderr: Vec<u8>,
+}
+
+enum RunOutput<'a> {
+    Lines {
+        stdout: &'a mut dyn FnMut(&str) -> bool,
+        stderr: &'a mut dyn FnMut(&str),
+    },
+    Bounded(ByteBudget),
+}
+
 impl Launcher {
     /// A launcher whose children log to `log_path` and, when `slice` is given, run in it.
     pub fn new(
@@ -133,7 +147,15 @@ impl Launcher {
         log: File,
         slice: Option<Slice>,
     ) -> Self {
-        Self::with_shared_log(root, wrap, env, log_path, Arc::new(Mutex::new(log)), slice)
+        Self::with_shared_log(
+            root,
+            wrap,
+            env,
+            log_path,
+            Arc::new(Mutex::new(log)),
+            slice,
+            Redactor::from_process(env).with_arguments(wrap),
+        )
     }
 
     fn with_shared_log(
@@ -143,6 +165,7 @@ impl Launcher {
         log_path: PathBuf,
         log: Arc<Mutex<File>>,
         slice: Option<Slice>,
+        redactor: Redactor,
     ) -> Self {
         Self {
             root: root.to_owned(),
@@ -151,7 +174,7 @@ impl Launcher {
             log,
             log_path,
             file_markers: None,
-            redactor: Redactor::from_process(env).with_arguments(wrap),
+            redactor,
             slice: Mutex::new(slice.map(Arc::new)),
             grace: launcher_grace(),
             forced: AtomicBool::new(false),
@@ -255,10 +278,13 @@ impl Launcher {
             argv,
             extra_env,
             cap,
-            &mut |line| on_line(line_text(line)),
-            &mut |line| on_err(line_text(line)),
+            RunOutput::Lines {
+                stdout: &mut |line| on_line(line_text(line)),
+                stderr: &mut |line| on_err(line_text(line)),
+            },
             false,
         )
+        .map(|run| run.end)
     }
 
     /// Gives both streams to the caller with their original line endings.
@@ -273,11 +299,31 @@ impl Launcher {
             argv,
             &[],
             cap,
-            &mut |line| {
-                out(line);
-                true
+            RunOutput::Lines {
+                stdout: &mut |line| {
+                    out(line);
+                    true
+                },
+                stderr: err,
             },
-            err,
+            false,
+        )
+        .map(|run| run.end)
+    }
+
+    /// Captures both streams without writing the raw producer output to the shared log.
+    pub(crate) fn run_bounded(
+        &self,
+        argv: &[String],
+        extra_env: &[(String, String)],
+        cap: Duration,
+        bytes: usize,
+    ) -> fastgate_diag::Result<Captured> {
+        self.run_producer(
+            argv,
+            extra_env,
+            Some(cap),
+            RunOutput::Bounded(ByteBudget::new(bytes)),
             false,
         )
     }
@@ -293,10 +339,13 @@ impl Launcher {
             argv,
             extra_env,
             Some(cap),
-            &mut |line| on_line(line_text(line)),
-            &mut |_| {},
+            RunOutput::Lines {
+                stdout: &mut |line| on_line(line_text(line)),
+                stderr: &mut |_| {},
+            },
             true,
         )
+        .map(|run| run.end)
     }
 
     fn run_producer(
@@ -304,10 +353,9 @@ impl Launcher {
         argv: &[String],
         extra_env: &[(String, String)],
         cap: Option<Duration>,
-        on_line: &mut dyn FnMut(&str) -> bool,
-        on_err: &mut dyn FnMut(&str),
+        output: RunOutput<'_>,
         delegated: bool,
-    ) -> fastgate_diag::Result<Ended> {
+    ) -> fastgate_diag::Result<Captured> {
         let Some(program) = argv.first() else {
             return Err(Box::new(Diagnostic::error(
                 &code::CANNOT_START,
@@ -328,25 +376,30 @@ impl Launcher {
         let (args, child) = self.start_producer(argv, extra_env, deadline, delegated)?;
         self.launched.store(true, Ordering::Relaxed);
         let pid = child.id();
-        let drained = drain::wait(
-            child,
-            &limits,
-            started,
-            &mut |line| {
-                if on_line(line) {
+        let mut kill = || {
+            let workload_exec = scope::workload_observed(pid, &args.marker);
+            self.kill_tree();
+            workload_exec
+        };
+        let bounded = matches!(&output, RunOutput::Bounded(_));
+        let drained = match output {
+            RunOutput::Lines { stdout, stderr } => drain::wait(
+                child,
+                &limits,
+                started,
+                &mut |line| {
+                    if stdout(line) {
+                        self.note(line_text(line));
+                    }
+                },
+                &mut |line| {
                     self.note(line_text(line));
-                }
-            },
-            &mut |line| {
-                self.note(line_text(line));
-                on_err(line);
-            },
-            &mut || {
-                let workload_exec = scope::workload_observed(pid, &args.marker);
-                self.kill_tree();
-                workload_exec
-            },
-        );
+                    stderr(line);
+                },
+                &mut kill,
+            ),
+            RunOutput::Bounded(bytes) => drain::capture(child, &limits, started, bytes, &mut kill),
+        };
         owned::hold_if_stopping();
         let mut drained = match drained {
             Ok(drained) => drained,
@@ -363,15 +416,24 @@ impl Launcher {
         if drained.abandoned || drained.unseen.is_some() {
             lock(&self.charges).retired(None, false);
         }
+        let capture_fault = if bounded { drained.unread.take() } else { None };
         let ended = self.ended(&drained, started);
         self.started(&args.marker, exec)?;
+        if let Some(why) = capture_fault {
+            return Err(Box::new(Diagnostic::error(&code::CANNOT_START, why)));
+        }
         if drained.termination == drain::Termination::StartupCap {
             return Err(Box::new(Diagnostic::error(
                 &code::CANNOT_START,
                 "the time cap expired before workload exec could be confirmed",
             )));
         }
-        Ok(ended)
+        let [stdout, stderr] = drained.take_captured();
+        Ok(Captured {
+            end: ended,
+            stdout,
+            stderr,
+        })
     }
 
     fn start_producer(
