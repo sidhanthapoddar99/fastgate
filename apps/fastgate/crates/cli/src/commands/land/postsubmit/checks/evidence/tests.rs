@@ -17,7 +17,11 @@ fn id(suite: Suite, binary: &str, case: &str) -> FailureId {
 
 #[test]
 fn replay_expression_matches_a_whole_binary_and_literal_test_name() {
-    let target = id(Suite::Cli, "fastgate::bin/fastgate", "checks::x[a+b]/end");
+    let target = id(
+        Suite::Parity,
+        "fastgate::bin/fastgate",
+        "checks::x[a+b]/end",
+    );
     assert_eq!(
         RequestCase::new(&target).unwrap().expression,
         r"(all() & binary_id(=fastgate::bin/fastgate) & test(/^checks::x\[a\+b\]\/end$/))"
@@ -45,97 +49,41 @@ fn duplicate_replay_ids_and_unrequested_results_are_refused() {
 fn replay_distinguishes_missing_cases_from_passes_and_same_names_in_other_binaries() {
     let temp = fixture();
     let dir = temp.path();
-    let present = id(Suite::Cli, "fastgate::integration", "same_name");
-    let absent = id(Suite::Cli, "fastgate::bin/fastgate", "same_name");
+    let present = id(Suite::Parity, "fastgate::integration", "same_name");
+    let absent = id(Suite::Parity, "fastgate::bin/fastgate", "same_name");
     let expected = BTreeSet::from([present.clone(), absent.clone()]);
     let selected = serde_json::to_vec(&[&present]).unwrap();
-    std::fs::write(dir.join("cli.selected.json"), selected).unwrap();
+    std::fs::write(dir.join("parity.selected.json"), selected).unwrap();
     let xml = r#"<testsuite tests="1" failures="0"><testcase classname="fastgate::integration" name="same_name"/></testsuite>"#;
-    std::fs::write(dir.join("cli.xml"), xml).unwrap();
-    std::fs::write(dir.join("cli.exit"), "0\n").unwrap();
-    let result = replay_rust(dir, &expected).unwrap();
+    std::fs::write(dir.join("parity.xml"), xml).unwrap();
+    std::fs::write(dir.join("parity.exit"), "0\n").unwrap();
+    let result = replay_suite(dir, Suite::Parity, &expected).unwrap();
     assert_eq!(result.passed, BTreeSet::from([present]));
     assert_eq!(result.absent, BTreeSet::from([absent]));
     assert_eq!(result.verdict, PostsubmitVerdict::CouldNotRun);
     std::fs::write(
-        dir.join("cli.xml"),
+        dir.join("parity.xml"),
         xml.replace("::integration", "::bin/fastgate"),
     )
     .unwrap();
-    assert!(replay_rust(dir, &expected).is_err());
+    assert!(replay_suite(dir, Suite::Parity, &expected).is_err());
 }
 
 #[test]
-fn structured_nextest_failure_is_qualified_by_binary_and_suite() {
+fn the_parity_adapter_requires_consistent_exact_and_aggregate_verdicts() {
     let temp = fixture();
     let dir = temp.path();
-    let cli = r#"<testsuite tests="1" failures="0"><testcase classname="fastgate::integration" name="identical"/></testsuite>"#;
-    let parity = r#"<testsuite tests="1" failures="1"><testcase classname="fastgate-parity::integration" name="identical"><failure>failure</failure></testcase></testsuite>"#;
-    std::fs::write(dir.join("cli.xml"), cli).unwrap();
-    std::fs::write(dir.join("cli.exit"), "0\n").unwrap();
-    std::fs::write(dir.join("parity.xml"), parity).unwrap();
-    std::fs::write(dir.join("parity.exit"), "1\n").unwrap();
-    for (name, _) in AGGREGATE_SUITES {
-        std::fs::write(dir.join(format!("{name}.exit")), "0\n").unwrap();
-    }
-    let result = full_rust(dir).unwrap();
-    assert_eq!(result.verdict, PostsubmitVerdict::Red);
-    assert_eq!(
-        result.failures,
-        BTreeSet::from([id(
-            Suite::Parity,
-            "fastgate-parity::integration",
-            "identical"
-        )])
-    );
-    assert!(reconcile_exit(Some(0), &result).is_err());
-}
-
-#[test]
-fn red_doctests_are_reported_even_with_exact_failures_from_other_binaries() {
-    let temp = fixture();
-    let dir = temp.path();
-    let xml = r#"<testsuite tests="1" failures="1"><testcase classname="fastgate-select" name="known"><failure>failed</failure></testcase></testsuite>"#;
-    std::fs::write(dir.join("cli.xml"), xml).unwrap();
-    std::fs::write(dir.join("cli.exit"), "1\n").unwrap();
-    let ok = r#"<testsuite tests="1" failures="0"><testcase classname="fastgate-parity" name="ok"/></testsuite>"#;
-    std::fs::write(dir.join("parity.xml"), ok).unwrap();
+    let xml = r#"<testsuite tests="1" failures="1"><testcase classname="oracle::integration" name="identical"><failure>failure</failure></testcase></testsuite>"#;
+    std::fs::write(dir.join("parity.xml"), xml).unwrap();
     std::fs::write(dir.join("parity.exit"), "0\n").unwrap();
-    std::fs::write(dir.join("workspace-docs.exit"), "1\n").unwrap();
-    std::fs::write(dir.join("parity-docs.exit"), "0\n").unwrap();
-    assert!(full_rust(dir).is_err(), "the wrapper verdict is missing");
-    std::fs::write(dir.join("wrappers.exit"), "0\n").unwrap();
-    let result = full_rust(dir).unwrap();
-    assert_eq!(result.verdict, PostsubmitVerdict::Red);
-    assert_eq!(result.aggregate_failures, ["workspace doctests"]);
-    assert_eq!(result.failures.len(), 1);
-    reconcile_exit(Some(1), &result).unwrap();
-
-    std::fs::write(
-        dir.join("cli.xml"),
-        ok.replace("fastgate-parity", "fastgate-select"),
-    )
-    .unwrap();
-    std::fs::write(dir.join("cli.exit"), "0\n").unwrap();
-    let result = full_rust(dir).unwrap();
-    assert_eq!(result.verdict, PostsubmitVerdict::Red);
-    assert!(result.failures.is_empty());
-    reconcile_exit(Some(1), &result).unwrap();
-}
-
-#[test]
-fn incomplete_other_suite_keeps_identified_failures_without_an_attributable_verdict() {
-    let temp = fixture();
-    let dir = temp.path();
-    let xml = r#"<testsuite tests="1" failures="1"><testcase classname="fastgate::integration" name="red"><failure>failed</failure></testcase></testsuite>"#;
-    std::fs::write(dir.join("cli.xml"), xml).unwrap();
-    std::fs::write(dir.join("cli.exit"), "1\n").unwrap();
-    std::fs::write(dir.join("parity.exit"), "3\n").unwrap();
-    let result = partial_rust(dir, None);
-    assert_eq!(result.verdict, PostsubmitVerdict::CouldNotRun);
+    assert!(full_suite(dir, Suite::Parity).is_err());
+    std::fs::write(dir.join("parity.exit"), "1\n").unwrap();
+    let result = full_suite(dir, Suite::Parity).unwrap();
     assert_eq!(
         result.failures,
-        BTreeSet::from([id(Suite::Cli, "fastgate::integration", "red")])
+        BTreeSet::from([id(Suite::Parity, "oracle::integration", "identical")])
     );
-    assert!(result.passed.is_empty());
+    assert!(aggregate_failed(dir, "parity-docs", "parity doctests").is_err());
+    std::fs::write(dir.join("parity-docs.exit"), "1\n").unwrap();
+    assert!(aggregate_failed(dir, "parity-docs", "parity doctests").unwrap());
 }

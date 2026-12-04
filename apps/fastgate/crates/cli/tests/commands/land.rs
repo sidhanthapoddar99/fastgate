@@ -1,3 +1,5 @@
+mod configured;
+
 use serde_json::Value;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
@@ -9,6 +11,7 @@ struct Repo {
     _temp: tempfile::TempDir,
     main: PathBuf,
     home: PathBuf,
+    scratch: Option<tempfile::TempDir>,
 }
 
 impl Repo {
@@ -33,7 +36,14 @@ impl Repo {
             _temp: temp,
             main,
             home,
+            scratch: None,
         }
+    }
+
+    fn configured() -> Self {
+        let mut repo = Self::new(r#"test "$1" = gate"#);
+        repo.scratch = Some(tempfile::tempdir_in("/dev/shm").unwrap());
+        repo
     }
 
     fn branch(&self, name: &str, input: &str) -> PathBuf {
@@ -55,12 +65,17 @@ impl Repo {
             .chain(args.iter().copied())
             .chain(["--json"])
             .collect::<Vec<_>>();
-        let output = crate::common::fastgate(
-            &self.main,
-            &self.home,
-            &command,
-            &[("FASTGATE_POSTSUBMIT_WINDOW", "1ms")],
+        let homes = crate::common::fixture::tool_homes();
+        let mut env = vec![("FASTGATE_POSTSUBMIT_WINDOW", "1ms")];
+        env.extend(
+            homes
+                .iter()
+                .filter_map(|(key, value)| Some((*key, value.to_str()?))),
         );
+        if let Some(scratch) = &self.scratch {
+            env.push(("FG_TEST_RUNTIME", scratch.path().to_str().unwrap()));
+        }
+        let output = crate::common::fastgate(&self.main, &self.home, &command, &env);
         let doc = serde_json::from_slice(&output.stdout)
             .unwrap_or_else(|why| panic!("{why}: {output:?}"));
         (doc, output.status.code().unwrap())
@@ -304,12 +319,28 @@ fn pushable_tip_advances_only_after_passing_postsubmit() {
 
 fn land_and_check(repo: &Repo, branch: &str, input: &str, code: i32) -> Value {
     repo.branch(branch, input);
+    check_branch(repo, branch, code)
+}
+
+fn check_branch(repo: &Repo, branch: &str, code: i32) -> Value {
     let (landed, result) = repo.land(&[branch, "--wait"]);
     assert_eq!(result, 0, "{landed}");
     let id = landed["id"].as_str().unwrap();
     let (postsubmit, result) = repo.land(&["--wait-for", id, "--postsubmit"]);
-    assert_eq!(result, code, "{postsubmit}");
+    assert_eq!(
+        result,
+        code,
+        "{postsubmit}\n{}",
+        postsubmit_log(&postsubmit)
+    );
     postsubmit
+}
+
+fn postsubmit_log(result: &Value) -> String {
+    result["receipt"]["postsubmit"]["result"]["log"]
+        .as_str()
+        .and_then(|path| fs::read_to_string(path).ok())
+        .unwrap_or_default()
 }
 
 #[test]

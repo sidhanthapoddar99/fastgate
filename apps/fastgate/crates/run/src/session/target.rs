@@ -214,10 +214,11 @@ pub(super) fn run(
         None => (req.case_key)(raw),
     };
     let outcome = outcome(&pass);
-    let has_doctests = pass.verdict.cases.iter().any(|case| {
-        let id = &case.result.id.0;
-        id.starts_with(crate::cargo_test::AUTOMATIC_DOCTEST_PREFIX) || id.contains("::doctest ")
-    });
+    let has_doctests = pass
+        .verdict
+        .cases
+        .iter()
+        .any(|case| case.result.id.is_doctest());
     let verdict = mask::shown(pass.verdict, &|s| launcher.redact(s), &key);
     let peak_bytes = pass.peak_bytes;
     let report = TargetReport {

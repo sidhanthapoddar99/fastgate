@@ -10,12 +10,6 @@ mod files;
 pub(super) use files::oracle;
 use files::{json, text};
 
-const AGGREGATE_SUITES: [(&str, &str); 3] = [
-    ("workspace-docs", "workspace doctests"),
-    ("wrappers", "gate-queue wrapper fixtures"),
-    ("parity-docs", "parity doctests"),
-];
-
 #[derive(Serialize)]
 pub(super) struct RequestCase<'a> {
     #[serde(flatten)]
@@ -33,7 +27,7 @@ impl<'a> RequestCase<'a> {
 }
 
 fn check_id(id: &FailureId) -> Result<()> {
-    if id.binary.is_empty()
+    if (id.binary.is_empty() && !matches!(id.suite, Suite::Target(_)))
         || id.binary.chars().any(char::is_whitespace)
         || id.case.trim().is_empty()
         || id.case.chars().any(char::is_control)
@@ -65,17 +59,7 @@ pub(super) fn reconcile_exit(exit: Option<i32>, result: &CheckResult) -> Result<
     Ok(())
 }
 
-pub(super) fn full_rust(dir: &Path) -> Result<CheckResult> {
-    let mut result = complete(suites(dir, None))?;
-    for (name, label) in AGGREGATE_SUITES {
-        if aggregate_failed(dir, name, label)? {
-            result.aggregate_failures.push(label);
-        }
-    }
-    Ok(result.judge())
-}
-
-fn aggregate_failed(dir: &Path, name: &str, label: &str) -> Result<bool> {
+pub(super) fn aggregate_failed(dir: &Path, name: &str, label: &str) -> Result<bool> {
     let file = dir.join(format!("{name}.exit"));
     match text(&file)?.as_deref().map(str::trim) {
         Some("0") => Ok(false),
@@ -86,8 +70,8 @@ fn aggregate_failed(dir: &Path, name: &str, label: &str) -> Result<bool> {
     }
 }
 
-fn full_suite(dir: &Path, suite: Suite) -> Result<CheckResult> {
-    let cases = read_junit(dir, suite)?;
+pub(super) fn full_suite(dir: &Path, suite: Suite) -> Result<CheckResult> {
+    let cases = read_junit(dir, suite.clone())?;
     if cases.passed.is_empty() && cases.failures.is_empty() {
         return Err(fault(format!(
             "postsubmit suite {} ran no case",
@@ -98,50 +82,11 @@ fn full_suite(dir: &Path, suite: Suite) -> Result<CheckResult> {
     Ok(cases)
 }
 
-pub(super) fn partial_rust(dir: &Path, only: Option<&BTreeSet<FailureId>>) -> CheckResult {
-    let mut result = CheckResult::empty();
-    for cases in suites(dir, only).flatten() {
-        result.merge(cases);
-    }
-    if only.is_none() {
-        result
-            .aggregate_failures
-            .extend(AGGREGATE_SUITES.into_iter().filter_map(|(name, label)| {
-                matches!(aggregate_failed(dir, name, label), Ok(true)).then_some(label)
-            }));
-    }
-    result
-}
-
-pub(super) fn replay_rust(dir: &Path, wanted: &BTreeSet<FailureId>) -> Result<CheckResult> {
-    complete(suites(dir, Some(wanted)))
-}
-
-fn complete(results: impl Iterator<Item = Result<CheckResult>>) -> Result<CheckResult> {
-    let mut result = CheckResult::empty();
-    for cases in results {
-        result.merge(cases?);
-    }
-    Ok(result.judge())
-}
-
-fn suites<'a>(
-    dir: &'a Path,
-    only: Option<&'a BTreeSet<FailureId>>,
-) -> impl Iterator<Item = Result<CheckResult>> + 'a {
-    [Suite::Cli, Suite::Parity]
-        .into_iter()
-        .filter_map(move |suite| match only {
-            None => Some(full_suite(dir, suite)),
-            Some(ids) => {
-                let expected: BTreeSet<_> =
-                    ids.iter().filter(|id| id.suite == suite).cloned().collect();
-                (!expected.is_empty()).then(|| replay_suite(dir, suite, &expected))
-            }
-        })
-}
-
-fn replay_suite(dir: &Path, suite: Suite, expected: &BTreeSet<FailureId>) -> Result<CheckResult> {
+pub(super) fn replay_suite(
+    dir: &Path,
+    suite: Suite,
+    expected: &BTreeSet<FailureId>,
+) -> Result<CheckResult> {
     let path = dir.join(format!("{}.selected.json", suite.name()));
     let listed: Vec<FailureId> = json(&path)?;
     let mut present = BTreeSet::new();
@@ -155,7 +100,7 @@ fn replay_suite(dir: &Path, suite: Suite, expected: &BTreeSet<FailureId>) -> Res
     let mut cases = if present.is_empty() {
         CheckResult::empty()
     } else {
-        read_junit(dir, suite)?
+        read_junit(dir, suite.clone())?
     };
     if !cases.passed.union(&cases.failures).eq(present.iter()) {
         return Err(fault(
@@ -180,7 +125,7 @@ fn read_junit(dir: &Path, suite: Suite) -> Result<CheckResult> {
             .group()
             .ok_or_else(|| fault("a postsubmit case has no binary ID"))?;
         let id = FailureId {
-            suite,
+            suite: suite.clone(),
             binary: binary.to_owned(),
             case: row.id.name().to_owned(),
         };
@@ -224,7 +169,7 @@ struct FixtureCase {
 
 #[derive(Clone, Copy, Deserialize)]
 #[serde(rename_all = "kebab-case")]
-enum CaseOutcome {
+pub(super) enum CaseOutcome {
     Passed,
     Failed,
     Absent,
@@ -269,7 +214,7 @@ pub(super) fn fixture_report(
 }
 
 impl CheckResult {
-    fn empty() -> Self {
+    pub(super) fn empty() -> Self {
         Self {
             verdict: PostsubmitVerdict::CouldNotRun,
             failures: BTreeSet::new(),
@@ -279,7 +224,7 @@ impl CheckResult {
         }
     }
 
-    fn add(&mut self, id: FailureId, outcome: CaseOutcome) -> Result<()> {
+    pub(super) fn add(&mut self, id: FailureId, outcome: CaseOutcome) -> Result<()> {
         check_id(&id)?;
         if self.failures.contains(&id) || self.passed.contains(&id) || self.absent.contains(&id) {
             return Err(fault(format!(
@@ -295,7 +240,7 @@ impl CheckResult {
         Ok(())
     }
 
-    fn merge(&mut self, other: Self) {
+    pub(super) fn merge(&mut self, other: Self) {
         self.passed.extend(other.passed);
         self.failures.extend(other.failures);
         self.absent.extend(other.absent);

@@ -248,26 +248,36 @@ pub fn command(dir: &Path, home: &Path) -> (Command, tempfile::TempDir) {
             cmd.env_remove(&k);
         }
     }
-    if let Some(user_home) = std::env::home_dir() {
-        let mise_data = std::env::var_os("XDG_DATA_HOME")
-            .map_or_else(|| user_home.join(".local/share"), PathBuf::from)
-            .join("mise");
-        for (key, default) in [
-            ("CARGO_HOME", user_home.join(".cargo")),
-            ("RUSTUP_HOME", user_home.join(".rustup")),
-            ("MISE_DATA_DIR", mise_data),
-        ] {
-            if std::env::var_os(key).is_none() {
-                cmd.env(key, default);
-            }
-        }
-    }
+    cmd.envs(tool_homes());
     cmd.env("HOME", home)
         .env("FASTGATE_HOME", home)
         .env("FASTGATE_PRIVATE_QUEUE", runtime.path())
         .env("FG_TEST_RUNTIME", super::scratch_runtime(runtime.path()));
     super::fixture_admission(&mut cmd);
     (cmd, runtime)
+}
+
+/// Use installed tools when the fixture changes HOME.
+pub fn tool_homes() -> Vec<(&'static str, std::ffi::OsString)> {
+    let Some(home) = std::env::home_dir() else {
+        return Vec::new();
+    };
+    let mise_data = std::env::var_os("XDG_DATA_HOME")
+        .map_or_else(|| home.join(".local/share"), PathBuf::from)
+        .join("mise");
+    [
+        ("CARGO_HOME", home.join(".cargo")),
+        ("RUSTUP_HOME", home.join(".rustup")),
+        ("MISE_DATA_DIR", mise_data),
+    ]
+    .into_iter()
+    .map(|(key, default)| {
+        (
+            key,
+            std::env::var_os(key).unwrap_or_else(|| default.into_os_string()),
+        )
+    })
+    .collect()
 }
 
 /// A `PATH` whose `cargo` runs `body` first, with the real cargo as `$real` and Cargo's own
