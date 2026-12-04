@@ -106,7 +106,7 @@ impl TempUsage {
     }
 
     pub(crate) fn complete_peaks(&self) -> Option<TempLimits> {
-        // Learned caps need complete usage. The receipt may contain only a lower bound.
+        // Admission history needs complete usage. The receipt may contain only a lower bound.
         (!self.has_unmeasured_root()).then_some(TempLimits {
             tmpdir: self.tmpdir_peak_bytes,
             scratch: self.scratch_peak_bytes,

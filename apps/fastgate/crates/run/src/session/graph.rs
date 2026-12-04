@@ -52,7 +52,6 @@ enum Phase<H> {
 enum Move<H> {
     Submit(H),
     SubmitFailed,
-    Retry(H),
     Observe(H, Observation),
 }
 
@@ -62,7 +61,6 @@ impl<H: Eq> Phase<H> {
         let next = match (&*self, event) {
             (Self::Pending, Move::Submit(handle)) => Self::Submitted(handle),
             (Self::Pending, Move::SubmitFailed) => Self::Finished(Completion::Unjudged),
-            (Self::Submitted(owned), Move::Retry(handle)) if *owned == handle => Self::Pending,
             (Self::Submitted(owned), Move::Observe(handle, CaseFailed)) if *owned == handle => {
                 Self::CaseFailed(handle)
             }
@@ -325,15 +323,6 @@ impl<H: Eq> Graph<H> {
         node.phase.advance(Move::SubmitFailed)?;
         self.stop(id, StopReason::CouldNotRun);
         Ok(())
-    }
-
-    /// After exact retirement, admit a new attempt with a new handle through normal publication.
-    pub fn retry_retired(&mut self, id: &JobId, handle: H) -> Result<(), EventError> {
-        if !matches!(self.admission, Admission::Open) {
-            return Err(EventError::UnexpectedEvent);
-        }
-        let node = self.jobs.get_mut(id).ok_or(EventError::UnknownJob)?;
-        node.phase.advance(Move::Retry(handle))
     }
 
     /// A verified cached pass can complete a ready node without a queue ticket.

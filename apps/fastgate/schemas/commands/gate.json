@@ -13,8 +13,7 @@
         "base_ref": { "type": ["string", "null"] },
         "base": { "type": ["string", "null"] },
         "root": { "type": ["string", "null"] },
-        "lease": { "type": ["string", "null"], "description": "The latest admitted lane lease, or null before a lane can start." },
-        "cross_checkout_credits": { "type": "integer", "minimum": 0, "description": "Reserved compatibility field. Always zero." },
+        "lease": { "type": ["string", "null"], "description": "The gate's admitted machine lease, or null before admission." },
         "rungs": {
           "type": "array",
           "minItems": 4,

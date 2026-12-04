@@ -24,9 +24,7 @@ pub(super) fn request(project: &Project, m: &ArgMatches) -> Result<Request, Fail
         project: project.id.clone(),
         worktree: project.root.clone(),
         target,
-        class: if m.get_flag("speculative") {
-            Class::Speculative
-        } else if m.get_flag("edit") {
+        class: if m.get_flag("edit") {
             Class::Edit
         } else {
             Class::Suite
@@ -43,6 +41,7 @@ pub(super) fn request(project: &Project, m: &ArgMatches) -> Result<Request, Fail
         },
         cap: project.cap,
         expected_ms: None,
+        memory_estimate: None,
         checkout_cap: project.checkout_cap,
     })
 }

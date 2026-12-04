@@ -1,6 +1,5 @@
 //! A job's grant remains attached to its exact registration until verified retirement.
 
-use super::output::OutputCommit;
 use crate::model::{Grant, Registration, RunId, boot_ms};
 use crate::{Ended, Finished, Lease};
 use serde::{Deserialize, Serialize};
@@ -27,7 +26,6 @@ pub enum Phase {
     Admitted { lease: OwnedGrant, handoff: Handoff },
     Running(OwnedGrant),
     Done(Verdict),
-    Published(Box<OutputCommit>),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -100,7 +98,6 @@ pub enum Move<'a> {
     Close(String),
     Recover(&'a Registration, Recovery),
     Complete(&'a Registration, Verdict, &'a Finished),
-    Publish(Box<OutputCommit>, &'a Finished),
     NoLaunch(&'a Registration, String),
     RetireUnstarted(&'a Registration, &'a str, String),
 }
@@ -153,11 +150,7 @@ impl Job {
     pub(crate) fn owned_grant(&self) -> Option<&OwnedGrant> {
         match &self.phase {
             Phase::Admitted { lease, .. } | Phase::Running(lease) => Some(lease),
-            Phase::Blocked
-            | Phase::Waiting
-            | Phase::Publishing(_)
-            | Phase::Done(_)
-            | Phase::Published(_) => None,
+            Phase::Blocked | Phase::Waiting | Phase::Publishing(_) | Phase::Done(_) => None,
         }
     }
 
@@ -185,7 +178,6 @@ impl Job {
     pub fn result(&self) -> Option<&Verdict> {
         match &self.phase {
             Phase::Done(result) => Some(result),
-            Phase::Published(_) => Some(&Verdict::Pass),
             _ => None,
         }
     }
@@ -207,7 +199,6 @@ impl Job {
             Move::Complete(registration, report, proof) => {
                 self.complete(registration, &report, proof)
             }
-            Move::Publish(output, proof) => self.publish(output, proof),
             Move::NoLaunch(registration, why) => self.no_launch(registration, None, why),
             Move::RetireUnstarted(registration, receipt, why) => {
                 self.no_launch(registration, Some(receipt), why)
@@ -340,17 +331,6 @@ impl Job {
             _ => false,
         };
         (lease.registration == *registration && exact).then_some(Phase::Done(Verdict::NotRun(why)))
-    }
-
-    fn publish(&self, output: Box<OutputCommit>, proof: &Finished) -> Option<Phase> {
-        let Phase::Running(grant) = &self.phase else {
-            return None;
-        };
-        (grant.registration == output.producer
-            && output.id.producer() == &self.id
-            && output.id.invocation() == &self.invocation
-            && judge(&Verdict::Pass, proof) == Verdict::Pass)
-            .then_some(Phase::Published(output))
     }
 
     fn complete(

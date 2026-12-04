@@ -9,7 +9,7 @@ use super::attributes::{self, Facts};
 use crate::finding::lexical;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
-use tree_sitter::{Node, Parser};
+use syn::{Item, ItemMod, ext::IdentExt};
 
 const MAX_SOURCE: usize = 8 * 1024 * 1024;
 const MAX_FILES: usize = 100_000;
@@ -43,12 +43,7 @@ pub(super) fn checked(
     loaded: &BTreeSet<PathBuf>,
     facts: &Facts<'_>,
 ) -> BTreeSet<PathBuf> {
-    let mut parser = Parser::new();
-    let (Ok(()), Some(dir), Ok(real_root)) = (
-        parser.set_language(&tree_sitter_rust::LANGUAGE.into()),
-        crate_root.parent(),
-        root.canonicalize(),
-    ) else {
+    let (Some(dir), Ok(real_root)) = (crate_root.parent(), root.canonicalize()) else {
         return BTreeSet::new();
     };
     let mut walk = Walk {
@@ -66,7 +61,7 @@ pub(super) fn checked(
         }
         let key = (lexical(&file), lexical(&scope.dir), scope.pending.clone());
         if seen.insert(key) {
-            walk.file(&mut parser, &file, &scope);
+            walk.file(&file, &scope);
         }
     }
     walk.credited
@@ -83,24 +78,26 @@ struct Walk<'a> {
 
 impl Walk<'_> {
     /// Reads a module file by the path rustc used, then credits it and queues its children.
-    fn file(&mut self, parser: &mut Parser, file: &Path, scope: &Scope) {
+    fn file(&mut self, file: &Path, scope: &Scope) {
         if !self.loaded.contains(&lexical(file)) || fastgate_process::forbidden(file) {
             return;
         }
         let Ok(Some(text)) = fastgate_home::regular::read(file, MAX_SOURCE) else {
             return;
         };
-        let Some(tree) = parser.parse(&text, None) else {
+        let Ok(text) = std::str::from_utf8(&text) else {
             return;
         };
-        let body = tree.root_node();
-        if body.has_error() || !attributes::compiles(body, &text, self.facts) {
+        let Ok(body) = syn::parse_file(text) else {
+            return;
+        };
+        if !attributes::compiles(&body.attrs, self.facts) {
             return;
         }
         if let Some(local) = self.local(file) {
             self.credited.insert(local);
         }
-        self.items(body, &text, scope);
+        self.items(&body.items, scope);
     }
 
     /// The checkout-relative name of a Rust file, when that name reaches the file rustc read.
@@ -115,42 +112,27 @@ impl Walk<'_> {
     }
 
     /// Follows the module declarations directly in `body`, a file or an inline module.
-    fn items(&mut self, body: Node<'_>, text: &[u8], scope: &Scope) {
-        let mut cursor = body.walk();
-        let mut outer = Vec::new();
-        for item in body.named_children(&mut cursor) {
-            match item.kind() {
-                "attribute_item" => {
-                    outer.push(item);
-                    continue;
-                }
-                "line_comment" | "block_comment" | "inner_attribute_item" => continue,
-                "mod_item" => self.module(item, &outer, text, scope),
-                _ => {}
+    fn items(&mut self, items: &[Item], scope: &Scope) {
+        for item in items {
+            if let Item::Mod(module) = item {
+                self.module(module, scope);
             }
-            outer.clear();
         }
     }
 
-    fn module(&mut self, item: Node<'_>, outer: &[Node<'_>], text: &[u8], scope: &Scope) {
-        let Some(path) = attributes::loads(outer, text, self.facts) else {
+    fn module(&mut self, item: &ItemMod, scope: &Scope) {
+        let Some(path) = attributes::loads(&item.attrs, self.facts) else {
             return;
         };
-        let Some(name) = item
-            .child_by_field_name("name")
-            .and_then(|name| name.utf8_text(text).ok())
-        else {
-            return;
-        };
-        let name = name.strip_prefix("r#").unwrap_or(name);
-        if let Some(body) = item.child_by_field_name("body") {
+        let name = item.ident.unraw().to_string();
+        if let Some((_, body)) = &item.content {
             // An inline module's `#[path]` names a folder beside the declaring file.
             let dir = match path {
                 Some(path) => scope.dir.join(path),
                 None => scope.children().join(name),
             };
-            if attributes::compiles(body, text, self.facts) {
-                self.items(body, text, &Scope::owned(dir));
+            if attributes::compiles(&item.attrs, self.facts) {
+                self.items(body, &Scope::owned(dir));
             }
             return;
         }
@@ -161,7 +143,7 @@ impl Walk<'_> {
                 file.parent()
                     .map(|dir| (file.clone(), Scope::owned(dir.to_owned())))
             }
-            None => self.default_file(scope, name),
+            None => self.default_file(scope, &name),
         };
         self.pending.extend(next);
     }

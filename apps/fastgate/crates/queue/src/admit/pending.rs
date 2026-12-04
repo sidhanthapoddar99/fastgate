@@ -44,8 +44,7 @@ struct ReclaimPass {
 
 impl Pending {
     fn cgroup_wait(&mut self, cause: &Reason, pass: &mut ReclaimPass) -> Result<(String, bool)> {
-        let may_reclaim =
-            self.ticket.who.class != model::Class::Speculative && !pass.replanned_cgroup;
+        let may_reclaim = !pass.replanned_cgroup;
         if may_reclaim && matches!(cause, Reason::Cgroup { .. }) {
             self.file.touch()?;
         }
@@ -90,7 +89,7 @@ impl Queue {
         waiting_for: WaitFor<'_>,
         waiting: &mut dyn FnMut(&Verdict),
     ) -> fastgate_diag::Result<Lease> {
-        let mut pending = self.publish(req, parent, waiting_for, Default::default())?;
+        let mut pending = self.publish(req, parent, waiting_for)?;
         loop {
             match self.attempt(&mut pending, waiting_for)? {
                 Step::Granted(lease) => return Ok(*lease),
@@ -104,22 +103,12 @@ impl Queue {
 
     pub(super) fn publish(
         &self,
-        mut req: Request,
+        req: Request,
         parent: Option<Registration>,
         waiting_for: WaitFor<'_>,
-        outputs: crate::jobs::output::OutputBindings,
     ) -> Result<Pending> {
         let started = Instant::now();
         waiting_for.check(&req.run)?;
-        // A verified child is part of the same speculative tree, never its competitor.
-        if self
-            .parent
-            .as_ref()
-            .is_some_and(|parent| parent.speculative)
-        {
-            req.class = model::Class::Speculative;
-        }
-        let _foreground = self.fence_request(&req, parent.as_ref())?;
         let deadline = waiting_for.mode().deadline();
         if parent.is_none() {
             self.check_child_request(&req)?;
@@ -128,18 +117,8 @@ impl Queue {
             Some(_) => None,
             None => crate::bounded_io::within(deadline, || self.choose_slice(&req.run))?,
         };
-        if req.class == model::Class::Speculative && parent.is_none() && slice.is_none() {
-            return Err(super::speculative::refuse(
-                &req.run,
-                "an owned scope is unavailable",
-            ));
-        }
         let mut own = crate::bounded_io::within(deadline, || self.ticket(req, slice.as_ref()))?;
-        if own.who.class == model::Class::Speculative {
-            own.needs.push(model::SPECULATIVE_GRANT.to_owned());
-        }
         own.parent = parent;
-        own.output_bindings = outputs;
         if !own.ask.claims_only() {
             let mode = if self.application != super::Application::Explicit
                 || waiting_for.job().is_some()
@@ -165,9 +144,7 @@ impl Queue {
             }
         }
         let disk_reader = crate::disk::ProbeReader::default();
-        if own.who.class != model::Class::Speculative
-            && let Some(policy) = &own.disk
-        {
+        if let Some(policy) = &own.disk {
             crate::bounded_io::within(deadline, || policy.reclaim(&self.store, &disk_reader));
         }
         let run = own.run.clone();
@@ -275,28 +252,20 @@ impl Queue {
             )
         };
         let mut disk = observe();
-        if pending.ticket.who.class != model::Class::Speculative
-            && let Some(policy) = pending.ticket.disk.as_ref()
+        if let Some(policy) = pending.ticket.disk.as_ref()
             && pending
                 .last_disk_sweep
                 .get()
                 .is_none_or(|time| time.elapsed() >= Duration::from_secs(30))
         {
-            let goals = disk.incremental_goals(
-                policy,
-                &outside.disk_reserves,
-                self.limits.sweep_all_incremental,
-            );
+            let goals = disk.incremental_goals(policy, self.limits.sweep_all_incremental);
             if !goals.is_empty() {
                 pending.last_disk_sweep.set(Some(Instant::now()));
                 self.sweep_for_disk(pending, goals);
                 disk = observe();
             }
         }
-        Ok((
-            disk,
-            !outside.retiring.is_empty() || outside.output_recovery_due,
-        ))
+        Ok((disk, !outside.retiring.is_empty()))
     }
 
     fn sweep_for_disk(
@@ -371,9 +340,6 @@ impl Queue {
                         Planned::Grant(current) if current != offer => continue,
                         Planned::Grant(_) => {}
                     }
-                    if !self.store.matches_staged_grant(&prepared)? {
-                        continue;
-                    }
                     waiting_for.check(&run)?;
                     let committed = self.store.install_grant(&a, prepared)?;
                     pending.file.remove();
@@ -411,9 +377,7 @@ impl Queue {
         if replan {
             return Ok(None);
         }
-        let short = if pending.ticket.who.class != model::Class::Speculative
-            && pending.ticket.allocation_parent().is_none()
-        {
+        let short = if pending.ticket.allocation_parent().is_none() {
             cache_shortfall(&reason)
         } else {
             0
@@ -458,18 +422,9 @@ impl Queue {
         }
         let (scan, plan) = self.plan_with(a, t, disk)?;
         if scan.cancels.contains(&t.run) {
-            let preempted = t.who.class == model::Class::Speculative
-                && self.store.foreground_preempted(&t.registration())?;
             if waiting_for.job().is_none() {
                 pending.file.remove();
                 self.store.clear_cancel(&t.run)?;
-            }
-            if preempted {
-                return Err(Diagnostic::error(
-                    &code::FOREGROUND_PREEMPTED,
-                    format!("foreground work preempted run {} before admission", t.run),
-                )
-                .into());
             }
             return Err(cancelled(&t.run));
         }

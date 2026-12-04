@@ -49,7 +49,9 @@ pub struct Budget {
     pub reserve_memory: u64,
     /// No run starts while available memory is below this.
     pub floor: u64,
+    /// Always zero in current reports. Kept for existing TUI readers.
     pub lane_threads: u32,
+    /// Always zero in current reports. Kept for existing TUI readers.
     pub lane_memory: u64,
 }
 

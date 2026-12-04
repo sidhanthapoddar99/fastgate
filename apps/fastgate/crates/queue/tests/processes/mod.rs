@@ -100,7 +100,7 @@ fn a_killed_holder_frees_its_lease() {
     let mut holder = spawn(dir.path(), Mode::Hold, "h", "p", Class::Suite, 6);
     await_file(dir.path(), "started-h");
     let d = q
-        .admit(request("a", "q", Class::Suite, 1), Wait::No, &mut |_| {})
+        .admit(request("a", "q", Class::Suite, 3), Wait::No, &mut |_| {})
         .expect_err("the suite room is full");
     assert_eq!(d.code.id, code::WOULD_WAIT.id);
     kill9(&mut holder);
@@ -125,7 +125,7 @@ fn a_lease_lasts_until_its_last_descendant_exits() {
     );
     assert_eq!(q.store.tree(&id("h")).expect("tree"), TreeState::Running);
     let d = q
-        .admit(request("a", "q", Class::Suite, 1), Wait::No, &mut |_| {})
+        .admit(request("a", "q", Class::Suite, 3), Wait::No, &mut |_| {})
         .expect_err("its child still holds the lease");
     assert_eq!(d.code.id, code::WOULD_WAIT.id);
     proof.kill_payload();
@@ -382,7 +382,7 @@ fn a_run_lives_while_its_slice_holds_a_process_that_closed_the_lease() {
         "no process holds the lease, but the run's slice still holds one"
     );
     let d = q
-        .admit(request("a", "q", Class::Suite, 1), Wait::No, &mut |_| {})
+        .admit(request("a", "q", Class::Suite, 3), Wait::No, &mut |_| {})
         .expect_err("the run still holds its share");
     assert_eq!(d.code.id, code::WOULD_WAIT.id);
     let killed = std::process::Command::new("kill")

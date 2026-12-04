@@ -13,7 +13,6 @@ fn the_command_never_starts_when_json_log_duplication_fails() {
             memory_floor: Amount::Count(1),
             disk_floor: Amount::Count(0),
             sweep_all_incremental: false,
-            edit_lane: 0,
             starve_after: std::time::Duration::from_secs(600),
         },
     );
@@ -39,6 +38,7 @@ fn the_command_never_starts_when_json_log_duplication_fails() {
                 },
                 cap: Default::default(),
                 expected_ms: None,
+                memory_estimate: None,
                 checkout_cap: Default::default(),
             },
             Wait::No,

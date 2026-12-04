@@ -1,13 +1,11 @@
 //! Pin home directories so enumeration and deletion never traverse a link or a mount.
 
 use fastgate_home::flock::FileLock;
-use rustix::fd::{AsFd, AsRawFd, OwnedFd};
-use rustix::fs::{
-    self, AtFlags, CWD, Dir, FileType, FlockOperation, Mode, OFlags, ResolveFlags, Stat,
-};
+use rustix::fd::{AsFd, AsRawFd};
+use rustix::fs::{self, AtFlags, CWD, Dir, FileType, Mode, OFlags, ResolveFlags, Stat};
 use rustix::io::Errno;
 use std::ffi::{CStr, CString};
-use std::fs::File;
+use std::fs::{File, TryLockError};
 use std::io;
 use std::path::{Path, PathBuf};
 
@@ -19,14 +17,22 @@ const INSIDE: ResolveFlags = ResolveFlags::BENEATH
     .union(ResolveFlags::NO_XDEV);
 
 #[derive(Debug)]
-pub(super) struct Folder(OwnedFd);
+pub(super) struct Folder(File);
 
-pub(super) struct FolderLock<'a>(&'a Folder);
+#[derive(Clone, Copy)]
+pub(crate) enum LockMode {
+    Shared,
+    Exclusive,
+    TryShared,
+    TryExclusive,
+}
+
+pub(super) struct FolderLock<'a>(&'a File);
 
 impl Drop for FolderLock<'_> {
     fn drop(&mut self) {
         // A child can inherit the open file description before close-on-exec takes effect.
-        let _ = fs::flock(self.0, FlockOperation::Unlock);
+        let _ = self.0.unlock();
     }
 }
 
@@ -45,7 +51,7 @@ impl Folder {
             Mode::empty(),
             ResolveFlags::NO_SYMLINKS,
         ) {
-            Ok(fd) => Ok(Some(Self(fd))),
+            Ok(fd) => Ok(Some(Self(File::from(fd)))),
             Err(Errno::NOENT) => Ok(None),
             Err(error) => Err(error.into()),
         }
@@ -53,7 +59,7 @@ impl Folder {
 
     pub(super) fn child(&self, name: impl rustix::path::Arg) -> io::Result<Option<Self>> {
         match fs::openat2(self, name, DIRECTORY, Mode::empty(), INSIDE) {
-            Ok(fd) => Ok(Some(Self(fd))),
+            Ok(fd) => Ok(Some(Self(File::from(fd)))),
             Err(Errno::NOENT) => Ok(None),
             Err(error) => Err(error.into()),
         }
@@ -72,29 +78,35 @@ impl Folder {
         }
     }
 
-    pub(super) fn lock(&self, mode: FlockOperation) -> io::Result<bool> {
-        match fs::flock(self, mode) {
+    pub(super) fn lock(&self, mode: LockMode) -> io::Result<bool> {
+        let result = match mode {
+            LockMode::Shared => self.0.lock_shared().map_err(TryLockError::Error),
+            LockMode::Exclusive => self.0.lock().map_err(TryLockError::Error),
+            LockMode::TryShared => self.0.try_lock_shared(),
+            LockMode::TryExclusive => self.0.try_lock(),
+        };
+        match result {
             Ok(()) => Ok(true),
-            Err(Errno::WOULDBLOCK) => Ok(false),
-            Err(error) => Err(error.into()),
+            Err(TryLockError::WouldBlock) => Ok(false),
+            Err(TryLockError::Error(error)) => Err(error),
         }
     }
 
     pub(super) fn exclusive(&self) -> io::Result<FolderLock<'_>> {
-        self.lock_guard(FlockOperation::LockExclusive)?
+        self.lock_guard(LockMode::Exclusive)?
             .ok_or_else(|| io::ErrorKind::WouldBlock.into())
     }
 
-    pub(super) fn lock_guard(&self, mode: FlockOperation) -> io::Result<Option<FolderLock<'_>>> {
+    pub(super) fn lock_guard(&self, mode: LockMode) -> io::Result<Option<FolderLock<'_>>> {
         if self.lock(mode)? {
-            Ok(Some(FolderLock(self)))
+            Ok(Some(FolderLock(&self.0)))
         } else {
             Ok(None)
         }
     }
 
     pub(super) fn locked(self) -> FileLock {
-        FileLock::from_locked(File::from(self.0))
+        FileLock::from_locked(self.0)
     }
 
     pub(super) fn path(&self) -> PathBuf {
@@ -176,11 +188,7 @@ mod tests {
 
         let guard = folder.exclusive().unwrap();
         let inherited = folder.as_fd().try_clone_to_owned().unwrap();
-        let try_lock = || {
-            contender
-                .lock_guard(FlockOperation::NonBlockingLockExclusive)
-                .unwrap()
-        };
+        let try_lock = || contender.lock_guard(LockMode::TryExclusive).unwrap();
         assert!(try_lock().is_none());
         drop(guard);
         drop(folder);

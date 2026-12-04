@@ -450,7 +450,7 @@
         },
         "class": {
           "type": "string",
-          "description": "The queue class, including speculative background pre-gating."
+          "description": "The queue class."
         },
         "priority": {
           "type": "string"
@@ -567,7 +567,7 @@
         },
         "class": {
           "type": "string",
-          "description": "The queue class, including speculative background pre-gating."
+          "description": "The queue class."
         },
         "priority": {
           "type": "string"
@@ -1415,7 +1415,7 @@
                   "read_at_ms": {"$ref": "#/$defs/count"},
                   "suggestions": {"type": "array", "items": {"$ref": "envelope.json#/$defs/insight"}},
                   "pregate": {
-                    "description": "Cumulative pre-gating measurements. CPU excludes runs for which the value was unavailable.",
+                    "description": "Historical pre-gate measurements in a saved status document.",
                     "type": "object",
                     "additionalProperties": false,
                     "required": ["runs", "cpu_usec", "unmeasured_runs", "foreground_hits"],
@@ -1427,7 +1427,7 @@
                     }
                   },
                   "cross_checkout": {
-                    "description": "Cumulative cross-worktree credits observed by the optional pre-gate listener. Counts are partial because the listener can be off and notices can be dropped. Absence means no credits were observed.",
+                    "description": "Historical cross-worktree credits in a saved status document.",
                     "type": "object",
                     "additionalProperties": false,
                     "required": ["hits", "coverage"],

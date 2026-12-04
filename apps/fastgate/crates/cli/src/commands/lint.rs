@@ -26,7 +26,7 @@ pub const SPEC: Spec = Spec {
             run: "fastgate lint --changed no-such-ref",
             does: "Exit 2: the base does not name a commit",
         }],
-        related: &["plan", "lint-tests", "queue"],
+        related: &["plan", "queue"],
         exit_codes: native_check::EXITS,
         schema: Some(include_str!("../../../../schemas/commands/lint.json")),
         env: None,

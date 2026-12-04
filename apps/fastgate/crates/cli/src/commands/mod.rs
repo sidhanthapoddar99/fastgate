@@ -23,7 +23,6 @@ pub mod init;
 pub(crate) mod insights;
 pub mod last;
 pub mod lint;
-pub mod lint_tests;
 pub(crate) mod load_args;
 mod native_check;
 pub mod plan;
@@ -53,7 +52,6 @@ pub const ALL: &[&Spec] = &[
     &check::SPEC,
     &lint::SPEC,
     &typecheck::SPEC,
-    &lint_tests::SPEC,
     &init::SPEC,
     &config::SPEC,
     &doctor::SPEC,

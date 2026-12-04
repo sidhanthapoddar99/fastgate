@@ -5,7 +5,6 @@ mod disk;
 #[cfg(test)]
 mod eviction_tests;
 mod journal;
-pub mod prune;
 mod reclaim;
 pub mod seed;
 pub mod sweep;
@@ -13,14 +12,12 @@ mod tree;
 
 pub use budget::Budget;
 pub(crate) use reclaim::idle_for_admission;
-pub(crate) use tree::clear as clear_owned_output;
 
 use crate::Lease;
 use crate::bounded_io::{self, MonotonicDeadline};
 use crate::model::{Registration, boot_ms, now_ms};
 use crate::store::{Admission, Liveness, Store};
 use fastgate_home::ProjectId;
-use rustix::fs::FlockOperation;
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::io;
@@ -108,8 +105,7 @@ impl Cache {
             retained,
             peak,
         });
-        disk::save(bucket, &entry)?;
-        prune::remember(bucket, &self.dir)
+        disk::save(bucket, &entry)
     }
 }
 
@@ -638,7 +634,7 @@ mod tests {
     }
 
     #[test]
-    fn eviction_and_prune_refuse_a_nested_mount_before_removing_artifacts() {
+    fn eviction_refuses_a_nested_mount_before_removing_artifacts() {
         let temp = fixture_tmpfs();
         let store = Store::at(&temp.path().join("queue")).expect("queue");
         let cache = claim(&store, 1 << 20, 1 << 19, temp.path(), None).expect("cache");
@@ -676,15 +672,9 @@ mod tests {
                 error.raw_os_error(),
                 Some(rustix::io::Errno::XDEV.raw_os_error())
             );
-            let result = prune::run(Some(&store)).expect("report the kept cache");
-            assert_eq!(result.removed_sessions, 0);
-            assert_eq!(result.kept.len(), 1);
         });
         assert!(previous.join("dep-graph.bin").is_file());
         assert!(mount.join("dep-graph.bin").is_file());
-        let result = prune::run(Some(&store)).expect("prune when the boundary is gone");
-        assert_eq!(result.removed_sessions, 1, "{result:?}");
-        assert!(!previous.exists());
     }
 
     #[test]

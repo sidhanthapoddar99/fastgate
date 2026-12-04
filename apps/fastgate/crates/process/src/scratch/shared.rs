@@ -3,7 +3,6 @@
 use super::place::{Replace, place, unnamed};
 use super::{BootId, RootLock, Scratch, cannot, lock_file, open_run, runtime_root};
 use super::{scratch_runtime, sweep_run};
-use nix::fcntl::{Flock, FlockArg};
 use std::fs::{File, OpenOptions};
 use std::io::{self, Read, Write};
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
@@ -12,6 +11,11 @@ use std::path::Path;
 const LOCK: &str = ".shared-outputs.lock";
 const OWNER: &str = ".shared-outputs.owner";
 
+/// Keeps ordinary shared prepare outputs leased until the target finishes.
+pub struct SharedOutputLock {
+    _lock: super::lock::ScratchLock,
+}
+
 enum Owner {
     Free,
     Run(String),
@@ -19,7 +23,7 @@ enum Owner {
 
 impl Scratch {
     /// Take the account lock and give its outputs to this run after retiring the previous owner.
-    pub fn lock_shared_outputs(&self) -> fastgate_diag::Result<Flock<File>> {
+    pub fn lock_shared_outputs(&self) -> fastgate_diag::Result<SharedOutputLock> {
         let root = scratch_runtime()
             .and_then(|runtime| runtime_root(&runtime))
             .map_err(cannot)?;
@@ -34,15 +38,12 @@ impl Scratch {
             .ok_or_else(|| cannot(io::Error::other("invalid shared output owner")))?;
         let file = lock_file(&root.join(LOCK)).map_err(cannot)?;
         verify(&file).map_err(cannot)?;
-        let guard = Flock::lock(file, FlockArg::LockExclusiveNonblock).map_err(|(_, error)| {
-            cannot(io::Error::other(format!(
-                "shared step outputs could not be locked: {error}"
-            )))
-        })?;
+        let lock =
+            super::lock::ScratchLock::take(file, super::lock::LockWait::Try).map_err(cannot)?;
         Owner::read(&root)
             .and_then(|owner| owner.transfer(&root, run))
             .map_err(cannot)?;
-        Ok(guard)
+        Ok(SharedOutputLock { _lock: lock })
     }
 }
 
@@ -132,41 +133,7 @@ fn verify(file: &File) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::scratch::place::confine::confined;
-    use landlock::AccessFs;
     use std::fs;
-
-    /// A policy that refuses reads under the root, as an outside confinement may, cannot strand a
-    /// temporary file of the owner record: the record is written into a file opened only for
-    /// writing.
-    #[test]
-    fn a_transfer_under_a_policy_that_refuses_reads_leaves_only_the_record() {
-        for handled in [AccessFs::ReadFile, AccessFs::WriteFile] {
-            let dir = tempfile::tempdir_in("/dev/shm").expect("scratch root");
-            let root = dir.path().to_path_buf();
-            let placed = confined(&root.clone(), handled.into(), move || {
-                Owner::Free.transfer(&root, "first")
-            });
-            let mut names: Vec<String> = fs::read_dir(dir.path())
-                .expect("root")
-                .map(|e| e.expect("entry").file_name().to_string_lossy().into_owned())
-                .collect();
-            names.sort();
-            let want: &[&str] = match placed {
-                Ok(()) => &[".shared-outputs.owner", ".sweep-lock"],
-                Err(_) => &[".sweep-lock"],
-            };
-            assert_eq!(names, want, "{handled:?}: {placed:?}");
-        }
-        let dir = tempfile::tempdir_in("/dev/shm").expect("scratch root");
-        let root = dir.path().to_path_buf();
-        confined(&root.clone(), AccessFs::ReadFile.into(), move || {
-            Owner::Free.transfer(&root, "first")
-        })
-        .expect("a policy that refuses reads leaves writing alone");
-        let record = fs::read_to_string(dir.path().join(OWNER)).expect("the record");
-        assert_eq!(record, "first");
-    }
 
     #[test]
     fn ownership_moves_only_after_the_previous_scratch_retires() {

@@ -5,8 +5,8 @@ queue on Linux. Projects configure their targets in `fastgate.toml`.
 
 The CLI is in active development. Use `fastgate --help` to list commands.
 Use `fastgate plan` to see which targets would run.
-Use `fastgate gate` to run lint and typecheck under one edit-lane grant, then
-test and check under one suite-lane grant. The default checks uncommitted changes.
+Use `fastgate gate` to run lint, typecheck, test and check in order under one
+machine lease. The default checks uncommitted changes.
 Pass `--delta <ref>` to
 check changes since a Git merge base, or `--all` for all default and affected
 targets. A failed rung stops the ladder. A rung that could not run leaves the
@@ -22,7 +22,6 @@ changed source that still exists. The rung exits 3 and names any uncovered file.
 - A command target runs the project's test command and checks its exit code or JUnit report. Go and C/C++ use this route.
 - `fastgate lint` runs Oxlint and Ruff for lint and Oxfmt for format checks. `fastgate typecheck` runs tsc, mypy and ty. Python projects opt in to ty with `runner = "ty"` and an exact `version` (for example, `"1.0.0"`). Use `root` and `paths` for the Python sources, `reads` or `follows` for Git selection, and `ty.toml` or `[tool.ty]` in `pyproject.toml` for native options.
 - This repository's `ctl gate lint` runs rustfmt and Clippy. Its typecheck rung runs `cargo check`.
-- `fastgate lint-tests` checks test code in Rust, Python, TypeScript and JavaScript.
 
 ## Features
 
@@ -68,8 +67,9 @@ changed source that still exists. The rung exits 3 and names any uncovered file.
 See the [program README](apps/fastgate/README.md) for the Cargo build and test commands.
 
 The built-in Rust runner uses Cargo to build test executables and libtest to list
-their cases. It starts each selected case in its own process, applies the case
-timeout, and retires descendants before recording a result. Cases that failed on their last run start
+their cases. A parallel pool starts a separate process group per case inside
+the target's allocation. A Linux subreaper retires descendants that leave
+the group. The runner applies the case timeout and records the result after cleanup. Cases that failed on their last run start
 first, followed by cases with the longest recorded p95 passing times. Configure `case-wrap = ["fastgate", "wrap-db"]`
 on a Rust target to run its native cases inside a database session.
 

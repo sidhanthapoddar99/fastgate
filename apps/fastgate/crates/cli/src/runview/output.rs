@@ -255,10 +255,7 @@ fn steps_and_left_out(s: &Shown<'_>) -> (Vec<Value>, Vec<Value>) {
         .steps
         .iter()
         .map(|st| {
-            let mut row = json!({"name": st.name, "passed": st.passed, "wall_ms": ms(st.wall), "log": st.log});
-            if st.mount_changed {
-                row["mount_changed"] = json!(true);
-            }
+            let row = json!({"name": st.name, "passed": st.passed, "wall_ms": ms(st.wall), "log": st.log});
             row
         })
         .collect();

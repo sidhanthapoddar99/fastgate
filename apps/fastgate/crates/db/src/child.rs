@@ -10,8 +10,7 @@
 
 use signal_hook::consts::{SIGHUP, SIGINT, SIGQUIT, SIGTERM};
 use signal_hook::iterator::SignalsInfo;
-use signal_hook::iterator::exfiltrator::WithOrigin;
-use signal_hook::low_level::siginfo::{Cause, Origin};
+use signal_hook::iterator::exfiltrator::WithRawSiginfo;
 use std::io;
 use std::process::{Command, ExitStatus};
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -50,7 +49,7 @@ impl Guard {
             before_child: None,
             forwarded: Vec::new(),
         }));
-        let mut signals = SignalsInfo::<WithOrigin>::new(HELD)?;
+        let mut signals = SignalsInfo::<WithRawSiginfo>::new(HELD)?;
         let shared = Arc::clone(&state);
         std::thread::spawn(move || {
             for origin in signals.forever() {
@@ -106,15 +105,15 @@ fn lock(state: &Mutex<State>) -> MutexGuard<'_, State> {
     state.lock().unwrap_or_else(|p| p.into_inner())
 }
 
-fn on_signal(state: &Mutex<State>, origin: &Origin) {
-    let sig = origin.signal;
+fn on_signal(state: &Mutex<State>, origin: &libc::siginfo_t) {
+    let sig = origin.si_signo;
     let mut st = lock(state);
     match st.phase {
         Phase::Setup => {
             st.before_child.get_or_insert(sig);
         }
         Phase::Child(pid) => {
-            let from_terminal = origin.cause == Cause::Kernel;
+            let from_terminal = kernel_signal(origin);
             if !from_terminal && !st.forwarded.contains(&sig) {
                 st.forwarded.push(sig);
                 if let (Some(pid), Some(s)) = (
@@ -130,6 +129,17 @@ fn on_signal(state: &Mutex<State>, origin: &Origin) {
             die_by(sig);
         }
     }
+}
+
+#[cfg(target_os = "linux")]
+fn kernel_signal(origin: &libc::siginfo_t) -> bool {
+    origin.si_code == libc::SI_KERNEL
+}
+
+#[cfg(target_os = "macos")]
+fn kernel_signal(_: &libc::siginfo_t) -> bool {
+    // Darwin has no SI_KERNEL signal origin code.
+    false
 }
 
 /// End this process by `sig`, with its default action, so a parent that reads the wait status sees

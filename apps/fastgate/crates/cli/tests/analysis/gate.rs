@@ -7,11 +7,11 @@ mod coverage;
 mod delta_git;
 mod follow_ups;
 mod git_target;
-mod lanes;
 mod review;
 mod shared_store;
 mod suite_budget;
 mod tmpfs_fit;
+mod worker;
 
 const CONFIG: &str = r#"
 [share]

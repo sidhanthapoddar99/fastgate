@@ -224,7 +224,9 @@ impl Case<'_> {
             stdout: output.stdout,
             stderr: output.stderr,
         };
-        let row = self.parse(ctx, &folder, captures, forced)?;
+        let mut row = self.parse(ctx, &folder, captures, forced)?;
+        row.cpu = output.cpu;
+        row.peak_bytes = output.peak_bytes;
         folder
             .remove(OUTCOME_FILE)
             .map_err(|why| incomplete(ctx, why))?;

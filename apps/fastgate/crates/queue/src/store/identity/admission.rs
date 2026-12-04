@@ -1,16 +1,45 @@
 //! The machine-wide admission transaction.
-use super::super::{Store, identity, io};
-use crate::bounded_io::{self, MonotonicDeadline};
+use super::super::{Store, io, read_small};
+use fastgate_diag::{Diagnostic, codes::queue as code};
 use fastgate_home::flock::FileLock;
 use rustix::fs::OFlags;
-use rustix::io::Errno;
-use std::fs::File;
+use std::fs::{File, TryLockError};
 use std::os::unix::fs::MetadataExt;
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
 impl Store {
+    /// The next number in the count of runs that registered, under the admission lock: `seq`,
+    /// a number that only grows. A missing count starts at 1; one that cannot be read is an error,
+    /// because a count started again would put new runs before old ones.
+    pub(crate) fn next_seq(&self, _: &Admission) -> fastgate_diag::Result<u64> {
+        let path = self.root.join("seq");
+        let last: u64 = match read_small(&path)? {
+            None => 0,
+            Some(bytes) => std::str::from_utf8(&bytes)
+                .ok()
+                .and_then(|t| t.trim().parse().ok())
+                .ok_or_else(|| {
+                    Box::new(Diagnostic::error(
+                        &code::UNREADABLE_ENTRY,
+                        format!("{} does not hold a count", path.display()),
+                    ))
+                })?,
+        };
+        let next = last.checked_add(1).ok_or_else(|| {
+            io(
+                &path,
+                "incremented",
+                &std::io::Error::other("registration count exhausted"),
+            )
+        })?;
+        let tmp = self.root.join(".seq.new");
+        std::fs::write(&tmp, next.to_string()).map_err(|e| io(&tmp, "written", &e))?;
+        std::fs::rename(&tmp, &path).map_err(|e| io(&path, "written", &e))?;
+        Ok(next)
+    }
+
     /// Takes the machine-wide admission lock, waiting for it. Every change to tickets, leases and
     /// marks happens under it. Two locks make it: the lock file, which every writer of this format
     /// takes, and then the format's own folder, which the queue pinned when it opened, so a lock
@@ -26,47 +55,6 @@ impl Store {
     ) -> fastgate_diag::Result<Admission> {
         let limit = Instant::now() + Duration::from_secs(10);
         self.admission_until(end.map_or(limit, |end| end.min(limit)))
-    }
-
-    /// Take admission after the lane is reserved. Only the caller can own the machine flocks
-    /// while the lock names are inspected. A late reader has no authority over either lock.
-    pub(crate) fn lock_for_lane(
-        &self,
-        cutoff: MonotonicDeadline,
-    ) -> fastgate_diag::Result<HeldAdmission> {
-        let store = self.clone();
-        let (file, dir, locked_file) =
-            bounded_io::read_before(cutoff, move || Ok(store.prepare_admission()))
-                .map_err(|e| io(&self.root, "opened for admission", &e))??;
-
-        let guard = Admission::acquire(file, dir.into(), cutoff)
-            .map_err(|e| io(&self.root, "locked for admission", &e))?;
-
-        let store = self.clone();
-        #[cfg(test)]
-        let stall = bounded_io::stalls::take(bounded_io::stalls::Point::AdmissionIdentity);
-        bounded_io::read_before(cutoff, move || {
-            #[cfg(test)]
-            bounded_io::stalls::hold(stall);
-            cutoff.time_left()?;
-            Ok(store.check_admission_names(locked_file))
-        })
-        .map_err(|e| io(&self.root, "verified under admission", &e))??;
-        Ok(HeldAdmission(guard))
-    }
-
-    fn prepare_admission(&self) -> fastgate_diag::Result<(File, rustix::fd::OwnedFd, (u64, u64))> {
-        let (file, held) = self.open_lock()?;
-        let dir = self.open_admission_directory()?;
-        Ok((file, dir, (held.dev(), held.ino())))
-    }
-
-    fn check_admission_names(&self, file: (u64, u64)) -> fastgate_diag::Result<()> {
-        if identity(&self.lock)? == file && Some(identity(&self.root)?) == self.pinned("") {
-            return Ok(());
-        }
-        let e = std::io::Error::other("the admission lock or directory was replaced");
-        Err(io(&self.root, "locked", &e))
     }
 
     pub(crate) fn admission_until(&self, end: Instant) -> fastgate_diag::Result<Admission> {
@@ -144,18 +132,17 @@ fn lock_until(
     end: Instant,
     check: &dyn Fn() -> fastgate_diag::Result<()>,
 ) -> fastgate_diag::Result<FileLock> {
-    use rustix::fs::FlockOperation::NonBlockingLockExclusive;
     while Instant::now() < end {
         check()?;
-        match rustix::fs::flock(&file, NonBlockingLockExclusive) {
+        match file.try_lock() {
             Ok(()) => return Ok(FileLock::from_locked(file)),
-            Err(Errno::WOULDBLOCK | Errno::INTR) => {
+            Err(TryLockError::WouldBlock) => {
                 std::thread::sleep(
                     end.saturating_duration_since(Instant::now())
                         .min(Duration::from_millis(5)),
                 );
             }
-            Err(e) => return Err(io(path, "locked", &e.into())),
+            Err(TryLockError::Error(e)) => return Err(io(path, "locked", &e)),
         }
     }
     let e = std::io::Error::new(
@@ -173,49 +160,9 @@ pub struct Admission {
 }
 
 impl Admission {
-    // The queue lives on a local filesystem. Acquire only already opened descriptors here.
-    // Contention on the directory must release the first flock before another attempt.
-    fn acquire(mut file: File, dir: File, cutoff: MonotonicDeadline) -> std::io::Result<Self> {
-        loop {
-            let left = cutoff.time_left()?;
-            if try_flock(&file)? {
-                let held = FileLock::from_locked(file);
-                if try_flock(&dir)? {
-                    return Ok(Self {
-                        dir: FileLock::from_locked(dir),
-                        file: held,
-                    });
-                }
-                file = held.unlock()?;
-            }
-            std::thread::sleep(left.min(Duration::from_millis(5)));
-        }
-    }
-
     /// End the transaction, even if a child still holds an inherited descriptor before exec.
     pub fn release(self) -> std::io::Result<()> {
         self.dir.unlock().and(self.file.unlock()).map(drop)
-    }
-}
-
-fn try_flock(fd: impl rustix::fd::AsFd) -> std::io::Result<bool> {
-    match rustix::fs::flock(fd, rustix::fs::FlockOperation::NonBlockingLockExclusive) {
-        Ok(()) => Ok(true),
-        Err(Errno::WOULDBLOCK | Errno::INTR) => Ok(false),
-        Err(error) => Err(error.into()),
-    }
-}
-
-/// Owned transaction for protected startup, including release when a bounded check returns early.
-pub(crate) struct HeldAdmission(Admission);
-
-impl HeldAdmission {
-    pub(crate) fn get(&self) -> &Admission {
-        &self.0
-    }
-
-    pub(crate) fn release(self) -> std::io::Result<()> {
-        self.0.release()
     }
 }
 

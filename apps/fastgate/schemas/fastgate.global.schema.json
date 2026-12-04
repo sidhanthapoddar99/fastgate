@@ -30,7 +30,6 @@
         "memory-floor": "1.5GiB",
         "disk-floor": "5%",
         "sweep-all-incremental": true,
-        "edit-lane": "15%",
         "starve-after": "10m"
       }
     },
@@ -168,12 +167,6 @@
           "description": "Clear incremental state in idle Cargo profiles when the disk floor would block admission.",
           "default": true
         },
-        "edit-lane": {
-          "type": "string",
-          "description": "The share of fastgate's budget that only edit-loop runs, a single test or a name\nfilter, may use, so a machine full of suites still starts one test at once: a percentage.",
-          "pattern": "^(100|[1-9]?[0-9])%$",
-          "default": "15%"
-        },
         "starve-after": {
           "type": "string",
           "description": "How long a run may wait before nothing new may pass it: whole numbers with units `h`, `m`,\n`s` and `ms`, such as `10m`.",
@@ -190,7 +183,7 @@
       "properties": {
         "ram-budget": {
           "type": "string",
-          "description": "Machine-wide RAM cache budget. If unset, use one eighth of host RAM, limited by\nthe memory reserve and floor and rounded down to whole GiB. Use \"0GiB\" to disable.",
+          "description": "Machine-wide RAM build budget. A positive value opts into builds on an existing tmpfs.\nIf unset or zero, builds stay on disk.",
           "pattern": "^((100|[1-9]?[0-9])%|(0|[1-9][0-9]*)(\\.[0-9]+)?(KiB|MiB|GiB|TiB))$"
         }
       },

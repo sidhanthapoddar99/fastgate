@@ -88,7 +88,6 @@ pub(super) struct SampledSlice {
     owner: SliceOwnership,
     pin: OwnedFd,
     peak: Option<u64>,
-    cpu_usec: Option<u64>,
     recorder: recorder::Activity,
 }
 
@@ -96,7 +95,6 @@ impl SampledSlice {
     fn sample(&mut self) {
         if let Some(used) = machine::usage_from_pin(&self.pin) {
             self.peak = self.peak.max(Some(used.memory));
-            self.cpu_usec = self.cpu_usec.max(used.cpu_usec);
         }
     }
 }
@@ -280,21 +278,14 @@ impl Started {
     fn finish(
         self,
         status: std::process::ExitStatus,
-        mut sampled: Option<SampledSlice>,
+        sampled: Option<SampledSlice>,
         ack: Option<Ack>,
         deadline: Option<Instant>,
         receipt: ReceiptOwner<'_>,
         asked: &dyn Fn() -> bool,
     ) -> fastgate_diag::Result<Finished> {
         let wall_ms = self.began.elapsed().as_millis() as u64;
-        let preempted = self.speculative
-            && self.owns
-            && (asked() || self.store.cancelled(&self.registration)?);
-        if preempted && let Some(sample) = &mut sampled {
-            sample.sample();
-        }
         let peak = sampled.as_ref().and_then(|sample| sample.peak);
-        let sampled_cpu = sampled.as_ref().and_then(|sample| sample.cpu_usec);
         let recorder = sampled.as_ref().map(|sample| sample.recorder);
         let mut retired = self.settle(
             deadline,
@@ -312,17 +303,7 @@ impl Started {
         let failed_scope = retired
             .as_mut()
             .and_then(|retired| retired.failed_scope.take());
-        let (mut ended, memory) = if preempted && let Some(retired) = &retired {
-            // The kernel may have killed the supervisor before it wrote its final receipt.
-            // An exact cancel request and the verified empty scope can only prove cancellation.
-            let memory = self
-                .terminal_memory(Some(&retired.owner), ack.as_ref())
-                .ok()
-                .flatten();
-            (Ended::Cancelled(ack.as_ref().and_then(|a| a.end)), memory)
-        } else {
-            self.verdict(retired, ack.as_ref(), status, receipt)?
-        };
+        let (mut ended, memory) = self.verdict(retired, ack.as_ref(), status, receipt)?;
         if let Some(recorder) = recorder {
             recorder.annotate(&mut ended);
         }
@@ -353,7 +334,7 @@ impl Started {
         if let Some(failed_scope) = failed_scope {
             failed_scope.reset();
         }
-        let measured = measured(&ended, memory, peak, (preempted, sampled_cpu), wall_ms);
+        let measured = measured(&ended, memory, peak, wall_ms);
         let cap_at_peak = memory
             .and_then(|memory| memory.cap_at_peak)
             .filter(|_| matches!(ended, Ended::Exited(status) if status.code() == Some(1)));
@@ -536,15 +517,14 @@ impl Started {
         cutoff: Option<MonotonicDeadline>,
     ) -> fastgate_diag::Result<bool> {
         bounded_io::within_cutoff(cutoff, || {
-            if self.foreground.is_none() && !self.speculative {
+            if self.foreground.is_none() {
                 self.request_interrupt(pidfd, cutoff.and_then(MonotonicDeadline::instant))?;
                 return Ok(true);
             }
             if super::ack::launcher_ready(&self.ack, self.registration.seq)
                 .map_err(|why| self.unknown(&why))?
             {
-                // The ready receipt proves the launcher installed its handler. A speculative
-                // watcher must be able to stop that launcher even when admission is unavailable.
+                // Once the handler is ready, the watcher can stop the launcher without admission.
                 self.signal_launcher(pidfd)?;
                 return Ok(true);
             }
@@ -600,7 +580,6 @@ impl Started {
                 owner,
                 pin,
                 peak: None,
-                cpu_usec: None,
                 recorder: recorder::Activity::default(),
             });
         }
@@ -727,7 +706,6 @@ impl Started {
             owner,
             pin,
             peak: None,
-            cpu_usec: None,
             recorder: recorder::Activity::default(),
         })
     }
@@ -862,11 +840,9 @@ fn measured(
     ended: &Ended,
     memory: Option<&SliceMemory>,
     peak: Option<u64>,
-    (preempted, sampled_cpu): (bool, Option<u64>),
     wall_ms: u64,
 ) -> Option<Measured> {
     let cpu_usec = match ended {
-        Ended::Cancelled(_) if preempted => sampled_cpu.max(memory.and_then(|end| end.cpu_usec)),
         Ended::Exited(_) | Ended::Retired(_) => memory?.cpu_usec,
         _ => return None,
     };
@@ -942,14 +918,6 @@ mod tests {
     use std::path::PathBuf;
     use std::process::ExitStatus;
 
-    #[test]
-    fn speculative_preemption_keeps_sampled_cpu_without_a_terminal_receipt() {
-        let cancelled = Ended::Cancelled(None);
-        let sample = measured(&cancelled, None, Some(4096), (true, Some(150)), 1).unwrap();
-        assert_eq!(sample.cpu_usec, Some(150));
-        assert!(measured(&cancelled, None, Some(4096), (false, Some(150)), 1).is_none());
-    }
-
     fn fixture_waiter(
         store: Store,
         registration: Registration,
@@ -965,7 +933,6 @@ mod tests {
             store,
             registration,
             owns: true,
-            speculative: false,
             slice: Some(slice),
             ack,
             began: Instant::now(),
@@ -1032,7 +999,6 @@ mod tests {
                     owner,
                     pin,
                     peak: Some(4096),
-                    cpu_usec: None,
                     recorder: recorder::Activity::default(),
                 }),
                 Some(ack),
@@ -1070,7 +1036,6 @@ mod tests {
             owner,
             pin,
             peak: Some(4096),
-            cpu_usec: None,
             recorder: recorder::Activity::default(),
         };
         let replacement = SliceMemory {

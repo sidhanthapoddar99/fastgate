@@ -33,7 +33,7 @@ pub(crate) fn prepare(
     cache: Option<&Path>,
     launcher: &Launcher,
 ) -> Option<String> {
-    let environment = launcher.seed_environment()?;
+    let environment = launcher.seed_environment();
     let build = rust_build(run)?;
     if !run.wrap.is_empty()
         || cargo_config::env(environment, ENABLE).is_some_and(|v| v == "0")
@@ -88,9 +88,7 @@ impl<'a> Inputs<'a> {
     ) -> Option<Self> {
         let absolute = match placement {
             Placement::Disk(_) => disk,
-            Placement::DiskBuildDir(path, _)
-            | Placement::Ram(path)
-            | Placement::RamBuildDir(path) => path,
+            Placement::Ram(path) => path,
             Placement::Mixed => return None,
         };
         let output = disk.strip_prefix(&repo.top).ok()?;

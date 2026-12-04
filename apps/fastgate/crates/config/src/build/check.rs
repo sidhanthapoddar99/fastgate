@@ -128,7 +128,6 @@ fn reserve(node: &Node, sink: &Sink, faults: &mut Vec<Diagnostic>) {
         ("memory", Unit::Memory),
         ("memory-floor", Unit::Memory),
         ("disk-floor", Unit::Memory),
-        ("edit-lane", Unit::Percent),
     ];
     amounts(node, "reserve", &forms, faults);
     if let Some(value) = node.at(&["starve-after"])

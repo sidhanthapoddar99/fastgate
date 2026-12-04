@@ -15,20 +15,17 @@ const CARGO_CACHE: &[u8] = b"Signature: 8a477f597d28d172789f06886806bc55\n# This
 pub(super) fn target(path: &Path) -> io::Result<OwnedFd> {
     let target = root(path)?;
     let bytes = cache_tag(&target, path)?;
-    if !bytes.starts_with(CARGO_CACHE)
-        && !(super::checkout::retained_path(path) && bytes == super::checkout::RETAINED_TAG)
-    {
+    if !bytes.starts_with(CARGO_CACHE) {
         return Err(io::Error::other("no Cargo cache signature"));
     }
     Ok(target)
 }
 
-pub(super) fn cache_tag(dir: &OwnedFd, path: &Path) -> io::Result<Vec<u8>> {
+fn cache_tag(dir: &OwnedFd, path: &Path) -> io::Result<Vec<u8>> {
     let tag = file(dir, "CACHEDIR.TAG", &path.join("CACHEDIR.TAG"))?;
     let mut bytes = Vec::new();
-    let max = CARGO_CACHE.len().max(super::checkout::RETAINED_TAG.len()) + 1;
     std::fs::File::from(tag)
-        .take(max as u64)
+        .take(CARGO_CACHE.len() as u64)
         .read_to_end(&mut bytes)?;
     Ok(bytes)
 }

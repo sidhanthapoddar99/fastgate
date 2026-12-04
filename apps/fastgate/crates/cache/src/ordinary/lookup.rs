@@ -2,10 +2,10 @@
 
 use super::{Attempt, Receipt, Results, SampleRate, checkout_id};
 use crate::input::{InputStamp, compare_inputs, verify_inputs_at};
+use crate::maintenance::LockMode;
 use crate::maintenance::{reset_generation, with_ordinary};
 use fastgate_home::regular;
 use fastgate_process::probe;
-use rustix::fs::FlockOperation;
 use std::{
     path::Path,
     time::{Duration, Instant, SystemTime},
@@ -110,7 +110,7 @@ impl Results {
         let marker = self.disabled(target);
         let state = with_ordinary(
             &marker,
-            FlockOperation::NonBlockingLockShared,
+            LockMode::TryShared,
             |locked_marker| -> Result<_, Refusal> {
                 let reset = enabled_generation(locked_marker)?;
                 let decision = match candidate {

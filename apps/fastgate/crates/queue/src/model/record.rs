@@ -25,10 +25,8 @@ pub const KNOWN_NEEDS: &[&str] = &[
     APPLICATION_GRANT,
     EXPLICIT_SHARE,
     COMPILER_CPU,
-    SPECULATIVE_GRANT,
 ];
 
-pub(crate) const SPECULATIVE_GRANT: &str = "speculative-grant";
 pub(crate) const COMPILER_CPU: &str = "compiler-cpu-loan";
 pub(crate) const CHILD_ALLOCATION: &str = "child-allocation";
 pub(crate) const APPLICATION_GRANT: &str = "application-grant";
@@ -48,8 +46,6 @@ pub enum Class {
     Edit,
     /// A whole target, a suite or a gate.
     Suite,
-    /// Optional work that may start only when the foreground queue is idle.
-    Speculative,
 }
 
 /// Priority carried by queue records.
@@ -67,14 +63,11 @@ pub enum LockMode {
     Exclusive,
 }
 
-// A value a later version wrote reads as the most cautious one this version knows: a suite,
-// which never uses the edit lane; normal priority, which passes no one; and an exclusive lock,
-// which shares with no one.
+// Future values default to suite order, normal priority, and exclusive locks.
 impl From<String> for Class {
     fn from(s: String) -> Self {
         match s.as_str() {
             "edit" => Self::Edit,
-            "speculative" => Self::Speculative,
             _ => Self::Suite,
         }
     }
@@ -182,8 +175,7 @@ pub struct Ask {
     pub slots: BTreeMap<String, Slot>,
     #[serde(default)]
     pub locks: BTreeMap<String, LockMode>,
-    /// It starts only when no other run holds a lease, and nothing new starts beside it: an
-    /// estimate lowered to the most it may be granted holds only with the machine to itself.
+    /// It starts only when no other run holds a lease, and nothing new starts beside it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub alone: bool,
 }
@@ -265,7 +257,7 @@ impl Cap {
     }
 }
 
-/// Who asks: shown by `fastgate queue`, and used to take turns between projects.
+/// The request's identity, shown by `fastgate queue` and used for project and checkout limits.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Who {
     pub project: String,
@@ -304,6 +296,8 @@ pub struct Ticket {
     /// Expected wall time from completed runs of the same workload.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub expected_ms: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub memory_estimate: Option<u64>,
     pub asked_at_ms: u64,
     /// Where the run registered among all runs, counted under the admission lock, so two runs that
     /// asked in one millisecond go in the order they arrived. `0` from a writer that did not count.
@@ -311,11 +305,6 @@ pub struct Ticket {
     pub seq: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ledger_root: Option<String>,
-    #[serde(
-        default,
-        skip_serializing_if = "crate::jobs::output::OutputBindings::is_empty"
-    )]
-    pub output_bindings: crate::jobs::output::OutputBindings,
     /// When the waiter registered on the boot clock. Its file's heartbeat uses the same clock.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub registered_tick: Option<u64>,
@@ -334,6 +323,13 @@ pub struct Ticket {
 }
 
 impl Ticket {
+    pub(crate) fn admission_memory(&self) -> u64 {
+        self.memory_estimate
+            .filter(|estimate| *estimate != 0)
+            .unwrap_or(self.ask.memory)
+            .min(self.ask.memory)
+    }
+
     pub(crate) fn explicit_share(&self) -> bool {
         self.parent.is_none()
             && !self.needs.iter().any(|need| need == APPLICATION_GRANT)

@@ -24,7 +24,6 @@ pub(super) enum StartWindow {
     No,
     Until(MonotonicDeadline),
     LiveUntil(MonotonicDeadline),
-    LaneUntil(MonotonicDeadline),
     Unlimited,
 }
 
@@ -50,10 +49,8 @@ pub(super) struct StartTimers {
 
 impl StartTimers {
     pub(super) fn begin(memory: StartWindow) -> Self {
-        let opening = memory.lane_cutoff().unwrap_or_else(|| {
-            let limit = MonotonicDeadline::after(opening_timeout()).expect("opening watchdog");
-            memory.cutoff().map_or(limit, |end| limit.min(end))
-        });
+        let limit = MonotonicDeadline::after(opening_timeout()).expect("opening watchdog");
+        let opening = memory.cutoff().map_or(limit, |end| limit.min(end));
         Self { opening, memory }
     }
 
@@ -90,27 +87,10 @@ impl StartWait {
 }
 
 impl StartWindow {
-    pub(super) fn for_lane(self) -> GateResult<Self> {
-        match self {
-            Self::Until(at) => Ok(Self::LaneUntil(at)),
-            _ => Err(Box::new(Diagnostic::error(
-                &code::COMMAND_NOT_RUN,
-                "lane startup requires a finite deadline",
-            ))),
-        }
-    }
-
     pub(super) fn cutoff(self) -> Option<MonotonicDeadline> {
         match self {
-            Self::Until(cutoff) | Self::LiveUntil(cutoff) | Self::LaneUntil(cutoff) => Some(cutoff),
+            Self::Until(cutoff) | Self::LiveUntil(cutoff) => Some(cutoff),
             Self::No | Self::Unlimited => None,
-        }
-    }
-
-    pub(super) fn lane_cutoff(self) -> Option<MonotonicDeadline> {
-        match self {
-            Self::LaneUntil(cutoff) => Some(cutoff),
-            _ => None,
         }
     }
 
@@ -121,19 +101,9 @@ impl StartWindow {
         }
     }
 
-    pub(super) fn check_lane_cutoff(self) -> GateResult<()> {
-        if self.lane_cutoff().is_some_and(MonotonicDeadline::expired) {
-            return Err(Box::new(Diagnostic::error(
-                &code::COMMAND_NOT_RUN,
-                "the shared lane startup deadline elapsed",
-            )));
-        }
-        Ok(())
-    }
-
     pub(super) fn deadline(self) -> GateResult<Option<Instant>> {
         match self {
-            Self::Until(cutoff) | Self::LiveUntil(cutoff) | Self::LaneUntil(cutoff) => {
+            Self::Until(cutoff) | Self::LiveUntil(cutoff) => {
                 cutoff.instant().map(Some).ok_or_else(clock_limit)
             }
             Self::No | Self::Unlimited => Ok(None),

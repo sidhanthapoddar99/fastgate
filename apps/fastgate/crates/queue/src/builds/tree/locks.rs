@@ -2,7 +2,7 @@ use super::{DIRECTORY, WITHIN, dot, ensure_owner, identity, kind, node_stat, ope
 use crate::builds::{Identity, check_deadline};
 use fastgate_home::flock::FileLock;
 use rustix::fd::OwnedFd;
-use rustix::fs::{self, Dir, FileType, FlockOperation, Mode, OFlags, Stat};
+use rustix::fs::{self, Dir, FileType, Mode, OFlags, Stat};
 use rustix::io::Errno;
 use std::ffi::OsStr;
 use std::io;
@@ -62,19 +62,6 @@ impl CargoLocks {
 
     pub(in crate::builds) fn owned_profile(dir: &OwnedFd) -> io::Result<Self> {
         Self::with_access(dir, LockAccess::Owned)
-    }
-
-    pub(in crate::builds) fn owned_build_profile(dir: &OwnedFd) -> io::Result<Self> {
-        let mut locks = Self::default();
-        // In a split layout Cargo holds the build lock in the intermediate profile.
-        // The other locks normally live in the final output profile.
-        for name in CARGO_LOCKS {
-            match lock_cargo_file(dir, name, &mut locks, LockAccess::Owned) {
-                Err(error) if name != BUILD_LOCK && error.kind() == io::ErrorKind::NotFound => {}
-                result => result?,
-            }
-        }
-        Ok(locks)
     }
 
     fn with_access(dir: &OwnedFd, access: LockAccess) -> io::Result<Self> {
@@ -149,8 +136,7 @@ fn hold_lock(
     expected: Identity,
     owned: bool,
 ) -> io::Result<FileLock> {
-    fs::flock(&file, FlockOperation::NonBlockingLockExclusive)?;
-    let lock = FileLock::from_locked(file.into());
+    let lock = FileLock::try_exclusive(file.into())?;
     check_lock_name(dir, name, expected, owned)?;
     Ok(lock)
 }

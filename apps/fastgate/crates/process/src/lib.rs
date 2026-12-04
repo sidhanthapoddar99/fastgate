@@ -9,5 +9,4 @@ pub use forbidden::forbidden;
 pub mod io_pool;
 pub mod probe;
 pub mod process;
-pub mod sandbox;
 pub mod scratch;

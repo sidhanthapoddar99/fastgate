@@ -185,7 +185,6 @@ pub struct Evidence {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum EvidenceKind {
     NativeSources,
-    TestScan,
     ConfigurationError,
     NativeFailure,
 }
@@ -193,15 +192,6 @@ enum EvidenceKind {
 impl Evidence {
     pub fn files(unit: UnitResult, paths: &[String]) -> Self {
         Self::new(unit, paths, EvidenceKind::NativeSources)
-    }
-
-    /// The built-in test-code scan can find no tests after examining all of its candidates.
-    pub fn test_scan(paths: &[String]) -> Self {
-        Self::new(
-            UnitResult::new("test-code", "fastgate"),
-            paths,
-            EvidenceKind::TestScan,
-        )
     }
 
     /// A native config error prevented the tool from constructing its program.
@@ -246,30 +236,6 @@ impl Evidence {
             problems: Vec::new(),
             kind,
         }
-    }
-
-    /// Records a completed invocation, with no implicit exclusions.
-    pub fn record(
-        &mut self,
-        files: &[String],
-        checked: &[String],
-        findings: Vec<Finding>,
-    ) -> Result<(), &'static str> {
-        self.record_with_exclusions(files, checked, &[], findings)
-    }
-
-    /// Records exclusions individually after native coverage evidence established them.
-    pub fn record_with_exclusions(
-        &mut self,
-        files: &[String],
-        checked: &[String],
-        excluded: &[String],
-        findings: Vec<Finding>,
-    ) -> Result<(), &'static str> {
-        if self.kind != EvidenceKind::TestScan {
-            return Err("external coverage needs a verified invocation");
-        }
-        self.observe(files, checked, excluded, &[], findings)
     }
 
     /// A tool batch needs checked operands and a native exit that agrees with its findings.
@@ -340,11 +306,7 @@ impl Evidence {
     pub fn finish(self) -> UnitResult {
         let mut unit = self.unit;
         unit.status = Status::NotRun;
-        unit.files = if self.kind == EvidenceKind::TestScan {
-            self.checked.len()
-        } else {
-            self.expected.len()
-        };
+        unit.files = self.expected.len();
         unit.checked = self.checked.len();
         unit.covered_paths = self.checked;
         unit.findings = self.findings;

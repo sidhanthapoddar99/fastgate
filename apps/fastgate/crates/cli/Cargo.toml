@@ -15,6 +15,10 @@ path = "tests/main.rs"
 name = "fastgate"
 path = "src/main.rs"
 
+[features]
+default = ["bundled-sqlite"]
+bundled-sqlite = ["fastgate-home/bundled-sqlite"]
+
 [dependencies]
 clap.workspace = true
 fastgate-cache.workspace = true
@@ -26,7 +30,6 @@ fastgate-home.workspace = true
 fastgate-lint.workspace = true
 fastgate-process.workspace = true
 fastgate-findings.workspace = true
-fastgate-testcode.workspace = true
 fastgate-queue.workspace = true
 fastgate-run.workspace = true
 fastgate-select.workspace = true

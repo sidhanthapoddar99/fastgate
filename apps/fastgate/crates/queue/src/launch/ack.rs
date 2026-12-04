@@ -54,22 +54,6 @@ pub(super) fn reserve_ack(
     store: &Store,
     registration: &Registration,
 ) -> fastgate_diag::Result<PathBuf> {
-    reserve(store, registration, None)
-}
-
-pub(super) fn reserve_lane_ack(
-    store: &Store,
-    registration: &Registration,
-    cutoff: MonotonicDeadline,
-) -> fastgate_diag::Result<PathBuf> {
-    reserve(store, registration, Some(cutoff))
-}
-
-fn reserve(
-    store: &Store,
-    registration: &Registration,
-    cutoff: Option<MonotonicDeadline>,
-) -> fastgate_diag::Result<PathBuf> {
     let parent = std::path::absolute(store.dir("launch"))
         .map_err(|e| crate::store::io(store.root(), "resolved", &e))?;
     let uuid = Path::new("/proc/sys/kernel/random/uuid");
@@ -86,52 +70,17 @@ fn reserve(
         }
         let name = format!("{}+{nonce}.ack", registration.run);
         let path = parent.join(name);
-        let result = match cutoff {
-            Some(cutoff) => {
-                reserve_lane_file(&parent, &path, owner(&path, registration.seq)?, cutoff)
-            }
-            None => AckFile::create(&path).and_then(|mut file| {
-                let owner = owner(&path, registration.seq)
-                    .map_err(|error| std::io::Error::other(error.cause))?;
-                file.line(&owner)
-            }),
-        };
+        let result = AckFile::create(&path).and_then(|mut file| {
+            let owner = owner(&path, registration.seq)
+                .map_err(|error| std::io::Error::other(error.cause))?;
+            file.line(&owner)
+        });
         match result {
             Ok(()) => return Ok(path),
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
             Err(e) => return Err(crate::store::io(&path, "reserved", &e)),
         }
     }
-}
-
-fn reserve_lane_file(
-    parent: &Path,
-    path: &Path,
-    owner: String,
-    cutoff: MonotonicDeadline,
-) -> std::io::Result<()> {
-    let (parent, path) = (parent.to_owned(), path.to_owned());
-    #[cfg(test)]
-    let create = bounded_io::stalls::take(bounded_io::stalls::Point::AckCreate);
-    #[cfg(test)]
-    let write = bounded_io::stalls::take(bounded_io::stalls::Point::AckOwnerWrite);
-    bounded_io::write_before(cutoff, move || {
-        #[cfg(test)]
-        bounded_io::stalls::hold(create);
-        cutoff.time_left()?;
-        let mut receipt = tempfile::Builder::new()
-            .prefix(".ack-")
-            .tempfile_in(parent)?;
-        #[cfg(test)]
-        bounded_io::stalls::hold(write);
-        cutoff.time_left()?;
-        writeln!(receipt, "{owner}")?;
-        cutoff.time_left()?;
-        receipt
-            .persist_noclobber(path)
-            .map_err(|error| error.error)?;
-        Ok(())
-    })
 }
 
 fn owner(path: &Path, seq: u64) -> fastgate_diag::Result<String> {
@@ -171,6 +120,7 @@ impl AckFile {
 
     /// A bounded writer can finish after the caller times out. Keep its share of the guard
     /// until that write is over, so another writer cannot take the lock during it.
+    #[cfg(test)]
     fn share_writer(&self) -> std::io::Result<Self> {
         match self {
             Self::New(file) => file.try_clone().map(Self::New),
@@ -183,18 +133,18 @@ impl AckFile {
     pub(super) fn authorize(
         path: &Path,
         seq: u64,
-        lane: Option<MonotonicDeadline>,
+        cutoff: Option<MonotonicDeadline>,
     ) -> std::io::Result<()> {
-        Self::authorize_if(path, seq, lane, || true).map(drop)
+        Self::authorize_if(path, seq, cutoff, || true).map(drop)
     }
 
     pub(super) fn authorize_if(
         path: &Path,
         seq: u64,
-        lane: Option<MonotonicDeadline>,
+        cutoff: Option<MonotonicDeadline>,
         permitted: impl FnOnce() -> bool + Send + 'static,
     ) -> std::io::Result<bool> {
-        let deadline = Self::startup_deadline(lane);
+        let deadline = Self::startup_deadline(cutoff);
         let mut file = Self::wait_reserved(path, seq, StartupPhase::Reserved, deadline)?;
         let authorize = move || {
             if deadline.remaining().is_zero() {
@@ -206,12 +156,9 @@ impl AckFile {
             file.line("authorized")?;
             Ok(true)
         };
-        let Some(cutoff) = lane else {
-            return authorize();
-        };
         #[cfg(test)]
         let stall = bounded_io::stalls::take(bounded_io::stalls::Point::StartupAck);
-        bounded_io::write_before(cutoff, move || {
+        bounded_io::write_before(deadline, move || {
             #[cfg(test)]
             bounded_io::stalls::hold(stall);
             authorize()
@@ -221,22 +168,18 @@ impl AckFile {
     pub(super) fn claim(
         path: &Path,
         seq: u64,
-        lane: Option<MonotonicDeadline>,
+        cutoff: Option<MonotonicDeadline>,
     ) -> std::io::Result<Self> {
-        let deadline = Self::startup_deadline(lane);
+        let deadline = Self::startup_deadline(cutoff);
         let mut file = Self::wait_reserved(path, seq, StartupPhase::Authorized, deadline)?;
-        let Some(cutoff) = lane else {
-            file.line("ready")?;
-            return Ok(file);
-        };
-        bounded_io::write_before(cutoff, move || {
+        bounded_io::write_before(deadline, move || {
             file.line("ready")?;
             Ok(file)
         })
     }
 
-    fn startup_deadline(lane: Option<MonotonicDeadline>) -> MonotonicDeadline {
-        let cap = lane.unwrap_or_else(|| {
+    fn startup_deadline(cutoff: Option<MonotonicDeadline>) -> MonotonicDeadline {
+        let cap = cutoff.unwrap_or_else(|| {
             MonotonicDeadline::after(AUTHORIZATION_TIMEOUT).expect("ACK window")
         });
         bounded_io::call_cutoff().map_or(cap, |end| cap.min(end))
@@ -371,21 +314,15 @@ pub(super) struct StartNotes<'a> {
     path: &'a Path,
     phase: StartNote,
     retries: Retries,
-    cutoff: Option<MonotonicDeadline>,
 }
 
 impl<'a> StartNotes<'a> {
-    pub(super) fn new(
-        file: &'a mut AckFile,
-        path: &'a Path,
-        cutoff: Option<MonotonicDeadline>,
-    ) -> Self {
+    pub(super) fn new(file: &'a mut AckFile, path: &'a Path) -> Self {
         Self {
             file,
             path,
             phase: StartNote::Opening,
             retries: Retries::default(),
-            cutoff,
         }
     }
 
@@ -407,21 +344,11 @@ impl<'a> StartNotes<'a> {
             StartNote::Authorizing => "authorizing",
             StartNote::Opening => unreachable!("the opening receipt is written at claim"),
         };
-        self.write(line)
+        self.file
+            .line(line)
             .map_err(|e| crate::store::io(self.path, "marked with its startup state", &e))?;
         self.phase = next;
         Ok(())
-    }
-
-    fn write(&mut self, line: &'static str) -> std::io::Result<()> {
-        let Some(cutoff) = self.cutoff else {
-            return self.file.line(line);
-        };
-        let mut copy = self.file.share_writer()?;
-        bounded_io::write_before(cutoff, move || {
-            cutoff.time_left()?;
-            copy.line(line)
-        })
     }
 }
 
@@ -647,7 +574,7 @@ mod tests {
         let path = reserve_ack(&store, &reg).expect("reserve");
         AckFile::authorize(&path, reg.seq, None).expect("authorize owner");
         let mut ack = AckFile::claim(&path, reg.seq, None).expect("claim");
-        let mut notes = StartNotes::new(&mut ack, &path, None);
+        let mut notes = StartNotes::new(&mut ack, &path);
         for (note, expected) in [
             (StartNote::Waiting, Start::WaitingForMemory),
             (StartNote::Authorizing, Start::Authorizing),
@@ -676,7 +603,7 @@ mod tests {
         AckFile::authorize(&path, reg.seq, None).unwrap();
         let mut ack = AckFile::claim(&path, reg.seq, None).unwrap();
         let start = Instant::now();
-        let mut notes = StartNotes::new(&mut ack, &path, None);
+        let mut notes = StartNotes::new(&mut ack, &path);
         for (ms, why) in [
             (0, "cap fell"),
             (50, "older reservation has priority"),

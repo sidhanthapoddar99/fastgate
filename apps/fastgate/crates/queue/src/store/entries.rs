@@ -82,11 +82,8 @@ pub struct Scan {
     pub dead: Vec<PathBuf>,
     /// Verified empty slices that still need to be collected.
     pub(crate) retiring: Vec<PathBuf>,
-    pub(crate) disk_reserves: super::DiskReserves,
-    pub(crate) output_debits: Vec<super::OutputDebit>,
     pub(crate) child_rooms:
         std::collections::BTreeMap<crate::model::Registration, std::result::Result<u64, String>>,
-    pub(crate) output_recovery_due: bool,
     pub(crate) returned: BTreeSet<crate::model::Registration>,
     pub(crate) closed_handoffs: BTreeSet<crate::model::Registration>,
 }
@@ -136,29 +133,6 @@ impl Scan {
 }
 
 impl Store {
-    /// The locked or still populated registrations that can be retired as speculative work.
-    /// Ordinary launch, output and hold records confer no authority to retire a process here.
-    pub(crate) fn speculative_entries(&self) -> fastgate_diag::Result<(Vec<Ticket>, Vec<Ticket>)> {
-        self.check_pinned()?;
-        let mut scan = Scan::default();
-        let waiting = self.entries::<Ticket>("tickets", &mut scan)?;
-        let granted = self.entries::<Lease>("leases", &mut scan)?;
-        scan.require_complete()?;
-        let speculative = |ticket: &Ticket| ticket.who.class == crate::model::Class::Speculative;
-        Ok((
-            waiting
-                .into_iter()
-                .map(|(_, ticket, _)| ticket)
-                .filter(speculative)
-                .collect(),
-            granted
-                .into_iter()
-                .map(|(_, lease, _)| lease.ticket)
-                .filter(speculative)
-                .collect(),
-        ))
-    }
-
     /// Whether the lease at `path` is alive: its lock is held, or its run's slice holds a process.
     pub fn lease_liveness(&self, path: &Path) -> Liveness {
         match liveness(path) {
@@ -194,9 +168,49 @@ impl Store {
         read_named(&self.ticket_path(run))
     }
 
+    // Old v4 writers could keep a separate charge after the producer's lease retired.
+    fn check_old_funding(&self) -> fastgate_diag::Result<()> {
+        #[derive(serde::Deserialize)]
+        struct Funding {
+            boot: String,
+            phase: State,
+        }
+        #[derive(serde::Deserialize)]
+        struct State {
+            phase: String,
+        }
+
+        for path in list_where(self.root(), |path| {
+            is_json(path)
+                && path
+                    .file_name()
+                    .is_some_and(|name| name.as_encoded_bytes().starts_with(b"output-"))
+        })? {
+            let Some(bytes) = super::open::read_small(&path)? else {
+                continue;
+            };
+            let record: Funding =
+                serde_json::from_slice(&bytes).map_err(|error| io(&path, "read", &error.into()))?;
+            if record.boot == super::boot_id()?
+                && !matches!(record.phase.phase.as_str(), "declared" | "released")
+            {
+                return Err(Diagnostic::error(
+                    &code::UNREADABLE_ENTRY,
+                    format!(
+                        "{} still holds a shared output charge from an older fastgate",
+                        path.display()
+                    ),
+                )
+                .into());
+            }
+        }
+        Ok(())
+    }
+
     /// Reads every ticket, lease, hold and cancel.
     pub fn scan(&self) -> fastgate_diag::Result<Scan> {
         self.check_pinned()?;
+        self.check_old_funding()?;
         let now = now_ms();
         let mut scan = Scan::default();
         for (_, lease, _) in self.entries::<Lease>("leases", &mut scan)? {
@@ -279,8 +293,6 @@ impl Store {
                 scan.tickets.push(ticket);
             }
         }
-        scan.disk_reserves = self.output_disk_reserves()?;
-        self.refresh_output_debits(&mut scan)?;
         scan.holds = self.holds()?;
         scan.cancels = self.cancels()?;
         Ok(scan)
@@ -316,12 +328,6 @@ impl Store {
         let pin = launch.slice_ownership.pin(dir).ok()?;
         let same = self.registered_launch(&lease.ticket.registration()).ok()? == launch;
         same.then_some(pin)
-    }
-
-    pub(super) fn refresh_output_debits(&self, scan: &mut Scan) -> fastgate_diag::Result<()> {
-        let charged: Vec<_> = scan.charged_leases().cloned().collect();
-        (scan.output_debits, scan.output_recovery_due) = self.output_debits(&charged)?;
-        Ok(())
     }
 
     /// The live entries in `dir`, read, with when each was last touched. Dead ones go into
@@ -579,10 +585,10 @@ mod tests {
                 asked_at_ms: 0,
                 seq: 0,
                 ledger_root: None,
-                output_bindings: Default::default(),
                 registered_tick: None,
                 deadline_tick: None,
                 expected_ms: None,
+                memory_estimate: None,
                 policy: None,
                 parent: None,
                 needs: Vec::new(),
@@ -630,6 +636,33 @@ mod tests {
         );
         held.release().unwrap();
         (run, store.dir("cleanup").join(format!("{ack}.monitor")))
+    }
+
+    #[test]
+    fn same_boot_legacy_output_funding_blocks_new_grants() {
+        let root = tempfile::tempdir().expect("private store");
+        let store = Store::at(root.path()).expect("queue");
+        let path = store.root().join("output-legacy-run.json");
+        let boot = crate::store::boot_id().expect("boot");
+        let publish = |phase| {
+            std::fs::write(
+                &path,
+                serde_json::json!({
+                    "boot": boot,
+                    "phase": { "phase": phase },
+                })
+                .to_string(),
+            )
+            .expect("legacy record")
+        };
+
+        publish("declared");
+        store.scan().expect("nothing has been funded");
+        publish("published");
+        let error = store.scan().expect_err("old charge still holds");
+        assert_eq!(error.code.id, code::UNREADABLE_ENTRY.id);
+        publish("released");
+        store.scan().expect("the old charge is gone");
     }
 
     #[test]

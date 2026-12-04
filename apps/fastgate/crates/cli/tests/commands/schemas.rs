@@ -270,8 +270,7 @@ fn check_examples(command: &Value, path: &str, help: &jsonschema::Validator) {
 fn command_schema(command: &Value, path: &str, sample: &Sample) -> Option<jsonschema::Validator> {
     if !command["has_schema"].as_bool().unwrap_or(false) {
         assert!(
-            !command["subcommands"].as_array().expect("subs").is_empty()
-                || matches!(path, "lint-tests"),
+            !command["subcommands"].as_array().expect("subs").is_empty(),
             "`{path}` runs alone but has no schema"
         );
         return None;

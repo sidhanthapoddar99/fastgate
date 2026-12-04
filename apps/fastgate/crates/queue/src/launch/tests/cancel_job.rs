@@ -1,4 +1,5 @@
 use super::*;
+use crate::bounded_io::MonotonicDeadline;
 use crate::jobs::invocation::Close;
 use crate::jobs::lifecycle::{AdmittedJob, Handoff, Phase, Verdict};
 use crate::store::JobLedger;
@@ -143,7 +144,7 @@ fn submit_monitor<'a>(
     );
     let mut monitor = None;
     lease
-        .submit_slice(slice, registration, ack, None, None, || {
+        .submit_slice(slice, registration, ack, None, || {
             let accepted = Monitor::accepted(slice, ack, lease.memory(), scope::EDIT_WEIGHT);
             let owner = accepted.owner.clone();
             monitor = Some(accepted);

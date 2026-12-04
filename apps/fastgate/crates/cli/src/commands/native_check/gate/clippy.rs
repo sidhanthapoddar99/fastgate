@@ -1,4 +1,4 @@
-//! Carry the verdict of an exact Clippy invocation between two rows of one edit lane.
+//! Carry the verdict of an exact Clippy invocation between two rows of one gate run.
 
 use super::super::{pick::Pick, probe::Observation, worker::SharedCheck};
 use fastgate_config::Loaded;
@@ -6,7 +6,7 @@ use fastgate_git::Repo;
 use fastgate_lint::{Scope, Status, Tool, UnitResult, inputs::receipt::FileReceipt};
 use std::collections::BTreeMap;
 
-pub(in crate::commands) struct EditClippy<'a> {
+pub(in crate::commands) struct SharedClippy<'a> {
     lint: &'a Pick,
     aliases: BTreeMap<&'a str, &'a str>,
     evidence: Option<Evidence>,
@@ -18,14 +18,12 @@ struct Evidence {
     units: Vec<UnitResult>,
 }
 
-impl<'a> EditClippy<'a> {
+impl<'a> SharedClippy<'a> {
     pub(in crate::commands) fn new(
         loaded: &'a Loaded,
         [lint, types]: &'a [Pick; 2],
-        may_share: impl Fn(&str) -> bool,
     ) -> Option<Self> {
-        let mut aliases = aliases(loaded, lint, types);
-        aliases.retain(|name, _| may_share(name));
+        let aliases = aliases(loaded, lint, types);
         (!aliases.is_empty()).then_some(Self {
             lint,
             aliases,

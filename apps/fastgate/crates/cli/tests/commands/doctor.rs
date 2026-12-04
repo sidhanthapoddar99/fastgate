@@ -11,8 +11,9 @@ fn doctor_shows_an_accounting_source_without_writing() {
         Some("io.stat" | "getrusage")
     ));
     assert_eq!(doc["io"]["applied"], false);
-    assert_eq!(doc["ram_builds"]["budget_source"], "machine default");
-    assert!(doc["ram_builds"]["effective_bytes"].is_u64());
+    assert_eq!(doc["ram_builds"]["mode"], "disk");
+    assert!(doc["ram_builds"]["budget_source"].is_null());
+    assert_eq!(doc["ram_builds"]["effective_bytes"], 0);
     assert!(doc["ram_builds"]["configured_bytes"].is_null());
     assert_eq!(doc["ram_builds"]["checkouts"], serde_json::json!([]));
     assert!(!s.home.path().join("fastgate").exists());

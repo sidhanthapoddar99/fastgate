@@ -155,15 +155,14 @@ impl Queue {
         let mut scan = self.store.scan()?;
         let tickets = self.tickets(&mut scan);
         let machine = self.measured(&admission, &mut scan)?;
-        let served = self.store.served(&admission)?;
         drop(admission);
         let disk = crate::disk::ProbeReader::default();
-        self.view(scan, tickets, machine, &served, &disk)
+        self.view(scan, tickets, machine, &disk)
     }
 
     /// The queue as it stands, read without the admission lock and without writing anything, for
     /// a view that refreshes often: a run never waits on it. Entries are locked before they are
-    /// renamed into place and `turns.json` is written whole, so the scan sees each entry whole.
+    /// renamed into place, so the scan sees each entry whole.
     /// The CPU is measured against `window`, this reader's own last reading, and the disks are
     /// probed through `disk`, the reader's own pool, kept between looks.
     pub fn glimpse(
@@ -177,8 +176,7 @@ impl Queue {
         if matches!(self.probe, crate::Probe::Live) {
             machine.busy_threads = window.sample(&mut scan.leases)?;
         }
-        let served = self.store.served_unlocked()?;
-        self.view(scan, tickets, machine, &served, disk.reader())
+        self.view(scan, tickets, machine, disk.reader())
     }
 
     /// The waiting tickets, with the ones handed back to a parent, and their rooms sampled.
@@ -194,7 +192,6 @@ impl Queue {
         scan: crate::store::Scan,
         tickets: Vec<crate::model::Ticket>,
         machine: Machine,
-        served: &std::collections::BTreeMap<String, u64>,
         disk: &crate::disk::ProbeReader,
     ) -> fastgate_diag::Result<Snapshot> {
         let budget = crate::admit::budget(&self.limits, &machine, &scan.leases)?;
@@ -204,14 +201,7 @@ impl Queue {
                 .chain(scan.leases.iter().map(|live| &live.lease.ticket))
                 .filter_map(|ticket| ticket.disk.as_ref()),
         );
-        let mut plan = plan_observed(
-            &self.limits,
-            &machine,
-            &scan,
-            tickets.clone(),
-            served,
-            &disk,
-        )?;
+        let mut plan = plan_observed(&self.limits, &machine, &scan, tickets.clone(), &disk)?;
         if let Some(d) = scan.damaged.iter().find(|d| d.blocks_plan()) {
             plan.wait_all(&Reason::Damaged { run: d.run.clone() });
         }

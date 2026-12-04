@@ -6,7 +6,6 @@ mod estimate;
 mod job;
 mod pending;
 mod plan;
-mod speculative;
 mod validate;
 mod wait;
 mod within;
@@ -16,7 +15,6 @@ use plan::above_bound;
 pub(crate) use plan::budget;
 pub use plan::plan;
 pub(crate) use plan::{plan_budget, plan_observed};
-pub use speculative::Foreground;
 use validate::{check_ask, never_starts};
 pub use wait::Wait;
 use wait::WaitFor;
@@ -45,6 +43,8 @@ pub struct Request {
     pub cap: Cap,
     /// A duration learned from this workload's completed runs.
     pub expected_ms: Option<u64>,
+    /// Expected live memory demand, separate from the declared hard cap in ask.
+    pub memory_estimate: Option<u64>,
     pub checkout_cap: Cap,
 }
 
@@ -265,12 +265,7 @@ impl Queue {
     ) -> fastgate_diag::Result<Lease> {
         check_ask(&req.ask)?;
         let wait = wait.for_fixture()?;
-        let deadline_error = if req.class == Class::Speculative {
-            &code::ADMISSION_EXPIRED
-        } else {
-            &code::COMMAND_NOT_RUN
-        };
-        let waiting_for = WaitFor::Run(wait, interrupt, deadline_error);
+        let waiting_for = WaitFor::Run(wait, interrupt, &code::COMMAND_NOT_RUN);
         waiting_for.check(&req.run)?;
         if self.parent.is_none()
             && let Some(outer) = lease::inherited(self)?
@@ -324,14 +319,6 @@ impl Queue {
             format!("it needs at least {need} threads, and this process may run on {own}")
         });
         ask.threads_max = ask.threads_max.min(own).max(ask.threads_min);
-        let class = if req.class == Class::Suite
-            && self.parent.is_none()
-            && crate::schedule::short_ask(&budget, &ask, req.expected_ms)
-        {
-            Class::Edit
-        } else {
-            req.class
-        };
         let disk = self.disk_policy(&req.worktree)?;
         let ticket = Ticket {
             format: model::FORMAT,
@@ -340,7 +327,7 @@ impl Queue {
                 project: req.project,
                 worktree: req.worktree,
                 target: req.target,
-                class,
+                class: req.class,
                 priority: req.priority,
                 pid,
                 pid_start,
@@ -354,13 +341,13 @@ impl Queue {
             asked_at_ms: now_ms(),
             seq: 0,
             ledger_root: None,
-            output_bindings: Default::default(),
             registered_tick: None,
             deadline_tick: None,
             expected_ms: req.expected_ms,
+            memory_estimate: req.memory_estimate,
             policy: Some(model::WaitingPolicy {
                 kept: budget.kept(),
-                edit_lane: self.limits.edit_lane,
+                legacy_edit_lane: 0,
                 starve_after_ms: budget.starve_after_ms,
             }),
             parent: None,
@@ -437,26 +424,10 @@ impl Queue {
         if matches!(self.probe, Probe::Live) {
             self.store.observe_pressure(machine.memory_full10)?;
         }
-        let served = self.store.served(a)?;
         scan.require_complete()?;
-        if own.who.class != Class::Speculative {
-            speculative::exclude_revoked(&self.store, &mut scan);
-        }
-        let mut plan = plan::plan_for(
-            &self.limits,
-            &machine,
-            &scan,
-            tickets,
-            &served,
-            Some(&own.run),
-            disk,
-        )?;
+        let mut plan =
+            plan::plan_for(&self.limits, &machine, &scan, tickets, Some(&own.run), disk)?;
         self.hold_pressure_starts(&mut plan, &machine, &scan, Some(own));
-        if own.who.class == Class::Speculative && !speculative::idle(&self.store, &scan)? {
-            plan.wait_for(&crate::schedule::Reason::SpeculativeBusy, |run| {
-                run == &own.run
-            });
-        }
         Ok((scan, plan))
     }
 
@@ -502,22 +473,13 @@ impl Queue {
         } else {
             self.store.write_lease(admission, &record)?
         };
-        if !record.ticket.ask.claims_only() {
-            self.store.serve(admission, &record.ticket.who.project)?;
-        }
         Ok(Lease::held(self, record, held, started.elapsed(), floor))
     }
 }
 
 /// The budget in one line, for messages.
 pub fn budget_line(b: &model::Budget) -> String {
-    format!(
-        "{} threads and {}, of which {} threads and {} are the edit lane",
-        b.threads,
-        crate::bytes(b.memory),
-        b.lane_threads,
-        crate::bytes(b.lane_memory)
-    )
+    format!("{} threads and {}", b.threads, crate::bytes(b.memory))
 }
 
 fn would_wait(run: &RunId, place: usize, why: &str) -> Box<Diagnostic> {

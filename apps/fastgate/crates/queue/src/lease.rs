@@ -112,18 +112,6 @@ impl Lease {
         self.store.retain_tree(&self.registration())
     }
 
-    pub fn is_speculative(&self) -> bool {
-        self.record.ticket.who.class == model::Class::Speculative
-    }
-
-    /// Whether foreground admission cancelled this exact speculative grant.
-    pub fn foreground_preempted(&self) -> fastgate_diag::Result<bool> {
-        if self.is_inherited() || !self.is_speculative() {
-            return Ok(false);
-        }
-        self.store.foreground_preempted(&self.registration())
-    }
-
     pub fn threads(&self) -> u32 {
         self.record.grant.threads
     }
@@ -132,7 +120,7 @@ impl Lease {
         self.record.grant.memory
     }
 
-    /// How long the run waited for its turn.
+    /// How long the run waited for admission.
     pub fn waited(&self) -> Duration {
         self.waited
     }
@@ -264,21 +252,8 @@ impl Lease {
             .map_err(|e| crate::store::io(path, "registered for RAM accounting", &e))
     }
 
-    /// Keep the tool's temporary files until the launcher has retired every process in its scope.
-    pub fn tool_scratch(&self) -> std::io::Result<std::path::PathBuf> {
-        crate::launch::temp::tool_scratch(&self.registration())
-    }
-
     pub fn record(&self) -> &model::Lease {
         &self.record
-    }
-
-    /// Exclude the active ledger and RAM output root from generation readers.
-    pub fn reader_excluded_roots(&self) -> [std::path::PathBuf; 2] {
-        [
-            self.store.root().to_owned(),
-            crate::launch::output_ram_path(),
-        ]
     }
 
     pub fn registration(&self) -> model::Registration {
@@ -432,40 +407,6 @@ impl crate::Queue {
             return Ok(false);
         };
         Ok(lease.run() == run)
-    }
-
-    /// Verify a warm server's peer belongs to the exact live queue grant.
-    pub fn owns_tool_peer(
-        &self,
-        run: &crate::RunId,
-        pid: u32,
-        project: &str,
-        tool: &str,
-        lock: &str,
-    ) -> fastgate_diag::Result<bool> {
-        let _admission = self.store.admission()?;
-        let path = self.store.lease_path(run);
-        let Some(record) = self.store.read_lease(&path)? else {
-            return Ok(false);
-        };
-        if record.ticket.who.project != project
-            || record.ticket.who.target != tool
-            || record.ticket.ask.locks.get(lock) != Some(&model::LockMode::Exclusive)
-            || !matches!(self.store.lease_liveness(&path), Liveness::Alive)
-        {
-            return Ok(false);
-        }
-        let launch = self
-            .store
-            .registered_launch(&record.ticket.registration())?;
-        let Some(slice) = &launch.slice_dir else {
-            return Ok(false);
-        };
-        let _pinned = launch.slice_ownership.pin(slice).map_err(|why| {
-            fastgate_diag::Diagnostic::error(&fastgate_diag::codes::queue::UNREADABLE_ENTRY, why)
-        })?;
-        let peer = crate::machine::cgroup::process(pid)?;
-        Ok(peer.starts_with(slice))
     }
 
     /// Identify a peer inside the caller's verified enclosing scope.

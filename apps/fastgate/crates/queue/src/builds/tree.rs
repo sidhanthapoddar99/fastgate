@@ -107,59 +107,13 @@ impl Target {
     }
 
     pub(super) fn remove(self, bucket: &Bucket) -> io::Result<()> {
-        clear_with(&self.dir, super::check_deadline)?;
+        clear(&self.dir)?;
         unlink(
             &bucket.dir,
             OsStr::new(super::disk::PAYLOAD),
             self.expected,
             AtFlags::REMOVEDIR,
         )
-    }
-
-    pub(super) fn remove_dir(&self, path: &Path, expected: Identity) -> io::Result<()> {
-        let (parent, name) = self.parent(path)?;
-        let dir = open_at(&parent, Path::new(name), DIRECTORY)?;
-        if identity(&fs::fstat(&dir)?) != expected {
-            return Err(Errno::STALE.into());
-        }
-        clear(&dir)?;
-        unlink(&parent, name, expected, AtFlags::REMOVEDIR)
-    }
-
-    pub(super) fn remove_unlinked_file(&self, path: &Path, expected: Identity) -> io::Result<bool> {
-        let (parent, name) = self.parent(path)?;
-        match node_stat(&parent, name) {
-            Ok(stat)
-                if kind(&stat) == FileType::RegularFile
-                    && stat.st_nlink == 1
-                    && identity(&stat) == expected =>
-            {
-                unlink(&parent, name, expected, AtFlags::empty())?;
-                Ok(true)
-            }
-            Ok(_) | Err(Errno::NOENT) => Ok(false),
-            Err(error) => Err(error.into()),
-        }
-    }
-
-    pub(super) fn has_entries(&self, path: &Path) -> io::Result<bool> {
-        let dir = match open_at(&self.dir, path, DIRECTORY) {
-            Ok(dir) => dir,
-            Err(Errno::NOENT) => return Ok(false),
-            Err(error) => return Err(error.into()),
-        };
-        let mut entries = Dir::read_from(&dir)?;
-        entries.try_fold(false, |seen, entry| Ok(seen || !dot(entry?.file_name())))
-    }
-
-    fn parent<'a>(&self, path: &'a Path) -> io::Result<(OwnedFd, &'a OsStr)> {
-        let (parent, name) = split(path)?;
-        let parent = if parent.as_os_str().is_empty() {
-            Path::new(".")
-        } else {
-            parent
-        };
-        Ok((open_at(&self.dir, parent, DIRECTORY)?, name))
     }
 }
 
@@ -268,13 +222,9 @@ fn blocks(stat: &Stat, seen: &mut BTreeSet<u64>) -> u64 {
     }
 }
 
-pub(crate) fn clear(directory: &OwnedFd) -> io::Result<()> {
-    clear_with(directory, || Ok(()))
-}
-
-fn clear_with(directory: &OwnedFd, check: fn() -> io::Result<()>) -> io::Result<()> {
+fn clear(directory: &OwnedFd) -> io::Result<()> {
     for entry in Dir::read_from(directory)? {
-        check()?;
+        super::check_deadline()?;
         let entry = entry?;
         if dot(entry.file_name()) {
             continue;
@@ -287,12 +237,12 @@ fn clear_with(directory: &OwnedFd, check: fn() -> io::Result<()>) -> io::Result<
             if identity(&fs::fstat(&subdir)?) != expected {
                 return Err(Errno::STALE.into());
             }
-            clear_with(&subdir, check)?;
+            clear(&subdir)?;
             AtFlags::REMOVEDIR
         } else {
             AtFlags::empty()
         };
-        unlink_with(directory, name, expected, flags, check)?;
+        unlink(directory, name, expected, flags)?;
     }
     Ok(())
 }
@@ -303,21 +253,11 @@ pub(super) fn unlink(
     expected: Identity,
     flags: AtFlags,
 ) -> io::Result<()> {
-    unlink_with(parent, name, expected, flags, super::check_deadline)
-}
-
-fn unlink_with(
-    parent: &OwnedFd,
-    name: &OsStr,
-    expected: Identity,
-    flags: AtFlags,
-    check: fn() -> io::Result<()>,
-) -> io::Result<()> {
     let named = node_stat(parent, name)?;
     if identity(&named) != expected {
         return Err(Errno::STALE.into());
     }
-    check()?;
+    super::check_deadline()?;
     fs::unlinkat(parent, name, flags)?;
     Ok(())
 }

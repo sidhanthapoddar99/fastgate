@@ -2,15 +2,12 @@
 
 mod cargo_config;
 pub(crate) mod seed;
-pub(crate) mod studio;
 mod workspace;
 
 pub use seed::ENABLE as SEED_ENV;
 
 use fastgate_config::{Run, RunKind};
 use sha2::{Digest, Sha256};
-use std::fs::DirBuilder;
-use std::os::unix::fs::DirBuilderExt;
 use std::path::{Path, PathBuf};
 
 use cargo_config::{BUILD, Config, TARGET, TARGET_CONFIG};
@@ -18,18 +15,15 @@ use cargo_config::{BUILD, Config, TARGET, TARGET_CONFIG};
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Placement {
     Disk(String),
-    DiskBuildDir(PathBuf, &'static str),
     Ram(PathBuf),
-    RamBuildDir(PathBuf),
     Mixed,
 }
 
 impl Placement {
     pub fn name(&self) -> &'static str {
         match self {
-            Self::Disk(_) | Self::DiskBuildDir(_, _) => "disk",
+            Self::Disk(_) => "disk",
             Self::Ram(_) => "ram",
-            Self::RamBuildDir(_) => "ram-build-dir",
             Self::Mixed => "mixed",
         }
     }
@@ -37,33 +31,29 @@ impl Placement {
     pub fn reason(&self) -> Option<&str> {
         match self {
             Self::Disk(reason) => Some(reason),
-            Self::DiskBuildDir(_, reason) => Some(reason),
             Self::Ram(_) | Self::Mixed => None,
-            Self::RamBuildDir(_) => Some("the target explicitly keeps its final output on disk"),
         }
     }
 
     /// Cargo CLI overrides affect this invocation without reaching the tests it runs.
     pub(crate) fn cargo_command(&self, mut args: Vec<String>) -> Vec<String> {
-        let flags = match self {
-            Self::Disk(_) | Self::Mixed => return args,
-            Self::Ram(path) => vec!["--target-dir".into(), path.to_string_lossy().into_owned()],
-            Self::RamBuildDir(path) | Self::DiskBuildDir(path, _) => {
-                let value = toml::Value::String(path.to_string_lossy().into_owned());
-                vec!["--config".into(), format!("build.build-dir={value}")]
-            }
+        let Self::Ram(path) = self else {
+            return args;
         };
         let before_harness = args
             .iter()
             .position(|arg| arg == "--")
             .unwrap_or(args.len());
-        args.splice(before_harness..before_harness, flags);
+        args.splice(
+            before_harness..before_harness,
+            ["--target-dir".into(), path.to_string_lossy().into_owned()],
+        );
         args
     }
 }
 
-pub fn native(root: &Path, run: &Run) -> bool {
-    rust_build(run).is_some() || studio::applies(root, run)
+pub fn native(run: &Run) -> bool {
+    rust_build(run).is_some()
 }
 
 /// Known disk outputs of this run, even when admission may place them on tmpfs later.
@@ -90,13 +80,6 @@ pub fn disk_paths(root: &Path, run: &Run) -> Result<Vec<PathBuf>, String> {
     paths.extend(run.cwd.iter().cloned());
     if matches!(run.kind, RunKind::Go(_)) {
         paths.extend(crate::go_test::cache::Source::disk_path(cwd, &run.env));
-    }
-    if let Some((workspace, expected)) = studio::disk_path(root, run) {
-        let mut config = Config::read(cwd, &run.env)?;
-        // The Studio shell can replace its environment before it reaches Cargo.
-        paths.extend(config.temporary_path(false)?);
-        paths.extend(config.paths(cwd, &workspace, None)?);
-        paths.push(expected);
     }
     Ok(paths)
 }
@@ -143,26 +126,6 @@ pub(crate) fn placement(root: &Path, run: &Run, cache: Result<&Path, &str>) -> P
     result.unwrap_or_else(Placement::Disk)
 }
 
-pub(crate) fn retained_placement(root: &Path, run: &Run, reason: &'static str) -> Placement {
-    let Some((manifest, output)) = native_settings(run) else {
-        return Placement::Disk("this runner has no managed native Cargo entry".into());
-    };
-    let result = cargo_output(root, run, manifest, output).and_then(|paths| {
-        let mut repo = fastgate_git::Repo::open(&paths.checkout).map_err(|error| error.cause)?;
-        repo.prefix.clear();
-        if !repo.ignores("target/").map_err(|error| error.cause)? {
-            return Err("Git does not ignore the checkout's target directory".into());
-        }
-        let key = namespace_key(&paths.workspace, &paths.original);
-        fastgate_queue::builds::sweep::retained_build_dir(&repo.top, &key)
-            .map(|path| Placement::DiskBuildDir(path, reason))
-            .map_err(|error| {
-                format!("the retained Cargo build directory could not be opened: {error}")
-            })
-    });
-    result.unwrap_or_else(Placement::Disk)
-}
-
 fn select(
     root: &Path,
     run: &Run,
@@ -170,27 +133,9 @@ fn select(
     output: Option<&str>,
     cache: &Path,
 ) -> Result<Placement, String> {
-    let paths = cargo_output(root, run, manifest, output)?;
-    let target = namespace(cache, &paths.workspace, &paths.original)?;
     if output.is_some() {
-        Ok(Placement::RamBuildDir(target))
-    } else {
-        Ok(Placement::Ram(target))
+        return Err("the target declares its own Cargo target directory".into());
     }
-}
-
-struct CargoOutput {
-    checkout: PathBuf,
-    workspace: PathBuf,
-    original: PathBuf,
-}
-
-fn cargo_output(
-    root: &Path,
-    run: &Run,
-    manifest: &str,
-    output: Option<&str>,
-) -> Result<CargoOutput, String> {
     if !run.wrap.is_empty() {
         return Err("the configured wrapper controls its own Cargo environment".into());
     }
@@ -205,26 +150,21 @@ fn cargo_output(
         return Err("the Cargo workspace is outside its checkout".into());
     }
     let original = config
-        .paths(cwd, &workspace, output)?
+        .paths(cwd, &workspace, None)?
         .into_iter()
         .next()
         .ok_or("Cargo's target directory could not be resolved")?;
-    Ok(CargoOutput {
-        checkout,
-        workspace,
-        original,
-    })
+    namespace(cache, &workspace, &original).map(Placement::Ram)
 }
 
 /// Namespace by physical workspace and the output it had already selected.
-pub(crate) fn namespace(root: &Path, workspace: &Path, output: &Path) -> Result<PathBuf, String> {
+fn namespace(root: &Path, workspace: &Path, output: &Path) -> Result<PathBuf, String> {
     let path = namespace_path(root, workspace, output);
-    match DirBuilder::new().mode(0o700).create(&path) {
-        Ok(()) => {}
-        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
-        Err(e) => return Err(e.to_string()),
+    if path.to_str().is_none() {
+        return Err("the admitted Cargo target directory is not UTF-8".into());
     }
-    if !path.symlink_metadata().is_ok_and(|info| info.is_dir()) || path.to_str().is_none() {
+    let _ = fastgate_home::entry_dir(&path).map_err(|error| error.cause)?;
+    if !path.symlink_metadata().is_ok_and(|info| info.is_dir()) {
         return Err("the admitted Cargo target directory could not be verified".into());
     }
     Ok(path)
@@ -431,9 +371,14 @@ build-dir = "{cargo-cache-home}/temporary/{workspace-path-hash}"
             unreachable!()
         };
         settings.build.target_dir = Some("final".into());
-        let command = placement(root, &run, Ok(&cache)).cargo_command(args());
-        assert_eq!(command[2], "--config");
-        assert!(command[3].starts_with("build.build-dir="));
+        assert_eq!(
+            placement(root, &run, Ok(&cache)).cargo_command(args()),
+            args()
+        );
+        let RunKind::CargoTest(settings) = &mut run.kind else {
+            unreachable!()
+        };
+        settings.build.target_dir = None;
         run.env.insert(BUILD.into(), "/some/custom/target".into());
         assert_eq!(
             placement(root, &run, Ok(&cache)).cargo_command(args()),

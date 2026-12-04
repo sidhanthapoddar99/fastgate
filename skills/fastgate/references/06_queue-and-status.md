@@ -17,11 +17,9 @@ A waiting run prints a line such as `run <id> waiting (place 1): it needs 1 thre
 
 A part of `status --machine` that could not be read says `unknown` and why, never 0 or idle.
 
-## Lanes
+## Admission order
 
-The edit lane reserves room for interactive work. Among measured jobs expected to finish within 30 seconds whose full ask fits the lane, the queue considers the shortest expected duration first. Once a foreground run reaches the wait bound, the oldest aged run goes first. When an aged run needs the machine to itself, the queue lets existing grants drain.
-
-These jobs use the edit lane: `fastgate run` with `--filter`, the lint and typecheck rungs of `fastgate gate`, `fastgate lint`, `fastgate typecheck`, and `fastgate queue exec --edit`. A `fastgate run` without a filter and the gate's test and check rungs enter the suite lane. The queue can move a measured short suite request into the edit lane when its full resource request fits there.
+Interactive work can go ahead of newer eligible requests. Once a request reaches the wait bound, the queue considers aged requests first in arrival order.
 
 ## Controlling runs
 
@@ -34,9 +32,9 @@ These jobs use the edit lane: `fastgate run` with `--filter`, the lint and typec
 
 Hold, release or cancel only the runs you started. Ask the user before you touch another run, because it may belong to another agent's work.
 
-`fastgate queue exec` is how a project's own heavy steps, such as `cargo clippy`, join the same queue. `--threads <n>` or a range such as `1-4` asks for threads, `--memory <size>` for memory (default 1 GiB per thread), `--edit` puts a short run in the edit lane, and `--no-wait` exits 3 instead of waiting. The lease's width reaches the command in `CARGO_BUILD_JOBS`, `NEXTEST_TEST_THREADS`, `CMAKE_BUILD_PARALLEL_LEVEL` and `CTEST_PARALLEL_LEVEL`.
+`fastgate queue exec` is how a project's own heavy steps, such as `cargo clippy`, join the same queue. `--threads <n>` or a range such as `1-4` asks for threads, `--memory <size>` for memory (default 1 GiB per thread), `--edit` asks for interactive priority, and `--no-wait` exits 3 instead of waiting. The lease's width reaches the command in `CARGO_BUILD_JOBS`, `NEXTEST_TEST_THREADS`, `CMAKE_BUILD_PARALLEL_LEVEL` and `CTEST_PARALLEL_LEVEL`.
 
-For repeated commands, `fastgate queue exec --estimate KEY` can size the memory limit from recorded peaks for the same checkout and requested width. Choose a stable key for comparable invocations. The first run uses the requested ceiling. If a later run is stopped at a lower estimated limit, the queue retries once at the declared ceiling after the first attempt retires.
+For repeated commands, `fastgate queue exec --estimate KEY` uses recorded peaks from the same checkout and width to estimate memory for admission. Choose a stable key for comparable invocations. Every run keeps its declared memory limit.
 
 ## Sizing a project's runs
 

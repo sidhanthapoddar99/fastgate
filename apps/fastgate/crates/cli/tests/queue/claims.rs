@@ -44,6 +44,7 @@ fn claim_helper() {
         ask: ask.connections("pg-test", 2, 2 * width).expect("a pool"),
         cap: Cap::default(),
         expected_ms: None,
+        memory_estimate: None,
         checkout_cap: Default::default(),
     };
     let code = match queue.admit(request, Wait::No, &mut |_| {}) {
@@ -69,7 +70,6 @@ fn helper_queue(home: &std::path::Path) -> fastgate_queue::Queue {
         memory_floor: Amount::Count(1),
         disk_floor: Amount::Count(0),
         sweep_all_incremental: false,
-        edit_lane: 99,
         starve_after: Duration::from_secs(600),
     };
     let runtime = std::path::PathBuf::from(std::env::var_os("XDG_RUNTIME_DIR").expect("a runtime"));

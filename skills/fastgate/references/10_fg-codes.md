@@ -21,7 +21,7 @@ Every fastgate error and warning carries a stable code, such as `FG6021`, with i
 | FG6xxx | runs: targets, runners, cases, budgets, reports |
 | FG7xxx | the test database broker |
 | FG8xxx | the machine queue, leases and memory |
-| FG9xxx | lint, format, typecheck units and test-code rules |
+| FG9xxx | lint, format and typecheck units |
 
 ## Codes you meet while adopting fastgate
 

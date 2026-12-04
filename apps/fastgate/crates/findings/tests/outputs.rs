@@ -85,7 +85,6 @@ fn external_evidence_needs_a_check_or_explicit_exclusion_for_every_operand() {
     let unit = UnitResult::new("a", "ruff");
     let paths = ["a.py".into(), "b.py".into()];
     let mut evidence = Evidence::files(unit, &paths);
-    assert!(evidence.record(&paths, &paths, Vec::new()).is_err());
     for (checked, excluded, exit, valid) in [
         (&paths[..1], &paths[1..1], InvocationExit::Clean, false),
         (&paths[..1], &paths[..1], InvocationExit::Clean, false),
@@ -110,12 +109,6 @@ fn external_evidence_needs_a_check_or_explicit_exclusion_for_every_operand() {
     assert_eq!(evidence.finish().checked(), 1);
     let empty = Evidence::files(UnitResult::new("a", "ruff"), &[]).finish();
     assert_eq!(empty.status(), fastgate_findings::Status::NotRun);
-    let scan = Evidence::test_scan(&[]).finish();
-    assert_eq!(scan.status(), fastgate_findings::Status::Passed);
-    assert_eq!(
-        serde_json::to_value(&scan).expect("scan")["tool"],
-        "fastgate"
-    );
 }
 
 fn covered(names: &[&str]) -> BTreeSet<String> {

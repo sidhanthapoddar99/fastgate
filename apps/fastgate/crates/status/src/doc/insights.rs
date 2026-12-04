@@ -19,7 +19,7 @@ pub struct InsightProject {
     pub suggestions: Vec<Insight>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pregate: Option<Metrics>,
-    /// Credits observed by the optional listener. Absence means no credits were observed.
+    /// Historical cross-checkout credits in saved status documents.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cross_checkout: Option<CrossCheckoutCredits>,
 }

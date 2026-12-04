@@ -1,4 +1,4 @@
-//! Run the project's native checks and test suite in their queue lanes.
+//! Run the project's native checks and test suite under one machine grant.
 
 mod capture;
 mod git_target;
@@ -12,72 +12,15 @@ pub(crate) use git_target::{handoff_args, replay_args};
 use super::load_args::load_args;
 use crate::frame::spec::{Ctx, Doc, Example, Failure, Group, Outcome, Spec};
 use clap::{Arg, ArgAction, ArgGroup, ArgMatches, Command};
-use fastgate_queue::{Cap, Class};
+use fastgate_queue::Cap;
 use report::Report;
-use serde::{Deserialize, Serialize};
-use std::ops::Range;
 
-#[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-pub(super) enum Lane {
-    Edit,
-    Suite,
-    Test,
-}
+pub(super) const TARGET: &str = "gate";
 
+#[derive(Clone, Copy)]
 pub(super) struct Admission {
-    pub(super) lane: Lane,
     pub(super) cap: Cap,
-}
-
-impl Lane {
-    const LADDER: [Self; 2] = [Self::Edit, Self::Suite];
-
-    fn selected(mode: &plan::Mode<'_>) -> &'static [Self] {
-        if mode.test_only() {
-            &[Self::Test]
-        } else {
-            &Self::LADDER
-        }
-    }
-
-    pub(super) fn class(self) -> Class {
-        match self {
-            Self::Edit => Class::Edit,
-            Self::Suite | Self::Test => Class::Suite,
-        }
-    }
-
-    pub(super) fn target(self) -> &'static str {
-        match self {
-            Self::Edit => "gate-edit",
-            Self::Suite => "gate-suite",
-            Self::Test => "gate-test",
-        }
-    }
-
-    fn rungs(self) -> Range<usize> {
-        match self {
-            Self::Edit => 0..2,
-            Self::Suite => 2..4,
-            Self::Test => 2..3,
-        }
-    }
-
-    fn from_worker(
-        worker: &crate::frame::WorkerPlan,
-        mode: &plan::Mode<'_>,
-    ) -> Result<Self, Failure> {
-        if let crate::frame::WorkerPlan::Whole(plan) = worker
-            && let [target, _, ..] = plan.as_slice()
-            && let Some(lane) = Self::selected(mode)
-                .iter()
-                .copied()
-                .find(|lane| lane.target() == target)
-        {
-            return Ok(lane);
-        }
-        Err(supervisor::fault("the gate worker has no valid lane"))
-    }
+    pub(super) test_only: bool,
 }
 
 pub const SPEC: Spec = Spec {
@@ -90,7 +33,7 @@ pub const SPEC: Spec = Spec {
         examples: &[
             Example {
                 run: "fastgate gate --changed",
-                does: "Check the uncommitted changes using the edit and suite lanes",
+                does: "Check the uncommitted changes",
             },
             Example {
                 run: "fastgate gate --all --config fastgate.toml --tier heavy --budget 1m --max-threads 4 --max-memory 8GiB",
@@ -98,7 +41,7 @@ pub const SPEC: Spec = Spec {
             },
             Example {
                 run: "fastgate gate --test-target app-tests",
-                does: "Run just the named test suite in its own queue lane",
+                does: "Run just the named test suite",
             },
         ],
         failing: &[
@@ -135,7 +78,7 @@ pub const SPEC: Spec = Spec {
 
 fn command() -> Command {
     Command::new("gate")
-        .about("Run lint and typecheck in the edit lane, then test and check in the suite lane")
+        .about("Run lint, typecheck, test and check under one machine grant")
         .arg(toggle(
             "changed",
             "Check uncommitted changes against HEAD [default]",

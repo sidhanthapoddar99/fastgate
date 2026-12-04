@@ -256,11 +256,10 @@ fn attempts(target: &str, c: &fastgate_run::verdict::Judged) -> Vec<CaseRow> {
         .enumerate()
         .map(|(i, d)| row(i + 1, "failed", *d))
         .collect();
-    rows.push(row(
-        rows.len() + 1,
-        status_name(c.status),
-        c.result.duration,
-    ));
+    let mut final_row = row(rows.len() + 1, status_name(c.status), c.result.duration);
+    final_row.cpu = c.result.cpu;
+    final_row.peak_bytes = c.result.peak_bytes;
+    rows.push(final_row);
     rows
 }
 

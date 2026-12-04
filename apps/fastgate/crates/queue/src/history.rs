@@ -16,7 +16,6 @@ use crate::store::{Store, io, make_dir, read_small};
 use fastgate_diag::{Diagnostic, codes::queue as code};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
-use std::num::NonZeroU64;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -51,16 +50,6 @@ impl Measured {
 #[derive(Debug, Default, Serialize, Deserialize)]
 struct Peaks {
     format: u32,
-    #[serde(default, skip_serializing_if = "is_zero")]
-    revision: u64,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    output: Option<(u64, u64)>,
-    /// A ceiling-funded sample establishes a floor that warm runs cannot erase.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    rebuild_peak: Option<NonZeroU64>,
-    /// A verified cap is a lower bound, never a measured peak.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    censored_cap: Option<NonZeroU64>,
     /// The largest complete measurements of the two temporary roots.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     temp_peak: Option<TempLimits>,
@@ -68,10 +57,6 @@ struct Peaks {
     runs: Vec<Sample>,
     #[serde(flatten)]
     rest: Map<String, Value>,
-}
-
-fn is_zero(value: &u64) -> bool {
-    *value == 0
 }
 
 impl Peaks {
@@ -115,17 +100,7 @@ impl MeasuredRun {
     }
 }
 
-/// A smaller estimated grant gets one replay only for a proved stop at its own hard cap.
-pub fn retry_at_ceiling(finished: &Finished, attempted: u64, ceiling: u64) -> Option<u64> {
-    (attempted < ceiling
-        && finished.hard_memory_limit
-        && !matches!(finished.ended, Ended::Exited(status) if status.success()))
-    .then_some(ceiling)
-}
-
-/// A frozen read of one exact workload's history. A limit stop clears the
-/// recent samples and advances the revision, fencing observations from earlier grants.
-/// The rebuild floor remains available once a ceiling-funded recovery adds a fresh sample.
+/// Observations for one exact workload.
 pub struct WorkloadHistory {
     path: PathBuf,
     peaks: Peaks,
@@ -140,146 +115,18 @@ impl WorkloadHistory {
             .map(|sample| sample.measured)
             .collect();
         let mut projection = estimate(&samples)?;
-        if let Some(peak) = self.peaks.rebuild_peak {
-            projection.memory = projection.memory.max(round_mib(with_headroom(peak.get())));
-        }
-        if let Some(floor) = self.censored_memory_floor() {
-            projection.memory = projection.memory.max(floor);
-        }
         let temp = self.peaks.temp_peak();
         if let Some(peak) = temp {
             // The independent file sample can see a burst between cgroup polls.
             let memory_floor = with_headroom(peak.tmpdir.max(peak.scratch));
             projection.memory = projection.memory.max(round_mib(memory_floor));
         }
-        if self
-            .peaks
-            .runs
-            .iter()
-            .all(|sample| sample.temp_peaks.is_some())
-        {
-            projection.temp = temp;
-        }
         Some(projection)
     }
 
-    /// Rebuild-cap sizing starts after a successful ceiling-funded run.
-    pub fn rebuild_estimate(&self) -> Option<Estimate> {
-        self.peaks.rebuild_peak.and_then(|_| self.estimate())
-    }
-
-    /// Resource evidence independent of whether recent completed timings exist.
-    pub fn censored_memory_floor(&self) -> Option<u64> {
-        self.peaks
-            .censored_cap
-            .map(|cap| round_mib(with_headroom(cap.get())))
-    }
-
-    pub fn record_pass(
-        &self,
-        measured: MeasuredRun,
-        output: Option<(u64, u64)>,
-    ) -> fastgate_diag::Result<()> {
-        self.record_success(measured, output, false)
-    }
-
-    /// Keep the highest measured peak after a compile-capable workload proves its ceiling run.
-    pub fn record_rebuild_pass(&self, measured: MeasuredRun) -> fastgate_diag::Result<()> {
-        self.record_success(measured, None, true)
-    }
-
-    /// A reduced grant can update history without proving a rebuild floor for the declared cap.
-    pub fn record_compile_pass(
-        &self,
-        measured: MeasuredRun,
-        at_ceiling: bool,
-    ) -> fastgate_diag::Result<()> {
-        if at_ceiling {
-            self.record_rebuild_pass(measured)
-        } else {
-            self.record_pass(measured, None)
-        }
-    }
-
-    fn record_success(
-        &self,
-        measured: MeasuredRun,
-        output: Option<(u64, u64)>,
-        rebuild: bool,
-    ) -> fastgate_diag::Result<()> {
-        self.update(|peaks| {
-            if rebuild && peaks.rebuild_peak.is_none() {
-                peaks.rebuild_peak = peaks
-                    .runs
-                    .iter()
-                    .chain(std::iter::once(&measured.0))
-                    .filter_map(|sample| NonZeroU64::new(sample.measured.peak))
-                    .max();
-            }
+    pub fn record_pass(&self, measured: MeasuredRun) -> fastgate_diag::Result<()> {
+        update_peaks(&self.path, |peaks| {
             push_sample(peaks, measured.0);
-            if let Some((disk, ram)) = output {
-                let (old_disk, old_ram) = peaks.output.unwrap_or_default();
-                peaks.output = Some((old_disk.max(disk), old_ram.max(ram)));
-            }
-            Ok(())
-        })
-    }
-
-    pub fn invalidate(&self) -> fastgate_diag::Result<()> {
-        if self.peaks.runs.is_empty() && self.peaks.output.is_none() {
-            return Ok(());
-        }
-        self.update(|peaks| self.clear_samples(peaks))
-    }
-
-    /// Remember the actual saturated grant, even when another worker updated the history.
-    pub fn record_censored_cap(&self, grant: u64) -> fastgate_diag::Result<()> {
-        let Some(cap) = NonZeroU64::new(grant) else {
-            return Ok(());
-        };
-        update_peaks(&self.path, |peaks| {
-            if peaks.censored_cap.is_some_and(|previous| previous >= cap) {
-                return Ok(false);
-            }
-            self.clear_samples(peaks)?;
-            peaks.censored_cap = Some(cap);
-            Ok(true)
-        })
-    }
-
-    fn clear_samples(&self, peaks: &mut Peaks) -> fastgate_diag::Result<()> {
-        peaks.revision = peaks.revision.checked_add(1).ok_or_else(|| {
-            io(
-                &self.path,
-                "invalidated",
-                &std::io::Error::other("history revision exhausted"),
-            )
-        })?;
-        peaks.temp_peak = peaks.temp_peak();
-        peaks.runs.clear();
-        peaks.output = None;
-        Ok(())
-    }
-
-    pub fn output_budgets(&self, cold: std::num::NonZeroU64) -> (std::num::NonZeroU64, u64) {
-        let (disk, ram) = self.peaks.output.unwrap_or_default();
-        (
-            std::num::NonZeroU64::new(with_headroom(disk)).unwrap_or(cold),
-            std::num::NonZeroU64::new(with_headroom(ram))
-                .unwrap_or(cold)
-                .get(),
-        )
-    }
-
-    fn update(
-        &self,
-        change: impl FnOnce(&mut Peaks) -> fastgate_diag::Result<()>,
-    ) -> fastgate_diag::Result<()> {
-        update_peaks(&self.path, |peaks| {
-            if peaks.revision != self.peaks.revision {
-                return Ok(false);
-            }
-            change(peaks)?;
             Ok(true)
         })
     }
@@ -305,8 +152,6 @@ pub struct Estimate {
     pub wall_ms: u64,
     /// How many runs it is drawn from.
     pub runs: usize,
-    #[serde(skip)]
-    temp: Option<TempLimits>,
 }
 
 impl Estimate {
@@ -315,28 +160,13 @@ impl Estimate {
         self.memory.max(256 << 20).min(declared)
     }
 
-    /// Apply the same measured forecast to RAM and both temporary areas.
+    /// Supply admission and duration forecasts without changing the declared limits.
     pub fn apply(self, request: &mut Request, minimum_memory: u64) {
-        let ceiling = request.ask.memory;
-        let memory = self
-            .bounded_memory(ceiling)
-            .max(minimum_memory.min(ceiling));
-        let cold = TempLimits::for_memory(ceiling);
-        let temp = self.temp.map_or(cold, |peaks| {
-            let learned = TempLimits {
-                tmpdir: round_mib(with_headroom(peaks.tmpdir)),
-                scratch: round_mib(with_headroom(peaks.scratch)),
-            }
-            .max(TempLimits::for_memory(memory));
-            TempLimits {
-                tmpdir: learned.tmpdir.min(cold.tmpdir),
-                scratch: learned.scratch.min(cold.scratch),
-            }
-        });
-        // The memory sample already counts charged tmpfs pages. The whole job
-        // still has one memory reservation for both temporary roots.
-        request.ask.memory = memory;
-        request.ask.temp.get_or_insert(temp);
+        let declared = request.ask.memory;
+        request.memory_estimate = Some(
+            self.bounded_memory(declared)
+                .max(minimum_memory.min(declared)),
+        );
         request.expected_ms = Some(self.wall_ms);
     }
 }
@@ -427,7 +257,6 @@ impl Store {
         let class = match class {
             Class::Edit => "edit",
             Class::Suite => "suite",
-            Class::Speculative => "speculative",
         };
         self.dir("peaks")
             .join(safe(project))
@@ -436,11 +265,6 @@ impl Store {
 }
 
 fn push_sample(peaks: &mut Peaks, sample: Sample) {
-    if peaks.rebuild_peak.is_some() {
-        peaks.rebuild_peak = peaks
-            .rebuild_peak
-            .max(NonZeroU64::new(sample.measured.peak));
-    }
     peaks.temp_peak = peaks
         .temp_peak()
         .into_iter()
@@ -546,7 +370,6 @@ pub fn estimate(runs: &[Measured]) -> Option<Estimate> {
         memory,
         wall_ms: walls[walls.len() / 2],
         runs: runs.len(),
-        temp: None,
     })
 }
 
@@ -578,9 +401,6 @@ fn safe(name: &str) -> String {
     });
     format!("{}-{hash:016x}", kept.trim_start_matches('.'))
 }
-
-#[cfg(test)]
-mod rebuild_tests;
 
 #[cfg(test)]
 mod tests {
@@ -631,11 +451,10 @@ mod tests {
         assert!(history.peaks.runs[0].temp_peaks.is_none());
         let estimate = store.estimate("p", "part", Class::Suite).unwrap().unwrap();
         assert_eq!(estimate.memory, 80 << 20);
-        assert_eq!(estimate.temp, None);
     }
 
     #[test]
-    fn a_complete_temporary_peak_survives_warm_samples_and_invalidation() {
+    fn a_complete_temporary_peak_stays_in_the_admission_forecast() {
         let peak = TempLimits {
             tmpdir: 384 << 20,
             scratch: 2 << 20,
@@ -659,52 +478,10 @@ mod tests {
         })
         .unwrap();
         for _ in 0..KEEP {
-            history()
-                .record_pass(MeasuredRun(sample(warm)), None)
-                .unwrap();
+            history().record_pass(MeasuredRun(sample(warm))).unwrap();
         }
         let estimate = history().estimate().unwrap();
-        assert_eq!(estimate.temp, Some(peak));
         assert_eq!(estimate.bounded_memory(1 << 30), 480 << 20);
-        history().invalidate().unwrap();
-        history()
-            .record_pass(MeasuredRun(sample(warm)), None)
-            .unwrap();
-        assert_eq!(history().estimate().unwrap().temp, Some(peak));
-    }
-
-    #[test]
-    fn an_invalidated_grant_cannot_restore_its_limits_with_a_late_observation() {
-        let dir = tempfile::tempdir().unwrap();
-        let store = Store::at(dir.path()).unwrap();
-        let load = || {
-            store
-                .workload_history("p", "prepare", Class::Suite)
-                .unwrap()
-        };
-        let measured = || {
-            MeasuredRun(Sample {
-                measured: m(100, 1),
-                temp_peaks: None,
-                rest: Map::new(),
-            })
-        };
-        let cold = std::num::NonZeroU64::new(4096).unwrap();
-        load().record_pass(measured(), Some((512, 768))).unwrap();
-        let old = load();
-        let late = load();
-        assert_ne!(old.output_budgets(cold), (cold, cold.get()));
-        old.invalidate().unwrap();
-        late.record_pass(measured(), Some((512, 768))).unwrap();
-        assert_eq!(load().output_budgets(cold), (cold, cold.get()));
-        assert!(
-            store
-                .estimate("p", "prepare", Class::Suite)
-                .unwrap()
-                .is_none()
-        );
-        load().record_pass(measured(), Some((1024, 1536))).unwrap();
-        assert_eq!(load().output_budgets(cold).0.get(), 1280);
     }
 
     #[test]
@@ -896,137 +673,5 @@ mod tests {
                 "target t{t} holds only its own runs"
             );
         }
-    }
-}
-
-impl Store {
-    /// Resolve the storage budget for a named output producer in this fastgate home.
-    pub fn output_budget(
-        &self,
-        project: &str,
-        target: &str,
-        configured: Option<std::num::NonZeroU64>,
-    ) -> fastgate_diag::Result<std::num::NonZeroU64> {
-        output_budget(
-            &self.output_peak_file(project, target, "output-bytes"),
-            target,
-            configured,
-        )
-    }
-
-    /// Resolve provider RAM independently from allocated storage.
-    pub fn output_provider_budget(
-        &self,
-        project: &str,
-        target: &str,
-        configured: Option<std::num::NonZeroU64>,
-    ) -> fastgate_diag::Result<std::num::NonZeroU64> {
-        output_budget(
-            &self.output_peak_file(project, target, "output-provider-ram"),
-            target,
-            configured,
-        )
-    }
-
-    pub(crate) fn remember_output_peaks(
-        &self,
-        project: &str,
-        target: &str,
-        peak: u64,
-        provider_ram: u64,
-    ) -> fastgate_diag::Result<()> {
-        remember_output_peak(
-            &self.output_peak_file(project, target, "output-bytes"),
-            peak,
-        )?;
-        remember_output_peak(
-            &self.output_peak_file(project, target, "output-provider-ram"),
-            provider_ram,
-        )
-    }
-
-    fn output_peak_file(&self, project: &str, target: &str, measurement: &str) -> PathBuf {
-        self.dir("peaks")
-            .join(safe(project))
-            .join(format!("{}.{measurement}.json", safe(target)))
-    }
-}
-
-fn output_budget(
-    path: &Path,
-    target: &str,
-    configured: Option<std::num::NonZeroU64>,
-) -> fastgate_diag::Result<std::num::NonZeroU64> {
-    read_output_peak(path)?
-        .and_then(|peak| {
-            // Filesystem allocation and archive lengths can drift between runs.
-            std::num::NonZeroU64::new(with_headroom(peak.get()))
-        })
-        .or(configured)
-        .ok_or_else(|| {
-            Diagnostic::error(
-                &code::COMMAND_NOT_RUN,
-                format!("output for {target} needs a measured peak or a project-declared budget"),
-            )
-            .into()
-        })
-}
-
-fn remember_output_peak(path: &Path, peak: u64) -> fastgate_diag::Result<()> {
-    let Some(peak) = std::num::NonZeroU64::new(peak) else {
-        return Ok(());
-    };
-    make_dir(path.parent().expect("peak file has a directory"))?;
-    let _lock = lock(&path.with_extension("lock"))?;
-    if read_output_peak(path)?.is_some_and(|value| value >= peak) {
-        return Ok(());
-    }
-    let bytes = serde_json::to_vec(&peak).map_err(|e| io(path, "written", &e.into()))?;
-    match fastgate_home::atomic::write(path, &bytes)? {
-        fastgate_home::atomic::Written::Durable => Ok(()),
-        fastgate_home::atomic::Written::DurabilityUnknown(e) => Err(io(path, "synced", &e)),
-    }
-}
-
-fn read_output_peak(path: &Path) -> fastgate_diag::Result<Option<std::num::NonZeroU64>> {
-    read_small(path)?
-        .map(|bytes| serde_json::from_slice(&bytes).map_err(|e| io(path, "read", &e.into())))
-        .transpose()
-}
-
-#[cfg(test)]
-mod output_peak_tests {
-    use super::*;
-    use std::num::NonZeroU64;
-
-    #[test]
-    fn the_home_peak_takes_precedence_and_missing_budget_refuses() {
-        let dir = tempfile::tempdir().unwrap();
-        let store = Store::at(dir.path()).unwrap();
-        assert!(store.output_budget("project", "prepare", None).is_err());
-        let configured = NonZeroU64::new(1 << 20).unwrap();
-        assert_eq!(
-            store
-                .output_budget("project", "prepare", Some(configured))
-                .unwrap(),
-            configured
-        );
-        store
-            .remember_output_peaks("project", "prepare", 64 << 10, 0)
-            .unwrap();
-        assert_eq!(
-            store
-                .output_budget("project", "prepare", Some(configured))
-                .unwrap()
-                .get(),
-            80 << 10
-        );
-        assert_eq!(
-            store
-                .output_provider_budget("project", "prepare", Some(configured))
-                .unwrap(),
-            configured,
-            "legacy disk-only history cannot size the provider's RAM",
-        );
     }
 }

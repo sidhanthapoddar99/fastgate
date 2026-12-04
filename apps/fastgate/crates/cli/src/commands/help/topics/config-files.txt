@@ -23,6 +23,10 @@ doctests when the target takes Cargo's default test selection. A changed run can
 build to affected packages or a single integration test. `fastgate config show` gives the
 setting and its source.
 
+Cargo controls the output directory for a Rust target. A positive global
+`[builds] ram-budget` lets fastgate place eligible Rust builds on an existing tmpfs.
+A target with its own output directory and a run borrowing a lease keep Cargo's placement.
+
 An unknown key, a wrong type, a missing required key, a bad include, a bad duration, a name that
 refers to nothing, a bad glob and a bad covered-by fail with exit 2 and the place of the bad value,
 in every command that reads the config. `fastgate check` also measures the rules against the files

@@ -2,8 +2,6 @@
 //! system that has unnamed files.
 
 use super::*;
-use crate::scratch::place::confine::confined;
-use landlock::{AccessFs, BitFlags};
 use std::os::unix::fs::DirBuilderExt;
 
 /// The open of a file system that has no unnamed files, failing with `ERRNO`.
@@ -22,20 +20,6 @@ fn root_lock(run: &Path) -> RootLock {
     RootLock::take(run.parent().expect("root")).expect("root lock")
 }
 
-/// Reserves `run` under a Landlock policy that handles `handled` and grants it only on the root's
-/// lock file, taking the root lock under the policy.
-fn reserve_confined(
-    run: PathBuf,
-    handled: BitFlags<AccessFs>,
-    open: OpenUnnamed,
-) -> io::Result<()> {
-    let root = run.parent().expect("root").to_path_buf();
-    confined(&root.clone(), handled, move || {
-        let held = RootLock::take(&root)?;
-        Claim::reserve_with(&run, &held, open).map(drop)
-    })
-}
-
 fn placing(root: &Path) -> Vec<String> {
     fs::read_dir(root)
         .expect("root")
@@ -48,32 +32,6 @@ fn placing(root: &Path) -> Vec<String> {
         })
         .filter(|name| name.starts_with(".placing-"))
         .collect()
-}
-
-#[test]
-fn a_placement_the_kernel_refuses_to_open_leaves_no_named_file() {
-    for (way, open) in OPENS {
-        for handled in [AccessFs::ReadFile, AccessFs::WriteFile] {
-            let root = tempfile::tempdir_in("/dev/shm").expect("root");
-            let placed = reserve_confined(root.path().join("refused"), handled.into(), open);
-            assert_eq!(
-                placing(root.path()),
-                Vec::<String>::new(),
-                "{way}, {handled:?}: {placed:?}"
-            );
-        }
-    }
-}
-
-#[test]
-fn a_placement_never_opens_its_file_for_reading() {
-    for (way, open) in OPENS {
-        let root = tempfile::tempdir_in("/dev/shm").expect("root");
-        let run = root.path().join("write-only");
-        let placed = reserve_confined(run.clone(), AccessFs::ReadFile.into(), open);
-        assert!(placed.is_ok(), "{way}: {placed:?}");
-        assert!(marker(&run).expect("marker").is_file(), "{way}");
-    }
 }
 
 #[test]

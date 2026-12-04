@@ -18,7 +18,7 @@ mod pin;
 mod retire;
 mod submission;
 #[cfg(test)]
-pub(crate) use pin::{stall_probe, take_counter_stall, with_stalled_counter, with_stalled_pin};
+pub(crate) use pin::with_stalled_pin;
 
 const CREATED_PROPERTIES: &[&str] = &[
     "Description",
@@ -153,24 +153,7 @@ impl Slice {
         bytes: u64,
         weight: u32,
     ) -> Result<SliceOwnership, RunError> {
-        self.create_budgeted(cmd, ack, bytes, weight, None, MemoryHigh::Unlimited)
-    }
-
-    pub(crate) fn create_tool(
-        &self,
-        ack: &str,
-        bytes: u64,
-        weight: u32,
-        threads: u32,
-    ) -> Result<SliceOwnership, RunError> {
-        self.create_budgeted(
-            user_command("busctl"),
-            ack,
-            bytes,
-            weight,
-            Some(threads),
-            MemoryHigh::Unlimited,
-        )
+        self.create_budgeted(cmd, ack, bytes, weight, MemoryHigh::Unlimited)
     }
 
     pub(crate) fn create_gate(
@@ -179,14 +162,7 @@ impl Slice {
         bytes: u64,
         weight: u32,
     ) -> Result<SliceOwnership, RunError> {
-        self.create_budgeted(
-            user_command("busctl"),
-            ack,
-            bytes,
-            weight,
-            None,
-            MemoryHigh::Gate,
-        )
+        self.create_budgeted(user_command("busctl"), ack, bytes, weight, MemoryHigh::Gate)
     }
 
     fn create_budgeted(
@@ -195,17 +171,15 @@ impl Slice {
         ack: &str,
         bytes: u64,
         weight: u32,
-        threads: Option<u32>,
         memory_high: MemoryHigh,
     ) -> Result<SliceOwnership, RunError> {
         let deadline = client::deadline();
         let claim = description(ack);
-        let quota = threads.map(|threads| (u64::from(threads) * 1_000_000).to_string());
         let weight = weight.to_string();
         let memory_high = memory_high.property(bytes).to_string();
         let bytes = bytes.to_string();
         let pressure = pressure_scale().to_string();
-        let mut properties = vec![
+        let properties = [
             ["Description", "s", &claim],
             ["CPUWeight", "t", &weight],
             ["MemoryMax", "t", &bytes],
@@ -216,9 +190,6 @@ impl Slice {
             ["ManagedOOMMemoryPressure", "s", "kill"],
             ["ManagedOOMMemoryPressureLimit", "u", &pressure],
         ];
-        if let Some(quota) = quota.as_deref() {
-            properties.push(["CPUQuotaPerSecUSec", "t", quota]);
-        }
         // Use the same manager runtime as systemd-run. The caller's bus belongs to the payload.
         fastgate_process::client::plain_busctl_stderr(&mut cmd);
         cmd.env_remove("DBUS_SESSION_BUS_ADDRESS")

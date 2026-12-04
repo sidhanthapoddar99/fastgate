@@ -1,7 +1,6 @@
 //! Dispatch the ready jobs of a selected invocation through their own leases.
 
 mod parallel;
-mod rebuild;
 mod reports;
 
 use super::{Ctx, Ended, Failure, Home, Launch, Outcome, Picked, Queue, RunId, Work};
@@ -63,6 +62,7 @@ fn workload(work: &Work<'_>, name: &str) -> Option<String> {
         RunKind::Command { junit: false, .. } => name,
         RunKind::Rust(_) | RunKind::CargoTest(_) | RunKind::Go(_) => match work.filter {
             Some(fastgate_run::contract::Filter::Case(case)) => &case.0,
+            None => name,
             _ => return None,
         },
         _ => return None,
@@ -319,54 +319,32 @@ impl Driver<'_, '_> {
             logs,
         };
         let (mut request, draft) = self.draft(assignment, run, u32::MAX, warnings)?;
-        let planned_memory = request.ask.memory;
         fund_gate_worker(self.queue, self.work, &mut request)?;
-        if request.ask.memory > planned_memory
-            && let Some(temp) = request.ask.temp.as_mut()
-        {
-            // This gate funded a larger single leaf after the history projection.
-            *temp = temp.max(fastgate_queue::model::TempLimits::for_memory(
-                request.ask.memory,
-            ));
-        }
         self.execute_leaf(target, request, draft)
     }
 
     fn execute_leaf(
         &self,
         target: &str,
-        mut request: Request,
-        mut draft: Draft,
+        request: Request,
+        draft: Draft,
     ) -> Result<LeafOutcome, Failure> {
-        loop {
-            let mut prepared = self.register(draft)?;
-            self.size_rebuild(&mut request, &mut prepared)?;
-            let ready = self.ledger.ready_job(&prepared.run, self.invocation)?;
-            let queue = self.admission_queue(&request, &mut prepared)?;
-            let job = queue
-                .admit_job_observed(request, &ready, self.interrupt, &mut |verdict| {
-                    self.ctx
-                        .admission
-                        .observe_in(&queue, &prepared.run, target, verdict);
-                })
-                .map_err(queue_fault)?;
-            let Launching::Started(active) = self.start(prepared, job)? else {
-                return Err(Diagnostic::error(
-                    &code::CANCELLED,
-                    "the job was cancelled before launch",
-                )
-                .into());
-            };
-            let mut leaf = self.retire(active)?;
-            if let Some(retry) = leaf.retry.take()
-                && !self.interrupt.requested()
-            {
-                leaf.finish_rebuild_attempt(&retry.reason)?;
-                (request, draft) = (retry.request, retry.draft);
-                continue;
-            }
-            return leaf.packet(self, target);
-        }
+        let mut prepared = self.register(draft)?;
+        let ready = self.ledger.ready_job(&prepared.run, self.invocation)?;
+        let queue = self.admission_queue(&request, &mut prepared)?;
+        let job = queue
+            .admit_job_observed(request, &ready, self.interrupt, &mut |verdict| {
+                self.ctx
+                    .admission
+                    .observe_in(&queue, &prepared.run, target, verdict);
+            })
+            .map_err(queue_fault)?;
+        let Launching::Started(active) = self.start(prepared, job)? else {
+            return Err(
+                Diagnostic::error(&code::CANCELLED, "the job was cancelled before launch").into(),
+            );
+        };
+        self.retire(active)?.packet(self, target)
     }
 
     fn draft(
@@ -397,31 +375,21 @@ impl Driver<'_, '_> {
             .part
             .as_ref()
             .map(|part| format!("run:part:{}::{part}", plan.target));
-        let key = if rebuild::eligible(&work, &plan) {
-            None
-        } else {
-            workload(&work, name)
-        };
-        let (mut request, history) = request(self.queue, &work, timing_key, key, &mut warnings)?;
+        let (mut request, history) = request(
+            self.queue,
+            &work,
+            timing_key,
+            workload(&work, name),
+            &mut warnings,
+        )?;
         request.ask.threads_max = threads_max;
         let width = work.loaded.config.runs[name].kind.command_width();
         if let Some(width) = width {
             request.ask.threads_min = width;
             request.ask.threads_max = width;
         }
-        if let Some(history) = &history {
-            let estimate = history.estimate();
-            if let Some(preferred) = estimate
-                .map(|estimate| estimate.bounded_memory(u64::MAX))
-                .or_else(|| history.censored_memory_floor())
-            {
-                self.queue
-                    .raise_memory_from_history(&mut request, preferred)
-                    .map_err(queue_fault)?;
-            }
-            if let Some(estimate) = estimate {
-                estimate.apply(&mut request, 0);
-            }
+        if let Some(estimate) = history.as_ref().and_then(WorkloadHistory::estimate) {
+            estimate.apply(&mut request, 0);
         }
         if let Some(warning) = self
             .queue
@@ -441,16 +409,9 @@ impl Driver<'_, '_> {
                 run,
                 deadline,
                 history,
-                rebuild_ceiling: false,
                 warnings,
             },
         ))
-    }
-
-    fn size_rebuild(&self, request: &mut Request, prepared: &mut Prepared) -> Result<(), Failure> {
-        prepared.rebuild =
-            rebuild::Sizing::apply(self, &prepared.plan, request, prepared.rebuild_ceiling)?;
-        Ok(())
     }
 
     fn admission_queue(
@@ -478,7 +439,6 @@ impl Driver<'_, '_> {
             run,
             deadline,
             history,
-            rebuild_ceiling,
             warnings,
         } = draft;
         let input = plan.input().map_err(output_fault)?;
@@ -501,8 +461,6 @@ impl Driver<'_, '_> {
             input,
             deadline,
             history,
-            rebuild_ceiling,
-            rebuild: None,
             warnings,
         })
     }
@@ -539,14 +497,7 @@ impl Driver<'_, '_> {
                 cmd.stderr(std::process::Stdio::null());
             }
         };
-        let grant = job.grant();
-        let gate_high = rebuild::eligible(self.work, &prepared.plan)
-            && prepared.rebuild.as_ref().is_none_or(|rebuild| {
-                // A deliberately small learned grant must stop before reclaim pressure can
-                // reach the enclosing gate's pressure terminator.
-                rebuild.at_ceiling(grant.grant.memory)
-            });
-        let start = if gate_high {
+        let start = if gate_native_suite(self.work, &prepared.plan) {
             job.launch_gate(&prepared.input, &args, setup)
         } else {
             job.launch(&prepared.input, &args, setup)
@@ -601,10 +552,7 @@ impl Driver<'_, '_> {
             *started,
             self.interrupt,
             |slice| sample_peaks(slice, &work, &mut peaks),
-            prepared
-                .rebuild
-                .as_ref()
-                .map(|_| &complete as &dyn Fn() -> bool),
+            gate_native_suite(self.work, &prepared.plan).then_some(&complete as &dyn Fn() -> bool),
         )?;
         let receipt = retired.finished();
         if let Some(mut wait) = receipt.handoff_wait.clone() {
@@ -617,24 +565,6 @@ impl Driver<'_, '_> {
                 .insert(prepared.run.clone(), wait);
         }
         let stopped = matches!(receipt.ended, Ended::Retired(_));
-        if receipt.hard_memory_limit {
-            let saved = if let Some(rebuild) = &prepared.rebuild {
-                rebuild.record_censor(grant.memory)
-            } else if let Some(history) = &prepared.history {
-                history.record_censored_cap(grant.memory)
-            } else {
-                Ok(())
-            };
-            if let Err(error) = saved {
-                prepared
-                    .warnings
-                    .push(Diagnostic::warning(&code::NOT_MEASURED, error.cause));
-            }
-        } else if (stopped || receipt.cap_at_peak.is_some())
-            && let Some(history) = &prepared.history
-        {
-            history.invalidate()?;
-        }
         if receipt.memory_max_events > 0
             && matches!(receipt.ended, Ended::Exited(status) if status.success())
         {
@@ -651,19 +581,7 @@ impl Driver<'_, '_> {
         if stopped {
             fastgate_run::folder::Scratch::sweep_only(self.home.root(), &mut prepared.warnings);
         }
-        let retry = match &prepared.rebuild {
-            Some(rebuild) if !self.interrupt.requested() => rebuild.retry(
-                receipt,
-                grant.memory,
-                &prepared.plan,
-                prepared.deadline,
-                &prepared.report,
-            )?,
-            _ => None,
-        };
-        let name = prepared.plan.part.as_ref().unwrap_or(&prepared.plan.target);
-        let whole_command = work.filter.is_none()
-            && matches!(work.loaded.config.runs[name].kind, RunKind::Command { .. });
+        let whole_workload = work.filter.is_none();
         Ok(Leaf {
             run: prepared.run,
             target: prepared.plan.target,
@@ -671,17 +589,24 @@ impl Driver<'_, '_> {
 
             report: prepared.report,
             history: prepared.history,
-            whole_command,
+            whole_workload,
             retired,
             grant_memory: grant.memory,
-            grant_threads: grant.threads,
-            rebuild: prepared.rebuild,
-            retry,
             interrupted: self.interrupt.requested(),
             warnings: prepared.warnings,
             peak: peaks[0],
         })
     }
+}
+
+fn gate_native_suite(work: &Work<'_>, plan: &TargetJob) -> bool {
+    let name = plan.part.as_ref().unwrap_or(&plan.target);
+    work.worker_command.is_some()
+        && work.filter.is_none()
+        && matches!(
+            work.loaded.config.runs[name].kind,
+            RunKind::Rust(_) | RunKind::CargoTest(_)
+        )
 }
 
 fn leaf_width(run: &fastgate_config::Run) -> u32 {
@@ -702,7 +627,6 @@ struct Draft {
     run: RunId,
     deadline: std::time::Instant,
     history: Option<WorkloadHistory>,
-    rebuild_ceiling: bool,
     warnings: Vec<Diagnostic>,
 }
 
@@ -714,8 +638,6 @@ struct Prepared {
     input: String,
     deadline: std::time::Instant,
     history: Option<WorkloadHistory>,
-    rebuild_ceiling: bool,
-    rebuild: Option<rebuild::Sizing>,
     warnings: Vec<Diagnostic>,
 }
 
@@ -742,23 +664,15 @@ struct Leaf {
 
     report: File,
     history: Option<WorkloadHistory>,
-    whole_command: bool,
+    whole_workload: bool,
     retired: RetiredJob,
     grant_memory: u64,
-    grant_threads: u32,
-    rebuild: Option<rebuild::Sizing>,
-    retry: Option<rebuild::Retry>,
     interrupted: bool,
     warnings: Vec<Diagnostic>,
     peak: Option<u64>,
 }
 
 impl Leaf {
-    fn finish_rebuild_attempt(self, reason: &str) -> Result<(), Failure> {
-        self.retired.finish(Verdict::Unjudged(reason.into()))?;
-        Ok(())
-    }
-
     fn render_aborted(self, ctx: &Ctx<'_>, target: &str) -> Result<Outcome, Failure> {
         let outcome = finish(
             ctx,
@@ -801,15 +715,7 @@ impl Leaf {
         let job = self.retired.finish(reports::verdict(&result))?;
         let packet = result?;
         packet.observe(ctx);
-        record_verified(
-            self.history,
-            self.rebuild,
-            (self.grant_threads, self.grant_memory),
-            self.whole_command,
-            measured,
-            &job,
-            &packet,
-        );
+        record_verified(self.history, self.whole_workload, measured, &job, &packet);
         if packet.has_target() {
             Ok(LeafOutcome::Report(packet))
         } else {
@@ -820,19 +726,14 @@ impl Leaf {
 
 impl Leaf {
     fn measure(&self) -> Option<MeasuredRun> {
-        if self.rebuild.is_some() {
-            MeasuredRun::exited_at_kernel_peak(self.retired.finished())
-        } else {
-            MeasuredRun::exited(self.retired.finished())
-        }
+        MeasuredRun::exited_at_kernel_peak(self.retired.finished())
+            .or_else(|| MeasuredRun::exited(self.retired.finished()))
     }
 }
 
 fn record_verified(
     history: Option<WorkloadHistory>,
-    rebuild: Option<rebuild::Sizing>,
-    (threads, memory): (u32, u64),
-    whole_command: bool,
+    whole_workload: bool,
     measured: Option<MeasuredRun>,
     job: &fastgate_queue::jobs::lifecycle::Job,
     packet: &reports::Packet,
@@ -840,11 +741,9 @@ fn record_verified(
     let (Some(measured), Some(Verdict::Pass), 0) = (measured, job.result(), packet.exit) else {
         return;
     };
-    if let Some(rebuild) = rebuild {
-        rebuild.record(measured, threads, memory);
-    } else if let Some(history) = history
-        && (whole_command || packet.worker.document["cases"]["selected"] == 1)
+    if let Some(history) = history
+        && (whole_workload || packet.worker.document["cases"]["selected"] == 1)
     {
-        let _ = history.record_pass(measured, None);
+        let _ = history.record_pass(measured);
     }
 }

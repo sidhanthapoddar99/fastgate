@@ -24,7 +24,7 @@ pub(super) const DOC: Doc = Doc {
         run: "fastgate builds sweep --unknown",
         does: "Exit 2: this option does not exist",
     }],
-    related: &["doctor", "builds prune"],
+    related: &["doctor"],
     schema: Some(include_str!(
         "../../../../../schemas/commands/builds-sweep.json"
     )),
@@ -71,7 +71,7 @@ pub(super) fn command() -> Command {
 
 fn checkouts(args: &ArgMatches) -> Result<Vec<PathBuf>, Failure> {
     let cwd = std::env::current_dir()
-        .map_err(|error| Diagnostic::error(&cli::BUILDS_PRUNE, error.to_string()))?;
+        .map_err(|error| Diagnostic::error(&cli::BUILDS_SWEEP, error.to_string()))?;
     let repo = fastgate_git::Repo::open(&cwd)?;
     if args.get_flag("worktrees") {
         Ok(repo.worktrees()?)
@@ -89,7 +89,7 @@ pub(super) fn run(args: &ArgMatches) -> Result<Outcome, Failure> {
         let home = fastgate_home::locate()?;
         let store = fastgate_queue::Store::existing(&fastgate_home::Area::Queue.path(&home.path))?;
         sweep::sweep_owned(store.as_ref(), options)
-            .map_err(|error| Diagnostic::error(&cli::BUILDS_PRUNE, error.to_string()))?
+            .map_err(|error| Diagnostic::error(&cli::BUILDS_SWEEP, error.to_string()))?
     } else if let Some(paths) = args.get_many::<PathBuf>("target") {
         sweep::run(&paths.cloned().collect(), options)
     } else {

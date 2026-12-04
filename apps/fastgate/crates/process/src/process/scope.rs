@@ -253,25 +253,6 @@ pub fn start_isolated_prefix(
     start_prefix_with(slice, marker, names, true)
 }
 
-/// Starts a sealed producer with a checked descriptor table and empty standard input.
-pub fn start_sealed_prefix(
-    slice: Option<&Slice>,
-    marker: &Path,
-    names: &[&str],
-    isolated: bool,
-) -> Result<Vec<String>, String> {
-    startup_prefix(
-        slice,
-        marker,
-        names,
-        Environment {
-            isolated,
-            descriptors: Descriptors::NullInput,
-            ..Environment::default()
-        },
-    )
-}
-
 /// Keep the ordinary three pipes and pass only the explicit environment through the guard.
 pub fn start_explicit_prefix(
     slice: Option<&Slice>,

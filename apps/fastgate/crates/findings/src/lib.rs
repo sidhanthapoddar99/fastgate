@@ -1,6 +1,4 @@
-//! The one result format every check reports in, whatever ran it: an outside tool's lint, format
-//! or type check, or fastgate's own test-code rules. A finding, a unit's result with the one rule
-//! that decides its status, the totals and text report, SARIF, and the thread pool both kinds of check run on.
+//! Shared findings, unit verdicts, totals, text and SARIF reports, and the checker thread pool.
 
 pub mod finding;
 pub mod input;

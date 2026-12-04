@@ -1,14 +1,31 @@
 //! One native case inside an already verified workload allocation.
 
+#[cfg(any(windows, target_os = "macos"))]
+mod pipes;
+#[cfg(target_os = "linux")]
 mod unix;
+#[cfg(target_os = "macos")]
+#[path = "native_case/macos.rs"]
+mod unix;
+#[cfg(windows)]
+mod windows;
 
+#[cfg(target_os = "linux")]
 use super::{capture::ByteBudget, drain, reaper};
 use std::io;
-use std::path::{Path, PathBuf};
-use std::process::{Command, ExitCode, Stdio};
-use std::time::{Duration, Instant};
+use std::path::Path;
+#[cfg(unix)]
+use std::path::PathBuf;
+use std::process::ExitCode;
+#[cfg(unix)]
+use std::process::{Command, Stdio};
+use std::time::Duration;
+#[cfg(target_os = "linux")]
+use std::time::Instant;
 
+#[cfg(unix)]
 const HELPER: &str = "__fastgate-native-case";
+#[cfg(unix)]
 const REPORT: &str = "process-outcome";
 const CLEANUP: Duration = Duration::from_secs(6);
 const CARRIED: &str = "FASTGATE_NATIVE_CASE_ENV_";
@@ -21,10 +38,15 @@ pub struct Finished {
     pub survivors: bool,
     pub stdout: Vec<u8>,
     pub stderr: Vec<u8>,
+    pub cpu: Option<Duration>,
+    pub peak_bytes: Option<u64>,
 }
 
+#[cfg(unix)]
 #[derive(Clone, Copy)]
 struct Outcome {
+    cpu: Option<Duration>,
+    peak_bytes: Option<u64>,
     raw_status: i32,
     wall: Duration,
     timed_out: bool,
@@ -44,10 +66,14 @@ pub struct Request<'a> {
 
 /// A scoped worker may launch cases only while it is part of that verified allocation.
 pub fn verify_allocation(path: Option<&Path>) -> io::Result<()> {
-    unix::verify_allocation(path)
+    #[cfg(unix)]
+    return unix::verify_allocation(path);
+    #[cfg(windows)]
+    return windows::verify_allocation(path);
 }
 
 /// Starts the case supervisor in the caller's allocation. A supervisor error provides no verdict.
+#[cfg(target_os = "linux")]
 pub fn run(request: Request<'_>) -> io::Result<Finished> {
     let started = Instant::now();
     let limits = drain::Limits {
@@ -61,24 +87,13 @@ pub fn run(request: Request<'_>) -> io::Result<Finished> {
     };
     limits.check().map_err(io::Error::other)?;
     let report = request.evidence.join(REPORT);
-    let mut supervisor = Command::new(std::env::current_exe()?);
-    supervisor
-        .current_dir(request.cwd)
-        .arg(HELPER)
-        .arg(&report)
-        .arg(request.cap.as_nanos().to_string())
-        .arg(request.grace.as_nanos().to_string())
-        .args(request.argv)
-        .envs(
-            request
-                .environment
-                .iter()
-                .map(|(key, value)| (format!("{CARRIED}{key}"), value)),
-        )
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    let child = super::owned::launching(|| reaper::spawn(&mut supervisor))?;
+    let mut supervisor = supervisor_command(&request, &report)?;
+    let mut child = super::owned::launching(|| reaper::spawn(&mut supervisor))?;
+    // Child::wait closes its stdin. Keep the parent-lifetime pipe through retirement.
+    let _control = child
+        .stdin
+        .take()
+        .expect("the supervisor has a control pipe");
     let pid = child.id();
     let mut observed = drain::capture(
         child,
@@ -118,21 +133,58 @@ pub fn run(request: Request<'_>) -> io::Result<Finished> {
         survivors: outcome.survivors,
         stdout,
         stderr,
+        cpu: outcome.cpu,
+        peak_bytes: outcome.peak_bytes,
     })
 }
 
+#[cfg(unix)]
+fn supervisor_command(request: &Request<'_>, report: &Path) -> io::Result<Command> {
+    let mut supervisor = Command::new(std::env::current_exe()?);
+    supervisor
+        .current_dir(request.cwd)
+        .arg(HELPER)
+        .arg(report)
+        .arg(request.cap.as_nanos().to_string())
+        .arg(request.grace.as_nanos().to_string())
+        .args(request.argv)
+        .envs(
+            request
+                .environment
+                .iter()
+                .map(|(key, value)| (format!("{CARRIED}{key}"), value)),
+        )
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    Ok(supervisor)
+}
+
+#[cfg(unix)]
 fn read_report(path: &Path) -> io::Result<Outcome> {
+    use rustix::fs::{Mode, OFlags, open};
     use std::io::Read;
+    const LIMIT: u64 = 128;
+    let file = std::fs::File::from(open(
+        path,
+        OFlags::RDONLY | OFlags::NONBLOCK | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+        Mode::empty(),
+    )?);
+    if !file.metadata()?.is_file() {
+        return Err(io::Error::other("the case receipt is not a regular file"));
+    }
     let mut bytes = Vec::new();
-    std::fs::File::open(path)?
-        .take(64)
-        .read_to_end(&mut bytes)?;
+    file.take(LIMIT + 1).read_to_end(&mut bytes)?;
     std::fs::remove_file(path)?;
-    let [a, b, c, d, e] = std::str::from_utf8(&bytes)
+    if bytes.len() as u64 > LIMIT {
+        return Err(io::Error::other("the case receipt exceeds its size limit"));
+    }
+    let [a, b, c, d, e, cpu, rss] = std::str::from_utf8(&bytes)
         .ok()
-        .and_then(|text| text.lines().next())
+        .and_then(|text| text.strip_suffix('\n'))
+        .filter(|text| !text.contains(['\r', '\n']))
         .map(|text| text.split(' ').collect::<Vec<_>>())
-        .and_then(|parts| <[_; 5]>::try_from(parts).ok())
+        .and_then(|parts| <[_; 7]>::try_from(parts).ok())
         .ok_or_else(|| io::Error::other("invalid case supervisor report"))?;
     let bad = || io::Error::other("invalid case supervisor report field");
     let bit = |text| match text {
@@ -140,7 +192,13 @@ fn read_report(path: &Path) -> io::Result<Outcome> {
         "1" => Ok(true),
         _ => Err(bad()),
     };
+    let quantity = |text: &str| match text {
+        "-" => Ok(None),
+        value => value.parse::<u64>().map(Some).map_err(|_| bad()),
+    };
     Ok(Outcome {
+        cpu: quantity(cpu)?.map(Duration::from_nanos),
+        peak_bytes: quantity(rss)?,
         raw_status: a.parse().map_err(|_| bad())?,
         wall: Duration::from_nanos(b.parse().map_err(|_| bad())?),
         timed_out: bit(c)?,
@@ -150,6 +208,7 @@ fn read_report(path: &Path) -> io::Result<Outcome> {
 }
 
 /// The worker itself stays alive until any case descendants have retired.
+#[cfg(unix)]
 pub fn dispatch() -> Option<ExitCode> {
     let mut args = std::env::args_os().skip(1);
     if args.next()? != HELPER {
@@ -164,6 +223,7 @@ pub fn dispatch() -> Option<ExitCode> {
     })
 }
 
+#[cfg(unix)]
 fn supervise(mut args: impl Iterator<Item = std::ffi::OsString>) -> io::Result<()> {
     let report = PathBuf::from(args.next().ok_or(io::ErrorKind::InvalidInput)?);
     let mut duration = || {
@@ -194,13 +254,71 @@ fn supervise(mut args: impl Iterator<Item = std::ffi::OsString>) -> io::Result<(
         .open(report)?
         .write_all(
             format!(
-                "{} {} {} {} {}\n",
+                "{} {} {} {} {} {} {}\n",
                 outcome.raw_status,
                 outcome.wall.as_nanos(),
                 u8::from(outcome.timed_out),
                 u8::from(outcome.leaked),
                 u8::from(outcome.survivors),
+                outcome
+                    .cpu
+                    .map_or("-".into(), |time| time.as_nanos().to_string()),
+                outcome
+                    .peak_bytes
+                    .map_or("-".into(), |bytes| bytes.to_string()),
             )
             .as_bytes(),
         )
+}
+
+#[cfg(windows)]
+pub fn run(request: Request<'_>) -> io::Result<Finished> {
+    windows::run(request)
+}
+
+#[cfg(windows)]
+pub fn dispatch() -> Option<ExitCode> {
+    windows::dispatch()
+}
+
+#[cfg(target_os = "macos")]
+pub fn run(request: Request<'_>) -> io::Result<Finished> {
+    unix::run(request)
+}
+
+#[cfg(unix)]
+fn unix_usage() -> (Option<Duration>, Option<u64>) {
+    use nix::sys::resource::{UsageWho, getrusage};
+    use nix::sys::time::TimeValLike;
+    let Ok(usage) = getrusage(UsageWho::RUSAGE_CHILDREN) else {
+        return (None, None);
+    };
+    let cpu = usage
+        .user_time()
+        .num_microseconds()
+        .checked_add(usage.system_time().num_microseconds())
+        .and_then(|us| u64::try_from(us).ok())
+        .map(Duration::from_micros);
+    let bytes = u64::try_from(usage.max_rss()).ok().and_then(|rss| {
+        if cfg!(target_os = "macos") {
+            Some(rss)
+        } else {
+            rss.checked_mul(1024)
+        }
+    });
+    (cpu, bytes)
+}
+
+#[cfg(unix)]
+fn parent_present() -> io::Result<bool> {
+    use rustix::event::{PollFd, PollFlags, Timespec, poll};
+    let control = std::io::stdin();
+    let mut pipes = [PollFd::new(&control, PollFlags::IN)];
+    loop {
+        match poll(&mut pipes, Some(&Timespec::default())) {
+            Ok(_) => return Ok(pipes[0].revents().is_empty()),
+            Err(rustix::io::Errno::INTR) => {}
+            Err(error) => return Err(error.into()),
+        }
+    }
 }

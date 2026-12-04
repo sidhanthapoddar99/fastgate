@@ -7,11 +7,9 @@
 mod lookup;
 mod target;
 
-use crate::Repo;
 use crate::run::{Ran, fail, git};
+use crate::{Repo, git_path};
 use fastgate_diag::{Diagnostic, codes};
-use std::ffi::OsStr;
-use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 
 pub use target::Target;
@@ -88,7 +86,7 @@ impl Record {
             .ok_or_else(|| malformed("a record does not start with `worktree <path>`"))?;
         Ok(Self {
             worktree: Worktree {
-                path: PathBuf::from(OsStr::from_bytes(path)),
+                path: git_path(path).map_err(|why| malformed(&format!("invalid path: {why}")))?,
                 head: None,
                 branch: None,
                 detached: false,

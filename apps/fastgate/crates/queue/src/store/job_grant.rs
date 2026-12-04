@@ -3,7 +3,6 @@
 use super::job_record::{PreparedJob, refused};
 use super::records::encode;
 use super::staged::{Installed, Prepared};
-use super::turns::PreparedTurn;
 use super::{Admission, LaunchRecord, LeaseFile, Liveness, Presence, Store, entries, io};
 use crate::jobs::lifecycle::{Job, Move, OwnedGrant, Phase, Recovery};
 use crate::model::{Lease, RunId};
@@ -16,7 +15,6 @@ pub(crate) struct PreparedGrant {
     launch: Prepared,
     intent: PreparedJob,
     admitted: PreparedJob,
-    turn: Option<PreparedTurn>,
 }
 
 pub(crate) struct CommittedGrant {
@@ -54,23 +52,12 @@ impl Store {
         let launch = self.stage_launch(record.run(), &launch, end)?;
         let intent = self.stage_job(job.clone(), Move::PrepareGrant(grant.clone()), end)?;
         let admitted = self.stage_job(intent.next.clone(), Move::Grant(&grant), end)?;
-        let turn = (!record.ticket.ask.claims_only())
-            .then(|| self.stage_turn(&record.ticket.who.project, end))
-            .transpose()?;
         Ok(PreparedGrant {
             lease,
             launch,
             intent,
             admitted,
-            turn,
         })
-    }
-
-    pub(crate) fn matches_staged_grant(&self, prepared: &PreparedGrant) -> Result<bool> {
-        prepared
-            .turn
-            .as_ref()
-            .map_or(Ok(true), |turn| self.matches_turn(turn))
     }
 
     pub(crate) fn install_grant(
@@ -85,9 +72,6 @@ impl Store {
         let (_, intent) = self.commit_job(a, prepared.intent)?;
         prepared.launch.install(false)?;
         let lease = prepared.lease.install(false)?;
-        if let Some(turn) = prepared.turn {
-            self.install_turn(turn)?;
-        }
         Ok(CommittedGrant {
             lease,
             intent,
@@ -107,7 +91,7 @@ impl Store {
             admitted,
         } = committed;
         lease.sync()?; // Both the lease and launch rename share this pinned directory.
-        intent.sync()?; // The job intent and project turn share this directory.
+        intent.sync()?;
         let a = self.admission_until(end)?;
         self.require_open(&a, admitted.previous.invocation())?;
         let registration = &admitted

@@ -1,7 +1,7 @@
-//! The resolved worktree travels in private arguments to fastgate's own restarts and lane workers.
+//! The resolved worktree travels in private arguments to fastfastgate's own restarts and gate workers.
 //!
 //! `<pid>` is the process that resolved the name. A restart without the session's variables keeps
-//! its process ID, so it takes the path as its own. A lane worker takes its supervisor's path,
+//! its process ID, so it takes the path as its own. A gate worker takes its supervisor's path,
 //! because its supervisor passed it at launch.
 
 use super::super::supervisor::fault;

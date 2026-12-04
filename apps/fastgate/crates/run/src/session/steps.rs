@@ -93,7 +93,6 @@ fn one(
         wall: Duration::ZERO,
         log,
         why: Some(why),
-        mount_changed: false,
     };
     let Some(step) = req.config.steps.get(name) else {
         return failed(log, format!("the config has no step `{name}`"));
@@ -101,35 +100,22 @@ fn one(
     if let Err(d) = req.config.verify_step_paths(req.root, step) {
         return failed(log, d.to_string());
     }
-    let launcher = match Launcher::new(
-        req.root,
-        &step.wrap,
-        &super::run_env(req, &step.env, share),
-        req.dir,
-        &log_name,
-        slice,
-    ) {
+    let mut env = super::run_env(req, &step.env, share);
+    if std::env::var_os("FG_TEMP_CONTROL").is_none() {
+        env.insert(
+            "TMPDIR".into(),
+            req.scratch.staging().to_string_lossy().into_owned(),
+        );
+    }
+    let launcher = match Launcher::new(req.root, &step.wrap, &env, req.dir, &log_name, slice) {
         Ok(l) => l
             .with_redactor(super::run_redactor(req.config, req.filter))
             .with_work_check(share.work_check())
             .with_unit_evidence(share.hold_unit()),
         Err(d) => return failed(log, d.cause.clone()),
     };
-    let launcher = match super::staging::constrain_prepare(launcher, req, name) {
-        Ok(launcher) => launcher,
-        Err(diagnostic) => {
-            return failed(
-                log,
-                super::run_redactor(req.config, req.filter).apply(&diagnostic.cause),
-            );
-        }
-    };
     let ended = launcher.run(&step.argv, &[], Some(step.timeout), &mut |_| true);
     let finished = launcher.finish();
-    let mount_changed = match launcher.prepare_mount_changed() {
-        Ok(changed) => changed,
-        Err(why) => return failed(log, why),
-    };
     let id = format!("step.{name}");
     let (mut evidence, wall) = match &ended {
         Ok(e) => (whole(&id, e), e.wall),
@@ -148,18 +134,13 @@ fn one(
         launcher.note(&d.to_string());
     }
     let passed = verdict.status == TargetStatus::Passed;
-    let why = if mount_changed {
-        Some("the prepare mount tree changed while it was watched".into())
-    } else {
-        ended.as_ref().err().map(|d| launcher.redact(&d.cause))
-    };
+    let why = ended.as_ref().err().map(|d| launcher.redact(&d.cause));
     StepReport {
         name: name.to_owned(),
-        passed: passed && !mount_changed,
+        passed,
         wall,
         log,
         why,
-        mount_changed,
     }
 }
 

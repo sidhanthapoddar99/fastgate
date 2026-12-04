@@ -144,13 +144,6 @@ fn invoke(
     address: Option<&events::worker::Address>,
     stream: &OnceCell<Foreground>,
 ) -> Printed {
-    use crate::commands::queue::output_view;
-    if run_worker.is_none() && args.get(1).is_some_and(|arg| arg == output_view::NAME) {
-        return emit::result(false, output_view::NAME, output_view::run(&args[2..]));
-    }
-    if run_worker.is_none() && args.get(1).is_some_and(|arg| arg == output_view::VERIFY) {
-        return emit::result(false, output_view::VERIFY, output_view::verify(&args[2..]));
-    }
     let root = tree::tree();
     // A root shorthand such as `fastgate --delta-git REF` becomes its command here, before the
     // parser, so a worker that runs this process's arguments again parses the same command.

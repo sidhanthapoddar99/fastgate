@@ -2,7 +2,6 @@
 
 mod checkout;
 use checkout::checkout_targets;
-pub use checkout::{retained_build_dir, retained_cargo_scratch};
 mod files;
 mod owned;
 pub use owned::sweep as sweep_owned;
@@ -189,12 +188,8 @@ struct Incremental {
 
 const INCREMENTAL: &str = "incremental";
 
-fn incremental(profile: &OwnedFd, path: &Path) -> io::Result<Option<Incremental>> {
-    let locks = if checkout::retained_profile(profile, path)? {
-        CargoLocks::owned_build_profile(profile)?
-    } else {
-        CargoLocks::owned_profile(profile)?
-    };
+fn incremental(profile: &OwnedFd) -> io::Result<Option<Incremental>> {
+    let locks = CargoLocks::owned_profile(profile)?;
     match files::open_dir(profile, OsStr::new(".fingerprint")) {
         Ok(_) => {}
         Err(error) if error.kind() == io::ErrorKind::NotFound => {
@@ -221,7 +216,7 @@ fn sweep_profile(
     options: Options,
     report: &mut Report,
 ) -> io::Result<()> {
-    let Some(incremental) = incremental(dir, path)? else {
+    let Some(incremental) = incremental(dir)? else {
         return Ok(());
     };
     let name = OsStr::new(INCREMENTAL);

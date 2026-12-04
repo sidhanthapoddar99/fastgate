@@ -40,6 +40,7 @@ impl Queue {
             },
             cap: Cap::default(),
             expected_ms: None,
+            memory_estimate: None,
             checkout_cap: Cap::default(),
         };
         // The enclosing command already has a grant. A changed output policy must not hold it
@@ -173,6 +174,7 @@ fn claim_request(outer: &Lease, target: String, ask: Ask) -> Request {
         ask,
         cap: Cap::default(),
         expected_ms: None,
+        memory_estimate: None,
         checkout_cap: Cap::default(),
     }
 }

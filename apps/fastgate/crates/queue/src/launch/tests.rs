@@ -41,7 +41,6 @@ fn fixture_queue(store: &Store) -> Queue {
     let mut limits = Limits::from_config(&Default::default()).expect("limits");
     limits.reserve_cpu = Amount::Count(0);
     limits.disk_floor = Amount::Count(0);
-    limits.edit_lane = 0;
     let mut queue = Queue::new(store.clone(), limits);
     queue.scopes = false;
     queue.probe = Probe::Fixed(Machine::fixed(2, 128 << 30, 128 << 30));
@@ -67,6 +66,7 @@ fn fixture_request(root: &Path, run: RunId, threads: u32) -> Request {
         },
         cap: Cap::default(),
         expected_ms: None,
+        memory_estimate: None,
         checkout_cap: Cap::default(),
     }
 }
@@ -203,16 +203,9 @@ fn the_deadline_after_claim_frees_the_grant_without_submitting() {
     let pending = check_monitor(&store, lease.run(), &slice, ack, SliceOwnership::claim(ack));
 
     let fault = lease
-        .submit_slice(
-            &slice,
-            &registration,
-            ack,
-            Some(Instant::now()),
-            None,
-            || {
-                panic!("the expired starter must not call the manager");
-            },
-        )
+        .submit_slice(&slice, &registration, ack, Some(Instant::now()), || {
+            panic!("the expired starter must not call the manager");
+        })
         .expect_err("startup expired");
     assert!(fault.cause.contains("deadline"), "{fault:?}");
     check_monitor(&store, lease.run(), &slice, ack, SliceOwnership::claim(ack));
@@ -297,78 +290,6 @@ fn a_definite_create_refusal_releases_the_grant_without_a_slice() {
     );
     assert_released_without_create(&store, lease, &pending, root.path());
     assert!(!slice.dir().exists());
-}
-
-#[test]
-fn a_cancelled_lane_records_its_definite_create_refusal() {
-    let root = tempfile::tempdir().expect("private store");
-    let (store, lease, slice) = planned(root.path());
-    let id = lease.record().ticket.registration();
-    let ack_path = reserve_ack(&store, &id).expect("reserve the receipt");
-    let ack = ack_name(&ack_path);
-    assert!(
-        lease
-            .mark_launching(Some(&slice), &id, ack, None, None)
-            .expect("claim before submit")
-    );
-    let cutoff = MonotonicDeadline::after(Duration::from_secs(10)).expect("lane cutoff");
-    let update = lane_start::Update {
-        store: &store,
-        registration: &id,
-        ack,
-        slice: &slice,
-        cutoff,
-        job_input: None,
-    };
-
-    let fault = lease
-        .submit_slice(&slice, &id, ack, cutoff.instant(), Some(update), || {
-            check_submission(&store, &id.run, &slice, ack);
-            let admission = store.admission().expect("cancel while submitting");
-            store.mark_cancel(&id.run, Some(id.seq)).expect("cancel");
-            admission.release().expect("release admission");
-            let reply = format!("Call failed: Unit {} is masked.", slice.name);
-            slice.create_with_client(busctl_reply(&reply), ack, 256 << 20, scope::EDIT_WEIGHT)
-        })
-        .expect_err("the manager rejected the call");
-    assert_eq!(fault.code.id, code::COMMAND_NOT_RUN.id);
-    let pending = check_monitor(&store, &id.run, &slice, ack, SliceOwnership::claim(ack));
-    assert_released_without_create(&store, lease, &pending, root.path());
-}
-
-#[test]
-fn cancelling_a_lane_before_submission_prevents_the_create() {
-    let root = tempfile::tempdir().expect("private store");
-    let (store, lease, slice) = planned(root.path());
-    let id = lease.record().ticket.registration();
-    let ack_path = reserve_ack(&store, &id).expect("reserve the receipt");
-    let ack = ack_name(&ack_path);
-    assert!(
-        lease
-            .mark_launching(Some(&slice), &id, ack, None, None)
-            .expect("claim before submit")
-    );
-    let admission = store.admission().expect("cancel before submitting");
-    store.mark_cancel(&id.run, Some(id.seq)).expect("cancel");
-    admission.release().expect("release admission");
-
-    let cutoff = MonotonicDeadline::after(Duration::from_secs(10)).expect("lane cutoff");
-    let update = lane_start::Update {
-        store: &store,
-        registration: &id,
-        ack,
-        slice: &slice,
-        cutoff,
-        job_input: None,
-    };
-    let result = lease
-        .submit_slice(&slice, &id, ack, cutoff.instant(), Some(update), || {
-            panic!("a cancelled lane must not call the manager")
-        })
-        .expect("cancel during launch returns no submission");
-    assert_eq!(result, None);
-    let pending = check_monitor(&store, &id.run, &slice, ack, SliceOwnership::claim(ack));
-    assert_released_without_create(&store, lease, &pending, root.path());
 }
 
 #[test]
@@ -654,7 +575,6 @@ fn a_stalled_pin_leaves_queue_liveness_and_settlement_unproved() {
         store,
         registration,
         owns: true,
-        speculative: false,
         slice: Some(slice.clone()),
         ack: root.path().join("fixture.ack"),
         began: Instant::now(),
@@ -712,37 +632,4 @@ fn a_dead_starters_claim_waits_for_delayed_manager_creation() {
             .threads(),
         2
     );
-}
-
-#[test]
-fn stalled_lane_counter_refuses_startup() {
-    use crate::scope::with_stalled_counter;
-    let root = tempfile::tempdir().unwrap();
-    let dir = root.path().join("fastgate_lane.slice");
-    std::fs::create_dir(&dir).unwrap();
-    std::fs::write(dir.join("cgroup.events"), "populated 1\n").unwrap();
-    let slice = Slice::from_dir(&dir).expect("lane scope");
-    let stat = rustix::fs::stat(&dir).unwrap();
-    let owned = SliceOwnership::Owned {
-        device: stat.st_dev,
-        inode: stat.st_ino,
-        invocation: "fixture".into(),
-    };
-    let (result, elapsed) = with_stalled_counter(|| {
-        let started = Instant::now();
-        let result = bind_lane_scope(
-            Some(&slice),
-            &owned,
-            MonotonicDeadline::after(Duration::from_millis(200)).unwrap(),
-            &mut |_, _, _| panic!("a stalled lane must not reach the authorization journal"),
-        );
-        (result, started.elapsed())
-    });
-    assert!(
-        result
-            .unwrap_err()
-            .to_string()
-            .contains("read deadline elapsed")
-    );
-    assert!(elapsed < Duration::from_secs(2));
 }

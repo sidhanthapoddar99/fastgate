@@ -23,7 +23,6 @@ The installed program is the authority on every flag, key and code, because it d
 - A **rung** is one step of `fastgate gate`. The four rungs run in order: lint, typecheck, test, check.
 - A **tier** is `fast`, the default, or `heavy`. A heavy target holds slow cases on purpose, so it sets its own `budget`.
 - A **lease** is the share of threads and memory a run holds from the machine's queue while it works.
-- A **lane** is the queue's class for a run. Short runs in the edit lane go ahead of whole suites in the suite lane.
 
 ## Adopt fastgate in a repository
 
@@ -40,7 +39,7 @@ The installed program is the authority on every flag, key and code, because it d
 
 ## Which command proves a change
 
-`fastgate gate` runs its four rungs: lint and typecheck in the edit lane, then test and check in the suite lane. Its lint rung needs at least one lint or format unit (`ruff`, `oxlint`, `oxfmt`, `clippy`, `rustfmt`), and its typecheck rung needs at least one typecheck unit (`mypy`, `ty`, `tsc`, or `clippy` on the typecheck rung). A config without one of each exits 3 with FG9014, whatever the tests did.
+`fastgate gate` runs lint, typecheck, test and check in order under one machine grant. Its lint rung needs at least one lint or format unit (`ruff`, `oxlint`, `oxfmt`, `clippy`, `rustfmt`), and its typecheck rung needs at least one typecheck unit (`mypy`, `ty`, `tsc`, or `clippy` on the typecheck rung). A config without one of each exits 3 with FG9014, whatever the tests did.
 
 Name the change set every time. With no flag, `fastgate gate` checks only the uncommitted changes. On a clean tree its lint, typecheck and test rungs report `no-work`, only the check rung runs, and the gate exits 0 having checked none of the project's code. `fastgate run --changed <base>` differs: with no change it exits 3 (FG6026). Prove a whole project with `fastgate gate --all`, which checks every default and affected target, or with `fastgate run`, which runs every default target. Prove a branch with `fastgate gate --delta <base>` or `fastgate run --changed <base>`.
 

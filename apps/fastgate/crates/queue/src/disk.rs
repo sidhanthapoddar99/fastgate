@@ -2,7 +2,6 @@
 
 use crate::Store;
 use crate::schedule::Reason;
-use crate::store::DiskReserves;
 use fastgate_config::amount::Amount;
 use fastgate_diag::{Diagnostic, codes::queue as code};
 use rustix::fs;
@@ -33,10 +32,6 @@ impl Policy {
             .map(std::path::absolute)
             .collect::<io::Result<_>>()?;
         Ok(Some(Self { floor, paths }))
-    }
-
-    pub(crate) fn floor(&self) -> Amount {
-        self.floor
     }
 
     pub(crate) fn covers(&self, requested: &Self) -> bool {
@@ -122,18 +117,10 @@ impl ProbeSet {
         &self,
         policies: impl IntoIterator<Item = &'a Policy>,
     ) -> Option<Reason> {
-        self.blockages_with(policies, &DiskReserves::default())
-    }
-
-    pub(crate) fn blockages_with<'a>(
-        &self,
-        policies: impl IntoIterator<Item = &'a Policy>,
-        reserves: &DiskReserves,
-    ) -> Option<Reason> {
         let mut reasons = Vec::new();
         for policy in policies {
             for path in &policy.paths {
-                if let Some(reason) = self.path_blockage(path, policy.floor, reserves)
+                if let Some(reason) = self.path_blockage(path, policy.floor)
                     && !reasons.contains(&reason)
                 {
                     reasons.push(reason);
@@ -150,20 +137,19 @@ impl ProbeSet {
     pub(crate) fn incremental_goals(
         &self,
         policy: &Policy,
-        reserves: &DiskReserves,
         enabled: bool,
     ) -> BTreeMap<u64, crate::builds::sweep::Goal> {
         let mut goals = BTreeMap::new();
         if !enabled
             || self
-                .blockages_with(std::iter::once(policy), reserves)
+                .blockages(std::iter::once(policy))
                 .is_none_or(|reason| unusable(&reason).is_some())
         {
             return goals;
         }
         for path in &policy.paths {
             if let Some(Ok(Some(space))) = self.paths.get(path)
-                && let Some(goal) = space.incremental_goal(policy.floor, reserves)
+                && let Some(goal) = space.incremental_goal(policy.floor)
             {
                 goals.insert(space.filesystem_device, goal);
             }
@@ -171,12 +157,11 @@ impl ProbeSet {
         goals
     }
 
-    pub(crate) fn check_with<'a>(
+    pub(crate) fn check<'a>(
         &self,
         policies: impl IntoIterator<Item = &'a Policy>,
-        reserves: &DiskReserves,
     ) -> fastgate_diag::Result<()> {
-        let Some(reason) = self.blockages_with(policies, reserves) else {
+        let Some(reason) = self.blockages(policies) else {
             return Ok(());
         };
         Err(unusable(&reason).unwrap_or_else(|| {
@@ -187,14 +172,11 @@ impl ProbeSet {
         }))
     }
 
-    fn path_blockage(&self, path: &Path, floor: Amount, reserves: &DiskReserves) -> Option<Reason> {
+    fn path_blockage(&self, path: &Path, floor: Amount) -> Option<Reason> {
         match self.paths.get(path) {
             Some(Ok(Some(space))) => {
                 let mut space = space.clone();
                 space.floor = floor.of(space.total);
-                space.available = space
-                    .available
-                    .saturating_sub(reserves.bytes(space.filesystem_device));
                 space.blocked()
             }
             Some(Ok(None)) => None,
@@ -372,20 +354,6 @@ impl Space {
         Ok(space)
     }
 
-    pub(crate) fn read_pinned(
-        fd: std::sync::Arc<rustix::fd::OwnedFd>,
-        path: PathBuf,
-        floor: Amount,
-    ) -> io::Result<Option<Self>> {
-        crate::bounded_io::read_before(crate::bounded_io::cutoff_for(disk_deadline())?, move || {
-            let fd = &*fd;
-            if fs::fstatfs(fd)?.f_type == 0x0102_1994 {
-                return Ok(None);
-            }
-            Self::from_blocks(&path, fs::fstat(fd)?.st_dev, &fs::fstatvfs(fd)?, floor).map(Some)
-        })
-    }
-
     fn read_now(path: &Path, floor: Amount) -> io::Result<Option<Self>> {
         #[cfg(test)]
         test_probe::before_read(path);
@@ -425,15 +393,9 @@ impl Space {
         })
     }
 
-    fn incremental_goal(
-        &self,
-        floor: Amount,
-        reserves: &DiskReserves,
-    ) -> Option<crate::builds::sweep::Goal> {
+    fn incremental_goal(&self, floor: Amount) -> Option<crate::builds::sweep::Goal> {
         const MARGIN: u64 = 1 << 30;
-        let floor = floor
-            .of(self.total)
-            .checked_add(reserves.bytes(self.filesystem_device))?;
+        let floor = floor.of(self.total);
         (self.available < floor && floor <= self.user_capacity_ceiling).then_some(
             crate::builds::sweep::Goal {
                 floor,
@@ -539,7 +501,6 @@ mod tests {
         let policy = Policy::new(Amount::Count(30), [path.clone()])
             .unwrap()
             .unwrap();
-        let reserves = DiskReserves::default();
         let sample = |available, capacity| {
             ProbeSet::fixture([(
                 path.clone(),
@@ -553,22 +514,10 @@ mod tests {
                 })),
             )])
         };
-        assert!(
-            sample(31, 100)
-                .incremental_goals(&policy, &reserves, true)
-                .is_empty()
-        );
-        assert!(
-            sample(20, 100)
-                .incremental_goals(&policy, &reserves, false)
-                .is_empty()
-        );
-        assert!(
-            sample(20, 25)
-                .incremental_goals(&policy, &reserves, true)
-                .is_empty()
-        );
-        let goals = sample(20, 100).incremental_goals(&policy, &reserves, true);
+        assert!(sample(31, 100).incremental_goals(&policy, true).is_empty());
+        assert!(sample(20, 100).incremental_goals(&policy, false).is_empty());
+        assert!(sample(20, 25).incremental_goals(&policy, true).is_empty());
+        let goals = sample(20, 100).incremental_goals(&policy, true);
         assert_eq!(
             goals[&7],
             crate::builds::sweep::Goal {

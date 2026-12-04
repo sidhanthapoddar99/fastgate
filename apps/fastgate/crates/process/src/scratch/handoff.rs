@@ -1,7 +1,7 @@
 //! Transfer an exact retired worker's scratch to its coordinator for a final proof read.
 
+use super::lock::{LockWait, ScratchLock};
 use super::{LOCK, RootLock, Scratch, check_private, claim::Claim, runtime_root, scratch_runtime};
-use nix::fcntl::{Flock, FlockArg};
 use serde::{Deserialize, Serialize};
 use std::fs::OpenOptions;
 use std::io;
@@ -54,8 +54,7 @@ impl Scratch {
         {
             return Err(unavailable());
         }
-        let lock = Flock::lock(file, FlockArg::LockExclusiveNonblock)
-            .map_err(|(_, why)| io::Error::from(why))?;
+        let lock = ScratchLock::take(file, LockWait::Try)?;
         Ok(Self {
             path,
             _lock: lock,

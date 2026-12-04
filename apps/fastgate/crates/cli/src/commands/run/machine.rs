@@ -12,9 +12,7 @@ use fastgate_diag::{Diagnostic, codes::queue as code};
 use fastgate_home::{Home, ProjectId};
 use fastgate_queue::builds::Budget;
 use fastgate_queue::launch::StartWait;
-use fastgate_queue::{
-    Ask, Class, Ended, Launch, Lease, Limits, Priority, Queue, Request, RunId, Wait,
-};
+use fastgate_queue::{Ask, Class, Ended, Launch, Lease, Priority, Queue, Request, RunId, Wait};
 use fastgate_run::contract::Filter;
 use fastgate_run::machine::{Machine, Need, Share};
 use std::fs::File;
@@ -68,11 +66,9 @@ impl Reserved {
         // A supervisor can receive its own grant through the same inheritance handshake.
         let borrowed = !worker || lease.is_child_allocation() || lease.is_explicit_share();
         let gate_memory = if worker {
-            lease.application_parent_target()?.and_then(|name| {
-                use crate::commands::gate::Lane;
-                (name == Lane::Suite.target() || name == Lane::Test.target())
-                    .then(|| lease.memory())
-            })
+            lease
+                .application_parent_target()?
+                .and_then(|name| (name == crate::commands::gate::TARGET).then(|| lease.memory()))
         } else {
             None
         };
@@ -99,16 +95,13 @@ impl Reserved {
                 |fault| fault.cause.clone(),
             )
         })?;
-        let limits = Limits::from_config(&global.global.reserve).map_err(|d| d.cause)?;
         let machine = fastgate_queue::machine::probe().map_err(|d| d.cause)?;
         let budget =
-            Budget::resolve(&global.global.builds, limits, &machine).map_err(|d| d.cause)?;
+            Budget::resolve(&global.global.builds, machine.memory_total).map_err(|d| d.cause)?;
         match budget {
             Budget::Configured(0) => Err("the configured machine RAM build budget is zero".into()),
-            Budget::MachineDefault(0) => {
-                Err("the machine default leaves no RAM build budget".into())
-            }
-            _ => self.lease.ram_builds(budget.bytes(), deadline),
+            Budget::Unconfigured => Err("RAM builds require an explicit positive budget".into()),
+            Budget::Configured(bytes) => self.lease.ram_builds(bytes, deadline),
         }
     }
 
@@ -483,6 +476,7 @@ pub(super) fn request(
         },
         cap,
         expected_ms: None,
+        memory_estimate: None,
         checkout_cap,
     };
     Ok((request, history))
@@ -502,19 +496,12 @@ pub(super) fn memory_ceiling(
 }
 
 fn fund_gate_worker(queue: &Queue, work: &Work<'_>, request: &mut Request) -> Result<(), Failure> {
-    if work.worker_command.is_some() {
-        if selected_leaves(&work.loaded.config, &work.picked.targets).any(|(_, kind)| is_rust(kind))
-        {
-            let (_, memory) = queue.gate_child_budget()?;
-            let ceiling = memory_ceiling(queue, request.cap, request.checkout_cap)?;
-            request.ask.memory = memory.min(ceiling);
-            return Ok(());
-        }
-        let preferred = fixture_memory(queue, FIXTURE_MEMORY, FIRST_MEMORY);
-        if preferred > request.ask.memory {
-            let ceiling = memory_ceiling(queue, request.cap, request.checkout_cap)?;
-            queue.raise_memory_from_history(request, preferred.min(ceiling))?;
-        }
+    if work.worker_command.is_some()
+        && selected_leaves(&work.loaded.config, &work.picked.targets).any(|(_, kind)| is_rust(kind))
+    {
+        let (_, memory) = queue.gate_child_budget()?;
+        let ceiling = memory_ceiling(queue, request.cap, request.checkout_cap)?;
+        request.ask.memory = memory.min(ceiling);
     }
     Ok(())
 }

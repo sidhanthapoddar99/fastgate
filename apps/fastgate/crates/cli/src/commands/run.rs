@@ -656,14 +656,10 @@ fn targets(
                 diags.push(warn(d));
                 Default::default()
             });
-    let checkout_builds = run
-        .machine
-        .borrows_enclosing_grant()
-        .then_some("checkout builds preserve memory in the enclosing grant");
-    let cache = if let Some(reason) = checkout_builds {
-        Err(reason.to_owned())
+    let cache = if run.machine.borrows_enclosing_grant() {
+        Err("checkout builds preserve memory in the enclosing grant".to_owned())
     } else if matches!(guard, Guard::Required)
-        && targets_use_cargo(&run.loaded.root, &run.loaded.config, &picked.targets)
+        && targets_use_cargo(&run.loaded.config, &picked.targets)
     {
         let budget = session::start_budget(&run.loaded.config, &picked.targets);
         fastgate_process::deadline::MonotonicDeadline::after(budget)
@@ -688,7 +684,6 @@ fn targets(
         rust_scopes: &picked.rust_scopes,
         dir: run.run_dir,
         run_id: run.run_id,
-        checkout_builds,
         filter,
         priorities: &priorities,
         machine: run.machine,
@@ -738,19 +733,15 @@ fn targets(
     Ok((report, timing))
 }
 
-fn targets_use_cargo(
-    root: &std::path::Path,
-    config: &fastgate_config::Config,
-    names: &[String],
-) -> bool {
+fn targets_use_cargo(config: &fastgate_config::Config, names: &[String]) -> bool {
     names
         .iter()
         .filter_map(|name| config.runs.get(name))
         .any(|run| {
             if let fastgate_config::RunKind::Parts(parts) = &run.kind {
-                return targets_use_cargo(root, config, parts);
+                return targets_use_cargo(config, parts);
             }
-            fastgate_run::builds::native(root, run)
+            fastgate_run::builds::native(run)
         })
 }
 

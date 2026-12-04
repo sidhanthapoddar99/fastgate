@@ -1,5 +1,4 @@
-//! Admission state for jobs and their shared outputs.
+//! Admission state for jobs.
 
 pub mod invocation;
 pub mod lifecycle;
-pub mod output;

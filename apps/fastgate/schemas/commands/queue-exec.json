@@ -44,8 +44,7 @@
             "class": {
               "enum": [
                 "edit",
-                "suite",
-                "speculative"
+                "suite"
               ]
             },
             "priority": {
@@ -73,15 +72,6 @@
             "expected_ms": {
               "type": "integer",
               "minimum": 0
-            },
-            "retry_memory": {
-              "type": "integer",
-              "minimum": 1,
-              "description": "Declared memory ceiling for one wrapper-managed resource retry after an estimated cap was reached."
-            },
-            "retried": {
-              "type": "boolean",
-              "description": "The command was re-admitted once at its declared memory ceiling."
             },
             "waited_ms": {
               "type": "integer",

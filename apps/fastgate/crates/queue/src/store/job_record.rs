@@ -457,48 +457,11 @@ impl Store {
         proof: &crate::Finished,
         report: Verdict,
     ) -> Result<Job> {
-        let lease = self.read_lease(&self.lease_path(&registration.run))?;
-        let report = if report == Verdict::Pass
-            && lease.is_some_and(|lease| lease.ticket.output_bindings.produces.is_some())
-        {
-            Verdict::Unjudged("the producer has no committed shared output".into())
-        } else {
-            report
-        };
         self.record_settled_job(
             registration,
             receipt,
             Move::Complete(registration, report, proof),
-            || Ok(()),
         )
-    }
-
-    pub(crate) fn record_output_publication(
-        &self,
-        registration: &Registration,
-        receipt: &str,
-        proof: &crate::Finished,
-        commit: crate::jobs::output::OutputCommit,
-    ) -> Result<Job> {
-        let lease = self.read_lease(&self.lease_path(&registration.run))?;
-        if !lease.is_some_and(|lease| {
-            lease.ticket.registration() == *registration
-                && lease.ticket.output_bindings.produces.as_ref() == Some(&commit.id)
-        }) {
-            return Err(refused(
-                &registration.run,
-                "its exact grant did not declare this publication",
-            ));
-        }
-        let end = self.job_deadline(registration)?;
-        crate::bounded_io::within(Some(end), || {
-            self.record_settled_job(
-                registration,
-                receipt,
-                Move::Publish(Box::new(commit.clone()), proof),
-                || self.verify_output_commit(&commit),
-            )
-        })
     }
 
     fn record_settled_job(
@@ -506,12 +469,10 @@ impl Store {
         registration: &Registration,
         receipt: &str,
         event: Move<'_>,
-        verify: impl FnOnce() -> Result<()>,
     ) -> Result<Job> {
         let (ledger, previous) = self.settling_job(registration, receipt)?;
         ledger.move_staged_job(previous, event, |_| {
-            self.settling_job(registration, receipt)?;
-            verify()
+            self.settling_job(registration, receipt).map(|_| ())
         })
     }
 

@@ -13,7 +13,6 @@
 //! v4/cancel/<run>.json   a run `fastgate queue cancel` named
 //! v4/.identity          the ID used to bind a registration to its queue
 //! v4/cpu.json            the CPU sampler's recent readings
-//! v4/turns.json          when each project last got a grant, for taking turns
 //! ```
 //!
 //! Per-home history stays in `queue/` in the selected fastgate home:
@@ -40,27 +39,23 @@ mod launch;
 mod marks;
 mod memory;
 mod open;
-mod output;
 pub(crate) mod reservation;
 
 pub(crate) use open::read_small;
 mod reclaim;
 mod retention;
-mod turns;
 
 pub use cpu::CpuWindow;
 pub use entries::{Damaged, Liveness, STALL_MS, Scan, liveness};
 pub use files::{LeaseFile, TicketFile};
-pub(crate) use identity::HeldAdmission;
 pub use identity::boot_id;
 pub use identity::{Admission, PRIVATE_QUEUE_ENV};
 use identity::{private_runtime, queue_path};
+#[cfg(test)]
 pub(crate) use launch::owned_presence;
 pub(crate) use launch::populated_owned;
 pub use launch::{LaunchRecord, Presence, Stage, populated};
 pub use marks::{Holds, Mark};
-pub use output::OutputWriter;
-pub(crate) use output::{DiskReserves, InputCheck, OutputDebit, OutputRead, OutputWatch};
 
 use crate::model::{RunId, now_ms};
 use fastgate_diag::{Diagnostic, codes::queue as code};
@@ -101,7 +96,7 @@ pub struct Store {
     kept_pin: Option<(u64, u64)>,
 }
 
-/// The live store also records invocation jobs and their output claims.
+/// The live store also records invocation jobs.
 pub type JobLedger = Store;
 
 impl Store {
@@ -127,20 +122,6 @@ impl Store {
     pub fn existing(kept: &Path) -> fastgate_diag::Result<Option<Self>> {
         let queue = queue_path()?;
         Self::existing_at(&queue, kept)
-    }
-
-    /// A read-only feature can bypass the ledger completely until its interlock is installed.
-    pub(crate) fn existing_with_interlock(
-        kept: &Path,
-        name: &str,
-    ) -> fastgate_diag::Result<Option<Self>> {
-        let queue = queue_path()?;
-        let interlock = queue.join(GENERATION).join(name);
-        match std::fs::symlink_metadata(&interlock) {
-            Ok(_) => Self::existing_at(&queue, kept),
-            Err(why) if why.kind() == std::io::ErrorKind::NotFound => Ok(None),
-            Err(why) => Err(io(&interlock, "read", &why)),
-        }
     }
 
     fn existing_at(queue: &Path, kept: &Path) -> fastgate_diag::Result<Option<Self>> {

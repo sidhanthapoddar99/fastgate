@@ -7,12 +7,9 @@
 mod capacity;
 mod child;
 mod order;
-mod outputs;
 mod room;
-mod speculative;
 mod walk;
 
-pub(crate) use capacity::short_ask;
 pub use capacity::{most, never_fits};
 pub use order::starved;
 pub use room::PRESSURE_STOP;
@@ -27,7 +24,7 @@ pub(crate) fn build_memory_room(
 
 use crate::machine::Machine;
 use crate::machine::cgroup::CgroupMemory;
-use crate::model::{Ask, Budget, Class, Lease, Registration, RunId, Ticket};
+use crate::model::{Ask, Budget, Lease, Registration, RunId, Ticket};
 use room::Room;
 use serde::Serialize;
 use std::collections::BTreeMap;
@@ -39,7 +36,7 @@ use walk::{Walk, spent_under};
 pub struct Live {
     pub lease: Lease,
     pub memory_now: Option<u64>,
-    /// Extra lanes charged to the parent while this lease's compiler runs.
+    /// Extra threads charged to the parent while this lease's compiler runs.
     pub compiler_threads: u32,
     /// The CPU time its cgroup has used so far, in microseconds.
     pub cpu_usec: Option<u64>,
@@ -80,16 +77,12 @@ pub(crate) fn holding_parent<'a>(ticket: &Ticket, live: &'a [Live]) -> Option<&'
     })
 }
 
-/// A waiting ticket, the hold on it if there is one, the limits of its bounds as read now, and its
-/// project's last grant.
+/// A waiting ticket, any hold on it, and the limits of its bounds as read now.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Waiter {
     pub ticket: Ticket,
     pub held: Option<HoldBy>,
     pub bounds: Vec<Bound>,
-    /// When its project last got a grant here, 0 for never: of two projects with as many runs
-    /// going, the one served longer ago goes first.
-    pub served_ms: u64,
 }
 
 /// One cgroup that limits a waiter's memory, as read for this plan: its limit and use, or why it
@@ -209,9 +202,7 @@ pub enum Reason {
         name: String,
         run: RunId,
     },
-    /// An earlier run has waited past the bound for room every run shares, and nothing passes it
-    /// outside the edit lane, nor takes a slot or lock it asks for. A run that needs the machine
-    /// to itself also stops other work in the edit lane.
+    /// An older waiter needs shared room, so younger runs wait while that room frees up.
     BehindStarved {
         run: RunId,
     },
@@ -228,12 +219,6 @@ pub enum Reason {
     /// The run's process has not checked the queue for a while: it is stopped or stuck. It keeps
     /// its place, and the plan keeps no room for it until it checks again.
     Stalled,
-    /// Optional work needs an idle foreground queue and one free speculative slot.
-    SpeculativeBusy,
-    /// A speculative scope must be empty before its foreground replacement starts.
-    SpeculativeRetiring {
-        run: RunId,
-    },
 }
 
 /// What the plan says about one waiter.
@@ -288,17 +273,6 @@ impl Plan {
     }
 }
 
-/// How many runs each project has running.
-fn per_project(leases: &[Live]) -> BTreeMap<&str, usize> {
-    let mut running: BTreeMap<&str, usize> = BTreeMap::new();
-    for l in leases {
-        *running
-            .entry(l.lease.ticket.who.project.as_str())
-            .or_default() += 1;
-    }
-    running
-}
-
 fn nested_claim(ticket: &Ticket) -> bool {
     ticket.parent.is_some()
 }
@@ -326,26 +300,7 @@ pub fn plan(
     waiters: &[Waiter],
     now_ms: u64,
 ) -> Plan {
-    plan_with_outputs(budget, machine, leases, waiters, now_ms, &[])
-}
-
-pub(crate) fn plan_with_outputs(
-    budget: &Budget,
-    machine: &Machine,
-    leases: &[Live],
-    waiters: &[Waiter],
-    now_ms: u64,
-    output_debits: &[crate::store::OutputDebit],
-) -> Plan {
-    plan_with_child_rooms(
-        budget,
-        machine,
-        leases,
-        waiters,
-        now_ms,
-        output_debits,
-        &BTreeMap::new(),
-    )
+    plan_with_child_rooms(budget, machine, leases, waiters, now_ms, &BTreeMap::new())
 }
 
 pub(crate) fn plan_with_child_rooms(
@@ -354,16 +309,10 @@ pub(crate) fn plan_with_child_rooms(
     leases: &[Live],
     waiters: &[Waiter],
     now_ms: u64,
-    output_debits: &[crate::store::OutputDebit],
     child_rooms: &BTreeMap<Registration, Result<u64, String>>,
 ) -> Plan {
-    let mut order = order::order(waiters, &per_project(leases), now_ms, budget, machine);
-    let mut speculation = speculative::Policy::new(machine, leases, waiters);
+    let order = order::order(waiters, now_ms, budget);
     let mut room = Room::new(budget, machine, leases);
-    let mut outputs = outputs::OutputRoom::charge(&mut room, output_debits);
-    if !output_debits.is_empty() {
-        order.sort_by_key(|&index| !outputs.can_drain(&waiters[index]));
-    }
     for waiter in waiters.iter().filter(|w| w.held.is_none()) {
         room.note_share(&waiter.ticket);
     }
@@ -379,7 +328,7 @@ pub(crate) fn plan_with_child_rooms(
     };
     let (mut entries, mut held) = (Vec::new(), Vec::new());
     let mut place = 0;
-    for (position, &i) in order.iter().enumerate() {
+    for i in order {
         let w = &waiters[i];
         if let Some(by) = w.held {
             let reason = Reason::Held { by };
@@ -387,10 +336,6 @@ pub(crate) fn plan_with_child_rooms(
             continue;
         }
         place += 1;
-        if let Some(reason) = speculation.hold(&w.ticket) {
-            entries.push((w.ticket.run.clone(), Verdict::Waits { reason, place }));
-            continue;
-        }
         let policy = w.ticket.policy;
         let candidate = policy
             .map_or(*budget, |p| p.budget(machine))
@@ -419,17 +364,7 @@ pub(crate) fn plan_with_child_rooms(
             None => w,
         };
         let starved = order::starved(&w.ticket, now_ms, candidate.starve_after_ms);
-        let edits = order[position..]
-            .iter()
-            .map(|&index| &waiters[index])
-            .filter(|edit| edit.held.is_none() && edit.ticket.who.class == Class::Edit)
-            .map(|edit| {
-                let policy = edit.ticket.policy.map_or(*budget, |p| p.budget(machine));
-                (edit, policy.strictest(&kept))
-            });
-        walk.share_edit_lane(w, starved, edits);
-        let verdict = outputs.decide(&mut walk, w, starved, place);
-        speculation.observe(&w.ticket, &verdict);
+        let verdict = walk.decide(w, starved, place);
         if matches!(verdict, Verdict::Granted { .. })
             && w.ticket.parent.is_none()
             && !w.ticket.ask.claims_only()
@@ -455,7 +390,6 @@ pub(crate) fn compiler_room(
     budget: &Budget,
     machine: &Machine,
     live: &[Live],
-    output_debits: &[crate::store::OutputDebit],
     child: &Ticket,
     extra: u32,
 ) -> u32 {
@@ -465,8 +399,7 @@ pub(crate) fn compiler_room(
     let Some(parent) = child.allocation_parent() else {
         return 0;
     };
-    let mut room = Room::new(budget, machine, live);
-    outputs::OutputRoom::charge(&mut room, output_debits);
+    let room = Room::new(budget, machine, live);
     let mut request = child.clone();
     request.ask.threads_min = 1;
     request.ask.threads_max = extra;

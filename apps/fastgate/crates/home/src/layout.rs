@@ -123,9 +123,6 @@ pub enum CacheShare {
     /// Each file's lint, format and typecheck findings, keyed by its content, the tool, its
     /// version, its arguments and its config files.
     Lint,
-    /// Each test file's test-code findings, keyed by its content, the rules' version and the
-    /// limits that apply to it.
-    TestCode,
     /// Passed full test units, keyed by a declared input inventory.
     Results,
     /// Path-trimmed Go build artifacts owned and keyed by Go.
@@ -133,13 +130,12 @@ pub enum CacheShare {
 }
 
 impl CacheShare {
-    pub const ALL: [CacheShare; 4] = [Self::Lint, Self::TestCode, Self::Results, Self::Go];
+    pub const ALL: [CacheShare; 3] = [Self::Lint, Self::Results, Self::Go];
 
     /// The subfolder's name inside the project's cache folder.
     pub const fn name(self) -> &'static str {
         match self {
             Self::Lint => "lint",
-            Self::TestCode => "testcode",
             Self::Results => "results",
             Self::Go => "go",
         }
@@ -149,7 +145,6 @@ impl CacheShare {
     pub const fn owner(self) -> &'static str {
         match self {
             Self::Lint => "fastgate-lint",
-            Self::TestCode => "fastgate-testcode",
             Self::Results => "fastgate-cache",
             Self::Go => "fastgate-run",
         }

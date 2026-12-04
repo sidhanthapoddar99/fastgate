@@ -1,7 +1,7 @@
 //! `--git <name>`: gate one of this repository's worktrees from another checkout, as if from
 //! inside it. A branch or commit needs a checkout to run its gate.
 
-use super::lanes::{git_calls, recording_git};
+use super::worker::{git_calls, recording_git};
 use super::{
     Sample, code, fifo, fixture_for_linked_worktree, guard_off, statuses, with_test_command,
 };
@@ -134,7 +134,7 @@ fn a_worktree_gated_from_the_main_tree_gives_the_rows_from_inside_it() {
         .count();
     assert_eq!(
         listed, 4,
-        "each gate resolves its name once: its restart and lane workers never list the worktrees"
+        "each gate resolves its name once: its restart and its worker never list the worktrees"
     );
 }
 

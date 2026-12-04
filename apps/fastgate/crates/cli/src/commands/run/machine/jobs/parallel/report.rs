@@ -636,7 +636,6 @@ mod tests {
             registrations: Default::default(),
             waiting: Default::default(),
             results: Default::default(),
-            rebuild_causes: Default::default(),
             report_bytes: 0,
             timing_bytes: 0,
             publication: Publication::Complete,

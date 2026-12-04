@@ -13,7 +13,6 @@
 
 use super::ack::{AckFile, StartNote, StartNotes, started_line};
 use super::handoff::{ExecProof, Handoff, Pending};
-mod lane;
 
 use super::temp::{self, Owner, TempBudget, TempRun};
 use super::{StartTimers, StartWindow, Watch, ack_name};
@@ -125,7 +124,6 @@ pub(super) fn args(
             StartWindow::No => "-".into(),
             StartWindow::Until(cap) => stamp(cap).into(),
             StartWindow::LiveUntil(cap) => format!("live@{}", stamp(cap)).into(),
-            StartWindow::LaneUntil(cap) => format!("lane@{}", stamp(cap)).into(),
             StartWindow::Unlimited => "+".into(),
         },
         stamp(startup.opening).into(),
@@ -230,12 +228,9 @@ fn start_wait(arg: &str) -> Option<StartWindow> {
     Some(match arg {
         "-" => StartWindow::No,
         "+" => StartWindow::Unlimited,
-        cap => match cap.strip_prefix("lane@") {
-            Some(cap) => StartWindow::LaneUntil(read_stamp(cap)?),
-            None => match cap.strip_prefix("live@") {
-                Some(cap) => StartWindow::LiveUntil(read_stamp(cap)?),
-                None => StartWindow::Until(read_stamp(cap)?),
-            },
+        cap => match cap.strip_prefix("live@") {
+            Some(cap) => StartWindow::LiveUntil(read_stamp(cap)?),
+            None => StartWindow::Until(read_stamp(cap)?),
         },
     })
 }
@@ -282,11 +277,7 @@ pub fn launcher(args: &[OsString]) -> i32 {
         }
     }
     let Ok(mut ack) = crate::bounded_io::within_cutoff(Some(call.startup.opening), || {
-        AckFile::claim(
-            &call.ack,
-            call.registration.seq,
-            call.startup.memory.lane_cutoff(),
-        )
+        AckFile::claim(&call.ack, call.registration.seq, None)
     }) else {
         return 3;
     };
@@ -408,7 +399,6 @@ pub(super) struct Resources {
     pub(super) temp: Option<TempRun>,
     pub(super) units: Option<[HeldUnit; 2]>,
     pub(super) cap_baseline: [Option<crate::scope::CapBaseline>; 2],
-    pub(super) output: Option<crate::store::OutputWatch>,
     pub(super) scope_owner: crate::scope::SliceOwnership,
 }
 
@@ -431,19 +421,11 @@ impl Call {
         temp_root: Option<&Path>,
         ack: &mut AckFile,
     ) -> Result<Option<Attached>, String> {
-        self.startup
-            .memory
-            .check_lane_cutoff()
-            .map_err(|d| d.cause)?;
         let opening = self.startup.opening_deadline().map_err(|d| d.cause)?;
         let deadline = self.startup.memory.deadline().map_err(|d| d.cause)?;
-        let prepared =
-            crate::bounded_io::within_cutoff(Some(self.startup.opening), || {
-                match self.startup.memory.lane_cutoff() {
-                    Some(cutoff) => self.prepare_lane(store, asked, temp_root, cutoff),
-                    None => self.prepare(store, asked, temp_root, opening),
-                }
-            });
+        let prepared = crate::bounded_io::within_cutoff(Some(self.startup.opening), || {
+            self.prepare(store, asked, temp_root, opening)
+        });
         let Some(resources) = prepared.map_err(|why| timed_why(Some(opening), why))? else {
             return Ok(None);
         };
@@ -451,7 +433,7 @@ impl Call {
             return Ok(None);
         }
         let (child, pending) = self.spawn_gate(&resources, Some(opening))?;
-        let mut notes = StartNotes::new(ack, &self.ack, self.startup.memory.lane_cutoff());
+        let mut notes = StartNotes::new(ack, &self.ack);
         let grant = crate::bounded_io::within_cutoff(self.startup.memory.cutoff(), || {
             self.grant(
                 store,
@@ -503,7 +485,6 @@ impl Call {
         temp_root: Option<&Path>,
         opening: Instant,
     ) -> Result<Option<Resources>, String> {
-        let output = self.prepare_output_watch(store)?;
         let temp = match (owner, temp_root) {
             (None, None) => None,
             (Some((owner, budget)), Some(root)) => Some(
@@ -541,28 +522,8 @@ impl Call {
             temp,
             units,
             cap_baseline,
-            output,
             scope_owner,
         }))
-    }
-
-    fn prepare_output_watch(
-        &self,
-        store: &Store,
-    ) -> Result<Option<crate::store::OutputWatch>, String> {
-        if self.tree == Tree::Child {
-            return Ok(None);
-        }
-        store
-            .verify_output_inputs(&self.registration, crate::store::InputCheck::Handoff)
-            .map_err(|error| error.cause)?;
-        let mut output = store
-            .watch_output(&self.registration)
-            .map_err(|fault| fault.cause)?;
-        if let Some(watcher) = &mut output {
-            watcher.sample()?;
-        }
-        Ok(output)
     }
 
     fn grant(
@@ -574,10 +535,6 @@ impl Call {
         deadline: Option<Instant>,
         scope_owner: &crate::scope::SliceOwnership,
     ) -> Result<Option<ExecProof>, String> {
-        let cutoff = self.startup.memory.lane_cutoff();
-        if let Some(cutoff) = cutoff {
-            return self.grant_lane(store, asked, pending, scope_owner, notes, cutoff);
-        }
         let wait = self.startup.memory != StartWindow::No;
         let check = super::check_start(
             deadline,
@@ -612,10 +569,6 @@ impl Call {
             return Ok(None);
         }
         // The final authorization byte and the memory/cancel decision share admission.
-        self.startup
-            .memory
-            .check_lane_cutoff()
-            .map_err(|d| d.cause)?;
         if self.tree != Tree::Child {
             store
                 .move_reservation(&a, &self.registration, Move::Authorize, deadline)
@@ -641,11 +594,6 @@ impl Call {
         // Probe outside admission on each attempt. The post-attach check refreshes memory
         // while keeping the same bounded disk evidence under this authorization lock.
         let disk = store.disk_observation(&self.registration)?;
-        if self.tree != Tree::Child {
-            crate::bounded_io::within(deadline, || {
-                store.verify_output_inputs(&self.registration, crate::store::InputCheck::Handoff)
-            })?;
-        }
         let Some(previous) = self.start_registration(store, asked)? else {
             return Ok(None);
         };

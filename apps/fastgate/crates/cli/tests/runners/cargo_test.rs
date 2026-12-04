@@ -94,31 +94,42 @@ fn run(sample: &Sample, args: &[&str], env: &[(&str, &str)]) -> (Value, i32) {
 }
 
 #[test]
-fn native_cargo_uses_disk_when_the_configured_ram_budget_is_zero() {
+fn native_cargo_uses_disk_when_the_ram_budget_is_unset_or_zero() {
     let sample = project();
     let home = sample.home.path().join("fastgate");
-    fs::write(
-        home.join("fastgate.toml"),
-        format!("{}[builds]\nram-budget = '0GiB'\n", fixture::DISK_RESERVE),
-    )
-    .expect("disable RAM placement");
-    let (doc, exit) = run(&sample, &[], &[]);
-    assert_eq!(exit, 0, "{doc}");
-    let target = &doc["targets"][0];
-    assert_eq!(target["build_placement"], "disk", "{doc}");
-    assert!(target["build_placement_reason"].is_string());
-    if !common::guard_off() {
-        assert_eq!(
-            target["build_placement_reason"],
-            "the configured machine RAM build budget is zero"
-        );
+    for (settings, reason) in [
+        ("", "RAM builds require an explicit positive budget"),
+        (
+            "[builds]\nram-budget = '0GiB'\n",
+            "the configured machine RAM build budget is zero",
+        ),
+    ] {
+        fs::write(
+            home.join("fastgate.toml"),
+            format!("{}{settings}", fixture::DISK_RESERVE),
+        )
+        .expect("disable RAM placement");
+        let (doc, exit) = run(&sample, &[], &[]);
+        assert_eq!(exit, 0, "{doc}");
+        let target = &doc["targets"][0];
+        assert_eq!(target["build_placement"], "disk", "{doc}");
+        assert!(target["build_placement_reason"].is_string());
+        if !common::guard_off() {
+            assert_eq!(target["build_placement_reason"], reason);
+        }
     }
     assert!(sample.dir.path().join("target/debug").is_dir());
 }
 
 #[test]
-fn native_cargo_uses_the_automatic_ram_budget_and_reports_the_checkout() {
+fn native_cargo_uses_an_explicit_ram_budget_and_reports_the_checkout() {
     let sample = project();
+    let home = sample.home.path().join("fastgate");
+    fs::write(
+        home.join("fastgate.toml"),
+        format!("{}[builds]\nram-budget = '8GiB'\n", fixture::DISK_RESERVE),
+    )
+    .expect("enable RAM placement");
     let (doctor, out) = sample.json(&["doctor"]);
     assert_eq!(code(&out), 0, "{doctor}");
     let budget = doctor["ram_builds"]["effective_bytes"]

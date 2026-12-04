@@ -148,7 +148,7 @@ pub const NO_BUDGET: Code = Code {
     title: "the reserve leaves fastgate nothing to run with",
     explain: "`[reserve]` in the global config keeps so much of the machine free that no thread or no \
 memory is left for fastgate's own runs, or gives the whole budget to the edit lane, so some run \
-would wait forever. Lower `reserve.cpu`, `reserve.memory` or `reserve.edit-lane`. A percentage \
+would wait forever. Lower `reserve.cpu` or `reserve.memory`. A percentage \
 always leaves fastgate one thread and suites one thread; a count is taken as written. `fastgate \
 queue` shows the machine's size and the budget the reserve leaves.",
     next: Some("fastgate queue"),
@@ -312,16 +312,6 @@ from the same Git repository.",
     next: Some("fastgate help config-files"),
 };
 
-pub const SPECULATION_UNAVAILABLE: Code = Code {
-    id: "FG8030",
-    exit: ExitClass::CouldNotRun,
-    title: "the speculative lane is unavailable",
-    explain: "Speculative work needs its own user systemd scope and at least eight usable threads \
-and 16 GiB of memory. The cause names the scope requirement or the limit that must change before \
-fastgate can admit speculative work. Foreground work freeing its grant does not change this limit.",
-    next: Some("fastgate queue"),
-};
-
 pub const ADMISSION_EXPIRED: Code = Code {
     id: "FG8031",
     exit: ExitClass::CouldNotRun,
@@ -336,14 +326,6 @@ pub const MEMORY_THROTTLED: Code = Code {
     exit: ExitClass::CouldNotRun,
     title: "the completed job hit its memory cap",
     explain: "The retired job proved completion with its own report despite hard-limit events. The cap is retained as a lower bound for funding. The observed peak cannot size the next run.",
-    next: Some("fastgate queue"),
-};
-
-pub const FOREGROUND_PREEMPTED: Code = Code {
-    id: "FG8034",
-    exit: ExitClass::CouldNotRun,
-    title: "foreground work preempted the speculative run",
-    explain: "Foreground admission cancelled this exact speculative request before it could complete. The verdict remains unknown, and the caller can reschedule the same work.",
     next: Some("fastgate queue"),
 };
 
@@ -377,8 +359,6 @@ pub const ALL: &[&Code] = &[
     &CAP_HIT_WITH_FAILURE,
     &COMPILER_LOAN_BOOKKEEPING,
     &NESTED_PROJECT_MISMATCH,
-    &SPECULATION_UNAVAILABLE,
     &ADMISSION_EXPIRED,
     &MEMORY_THROTTLED,
-    &FOREGROUND_PREEMPTED,
 ];

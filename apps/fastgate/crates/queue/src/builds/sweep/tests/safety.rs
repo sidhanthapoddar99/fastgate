@@ -7,12 +7,13 @@ fn whole_sweeps_respect_bare_rustc_locks_with_no_cargo_lock_held() {
     let working = f.krate.join("s-c-3-working");
     fs::create_dir(&working).unwrap();
     File::create(f.krate.join("s-c-3.lock")).unwrap();
-    for (name, mode) in [
-        ("s-b-2.lock", FlockOperation::NonBlockingLockShared),
-        ("s-c-3.lock", FlockOperation::NonBlockingLockExclusive),
-    ] {
+    for (name, shared) in [("s-b-2.lock", true), ("s-c-3.lock", false)] {
         let lock = File::open(f.krate.join(name)).unwrap();
-        flock(&lock, mode).unwrap();
+        if shared {
+            lock.try_lock_shared().unwrap();
+        } else {
+            lock.try_lock().unwrap();
+        }
         let manual = f.sweep(true, true);
         let automatic = pressure::sweep(f.temp.path(), &f.goals(), &|_| Ok(0));
         for report in [manual, automatic] {
@@ -92,7 +93,7 @@ fn an_entry_added_after_the_deletion_plan_is_never_removed() {
     let plan = Removal::plan(&incremental, &path).unwrap();
     let _locks = sessions::lock_all(&incremental, &path, &plan).unwrap();
     let lock = File::create(f.krate.join("s-c-3.lock")).unwrap();
-    flock(&lock, FlockOperation::NonBlockingLockExclusive).unwrap();
+    lock.try_lock().unwrap();
     let working = f.krate.join("s-c-3-working");
     fs::create_dir(&working).unwrap();
     assert!(plan.remove(&parent, name, &path).is_err());

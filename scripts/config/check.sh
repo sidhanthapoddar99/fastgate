@@ -257,7 +257,7 @@ step "doc pointers"
 if (( source_inventory_ok )); then check_doc_pointers "$manifest_list"
 else could_not_run "could not enumerate files for the doc pointer check"; fi
 
-# Count production and test lines together, including the vendored runner and parity tool.
+# Count Rust production and test lines together.
 step "Rust line budget"
 rust_line_count() {
   local file

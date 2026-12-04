@@ -63,9 +63,6 @@ pub struct LaunchRecord {
     /// Without systemd: the command's process group leader, and its start time.
     #[serde(default)]
     pub group: Option<(u32, u64)>,
-    /// Successful reader lookups from the exact live launch.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub(crate) output_reads: Vec<super::OutputRead>,
     /// Only new child grants may return their reservation before exec.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) reservation: Option<Reservation>,
@@ -95,7 +92,6 @@ impl LaunchRecord {
             slice_ownership: Default::default(),
             supervisor: None,
             group: None,
-            output_reads: Vec::new(),
             reservation: None,
             compiler_cpu: super::compiler::Phase::Base,
         }
@@ -146,14 +142,13 @@ impl LaunchRecord {
             slice_ownership: crate::scope::SliceOwnership::Unverified,
             supervisor: None,
             group: None,
-            output_reads,
             reservation: _,
             compiler_cpu: super::compiler::Phase::Base,
         } = self
         else {
             return false;
         };
-        *seq == registration.seq && output_reads.is_empty()
+        *seq == registration.seq
     }
 
     pub(crate) fn on_this_boot(&self) -> fastgate_diag::Result<bool> {
@@ -296,11 +291,7 @@ fn owned_population(dir: &Path, pin: &OwnedFd) -> Result<Option<bool>, String> {
     let path = dir.join("cgroup.events");
     let error = |e| format!("{} cannot be read: {e}", path.display());
     let pin = pin.try_clone().map_err(error)?;
-    #[cfg(test)]
-    let stall = crate::scope::take_counter_stall();
     crate::bounded_io::with_deadline(move || {
-        #[cfg(test)]
-        crate::scope::stall_probe(stall);
         crate::bounded_io::retirement_file(&pin, "cgroup.events")
     })
     .map_err(error)?

@@ -7,7 +7,7 @@ pub(super) mod pick;
 mod probe;
 mod worker;
 
-pub(super) use gate::{EditClippy, borrowed_rung};
+pub(super) use gate::{SharedClippy, borrowed_rung};
 
 use super::load_args::load_args;
 use crate::frame::spec::{Ctx, Exit, Failure, Outcome};

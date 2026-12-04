@@ -1,5 +1,5 @@
 //! Work spread over threads: each item once, at most a given number at a time, the results in the
-//! items' order. The lint engine runs units through it and the test-code rules run files.
+//! items' order.
 
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};

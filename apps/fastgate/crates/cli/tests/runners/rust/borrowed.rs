@@ -65,10 +65,10 @@ fn an_explicit_share_worker_builds_on_disk() {
         target["build_placement_reason"], "checkout builds preserve memory in the enclosing grant",
         "{target}"
     );
+    let out = fs::read_to_string(root.join("built-at")).unwrap();
     assert!(
-        fs::read_to_string(root.join("built-at"))
-            .unwrap()
-            .contains("/target/fastgate-build-")
+        Path::new(&out).starts_with(root.join("target").join("debug")),
+        "{out}"
     );
 }
 
@@ -127,16 +127,8 @@ fn assert_build_used_disk(root: &Path) {
         "shmem {before} -> {after}, build {built_at}"
     );
     assert_eq!(target["build_placement"], "disk", "{report}");
-    let retained = Path::new(&built_at)
-        .strip_prefix(root.join("target"))
-        .unwrap();
     assert!(
-        retained
-            .iter()
-            .next()
-            .unwrap()
-            .to_string_lossy()
-            .starts_with("fastgate-build-"),
+        Path::new(&built_at).starts_with(root.join("target").join("debug")),
         "{built_at}\n{target}"
     );
     assert_eq!(

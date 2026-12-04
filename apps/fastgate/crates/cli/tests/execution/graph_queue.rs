@@ -51,7 +51,6 @@ impl Fixture {
         limits.reserve_memory = Some(Amount::Count(0));
         limits.memory_floor = Amount::Count(0);
         limits.disk_floor = Amount::Count(0);
-        limits.edit_lane = 0;
         let ledger = Store::at(&runtime.path().join("queue")).unwrap();
         let mut queue = Queue::new(ledger.clone(), limits);
         queue.probe = Probe::Fixed(Machine::fixed(threads, memory, memory));
@@ -109,6 +108,7 @@ impl Fixture {
                     },
                     cap: Cap::default(),
                     expected_ms: None,
+                    memory_estimate: None,
                     checkout_cap: Cap::default(),
                 },
                 &ready,
@@ -408,198 +408,6 @@ fn the_real_prepare_job_unlocks_its_consumer_after_verified_output_and_retiremen
         .ledger
         .drain_invocation(&fixture.invocation)
         .unwrap();
-}
-
-#[test]
-fn the_output_wrapper_never_accepts_environment_as_ownership() {
-    use fastgate_queue::jobs::output::GenerationId;
-
-    let sample = common::Sample::new();
-    let lookup = GenerationId::planned(
-        Registration {
-            run: RunId::new("fake-invocation").unwrap(),
-            seq: 1,
-            ledger_root: None,
-        },
-        RunId::new("fake-producer").unwrap(),
-    );
-    let lookup = serde_json::to_string(&lookup).unwrap();
-    let out = sample.run_env(
-        &["__output-view", "reader", &lookup],
-        &[
-            ("FASTGATE_LEASE", "fake-producer"),
-            ("FASTGATE_OUTPUT_GENERATION", &lookup),
-        ],
-    );
-    assert_eq!(common::code(&out), 3, "{}", common::stderr(&out));
-    assert!(out.stdout.is_empty());
-    assert!(
-        common::stderr(&out).contains("verified enclosing job"),
-        "{}",
-        common::stderr(&out)
-    );
-}
-
-#[test]
-fn a_funded_writer_proves_only_its_own_output_role() {
-    use fastgate_queue::jobs::invocation::Close;
-    use fastgate_queue::jobs::output::{JobOutputs, OutputCap, OutputManifest, ReaderRoom};
-    use std::num::{NonZeroU32, NonZeroU64};
-
-    let sample = common::Sample::new();
-    let disk = tempfile::tempdir_in(std::env::current_dir().unwrap()).unwrap();
-    let checkout = disk.path().join("checkout");
-    std::fs::create_dir(&checkout).unwrap();
-    let runtime = sample.runtime();
-    std::fs::create_dir(runtime.join("fastgate")).unwrap();
-    let ledger = Store::at(&runtime.join("fastgate/queue")).unwrap();
-    let mut limits = Limits::from_config(&Default::default()).unwrap();
-    limits.reserve_cpu = Amount::Count(0);
-    limits.reserve_memory = Some(Amount::Count(0));
-    limits.disk_floor = Amount::Count(0);
-    limits.memory_floor = Amount::Count(0);
-    limits.edit_lane = 0;
-    let mut queue = Queue::new(ledger.clone(), limits);
-    queue.probe = Probe::Fixed(Machine::fixed(2, 4 * ASK, 4 * ASK));
-    queue.cgroups.clear();
-    queue.launcher = Some(vec![
-        env!("CARGO_BIN_EXE_fastgate").into(),
-        "__launch".into(),
-    ]);
-    queue.scopes = false;
-
-    let invocation = ledger
-        .register_invocation(RunId::generate(), &checkout)
-        .unwrap();
-    let writer = RunId::generate();
-    let reader = RunId::generate();
-    for id in [&writer, &reader] {
-        ledger
-            .register_job(
-                id.clone(),
-                invocation.clone(),
-                "staging assignment".into(),
-                Instant::now() + Duration::from_secs(20),
-            )
-            .unwrap();
-    }
-    let generation = ledger
-        .declare_output(
-            &invocation,
-            OutputManifest {
-                producer: writer.clone(),
-                consumers: [reader.clone()].into(),
-                logical_root: "studio".into(),
-                cap: OutputCap::Disk {
-                    bytes: NonZeroU64::new(MIB).unwrap(),
-                    backing: disk.path().into(),
-                },
-                reader: ReaderRoom {
-                    threads: NonZeroU32::MIN,
-                    memory: NonZeroU64::new(ASK).unwrap(),
-                    locks: Default::default(),
-                },
-                provider_ram: 0,
-            },
-        )
-        .unwrap();
-    let ready = ledger.ready_job(&writer, &invocation).unwrap();
-    let request = Request {
-        run: writer,
-        project: "staging-output-verifier".into(),
-        worktree: checkout.clone(),
-        target: "prepare".into(),
-        class: Class::Suite,
-        priority: Priority::Normal,
-        ask: Ask {
-            threads_min: 1,
-            threads_max: 1,
-            memory: ASK,
-            temp: None,
-            locks: Default::default(),
-            slots: Default::default(),
-            alone: false,
-        },
-        cap: Cap::default(),
-        expected_ms: None,
-        checkout_cap: Cap::default(),
-    };
-    let mut granted = granted(
-        queue
-            .submit_job_with_outputs(
-                request,
-                &ready,
-                JobOutputs {
-                    produces: Some(&generation),
-                    reads: &[],
-                },
-            )
-            .unwrap(),
-    );
-    let output = granted.fund_output(&generation).unwrap();
-    let lookup = serde_json::to_string(&generation).unwrap();
-    let argv = [
-        "sh".into(),
-        "-ec".into(),
-        r#"
-"$1" __output-view producer "$2" > root 2> producer-error
-IFS= read -r backing < root
-mkdir "$backing/studio"
-printf witness > "$backing/studio/witness"
-if "$1" __output-view reader "$2" > wrong-role 2> wrong-role-error; then exit 9; fi
-"#
-        .into(),
-        "funded-writer".into(),
-        env!("CARGO_BIN_EXE_fastgate").into(),
-        lookup.into(),
-    ];
-    let Launch::Started(started) = granted
-        .launch("staging assignment", &argv, |cmd| {
-            cmd.current_dir(disk.path())
-                .env("HOME", sample.home.path())
-                .env("FASTGATE_HOME", sample.home.path().join("fastgate"))
-                .env("FASTGATE_PRIVATE_QUEUE", sample.runtime());
-        })
-        .unwrap()
-    else {
-        panic!("the funded writer did not start");
-    };
-    let retired = granted.retire(*started).unwrap();
-    assert!(
-        matches!(retired.finished().ended, Ended::Exited(exit) if exit.success()),
-        "{:?}: {}",
-        retired.finished().ended,
-        std::fs::read_to_string(disk.path().join("producer-error")).unwrap_or_default(),
-    );
-    assert_eq!(
-        std::fs::read_to_string(disk.path().join("root"))
-            .unwrap()
-            .trim(),
-        output.path().to_str().unwrap()
-    );
-    assert!(
-        std::fs::read(disk.path().join("wrong-role"))
-            .unwrap()
-            .is_empty()
-    );
-    assert!(
-        std::fs::read_to_string(disk.path().join("wrong-role-error"))
-            .unwrap()
-            .contains("did not authorize this output use")
-    );
-    retired
-        .finish(Verdict::Unjudged("fixture has no provider".into()))
-        .unwrap();
-    ledger
-        .close_invocation(&invocation, Close::Stop("fixture ended".into()))
-        .unwrap();
-    let _ = ledger.drain_invocation(&invocation);
-    assert!(matches!(
-        ledger.job(&reader, &invocation).unwrap().result(),
-        Some(Verdict::NotRun(_))
-    ));
-    ledger.retire_output(&generation).unwrap();
-    ledger.drain_invocation(&invocation).unwrap();
 }
 
 #[test]

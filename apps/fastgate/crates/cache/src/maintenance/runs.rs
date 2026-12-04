@@ -1,8 +1,8 @@
 //! The project folder is locked while any invocation may still publish run files.
 
-use super::{Mode, Pruned, fs, fs::Folder};
-use fastgate_home::{Area, Home, ProjectId};
-use rustix::fs::{AtFlags, FlockOperation, RenameFlags, Stat, renameat_with};
+use super::{LockMode, Mode, Pruned, fs, fs::Folder};
+use fastgate_home::{Area, Home, ProjectId, flock::FileLock};
+use rustix::fs::{AtFlags, RenameFlags, Stat, renameat_with};
 use rustix::io::Errno;
 use std::ffi::{CStr, CString};
 use std::io;
@@ -11,7 +11,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 #[derive(Debug)]
 pub struct RunActivity {
-    _locked: Folder,
+    _locked: FileLock,
 }
 
 impl RunActivity {
@@ -20,8 +20,10 @@ impl RunActivity {
             .project_dir(Area::Runs, project)
             .map_err(io::Error::other)?;
         let folder = Folder::open(&path)?.ok_or(io::ErrorKind::NotFound)?;
-        folder.lock(FlockOperation::LockShared)?;
-        Ok(Self { _locked: folder })
+        folder.lock(LockMode::Shared)?;
+        Ok(Self {
+            _locked: folder.locked(),
+        })
     }
 }
 
@@ -64,7 +66,7 @@ pub(super) fn prune(
     let Some(project) = project else {
         return Ok(());
     };
-    let Some(_lock) = project.lock_guard(FlockOperation::NonBlockingLockExclusive)? else {
+    let Some(_lock) = project.lock_guard(LockMode::TryExclusive)? else {
         pruned.busy = true;
         return Ok(());
     };
@@ -147,7 +149,7 @@ fn retirement(
         return Ok(None);
     }
     if lint_report(id) {
-        // The temporary-directory writer atomically publishes this as its final artifact.
+        // Older versions published this report atomically as their final artifact.
         let Some(dir) = parent.child(name)? else {
             return Ok(None);
         };

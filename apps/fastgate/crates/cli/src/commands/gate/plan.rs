@@ -83,7 +83,7 @@ struct ChangedPaths<'a> {
 }
 
 /// One gate's selection: its inputs and the test plan made from them. The supervisor makes it while
-/// it holds the checkout lock and keeps it for the whole gate; each lane worker makes its own.
+/// it holds the checkout lock and keeps it for the whole gate; its worker verifies it.
 pub(super) struct Selection {
     pub(super) inputs: Inputs,
     pub(super) tests: Result<Picked, Failure>,
@@ -196,7 +196,7 @@ impl Inputs {
         }
     }
 
-    /// The digest a lane worker must reproduce before it runs its lane: the checkout, its HEAD and
+    /// The digest a gate worker must reproduce before it runs: the checkout, its HEAD and
     /// index, the selection and the bytes of every changed and config file.
     pub(super) fn binding(&self, tests: Option<&Picked>) -> Result<String, Failure> {
         let head = self.repo.head()?;

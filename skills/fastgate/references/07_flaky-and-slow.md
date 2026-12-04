@@ -46,15 +46,3 @@ Each case's own time is judged against its target's `budget`. `02_config.md` § 
 | FG6023 | 3 | the case ran over its budget while the machine was over-full, so the load may be the cause | run it again when the machine is quieter; it is neither a pass nor a failure |
 
 The runner stops a case at three times its budget. `fastgate times` lists the slowest cases with their newest time, the one before it, the median and the 95th percentile; `fastgate times <target> --slowest 5` narrows it.
-
-## Finding the causes before they flake
-
-`fastgate lint-tests` reads the test code, without running it, and warns about what makes tests slow or flaky:
-
-| Rule | Finds |
-|---|---|
-| `test-length`, `test-file-length`, `test-logic` | a test or test file that is too long, or holds too much logic |
-| `test-sleep`, `test-real-clock` | a fixed sleep, or an assertion that real time passed; each finding names the fake clock or wait to use instead |
-| `test-fixed-port`, `test-shared-path`, `test-global-env`, `test-shared-database` | state that breaks parallel runs and many worktrees: a literal port, a file at a fixed path outside a temporary folder, an environment change nothing restores, a fixed database name |
-
-It reads Rust, Python, TypeScript and JavaScript tests. Every rule warns at most. `--changed <ref>` checks only the test files changed since the merge base. A comment `fastgate: allow <rule> -- <reason>` on a test, or on the line above a finding, allows it.

@@ -58,7 +58,6 @@ impl MonitorClaim {
             && record.slice_ownership.unverified()
             && record.supervisor.is_none()
             && record.group.is_none()
-            && record.output_reads.is_empty()
     }
 }
 
@@ -333,7 +332,6 @@ impl Store {
         state.write(stamp.file());
         self.recover_uncommitted_grants();
         self.recover_closed();
-        self.recover_outputs(None);
     }
 
     fn cleanup_one(&self, path: &Path) {

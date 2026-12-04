@@ -256,13 +256,6 @@ fn verified_temp(registration: &Registration) -> io::Result<(PathBuf, OwnedFd)> 
     Ok((control, directory))
 }
 
-pub(crate) fn tool_scratch(registration: &Registration) -> io::Result<PathBuf> {
-    let (control, directory) = verified_temp(registration)?;
-    let data = tree::subdir(&directory, OsStr::new(DATA))?;
-    fs::mkdirat(&data, "warm-tool", Mode::RWXU)?;
-    Ok(control.join(DATA).join("warm-tool"))
-}
-
 pub(crate) fn register_scratch(registration: &Registration, path: &Path) -> io::Result<()> {
     let (_, directory) = verified_temp(registration)?;
     let anchor = tree::open_dir(path)?;

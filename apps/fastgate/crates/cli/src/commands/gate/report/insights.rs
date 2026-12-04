@@ -1,6 +1,7 @@
 //! Collect advisory evidence only from fresh, verified ladder work.
 
-use super::{Lane, Report, Row};
+use super::{Report, Row};
+use crate::commands::gate::TARGET;
 use fastgate_config::Loaded;
 use fastgate_home::{Home, ProjectId};
 use fastgate_status::insights::{self, GateSample, NativeUnit, Observation, UnitKind};
@@ -9,24 +10,21 @@ use serde_json::Value;
 impl Report {
     pub(in crate::commands::gate) fn observe_insight_memory(
         &mut self,
-        lane: Lane,
         grant: u64,
         finished: &fastgate_queue::Finished,
     ) {
-        let measured = match lane {
-            Lane::Edit => self.rungs[..2]
-                .iter()
-                .any(|row| measured(row, "units", "millis").next().is_some()),
-            Lane::Suite | Lane::Test => measured(&self.rungs[2], "targets", "wall_ms")
+        let measured = self.rungs[..2]
+            .iter()
+            .any(|row| measured(row, "units", "millis").next().is_some())
+            || measured(&self.rungs[2], "targets", "wall_ms")
                 .next()
-                .is_some(),
-        };
+                .is_some();
         if !measured {
             return;
         }
         self.measured_insight_work = true;
         if let Some(sample) = fastgate_status::insights::MemorySample::from_finished(
-            lane.target(),
+            TARGET,
             UnitKind::Gate,
             grant,
             finished,

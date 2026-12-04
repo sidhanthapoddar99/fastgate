@@ -123,24 +123,24 @@ fn work_history(sample: &Sample) -> PathBuf {
 }
 
 #[test]
-fn command_memory_follows_only_matching_width_history_and_still_fits_the_cap() {
+fn command_memory_limit_is_independent_of_matching_width_history() {
     if crate::common::guard_off() {
         return;
     }
     let sample = width_sample();
     assert_eq!(command_grant(&sample, 1, "", 1024), 512 * MIB);
     seed_peak(&sample);
-    assert_eq!(command_grant(&sample, 1, "", 1024), 750 * MIB);
+    assert_eq!(command_grant(&sample, 1, "", 1024), 512 * MIB);
     assert_eq!(command_grant(&sample, 3, "", 1024), 512 * MIB);
     assert_eq!(
         command_grant(&sample, 1, "env.CARGO_BUILD_JOBS = '2'", 1024),
         512 * MIB
     );
-    assert_eq!(command_grant(&sample, 1, "", 640), 640 * MIB);
+    assert_eq!(command_grant(&sample, 1, "", 640), 512 * MIB);
 }
 
 #[test]
-fn a_whole_junit_command_learns_from_a_pass_with_multiple_report_rows() {
+fn a_whole_junit_command_records_admission_history_after_a_verified_pass() {
     if crate::common::guard_off() {
         return;
     }
@@ -168,11 +168,12 @@ command = ["sh", "-ec", "exec sh junit-fixture"]
     let (warm, code) = run_command(&sample, "work");
     assert_eq!(code, 0, "{warm}");
     assert_eq!(warm["cases"]["passed"], 2, "{warm}");
-    assert_eq!(granted_memory(&sample), 750 * MIB);
+    assert_eq!(granted_memory(&sample), 512 * MIB);
+    assert_eq!(measured_work_peaks(&sample).len(), 2);
 }
 
 #[test]
-fn learned_memory_fits_an_independently_charged_child_to_its_parent() {
+fn an_independently_charged_child_keeps_its_parent_bounded_cap() {
     if crate::common::guard_off() {
         return;
     }
@@ -203,16 +204,16 @@ command = ["sh", "-ec", 'exec "$1" run work --json > nested.json', "fixture", {b
     assert_eq!(code, 0, "outer {outer}\nnested {nested}");
     assert_eq!(nested["verdict"]["state"], "green", "{nested}");
     let grant = granted_memory(&sample);
-    assert!(
-        grant > 128 * MIB && grant < 512 * MIB,
-        "child grant {grant}"
-    );
+    assert!(grant > 0 && grant <= 128 * MIB, "child grant {grant}");
 }
 
 fn width_sample() -> Sample {
     let sample = crate::queue::sample();
-    let reserve = crate::queue::GLOBAL.replace("99%", "0%");
-    fs::write(sample.home.path().join("fastgate/fastgate.toml"), reserve).unwrap();
+    fs::write(
+        sample.home.path().join("fastgate/fastgate.toml"),
+        crate::queue::GLOBAL,
+    )
+    .unwrap();
     sample
 }
 
@@ -220,7 +221,7 @@ fn seed_peak(sample: &Sample) {
     let path = work_history(sample);
     let mut history: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
     assert_eq!(history["runs"].as_array().unwrap().len(), 1);
-    // Seed a deterministic peak the second ask must exceed without allocating fixture RAM.
+    // Seed a deterministic peak above the default cap without allocating fixture RAM.
     history["runs"][0]["peak"] = json!(600 * MIB);
     fs::write(path, serde_json::to_vec(&history).unwrap()).unwrap();
 }
@@ -266,35 +267,22 @@ fn granted_memory(sample: &Sample) -> u64 {
 }
 
 #[test]
-fn a_job_that_outgrows_its_learned_cap_can_use_the_cold_cap_next_time() {
+fn a_warm_job_can_exceed_its_admission_forecast_in_one_execution() {
     if crate::common::guard_off() {
         return;
     }
     let sample = warm_sample();
-    let seed = measured_work_peaks(&sample);
-    assert_eq!(seed.len(), 1);
+    assert_eq!(measured_work_peaks(&sample).len(), 1);
     fs::write(sample.dir.path().join("asked"), "320").unwrap();
-    let (overrun, out) = sample.json(&["run", "work", "peer"]);
-    assert_eq!(code(&out), 3, "{overrun}");
-    assert!(sample.dir.path().join("quiet-kill").is_file(), "{overrun}");
-    assert!(measured_work_peaks(&sample).is_empty());
-
     let (doc, out) = sample.json(&["run", "work", "peer"]);
     assert_eq!(code(&out), 0, "{doc}");
     assert_eq!(doc["cases"]["passed"], 2, "{doc}");
+    assert!(!sample.dir.path().join("quiet-kill").exists(), "{doc}");
     assert_eq!(
         grants(&sample),
-        [
-            (COLD, "max".into()),
-            (256 * MIB, "max".into()),
-            (COLD, "max".into())
-        ]
+        [(COLD, "max".into()), (COLD, "max".into())]
     );
-
-    let peaks = measured_work_peaks(&sample);
-    assert_eq!(peaks.len(), 1, "{peaks:?}");
-    // A short allocation can finish between supervisor samples, so use the kernel
-    // reading captured by the payload while it still holds the allocation.
+    assert_eq!(measured_work_peaks(&sample).len(), 2);
     let allocated = fs::read_to_string(sample.dir.path().join("allocated")).unwrap();
     let current: u64 = allocated.lines().last().unwrap().parse().unwrap();
     assert!(current > 256 * MIB, "{allocated}");

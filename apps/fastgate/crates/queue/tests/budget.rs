@@ -1,5 +1,4 @@
-//! The budget under a live lease that keeps more free than this admitter would: the edit lane keeps
-//! its share of what is left, so a small suite still starts.
+//! Admission under stricter live reserves, exclusive grants and future queue rules.
 
 use fastgate_queue::machine::Machine;
 use fastgate_queue::model::Amount;
@@ -18,7 +17,6 @@ fn queue(dir: &Path, reserve: u64) -> Queue {
         memory_floor: Amount::Count(GIB / 4),
         disk_floor: Amount::Count(0),
         sweep_all_incremental: false,
-        edit_lane: 15,
         starve_after: Duration::from_secs(600),
     };
     let mut q = Queue::new(Store::at(&dir.join("queue")).expect("store"), limits);
@@ -46,6 +44,7 @@ fn request(run: &str, class: Class, memory: u64) -> Request {
         },
         cap: Cap::default(),
         expected_ms: None,
+        memory_estimate: None,
         checkout_cap: Cap::default(),
     }
 }
@@ -63,11 +62,11 @@ fn a_small_suite_starts_under_a_live_lease_with_a_stricter_reserve() {
         .expect("the strict admitter's own run");
     let lax = queue(dir.path(), 0);
     lax.admit(request("suite", Class::Suite, GIB), Wait::No, &mut |_| {})
-        .expect("suites keep most of the 4 GiB left");
+        .expect("the run fits in the 4 GiB budget left");
 }
 
 fn lowered(q: &Queue, run: &str) -> Request {
-    let mut req = request(run, Class::Suite, 63 * GIB);
+    let mut req = request(run, Class::Suite, 65 * GIB);
     q.fit_default_memory(&mut req)
         .expect("reads")
         .expect("lowered to the most it may be granted");
@@ -75,7 +74,7 @@ fn lowered(q: &Queue, run: &str) -> Request {
 }
 
 #[test]
-fn a_lowered_estimate_waits_for_an_edit_in_the_lane_to_end() {
+fn a_default_cap_at_the_machine_limit_waits_for_an_edit_to_end() {
     let dir = tempfile::tempdir().expect("temp");
     let q = queue(dir.path(), 0);
     let edit = q
@@ -83,7 +82,7 @@ fn a_lowered_estimate_waits_for_an_edit_in_the_lane_to_end() {
         .expect("the edit run");
     let d = q
         .admit(lowered(&q, "big"), Wait::No, &mut |_| {})
-        .expect_err("its estimate holds only with the machine to itself");
+        .expect_err("its full grant needs the machine to itself");
     assert_eq!(
         d.code.id,
         fastgate_diag::codes::queue::WOULD_WAIT.id,

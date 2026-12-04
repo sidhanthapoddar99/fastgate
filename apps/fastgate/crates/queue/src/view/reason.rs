@@ -76,9 +76,9 @@ pub fn reason_text(r: &Reason) -> String {
             format!("it needs {need} of `{name}` and {free} are free")
         }
         Reason::Lock { name } => format!("another run holds the lock `{name}`"),
-        Reason::BehindLock { .. }
-        | Reason::BehindStarved { .. }
-        | Reason::BehindAlone { .. } => behind_text(r),
+        Reason::BehindLock { .. } | Reason::BehindStarved { .. } | Reason::BehindAlone { .. } => {
+            behind_text(r)
+        }
         Reason::RunsAlone => {
             "it runs alone, because its memory estimate is the most it may be granted, and other \
              runs hold leases"
@@ -88,8 +88,6 @@ pub fn reason_text(r: &Reason) -> String {
             "the lease of run {run} cannot be read, so the room it holds is unknown; \
              `fastgate queue cancel {run}` ends it"
         ),
-        Reason::SpeculativeBusy => "it can start only with a free speculative slot and an idle foreground queue on a machine that supports it".into(),
-        Reason::SpeculativeRetiring { run } => format!("speculative run {run} has not retired yet"),
         Reason::Stalled => "its process has not checked the queue for a while: it is stopped or \
              stuck, and keeps its place but no room"
             .into(),

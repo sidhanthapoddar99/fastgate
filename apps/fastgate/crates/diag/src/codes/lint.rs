@@ -1,4 +1,4 @@
-//! Codes for the lint area, `fastgate lint`, `fix`, `format`, `typecheck` and `lint-tests`:
+//! Codes for lint, fix, format and typecheck.
 //! `FG9000` to `FG9999`.
 //! Add each new code to `ALL`.
 //!
@@ -92,40 +92,6 @@ has no `follows`.",
     next: Some("fastgate check"),
 };
 
-pub const TEST_FILE_UNREAD: Code = Code {
-    id: "FG9010",
-    exit: ExitClass::CouldNotRun,
-    title: "a test file could not be read or parsed whole",
-    explain: "fastgate reads each test file with its language's tree-sitter grammar to find its \
-tests. The file could not be read, or its syntax tree holds errors, so a test inside the broken part \
-may be missed and the file's tests were not all measured. It is an error when a rule that applies to \
-the file is set to fail, and a warning otherwise. Fix the syntax, or check that the file is in the \
-language its extension names.",
-    next: Some("fastgate check"),
-};
-
-pub const TEST_RULE_SETTING: Code = Code {
-    id: "FG9011",
-    exit: ExitClass::Usage,
-    title: "a test-code rule's setting is wrong",
-    explain: "Each test-code rule takes a limit and a level, `off`, `warn` or `fail`, for the \
-project and for the paths an override names. An override's glob does not compile, a limit is zero, \
-or a heuristic is set to fail: test-logic, test-sleep, test-real-clock, test-fixed-port, \
-test-shared-path, test-global-env and test-shared-database only suggest a problem, so they warn at most, and only test-length and test-file-length may fail. Correct the setting.",
-    next: Some("fastgate check"),
-};
-
-pub const TEST_FINDINGS: Code = Code {
-    id: "FG9012",
-    exit: ExitClass::Failed,
-    title: "a test-code rule set to fail found a test over its limit",
-    explain: "The project set a test-code rule to `fail`, and a test, a test file or a test module \
-is over that rule's limit. Each finding names the test, its measure and the limit. Split the test by \
-the cases or behaviours it holds, or, when it must stay whole, put `fastgate: allow <rule> -- \
-<reason>` in a comment on it.",
-    next: Some("fastgate lint-tests"),
-};
-
 pub const INPUT_CHANGED: Code = Code {
     id: "FG9013",
     exit: ExitClass::CouldNotRun,
@@ -173,9 +139,6 @@ pub const ALL: &[&Code] = &[
     &NO_FILES,
     &BAD_UNIT,
     &CHECK_UNIT_SHAPE,
-    &TEST_FILE_UNREAD,
-    &TEST_RULE_SETTING,
-    &TEST_FINDINGS,
     &INPUT_CHANGED,
     &NO_CHECK_CONFIG,
     &REPORT_LIMIT,

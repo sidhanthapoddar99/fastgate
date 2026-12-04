@@ -73,8 +73,6 @@
                 "reserve_threads",
                 "reserve_memory",
                 "floor",
-                "lane_threads",
-                "lane_memory",
                 "starve_after_ms"
               ],
               "properties": {
@@ -95,14 +93,6 @@
                   "minimum": 0
                 },
                 "floor": {
-                  "type": "integer",
-                  "minimum": 0
-                },
-                "lane_threads": {
-                  "type": "integer",
-                  "minimum": 0
-                },
-                "lane_memory": {
                   "type": "integer",
                   "minimum": 0
                 },
@@ -199,8 +189,6 @@
             "behind-alone",
             "runs-alone",
             "damaged",
-            "speculative-busy",
-            "speculative-retiring",
             "stalled",
             "unprobed",
             "parent-grant",
@@ -243,7 +231,6 @@
         "class": {
           "enum": [
             "edit",
-            "speculative",
             "suite"
           ]
         },
@@ -336,7 +323,6 @@
         "class": {
           "enum": [
             "edit",
-            "speculative",
             "suite"
           ]
         },

@@ -118,12 +118,12 @@ proposal and inspect the current setting before running the repair again.",
     next: Some("fastgate doctor"),
 };
 
-pub const BUILDS_PRUNE: Code = Code {
+pub const BUILDS_SWEEP: Code = Code {
     id: "FG1014",
     exit: ExitClass::CouldNotRun,
     title: "the owned build cache could not be checked",
-    explain: "Pruning needs an intact cache and machine queue. The cause names what could not be \
-verified. Inspect the cache or wait for its writers to retire, then run the command again.",
+    explain: "Sweeping an owned build cache needs an intact cache and machine queue. The cause \
+names what could not be verified. Inspect the cache or wait for its writers to retire, then run the command again.",
     next: Some("fastgate doctor"),
 };
 
@@ -180,7 +180,7 @@ pub const ALL: &[&Code] = &[
     &CURRENT_DIR,
     &NOT_JSON,
     &DOCTOR_FIX,
-    &BUILDS_PRUNE,
+    &BUILDS_SWEEP,
     &NO_TERMINAL,
     &TERMINAL,
     &PANIC,

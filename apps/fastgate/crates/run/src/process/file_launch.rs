@@ -50,12 +50,10 @@ impl FileLog {
 impl Launcher {
     /// Verify the enclosing allocation once, before its native case pool starts.
     pub(crate) fn authorize_native_cases(&self, deadline: Instant) -> fastgate_diag::Result<()> {
-        if self.writes.is_some() {
-            return Err(Diagnostic::error(
-                &code::CANNOT_START,
-                "native cases cannot inherit a sealed producer",
-            )
-            .into());
+        if self.scoped() && self.lease_slice.is_none() {
+            return Err(crate::guard::unavailable(
+                "native cases require an enclosing scoped allocation",
+            ));
         }
         use owned::WorkPhase;
         if let Some(check) = &self.work_check {

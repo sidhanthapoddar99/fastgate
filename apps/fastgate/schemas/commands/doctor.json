@@ -173,7 +173,6 @@
             },
             "budget_source": {
               "enum": [
-                "machine default",
                 "fastgate.toml",
                 null
               ]
@@ -234,7 +233,6 @@
             "mode": {
               "enum": [
                 "disk",
-                "automatic",
                 "configured"
               ]
             },

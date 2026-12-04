@@ -17,7 +17,6 @@ mod ack;
 mod handoff;
 mod job;
 mod job_interrupt;
-mod lane_start;
 mod launcher;
 mod supervise;
 pub(crate) mod temp;
@@ -38,7 +37,6 @@ use watch::{StartTimers, StartWindow};
 pub use watch::{StartWait, Watch};
 pub(crate) use watch::{check_start, check_time};
 
-use crate::bounded_io::MonotonicDeadline;
 use crate::history::Measured;
 use crate::lease::Lease;
 use crate::model::{Registration, RunId};
@@ -137,7 +135,6 @@ pub struct Started {
     registration: Registration,
     /// Whether this run owns its launch record, rather than running inside an enclosing run.
     owns: bool,
-    speculative: bool,
     slice: Option<Slice>,
     ack: PathBuf,
     began: Instant,
@@ -198,52 +195,11 @@ impl Finished {
     }
 }
 
-type LaneGate<'a> =
-    dyn FnMut(&Slice, &SliceOwnership, MonotonicDeadline) -> std::io::Result<()> + 'a;
-
 #[derive(Default)]
 struct LaunchBinding<'a> {
     job_input: Option<&'a str>,
-    lane_gate: Option<&'a mut LaneGate<'a>>,
     interrupt: Option<&'a Interrupt>,
     memory_high: MemoryHigh,
-}
-
-fn bind_lane_scope(
-    slice: Option<&Slice>,
-    owned: &SliceOwnership,
-    cutoff: MonotonicDeadline,
-    gate: &mut LaneGate<'_>,
-) -> std::io::Result<()> {
-    let slice =
-        slice.ok_or_else(|| std::io::Error::other("lane launch requires an owned slice"))?;
-    crate::bounded_io::within_cutoff(Some(cutoff), || {
-        let path = slice.dir();
-        while !cutoff.expired() {
-            if let Ok(owned) = slice.bind_ownership(owned)
-                && bound_lane_scope(&path, &owned)?
-                && !cutoff.expired()
-            {
-                gate(slice, &owned, cutoff)?;
-                if cutoff.expired() {
-                    return Err(rustix::io::Errno::TIMEDOUT.into());
-                }
-                return Ok(());
-            }
-            // The manager places the launcher before it waits at the ack gate.
-            std::thread::sleep(cutoff.remaining().min(Duration::from_millis(5)));
-        }
-        Err(rustix::io::Errno::TIMEDOUT.into())
-    })
-}
-
-fn bound_lane_scope(path: &std::path::Path, owned: &SliceOwnership) -> std::io::Result<bool> {
-    use crate::store::Presence;
-    match crate::store::owned_presence(path, owned) {
-        Presence::Present => Ok(true),
-        Presence::Retiring | Presence::Absent => Ok(false),
-        Presence::Unknown(reason) => Err(std::io::Error::other(reason)),
-    }
 }
 
 impl Lease {
@@ -255,29 +211,6 @@ impl Lease {
         setup: impl FnOnce(&mut Command),
     ) -> fastgate_diag::Result<Launch> {
         self.launch_with_memory_wait(argv, StartWait::No, setup)
-    }
-
-    /// Starts an idle-expiring tool beneath a lease with a hard CPU and memory limit.
-    pub fn launch_tool(
-        &mut self,
-        argv: &[OsString],
-        setup: impl FnOnce(&mut Command),
-    ) -> fastgate_diag::Result<Launch> {
-        if self.slice.is_none() || self.is_inherited() {
-            return Err(Diagnostic::error(
-                &code::COMMAND_NOT_RUN,
-                "a warm tool requires its own systemd scope",
-            )
-            .into());
-        }
-        let width = self.threads();
-        self.launch_with_creator(
-            argv,
-            StartWait::No,
-            None,
-            setup,
-            |slice, ack, bytes, weight| slice.create_tool(ack, bytes, weight, width),
-        )
     }
 
     /// Starts the command while allowing a temporary memory block to clear within `wait`.
@@ -301,7 +234,7 @@ impl Lease {
         self.launch_observed_with(argv, wait, interrupt, setup, MemoryHigh::Unlimited)
     }
 
-    /// Start a native gate lane with a high watermark below its verified hard memory limit.
+    /// Start a native gate command with a high watermark below its verified hard memory limit.
     pub fn launch_gate_observed(
         &mut self,
         argv: &[OsString],
@@ -312,7 +245,7 @@ impl Lease {
         if !self.has_owned_scope() {
             return Err(Diagnostic::error(
                 &code::COMMAND_NOT_RUN,
-                "a gate lane requires its own systemd scope",
+                "a gate command requires its own systemd scope",
             )
             .into());
         }
@@ -363,31 +296,6 @@ impl Lease {
         )
     }
 
-    pub(crate) fn launch_lane<'gate>(
-        &mut self,
-        argv: &[OsString],
-        wait: StartWait,
-        setup: impl FnOnce(&mut Command),
-        gate: &'gate mut LaneGate<'gate>,
-        job_input: Option<&'gate str>,
-    ) -> fastgate_diag::Result<Launch> {
-        let wait = match wait {
-            StartWait::For(_) | StartWait::Until(_) | StartWait::LiveUntil(_) => wait,
-            StartWait::No | StartWait::Unlimited => StartWait::For(handoff::SPAWN_TIMEOUT),
-        };
-        self.launch_configured(
-            argv,
-            wait,
-            setup,
-            Slice::create,
-            LaunchBinding {
-                lane_gate: Some(gate),
-                job_input,
-                ..LaunchBinding::default()
-            },
-        )
-    }
-
     fn launch_configured(
         &mut self,
         argv: &[OsString],
@@ -407,11 +315,6 @@ impl Lease {
             )
             .into());
         }
-        let wait = if binding.lane_gate.is_some() {
-            wait.for_lane()?
-        } else {
-            wait
-        };
         crate::bounded_io::within_cutoff(wait.cutoff(), || {
             self.launch_in_window(argv, wait, setup, create, binding)
         })
@@ -427,7 +330,6 @@ impl Lease {
     ) -> fastgate_diag::Result<Launch> {
         let LaunchBinding {
             job_input,
-            lane_gate,
             interrupt,
             memory_high,
         } = binding;
@@ -435,57 +337,18 @@ impl Lease {
         let registration = self.record().ticket.registration();
         let (store, owns) = (self.store.clone(), !self.is_inherited());
         let slice = self.slice.clone();
-        let lane = wait
-            .lane_cutoff()
-            .map(|cutoff| -> fastgate_diag::Result<_> {
-                let slice = slice.as_ref().filter(|_| owns).ok_or_else(|| {
-                    Box::new(Diagnostic::error(
-                        &code::COMMAND_NOT_RUN,
-                        "lane launch requires an owned slice and registration",
-                    ))
-                })?;
-                Ok((slice, cutoff))
-            })
-            .transpose()?;
         let deadline = wait.deadline()?;
-        let (cap, ack) = match lane {
-            Some((_, cutoff)) => (
-                Some(lane_start::cap(self, cutoff)?),
-                ack::reserve_lane_ack(&store, &registration, cutoff)?,
-            ),
-            None => (
-                slice.as_ref().map(|_| self.slice_cap()).transpose()?,
-                reserve_ack(&store, &registration)?,
-            ),
-        };
+        let cap = slice.as_ref().map(|_| self.slice_cap()).transpose()?;
+        let ack = reserve_ack(&store, &registration)?;
         let ack_name = ack_name(&ack);
-        let update = || {
-            lane.map(|(slice, cutoff)| lane_start::Update {
-                store: &store,
-                registration: &registration,
-                ack: ack_name,
-                slice,
-                cutoff,
-                job_input,
-            })
-        };
-        let marked = match update() {
-            Some(update) => update.apply(lane_start::Phase::Mark),
-            None => {
-                self.mark_launching(slice.as_ref(), &registration, ack_name, deadline, job_input)
-            }
-        };
+        let marked =
+            self.mark_launching(slice.as_ref(), &registration, ack_name, deadline, job_input);
         if !matches!(marked, Ok(true)) {
-            // A bounded write may still hold the lane record. Leave its unapproved ACK for reaping.
-            if lane.is_none() {
-                let _ = std::fs::remove_file(&ack);
-            }
-            wait.check_lane_cutoff()?;
+            let _ = std::fs::remove_file(&ack);
             check_time(deadline, None)?;
             marked?;
             return Ok(Launch::Cancelled);
         }
-        wait.check_lane_cutoff()?;
         check_time(deadline, None)?;
         if interrupted() {
             return self.cancel_unstarted(&registration, &ack, deadline, None);
@@ -493,7 +356,7 @@ impl Lease {
         let slice_ownership = match slice.as_ref().zip(cap) {
             Some((slice, cap)) => {
                 let Some(owned) =
-                    self.submit_slice(slice, &registration, ack_name, deadline, update(), || {
+                    self.submit_slice(slice, &registration, ack_name, deadline, || {
                         create(
                             slice,
                             ack_name,
@@ -508,15 +371,11 @@ impl Lease {
             }
             None => SliceOwnership::Unverified,
         };
-        wait.check_lane_cutoff()?;
-        let confirmed = match (update(), &slice) {
-            (Some(update), _) => {
-                update.apply(lane_start::Phase::Confirm(slice_ownership.clone()))?
-            }
-            (None, Some(slice)) => {
+        let confirmed = match &slice {
+            Some(slice) => {
                 self.confirm_slice(slice, &registration, ack_name, &slice_ownership, deadline)?
             }
-            (None, None) => true,
+            None => true,
         };
         if !confirmed {
             return self.cancel_unstarted(
@@ -540,14 +399,7 @@ impl Lease {
             foreground.as_ref(),
         )?;
         setup(&mut cmd);
-        let Some(child) = self.start_launcher(
-            cmd,
-            &ack,
-            startup,
-            interrupt,
-            (slice.as_ref(), &slice_ownership, lane_gate),
-        )?
-        else {
+        let Some(child) = self.start_launcher(cmd, &ack, startup, interrupt)? else {
             return self.cancel_unstarted(
                 &registration,
                 &ack,
@@ -560,7 +412,6 @@ impl Lease {
             store,
             registration,
             owns,
-            speculative: self.is_speculative(),
             slice,
             ack,
             began: Instant::now(),
@@ -577,7 +428,6 @@ impl Lease {
         registration: &Registration,
         ack: &str,
         deadline: Option<Instant>,
-        lane: Option<lane_start::Update<'_>>,
         create: impl FnOnce() -> Result<SliceOwnership, RunError>,
     ) -> fastgate_diag::Result<Option<SliceOwnership>> {
         let held = self.file.as_ref().ok_or_else(|| {
@@ -587,11 +437,7 @@ impl Lease {
             )
         })?;
         let submitting = SliceOwnership::submitting(ack);
-        if let Some(lane) = lane {
-            if !lane.apply(lane_start::Phase::Monitor(submitting))? {
-                return Ok(None);
-            }
-        } else {
+        {
             let a = self.store.admission_for_start(deadline)?;
             check_time(deadline, None)?;
             if self.store.cancelled(registration)? {
@@ -604,12 +450,8 @@ impl Lease {
             Ok(owned) => Ok(Some(owned)),
             Err(fault) => {
                 if matches!(fault, RunError::NotSpawned(_) | RunError::Refused(_)) {
-                    if let Some(lane) = lane {
-                        lane.apply(lane_start::Phase::Monitor(SliceOwnership::claim(ack)))?;
-                    } else {
-                        self.store
-                            .record_unsubmitted(held, registration, ack, slice)?;
-                    }
+                    self.store
+                        .record_unsubmitted(held, registration, ack, slice)?;
                 }
                 check_time(deadline, None)?;
                 Err(Diagnostic::error(
@@ -631,16 +473,13 @@ impl Lease {
         ack: &Path,
         startup: StartTimers,
         interrupt: Option<&Interrupt>,
-        lane: (Option<&Slice>, &SliceOwnership, Option<&mut LaneGate<'_>>),
     ) -> fastgate_diag::Result<Option<Child>> {
         let interrupted = || interrupt.is_some_and(Interrupt::requested);
         if interrupted() {
             return Ok(None);
         }
         let deadline = Some(startup.opening_deadline()?);
-        let wait = startup.memory;
         check_time(deadline, None)?;
-        wait.check_lane_cutoff()?;
         let program = cmd.get_program().to_owned();
         let flag = interrupt.map(|interrupt| interrupt.asked.clone());
         let child = match handoff::spawn_if(cmd, deadline, move || {
@@ -652,24 +491,11 @@ impl Lease {
             }
             Err(e) => return Err(not_started(&program, &e)),
         };
-        let (slice, owned, gate) = lane;
-        if let Some(gate) = gate
-            && let Err(error) = wait
-                .lane_cutoff()
-                .ok_or_else(|| std::io::Error::other("lane startup has no deadline"))
-                .and_then(|cutoff| bind_lane_scope(slice, owned, cutoff, gate))
-        {
-            fastgate_process::client::stop(child);
-            return Err(not_started(&program, &error));
-        }
         let flag = interrupt.map(|interrupt| interrupt.asked.clone());
         match crate::bounded_io::within_cutoff(Some(startup.opening), || {
-            AckFile::authorize_if(
-                ack,
-                self.record().ticket.seq,
-                wait.lane_cutoff(),
-                move || flag.is_none_or(|flag| !flag.load(std::sync::atomic::Ordering::Relaxed)),
-            )
+            AckFile::authorize_if(ack, self.record().ticket.seq, None, move || {
+                flag.is_none_or(|flag| !flag.load(std::sync::atomic::Ordering::Relaxed))
+            })
         }) {
             Ok(true) => Ok(Some(child)),
             Ok(false) => {
@@ -996,11 +822,3 @@ fn not_started(program: &std::ffi::OsStr, e: &std::io::Error) -> Box<Diagnostic>
 
 #[cfg(test)]
 pub(crate) mod tests;
-
-pub(crate) fn output_ram_root() -> std::io::Result<std::path::PathBuf> {
-    temp::TempRun::root()
-}
-
-pub(crate) fn output_ram_path() -> std::path::PathBuf {
-    temp::TempRun::root_path()
-}

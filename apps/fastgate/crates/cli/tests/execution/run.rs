@@ -211,8 +211,11 @@ command = ["touch", "started"]
 
 fn command_width_sample() -> Sample {
     let s = crate::queue::sample();
-    let reserve = crate::queue::GLOBAL.replace("99%", "0%");
-    std::fs::write(s.home.path().join("fastgate/fastgate.toml"), reserve).expect("no edit lane");
+    std::fs::write(
+        s.home.path().join("fastgate/fastgate.toml"),
+        crate::queue::GLOBAL,
+    )
+    .expect("fixture reserve");
     s
 }
 

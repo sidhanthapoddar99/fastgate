@@ -14,11 +14,12 @@ pub use runs::{PRUNING_RUN_PREFIX, RunActivity};
 
 use fastgate_home::{Area, Home, MAX_PROJECT_ID_LEN, PROJECT_ID_FILE, ProjectId, atomic, regular};
 use fs::Folder;
+pub(crate) use fs::LockMode;
 use serde::Serialize;
 use std::{collections::BTreeMap, io, path::Path, time::SystemTime};
 
 pub(crate) fn write_ordinary(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    with_ordinary(path, rustix::fs::FlockOperation::LockShared, |path| {
+    with_ordinary(path, LockMode::Shared, |path| {
         let _ = atomic::write(path, bytes).map_err(io::Error::other)?;
         Ok(())
     })?
@@ -26,7 +27,7 @@ pub(crate) fn write_ordinary(path: &Path, bytes: &[u8]) -> io::Result<()> {
 
 pub(crate) fn with_ordinary<T>(
     path: &Path,
-    mode: rustix::fs::FlockOperation,
+    mode: LockMode,
     update: impl FnOnce(&Path) -> T,
 ) -> io::Result<T> {
     let folder = path.parent().ok_or(io::ErrorKind::InvalidInput)?;

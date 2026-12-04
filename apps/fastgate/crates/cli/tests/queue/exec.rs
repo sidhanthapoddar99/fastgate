@@ -482,6 +482,7 @@ fn explicit_exec_cutoff_child() {
         },
         cap: parent.record().ticket.cap,
         expected_ms: None,
+        memory_estimate: None,
         checkout_cap: parent.record().ticket.checkout_cap,
     };
     let (Wait::Until(deadline), StartWait::Until(cutoff)) = queue
@@ -698,7 +699,7 @@ fn a_killed_runs_slice_is_stopped_when_its_lease_is_reclaimed() {
         slice.exists(),
         "the crash left its registered slice for recovery"
     );
-    // The next ask needs room in the full lane. Admission cannot grant it until retirement
+    // The next ask needs room in the full budget. Admission cannot grant it until retirement
     // releases the old charge.
     let out = s.run(&[
         "queue",

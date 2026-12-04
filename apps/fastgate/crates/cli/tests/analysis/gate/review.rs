@@ -56,7 +56,7 @@ fn one_gib_share_allows_another_worktree_to_finish_while_the_gate_holds_its_gran
     let sample = fixture();
     let peer = fixture();
     let root = sample.dir.path();
-    // Both checkouts share a queue. Give their gate lanes a one-thread cap so the
+    // Both checkouts share a queue. Give their gates a one-thread cap so the
     // barrier measures the 1 GiB share with CPU room available for the peer.
     let global = sample.home.path().join("fastgate/fastgate.toml");
     fs::write(global, crate::queue::GLOBAL.replace("99%", "0%")).unwrap();

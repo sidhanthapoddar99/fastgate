@@ -15,21 +15,17 @@ pub(in super::super) struct Scheduled {
 
 pub(in super::super) fn run(
     jobs: &[Job<'_>],
-    timings_home: Option<(&Home, &ProjectId)>,
+    (home, project): (&Home, &ProjectId),
     mut check: impl FnMut(&Job<'_>) -> Option<UnitResult>,
 ) -> Scheduled {
     let mut warnings = Vec::new();
-    let history = timings_home
-        .map(|(home, project)| durations(home, project.as_str(), jobs))
-        .transpose()
-        .unwrap_or_else(|why| {
-            warnings.push(
-                Diagnostic::warning(why.code, why.cause)
-                    .note("native units will run in selection order"),
-            );
-            None
-        })
-        .unwrap_or_else(|| vec![None; jobs.len()]);
+    let history = durations(home, project.as_str(), jobs).unwrap_or_else(|why| {
+        warnings.push(
+            Diagnostic::warning(why.code, why.cause)
+                .note("native units will run in selection order"),
+        );
+        vec![None; jobs.len()]
+    });
     let mut outcomes = vec![None; jobs.len()];
     let mut timings = Vec::new();
     for index in order(&history) {
@@ -43,8 +39,7 @@ pub(in super::super) fn run(
         outcomes[index] = result;
     }
     let fresh_work = !jobs.is_empty() && timings.len() == jobs.len();
-    if let Some((home, project)) = timings_home
-        && !timings.is_empty()
+    if !timings.is_empty()
         && let Err(why) = record(home, project.as_str(), timings)
     {
         warnings.push(

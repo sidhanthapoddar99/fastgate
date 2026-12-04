@@ -131,9 +131,6 @@ fn link(file: &File, to: &Path) -> io::Result<()> {
     .map_err(io::Error::from)
 }
 
-#[cfg(test)]
-pub(super) mod confine;
-
 pub(super) fn is_placing(name: &OsStr) -> bool {
     name.as_encoded_bytes().starts_with(PLACING.as_bytes())
 }

@@ -102,8 +102,7 @@ impl Supervisor<'_> {
         }
     }
 
-    /// A live cutoff gives an on-time body the capture's own descendant grace, so the lane and
-    /// the owned scope judge the same run alike; other launches keep the queue's grace.
+    /// A live cutoff uses the capture's own descendant grace. Other launches use the queue's grace.
     fn grace(&self) -> Duration {
         if self.call.live_cutoff().is_some() {
             fastgate_process::process::capture::GRACE
@@ -286,32 +285,13 @@ impl Supervisor<'_> {
                 return Ok(Some(Signal::KILL));
             }
         }
-        if let Some(output) = &mut self.resources.output
-            && let Err(why) = output.sample()
-        {
-            self.note(&format!("retired {why}"));
-            return Ok(Some(Signal::KILL));
-        }
         if self.asked.load(Ordering::Relaxed)
             || self
                 .store
                 .cancelled(&self.call.registration)
                 .map_err(|d| d.cause)?
         {
-            let speculative = self
-                .store
-                .read_lease(&self.store.lease_path(&self.call.registration.run))
-                .is_ok_and(|record| {
-                    record.is_some_and(|lease| {
-                        lease.ticket.who.class == crate::model::Class::Speculative
-                            && lease.ticket.registration() == self.call.registration
-                    })
-                });
-            return Ok(Some(if speculative {
-                Signal::KILL
-            } else {
-                Signal::TERM
-            }));
+            return Ok(Some(Signal::TERM));
         }
         Ok(None)
     }
@@ -363,19 +343,6 @@ impl Supervisor<'_> {
                     "private RAM temporary space could not be cleaned: {e}"
                 )),
             }
-        }
-        if self.call.tree != Tree::Child
-            && let Err(fault) = self.store.verify_output_inputs(
-                &self.call.registration,
-                crate::store::InputCheck::Retirement,
-            )
-        {
-            self.note(&format!("retired {}", fault.cause));
-        }
-        if let Some(output) = self.resources.output.take()
-            && let Err(why) = output.finish(self.store, &self.call.registration)
-        {
-            self.note(&format!("retired {why}"));
         }
         let (memory, failed_scope) = self.final_evidence(status);
         let admission = match self.store.admission() {

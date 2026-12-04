@@ -72,6 +72,12 @@ pub struct CaseResult {
     /// The case's own time, as the runner measured it.
     #[serde(serialize_with = "ms")]
     pub duration: Option<Duration>,
+    /// CPU charged to the case's owned process tree by the operating system.
+    #[serde(skip)]
+    pub cpu: Option<Duration>,
+    /// Job peak memory on Windows, maximum waited process RSS on Unix.
+    #[serde(skip)]
+    pub peak_bytes: Option<u64>,
     /// A verified suite timing upper bound fits this case's budget.
     #[serde(skip)]
     pub(crate) within_budget: bool,
@@ -162,6 +168,8 @@ impl CaseResult {
             id,
             reported,
             duration,
+            cpu: None,
+            peak_bytes: None,
             within_budget: false,
             output: String::new(),
             output_bytes_dropped: 0,

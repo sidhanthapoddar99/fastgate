@@ -2,7 +2,6 @@
 //! one per run folder, which its owner holds while it uses the folder.
 
 use super::runtime::outside_account;
-use nix::fcntl::{Flock, FlockArg};
 use std::fs::{File, OpenOptions};
 use std::io;
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
@@ -17,26 +16,26 @@ pub(in crate::scratch) struct RootLock {
     pub(super) root: PathBuf,
     /// The device and inode of the folder the lock file was opened in.
     identity: (u64, u64),
-    _lock: Flock<File>,
+    _lock: ScratchLock,
 }
 
 impl RootLock {
     /// Opens the root without reading it, then the lock file inside that same folder, so the
     /// identity kept is the folder the lock belongs to even if the path is replaced meanwhile.
     pub(super) fn take(root: &Path) -> io::Result<Self> {
-        Self::take_with(root, FlockArg::LockExclusive)
+        Self::take_with(root, LockWait::Block)
     }
 
     pub(super) fn try_take(root: &Path) -> io::Result<Self> {
-        Self::take_with(root, FlockArg::LockExclusiveNonblock)
+        Self::take_with(root, LockWait::Try)
     }
 
-    fn take_with(root: &Path, how: FlockArg) -> io::Result<Self> {
+    fn take_with(root: &Path, how: LockWait) -> io::Result<Self> {
         use rustix::fs::{Mode, OFlags};
         outside_account(root)?;
         let dir = File::from(rustix::fs::open(
             root,
-            OFlags::PATH | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+            OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
             Mode::empty(),
         )?);
         let meta = dir.metadata()?;
@@ -49,7 +48,7 @@ impl RootLock {
         Ok(Self {
             root: root.to_path_buf(),
             identity: (meta.dev(), meta.ino()),
-            _lock: Flock::lock(File::from(file), how).map_err(|(_, e)| io::Error::from(e))?,
+            _lock: ScratchLock::take(File::from(file), how)?,
         })
     }
 
@@ -68,8 +67,35 @@ impl RootLock {
     }
 }
 
-pub(super) fn lock(path: &Path, how: FlockArg) -> io::Result<Flock<File>> {
-    Flock::lock(lock_file(path)?, how).map_err(|(_, e)| e.into())
+pub(super) fn lock(path: &Path, how: LockWait) -> io::Result<ScratchLock> {
+    ScratchLock::take(lock_file(path)?, how)
+}
+
+pub(super) enum LockWait {
+    Block,
+    Try,
+}
+
+#[derive(Debug)]
+pub(super) struct ScratchLock(File);
+
+impl ScratchLock {
+    pub(super) fn take(file: File, how: LockWait) -> io::Result<Self> {
+        match how {
+            LockWait::Block => file.lock()?,
+            LockWait::Try => file.try_lock().map_err(|error| match error {
+                std::fs::TryLockError::WouldBlock => io::ErrorKind::WouldBlock.into(),
+                std::fs::TryLockError::Error(error) => error,
+            })?,
+        }
+        Ok(Self(file))
+    }
+}
+
+impl Drop for ScratchLock {
+    fn drop(&mut self) {
+        let _ = self.0.unlock();
+    }
 }
 
 pub(super) fn lock_file(path: &Path) -> io::Result<File> {

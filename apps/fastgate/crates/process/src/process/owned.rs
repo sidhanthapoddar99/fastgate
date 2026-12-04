@@ -400,9 +400,8 @@ pub fn release() {
     }
 }
 
-/// Kills every process of the run: every recorded child, first, because no failed read can
-/// hide those, then the slice or, with the guard off, every descendant, pass after pass
-/// until none is seen or the deadline passes.
+/// Stops the recorded children and slice, then proves all direct and adopted children retired.
+/// A native case shares the enclosing queue allocation and can sit outside this run's slice.
 fn stop_everything() -> Result<(), String> {
     kill_children();
     let o = match OWNED.lock() {
@@ -412,19 +411,18 @@ fn stop_everything() -> Result<(), String> {
             (o.slice.clone(), o.unguarded)
         }
     };
-    match o {
+    let slice = match o {
         (Some(slice), _) => slice.stop(),
-        (None, true) => {
-            let mut fault = None;
-            let gone = super::retire::kill_adopted(&mut fault);
-            match (gone, fault) {
-                (_, Some(why)) => Err(why),
-                (true, None) => Ok(()),
-                (false, None) => Err("processes of the run outlived 5s of kills".to_owned()),
-            }
-        }
-        (None, false) => Ok(()),
-    }
+        (None, true) => Ok(()),
+        (None, false) => return Ok(()),
+    };
+    let mut fault = None;
+    let gone = super::retire::kill_adopted(&mut fault);
+    slice.and(match (gone, fault) {
+        (_, Some(why)) => Err(why),
+        (true, None) => Ok(()),
+        (false, None) => Err("processes of the run outlived 5s of kills".to_owned()),
+    })
 }
 
 #[cfg(test)]

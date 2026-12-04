@@ -166,16 +166,10 @@ pub(super) fn live<'a>(
 }
 
 fn claims_for(scan: &Scan, parent: &Registration) -> u64 {
-    let children = scan
-        .charged_leases()
+    scan.charged_leases()
         .filter(|entry| entry.lease.ticket.allocation_parent() == Some(parent))
-        .map(|entry| entry.lease.grant.memory);
-    let outputs = scan
-        .output_debits
-        .iter()
-        .filter(|output| output.parent.as_ref() == Some(parent))
-        .map(|output| output.retained_ram.saturating_add(output.reader_memory));
-    children.chain(outputs).fold(0, u64::saturating_add)
+        .map(|entry| entry.lease.grant.memory)
+        .fold(0, u64::saturating_add)
 }
 
 #[cfg(test)]

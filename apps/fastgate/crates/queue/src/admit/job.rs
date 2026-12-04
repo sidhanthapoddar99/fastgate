@@ -4,7 +4,6 @@ use super::pending::{Pending, Step};
 use super::wait::fixture_cutoff;
 use super::{Queue, Request, WaitFor, check_ask, job_admission};
 use crate::jobs::lifecycle::{AdmittedJob, Job};
-use crate::jobs::output::JobOutputs;
 use crate::launch::Interrupt;
 use crate::model::Registration;
 use crate::schedule::Verdict;
@@ -52,7 +51,7 @@ impl QueuedJob {
         &self.registration
     }
 
-    /// The published ceiling includes any additional width funded for shared outputs.
+    /// The published ceiling for the job.
     pub fn threads_max(&self) -> u32 {
         self.state.pending.ticket.ask.threads_max
     }
@@ -124,7 +123,7 @@ impl Queue {
         interrupt: Option<&crate::launch::Interrupt>,
         waiting: &mut dyn FnMut(&Verdict),
     ) -> fastgate_diag::Result<AdmittedJob> {
-        let mut queued = self.publish_job(req, job, interrupt, JobOutputs::default())?;
+        let mut queued = self.publish_job(req, job, interrupt)?;
         loop {
             match queued.attempt(interrupt)? {
                 Step::Granted(lease) => return Ok(AdmittedJob(lease)),
@@ -138,34 +137,22 @@ impl Queue {
 
     /// Publish a ready job's locked ticket and return before waiting for resources.
     pub fn submit_job(&self, req: Request, ready: &Job) -> Result<QueuedJob> {
-        self.publish_job(req, ready, None, JobOutputs::default())
-    }
-
-    /// Publish exactly the producer or reader job associated with the frozen generation.
-    pub fn submit_job_with_outputs(
-        &self,
-        request: Request,
-        ready: &Job,
-        uses: JobOutputs<'_>,
-    ) -> Result<QueuedJob> {
-        self.publish_job(request, ready, None, uses)
+        self.publish_job(req, ready, None)
     }
 
     fn publish_job(
         &self,
-        mut req: Request,
+        req: Request,
         ready: &Job,
         interrupt: Option<&Interrupt>,
-        uses: JobOutputs<'_>,
     ) -> Result<QueuedJob> {
         let deadline = self.job_deadline(&req, ready)?;
-        self.store.apply_output_request(&mut req, ready, uses)?;
         let waiting_for = WaitFor::Job {
             job: ready,
             deadline,
             interrupt,
         };
-        let pending = self.publish(req, None, waiting_for, uses.into())?;
+        let pending = self.publish(req, None, waiting_for)?;
         Ok(QueuedJob {
             registration: pending.ticket.registration(),
             state: Box::new(Queued {

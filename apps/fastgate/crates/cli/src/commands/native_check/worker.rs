@@ -92,6 +92,7 @@ pub(super) fn run(
                 priority: Priority::Normal,
                 cap,
                 expected_ms: None,
+                memory_estimate: None,
                 checkout_cap,
                 ask: Ask {
                     threads_min: 1,
@@ -184,7 +185,7 @@ fn start(
         forecast,
         wait,
     } = resources;
-    let mut warnings: Vec<_> = queue
+    let warnings: Vec<_> = queue
         .fit_default_memory(&mut request)
         .map_err(queue_fault)?
         .into_iter()
@@ -199,9 +200,6 @@ fn start(
             },
         )
         .map_err(queue_fault)?;
-    if let Some(forecast) = &forecast {
-        forecast.verify_lease(&lease)?;
-    }
     let mut stdout = report::Capture::new(report::LIMIT)?;
     let mut stderr = report::Capture::new(report::LIMIT)?;
     let out = stdout.writer()?;
@@ -250,11 +248,6 @@ fn start(
             format!("{} was cancelled before it started", kind.name()),
         )
     })?;
-    warnings.extend(
-        forecast
-            .as_ref()
-            .and_then(|f| f.settle_memory(&lease, &finished)),
-    );
     let exit = worker_exit(kind, &finished).map_err(|mut failure| {
         failure.0.extend_from_slice(&warnings);
         failure

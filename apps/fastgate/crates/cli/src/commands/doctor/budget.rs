@@ -73,7 +73,7 @@ impl Report {
     ) -> Result<(), String> {
         let seen = machine::probe().map_err(|d| d.cause)?;
         let limits = Limits::from_config(&global.reserve).map_err(|d| d.cause)?;
-        let budget = Budget::resolve(&global.builds, limits, &seen).map_err(|d| d.cause)?;
+        let budget = Budget::resolve(&global.builds, seen.memory_total).map_err(|d| d.cause)?;
         self.record_budget(budget);
         let store = Store::existing(&Area::Queue.path(home)).map_err(|d| d.cause)?;
         let mut inventory = builds::inventory(store.as_ref()).map_err(|e| e.to_string())?;
@@ -120,19 +120,15 @@ impl Report {
     }
 
     fn record_budget(&mut self, budget: Budget) {
-        let (enabled_mode, source) = match budget {
-            Budget::Configured(value) => {
-                self.configured_bytes = Some(value);
-                ("configured", "fastgate.toml")
-            }
-            Budget::MachineDefault(_) => ("automatic", "machine default"),
-        };
+        if let Budget::Configured(value) = budget {
+            self.configured_bytes = Some(value);
+            self.budget_source = Some("fastgate.toml");
+        }
         self.effective_bytes = Some(budget.bytes());
-        self.budget_source = Some(source);
         self.mode = if budget.bytes() == 0 {
             "disk"
         } else {
-            enabled_mode
+            "configured"
         };
     }
 

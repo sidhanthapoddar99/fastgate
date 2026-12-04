@@ -97,18 +97,17 @@ fn a_fixture_runtime_that_is_an_account_folder_is_refused_before_it_is_made() {
 }
 
 /// A crate tested alone builds this one with only its own features, so every crate that uses this
-/// one, and the parity harness, must turn the guard on for its tests with a dev-dependency.
+/// one must turn the guard on for its tests with a dev-dependency.
 #[test]
 fn every_crate_that_uses_this_one_turns_the_guard_on_for_its_tests() {
     let crates = Path::new(env!("CARGO_MANIFEST_DIR"))
         .parent()
         .expect("crates folder");
-    let mut manifests: Vec<PathBuf> = std::fs::read_dir(crates)
+    let manifests: Vec<PathBuf> = std::fs::read_dir(crates)
         .expect("crates")
         .map(|entry| entry.expect("crate").path().join("Cargo.toml"))
         .filter(|manifest| manifest.is_file())
         .collect();
-    manifests.push(crates.join("../../../tools/parity/Cargo.toml"));
     let mut users = Vec::new();
     for manifest in manifests {
         let text = std::fs::read_to_string(&manifest).expect("manifest");

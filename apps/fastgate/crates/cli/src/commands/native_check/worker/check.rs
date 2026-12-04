@@ -116,8 +116,7 @@ pub(in crate::commands::native_check) fn check(
             cargo_test_scratch(&loaded.root, repo, pick, &jobs)
         })
         .err();
-    let timings_home = (!lease.is_speculative()).then_some((home, project));
-    let mut scheduled = schedule::run(&jobs, timings_home, |job| {
+    let mut scheduled = schedule::run(&jobs, (home, project), |job| {
         run_jobs(std::slice::from_ref(job), ctx, threads).remove(0)
     });
     observed.fresh_work.set(scheduled.fresh_work);
@@ -161,15 +160,11 @@ fn cargo_test_scratch(
     pick: &Pick,
     jobs: &[Job<'_>],
 ) -> BTreeSet<PathBuf> {
-    let mut candidates: BTreeSet<_> = jobs
+    let candidates: BTreeSet<_> = jobs
         .iter()
         .filter(|job| matches!(job.unit.tool, Tool::Rustfmt | Tool::Clippy))
         .map(|job| job.unit.cwd(root).join("target/tmp"))
         .collect();
-    if !candidates.is_empty() {
-        let retained = fastgate_queue::builds::sweep::retained_cargo_scratch(&repo.top);
-        candidates.extend(retained.unwrap_or_default());
-    }
     candidates
         .into_iter()
         .filter(|path| {

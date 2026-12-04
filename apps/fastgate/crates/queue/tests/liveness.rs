@@ -19,7 +19,6 @@ fn queue(dir: &Path) -> Queue {
         memory_floor: Amount::Count(GIB),
         disk_floor: Amount::Count(0),
         sweep_all_incremental: false,
-        edit_lane: 25,
         starve_after: Duration::from_secs(600),
     };
     let mut q = Queue::new(Store::at(&dir.join("queue")).expect("store"), limits);
@@ -46,6 +45,7 @@ fn request(run: &str, threads: u32) -> Request {
         },
         cap: Cap::default(),
         expected_ms: None,
+        memory_estimate: None,
         checkout_cap: Cap::default(),
     }
 }
@@ -81,12 +81,14 @@ fn a_process_group_without_systemd_keeps_its_lease_until_it_ends() {
     orphan(&q, "grp", 6, &record);
     let run = RunId::new("grp").expect("id");
     assert_eq!(q.store.tree(&run).expect("an answer"), TreeState::Running);
-    let d = q.admit(request("next", 1), Wait::No, &mut |_| {});
-    assert!(d.is_err(), "the group's lease holds its threads");
+    let blocked = q
+        .admit(request("next", 3), Wait::No, &mut |_| {})
+        .expect_err("the group's lease holds its threads");
+    assert_eq!(blocked.code.id, fastgate_diag::codes::queue::WOULD_WAIT.id);
     child.kill().expect("kill");
     child.wait().expect("reaped");
     assert_eq!(q.store.tree(&run).expect("an answer"), TreeState::Exited);
-    q.admit(request("next", 1), Wait::No, &mut |_| {})
+    q.admit(request("next", 3), Wait::No, &mut |_| {})
         .expect("its threads are free");
 }
 

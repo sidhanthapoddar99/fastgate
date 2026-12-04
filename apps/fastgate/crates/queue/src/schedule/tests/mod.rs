@@ -1,16 +1,15 @@
 mod children;
 mod memory;
-mod short;
-mod speculative;
-mod turns;
+mod ordering;
+mod priority;
 
 use super::*;
-use crate::model::{Ask, Cap, Grant, LockMode, Priority, Slot, Who};
+use crate::model::{Ask, Cap, Class, Grant, LockMode, Priority, Slot, Who};
 use std::path::PathBuf;
 
 const GIB: u64 = 1 << 30;
 
-/// 32 threads, 128 GiB, all free: the default reserve leaves 24 threads, a lane of 4.
+/// 32 threads, 128 GiB, all free: the default reserve leaves 24 threads.
 fn machine() -> Machine {
     Machine::fixed(32, 128 * GIB, 128 * GIB)
 }
@@ -58,10 +57,10 @@ fn ticket(
         asked_at_ms: at,
         seq: 0,
         ledger_root: None,
-        output_bindings: Default::default(),
         registered_tick: None,
         deadline_tick: None,
         expected_ms: None,
+        memory_estimate: None,
         policy: None,
         parent: None,
         needs: Vec::new(),
@@ -104,7 +103,6 @@ fn waiting(ts: Vec<Ticket>) -> Vec<Waiter> {
             ticket,
             held: None,
             bounds: Vec::new(),
-            served_ms: 0,
         })
         .collect()
 }
@@ -141,48 +139,6 @@ fn an_empty_machine_grants_a_suite_its_most_threads() {
 }
 
 #[test]
-fn projects_take_turns() {
-    let m = Machine::fixed(8, 128 * GIB, 128 * GIB);
-    let ts = vec![
-        suite("p1", "p", 0),
-        suite("p2", "p", 1),
-        suite("p3", "p", 2),
-        suite("q1", "q", 3),
-    ];
-    let p = run(&m, &[], ts);
-    assert_eq!(names(&p), vec!["p1", "q1", "p2", "p3"]);
-}
-
-#[test]
-fn a_project_with_runs_going_waits_its_turn() {
-    let m = machine();
-    let busy = [live(suite("x", "p", 0), 4)];
-    let p = run(&m, &busy, vec![suite("a", "p", 0), suite("b", "q", 5)]);
-    assert_eq!(names(&p), vec!["b", "a"]);
-}
-
-#[test]
-fn a_starved_suite_lets_only_the_edit_lane_pass() {
-    let m = machine();
-    let busy = [live(suite("x", "q", 0), 16)];
-    let mut big = ticket("big", "p", Class::Suite, (8, 8), 8, 0);
-    big.asked_at_ms = 0;
-    let small = ticket("small", "r", Class::Suite, (2, 2), 1, 999);
-    let p = plan(
-        &budget(&m),
-        &m,
-        &busy,
-        &waiting(vec![small, big, edit("e", "r", 999)]),
-        600_001,
-    );
-    assert_eq!(names(&p)[0], "big");
-    assert!(matches!(reason(&p, "big"), Reason::Threads { .. }));
-    let run = RunId::new("big").expect("id");
-    assert_eq!(reason(&p, "small"), Reason::BehindStarved { run });
-    assert_eq!(granted(&p), vec![("e".into(), 2)]);
-}
-
-#[test]
 fn nothing_starts_below_the_memory_floor() {
     let m = Machine::fixed(32, 128 * GIB, GIB);
     let p = run(&m, &[], vec![edit("a", "p", 0)]);
@@ -206,19 +162,17 @@ fn grants_not_yet_used_fill_fastgates_own_ledger() {
     let mut held = live(suite("x", "q", 0), 4);
     held.lease.grant.memory = 96 * GIB;
     held.memory_now = Some(10 * GIB);
-    let p = run(
-        &m,
-        &[held],
-        vec![ticket("a", "p", Class::Suite, (1, 1), 4, 0)],
-    );
-    assert!(matches!(reason(&p, "a"), Reason::Memory { .. }));
+    let mut next = ticket("a", "p", Class::Suite, (1, 1), 8, 0);
+    next.memory_estimate = Some(GIB);
+    let p = run(&m, &[held], vec![next]);
+    assert!(matches!(reason(&p, "a"), Reason::Memory { need, .. } if need == 8 * GIB));
 }
 
 #[test]
 fn busy_cpus_outside_fastgate_past_the_reserve_shrink_the_threads() {
     let mut m = machine();
     m.busy_threads = 28.0;
-    // 28 busy threads: 20 past the reserve of 8, so 4 of the 24 are left, all in the edit lane.
+    // 28 busy threads: 20 past the reserve of 8, so 4 of the 24 are left.
     let p = run(
         &m,
         &[],
@@ -232,22 +186,13 @@ fn busy_cpus_outside_fastgate_past_the_reserve_shrink_the_threads() {
 }
 
 #[test]
-fn a_machine_swamped_by_other_work_still_starts_the_edit_loop() {
+fn saturated_outside_cpu_holds_both_edits_and_suites() {
     let mut m = machine();
-    m.busy_threads = 64.0;
-    let p = run(
-        &m,
-        &[],
-        vec![suite("s", "p", 0), edit("e", "p", 0), edit("f", "q", 0)],
-    );
-    assert_eq!(granted(&p), vec![("e".into(), 2), ("f".into(), 2)]);
-    assert!(matches!(reason(&p, "s"), Reason::Threads { .. }));
-    let p = run(
-        &m,
-        &[],
-        vec![edit("e", "p", 0), edit("f", "q", 0), edit("g", "r", 0)],
-    );
-    assert_eq!(granted(&p).len(), 2, "the lane of 4 holds two runs of 2");
+    m.busy_threads = 32.0;
+    let p = run(&m, &[], vec![suite("s", "p", 0), edit("e", "p", 0)]);
+    assert!(granted(&p).is_empty());
+    assert_eq!(reason(&p, "e"), Reason::Threads { need: 1, free: 0 });
+    assert_eq!(reason(&p, "s"), Reason::Threads { need: 4, free: 0 });
 }
 
 #[test]
@@ -325,7 +270,7 @@ fn an_ask_past_the_whole_budget_never_fits() {
     let m = machine();
     let b = budget(&m);
     assert!(never_fits(&b, &m, &suite("a", "p", 0)).is_none());
-    let too_wide = ticket("a", "p", Class::Suite, (21, 21), 1, 0);
+    let too_wide = ticket("a", "p", Class::Suite, (25, 25), 1, 0);
     assert!(never_fits(&b, &m, &too_wide).is_some());
     assert!(never_fits(&b, &m, &ticket("a", "p", Class::Edit, (21, 21), 1, 0)).is_none());
     assert!(never_fits(&b, &m, &ticket("a", "p", Class::Edit, (1, 1), 200, 0)).is_some());
@@ -339,43 +284,6 @@ fn an_ask_past_the_whole_budget_never_fits() {
         },
     );
     assert!(never_fits(&b, &m, &slot).is_some());
-}
-
-#[test]
-fn one_edit_run_takes_at_most_half_the_lane_while_another_waits() {
-    let m = machine();
-    let full = [
-        live(suite("x", "q", 0), 8),
-        live(suite("y", "q", 0), 8),
-        live(suite("z", "r", 0), 4),
-    ];
-    let wide = |run: &str, at| ticket(run, "s", Class::Edit, (4, 4), 2, at);
-    let alone = run(&m, &full, vec![wide("w", 0)]);
-    assert_eq!(
-        granted(&alone),
-        vec![("w".into(), 4)],
-        "alone, it may use the whole lane"
-    );
-    let one = ticket("o", "p", Class::Edit, (1, 1), 1, 500);
-    let both = run(&m, &full, vec![wide("w", 0), one.clone()]);
-    assert_eq!(reason(&both, "w"), Reason::Threads { need: 4, free: 2 });
-    assert_eq!(granted(&both), vec![("o".into(), 1)]);
-    let ranged = ticket("r", "s", Class::Edit, (1, 4), 2, 0);
-    let shared = run(&m, &full, vec![ranged, one]);
-    assert_eq!(granted(&shared), vec![("r".into(), 2), ("o".into(), 1)]);
-}
-
-#[test]
-fn of_two_edit_runs_that_cannot_work_in_half_the_lane_one_starts() {
-    let m = machine();
-    let full = [
-        live(suite("x", "q", 0), 8),
-        live(suite("y", "q", 0), 8),
-        live(suite("z", "r", 0), 4),
-    ];
-    let wide = |run: &str, at| ticket(run, "s", Class::Edit, (3, 3), 1, at);
-    let p = run(&m, &full, vec![wide("a", 0), wide("b", 1)]);
-    assert_eq!(granted(&p), vec![("a".into(), 3)], "{p:?}");
 }
 
 #[test]
@@ -471,7 +379,7 @@ fn percentages_use_the_effective_budget_after_a_live_reserve_tightens_it() {
             memory: 0,
             floor: 0,
         },
-        edit_lane: 0,
+        legacy_edit_lane: 0,
         starve_after_ms: 600_000,
     });
     let mut second = ticket("second", "q", Class::Edit, (1, 1), 20, 2);
@@ -487,5 +395,3 @@ fn percentages_use_the_effective_budget_after_a_live_reserve_tightens_it() {
         }
     );
 }
-
-mod outputs;

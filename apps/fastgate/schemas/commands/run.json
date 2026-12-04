@@ -228,7 +228,7 @@
             "time_ms": {
               "type": ["integer", "null"],
               "minimum": 0,
-              "description": "The work's time: the slowest lane of the targets' medians."
+              "description": "The longest worker's total using the targets' median times."
             },
             "finish_ms": {
               "type": ["integer", "null"],
@@ -477,7 +477,7 @@
           "description": "Why the charge is unknown, or null when measured."
         },
         "build_placement": {
-          "enum": ["disk", "ram", "ram-build-dir", "mixed", null],
+          "enum": ["disk", "ram", "mixed", null],
           "description": "Where the target kept its native build outputs."
         },
         "build_cache": { "type": "string", "description": "Build cache selection under --why." },

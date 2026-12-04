@@ -2,7 +2,6 @@
 
 use super::{Live, Reason};
 use crate::model::{Registration, Ticket};
-use crate::store::OutputDebit;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
@@ -118,19 +117,6 @@ impl Children {
     pub(super) fn take(&mut self, ticket: &Ticket, threads: u32, memory: u64) {
         self.debit(ticket, threads, memory);
         self.insert(ticket, threads, memory);
-    }
-
-    pub(super) fn output_room(
-        &mut self,
-        debit: &OutputDebit,
-        threads: i64,
-        memory: i64,
-    ) -> Option<(bool, bool)> {
-        let parent = debit.parent.as_ref()?;
-        let account = self.0.get_mut(parent)?;
-        account.threads -= threads;
-        account.memory -= i128::from(memory);
-        Some(self.covered(Some(parent), u64::MAX, &debit.project, &debit.checkout))
     }
 
     fn covered(

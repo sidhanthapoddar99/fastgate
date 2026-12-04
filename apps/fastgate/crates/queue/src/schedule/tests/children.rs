@@ -105,7 +105,7 @@ fn a_live_child_without_its_exact_parent_still_charges_the_machine() {
     let orphan = child(&outer, "orphan", 3, 4, 8);
     let mut successor = outer.clone();
     successor.seq = 4;
-    let elsewhere = ticket("elsewhere", "outside", Class::Suite, (16, 16), 8, 0);
+    let elsewhere = ticket("elsewhere", "outside", Class::Suite, (20, 20), 8, 0);
     let plan = run(
         &machine(),
         &[live(orphan, 4), live(successor, 4)],
@@ -113,7 +113,7 @@ fn a_live_child_without_its_exact_parent_still_charges_the_machine() {
     );
     assert_eq!(
         reason(&plan, "elsewhere"),
-        Reason::Threads { need: 16, free: 12 }
+        Reason::Threads { need: 20, free: 16 }
     );
 }
 
@@ -168,7 +168,6 @@ fn the_parents_own_use_and_idle_children_cannot_commit_the_same_bytes() {
         &[live(outer, 4)],
         &waiting(vec![first, second]),
         10,
-        &[],
         &room,
     );
     assert_eq!(granted(&plan), vec![("first".into(), 1)]);
@@ -190,7 +189,7 @@ fn a_compiler_loan_charges_siblings_without_increasing_the_borrowers_grant() {
     let mut live = vec![live(outer, 4), live(compiler.clone(), 1)];
     let machine = machine();
     assert_eq!(
-        compiler_room(&budget(&machine), &machine, &live, &[], &compiler, 3),
+        compiler_room(&budget(&machine), &machine, &live, &compiler, 3),
         3
     );
     live[1].compiler_threads = 3;
@@ -222,7 +221,6 @@ fn a_compiler_loan_fits_only_the_spare_parent_and_checkout_lanes() {
             &budget(&machine),
             &machine,
             &[live(outer, 4), live(compiler.clone(), 1), live(sibling, 1)],
-            &[],
             &compiler,
             3,
         ),

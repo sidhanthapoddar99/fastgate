@@ -443,10 +443,7 @@ impl Store {
         disk: &crate::disk::ProbeSet,
         scan: &super::Scan,
     ) -> Result<()> {
-        disk.check_with(
-            crate::disk::registered_policies(&scan.leases, registration),
-            &scan.disk_reserves,
-        )?;
+        disk.check(crate::disk::registered_policies(&scan.leases, registration))?;
         let kept = scan.leases.iter().filter_map(|l| l.lease.kept);
         let reserve = kept
             .map(|k| k.floor.max(k.memory))

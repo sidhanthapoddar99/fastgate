@@ -15,7 +15,6 @@ pub mod builds;
 pub mod disk;
 pub mod history;
 pub mod jobs;
-pub mod lanes;
 pub mod launch;
 pub mod lease;
 pub mod machine;
@@ -29,9 +28,7 @@ pub mod store;
 pub mod tree;
 pub mod view;
 
-pub use admit::{
-    FIXED_QUEUE_CAPACITY_ENV, Foreground, JobAdmission, Probe, Queue, QueuedJob, Request, Wait,
-};
+pub use admit::{FIXED_QUEUE_CAPACITY_ENV, JobAdmission, Probe, Queue, QueuedJob, Request, Wait};
 pub use disk::DiskProbes;
 pub use launch::{Ended, Finished, LAUNCHER, Launch, Started};
 pub use lease::{

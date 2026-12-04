@@ -1,12 +1,9 @@
 //! Compose and start one workload under the launcher’s guard.
 
 use super::{Launcher, lock, owned, scope};
-use crate::folder::Folder;
 use fastgate_diag::{Diagnostic, codes::run as code};
-use fastgate_process::sandbox::launch::writes::{self, Root};
 use std::{
     os::unix::process::CommandExt,
-    path::PathBuf,
     process::{Child, Command, Stdio},
     sync::atomic::Ordering,
     time::Instant,
@@ -14,74 +11,11 @@ use std::{
 
 pub(super) struct ChildArgs {
     words: Vec<String>,
-    pub(super) marker: PathBuf,
+    pub(super) marker: std::path::PathBuf,
     environment: Vec<(String, String)>,
 }
 
-pub(super) struct WriteBoundary {
-    declared: Vec<PathBuf>,
-    roots: Vec<Root>,
-    temporary: PathBuf,
-    receipts: Folder,
-}
-
 impl Launcher {
-    pub(crate) fn with_write_boundary(
-        mut self,
-        declared: Vec<PathBuf>,
-        roots: Vec<Root>,
-        temporary: PathBuf,
-        receipts: &Folder,
-    ) -> Self {
-        self.writes = Some(WriteBoundary {
-            declared,
-            roots,
-            temporary,
-            receipts: receipts.clone(),
-        });
-        self
-    }
-
-    fn mount_receipt_name(&self) -> String {
-        self.log_path
-            .with_extension("mount-changed")
-            .file_name()
-            .expect("the step has a log name")
-            .to_string_lossy()
-            .into_owned()
-    }
-
-    pub(crate) fn prepare_mount_changed(&self) -> Result<bool, String> {
-        let Some(boundary) = &self.writes else {
-            return Ok(false);
-        };
-        Ok(boundary
-            .receipts
-            .read(&self.mount_receipt_name())?
-            .is_some())
-    }
-
-    fn write_prefix(
-        &self,
-        boundary: &WriteBoundary,
-        deadline: Option<Instant>,
-        env: &mut [(String, String)],
-    ) -> std::io::Result<Vec<String>> {
-        let cutoff = deadline
-            .and_then(fastgate_process::deadline::MonotonicDeadline::from_instant)
-            .ok_or_else(|| std::io::Error::other("the protected job has no startup deadline"))?;
-        let path = boundary.receipts.path().to_owned();
-        let identity = boundary.receipts.identity();
-        writes::prepare_prefix(
-            &boundary.roots,
-            env,
-            cutoff,
-            (path, identity, self.mount_receipt_name()),
-            &boundary.declared,
-            None,
-        )
-    }
-
     /// The full command line, and with a slice, the marker its check leaves once the child is
     /// seen inside the guard, named for this one start.
     /// Every setting the command gets on top of fastgate's own environment: the target's, the
@@ -99,13 +33,6 @@ impl Launcher {
         if self.work_check.is_some() && std::env::var_os("FG_TEMP_CONTROL").is_some() {
             env.retain(|(name, _)| !matches!(name.as_str(), "TMPDIR" | "FG_TEMP_CONTROL"));
         }
-        if let Some(boundary) = &self.writes {
-            env.retain(|(name, _)| name != "TMPDIR");
-            env.push((
-                "TMPDIR".into(),
-                boundary.temporary.to_string_lossy().into_owned(),
-            ));
-        }
         env
     }
 
@@ -116,7 +43,6 @@ impl Launcher {
         &self,
         argv: &[String],
         mut env: Vec<(String, String)>,
-        deadline: Option<Instant>,
     ) -> fastgate_diag::Result<ChildArgs> {
         let n = self.starts.fetch_add(1, Ordering::Relaxed);
         let marker = self
@@ -124,16 +50,6 @@ impl Launcher {
             .as_ref()
             .unwrap_or(&self.log_path)
             .with_extension(format!("guard{n}"));
-        let sealed = self
-            .writes
-            .as_ref()
-            .map(|boundary| {
-                self.write_prefix(boundary, deadline, &mut env)
-                    .map_err(|why| {
-                        Box::new(Diagnostic::error(&code::CANNOT_START, why.to_string()))
-                    })
-            })
-            .transpose()?;
         // Package binary names may contain hyphens. Pass these Cargo-generated paths
         // through env after the guard instead of asking bash to export an invalid identifier.
         let mut cargo_binaries = Vec::new();
@@ -155,12 +71,7 @@ impl Launcher {
             .into_iter()
             .partition(|(name, _)| slice.is_some() || scope::valid_name(name));
         let names: Vec<&str> = carried.iter().map(|(k, _)| k.as_str()).collect();
-        let prefix = if sealed.is_some() {
-            scope::start_sealed_prefix(slice.as_deref(), &marker, &names, false)
-        } else {
-            scope::start_prefix(slice.as_deref(), &marker, &names)
-        };
-        let mut words = prefix.map_err(|why| {
+        let mut words = scope::start_prefix(slice.as_deref(), &marker, &names).map_err(|why| {
             if slice.is_some() {
                 crate::guard::unavailable(&why)
             } else {
@@ -170,7 +81,6 @@ impl Launcher {
         // Bash preserves non-shell Unix keys in the inherited environment. They cannot bind a
         // variable in the guard-off acknowledgement shell.
         env.extend(scope::guard_env(&carried));
-        words.extend(sealed.into_iter().flatten());
         if !cargo_binaries.is_empty() {
             words.push("/usr/bin/env".to_owned());
             words.extend(cargo_binaries);

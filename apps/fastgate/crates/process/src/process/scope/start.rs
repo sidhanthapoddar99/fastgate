@@ -126,8 +126,6 @@ pub(in crate::process) enum Descriptors {
     /// Every descriptor fastgate's launcher leaves open across exec reaches the workload.
     #[default]
     Inherit,
-    /// The closed launch: `/dev/null` on stdin, pipes on stdout and stderr, nothing else.
-    NullInput,
     /// Pipes on all three standard descriptors, and nothing else.
     Pipes,
 }
@@ -197,11 +195,6 @@ shopt -s execfail || exit 125
     }
     match environment.descriptors {
         Descriptors::Inherit => {}
-        Descriptors::NullInput => {
-            text.push_str("exec </dev/null || exit 125\n");
-            close_descriptors(&mut text);
-            text.push_str("[[ /proc/$BASHPID/fd/0 -ef /dev/null ]] || exit 125\n");
-        }
         Descriptors::Pipes => {
             close_descriptors(&mut text);
             text.push_str("[[ -p /proc/$BASHPID/fd/0 ]] || exit 125\n");
@@ -250,95 +243,8 @@ pub fn workload_observed(pid: u32, marker: &std::path::Path) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::io::{BufRead, BufReader, Write};
+    use std::io::{BufRead, BufReader};
     use std::process::{Command, Stdio};
-
-    #[test]
-    fn a_sealed_start_closes_an_inherited_pipe_and_replaces_stdin() {
-        let folder = tempfile::tempdir().expect("temp");
-        let marker = folder.path().join("start");
-        let script = wait_script(
-            &[],
-            Environment {
-                descriptors: Descriptors::NullInput,
-                ..Environment::default()
-            },
-        )
-        .expect("sealed startup script");
-        let mut child = Command::new("/bin/bash")
-            .args([
-                "-p",
-                "-c",
-                r#"exec 9< <(printf outside); exec /bin/bash -p -c "$@""#,
-                "fixture",
-                &script,
-                "sealed-start",
-            ])
-            .arg(&marker)
-            .args([
-                "/bin/bash",
-                "-p",
-                "-c",
-                r#"[[ ! -L /proc/$BASHPID/fd/9 && /proc/$BASHPID/fd/0 -ef /dev/null ]] || exit 1
-printf out
-printf err >&2"#,
-            ])
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .expect("start guard");
-        child
-            .stdin
-            .take()
-            .unwrap()
-            .write_all(b"start\n")
-            .expect("acknowledge the guard");
-        let out = child.wait_with_output().expect("reap guard");
-        assert!(out.status.success(), "{out:?}");
-        assert_eq!(out.stdout, b"out");
-        assert_eq!(out.stderr, b"err");
-        assert_eq!(std::fs::read(marker).expect("guard marker"), b"ready");
-    }
-
-    #[test]
-    fn the_sealed_prefix_closes_an_inherited_pipe() {
-        let folder = tempfile::tempdir().expect("temp");
-        let marker = folder.path().join("start");
-        let argv = super::super::start_sealed_prefix(None, &marker, &[], false)
-            .expect("sealed startup prefix");
-        let mut child = Command::new("/bin/bash")
-            .args([
-                "-p",
-                "-c",
-                r#"exec 9< <(printf outside); exec "$@""#,
-                "fixture",
-            ])
-            .args(&argv)
-            .args([
-                "/bin/bash",
-                "-p",
-                "-c",
-                r#"[[ ! -L /proc/$BASHPID/fd/9 && /proc/$BASHPID/fd/0 -ef /dev/null ]] || exit 1
-[[ -p /proc/$BASHPID/fd/1 && -p /proc/$BASHPID/fd/2 ]] || exit 2
-printf closed"#,
-            ])
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .expect("start the sealed prefix");
-        child
-            .stdin
-            .take()
-            .unwrap()
-            .write_all(b"start\n")
-            .expect("acknowledge the startup shell");
-        let out = child.wait_with_output().expect("reap the startup shell");
-        assert!(out.status.success(), "{out:?}");
-        assert_eq!(out.stdout, b"closed");
-        assert_eq!(std::fs::read(marker).expect("startup marker"), b"ready");
-    }
 
     #[test]
     fn a_ready_marker_does_not_prove_the_workload_has_started() {

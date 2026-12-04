@@ -172,7 +172,7 @@ fn read_on<T: Send + 'static>(
     })
 }
 
-/// A wedged lane write cannot occupy the workers that keep queue reads healthy. Use the caller's
+/// A wedged write cannot occupy the workers that keep queue reads healthy. Use the caller's
 /// shared startup cutoff all the way through completion, including a queued or in-flight append.
 pub(crate) fn write_before<T: Send + 'static>(
     deadline: MonotonicDeadline,
@@ -180,7 +180,7 @@ pub(crate) fn write_before<T: Send + 'static>(
 ) -> io::Result<T> {
     static WRITERS: OnceLock<io::Result<Workers>> = OnceLock::new();
     static SPACE: Space = (Mutex::new(()), Condvar::new());
-    let writers = pool(&WRITERS, "fastgate-lane-write", Some(&SPACE))?;
+    let writers = pool(&WRITERS, "fastgate-queue-write", Some(&SPACE))?;
     run(writers, &SPACE, effective_cutoff(deadline), write)
 }
 

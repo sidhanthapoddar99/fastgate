@@ -73,7 +73,6 @@ pub struct Launcher {
     /// The children that exited, not yet reaped.
     exited: Mutex<Vec<Child>>,
     charges: Mutex<Charges>,
-    writes: Option<launch::WriteBoundary>,
 }
 
 /// The value behind `m`, even when a thread that held it panicked.
@@ -188,7 +187,6 @@ impl Launcher {
             log_failed: AtomicBool::new(false),
             exited: Mutex::new(Vec::new()),
             charges: Mutex::new(Charges::new()),
-            writes: None,
         }
     }
 
@@ -212,8 +210,8 @@ impl Launcher {
         self
     }
 
-    pub(crate) fn seed_environment(&self) -> Option<&BTreeMap<String, String>> {
-        self.writes.is_none().then_some(&self.env)
+    pub(crate) fn seed_environment(&self) -> &BTreeMap<String, String> {
+        &self.env
     }
 
     pub fn log_path(&self) -> &Path {
@@ -419,7 +417,7 @@ impl Launcher {
         deadline: Option<Instant>,
     ) -> fastgate_diag::Result<(ChildArgs, Child)> {
         let env = self.child_env(extra_env);
-        let args = self.command_line(argv, env, deadline)?;
+        let args = self.command_line(argv, env)?;
         match self.spawn(&args, deadline) {
             Ok(child) => Ok((args, child)),
             Err(error) => {

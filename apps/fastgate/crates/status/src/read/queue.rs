@@ -153,8 +153,8 @@ fn view(s: &Snapshot, running: Vec<Running>, clock: Clock) -> QueueView {
             reserve_threads: b.reserve_threads,
             reserve_memory: b.reserve_memory,
             floor: b.floor,
-            lane_threads: b.lane_threads,
-            lane_memory: b.lane_memory,
+            lane_threads: 0,
+            lane_memory: 0,
         },
         running,
         waiting: s.waiting.iter().map(waiting).collect(),
@@ -232,7 +232,6 @@ fn class(c: Class) -> &'static str {
     match c {
         Class::Edit => "edit",
         Class::Suite => "suite",
-        Class::Speculative => "speculative",
     }
 }
 

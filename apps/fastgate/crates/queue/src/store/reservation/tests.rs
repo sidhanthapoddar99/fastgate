@@ -55,8 +55,8 @@ fn grant(run: &str, seq: u64, mib: u64, parent: Option<&Registration>) -> Lease 
             memory: 0,
             floor: 1,
         },
-        edit_lane: 0,
         starve_after_ms: 600_000,
+        legacy_edit_lane: 0,
     });
     lease.ticket.registered_tick = Some(crate::model::boot_ms());
     lease

@@ -179,6 +179,7 @@ fn request(
         },
         cap,
         expected_ms: None,
+        memory_estimate: None,
         checkout_cap,
     })
 }

@@ -42,7 +42,7 @@ Runs targets through their runners and judges each case against its budget. Case
 
 `--test-all` runs every automatic test target without the other rungs. Repeat `--test-target NAME` to run named test targets in the same gate.
 
-Runs four rungs in two queue lanes: lint and typecheck in the edit lane, then test and check in the suite lane.
+Runs lint, typecheck, test and check in order under one machine grant.
 
 | Rung | What it runs |
 |---|---|
@@ -102,4 +102,3 @@ Both exit 0 when every selected check passed or no change needed one, 1 for find
 | `fastgate status` | each target's last recorded result in this worktree |
 | `fastgate why <target>` | why a target was or was not selected; `--changed <ref>` for a change set, `--run <id>` from a retained run's evidence |
 | `fastgate times` | the slowest test cases and how their time changed |
-| `fastgate lint-tests` | tests that are too long, hold too much logic, wait on the real clock, or share state (`07_flaky-and-slow.md`) |

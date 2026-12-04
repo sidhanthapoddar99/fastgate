@@ -161,6 +161,7 @@ mod recovery {
                 },
                 cap: Cap::default(),
                 expected_ms: None,
+                memory_estimate: None,
                 checkout_cap: Cap::default(),
             }
         }

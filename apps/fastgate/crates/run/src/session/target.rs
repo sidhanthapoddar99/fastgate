@@ -4,7 +4,7 @@
 
 use super::{OwnedSlice, Phase, Request, TargetReport, around, faulted, parts::StopReason};
 use crate::CaseId;
-use crate::builds::{self, Placement, studio};
+use crate::builds::{self, Placement};
 use crate::cargo_test::CargoTestRunner;
 use crate::command::CommandRunner;
 use crate::contract::{Filter, Listing, RunCtx, Schedule};
@@ -164,8 +164,8 @@ pub(super) fn run(
         );
         return Leaf::blocked(faulted(t.name, log, Diagnostic::error(&code::NOT_RUN, why)));
     }
-    let route = route(req, t);
-    let (folder, launcher) = match launcher(req, t, &log_name, &route) {
+    let placement = builds::placement(req.root, t.run, req.build_cache);
+    let (folder, launcher) = match launcher(req, t, &log_name) {
         Ok(made) => made,
         Err(d) => return Leaf::blocked(faulted(t.name, log, *d)),
     };
@@ -180,7 +180,7 @@ pub(super) fn run(
         width,
         case_order: part_order.as_deref().unwrap_or(priorities),
         launcher: &launcher,
-        cargo_placement: route.cargo_placement(),
+        cargo_placement: Some(&placement),
     };
     progress(in_part(
         Event::Start {
@@ -190,7 +190,7 @@ pub(super) fn run(
         t.part,
     ));
     let started = Instant::now();
-    let build_seed = seed(req, t, &route, &launcher).into_iter().collect();
+    let build_seed = seed(req, t, &placement, &launcher).into_iter().collect();
     let schedule = if req.fail_fast {
         Schedule::FailFast
     } else {
@@ -234,7 +234,7 @@ pub(super) fn run(
         peak_bytes,
         busy: pass.busy,
         writes: launcher.writes(),
-        build_placement: route.observed(),
+        build_placement: placement,
         build_seed,
         log,
         parts: Vec::new(),
@@ -242,8 +242,12 @@ pub(super) fn run(
     Leaf { report, outcome }
 }
 
-fn seed(req: &Request<'_>, target: &In<'_>, route: &Route, launcher: &Launcher) -> Option<String> {
-    let placement = route.cargo_placement()?;
+fn seed(
+    req: &Request<'_>,
+    target: &In<'_>,
+    placement: &Placement,
+    launcher: &Launcher,
+) -> Option<String> {
     let note = builds::seed::prepare(
         req.root,
         target.run,
@@ -338,62 +342,6 @@ pub(super) fn judged(
     }
 }
 
-enum Route {
-    Native(Placement),
-    Studio(studio::Entry),
-}
-
-impl Route {
-    fn observed(self) -> Placement {
-        match self {
-            Self::Native(placement) => placement,
-            Self::Studio(entry) if entry.routed() => Placement::Ram(entry.target),
-            Self::Studio(_) => {
-                Placement::Disk("Studio did not start the managed native Cargo route".into())
-            }
-        }
-    }
-
-    fn cargo_placement(&self) -> Option<&Placement> {
-        match self {
-            Self::Native(placement) => Some(placement),
-            Self::Studio(_) => None,
-        }
-    }
-
-    fn environment(&self) -> Vec<(String, String)> {
-        match self {
-            Self::Native(_) => Vec::new(),
-            Self::Studio(entry) => entry.environment().to_vec(),
-        }
-    }
-}
-
-fn route(req: &Request<'_>, t: &In<'_>) -> Route {
-    if let Some(reason) = req.checkout_builds {
-        return Route::Native(builds::retained_placement(req.root, t.run, reason));
-    }
-    if !studio::applies(req.root, t.run) {
-        return Route::Native(builds::placement(req.root, t.run, req.build_cache));
-    }
-    let entry = req.build_cache.map_err(str::to_owned).and_then(|cache| {
-        let part = t
-            .part
-            .map_or_else(|| "target".to_owned(), |part| part.index.to_string());
-        let scratch = Folder::claim(
-            &req.scratch
-                .staging()
-                .join(format!("studio-cargo-{}-{part}", t.index)),
-        )?;
-        let scope = target_slice(t).ok_or("the Studio Cargo entry has no verified target scope")?;
-        studio::prepare(req.root, t.run, cache, &scratch, &scope.name)
-    });
-    match entry {
-        Ok(entry) => Route::Studio(entry),
-        Err(why) => Route::Native(Placement::Disk(why)),
-    }
-}
-
 pub(super) fn target_slice(t: &In<'_>) -> Option<crate::process::scope::Slice> {
     t.slice.map(|s| match t.part {
         Some(part) => s.part(t.index, part.index),
@@ -407,7 +355,6 @@ fn launcher(
     req: &Request<'_>,
     t: &In<'_>,
     log_name: &str,
-    route: &Route,
 ) -> fastgate_diag::Result<(Folder, Launcher)> {
     let folder = t
         .dir
@@ -416,7 +363,6 @@ fn launcher(
     let slice = target_slice(t);
     let cwd = t.run.cwd.as_deref().unwrap_or(req.root);
     let mut env = t.ordinary_environment(req);
-    env.extend(route.environment());
     if matches!(t.run.kind, fastgate_config::RunKind::Go(_)) {
         Source::of(&t.run.env).apply(&mut env, req.go_cache)?;
     }
@@ -435,7 +381,7 @@ fn launcher(
     let launcher = Launcher::new(cwd, &t.run.wrap, &env, t.dir, log_name, slice)?
         .with_redactor(super::run_redactor(req.config, req.filter))
         .with_work_check(t.share.work_check())
-        .with_lease_slice(if req.queue_job { t.share.slice() } else { None })
+        .with_lease_slice(t.share.slice())
         .with_unit_evidence(t.share.hold_unit());
     Ok((folder, launcher))
 }
@@ -571,21 +517,16 @@ fn nested_cargo() {
         )
         .expect("code that invokes both nested workers");
         let ram = root.join("ram").join("outer");
-        let route = Route::Native(Placement::Ram(ram.clone()));
         let base = ["cargo", "test", "--offline", "--quiet"]
             .map(String::from)
             .to_vec();
-        let argv = route
-            .cargo_placement()
-            .expect("managed route")
-            .cargo_command(base);
+        let argv = Placement::Ram(ram.clone()).cargo_command(base);
         let output = Command::new(env!("CARGO"))
             .args(&argv[1..])
             .current_dir(root)
             .env_remove("CARGO_TARGET_DIR")
             .env_remove("CARGO_BUILD_TARGET_DIR")
             .env_remove("CARGO_BUILD_BUILD_DIR")
-            .envs(route.environment())
             .output()
             .expect("outer Cargo");
         assert!(output.status.success(), "{output:?}");

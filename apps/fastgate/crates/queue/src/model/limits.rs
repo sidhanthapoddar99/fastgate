@@ -17,8 +17,6 @@ pub struct Limits {
     pub memory_floor: Amount,
     pub disk_floor: Amount,
     pub sweep_all_incremental: bool,
-    /// A percentage of fastgate's budget.
-    pub edit_lane: u8,
     pub starve_after: Duration,
 }
 
@@ -26,10 +24,6 @@ impl Limits {
     pub fn from_config(r: &Reserve) -> fastgate_diag::Result<Self> {
         let parse = |text: &str, unit, key: &str| {
             amount::parse(text, unit).map_err(|why| bad(key, text, &why))
-        };
-        let lane = match parse(&r.edit_lane.value, Unit::Percent, "reserve.edit-lane")? {
-            Amount::Percent(p) => p,
-            Amount::Count(_) => return Err(bad("reserve.edit-lane", &r.edit_lane.value, "")),
         };
         let starve = &r.starve_after.value;
         Ok(Self {
@@ -42,7 +36,6 @@ impl Limits {
             memory_floor: parse(&r.memory_floor.value, Unit::Memory, "reserve.memory-floor")?,
             disk_floor: parse(&r.disk_floor.value, Unit::Memory, "reserve.disk-floor")?,
             sweep_all_incremental: r.sweep_all_incremental.value,
-            edit_lane: lane,
             starve_after: fastgate_config::build::duration::parse(starve)
                 .map_err(|why| bad("reserve.starve-after", starve, &why))?,
         })
@@ -62,7 +55,7 @@ impl Limits {
     }
 
     /// The budget these limits leave on `machine`. A reserve that leaves no thread or no memory,
-    /// or an edit lane of the whole budget, is an error, because some run would wait forever.
+    /// is an error, because some run would wait forever.
     pub fn budget(&self, machine: &Machine) -> fastgate_diag::Result<Budget> {
         let threads_total = u64::from(machine.threads);
         let reserve_threads = self.reserve_threads(threads_total);
@@ -80,22 +73,12 @@ impl Limits {
                 ),
             )));
         }
-        if self.edit_lane >= 100 {
-            return Err(Box::new(Diagnostic::error(
-                &code::NO_BUDGET,
-                "an edit lane of 100% leaves suites nothing: every suite would wait forever",
-            )));
-        }
-        let lane = Amount::Percent(self.edit_lane);
         Ok(Budget {
             threads: threads as u32,
             memory,
             reserve_threads: reserve_threads as u32,
             reserve_memory,
             floor: self.memory_floor.of(machine.memory_total),
-            // Suites keep at least one thread, however small the budget.
-            lane_threads: lane.of(threads).min(threads - 1) as u32,
-            lane_memory: lane.of(memory),
             starve_after_ms: self.starve_after.as_millis() as u64,
         })
     }
@@ -120,11 +103,13 @@ fn bad(key: &str, text: &str, why: &str) -> Box<Diagnostic> {
     ))
 }
 
-/// The resolved local reserve and lane of a waiting caller. Older tickets used the observer's.
+/// The resolved reserve of the waiting caller.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WaitingPolicy {
     pub kept: Kept,
-    pub edit_lane: u8,
+    /// Kept as zero in v4 tickets so older readers can still read the waiting policy.
+    #[serde(default, rename = "edit_lane", skip_deserializing)]
+    pub(crate) legacy_edit_lane: u8,
     pub starve_after_ms: u64,
 }
 
@@ -132,15 +117,12 @@ impl WaitingPolicy {
     pub fn budget(&self, machine: &Machine) -> Budget {
         let threads = machine.threads.saturating_sub(self.kept.threads);
         let memory = machine.memory_total.saturating_sub(self.kept.memory);
-        let lane = Amount::Percent(self.edit_lane.min(99));
         Budget {
             threads,
             memory,
             reserve_threads: self.kept.threads,
             reserve_memory: self.kept.memory,
             floor: self.kept.floor,
-            lane_threads: (lane.of(u64::from(threads)) as u32).min(threads.saturating_sub(1)),
-            lane_memory: lane.of(memory),
             starve_after_ms: self.starve_after_ms,
         }
     }
@@ -157,9 +139,6 @@ pub struct Budget {
     pub reserve_memory: u64,
     /// No run starts while available memory is below this.
     pub floor: u64,
-    /// The part of the budget only edit-loop runs may use.
-    pub lane_threads: u32,
-    pub lane_memory: u64,
     /// A run that has waited this long lets nothing new pass it.
     pub starve_after_ms: u64,
 }
@@ -175,10 +154,8 @@ impl Budget {
     }
 
     /// This budget kept to the strictest of its own reserve and `others`: the most threads, memory
-    /// and floor any of them keeps free. The edit lane keeps its share of what is left, so suites
-    /// keep theirs, and still leaves suites a thread when there is one.
+    /// and floor any of them keeps free.
     pub fn strictest<'a>(mut self, others: impl IntoIterator<Item = &'a Kept>) -> Self {
-        let (threads, memory) = (self.threads, self.memory);
         for k in others {
             if k.threads > self.reserve_threads {
                 self.threads = self
@@ -192,24 +169,7 @@ impl Budget {
             }
             self.floor = self.floor.max(k.floor);
         }
-        let lane = scale(
-            u64::from(self.lane_threads),
-            u64::from(threads),
-            u64::from(self.threads),
-        );
-        // A lane that had a thread keeps one, so an edit run still passes the suites.
-        let lane = (lane as u32).max(self.lane_threads.min(1));
-        self.lane_threads = lane.min(self.threads.saturating_sub(1));
-        self.lane_memory = scale(self.lane_memory, memory, self.memory).min(self.memory);
         self
-    }
-}
-
-/// `part` of `whole`, as the same share of `now`, rounded down.
-fn scale(part: u64, whole: u64, now: u64) -> u64 {
-    match whole {
-        0 => 0,
-        w => (u128::from(part) * u128::from(now) / u128::from(w)) as u64,
     }
 }
 
@@ -234,41 +194,13 @@ mod tests {
         let b = own.strictest([&lax, &strict]);
         assert_eq!((b.threads, b.reserve_threads), (2, 30));
         assert_eq!((b.memory, b.reserve_memory), (10 << 30, 90 << 30));
-        assert_eq!((b.floor, b.lane_threads), (8 << 30, 1));
-        assert!(b.lane_memory <= b.memory);
+        assert_eq!(b.floor, 8 << 30);
         assert_eq!(
             own.strictest([&lax]),
             own,
             "a laxer reserve changes nothing"
         );
         assert_eq!(own.strictest([&own.kept()]), own);
-    }
-
-    #[test]
-    fn a_stricter_reserve_keeps_the_lanes_share_and_leaves_suites_theirs() {
-        let limits = Limits {
-            reserve_cpu: Amount::Count(0),
-            reserve_memory: Some(Amount::Count(0)),
-            memory_floor: Amount::Count(0),
-            disk_floor: Amount::Count(0),
-            sweep_all_incremental: false,
-            edit_lane: 15,
-            starve_after: std::time::Duration::from_secs(600),
-        };
-        let own = limits.budget(&machine(32, 64)).expect("budget");
-        let strict = Kept {
-            threads: 0,
-            memory: 60 << 30,
-            floor: 0,
-        };
-        let b = own.strictest([&strict]);
-        assert_eq!(b.memory, 4 << 30);
-        assert_eq!(
-            b.lane_memory,
-            (4u64 << 30) * 15 / 100,
-            "15% of what is left"
-        );
-        assert!(b.memory - b.lane_memory >= 3 << 30, "suites keep 85%");
     }
 
     fn machine(threads: u32, gib: u64) -> Machine {
@@ -280,32 +212,9 @@ mod tests {
         let limits = Limits::from_config(&Reserve::default()).expect("defaults parse");
         let b = limits.budget(&machine(32, 123)).expect("budget");
         assert_eq!((b.threads, b.reserve_threads), (24, 8));
-        assert_eq!(b.lane_threads, 4);
         assert_eq!(b.floor, 3 << 29);
         assert_eq!(b.memory, 115 << 30);
         assert_eq!(b.starve_after_ms, 600_000);
-    }
-
-    #[test]
-    fn the_defaults_leave_a_small_machine_a_thread_for_suites() {
-        let limits = Limits::from_config(&Reserve::default()).expect("defaults parse");
-        for threads in [1, 2, 3] {
-            let b = limits.budget(&machine(threads, 4)).expect("a budget");
-            assert!(b.threads >= 1, "{threads}: {b:?}");
-            assert!(
-                b.threads - b.lane_threads >= 1,
-                "{threads}: suites keep a thread: {b:?}"
-            );
-        }
-        let mut r = Reserve::default();
-        r.edit_lane.value = "100%".into();
-        let d = Limits::from_config(&r)
-            .expect("parses")
-            .budget(&machine(8, 16));
-        assert_eq!(
-            d.expect_err("no room for suites").code.id,
-            code::NO_BUDGET.id
-        );
     }
 
     #[test]

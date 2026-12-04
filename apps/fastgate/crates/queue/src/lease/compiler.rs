@@ -114,7 +114,6 @@ impl CompilerLoan<'_> {
             &budget,
             &machine,
             &live,
-            &scan.output_debits,
             ticket,
             width.saturating_sub(self.lease.threads()),
         ))

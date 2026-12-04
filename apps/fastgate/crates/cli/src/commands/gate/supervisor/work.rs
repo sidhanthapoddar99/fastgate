@@ -1,14 +1,14 @@
-//! Execute the rows of a gate worker's verified lane.
+//! Execute the rungs of a gate worker's verified selection.
 
 use super::super::{
-    Lane, capture,
+    capture,
     plan::{Inputs, Mode},
     report::{Report, Row, Status},
 };
 use super::{fault, io_fault};
 use crate::commands::{
     check,
-    native_check::{self, EditClippy, Kind, pick::Pick},
+    native_check::{self, Kind, SharedClippy, pick::Pick},
     run,
 };
 use crate::frame::spec::{Ctx, Failure, Outcome};
@@ -30,21 +30,21 @@ pub(super) struct Work<'a, 'b> {
 }
 
 impl Work<'_, '_> {
-    pub(super) fn run_lane(
+    pub(super) fn run(
         &self,
-        lane: Lane,
         tests: Result<Picked, Failure>,
+        binding: &str,
         report: &mut Report,
     ) -> Result<(), Failure> {
         let interrupt = Interrupt::catch().map_err(io_fault)?;
-        let picks = (lane == Lane::Edit)
+        let picks = (!self.mode.test_only())
             .then(|| self.inputs.native_pair().ok())
             .flatten();
         let mut clippy = picks
             .as_ref()
-            .and_then(|picks| EditClippy::new(&self.inputs.loaded, picks, |_| true));
+            .and_then(|picks| SharedClippy::new(&self.inputs.loaded, picks));
         let mut tests = Some(tests);
-        for index in lane.rungs() {
+        for index in report.requested_rungs() {
             let start = Instant::now();
             let row = if interrupt.requested() {
                 Row::new(Status::Interrupted, Duration::ZERO, None, String::new())
@@ -66,13 +66,18 @@ impl Work<'_, '_> {
                             clippy.as_mut(),
                         ),
                     ),
-                    2 => (
-                        "run",
-                        self.test(
-                            tests.take().expect("one test rung"),
-                            &mut report.leaf_insight_memory,
-                        ),
-                    ),
+                    2 => {
+                        if !self.mode.test_only() {
+                            self.verify_test_selection(binding)?;
+                        }
+                        (
+                            "run",
+                            self.test(
+                                tests.take().expect("one test rung"),
+                                &mut report.leaf_insight_memory,
+                            ),
+                        )
+                    }
                     _ => ("check", self.check()),
                 };
                 Row::outcome(name, outcome, start.elapsed())
@@ -83,6 +88,16 @@ impl Work<'_, '_> {
             if stop {
                 return Ok(());
             }
+        }
+        Ok(())
+    }
+
+    fn verify_test_selection(&self, binding: &str) -> Result<(), Failure> {
+        // Native checkers have finished. Check the original selection before test work starts.
+        let current = Inputs::load(self.args, self.mode)?;
+        let tests = current.tests(self.mode);
+        if current.binding(tests.as_ref().ok())? != binding {
+            return Err(fault("the gate plan changed before its test rung"));
         }
         Ok(())
     }
@@ -103,7 +118,7 @@ impl Work<'_, '_> {
         &self,
         kind: Kind,
         prepared: Option<&Pick>,
-        clippy: Option<&mut EditClippy<'_>>,
+        clippy: Option<&mut SharedClippy<'_>>,
     ) -> Result<Outcome, Failure> {
         let fallback;
         let pick = match prepared {

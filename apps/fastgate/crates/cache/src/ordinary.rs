@@ -4,11 +4,12 @@
 use crate::engine::{engine_digest, engine_digest_read_only};
 use crate::input::InputStamp;
 use crate::maintenance::{
-    ORDINARY, record_disable_locked, reset_generation, target_marker, with_ordinary, write_ordinary,
+    LockMode, ORDINARY, record_disable_locked, reset_generation, target_marker, with_ordinary,
+    write_ordinary,
 };
 use crate::{Unkeyable, key::feed};
 use fastgate_home::{Area, CacheShare, Home, ProjectId, atomic, entry_dir, regular};
-use rustix::fs::FlockOperation;
+
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use sha2::{Digest, Sha256};
 use std::{
@@ -265,8 +266,8 @@ impl Results {
 
     pub fn begin(&self, target: &str) -> Result<Attempt, Unkeyable> {
         let marker = self.disabled(target);
-        let reset = with_ordinary(&marker, FlockOperation::NonBlockingLockShared, generation)
-            .map_err(unavailable)??;
+        let reset =
+            with_ordinary(&marker, LockMode::TryShared, generation).map_err(unavailable)??;
         Ok(Attempt {
             target: target.into(),
             marker,
@@ -357,7 +358,7 @@ impl Results {
                 kind == crate::input::InputKind::FileBytes && path.is_absolute()
             })
             .then(|| checkout_id(&physical));
-        with_ordinary(&self.entry(selector), FlockOperation::LockShared, |path| {
+        with_ordinary(&self.entry(selector), LockMode::Shared, |path| {
             let marker =
                 path.with_file_name(attempt.marker.file_name().expect("target marker name"));
             if generation(&marker)? != attempt.reset {
@@ -386,7 +387,7 @@ impl Results {
     /// Returns false when a reset superseded the sample.
     pub fn disable(&self, attempt: &Attempt, reason: &str) -> Result<bool, Unkeyable> {
         attempt.check_store(self)?;
-        with_ordinary(&attempt.marker, FlockOperation::LockExclusive, |marker| {
+        with_ordinary(&attempt.marker, LockMode::Exclusive, |marker| {
             if reset_generation(marker)? != attempt.reset {
                 return Ok(false);
             }

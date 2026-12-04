@@ -22,6 +22,17 @@ use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 pub use worktree::{Target, Worktree};
 
+#[cfg(unix)]
+fn git_path(bytes: &[u8]) -> Result<PathBuf, std::str::Utf8Error> {
+    use std::os::unix::ffi::OsStrExt;
+    Ok(PathBuf::from(std::ffi::OsStr::from_bytes(bytes)))
+}
+
+#[cfg(windows)]
+fn git_path(bytes: &[u8]) -> Result<PathBuf, std::str::Utf8Error> {
+    std::str::from_utf8(bytes).map(PathBuf::from)
+}
+
 /// A project root inside a git work tree.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Repo {
@@ -397,7 +408,6 @@ impl Repo {
 
     /// The effective user ignore file, as selected by Git at the checkout root.
     pub fn excludes_file(&self) -> fastgate_diag::Result<Option<PathBuf>> {
-        use std::os::unix::ffi::OsStrExt;
         let config = self.git(
             &["config", "--null", "--path", "--get", "core.excludesFile"],
             &[1],
@@ -421,7 +431,12 @@ impl Repo {
                     "Git did not return one effective excludes file",
                 )
             })?;
-        Ok((!path.is_empty()).then(|| self.top.join(std::ffi::OsStr::from_bytes(path))))
+        if path.is_empty() {
+            return Ok(None);
+        }
+        git_path(path)
+            .map(|path| Some(self.top.join(path)))
+            .map_err(|why| fail(&codes::git::GIT_FAILED, format!("Git excludes file: {why}")))
     }
 
     /// `paths`, relative to the project root, without those with nothing on disk. A change can name

@@ -1,7 +1,7 @@
 //! Execute a native rung inside a verified ladder lease.
 
 mod clippy;
-pub(in crate::commands) use clippy::EditClippy;
+pub(in crate::commands) use clippy::SharedClippy;
 
 use super::{Kind, outcome, pick::Pick, probe, verify_receipt, worker};
 use crate::frame::spec::{Failure, Outcome};
@@ -16,7 +16,7 @@ pub(in crate::commands) fn borrowed_rung(
     repo: &Repo,
     pick: &Pick,
     scope: (&Lease, &Home, &ProjectId),
-    clippy: Option<&mut EditClippy<'_>>,
+    clippy: Option<&mut SharedClippy<'_>>,
     refresh: impl FnOnce() -> Result<(Loaded, Repo, Pick), Failure>,
 ) -> Result<Outcome, Failure> {
     let no_work = pick.no_work(loaded);

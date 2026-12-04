@@ -1,6 +1,6 @@
 //! The public ladder verdict and the private report verified by the supervisor.
 
-use super::{Lane, plan::Mode, supervisor::fault};
+use super::{plan::Mode, supervisor::fault};
 use crate::frame::{
     emit::{self, Printed},
     spec::{Failure, Outcome},
@@ -55,7 +55,6 @@ pub(super) struct Report {
     pub(super) root: Option<PathBuf>,
     pub(super) lease: Option<String>,
     pub(super) rungs: [Row; 4],
-    pub(super) lane: Option<Lane>,
     failure: Option<u8>,
     diagnostics: Vec<Value>,
     #[serde(skip)]
@@ -190,7 +189,6 @@ impl Report {
             root: None,
             lease: None,
             rungs: std::array::from_fn(|_| Row::skipped()),
-            lane: None,
             failure: None,
             diagnostics: Vec::new(),
             insights: None,
@@ -265,59 +263,41 @@ impl Report {
         exit
     }
 
-    fn requested_rungs(&self) -> std::ops::Range<usize> {
-        match (self.lane, self.mode.as_str()) {
-            (Some(lane), _) => lane.rungs(),
-            (None, "test") => Lane::Test.rungs(),
-            (None, _) => 0..RUNGS.len(),
+    pub(super) fn requested_rungs(&self) -> std::ops::Range<usize> {
+        if self.mode == "test" {
+            2..3
+        } else {
+            0..RUNGS.len()
         }
     }
 
-    pub(super) fn complete_lane(
-        &mut self,
-        worker: Self,
-        lane: Lane,
-        exit: u8,
-    ) -> Result<(), Failure> {
+    pub(super) fn complete_worker(&mut self, worker: Self, exit: u8) -> Result<(), Failure> {
         if worker.mode != self.mode
             || worker.base_ref != self.base_ref
             || worker.root != self.root
             || worker.base != self.base
             || worker.lease != self.lease
-            || worker.lane != Some(lane)
             || worker.exit() != exit
-            || !worker.valid_order(lane)
+            || !worker.valid_order()
         {
             return Err(fault(
                 "the gate worker's report contradicts its launch or exit",
             ));
         }
-        for (index, row) in worker.rungs.into_iter().enumerate() {
-            if lane.rungs().contains(&index) {
-                self.rungs[index] = row;
-            }
-        }
+        self.rungs = worker.rungs;
         self.diagnostics.extend(worker.diagnostics);
-        if lane != Lane::Edit {
-            self.insight_memory
-                .extend(worker.leaf_insight_memory.into_iter().take(128));
-        }
+        self.insight_memory
+            .extend(worker.leaf_insight_memory.into_iter().take(128));
         self.failure = worker.failure;
         Ok(())
     }
 
-    pub(super) fn stops_after_lane(&self, lane: Lane) -> bool {
-        self.failure.is_some()
-            || self.rungs[lane.rungs()]
-                .iter()
-                .any(|row| row.status.stops())
-    }
-
-    fn valid_order(&self, lane: Lane) -> bool {
+    fn valid_order(&self) -> bool {
+        let requested = self.requested_rungs();
         let mut stopped = false;
         let mut skipped = false;
         for (index, row) in self.rungs.iter().enumerate() {
-            if !lane.rungs().contains(&index) {
+            if !requested.contains(&index) {
                 if row.status != Status::NotRun {
                     return false;
                 }
@@ -381,7 +361,6 @@ impl Report {
             document["base"] = json!(self.base);
             document["root"] = json!(self.root);
             document["lease"] = json!(self.lease);
-            document["cross_checkout_credits"] = json!(0);
             document["rungs"] = json!(rungs);
             if let Some(suggestions) = self
                 .insights

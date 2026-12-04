@@ -34,8 +34,7 @@ fn text(s: &Snapshot) -> String {
     let b = &s.budget;
     let mut out = format!(
         "machine: {} threads, {:.1} busy; {} ({} available)\n\
-         budget: {} threads and {}; the reserve keeps {} threads and {} free; floor {}; \
-         edit lane {} threads and {}\n",
+         budget: {} threads and {}; the reserve keeps {} threads and {} free; floor {}\n",
         m.threads,
         m.busy_threads,
         bytes(m.memory_total),
@@ -45,8 +44,6 @@ fn text(s: &Snapshot) -> String {
         b.reserve_threads,
         bytes(b.reserve_memory),
         bytes(b.floor),
-        b.lane_threads,
-        bytes(b.lane_memory),
     );
     let mode = match s.containment {
         Containment::Systemd => "systemd user scopes",
@@ -136,7 +133,6 @@ fn class(c: Class) -> &'static str {
     match c {
         Class::Edit => "edit",
         Class::Suite => "suite",
-        Class::Speculative => "speculative",
     }
 }
 

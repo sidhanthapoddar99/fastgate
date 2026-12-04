@@ -55,6 +55,9 @@ pub(super) fn supervise(
     let deadline = started
         .checked_add(cap)
         .ok_or_else(|| io::Error::other("case time limit overflow"))?;
+    if !super::parent_present()? {
+        return Err(io::ErrorKind::Interrupted.into());
+    }
     let child = command.process_group(0).spawn()?;
     let pid = Pid::from_raw(child.id() as i32);
     let ended = wait(pid, &cancelled, &mut child_exited, deadline);
@@ -84,7 +87,10 @@ pub(super) fn supervise(
             "the case supervisor was cancelled",
         ));
     }
+    let (cpu, peak_bytes) = super::unix_usage();
     Ok(Outcome {
+        cpu,
+        peak_bytes,
         raw_status,
         wall,
         timed_out,
@@ -105,17 +111,21 @@ fn wait(
     )?;
     // A test may wait for one of its own daemon helpers to be reaped. Reap adopted
     // exits as they happen while leaving the direct child's status with wait_leader.
+    let control = std::io::stdin();
     loop {
         let mut fds = [
             PollFd::new(&fd, PollFlags::IN),
             PollFd::new(cancelled, PollFlags::IN),
             PollFd::new(&*child_exited, PollFlags::IN),
+            PollFd::new(&control, PollFlags::IN),
         ];
         let timeout = Timespec::try_from(deadline.saturating_duration_since(Instant::now()))
             .map_err(io::Error::other)?;
         match poll(&mut fds, Some(&timeout)) {
             Ok(0) => return Ok((true, false)),
-            Ok(_) if !fds[1].revents().is_empty() => return Ok((false, true)),
+            Ok(_) if !fds[1].revents().is_empty() || !fds[3].revents().is_empty() => {
+                return Ok((false, true));
+            }
             Ok(_) if fds[0].revents().contains(PollFlags::IN) => return Ok((false, false)),
             Ok(_) if fds[2].revents().contains(PollFlags::IN) => {
                 let _ = child_exited.read(&mut [0; 128]);
@@ -143,7 +153,7 @@ fn retire(
         if Instant::now() >= deadline {
             return Ok(true);
         }
-        if cancelled.read(&mut [0]).is_ok() {
+        if cancelled.read(&mut [0]).is_ok() || !super::parent_present()? {
             return Err(io::Error::new(
                 io::ErrorKind::Interrupted,
                 "interrupted while retiring descendants",

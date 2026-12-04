@@ -1,4 +1,4 @@
-//! `fastgate queue`: a run that fills the edit lane makes the next wait; the list, `why`, hold,
+//! `fastgate queue`: a run that fills the budget makes the next wait; the list, `why`, hold,
 //! release and cancel steer them; `exec` passes the lease's width down, measures the run, and a
 //! run inside another run takes no second share but may claim connections.
 
@@ -18,9 +18,10 @@ use std::io::{Read, Seek};
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
-/// The edit lane is all of the budget but the one thread suites keep, and nothing is reserved, so
+/// Nothing is reserved, so
 /// edit runs ignore the machine's other load and only fastgate's own leases decide who waits.
-pub(crate) const GLOBAL: &str = "[reserve]\ncpu = \"0\"\nmemory = \"0%\"\nmemory-floor = \"1MiB\"\nedit-lane = \"99%\"\ndisk-floor = '0KiB'\n";
+pub(crate) const GLOBAL: &str =
+    "[reserve]\ncpu = \"0\"\nmemory = \"0%\"\nmemory-floor = \"1MiB\"\ndisk-floor = '0KiB'\n";
 
 pub(crate) fn sample() -> Sample {
     let s = Sample::new();
@@ -235,7 +236,7 @@ pub(crate) fn waiter_width() -> String {
         .to_string()
 }
 
-/// Starts a run that occupies the edit lane, or the whole budget on a one-CPU caller.
+/// Starts a run that occupies the whole fixture budget.
 pub(crate) fn fill(s: &Sample) -> Bg {
     fill_with(s, &[])
 }
@@ -243,14 +244,14 @@ pub(crate) fn fill(s: &Sample) -> Bg {
 fn fill_with(s: &Sample, env: &[(&str, &str)]) -> Bg {
     // The machine's online count also includes CPUs outside the test runner's affinity.
     // Keep those CPUs in reserve in this private fixture so the queue actually budgets the
-    // caller's width. Clipping the ask alone would leave the rest of the machine's lane open.
+    // caller's width. Clipping the ask alone would leave the rest of the machine's budget open.
     let host = queue(s)["machine"]["threads"].as_u64().expect("host CPUs");
     let own = u64::from(fastgate_queue::machine::own_threads().expect("caller CPUs"));
     let reserve = host.saturating_sub(own);
     let policy = GLOBAL.replace("cpu = \"0\"", &format!("cpu = \"{reserve}\""));
     std::fs::write(s.home.path().join("fastgate/fastgate.toml"), policy)
         .expect("fixture CPU reserve");
-    let threads = queue(s)["budget"]["lane_threads"]
+    let threads = queue(s)["budget"]["threads"]
         .as_u64()
         .expect("threads")
         .max(1)
@@ -280,7 +281,7 @@ fn fill_with(s: &Sample, env: &[(&str, &str)]) -> Bg {
 }
 
 pub(crate) fn wait_one(s: &Sample, run: &str) -> Bg {
-    // A full lane leaves at most one thread outside it, and a single-CPU holder leaves none.
+    // Use the full fixture width to keep the next request waiting.
     Bg::start(
         s,
         &[

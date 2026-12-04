@@ -20,6 +20,14 @@ mod inline {
     #[path = "beside.rs"]
     mod pathed;
 }
+mod gated_inline {
+    #![cfg(feature = "unknown")]
+    mod unproved;
+}
+mod enabled_inline {
+    #![cfg(all(feature = "on" /* enabled for this artifact */, true))]
+    mod proved;
+}
 #[path = "folder"]
 mod renamed {
     mod leaf;
@@ -68,6 +76,8 @@ const FILES: &[(&str, &str, bool)] = &[
     ("src/other/sibling.rs", "", true),
     ("src/inline/inside.rs", "", true),
     ("src/inline/beside.rs", "", true),
+    ("src/gated_inline/unproved.rs", "", true),
+    ("src/enabled_inline/proved.rs", "", true),
     ("src/folder/leaf.rs", "", true),
     ("src/featured.rs", "", true),
     ("src/logic.rs", "", true),
@@ -96,6 +106,7 @@ const FILES: &[(&str, &str, bool)] = &[
 ];
 
 const CREDITED: &[&str] = &[
+    "src/enabled_inline/proved.rs",
     "src/featured.rs",
     "src/flat.rs",
     "src/flat/deep.rs",

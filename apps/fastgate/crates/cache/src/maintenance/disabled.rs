@@ -1,8 +1,9 @@
 //! A mismatch survives until an operator clears its exact marker.
 
+use super::LockMode;
 use super::{ORDINARY, digest, fs, fs::Folder, with_ordinary};
 use fastgate_home::{CacheShare, atomic, regular};
-use rustix::fs::{AtFlags, FlockOperation};
+use rustix::fs::AtFlags;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::ffi::CString;
@@ -43,7 +44,7 @@ pub(crate) fn target_marker(folder: &Path, target: &str) -> PathBuf {
 }
 
 pub fn record_disable(path: &Path, name: Option<&str>, reason: &str) -> io::Result<()> {
-    with_ordinary(path, FlockOperation::LockExclusive, |path| {
+    with_ordinary(path, LockMode::Exclusive, |path| {
         record_disable_locked(path, name, reason)
     })?
 }

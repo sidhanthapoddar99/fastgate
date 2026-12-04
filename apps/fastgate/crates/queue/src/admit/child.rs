@@ -16,7 +16,6 @@ use std::time::Duration;
 pub(super) struct Parent {
     pub(super) registration: Registration,
     pub(super) grant: Grant,
-    pub(super) speculative: bool,
     pub(super) dir: PathBuf,
 }
 
@@ -170,7 +169,7 @@ impl Queue {
         Ok(())
     }
 
-    /// The cold-estimate ceiling for independently scheduled child jobs.
+    /// The hard memory ceiling for independently scheduled child jobs.
     pub fn child_memory_budget(&self) -> Option<u64> {
         self.parent.as_ref().map(|parent| parent.grant.memory)
     }
@@ -211,22 +210,6 @@ impl Queue {
         Ok(preferred
             .min(child_peer_share(parent.grant.memory))
             .min(room))
-    }
-
-    /// Raise a cold request from history within the capacity the child can actually borrow.
-    pub fn raise_memory_from_history(&self, request: &mut Request, estimate: u64) -> Result<()> {
-        if estimate <= request.ask.memory {
-            return Ok(());
-        }
-        request.ask.memory = match &self.parent {
-            Some(parent) => {
-                let (_, ceiling) = self.stable_capacity(request)?;
-                let room = self.child_memory_room(parent)?.min(ceiling);
-                request.ask.memory.max(estimate.min(room))
-            }
-            None => estimate,
-        };
-        Ok(())
     }
 
     fn child_memory_room(&self, parent: &Parent) -> Result<u64> {
@@ -312,7 +295,6 @@ fn discover(store: &Store, own: &Path) -> Result<Option<Parent>> {
     Ok(Some(Parent {
         registration,
         grant: lease.grant,
-        speculative: lease.ticket.who.class == crate::model::Class::Speculative,
         dir: dir.clone(),
     }))
 }
@@ -482,7 +464,6 @@ mod tests {
         assert_eq!(queue.child_thread_share(), None);
         for (threads, share) in [(1, 1), (4, 1), (7, 1), (8, 2), (12, 3), (16, 4), (32, 8)] {
             queue.parent = Some(Parent {
-                speculative: false,
                 registration: Registration {
                     run: crate::RunId::new("parent").unwrap(),
                     seq: 1,

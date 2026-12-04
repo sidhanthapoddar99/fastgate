@@ -128,6 +128,7 @@ A whole-command target without `junit`, and a `parts` target, run as one case an
 - Commit `Cargo.lock`, as step 5 of `SKILL.md` § Adopt fastgate in a repository says. When a Rust target stops with exit 3 and a hint to run `mise install`, read the target's log first, because a missing lockfile shows only there.
 - The built-in runner applies `case-wrap` only to native test cases. The command receives the test executable and its arguments. For database tests, start a database session and set `case-wrap = ["fastgate", "wrap-db"]`.
 - `fastgate plan` can add Rust targets from Cargo metadata that the rules miss.
+- Cargo controls its output directory by default. Set a positive `[builds] ram-budget` in the global config to let fastgate place eligible Rust builds on an existing tmpfs. An explicit `target-dir`, a custom Cargo output setting, or a run that borrows an enclosing lease keeps Cargo's original placement. Cargo keeps native and WASM output in their respective target profiles.
 
 ## `fastgate check`
 

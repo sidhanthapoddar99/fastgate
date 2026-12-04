@@ -1,7 +1,7 @@
 //! Use the ordinary test coordinator inside the ladder's machine grant.
 
 use super::machine;
-use crate::commands::gate::{Admission, Lane};
+use crate::commands::gate::{Admission, TARGET};
 use crate::frame::spec::{Ctx, Failure, Outcome};
 use crate::runview::Picked;
 use clap::ArgMatches;
@@ -22,13 +22,11 @@ pub(in crate::commands) fn gate_request(
 ) -> Result<Request, Failure> {
     let work = work(loaded, project, picked, run);
     let (mut request, _) = machine::request(queue, &work, None, None, warnings)?;
-    let Admission { lane, cap } = admission;
-    request.class = lane.class();
-    request.target = lane.target().into();
+    let Admission { cap, test_only } = admission;
+    request.target = TARGET.into();
     request.checkout_cap = request.checkout_cap.strictest(cap);
-    if lane != Lane::Edit {
-        size_suite(queue, &work, &mut request)?;
-    } else if let Some(memory) = cap.memory {
+    size_suite(queue, &work, &mut request, test_only)?;
+    if let Some(memory) = cap.memory {
         request.ask.memory = request.ask.memory.min(memory);
     }
     warnings.extend(queue.fit_default_memory(&mut request)?);
@@ -39,15 +37,17 @@ fn size_suite(
     queue: &Queue,
     work: &machine::Work<'_>,
     request: &mut Request,
+    test_only: bool,
 ) -> Result<(), Failure> {
     if work.picked.targets.is_empty() {
-        request.ask.threads_max = 1;
         return Ok(());
     }
     machine::serial_width(work, &mut request.ask);
     let leaves = || machine::selected_leaves(&work.loaded.config, &work.picked.targets);
     let count = leaves().count();
-    if count > 1 {
+    // The enclosing grant must also accommodate the native checkers of a full gate.
+    // Each explicit test child still asks for its own configured width.
+    if !test_only || count > 1 {
         request.ask.threads_max = u32::MAX;
     }
     let (threads, memory) = queue.stable_capacity(request)?;
@@ -55,10 +55,10 @@ fn size_suite(
         request.ask.memory = memory;
         return Ok(());
     }
-    let lanes = (count as u64).min(u64::from(threads)).max(1);
+    let parallel = (count as u64).min(u64::from(threads)).max(1);
     let ordinary = request.ask.memory;
     request.ask.memory = ordinary
-        .saturating_mul(lanes)
+        .saturating_mul(parallel)
         .saturating_add(256 << 20)
         .min(memory);
     Ok(())
@@ -134,7 +134,7 @@ pub(super) fn work<'a>(
         commit: None,
         started: SystemTime::now(),
         rerun: "fastgate gate",
-        // The gate's supervisor holds the checkout for its lanes.
+        // The gate's supervisor holds the checkout for the worker.
         fail_fast: loaded.config.fail_fast,
         quiet: false,
         explain_cache: false,
@@ -165,7 +165,7 @@ mod tests {
         (fixture, loaded, queue)
     }
 
-    fn edit_request(
+    fn request(
         queue: &Queue,
         loaded: &Loaded,
         cap: Cap,
@@ -179,8 +179,8 @@ mod tests {
             &picked,
             &RunId::new("gate-cap").unwrap(),
             Admission {
-                lane: Lane::Edit,
                 cap,
+                test_only: false,
             },
             &mut warnings,
         )
@@ -196,20 +196,20 @@ mod tests {
             memory: Some(1 << 20),
             ..Cap::default()
         };
-        let (request, warnings) = edit_request(&queue, &loaded, cap);
+        let (request, warnings) = request(&queue, &loaded, cap);
         assert_eq!(request.ask.memory, 1 << 20);
         assert!(!request.ask.alone, "{warnings:?}");
         assert!(warnings.is_empty(), "{warnings:?}");
     }
 
     #[test]
-    fn an_edit_gate_with_a_tight_ancestor_still_asks_for_shared_admission() {
+    fn a_gate_with_a_tight_ancestor_still_asks_for_shared_admission() {
         let (fixture, loaded, mut queue) = fixture();
         let bound = fixture.path().join("cgroup");
         std::fs::create_dir(&bound).unwrap();
         std::fs::write(bound.join("memory.max"), (8 << 20).to_string()).unwrap();
         queue.cgroups.push(bound);
-        let (request, warnings) = edit_request(&queue, &loaded, Cap::default());
+        let (request, warnings) = request(&queue, &loaded, Cap::default());
         assert_eq!(request.ask.memory, 7 << 20);
         assert!(!request.ask.alone, "{warnings:?}");
         assert_eq!(warnings.len(), 1);

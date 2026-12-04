@@ -175,8 +175,8 @@ pub const EXEC: Doc = Doc {
     path: "queue exec",
     examples: &[
         Example {
-            run: "fastgate queue exec --config fastgate.toml --edit --estimate smoke-check --estimate-mode managed --threads 1 --memory 512MiB -- true",
-            does: "Run a short command in the edit lane and learn its measured peak",
+            run: "fastgate queue exec --config fastgate.toml --edit --estimate smoke-check --threads 1 --memory 512MiB -- true",
+            does: "Run a short command and use its measured peak for future admission",
         },
         Example {
             run: "fastgate queue exec --edit --target smoke --run smoke-1 --threads 1-2 --memory 64MiB -- true",

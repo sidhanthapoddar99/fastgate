@@ -11,7 +11,6 @@ mod fail_fast;
 pub mod graph;
 mod parts;
 mod per_file;
-mod staging;
 mod steps;
 mod target;
 mod watchers;
@@ -49,8 +48,6 @@ pub struct Request<'a> {
     /// The run's own folder: logs, reports and tool configs.
     pub dir: &'a Folder,
     pub run_id: &'a str,
-    /// Why this run keeps its native Cargo build directory in the checkout.
-    pub checkout_builds: Option<&'static str>,
     /// Keep only the cases whose ID holds this text.
     pub filter: Option<&'a Filter>,
     /// Cases to start first, per target.
@@ -127,7 +124,6 @@ pub struct StepReport {
     pub passed: bool,
     pub wall: Duration,
     pub log: PathBuf,
-    pub mount_changed: bool,
     /// Why the step could not start, when its log cannot say: it has no config, or its log or
     /// its child could not be made.
     pub why: Option<String>,

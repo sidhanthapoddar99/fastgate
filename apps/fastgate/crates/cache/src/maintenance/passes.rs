@@ -1,9 +1,10 @@
 //! Account for reusable passes and advisory trace state without treating refusal markers as entries.
 
+use super::LockMode;
 use super::{Mode, ORDINARY, Policy, Pruned, digest, fs, fs::Folder};
 use fastgate_home::{CacheShare, flock::FileLock, regular};
 use rustix::fd::AsFd;
-use rustix::fs::{AtFlags, FlockOperation, Stat};
+use rustix::fs::{AtFlags, Stat};
 use std::path::Path;
 use std::{ffi::CString, io};
 
@@ -104,7 +105,7 @@ fn remove(entry: Entry, ordinary: Option<&Folder>, apply: bool) -> io::Result<bo
     let Some(dir) = ordinary else {
         return Ok(false);
     };
-    let Some(_lock) = dir.lock_guard(FlockOperation::NonBlockingLockExclusive)? else {
+    let Some(_lock) = dir.lock_guard(LockMode::TryExclusive)? else {
         return Ok(false);
     };
     remove_ordinary(dir, entry, apply)

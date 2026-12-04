@@ -1,4 +1,5 @@
 use super::{Entry, Identity, NAME, Store, journal, tree};
+use fastgate_home::flock::FileLock;
 use rustix::fs::{self as rx, AtFlags, OFlags};
 use std::ffi::OsStr;
 use std::fs::{self, DirBuilder, File, OpenOptions};
@@ -87,32 +88,23 @@ pub(super) fn free(path: &Path) -> io::Result<u64> {
         .ok_or_else(|| io::Error::other("tmpfs capacity overflowed"))
 }
 
-pub(super) struct CachePin(File);
-
-impl Drop for CachePin {
-    fn drop(&mut self) {
-        // A concurrent fork can keep the open file description alive until exec.
-        let _ = rx::flock(&self.0, super::FlockOperation::Unlock);
-    }
-}
+pub(super) struct CachePin(FileLock);
 
 pub(super) fn lock_catalogue(root: &Path) -> io::Result<CachePin> {
     super::check_deadline()?;
     let dir = tree::catalog_dir(root)?;
-    rx::flock(&dir, super::FlockOperation::NonBlockingLockExclusive)?;
-    Ok(CachePin(File::from(dir)))
+    Ok(CachePin(FileLock::try_exclusive(dir.into())?))
 }
 
 pub(super) fn pin(bucket: &Path) -> io::Result<CachePin> {
     let bucket = tree::Bucket::open(bucket)?;
     let lock = marker(&bucket, "pin", OFlags::WRONLY)?;
-    rx::flock(&lock, super::FlockOperation::NonBlockingLockExclusive)?;
-    Ok(CachePin(lock))
+    Ok(CachePin(FileLock::try_exclusive(lock)?))
 }
 
 pub(super) fn verify_pin(bucket: &tree::Bucket, pin: &CachePin) -> io::Result<()> {
     let named = marker(bucket, "pin", OFlags::RDONLY)?;
-    if tree::identity(&rx::fstat(&named)?) != tree::identity(&rx::fstat(&pin.0)?) {
+    if tree::identity(&rx::fstat(&named)?) != tree::identity(&rx::fstat(pin.0.file())?) {
         return Err(rustix::io::Errno::STALE.into());
     }
     Ok(())
@@ -314,7 +306,7 @@ mod tests {
         let cache = super::super::fixture_cache(&store, temp.path());
         let bucket = cache.directory().parent().expect("bucket").to_owned();
         // A duplicate refers to the same open file description as a pre-exec child.
-        let inherited = cache._pin.0.try_clone().expect("duplicate pin file");
+        let inherited = cache._pin.0.file().try_clone().expect("duplicate pin file");
         let busy = pin(&bucket).err().expect("cache still owns the pin");
         assert_eq!(busy.kind(), io::ErrorKind::WouldBlock);
         drop(cache);

@@ -118,12 +118,10 @@ impl Store {
             Err(d) if d.code.id != code::WOULD_WAIT.id => return Err(d),
             Err(d) if !returned => Some(d),
             _ if returned || competing => {
-                // Remove the tentative grant from the planning view and retain every
-                // funded output as its own debit until the grant is reissued.
+                // Remove the tentative grant from the planning view.
                 self.check_returned_limit(scan, &lease.lease)?;
                 let ticket = ticket.clone();
                 scan.returned.insert(registration.clone());
-                self.refresh_output_debits(scan)?;
                 let wait = self.plan_returned(disk, scan, &ticket, &machine()?)?;
                 if wait.is_some() {
                     wait
@@ -147,7 +145,6 @@ impl Store {
         registration: &Registration,
     ) -> Result<Option<Box<Diagnostic>>> {
         scan.returned.remove(registration);
-        self.refresh_output_debits(scan)?;
         match self.check_child_capacity(scan, registration) {
             Ok(()) => Ok(None),
             Err(d) if d.code.id == code::WOULD_WAIT.id => Ok(Some(d)),
@@ -171,15 +168,7 @@ impl Store {
         let mut tickets = scan.tickets.clone();
         tickets.extend(scan.returned_tickets());
         self.sample_child_rooms(scan, &tickets);
-        let plan = plan_budget(
-            &budget,
-            machine,
-            scan,
-            tickets,
-            &self.served_locked()?,
-            Some(&own.run),
-            disk,
-        )?;
+        let plan = plan_budget(&budget, machine, scan, tickets, Some(&own.run), disk)?;
         match plan.verdict(&own.run) {
             Some(Verdict::Granted { .. }) => Ok(None),
             Some(Verdict::Waits { reason, .. }) => Ok(Some(

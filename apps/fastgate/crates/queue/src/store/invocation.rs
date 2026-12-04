@@ -117,7 +117,6 @@ impl JobLedger {
     /// Record retirement of a checkout invocation after all its recorded jobs released their
     /// physical leases. Resource-generating dispatch must first retire its retained claims.
     pub fn drain_invocation(&self, registration: &Registration) -> Result<()> {
-        self.recover_outputs(Some(registration));
         let a = self.admission()?;
         let mut invocation = self.invocation(registration)?;
         self.drain_record(&a, &mut invocation)

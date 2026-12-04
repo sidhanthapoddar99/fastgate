@@ -65,12 +65,6 @@ impl JobLedger {
                 "its invocation still owns live or unsettled work",
             ));
         }
-        if self.holds_outputs(&invocation.registration)? {
-            return Err(refused(
-                &invocation.registration.run,
-                "its shared outputs still hold backing",
-            ));
-        }
         if invocation.advance(super::Move::Drained) {
             self.write_invocation(invocation)?;
         }

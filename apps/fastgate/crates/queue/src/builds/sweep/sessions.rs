@@ -1,8 +1,5 @@
 use super::{Options, Report, files, removal};
-use crate::builds::{
-    prune::{parse_session, parse_session_name},
-    tree::{identity, lock_owned},
-};
+use crate::builds::tree::{identity, lock_owned};
 use fastgate_home::flock::FileLock;
 use rustix::fd::OwnedFd;
 use rustix::io::Errno;
@@ -173,4 +170,23 @@ pub(super) fn last_built(incremental: &OwnedFd, path: &Path) -> io::Result<Optio
         }
     }
     Ok(last)
+}
+
+fn parse_session(name: &str) -> Option<(u64, String)> {
+    let (time, lock, working) = parse_session_name(name)?;
+    (!working).then_some((time, lock))
+}
+
+fn parse_session_name(name: &str) -> Option<(u64, String, bool)> {
+    let [kind, when, seed, checksum] = name.split('-').collect::<Vec<_>>().try_into().ok()?;
+    if kind != "s" || seed.is_empty() || checksum.is_empty() {
+        return None;
+    }
+    let time = u64::from_str_radix(when, 36).ok()?;
+    let _ = u64::from_str_radix(seed, 36).ok()?;
+    let working = checksum == "working";
+    if !working {
+        let _ = u128::from_str_radix(checksum, 36).ok()?;
+    }
+    Some((time, format!("s-{when}-{seed}.lock"), working))
 }

@@ -86,35 +86,6 @@ impl Queue {
 }
 
 #[test]
-fn a_retired_attempt_can_only_reopen_its_own_active_registration() {
-    let mut graph = graph(None, true);
-    let mut queue = Queue::default();
-    queue.publish(&mut graph);
-    let peer = target("peer");
-    let first = queue.handle(&peer);
-    assert_eq!(
-        graph.retry_retired(&peer, first + 1),
-        Err(EventError::UnexpectedEvent)
-    );
-    graph.retry_retired(&peer, first).unwrap();
-    assert_eq!(graph.state(&peer), Some(State::Ready));
-    queue.publish(&mut graph);
-    assert_eq!(queue.submitted.last(), Some(&peer));
-    let retry = queue.submitted.len() as u32;
-    assert_eq!(
-        graph.observe(&peer, first, Observation::Finished(Completion::Passed)),
-        Err(EventError::UnexpectedEvent),
-    );
-    graph
-        .observe(&peer, retry, Observation::CaseFailed)
-        .unwrap();
-    assert_eq!(
-        graph.retry_retired(&peer, retry),
-        Err(EventError::UnexpectedEvent)
-    );
-}
-
-#[test]
 fn independent_jobs_publish_before_any_grant_and_a_shared_step_unlocks_each_consumer_once() {
     let mut graph = graph(None, true);
     let mut queue = Queue::default();

@@ -57,18 +57,16 @@ pub(crate) fn budget(
     Ok(own.strictest(leases.iter().filter_map(|l| l.lease.kept.as_ref())))
 }
 
-/// The plan for the queue as `scan` read it, with `tickets` waiting, the holds applied, and each
-/// project's last grant as `served` holds it.
+/// The plan for the queue as `scan` read it, with `tickets` waiting and the holds applied.
 pub fn plan(
     limits: &Limits,
     machine: &Machine,
     scan: &Scan,
     tickets: Vec<Ticket>,
-    served: &BTreeMap<String, u64>,
 ) -> fastgate_diag::Result<Plan> {
     let disk =
         crate::disk::ProbeSet::observe(tickets.iter().filter_map(|ticket| ticket.disk.as_ref()));
-    plan_observed(limits, machine, scan, tickets, served, &disk)
+    plan_observed(limits, machine, scan, tickets, &disk)
 }
 
 pub(crate) fn plan_observed(
@@ -76,10 +74,9 @@ pub(crate) fn plan_observed(
     machine: &Machine,
     scan: &Scan,
     tickets: Vec<Ticket>,
-    served: &BTreeMap<String, u64>,
     disk: &crate::disk::ProbeSet,
 ) -> fastgate_diag::Result<Plan> {
-    plan_for(limits, machine, scan, tickets, served, None, disk)
+    plan_for(limits, machine, scan, tickets, None, disk)
 }
 
 /// As above, but the caller must know its own bounds even if its ticket is held.
@@ -88,12 +85,11 @@ pub(super) fn plan_for(
     machine: &Machine,
     scan: &Scan,
     tickets: Vec<Ticket>,
-    served: &BTreeMap<String, u64>,
     caller: Option<&RunId>,
     disk: &crate::disk::ProbeSet,
 ) -> fastgate_diag::Result<Plan> {
     let budget = budget(limits, machine, &scan.leases)?;
-    plan_budget(&budget, machine, scan, tickets, served, caller, disk)
+    plan_budget(&budget, machine, scan, tickets, caller, disk)
 }
 
 pub(crate) fn plan_budget(
@@ -101,7 +97,6 @@ pub(crate) fn plan_budget(
     machine: &Machine,
     scan: &Scan,
     tickets: Vec<Ticket>,
-    served: &BTreeMap<String, u64>,
     caller: Option<&RunId>,
     disk: &crate::disk::ProbeSet,
 ) -> fastgate_diag::Result<Plan> {
@@ -134,9 +129,10 @@ pub(crate) fn plan_budget(
             None
         };
         if (held.is_none() || own)
-            && let Some(reason) = ticket.disk.as_ref().and_then(|policy| {
-                disk.blockages_with(std::iter::once(policy), &scan.disk_reserves)
-            })
+            && let Some(reason) = ticket
+                .disk
+                .as_ref()
+                .and_then(|policy| disk.blockages(std::iter::once(policy)))
         {
             if own && let Some(error) = crate::disk::unusable(&reason) {
                 return Err(error);
@@ -151,12 +147,10 @@ pub(crate) fn plan_budget(
             .iter()
             .filter_map(|d| bounds.get(d).cloned().flatten())
             .collect();
-        let served_ms = served.get(&ticket.who.project).copied().unwrap_or(0);
         waiters.push(Waiter {
             ticket,
             held,
             bounds,
-            served_ms,
         });
     }
     reject_crossed_shares(budget, machine, &waiters, caller)?;
@@ -167,7 +161,6 @@ pub(crate) fn plan_budget(
         &charged,
         &waiters,
         now_ms(),
-        &scan.output_debits,
         &scan.child_rooms,
     );
     plan.entries.extend(refused);
@@ -246,7 +239,6 @@ mod tests {
             memory_floor: Amount::Count(1),
             disk_floor: Amount::Count(0),
             sweep_all_incremental: false,
-            edit_lane: 0,
             starve_after: Duration::from_secs(600),
         };
         let mut q = Queue::new(Store::at(&dir.join("queue")).expect("store"), limits);
@@ -274,6 +266,7 @@ mod tests {
             },
             cap: Cap::default(),
             expected_ms: None,
+            memory_estimate: None,
             checkout_cap: Cap::default(),
         }
     }
@@ -299,7 +292,6 @@ mod tests {
                 &machine,
                 &scan,
                 tickets.clone(),
-                &Default::default(),
                 Some(&ticket.run),
                 &crate::disk::ProbeSet::default(),
             )
@@ -311,7 +303,6 @@ mod tests {
                 &machine,
                 &scan,
                 vec![ticket.clone()],
-                &Default::default(),
                 Some(&ticket.run),
                 &crate::disk::ProbeSet::default(),
             )
@@ -447,7 +438,6 @@ mod tests {
                 &machine,
                 &scan,
                 vec![ticket.clone()],
-                &Default::default(),
                 Some(&ticket.run),
                 &evidence,
             )
@@ -475,14 +465,8 @@ mod tests {
         let run = ticket.run.clone();
         let scan = super::Scan::default();
         let machine = q.machine().expect("machine");
-        let before = super::plan(
-            &q.limits,
-            &machine,
-            &scan,
-            vec![ticket.clone()],
-            &Default::default(),
-        )
-        .expect("queue plan");
+        let before =
+            super::plan(&q.limits, &machine, &scan, vec![ticket.clone()]).expect("queue plan");
         assert!(matches!(
             before.verdict(&run),
             Some(super::schedule::Verdict::Waits {
@@ -491,14 +475,7 @@ mod tests {
             })
         ));
         std::fs::create_dir(missing).expect("output filesystem became accessible");
-        let after = super::plan(
-            &q.limits,
-            &machine,
-            &scan,
-            vec![ticket],
-            &Default::default(),
-        )
-        .expect("queue plan");
+        let after = super::plan(&q.limits, &machine, &scan, vec![ticket]).expect("queue plan");
         assert!(matches!(
             after.verdict(&run),
             Some(super::schedule::Verdict::Granted { .. })
@@ -521,8 +498,8 @@ mod tests {
         let local = dir.path().join("healthy-output");
         healthy.disk_paths.push(local.clone());
 
-        // Publish a live peer ticket without starting its caller. The healthy caller supplies
-        // both speculative reads for that ticket on its first poll.
+        // Publish a live peer ticket. The healthy caller probes both paths for it on its
+        // first poll.
         let mut peer = healthy.clone();
         let mount = dir.path().join("stalled-mount");
         let paths = [mount.join("one"), mount.join("two")];
@@ -644,7 +621,6 @@ mod tests {
             &q.machine().expect("machine"),
             &scan,
             vec![ticket],
-            &Default::default(),
             Some(&run),
             &crate::disk::ProbeSet::default(),
         )

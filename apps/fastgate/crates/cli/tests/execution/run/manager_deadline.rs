@@ -234,9 +234,9 @@ fn a_refused_empty_slice_keeps_its_charge_until_unlink_is_proved() {
             .expect("caller reserve");
     }
     let (queue, _) = s.json(&["queue"]);
-    let width = queue["queue"]["budget"]["lane_threads"]
+    let width = queue["queue"]["budget"]["threads"]
         .as_u64()
-        .expect("lane width")
+        .expect("queue width")
         .to_string();
     let args = [
         "queue",

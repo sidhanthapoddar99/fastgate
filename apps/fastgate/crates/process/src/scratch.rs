@@ -1,8 +1,7 @@
 //! A producer's raw files are private and live only under a locked run scratch directory.
 
 use fastgate_diag::{Diagnostic, codes::run as code};
-use nix::fcntl::{Flock, FlockArg};
-use std::fs::{File, OpenOptions};
+use std::fs::OpenOptions;
 use std::io;
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
@@ -23,6 +22,7 @@ use kept::Kept;
 use lock::{ROOT_LOCK, RootLock, lock, lock_file};
 use recovery::{BootId, Recovered, recover};
 use runtime::{capture_temp, check_private, private, runtime_root, scratch_runtime, tools_folder};
+pub use shared::SharedOutputLock;
 
 const CLAIM: &str = ".fastgate-claim";
 const LOCK: &str = ".lock";
@@ -32,7 +32,7 @@ const STAGING: &str = "producer-stage";
 #[derive(Debug)]
 pub struct Scratch {
     path: PathBuf,
-    _lock: Flock<File>,
+    _lock: lock::ScratchLock,
     retain: AtomicBool,
     transferred: bool,
 }
@@ -111,7 +111,7 @@ impl Scratch {
             .create(&path)
             .map_err(cannot)?;
         claim.bind(&path, &serial).map_err(cannot)?;
-        let lock = lock(&path.join(LOCK), FlockArg::LockExclusive).map_err(cannot)?;
+        let lock = lock(&path.join(LOCK), lock::LockWait::Block).map_err(cannot)?;
         OpenOptions::new()
             .write(true)
             .create_new(true)
@@ -202,7 +202,7 @@ fn with_root_lock(path: &Path, clean: impl FnOnce(&Path) -> io::Result<()>) -> i
     let root = path
         .parent()
         .ok_or_else(|| io::Error::other("scratch has no root"))?;
-    let _serial = match lock(&root.join(ROOT_LOCK), FlockArg::LockExclusive) {
+    let _serial = match lock(&root.join(ROOT_LOCK), lock::LockWait::Block) {
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
         result => result?,
     };
@@ -323,7 +323,7 @@ fn retire_claim(
     kept: &mut Kept,
     open_run: OpenRun,
 ) -> io::Result<()> {
-    match lock(&path.join(LOCK), FlockArg::LockExclusiveNonblock) {
+    match lock(&path.join(LOCK), lock::LockWait::Try) {
         Ok(_lock) => match recover(path, boot) {
             Ok(Recovered::Complete) => remove_run(path, open_run),
             Ok(Recovered::Keep(faults)) => {
@@ -467,10 +467,10 @@ mod tests {
         let run = root.join("owned-run");
         std::fs::create_dir(&run).expect("run folder");
         let lock_name = run.join(LOCK);
-        let _owner = lock(&lock_name, FlockArg::LockExclusive).expect("owner lock");
+        let _owner = lock(&lock_name, lock::LockWait::Block).expect("owner lock");
         with_root_lock(&run, |path| {
             std::fs::remove_file(&lock_name)?;
-            match lock(&root.join(ROOT_LOCK), FlockArg::LockExclusiveNonblock) {
+            match lock(&root.join(ROOT_LOCK), lock::LockWait::Try) {
                 Err(why) if why.kind() == io::ErrorKind::WouldBlock => {}
                 _ => panic!("sweep could enter a half-removed run"),
             }
@@ -478,7 +478,7 @@ mod tests {
         })
         .expect("retire run");
         assert!(!run.exists());
-        let _sweeper = lock(&root.join(ROOT_LOCK), FlockArg::LockExclusiveNonblock)
+        let _sweeper = lock(&root.join(ROOT_LOCK), lock::LockWait::Try)
             .expect("sweep can start once retirement ends");
     }
     #[test]

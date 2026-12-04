@@ -60,8 +60,8 @@ impl Default for CacheRetention {
 #[derive(Debug, Clone, PartialEq, Default, Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields, rename_all = "kebab-case")]
 pub struct Builds {
-    /// Machine-wide RAM cache budget. If unset, use one eighth of host RAM, limited by
-    /// the memory reserve and floor and rounded down to whole GiB. Use "0GiB" to disable.
+    /// Machine-wide RAM build budget. A positive value opts into builds on an existing tmpfs.
+    /// If unset or zero, builds stay on disk.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schemars(regex(pattern = crate::build::amount::MEMORY_PATTERN))]
     pub ram_budget: Option<Sourced<String>>,
@@ -112,11 +112,6 @@ pub struct Reserve {
     /// Clear incremental state in idle Cargo profiles when the disk floor would block admission.
     #[serde(default = "default_sweep_all_incremental")]
     pub sweep_all_incremental: Sourced<bool>,
-    /// The share of fastgate's budget that only edit-loop runs, a single test or a name
-    /// filter, may use, so a machine full of suites still starts one test at once: a percentage.
-    #[serde(default = "default_edit_lane")]
-    #[schemars(regex(pattern = crate::build::amount::PERCENT_PATTERN))]
-    pub edit_lane: Sourced<String>,
     /// How long a run may wait before nothing new may pass it: whole numbers with units `h`, `m`,
     /// `s` and `ms`, such as `10m`.
     #[serde(default = "default_starve_after")]
@@ -132,7 +127,6 @@ impl Default for Reserve {
             memory_floor: default_memory_floor(),
             disk_floor: default_disk_floor(),
             sweep_all_incremental: default_sweep_all_incremental(),
-            edit_lane: default_edit_lane(),
             starve_after: default_starve_after(),
         }
     }
@@ -154,18 +148,12 @@ fn default_sweep_all_incremental() -> Sourced<bool> {
     Sourced::default_value(true)
 }
 
-fn default_edit_lane() -> Sourced<String> {
-    Sourced::default_value("15%".to_owned())
-}
-
 fn default_starve_after() -> Sourced<String> {
     Sourced::default_value("10m".to_owned())
 }
 
 /// The top-level keys of [`GlobalFile`].
-pub const GLOBAL_KEYS: &[&str] = &[
-    "defaults", "reserve", "builds", "log", "db", "cache", "pregate",
-];
+pub const GLOBAL_KEYS: &[&str] = &["defaults", "reserve", "builds", "log", "db", "cache"];
 
 /// The sections a global config shares with project files. They are the lowest file layer
 /// under the project's own values.

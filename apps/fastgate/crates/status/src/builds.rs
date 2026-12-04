@@ -27,10 +27,9 @@ pub fn worktrees(roots: BTreeSet<PathBuf>) -> BTreeSet<PathBuf> {
     result
 }
 
-/// The build folders a checkout holds: `target` at its root, under each app, and the parity
-/// harness's own.
+/// The build folders a checkout holds: `target` at its root and under each app.
 pub fn build_folders(root: &Path) -> Vec<PathBuf> {
-    let mut paths = vec![root.join("target"), root.join("tools/parity/target")];
+    let mut paths = vec![root.join("target")];
     if let Ok(apps) = fs::read_dir(root.join("apps")) {
         paths.extend(
             apps.flatten()
