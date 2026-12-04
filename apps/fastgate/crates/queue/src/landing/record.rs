@@ -131,6 +131,13 @@ impl Receipt {
             _ => None,
         }
     }
+
+    /// The most recent pre-launch capacity deferral, while the batch is waiting to retry.
+    pub fn deferral(&self) -> Option<super::Deferral> {
+        matches!(self.postsubmit, PostsubmitState::Retry(_))
+            .then(|| self.batch.as_ref()?.deferral)
+            .flatten()
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -188,7 +195,7 @@ pub(super) enum Transition {
     Finish(Outcome, bool),
     StartPostsubmit(Id),
     Postsubmit(Postsubmit, Option<BatchReport>),
-    PreemptPostsubmit(Postsubmit, BatchReport),
+    RetryPostsubmit(Postsubmit, BatchReport),
 }
 
 impl State {
@@ -230,7 +237,7 @@ impl State {
                     batch,
                 )?));
             }
-            (Self::Finished(receipt), Transition::PreemptPostsubmit(result, batch))
+            (Self::Finished(receipt), Transition::RetryPostsubmit(result, batch))
                 if result.verdict == PostsubmitVerdict::CouldNotRun =>
             {
                 *self = Self::Finished(Box::new(after_postsubmit(

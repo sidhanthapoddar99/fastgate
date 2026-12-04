@@ -6,6 +6,7 @@ use super::super::{
 use super::{
     CheckResult, FailureId, Log, Plan, WORKER, cancelled, fault, io_fault, read, run_fault,
 };
+use crate::commands::land::parity_admission;
 use fastgate_config::{Loaded, RunKind};
 use fastgate_diag::Result;
 use std::collections::BTreeSet;
@@ -57,6 +58,7 @@ pub(super) fn launch(
     command
         .env("FG_LANDING_POSTSUBMIT_DIR", reports)
         .env("FG_LANDING_POSTSUBMIT", "1")
+        .env(parity_admission::ENV, reports)
         .env(fastgate_run::builds::SEED_ENV, "0")
         .args(["gate-queue", "run", "--"])
         .arg(std::env::current_exe().map_err(io_fault)?)
@@ -65,6 +67,9 @@ pub(super) fn launch(
     let status = log.run(&mut command).map_err(io_fault)?.code();
     if preempted(reports, status) {
         return Err(cancelled());
+    }
+    if matches!(status, Some(2 | 3)) && !reports.join("parity-lease.json").exists() {
+        parity_admission::check(reports)?;
     }
     keep_oracle(reports, context)?;
     let lease = read(&reports.join("parity-lease.json"))?;
