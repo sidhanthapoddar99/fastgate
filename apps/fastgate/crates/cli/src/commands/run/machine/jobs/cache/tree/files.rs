@@ -192,6 +192,7 @@ mod tests {
                 },
                 keys: vec![Digest::of(&[millis])],
                 strong: None,
+                speculative: Vec::new(),
             }),
         });
         let credit = group(Vec::from(credits)).unwrap();
