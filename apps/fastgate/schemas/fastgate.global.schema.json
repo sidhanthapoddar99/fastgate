@@ -49,6 +49,14 @@
         "tree": "off"
       }
     },
+    "pregate": {
+      "$ref": "#/$defs/Pregate",
+      "default": {
+        "checkouts": [],
+        "enabled": false
+      },
+      "description": "Opt-in idle pre-gating for this user."
+    },
     "log": {
       "$ref": "#/$defs/LogSection",
       "description": "This machine's log setting for every project. A project's own `[log]` wins over it.",
@@ -239,6 +247,27 @@
         "on"
       ],
       "description": "The native question-tree mode."
+    },
+    "Pregate": {
+      "additionalProperties": false,
+      "description": "The local service's idle pre-gating settings.",
+      "properties": {
+        "checkouts": {
+          "default": [],
+          "description": "The absolute paths of the checkouts the service may watch.",
+          "items": {
+            "pattern": "^/[^\\x00]*$",
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "enabled": {
+          "default": false,
+          "description": "Allow the service to run speculative checks when the queue is idle.",
+          "type": "boolean"
+        }
+      },
+      "type": "object"
     },
     "LogSection": {
       "type": "object",

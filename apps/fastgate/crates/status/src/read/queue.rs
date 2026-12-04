@@ -229,6 +229,7 @@ fn class(c: Class) -> &'static str {
     match c {
         Class::Edit => "edit",
         Class::Suite => "suite",
+        Class::Speculative => "speculative",
     }
 }
 

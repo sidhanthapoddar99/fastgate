@@ -15,6 +15,7 @@ fastgate-observe.workspace = true
 fastgate-process.workspace = true
 fastgate-queue.workspace = true
 fastgate-timings.workspace = true
+rustix.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 

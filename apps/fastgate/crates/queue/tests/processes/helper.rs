@@ -241,6 +241,7 @@ pub fn helper_command(
     let class = match class {
         Class::Edit => "edit",
         Class::Suite => "suite",
+        Class::Speculative => "speculative",
     };
     let exe = std::env::current_exe().expect("this test binary");
     let argv = [exe.into_os_string()]
@@ -354,10 +355,11 @@ pub fn run_helper() {
     let var = |k: &str| std::env::var(k).expect(k);
     let root = PathBuf::from(var("FGQ_ROOT"));
     let run = var("FGQ_RUN");
-    let class = if var("FGQ_CLASS") == "edit" {
-        Class::Edit
-    } else {
-        Class::Suite
+    let class = match var("FGQ_CLASS").as_str() {
+        "edit" => Class::Edit,
+        "suite" => Class::Suite,
+        "speculative" => Class::Speculative,
+        other => panic!("unknown fixture class {other}"),
     };
     let threads: u32 = var("FGQ_THREADS").parse().expect("threads");
     let q = queue(&root);

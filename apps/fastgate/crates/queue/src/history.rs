@@ -249,6 +249,7 @@ impl Store {
         let class = match class {
             Class::Edit => "edit",
             Class::Suite => "suite",
+            Class::Speculative => "speculative",
         };
         self.dir("peaks")
             .join(safe(project))

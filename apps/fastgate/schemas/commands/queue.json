@@ -200,6 +200,8 @@
             "behind-alone",
             "runs-alone",
             "damaged",
+            "speculative-busy",
+            "speculative-retiring",
             "stalled",
             "unprobed",
             "parent-grant",
@@ -242,6 +244,7 @@
         "class": {
           "enum": [
             "edit",
+            "speculative",
             "suite"
           ]
         },
@@ -335,6 +338,7 @@
         "class": {
           "enum": [
             "edit",
+            "speculative",
             "suite"
           ]
         },

@@ -24,6 +24,7 @@ pub fn weight(class: crate::model::Class) -> u32 {
     match class {
         crate::model::Class::Edit => EDIT_WEIGHT,
         crate::model::Class::Suite => SUITE_WEIGHT,
+        crate::model::Class::Speculative => 1,
     }
 }
 

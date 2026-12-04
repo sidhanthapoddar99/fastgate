@@ -3,7 +3,7 @@
 use super::{Home, Loaded, Picked, ProjectId, RunId, work};
 use crate::commands::run::{
     machine::{
-        ordinary_lookup::{Answer, Source, answer},
+        ordinary_lookup::{Answer, Credit, Source, answer},
         tree,
     },
     ordinary_cache::{LANE, keyed_environment, tree_keyed_environment},
@@ -33,6 +33,7 @@ struct TimedNote<'a> {
 pub(in crate::commands) struct TestCredit {
     pub(in crate::commands) outcome: Outcome,
     pub(in crate::commands) tree_recipes: BTreeMap<String, Vec<[u8; 32]>>,
+    pub(in crate::commands) speculative_origins: Vec<String>,
 }
 
 impl TestCredit {
@@ -40,6 +41,7 @@ impl TestCredit {
         Self {
             outcome,
             tree_recipes: BTreeMap::new(),
+            speculative_origins: Vec::new(),
         }
     }
 }
@@ -92,9 +94,15 @@ fn tree_credit(source: &Source<'_, '_>) -> Result<TestCredit, String> {
         });
     }
     let outcome = without_run_paths(tree::batch_outcome(source, &credits)).field("cache", notes);
+    let speculative_origins = credits
+        .iter()
+        .flat_map(Credit::speculative_origins)
+        .map(str::to_owned)
+        .collect();
     Ok(TestCredit {
         outcome,
         tree_recipes,
+        speculative_origins,
     })
 }
 

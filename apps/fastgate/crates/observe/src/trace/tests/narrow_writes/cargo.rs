@@ -4,6 +4,7 @@ use crate::cargo::NAMES;
 use std::fs;
 use std::os::unix::fs::symlink;
 
+mod advisory;
 mod build_lock;
 mod filesystem;
 mod home_witness;
@@ -130,6 +131,21 @@ fn cargo_package_flocks_keep_only_verified_lock_bookkeeping() {
     );
     let log = setup.finish(&events, Some(setup.capture())).unwrap();
     assert!(log.questions().iter().any(|q| q.call == "flock"));
+}
+
+#[test]
+fn cargo_fcntl_locks_stay_as_authenticated_descriptor_questions() {
+    let setup = Setup::new();
+    let path = setup.home.parent().unwrap().join("Cargo.lock");
+    let events = format!(
+        "1 fcntl(4<{path}>, F_SETLKW, {{l_type=F_RDLCK, l_whence=SEEK_SET, l_start=0, l_len=0}}) = 0\n",
+        path = path.display()
+    );
+    let log = setup.finish(&events, Some(setup.capture())).unwrap();
+    let call = &log.questions()[1];
+    assert_eq!(call.base.directory(), path);
+    assert!(call.is_advisory_lock());
+    assert!(log.verified_cargo_call(call.order, call.pid));
 }
 
 #[test]

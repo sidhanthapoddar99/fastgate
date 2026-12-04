@@ -35,6 +35,11 @@ pub struct Machine {
 }
 
 impl Machine {
+    /// The hardware floor for opt-in background work.
+    pub fn supports_speculation(&self) -> bool {
+        self.threads >= 8 && self.memory_total >= 16 << 30
+    }
+
     /// A machine with these numbers, idle and without pressure, for tests and examples.
     pub fn fixed(threads: u32, memory_total: u64, memory_available: u64) -> Self {
         Self {

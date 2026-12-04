@@ -24,7 +24,11 @@ pub(in crate::trace) fn record(
     name: &str,
     args: &[&str],
     result: &str,
+    shared_files: bool,
 ) -> Option<()> {
+    if super::cargo::writable::observe(trace, name, args, result, shared_files)?.is_some() {
+        return Some(());
+    }
     super::directory::record(trace, name, args, result)?;
     let Some(&(name, asks)) = PATH_CALLS.iter().find(|(call, _)| *call == name) else {
         return other(trace, pid, name, args, result);
@@ -83,10 +87,39 @@ fn other(trace: &mut Parsed, pid: u32, name: &str, args: &[&str], result: &str) 
     if name == "ioctl" {
         return ioctl(trace, pid, args, result);
     }
+    if matches!(name, "fcntl" | "fcntl64") {
+        return fcntl(trace, pid, name, args, result);
+    }
     match rules::rule(name) {
         Some(rule) => rule(trace, pid, name, args, result),
         None => calls::record(trace, pid, name, args, result),
     }
+}
+
+fn fcntl(trace: &mut Parsed, pid: u32, name: &str, args: &[&str], result: &str) -> Option<()> {
+    let command = *args.get(1)?;
+    if super::fcntl_lock(command) {
+        let call = Call {
+            pid,
+            name: if name == "fcntl64" {
+                "fcntl64"
+            } else {
+                "fcntl"
+            },
+            args,
+            result,
+            outcome: Outcome::parse(result)?,
+        };
+        call.ask(trace, ON_DESCRIPTOR)?;
+    } else if !matches!(
+        command,
+        "F_GETFD" | "F_GETFL" | "F_SETFD" | "F_SETFL" | "F_DUPFD" | "F_DUPFD_CLOEXEC"
+    ) {
+        trace
+            .faults
+            .insert(Unkeyable::UnsupportedOperation("fcntl command".into()));
+    }
+    Some(())
 }
 
 fn ioctl(trace: &mut Parsed, pid: u32, args: &[&str], result: &str) -> Option<()> {
@@ -142,6 +175,8 @@ impl Call<'_> {
                     "fgetxattr"
                         | "flistxattr"
                         | "flock"
+                        | "fcntl"
+                        | "fcntl64"
                         | "fchmod"
                         | "fchown"
                         | "fchown32"
@@ -204,6 +239,9 @@ impl Call<'_> {
     }
 
     fn flags(&self, asks: Asks) -> Option<String> {
+        if matches!(self.name, "fcntl" | "fcntl64") {
+            return self.args.get(1).map(|command| (*command).to_owned());
+        }
         if self.name == "creat" {
             return Some(CREAT_FLAGS.into());
         }

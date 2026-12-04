@@ -15,6 +15,8 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 mod capacity;
 #[path = "attempt/evidence.rs"]
 mod evidence;
+#[path = "attempt/speculative.rs"]
+mod speculative;
 
 struct Fixture {
     _dir: tempfile::TempDir,

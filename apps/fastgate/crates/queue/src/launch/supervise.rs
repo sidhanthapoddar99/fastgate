@@ -298,7 +298,20 @@ impl Supervisor<'_> {
                 .cancelled(&self.call.registration)
                 .map_err(|d| d.cause)?
         {
-            return Ok(Some(Signal::TERM));
+            let speculative = self
+                .store
+                .read_lease(&self.store.lease_path(&self.call.registration.run))
+                .is_ok_and(|record| {
+                    record.is_some_and(|lease| {
+                        lease.ticket.who.class == crate::model::Class::Speculative
+                            && lease.ticket.registration() == self.call.registration
+                    })
+                });
+            return Ok(Some(if speculative {
+                Signal::KILL
+            } else {
+                Signal::TERM
+            }));
         }
         Ok(None)
     }

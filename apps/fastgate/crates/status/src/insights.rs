@@ -3,6 +3,7 @@
 mod cache;
 mod detect;
 mod source;
+pub mod speculation;
 
 pub use detect::{Insight, UnitKind};
 pub use fastgate_timings::insights::CurrentRun;

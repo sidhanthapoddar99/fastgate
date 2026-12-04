@@ -77,8 +77,10 @@ pub(in crate::commands) fn borrowed(
     if let Some(confirm) = confirm {
         confirm()?;
     }
-    let paths = std::mem::take(&mut observed.cache_paths);
-    let (warnings, _) = settle(&mut observed.finish()?, loaded, repo, &paths)?;
-    result = result.diagnostics(warnings);
+    if !scope.0.is_speculative() {
+        let paths = std::mem::take(&mut observed.cache_paths);
+        let (warnings, _) = settle(&mut observed.finish()?, loaded, repo, &paths)?;
+        result = result.diagnostics(warnings);
+    }
     Ok(result)
 }

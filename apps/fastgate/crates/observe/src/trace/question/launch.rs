@@ -322,7 +322,10 @@ fn verify_access_context(
     questions: &[Question],
     allowed: impl Fn(AccessChange) -> bool,
 ) -> Result<(), Unkeyable> {
-    let last_probe = questions.iter().rev().find(|question| question.is_access());
+    let last_probe = questions
+        .iter()
+        .rev()
+        .find(|question| question.is_access() || question.is_unchanged_cargo_open());
     if last_probe.is_some_and(|probe| {
         events.iter().any(|event| {
             event.order < probe.order

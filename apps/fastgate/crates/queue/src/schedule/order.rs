@@ -17,6 +17,7 @@ use std::collections::BTreeMap;
 /// One waiter's place in the order.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 struct Key {
+    speculative: bool,
     independent: bool,
     /// False for a starved run, so it sorts first.
     fresh: bool,
@@ -48,6 +49,7 @@ pub fn order(
             let (sequence, time, _) = t.arrival();
             let arrival = (sequence, time);
             let key = Key {
+                speculative: t.who.class == Class::Speculative,
                 independent: !super::nested_claim(t),
                 fresh: !starved,
                 starved_at: if starved { arrival } else { (0, 0) },
@@ -71,7 +73,7 @@ pub fn starved(t: &Ticket, now_ms: u64, starve_after_ms: u64) -> bool {
         || now_ms.saturating_sub(t.asked_at_ms),
         |tick| crate::model::boot_ms().saturating_sub(tick),
     );
-    age >= starve_after_ms
+    t.who.class != Class::Speculative && age >= starve_after_ms
 }
 
 /// Each waiter's turn within its project, priority and class.

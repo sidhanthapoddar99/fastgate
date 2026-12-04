@@ -75,6 +75,7 @@ pub(super) struct Credit {
     outcomes: [Outcome; 3],
     elapsed: [Duration; 3],
     binding: String,
+    speculative_origins: Vec<String>,
 }
 
 impl Probe<'_, '_> {
@@ -91,7 +92,7 @@ impl Probe<'_, '_> {
             return None;
         }
         let native_start = Instant::now();
-        let ([lint_row, typecheck_row], timing, coverage) = native_check::credited_batch(
+        let native = native_check::credited_batch(
             self.mode.reference().unwrap_or("all"),
             &inputs.loaded,
             [&lint, &typecheck],
@@ -100,7 +101,7 @@ impl Probe<'_, '_> {
             (&ambient, threads),
         )?;
         let native_time = native_start.elapsed();
-        phases.native(timing, coverage, test_time);
+        phases.native(native.timing, native.coverage, test_time);
         let selection = Instant::now();
         let current = Inputs::load(self.args, self.mode).ok()?;
         let picked = current.tests(self.mode, false).ok()?;
@@ -112,12 +113,18 @@ impl Probe<'_, '_> {
             return None;
         }
         phases.git_selection_ms += millis(selection.elapsed());
+        let [lint_row, typecheck_row] = native.outcomes;
         let samples = draw_samples([&lint_row, &typecheck_row], tests, &test.tree_recipes)?;
         Some((
             Credit {
                 outcomes: [lint_row, typecheck_row, test.outcome],
                 elapsed: [native_time, native_time, test_time],
                 binding,
+                speculative_origins: native
+                    .speculative_origins
+                    .into_iter()
+                    .chain(test.speculative_origins)
+                    .collect(),
             },
             samples,
         ))
@@ -163,6 +170,11 @@ impl Probe<'_, '_> {
         admit_hook: impl FnOnce(&Interrupt) -> Result<Option<Lease>, Failure>,
     ) {
         let inputs = &self.selection.inputs;
+        if !self.interrupt.requested() {
+            for origin in &credit.speculative_origins {
+                fastgate_status::insights::speculation::notify_hit(self.home, self.project, origin);
+            }
+        }
         for (i, ((name, outcome), elapsed)) in ["lint", "typecheck", "run"]
             .into_iter()
             .zip(credit.outcomes)

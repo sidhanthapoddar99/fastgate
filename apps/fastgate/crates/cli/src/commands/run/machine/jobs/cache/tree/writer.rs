@@ -1,6 +1,7 @@
 //! Each launch gets a pending mark. One writer settles all verified leaves of the invocation.
 
 mod files;
+mod pregate;
 mod proof;
 use super::recipe::{self, Prepared};
 use crate::commands::run::machine::jobs::{
@@ -13,6 +14,7 @@ use fastgate_passes::{Checkout, Store};
 use fastgate_reuse::{Attempt, Completed, Disposition, Outcome, PassDetails, Verdict, Writer};
 use fastgate_tree::{Coverage, Digest, Facts};
 use fastgate_walk::{Enrolment, Refusal};
+pub(in crate::commands::run) use pregate::speculative_files;
 use std::{
     collections::BTreeMap,
     path::Path,

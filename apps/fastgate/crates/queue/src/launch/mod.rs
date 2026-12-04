@@ -56,7 +56,7 @@ use std::time::{Duration, Instant};
 /// Why a fallback run is unmeasured and what its process group cannot retain on launcher loss.
 pub const FALLBACK_WARNING: &str = "process-group containment is in use without systemd. A detached process can outlive a killed launcher";
 
-/// A caller that needs to wait for its command to retire after a terminal signal.
+/// A caller that needs to wait for its command to retire after interruption.
 pub struct Interrupt {
     asked: std::sync::Arc<std::sync::atomic::AtomicBool>,
     signals: Vec<signal_hook::SigId>,
@@ -77,15 +77,25 @@ impl Interrupt {
     }
 
     pub fn catch() -> std::io::Result<Self> {
-        let mut flag = Self {
-            asked: Default::default(),
-            signals: Vec::new(),
-        };
+        let mut flag = Self::manual();
         for signal in STOP_SIGNALS {
             let id = signal_hook::flag::register(signal, flag.asked.clone())?;
             flag.signals.push(id);
         }
         Ok(flag)
+    }
+
+    /// Create a request scoped to one operation without changing signal dispositions.
+    pub fn manual() -> Self {
+        Self {
+            asked: Default::default(),
+            signals: Vec::new(),
+        }
+    }
+
+    /// Ask the operation watching this flag to stop and prove its own retirement.
+    pub fn request(&self) {
+        self.asked.store(true, std::sync::atomic::Ordering::Relaxed);
     }
 
     pub fn requested(&self) -> bool {
@@ -127,6 +137,7 @@ pub struct Started {
     registration: Registration,
     /// Whether this run owns its launch record, rather than running inside an enclosing run.
     owns: bool,
+    speculative: bool,
     slice: Option<Slice>,
     ack: PathBuf,
     began: Instant,
@@ -535,6 +546,7 @@ impl Lease {
             store,
             registration,
             owns,
+            speculative: self.is_speculative(),
             slice,
             ack,
             began: Instant::now(),

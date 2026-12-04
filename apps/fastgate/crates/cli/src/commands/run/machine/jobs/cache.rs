@@ -163,7 +163,11 @@ pub(super) fn hit(
     plan: &TargetJob,
     hit: Hit,
 ) -> Result<LeafOutcome, Failure> {
-    report::deliver(driver, work, plan, &hit.credit)
+    let outcome = report::deliver(driver, work, plan, &hit.credit)?;
+    for origin in hit.credit.speculative_origins() {
+        fastgate_status::insights::speculation::notify_hit(driver.home, work.project, origin);
+    }
+    Ok(outcome)
 }
 
 impl Recording {

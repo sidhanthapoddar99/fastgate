@@ -31,7 +31,7 @@ pub(super) enum Made {
     Output,
 }
 
-const REWRITE: &str = "a write to a file the run did not make, outside declared scratch";
+pub(super) const REWRITE: &str = "a write to a file the run did not make, outside declared scratch";
 
 pub(super) fn classify(trace: &mut Parsed, question: &Question) -> Made {
     if !question.outcome.is_ok() {
@@ -72,7 +72,16 @@ fn open(trace: &mut Parsed, question: &Question) -> Made {
     {
         return Made::Question;
     }
-    if !file.is_some_and(|path| made_by_run(trace, &path)) {
+    if !file.is_some_and(|path| {
+        made_by_run(trace, &path)
+            || path == spelled
+                && matches!(question.kernel, Some(Kernel::Path(_)))
+                && trace
+                    .questions
+                    .as_mut()
+                    .and_then(|asked| asked.cargo.as_mut())
+                    .is_some_and(|cargo| cargo.writable_input(question, &path))
+    }) {
         trace
             .faults
             .insert(Unkeyable::UnsupportedOperation(REWRITE.into()));

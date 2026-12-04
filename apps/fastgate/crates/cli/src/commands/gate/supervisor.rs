@@ -42,6 +42,8 @@ pub(super) fn run(
         return work(ctx, args, mode, worker, selection, report);
     }
     report.root = Some(loaded.root.clone());
+    let located = fastgate_home::locate()?;
+    let _foreground = Queue::enter_foreground_if_active(&located.path)?;
     // Lock before any Git selection: a second gate in this checkout is refused before it selects,
     // and the lanes run the selection made under this lock.
     let checkout = run::ordinary_cache::checkout_lock(&repo.git_dir, true)

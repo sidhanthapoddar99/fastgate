@@ -666,6 +666,7 @@ fn a_stalled_pin_leaves_queue_liveness_and_settlement_unproved() {
         store,
         registration,
         owns: true,
+        speculative: false,
         slice: Some(slice.clone()),
         ack: root.path().join("fixture.ack"),
         began: Instant::now(),

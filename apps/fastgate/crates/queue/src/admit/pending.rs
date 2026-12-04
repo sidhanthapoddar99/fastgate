@@ -44,10 +44,12 @@ struct ReclaimPass {
 
 impl Pending {
     fn cgroup_wait(&mut self, cause: &Reason, pass: &mut ReclaimPass) -> Result<(String, bool)> {
-        if !pass.replanned_cgroup && matches!(cause, Reason::Cgroup { .. }) {
+        let may_reclaim =
+            self.ticket.who.class != model::Class::Speculative && !pass.replanned_cgroup;
+        if may_reclaim && matches!(cause, Reason::Cgroup { .. }) {
             self.file.touch()?;
         }
-        let (why, replan) = self.reclaims.describe(cause, !pass.replanned_cgroup);
+        let (why, replan) = self.reclaims.describe(cause, may_reclaim);
         self.last_wait = Some(why.clone());
         pass.replanned_cgroup |= replan;
         Ok((why, replan))
@@ -102,13 +104,22 @@ impl Queue {
 
     pub(super) fn publish(
         &self,
-        req: Request,
+        mut req: Request,
         parent: Option<Registration>,
         waiting_for: WaitFor<'_>,
         outputs: crate::jobs::output::OutputBindings,
     ) -> Result<Pending> {
         let started = Instant::now();
         waiting_for.check(&req.run)?;
+        // A verified child is part of the same speculative tree, never its competitor.
+        if self
+            .parent
+            .as_ref()
+            .is_some_and(|parent| parent.speculative)
+        {
+            req.class = model::Class::Speculative;
+        }
+        let _foreground = self.fence_request(&req, parent.as_ref())?;
         let deadline = waiting_for.mode().deadline();
         if parent.is_none() {
             self.check_child_request(&req)?;
@@ -117,7 +128,16 @@ impl Queue {
             Some(_) => None,
             None => crate::bounded_io::within(deadline, || self.choose_slice(&req.run))?,
         };
+        if req.class == model::Class::Speculative && parent.is_none() && slice.is_none() {
+            return Err(super::speculative::refuse(
+                &req.run,
+                "an owned scope is unavailable",
+            ));
+        }
         let mut own = crate::bounded_io::within(deadline, || self.ticket(req, slice.as_ref()))?;
+        if own.who.class == model::Class::Speculative {
+            own.needs.push(model::SPECULATIVE_GRANT.to_owned());
+        }
         own.parent = parent;
         own.output_bindings = outputs;
         if !own.ask.claims_only() {
@@ -145,7 +165,9 @@ impl Queue {
             }
         }
         let disk_reader = crate::disk::ProbeReader::default();
-        if let Some(policy) = &own.disk {
+        if own.who.class != model::Class::Speculative
+            && let Some(policy) = &own.disk
+        {
             crate::bounded_io::within(deadline, || policy.reclaim(&self.store, &disk_reader));
         }
         let run = own.run.clone();
@@ -255,7 +277,8 @@ impl Queue {
             )
         };
         let mut disk = observe();
-        if let Some(policy) = pending.ticket.disk.as_ref()
+        if pending.ticket.who.class != model::Class::Speculative
+            && let Some(policy) = pending.ticket.disk.as_ref()
             && pending
                 .last_disk_sweep
                 .get()
@@ -390,7 +413,9 @@ impl Queue {
         if replan {
             return Ok(None);
         }
-        let short = if pending.ticket.allocation_parent().is_none() {
+        let short = if pending.ticket.who.class != model::Class::Speculative
+            && pending.ticket.allocation_parent().is_none()
+        {
             cache_shortfall(&reason)
         } else {
             0

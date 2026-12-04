@@ -98,11 +98,16 @@ pub(super) fn snapshot_for(
     source: &Source<'_, '_>,
     target: &str,
     files: &[String],
-) -> Result<[u8; 32], String> {
+) -> Result<([u8; 32], Vec<String>), String> {
     let answers = answers(source, target, files)?
         .into_iter()
         .collect::<Result<Vec<_>, _>>()?;
-    snapshot(answers.iter())
+    let origins = answers
+        .iter()
+        .flat_map(Credit::speculative_origins)
+        .map(str::to_owned)
+        .collect();
+    Ok((snapshot(answers.iter())?, origins))
 }
 
 fn snapshot<'a>(credits: impl IntoIterator<Item = &'a Credit>) -> Result<[u8; 32], String> {
@@ -145,6 +150,7 @@ pub(super) fn group(credits: Vec<Credit>) -> Result<Credit, String> {
         }
         let next: TreeHit = credit.tree.ok_or("a file pass has no tree recipe")?;
         tree.keys.extend(next.keys);
+        tree.speculative.extend(next.speculative);
         // Each hit measures elapsed time from the same batch start.
         tree.validate = tree.validate.max(next.validate);
         // The target uses the least strict proof needed by any of its files.
@@ -186,6 +192,7 @@ mod tests {
                 },
                 keys: vec![Digest::of(&[millis])],
                 strong: None,
+                speculative: Vec::new(),
             }),
         });
         let credit = group(Vec::from(credits)).unwrap();

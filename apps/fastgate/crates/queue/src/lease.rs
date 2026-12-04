@@ -112,6 +112,10 @@ impl Lease {
         self.store.retain_tree(&self.registration())
     }
 
+    pub fn is_speculative(&self) -> bool {
+        self.record.ticket.who.class == model::Class::Speculative
+    }
+
     pub fn threads(&self) -> u32 {
         self.record.grant.threads
     }

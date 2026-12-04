@@ -452,8 +452,7 @@ impl Store {
             let record = self.registered_launch(registration)?;
             let unstarted = match receipt {
                 Some(receipt) => {
-                    record.retired_unstarted_ack(registration) == Some(receipt)
-                        && !self.has_pending_monitor(&registration.run, &record)?
+                    self.settled_unstarted_ack(registration, &record)? == Some(receipt)
                 }
                 None => record.pristine_for(registration),
             };

@@ -28,6 +28,8 @@
 
 `fastgate config show` prints every value set, with the file, line and column it came from. `fastgate config schema` prints the JSON Schema of `fastgate.toml`.
 
+The global `[pregate]` section opts the account into idle pre-gating for a list of absolute checkout paths. See [Idle pre-gating](06_queue-and-status.md#idle-pre-gating) for start, stop and eligibility.
+
 ## Targets
 
 A target is `[target.<name>]`. Its `runner` says how it runs.

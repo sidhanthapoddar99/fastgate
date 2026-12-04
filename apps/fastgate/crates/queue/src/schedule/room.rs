@@ -309,7 +309,7 @@ impl Room {
         let (threads, memory, lane_threads, lane_memory) = self.whole;
         let (threads, memory) = match t.who.class {
             Class::Edit => (threads, memory),
-            Class::Suite => (threads - lane_threads, memory - lane_memory),
+            Class::Suite | Class::Speculative => (threads - lane_threads, memory - lane_memory),
         };
         threads >= i64::from(t.ask.threads_min)
             && memory >= as_i64(t.ask.memory)
@@ -323,7 +323,7 @@ impl Room {
     fn free_for(&self, t: &Ticket, share_lane: bool) -> (i64, i64) {
         match t.who.class {
             Class::Edit => (self.edit_threads(t, share_lane), self.memory),
-            Class::Suite => (
+            Class::Suite | Class::Speculative => (
                 self.threads - self.lane_threads.max(0),
                 self.memory - self.lane_memory.max(0),
             ),
