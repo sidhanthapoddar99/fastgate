@@ -1,4 +1,6 @@
 use super::{LIB, code, fs, project, report};
+use std::path::Path;
+use std::process::Command;
 
 #[test]
 fn a_rust_edit_selecting_every_lint_unit_skips_cargo_graph_discovery() {
@@ -111,5 +113,64 @@ fn rustfmt_reads_target_edition_and_defers_to_its_config() {
             ],
         );
         assert_eq!(code(&out), 0, "{doc:#}");
+    }
+}
+
+#[test]
+fn cargo_fmt_checks_command_modules_from_the_crate_root() {
+    let fixture = tempfile::tempdir().unwrap();
+    let root = fixture.path();
+    let commands = root.join("src/commands");
+    fs::create_dir_all(&commands).unwrap();
+    fs::write(root.join("src/main.rs"), "mod commands;\n\nfn main() {}\n").unwrap();
+    fs::write(
+        root.join("Cargo.toml"),
+        "[package]\nname = 'format-commands'\nversion = '0.0.0'\nedition = '2024'\n[workspace]\n",
+    )
+    .unwrap();
+    fs::write(
+        commands.join("mod.rs"),
+        include_str!("../../../src/commands/mod.rs"),
+    )
+    .unwrap();
+    stub_command_modules(&commands);
+
+    fs::write(commands.join("run.rs"), "pub const SENTINEL:u8=0;\n").unwrap();
+    let cargo_fmt = || {
+        let cargo = Path::new(env!("CARGO"));
+        Command::new(cargo)
+            .current_dir(root)
+            .env("RUSTFMT", cargo.with_file_name("rustfmt"))
+            .args(["fmt", "--check"])
+            .output()
+            .unwrap()
+    };
+    let red = cargo_fmt();
+    assert!(
+        !red.status.success()
+            && String::from_utf8_lossy(&red.stdout).contains("src/commands/run.rs:"),
+        "{red:?}"
+    );
+
+    fs::write(commands.join("run.rs"), "pub const SENTINEL: u8 = 0;\n").unwrap();
+    let green = cargo_fmt();
+    assert!(green.status.success(), "{green:?}");
+}
+
+fn stub_command_modules(target: &Path) {
+    let commands = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/commands");
+    for entry in fs::read_dir(commands).unwrap() {
+        let path = entry.unwrap().path();
+        let filename = path.file_name().unwrap();
+        if filename == "mod.rs" {
+            continue;
+        }
+        if path.extension().is_some_and(|ext| ext == "rs") || path.join("mod.rs").is_file() {
+            fs::write(
+                target.join(filename).with_extension("rs"),
+                "pub const STUB: u8 = 0;\n",
+            )
+            .unwrap();
+        }
     }
 }

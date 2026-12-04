@@ -2,7 +2,7 @@
 
 mod checkout;
 use checkout::checkout_targets;
-pub use checkout::retained_build_dir;
+pub use checkout::{retained_build_dir, retained_cargo_scratch};
 mod files;
 mod owned;
 pub use owned::sweep as sweep_owned;

@@ -243,7 +243,10 @@ fn supervise(
     };
     let interrupt = Interrupt::catch().map_err(io_fault)?;
     let mut samples = None;
-    if reuse == Reuse::On && !ctx.landing && !mode.test_only() && coordinator.queue.launcher.is_none()
+    if reuse == Reuse::On
+        && !ctx.landing
+        && !mode.test_only()
+        && coordinator.queue.launcher.is_none()
     {
         let probe = all_hit::Probe {
             args,

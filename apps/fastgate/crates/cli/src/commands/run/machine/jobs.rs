@@ -651,9 +651,7 @@ impl Driver<'_, '_, '_> {
             request.ask.threads_min = width;
             request.ask.threads_max = width;
         }
-        if !produces
-            && let Some(estimate) = history.as_ref().and_then(WorkloadHistory::estimate)
-        {
+        if !produces && let Some(estimate) = history.as_ref().and_then(WorkloadHistory::estimate) {
             let preferred = estimate.memory.max(256 << 20);
             request.expected_ms = Some(estimate.wall_ms);
             request.ask.memory = request.ask.memory.min(preferred);

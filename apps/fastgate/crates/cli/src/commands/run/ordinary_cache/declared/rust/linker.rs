@@ -64,9 +64,9 @@ impl Inventory<'_> {
         file.read_exact(&mut magic).map_err(|_| unreadable())?;
         file.seek(SeekFrom::Start(0)).map_err(|_| unreadable())?;
         if &magic == b"\x7fELF" {
-            if let Some(path) = executable_interpreter_file(file)
-                .map_err(|_| refusal("the configured Cargo linker has an unreadable ELF interpreter"))?
-            {
+            if let Some(path) = executable_interpreter_file(file).map_err(|_| {
+                refusal("the configured Cargo linker has an unreadable ELF interpreter")
+            })? {
                 self.program(&path, depth + 1)?;
             }
             return Ok(());
@@ -130,7 +130,10 @@ impl Inventory<'_> {
 
     fn record(&mut self, binding: Binding, kind: InputKind) -> Result<(), Unkeyable> {
         let path = &binding.requested;
-        let key = (path.strip_prefix(self.root).unwrap_or(path).to_owned(), kind);
+        let key = (
+            path.strip_prefix(self.root).unwrap_or(path).to_owned(),
+            kind,
+        );
         let prior = self.prior.iter().find(|item| item.key() == (&key.0, kind));
         let stamp = recheck_input(self.root, path.clone(), kind, prior)
             .map_err(|_| refusal("a configured Cargo linker input could not be fingerprinted"))?
@@ -145,8 +148,13 @@ impl Inventory<'_> {
     }
 
     fn check_budget(&self, depth: usize) -> Result<(), Unkeyable> {
-        if depth > MAX_DEPTH || self.stamps.len() >= MAX_INPUTS || probe::remaining(self.until).is_err() {
-            return Err(refusal("the Cargo linker input inventory exceeded its limit"));
+        if depth > MAX_DEPTH
+            || self.stamps.len() >= MAX_INPUTS
+            || probe::remaining(self.until).is_err()
+        {
+            return Err(refusal(
+                "the Cargo linker input inventory exceeded its limit",
+            ));
         }
         Ok(())
     }
@@ -172,7 +180,9 @@ fn resolve(name: &str, search: &[PathBuf]) -> Result<PathBuf, Unkeyable> {
             Err(_) => return Err(unreadable()),
         }
     }
-    Err(refusal("a Cargo linker program could not be resolved on the target PATH"))
+    Err(refusal(
+        "a Cargo linker program could not be resolved on the target PATH",
+    ))
 }
 
 fn can_execute(path: &Path) -> bool {
@@ -235,7 +245,10 @@ impl Binding {
         )
         .map_err(|_| refusal("a configured Cargo linker input could not be opened"))?;
         let file = File::from(fd);
-        if !file.metadata().is_ok_and(|meta| revision(&meta) == revision(&self.meta)) {
+        if !file
+            .metadata()
+            .is_ok_and(|meta| revision(&meta) == revision(&self.meta))
+        {
             return Err(unreadable());
         }
         Ok(file)

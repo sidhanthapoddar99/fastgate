@@ -13,12 +13,16 @@ use crate::commands::native_check::{
 use crate::frame::spec::{Failure, Outcome};
 use fastgate_config::Loaded;
 use fastgate_git::Repo;
-use fastgate_lint::{Control, Mode, ReportBudget, UnitResult};
+use fastgate_lint::{Control, Job, Mode, ReportBudget, Tool, UnitResult};
 use fastgate_process::process::{
     capture::{CompilerCpu, Session},
     owned::WorkPhase,
 };
 use fastgate_queue::Lease;
+use std::{
+    collections::BTreeSet,
+    path::{Path, PathBuf},
+};
 
 const NATIVE_BYTES: usize = 8 * 1024 * 1024;
 const NATIVE_FINDINGS: usize = 20_000;
@@ -168,7 +172,12 @@ pub(in crate::commands::native_check) fn check(
         },
         ..recipe_ctx
     };
-    let scan_start = observed.receipts.start_scan(&loaded.root, threads).err();
+    let scan_start = observed
+        .receipts
+        .start_scan(&loaded.root, threads, || {
+            cargo_test_scratch(&loaded.root, repo, pick, &jobs)
+        })
+        .err();
     let mut cache = cache::Cache::new(
         loaded,
         observed,
@@ -227,6 +236,36 @@ pub(in crate::commands::native_check) fn check(
             }))
             .diagnostics(compiler.iter().flat_map(|loan| loan.take_warnings()));
     Ok(checked)
+}
+
+fn cargo_test_scratch(
+    root: &Path,
+    repo: &Repo,
+    pick: &Pick,
+    jobs: &[Job<'_>],
+) -> BTreeSet<PathBuf> {
+    let mut candidates: BTreeSet<_> = jobs
+        .iter()
+        .filter(|job| matches!(job.unit.tool, Tool::Rustfmt | Tool::Clippy))
+        .map(|job| job.unit.cwd(root).join("target/tmp"))
+        .collect();
+    if !candidates.is_empty() {
+        let retained = fastgate_queue::builds::sweep::retained_cargo_scratch(&repo.top);
+        candidates.extend(retained.unwrap_or_default());
+    }
+    candidates
+        .into_iter()
+        .filter(|path| {
+            let Some(relative) = path.strip_prefix(root).ok().and_then(Path::to_str) else {
+                return false;
+            };
+            !pick
+                .tracked
+                .iter()
+                .any(|tracked| Path::new(tracked).starts_with(relative))
+                && repo.ignores(relative).ok() == Some(true)
+        })
+        .collect()
 }
 
 fn merge_shared(

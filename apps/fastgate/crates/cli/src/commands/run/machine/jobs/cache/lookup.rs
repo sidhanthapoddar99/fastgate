@@ -107,17 +107,15 @@ impl Credit {
         &fastgate_tree::Lane,
     )> {
         let tree = self.tree.as_ref()?;
-        Some((
-            &self.target,
-            &tree.recipes,
-            tree.validate,
-            &tree.lane,
-        ))
+        Some((&self.target, &tree.recipes, tree.validate, &tree.lane))
     }
 
     pub(in crate::commands::run) fn cross_checkout_credits(&self) -> usize {
-        self.tree.iter().flat_map(|tree| &tree.recipes)
-            .filter(|recipe| recipe.cross_key.is_some()).count()
+        self.tree
+            .iter()
+            .flat_map(|tree| &tree.recipes)
+            .filter(|recipe| recipe.cross_key.is_some())
+            .count()
     }
 
     pub(in crate::commands::run) fn speculative_origins(&self) -> impl Iterator<Item = &str> {

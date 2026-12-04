@@ -36,7 +36,10 @@ fn a_large_file_batch_leaves_sampling_to_the_admitted_worker() {
             .collect(),
         ..Samples::default()
     };
-    assert_eq!(lane_args(Lane::Suite, "binding".into(), Some(&gate)).len(), 2);
+    assert_eq!(
+        lane_args(Lane::Suite, "binding".into(), Some(&gate)).len(),
+        2
+    );
     let edit = lane_args(Lane::Edit, "binding".into(), Some(&gate));
     assert_eq!(edit.len(), 3);
     let edit: Samples = serde_json::from_str(&edit[2]).unwrap();

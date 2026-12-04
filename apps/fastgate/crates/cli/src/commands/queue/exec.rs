@@ -120,13 +120,20 @@ pub fn run(ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
     let declared = request::request(&project, m)?;
     let mut request = declared.clone();
     let requested = Requested::from(&request.ask);
-    let argv: Vec<OsString> = m.get_many::<OsString>("command").into_iter().flatten().cloned().collect();
+    let argv: Vec<OsString> = m
+        .get_many::<OsString>("command")
+        .into_iter()
+        .flatten()
+        .cloned()
+        .collect();
     let mode = m
         .get_one::<Mode>("estimate-mode")
         .copied()
         .unwrap_or_else(|| Mode::without_protocol(&argv, &request.run));
     let key = m.get_one::<String>("estimate");
-    let sizing = key.map(|key| Sizing::load(&queue, &mut request, key, mode)).transpose()?;
+    let sizing = key
+        .map(|key| Sizing::load(&queue, &mut request, key, mode))
+        .transpose()?;
     let cwd = std::env::current_dir().map_err(|error| {
         Diagnostic::error(
             &code::COMMAND_NOT_RUN,
@@ -147,12 +154,20 @@ pub fn run(ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
             format!("could not watch for a foreground interrupt: {error}"),
         )
     })?;
-    let runner = Runner { ctx, queue: &queue, argv: &argv, interrupt: &interrupt, wait, memory_wait };
+    let runner = Runner {
+        ctx,
+        queue: &queue,
+        argv: &argv,
+        interrupt: &interrupt,
+        wait,
+        memory_wait,
+    };
     let mut attempt = runner.start(request, sizing.as_ref(), mode.automatic())?;
     let mut retry_memory = settle_estimate(&attempt, sizing.as_ref(), &mut warnings, &interrupt);
     let mut retried = false;
     if let (Some(_), Some(key)) = (retry_memory, key)
-        && mode.automatic() && !interrupt.requested()
+        && mode.automatic()
+        && !interrupt.requested()
     {
         attempt.release()?;
         let mut request = declared;
@@ -164,13 +179,21 @@ pub fn run(ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
     }
     attempt.relay()?;
     let interrupted = interrupt.requested();
-    let Attempt { lease, finished, output, .. } = attempt;
+    let Attempt {
+        lease,
+        finished,
+        output,
+        ..
+    } = attempt;
     let mut finished = match finished {
-        Err(fault) if interrupted => return Ok(interrupted_outcome(lease.run(), warnings, fault, output)),
+        Err(fault) if interrupted => {
+            return Ok(interrupted_outcome(lease.run(), warnings, fault, output));
+        }
         result => result?,
     };
     if let Some(finished) = &mut finished
-        && retry_memory.is_some() && !matches!(finished.ended, Ended::Retired(_))
+        && retry_memory.is_some()
+        && !matches!(finished.ended, Ended::Retired(_))
     {
         finished.ended = Ended::Retired("the run reached its learned hard memory cap".into());
     }
@@ -243,7 +266,10 @@ fn interrupted_outcome(
     fault: Failure,
     output: Option<PathBuf>,
 ) -> Outcome {
-    let mut report = Outcome::new().exit(Exit::Interrupted).diagnostics(warnings).diagnostics(fault.0);
+    let mut report = Outcome::new()
+        .exit(Exit::Interrupted)
+        .diagnostics(warnings)
+        .diagnostics(fault.0);
     let mut stopped = Diagnostic::error(&code::CANCELLED, format!("run {run} was interrupted"));
     if let Some(path) = output {
         stopped = stopped.note(format!("captured output is in {}", path.display()));

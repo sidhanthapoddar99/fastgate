@@ -27,11 +27,7 @@ pub(in crate::commands) fn gate_request(
 ) -> Result<Request, Failure> {
     let work = work(loaded, project, picked, run);
     let (mut request, _) = machine::request(queue, &work, None, None, warnings)?;
-    let Admission {
-        lane,
-        cap,
-        landing,
-    } = admission;
+    let Admission { lane, cap, landing } = admission;
     request.class = lane.class();
     request.target = lane.target().into();
     request.checkout_cap = request.checkout_cap.strictest(cap);
@@ -304,7 +300,7 @@ mod tests {
                         ..Cap::default()
                     },
                     landing,
-                    },
+                },
                 &mut Vec::new(),
             )
             .unwrap();
@@ -317,5 +313,4 @@ mod tests {
             }
         }
     }
-
 }

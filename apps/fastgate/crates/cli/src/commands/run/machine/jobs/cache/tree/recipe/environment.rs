@@ -101,7 +101,11 @@ mod tests {
     #[test]
     fn path_binding_distinguishes_unset_empty_and_a_portable_checkout_path() {
         let lookup = |root: &str, path: &str| {
-            binding(&[("PATH".into(), path.into())].into(), Path::new(root), false)
+            binding(
+                &[("PATH".into(), path.into())].into(),
+                Path::new(root),
+                false,
+            )
         };
         assert_eq!(
             lookup("/one", "/bin:/one/bin:"),

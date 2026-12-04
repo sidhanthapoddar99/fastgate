@@ -156,7 +156,7 @@ fn single_job<'a>(pick: &'a pick::Pick, loaded: &'a Loaded) -> Option<fastgate_l
 
 fn warm_window(root: &std::path::Path) -> Option<FileReceipts> {
     let receipts = FileReceipts::default();
-    receipts.start_scan(root, 1).ok()?;
+    receipts.start_scan(root, 1, Default::default).ok()?;
     receipts.legacy_can_reuse().then_some(receipts)
 }
 

@@ -1,7 +1,10 @@
 //! Inputs that affect a Clippy verdict independently of the Rust files it checked.
 
 use super::{CONFIG, LIB, configure_project, git, report};
-use crate::common::{LIGHT_JOBS, Sample, code, fx_shadow, warm::until_hit};
+use crate::common::{
+    LIGHT_JOBS, Sample, code, fx_shadow,
+    warm::{settle_input, settle_inputs, until_hit},
+};
 use serde_json::Value;
 use std::{fs, path::Path};
 
@@ -79,6 +82,67 @@ fn requires_fresh_failure(sample: &Sample, finding: &str) {
     let doc = recorded_report(sample, FULL_GATE, 1);
     assert_lint_failure(&doc, finding);
     clippy_decision(&doc, "miss");
+}
+
+#[test]
+fn an_unsearchable_cargo_test_output_does_not_refuse_the_gate_scan() {
+    let sample = project();
+    let root = sample.dir.path();
+    ignore(root, "target/");
+    commit(root);
+    let retained = |hex: &str| {
+        root.join("target")
+            .join(format!("fastgate-build-{}", hex.repeat(64)))
+    };
+    let tagged = retained("a");
+    fs::create_dir_all(&tagged).unwrap();
+    fs::write(
+        tagged.join("CACHEDIR.TAG"),
+        "Signature: 8a477f597d28d172789f06886806bc55\n# This file is a cache directory tag created by fastgate.\n",
+    )
+    .unwrap();
+    for (path, refused) in [
+        (tagged.join("tmp/old-test/worktree/sub"), false),
+        (root.join("target/tmp/old-test/worktree/sub"), false),
+        (retained("b").join("tmp/old-test/worktree/sub"), true),
+        (root.join("source/blocked-directory"), true),
+    ] {
+        let Some(doc) = gate_with_closed_directory(&sample, &path) else {
+            return;
+        };
+        assert_eq!(
+            doc.to_string().contains("scan refused: permission denied"),
+            refused,
+            "{}: {doc:#}",
+            path.display()
+        );
+        let check = &doc["rungs"][1]["details"]["cache"];
+        assert_eq!(check.to_string().contains("same gate invocation"), !refused);
+    }
+}
+
+fn gate_with_closed_directory(sample: &Sample, path: &Path) -> Option<Value> {
+    use std::os::unix::fs::PermissionsExt;
+
+    fs::create_dir_all(path).unwrap();
+    let directory = fs::File::open(path).unwrap();
+    let original = directory.metadata().unwrap().permissions();
+    settle_inputs(sample, &[]);
+    directory
+        .set_permissions(fs::Permissions::from_mode(0o000))
+        .unwrap();
+    if fs::read_dir(path).is_ok() {
+        // This user can read directories despite the mode bits.
+        directory.set_permissions(original).unwrap();
+        return None;
+    }
+    // Restore the directory before checking the result so the fixture can always retire.
+    let outcome = std::panic::catch_unwind(|| {
+        settle_input(&directory, path);
+        report(sample, BYPASS_GATE, 0)
+    });
+    directory.set_permissions(original).unwrap();
+    Some(outcome.unwrap_or_else(|why| std::panic::resume_unwind(why)))
 }
 
 #[test]

@@ -1,8 +1,8 @@
 //! The tracked inventory and a compact, authenticated subset for a command target.
 
+use crate::commands::worktree_cache::Sampled;
 use fastgate_config::{Loaded, RunKind};
 use fastgate_run::command::per_file::{self, Plan};
-use crate::commands::worktree_cache::Sampled;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{self, Write};
@@ -43,10 +43,7 @@ impl Assignment {
     pub(super) fn plan(&self, files: Vec<String>) -> Result<Plan, String> {
         if self.inventory != fingerprint(&files)?
             || !valid_indexes(self.credited.iter().copied(), files.len())
-            || !valid_indexes(
-                self.sampled.iter().map(|&(index, _)| index),
-                files.len(),
-            )
+            || !valid_indexes(self.sampled.iter().map(|&(index, _)| index), files.len())
             || self.credited.len() == files.len()
             || self
                 .sampled
@@ -64,7 +61,8 @@ impl Assignment {
     }
 
     pub(super) fn sampled(&self, file: usize) -> Option<Sampled> {
-        self.sampled.binary_search_by_key(&file, |&(index, _)| index)
+        self.sampled
+            .binary_search_by_key(&file, |&(index, _)| index)
             .ok()
             .map(|index| self.sampled[index].1)
     }

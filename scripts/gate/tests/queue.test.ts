@@ -455,3 +455,39 @@ test("Cargo worktree trim keeps warm units and refuses active or unproved roots"
     await rm(checkout, { recursive: true, force: true });
   }
 });
+
+test("the linker resolves a mise Wild shim before giving it the name ld", async () => {
+  const result = await bash(`
+    fixture=$(mktemp -d "$PWD/logs/wild-shim.XXXXXXXX")
+    trap 'rm -rf -- "$fixture"' EXIT
+    mkdir "$fixture/bin" "$fixture/installed"
+    linker="$PWD/apps/fastgate/.cargo/linker.sh"
+    export FG_WILD_ROOT="$PWD" FG_WILD_FIXTURE="$fixture" PATH="$fixture/bin:/usr/bin:/bin"
+    cat > "$fixture/bin/mise" <<'SH'
+#!/usr/bin/env bash
+[[ \${0##*/} == mise && $# == 4 && $1 == --cd && $2 -ef $FG_WILD_ROOT && $3 == which && $4 == wild ]] || exit 9
+printf '%s\\n' "$FG_WILD_FIXTURE/installed/wild"
+SH
+    cat > "$fixture/bin/cc" <<'SH'
+#!/usr/bin/env bash
+case $1 in
+  -B*) search=\${1#-B}; shift; exec "\${search}ld" "$@" ;;
+  -Wl,--strip-debug) printf '%s\\n' 'system driver' ;;
+  *) exit 9 ;;
+esac
+SH
+    cat > "$fixture/installed/wild" <<'SH'
+#!/usr/bin/env bash
+[[ $# == 2 && $1 == -Wl,--no-update-in-place && $2 == input.o ]] || exit 9
+printf '%s\\n' 'Wild linker'
+SH
+    chmod +x "$fixture/bin/mise" "$fixture/bin/cc" "$fixture/installed/wild"
+    ln -s mise "$fixture/bin/wild"
+    cd "$fixture"
+    "$linker" input.o
+    PATH="$fixture/installed:$PATH" "$linker" input.o
+    "$linker" -Wl,--strip-debug input.o
+  `);
+  expect(result.code, result.stderr).toBe(0);
+  expect(result.stdout).toBe("Wild linker\nWild linker\nsystem driver\n");
+});
