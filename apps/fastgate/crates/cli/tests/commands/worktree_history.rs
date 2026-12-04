@@ -76,21 +76,25 @@ fn status_reports_an_unrun_target_without_creating_a_home() {
 fn a_run_refused_by_the_coordinator_cannot_add_a_pass_to_status() {
     let sample = crate::queue::sample();
     let settings = [crate::common::LIGHT_JOBS];
+    // Give the passing target the sole project slot before the later ticket becomes runnable.
     fs::write(
         sample.dir.path().join("fastgate.toml"),
         r#"
+[share]
+cpu = "1"
+
 [target.t]
 runner = "command"
 command = ["true"]
 
-[target.missing]
+[target.zz-missing]
 runner = "command"
 junit = true
 command = ["true"]
 "#,
     )
     .unwrap();
-    let (run, output) = sample.json_env(&["run", "t", "missing", "--no-fail-fast"], &settings);
+    let (run, output) = sample.json_env(&["run", "t", "zz-missing", "--no-fail-fast"], &settings);
     assert_eq!(code(&output), 3, "{run}");
     assert!(
         run["targets"]
