@@ -82,6 +82,17 @@ impl SliceOwnership {
             && property(output, "ControlGroupId").and_then(|id| id.parse().ok()) == Some(*inode)
     }
 
+    fn inactive_created_record(&self, output: &str) -> bool {
+        let Self::Created { claim } = self else {
+            return false;
+        };
+        property(output, "Description") == Some(claim)
+            && property(output, "LoadState") == Some("loaded")
+            && property(output, "ActiveState") == Some("inactive")
+            && property(output, "Job") == Some("")
+            && property(output, "ControlGroup") == Some("")
+    }
+
     pub(crate) fn pin(&self, dir: &Path) -> Result<OwnedFd, String> {
         self.pin_if_present(dir)
             .map_err(|e| e.to_string())?
@@ -270,7 +281,9 @@ impl Slice {
             fields.extend(["LoadState", "ActiveState", "Job"]);
             loop {
                 let output = super::oom::properties(&self.name, &fields)?;
-                if inactive_without_job(&output) && super::missing(&self.dir) {
+                if (inactive_without_job(&output) || owned.inactive_created_record(&output))
+                    && super::missing(&self.dir)
+                {
                     return Ok(None);
                 }
                 if property(&output, "Description") != Some(claim) {
@@ -350,6 +363,17 @@ impl Slice {
         self.stop_with(owned, now, retire::pinned)
     }
 
+    /// Read-only evidence that this confirmed creation has already retired.
+    pub(crate) fn created_gone(&self, owned: &SliceOwnership, ack: &str) -> bool {
+        if !matches!(owned, SliceOwnership::Created { claim } if *claim == description(ack)) {
+            return false;
+        }
+        self.retirement_properties().is_ok_and(|output| {
+            (inactive_without_job(&output) || owned.inactive_created_record(&output))
+                && self.cgroup_missing().is_ok_and(|missing| missing)
+        })
+    }
+
     #[cfg(test)]
     pub(crate) fn stop_owned_after_pin(
         &self,
@@ -373,12 +397,17 @@ impl Slice {
         }
         let deadline = client::deadline();
         crate::bounded_io::within(Some(deadline), || {
-            let mut fields = CREATED_PROPERTIES.to_vec();
-            fields.extend(["LoadState", "ActiveState", "Job"]);
-            let output = super::oom::properties(&self.name, &fields)
+            let output = self
+                .retirement_properties()
                 .map_err(|why| RetirementError::new(RetirementStage::ManagerQuery, why))?;
             self.stop_from(owned, &output, deadline, now, retire)
         })
+    }
+
+    fn retirement_properties(&self) -> Result<String, String> {
+        let mut fields = CREATED_PROPERTIES.to_vec();
+        fields.extend(["LoadState", "ActiveState", "Job"]);
+        super::oom::properties(&self.name, &fields)
     }
 
     fn stop_from(
@@ -407,7 +436,9 @@ impl Slice {
             };
         }
         // A failed descendant can make systemd keep the stopped slice and its last IDs.
-        if owned.inactive_owned_record(output) && self.cgroup_missing()? {
+        if (owned.inactive_owned_record(output) || owned.inactive_created_record(output))
+            && self.cgroup_missing()?
+        {
             return Ok(());
         }
         let (SliceOwnership::Owned { invocation, .. }, group) = self.pin_for_stop(owned, output)?

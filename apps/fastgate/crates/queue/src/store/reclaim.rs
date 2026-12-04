@@ -8,6 +8,7 @@ use super::entries::{is_json, remove};
 use super::{Admission, LaunchRecord, Store, io};
 use crate::model::{Registration, RunId, now_ms};
 use crate::scope::{Slice, SliceOwnership};
+use fastgate_diag::{Diagnostic, codes::queue as code};
 use fastgate_process::process::scope::name;
 use rustix::fs::{AtFlags, Mode, OFlags};
 use serde::{Deserialize, Serialize};
@@ -22,7 +23,7 @@ const RETIRED_KEEP_MS: u64 = 7 * 24 * 3_600_000;
 const LEFTOVER_KEEP_MS: u64 = 3_600_000;
 
 /// A slice to stop, `cleanup/<slice>.json`.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 struct Pending {
     slice: String,
     dir: PathBuf,
@@ -33,7 +34,7 @@ struct Pending {
 
 /// Pre-submission claims use a sidecar that a format-1 cleaner leaves alone. The
 /// ordinary launch record remains readable and can be reclaimed by either version.
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
 struct MonitorClaim {
     registration: Registration,
     pending: Pending,
@@ -296,12 +297,14 @@ impl Store {
         })
     }
 
-    /// Stops the slices dead runs left, without waiting for systemd, and prunes old files once an
-    /// hour. Never under the admission lock. One process cleans at a time, holding the lock of the
-    /// `pruned` stamp; another that finds it held does nothing, because the holder is at it. Each
-    /// sweep does a bounded amount of work, and what it leaves waits for the next.
+    /// Stops the slices dead runs left and prunes old files once an hour. The bounded sweep is
+    /// serialized by the `pruned` stamp outside admission. Invocation recovery has its own
+    /// admission transaction, so it can see a crash that happened after another sweep began.
     pub fn cleanup(&self) {
         let Some(stamp) = self.cleaner() else {
+            if let Some(ledger) = self.jobs() {
+                ledger.recover_closed();
+            }
             return;
         };
         let Some(mut state) = CleanState::read(stamp.file()) else {
@@ -398,8 +401,76 @@ impl Store {
             }
         }
         if impossible || self.monitor_retired(path, registration, pending) {
-            self.finish_monitor_cleanup(path, registration, ack);
+            self.finish_monitor_cleanup(path, registration, ack, None);
         }
+    }
+
+    /// Settles a cancelled launch when its starter has left and its exact charge can be retired.
+    /// Manager calls run outside the admission lock.
+    pub(crate) fn recover_cancelled_start(
+        &self,
+        registration: &Registration,
+    ) -> fastgate_diag::Result<()> {
+        let path = self.lease_path(&registration.run);
+        let same_lease = || {
+            self.read_lease(&path).map(|lease| {
+                lease.is_some_and(|lease| lease.ticket.registration() == *registration)
+            })
+        };
+        let record = {
+            let _admission = self.admission()?;
+            if super::liveness(&path) != super::Liveness::Dead
+                || !same_lease()?
+                || !self.cancelled(registration)?
+            {
+                return Ok(());
+            }
+            self.registered_launch(registration)?
+        };
+        if record.awaiting_attachment()
+            && let Some(ack) = record.ack.as_deref()
+            && valid_monitor_ack(&registration.run, ack)
+        {
+            let monitor = self.monitor_claim_path(ack);
+            if let Some(claim) = self.confirmed_create_gone(&monitor, registration, ack) {
+                // This observation sends no manager command and leaves the monitor untouched
+                // until it can recheck the exact registration under the admission lock.
+                self.finish_monitor_cleanup(&monitor, registration, ack, Some(&claim));
+            } else if let Some(_cleaner) = self.cleaner() {
+                self.cleanup_monitor(&monitor, registration);
+            }
+        }
+        let admission = self.admission()?;
+        if !same_lease()? {
+            return Ok(());
+        }
+        match self.lease_liveness(&path) {
+            super::Liveness::Dead => self.reclaim(&admission, std::slice::from_ref(&path)),
+            super::Liveness::Gone => Ok(()),
+            _ => Err(Box::new(Diagnostic::error(
+                &code::SIGNAL_FAILED,
+                format!(
+                    "run {} is marked cancelled before launch and its lease remains charged until retirement is proved",
+                    registration.run
+                ),
+            ))),
+        }
+    }
+
+    fn confirmed_create_gone(
+        &self,
+        path: &Path,
+        registration: &Registration,
+        ack: &str,
+    ) -> Option<MonitorClaim> {
+        let claim = read_monitor(path).ok()??;
+        let pending = &claim.pending;
+        (claim.registration == *registration
+            && pending.dir.starts_with(crate::machine::CGROUP_ROOT)
+            && Slice::from_dir(&pending.dir)
+                .filter(|slice| slice.name == pending.slice)
+                .is_some_and(|slice| slice.created_gone(&pending.ownership, ack)))
+        .then_some(claim)
     }
 
     fn monitor_retired(&self, path: &Path, registration: &Registration, pending: &Pending) -> bool {
@@ -457,10 +528,21 @@ impl Store {
         self.launch_for_ack(registration, ack).map(Some)
     }
 
-    fn finish_monitor_cleanup(&self, path: &Path, registration: &Registration, ack: &str) {
+    fn finish_monitor_cleanup(
+        &self,
+        path: &Path,
+        registration: &Registration,
+        ack: &str,
+        expected: Option<&MonitorClaim>,
+    ) {
         let Ok(a) = self.admission() else {
             return;
         };
+        if let Some(expected) = expected
+            && !read_monitor(path).is_ok_and(|claim| claim.as_ref() == Some(expected))
+        {
+            return;
+        }
         match self.unlocked_monitor(registration, ack) {
             Ok(Some(record)) if record.supervisor.is_none() && record.group.is_none() => {
                 let _ = self.finish_unstarted(&a, registration, ack);
