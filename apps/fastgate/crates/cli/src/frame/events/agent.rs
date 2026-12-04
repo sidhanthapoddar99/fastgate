@@ -176,6 +176,16 @@ pub(super) fn failure_block(f: &Failure) -> Vec<String> {
     lines
 }
 
+/// A failure as the run's log keeps it: its block, then the runner's log, which holds the whole
+/// output from when the case ended.
+pub(super) fn logged_failure(f: &Failure) -> Vec<String> {
+    let mut lines = failure_block(f);
+    if !f.log.is_empty() {
+        lines.push(format!("  log: {}", f.log));
+    }
+    lines
+}
+
 /// A failure in one line: its case, where it failed and its first cause.
 pub(super) fn headline(f: &Failure) -> String {
     let mut line = f.case.clone();

@@ -1,12 +1,13 @@
 //! Where a narrow question starts when the stream leaves room for doubt: a removed directory,
 //! a name that really ends in ` (deleted)`, a working directory move read out of stream order,
-//! and the `/dev` links into a process's own descriptors.
+//! and the `/dev` links into a process's own descriptors. Also the device number each `/dev` open
+//! received.
 //!
 //! strace 7.0 prints a descriptor whose file has no name left as `5</d/w>(deleted)`, and one
 //! whose real name ends in ` (deleted)` as `5</d/w (deleted)>`. It prints the working
 //! directory of `AT_FDCWD` as the kernel names it, which is `</d/w (deleted)>` for both.
 
-use super::narrow::{asked, refusal, unsupported};
+use super::narrow::{asked, log, refusal, unsupported};
 use super::*;
 
 #[test]
@@ -224,4 +225,24 @@ fn reopening_a_named_fifo_stays_a_path_question() {
     assert_eq!(questions.len(), 2, "{questions:?}");
     assert_eq!(questions[1].act, Act::Open);
     assert_eq!(questions[1].path, Path::new("/p/control.fifo"));
+}
+
+#[test]
+fn an_open_in_the_device_directory_keeps_the_device_number_it_received() {
+    let log = log(concat!(
+        "1 openat(AT_FDCWD</p>, \"/dev/null\", O_WRONLY|O_CREAT|O_TRUNC, 0666) = 3</dev/null<char 1:3>>\n",
+        "1 openat(AT_FDCWD</dev>, \"stdin\", O_RDONLY) = 4</dev/null<char 1:3>>\n",
+        "1 openat(AT_FDCWD</p>, \"/dev/urandom\", O_RDONLY|O_CLOEXEC) = 5</dev/urandom<char 1:9>>\n",
+        "1 openat(AT_FDCWD</p>, \"/dev/zero\", O_RDONLY) = 6</dev/zero<char 1:5>>\n",
+        "1 openat(AT_FDCWD</p>, \"/dev/zero\", O_RDONLY) = 7</dev/zero>\n",
+        "1 openat(AT_FDCWD</p>, \"/dev/loop0\", O_RDONLY) = 8</dev/loop0<block 7:0>>\n",
+    ));
+    assert_eq!(log.opened_device(Path::new("/dev/null")), Some((1, 3)));
+    assert_eq!(log.opened_device(Path::new("/dev/urandom")), Some((1, 9)));
+    // A name with an open that received no character device keeps no number.
+    assert_eq!(log.opened_device(Path::new("/dev/zero")), None);
+    assert_eq!(log.opened_device(Path::new("/dev/loop0")), None);
+    let sent = serde_json::to_vec(&log).unwrap();
+    let received: QuestionLog = serde_json::from_slice(&sent).unwrap();
+    assert_eq!(received.opened_device(Path::new("/dev/null")), Some((1, 3)));
 }

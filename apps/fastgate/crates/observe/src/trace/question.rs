@@ -4,6 +4,8 @@
 mod cargo;
 mod cwd;
 mod decode;
+mod devices;
+pub use devices::OpenedDevices;
 mod directory;
 mod launch;
 pub(super) use launch::startup_boundary;
@@ -52,6 +54,8 @@ pub struct QuestionLog {
     scratch_evidence: Option<Box<scratch::Evidence>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     directory_anchors: Option<Box<directory::Orders>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    opened_devices: Option<Box<OpenedDevices>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -201,6 +205,7 @@ impl QuestionLog {
             launch_events: Vec::new(),
             scratch_evidence: None,
             directory_anchors: None,
+            opened_devices: None,
         }
     }
 
@@ -263,6 +268,9 @@ impl QuestionLog {
             self.directory_anchors
                 .as_ref()
                 .map_or(Some(0), |proof| proof.retained_bytes())?,
+            self.opened_devices
+                .as_ref()
+                .map_or(Some(0), |devices| devices.retained_bytes())?,
         ]
         .into_iter()
         .try_fold(0_usize, usize::checked_add)
@@ -420,6 +428,24 @@ impl QuestionLog {
         self.directory_anchors
             .as_ref()
             .is_some_and(|anchors| anchors.contains(order))
+    }
+
+    /// The character device number that every recorded open of `path`, a direct entry of the
+    /// kernel's device directory, received when it returned.
+    pub fn opened_device(&self, path: &Path) -> Option<(u32, u32)> {
+        self.opened_devices.as_ref()?.number(path)
+    }
+
+    /// The device numbers the recorded opens received, for a caller joining child logs.
+    pub fn opened_devices(&self) -> Option<&OpenedDevices> {
+        self.opened_devices.as_deref()
+    }
+
+    /// Keeps the device numbers that the opens of joined logs received.
+    #[must_use]
+    pub fn with_opened_devices(mut self, devices: OpenedDevices) -> Self {
+        self.opened_devices = (!devices.is_empty()).then(|| Box::new(devices));
+        self
     }
 
     /// The successful payload exec proved by the recorder's launch boundary.
@@ -691,6 +717,7 @@ pub(super) struct Asked {
     launch_events: Vec<launch::Event>,
     scratch_evidence: scratch::Evidence,
     directories: directory::Uses,
+    devices: OpenedDevices,
 }
 
 impl Asked {
@@ -719,6 +746,7 @@ impl Asked {
             launch_events: Vec::new(),
             scratch_evidence: scratch::Evidence::default(),
             directories: directory::Uses::default(),
+            devices: OpenedDevices::default(),
         }
     }
 
@@ -892,7 +920,9 @@ impl Asked {
             launch_events: self.launch_events,
             scratch_evidence,
             directory_anchors,
+            opened_devices: None,
         }
+        .with_opened_devices(self.devices)
         .with_cold_cargo_mount(mount)
         .with_cargo_program_calls(self.cargo_programs)
         .with_cargo_fingerprints(fingerprints)

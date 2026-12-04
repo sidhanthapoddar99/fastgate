@@ -11,6 +11,11 @@ pub fn interrupt_when_ready(command: &mut Command, ready: &Path) -> Output {
     interrupt_at_barrier(command, ready, || {})
 }
 
+/// Interrupts once `ready` holds, such as when the run's log shows a state.
+pub fn interrupt_when(command: &mut Command, ready: impl FnMut() -> bool) -> Output {
+    interrupt_with(command, ready, || {}, || {})
+}
+
 pub fn interrupt_at_barrier(command: &mut Command, ready: &Path, release: impl FnOnce()) -> Output {
     interrupt_with_hooks(command, ready, || {}, release)
 }
@@ -29,13 +34,22 @@ fn interrupt_with_hooks(
     inspect: impl FnOnce(),
     release: impl FnOnce(),
 ) -> Output {
+    interrupt_with(command, || ready.exists(), inspect, release)
+}
+
+fn interrupt_with(
+    command: &mut Command,
+    mut ready: impl FnMut() -> bool,
+    inspect: impl FnOnce(),
+    release: impl FnOnce(),
+) -> Output {
     let mut child = command
         .stdout(Stdio::piped())
         .spawn()
         .expect("start fastgate");
     let pin = pidfd_open(Pid::from_child(&child), PidfdFlags::empty()).expect("pin fixture");
     let deadline = Instant::now() + Duration::from_secs(30);
-    while !ready.exists() {
+    while !ready() {
         if let Some(status) = child.try_wait().expect("status") {
             let out = child.wait_with_output().expect("the early exit report");
             let report = String::from_utf8_lossy(&out.stdout);

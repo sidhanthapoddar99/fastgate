@@ -3,7 +3,7 @@
 use super::{clone, decision, fixture, git, run};
 use crate::common::{
     Sample, code, fx_shadow,
-    warm::{settle_inputs, until_hit},
+    warm::{quiet_folder, settle_inputs, until_hit},
 };
 use fastgate_tree::Root;
 use serde_json::Value;
@@ -282,10 +282,11 @@ fn preferred_candidate_appears(shadow: bool) {
     }
 }
 
+/// The checkout and the outside namespace are siblings, so the namespace is one level up.
 fn external_candidate_fixture() -> (Sample, tempfile::TempDir) {
-    let sample = super::configure(Sample::in_target_dir(), "");
-    let root = sample.dir.path();
-    let external = tempfile::tempdir_in(root.parent().unwrap()).unwrap();
+    let parent = quiet_folder("external-candidate");
+    let sample = super::configure(Sample::in_target_folder(&parent), "");
+    let external = tempfile::tempdir_in(&parent).unwrap();
     let library = external.path().join("lib");
     fs::create_dir(&library).unwrap();
     fs::write(

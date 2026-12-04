@@ -1,6 +1,7 @@
 //! Bound the optional recorded launch separately from the native verdict.
 
 use super::super::capacity::Plan;
+use super::super::logged::Logged;
 use super::super::{BUILD_FAILED, NextestRunner, Pass, Schedule};
 use super::{Attempt, Completed, build, failed, profile, tool, wire};
 use crate::CaseId;
@@ -104,7 +105,9 @@ fn launch_attempt(
         argv.extend(scope::scheduler_prefix(fences));
     }
     argv.extend([exe.into(), wire::COMMAND.into(), path.into()]);
-    let reply = observe(ctx, &producer.folder, &argv, deadline, sink, disk.as_ref())?;
+    let mut logged = Logged::whole();
+    let live = Live::new(sink, &mut logged);
+    let reply = observe(ctx, &producer.folder, &argv, deadline, live, disk.as_ref())?;
     let result = match reply {
         wire::Reply::RecordingUnavailable { reason } if record_cases => {
             ctx.launcher.note(&format!(
@@ -173,6 +176,7 @@ fn launch_attempt(
                 warning,
                 case_evidence,
                 record_cases,
+                logged,
             };
             let mut executed = result.finish(runner, pass, filter, phase, &producer.folder);
             if let Some(lease) = disk
@@ -300,12 +304,39 @@ fn stage(
         .map_err(|why| failed(ctx, why))
 }
 
+/// Where the scheduler's live case lines go: each result to the sink, and each failure's block
+/// to the target log as it ends, so a stop before the receipt keeps it.
+struct Live<'a> {
+    sink: &'a mut dyn ResultSink,
+    logged: &'a mut Logged,
+}
+
+impl<'a> Live<'a> {
+    fn new(sink: &'a mut dyn ResultSink, logged: &'a mut Logged) -> Self {
+        Self { sink, logged }
+    }
+
+    /// Takes one case line. Whether it could be read.
+    fn case(&mut self, ctx: &RunCtx<'_>, text: &str) -> bool {
+        let Ok(event) = serde_json::from_str::<wire::Event>(text) else {
+            return false;
+        };
+        let case = event.case();
+        if let Some(message) = &case.message {
+            ctx.launcher.note(&format!("{}: {message}", case.id));
+        }
+        self.logged.case(ctx, &case);
+        self.sink.case(case);
+        true
+    }
+}
+
 fn observe(
     ctx: &RunCtx<'_>,
     folder: &Folder,
     argv: &[String],
     deadline: Instant,
-    sink: &mut dyn ResultSink,
+    mut live: Live<'_>,
     disk: Option<&RustProducerLease>,
 ) -> Result<wire::Reply> {
     let mut saw_case = false;
@@ -320,16 +351,7 @@ fn observe(
                 return true;
             };
             saw_case = true;
-            match serde_json::from_str::<wire::Event>(text) {
-                Ok(event) => {
-                    let case = event.case();
-                    if let Some(message) = &case.message {
-                        ctx.launcher.note(&format!("{}: {message}", case.id));
-                    }
-                    sink.case(case);
-                }
-                Err(_) => invalid = true,
-            }
+            invalid |= !live.case(ctx, text);
             false
         },
     );
@@ -346,6 +368,16 @@ fn observe(
             "the native scheduler did not return complete evidence",
         ));
     }
+    receipt(ctx, folder, &ended, saw_case)
+}
+
+/// The scheduler's receipt, which must agree with its exit and with whether cases streamed.
+fn receipt(
+    ctx: &RunCtx<'_>,
+    folder: &Folder,
+    ended: &crate::process::Ended,
+    saw_case: bool,
+) -> Result<wire::Reply> {
     let reply: wire::Reply = wire::read(folder, wire::REPLY).map_err(|why| failed(ctx, why))?;
     if ended.exit != Some(reply.exit())
         || (saw_case

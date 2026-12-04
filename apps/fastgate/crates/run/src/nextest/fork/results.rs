@@ -2,6 +2,7 @@
 
 use super::super::{NO_TESTS_RUN, Pass, TEST_RUN_FAILED, docs};
 use super::{collector::Collector, profile, wire};
+use crate::case::output::Output;
 use crate::case::{CaseId, Reported, junit};
 use crate::contract::{Filter, Report};
 use crate::folder::Folder;
@@ -9,12 +10,16 @@ use crate::session::{Move, NativeStop, Phase};
 use fastgate_config::project::RunIgnored;
 use fastgate_diag::{Diagnostic, codes::run as code};
 use nextest_runner::config::core::EvaluatableProfile;
+use nextest_runner::errors::{DisplayErrorChain, ErrorList};
 use nextest_runner::list::TestInstanceId;
 use nextest_runner::managed::Managed;
 use nextest_runner::metadata::MismatchReason;
+use nextest_runner::reporter::UnitErrorDescription;
 use nextest_runner::reporter::aggregator::junit::MetadataJunit;
 use nextest_runner::reporter::events::{
+    ChildErrorDescription, ChildExecutionOutputDescription, ChildOutputDescription,
     ExecutionDescription, ExecutionResultDescription, ReporterEvent, RunOutcome, TestEventKind,
+    UnitKind,
 };
 use nextest_runner::run_mode::NextestRunMode;
 use nextest_runner::runner::TestRunner;
@@ -107,56 +112,127 @@ struct Evidence {
 
 impl Evidence {
     fn event(&mut self, kind: &TestEventKind<'_>) -> Option<wire::Event> {
-        let (id, reported, duration, message) = match kind {
+        let (test_instance, run_statuses) = match kind {
             TestEventKind::TestFinished {
                 test_instance,
                 run_statuses,
                 ..
-            } => {
-                let id = case_id(*test_instance);
-                let status = run_statuses.last_status();
-                let reported = match &status.result {
-                    ExecutionResultDescription::ExecFail => {
-                        self.missing.get_or_insert(id.clone());
-                        Reported::Failed
-                    }
-                    ExecutionResultDescription::Timeout { .. } => Reported::TimedOut,
-                    _ if matches!(
-                        run_statuses.describe(),
-                        ExecutionDescription::Success { .. }
-                    ) =>
-                    {
-                        Reported::Passed
-                    }
-                    _ => Reported::Failed,
-                };
-                if matches!(reported, Reported::Failed | Reported::TimedOut) {
-                    self.first.get_or_insert(id.clone());
-                }
-                let leaked = matches!(
-                    status.result,
-                    ExecutionResultDescription::Leak { .. }
-                        | ExecutionResultDescription::Fail { leaked: true, .. }
-                );
-                let message = leaked.then(|| {
-                    "leaked a descendant or output handle; retirement verified".to_owned()
-                });
-                (id, reported, Some(status.time_taken), message)
-            }
+            } => (test_instance, run_statuses),
             TestEventKind::TestSkipped {
                 test_instance,
                 reason: MismatchReason::Ignored,
                 ..
-            } => (case_id(*test_instance), Reported::Skipped, None, None),
+            } => {
+                let id = case_id(*test_instance);
+                return Some(wire::Event::new(id, Reported::Skipped, None));
+            }
             _ => return None,
         };
-        Some(wire::Event {
-            id,
-            reported,
-            duration,
-            message,
-        })
+        let status = run_statuses.last_status();
+        let success = matches!(
+            run_statuses.describe(),
+            ExecutionDescription::Success { .. }
+        );
+        let id = case_id(*test_instance);
+        let reported = self.reported(&id, &status.result, success);
+        let mut event = wire::Event::new(id, reported, Some(status.time_taken));
+        event.message = leak_note(&status.result);
+        if matches!(reported, Reported::Failed | Reported::TimedOut) {
+            let description = UnitErrorDescription::new(UnitKind::Test, &status.output);
+            let (errors, streams) = match &status.output {
+                ChildExecutionOutputDescription::Output { errors, output, .. } => {
+                    (errors.as_ref(), Some(output))
+                }
+                ChildExecutionOutputDescription::StartError(_) => (None, None),
+            };
+            (event.output, event.output_bytes_dropped) = captured(&description, errors, streams);
+        }
+        Some(event)
     }
+
+    fn reported(
+        &mut self,
+        id: &CaseId,
+        result: &ExecutionResultDescription,
+        success: bool,
+    ) -> Reported {
+        let reported = match result {
+            ExecutionResultDescription::ExecFail => {
+                self.missing.get_or_insert(id.clone());
+                Reported::Failed
+            }
+            ExecutionResultDescription::Timeout { .. } => Reported::TimedOut,
+            _ if success => Reported::Passed,
+            _ => Reported::Failed,
+        };
+        if matches!(reported, Reported::Failed | Reported::TimedOut) {
+            self.first.get_or_insert(id.clone());
+        }
+        reported
+    }
+}
+
+fn leak_note(result: &ExecutionResultDescription) -> Option<String> {
+    let leaked = matches!(
+        result,
+        ExecutionResultDescription::Leak { .. }
+            | ExecutionResultDescription::Fail { leaked: true, .. }
+    );
+    leaked.then(|| "leaked a descendant or output handle; retirement verified".to_owned())
+}
+
+/// A failed case's captured text: the errors met reading its output, its panic and any abort,
+/// then standard output and standard error, each part once. Everything its report row holds is
+/// here, because both come from this event. A start error never reaches the report, because it
+/// leaves the run incomplete. Text past the live line's limit is cut back to the last whole line,
+/// because the log's mask matches a secret, or each line of one, only whole.
+fn captured(
+    description: &UnitErrorDescription<'_>,
+    errors: Option<&ErrorList<ChildErrorDescription>>,
+    streams: Option<&ChildOutputDescription>,
+) -> (String, usize) {
+    let chains: Vec<String> = errors
+        .map(|errors| DisplayErrorChain::new(errors).to_string())
+        .into_iter()
+        .chain(
+            description
+                .child_process_error_list()
+                .map(|errors| DisplayErrorChain::new(errors).to_string()),
+        )
+        .collect();
+    let mut parts: Vec<&str> = chains.iter().map(String::as_str).collect();
+    match streams {
+        Some(ChildOutputDescription::Split { stdout, stderr }) => parts.extend(
+            [stdout, stderr]
+                .into_iter()
+                .flatten()
+                .map(|stream| stream.as_str_lossy()),
+        ),
+        Some(ChildOutputDescription::Combined { output }) => parts.push(output.as_str_lossy()),
+        Some(ChildOutputDescription::NotLoaded) | None => {}
+    }
+    let mut text = Output::<{ wire::LIVE_OUTPUT }>::default();
+    let mut kept: Vec<&str> = Vec::new();
+    for part in parts.into_iter().filter(|part| !part.is_empty()) {
+        if kept.contains(&part) {
+            continue;
+        }
+        if kept.last().is_some_and(|last| !last.ends_with('\n')) {
+            text.push("\n");
+        }
+        text.push(part);
+        kept.push(part);
+    }
+    whole_lines(text.finish())
+}
+
+fn whole_lines((mut text, mut dropped): (String, usize)) -> (String, usize) {
+    if dropped > 0 {
+        let keep = text.rfind('\n').map_or(0, |end| end + 1);
+        dropped += text.len() - keep;
+        text.truncate(keep);
+    }
+    (text, dropped)
 }
 
 pub(super) fn report(pass: &Pass<'_>, producer: &Folder, faults: &mut Vec<Diagnostic>) -> Report {
@@ -226,4 +302,21 @@ pub(super) fn reconcile(
     stop.remaining = Some(remaining);
     phase.advance(Move::Reconciled(stop));
     ran
+}
+
+#[cfg(test)]
+mod tests {
+    use super::whole_lines;
+
+    #[test]
+    fn a_cut_failure_text_keeps_only_whole_lines() {
+        let cut = ("first line\nsecret pre".to_owned(), 7);
+        assert_eq!(whole_lines(cut), ("first line\n".to_owned(), 17));
+        assert_eq!(
+            whole_lines(("no newline".to_owned(), 1)),
+            (String::new(), 11)
+        );
+        let whole = ("ends mid line".to_owned(), 0);
+        assert_eq!(whole_lines(whole.clone()), whole);
+    }
 }

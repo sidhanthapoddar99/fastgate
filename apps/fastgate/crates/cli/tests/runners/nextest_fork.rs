@@ -5,6 +5,7 @@ use serde_json::Value;
 use std::fs;
 
 mod borrowed;
+mod cancelled;
 mod recording;
 
 const TARGET: &str = "[target.rust]\nrunner = 'rust'\nlib = true\nbudget = '30s'\n";
@@ -120,6 +121,11 @@ fn bundled_failure_output_keeps_the_whole_assertion_and_both_streams() {
         assert!(run_log.contains(marker), "missing {marker:?} in {run_log}");
         assert!(full.contains(marker), "missing {marker:?} in {report}");
     }
+    // The target's log keeps a whole failure once, as it ended; the final report adds nothing.
+    let target = doc["targets"][0]["log"].as_str().expect("target log");
+    let target = fs::read_to_string(target).expect("the target's log");
+    assert_eq!(target.matches("fixture stdout").count(), 1, "{target}");
+    assert!(!target.contains("from the final report"), "{target}");
 }
 
 #[test]

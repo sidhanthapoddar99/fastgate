@@ -243,6 +243,10 @@ impl Call<'_> {
             kernel: self.returned(asks),
             flags,
         };
+        if let (Some(Kernel::Path(opened)), Some(asked)) = (&question.kernel, &mut trace.questions)
+        {
+            asked.devices.note(opened, fields::char_device(self.result));
+        }
         super::cargo::compiler_outputs::path(trace, &question, self.args, self.result);
         super::cargo::fingerprints::path(trace, &question, self.result, self.args.first().copied());
         admit(trace, question)
