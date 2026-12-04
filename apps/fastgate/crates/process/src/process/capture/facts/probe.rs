@@ -2,14 +2,14 @@
 
 use super::{RecordedLaunchFacts, bounded, invalid, status};
 use crate::process::tree;
-use rustix::process::{Pid, WaitId, WaitIdOptions, getpgid, waitid};
+use rustix::process::{Pid, WaitId, WaitIdOptions, getpgid, getsid, waitid};
 use std::{
     ffi::OsString,
     fs::{self, File},
     io::{self, Read},
     os::unix::{fs::MetadataExt, process::CommandExt},
     path::{Path, PathBuf},
-    process::{Command, ExitCode},
+    process::{Command, ExitCode, Stdio},
     sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
@@ -52,7 +52,7 @@ fn exec(mut args: impl Iterator<Item = OsString>) -> io::Result<()> {
             Err(why) => return Err(why.into()),
         }
     }
-    Err(Command::new(program).args(args).exec())
+    Err(Command::new(program).args(args).stdin(Stdio::null()).exec())
 }
 
 impl Probe {
@@ -223,15 +223,19 @@ fn waiting_on_stdin(pid: u32) -> io::Result<bool> {
 fn sample(leader: u32, helper: u32) -> io::Result<RecordedLaunchFacts> {
     let task = task(helper);
     let tracer = status::Snapshot::read(&task)?.tracer;
-    let grouped = |pid| {
-        let pid = i32::try_from(pid)
+    let identity = |pid| {
+        i32::try_from(pid)
             .ok()
             .and_then(Pid::from_raw)
-            .ok_or_else(|| invalid("invalid launch sample process identity"))?;
-        getpgid(Some(pid)).map_err(io::Error::from)
+            .ok_or_else(|| invalid("invalid launch sample process identity"))
     };
-    if grouped(helper)? != grouped(leader)?
-        || grouped(tracer)? != grouped(leader)?
+    let leader = identity(leader)?;
+    let belongs = |pid| -> io::Result<bool> {
+        let pid = Some(identity(pid)?);
+        Ok(getsid(pid)? == leader && getpgid(pid)? == leader)
+    };
+    if !belongs(helper)?
+        || !belongs(tracer)?
         || std::fs::read_link(self::task(tracer).join("exe"))? != Path::new(TRACER)
     {
         return Err(invalid(

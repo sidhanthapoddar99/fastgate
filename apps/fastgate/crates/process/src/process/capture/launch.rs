@@ -25,7 +25,7 @@ pub type Recorder<'r> = dyn FnMut(ClosedLaunch) -> Result<Vec<String>, String> +
 pub struct Recorded<'s, 'r> {
     session: &'s Session,
     recorder: &'r mut Recorder<'r>,
-    input_pipe: bool,
+    detached: bool,
     sample: Option<Sample>,
 }
 
@@ -35,18 +35,15 @@ impl Session {
         Recorded {
             session: self,
             recorder,
-            input_pipe: false,
+            detached: false,
             sample: None,
         }
     }
 
-    /// Start a closed capture with the same empty stdin pipe as an ordinary native checker.
-    pub fn recorded_with_eof_pipe<'s, 'r>(
-        &'s self,
-        recorder: &'r mut Recorder<'r>,
-    ) -> Recorded<'s, 'r> {
+    /// Start a native recorder in a new session without a controlling terminal.
+    pub fn recorded_native<'s, 'r>(&'s self, recorder: &'r mut Recorder<'r>) -> Recorded<'s, 'r> {
         Recorded {
-            input_pipe: true,
+            detached: true,
             ..self.recorded(recorder)
         }
     }
@@ -114,9 +111,10 @@ impl Recorded<'_, '_> {
         }
         let mut words = (self.recorder)(ClosedLaunch::issue()).map_err(Failed::Start)?;
         let facts = self.sample.as_ref().and_then(|sample| {
-            if !self.input_pipe {
-                *super::lock(sample) =
-                    Some(Err(io::Error::other("launch facts need an EOF input pipe")));
+            if !self.detached {
+                *super::lock(sample) = Some(Err(io::Error::other(
+                    "launch facts require a detached native capture",
+                )));
                 return None;
             }
             static NEXT: AtomicU64 = AtomicU64::new(1);
@@ -129,7 +127,7 @@ impl Recorded<'_, '_> {
         Ok(Launch::Closed {
             isolated,
             words,
-            input_pipe: self.input_pipe,
+            detached: self.detached,
             facts,
         })
     }
@@ -143,7 +141,7 @@ pub(super) enum Launch {
     Closed {
         isolated: bool,
         words: Vec<String>,
-        input_pipe: bool,
+        detached: bool,
         facts: Option<Probe>,
     },
 }
@@ -170,6 +168,10 @@ impl Launch {
         }
     }
 
+    pub(super) fn detached(&self) -> bool {
+        matches!(self, Self::Closed { detached: true, .. })
+    }
+
     /// The launcher for `command`: the startup shell, in `slice` when there is one, then this
     /// launch's words, then the tool. The tool's variables ride past the shell under carrier names.
     pub(super) fn command(
@@ -184,9 +186,17 @@ impl Launch {
         let environment = self.environment(&removed, checker_arg);
         let prefix =
             scope::startup_prefix(slice, marker, &names, environment).map_err(Failed::Start)?;
-        let mut child = Command::new(&prefix[0]);
+        let mut child = if self.detached() {
+            // setsid execs in place when its caller is not already a group leader.
+            let mut child = Command::new("/usr/bin/setsid");
+            child.arg("--").args(&prefix);
+            child
+        } else {
+            let mut child = Command::new(&prefix[0]);
+            child.args(&prefix[1..]).process_group(0);
+            child
+        };
         child
-            .args(&prefix[1..])
             .args(self.words())
             .arg(command.get_program())
             .args(command.get_args());
@@ -199,8 +209,7 @@ impl Launch {
         child
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .process_group(0);
+            .stderr(Stdio::piped());
         Ok(child)
     }
 
@@ -215,10 +224,10 @@ impl Launch {
             Self::Closed {
                 isolated,
                 words,
-                input_pipe,
+                facts,
                 ..
             } => {
-                let descriptors = if *input_pipe {
+                let descriptors = if facts.is_some() {
                     Descriptors::Pipes
                 } else {
                     Descriptors::NullInput

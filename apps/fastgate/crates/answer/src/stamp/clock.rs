@@ -64,6 +64,21 @@ impl Moment {
         self.boot == later.boot && self.nanos < later.nanos
     }
 
+    pub(crate) fn encode(self) -> [u8; 24] {
+        let mut bytes = [0; 24];
+        bytes[..16].copy_from_slice(&self.boot);
+        bytes[16..].copy_from_slice(&self.nanos.to_le_bytes());
+        bytes
+    }
+
+    pub(crate) fn decode(bytes: [u8; 24]) -> Self {
+        let (boot, nanos) = bytes.split_at(16);
+        Self {
+            boot: boot.try_into().expect("boot ID has 16 bytes"),
+            nanos: u64::from_le_bytes(nanos.try_into().expect("time has eight bytes")),
+        }
+    }
+
     #[cfg(test)]
     pub(crate) fn at(boot: [u8; 16], nanos: u64) -> Self {
         Self { boot, nanos }

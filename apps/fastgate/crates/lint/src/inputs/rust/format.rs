@@ -15,40 +15,69 @@ pub(crate) fn format_sources<'a>(
     }))
 }
 
+/// Config discovery starts at the source directory. The watch needs each such
+/// directory once and can share workspace discovery between files in the same package.
+pub(super) fn watch(
+    unit: &Unit,
+    root: &Path,
+    files: &[String],
+    watched: &mut BTreeSet<PathBuf>,
+) -> Result<(), String> {
+    let folders: BTreeSet<_> = format_sources(unit, files)?
+        .filter_map(|file| root.join(file).parent().map(Path::to_path_buf))
+        .collect();
+    let mut manifests = BTreeSet::new();
+    for folder in folders {
+        watch_folder(root, &folder, watched, &mut manifests)?;
+    }
+    Ok(())
+}
+
 pub(crate) fn format_configs(
     root: &Path,
     source: &Path,
 ) -> Result<(BTreeSet<PathBuf>, Option<PathBuf>), String> {
     let mut watched = BTreeSet::new();
-    let effective = rustfmt_config(source, &mut watched)?;
-    let nearest = manifest(root, source)?;
-    for dir in source
-        .ancestors()
-        .skip(1)
-        .take_while(|dir| dir.starts_with(root))
-    {
-        let path = dir.join("Cargo.toml");
-        watched.insert(path.clone());
-        if nearest.as_ref() == Some(&path) {
-            break;
-        }
-    }
-    if let Some(path) = nearest {
-        if let Some(workspace) = packages::workspace(root, &path, &mut watched)? {
-            watched.insert(workspace);
-        }
-        watched.insert(path);
-    }
+    let Some(folder) = source.parent() else {
+        return Ok((watched, None));
+    };
+    let effective = watch_folder(root, folder, &mut watched, &mut BTreeSet::new())?;
     Ok((watched, effective))
 }
 
-pub(crate) fn manifest(root: &Path, source: &Path) -> Result<Option<PathBuf>, String> {
-    for dir in source
-        .ancestors()
-        .skip(1)
-        .take_while(|dir| dir.starts_with(root))
+fn watch_folder(
+    root: &Path,
+    folder: &Path,
+    watched: &mut BTreeSet<PathBuf>,
+    manifests: &mut BTreeSet<PathBuf>,
+) -> Result<Option<PathBuf>, String> {
+    let effective = rustfmt_config(folder, watched)?;
+    let nearest = find_manifest(root, folder, |path| {
+        watched.insert(path.to_owned());
+    })?;
+    if let Some(path) = nearest
+        && manifests.insert(path.clone())
+        && let Some(workspace) = packages::workspace(root, &path, watched)?
     {
+        watched.insert(workspace);
+    }
+    Ok(effective)
+}
+
+pub(crate) fn manifest(root: &Path, source: &Path) -> Result<Option<PathBuf>, String> {
+    source
+        .parent()
+        .map_or(Ok(None), |dir| find_manifest(root, dir, |_| {}))
+}
+
+fn find_manifest(
+    root: &Path,
+    folder: &Path,
+    mut consulted: impl FnMut(&Path),
+) -> Result<Option<PathBuf>, String> {
+    for dir in folder.ancestors().take_while(|dir| dir.starts_with(root)) {
         let candidate = dir.join("Cargo.toml");
+        consulted(&candidate);
         if regular(&candidate)? {
             return Ok(Some(candidate));
         }
@@ -57,7 +86,7 @@ pub(crate) fn manifest(root: &Path, source: &Path) -> Result<Option<PathBuf>, St
 }
 
 fn rustfmt_config(
-    source: &Path,
+    folder: &Path,
     watched: &mut BTreeSet<PathBuf>,
 ) -> Result<Option<PathBuf>, String> {
     let home = std::env::home_dir().filter(|path| path.is_absolute());
@@ -66,9 +95,8 @@ fn rustfmt_config(
         .filter(|path| path.is_absolute())
         .or_else(|| home.as_ref().map(|path| path.join(".config")));
     let config = config.map(|path| path.join("rustfmt"));
-    let directories = source
+    let directories = folder
         .ancestors()
-        .skip(1)
         .chain(home.as_deref())
         .chain(config.as_deref());
     for folder in directories {

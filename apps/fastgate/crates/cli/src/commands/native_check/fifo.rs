@@ -4,7 +4,8 @@ use fastgate_lint::{
     UnitRecord,
     inputs::receipt::{FifoProbe, FileReceipts},
 };
-use fastgate_observe::{Act, Kernel, Question};
+use fastgate_observe::{Act, Kernel, Question, QuestionLog};
+use fastgate_walk::{CargoGeneratedOpens, proves_terminal_open};
 use rustix::fs::{
     CWD, FileType, Mode, OFlags, PROC_SUPER_MAGIC, ResolveFlags, fstat, fstatfs, openat2,
 };
@@ -33,6 +34,7 @@ pub(super) fn verify(
     capture: Option<&UnitRecord>,
     receipts: Option<&FileReceipts>,
     root: &Path,
+    cargo_target: Option<&Path>,
 ) -> (FifoProof, Option<String>) {
     let (Some(capture), Some(mut probe)) = (capture, receipts.and_then(FileReceipts::fifo_probe))
     else {
@@ -42,7 +44,7 @@ pub(super) fn verify(
     let mut why = None;
     for record in [&capture.probe, &capture.check] {
         if let Some(log) = record.log.recorded() {
-            proof = proof.and(logged(log, &mut probe, root, &mut why));
+            proof = proof.and(logged(log, &mut probe, root, cargo_target, &mut why));
         } else if record.cost.children != 0 {
             proof = proof.and(FifoProof::Unproven);
         }
@@ -54,42 +56,57 @@ pub(super) fn verify(
 }
 
 fn logged(
-    log: &fastgate_observe::QuestionLog,
+    log: &QuestionLog,
     probe: &mut FifoProbe,
     root: &Path,
+    cargo_target: Option<&Path>,
     why: &mut Option<String>,
 ) -> FifoProof {
+    let generated = cargo_target.map(|root| CargoGeneratedOpens::read(log, root));
     let regular = log
         .questions()
         .iter()
         .chain(log.outputs())
         .filter(|question| question.act == Act::Open)
-        .map(|question| open(probe, root, question, why));
+        .filter(|question| {
+            !generated
+                .as_ref()
+                .is_some_and(|proof| proof.proves(question))
+        })
+        .map(|question| open(log, probe, root, question, why));
     let verdict = regular.fold(FifoProof::Clear, FifoProof::and);
     log.projected_openings()
         .iter()
         .filter(|question| !scope_resource(question))
         .fold(verdict, |proof, question| {
-            proof.and(open(probe, root, question, why))
+            proof.and(open(log, probe, root, question, why))
         })
 }
 
 fn open(
+    log: &QuestionLog,
     probe: &mut FifoProbe,
     root: &Path,
     question: &Question,
     why: &mut Option<String>,
 ) -> FifoProof {
     if let Some(errno) = question.outcome.errno() {
-        return if errno == "ENXIO" {
-            let name = question.base.directory().join(&question.path);
-            if matches!(probe.is_fifo(root, &name), Ok(true)) {
-                FifoProof::Opened
-            } else {
+        if errno != "ENXIO" {
+            return FifoProof::Clear;
+        }
+        let name = question.base.directory().join(&question.path);
+        return match probe.is_fifo(root, &name) {
+            Ok(true) => FifoProof::Opened,
+            Ok(false) if matches!(proves_terminal_open(log, question), Ok(true)) => {
+                FifoProof::Clear
+            }
+            outcome => {
+                why.get_or_insert_with(|| match outcome {
+                    Err(error) => format!("{} returned ENXIO: {error}", name.display()),
+                    Ok(_) => format!("{} returned ENXIO", name.display()),
+                });
                 FifoProof::Unproven
             }
-        } else {
-            FifoProof::Clear
         };
     }
     // Linux ignores O_CREAT and O_EXCL with O_PATH. O_DIRECTORY still requires a directory.
@@ -99,11 +116,14 @@ fn open(
     {
         return FifoProof::Clear;
     }
+    let cargo_home = log
+        .cargo_home()
+        .filter(|_| log.verified_cargo_call(question.order, question.pid));
     match &question.kernel {
         Some(Kernel::Path(path)) if path == &question.path && own_proc_file(path) => {
             FifoProof::Clear
         }
-        Some(Kernel::Path(path)) => match probe.is_fifo(root, path) {
+        Some(Kernel::Path(path)) => match probe.is_fifo_with_cargo_home(root, path, cargo_home) {
             Ok(true) => FifoProof::Opened,
             Ok(false) => FifoProof::Clear,
             Err(error) => {

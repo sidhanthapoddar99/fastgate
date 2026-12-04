@@ -2,12 +2,13 @@
 //!
 //! `absent` and `denied` carry no object. A present object is its kind, then each field its
 //! question asks for, each under its own tag: `meta` (mode, owner, group), `content`, `exec`,
-//! `link`, `names` (the listing's digest), `filesystem-kind`, and, under the raw projection
+//! `link`, `names` (the listing's digest), `filesystem-kind`, `controlling-terminal-device`,
+//! and, under the raw projection
 //! only, `raw`. A symbolic
 //! link always holds its target, whatever was asked, because a link the walk recorded without LINK
 //! would otherwise keep its X when it is pointed somewhere else.
 
-use super::{Answer, Kind, Object, RawMeta, Time};
+use super::{Answer, HostFilesystem, Kind, Object, RawMeta, Time};
 use crate::frame::{Frame, hasher};
 use crate::{Ask, Digest};
 use sha2::Sha256;
@@ -19,6 +20,12 @@ const MAX_LINK: usize = 4096;
 /// which it does only for a present directory that was walked through or listed. An answer that
 /// does not fit its question gives the name of the field at fault.
 pub(crate) fn own(answer: &Answer, ask: Ask, raw: bool) -> Result<(Digest, bool), &'static str> {
+    if ask.contains(Ask::CONTROLLING_TERMINAL_DEVICE) && !matches!(answer, Answer::Present(_)) {
+        return Err("controlling terminal device");
+    }
+    if ask.contains(Ask::STABLE_DIRECTORY) && !matches!(answer, Answer::Present(_)) {
+        return Err("stable directory");
+    }
     match answer {
         Answer::Absent => Ok((hasher(b"absent").finish(), false)),
         Answer::Denied(errno) => {
@@ -56,6 +63,46 @@ fn check(object: &Object, ask: Ask, raw: bool) -> Result<(), &'static str> {
         ask.contains(Ask::FILESYSTEM_KIND),
         "filesystem kind",
     )?;
+    fits(
+        object.controlling_terminal_device,
+        ask.contains(Ask::CONTROLLING_TERMINAL_DEVICE),
+        "controlling terminal device",
+    )?;
+    fits(
+        object.character_device.is_some(),
+        object.kind == Kind::CharDevice && ask.wants_character_device(),
+        "character device number",
+    )?;
+    if object.controlling_terminal_device && object.character_device != Some((5, 0)) {
+        return Err("controlling terminal device");
+    }
+    if !object.controlling_terminal_device
+        && object
+            .character_device
+            .is_some_and(|number| !matches!(number, (1, 3 | 5 | 8 | 9)))
+    {
+        return Err("character device number");
+    }
+    fits(
+        object.stable_directory.is_some(),
+        ask.contains(Ask::STABLE_DIRECTORY),
+        "stable directory",
+    )?;
+    if object.stable_directory.is_some_and(|directory| {
+        object.kind != Kind::Directory
+            || directory.meta.mode & !0o7777 != 0
+            || object.meta.is_some_and(|meta| meta != directory.meta)
+    }) {
+        return Err("stable directory");
+    }
+    fits(
+        object.host_pseudo_parent.is_some(),
+        ask.is_host_pseudo_parent(),
+        "host parent filesystem",
+    )?;
+    if object.host_pseudo_parent.is_some() && object.kind != Kind::Directory {
+        return Err("host parent filesystem");
+    }
     if !ask
         .accesses()
         .eq(object.access.entries().map(|(mode, _)| mode))
@@ -117,6 +164,28 @@ fn object_digest(object: &Object, raw: bool) -> Digest {
         hash.field(b"filesystem-kind")
             .u64(filesystem.magic)
             .u64(filesystem.flags);
+    }
+    if let Some((major, minor)) = object.character_device {
+        hash.field(b"character-device").u32(major).u32(minor);
+    }
+    if object.controlling_terminal_device {
+        hash.field(b"controlling-terminal-enxio");
+    }
+    if let Some(directory) = object.stable_directory {
+        hash.field(b"stable-directory")
+            .u32(directory.device.0)
+            .u32(directory.device.1)
+            .u64(directory.inode)
+            .u32(directory.meta.mode.into())
+            .u32(directory.meta.uid)
+            .u32(directory.meta.gid);
+    }
+    if let Some(filesystem) = object.host_pseudo_parent {
+        let code = match filesystem {
+            HostFilesystem::Proc => 1,
+            HostFilesystem::Sys => 2,
+        };
+        hash.field(b"host-parent-filesystem").u8(code);
     }
     for (mode, errno) in object.access.entries() {
         hash.field(b"access").u8(mode.bits()).u32(errno.into());

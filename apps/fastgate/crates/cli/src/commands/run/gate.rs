@@ -34,6 +34,8 @@ pub(in crate::commands) fn gate_request(
     }
     if lane == Lane::Suite {
         size_suite(queue, &work, &mut request)?;
+    } else if let Some(memory) = cap.memory {
+        request.ask.memory = request.ask.memory.min(memory);
     }
     warnings.extend(queue.fit_default_memory(&mut request)?);
     Ok(request)
@@ -182,5 +184,84 @@ fn work<'a>(
         cache_notes: &[],
         explain_cache: false,
         worker_command: None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use fastgate_config::{Find, LoadOptions};
+    use fastgate_queue::{Cap, Limits, Probe, Store, machine::Machine};
+
+    fn fixture() -> (tempfile::TempDir, Loaded, Queue) {
+        let fixture = tempfile::tempdir().unwrap();
+        let config = fixture.path().join("fastgate.toml");
+        std::fs::write(
+            &config,
+            "[target.t]\nrunner = 'command'\ncommand = ['true']\n",
+        )
+        .unwrap();
+        let loaded = fastgate_config::load(&LoadOptions::files_only(Find::File(config))).unwrap();
+        let store = Store::at(&fixture.path().join("queue")).unwrap();
+        let mut queue = Queue::new(store, Limits::from_config(&Default::default()).unwrap());
+        queue.probe = Probe::Fixed(Machine::fixed(4, 16 << 30, 16 << 30));
+        queue.scopes = false;
+        queue.cgroups.clear();
+        (fixture, loaded, queue)
+    }
+
+    fn edit_request(
+        queue: &Queue,
+        loaded: &Loaded,
+        cap: Cap,
+    ) -> (Request, Vec<fastgate_diag::Diagnostic>) {
+        let picked = crate::runview::named(loaded, &[]).unwrap();
+        let mut warnings = Vec::new();
+        let request = gate_request(
+            queue,
+            loaded,
+            &ProjectId::explicit("fixture").unwrap(),
+            &picked,
+            &RunId::new("gate-cap").unwrap(),
+            Admission {
+                lane: Lane::Edit,
+                cap,
+                landing: false,
+            },
+            &mut warnings,
+        )
+        .unwrap();
+        (request, warnings)
+    }
+
+    #[test]
+    fn a_small_explicit_gate_cap_does_not_ask_to_run_alone() {
+        let (_fixture, loaded, queue) = fixture();
+        let cap = Cap {
+            threads: Some(1),
+            memory: Some(1 << 20),
+            ..Cap::default()
+        };
+        let (request, warnings) = edit_request(&queue, &loaded, cap);
+        assert_eq!(request.ask.memory, 1 << 20);
+        assert!(!request.ask.alone, "{warnings:?}");
+        assert!(warnings.is_empty(), "{warnings:?}");
+    }
+
+    #[test]
+    fn an_edit_gate_with_a_tight_ancestor_still_asks_for_shared_admission() {
+        let (fixture, loaded, mut queue) = fixture();
+        let bound = fixture.path().join("cgroup");
+        std::fs::create_dir(&bound).unwrap();
+        std::fs::write(bound.join("memory.max"), (8 << 20).to_string()).unwrap();
+        queue.cgroups.push(bound);
+        let (request, warnings) = edit_request(&queue, &loaded, Cap::default());
+        assert_eq!(request.ask.memory, 7 << 20);
+        assert!(!request.ask.alone, "{warnings:?}");
+        assert_eq!(warnings.len(), 1);
+        assert_eq!(
+            warnings[0].code.id,
+            fastgate_diag::codes::queue::ESTIMATE_ABOVE.id
+        );
     }
 }

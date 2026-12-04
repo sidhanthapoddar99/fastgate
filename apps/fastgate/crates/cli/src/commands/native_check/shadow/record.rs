@@ -75,8 +75,12 @@ pub(super) struct Proof {
 }
 
 impl Proof {
-    pub(super) fn measure(captured: Option<&UnitRecord>, ctx: Ctx<'_>) -> Self {
-        let (fifo, why) = fifo::verify(captured, ctx.control.receipts, ctx.root);
+    pub(super) fn measure(
+        captured: Option<&UnitRecord>,
+        ctx: Ctx<'_>,
+        cargo_target: Option<&Path>,
+    ) -> Self {
+        let (fifo, why) = fifo::verify(captured, ctx.control.receipts, ctx.root, cargo_target);
         Self {
             fifo,
             fifo_why: why

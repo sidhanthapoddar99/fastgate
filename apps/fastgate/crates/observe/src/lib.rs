@@ -14,7 +14,7 @@ mod readonly;
 mod record;
 mod trace;
 
-pub use cargo::CargoBookkeeping;
+pub use cargo::{CargoBookkeeping, CargoHomeIdentity, CargoHomeWitness};
 pub use classify::{External, Policy, forbidden};
 pub use dep_info::{RustcDepInfo, rustc_dep_info_file, rustc_dep_info_paths};
 pub use readonly::{ReadOnlyRoot, RootIdentity};

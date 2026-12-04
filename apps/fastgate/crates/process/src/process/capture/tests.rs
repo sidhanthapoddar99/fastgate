@@ -367,7 +367,7 @@ fn a_redirected_capture_cannot_start_closed() {
     let mut command = Command::new("touch");
     command.arg(folder.path().join("ran"));
     let launch = Launch::Closed {
-        input_pipe: false,
+        detached: false,
         isolated: false,
         words: Vec::new(),
         facts: None,

@@ -20,7 +20,7 @@ use fastgate_git::Repo;
 use fastgate_home::{Home, ProjectId};
 use fastgate_lint::{
     Ctx, Job, Scope, Status, Tool, Unit, UnitResult,
-    run::{CacheLaunch, RuntimeCheck},
+    run::{CacheLaunch, RECORDED_CLIPPY_INCREMENTAL, RuntimeCheck},
     run_jobs,
 };
 use fastgate_observe::ordinary::InputStamp;
@@ -338,7 +338,11 @@ impl<'a> Cache<'a> {
             self.prefix,
             &target,
             [ENABLED, &recipe, ignore],
-            prepared.environment.clone(),
+            check_environment(
+                &prepared.environment,
+                job.unit.tool,
+                ctx.control.recording.is_some(),
+            ),
         );
         let launch = self
             .launches
@@ -395,6 +399,20 @@ impl<'a> Cache<'a> {
             });
         }
     }
+}
+
+fn check_environment(
+    inherited: &[(OsString, OsString)],
+    tool: Tool,
+    recorded: bool,
+) -> Vec<(OsString, OsString)> {
+    let mut environment = inherited.to_vec();
+    if tool == Tool::Clippy && recorded {
+        let (key, value) = RECORDED_CLIPPY_INCREMENTAL;
+        environment.retain(|(name, _)| name != key);
+        environment.push((key.into(), value.into()));
+    }
+    environment
 }
 
 fn recipe(job: &Job<'_>, canonical: &fastgate_config::Check) -> Result<String, String> {
@@ -486,6 +504,22 @@ fn open(home: &Home, project: &ProjectId, enabled: bool) -> Result<Results, &'st
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_recorded_clippy_keys_the_forced_incremental_value() {
+        let inherited = [("CARGO_INCREMENTAL".into(), "1".into())];
+        let disabled = [("CARGO_INCREMENTAL".into(), "0".into())];
+        assert_eq!(check_environment(&inherited, Tool::Clippy, true), disabled);
+        assert_eq!(
+            check_environment(&inherited, Tool::Clippy, false),
+            inherited
+        );
+        assert_eq!(
+            check_environment(&inherited, Tool::Rustfmt, true),
+            inherited
+        );
+        assert_eq!(check_environment(&[], Tool::Clippy, true), disabled);
+    }
 
     #[test]
     fn sampled_absence_disagrees_with_the_stored_completed_verdict() {

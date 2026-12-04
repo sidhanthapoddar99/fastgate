@@ -4,7 +4,11 @@ use crate::cargo::NAMES;
 use std::fs;
 use std::os::unix::fs::symlink;
 
+mod build_lock;
 mod filesystem;
+mod home_witness;
+mod lifecycle;
+mod lineage;
 
 struct Setup {
     _directory: tempfile::TempDir,
@@ -31,15 +35,19 @@ impl Setup {
         CargoBookkeeping::capture(self.home.clone(), self.program.clone()).unwrap()
     }
 
+    fn initial_exec(&self) -> String {
+        format!(
+            "1 execve(\"{}\", [\"cargo\"], 0x0) = 0\n",
+            self.program.display()
+        )
+    }
+
     fn finish(
         &self,
         events: &str,
         proof: Option<CargoBookkeeping>,
     ) -> Result<QuestionLog, Unkeyable> {
-        let path = self.program.display();
-        let stream = format!(
-            "1 execve(\"{path}\", [\"cargo\"], 0x0) = 0\n{events}1 +++ exited with 0 +++\n"
-        );
+        let stream = format!("{}{events}1 +++ exited with 0 +++\n", self.initial_exec());
         decode_narrow(
             Cursor::new(stream),
             Path::new("/p"),
@@ -162,13 +170,49 @@ fn cargo_home_and_its_files_must_stay_direct_regular_names() {
     fs::remove_file(&lock).unwrap();
     fs::hard_link(&elsewhere, &lock).unwrap();
     assert!(CargoBookkeeping::capture(setup.home.clone(), setup.program.clone()).is_err());
-    assert_eq!(
+    assert_bookkeeping_refusal(
         setup.finish(&open(&lock, &lock, "O_RDWR|O_CLOEXEC"), Some(proof)),
-        Err(unsupported(
-            "Cargo bookkeeping identity could not be verified"
-        ))
+        &[
+            &format!("Cargo-home file {}", lock.display()),
+            "expected a regular file with one link",
+            "last observed openat at trace byte",
+        ],
     );
     let link = setup.home.parent().unwrap().join("link");
     symlink(setup.home.parent().unwrap(), &link).unwrap();
     assert!(CargoBookkeeping::capture(link.join(".cargo"), setup.program).is_err());
+}
+
+fn assert_bookkeeping_refusal(result: Result<QuestionLog, Unkeyable>, expected: &[&str]) {
+    let Err(Unkeyable::UnsupportedOperation(why)) = result else {
+        panic!("expected a Cargo bookkeeping refusal, got {result:?}");
+    };
+    assert!(why.starts_with("Cargo bookkeeping identity could not be verified:"));
+    for text in expected {
+        assert!(why.contains(text), "{why:?} is missing {text:?}");
+    }
+}
+
+#[test]
+fn cargo_home_sidecar_refusal_names_its_retired_kind_and_create_flags() {
+    let setup = Setup::new();
+    let file = setup.home.join(".global-cache-wal");
+    fs::remove_file(&file).unwrap();
+    let proof = setup.capture();
+    rustix::fs::mkfifoat(rustix::fs::CWD, &file, rustix::fs::Mode::RUSR).unwrap();
+    let create = open(&file, &file, "O_RDWR|O_CREAT|O_CLOEXEC, 0666");
+    let events = format!("{create}{}", open(&file, &file, "O_RDONLY"));
+    let at_create = setup.initial_exec().len() + create.len();
+    let at_read = setup.initial_exec().len() + events.len();
+    assert_bookkeeping_refusal(
+        setup.finish(&events, Some(proof)),
+        &[
+            &format!("Cargo-home file {}", file.display()),
+            "could not inspect it at retirement: expected a regular file with one link",
+            &format!("last observed openat at trace byte {at_read} (pid 1, O_RDONLY)"),
+            &format!(
+                "last observed mutation openat at trace byte {at_create} (pid 1, O_RDWR|O_CREAT|O_CLOEXEC)"
+            ),
+        ],
+    );
 }

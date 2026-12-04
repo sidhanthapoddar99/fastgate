@@ -46,8 +46,9 @@ fn rejects_oversized_contents_instead_of_hashing_a_shared_prefix() {
 
 #[test]
 fn observes_real_mount_ancestors_and_exact_absence() {
-    let proc = host_pseudo(Path::new("/proc"), Ask::ENTER).unwrap();
-    assert_eq!(proc.kind(), Some(Kind::Directory));
+    let parent = Ask::ENTER | Ask::HOST_PSEUDO_PARENT;
+    let proc = host_pseudo(Path::new("/proc"), parent).unwrap();
+    assert_eq!(proc, HostPseudo::Parent(HostFilesystem::Proc));
     let missing = Path::new("/sys/devices/system/node/node4294967295");
     let answer = host_pseudo(missing, Ask::EXISTS).unwrap();
     assert_eq!(answer.answer(Ask::EXISTS).unwrap(), Answer::Absent);
@@ -59,4 +60,31 @@ fn observes_real_mount_ancestors_and_exact_absence() {
     );
     assert!(host_pseudo(Path::new("/proc/self/status"), Ask::READ).is_err());
     assert!(host_pseudo(Path::new("/proc"), Ask::READ).is_err());
+}
+
+#[test]
+fn a_host_parent_requires_the_right_mount_and_a_directory() {
+    let ask = Ask::ENTER | Ask::HOST_PSEUDO_PARENT;
+    let vm = Path::new("/proc/sys/vm");
+    let sys = Path::new("/sys");
+    assert_eq!(
+        host_pseudo(vm, ask),
+        Ok(HostPseudo::Parent(HostFilesystem::Proc))
+    );
+    assert_eq!(
+        host_pseudo(sys, ask),
+        Ok(HostPseudo::Parent(HostFilesystem::Sys))
+    );
+    let setting = Path::new("/proc/sys/vm/overcommit_memory");
+    assert_eq!(
+        host_pseudo(setting, ask),
+        Ok(HostPseudo::Missing(Errno::NOTDIR))
+    );
+    assert!(host_pseudo(Path::new("/proc/self"), ask).is_err());
+    assert!(host_pseudo(vm, ask | Ask::LIST).is_err());
+}
+
+#[test]
+fn an_unmarked_enter_cannot_claim_a_host_parent_answer() {
+    assert!(host_pseudo(Path::new("/proc/sys/vm"), Ask::ENTER).is_err());
 }

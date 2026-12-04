@@ -15,7 +15,7 @@ mod table;
 pub(super) use decode::record;
 
 use super::Parsed;
-use crate::Unkeyable;
+use crate::{CargoHomeWitness, Unkeyable};
 use std::{
     collections::BTreeSet,
     ops::Bound,
@@ -32,10 +32,64 @@ pub struct QuestionLog {
     outputs: Vec<Question>,
     projected_openings: Vec<Question>,
     go_startup_probes: Vec<(u64, u64)>,
+    verified_cargo_calls: Option<Box<CargoCalls>>,
     unmarked_groups: usize,
-    recorded_launches: Option<Vec<[u8; 32]>>,
+    recorded_launches: Option<Box<LaunchSamples>>,
     launch_payload: Option<u64>,
     launch_events: Vec<launch::Event>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct LaunchSamples {
+    digests: Vec<[u8; 32]>,
+    no_controlling_terminal: bool,
+}
+
+impl LaunchSamples {
+    fn new(digests: Vec<[u8; 32]>) -> Box<Self> {
+        Box::new(Self {
+            digests,
+            no_controlling_terminal: false,
+        })
+    }
+
+    fn bytes(&self) -> Option<usize> {
+        self.digests
+            .capacity()
+            .checked_mul(size_of::<[u8; 32]>())?
+            .checked_add(size_of::<Self>())
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct CargoCalls {
+    calls: Box<[(u64, u32)]>,
+    home: Option<CargoHomeWitness>,
+}
+
+impl CargoCalls {
+    fn pack(mut calls: Vec<(u64, u32)>, home: Option<CargoHomeWitness>) -> Option<Box<Self>> {
+        calls.sort_unstable();
+        calls.dedup();
+        (!calls.is_empty() || home.is_some()).then(|| {
+            Box::new(Self {
+                calls: calls.into_boxed_slice(),
+                home,
+            })
+        })
+    }
+
+    fn bytes(&self) -> Option<usize> {
+        self.calls
+            .len()
+            .checked_mul(size_of::<(u64, u32)>())?
+            .checked_add(size_of::<Self>())?
+            .checked_add(
+                self.home
+                    .as_ref()
+                    .map_or(0, CargoHomeWitness::retained_path_bytes),
+            )
+    }
 }
 
 impl QuestionLog {
@@ -56,6 +110,7 @@ impl QuestionLog {
             outputs,
             projected_openings: Vec::new(),
             go_startup_probes: Vec::new(),
+            verified_cargo_calls: None,
             unmarked_groups,
             recorded_launches: None,
             launch_payload: None,
@@ -107,10 +162,12 @@ impl QuestionLog {
             self.go_startup_probes
                 .capacity()
                 .checked_mul(size_of::<(u64, u64)>())?,
+            self.verified_cargo_calls
+                .as_deref()
+                .map_or(Some(0), CargoCalls::bytes)?,
             self.recorded_launches
-                .as_ref()
-                .map_or(0, Vec::capacity)
-                .checked_mul(size_of::<[u8; 32]>())?,
+                .as_deref()
+                .map_or(Some(0), LaunchSamples::bytes)?,
             self.launch_events
                 .capacity()
                 .checked_mul(size_of::<launch::Event>())?,
@@ -125,6 +182,47 @@ impl QuestionLog {
         &self.go_startup_probes
     }
 
+    /// Whether the recorder verified the producer of this call as part of the Cargo lineage.
+    pub fn verified_cargo_call(&self, order: u64, pid: u32) -> bool {
+        self.verified_cargo_calls()
+            .binary_search(&(order, pid))
+            .is_ok()
+    }
+
+    /// Recorded Cargo producer calls in `(order, pid)` order, for a caller joining child logs.
+    pub fn verified_cargo_calls(&self) -> &[(u64, u32)] {
+        self.verified_cargo_calls
+            .as_deref()
+            .map_or(&[], |proof| &proof.calls)
+    }
+
+    /// Carries the recorder's `(order, pid)` evidence into a joined or replayed log.
+    #[must_use]
+    pub fn with_verified_cargo_calls(mut self, calls: Vec<(u64, u32)>) -> Self {
+        let home = self
+            .verified_cargo_calls
+            .take()
+            .and_then(|proof| proof.home);
+        self.verified_cargo_calls = CargoCalls::pack(calls, home);
+        self
+    }
+
+    /// The verified exact Cargo home, when this log proves its directory metadata.
+    pub fn cargo_home(&self) -> Option<&CargoHomeWitness> {
+        self.verified_cargo_calls.as_ref()?.home.as_ref()
+    }
+
+    /// Carries an independently verified Cargo-home witness into a joined log.
+    #[must_use]
+    pub fn with_cargo_home(mut self, home: Option<CargoHomeWitness>) -> Self {
+        if let Some(proof) = &mut self.verified_cargo_calls {
+            proof.home = home;
+        } else {
+            self.verified_cargo_calls = CargoCalls::pack(Vec::new(), home);
+        }
+        self
+    }
+
     /// How many fanotify groups the tree made. A group reports nothing until it is marked, and a
     /// mark refuses the log, so each of these stayed silent.
     pub fn unmarked_groups(&self) -> usize {
@@ -134,7 +232,9 @@ impl QuestionLog {
     /// Digests of measured launch attributes, in producer order. A missing value means at least
     /// one producer did not prove its recorded context.
     pub fn recorded_launches(&self) -> Option<&[[u8; 32]]> {
-        self.recorded_launches.as_deref()
+        self.recorded_launches
+            .as_ref()
+            .map(|samples| samples.digests.as_slice())
     }
 
     /// The successful exec made by the measured helper after its own startup.
@@ -153,7 +253,7 @@ impl QuestionLog {
         projected_openings: Vec<Question>,
         go_startup_probes: Vec<(u64, u64)>,
     ) -> Self {
-        self.recorded_launches = launches;
+        self.recorded_launches = launches.map(LaunchSamples::new);
         self.projected_openings = projected_openings;
         self.go_startup_probes = go_startup_probes;
         self
@@ -369,6 +469,7 @@ pub(super) struct Asked {
     /// The directories the unit's tools keep their own work in, by real path.
     scratch: Vec<PathBuf>,
     cargo: Option<cargo::Bookkeeping>,
+    cargo_calls: Vec<(u64, u32)>,
     launch_events: Vec<launch::Event>,
 }
 
@@ -392,6 +493,7 @@ impl Asked {
             clock: cwd::Clock::default(),
             scratch,
             cargo: cargo.map(cargo::Bookkeeping::new),
+            cargo_calls: Vec::new(),
             launch_events: Vec::new(),
         }
     }
@@ -411,7 +513,23 @@ impl Asked {
         if let Some(Kernel::Path(path)) = &question.kernel {
             self.named.insert(normal(path));
         }
+        self.remember_cargo(&question);
         self.questions.push(question);
+    }
+
+    fn push_output(&mut self, question: Question) {
+        self.remember_cargo(&question);
+        self.outputs.push(question);
+    }
+
+    fn remember_cargo(&mut self, question: &Question) {
+        if self
+            .cargo
+            .as_ref()
+            .is_some_and(|cargo| cargo.producer(question.pid))
+        {
+            self.cargo_calls.push((question.order, question.pid));
+        }
     }
 
     /// Whether a question so far named `path` or a path under it, whose lookup crossed it.
@@ -425,7 +543,7 @@ impl Asked {
     /// Orders the questions by the line that ended each call. A child's first calls can be read
     /// after its parent's `clone` returns although they ended before it, and a call that a
     /// later line resumed ended at that line.
-    fn finish(mut self) -> QuestionLog {
+    fn finish(mut self, verified: bool) -> QuestionLog {
         self.questions.sort_by_key(|question| question.order);
         self.outputs.sort_by_key(|question| question.order);
         let mut lines: Vec<u64> = self
@@ -437,11 +555,18 @@ impl Asked {
             .collect();
         lines.sort_unstable();
         lines.dedup();
-        for question in self.questions.iter_mut().chain(&mut self.outputs) {
-            question.order = lines.partition_point(|&line| line < question.order) as u64;
+        if !verified {
+            self.cargo_calls = Vec::new();
         }
-        for event in &mut self.launch_events {
-            event.order = lines.partition_point(|&line| line < event.order) as u64;
+        for order in self
+            .questions
+            .iter_mut()
+            .chain(&mut self.outputs)
+            .map(|q| &mut q.order)
+            .chain(self.launch_events.iter_mut().map(|event| &mut event.order))
+            .chain(self.cargo_calls.iter_mut().map(|(order, _)| order))
+        {
+            *order = lines.partition_point(|&line| line < *order) as u64;
         }
         QuestionLog {
             root: self.root,
@@ -450,6 +575,7 @@ impl Asked {
             outputs: self.outputs,
             projected_openings: Vec::new(),
             go_startup_probes: Vec::new(),
+            verified_cargo_calls: CargoCalls::pack(self.cargo_calls, None),
             unmarked_groups: self.groups,
             recorded_launches: None,
             launch_payload: None,
@@ -502,12 +628,25 @@ impl Parsed {
             return Err(why);
         }
         let asked = self.questions.ok_or(Unkeyable::IncompleteTrace)?;
-        if asked.cargo.as_ref().is_some_and(|cargo| !cargo.verified()) {
-            return Err(Unkeyable::UnsupportedOperation(
-                "Cargo bookkeeping identity could not be verified".into(),
-            ));
-        }
-        let log = asked.finish();
+        let home = asked
+            .cargo
+            .as_ref()
+            .map(cargo::Bookkeeping::verify)
+            .transpose()
+            .map_err(|why| {
+                Unkeyable::UnsupportedOperation(format!(
+                    "Cargo bookkeeping identity could not be verified: {why}"
+                ))
+            })?
+            .flatten()
+            .filter(|home| {
+                !asked.cargo_calls.is_empty()
+                    && crate::cargo::proves_disjoint_mutations(
+                        home,
+                        asked.questions.iter().chain(&asked.outputs),
+                    )
+            });
+        let log = asked.finish(true).with_cargo_home(home);
         launch::unmeasurable_access_context(&log.launch_events, &log.questions)?;
         Ok(log)
     }
@@ -515,7 +654,7 @@ impl Parsed {
     /// The finished log of a narrow trace, whatever its faults, for a recorder that keeps them
     /// beside it.
     pub(crate) fn take_questions(&mut self) -> Option<QuestionLog> {
-        self.questions.take().map(Asked::finish)
+        self.questions.take().map(|asked| asked.finish(false))
     }
 
     pub(crate) fn narrow(&self) -> bool {

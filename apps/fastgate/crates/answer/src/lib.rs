@@ -37,9 +37,9 @@ mod stamp;
 mod touched;
 
 pub use list::{Entry, Listing};
-pub use memo::{Memo, MemoEntry};
+pub use memo::{MEMO_ENTRY_LEN, Memo, MemoEntry};
 pub use pass::stat_pass;
-pub use pseudo::{HostPseudo, host_pseudo};
+pub use pseudo::{HostPseudo, host_pseudo, host_pseudo_question};
 pub use read::{GuardedRead, Lease, LeaseProof, NoLease};
 pub use refused::Refused;
 pub use resolve::{End, LastLink, Resolution, Step};

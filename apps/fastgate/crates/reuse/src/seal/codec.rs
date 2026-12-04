@@ -2,14 +2,15 @@
 //! shape's saved labels and node digests. The authenticated segment holds the question topology.
 
 use super::{SealedLabel, SealedUnit};
-use fastgate_answer::{STAMP_LEN, Stamp};
+use fastgate_answer::{MEMO_ENTRY_LEN, Memo, Moment, STAMP_LEN, Stamp};
 use fastgate_passes::Checkout;
 use fastgate_segment::{Error, Node, Seal, SealBuilder, Span, Unit, Unsealed};
 use fastgate_tree::{Digest, Projection};
 use std::collections::BTreeMap;
 use std::ops::Range;
 
-const META: &[u8] = b"fastgate folded answers\0\x01";
+const META_V1: &[u8] = b"fastgate folded answers\0\x01";
+const META: &[u8] = b"fastgate folded answers\0\x02";
 
 pub(super) fn encode(
     checkout: &Checkout,
@@ -64,9 +65,13 @@ fn add_label(
     name: &[u8],
     answer: Option<&SealedLabel>,
 ) -> Result<(), Error> {
-    let mut named = Vec::with_capacity(name.len() + 1);
+    let memo = answer.and_then(|answer| answer.memo.as_ref());
+    let mut named = Vec::with_capacity(name.len() + 1 + memo.map_or(0, |bytes| bytes.len()));
     let kind = answer.map_or(0, |answer| if answer.walks { 2 } else { 1 });
-    named.push(kind);
+    named.push(kind + 2 * u8::from(memo.is_some()));
+    if let Some(bytes) = memo {
+        named.extend_from_slice(bytes);
+    }
     named.extend_from_slice(name);
     let stamp = answer
         .and_then(|answer| answer.stamp)
@@ -85,7 +90,7 @@ fn span(first: u32, count: usize) -> Result<Span, Error> {
 }
 
 pub(super) fn index(seal: &Seal) -> Option<BTreeMap<Digest, Index>> {
-    if seal.meta() != META || seal.targets() != 0 {
+    if !matches!(seal.meta(), META | META_V1) || seal.targets() != 0 {
         return None;
     }
     let mut state = BTreeMap::new();
@@ -163,9 +168,29 @@ impl SealedView<'_> {
         let walks = match self.file.label(id)?.first()? {
             1 => false,
             2 => true,
+            3 if self.file.meta() == META => false,
+            4 if self.file.meta() == META => true,
             _ => return None,
         };
         Some((Digest(*self.file.answer(id)?), walks))
+    }
+
+    pub(super) fn restore_memo(&self, memo: &mut Memo, before: &Moment) {
+        if self.file.meta() != META {
+            return;
+        }
+        for id in self.row.labels.clone() {
+            let Some((3 | 4, bytes)) = self.file.label(id).and_then(<[u8]>::split_first) else {
+                continue;
+            };
+            let Some(saved) = bytes.first_chunk::<MEMO_ENTRY_LEN>() else {
+                continue;
+            };
+            if let Some(stamp) = self.file.stamp(id).and_then(Stamp::from_bytes) {
+                // A conflicting observation poisons just this stamp, forcing a current read.
+                let _ = memo.restore(stamp, saved, before);
+            }
+        }
     }
 
     pub(crate) fn node(&self, index: usize) -> Option<Digest> {
@@ -192,9 +217,18 @@ impl SealedView<'_> {
 
 fn read_label(seal: &Seal, id: u32) -> Option<(Option<SealedLabel>, Vec<u8>)> {
     let (kind, name) = seal.label(id)?.split_first()?;
+    let (memo, name) = if matches!(kind, 3 | 4) {
+        if seal.meta() != META {
+            return None;
+        }
+        let (memo, name) = name.split_first_chunk::<MEMO_ENTRY_LEN>()?;
+        (Some(*memo), name)
+    } else {
+        (None, name)
+    };
     let label = match kind {
         0 => None,
-        1 | 2 => {
+        1..=4 => {
             let bytes = seal.stamp(id)?;
             let stamp = if bytes == &[0; STAMP_LEN] {
                 None
@@ -204,7 +238,8 @@ fn read_label(seal: &Seal, id: u32) -> Option<(Option<SealedLabel>, Vec<u8>)> {
             Some(SealedLabel {
                 own: Digest(*seal.answer(id)?),
                 stamp,
-                walks: *kind == 2,
+                walks: matches!(kind, 2 | 4),
+                memo,
             })
         }
         _ => return None,

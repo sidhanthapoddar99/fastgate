@@ -45,6 +45,7 @@ impl Attempt<'_> {
                     &answers,
                     lane,
                     bound.as_ref().unwrap_or(run.facts),
+                    memo,
                 )
             }
             Credit::ShapeOnly {
@@ -110,6 +111,7 @@ impl Attempt<'_> {
         answers: &[Answer],
         lane: Lane,
         facts: &Facts,
+        memo: &Memo,
     ) -> fastgate_diag::Result<Settlement> {
         let shape = walked.shape();
         let mut fold = fold_walk(walked, answers, &lane).map_err(not_stored)?;
@@ -133,7 +135,7 @@ impl Attempt<'_> {
             finished_ms: passed.finished_ms,
             version: passed.version.map(str::to_owned),
         };
-        passing(walked, &fold, record, passed)
+        passing(walked, &fold, record, passed, memo)
     }
 }
 
@@ -207,6 +209,7 @@ fn passing(
     fold: &Fold<'_>,
     record: PassRecord,
     details: &PassDetails<'_>,
+    memo: &Memo,
 ) -> fastgate_diag::Result<Settlement> {
     let shape = walked.shape();
     details.coverage.check(shape).map_err(not_stored)?;
@@ -217,7 +220,7 @@ fn passing(
             Some(Seen::Present(present)) => Some(*present.stamp()),
             _ => None,
         });
-    let seal = SealedUnit::capture(&record, shape, fold, stamps);
+    let seal = SealedUnit::capture(&record, shape, fold, stamps, memo);
     Ok(Settlement {
         disposition: Disposition::Pass(record.key),
         shape: Some(shape.clone()),

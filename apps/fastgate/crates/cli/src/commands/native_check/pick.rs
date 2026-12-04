@@ -6,7 +6,7 @@ use fastgate_config::{EXTRA_FILE, Loaded};
 use fastgate_diag::{Diagnostic, codes::lint as code};
 use fastgate_git::{Changed, Inventory, Repo};
 use fastgate_lint::{Job, Scope, Tool};
-use fastgate_select::{Changes, Outcome, UnverifiedInput, select_checks};
+use fastgate_select::{Changes, Outcome, SelectionKind, UnverifiedInput, select_checks};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
@@ -63,12 +63,42 @@ pub(in crate::commands) fn pick(
     inventory: &Inventory,
     target: Option<&str>,
 ) -> Result<Pick, Failure> {
-    let mut project_files = if changed.paths.is_empty() && changed.outside.is_empty() {
-        Vec::new()
-    } else {
+    let [pick] = picks([kind], loaded, repo, changed, inventory, target)?;
+    Ok(pick)
+}
+
+/// Form the native rungs from the gate's one Git inventory.
+pub(in crate::commands) fn pair(
+    loaded: &Loaded,
+    repo: &Repo,
+    changed: &Changed,
+    inventory: &Inventory,
+) -> Result<[Pick; 2], Failure> {
+    picks(
+        [Kind::Lint, Kind::Typecheck],
+        loaded,
+        repo,
+        changed,
+        inventory,
+        None,
+    )
+}
+
+fn picks<const N: usize>(
+    kinds: [Kind; N],
+    loaded: &Loaded,
+    repo: &Repo,
+    changed: &Changed,
+    inventory: &Inventory,
+    target: Option<&str>,
+) -> Result<[Pick; N], Failure> {
+    let has_paths = !changed.paths.is_empty() || !changed.outside.is_empty();
+    let mut files = if has_paths {
         inventory.present(repo)?
+    } else {
+        Vec::new()
     };
-    let configs = changed_configs(kind, loaded, repo, changed, &project_files)?;
+    let configs = changed_configs(kinds, loaded, repo, changed, &files, target)?;
     let changes = Changes {
         paths: changed.paths.clone(),
         outside: changed.outside.clone(),
@@ -78,49 +108,69 @@ pub(in crate::commands) fn pick(
         Some(&inventory.tracked),
         &changes,
     );
-    let units = match target {
-        Some(target) => named(
-            kind,
-            loaded,
-            target,
-            &changes,
-            changed.tracked_link.is_some(),
-            &unverified,
-            &configs,
-        )?,
-        None => selected(
-            kind,
-            loaded,
-            &changes,
-            repo,
-            changed.tracked_link.as_deref(),
-            &unverified,
-            &configs,
-        )?,
-    };
-    if project_files.is_empty()
-        && units
+    let picked = kinds
+        .into_iter()
+        .zip(configs)
+        .map(|(kind, configs)| {
+            let units = if let Some(target) = target {
+                named(
+                    kind,
+                    loaded,
+                    target,
+                    &changes,
+                    changed.tracked_link.is_some(),
+                    &unverified,
+                    &configs,
+                )
+            } else {
+                selected(
+                    kind,
+                    loaded,
+                    &changes,
+                    repo,
+                    changed.tracked_link.as_deref(),
+                    &unverified,
+                    &configs,
+                )
+            }?;
+            Ok((kind, configs, units))
+        })
+        .collect::<Result<Vec<_>, Failure>>()?;
+    if files.is_empty()
+        && picked
             .iter()
-            .any(|pick| matches!(pick.scope, UnitScope::Full))
+            .flat_map(|(_, _, units)| units)
+            .any(|unit| matches!(unit.scope, UnitScope::Full))
     {
-        project_files = inventory.present(repo)?;
+        files = inventory.present(repo)?;
     }
-    let tracked = if units.is_empty() {
-        Vec::new()
-    } else {
-        inventory.tracked.clone()
-    };
-    Ok(Pick {
-        kind,
-        base: changed.base.clone(),
-        paths: changed.paths.iter().cloned().collect(),
-        files: project_files,
-        tracked,
-        configuration: configs.watched,
-        outside: changed.outside.clone(),
-        units,
-        gate_sources: Vec::new(),
-    })
+    let mut picked = picked.into_iter();
+    Ok(std::array::from_fn(|_| {
+        let (kind, configs, units) = picked.next().expect("one pick per requested rung");
+        let include_files = has_paths
+            || units
+                .iter()
+                .any(|unit| matches!(unit.scope, UnitScope::Full));
+        Pick {
+            kind,
+            base: changed.base.clone(),
+            paths: changes.paths.iter().cloned().collect(),
+            files: if include_files {
+                files.clone()
+            } else {
+                Vec::new()
+            },
+            tracked: if units.is_empty() {
+                Vec::new()
+            } else {
+                inventory.tracked.clone()
+            },
+            configuration: configs.watched,
+            outside: changed.outside.clone(),
+            units,
+            gate_sources: Vec::new(),
+        }
+    }))
 }
 
 pub(in crate::commands) fn full(
@@ -317,13 +367,14 @@ struct ConfigInputs {
     global: BTreeSet<String>,
 }
 
-fn changed_configs(
-    kind: Kind,
+fn changed_configs<const N: usize>(
+    kinds: [Kind; N],
     loaded: &Loaded,
     repo: &Repo,
     changed: &Changed,
     files: &[String],
-) -> Result<ConfigInputs, Failure> {
+    target: Option<&str>,
+) -> Result<[ConfigInputs; N], Failure> {
     let paths: BTreeSet<_> = changed
         .paths
         .iter()
@@ -335,32 +386,71 @@ fn changed_configs(
                 .map(|path| repo.top.join(path).display().to_string()),
         )
         .collect();
-    let mut inputs = ConfigInputs {
-        watched: watched_configs(loaded),
-        ..ConfigInputs::default()
-    };
-    if paths.is_empty() {
-        return Ok(inputs);
-    }
-    let mut all: BTreeSet<_> = inputs.watched.intersection(&paths).cloned().collect();
+    let mut watched = watched_configs(loaded);
+    let mut global: BTreeSet<_> = watched.intersection(&paths).cloned().collect();
     for path in &paths {
         if loaded.declares_include(Path::new(path))? {
-            all.insert(path.clone());
-            inputs.watched.insert(path.clone());
+            global.insert(path.clone());
+            watched.insert(path.clone());
         }
     }
-    inputs.global.clone_from(&all);
-    for (name, check) in loaded
-        .config
-        .checks
-        .iter()
-        .filter(|(name, _)| on_rung(kind, loaded, name))
-    {
-        let mut affected = all.clone();
-        match native_configs(loaded, &check.unit, files, &changed.paths) {
+    let mut discovery = Vec::new();
+    Ok(kinds.map(|kind| {
+        let inputs = ConfigInputs {
+            watched: watched.clone(),
+            global: global.clone(),
+            ..ConfigInputs::default()
+        };
+        if paths.is_empty() {
+            return inputs;
+        }
+        let units = loaded
+            .config
+            .checks
+            .iter()
+            .filter(|(name, _)| on_rung(kind, loaded, name))
+            .filter(|(name, _)| match target {
+                Some(target) => target == name.as_str(),
+                None => loaded.config.model.targets[*name].selection != SelectionKind::OptIn,
+            })
+            .map(|(name, check)| (name, &check.unit));
+        config_units(
+            units,
+            loaded,
+            changed,
+            files,
+            &paths,
+            &mut discovery,
+            inputs,
+        )
+    }))
+}
+
+type ConfigDiscovery<'a> = Vec<(&'a fastgate_lint::Unit, Result<BTreeSet<String>, String>)>;
+
+fn config_units<'a>(
+    units: impl Iterator<Item = (&'a String, &'a fastgate_lint::Unit)>,
+    loaded: &'a Loaded,
+    changed: &Changed,
+    files: &[String],
+    paths: &BTreeSet<String>,
+    discovery: &mut ConfigDiscovery<'a>,
+    mut inputs: ConfigInputs,
+) -> ConfigInputs {
+    for (name, unit) in units {
+        let index = discovery
+            .iter()
+            .position(|(known, _)| known.same_invocation(unit))
+            .unwrap_or_else(|| {
+                let configs = native_configs(loaded, unit, files, &changed.paths);
+                discovery.push((unit, configs));
+                discovery.len() - 1
+            });
+        let mut affected = inputs.global.clone();
+        match &discovery[index].1 {
             Ok(configs) => {
-                affected.extend(configs.intersection(&paths).cloned());
-                inputs.watched.extend(configs);
+                affected.extend(configs.intersection(paths).cloned());
+                inputs.watched.extend(configs.iter().cloned());
             }
             Err(_) => affected.extend(paths.iter().cloned()),
         }
@@ -368,7 +458,7 @@ fn changed_configs(
             inputs.changed.insert(name.clone(), affected);
         }
     }
-    Ok(inputs)
+    inputs
 }
 
 fn watched_configs(loaded: &Loaded) -> BTreeSet<String> {

@@ -85,9 +85,13 @@ impl Roots {
     }
 
     pub fn has_artifacts(&self) -> bool {
+        self.artifact_dirs().next().is_some()
+    }
+
+    pub(crate) fn artifact_dirs(&self) -> impl Iterator<Item = &Path> {
         self.named
             .iter()
-            .any(|(root, _)| matches!(root, Root::Artifact(_)))
+            .filter_map(|(root, path)| matches!(root, Root::Artifact(_)).then_some(path.as_path()))
     }
 
     /// The directory of `root`, when it is one of these roots.
@@ -117,9 +121,7 @@ impl Roots {
 
     /// Whether `path` lies in a build lane's artifacts, the tools' declared scratch.
     pub(crate) fn in_artifacts(&self, path: &Path) -> bool {
-        self.named
-            .iter()
-            .any(|(root, base)| matches!(root, Root::Artifact(_)) && path.starts_with(base))
+        self.artifact_dirs().any(|base| path.starts_with(base))
     }
 
     fn order(&mut self) -> Result<(), Refusal> {

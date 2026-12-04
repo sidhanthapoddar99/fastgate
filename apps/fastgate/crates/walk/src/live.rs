@@ -101,6 +101,24 @@ impl Live {
         self.lookup(path, last)
     }
 
+    /// Gets the stamp of an exact named directory without following aliases.
+    pub fn pinned_directory(&mut self, path: &Path) -> Result<Option<Stamp>, Refusal> {
+        let trail = self.resolve(path, LastLink::Stop)?;
+        match trail.end {
+            Ending::Found { spot, stamp }
+                if spot.path == path
+                    && stamp.kind() == fastgate_answer::Kind::Directory
+                    && !trail
+                        .steps
+                        .iter()
+                        .any(|step| matches!(step, Step::Link { .. })) =>
+            {
+                Ok(Some(stamp))
+            }
+            _ => Ok(None),
+        }
+    }
+
     fn lookup(&mut self, path: &Path, last: LastLink) -> Result<Trail, Refusal> {
         let mut steps = Vec::new();
         let mut leg = Leg {
@@ -209,6 +227,12 @@ impl Live {
     ) -> Result<Option<fastgate_answer::KernelDevice>, Refusal> {
         let (root, label) = self.below(spot);
         root.kernel_device(label, stamp)
+            .map_err(|why| refused(spot.path.clone(), why))
+    }
+
+    pub fn controlling_terminal_device(&self, spot: &Spot, stamp: &Stamp) -> Result<bool, Refusal> {
+        let (root, label) = self.below(spot);
+        root.controlling_terminal_device(label, stamp)
             .map_err(|why| refused(spot.path.clone(), why))
     }
 

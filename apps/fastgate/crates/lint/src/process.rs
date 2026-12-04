@@ -133,7 +133,7 @@ impl<'a> Capture<'a> {
         bytes: ByteBudget,
         measure: bool,
     ) -> ClosedOutput {
-        let mut recorded = self.session.recorded_with_eof_pipe(recorder);
+        let mut recorded = self.session.recorded_native(recorder);
         if measure {
             recorded = recorded.with_launch_facts();
         }

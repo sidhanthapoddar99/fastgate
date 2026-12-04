@@ -147,6 +147,7 @@ impl Attempt<'_> {
             log.verify_access_context(facts.as_ref().map(RecordedLaunchFacts::identity))?;
             if let Some(facts) = facts {
                 log.bind_recorded_launch(facts.cgroup(), facts.digest(), Some(facts.helper_pid()));
+                log = log.with_no_controlling_terminal(facts.no_controlling_terminal());
             }
             Ok(log)
         }) {
@@ -258,8 +259,15 @@ impl Places {
         Ok(Self {
             root: real(root, "the checkout")?,
             cargo: cargo.and_then(|launch| {
-                cargo_bookkeeping(command, &cwd)
-                    .map(|proof| proof.with_filesystem_paths(launch.workspace, &scratch))
+                cargo_bookkeeping(command, &cwd).map(|proof| {
+                    let proof = proof.with_filesystem_paths(launch.workspace, &scratch);
+                    if launch.workspace.is_some() {
+                        // Native Clippy uses Cargo's default profile and disallows overrides.
+                        proof.with_build_lock_profile(Some("debug"))
+                    } else {
+                        proof
+                    }
+                })
             }),
             cwd,
             scratch,

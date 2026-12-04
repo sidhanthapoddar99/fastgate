@@ -64,6 +64,43 @@ fn stale_slice_metadata_does_not_keep_an_unlinked_owned_cgroup() {
     assert_eq!(stop(&owner, &fields), Ok(()));
 }
 
+#[test]
+fn stale_slice_metadata_does_not_keep_a_confirmed_create_charged() {
+    let runtime = std::env::var_os("FG_TEST_RUNTIME").expect("fixture runtime");
+    std::fs::create_dir_all(&runtime).unwrap();
+    let root = tempfile::tempdir_in(runtime).expect("fixture");
+    let id = crate::model::RunId::new("stale-create").expect("run ID");
+    let mut slice = Slice::for_run(&id);
+    slice.dir = root.path().join("absent.slice");
+    let ack = "stale-create+1.ack";
+    let claim = description(ack);
+    let owner = SliceOwnership::Created {
+        claim: claim.clone(),
+    };
+    let fields = format!(
+        "LoadState=loaded\nActiveState=inactive\nJob=\nDescription={claim}\n\
+         ControlGroup=\nControlGroupId=317\nInvocationID=0123456789abcdef0123456789abcdef\n"
+    );
+    let stop = |owner: &SliceOwnership, fields: &str| {
+        slice.stop_from(owner, fields, client::deadline(), true, |_, _, _, _| {
+            panic!("no manager request is needed or authorized")
+        })
+    };
+    assert_eq!(stop(&owner, &fields), Ok(()));
+    assert!(stop(&SliceOwnership::submitting(ack), &fields).is_err());
+    assert!(stop(&owner, &fields.replace(&claim, "foreign claim")).is_err());
+    assert!(stop(&owner, &fields.replace("Job=\n", "Job=17\n")).is_err());
+    assert!(
+        stop(
+            &owner,
+            &fields.replace("ControlGroup=\n", "ControlGroup=/active\n")
+        )
+        .is_err()
+    );
+    std::fs::create_dir(&slice.dir).expect("the same cgroup name is visible");
+    assert!(stop(&owner, &fields).is_err());
+}
+
 fn bind_live(slice: &Slice, created: &SliceOwnership) -> SliceOwnership {
     let end = client::deadline();
     loop {

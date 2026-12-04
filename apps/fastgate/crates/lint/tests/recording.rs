@@ -276,11 +276,13 @@ fn inherited_descriptor() {
 }
 
 #[test]
-fn the_recorded_checker_still_receives_eof_through_a_pipe() {
+fn only_the_recorded_checker_gets_eof_from_the_null_device() {
     let (p, unit) = project();
-    p.set("fake.sh", &format!("[ -p /dev/stdin ] || exit 18\n{TSC}"));
+    let script = |descriptor| format!("[ {descriptor} ] && ! IFS= read -r byte || exit 18\n{TSC}");
+    p.set("fake.sh", &script("-p /dev/stdin"));
     let plain = run(&p, &unit, None);
     assert_eq!(plain.status(), Status::Passed);
+    p.set("fake.sh", &script("/dev/stdin -ef /dev/null"));
     let recorded = run(&p, &unit, Some(&recording()));
     assert_eq!(verdict(&plain), verdict(&recorded));
 }

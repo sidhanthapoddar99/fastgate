@@ -8,6 +8,20 @@ use std::io::{self, Read};
 use std::os::fd::OwnedFd;
 use std::path::{Component, Path, PathBuf};
 
+mod build_locks;
+mod diagnostic;
+mod home_witness;
+mod lifecycle;
+mod programs;
+
+pub(crate) use build_locks::BuildLocks;
+pub(crate) use build_locks::{can_move_directory, can_replace_entry};
+pub(crate) use diagnostic::ObservedCall;
+pub(crate) use home_witness::proves_disjoint_mutations;
+pub(crate) use lifecycle::Effect;
+pub(crate) use programs::Program;
+use programs::Programs;
+
 pub(crate) const NAMES: [&str; 6] = [
     ".package-cache",
     ".package-cache-mutate",
@@ -20,47 +34,87 @@ pub(crate) const NAMES: [&str; 6] = [
 const LINKS: ResolveFlags = ResolveFlags::NO_SYMLINKS.union(ResolveFlags::NO_MAGICLINKS);
 const PATH: OFlags = OFlags::PATH.union(OFlags::CLOEXEC);
 
+/// The recorded Cargo home's directory identity, kind, permissions and owner.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CargoHomeIdentity {
+    pub device: u64,
+    pub inode: u64,
+    /// File type and permission bits in the kernel's mode.
+    pub mode: u32,
+    pub uid: u32,
+    pub gid: u32,
+}
+
+impl From<Stat> for CargoHomeIdentity {
+    fn from(stat: Stat) -> Self {
+        Self {
+            device: stat.st_dev,
+            inode: stat.st_ino,
+            mode: stat.st_mode,
+            uid: stat.st_uid,
+            gid: stat.st_gid,
+        }
+    }
+}
+
+/// Evidence for the exact Cargo home as one ancestor of a recorded input path.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CargoHomeWitness {
+    path: PathBuf,
+    identity: CargoHomeIdentity,
+}
+
+impl CargoHomeWitness {
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    pub fn identity(&self) -> CargoHomeIdentity {
+        self.identity
+    }
+
+    pub(crate) fn retained_path_bytes(&self) -> usize {
+        self.path.capacity()
+    }
+}
+
 /// A before-launch observation of the pinned Cargo program and its selected home.
 #[derive(Clone)]
 pub struct CargoBookkeeping {
-    home: PathBuf,
+    pub(crate) home: PathBuf,
     lockfile: Option<PathBuf>,
     scratch: Vec<PathBuf>,
-    pub(crate) cargo: PathBuf,
-    pub(crate) clippy: PathBuf,
+    pub(crate) build_locks: BuildLocks,
+    pub(crate) programs: Programs,
     pub(crate) helper: PathBuf,
-    directory: Identity,
-    cargo_image: Image,
-    clippy_image: Option<Image>,
-    files: [Option<Identity>; NAMES.len()],
+    directory: CargoHomeIdentity,
+    files: [bool; NAMES.len()],
 }
 
 impl CargoBookkeeping {
     /// Callers supply the executable from the pinned Cargo installation, never a launcher.
-    /// The observer independently pins both paths and refuses linked bookkeeping files.
+    /// The observer pins the toolchain images and refuses linked bookkeeping files.
     pub fn capture(home: PathBuf, program: PathBuf) -> io::Result<Self> {
         let home = direct(home)?;
-        let cargo = direct(program)?;
-        let clippy = cargo.with_file_name("cargo-clippy");
-        let clippy_image = match image(&clippy, true) {
-            Ok(image) => Some(image),
-            Err(why) if why.kind() == io::ErrorKind::NotFound => None,
-            Err(why) => return Err(why),
-        };
+        let programs = Programs::capture(direct(program)?)?;
         let root = directory(&home)?;
         let state = Self {
             directory: fstat(&root)?.into(),
-            cargo_image: image(&cargo, true)?,
-            clippy_image,
             files: files(&root)?,
             home,
             lockfile: None,
             scratch: Vec::new(),
-            cargo,
-            clippy,
+            build_locks: BuildLocks::default(),
+            programs,
             helper: std::env::current_exe()?,
         };
         Ok(state)
+    }
+
+    /// Capture build lock identities for the declared Cargo target and selected profile.
+    pub fn with_build_lock_profile(mut self, profile: Option<&str>) -> Self {
+        self.build_locks = BuildLocks::capture(&self.scratch, profile);
+        self
     }
 
     /// Add the workspace learned from pinned Cargo metadata and the build directories selected
@@ -89,49 +143,46 @@ impl CargoBookkeeping {
         NAMES.iter().position(|known| name == *known)
     }
 
-    pub(crate) fn verify(&self, effects: &[Effect; NAMES.len()]) -> bool {
-        let check = || -> io::Result<bool> {
-            let root = directory(&self.home)?;
-            if self.directory != fstat(&root)?.into()
-                || self.cargo_image != image(&self.cargo, false)?
-                || self
-                    .clippy_image
-                    .is_some_and(|stamp| image(&self.clippy, false).ok() != Some(stamp))
-            {
-                return Ok(false);
-            }
-            let live = files(&root)?;
-            Ok(effects
-                .iter()
-                .enumerate()
-                .all(|(index, effect)| effect.proved(self.files[index], live[index])))
+    pub(crate) fn effects(&self) -> [Effect; NAMES.len()] {
+        self.files.map(Effect::new)
+    }
+
+    pub(crate) fn verify(
+        &self,
+        effects: &[Effect; NAMES.len()],
+    ) -> Result<Option<CargoHomeWitness>, String> {
+        let root_error = |why| {
+            format!(
+                "could not resample Cargo home {}: {why}",
+                self.home.display()
+            )
         };
-        check().unwrap_or(false)
-    }
-
-    pub(crate) fn has_clippy(&self) -> bool {
-        self.clippy_image.is_some()
-    }
-}
-
-/// What became of one allowed name. An unmatched disappearance cannot prove an open's kind.
-#[derive(Clone, Copy, Default)]
-pub(crate) struct Effect {
-    pub(crate) present: bool,
-    pub(crate) created: bool,
-    pub(crate) removed: bool,
-}
-
-impl Effect {
-    fn proved(self, before: Option<Identity>, after: Option<Identity>) -> bool {
-        if !self.present && !self.removed {
-            return true;
+        let root = directory(&self.home).map_err(root_error)?;
+        let after =
+            CargoHomeIdentity::from(fstat(&root).map_err(io::Error::from).map_err(root_error)?);
+        if (self.directory.device, self.directory.inode) != (after.device, after.inode) {
+            return Err(format!(
+                "Cargo home {} changed identity",
+                self.home.display()
+            ));
         }
-        match (before, after) {
-            (Some(a), Some(b)) => a == b && !self.removed,
-            (None, Some(_)) => self.created && !self.removed,
-            (before, None) => self.removed && (before.is_some() || self.created),
+        self.programs.verify()?;
+        for (name, effect) in NAMES.into_iter().zip(effects) {
+            let fault = |why| {
+                format!(
+                    "Cargo-home file {}: {why}{}",
+                    self.home.join(name).display(),
+                    effect.observed()
+                )
+            };
+            effect.verify().map_err(&fault)?;
+            file(&root, name)
+                .map_err(|why| fault(format!("could not inspect it at retirement: {why}")))?;
         }
+        Ok((self.directory == after).then(|| CargoHomeWitness {
+            path: self.home.clone(),
+            identity: self.directory,
+        }))
     }
 }
 
@@ -205,26 +256,34 @@ fn image(path: &Path, check_header: bool) -> io::Result<Image> {
     Ok(observed)
 }
 
-fn files(root: impl AsFd) -> io::Result<[Option<Identity>; NAMES.len()]> {
-    let mut found = [None; NAMES.len()];
+fn files(root: impl AsFd) -> io::Result<[bool; NAMES.len()]> {
+    let mut found = [false; NAMES.len()];
     for (slot, name) in found.iter_mut().zip(NAMES) {
-        let stat = match openat2(
-            &root,
-            name,
-            PATH,
-            Mode::empty(),
-            LINKS | ResolveFlags::BENEATH | ResolveFlags::NO_XDEV,
-        ) {
-            Ok(file) => fstat(file)?,
-            Err(Errno::NOENT) => continue,
-            Err(error) => return Err(error.into()),
-        };
-        if FileType::from_raw_mode(stat.st_mode) != FileType::RegularFile || stat.st_nlink != 1 {
-            return Err(invalid());
-        }
-        *slot = Some(stat.into());
+        *slot = file(&root, name)?.is_some();
     }
     Ok(found)
+}
+
+fn file(root: impl AsFd, name: &str) -> io::Result<Option<Identity>> {
+    match openat2(
+        root,
+        name,
+        PATH,
+        Mode::empty(),
+        LINKS | ResolveFlags::BENEATH | ResolveFlags::NO_XDEV,
+    ) {
+        Ok(file) => regular_identity(file).map(Some),
+        Err(Errno::NOENT) => Ok(None),
+        Err(error) => Err(error.into()),
+    }
+}
+
+fn regular_identity(file: impl AsFd) -> io::Result<Identity> {
+    let stat = fstat(file)?;
+    if FileType::from_raw_mode(stat.st_mode) != FileType::RegularFile || stat.st_nlink != 1 {
+        return Err(io::Error::other("expected a regular file with one link"));
+    }
+    Ok(stat.into())
 }
 
 fn invalid() -> io::Error {

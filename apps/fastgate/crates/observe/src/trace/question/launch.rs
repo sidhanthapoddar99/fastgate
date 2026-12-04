@@ -106,7 +106,7 @@ impl QuestionLog {
             !covered
         });
         self.launch_payload = helper_execs.map(|(_, payload)| payload);
-        self.recorded_launches = Some(vec![attributes]);
+        self.recorded_launches = Some(super::LaunchSamples::new(vec![attributes]));
     }
 
     fn sampled_attributes(
@@ -140,6 +140,22 @@ impl QuestionLog {
                 EventKind::Change | EventKind::AccessContext(_) | EventKind::Dumpability
             ) || bootstrap.is_some_and(|range| inside(*event, range))
         })
+    }
+
+    /// Whether every producer was measured without a controlling terminal.
+    pub fn no_controlling_terminal(&self) -> bool {
+        self.recorded_launches
+            .as_ref()
+            .is_some_and(|samples| samples.no_controlling_terminal && !samples.digests.is_empty())
+    }
+
+    /// Carries measured terminal absence with a bound producer or joined log.
+    #[must_use]
+    pub fn with_no_controlling_terminal(mut self, measured: bool) -> Self {
+        if let Some(samples) = &mut self.recorded_launches {
+            samples.no_controlling_terminal = measured;
+        }
+        self
     }
 
     /// Adds the ordered producer samples to the unit's recipe. A lookup must supply its own

@@ -95,7 +95,18 @@ impl Queue {
     pub fn cancel(&self, run: &RunId) -> fastgate_diag::Result<Cancelled> {
         let a = self.store.admission()?;
         match self.store.state(run)? {
-            Some(state) => reach(self.mark(&a, run, state)?),
+            Some(state) => {
+                let marked = self.mark(&a, run, state)?;
+                let registration = marked.registration.clone();
+                let cancelled = reach(marked)?;
+                drop(a);
+                if cancelled.reached == Reached::BeforeLaunch
+                    && let Some(registration) = registration
+                {
+                    self.store.recover_cancelled_start(&registration)?;
+                }
+                Ok(cancelled)
+            }
             None if self.retire_dead(&a, run)? => Ok(Cancelled {
                 run: run.clone(),
                 state: RunState::Running,
@@ -221,6 +232,7 @@ impl Queue {
             )));
         }
         let target = self.target(run, state);
+        let registration = lease.as_ref().map(|lease| lease.ticket.registration());
         if !matches!(target, Some(Target::Ended)) {
             self.store.mark_cancel(run, lease.map(|l| l.ticket.seq))?;
         }
@@ -228,6 +240,7 @@ impl Queue {
             run: run.clone(),
             state,
             target,
+            registration,
         })
     }
 
@@ -318,6 +331,7 @@ struct Marked {
     run: RunId,
     state: RunState,
     target: Option<Target>,
+    registration: Option<Registration>,
 }
 
 /// Signals a marked registration while its identity is still protected by the admission lock.

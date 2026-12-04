@@ -33,8 +33,8 @@ mod pseudo;
 mod shape;
 
 pub use answer::{
-    AccessAnswers, Answer, Errno, FileSystemKind, Fold, Kind, Listing, Meta, Object, Projection,
-    RawEntry, RawMeta, Time,
+    AccessAnswers, Answer, Errno, FileSystemKind, Fold, HostFilesystem, Kind, Listing, Meta,
+    Object, Projection, RawEntry, RawMeta, StableDirectory, Time,
 };
 pub use ask::{AccessMode, Ask};
 pub use error::{Error, Result};
@@ -51,7 +51,7 @@ pub use shape::{LabelId, NodeId, Shape, ShapeBuilder};
 pub const FORMAT: u32 = 1;
 
 /// The meaning of a stored pass. Raise it when key, recording or verdict rules change.
-pub const PROOF_VERSION: u32 = 6;
+pub const PROOF_VERSION: u32 = 11;
 /// The deepest path, in directories below its root.
 pub const MAX_DEPTH: usize = 64;
 /// The largest encoded node.

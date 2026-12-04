@@ -1,7 +1,7 @@
 //! Identity and search permission of the two shared host temp directories.
 
-use crate::{Kind, Refused, Root, Stamp};
-use fastgate_tree::Ask;
+use crate::{Refused, Root, Stamp};
+use fastgate_tree::{Ask, StableDirectory};
 use rustix::fs::{Access, AtFlags, accessat};
 use rustix::io::Errno;
 use std::path::Path;
@@ -52,8 +52,8 @@ impl SharedTemp {
         {
             return Err(Refused::AccessContext);
         }
-        let anchor = Identity::of(stamp);
-        if expected.is_some_and(|stamp| Identity::of(&stamp) != anchor) {
+        let anchor = Identity::of(stamp)?;
+        if expected.is_some_and(|stamp| Identity::of(&stamp).ok() != Some(anchor)) {
             return Err(Refused::Changed);
         }
         descriptor_access(&root, Access::EXEC_OK)?;
@@ -68,7 +68,7 @@ fn protected_parent(path: &Path) -> Result<Identity, Refused> {
         return Err(Refused::AccessContext);
     }
     match descriptor_access(&root, Access::WRITE_OK) {
-        Err(Refused::Errno(Errno::ACCESS | Errno::PERM | Errno::ROFS)) => Ok(Identity::of(stamp)),
+        Err(Refused::Errno(Errno::ACCESS | Errno::PERM | Errno::ROFS)) => Identity::of(stamp),
         _ => Err(Refused::AccessContext),
     }
 }
@@ -80,7 +80,7 @@ fn descriptor_access(root: &Root, requested: Access) -> Result<(), Refused> {
 /// Compare only the fields that identify a stable directory and its permissions. Its size,
 /// link count, mtime and ctime can all change as unrelated peers make and remove entries.
 pub fn same_shared_temp(left: &Stamp, right: &Stamp) -> bool {
-    left.kind() == Kind::Directory && Identity::of(left) == Identity::of(right)
+    left.same_stable_directory(right)
 }
 
 #[cfg(test)]
@@ -116,27 +116,19 @@ mod tests {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Identity {
-    kind: Kind,
     mount: u64,
-    device: (u32, u32),
-    inode: u64,
     birth: i64,
-    mode: u32,
-    uid: u32,
-    gid: u32,
+    directory: StableDirectory,
 }
 
 impl Identity {
-    fn of(stamp: &Stamp) -> Self {
-        Self {
-            kind: stamp.kind(),
+    fn of(stamp: &Stamp) -> Result<Self, Refused> {
+        Ok(Self {
             mount: stamp.mount(),
-            device: stamp.device(),
-            inode: stamp.inode(),
             birth: stamp.born(),
-            mode: stamp.mode(),
-            uid: stamp.uid(),
-            gid: stamp.gid(),
-        }
+            directory: stamp
+                .stable_directory()
+                .ok_or_else(|| Refused::Kind(stamp.kind()))?,
+        })
     }
 }

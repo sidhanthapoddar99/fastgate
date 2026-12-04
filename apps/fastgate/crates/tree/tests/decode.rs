@@ -29,6 +29,15 @@ fn a_well_formed_shape_decodes() {
 }
 
 #[test]
+fn a_stable_directory_question_round_trips() {
+    let mut node = Bytes::new(b"shape");
+    node.u32(1).field(b"directory").field(&[0, 0, 4]).field(&[]);
+    let record = node.0;
+    let shape = with_node(record.clone()).expect("decode the pinned directory question");
+    assert_eq!(shape.encode()[1].1, record);
+}
+
+#[test]
 fn trailing_bytes_are_refused() {
     let mut node = flat(&[(b"a.rs", READ, None)]);
     node.push(0);
@@ -62,13 +71,13 @@ fn a_nul_or_a_slash_in_a_name_is_refused() {
 }
 
 #[test]
-fn unknown_tags_and_ask_bits_are_refused() {
+fn unknown_tags_and_noncanonical_asks_are_refused() {
     let mut node = Bytes::new(b"shape2");
     node.u32(0);
     assert_eq!(with_node(node.0), Err(Error::UnknownTag));
     let mut bad_ask = Bytes::new(b"shape");
-    bad_ask.u32(1).field(b"a").field(&[0, 0x80]).field(&[]);
-    assert_eq!(with_node(bad_ask.0), Err(Error::BadAsk(0x8000)));
+    bad_ask.u32(1).field(b"a").field(&[1, 0]).field(&[]);
+    assert_eq!(with_node(bad_ask.0), Err(Error::BadField("ask")));
     assert_eq!(with_node(flat(&[(b"a", 0, None)])), Err(Error::BadAsk(0)));
     let mut root = Bytes::new(b"shape-root");
     root.u32(2).u32(0);

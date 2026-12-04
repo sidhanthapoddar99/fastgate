@@ -299,7 +299,7 @@ pub(super) fn admit(trace: &mut Parsed, mut question: Question) -> Option<Option
     let asked = trace.questions.as_mut()?;
     match made {
         output::Made::Question => asked.push(question),
-        output::Made::Output => asked.outputs.push(question),
+        output::Made::Output => asked.push_output(question),
     }
     Some(Some(target))
 }

@@ -1,8 +1,8 @@
 //! Binds the directory in which a run made or removed one of its own names.
 
-use super::{Walker, changes, check_names};
-use crate::Refusal;
+use super::{Walker, cargo, changes, check_names};
 use crate::live::Ending;
+use crate::{CargoGeneratedOpens, Refusal};
 use fastgate_answer::{Kind, LastLink, shared_temp_path};
 use fastgate_observe::{Kernel, Question};
 use fastgate_tree::Ask;
@@ -10,7 +10,11 @@ use fastgate_tree::Ask;
 impl Walker<'_, '_> {
     /// Asks about the folder a call made a name in, which had to be a folder for the make to
     /// succeed. An `O_TMPFILE` open names that folder itself.
-    pub(super) fn folder_of(&mut self, question: &Question) -> Result<(), Refusal> {
+    pub(super) fn folder_of(
+        &mut self,
+        question: &Question,
+        generated: &[CargoGeneratedOpens],
+    ) -> Result<(), Refusal> {
         check_names(&changes::names(question))?;
         let spelled = changes::spelled(question);
         let parent = if question.flag("O_TMPFILE") {
@@ -26,7 +30,10 @@ impl Walker<'_, '_> {
         let trail = self.live.resolve(parent, LastLink::Follow)?;
         let folder = trail.end.path();
         check_parent(question, &trail.end)?;
-        self.steps(&trail)?;
+        self.steps_for(
+            &trail,
+            cargo::directory_metadata(question, &trail, generated),
+        )?;
         if question.kernel.is_none() {
             self.unproved();
         }
