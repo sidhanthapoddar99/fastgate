@@ -47,13 +47,17 @@ pub(super) fn supervise(
     let (mut cancelled, cancellation) = std::os::unix::net::UnixStream::pair()?;
     let _cancel =
         signal_hook::low_level::pipe::register(signal_hook::consts::SIGTERM, cancellation)?;
+    let (mut child_exited, notify_exit) = std::os::unix::net::UnixStream::pair()?;
+    child_exited.set_nonblocking(true)?;
+    let _notify =
+        signal_hook::low_level::pipe::register(signal_hook::consts::SIGCHLD, notify_exit)?;
     let started = Instant::now();
     let deadline = started
         .checked_add(cap)
         .ok_or_else(|| io::Error::other("case time limit overflow"))?;
     let child = command.process_group(0).spawn()?;
     let pid = Pid::from_raw(child.id() as i32);
-    let ended = wait(pid, &cancelled, deadline);
+    let ended = wait(pid, &cancelled, &mut child_exited, deadline);
     let wall = started.elapsed();
     let (timed_out, interrupted) = match ended {
         Ok(ended) => ended,
@@ -92,23 +96,31 @@ pub(super) fn supervise(
 fn wait(
     pid: Pid,
     cancelled: &std::os::unix::net::UnixStream,
+    child_exited: &mut std::os::unix::net::UnixStream,
     deadline: Instant,
 ) -> io::Result<(bool, bool)> {
     let fd = pidfd_open(
         RustPid::from_raw(pid.as_raw()).expect("child PID"),
         PidfdFlags::empty(),
     )?;
-    let mut fds = [
-        PollFd::new(&fd, PollFlags::IN),
-        PollFd::new(cancelled, PollFlags::IN),
-    ];
+    // A test may wait for one of its own daemon helpers to be reaped. Reap adopted
+    // exits as they happen while leaving the direct child's status with wait_leader.
     loop {
+        let mut fds = [
+            PollFd::new(&fd, PollFlags::IN),
+            PollFd::new(cancelled, PollFlags::IN),
+            PollFd::new(&*child_exited, PollFlags::IN),
+        ];
         let timeout = Timespec::try_from(deadline.saturating_duration_since(Instant::now()))
             .map_err(io::Error::other)?;
         match poll(&mut fds, Some(&timeout)) {
             Ok(0) => return Ok((true, false)),
             Ok(_) if !fds[1].revents().is_empty() => return Ok((false, true)),
             Ok(_) if fds[0].revents().contains(PollFlags::IN) => return Ok((false, false)),
+            Ok(_) if fds[2].revents().contains(PollFlags::IN) => {
+                let _ = child_exited.read(&mut [0; 128]);
+                children(pid)?;
+            }
             Ok(_) => return Err(io::Error::other("case exit could not be observed")),
             Err(rustix::io::Errno::INTR) => continue,
             Err(error) => return Err(error.into()),

@@ -1,6 +1,6 @@
 //! The target's common log and the retirement check shared by its file launches.
 
-use super::{GRACE, Launcher, Retire, lock, owned, redact::Redactor, retire, scope, tree};
+use super::{GRACE, Launcher, Retire, owned, redact::Redactor, retire, scope, tree};
 use crate::folder::Folder;
 use fastgate_diag::{Diagnostic, codes::run as code};
 use std::collections::BTreeMap;
