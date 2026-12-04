@@ -72,6 +72,43 @@ fn cargo_can_create_and_reopen_its_exact_profile_lock() {
 }
 
 #[test]
+fn cargo_can_flock_its_exact_build_and_profile_locks() {
+    let target = Target::new();
+    let profile = target.root.join("debug");
+    fs::create_dir(&profile).unwrap();
+    for name in [LOCK, PROFILE_LOCK] {
+        let lock = profile.join(name);
+        let proof = target.capture("debug");
+        fs::write(&lock, "").unwrap();
+        let events = format!(
+            "{}1 flock(4<{path}>, LOCK_EX|LOCK_NB) = 0\n1 flock(4<{path}>, LOCK_UN) = 0\n",
+            open(&lock, &lock, WRITE),
+            path = lock.display()
+        );
+        let log = target.setup.finish(&events, Some(proof)).unwrap();
+        assert_eq!(log.questions().len(), 1, "{name}");
+        assert!(log.outputs().is_empty(), "{name}");
+    }
+}
+
+#[test]
+fn a_foreign_flock_cannot_be_projected_as_build_lock_bookkeeping() {
+    let target = Target::new();
+    let lock = target.root.join(LOCK);
+    fs::write(&lock, "").unwrap();
+    let proof = target.capture("debug");
+    let events = format!(
+        "{}1 execve(\"/usr/bin/sh\", [\"sh\"], 0x0) = 0\n1 flock(4<{}>, LOCK_SH) = 0\n",
+        open(&lock, &lock, "O_RDONLY"),
+        lock.display()
+    );
+    assert_bookkeeping_refusal(
+        target.setup.finish(&events, Some(proof)),
+        &["flock at trace byte", "last projected openat at trace byte"],
+    );
+}
+
+#[test]
 fn cargo_can_create_the_profile_folder_before_opening_the_lock() {
     let target = Target::new();
     let proof = target.capture("verified-ci");
