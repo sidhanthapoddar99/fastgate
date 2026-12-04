@@ -98,12 +98,15 @@ impl Credit {
         self.counts.passed.get() == 1 && self.counts.skipped == 0
     }
 
-    pub(in crate::commands::run) fn tree_credit(&self) -> Option<(&str, Vec<[u8; 32]>, Duration)> {
+    pub(in crate::commands::run) fn tree_credit(
+        &self,
+    ) -> Option<(&str, Vec<[u8; 32]>, Duration, &fastgate_tree::Lane)> {
         let tree = self.tree.as_ref()?;
         Some((
             &self.target,
             tree.keys.iter().map(|key| key.0).collect(),
             tree.validate,
+            &tree.lane,
         ))
     }
 

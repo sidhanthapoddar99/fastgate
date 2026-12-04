@@ -115,6 +115,11 @@ fn the_gate_credits_the_current_file_inventory_without_a_test_grant() {
     warm(&sample, ALL);
     let gate = gate_without_admission(&sample, &[]);
     assert_eq!(gate["rungs"][2]["details"]["cases"]["passed"], 3, "{gate}");
+    let lane = cache(&gate, 2)["lane_detail"].as_str().unwrap();
+    assert!(
+        lane.starts_with("operational: ") || lane.starts_with("strict, "),
+        "{gate}"
+    );
 }
 
 #[test]

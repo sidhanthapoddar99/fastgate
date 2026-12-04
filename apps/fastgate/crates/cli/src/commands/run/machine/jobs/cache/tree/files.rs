@@ -3,7 +3,7 @@
 use super::{Credit, Hit, Pending, Plan, Source, TreeHit, recipe, sample_key, validate_entries};
 use crate::commands::run::per_file::{Assignment, inventory};
 use fastgate_config::{Loaded, RunKind};
-use fastgate_tree::Digest;
+use fastgate_tree::{Digest, Lane};
 
 pub(super) fn enabled_for(loaded: &Loaded, target: &str) -> bool {
     matches!(loaded.config.runs[target].kind, RunKind::PerFile(_))
@@ -145,8 +145,53 @@ pub(super) fn group(credits: Vec<Credit>) -> Result<Credit, String> {
         }
         let next: TreeHit = credit.tree.ok_or("a file pass has no tree recipe")?;
         tree.keys.extend(next.keys);
-        tree.validate += next.validate;
+        // Each hit measures elapsed time from the same batch start.
+        tree.validate = tree.validate.max(next.validate);
+        // The target uses the least strict proof needed by any of its files.
+        match (&tree.lane, next.lane) {
+            (Lane::Operational(_), _) => {}
+            (_, lane @ Lane::Operational(_)) | (Lane::StrictCertified, lane @ Lane::StrictRaw) => {
+                tree.lane = lane;
+            }
+            _ => {}
+        }
         first.counts.passed = first.counts.passed.saturating_add(1);
     }
     Ok(first)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Credit, Digest, TreeHit, group};
+    use fastgate_cache::ordinary::PassCounts;
+    use fastgate_tree::Lane;
+    use std::{num::NonZeroUsize, time::Duration};
+
+    #[test]
+    fn a_file_group_reports_the_batch_elapsed_time_once() {
+        let credits = [11_u8, 17, 23].map(|millis| Credit {
+            target: "files".to_owned(),
+            origin: "0-0-0".to_owned(),
+            declared: false,
+            counts: PassCounts {
+                passed: NonZeroUsize::MIN,
+                skipped: 0,
+            },
+            tree: Some(TreeHit {
+                validate: Duration::from_millis(u64::from(millis)),
+                lane: if millis == 17 {
+                    Lane::operational("no read lease").unwrap()
+                } else {
+                    Lane::StrictRaw
+                },
+                keys: vec![Digest::of(&[millis])],
+                strong: None,
+            }),
+        });
+        let credit = group(Vec::from(credits)).unwrap();
+        assert_eq!(credit.counts.passed.get(), 3);
+        let tree = credit.tree.unwrap();
+        assert_eq!(tree.validate, Duration::from_millis(23));
+        assert_eq!(tree.lane, Lane::operational("no read lease").unwrap());
+    }
 }
