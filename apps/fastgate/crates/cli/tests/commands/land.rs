@@ -65,6 +65,13 @@ impl Repo {
             .chain(args.iter().copied())
             .chain(["--json"])
             .collect::<Vec<_>>();
+        let output = self.command(&command);
+        let doc = serde_json::from_slice(&output.stdout)
+            .unwrap_or_else(|why| panic!("{why}: {output:?}"));
+        (doc, output.status.code().unwrap())
+    }
+
+    fn command(&self, args: &[&str]) -> Output {
         let homes = crate::common::fixture::tool_homes();
         let mut env = vec![("FASTGATE_POSTSUBMIT_WINDOW", "1ms")];
         env.extend(
@@ -74,11 +81,9 @@ impl Repo {
         );
         if let Some(scratch) = &self.scratch {
             env.push(("FG_TEST_RUNTIME", scratch.path().to_str().unwrap()));
+            env.push((fastgate_queue::FIXED_QUEUE_CAPACITY_ENV, "1"));
         }
-        let output = crate::common::fastgate(&self.main, &self.home, &command, &env);
-        let doc = serde_json::from_slice(&output.stdout)
-            .unwrap_or_else(|why| panic!("{why}: {output:?}"));
-        (doc, output.status.code().unwrap())
+        crate::common::fastgate(&self.main, &self.home, args, &env)
     }
 }
 
@@ -309,6 +314,7 @@ fn check_branch(repo: &Repo, branch: &str, code: i32) -> Value {
 fn postsubmit_log(result: &Value) -> String {
     result["receipt"]["postsubmit"]["result"]["log"]
         .as_str()
+        .or_else(|| result["receipt"]["job"]["postsubmit_log"].as_str())
         .and_then(|path| fs::read_to_string(path).ok())
         .unwrap_or_default()
 }

@@ -24,6 +24,21 @@ function estimateKey(args: string[]) {
   return args.find(arg => arg.startsWith("--estimate="));
 }
 
+test("postsubmit refuses an undersized active profile before queue admission", () => withFixture(async fixture => {
+  const reports = join(fixture.home, "postsubmit");
+  await mkdir(reports, { mode: 0o700 });
+  await writeFile(join(fixture.state, "active"), `${key} 4 4096\n`, { mode: 0o600 });
+  const result = await outcome(spawn(fixture, [
+    "env", "FG_LANDING_POSTSUBMIT=1", `FG_LANDING_POSTSUBMIT_DIR=${reports}`,
+    fixture.ctl, "gate-queue", "run", "--", "true",
+  ], "refuse"));
+  expect(result.code, result.err).toBe(3);
+  const diagnostic = JSON.parse(await readFile(join(reports, "queue-admission.json"), "utf8"));
+  expect(diagnostic.code).toBe("FG8030");
+  expect(diagnostic.cause).toContain("8 threads and 16 GiB");
+  expect(await readdir(join(fixture.state, "pending"))).toEqual([]);
+}));
+
 test("trusted test and lint workers opt into stable, workload-specific estimates", () => withFixture(async fixture => {
   const run = (...args: string[]) => workerArgs(fixture, ["env", "TEST_RESULTS_CACHE=0", fixture.ctl, ...args]);
   const first = await run("test", "fastgate");

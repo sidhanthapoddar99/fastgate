@@ -3,7 +3,9 @@
 //! yet.
 
 use super::lanes::{git_calls, recording_git};
-use super::{Sample, code, fifo, fixture, guard_off, statuses, with_test_command};
+use super::{
+    Sample, code, fifo, fixture_for_linked_worktree, guard_off, statuses, with_test_command,
+};
 use crate::common::{LIGHT_JOBS, git};
 use serde_json::Value;
 use std::{
@@ -31,17 +33,8 @@ struct Slotted {
 
 impl Slotted {
     fn new(test_command: Option<&str>) -> Self {
-        let sample = fixture();
+        let sample = fixture_for_linked_worktree();
         let root = sample.dir.path();
-        for (file, from, to) in [
-            ("app/ruff", "../.git/ruff.calls", "/dev/null"),
-            ("app/tsc", "\"$controls/tsc.$2\"", "/dev/null"),
-            ("app/tsc", "\"$top/.git/tsc.checks\"", "/dev/null"),
-        ] {
-            let text = fs::read_to_string(root.join(file)).unwrap();
-            assert!(text.contains(from), "{file} logs to {from}");
-            fs::write(root.join(file), text.replace(from, to)).unwrap();
-        }
         if let Some(command) = test_command {
             fs::write(root.join("fastgate.toml"), with_test_command(command)).unwrap();
         }

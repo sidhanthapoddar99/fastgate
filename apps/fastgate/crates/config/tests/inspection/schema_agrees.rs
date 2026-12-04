@@ -54,6 +54,52 @@ fn the_schema_and_loader_agree_on_the_per_file_command_form() {
     assert!(loads(&[("fastgate.toml", complete), ("part.toml", &part)]));
 }
 
+#[test]
+fn the_project_schema_and_loader_agree_on_command_presubmit() {
+    let project = schema::project();
+    let fragment = schema::fragment();
+    let smoke = "smoke = 'test/smoke.cases'";
+    let paths = "full-paths = ['scripts/**', 'crates/protocol/**']";
+    for (target, policy, ok) in [
+        (TARGET, format!("{smoke}\n{paths}"), true),
+        (TARGET, format!("{smoke}\nfull-paths = []"), true),
+        (TARGET, smoke.to_owned(), false),
+        (TARGET, format!("{smoke}\nmode = 'smoke-only'"), false),
+        (
+            TARGET,
+            format!("{smoke}\n{paths}\nheavy-binaries = []"),
+            false,
+        ),
+        (
+            "[target.t]\nrunner = 'rust'\n",
+            format!("{smoke}\n{paths}"),
+            false,
+        ),
+        (
+            "[target.t]\nrunner = 'rust'\n",
+            format!("{smoke}\nmode = 'smoke-only'"),
+            true,
+        ),
+        (
+            "[target.t]\nrunner = 'command'\nper-file = { files = ['spec/*.test.ts'], command = ['bun', 'test', '{file}'] }\n",
+            format!("{smoke}\n{paths}"),
+            false,
+        ),
+    ] {
+        let text = format!("{target}[target.t.presubmit]\n{policy}\n");
+        assert_eq!(valid(&project, &text), ok, "project schema on {text}");
+        assert!(valid(&fragment, &text), "fragment schema on {text}");
+        assert_eq!(loads(&[("fastgate.toml", &text)]), ok, "loader on {text}");
+    }
+    let mixed = format!("{TARGET}[target.t.presubmit]\n{smoke}\n{paths}\nmode = 'smoke-only'\n");
+    assert!(!valid(&project, &mixed));
+    assert!(!valid(&fragment, &mixed));
+    assert!(!loads(&[("fastgate.toml", &mixed)]));
+    let bad_glob =
+        format!("{TARGET}[target.t.presubmit]\n{smoke}\nfull-paths = ['../outside/**']\n");
+    assert!(!loads(&[("fastgate.toml", &bad_glob)]));
+}
+
 fn loads(files: &[(&str, &str)]) -> bool {
     let dir = tempfile::tempdir().expect("temp");
     for (name, text) in files {

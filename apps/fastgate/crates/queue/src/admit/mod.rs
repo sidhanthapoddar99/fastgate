@@ -65,6 +65,9 @@ fn cache_shortfall(verdict: &Verdict) -> u64 {
     }
 }
 
+/// Opt in to fixed capacity and fixture-only scheduler bounds for a private test queue.
+pub const FIXED_QUEUE_CAPACITY_ENV: &str = "FG_TEST_FIXED_QUEUE_CAPACITY";
+
 /// Where the queue reads the machine's state.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Probe {
@@ -81,11 +84,21 @@ impl Probe {
             .is_some_and(|value| value == "1" || std::path::Path::new(&value).is_absolute())
             && std::env::var_os("FG_TEST_LIVE_MACHINE").is_none()
         {
-            let threads = std::thread::available_parallelism()
-                .map_or(1, |count| u32::try_from(count.get()).unwrap_or(u32::MAX));
+            let threads = if Self::fixture_has_fixed_capacity() {
+                16
+            } else {
+                std::thread::available_parallelism()
+                    .map_or(1, |count| u32::try_from(count.get()).unwrap_or(u32::MAX))
+            };
             return Self::Fixed(Machine::fixed(threads, 128 << 30, 128 << 30));
         }
         Self::Live
+    }
+
+    fn fixture_has_fixed_capacity() -> bool {
+        cfg!(feature = "test-machine")
+            && Store::uses_private_fixture()
+            && std::env::var_os(FIXED_QUEUE_CAPACITY_ENV).is_some_and(|value| value == "1")
     }
 
     pub(crate) fn read(&self) -> fastgate_diag::Result<Machine> {
@@ -131,13 +144,13 @@ enum Application {
 impl Queue {
     pub fn new(store: Store, limits: Limits) -> Self {
         let probe = Probe::configured();
-        // Private CLI fixtures freeze the host snapshot but still exercise the caller's
-        // real cgroup limits. Library fixtures can replace these paths with their own.
+        // Private CLI fixtures normally account for the caller's cgroup limits. A fixture
+        // with fixed capacity omits those limits from scheduling and still launches real scopes.
         let cgroups = match probe {
-            Probe::Fixed(_) => machine::cgroup::own()
+            Probe::Fixed(_) if !Probe::fixture_has_fixed_capacity() => machine::cgroup::own()
                 .map(|dir| machine::cgroup::ancestors(&dir))
                 .unwrap_or_default(),
-            Probe::Live => Vec::new(),
+            _ => Vec::new(),
         };
         Self {
             store,
@@ -252,7 +265,7 @@ impl Queue {
     ) -> fastgate_diag::Result<Lease> {
         check_ask(&req.ask)?;
         let wait = wait.for_fixture()?;
-        let waiting_for = WaitFor::Run(wait, interrupt);
+        let waiting_for = WaitFor::Run(wait, interrupt, req.class);
         waiting_for.check(&req.run)?;
         if self.parent.is_none()
             && let Some(outer) = lease::inherited(self)?

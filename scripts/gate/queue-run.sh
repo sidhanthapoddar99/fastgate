@@ -26,6 +26,11 @@ fg_queue_plan() {
   local threads cores build=${FG_CTL_REQUEST_BUILD_JOBS-${TEST_BUILD_JOBS:-}} tests=${RUST_TEST_THREADS:-}
   cores=$(test_core_count "$(test_allowed_cores)")
   (( width <= cores )) || width=$cores
+  if [[ ${FG_LANDING_POSTSUBMIT:-} == 1 ]] && (( width < 8 || memory < 16384 )); then
+    local reason="postsubmit needs at least 8 threads and 16 GiB (the queue profile offers $width threads and $memory MiB)"
+    fg_queue_postsubmit_admission "$(jq -cn --arg cause "$reason" '{code:"FG8030", $cause}')"
+    fg_queue_unavailable "$reason"
+  fi
   threads="1-$width"
   if [[ ${FG_LANDING_QUEUE:-} == landing && ${CTL_MERGE:-} == 1 ]]; then
     (( width >= 8 )) || fg_queue_unavailable "a landing needs at least 8 threads (profile offers $width)"
@@ -167,7 +172,7 @@ fg_queue_attempt() {
   local -a options=() scope_mode=()
   if [[ ${CTL_MERGE:-} == 1 && ${FG_LANDING_QUEUE:-} != prepare ]]; then options+=(--landing); fi
   [[ $short != 1 ]] || options+=(--edit)
-  [[ ${FG_LANDING_POSTSUBMIT:-} != 1 ]] || options+=(--speculative)
+  [[ ${FG_LANDING_POSTSUBMIT:-} != 1 ]] || options+=(--speculative --no-wait)
   if [[ -n $estimate ]]; then
     options+=("--estimate=$estimate")
     [[ -z $estimate_mode ]] || options+=("--estimate-mode=$estimate_mode")

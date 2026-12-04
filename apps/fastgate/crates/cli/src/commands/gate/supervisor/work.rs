@@ -9,6 +9,7 @@ use super::super::{
 use super::{fault, io_fault};
 use crate::commands::{
     check,
+    land::presubmit,
     native_check::{self, EditClippy, Kind, pick::Pick},
     run,
 };
@@ -104,11 +105,14 @@ impl Work<'_, '_> {
     }
 
     fn check(&self) -> Result<Outcome, Failure> {
-        let current = crate::selection::load(self.args)?;
+        let mut current = crate::selection::load(self.args)?;
+        presubmit::apply(&mut current)?;
         let initial = &self.inputs.loaded;
         if current.root != initial.root
             || current.project != initial.project
             || current.consulted_files != initial.consulted_files
+            || presubmit::policies(&current) != presubmit::policies(initial)
+            || presubmit::command_policies(&current) != presubmit::command_policies(initial)
         {
             return Err(fault("the gate config changed while the ladder ran"));
         }

@@ -257,6 +257,7 @@ impl Inputs {
             &self.loaded.root,
             &self.loaded.project,
             super::super::land::presubmit::policies(&self.loaded),
+            super::super::land::presubmit::command_policies(&self.loaded),
             head,
             index,
             self.base(),

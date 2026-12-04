@@ -6,6 +6,7 @@ use super::super::{
 use super::{
     CheckResult, FailureId, Log, Plan, WORKER, cancelled, fault, io_fault, read, run_fault,
 };
+use crate::commands::land::parity_admission;
 use fastgate_config::{Loaded, RunKind};
 use fastgate_diag::Result;
 use std::collections::BTreeSet;
@@ -19,7 +20,7 @@ pub(super) fn handles(loaded: &Loaded, name: &str) -> bool {
     loaded.config.runs.get(name).is_some_and(|run| {
         matches!(
             &run.kind,
-            RunKind::Command { argv, junit: false, threads: None }
+            RunKind::Command { argv, junit: false, threads: None, .. }
                 if argv == &["bash", "scripts/test/parity.sh", "--gate-payload"]
         ) && run.wrap.is_empty()
             && run.env.is_empty()
@@ -57,6 +58,7 @@ pub(super) fn launch(
     command
         .env("FG_LANDING_POSTSUBMIT_DIR", reports)
         .env("FG_LANDING_POSTSUBMIT", "1")
+        .env(parity_admission::ENV, reports)
         .env(fastgate_run::builds::SEED_ENV, "0")
         .args(["gate-queue", "run", "--"])
         .arg(std::env::current_exe().map_err(io_fault)?)
@@ -65,6 +67,9 @@ pub(super) fn launch(
     let status = log.run(&mut command).map_err(io_fault)?.code();
     if preempted(reports, status) {
         return Err(cancelled());
+    }
+    if matches!(status, Some(2 | 3)) && !reports.join("parity-lease.json").exists() {
+        parity_admission::check(reports)?;
     }
     keep_oracle(reports, context)?;
     let lease = read(&reports.join("parity-lease.json"))?;

@@ -80,13 +80,15 @@ pub(super) fn verify(
         ));
     }
     if let Some(contracts) = args.get_many::<TestContract>("require-test-target") {
-        let full = landing || mode.test_only() || matches!(mode, Mode::All);
+        // A command target remains mandatory when its case policy is smoke.
+        let must_run = landing || mode.test_only() || matches!(mode, Mode::All);
         let parity = crate::commands::land::presubmit::requires_parity(&selection.inputs.loaded)?;
         for contract in contracts {
             verify_test(
                 selection,
                 contract,
-                full && (parity || contract.name != "parity")
+                must_run
+                    && (parity || contract.name != "parity")
                     && crate::commands::land::presubmit::includes_test(
                         &selection.inputs.loaded,
                         &contract.name,
@@ -97,7 +99,11 @@ pub(super) fn verify(
     Ok(())
 }
 
-fn verify_test(selection: &Selection, contract: &TestContract, full: bool) -> Result<(), Failure> {
+fn verify_test(
+    selection: &Selection,
+    contract: &TestContract,
+    must_run: bool,
+) -> Result<(), Failure> {
     let loaded = &selection.inputs.loaded;
     let name = &contract.name;
     let declared = selection
@@ -108,7 +114,7 @@ fn verify_test(selection: &Selection, contract: &TestContract, full: bool) -> Re
         .tests
         .as_ref()
         .is_ok_and(|plan| plan.targets.contains(name));
-    if !declared || (full && !selected) {
+    if !declared || (must_run && !selected) {
         return Err(fault(format!(
             "the native gate is missing required test target `{name}`"
         )));

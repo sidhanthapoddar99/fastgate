@@ -3,6 +3,7 @@
 mod capture;
 mod exact;
 mod launch;
+pub(super) mod parity_admission;
 mod postsubmit;
 mod preflight;
 pub(super) mod presubmit;
@@ -210,18 +211,35 @@ fn status(queue: &LandingQueue) -> fastgate_diag::Result<Outcome> {
         .path
         .canonicalize()
         .map_err(io_fault)?;
-    let pushable = queue.pushable(&root)?;
+    let (pushable, recent) = queue.status(&root)?;
     if let Some(commit) = &pushable {
         let branch = preflight::default_branch(&root)?;
         worker::git::require_ancestor(&root, commit, &format!("refs/heads/{branch}"))?;
     }
+    let now_ms = fastgate_queue::model::now_ms();
+    let landings = recent
+        .iter()
+        .map(|state| status_landing(state, now_ms))
+        .collect::<fastgate_diag::Result<Vec<_>>>()?;
     Ok(Outcome::new()
         .text(format!(
             "Postsubmit-green commit {}\n",
             pushable.as_deref().unwrap_or("unknown")
         ))
         .field("pushable", pushable)
-        .field("landings", queue.recent(&root)?))
+        .field("landings", landings))
+}
+
+fn status_landing(state: &State, now_ms: u64) -> fastgate_diag::Result<serde_json::Value> {
+    let mut doc = serde_json::to_value(state).map_err(|why| fault(why.to_string()))?;
+    if let State::Finished(receipt) = state
+        && let Some(timing) = receipt.deferral()
+    {
+        let elapsed = now_ms.saturating_sub(timing.since_ms);
+        doc["value"]["postsubmit"]["state"] = json!("deferred");
+        doc["value"]["batch"]["deferral"]["elapsed_ms"] = json!(elapsed);
+    }
+    Ok(doc)
 }
 
 fn wake(
@@ -237,7 +255,8 @@ fn wake(
         State::Finished(receipt)
             if postsubmit
                 && (receipt.postsubmit.outstanding()
-                    || matches!(receipt.postsubmit, PostsubmitState::Retry(_))) =>
+                    || matches!(receipt.postsubmit, PostsubmitState::Retry(_)))
+                && !queue.worker_alive(true)? =>
         {
             launch::start(home, launch::POSTSUBMIT).map_err(io_fault)
         }
@@ -273,7 +292,10 @@ fn wait(
     let mut restarted = [false; 2];
     loop {
         let checking = match queue.lookup(id)? {
-            State::Finished(receipt) if !postsubmit || !receipt.postsubmit.outstanding() => {
+            State::Finished(receipt)
+                if !postsubmit
+                    || (!receipt.postsubmit.outstanding() && receipt.deferral().is_none()) =>
+            {
                 return Ok(document(&receipt, postsubmit));
             }
             State::Finished(_) => true,

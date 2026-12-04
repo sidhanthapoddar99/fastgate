@@ -312,6 +312,33 @@ from the same Git repository.",
     next: Some("fastgate help config-files"),
 };
 
+pub const SPECULATION_UNAVAILABLE: Code = Code {
+    id: "FG8030",
+    exit: ExitClass::CouldNotRun,
+    title: "the speculative lane is unavailable",
+    explain: "Speculative work needs its own user systemd scope and at least eight usable threads \
+and 16 GiB of memory. The cause names the scope requirement or the limit that must change before \
+fastgate can admit speculative work. Foreground work freeing its grant does not change this limit.",
+    next: Some("fastgate queue"),
+};
+
+pub const ADMISSION_EXPIRED: Code = Code {
+    id: "FG8031",
+    exit: ExitClass::CouldNotRun,
+    title: "the queue admission deadline expired",
+    explain: "Fastgate reached its admission deadline before granting the request. No command \
+was launched. The cause includes the last known reason for waiting when one was recorded.",
+    next: Some("fastgate queue"),
+};
+
+pub const QUEUE_CUTOVER_BUSY: Code = Code {
+    id: "FG8032",
+    exit: ExitClass::CouldNotRun,
+    title: "a live lease is blocking queue activation",
+    explain: "The queue needs to activate a newer ledger before admitting work. A live lease still +holds the previous ledger, so activation must wait until that lease retires.",
+    next: Some("fastgate queue"),
+};
+
 pub const ALL: &[&Code] = &[
     &MACHINE_UNREADABLE,
     &QUEUE_IO,
@@ -342,4 +369,7 @@ pub const ALL: &[&Code] = &[
     &CAP_HIT_WITH_FAILURE,
     &COMPILER_LOAN_BOOKKEEPING,
     &NESTED_PROJECT_MISMATCH,
+    &SPECULATION_UNAVAILABLE,
+    &ADMISSION_EXPIRED,
+    &QUEUE_CUTOVER_BUSY,
 ];

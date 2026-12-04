@@ -416,10 +416,14 @@ impl Store {
     fn drain_legacy(&self, a: &Admission) -> Result<()> {
         let scan = self.scan()?;
         if let Some(live) = scan.leases.first() {
-            return Err(uncertain(&format!(
-                "format 1 still holds the lease {}",
-                live.lease.run()
-            )));
+            return Err(Diagnostic::error(
+                &code::QUEUE_CUTOVER_BUSY,
+                format!(
+                    "the job queue cannot activate: format 1 still holds the lease {}",
+                    live.lease.run()
+                ),
+            )
+            .into());
         }
         if let Some(damaged) = scan.damaged.iter().find(|d| d.lease) {
             return Err(uncertain(&format!(

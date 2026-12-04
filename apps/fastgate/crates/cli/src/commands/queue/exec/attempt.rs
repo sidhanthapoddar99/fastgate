@@ -9,7 +9,7 @@ use fastgate_diag::{Diagnostic, codes::queue as code};
 use fastgate_queue::launch::{Interrupt, StartWait};
 use fastgate_queue::{Finished, Lease, Queue, Request, Wait};
 use std::ffi::OsString;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 pub(super) struct Runner<'a, 'ctx> {
     pub ctx: &'a Ctx<'ctx>,
@@ -18,6 +18,7 @@ pub(super) struct Runner<'a, 'ctx> {
     pub interrupt: &'a Interrupt,
     pub wait: Wait,
     pub memory_wait: StartWait,
+    pub parity_admission: Option<&'a Path>,
 }
 
 pub(super) struct Attempt {
@@ -84,6 +85,9 @@ impl Runner<'_, '_> {
                 self.ctx.admission.observe(&run, &target, verdict);
             })
             .map_err(|mut diagnostic| {
+                if let Some(directory) = self.parity_admission {
+                    crate::commands::land::parity_admission::record(directory, &diagnostic);
+                }
                 if diagnostic.code.id == code::NEVER_FITS.id {
                     diagnostic.notes.push(
                         "Reduce `--memory` or the requested minimum `--threads` to fit.".into(),

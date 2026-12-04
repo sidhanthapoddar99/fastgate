@@ -9,7 +9,7 @@ mod sizing;
 
 use super::capture;
 use attempt::{Attempt, Runner};
-use sizing::{Mode, Sizing};
+use sizing::{Mode, Sizing, settle_estimate};
 
 use super::open;
 use super::project::project;
@@ -120,6 +120,16 @@ pub fn run(ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
     let (home, mut queue, mut warnings) = open()?;
     let project = project(&queue, m, &mut warnings)?;
     let declared = request::request(&project, m)?;
+    let parity_admission = (declared.class == Class::Speculative)
+        .then(crate::commands::land::parity_admission::directory)
+        .flatten();
+    if let Some(directory) = parity_admission.as_deref() {
+        queue
+            .check_postsubmit_capacity(&declared)
+            .inspect_err(|why| {
+                crate::commands::land::parity_admission::record(directory, why);
+            })?;
+    }
     if declared.class == Class::Speculative {
         queue.prepare_speculative()?;
     }
@@ -149,8 +159,10 @@ pub fn run(ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
         .disk_paths
         .extend(fastgate_run::builds::output_env(&cwd, |_| None));
     queue.disk_paths.push(cwd);
-    let (wait, memory_wait) =
-        queue.prepare_exec(m.get_flag("no-wait"), fastgate_config::DEFAULT_TIMEOUT)?;
+    let (wait, memory_wait) = queue.prepare_exec(
+        m.get_flag("no-wait") || parity_admission.is_some(),
+        fastgate_config::DEFAULT_TIMEOUT,
+    )?;
     let _pressure = fastgate_queue::pressure::record(&queue, &home);
     let (target, priority) = (request.target.clone(), request.priority);
     let interrupt = Interrupt::catch().map_err(|error| {
@@ -166,6 +178,7 @@ pub fn run(ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
         interrupt: &interrupt,
         wait,
         memory_wait,
+        parity_admission: parity_admission.as_deref(),
     };
     let mut attempt = runner.start(request, sizing.as_ref(), mode.automatic())?;
     let mut retry_memory = settle_estimate(&attempt, sizing.as_ref(), &mut warnings, &interrupt);
@@ -251,20 +264,6 @@ pub fn run(ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
     })
 }
 
-fn settle_estimate(
-    attempt: &Attempt,
-    sizing: Option<&Sizing>,
-    warnings: &mut Vec<Diagnostic>,
-    interrupt: &Interrupt,
-) -> Option<u64> {
-    let (Some(sizing), Ok(Some(finished))) = (sizing, &attempt.finished) else {
-        return None;
-    };
-    let interrupted = interrupt.requested();
-    warnings.extend(sizing.finish(&attempt.lease, finished, interrupted));
-    sizing.cap_retry(finished).filter(|_| !interrupted)
-}
-
 fn interrupted_outcome(
     run: &RunId,
     warnings: Vec<Diagnostic>,
@@ -330,6 +329,7 @@ fn launch(
         Destination::Inherit => (Vec::new(), None),
     };
     let launched = lease.launch_observed(argv, memory_wait, interrupt, |cmd| {
+        cmd.env_remove(crate::commands::land::parity_admission::ENV);
         if let Some((out, err)) = streams {
             cmd.stdout(out).stderr(err).env(capture::INHERITED, "1");
         }

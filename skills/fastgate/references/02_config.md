@@ -101,6 +101,22 @@ Fastgate's own `[target.fastgate.presubmit]` in `fastgate.toml` uses `apps/fastg
 
 The target's `filter` and `run-ignored` settings still apply. Use `run-ignored = "only"` for a target made of ignored database tests. A smoke entry excluded by these settings fails presubmit. Landing presubmit and the default worker `ctl test` use the same policy. Full runs such as `ctl test --all` and postsubmit use ordinary target selection and require their own results.
 
+An automatic whole command can also declare a smoke list and the checkout-relative globs that expand it to a full run.
+
+```toml
+[target.fixtures]
+runner = "command"
+command = ["./scripts/test/fixtures.sh"]
+
+[target.fixtures.presubmit]
+smoke = "tests/fixture-smoke.cases"
+full-paths = ["scripts/**", "crates/protocol/**"]
+```
+
+A changed path matching any `full-paths` glob runs the full command. Unowned or unrepresentable paths also select the full command. An empty glob list leaves smoke selection in place for owned changes. The command keeps its place in the presubmit test plan when it runs its smoke cases. Postsubmit and explicit full runs use the command's ordinary arguments and report settings.
+
+Write one exact `classname case-name` per line, using the two fields from the command's JUnit report. On a smoke run, fastgate appends `--presubmit-cases <path>` to the command and writes the requested IDs to that file as a JSON array of strings. The command reads the array, runs those cases, and writes JUnit to `FASTGATE_JUNIT`, including each case's name, class, duration and verdict. Fastgate checks the report against the requested IDs and refuses missing, skipped, duplicated or extra executed cases. A command may use exit status alone in its ordinary full runs.
+
 ## Selection: from changed paths to targets
 
 fastgate takes every path changed since a base, committed, staged, unstaged and untracked, and picks the targets they reach. `fastgate help selection` is the full rule. In short:

@@ -87,12 +87,16 @@ impl<'a> Comparison<'a> {
     ) -> Option<Self> {
         let run = loaded.config.runs.get(target)?;
         let RunKind::Command {
-            argv, junit: false, ..
+            argv,
+            junit: false,
+            presubmit,
+            ..
         } = &run.kind
         else {
             return None;
         };
-        if run.budget.is_some()
+        if matches!(presubmit, Some(fastgate_config::CommandPresubmit::Smoke(_)))
+            || run.budget.is_some()
             || !run.needs.is_empty()
             || !run.wrap.is_empty()
             || loaded

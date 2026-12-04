@@ -126,6 +126,14 @@ smoke = "tests/smoke.cases"
 mode = "changed-members"
 heavy-binaries = ["agent-gateway::integration"]
 
+[target.command-smoke]
+runner = "command"
+command = ["./tests/check-fixtures"]
+
+[target.command-smoke.presubmit]
+smoke = "tests/fixtures.cases"
+full-paths = ["scripts/**", "tests/**"]
+
 [target.go-tests]
 runner = "go"
 trimpath = false

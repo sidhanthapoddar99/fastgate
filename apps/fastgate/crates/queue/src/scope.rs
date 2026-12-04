@@ -374,7 +374,7 @@ pub fn payload_runtime() -> OsString {
 
 /// The runtime folder of this user's systemd manager: `XDG_RUNTIME_DIR` when the manager's socket
 /// is there, and systemd's own place for this user otherwise.
-fn manager_dir() -> PathBuf {
+pub fn manager_dir() -> PathBuf {
     match std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from) {
         Some(dir) if dir.join("systemd/private").exists() => dir,
         _ => runtime_dir(),
