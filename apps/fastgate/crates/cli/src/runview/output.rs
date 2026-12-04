@@ -488,5 +488,7 @@ pub(crate) fn whole_pass(
         parts: Vec::new(),
         observations: Vec::new(),
         artifacts: Vec::new(),
+        rust_cases: None,
+        subset: None,
     }
 }

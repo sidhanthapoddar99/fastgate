@@ -1,6 +1,7 @@
 //! Dispatch the ready jobs of a selected invocation through their own leases.
 
 mod cache;
+mod cut;
 pub(in crate::commands::run) use cache::lookup as ordinary_lookup;
 mod parallel;
 pub(in crate::commands::run) use cache::{any_eligible, ineligible, tree};
@@ -459,6 +460,17 @@ impl Driver<'_, '_, '_> {
         warnings: Vec<Diagnostic>,
     ) -> Result<LeafOutcome, Failure> {
         let plan = cache::plan(self, target, None);
+        self.leaf_with_plan(target, run, logs, warnings, plan)
+    }
+
+    fn leaf_with_plan(
+        &self,
+        target: &str,
+        run: RunId,
+        logs: LogDirectory,
+        warnings: Vec<Diagnostic>,
+        plan: cache::Plan,
+    ) -> Result<LeafOutcome, Failure> {
         let mut assignment = TargetJob {
             selection: self.work.picked.targets.clone(),
             target: target.into(),
@@ -469,6 +481,8 @@ impl Driver<'_, '_, '_> {
             logs,
             record_result: false,
             record_tree: false,
+            record_rust_cases: false,
+            subset: None,
             tree_sample: None,
             files: None,
             cache_artifacts: false,
@@ -483,12 +497,9 @@ impl Driver<'_, '_, '_> {
             }
             cache::Plan::Run(pending) => pending,
         };
-        assignment.record_result = cache.traces();
-        assignment.record_tree = cache.records_tree();
-        assignment.tree_sample = cache.tree_sample();
-        assignment.files = cache.files();
-        assignment.cache_artifacts = cache.collects_artifacts();
-        let (mut request, draft) = self.draft(assignment, run, u32::MAX, warnings)?;
+        cache.configure(&mut assignment);
+        let (mut request, mut draft) = self.draft(assignment, run, u32::MAX, warnings)?;
+        draft.rust_cut = cache.take_cut();
         fund_gate_worker(self.queue, self.work, &mut request)?;
         let mut prepared = self.register(draft)?;
         let ready = self.ledger.ready_job(&prepared.run, self.invocation)?;
@@ -510,11 +521,34 @@ impl Driver<'_, '_, '_> {
         };
         let leaf = self.retire(active)?;
         self.cancel_tree_if_proved(&leaf);
-        let mut outcome = leaf.packet(self.ctx, target)?;
-        if let LeafOutcome::Report(packet) = &mut outcome {
+        let run = leaf.run.clone();
+        let mut outcome = leaf.packet(self, target)?;
+        if let LeafOutcome::Report(packet) = &mut outcome
+            && packet.worker.document["run_id"] == run.as_str()
+        {
             cache.settle(self, target, packet)?;
         }
         Ok(outcome)
+    }
+
+    fn retry_rust_full(
+        &self,
+        run: &RunId,
+        retired: RetiredJob,
+        target: &str,
+        logs: LogDirectory,
+        reason: String,
+    ) -> Result<LeafOutcome, Failure> {
+        retired.finish(Verdict::Unjudged(reason.clone()))?;
+        self.tree.cancel(run);
+        let warning = Diagnostic::warning(&fastgate_diag::codes::home::PASS_NOT_STORED, reason);
+        self.leaf_with_plan(
+            target,
+            RunId::generate(),
+            logs,
+            vec![warning],
+            cache::Plan::Run(cache::Pending::default()),
+        )
     }
 
     fn cancel_tree_if_proved(&self, leaf: &Leaf) {
@@ -636,6 +670,7 @@ impl Driver<'_, '_, '_> {
             request,
             Draft {
                 plan,
+                rust_cut: None,
                 run,
                 deadline,
                 history,
@@ -665,6 +700,7 @@ impl Driver<'_, '_, '_> {
     fn register(&self, draft: Draft) -> Result<Prepared, Failure> {
         let Draft {
             plan,
+            rust_cut,
             run,
             deadline,
             history,
@@ -684,6 +720,7 @@ impl Driver<'_, '_, '_> {
         )?;
         Ok(Prepared {
             plan,
+            rust_cut,
             run,
             report,
             input,
@@ -720,8 +757,18 @@ impl Driver<'_, '_, '_> {
             .map_err(output_fault)?;
         let writer = prepared.report.try_clone().map_err(output_fault)?;
         self.work.share_checkout()?;
-        if prepared.plan.record_tree {
+        if prepared.plan.record_tree || prepared.plan.record_rust_cases {
             self.tree.begin(self, &prepared.plan, &prepared.run);
+        }
+        if let Some(plan) = &prepared.rust_cut
+            && self
+                .tree
+                .verify_cut(self, &prepared.run, plan, &plan.subset)
+                .is_ok()
+        {
+            self.recipe
+                .approve_subset(&prepared.report)
+                .map_err(output_fault)?;
         }
         let start = job.launch(&prepared.input, &args, |cmd| {
             cmd.stdout(writer);
@@ -791,6 +838,8 @@ impl Driver<'_, '_, '_> {
             run: prepared.run,
             target: prepared.plan.target,
             part: prepared.plan.part,
+            rust_cut: prepared.rust_cut,
+            logs: prepared.plan.logs,
             report: prepared.report,
             history: prepared.history,
             whole_command,
@@ -817,6 +866,7 @@ fn leaf_width(run: &fastgate_config::Run) -> u32 {
 
 struct Draft {
     plan: TargetJob,
+    rust_cut: Option<cache::tree::Authorization>,
     run: RunId,
     deadline: std::time::Instant,
     history: Option<WorkloadHistory>,
@@ -825,6 +875,7 @@ struct Draft {
 
 struct Prepared {
     plan: TargetJob,
+    rust_cut: Option<cache::tree::Authorization>,
     run: RunId,
     report: File,
     input: String,
@@ -853,6 +904,8 @@ struct Leaf {
     run: RunId,
     target: String,
     part: Option<String>,
+    rust_cut: Option<cache::tree::Authorization>,
+    logs: LogDirectory,
     report: File,
     history: Option<WorkloadHistory>,
     whole_command: bool,
@@ -877,7 +930,8 @@ impl Leaf {
         outcome.map(|(outcome, _)| outcome)
     }
 
-    fn packet(self, ctx: &Ctx<'_>, target: &str) -> Result<LeafOutcome, Failure> {
+    fn packet(self, driver: &Driver<'_, '_, '_>, target: &str) -> Result<LeafOutcome, Failure> {
+        let ctx = driver.ctx;
         let receipt = self.retired.finished();
         let Ended::Exited(status) = receipt.ended else {
             return self.render_aborted(ctx, target).map(LeafOutcome::Abort);
@@ -893,15 +947,24 @@ impl Leaf {
             .code()
             .and_then(|code| u8::try_from(code).ok())
             .ok_or_else(|| fault("unreadable worker exit"))?;
-        let result = reports::Packet::read(
+        let mut result = reports::Packet::read(
             self.report,
-            &self.run,
-            target,
+            (&self.run, target),
             exit,
             self.warnings,
             receipt.temp.clone(),
             receipt.cap_at_peak,
+            Some(&driver.work.loaded.root),
         );
+        if let Ok(packet) = &mut result {
+            match cut::reconcile(driver, &self.run, self.rust_cut.as_ref(), packet) {
+                Ok(Some(why)) => {
+                    return driver.retry_rust_full(&self.run, self.retired, target, self.logs, why);
+                }
+                Ok(None) => (),
+                Err(why) => result = Err(why),
+            }
+        }
         let measured = MeasuredRun::exited(receipt);
         let job = self.retired.finish(reports::verdict(&result))?;
         let packet = result?;

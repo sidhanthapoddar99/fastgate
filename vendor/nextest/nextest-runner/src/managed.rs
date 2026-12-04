@@ -8,12 +8,14 @@ use capacity::{Capacity, Running};
 use fastgate_process::process::capture::{
     ByteBudget, CASE_LEASE_ENV, CaseGroups, Failed, RawOutput, capture_case,
 };
+use std::path::PathBuf;
 use std::process::Command;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 type CaseCapture =
     dyn Fn(&CaseGroups, &str, Command, Instant, Duration, ByteBudget) -> CapturedCase + Send + Sync;
+type DiscoveryObserver = dyn Fn(u32, PathBuf) + Send + Sync;
 
 /// A case verdict and the time the guard settled it, before any recording work.
 pub struct CapturedCase {
@@ -47,6 +49,7 @@ pub struct Managed {
     lease: Option<Arc<str>>,
     groups: Option<Arc<CaseGroups>>,
     case_capture: Option<Arc<CaseCapture>>,
+    discovery_observer: Option<Arc<DiscoveryObserver>>,
     capacity: Option<Capacity>,
 }
 
@@ -78,12 +81,34 @@ impl Managed {
             lease: lease.map(Arc::from),
             groups: None,
             case_capture: None,
+            discovery_observer: None,
             capacity: None,
         }
     }
 
     pub fn deadline(&self) -> Instant {
         self.deadline
+    }
+
+    /// Records the PID and image of each successful direct libtest inventory launch.
+    pub fn with_discovery_observer(
+        mut self,
+        observer: impl Fn(u32, PathBuf) + Send + Sync + 'static,
+    ) -> Self {
+        self.discovery_observer = Some(Arc::new(observer));
+        self
+    }
+
+    /// The exact lease this managed scope supplies to case commands.
+    pub fn case_lease(&self) -> Option<&str> {
+        self.lease.as_deref()
+    }
+
+    /// Apply the managed case lease to an execution command or its named preview.
+    pub fn apply_case_lease(command: &mut Command, lease: Option<&str>) {
+        if let Some(lease) = lease {
+            command.env(CASE_LEASE_ENV, lease);
+        }
     }
 
     /// A capture adapter for real cases, after nextest has assembled the final command.
@@ -153,18 +178,28 @@ impl Managed {
             .checked_add(limit)
             .unwrap_or(self.deadline)
             .min(self.deadline);
-        if let Some(lease) = &self.lease {
-            command.env(CASE_LEASE_ENV, lease.as_ref());
-        }
+        Self::apply_case_lease(&mut command, self.case_lease());
         let bytes = self.bytes.clone();
         let active = Arc::clone(&self.active);
         let groups = self.groups.clone();
         let capture = self.case_capture.clone();
+        let discovery_observer = self.discovery_observer.clone();
         tokio::task::spawn_blocking(move || {
             let _claim = active.enter()?;
             let Some(grace) = leak_grace else {
                 // Discovery runs in the guarded target before any test is scheduled.
+                let image = discovery_observer
+                    .as_ref()
+                    .and_then(|_| discovery_image(&command));
                 let outcome = capture_case(command, deadline, Duration::from_secs(2), bytes);
+                if let (Some(observer), Some(image), Ok(output)) =
+                    (discovery_observer, image, &outcome)
+                    && output.status.success()
+                    && !output.leaked
+                    && !output.survivors
+                {
+                    observer(output.pid, image);
+                }
                 return Ok(CapturedCase::ordinary(outcome));
             };
             let groups = groups.ok_or_else(|| {
@@ -187,4 +222,20 @@ impl Managed {
         })
         .unwrap_or_else(|failure| CapturedCase::ordinary(Err(failure)))
     }
+}
+
+fn discovery_image(command: &Command) -> Option<PathBuf> {
+    let mut args = command.get_args();
+    for expected in ["--list", "--format", "terse"] {
+        if args.next().is_none_or(|word| word != expected) {
+            return None;
+        }
+    }
+    if let Some(word) = args.next()
+        && (word != "--ignored" || args.next().is_some())
+    {
+        return None;
+    }
+    let image = PathBuf::from(command.get_program());
+    image.is_absolute().then_some(image)
 }

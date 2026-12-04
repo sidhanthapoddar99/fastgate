@@ -251,6 +251,8 @@ fn report(parent: &target::In<'_>, records: Vec<Part>) -> TargetReport {
         parts: Vec::new(),
         observations: Vec::new(),
         artifacts: Vec::new(),
+        rust_cases: None,
+        subset: None,
     };
     let exit = merge_parts(&mut combined, records);
     combined.status = match exit {

@@ -66,6 +66,13 @@ fn directory(key: &str, path: &Path) -> String {
     )
 }
 
+fn new_roots(folder: &Folder) -> Roots {
+    Roots::new([
+        folder.claim_child("cargo-target").unwrap(),
+        folder.claim_child("cargo-build").unwrap(),
+    ])
+}
+
 fn run(path: &Path) -> Output {
     Command::new(path).arg("becomes_red").output().unwrap()
 }
@@ -74,8 +81,7 @@ fn run(path: &Path) -> Output {
 fn old_cargo_executable_cannot_credit_the_new_sources() {
     let fixture = Crate::new();
     fixture.source("#[test] fn becomes_red() { assert_eq!(1, 1); }");
-    let generation = Generation::claim(&fixture.cargo).unwrap();
-    let roots = generation.open(&fixture.cargo).unwrap();
+    let roots = new_roots(&fixture.cargo);
     assert!(roots.pristine());
     let (old, fresh) = fixture.build(&roots);
     assert!(fresh);
@@ -95,8 +101,7 @@ fn old_cargo_executable_cannot_credit_the_new_sources() {
     );
 
     let new_folder = Folder::claim(&fixture.cargo.path().with_file_name("second")).unwrap();
-    let new_generation = Generation::claim(&new_folder).unwrap();
-    let new_roots = new_generation.open(&new_folder).unwrap();
+    let new_roots = new_roots(&new_folder);
     assert!(new_roots.pristine());
     let (new, fresh) = fixture.build(&new_roots);
     assert!(fresh);
@@ -114,8 +119,7 @@ fn old_cargo_executable_cannot_credit_the_new_sources() {
 fn a_witness_is_invalidated_if_the_same_executable_path_is_replaced() {
     let fixture = Crate::new();
     fixture.source("#[test] fn becomes_red() {}");
-    let generation = Generation::claim(&fixture.cargo).unwrap();
-    let roots = generation.open(&fixture.cargo).unwrap();
+    let roots = new_roots(&fixture.cargo);
     let (executable, _) = fixture.build(&roots);
     let witness = Witness::snapshot(
         &fixture.root,
@@ -148,8 +152,7 @@ fn a_nonexclusive_open_cannot_relabel_an_imported_executable() {
     use fastgate_observe::{Base, Follow, Outcome};
 
     let fixture = Crate::new();
-    let generation = Generation::claim(&fixture.cargo).unwrap();
-    let roots = generation.open(&fixture.cargo).unwrap();
+    let roots = new_roots(&fixture.cargo);
     let original = fixture.root.join("old-test");
     let installed = roots.target().join("test");
     let call = |order, path: &Path, call, act, flags: &str| Question {
@@ -182,7 +185,7 @@ fn a_nonexclusive_open_cannot_relabel_an_imported_executable() {
             );
             let made = made_in_trace(&roots, &log);
             assert!(!made.created.contains(&installed));
-            assert!(!made.executed.contains(&installed));
+            assert!(!made.executed.contains_key(&installed));
         }
     }
 }

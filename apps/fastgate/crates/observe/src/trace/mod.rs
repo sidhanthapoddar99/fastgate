@@ -9,6 +9,7 @@ mod start;
 mod stream;
 mod writes;
 pub(crate) use question::PrivateScratch;
+pub(crate) use question::wire_path;
 pub use question::{AccessRequest, Act, Base, Follow, Kernel, Outcome, Question, QuestionLog};
 #[cfg(test)]
 pub(crate) use stream::read;

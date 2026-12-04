@@ -2,7 +2,10 @@
 //! ended. A tree that had to be killed, or that could not be seen to end, is a fault in the
 //! target's evidence, so the target does not pass.
 
-use super::{OwnedSlice, Phase, Request, TargetReport, around, faulted, parts::StopReason};
+use super::{
+    OwnedSlice, Phase, Request, RustCaseRecordings, SubsetVerdict, TargetReport, around, faulted,
+    parts::StopReason,
+};
 use crate::CaseId;
 use crate::builds::{self, Placement, studio};
 use crate::cargo_test::CargoTestRunner;
@@ -163,6 +166,7 @@ pub(super) fn run(
         priorities: &priorities.external,
         case_order: part_order.as_deref().unwrap_or(&priorities.bundled),
         launcher: &launcher,
+        subset: req.subset,
         cargo_placement: route.cargo_placement(),
     };
     progress(in_part(
@@ -231,13 +235,15 @@ pub(super) fn run(
         } else {
             launcher.artifacts()
         },
+        rust_cases: pass.rust_cases,
+        subset: pass.subset,
     };
     Leaf { report, outcome }
 }
 
 fn seed(req: &Request<'_>, target: &In<'_>, route: &Route, launcher: &Launcher) -> Option<String> {
     // An observed run must keep its existing input and publication boundary.
-    if req.observation.is_some() {
+    if req.observation.is_some() || launcher.records_rust_cases() {
         return None;
     }
     let placement = route.cargo_placement()?;
@@ -281,6 +287,8 @@ pub(super) struct Pass {
     filterable: bool,
     pub peak_bytes: Option<u64>,
     pub busy: Option<crate::process::busy::Busy>,
+    rust_cases: Option<RustCaseRecordings>,
+    subset: Option<SubsetVerdict>,
     build: Build,
 }
 
@@ -314,6 +322,17 @@ pub(super) fn judged(
         .extend(retire_fault(ctx.target, finished.retire));
     let verdict = verdict::decide(&evidence);
     let first_failed = around::first_failed(&evidence, &verdict);
+    let subset = driven.applied_subset.map(|applied| SubsetVerdict {
+        applied,
+        cases: verdict
+            .cases
+            .iter()
+            .map(|case| (case.result.id.clone(), case.status))
+            .collect(),
+    });
+    let rust_cases = driven.rust_producer.and_then(|producer| {
+        primary_case_evidence(&mut evidence, &verdict, schedule, subset.as_ref(), producer)
+    });
     Pass {
         verdict,
         first_failed,
@@ -321,6 +340,8 @@ pub(super) fn judged(
         filterable: driven.filterable,
         peak_bytes: finished.peak_bytes,
         busy,
+        rust_cases,
+        subset,
         build: match evidence.selection {
             Listing::Unbuilt(_) => Build::Failed,
             _ if evidence
@@ -333,6 +354,39 @@ pub(super) fn judged(
             _ => Build::Judged,
         },
     }
+}
+
+fn primary_case_evidence(
+    evidence: &mut Evidence,
+    verdict: &verdict::Verdict,
+    schedule: Schedule<'_>,
+    subset: Option<&SubsetVerdict>,
+    producer: crate::folder::RustProducerLease,
+) -> Option<RustCaseRecordings> {
+    if matches!(schedule, Schedule::Around(_))
+        || !evidence.faults.is_empty()
+        || verdict.status != TargetStatus::Passed
+    {
+        return None;
+    }
+    let Listing::Cases(selected) = &evidence.selection else {
+        return None;
+    };
+    let mut observed = evidence.rust_cases.take()?;
+    let passed: std::collections::BTreeSet<_> = verdict
+        .cases
+        .iter()
+        .filter(|case| case.status == verdict::CaseStatus::Passed && !case.result.retried())
+        .map(|case| &case.result.id)
+        .collect();
+    observed.cases.retain(|record| passed.contains(&record.id));
+    Some(RustCaseRecordings {
+        inventory: subset
+            .map_or(selected.as_slice(), |judged| judged.applied.inventory())
+            .to_vec(),
+        evidence: observed,
+        producer,
+    })
 }
 
 enum Route {
@@ -461,7 +515,8 @@ fn launcher(
         .with_work_check(t.share.work_check())
         .with_lease_slice(if req.queue_job { t.share.slice() } else { None })
         .with_unit_evidence(t.share.hold_unit())
-        .with_artifact_capture(req.root, req.cache_artifacts);
+        .with_artifact_capture(req.root, req.cache_artifacts)
+        .with_rust_case_recording(super::observation::rust_cases(req, t));
     let launcher = match watched {
         Some(watched) if uses_explicit_environment => launcher
             .with_recorder(watched.recorder, true, watched.narrow)
@@ -547,6 +602,8 @@ fn drive(
         Driven {
             evidence: Evidence::stopped(ctx.target, d),
             tool: None,
+            applied_subset: None,
+            rust_producer: None,
             filterable: false,
         }
     }

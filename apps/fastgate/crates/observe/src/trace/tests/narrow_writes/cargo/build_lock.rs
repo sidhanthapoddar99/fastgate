@@ -72,6 +72,29 @@ fn cargo_can_create_and_reopen_its_exact_profile_lock() {
 }
 
 #[test]
+fn cargo_can_flock_its_exact_cold_build_lock_after_opening_it() {
+    let target = Target::new();
+    let profile = target.root.join("debug");
+    fs::create_dir(&profile).unwrap();
+    let proof = target.capture("debug");
+    let lock = profile.join(PROFILE_LOCK);
+    fs::write(&lock, "").unwrap();
+    let recorded_open = open(&lock, &lock, WRITE);
+    let recorded_lock = format!("1 flock(4<{}>, LOCK_EX) = 0\n", lock.display());
+    let log = target
+        .setup
+        .finish(
+            &format!("{recorded_open}{recorded_lock}"),
+            Some(proof.clone()),
+        )
+        .unwrap();
+    assert!(log.questions().iter().all(|call| call.call != "flock"));
+    let outside_lineage =
+        format!("{recorded_open}1 execve(\"/usr/bin/sh\", [\"sh\"], 0x0) = 0\n{recorded_lock}");
+    assert!(target.setup.finish(&outside_lineage, Some(proof)).is_err());
+}
+
+#[test]
 fn cargo_can_flock_its_exact_build_and_profile_locks() {
     let target = Target::new();
     let profile = target.root.join("debug");

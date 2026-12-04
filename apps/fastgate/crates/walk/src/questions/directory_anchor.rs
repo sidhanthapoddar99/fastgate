@@ -75,6 +75,7 @@ mod tests {
             cargo: false,
             generated: &[],
             private_scratch: None,
+            payload: None,
             log: None,
         };
         walker

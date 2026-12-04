@@ -19,6 +19,7 @@ path = "src/main.rs"
 clap.workspace = true
 fastgate-answer.workspace = true
 fastgate-cache.workspace = true
+fastgate-cut.workspace = true
 fastgate-config.workspace = true
 fastgate-db.workspace = true
 fastgate-diag.workspace = true

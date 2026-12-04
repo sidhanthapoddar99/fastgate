@@ -1,12 +1,25 @@
-use super::{TARGET, project, run_output, run_with};
+use super::{TARGET, run_output, run_with};
 use crate::common::Sample;
 use serde_json::Value;
 use std::{fs, path::Path, process::Command};
+
+mod environment;
+mod pressure;
 
 const RECORD: &[(&str, &str)] = &[
     ("FG_RUST_CASE_RECORDING", "1"),
     ("FG_TEST_RUST_CASE_RECEIPT", "1"),
 ];
+
+fn project(source: &str) -> Sample {
+    let checkout = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .ancestors()
+        .nth(4)
+        .unwrap();
+    let fixtures = checkout.join("target");
+    fs::create_dir_all(&fixtures).unwrap();
+    super::project_at(Sample::on_disk_at(&fixtures), source)
+}
 
 fn toolchain(sample: &Sample) -> (String, String, String) {
     let cargo = Path::new(env!("CARGO")).canonicalize().unwrap();
@@ -27,6 +40,7 @@ fn toolchain(sample: &Sample) -> (String, String, String) {
     let output = Command::new(cargo)
         .current_dir(sample.dir.path())
         .envs(tools(&path, &home, &rustup))
+        .env_remove("CARGO_INCREMENTAL")
         .args(["test", "--no-run", "--offline", "--locked", "-j", "1"])
         .output()
         .unwrap();
@@ -53,6 +67,96 @@ fn tools<'a>(path: &'a str, home: &'a str, rustup: &'a str) -> [(&'static str, &
 }
 
 #[test]
+fn records_the_measured_streaming_producer_before_its_cargo_build() {
+    if crate::common::guard_off() {
+        return;
+    }
+    let sample = project("#[test] fn passes() {}\n");
+    let (path, home, rustup) = toolchain(&sample);
+    let (mut command, _runtime) =
+        crate::common::fixture::command(sample.dir.path(), &sample.home.path().join("fastgate"));
+    for (name, _) in std::env::vars_os() {
+        if name.as_encoded_bytes().starts_with(b"LD_") {
+            command.env_remove(name);
+        }
+    }
+    let output = command
+        .args(["run", "--no-fail-fast", "rust", "--json"])
+        .envs(
+            tools(&path, &home, &rustup)
+                .into_iter()
+                .filter(|(name, _)| !name.starts_with("LD_")),
+        )
+        .envs(RECORD.iter().copied())
+        .output()
+        .unwrap();
+    assert_eq!(
+        crate::common::code(&output),
+        0,
+        "{}\n{}",
+        crate::common::stdout(&output),
+        crate::common::stderr(&output)
+    );
+    let doc: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(doc["cases"]["passed"], 1);
+    let wire = receipt(&doc);
+    let samples = wire["producer"]["recorded_launches"].as_array().unwrap();
+    assert_eq!(samples.len(), 1);
+    assert_eq!(samples[0].as_array().unwrap().len(), 32);
+}
+
+#[test]
+fn a_large_recorded_build_preserves_the_runner_scratch_fence_and_ordinary_verdict() {
+    if crate::common::guard_off() {
+        return;
+    }
+    let sample = project("#[test] fn passes() { assert_eq!(2 + 2, 4); }\n");
+    fs::write(
+        sample.dir.path().join("build.rs"),
+        r#"
+        use std::{env, fs, io::Write, path::PathBuf};
+        fn main() {
+            let output = PathBuf::from(env::var_os("OUT_DIR").unwrap()).join("large-build-output");
+            let mut file = fs::File::create(output).unwrap();
+            let block = vec![0_u8; 1024 * 1024];
+            for _ in 0..272 {
+                file.write_all(&block).unwrap();
+            }
+        }
+        "#,
+    )
+    .unwrap();
+
+    let (path, home, rustup) = toolchain(&sample);
+    let plain: Vec<_> = tools(&path, &home, &rustup)
+        .into_iter()
+        .chain([("FG_TEST_COLD_MEMORY_MIB", "3072")])
+        .collect();
+    let recorded: Vec<_> = plain
+        .iter()
+        .copied()
+        .chain(RECORD.iter().copied())
+        .collect();
+    let baseline = run_with(&sample, 0, &plain);
+    let observed = run_with(&sample, 0, &recorded);
+    assert_eq!(baseline["cases"], observed["cases"]);
+    assert_eq!(observed["cases"]["passed"], 1);
+    let scratch = &observed["tmpfs"];
+    assert_eq!(scratch["scratch_limit_bytes"], 256 << 20, "{observed}");
+    assert!(
+        scratch["scratch_peak_bytes"].as_u64().unwrap() <= 256 << 20,
+        "{observed}"
+    );
+    let recorded = receipt(&observed);
+    let path = Path::new(recorded["executables"][0]["path"].as_str().unwrap());
+    assert!(path.starts_with(sample.dir.path().join("target/fastgate-producer")));
+    assert!(
+        !path.exists(),
+        "the retired producer left an executable behind"
+    );
+}
+
+#[test]
 fn records_case_inputs_and_refuses_another_cases_output_and_an_oversized_log() {
     let sample = project(
         r#"
@@ -60,18 +164,21 @@ fn records_case_inputs_and_refuses_another_cases_output_and_an_oversized_log() {
         #[test]
         fn a_reads_first() {
             assert_eq!(fs::read("first.txt").unwrap(), b"first");
-            fs::File::create_new("generated.txt").unwrap().write_all(b"peer").unwrap();
         }
         #[test]
         fn b_reads_second() {
             assert_eq!(fs::read("second.txt").unwrap(), b"second");
         }
         #[test]
-        fn c_reads_peer() {
+        fn c_writes_peer() {
+            fs::File::create_new("generated.txt").unwrap().write_all(b"peer").unwrap();
+        }
+        #[test]
+        fn d_reads_peer() {
             assert_eq!(fs::read("generated.txt").unwrap(), b"peer");
         }
         #[test]
-        fn d_overflows() {
+        fn e_overflows() {
             for _ in 0..5500 {
                 assert_eq!(fs::read("second.txt").unwrap(), b"second");
             }
@@ -91,7 +198,7 @@ fn records_case_inputs_and_refuses_another_cases_output_and_an_oversized_log() {
         .chain(RECORD.iter().copied())
         .collect();
     let doc = run_with(&sample, 0, &env);
-    assert_eq!(doc["targets"][0]["cases"]["passed"], 4);
+    assert_eq!(doc["targets"][0]["cases"]["passed"], 5);
     let wire = receipt(&doc);
     let cases = wire["cases"].as_array().unwrap();
     let ids: Vec<_> = cases.iter().map(|case| &case["id"]).collect();
@@ -114,6 +221,77 @@ fn records_case_inputs_and_refuses_another_cases_output_and_an_oversized_log() {
             .iter()
             .any(|q| { q["act"] == "exec" && &q["path"] == executable })
     );
+}
+
+#[test]
+fn a_case_keeps_its_verdict_when_its_optional_recorder_dies() {
+    let status = fs::read_to_string("/proc/self/status").unwrap();
+    if status
+        .lines()
+        .find_map(|line| line.strip_prefix("TracerPid:"))
+        .is_some_and(|pid| pid.trim() != "0")
+    {
+        // Linux does not allow the nested recorder to attach to an already traced payload.
+        return;
+    }
+    let sample = project(
+        r#"
+        use std::{fs, process::Command, time::{Duration, Instant}};
+
+        fn tracer_pid() -> u32 {
+            fs::read_to_string("/proc/self/status").unwrap().lines()
+                .find_map(|line| line.strip_prefix("TracerPid:")).unwrap()
+                .trim().parse().unwrap()
+        }
+
+        fn owns_recorder(pid: u32) -> bool {
+            let program = std::env::current_exe().unwrap();
+            let argv = fs::read(format!("/proc/{pid}/cmdline")).unwrap();
+            let words: Vec<_> = argv.split(|byte| *byte == 0).collect();
+            words.windows(3).any(|words| {
+                words[0] == b"__fastgate-case-exec" && words[1] == b"recorded"
+                    && words[2] == program.as_os_str().as_encoded_bytes()
+            })
+        }
+
+        #[test]
+        fn the_payload_survives() {
+            let pid = tracer_pid();
+            if pid != 0 && owns_recorder(pid) {
+                assert!(Command::new("/bin/sh")
+                    .args(["-c", "kill -KILL \"$1\"", "case-recorder"])
+                    .arg(pid.to_string()).status().unwrap().success());
+                let until = Instant::now() + Duration::from_secs(2);
+                while tracer_pid() != 0 {
+                    assert!(Instant::now() < until, "the case recorder stayed attached");
+                    std::thread::yield_now();
+                }
+                fs::write("case-recorder-exited", b"payload continued").unwrap();
+            }
+            assert!(fs::File::open("Cargo.toml").is_ok());
+        }
+        "#,
+    );
+    let (path, home, rustup) = toolchain(&sample);
+    let plain = tools(&path, &home, &rustup);
+    let observed: Vec<_> = plain.into_iter().chain(RECORD.iter().copied()).collect();
+    let marker = sample.dir.path().join("case-recorder-exited");
+    let baseline = run_with(&sample, 0, &plain);
+    assert!(!marker.exists());
+    let recorded = run_with(&sample, 0, &observed);
+    assert_eq!(recorded["cases"], baseline["cases"]);
+    assert_eq!(recorded["cases"]["passed"], 1);
+    let log = Path::new(recorded["targets"][0]["log"].as_str().unwrap());
+    let continued = fs::read(marker).unwrap_or_else(|why| {
+        panic!(
+            "no proof of tracer detachment: {why}\n{}",
+            fs::read_to_string(log).unwrap()
+        )
+    });
+    assert_eq!(continued, b"payload continued");
+    if log.with_extension("cases.json").exists() {
+        assert!(receipt(&recorded)["cases"].as_array().unwrap().is_empty());
+    }
 }
 
 #[test]
@@ -247,8 +425,7 @@ fn a_case_that_reads_a_peers_descriptor_metadata_change_has_no_record() {
     assert_eq!(doc["cases"]["passed"], 2);
     let evidence = receipt(&doc);
     let cases = evidence["cases"].as_array().unwrap();
-    let ids: Vec<_> = cases.iter().map(|case| &case["id"]).collect();
-    assert_eq!(ids, vec!["fork-fixture a_changes_mode"]);
+    assert!(cases.is_empty());
 }
 
 fn receipt(run: &Value) -> Value {
@@ -272,11 +449,16 @@ fn assert_case(case: &Value, id: &str, own: &str, other: &str) {
     };
     assert!(read(own));
     assert!(!read(other));
+    let facts = case["facts"].as_array().unwrap();
     assert!(
-        case["facts"]
-            .as_array()
-            .unwrap()
+        facts
             .iter()
-            .any(|fact| fact[0] == "NEXTEST_RUN_ID")
+            .any(|fact| fact[0] == "NEXTEST_RUN_ID" && fact[1] == "runner-set")
     );
+    assert!(facts.iter().any(|fact| {
+        fact[0] == "NEXTEST_TEST_NAME"
+            && fact[1]
+                .as_str()
+                .is_some_and(|value| value.starts_with("sha256:"))
+    }));
 }

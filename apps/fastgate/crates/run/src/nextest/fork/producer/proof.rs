@@ -8,31 +8,9 @@ use rustix::{
     fs::{self, AtFlags, Mode, OFlags, StatxFlags},
 };
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Component, Path, PathBuf};
 use std::time::Instant;
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(super) struct Generation {
-    target: (u64, u64),
-    build: (u64, u64),
-}
-
-impl Generation {
-    pub(super) fn claim(folder: &Folder) -> Result<Self, String> {
-        Ok(Self {
-            target: folder.claim_child("cargo-target")?.identity(),
-            build: folder.claim_child("cargo-build")?.identity(),
-        })
-    }
-
-    pub(super) fn open(&self, folder: &Folder) -> Result<Roots, String> {
-        let target = Folder::reopen_claim(&folder.path().join("cargo-target"), self.target)?;
-        let build = Folder::reopen_claim(&folder.path().join("cargo-build"), self.build)?;
-        Ok(Roots { target, build })
-    }
-}
 
 pub(super) struct Roots {
     target: Folder,
@@ -40,6 +18,10 @@ pub(super) struct Roots {
 }
 
 impl Roots {
+    pub(super) fn new([target, build]: [Folder; 2]) -> Self {
+        Self { target, build }
+    }
+
     pub(super) fn target(&self) -> &Path {
         self.target.path()
     }
@@ -206,14 +188,14 @@ pub(super) fn fresh_messages(messages: &str) -> bool {
 #[derive(Default)]
 pub(super) struct Made {
     pub(super) created: BTreeSet<PathBuf>,
-    pub(super) executed: BTreeSet<PathBuf>,
+    pub(super) executed: BTreeMap<PathBuf, Vec<(u64, u32)>>,
     imported: BTreeSet<PathBuf>,
 }
 
 impl Made {
     fn remove(&mut self, path: &Path) {
         self.created.retain(|entry| !entry.starts_with(path));
-        self.executed.retain(|entry| !entry.starts_with(path));
+        self.executed.retain(|entry, _| !entry.starts_with(path));
     }
 
     fn import(&mut self, path: PathBuf) {
@@ -289,7 +271,10 @@ fn observe_one(roots: &Roots, question: &Question, made: &mut Made) {
             made.executed.remove(&path);
         }
         Act::Exec if made.created.contains(&path) => {
-            made.executed.insert(path);
+            made.executed
+                .entry(path)
+                .or_default()
+                .push((question.order, question.pid));
         }
         Act::Change if matches!(question.call, "rmdir" | "unlink" | "unlinkat") => {
             made.remove(&path);

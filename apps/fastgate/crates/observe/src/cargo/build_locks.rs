@@ -1,7 +1,7 @@
 //! The advisory locks Cargo takes in its declared artifact directory and profile.
 
 use super::{Identity, LINKS, ObservedCall, PATH, directory, invalid, regular_identity};
-use crate::{Act, Kernel, Question};
+use crate::{Act, Base, Kernel, Question};
 use rustix::fd::{AsFd, OwnedFd};
 use rustix::fs::{Mode, OFlags, ResolveFlags, fstat, openat2};
 use rustix::io::Errno;
@@ -132,10 +132,14 @@ impl BuildLock {
                             && matches!(&call.kernel, Some(Kernel::Path(path)) if *path == self.name))
             }
             Act::Stat => !call.is_access() && (!call.outcome.is_ok() || present),
-            // These advisory locks act on the existing descriptor without replacing the entry.
-            Act::Change => present && (truncates(call) || call.is_advisory_lock()),
+            Act::Change => present && (truncates(call) || self.locks_exact_descriptor(call)),
             _ => false,
         }
+    }
+
+    fn locks_exact_descriptor(&self, call: &Question) -> bool {
+        call.is_advisory_lock()
+            && matches!(&call.base, Base::Descriptor(path) if *path == self.name)
     }
 
     fn observe_success(

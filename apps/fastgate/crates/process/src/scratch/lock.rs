@@ -24,6 +24,14 @@ impl RootLock {
     /// Opens the root without reading it, then the lock file inside that same folder, so the
     /// identity kept is the folder the lock belongs to even if the path is replaced meanwhile.
     pub(super) fn take(root: &Path) -> io::Result<Self> {
+        Self::take_with(root, FlockArg::LockExclusive)
+    }
+
+    pub(super) fn try_take(root: &Path) -> io::Result<Self> {
+        Self::take_with(root, FlockArg::LockExclusiveNonblock)
+    }
+
+    fn take_with(root: &Path, how: FlockArg) -> io::Result<Self> {
         use rustix::fs::{Mode, OFlags};
         outside_account(root)?;
         let dir = File::from(rustix::fs::open(
@@ -41,8 +49,7 @@ impl RootLock {
         Ok(Self {
             root: root.to_path_buf(),
             identity: (meta.dev(), meta.ino()),
-            _lock: Flock::lock(File::from(file), FlockArg::LockExclusive)
-                .map_err(|(_, e)| io::Error::from(e))?,
+            _lock: Flock::lock(File::from(file), how).map_err(|(_, e)| io::Error::from(e))?,
         })
     }
 

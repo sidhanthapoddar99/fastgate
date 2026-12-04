@@ -3,7 +3,7 @@
 use super::wire;
 use crate::contract::RunCtx;
 use fastgate_config::Nextest;
-use fastgate_process::process::capture::{ByteBudget, MAX_OUTPUT, capture_case};
+use fastgate_process::process::capture::{ByteBudget, MAX_OUTPUT, RecorderGroup, capture_case};
 use serde::{Deserialize, Serialize};
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -17,6 +17,14 @@ pub(super) struct Cargo {
 }
 
 impl Cargo {
+    pub(super) fn profile_directory(&self) -> &str {
+        match cargo_profile(&self.binaries) {
+            "dev" | "test" => "debug",
+            "release" | "bench" => "release",
+            custom => custom,
+        }
+    }
+
     pub fn new(ctx: &RunCtx<'_>, settings: &Nextest) -> Self {
         let mut binaries = [
             "cargo",
@@ -84,6 +92,7 @@ impl Cargo {
         program: &Path,
         cwd: &Path,
         deadline: Instant,
+        group: &RecorderGroup,
     ) -> Result<PathBuf, String> {
         let manifest = self
             .metadata
@@ -92,7 +101,7 @@ impl Cargo {
             .ok_or("the Rust producer has no manifest path")?;
         // Resolve the workspace without doing dependency discovery. The recorded metadata
         // must name the same directory before the producer can carry evidence.
-        let mut command = Command::new(program);
+        let mut command = group.command(program).map_err(|why| why.to_string())?;
         command.current_dir(cwd).args([
             "locate-project",
             "--workspace",
@@ -128,8 +137,21 @@ impl Cargo {
         build: &Path,
         deadline: Instant,
     ) -> Result<Vec<u8>, String> {
+        // Cargo applies this legacy variable after profile and build config. Preserve the
+        // caller's environment and leave the optional producer unavailable if it can win.
+        if std::env::var_os("CARGO_INCREMENTAL").is_some_and(|value| value != "0") {
+            return Err(
+                "the inherited CARGO_INCREMENTAL prevents a non-incremental producer".into(),
+            );
+        }
         producer_run(&self.binaries, "test", program, target, build, deadline)
     }
+}
+
+fn cargo_profile(argv: &[String]) -> &str {
+    argv.windows(2)
+        .find_map(|pair| (pair[0] == "--profile").then_some(pair[1].as_str()))
+        .unwrap_or("test")
 }
 
 fn producer_run(
@@ -176,6 +198,14 @@ fn producer_args(argv: &[String], target: &Path, build: &Path) -> Result<Vec<Str
         // Cargo's legacy CARGO_TARGET_DIR takes precedence over build.target-dir. The
         // test subcommand's explicit flag still wins without hiding it from rustc.
         args.extend(["--target-dir".into(), target.to_owned()]);
+        let profile = toml::Value::String(cargo_profile(argv).into());
+        args.extend([
+            "--config".into(),
+            format!("profile.{profile}.incremental=false"),
+            // Also disable incremental compiling for any package-level overrides.
+            "--config".into(),
+            "build.incremental=false".into(),
+        ]);
     } else {
         let target = toml::Value::String(target.to_owned());
         args.extend(["--config".into(), format!("build.target-dir={target}")]);

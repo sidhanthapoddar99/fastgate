@@ -1,7 +1,7 @@
 //! Identify the installed Cargo and rustc pair whose execution the producer can prove.
 
 use fastgate_observe::{Act, CargoBookkeeping, QuestionLog};
-use fastgate_process::process::capture::{ByteBudget, capture_case};
+use fastgate_process::process::capture::{ByteBudget, RecorderGroup, capture_case};
 use serde::{Deserialize, Serialize};
 use std::ffi::OsStr;
 use std::fs::{self, File};
@@ -20,16 +20,26 @@ pub(super) struct Toolchain {
 }
 
 impl Toolchain {
-    pub(super) fn select(cwd: &Path, until: Instant) -> Result<Self, String> {
+    pub(super) fn select(
+        cwd: &Path,
+        until: Instant,
+        group: Option<&RecorderGroup>,
+    ) -> Result<Self, String> {
         let path = std::env::var_os("PATH").ok_or("no PATH to select Cargo and rustc")?;
         let rustup = std::env::var_os("RUSTUP_HOME")
             .map(PathBuf::from)
             .or_else(|| std::env::home_dir().map(|home| home.join(".rustup")))
             .ok_or("the installed Rustup home is unknown")?;
-        Self::resolve(cwd, &path, &rustup, until)
+        Self::resolve(cwd, &path, &rustup, until, group)
     }
 
-    fn resolve(cwd: &Path, path: &OsStr, rustup: &Path, until: Instant) -> Result<Self, String> {
+    fn resolve(
+        cwd: &Path,
+        path: &OsStr,
+        rustup: &Path,
+        until: Instant,
+        group: Option<&RecorderGroup>,
+    ) -> Result<Self, String> {
         let cargo = on_path(cwd, path, "cargo")?
             .canonicalize()
             .map_err(display)?;
@@ -43,8 +53,8 @@ impl Toolchain {
                 return Err("Cargo and rustc on PATH do not use the installed Rustup proxy".into());
             }
             (
-                rustup_which(cwd, &cargo, "cargo", until)?,
-                rustup_which(cwd, &cargo, "rustc", until)?,
+                rustup_which(cwd, &cargo, "cargo", until, group)?,
+                rustup_which(cwd, &cargo, "rustc", until, group)?,
                 Some(rustc_entry),
             )
         } else {
@@ -222,8 +232,17 @@ fn cargo_home(cwd: &Path) -> Option<PathBuf> {
     )
 }
 
-fn rustup_which(cwd: &Path, rustup: &Path, tool: &str, until: Instant) -> Result<PathBuf, String> {
-    let mut command = Command::new(rustup);
+fn rustup_which(
+    cwd: &Path,
+    rustup: &Path,
+    tool: &str,
+    until: Instant,
+    group: Option<&RecorderGroup>,
+) -> Result<PathBuf, String> {
+    let mut command = match group {
+        Some(group) => group.command(rustup).map_err(display)?,
+        None => Command::new(rustup),
+    };
     command.current_dir(cwd).args(["which", tool]);
     let output = capture_case(
         command,

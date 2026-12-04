@@ -50,6 +50,8 @@ pub(super) fn run(
             run_id: work.run_id,
             observation: Some(&observation),
             cache_artifacts: false,
+            record_rust_cases: false,
+            subset: None,
             checkout_builds: None,
             filter: None,
             priorities: &BTreeMap::new(),

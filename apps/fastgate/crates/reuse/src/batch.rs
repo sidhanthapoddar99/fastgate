@@ -1,10 +1,14 @@
 //! Read-only validation. All units that hit share the cut between pass A and pass B.
 
+mod cut;
 mod live;
 mod plan;
 #[cfg(test)]
 mod tests;
 mod verify;
+
+pub use cut::{CheckedCut, RebuildAnswer, RebuildSnapshot, validate_cut, validate_rust_cut};
+pub(crate) use cut::{CutKind, validate_own_cut};
 
 use crate::{checkout_digest, seal::SealState};
 use fastgate_passes::{Checkout, MarkCut, Store};

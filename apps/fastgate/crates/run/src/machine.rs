@@ -36,7 +36,14 @@ pub type WorkCheck = Arc<
 
 /// Pin a unit before allowing work, then read its kill evidence after retirement.
 pub type UnitCheck = Box<dyn FnOnce() -> Result<(), String> + Send>;
-pub type HoldUnit = fn(&std::path::Path, Option<std::time::Instant>) -> Result<UnitCheck, String>;
+pub type HoldUnit =
+    fn(&std::path::Path, Option<std::time::Instant>, ScopeMemory) -> Result<UnitCheck, String>;
+
+#[derive(Clone, Copy)]
+pub enum ScopeMemory {
+    KillOnOom,
+    SeparateRecorder,
+}
 
 /// A held share. The run drops it only after its process trees retire.
 pub trait Share {

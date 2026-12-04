@@ -135,7 +135,13 @@ fn snapshot<'a>(credits: impl IntoIterator<Item = &'a Credit>) -> Result<[u8; 32
             .as_ref()
             .and_then(|hit| hit.strong)
             .ok_or("a file pass has no input key")?;
+        let recipe = hedge(credit)?;
         bytes.extend_from_slice(&strong.0);
+        bytes.extend_from_slice(&recipe.generation.to_le_bytes());
+        bytes.push(u8::from(recipe.elevated));
+        bytes.push(u8::from(recipe.cross_key.is_some()));
+        bytes.push(u8::from(recipe.producer.is_some()));
+        bytes.extend_from_slice(&recipe.producer.unwrap_or_default().0);
     }
     Ok(Digest::of(&bytes).0)
 }
@@ -185,7 +191,7 @@ pub(super) fn group(credits: Vec<Credit>) -> Result<Credit, String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Credit, Digest, Hedge, TreeHit, group};
+    use super::{Credit, Digest, Hedge, TreeHit, group, snapshot};
     use fastgate_cache::ordinary::PassCounts;
     use fastgate_tree::Lane;
     use std::{num::NonZeroUsize, time::Duration};
@@ -225,5 +231,41 @@ mod tests {
         let tree = credit.tree.unwrap();
         assert_eq!(tree.validate, Duration::from_millis(23));
         assert_eq!(tree.lane, Lane::operational("no read lease").unwrap());
+    }
+
+    #[test]
+    fn a_file_snapshot_binds_the_producer_and_hedge_of_the_exact_key() {
+        let strong = Digest::of(b"same portable pass");
+        let local = Digest::of(b"local checkout");
+        let mut credit = Credit {
+            target: "suite".into(),
+            origin: "run".into(),
+            declared: false,
+            counts: PassCounts {
+                passed: NonZeroUsize::MIN,
+                skipped: 0,
+            },
+            tree: Some(TreeHit {
+                recipes: vec![Hedge {
+                    weak: Digest::of(b"recipe"),
+                    cross_key: None,
+                    elevated: false,
+                    strong,
+                    producer: Some(local),
+                    counts: (1, 0),
+                    generation: 1,
+                }],
+                lane: Lane::StrictCertified,
+                strong: Some(strong),
+                validate: Duration::ZERO,
+                speculative: Vec::new(),
+            }),
+        };
+        let selected = snapshot([&credit]).unwrap();
+        let recipe = &mut credit.tree.as_mut().unwrap().recipes[0];
+        recipe.producer = Some(Digest::of(b"foreign checkout"));
+        recipe.cross_key = Some(strong);
+        recipe.elevated = true;
+        assert_ne!(snapshot([&credit]).unwrap(), selected);
     }
 }

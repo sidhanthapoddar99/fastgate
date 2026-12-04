@@ -12,7 +12,10 @@ mod fail_fast;
 pub mod graph;
 pub use command_environment::CommandEnvironment;
 mod observation;
-pub use observation::{Observations, has_persistent_environment, scrubbed_environment};
+pub use observation::{
+    Observations, RustCaseRecordings, SubsetVerdict, has_persistent_environment,
+    scrubbed_environment,
+};
 mod parts;
 mod per_file;
 mod staging;
@@ -25,7 +28,7 @@ pub(crate) use fail_fast::Move;
 pub use fail_fast::{CaseOutcome, NativeStop, Phase, Stopped, TargetCompletion};
 pub use parts::{PartReport, StopReason};
 
-use crate::contract::{CasePriorities, Filter};
+use crate::contract::{CasePriorities, CaseSubset, Filter};
 use crate::driver::Event;
 use crate::folder::Folder;
 use crate::guard::{self, Guard};
@@ -59,6 +62,10 @@ pub struct Request<'a> {
     pub checkout_builds: Option<&'static str>,
     /// Keep only the cases whose ID holds this text.
     pub filter: Option<&'a Filter>,
+    /// Internal selection from the coordinator's sealed Rust job.
+    pub subset: Option<&'a CaseSubset>,
+    /// A sealed Rust miss may capture cases without a target-level trace.
+    pub record_rust_cases: bool,
     /// Cases to start first, per target.
     pub priorities: &'a BTreeMap<String, CasePriorities>,
     pub machine: &'a dyn Machine,
@@ -108,6 +115,8 @@ pub struct TargetReport {
     /// In-memory evidence from this exact workload, including failed executions.
     pub observations: Vec<fastgate_observe::Evidence>,
     pub artifacts: Vec<fastgate_observe::ordinary::InputStamp>,
+    pub rust_cases: Option<RustCaseRecordings>,
+    pub subset: Option<SubsetVerdict>,
 }
 
 impl TargetReport {
@@ -273,6 +282,13 @@ pub fn run(
 }
 
 fn verify_assignment(req: &Request<'_>) -> fastgate_diag::Result<()> {
+    if req.subset.is_some()
+        && (!req.queue_job || req.filter.is_some() || req.part.is_some() || req.targets.len() != 1)
+    {
+        return Err(guard::unavailable(
+            "a Rust subset needs an exact whole-target worker assignment",
+        ));
+    }
     if let Some(staging) = req.staging {
         return staging.verify(req);
     }
@@ -440,7 +456,13 @@ fn guarded(
             })?;
             let evidence = match share
                 .hold_unit()
-                .map(|hold| hold(&slice.dir, Some(deadline)))
+                .map(|hold| {
+                    hold(
+                        &slice.dir,
+                        Some(deadline),
+                        crate::machine::ScopeMemory::KillOnOom,
+                    )
+                })
                 .transpose()
             {
                 Ok(evidence) => evidence,
@@ -605,6 +627,8 @@ fn faulted(name: &str, log: PathBuf, d: Diagnostic) -> TargetReport {
         parts: Vec::new(),
         observations: Vec::new(),
         artifacts: Vec::new(),
+        rust_cases: None,
+        subset: None,
     }
 }
 

@@ -2,6 +2,7 @@
 
 mod environment;
 mod launch;
+pub(super) mod rust;
 
 use super::super::lookup::Source;
 use crate::commands::run::ordinary_cache;
@@ -67,7 +68,12 @@ pub(super) fn prepare(source: &Source<'_, '_>, target: &str) -> Result<Prepared,
     else {
         return Err("the runner does not yet have a whole-target tree recipe".into());
     };
-    let recipe = identity(target, run, *junit, threads.map(|width| width.get()), None)?;
+    let adapter = if *junit {
+        "whole JUnit command v1"
+    } else {
+        "whole command v1"
+    };
+    let recipe = identity(target, run, adapter, threads.map(|width| width.get()), None)?;
     command(source, run, argv, *junit, target, target.to_owned(), recipe)
 }
 
@@ -81,10 +87,15 @@ pub(super) fn prepare_file(
         return Err("the selected test does not use a per-file command".into());
     };
     let argv = per_file::argv(&source.work.loaded.root, file, settings)?;
+    let adapter = if settings.junit {
+        "per-file JUnit command v1"
+    } else {
+        "per-file command v1"
+    };
     let recipe = identity(
         target,
         run,
-        settings.junit,
+        adapter,
         settings.threads.map(|width| width.get()),
         Some(file),
     )?;
@@ -181,15 +192,22 @@ pub(super) fn stable_facts(
 
 fn eligible<'a>(source: &'a Source<'_, '_>, target: &str) -> Result<&'a Run, String> {
     let work = source.work;
-    let loaded = work.loaded;
+    if !work.result_reuse || work.filter.is_some() || work.prepare_audit {
+        return Err("result reuse is off for this run".into());
+    }
+    eligible_settings(work.loaded, target, work.trace_undeclared)
+}
+
+pub(super) fn eligible_settings<'a>(
+    loaded: &'a fastgate_config::Loaded,
+    target: &str,
+    trace: bool,
+) -> Result<&'a Run, String> {
     let run = loaded
         .config
         .runs
         .get(target)
         .ok_or("the selected test has no run settings")?;
-    if !work.result_reuse || work.filter.is_some() || work.prepare_audit {
-        return Err("result reuse is off for this run".into());
-    }
     if !run.needs.is_empty() || run.prepare_output.is_some() || !run.reader_build_cache.is_empty() {
         return Err(
             "the target needs separately produced artifacts that this recording cannot prove"
@@ -197,7 +215,7 @@ fn eligible<'a>(source: &'a Source<'_, '_>, target: &str) -> Result<&'a Run, Str
         );
     }
     if !matches!(run.kind, RunKind::PerFile(_))
-        && !work.trace_undeclared
+        && !trace
         && !ordinary_cache::declared(loaded, target)
     {
         return Err("the target has not opted into a recorded passing result".into());
@@ -214,7 +232,7 @@ fn eligible<'a>(source: &'a Source<'_, '_>, target: &str) -> Result<&'a Run, Str
 fn identity(
     target: &str,
     run: &Run,
-    junit: bool,
+    adapter: &str,
     threads: Option<u32>,
     file: Option<&str>,
 ) -> Result<Recipe, String> {
@@ -222,15 +240,7 @@ fn identity(
     for (field, value) in [
         ("rung", bytes("test")),
         ("target", bytes(target)),
-        (
-            "adapter",
-            bytes(match (file, junit) {
-                (None, false) => "whole command v1",
-                (None, true) => "whole JUnit command v1",
-                (Some(_), false) => "per-file command v1",
-                (Some(_), true) => "per-file JUnit command v1",
-            }),
-        ),
+        ("adapter", bytes(adapter)),
         ("policy", bytes("closed target recorder")),
         (
             "grant-class",

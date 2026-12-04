@@ -6,6 +6,7 @@ use crate::{
     cargo_config::EnvironmentMap,
     config::{
         core::EvaluatableProfile,
+        elements::TestGroup,
         overrides::{ListSettings, TestSettings, group_membership::PrecomputedGroupMembership},
         scripts::{ScriptCommandEnvMap, WrapperScriptConfig, WrapperScriptTargetRunner},
     },
@@ -19,6 +20,7 @@ use crate::{
     managed::Managed,
     partition::{Partitioner, PartitionerBuilder, PartitionerScope},
     path_map::PathMapper,
+    reporter::events::{RetryData, StressIndex},
     run_mode::NextestRunMode,
     runner::{Interceptor, VersionEnvVars},
     target_runner::{PlatformRunner, TargetRunner},
@@ -52,6 +54,7 @@ use std::{
     hash::{Hash, Hasher},
     io,
     path::PathBuf,
+    process::Command,
     sync::{Arc, OnceLock},
     time::Duration,
 };
@@ -2019,6 +2022,146 @@ pub struct TestExecuteContext<'a> {
 
     /// Target runner.
     pub target_runner: &'a TargetRunner,
+}
+
+pub(crate) struct CaseLaunch {
+    pub(crate) retry: RetryData,
+    pub(crate) stress: Option<StressIndex>,
+    pub(crate) global_slot: u64,
+    pub(crate) group_slot: Option<u64>,
+    pub(crate) threads: usize,
+}
+
+impl TestInstance<'_> {
+    /// The bundled runner's named test command with one attempt and no stress.
+    /// Slot and thread values are representative; compare their runner provenance.
+    pub fn preview_named_command(
+        &self,
+        context: &TestExecuteContext<'_>,
+        list: &TestList<'_>,
+        profile: &EvaluatableProfile<'_>,
+    ) -> Option<Command> {
+        if list.mode() != NextestRunMode::Test
+            || !self.test_info.filter_match.is_match()
+            || context.profile_name != profile.name()
+            || context.double_spawn.spawn_context().is_some()
+            || !profile.setup_scripts(list).is_empty()
+            || context
+                .target_runner
+                .for_build_platform(self.suite_info.build_platform)
+                .is_some()
+        {
+            return None;
+        }
+        // The archive compatibility path can read an old build script's raw output.
+        if list.rust_build_meta.build_script_info.is_none()
+            && list
+                .rust_build_meta
+                .build_script_out_dirs
+                .contains_key(self.suite_info.package.id().repr())
+        {
+            return None;
+        }
+        let settings = profile.settings_for(list.mode(), &self.to_test_query());
+        if settings.run_wrapper().is_some() {
+            return None;
+        }
+        let launch = CaseLaunch {
+            retry: RetryData {
+                attempt: 1,
+                total_attempts: 1,
+            },
+            stress: None,
+            global_slot: 0,
+            group_slot: settings.test_group().custom_name().map(|_| 0),
+            threads: 1,
+        };
+        Some(self.make_run_command(context, list, &settings, &Interceptor::None, launch))
+    }
+
+    pub(crate) fn make_run_command(
+        &self,
+        context: &TestExecuteContext<'_>,
+        list: &TestList<'_>,
+        settings: &TestSettings<'_>,
+        interceptor: &Interceptor,
+        launch: CaseLaunch,
+    ) -> Command {
+        let mut command = self
+            .make_command(
+                context,
+                list,
+                settings.run_wrapper(),
+                settings.run_extra_args(),
+                interceptor,
+            )
+            .into_command();
+        launch.apply(&mut command, self, context, list, settings.test_group());
+        command
+    }
+}
+
+impl CaseLaunch {
+    fn apply(
+        &self,
+        command: &mut Command,
+        test: &TestInstance<'_>,
+        context: &TestExecuteContext<'_>,
+        list: &TestList<'_>,
+        group: &TestGroup,
+    ) {
+        let attempt_id = test.id().attempt_id(
+            context.run_id,
+            self.stress.map(|index| index.current),
+            self.retry.attempt,
+        );
+        command
+            .env("NEXTEST_RUN_ID", context.run_id.to_string())
+            .env("NEXTEST_RUN_MODE", list.mode().to_string())
+            .env("NEXTEST_BINARY_ID", test.suite_info.binary_id.as_str())
+            .env("NEXTEST_TEST_NAME", test.name.as_str())
+            .env("NEXTEST_ATTEMPT", self.retry.attempt.to_string())
+            .env(
+                "NEXTEST_TOTAL_ATTEMPTS",
+                self.retry.total_attempts.to_string(),
+            )
+            .env("NEXTEST_ATTEMPT_ID", &attempt_id)
+            .env("NEXTEST_WORKSPACE_ROOT", list.workspace_root().as_str());
+        self.apply_stress(command);
+        self.apply_slots(command, group);
+        context.version_env_vars.apply_env(command);
+    }
+
+    fn apply_stress(&self, command: &mut Command) {
+        let current = self
+            .stress
+            .map_or_else(|| "none".to_owned(), |index| index.current.to_string());
+        let total = match self.stress {
+            Some(index) => index
+                .total
+                .map_or_else(|| "unknown".to_owned(), |count| count.to_string()),
+            None => "none".to_owned(),
+        };
+        command.env("NEXTEST_STRESS_CURRENT", current);
+        command.env("NEXTEST_STRESS_TOTAL", total);
+    }
+
+    fn apply_slots(&self, command: &mut Command, group: &TestGroup) {
+        debug_assert_eq!(group.custom_name().is_some(), self.group_slot.is_some());
+        let slot = self
+            .group_slot
+            .map_or_else(|| "none".to_owned(), |slot| slot.to_string());
+        command
+            .env("NEXTEST_TEST_GLOBAL_SLOT", self.global_slot.to_string())
+            .env(
+                "NEXTEST_TEST_GROUP",
+                group
+                    .custom_name()
+                    .unwrap_or(nextest_metadata::GLOBAL_TEST_GROUP),
+            )
+            .env("NEXTEST_TEST_GROUP_SLOT", slot)
+            .env("NEXTEST_TEST_THREADS", self.threads.to_string());
+    }
 }
 
 #[cfg(test)]

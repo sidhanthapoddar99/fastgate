@@ -30,6 +30,13 @@ impl<'a> Producer<'a> {
         }
     }
 
+    /// The run scratch still owns these raw files until the verified coordinator credits them.
+    pub(crate) fn defer_cleanup(&mut self) {
+        if let Some(temp) = self.temp.take() {
+            let _ = temp.keep();
+        }
+    }
+
     /// Capture the exact absent report name while this producer still holds its empty directory.
     pub(crate) fn trace_report(&self, scratch: &Scratch, name: &str) -> Option<PathBuf> {
         if !self.launcher.records_questions() {

@@ -18,6 +18,7 @@ mod start;
 mod table;
 mod transport;
 pub(super) use decode::record;
+pub(crate) use transport::path as wire_path;
 
 use super::Parsed;
 use crate::{CargoHomeWitness, ColdCargoMount, Unkeyable};
@@ -31,7 +32,9 @@ use std::{
 /// ended complete: every process exited, every call returned and every line was read.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct QuestionLog {
+    #[serde(with = "transport::path")]
     root: PathBuf,
+    #[serde(with = "transport::path")]
     cwd: PathBuf,
     questions: Vec<Question>,
     outputs: Vec<Question>,
@@ -283,7 +286,7 @@ impl QuestionLog {
             .is_some_and(|anchors| anchors.contains(order))
     }
 
-    /// The successful exec made by the measured helper after its own startup.
+    /// The successful payload exec proved by the recorder's launch boundary.
     pub fn recorded_payload_exec(&self) -> Option<&Question> {
         let order = self.launch_payload?;
         self.questions
@@ -323,6 +326,7 @@ pub struct Question {
     /// process's own `/proc` link is given as where the link leads: `root` as `/` and `cwd` as
     /// that process's working directory, each with the rest of the path, and `exe` or `fd/<n>`
     /// as the kernel's name for the descriptor the open returned.
+    #[serde(with = "transport::path")]
     pub path: PathBuf,
     /// Whether the kernel follows a link in the last component.
     pub follow: Follow,
@@ -434,10 +438,10 @@ pub enum Base {
     /// kernel's name that strace printed. For a call with no directory argument it is the log's
     /// own record, which follows `chdir` and `fchdir` from the first process's working
     /// directory, so it may hold links and `..` that the kernel resolved at the change.
-    Cwd(PathBuf),
+    Cwd(#[serde(with = "transport::path")] PathBuf),
     /// A directory descriptor, by the kernel's name for it when the call was printed. A call that
     /// names its descriptor itself has this base and an empty path.
-    Descriptor(PathBuf),
+    Descriptor(#[serde(with = "transport::path")] PathBuf),
 }
 
 impl Base {
@@ -504,10 +508,10 @@ impl Outcome {
 )]
 pub enum Kernel {
     /// The object's path. A real name may end in ` (deleted)`.
-    Path(PathBuf),
+    Path(#[serde(with = "transport::path")] PathBuf),
     /// A file that had no name left when strace printed it: an `O_TMPFILE` file, or one removed
     /// while open. The path is its last name.
-    Deleted(PathBuf),
+    Deleted(#[serde(with = "transport::path")] PathBuf),
     /// An object with no path, such as a pipe, a socket or an anonymous inode, as strace names it.
     Object(String),
     /// The filesystem type and mount flags reported to verified Cargo by a successful statfs.
@@ -545,6 +549,7 @@ pub(super) struct Asked {
     /// The directories the unit's tools keep their own work in, by real path.
     scratch: Vec<PathBuf>,
     cargo: Option<cargo::Bookkeeping>,
+    launch_payload: Option<u64>,
     cargo_calls: Vec<(u64, u32)>,
     launch_events: Vec<launch::Event>,
     scratch_evidence: scratch::Evidence,
@@ -571,6 +576,7 @@ impl Asked {
             clock: cwd::Clock::default(),
             scratch,
             cargo: cargo.map(cargo::Bookkeeping::new),
+            launch_payload: None,
             cargo_calls: Vec::new(),
             launch_events: Vec::new(),
             scratch_evidence: scratch::Evidence::default(),
@@ -580,6 +586,16 @@ impl Asked {
 
     pub(super) fn len(&self) -> usize {
         self.questions.len() + self.outputs.len()
+    }
+
+    /// The case bootstrap has already matched this line to the expected helper and program.
+    pub(super) fn mark_case_payload(&mut self, order: u64) -> Option<()> {
+        let exec = self.questions.last()?;
+        if exec.order != order || exec.act != Act::Exec || !exec.outcome.is_ok() {
+            return None;
+        }
+        self.launch_payload = Some(order);
+        Some(())
     }
 
     pub(super) fn cargo_inherit(&mut self, parent: u32, child: u32) {
@@ -649,6 +665,9 @@ impl Asked {
         {
             *order = lines.partition_point(|&line| line < *order) as u64;
         }
+        let launch_payload = self
+            .launch_payload
+            .map(|order| lines.partition_point(|&line| line < order) as u64);
         let directory_anchors = self
             .directories
             .anchors(&self.questions, self.scratch_evidence.root.as_deref());
@@ -673,7 +692,7 @@ impl Asked {
             verified_cargo_calls: CargoCalls::pack(self.cargo_calls, None),
             unmarked_groups: self.groups,
             recorded_launches: None,
-            launch_payload: None,
+            launch_payload,
             launch_events: self.launch_events,
             scratch_evidence,
             directory_anchors,
@@ -716,6 +735,14 @@ impl Parsed {
     /// The finished log of a narrow trace whose first process exited with `exit`, or the first
     /// reason it cannot give one.
     pub(crate) fn into_questions(self, exit: Option<i32>) -> Result<QuestionLog, Unkeyable> {
+        self.into_questions_with_cargo_launch(exit, None)
+    }
+
+    pub(crate) fn into_questions_with_cargo_launch(
+        self,
+        exit: Option<i32>,
+        launch: Option<&fastgate_process::process::capture::RecordedLaunchFacts>,
+    ) -> Result<QuestionLog, Unkeyable> {
         if let Some(gap) = self.gap {
             return Err(Unkeyable::UnsupportedOperation(gap));
         }
@@ -736,7 +763,7 @@ impl Parsed {
         let home = asked
             .cargo
             .as_ref()
-            .map(cargo::Bookkeeping::verify)
+            .map(|cargo| cargo.verify(launch))
             .transpose()
             .map_err(|why| {
                 Unkeyable::UnsupportedOperation(format!(

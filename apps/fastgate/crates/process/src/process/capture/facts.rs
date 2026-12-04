@@ -23,6 +23,7 @@ pub struct RecordedLaunchFacts {
     no_new_privileges: bool,
     no_controlling_terminal: bool,
     identity: (u32, u32),
+    exact_streaming_payload: Option<PathBuf>,
 }
 
 impl RecordedLaunchFacts {
@@ -48,6 +49,11 @@ impl RecordedLaunchFacts {
     /// Process identity for locating the measured helper's exec boundary in the recording.
     pub fn helper_pid(&self) -> u32 {
         self.helper_pid
+    }
+
+    /// The streaming payload image, when the stopped helper's entire argv was verified.
+    pub fn exact_streaming_payload(&self) -> Option<&Path> {
+        self.exact_streaming_payload.as_deref()
     }
 
     /// The sampled user and group IDs. Real, effective, saved and filesystem IDs agree.
@@ -80,6 +86,7 @@ impl RecordedLaunchFacts {
             no_new_privileges: true,
             no_controlling_terminal,
             identity,
+            exact_streaming_payload: None,
         })
     }
 }

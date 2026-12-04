@@ -1,6 +1,9 @@
 //! Enroll and settle speculative files using the normal foreground file recipe and retired proof.
 
-use super::{Prepared, Source, proof, recipe};
+use super::{
+    Source, proof,
+    recipe::{self, Prepared},
+};
 use crate::commands::run::{
     ordinary_cache,
     pregate::{Job, MAX_COHORT, MAX_INVENTORY, fault},

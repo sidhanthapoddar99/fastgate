@@ -93,6 +93,10 @@ impl Claim {
         Ok(Some(claim))
     }
 
+    pub(super) fn owns(&self, identity: (u64, u64)) -> bool {
+        matches!(self.phase, Phase::Bound { device, inode } if (device, inode) == identity)
+    }
+
     /// False when the sweep completed an interrupted reservation or removed a leftover claim.
     pub(super) fn needs_recovery(&self, path: &Path) -> io::Result<bool> {
         let meta = match path.symlink_metadata() {

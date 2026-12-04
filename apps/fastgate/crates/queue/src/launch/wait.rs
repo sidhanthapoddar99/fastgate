@@ -16,6 +16,7 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 mod cutoff;
+mod recorder;
 
 const HANDOFF_TIMEOUT: Duration = Duration::from_secs(5);
 
@@ -79,6 +80,7 @@ pub(super) struct SampledSlice {
     pin: OwnedFd,
     peak: Option<u64>,
     cpu_usec: Option<u64>,
+    recorder: recorder::Activity,
 }
 
 impl SampledSlice {
@@ -261,12 +263,13 @@ impl Started {
         }
         let peak = sampled.as_ref().and_then(|sample| sample.peak);
         let sampled_cpu = sampled.as_ref().and_then(|sample| sample.cpu_usec);
+        let recorder = sampled.as_ref().map(|sample| sample.recorder);
         let mut retired =
             self.settle(deadline, sampled, interrupted(ack.as_ref(), status), asked)?;
         let failed_scope = retired
             .as_mut()
             .and_then(|retired| retired.failed_scope.take());
-        let (ended, memory) = if preempted && let Some(retired) = &retired {
+        let (mut ended, memory) = if preempted && let Some(retired) = &retired {
             // The kernel may have killed the supervisor before it wrote its final receipt.
             // An exact cancel request and the verified empty scope can only prove cancellation.
             let memory = self
@@ -277,6 +280,9 @@ impl Started {
         } else {
             self.verdict(retired, ack.as_ref(), status)?
         };
+        if let Some(recorder) = recorder {
+            recorder.annotate(&mut ended);
+        }
         let a = self.store.admission_for_start(deadline)?;
         let record = self.store.registered_launch(&self.registration)?;
         if self.owns {
@@ -403,6 +409,9 @@ impl Started {
                 }
                 self.poll_command(command);
                 if self.launcher_exited(pidfd, cutoff())? {
+                    if let Some(sample) = &mut sampled {
+                        sample.recorder.observe_exit();
+                    }
                     return Ok(true);
                 }
                 self.check_poll_cutoff(cutoff())?;
@@ -509,10 +518,14 @@ impl Started {
                 pin,
                 peak: None,
                 cpu_usec: None,
+                recorder: recorder::Activity::default(),
             });
         }
         if let Some(sampled) = sampled {
             sampled.sample();
+            if matches!(startup, Startup::Executed) {
+                sampled.recorder.sample(&sampled.pin, &slice.name);
+            }
         }
     }
 
@@ -623,6 +636,7 @@ impl Started {
             pin,
             peak: None,
             cpu_usec: None,
+            recorder: recorder::Activity::default(),
         })
     }
 
@@ -905,6 +919,7 @@ mod tests {
                     pin,
                     peak: Some(4096),
                     cpu_usec: None,
+                    recorder: recorder::Activity::default(),
                 }),
                 Some(ack),
                 None,
@@ -942,6 +957,7 @@ mod tests {
             pin,
             peak: Some(4096),
             cpu_usec: None,
+            recorder: recorder::Activity::default(),
         };
         let replacement = SliceMemory {
             owner: replacement,

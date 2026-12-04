@@ -2,7 +2,7 @@
 
 use super::{
     Ended, Launcher, lock, owned,
-    recording::{Capture, ChildArgs},
+    recording::{Capture, ChildArgs, Delegation},
     scope,
 };
 use crate::folder::Folder;
@@ -335,7 +335,7 @@ impl Launcher {
         argv: &[String],
         mut env: Vec<(String, String)>,
         deadline: Option<Instant>,
-        delegated: bool,
+        delegation: Delegation,
     ) -> fastgate_diag::Result<ChildArgs> {
         let n = self.starts.fetch_add(1, Ordering::Relaxed);
         let marker = self
@@ -344,7 +344,7 @@ impl Launcher {
             .unwrap_or(&self.log_path)
             .with_extension(format!("guard{n}"));
         if let Some(mut args) = self.sampled_command(argv, &env, &marker, deadline)? {
-            args.delegate(delegated)?;
+            args.delegate(delegation)?;
             return Ok(args);
         }
         let trace = self.begin_trace(&env, deadline)?;
@@ -395,7 +395,7 @@ impl Launcher {
             environment: env,
             capture: Capture::ordinary(trace),
         };
-        args.delegate(delegated)?;
+        args.delegate(delegation)?;
         if let Some(trace) = &args.capture.trace {
             args.words.extend(trace.prefix());
         }
@@ -410,6 +410,7 @@ impl Launcher {
         &self,
         args: &mut ChildArgs,
         deadline: Option<Instant>,
+        delegation: Delegation,
     ) -> fastgate_diag::Result<Option<Child>> {
         let mut cmd = Command::new(&args.words[0]);
         cmd.args(&args.words[1..]);
@@ -445,7 +446,8 @@ impl Launcher {
                     self.refuse_stable_temp(&why);
                     return Err(fault(&why));
                 }
-                self.hold_producer(pid, deadline).map_err(|e| fault(&e))
+                self.hold_producer(pid, deadline, delegation)
+                    .map_err(|e| fault(&e))
             },
             |authorize| match &self.work_check {
                 Some(check) => check(owned::WorkPhase::Handoff, deadline, authorize),
@@ -466,14 +468,27 @@ impl Launcher {
         launched.map(Some)
     }
 
-    fn hold_producer(&self, pid: u32, deadline: Option<Instant>) -> std::io::Result<()> {
+    fn hold_producer(
+        &self,
+        pid: u32,
+        deadline: Option<Instant>,
+        delegation: Delegation,
+    ) -> std::io::Result<()> {
+        use crate::machine::ScopeMemory;
         let slice = lock(&self.slice);
         if let (Some(hold), Some(slice)) = (self.hold_unit, slice.as_ref()) {
             let scope = slice
                 .producer_scope(pid, deadline)
                 .map_err(std::io::Error::other)?;
             let parent = scope.parent().expect("verified producer slice");
-            let units = [hold(parent, deadline), hold(&scope, deadline)];
+            let memory = match delegation {
+                Delegation::Recorder => ScopeMemory::SeparateRecorder,
+                _ => ScopeMemory::KillOnOom,
+            };
+            let units = [
+                hold(parent, deadline, ScopeMemory::KillOnOom),
+                hold(&scope, deadline, memory),
+            ];
             for unit in units {
                 lock(&self.unit_checks).push(unit.map_err(std::io::Error::other)?);
             }

@@ -321,6 +321,13 @@ impl Observation {
         }
     }
 
+    pub(in crate::batch) fn file_stamp(&self) -> Option<Stamp> {
+        match self.presence {
+            Presence::Present(stamp) if stamp.kind() == Kind::File => Some(stamp),
+            _ => None,
+        }
+    }
+
     pub fn operational_mount(&self) -> bool {
         !self.mount_strict
     }

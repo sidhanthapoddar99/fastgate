@@ -1,6 +1,7 @@
 //! Candidate case evidence from one retired Rust test suite.
 
 mod isolation;
+#[cfg(any(test, feature = "test-scratch"))]
 mod observation;
 #[cfg(test)]
 mod tests;
@@ -13,7 +14,10 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::time::{Instant, SystemTime};
 
-pub use observation::Observation;
+#[cfg(test)]
+use observation::Observation;
+#[cfg(feature = "test-scratch")]
+pub(super) use observation::fixture;
 
 const MAX_CASE_QUESTIONS: usize = 4096;
 const MAX_CASE_BYTES: usize = 256 * 1024;
@@ -26,10 +30,17 @@ const MAX_SUITE_MUTATION_BYTES: usize = 8 * 1024 * 1024;
 #[serde(deny_unknown_fields)]
 pub struct CaseRecord {
     pub id: CaseId,
-    #[serde(with = "observation::path")]
     pub executable: PathBuf,
+    /// Sorted environment names paired with their fingerprints or provenance markers.
     pub facts: Vec<(String, String)>,
-    pub observation: Observation,
+    pub observation: QuestionLog,
+}
+
+impl CaseRecord {
+    /// An identity for the effective case environment's recorded inputs.
+    pub fn environment_fingerprint(&self) -> [u8; 32] {
+        super::collector::case_environment::fingerprint(&self.facts)
+    }
 }
 
 /// Keeps case logs independent of the suite's verdict. Failed and unrecordable
@@ -58,7 +69,7 @@ impl CaseRecords {
         &mut self,
         id: CaseId,
         executable: &Path,
-        facts: Vec<(String, String)>,
+        facts: Option<Vec<(String, String)>>,
         log: Option<QuestionLog>,
     ) {
         use std::collections::btree_map::Entry;
@@ -74,11 +85,25 @@ impl CaseRecords {
                 let mutations = log
                     .as_ref()
                     .and_then(|log| isolation::Mutations::from_log(log, &mut self.mutation_bytes));
-                let record = log
-                    .and_then(|log| new_record(id, executable, facts, &log, &mut self.remaining));
+                let record = facts.zip(log).and_then(|(facts, log)| {
+                    new_record(id, executable, facts, log, &mut self.remaining)
+                });
                 entry.insert(Attempt { mutations, record });
             }
         }
+    }
+
+    /// An omitted case cannot check what a peer changed during this execution.
+    pub(super) fn no_shared_writes(&self, selected: &[CaseId]) -> bool {
+        !selected.is_empty()
+            && self.attempts.len() == selected.len()
+            && selected.iter().collect::<BTreeSet<_>>().len() == selected.len()
+            && selected.iter().all(|case| {
+                self.attempts
+                    .get(case)
+                    .and_then(|attempt| attempt.mutations.as_ref())
+                    .is_some_and(isolation::Mutations::no_shared_writes)
+            })
     }
 
     pub(super) fn finish_by(
@@ -126,8 +151,11 @@ impl CaseRecords {
             .into_iter()
             .filter_map(|(id, attempt)| {
                 let record = attempt.record?;
-                (passed.contains(&id) && (selected.len() == 1 || peers.independent(&record)))
-                    .then_some(record)
+                let mutations = attempt.mutations?;
+                (mutations.no_shared_writes()
+                    && passed.contains(&id)
+                    && (selected.len() == 1 || peers.independent(&record)))
+                .then_some(record)
             })
             .collect()
     }
@@ -137,7 +165,7 @@ fn new_record(
     id: CaseId,
     executable: &Path,
     mut facts: Vec<(String, String)>,
-    log: &QuestionLog,
+    log: QuestionLog,
     budget: &mut usize,
 ) -> Option<CaseRecord> {
     let budget_limit = (*budget).min(MAX_CASE_BYTES);
@@ -156,7 +184,7 @@ fn new_record(
         id,
         executable: executable.to_owned(),
         facts,
-        observation: Observation::from_log(log),
+        observation: log,
     };
     let mut bound = ByteCount(budget_limit);
     serde_json::to_writer(&mut bound, &record).ok()?;

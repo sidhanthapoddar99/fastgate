@@ -96,3 +96,64 @@ fn a_replaced_pinned_compiler_does_not_prove_its_calls() {
         )],
     );
 }
+
+#[test]
+fn the_streaming_cargo_bootstrap_cannot_project_without_its_launch_sample() {
+    let setup = toolchain();
+    let helper = std::env::current_exe().unwrap();
+    let stream = format!(
+        "1 execve(\"{helper}\", [...], 0x0) = 0\n\
+         1 execve(\"{helper}\", [...], 0x0) = 0\n\
+         1 vfork() = 2\n\
+         2 execve(\"{cargo}\", [...], 0x0) = 0\n\
+         2 +++ exited with 0 +++\n1 +++ exited with 0 +++\n",
+        helper = helper.display(),
+        cargo = setup.program.display(),
+    );
+    let result = decode_narrow(
+        Cursor::new(stream),
+        Path::new("/p"),
+        "/p".into(),
+        vec![],
+        None,
+        Some(setup.capture().with_streaming_producer()),
+    )
+    .into_questions(Some(0));
+    assert_bookkeeping_refusal(
+        result,
+        &["the measured streaming Cargo producer exec could not be verified"],
+    );
+}
+
+#[test]
+fn a_different_pid_cannot_reuse_the_streaming_cargo_helper_role() {
+    let setup = toolchain();
+    let helper = std::env::current_exe().unwrap();
+    let stream = format!(
+        "1 execve(\"{helper}\", [...], 0x0) = 0\n\
+         1 vfork() = 2\n\
+         2 execve(\"{helper}\", [...], 0x0) = 0\n\
+         2 vfork() = 3\n\
+         3 execve(\"{cargo}\", [...], 0x0) = 0\n\
+         3 stat(\"input\", {{st_mode=S_IFREG|0644}}) = 0\n\
+         3 +++ exited with 0 +++\n2 +++ exited with 0 +++\n1 +++ exited with 0 +++\n",
+        helper = helper.display(),
+        cargo = setup.program.display(),
+    );
+    let log = decode_narrow(
+        Cursor::new(stream),
+        Path::new("/p"),
+        "/p".into(),
+        vec![],
+        None,
+        Some(setup.capture().with_streaming_producer()),
+    )
+    .into_questions(Some(0))
+    .unwrap();
+    let input = log
+        .questions()
+        .iter()
+        .find(|call| call.path == Path::new("input"))
+        .unwrap();
+    assert!(!log.verified_cargo_call(input.order, input.pid));
+}
