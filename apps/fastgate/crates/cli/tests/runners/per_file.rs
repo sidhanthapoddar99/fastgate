@@ -235,16 +235,25 @@ fn a_file_added_during_a_cold_run_invalidates_the_inventory() {
     if guard_off() {
         return;
     }
-    let sample = fixture(TARGET, r#"
+    let sample = fixture(
+        TARGET,
+        r#"
 case "${1##*/}" in
     a.spec) /usr/bin/git add -- specs/untracked.spec || exit 2 ;;
 esac
-"#);
+"#,
+    );
     let report = run(&sample, &[], 3);
     assert!(
-        report["diagnostics"].as_array().unwrap().iter().any(|diagnostic| {
-            diagnostic["cause"].as_str().is_some_and(|cause| cause.contains("inventory"))
-        }),
+        report["diagnostics"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|diagnostic| {
+                diagnostic["cause"]
+                    .as_str()
+                    .is_some_and(|cause| cause.contains("inventory"))
+            }),
         "{report}"
     );
 }

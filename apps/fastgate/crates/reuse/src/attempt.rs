@@ -226,7 +226,8 @@ impl<'s> Attempt<'s> {
     /// Refuses reuse for a retired sample whose verdict disproved the cached pass, even when
     /// this attempt cannot supply a complete new question log.
     pub fn refuse_retired_sample(self) -> fastgate_diag::Result<()> {
-        self.store.quarantine(self.pending.weak(), "a sampled file failed")?;
+        self.store
+            .quarantine(self.pending.weak(), "a sampled file failed")?;
         self.pending.end()
     }
 
