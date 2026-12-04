@@ -488,6 +488,7 @@ fn execute(
                     commit: commit.as_deref(),
                     rerun: &rerun,
                     result_reuse: eligible && off.is_none(),
+                    landing_reuse: false,
                     tree_samples: None,
                     gate_samples: None,
                     trace_undeclared: trace,

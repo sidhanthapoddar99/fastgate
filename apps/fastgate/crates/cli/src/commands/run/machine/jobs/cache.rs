@@ -149,8 +149,10 @@ impl Pending {
                 cross_checkout_credits,
             )?;
         } else if let Some(miss) = self.tree {
-            let (decision, why) = driver.tree.settle(driver, target, packet, &miss);
-            apply(driver, target, packet, decision, detailed(why))?;
+            if !driver.tree.verify_landing_sample(driver, target, packet, self.tree_sample)? {
+                let (decision, why) = driver.tree.settle(driver, target, packet, &miss);
+                apply(driver, target, packet, decision, detailed(why))?;
+            }
         } else if let Some(record) = self.record {
             let (decision, why) = record.finish(driver, target, packet);
             apply(driver, target, packet, decision, detailed(why))?;

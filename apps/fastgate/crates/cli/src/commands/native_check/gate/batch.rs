@@ -46,7 +46,7 @@ pub(in crate::commands) fn credited_batch(
             context(loaded, pick, project, threads),
         )
     });
-    let mut plan = Plan::for_groups(loaded, &groups, (home, project), ambient);
+    let mut plan = Plan::for_groups(loaded, &groups, (home, project), ambient, false);
     if !plan.ready() {
         return None;
     }

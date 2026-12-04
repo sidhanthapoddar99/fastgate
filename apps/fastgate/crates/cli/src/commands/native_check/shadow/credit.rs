@@ -61,6 +61,7 @@ impl Resources {
             resources: self,
             active,
             dated,
+            landing: scope.landing,
             loaded: scope.loaded,
             home: scope.home,
             project: scope.project,
@@ -79,6 +80,7 @@ pub(super) struct Writer<'s> {
     resources: &'s Resources,
     active: bool,
     dated: bool,
+    pub(super) landing: bool,
     loaded: &'s fastgate_config::Loaded,
     home: &'s Home,
     project: &'s ProjectId,
@@ -110,6 +112,10 @@ enum Prediction {
     Hit(Box<Hit>),
     Miss(String),
     Unavailable(String),
+}
+
+impl Begun<'_> {
+    pub(super) fn compares_sample(&self) -> bool { self.sampled }
 }
 
 impl<'s> Writer<'s> {

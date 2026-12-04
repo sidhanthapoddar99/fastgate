@@ -1,0 +1,202 @@
+import { expect, test } from "bun:test";
+import { mkdtemp, rm } from "node:fs/promises";
+import { join } from "node:path";
+import { bash, root } from "./fixture-shell";
+
+test("native payloads verify the hard-capped lease ancestor of the target scope", async () => {
+  const result = await bash(`
+    source scripts/gate/_queue-scope.sh
+    fg_queue_cgroup() {
+      printf '%s\\n' /app-queued.slice/app-queued-test.slice/case.scope
+    }
+    fg_queue_limit_matches() { [[ $1 == /app-queued.slice && $2 == 536870912 ]]; }
+    fg_queue_unit_claim() { printf 'fast-gate launch ctl-fixture+owned.ack\\n'; }
+    fg_queue_payload_slice ctl-fixture 536870912
+    ! fg_queue_payload_slice ctl-peer 536870912
+    ! fg_queue_payload_slice ctl-fixture 1073741824
+  `);
+  expect(result.code, result.stderr).toBe(0);
+  expect(result.stdout).toBe("/app-queued.slice\n");
+});
+
+test("CTL's native handoff leaves the checkout lock for the verified pin", async () => {
+  const scratch = await mkdtemp(join(root, "logs", "native-handoff-"));
+  try {
+    const result = await bash(`
+      export FG_LOCK_FIXTURE="$1/checkout.lock" GATE_NATIVE=1 GATE_REUSE=1
+      unset FG_CTL_QUEUE_SESSION FG_CTL_LEGACY GATE_LID TEST_MEMORY CTL_MERGE
+      fake_pin() {
+        if [[ $2 == --help ]]; then echo --max-threads --max-memory --landing-reuse --tree-cache; return; fi
+        [[ $* == *"--max-threads 4 --max-memory 8192MiB --all --tree-cache" ]]
+        [[ -n $FG_CTL_FENCE_COPIES && $(umask) == 0077 ]] || return 1
+        (
+          fg_queue_close_fence_copies "$FG_CTL_FENCE_COPIES" || exit 1
+          [[ ! -L /proc/$BASHPID/fd/$mode_fd && ! -L /proc/$BASHPID/fd/$FG_QUEUE_HEAVY_FD &&
+            ! -L /proc/$BASHPID/fd/$GATE_LOCK_FD ]] || exit 1
+          ! flock -nx "$fence_root/mode.lock" true
+        ) || return 1
+        flock -n -x "$FG_LOCK_FIXTURE" -c true
+      }
+      source scripts/gate/_queue.sh
+      source scripts/gate/_queue-pin.sh
+      source scripts/gate/_queue-native.sh
+      fg_queue_state() { printf '%s\\n' "$fence_root/pin-state"; }
+      fg_queue_has_active() { :; }
+      fg_queue_admission_take() { exec {mode_fd}>"$fence_root/mode.lock"; flock -s "$mode_fd"; }
+      fg_queue_active_pin() { FG_QUEUE_BINARY=fake_pin FG_QUEUE_PROFILE_WIDTH=4 FG_QUEUE_PROFILE_MEMORY=8192; }
+      gate_checkout_busy_take() { exec {checkout_fd}>"$FG_LOCK_FIXTURE"; flock -s "$checkout_fd"; }
+      fg_queue_legacy_fence() {
+        exec {FG_QUEUE_HEAVY_FD}>"$fence_root/heavy.lock" {GATE_LOCK_FD}>"$fence_root/gate.lock"
+        flock -s "$FG_QUEUE_HEAVY_FD"
+        flock -s "$GATE_LOCK_FD"
+      }
+      fg_queue_refuse_outer_lock() { :; }
+      test_allowed_cores() { echo 0-3; }
+      test_core_count() { echo 4; }
+      fg_gate_go_fixture() { echo "unexpected random fixture cache" >&2; exit 9; }
+      CTL_ROOT=$PWD
+      fence_root=$1
+      fg_gate_native_ladder --all
+    `, [scratch]);
+    expect(result.code, result.stderr).toBe(0);
+  } finally {
+    await rm(scratch, { recursive: true, force: true });
+  }
+});
+
+for (const [verdict, live, expected] of [
+  [1, false, 1],
+  [3, false, 125],
+  [3, true, 3],
+] as const) {
+  test(`the native route keeps verdict ${verdict} with live work ${live}`, async () => {
+    const result = await bash(`
+      source scripts/gate/_queue-native.sh
+      warn() { printf '%s\\n' "$*" >&2; }
+      say() { :; }
+      source scripts/gate/_queue.sh
+      unset FG_CTL_QUEUE_SESSION FG_CTL_LEGACY GATE_LID TEST_MEMORY
+      export GATE_NATIVE=1 GATE_REUSE=1 CTL_MERGE=1
+      CTL_ROOT=$PWD fixture_verdict=$1 live=$2
+      fg_queue_open_state() { :; }
+      fg_queue_has_active() { :; }
+      fg_queue_refuse_outer_lock() { :; }
+      scratch=$(mktemp -d "$CTL_ROOT/logs/native-verdict.XXXXXXXX")
+      trap 'rm -rf -- "$scratch"' EXIT
+      fg_queue_admission_take() { exec {mode_fd}>"$scratch/mode"; flock -s "$mode_fd"; }
+      fg_queue_active_pin() { FG_QUEUE_BINARY=fake_pin FG_QUEUE_PROFILE_WIDTH=4 FG_QUEUE_PROFILE_MEMORY=8192; }
+      fg_queue_legacy_fence() {
+        exec {FG_QUEUE_HEAVY_FD}>"$scratch/heavy" {GATE_LOCK_FD}>"$scratch/gate"
+        flock -s "$FG_QUEUE_HEAVY_FD"
+        flock -s "$GATE_LOCK_FD"
+      }
+      test_allowed_cores() { echo 0-3; }
+      test_core_count() { echo 4; }
+      fg_gate_go_fixture() { "$@"; }
+      fake_pin() {
+        if [[ $2 == --help ]]; then echo --max-threads --max-memory --landing-reuse --tree-cache --test-target; return; fi
+        [[ $* == *" --delta main --landing-reuse" ]] || exit 9
+        return "$fixture_verdict"
+      }
+      fg_gate_native_retired() { [[ $live == false ]]; }
+      fg_gate_native_ladder --delta main
+    `, [String(verdict), String(live)]);
+    expect(result.code, result.stdout + result.stderr).toBe(expected);
+  });
+}
+
+for (const [help, requested, expected] of [
+  ["--max-threads --max-memory", "1", 125],
+  ["--max-threads --max-memory", "0", 0],
+  ["--max-threads --max-memory --landing-reuse", "1", 125],
+  ["--max-threads --max-memory --landing-reuse --tree-cache --test-target", "1", 0],
+] as const) {
+  test(`the staged native pin must advertise the requested features: ${help}, reuse=${requested}`, async () => {
+    const result = await bash(`
+      source scripts/gate/_queue-native.sh
+      unset FG_CTL_QUEUE_SESSION FG_CTL_LEGACY GATE_LID CTL_MERGE
+      export GATE_NATIVE=1 GATE_REUSE=$2
+      FG_CTL_NATIVE_TRIAL_PIN=pin FG_CTL_NATIVE_TRIAL_WIDTH=8 FG_CTL_NATIVE_TRIAL_MEMORY=8192
+      fixture_help=$1
+      fg_queue_open_state() { :; }
+      fg_queue_refuse_outer_lock() { :; }
+      fg_queue_admission_take() { :; }
+      fg_queue_active_pin() { exit 99; }
+      fg_queue_profile() {
+        [[ $* == "pin 8 8192" ]] || exit 9
+        FG_QUEUE_BINARY=fake_pin FG_QUEUE_PROFILE_WIDTH=$2 FG_QUEUE_PROFILE_MEMORY=$3
+      }
+      fake_pin() { printf '%s\\n' "$fixture_help"; }
+      fg_gate_native_execute() { shift; printf '%s %s %s\\n' "$FG_QUEUE_PROFILE_WIDTH" "$FG_QUEUE_PROFILE_MEMORY" "$*"; }
+      if [[ $GATE_REUSE == 0 ]]; then fg_gate_native_ladder --all
+      else fg_gate_native_ladder --test-target fastgate; fi
+    `, [help, requested]);
+    expect(result.code, result.stdout + result.stderr).toBe(expected);
+    if (expected === 0) {
+      const args = requested === "0" ? "--all --no-cache" : "--test-target fastgate --tree-cache";
+      expect(result.stdout).toBe(`8 8192 ${args}\n`);
+    } else {
+      expect(result.stdout).toBe("");
+    }
+  });
+}
+
+for (const [setting, code, said] of [
+  ["unset", 125, ""],
+  ["0", 125, ""],
+  ["yes", 1, "GATE_NATIVE wants 0 or 1 (got: yes)\n"],
+] as const) {
+  test(`a capable active pin keeps the CTL ladder when GATE_NATIVE is ${setting}`, async () => {
+    const result = await bash(`
+      unset FG_CTL_QUEUE_SESSION FG_CTL_LEGACY GATE_LID TEST_MEMORY GATE_NATIVE
+      [[ $1 == unset ]] || export GATE_NATIVE=$1
+      source scripts/gate/_queue-native.sh
+      die() { printf '%s\\n' "$*" >&2; exit 1; }
+      touched() { echo "touched $1"; exit 9; }
+      fake_pin() { touched pin; }
+      fg_queue_open_state() { touched state; }
+      fg_queue_has_active() { touched active; }
+      fg_queue_refuse_outer_lock() { touched lock; }
+      fg_queue_admission_take() { touched admission; }
+      fg_queue_active_pin() { FG_QUEUE_BINARY=fake_pin FG_QUEUE_PROFILE_WIDTH=4 FG_QUEUE_PROFILE_MEMORY=8192; }
+      fg_queue_legacy_fence() { touched fence; }
+      rc=0
+      fg_gate_native_ladder --all || rc=$?
+      exit "$rc"
+    `, [setting]);
+    expect(result.code, result.stdout + result.stderr).toBe(code);
+    expect(result.stdout).toBe("");
+    expect(result.stderr).toBe(said);
+  });
+}
+
+test("a compatibility fallback disables legacy cache even when the caller requested it", async () => {
+  const result = await bash(`
+    source scripts/gate/_queue.sh
+    source scripts/gate/_queue-native.sh
+    unset FG_CTL_QUEUE_SESSION FG_CTL_LEGACY GATE_LID CTL_MERGE
+    GATE_NATIVE=1 GATE_REUSE=1 TEST_RESULTS_CACHE=1
+    warn() { printf '%s\\n' "$*"; }
+    fg_gate_cache_requested
+    fg_gate_native_fallback
+    [[ $GATE_REUSE == 0 ]] && ! fg_gate_cache_requested
+  `);
+  expect(result.code, result.stderr).toBe(0);
+  expect(result.stdout).toContain("CTL will run without cache");
+});
+
+test("a native pin cannot start the CTL ladder without its required-target capability", async () => {
+  const result = await bash(`
+    source scripts/gate/_queue-native.sh
+    unset FG_CTL_QUEUE_SESSION FG_CTL_LEGACY GATE_LID CTL_MERGE
+    export GATE_NATIVE=1 GATE_REUSE=0
+    fg_queue_open_state() { :; }
+    fg_queue_refuse_outer_lock() { :; }
+    fg_queue_admission_take() { :; }
+    fg_gate_native_pin() { FG_QUEUE_BINARY=fake_pin; }
+    fake_pin() { echo --max-threads --max-memory --require-check-hook; }
+    fg_gate_native_execute() { exit 9; }
+    fg_gate_native_ladder --all --require-test-target parity
+  `);
+  expect(result.code, result.stdout + result.stderr).toBe(125);
+});

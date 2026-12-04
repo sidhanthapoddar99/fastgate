@@ -27,9 +27,11 @@ pub(super) fn reconcile(
         ));
     }
     if packet.exit != 0 {
-        driver
-            .tree
-            .refuse_hedge(run, requested, &evidence.subset_cases);
+        let hedged = driver.tree.refuse_hedge(run, requested, &evidence.subset_cases);
+        if hedged && driver.work.landing_reuse {
+            driver.tree.note_landing_disagreement();
+            packet.mark_landing_disagreement("a hedged Rust case failed in the verified subset")?;
+        }
         return Ok(None);
     }
     if applied.needs_whole_run() {
@@ -50,11 +52,9 @@ pub(super) fn reconcile(
         omitted,
     )?;
     use std::fmt::Write;
-    let _ = writeln!(
-        packet.worker.text,
-        "  Rust cases: {} ran, {omitted} reused",
-        actual.len()
-    );
+    let hedge = actual.iter().filter(|(case, _)| requested.hedge.contains_key(case)).count();
+    doc["targets"][0]["case_reuse"] = json!({ "ran": actual.len(), "credited": omitted, "hedged": hedge });
+    let _ = writeln!(packet.worker.text, "  Rust cases: {} ran, {omitted} reused, {hedge} hedged", actual.len());
     Ok(None)
 }
 

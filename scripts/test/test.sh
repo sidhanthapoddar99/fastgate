@@ -35,7 +35,8 @@ Options
   -h, --help      show this help
 
 The TESTING section of .env sets the cores, compiler jobs, memory budget and db test workers.
-TEST_RESULTS_CACHE=1 opts branch tests into the pinned Cargo results cache when available.
+GATE_NATIVE=1 uses the native gate's test lane for ctl test fastgate with a capable verified pin.
+TEST_RESULTS_CACHE=1 opts branch tests into the pinned Cargo results cache on the compatibility route.
 A value in the shell wins over .env. ctl gate --help lists the resource settings."; }
 
 FG_GATE_ARGS=("$@")
@@ -55,7 +56,25 @@ for row in ${GATE_SELECTED[@]+"${GATE_SELECTED[@]}"}; do
   gate_target_needs_db "$name" || die "scripts/gate/_targets.sh marks $name with workers but not db; workers are database test workers, so mark it db too"
   worker_rows=$(( worker_rows + 1 ))
 done
-fg_gate_worker test "${BASH_SOURCE[0]}" "${FG_GATE_ARGS[@]}"
+test_settings_prepare
+if [[ ${names[*]} == fastgate && -f $CTL_ROOT/fastgate.toml ]]; then
+  source "$CTL_ROOT/scripts/gate/_queue-mode.sh"
+  source "$CTL_ROOT/scripts/gate/_queue-legacy.sh"
+  source "$CTL_ROOT/scripts/gate/_queue-lock.sh"
+  source "$CTL_ROOT/scripts/gate/_lock.sh"
+  source "$CTL_ROOT/scripts/gate/_queue-native.sh"
+  if [[ -z ${TEST_BUILD_JOBS:-} ]]; then
+    native_rc=125
+    read -r name dir ecosystem <<< "${GATE_SELECTED[0]}"
+    if [[ ${GATE_NATIVE:-0} != 1 ]] || contract=$(fg_gate_native_contract "$name" "$dir" "$ecosystem"); then
+      native_rc=0
+      fg_gate_native_ladder --test-target fastgate --require-test-target "${contract:-}" || native_rc=$?
+    fi
+    (( native_rc == 125 )) || exit "$native_rc"
+  fi
+  fg_gate_native_fallback
+fi
+fg_gate_worker_ready test "${BASH_SOURCE[0]}" "${FG_GATE_ARGS[@]}"
 unset FG_CTL_RUST_WIDTH_PLAN FG_CTL_RUST_WIDTH_MAX
 has_postgres() { [[ " ${DATA_SVCS[*]} " == *" postgres "* ]]; }
 # One worker prints nothing, so a serial run reads as it always did.

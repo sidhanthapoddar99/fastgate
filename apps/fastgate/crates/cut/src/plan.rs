@@ -84,14 +84,41 @@ impl<'a> Plan<'a> {
             && self.cut.count() as usize + passed_now.ids().len() == self.run.len() as usize)
     }
 
+    /// Apply a landing's mandatory hedge even for an otherwise unchanged case inventory.
+    pub fn with_landing_hedge(
+        mut self,
+        random: &mut impl Random,
+        is_executable_case: impl Fn(CaseId) -> bool,
+    ) -> Self {
+        let eligible = self
+            .cut
+            .ones()
+            .filter_map(|position| {
+                if !is_executable_case(self.case_id(position)?) {
+                    return None;
+                }
+                let stored = self.order.sealed_position(position)?;
+                Some((position, self.order.sealed.pass(stored)?))
+            })
+            .collect();
+        for case in hedge::landing_sample(eligible, random) {
+            self.hedge.set(case);
+        }
+        self.apply_hedge();
+        self
+    }
+
     pub(crate) fn with_hedge(mut self, random: &mut impl Random) -> Self {
         if self.run.any() {
             hedge::sample(&self.cut, &mut self.hedge, random);
-            self.ok.exclude(&self.hedge);
-            self.cut.exclude(&self.hedge);
-            self.relooked.exclude(&self.hedge);
-            self.run.union(&self.hedge);
+            self.apply_hedge();
         }
         self
+    }
+    fn apply_hedge(&mut self) {
+        self.ok.exclude(&self.hedge);
+        self.cut.exclude(&self.hedge);
+        self.relooked.exclude(&self.hedge);
+        self.run.union(&self.hedge);
     }
 }

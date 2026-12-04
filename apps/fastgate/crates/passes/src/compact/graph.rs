@@ -2,7 +2,7 @@
 
 use super::{Maintenance, millis};
 use crate::Store;
-use crate::segments::cross_clean::{self, CROSS_CLEAN, Event};
+use crate::segments::cross_clean::{self, CROSS_CLEAN, Event, Kind, LANDING_CLEAN};
 use crate::segments::records::{self, CANDIDATE, COVERAGE, Candidate, NODE, PASS, Rank};
 use crate::sweep::Names;
 use fastgate_segment::{Record, Segment};
@@ -32,7 +32,7 @@ pub(super) struct Graph {
     nodes: BTreeMap<Digest, Record>,
     coverages: BTreeMap<Digest, Record>,
     candidates: Vec<StoredCandidate>,
-    cross_clean: BTreeMap<Digest, BTreeMap<String, Record>>,
+    clean: BTreeMap<(Digest, Kind), BTreeMap<String, Record>>,
 }
 
 impl Graph {
@@ -71,7 +71,8 @@ impl Graph {
                 self.coverages.insert(key, record);
             }
             CANDIDATE => self.record_candidate(store, name, record)?,
-            CROSS_CLEAN => self.record_cross_clean(store, &key, record),
+            CROSS_CLEAN => self.record_clean(store, Kind::CrossCheckout, &key, record),
+            LANDING_CLEAN => self.record_clean(store, Kind::Landing, &key, record),
             PASS => {
                 if let Ok(pass) = records::read_pass(signer, &key, &record.bytes)
                     && pass.finished_ms.saturating_add(store.keep_ms()) >= now_ms
@@ -90,11 +91,12 @@ impl Graph {
         Ok(())
     }
 
-    fn record_cross_clean(&mut self, store: &Store, index: &Digest, raw: Record) {
-        let Some(event) = Event::read(store.signer(), store.generation(), index, &raw.bytes) else {
+    fn record_clean(&mut self, store: &Store, kind: Kind, index: &Digest, raw: Record) {
+        let Some(event) = Event::read(store.signer(), kind, store.generation(), index, &raw.bytes)
+        else {
             return;
         };
-        let samples = self.cross_clean.entry(event.weak).or_default();
+        let samples = self.clean.entry((event.weak, kind)).or_default();
         if samples.len() < cross_clean::LIMIT {
             samples.entry(event.attempt).or_insert(raw);
         }
@@ -156,8 +158,10 @@ impl Graph {
         self.keep_candidates(&mut keep, &mut paths, store, keep_history, mode)?;
         for recipe in keep.recipes {
             mode.checkpoint()?;
-            if let Some(samples) = self.cross_clean.get(&recipe) {
-                keep.entries.extend(samples.values());
+            for kind in Kind::ALL {
+                if let Some(samples) = self.clean.get(&(recipe, kind)) {
+                    keep.entries.extend(samples.values());
+                }
             }
         }
         Ok(keep.entries)

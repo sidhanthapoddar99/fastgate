@@ -105,6 +105,11 @@ fn launch_attempt(
     }
     argv.extend([exe.into(), wire::COMMAND.into(), path.into()]);
     let reply = observe(ctx, &producer.folder, &argv, deadline, sink, disk.as_ref())?;
+    if record_cases
+        && let Ok(Some(peak)) = wire::read_optional(&producer.folder, wire::RECORDER_PEAK)
+    {
+        ctx.launcher.remember_recorder_peak(peak);
+    }
     let result = match reply {
         wire::Reply::RecordingUnavailable { reason } if record_cases => {
             ctx.launcher.note(&format!(
@@ -223,6 +228,7 @@ fn launch_limits(
         directory: disk.token().clone(),
         deadline: MonotonicDeadline::from_instant(until).ok_or_else(clock_fault)?,
         verdict_timeout: ctx.run.timeout,
+        memory_cap: ctx.launcher.recorder_memory_cap(),
     };
     Ok((deadline, Some(recording)))
 }

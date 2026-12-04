@@ -40,7 +40,7 @@ pub(in crate::commands::run) struct Source<'a, 'run> {
 impl<'a, 'run> Source<'a, 'run> {
     /// A suite worker keys with the environment it runs in.
     pub(super) fn worker(work: &'a Work<'run>, home: &'a Home, memo: &'a SelectionMemo) -> Self {
-        let ambient = if super::tree::enabled(work.loaded) {
+        let ambient = if super::tree::enabled_for(work) {
             crate::commands::run::ordinary_cache::tree_environment().collect()
         } else {
             ambient_environment().collect()
@@ -191,7 +191,7 @@ pub(super) fn lookup(source: &Source<'_, '_>, target: &str, part: Option<&str>) 
     if !source.work.result_reuse {
         return Plan::Run(Pending::default());
     }
-    if super::tree::enabled(source.work.loaded) {
+    if super::tree::enabled_for(source.work) {
         return super::tree::lookup(source, target, part);
     }
     match prepare::prepare(source, target, part) {

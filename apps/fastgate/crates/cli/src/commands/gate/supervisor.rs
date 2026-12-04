@@ -1,11 +1,10 @@
 //! Hold the checkout while one worker in each lane runs and retires.
 
 use super::{
-    Admission, Lane, all_hit,
-    capture::Captured,
-    limits,
-    plan::{Inputs, Mode, Selection},
+    Admission, Lane, all_hit, landing, limits,
+    plan::{Inputs, Mode, Selection, cache_policy},
     report::Report,
+    required,
     reuse_switch::Reuse,
 };
 use crate::commands::{queue, run};
@@ -16,7 +15,7 @@ use fastgate_diag::{Diagnostic, codes};
 use fastgate_git::Repo;
 use fastgate_home::{Home, ProjectId, flock::FileLock};
 use fastgate_queue::{
-    Cap, Ended, Launch, Lease, Queue, RunId, Wait,
+    Cap, Launch, Lease, Queue, RunId, Wait,
     launch::{Interrupt, StartWait},
 };
 use std::{
@@ -24,9 +23,10 @@ use std::{
     time::{Duration, Instant},
 };
 
-mod work;
 #[cfg(test)]
 mod sample_tests;
+mod settle;
+mod work;
 use work::Work;
 
 pub(super) fn run(
@@ -36,11 +36,11 @@ pub(super) fn run(
     report: &mut Report,
 ) -> Result<Vec<Diagnostic>, Failure> {
     let start = Instant::now();
-    let loaded = run::session_environment::load(args)?;
+    let loaded = cache_policy(args, run::session_environment::load(args)?);
     let repo = Repo::open(&loaded.root)?;
     if let Some(worker) = &ctx.run_worker {
         // The supervisor holds the checkout lock for its lane workers.
-        let selection = Selection::make(loaded, repo, mode, ctx.landing)?;
+        let (selection, _) = checked_selection(args, mode, ctx.landing, loaded, repo)?;
         return work(ctx, args, mode, worker, selection, report);
     }
     report.root = Some(loaded.root.clone());
@@ -52,13 +52,37 @@ pub(super) fn run(
         .map_err(|error| fault(format!("the gate could not lock the checkout ({error})")))?;
     let start_and_lock = start.elapsed();
     let selection_started = Instant::now();
+    let (selection, head) = checked_selection(args, mode, ctx.landing, loaded, repo)?;
     let locked = Locked {
-        selection: Selection::make(loaded, repo, mode, ctx.landing)?,
+        selection,
         _checkout: checkout,
         start_and_lock,
         selection_time: selection_started.elapsed(),
     };
-    supervise(ctx, args, mode, &locked, report)
+    let warnings = supervise(ctx, args, mode, &locked, report)?;
+    if let Some(head) = head
+        && report.exit() == 0
+    {
+        landing::clean(&locked.selection.inputs.repo, &head)?;
+        landing::base(args, &locked.selection.inputs)?;
+    }
+    Ok(warnings)
+}
+
+fn checked_selection(
+    args: &ArgMatches,
+    mode: &Mode<'_>,
+    landing: bool,
+    loaded: fastgate_config::Loaded,
+    repo: Repo,
+) -> Result<(Selection, Option<String>), Failure> {
+    let head = landing::checkout(args, &repo, landing)?;
+    let selection = Selection::make(loaded, repo, mode, landing)?;
+    if head.is_some() {
+        landing::base(args, &selection.inputs)?;
+    }
+    required::verify(args, mode, landing, &selection)?;
+    Ok((selection, head))
 }
 
 /// The supervisor's selection, made while it holds the checkout lock. The lock lives as long as
@@ -109,7 +133,7 @@ fn work(
     report.root = Some(inputs.loaded.root.clone());
     report.base = inputs.base().map(str::to_owned);
     let mut machine = Machine::open(&inputs)?;
-    let lane = Lane::from_worker(worker)?;
+    let lane = Lane::from_worker(worker, mode)?;
     let samples = lane_samples(worker)?;
     report.lane = Some(lane);
     let lease = machine
@@ -226,10 +250,12 @@ fn supervise(
         project: &project,
         queue,
         cap: limits::read(args),
+        reuse,
     };
     let interrupt = Interrupt::catch().map_err(io_fault)?;
     let mut samples = None;
-    if reuse == Reuse::On && coordinator.queue.launcher.is_none() {
+    if reuse.enabled() && !ctx.landing && !mode.test_only() && coordinator.queue.launcher.is_none()
+    {
         let probe = all_hit::Probe {
             args,
             mode,
@@ -243,7 +269,7 @@ fn supervise(
         phases.git_selection_ms = all_hit::millis(locked.selection_time);
         if let Some((outcomes, sampled)) = probe.lookup(&mut phases)
             && !interrupt.requested()
-            && Lane::ALL
+            && Lane::LADDER
                 .iter()
                 .all(|lane| lane_args(*lane, outcomes.binding.clone(), Some(&sampled)).len() == 3)
         {
@@ -263,18 +289,20 @@ fn supervise(
     let warnings = start(
         &coordinator,
         locked,
-        reuse,
+        mode,
         report,
         warnings,
         &interrupt,
         samples.as_ref(),
     )?;
     report.refresh_insights(&home, &project, &inputs.loaded);
-    if reuse == Reuse::On && (report.ran_work() || report.segment_maintenance) {
+    if reuse.enabled() && (report.ran_work() || report.segment_maintenance) {
         let _ = ctx
             .cache_activity
             .set(crate::commands::cache::Activity::after_gate(
-                &home, &project, report.segment_maintenance,
+                &home,
+                &project,
+                report.segment_maintenance,
             ));
     }
     Ok(warnings)
@@ -284,7 +312,7 @@ fn supervise(
 fn start(
     coordinator: &Coordinator<'_, '_>,
     locked: &Locked,
-    reuse: Reuse,
+    mode: &Mode<'_>,
     report: &mut Report,
     mut warnings: Vec<Diagnostic>,
     interrupt: &Interrupt,
@@ -293,19 +321,19 @@ fn start(
     let Selection { inputs, tests } = &locked.selection;
     let tests = tests.as_ref().ok();
     let binding = limits::bind(
-        reuse.bind(inputs.binding(tests)?),
+        coordinator.reuse.bind(inputs.binding(tests)?),
         coordinator.cap,
         coordinator.ctx.landing,
     );
     let empty = runview::named(&inputs.loaded, &[])?;
-    for lane in Lane::ALL {
+    for &lane in Lane::selected(mode) {
         if interrupt.requested() {
             report.interrupt_worker();
             break;
         }
         let picked = match lane {
             Lane::Edit => &empty,
-            Lane::Suite => tests.unwrap_or(&empty),
+            Lane::Suite | Lane::Test => tests.unwrap_or(&empty),
         };
         coordinator.run_lane(
             lane,
@@ -315,7 +343,9 @@ fn start(
             report,
             &mut warnings,
         )?;
-        if report.stops() && !(coordinator.ctx.landing && report.exit() == 1) {
+        if report.hedge_failed()
+            || (report.stops() && !(coordinator.ctx.landing && report.exit() == 1))
+        {
             break;
         }
     }
@@ -328,6 +358,7 @@ struct Coordinator<'a, 'b> {
     project: &'a ProjectId,
     queue: Queue,
     cap: Cap,
+    reuse: Reuse,
 }
 
 impl Coordinator<'_, '_> {
@@ -343,6 +374,7 @@ impl Coordinator<'_, '_> {
             lane: Lane::Suite,
             cap: self.cap,
             landing: false,
+            record_rust_cases: false,
         };
         let mut request = run::gate_request(
             &self.queue,
@@ -386,6 +418,7 @@ impl Coordinator<'_, '_> {
             lane,
             cap: self.cap,
             landing: self.ctx.landing,
+            record_rust_cases: lane != Lane::Edit && self.reuse.enabled(),
         };
         let request = run::gate_request(
             queue,
@@ -440,46 +473,7 @@ fn launch_lane(
             Launch::Started(started) => started.wait_observed(interrupt, |_| {}).map(Some),
             Launch::Cancelled => Ok(None),
         });
-    settle(report, lane, capture, launched, interrupt, lease.memory())
-}
-
-fn settle(
-    report: &mut Report,
-    lane: Lane,
-    capture: File,
-    launched: fastgate_diag::Result<Option<fastgate_queue::Finished>>,
-    interrupt: &Interrupt,
-    grant: u64,
-) -> Result<(), Failure> {
-    if interrupt.requested() {
-        if let Ok(captured) = Captured::read(capture) {
-            captured.recover(report, lane);
-        }
-        report.interrupt_worker();
-        if let Err(error) = launched {
-            report.add([(*error).note("the interrupted gate worker's retirement was not proved")]);
-        }
-        return Ok(());
-    }
-    let finished = launched?
-        .filter(|finished| finished.left == 0)
-        .ok_or_else(|| fault("the gate worker's retirement could not be proved"))?;
-    let Ended::Exited(status) = finished.ended else {
-        return Err(fault(format!(
-            "the gate worker did not settle ({:?})",
-            finished.ended
-        )));
-    };
-    let exit = status.code().and_then(|code| u8::try_from(code).ok());
-    let Some(exit @ (0 | 1 | 3 | 130)) = exit else {
-        return Err(fault(format!("the gate worker did not settle ({status})")));
-    };
-    report.complete_lane(Captured::read(capture)?.final_report()?, lane, exit)?;
-    report.observe_insight_memory(lane, grant, &finished);
-    if interrupt.requested() && exit != 130 {
-        report.interrupt_worker();
-    }
-    Ok(())
+    settle::settle(report, lane, capture, launched, interrupt, lease.memory())
 }
 
 pub(super) fn fault(why: impl Into<String>) -> Failure {

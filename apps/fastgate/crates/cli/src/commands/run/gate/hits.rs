@@ -57,6 +57,7 @@ pub(in crate::commands) fn gate_test_hits(
     let tree = tree::enabled(loaded);
     let work = super::machine::Work {
         result_reuse: true,
+        landing_reuse: false,
         trace_undeclared: tree,
         ..work(loaded, project, picked, &run)
     };

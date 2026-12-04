@@ -1,6 +1,7 @@
 //! Each launch gets a pending mark. One writer settles all verified leaves of the invocation.
 
 mod files;
+mod hedge;
 mod pregate;
 mod proof;
 mod rust;
@@ -19,7 +20,7 @@ pub(in crate::commands::run) use pregate::speculative_files;
 use std::{
     collections::BTreeMap,
     path::Path,
-    sync::{Mutex, MutexGuard, OnceLock},
+    sync::{Mutex, MutexGuard, OnceLock, atomic::AtomicBool},
     time::{SystemTime, UNIX_EPOCH},
 };
 
@@ -52,6 +53,7 @@ impl Resources {
 pub(in crate::commands::run::machine::jobs) struct Session<'s> {
     resources: &'s Resources,
     state: Mutex<State<'s>>,
+    landing_disagreement: AtomicBool,
 }
 
 enum Prepared {
@@ -91,6 +93,7 @@ struct State<'s> {
 }
 
 struct Begun<'s> {
+    target: String,
     prepared: Prepared,
     attempt: Attempt<'s>,
     weak: fastgate_tree::Digest,
@@ -117,6 +120,7 @@ impl<'s> Session<'s> {
         Self {
             resources,
             state: Mutex::new(State::default()),
+            landing_disagreement: AtomicBool::new(false),
         }
     }
 
@@ -181,6 +185,7 @@ impl<'s> Session<'s> {
             .map_err(|why| why.cause)?;
         let sample = sample.filter(|sample| sample.matches(weak, store.generation()));
         Ok(Begun {
+            target: target.to_owned(),
             prepared,
             attempt,
             weak,
@@ -254,7 +259,7 @@ impl<'s> Session<'s> {
             .ok_or("the Rust subset has no matching begun attempt")?;
         let checked = begun
             .attempt
-            .validate_rust_cut(begun.prepared.roots(), rust_lookup::expiry()?, 1, |unit| {
+            .validate_rust_cut(begun.prepared.roots(), (rust_lookup::expiry(driver.work.landing_reuse)?, driver.work.landing_reuse), 1, |unit| {
                 (recipe::rust::class_weak(begun.weak, unit.shape) == unit.weak)
                     .then(recipe::rust::facts)
             })
@@ -263,42 +268,13 @@ impl<'s> Session<'s> {
         if !rust_lookup::omissions_still_pass(&checked, begun.weak, applied, requested)? {
             return Err("an omitted Rust case no longer has its verified pass".into());
         }
+        if driver.work.landing_reuse {
+            self.resources.store().ok_or("the Rust test tree store is unavailable")?
+                .confirm_target_weak(&begun.target, begun.prepared.recipe(), begun.weak)
+                .map_err(|why| why.cause)?;
+        }
         begun.cut_passes = inherit_cases(&checked, requested, applied).unwrap_or_default();
         Ok(())
-    }
-
-    pub(in crate::commands::run::machine::jobs) fn refuse_hedge(
-        &self,
-        run: &RunId,
-        requested: &Authorization,
-        cases: &[(fastgate_run::CaseId, fastgate_run::verdict::CaseStatus)],
-    ) {
-        let state = self.state();
-        let begun = state
-            .begun
-            .get(run.as_str())
-            .and_then(|entry| entry.as_ref().ok());
-        let Some(store) = self
-            .resources
-            .store()
-            .filter(|_| begun.is_some_and(|begun| begun.weak == requested.weak))
-        else {
-            return;
-        };
-        for (id, status) in cases {
-            if *status == fastgate_run::verdict::CaseStatus::Failed
-                && let Some(proof) = requested.hedge.get(id)
-            {
-                // The target's pending mark stays open through this refusal and publication.
-                // A storage fault cannot change a judged case's red verdict.
-                if let Err(why) = store
-                    .quarantine(&requested.weak, "a hedged Rust case failed")
-                    .and_then(|_| store.refuse(&proof.class.key))
-                {
-                    crate::frame::emit::write_diagnostic(&why);
-                }
-            }
-        }
     }
 
     pub(in crate::commands::run::machine::jobs) fn cancel(&self, run: &RunId) {
@@ -396,14 +372,15 @@ impl<'s> State<'s> {
             walk: fresh.walk.as_ref(),
             witness: &[],
             facts: &fresh.facts,
-            allow_old_external: true,
+            allow_old_external: !driver.work.landing_reuse,
             verdict,
         });
         let expected = begun
             .cross_sample()
             .and_then(|sample| sample.cross_key)
             .map(Digest);
-        self.finish_attempt_with_cross(begun.attempt, outcome, expected)
+        let landing_key = begun.sample.filter(|_| driver.work.landing_reuse).map(|sample| Digest(sample.strong));
+        self.finish_attempt_with_samples(begun.attempt, outcome, expected, landing_key)
     }
 
     fn finish_attempt(
@@ -411,20 +388,24 @@ impl<'s> State<'s> {
         attempt: Attempt<'s>,
         outcome: Outcome<'_>,
     ) -> Result<Disposition, String> {
-        self.finish_attempt_with_cross(attempt, outcome, None)
+        self.finish_attempt_with_samples(attempt, outcome, None, None)
     }
 
-    fn finish_attempt_with_cross(
+    fn finish_attempt_with_samples(
         &mut self,
         attempt: Attempt<'s>,
         outcome: Outcome<'_>,
         expected: Option<Digest>,
+        landing_key: Option<Digest>,
     ) -> Result<Disposition, String> {
         let mut ready = attempt
             .prepare(outcome, &mut self.memo, &NoLease)
             .map_err(|why| why.cause)?;
         if let Some(key) = expected {
             ready.mark_cross_clean(key);
+        }
+        if let Some(key) = landing_key {
+            ready.mark_landing_clean(key);
         }
         self.writer
             .as_mut()

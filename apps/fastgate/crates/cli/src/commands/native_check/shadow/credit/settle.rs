@@ -37,6 +37,7 @@ enum Fresh {
 struct Note {
     tree: &'static str,
     comparison: &'static str,
+    disagreed: bool,
     why: String,
     validate_ms: u64,
 }
@@ -78,17 +79,18 @@ impl<'s> Staged<'s> {
 
     fn settle(
         self,
-        refusal: Option<&str>,
+        policy: (Option<&str>, bool),
         writer: &mut fastgate_reuse::Writer<'s>,
         memo: &mut Memo,
         run: &str,
         store: &fastgate_passes::Store,
     ) -> (String, Note) {
         let note = match self.begun {
-            Ok(begun) => settle_one(begun, self.observed, refusal, writer, memo, run, store),
+            Ok(begun) => settle_one(begun, self.observed, policy, writer, memo, run, store),
             Err(why) => Note {
                 tree: "unkeyable",
                 comparison: "unavailable",
+                disagreed: false,
                 why,
                 validate_ms: 0,
             },
@@ -137,13 +139,18 @@ impl Fresh {
 fn settle_one<'s>(
     begun: Begun<'s>,
     observed: Observed,
-    refusal: Option<&str>,
+    (refusal, landing): (Option<&str>, bool),
     writer: &mut fastgate_reuse::Writer<'s>,
     memo: &mut Memo,
     run: &str,
     store: &fastgate_passes::Store,
 ) -> Note {
-    let (comparison, prediction) = compare(&begun.prediction, &observed.verdict, refusal.is_none());
+    let (comparison, prediction) = compare(
+        &begun.prediction,
+        &observed.verdict,
+        refusal.is_none(),
+        landing && begun.sampled,
+    );
     let disagreed = begun.sampled
         && comparison == "disagreed"
         && !matches!(observed.verdict, Fresh::Incomplete);
@@ -153,6 +160,12 @@ fn settle_one<'s>(
                 && comparison == "agreed"
                 && hit.producer_checkout == fastgate_reuse::ProducerCheckout::Other =>
         {
+            Some(hit.record.key)
+        }
+        _ => None,
+    };
+    let landing_key = match &begun.prediction {
+        Prediction::Hit(hit) if landing && begun.sampled && comparison == "agreed" => {
             Some(hit.record.key)
         }
         _ => None,
@@ -167,13 +180,19 @@ fn settle_one<'s>(
                 run,
                 begun.started_ms,
                 refusal,
-                comparison == "agreed" && foreign_key.is_none(),
+                (
+                    comparison == "agreed" && foreign_key.is_none() && landing_key.is_none(),
+                    landing,
+                ),
             );
             let mut prepared = attempt
                 .prepare(outcome, memo, &NoLease)
                 .map_err(|why| why.cause)?;
             if let Some(key) = foreign_key {
                 prepared.mark_cross_clean(key);
+            }
+            if let Some(key) = landing_key {
+                prepared.mark_landing_clean(key);
             }
             writer
                 .push(prepared)
@@ -185,6 +204,7 @@ fn settle_one<'s>(
     Note {
         tree,
         comparison,
+        disagreed,
         validate_ms: begun.validate.as_millis().try_into().unwrap_or(u64::MAX),
         why: format!("shadow {comparison} ({prediction}). {credit}"),
     }
@@ -208,8 +228,19 @@ fn quarantine_sample<'s>(
     Ok(("quarantined", why.into()))
 }
 
-fn compare(prediction: &Prediction, fresh: &Fresh, verified: bool) -> (&'static str, String) {
+fn compare(
+    prediction: &Prediction,
+    fresh: &Fresh,
+    verified: bool,
+    landing_sample: bool,
+) -> (&'static str, String) {
     if !verified {
+        if landing_sample
+            && let Prediction::Hit(hit) = prediction
+            && independently_disagrees(hit, fresh)
+        {
+            return dissent();
+        }
         return (
             "unavailable",
             "the native publication checks did not pass".into(),
@@ -238,6 +269,16 @@ fn compare(prediction: &Prediction, fresh: &Fresh, verified: bool) -> (&'static 
     }
 }
 
+fn independently_disagrees(hit: &fastgate_reuse::Hit, fresh: &Fresh) -> bool {
+    match fresh {
+        Fresh::Failed | Fresh::PassedWithFindings => true,
+        Fresh::Passed {
+            counts, version, ..
+        } => hit.record.counts != *counts || hit.record.version != *version,
+        Fresh::Incomplete => false,
+    }
+}
+
 fn dissent() -> (&'static str, String) {
     (
         "disagreed",
@@ -251,7 +292,7 @@ fn outcome<'a>(
     run: &'a str,
     started_ms: u64,
     refusal: Option<&str>,
-    already_known: bool,
+    (already_known, landing): (bool, bool),
 ) -> (Outcome<'a>, (&'static str, String)) {
     let partial = |tree, why| (Outcome::Partial, (tree, why));
     if let Some(why) = refusal {
@@ -294,7 +335,7 @@ fn outcome<'a>(
             walk,
             witness: &observed.witness,
             facts,
-            allow_old_external: true,
+            allow_old_external: !landing,
             verdict,
         }),
         ("not-stored", String::new()),
@@ -331,7 +372,7 @@ pub(super) fn finish(
         .into_iter()
         .map(|unit| {
             unit.settle(
-                refusal,
+                (refusal, run.landing),
                 &mut run.writer,
                 &mut run.memo,
                 &run.run,
@@ -353,6 +394,7 @@ pub(super) fn finish(
         run.writer.publish()
     };
     for (unit, mut note) in notes {
+        cache.landing_sample_disagreement |= note.disagreed;
         if matches!(note.tree, "pass-stored" | "shape-only") && !matches!(published, Ok(Some(_))) {
             note.tree = "not-stored";
             note.why = match &published {

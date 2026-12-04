@@ -14,6 +14,9 @@ pub(super) struct Recipe {
     pub producer: Option<Digest>,
     pub counts: (u64, u64),
     pub generation: u64,
+    pub finished_ms: u64,
+    pub duration_ms: u64,
+    pub landing_calibrated: bool,
 }
 
 impl Recipe {
@@ -28,6 +31,9 @@ impl Recipe {
             producer: hit.record.producer_checkout,
             counts: (hit.record.counts.passed, hit.record.counts.skipped),
             generation: hit.generation,
+            finished_ms: hit.record.finished_ms,
+            duration_ms: hit.record.finished_ms.saturating_sub(hit.record.started_ms),
+            landing_calibrated: hit.landing_calibrated,
         }
     }
 
@@ -36,8 +42,20 @@ impl Recipe {
             weak: self.weak.0,
             cross_key: self.cross_key.map(|key| key.0),
             counts: self.counts,
+            strong: self.strong.0,
             generation: self.generation,
         }
+    }
+
+    pub fn landing_floor(self, requested: SampleRate) -> SampleRate {
+        let floor = if self.elevated || !self.landing_calibrated {
+            500
+        } else if self.duration_ms < 15_000 {
+            200
+        } else {
+            100
+        };
+        requested.at_least(SampleRate::from_basis_points(floor).expect("known landing sample rate"))
     }
 
     pub fn draw(self, rate: SampleRate) -> std::io::Result<Draw> {
@@ -76,6 +94,7 @@ pub(crate) struct Draw {
 #[serde(deny_unknown_fields)]
 pub(crate) struct Sampled {
     pub weak: [u8; 32],
+    pub strong: [u8; 32],
     pub cross_key: Option<[u8; 32]>,
     pub counts: (u64, u64),
     pub generation: u64,
@@ -127,6 +146,9 @@ mod tests {
             elevated: false,
             counts: (1, 0),
             generation: 0,
+            finished_ms: 123,
+            duration_ms: 12,
+            landing_calibrated: false,
         };
         let draw = local
             .draw(SampleRate::from_basis_points(0).unwrap())
@@ -171,6 +193,7 @@ mod tests {
         let sampled = Sampled {
             weak: weak.0,
             cross_key: Some(Digest::of(b"pass").0),
+            strong: Digest::of(b"pass").0,
             counts: (1, 0),
             generation: 8,
         };

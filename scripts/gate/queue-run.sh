@@ -32,7 +32,11 @@ fg_queue_run() {
   local cores build=${FG_CTL_REQUEST_BUILD_JOBS-${TEST_BUILD_JOBS:-}} tests=${RUST_TEST_THREADS:-}
   cores=$(test_core_count "$(test_allowed_cores)")
   (( width <= cores )) || width=$cores
-  [[ -z ${TEST_MEMORY:-} ]] || memory=$(test_memory_budget_mib)
+  if [[ -n ${TEST_MEMORY:-} ]]; then
+    local requested
+    requested=$(test_memory_budget_mib) || fg_queue_unavailable "could not read the requested memory limit"
+    if [[ $source == active ]] || (( requested < memory )); then memory=$requested; fi
+  fi
   if [[ -z $build ]]; then
     build=$(( memory / TEST_JOB_MIB ))
     (( build >= 1 )) || build=1
@@ -139,6 +143,19 @@ fg_queue_auto() {
   fg_queue_start_legacy "$worktree" "$@"
 }
 
+# Keep a staged native supervisor outside queue exec. Its own lanes admit against
+# this profile; a CTL fallback still enters through the same verified trial.
+fg_queue_trial_native() {
+  local key=$1 width=$2 memory=$3
+  shift 3
+  [[ ${GATE_NATIVE:-0} == 1 && ${1:-} == -- && $# -ge 3 &&
+    ( $2 == ./ctl || $2 == "$CTL_ROOT/ctl" ) ]] || return 0
+  [[ $3 == gate || ( $3 == test && ${4:-} == fastgate && $# == 4 ) ]] || return 0
+  exec {mode_fd}>&-
+  FG_CTL_NATIVE_TRIAL_PIN=$key FG_CTL_NATIVE_TRIAL_WIDTH=$width FG_CTL_NATIVE_TRIAL_MEMORY=$memory \
+    exec "${@:2}"
+}
+
 fg_queue_trial() {
   local label=$1 worktree=$2 source=trial pin
   shift 2
@@ -147,8 +164,11 @@ fg_queue_trial() {
   # A trial of the exact active pin in this checkout can measure the native
   # suite without changing activation or admitting a new runner binary.
   pin=$FG_QUEUE_BINARY
-  if [[ $worktree == "$CTL_ROOT" ]] && (fg_queue_active_pin && [[ $FG_QUEUE_BINARY == "$pin" ]]); then
-    source=active-trial
+  if [[ $worktree == "$CTL_ROOT" ]]; then
+    fg_queue_trial_native "$@"
+    if (fg_queue_active_pin && [[ $FG_QUEUE_BINARY == "$pin" ]]); then
+      source=active-trial
+    fi
   fi
   fg_queue_run "$source" "$label" "$worktree" "${@:4}"
 }

@@ -19,13 +19,16 @@ pub(super) enum Mode<'a> {
     Changed,
     Delta(&'a str),
     All,
+    Test(&'a str),
 }
 
 impl<'a> Mode<'a> {
     /// `--delta-git REF` selects exactly as `--delta REF`; only its reuse differs, and the reuse
     /// switch decides that.
     pub(super) fn from(args: &'a ArgMatches) -> Self {
-        if args.get_flag("all") {
+        if let Some(name) = args.get_one::<String>("test-target") {
+            Self::Test(name)
+        } else if args.get_flag("all") {
             Self::All
         } else if let Some(base) = ["delta", "delta-git"]
             .into_iter()
@@ -42,14 +45,19 @@ impl<'a> Mode<'a> {
             Self::Changed => "changed",
             Self::Delta(_) => "delta",
             Self::All => "all",
+            Self::Test(_) => "test",
         }
+    }
+
+    pub(super) fn test_only(&self) -> bool {
+        matches!(self, Self::Test(_))
     }
 
     pub(super) fn reference(&self) -> Option<&str> {
         match self {
             Self::Changed => Some("HEAD"),
             Self::Delta(base) => Some(base),
-            Self::All => None,
+            Self::All | Self::Test(_) => None,
         }
     }
 }
@@ -95,9 +103,17 @@ impl Selection {
     }
 }
 
+pub(super) fn cache_policy(args: &ArgMatches, mut loaded: Loaded) -> Loaded {
+    if args.get_flag("tree-cache") || args.get_flag("landing-reuse") {
+        loaded.enable_tree_cache_for_invocation();
+    }
+    super::required::configure_fresh(args, &mut loaded);
+    loaded
+}
+
 impl Inputs {
     pub(super) fn load(args: &ArgMatches, mode: &Mode<'_>) -> Result<Self, Failure> {
-        let loaded = crate::selection::load(args)?;
+        let loaded = cache_policy(args, crate::selection::load(args)?);
         let repo = Repo::open(&loaded.root)?;
         Self::select(loaded, repo, mode)
     }
@@ -158,18 +174,10 @@ impl Inputs {
 
     pub(super) fn tests(&self, mode: &Mode<'_>, landing: bool) -> Result<Picked, Failure> {
         let loaded = &self.loaded;
-        let mut names = loaded
-            .config
-            .model
-            .targets
-            .iter()
-            .filter(|(name, target)| {
-                target.rung == Rung::Test
-                    && target.selection != SelectionKind::OptIn
-                    && loaded.config.runs.contains_key(*name)
-            })
-            .map(|(name, _)| name.clone())
-            .peekable();
+        if let Mode::Test(name) = mode {
+            return runview::named(loaded, &[(*name).to_owned()]);
+        }
+        let mut names = self.automatic_test_names().cloned().peekable();
         if names.peek().is_none() {
             return Err(super::supervisor::fault(
                 "the config declares no default or affected test target",
@@ -198,6 +206,20 @@ impl Inputs {
         } else {
             runview::named(loaded, &names.collect::<Vec<_>>())
         }
+    }
+
+    pub(super) fn automatic_test_names(&self) -> impl Iterator<Item = &String> {
+        let config = &self.loaded.config;
+        config
+            .model
+            .targets
+            .iter()
+            .filter(|(name, target)| {
+                target.rung == Rung::Test
+                    && target.selection != SelectionKind::OptIn
+                    && config.runs.contains_key(*name)
+            })
+            .map(|(name, _)| name)
     }
 
     pub(super) fn base(&self) -> Option<&str> {

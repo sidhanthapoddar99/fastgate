@@ -21,7 +21,7 @@ pub(super) fn validate(
     checkout: &Checkout,
     roots: &Roots,
     plan: &Plan,
-    workers: usize,
+    (workers, landing): (usize, bool),
     memo: &Memo,
     timing: &mut BatchTiming,
 ) -> Vec<Result<Observation, Failure>> {
@@ -36,11 +36,15 @@ pub(super) fn validate(
     let Ok(first_checkout) = pin(checkout, roots, &Class::Checkout) else {
         return observed;
     };
-    let read = ReadContext {
-        sampled: Coarse::now(),
-        memo,
-    };
+    let sampled = Coarse::now();
+    let fresh = Memo::new();
     for (class, questions) in plan.groups() {
+        let memo = if landing && !matches!(class, Class::Checkout) {
+            &fresh
+        } else {
+            memo
+        };
+        let read = ReadContext { sampled, memo };
         let _ = with_group(checkout, roots, class, &first_checkout, |root| {
             collect(root, questions, &mut observed, read, workers);
         });

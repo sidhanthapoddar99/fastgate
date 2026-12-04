@@ -23,6 +23,8 @@ pub enum Completion {
 pub enum Observation {
     /// A verified case failure, before the worker finishes reconciliation.
     CaseFailed,
+    /// A completed hedge failed or disagreed, so even a landing must close admission.
+    SampleDisagreed,
     Finished(Completion),
 }
 
@@ -321,7 +323,7 @@ impl<H: Eq> Graph<H> {
     pub fn reject_submission(&mut self, id: &JobId) -> Result<(), EventError> {
         let node = self.jobs.get_mut(id).ok_or(EventError::UnknownJob)?;
         node.phase.advance(Move::SubmitFailed)?;
-        self.stop(id, StopReason::CouldNotRun);
+        self.stop(id, StopReason::CouldNotRun, false);
         Ok(())
     }
 
@@ -346,17 +348,23 @@ impl<H: Eq> Graph<H> {
         handle: H,
         event: Observation,
     ) -> Result<Option<StopReason>, EventError> {
+        let sample = event == Observation::SampleDisagreed;
+        let event = if sample {
+            Observation::Finished(Completion::Failed(StopReason::CaseFailure))
+        } else {
+            event
+        };
         let node = self.jobs.get_mut(id).ok_or(EventError::UnknownJob)?;
         node.phase.advance(Move::Observe(handle, event))?;
         let failure = match event {
-            Observation::CaseFailed => Some(StopReason::CaseFailure),
+            Observation::CaseFailed | Observation::SampleDisagreed => Some(StopReason::CaseFailure),
             Observation::Finished(Completion::Failed(reason)) => Some(reason),
             Observation::Finished(
                 Completion::Stopped | Completion::NotRun | Completion::Unjudged,
             ) => Some(StopReason::CouldNotRun),
             Observation::Finished(Completion::Passed | Completion::Filtered) => None,
         };
-        Ok(failure.and_then(|reason| self.stop(id, reason)))
+        Ok(failure.and_then(|reason| self.stop(id, reason, sample)))
     }
 
     pub fn stopped(&self) -> Option<(&JobId, StopReason)> {
@@ -366,9 +374,9 @@ impl<H: Eq> Graph<H> {
         }
     }
 
-    fn stop(&mut self, id: &JobId, reason: StopReason) -> Option<StopReason> {
+    fn stop(&mut self, id: &JobId, reason: StopReason, force: bool) -> Option<StopReason> {
         if matches!(self.admission, Admission::Open)
-            && (self.fail_fast || reason != StopReason::CaseFailure)
+            && (force || self.fail_fast || reason != StopReason::CaseFailure)
         {
             self.admission = Admission::Closed {
                 trigger: id.clone(),

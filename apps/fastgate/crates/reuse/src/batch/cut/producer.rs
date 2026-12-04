@@ -12,6 +12,7 @@ use fastgate_walk::Roots;
 pub(crate) enum CutKind {
     Generic,
     Rust,
+    LandingRust,
 }
 
 /// Checks both the exact producer and the cases for this checkout. The producer's live
@@ -30,6 +31,27 @@ pub fn validate_rust_cut(
         checkout,
         roots,
         (TargetMark::Settled(weak), CutKind::Rust),
+        expiry,
+        workers,
+        facts,
+    )
+}
+
+/// Checks a landing's cases and producer under the stricter operational-lane policy.
+pub fn validate_landing_rust_cut(
+    store: &Store,
+    checkout: &Checkout,
+    roots: &Roots,
+    weak: Digest,
+    expiry: Expiry,
+    workers: usize,
+    facts: impl FnMut(CutUnit) -> Option<Facts>,
+) -> Result<Option<CheckedCut>> {
+    validate(
+        store,
+        checkout,
+        roots,
+        (TargetMark::Settled(weak), CutKind::LandingRust),
         expiry,
         workers,
         facts,

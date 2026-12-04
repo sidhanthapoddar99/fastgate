@@ -1,6 +1,6 @@
 //! Look up native verdicts at one read-only cut before a checker or writer starts.
 
-use super::{coverage, environment::Variables, weak_with};
+use super::{ResetStamps, coverage, environment::Variables, weak_with};
 use crate::commands::native_check::{cache::Note, coverage::Claim, pick::Pick, shadow::record};
 use crate::commands::run::ordinary_cache::sample_rate;
 use crate::commands::worktree_cache::{Draw, Recipe as Hedge};
@@ -47,16 +47,17 @@ impl Plan {
         ctx: Ctx<'_>,
         home: &Home,
         project: &ProjectId,
-        (speculative, gate_samples): (bool, Option<&BTreeMap<String, Draw>>),
+        (speculative, landing, gate_samples): (bool, bool, Option<&BTreeMap<String, Draw>>),
     ) -> Self {
         let mut plan = Self::for_groups(
             loaded,
             &[(pick, jobs, ctx)],
             (home, project),
             &std::env::vars_os().collect(),
+            landing,
         );
         if !speculative {
-            plan.draw_samples(gate_samples);
+            plan.draw_samples(gate_samples, landing);
         }
         plan
     }
@@ -66,6 +67,7 @@ impl Plan {
         groups: &[Group<'_>],
         (home, project): (&Home, &ProjectId),
         inherited: &Variables,
+        landing: bool,
     ) -> Self {
         let start = Instant::now();
         let mut plan = Self {
@@ -75,7 +77,7 @@ impl Plan {
             timing: BatchTiming::default(),
             coverage_time: Duration::ZERO,
         };
-        if let Err(why) = plan.validate(loaded, groups, home, project, inherited) {
+        if let Err(why) = plan.validate(loaded, groups, home, project, inherited, landing) {
             for job in groups.iter().flat_map(|(_, jobs, _)| jobs.iter()) {
                 plan.entries
                     .insert(job.unit.name.clone(), miss(why.clone()));
@@ -97,6 +99,7 @@ impl Plan {
         home: &Home,
         project: &ProjectId,
         inherited: &Variables,
+        landing: bool,
     ) -> Result<(), String> {
         let Some((_, _, ctx)) = groups.first() else {
             return Ok(());
@@ -115,12 +118,17 @@ impl Plan {
         let (roots, candidates) = self.one_cut(&roots, home, project, candidates);
         let queries: Vec<_> = candidates.iter().map(Candidate::query).collect();
         let preparation = started.elapsed();
-        let batch = validate_batch(&store, &checkout, &roots, &queries, ctx.threads)
-            .map_err(|why| why.cause)?;
+        let validate = if landing {
+            fastgate_reuse::validate_landing_batch
+        } else {
+            validate_batch
+        };
+        let batch =
+            validate(&store, &checkout, &roots, &queries, ctx.threads).map_err(|why| why.cause)?;
         self.timing = batch.timing;
         self.timing.seal_and_candidates += preparation;
         for (candidate, found) in candidates.iter().zip(batch.units) {
-            self.accept(loaded, candidate, found);
+            self.accept(loaded, candidate, found, &store, landing);
         }
         Ok(())
     }
@@ -180,7 +188,14 @@ impl Plan {
         candidates
     }
 
-    fn accept(&mut self, loaded: &Loaded, candidate: &Candidate<'_>, found: Lookup) {
+    fn accept(
+        &mut self,
+        loaded: &Loaded,
+        candidate: &Candidate<'_>,
+        found: Lookup,
+        store: &Store,
+        landing: bool,
+    ) {
         let unit = candidate.job.unit;
         let full = candidate.required.is_some();
         if full
@@ -196,6 +211,9 @@ impl Plan {
                 if let Some(Err(why)) = candidate.cargo.as_ref().map(record::CargoCut::recheck) =>
             {
                 miss(why.to_string())
+            }
+            Lookup::Hit(_) if landing && let Err(why) = candidate.resets.confirm(store) => {
+                miss(why)
             }
             Lookup::Hit(proof) => {
                 let rung = loaded.compiled.model().targets[&unit.name].rung;
@@ -248,7 +266,7 @@ impl Plan {
         }
     }
 
-    fn draw_samples(&mut self, gate_samples: Option<&BTreeMap<String, Draw>>) {
+    fn draw_samples(&mut self, gate_samples: Option<&BTreeMap<String, Draw>>, landing: bool) {
         let rate = sample_rate();
         for (target, entry) in &mut self.entries {
             if let Choice::Hit(hit) = entry {
@@ -261,7 +279,11 @@ impl Plan {
                 }
                 match rate.and_then(|rate| {
                     hit.hedge
-                        .draw(rate)
+                        .draw(if landing {
+                            hit.hedge.landing_floor(rate)
+                        } else {
+                            rate
+                        })
                         .map(|draw| draw.selected)
                         .map_err(|_| "the sample draw could not be read")
                 }) {
@@ -371,6 +393,7 @@ fn note(job: &Job<'_>, decision: Decision, lane: String, why: String, validate: 
 struct Candidate<'a> {
     job: &'a Job<'a>,
     weak: Digest,
+    resets: ResetStamps,
     facts: Facts,
     required: Option<Vec<String>>,
     portable_cargo: bool,
@@ -391,6 +414,7 @@ impl<'a> Candidate<'a> {
         let mut candidates = vec![Self {
             job,
             weak: exact.weak,
+            resets: exact.resets,
             facts: facts.clone(),
             required: None,
             portable_cargo: exact.portable_cargo,
@@ -406,6 +430,7 @@ impl<'a> Candidate<'a> {
                 candidates.push(Self {
                     job,
                     weak: recipe.weak,
+                    resets: recipe.resets,
                     facts,
                     required: Some(exact.operands),
                     portable_cargo: recipe.portable_cargo,

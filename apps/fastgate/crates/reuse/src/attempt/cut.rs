@@ -36,18 +36,23 @@ impl Attempt<'_> {
     pub fn validate_rust_cut(
         &self,
         roots: &Roots,
-        expiry: Expiry,
+        (expiry, landing): (Expiry, bool),
         workers: usize,
         facts: impl FnMut(CutUnit) -> Option<Facts>,
     ) -> fastgate_diag::Result<Option<CheckedCut>> {
         let Some(pending) = self.pending.as_ref() else {
             return Ok(None);
         };
+        let kind = if landing {
+            CutKind::LandingRust
+        } else {
+            CutKind::Rust
+        };
         validate_own_cut(
             self.store,
             self.checkout,
             roots,
-            (pending, CutKind::Rust),
+            (pending, kind),
             expiry,
             workers,
             facts,

@@ -15,7 +15,7 @@ use std::time::{Duration, Instant};
 mod pipes;
 pub(super) use pipes::Pipes;
 pub(super) mod recording;
-pub use recording::{PressureWatch, RecorderGroup, RecorderMemory};
+pub use recording::{PressureWatch, RecorderGroup, RecorderMemory, RecorderUsage};
 
 const FILE: OFlags = OFlags::CLOEXEC
     .union(OFlags::NOFOLLOW)

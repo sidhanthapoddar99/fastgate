@@ -23,6 +23,7 @@ const EXEC: &str = "__fastgate-rust-recorder-exec";
 pub struct RecorderGroup {
     recorder: Arc<OwnedFd>,
     verdict: Arc<OwnedFd>,
+    limit: u64,
     pressure_fault: Arc<OnceLock<String>>,
 }
 
@@ -30,6 +31,13 @@ pub struct RecorderGroup {
 pub struct RecorderMemory {
     pub max: u64,
     pub oom_kill: u64,
+}
+
+/// The usage of a retired recorder with its original hard cap still in place.
+pub struct RecorderUsage {
+    pub peak: u64,
+    pub limit: u64,
+    pub events: RecorderMemory,
 }
 
 impl RecorderGroup {
@@ -53,6 +61,7 @@ impl RecorderGroup {
             Self {
                 recorder: Arc::new(recorder),
                 verdict: Arc::new(verdict),
+                limit,
                 pressure_fault: Arc::default(),
             },
         ))
@@ -87,6 +96,28 @@ impl RecorderGroup {
         Ok(RecorderMemory {
             max: count(&events, "max")?,
             oom_kill: count(&events, "oom_kill")?,
+        })
+    }
+
+    /// Measure only this retired child, after verifying its installed cap did not change.
+    pub fn retired_usage(&self) -> io::Result<RecorderUsage> {
+        let events = self.memory_events()?;
+        let limit = read(&self.recorder, "memory.max")?.trim().parse().ok();
+        if limit != Some(self.limit)
+            || read(&self.recorder, "memory.high")?.trim() != "max"
+            || read(&self.recorder, "memory.oom.group")?.trim() != "1"
+            || fs::fstat(self.recorder.as_ref())?.st_nlink == 0
+        {
+            return Err(io::Error::other("the recorder memory domain changed"));
+        }
+        let peak = read(&self.recorder, "memory.peak")?
+            .trim()
+            .parse()
+            .map_err(io::Error::other)?;
+        Ok(RecorderUsage {
+            peak,
+            limit: self.limit,
+            events,
         })
     }
 
@@ -205,4 +236,38 @@ fn read(group: &OwnedFd, file: &str) -> io::Result<String> {
         .take(64 * 1024)
         .read_to_string(&mut value)?;
     Ok(value)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_recorder_estimate_reads_the_exact_retired_child_at_its_original_cap() {
+        let dir = tempfile::tempdir().unwrap();
+        let write = |name, value| std::fs::write(dir.path().join(name), value).unwrap();
+        write("cgroup.events", "populated 0");
+        write("memory.events.local", "max 3\noom_kill 2");
+        write("memory.peak", "960");
+        write("memory.max", "1024");
+        write("memory.high", "max");
+        write("memory.oom.group", "1");
+        let fd = || fs::open(dir.path(), OFlags::DIRECTORY, Mode::empty()).unwrap();
+        let group = RecorderGroup {
+            recorder: Arc::new(fd()),
+            verdict: Arc::new(fd()),
+            limit: 1024,
+            pressure_fault: Arc::default(),
+        };
+        let measured = group.retired_usage().unwrap();
+        assert_eq!(measured.peak, 960);
+        assert_eq!(measured.limit, 1024);
+        assert_eq!(measured.events.max, 3);
+        assert_eq!(measured.events.oom_kill, 2);
+        write("memory.max", "2048");
+        assert!(group.retired_usage().is_err());
+        write("memory.max", "1024");
+        write("cgroup.events", "populated 1");
+        assert!(group.retired_usage().is_err());
+    }
 }

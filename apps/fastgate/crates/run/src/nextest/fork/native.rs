@@ -91,7 +91,13 @@ fn prepared(
     }
     let run_id = force_or_new_run_id();
     if let Some(recording) = &request.case_recording {
-        return match try_recorded(folder, request, groups, recording, run_id, deadline) {
+        let group = groups.recorder().cloned();
+        let result = try_recorded(folder, request, groups, recording, run_id, deadline);
+        if let Some(group) = group {
+            let completed = matches!(result, Ok(Ok(wire::Reply::Completed { .. })));
+            recording::measure(folder, &group, completed);
+        }
+        return match result {
             Ok(executed) => executed,
             Err(reason) => Ok(wire::Reply::RecordingUnavailable { reason }),
         };

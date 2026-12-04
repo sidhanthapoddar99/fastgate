@@ -17,7 +17,7 @@ pub(in crate::commands) fn borrowed(
     repo: &Repo,
     pick: &Pick,
     scope: (&Lease, &Home, &ProjectId),
-    bypass: Option<&'static str>,
+    (bypass, landing): (Option<&'static str>, bool),
     gate_samples: Option<
         &std::collections::BTreeMap<String, crate::commands::worktree_cache::Draw>,
     >,
@@ -41,17 +41,18 @@ pub(in crate::commands) fn borrowed(
         outcome(false, reference, loaded, pick, &[], &[], &[])
     } else {
         let (lease, home, project) = scope;
-        let (access, reuse) = match (bypass, loaded.cache_tree()) {
-            (Some(why), _) => (cache::Access::Disabled, cache::Reuse::Bypassed(why)),
-            (None, CacheTree::On) => (cache::Access::Tree, cache::Reuse::Unavailable),
-            (None, CacheTree::Shadow) => (cache::Access::Shadow, cache::Reuse::Unavailable),
-            (None, CacheTree::Off) if !pick.gate_sources.is_empty() => (
+        let (access, reuse) = match (bypass, landing, loaded.cache_tree()) {
+            (Some(why), _, _) => (cache::Access::Disabled, cache::Reuse::Bypassed(why)),
+            (None, true, _) => (cache::Access::Landing, cache::Reuse::Unavailable),
+            (None, false, CacheTree::On) => (cache::Access::Tree, cache::Reuse::Unavailable),
+            (None, false, CacheTree::Shadow) => (cache::Access::Shadow, cache::Reuse::Unavailable),
+            (None, false, CacheTree::Off) if !pick.gate_sources.is_empty() => (
                 cache::Access::Disabled,
                 cache::Reuse::Bypassed(
                     "stored native passes do not prove which source files were checked",
                 ),
             ),
-            (None, CacheTree::Off) => (
+            (None, false, CacheTree::Off) => (
                 cache::Access::Ordinary,
                 cache::Reuse::from(!observed.cache_paths.is_empty()),
             ),

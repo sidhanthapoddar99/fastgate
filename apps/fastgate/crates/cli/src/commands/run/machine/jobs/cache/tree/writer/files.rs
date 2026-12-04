@@ -17,6 +17,7 @@ use std::collections::BTreeMap;
 pub(super) struct BegunFiles<'s> {
     credited: Vec<String>,
     fresh: BTreeMap<String, Result<Begun<'s>, String>>,
+    sampled: BTreeMap<String, crate::commands::worktree_cache::Sampled>,
 }
 
 impl<'s> Session<'s> {
@@ -28,6 +29,7 @@ impl<'s> Session<'s> {
         assignment: &Assignment,
     ) -> Result<BegunFiles<'s>, String> {
         let plan = assignment.plan(inventory(driver.work.loaded, target)?)?;
+        let sampled = plan.files.iter().enumerate().filter_map(|(index, file)| assignment.sampled(index).map(|sample| (file.clone(), sample))).collect();
         let fresh = plan
             .files
             .into_iter()
@@ -50,6 +52,7 @@ impl<'s> Session<'s> {
         Ok(BegunFiles {
             credited: plan.credited,
             fresh,
+            sampled,
         })
     }
 
@@ -71,7 +74,20 @@ impl<'s> Session<'s> {
             .ok_or_else(|| stopped("the worker reported a different file attempt"))?
             .map_err(stopped)?;
         if let Some(evidence) = &packet.worker.evidence {
-            begun.refuse_failed_samples(&evidence.file_failures);
+            let failed = begun.refuse_failed_samples(&evidence.file_failures);
+            if driver.work.landing_reuse && !failed.is_empty() {
+                if let Ok(Some(store)) = fastgate_reuse::open_existing_store(driver.home, driver.work.project) {
+                    for sample in failed.into_iter().filter(|sample| sample.generation == store.generation()) {
+                        if let Err(why) = store.quarantine(&fastgate_tree::Digest(sample.weak), "a sampled file failed") {
+                            crate::frame::emit::write_diagnostic(&why);
+                        }
+                    }
+                }
+                state.cancel_file_attempts(begun);
+                self.note_landing_disagreement();
+                packet.mark_landing_disagreement("a hedged test file failed")?;
+                return Ok((Decision::Unkeyable, "a hedged test file failed".into(), 0));
+            }
         }
         let verified = match completed_selection(driver, target, assignment, &begun.credited) {
             Ok(verified) => verified,
@@ -103,6 +119,13 @@ impl<'s> Session<'s> {
             })
             .map(|tree| indexed(tree.files))
             .unwrap_or_default();
+        if packet.exit == 0 && driver.work.landing_reuse {
+            packet.worker.document["targets"][0]["case_reuse"] = serde_json::json!({
+                "ran": begun.fresh.len(),
+                "credited": begun.credited.len(),
+                "hedged": begun.sampled.len(),
+            });
+        }
         let (decision, why) = state.finish_files(driver, packet.exit, begun, rows, miss);
         let cross_checkout_credits = if packet.exit <= 1 {
             verified.cross_checkout_credits
@@ -119,7 +142,7 @@ impl<'s> Session<'s> {
 }
 
 impl BegunFiles<'_> {
-    fn refuse_failed_samples(&mut self, failed: &[String]) {
+    fn refuse_failed_samples(&mut self, failed: &[String]) -> Vec<crate::commands::worktree_cache::Sampled> {
         for file in failed {
             let Some(entry @ Ok(_)) = self.fresh.get_mut(file) else {
                 continue;
@@ -135,6 +158,7 @@ impl BegunFiles<'_> {
                 *entry = Err(why.cause);
             }
         }
+        failed.iter().filter_map(|file| self.sampled.get(file).copied()).collect()
     }
 }
 

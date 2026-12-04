@@ -98,6 +98,7 @@ impl<'s> State<'s> {
             started: begun.started,
             finished: now().max(begun.started),
             run: &evidence.identity.run_id,
+            allow_old_external: !driver.work.landing_reuse,
         };
         let keys = driver.home.case_keys().map_err(|why| why.cause)?;
         build_column(evidence, &keys, &walks, &mut credit, &begun.cut_passes)
@@ -200,6 +201,7 @@ struct Credit<'w, 's> {
     started: u64,
     finished: u64,
     run: &'w str,
+    allow_old_external: bool,
 }
 
 impl Credit<'_, '_> {
@@ -213,7 +215,7 @@ impl Credit<'_, '_> {
                 walk: Ok(walk),
                 witness: &[],
                 facts: &rust::facts(),
-                allow_old_external: true,
+                allow_old_external: self.allow_old_external,
                 verdict: Verdict::Passed(PassDetails {
                     coverage: &Coverage::new(),
                     counts: Counts {

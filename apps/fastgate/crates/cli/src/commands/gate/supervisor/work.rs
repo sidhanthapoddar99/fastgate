@@ -104,7 +104,7 @@ impl Work<'_, '_> {
             &self.inputs.repo,
             &pick,
             (self.lease, self.home, self.project),
-            bypass,
+            (bypass, self.reuse == Reuse::Landing),
             self.samples.map(|samples| &samples.native_tree),
             || {
                 let current = Inputs::load(self.args, self.mode)?;

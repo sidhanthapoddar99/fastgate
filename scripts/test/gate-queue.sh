@@ -14,4 +14,4 @@ else
 fi
 require_tools bun
 exec bun --no-env-file test --concurrent --max-concurrency="${RUST_TEST_THREADS:-1}" \
-  ./scripts/gate/tests/{queue,queue-rollout,queue-fence,check-source,lane-budget}.test.ts
+  ./scripts/gate/tests/{queue,native-route,queue-rollout,queue-fence,check-source,lane-budget,landing-version}.test.ts

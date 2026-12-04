@@ -17,6 +17,7 @@ pub(super) struct Validation<'a> {
     pub plan: &'a Plan,
     pub inputs: &'a [Result<Observation, Failure>],
     pub checkout_digest: Digest,
+    pub landing: bool,
 }
 
 pub(super) enum Pending {
@@ -177,8 +178,21 @@ impl Validation<'_> {
             Ok(lane) => lane,
             Err(why) => return Ok(Err(fold_failure(why))),
         };
+        if self.landing
+            && let Err(why) = crate::landing_pass(&hit.record, &lane)
+        {
+            return Ok(Err(Miss::Fold(why.into())));
+        }
         let producer_checkout =
             ProducerCheckout::classify(hit.record.producer_checkout, self.checkout_digest);
+        if self.landing
+            && producer_checkout != ProducerCheckout::Same
+            && matches!(&lane, Lane::Operational(reasons) if reasons.iter().any(|why| why == "no portability certificate"))
+        {
+            return Ok(Err(Miss::Fold(
+                "the landing pass has no portability certificate for this checkout".into(),
+            )));
+        }
         let needs_cross_hedge = match producer_checkout {
             ProducerCheckout::Same => false,
             ProducerCheckout::Other => {
@@ -189,6 +203,8 @@ impl Validation<'_> {
         Ok(Ok(Box::new(Hit {
             producer_checkout,
             needs_cross_hedge,
+            landing_calibrated: self.landing
+                && self.segments.landing_clean_count(&weak).unwrap_or_default() >= 100,
             generation: self.store.generation(),
             lane,
             record: hit.record,

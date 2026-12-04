@@ -14,6 +14,46 @@ const PATH_LIMIT: usize = 100_000;
 /// The questions one narrow log may hold. Past it the trace is incomplete.
 const QUESTION_LIMIT: usize = 1_000_000;
 
+#[derive(Clone, Copy)]
+struct Limits {
+    bytes: usize,
+    line: usize,
+    paths: usize,
+    questions: usize,
+}
+
+const LIMITS: Limits = Limits {
+    bytes: TRACE_LIMIT,
+    line: LINE_LIMIT,
+    paths: PATH_LIMIT,
+    questions: QUESTION_LIMIT,
+};
+
+#[derive(Debug)]
+enum Stop {
+    Eof(usize),
+    Limit { kind: Limit, byte: usize },
+}
+
+#[derive(Debug)]
+enum Limit {
+    Bytes,
+    Line,
+    Paths,
+    Questions,
+}
+
+impl Limit {
+    fn name(&self) -> &'static str {
+        match self {
+            Self::Bytes => "trace byte limit",
+            Self::Line => "trace single-line limit",
+            Self::Paths => "trace path limit",
+            Self::Questions => "trace question limit",
+        }
+    }
+}
+
 #[cfg(test)]
 pub(crate) fn read(source: impl BufRead, root: &Path, scratch: Option<PathBuf>) -> Parsed {
     decode(source, root, scratch, None, false, None)
@@ -78,12 +118,22 @@ pub(crate) fn decode_case(
 }
 
 fn settle(
+    source: impl BufRead,
+    root: &Path,
+    parsed: Parsed,
+    bootstrap: Option<case::Bootstrap>,
+) -> Parsed {
+    settle_with_limits(source, root, parsed, bootstrap, LIMITS)
+}
+
+fn settle_with_limits(
     mut source: impl BufRead,
     root: &Path,
     mut parsed: Parsed,
     mut bootstrap: Option<case::Bootstrap>,
+    limits: Limits,
 ) -> Parsed {
-    let read = consume(&mut source, &mut parsed, |parsed, text, total| {
+    let read = consume(&mut source, &mut parsed, limits, |parsed, text, total| {
         let Some(pending) = &mut bootstrap else {
             return parsed.line(text, total, root);
         };
@@ -97,6 +147,7 @@ fn settle(
     });
     let read_failed = read.is_err();
     if read_failed
+        || matches!(read, Ok(Stop::Limit { .. }))
         || parsed.primary_exit.is_none()
         || parsed.boundary.is_some()
         || !parsed.live.is_empty()
@@ -107,32 +158,43 @@ fn settle(
     {
         parsed.incomplete();
         if parsed.explains_gaps() && parsed.gap.is_none() {
-            let reason = if read_failed {
-                "the trace stream"
-            } else if !parsed.early.is_empty() {
-                "a child whose creation event was missing"
-            } else if !parsed.pending.is_empty() {
-                "a syscall without a matching return"
-            } else {
-                "a process whose exit status was missing"
+            let reason = match &read {
+                Err(_) => "the trace stream".into(),
+                Ok(Stop::Limit { kind, byte }) => {
+                    format!("the {} was exceeded at byte {byte}", kind.name())
+                }
+                Ok(Stop::Eof(_)) if !parsed.early.is_empty() => missing_birth(&parsed.early),
+                Ok(Stop::Eof(_)) if !parsed.pending.is_empty() => {
+                    "a syscall without a matching return".into()
+                }
+                Ok(Stop::Eof(_)) => "a process whose exit status was missing".into(),
             };
-            parsed.gap = Some(reason.into());
+            parsed.gap = Some(reason);
         }
     }
     // Keep draining even on overflow so recording does not stop the workload.
     match (read, io::copy(&mut source, &mut io::sink())) {
-        (Ok(0), Ok(0)) => parsed.empty_stream = true,
+        (Ok(Stop::Eof(0)), Ok(0)) => parsed.empty_stream = true,
         (_, Err(_)) => parsed.incomplete(),
         _ => {}
     }
     parsed
 }
 
+fn missing_birth(events: &super::early::Events) -> String {
+    let reason = "a child whose creation event was missing";
+    events.first_missing().map_or_else(
+        || reason.into(),
+        |(pid, offset)| format!("{reason} (pid {pid}, first event ends at byte {offset})"),
+    )
+}
+
 fn consume(
     source: &mut impl BufRead,
     parsed: &mut Parsed,
+    limits: Limits,
     mut event: impl FnMut(&mut Parsed, &str, usize) -> Option<()>,
-) -> io::Result<usize> {
+) -> io::Result<Stop> {
     let mut total = 0;
     let mut line = Vec::new();
     loop {
@@ -141,14 +203,22 @@ fn consume(
             if !line.is_empty() {
                 parsed.incomplete();
             }
-            return Ok(total);
+            return Ok(Stop::Eof(total));
         }
         let newline = available.iter().position(|&b| b == b'\n');
         let count = newline.map_or(available.len(), |i| i + 1);
         total += count;
-        if total > TRACE_LIMIT || line.len() + count > LINE_LIMIT {
-            parsed.incomplete();
-            return Ok(total);
+        if total > limits.bytes {
+            return Ok(Stop::Limit {
+                kind: Limit::Bytes,
+                byte: total,
+            });
+        }
+        if line.len() + count > limits.line {
+            return Ok(Stop::Limit {
+                kind: Limit::Line,
+                byte: total,
+            });
         }
         line.extend_from_slice(&available[..count]);
         source.consume(count);
@@ -160,23 +230,65 @@ fn consume(
             {
                 parsed.incomplete();
             }
-            if over_limit(parsed) {
-                parsed.incomplete();
-                return Ok(total);
+            if let Some(kind) = exceeded(parsed, limits) {
+                return Ok(Stop::Limit { kind, byte: total });
             }
             line.clear();
         }
     }
 }
 
-fn over_limit(parsed: &Parsed) -> bool {
-    parsed.accesses.len() > PATH_LIMIT
+fn exceeded(parsed: &Parsed, limits: Limits) -> Option<Limit> {
+    if parsed.accesses.len() > limits.paths
         || parsed
             .writes
             .as_ref()
-            .is_some_and(|writes| writes.paths.len() > PATH_LIMIT)
-        || parsed
-            .questions
-            .as_ref()
-            .is_some_and(|asked| asked.len() > QUESTION_LIMIT)
+            .is_some_and(|writes| writes.paths.len() > limits.paths)
+    {
+        return Some(Limit::Paths);
+    }
+    parsed
+        .questions
+        .as_ref()
+        .is_some_and(|asked| asked.len() > limits.questions)
+        .then_some(Limit::Questions)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_byte_limit_does_not_report_a_later_birth_as_missing() {
+        let before_birth = concat!(
+            "1 execve(\"/bin/sh\", [...], 0x0) = 0\n",
+            "1 vfork( <unfinished ...>\n",
+            "2 openat(AT_FDCWD</p>, \"child\", O_RDONLY) = -1 ENOENT\n",
+        );
+        let after_birth = concat!(
+            "1 <... vfork resumed>) = 2\n",
+            "2 +++ exited with 0 +++\n",
+            "1 +++ exited with 0 +++\n",
+        );
+        let stream = format!("{before_birth}{after_birth}");
+        let root = Path::new("/p");
+        let decode = |limits| {
+            let parsed = Parsed {
+                questions: Some(Asked::new(
+                    root.to_owned(),
+                    root.to_owned(),
+                    Vec::new(),
+                    None,
+                )),
+                ..Parsed::default()
+            };
+            settle_with_limits(stream.as_bytes(), root, parsed, None, limits)
+                .into_questions(Some(0))
+        };
+        assert!(decode(LIMITS).is_ok());
+        assert!(matches!(
+            decode(Limits { bytes: before_birth.len(), ..LIMITS }),
+            Err(crate::Unkeyable::UnsupportedOperation(why)) if why.contains("trace byte limit")
+        ));
+    }
 }

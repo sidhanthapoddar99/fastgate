@@ -516,7 +516,8 @@ fn launcher(
         .with_lease_slice(if req.queue_job { t.share.slice() } else { None })
         .with_unit_evidence(t.share.hold_unit())
         .with_artifact_capture(req.root, req.cache_artifacts)
-        .with_rust_case_recording(super::observation::rust_cases(req, t));
+        .with_rust_case_recording(super::observation::rust_cases(req, t))
+        .with_recorder_budget(t.share, t.name);
     let launcher = match watched {
         Some(watched) if uses_explicit_environment => launcher
             .with_recorder(watched.recorder, true, watched.narrow)

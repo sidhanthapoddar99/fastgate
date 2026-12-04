@@ -17,9 +17,6 @@ pub(in crate::commands::run::machine::jobs) fn prepare(
     source: &Source<'_, '_>,
     target: &str,
 ) -> Result<Rust, String> {
-    if std::env::var_os("CTL_MERGE").is_some_and(|value| value == "1") {
-        return Err("a landing runs Rust cases fresh".into());
-    }
     let loaded = source.work.loaded;
     let run = eligible(source, target)?;
     let settings = embedded(run)?;

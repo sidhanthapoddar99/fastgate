@@ -46,6 +46,7 @@ pub use disk::file::Step;
 pub use key::{Domain, Signer, strong_key};
 pub use marks::{Attempt, Attempts, MarkCut};
 pub use miss::Miss;
+pub use reset::TargetReset;
 pub use seal::{Checkout, SealRead};
 pub use segments::{Batch, Found, Hit, MAX_CANDIDATES, Published, Segments, Skipped};
 pub use store::{KEEP_PASSES, Store};

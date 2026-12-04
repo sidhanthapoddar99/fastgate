@@ -86,6 +86,17 @@ impl Queue {
 }
 
 #[test]
+fn a_confirmed_sample_disagreement_stops_even_when_case_fail_fast_is_off() {
+    let mut graph = graph(None, false);
+    let mut queue = Queue::default();
+    queue.publish(&mut graph);
+    let peer = target("peer");
+    assert_eq!(graph.observe(&peer, queue.handle(&peer), Observation::SampleDisagreed), Ok(Some(StopReason::CaseFailure)));
+    assert_eq!(graph.stopped(), Some((&peer, StopReason::CaseFailure)));
+    assert_eq!(graph.state(&target("consumer")), Some(State::NotRun(StopReason::CaseFailure)));
+}
+
+#[test]
 fn independent_jobs_publish_before_any_grant_and_a_shared_step_unlocks_each_consumer_once() {
     let mut graph = graph(None, true);
     let mut queue = Queue::default();

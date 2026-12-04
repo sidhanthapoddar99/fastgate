@@ -33,6 +33,7 @@ pub(super) struct Scope<'a> {
     pub project: &'a ProjectId,
     pub lease: &'a Lease,
     pub tree: bool,
+    pub landing: bool,
 }
 
 #[derive(Serialize)]
@@ -93,27 +94,37 @@ pub(super) fn schedule(
         }
         match &mut writer {
             Some(writer) => {
-                let (result, proof) = shadow.credit(writer, job, ctx, None);
+                let (result, proof, _) = shadow.credit(writer, job, ctx, None);
                 (result, true, proof)
             }
             None => shadow.observe(job, ctx, cache, unavailable),
         }
     });
+    let checked = if writer.is_some() || !unrecorded.is_empty() || !speculative_origins.is_empty() {
+        confirm(results.3)
+    } else {
+        Ok(None)
+    };
+    let refusal = match &checked {
+        Ok(refusal) => refusal.as_deref(),
+        Err(_) => Some("the native inputs changed during the check"),
+    };
     if let Some(writer) = writer {
-        let checked = confirm(results.3);
-        let refusal = match &checked {
-            Ok(refusal) => refusal.as_deref(),
-            Err(_) => Some("the native inputs changed during the check"),
-        };
         if !scope.lease.is_speculative() || refusal.is_none() {
             writer.finish(refusal, cache, &shadow.redactor, active, scope.lease);
         }
-        checked?;
-    } else if (!unrecorded.is_empty() || !speculative_origins.is_empty())
-        && confirm(results.3)?.is_none()
-    {
+    }
+    if scope.landing || refusal.is_none() {
         sample::finish(&scope, unrecorded, cache);
     }
+    if scope.landing && cache.landing_sample_disagreement {
+        return Err(Diagnostic::error(
+            &fastgate_diag::codes::run::HEDGE_DISAGREED,
+            "a fresh native check disagreed with its stored verdict or coverage",
+        )
+        .into());
+    }
+    checked?;
     for origin in speculative_origins {
         fastgate_status::insights::speculation::notify_hit(scope.home, scope.project, &origin);
     }
@@ -188,8 +199,8 @@ impl Run {
         };
         match writer {
             Some(writer) => {
-                let (result, proof) = self.credit(writer, &job, ctx, sample);
-                (result, true, proof, None)
+                let (result, proof, dissent) = self.credit(writer, &job, ctx, sample);
+                (result, true, proof, dissent)
             }
             None => {
                 let result = cache::fresh(&job, self.context(ctx));
@@ -253,8 +264,9 @@ impl Run {
         job: &Job<'_>,
         ctx: Ctx<'_>,
         sample: Option<credit::Sample>,
-    ) -> (Option<UnitResult>, FifoProof) {
+    ) -> (Option<UnitResult>, FifoProof, Option<sample::Unrecorded>) {
         let started = Instant::now();
+        let sampled = writer.landing.then(|| sample.as_ref().map(sample::SampleVerdict::of)).flatten();
         let attempt = writer.begin(job, ctx, sample);
         let result = cache::fresh(job, self.context(ctx));
         let captured = self.recording.take(&job.unit.name);
@@ -272,8 +284,10 @@ impl Run {
             .roots_for(job)
             .and_then(|roots| walk(captured, &roots, ctx.threads, portable_cargo));
         self.artifact(job, &walk, started, analysis, finalize, evidence);
+        let dissent = sampled.filter(|_| !attempt.as_ref().is_ok_and(|begun| begun.compares_sample()))
+            .and_then(|sampled| sampled.dissent(&job.unit.name, result.as_ref()));
         writer.stage(job, attempt, result.as_ref(), walk, launch);
-        (result, proof)
+        (result, proof, dissent)
     }
 
     fn roots_for(&self, job: &Job<'_>, ctx: Ctx<'_>) -> Result<Roots, String> {

@@ -30,6 +30,9 @@ impl<'a> Shape<'a> {
         target: &'a str,
         part: Option<&'a str>,
     ) -> Result<Self, String> {
+        if let Some(why) = loaded.fresh_test_reason(target) {
+            return Err(why.into());
+        }
         let leaf = part.unwrap_or(target);
         let run = &loaded.config.runs[leaf];
         let parent = &loaded.config.runs[target];

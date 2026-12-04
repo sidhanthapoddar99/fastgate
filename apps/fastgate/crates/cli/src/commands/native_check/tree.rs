@@ -9,7 +9,7 @@ pub(super) use coverage::coverage;
 
 use fastgate_config::Loaded;
 use fastgate_lint::{Ctx, Job, Log, Scope, Tool, UnitRecord, run::recipe_commands};
-use fastgate_passes::{Checkout, Store};
+use fastgate_passes::{Checkout, Store, TargetReset};
 use fastgate_select::Rung;
 use fastgate_tree::{Digest, Facts, Recipe, Value};
 use std::collections::BTreeSet;
@@ -20,6 +20,7 @@ use std::process::Command;
 
 pub(super) struct Prepared {
     pub weak: Digest,
+    resets: ResetStamps,
     pub launch: Vec<PathBuf>,
     pub operands: Vec<String>,
     launch_facts: [u8; 32],
@@ -123,9 +124,11 @@ fn weak_with(
     let launch_facts = fastgate_process::process::capture::expected_recorded_launch_digest(0)
         .map_err(|why| format!("the native launch facts could not be measured: {why}"))?;
     ambient_facts(&mut recipe, launch_facts)?;
-    let weak = subjects.weak(store, recipe)?;
+    let resets = ResetStamps::capture(store, subjects.targets)?;
+    let weak = resets.derive(&mut recipe)?;
     Ok(Prepared {
         weak,
+        resets,
         launch: commands.launches,
         operands: commands.operands,
         launch_facts,
@@ -263,24 +266,55 @@ impl<'a> Subjects<'a> {
         }
         Ok(subjects)
     }
+}
 
-    fn weak(&self, store: &Store, mut recipe: Recipe) -> Result<Digest, String> {
-        let (primary, aliases) = self
-            .targets
+/// Every target sharing this native invocation can independently rotate its key.
+#[derive(Default)]
+struct ResetStamps(Vec<(String, TargetReset)>);
+
+impl ResetStamps {
+    fn capture<'a>(
+        store: &Store,
+        targets: impl IntoIterator<Item = &'a str>,
+    ) -> Result<Self, String> {
+        let stamps = targets
+            .into_iter()
+            .map(|target| {
+                store
+                    .target_reset(target)
+                    .map(|stamp| (target.to_owned(), stamp))
+            })
+            .collect::<fastgate_diag::Result<_>>()
+            .map_err(error)?;
+        Ok(Self(stamps))
+    }
+
+    fn derive(&self, recipe: &mut Recipe) -> Result<Digest, String> {
+        let ((_, primary), aliases) = self
+            .0
             .split_first()
             .ok_or("the native recipe has no target")?;
         if !aliases.is_empty() {
             let marker = Recipe::new();
-            let mut resets = Vec::new();
-            for alias in aliases {
-                let stamped = store.weak_for_target(alias, &marker).map_err(error)?;
-                if stamped != marker.weak() {
-                    resets.push(stamped.hex());
-                }
-            }
+            let resets = aliases
+                .iter()
+                .map(|(_, stamp)| stamp.weak(&marker))
+                .filter(|stamped| *stamped != marker.weak())
+                .map(|stamped| stamped.hex());
             recipe.set("alias-resets", list(resets)).map_err(error)?;
         }
-        store.weak_for_target(primary, &recipe).map_err(error)
+        Ok(primary.weak(recipe))
+    }
+
+    fn confirm(&self, store: &Store) -> Result<(), String> {
+        for (target, expected) in &self.0 {
+            if store.target_reset(target).map_err(error)? != *expected {
+                return Err(format!(
+                    "native target `{target}` reset during pass validation"
+                ));
+            }
+        }
+        Ok(())
     }
 }
 

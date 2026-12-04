@@ -90,7 +90,7 @@ paths = ["ctl", "scripts/**", ".cargo/**", ".mise.toml", ".env.template", ".giti
 owner = "gate"
 
 [[rule]]
-paths = ["apps/fastgate/.cargo/**", "apps/fastgate/Cargo.toml", "apps/fastgate/Cargo.lock", "apps/fastgate/rust-toolchain.toml", "apps/fastgate/schemas/**", "apps/fastgate/crates/*/Cargo.toml", "apps/fastgate/crates/{config,diag,findings,git,home,lint,observe,process,select,testcode,tree}/**"]
+paths = ["rust-toolchain.toml", "apps/fastgate/.cargo/**", "apps/fastgate/Cargo.toml", "apps/fastgate/Cargo.lock", "apps/fastgate/rust-toolchain.toml", "apps/fastgate/schemas/**", "apps/fastgate/crates/*/Cargo.toml", "apps/fastgate/crates/{config,diag,findings,git,home,lint,observe,process,select,testcode,tree}/**"]
 owner = "parity-inputs"
 
 [[rule]]

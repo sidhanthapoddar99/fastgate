@@ -107,6 +107,7 @@ impl Validation<'_, '_, '_> {
             || record.shape != class.shape
             || record.answers != saved
             || record.lane.projection() != Projection::Portable
+            || (self.landing && crate::landing_pass(&record, &record.lane).is_err())
             || (rust && record.producer_checkout != Some(checkout_digest(self.checkout)))
         {
             return Ok(None);

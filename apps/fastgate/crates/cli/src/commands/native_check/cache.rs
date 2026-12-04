@@ -40,6 +40,7 @@ pub(super) enum Access {
     Ordinary,
     Shadow,
     Tree,
+    Landing,
     TreeProbe,
 }
 
@@ -50,12 +51,13 @@ impl Access {
             Self::Ordinary => Some(ENABLED),
             Self::Shadow => Some("native-tree-shadow-v1"),
             Self::Tree => Some("native-tree-on-v1"),
+            Self::Landing => Some("native-tree-landing-v1"),
             Self::TreeProbe => Some("native-tree-probe-v1"),
         }
     }
 
     pub(super) fn looks_up_tree(self) -> bool {
-        matches!(self, Self::Tree | Self::TreeProbe)
+        matches!(self, Self::Tree | Self::Landing | Self::TreeProbe)
     }
 
     pub(super) fn is_enabled(self) -> bool {
@@ -144,6 +146,7 @@ pub(super) struct Cache<'a> {
     redactor: Redactor,
     validation: Duration,
     pub batch: Batch,
+    pub landing_sample_disagreement: bool,
 }
 
 struct Preparation {
@@ -192,6 +195,7 @@ impl<'a> Cache<'a> {
             reuse,
             redactor: fastgate_run::session::run_redactor(&loaded.config, None),
             batch: Batch::default(),
+            landing_sample_disagreement: false,
             validation: Duration::ZERO,
         }
     }

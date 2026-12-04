@@ -15,6 +15,7 @@ pub(super) const REQUEST: &str = "fork.request.json";
 pub(super) const ORDER: &str = "fork.order.json";
 pub(super) const EXECUTABLES: &str = "fork.executables.json";
 pub(super) const CASES: &str = "fork.cases.json";
+pub(super) const RECORDER_PEAK: &str = "fork.recorder-peak.json";
 pub(super) const REPLY: &str = "fork.reply.json";
 pub(super) const CASE_LINE: &str = "fastgate-native-case ";
 pub(super) const MAX_RECORD: usize = 32 * 1024 * 1024;
@@ -108,6 +109,7 @@ pub(super) struct RecordCases {
     pub directory: crate::folder::RustProducerDirectory,
     pub deadline: MonotonicDeadline,
     pub verdict_timeout: Duration,
+    pub memory_cap: Option<u64>,
 }
 
 #[derive(Debug, Deserialize, Serialize)]

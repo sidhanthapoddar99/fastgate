@@ -43,72 +43,10 @@ parity_path_dependencies() (
   '
 )
 parity_paths=$(parity_path_dependencies 2>/dev/null) || parity_paths=
-# parity_version_only <path> — 0 only when <path> differs from the base in the workspace version
-# alone: the version line of [workspace.package] in the workspace manifest, or the version of the
-# `fastgate` CLI crate's row in the workspace lockfile, each matching the workspace version on its
-# own side. The CLI crate is the only crate that takes the workspace version; every library crate
-# keeps a fixed one, so any other changed line, a library row included, is not a version raise.
+# parity_version_only <path> — share the exact byte proof with the landing version step.
 parity_version_only() (
   cd "$CTL_ROOT" || exit
-  python3 - "$CHANGED_BASE" "$1" <<'PY'
-import re
-from pathlib import Path
-import stat
-import subprocess
-import sys
-import tomllib
-base, path = sys.argv[1:]
-workspace = "apps/fastgate/Cargo.toml"
-cli = "fastgate"
-def git(*args):
-    return subprocess.check_output(["git", *args])
-prefix = git("rev-parse", "--show-prefix").decode().removesuffix("\n")
-def before(name):
-    return git("cat-file", "blob", f"{base}:{prefix}{name}")
-def version(data):
-    value = tomllib.loads(data.decode())["workspace"]["package"]["version"]
-    if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", value):
-        raise ValueError("unrecognized workspace version")
-    return value
-def field(data, value):
-    return re.sub(rb'(?m)^(version = ")' + re.escape(value.encode()) + rb'("$)',
-                  rb'\g<1>0.0.0\2', data, count=1)
-def manifest(data, value):
-    sections = re.split(rb"(?m)(?=^\[)", data)
-    normalized = b"".join(field(section, value)
-                          if section.startswith(b"[workspace.package]\n") else section
-                          for section in sections)
-    if version(normalized) != "0.0.0":
-        raise ValueError("missing workspace version field")
-    return normalized
-def lock(data, value):
-    versions = []
-    def package(match):
-        entry = tomllib.loads(match[0].decode())["package"][0]
-        if entry["name"] != cli or "source" in entry:
-            return match[0]
-        versions.append(entry["version"])
-        return field(match[0], value)
-    normalized = re.sub(rb"(?ms)^\[\[package\]\]\n.*?(?=^\[|\Z)", package, data)
-    if versions != [value]:
-        raise ValueError("the lockfile holds no single CLI row at the workspace version")
-    return normalized
-entry = git("ls-tree", "-z", base, "--", path)
-mode = Path(path).lstat().st_mode
-if not stat.S_ISREG(mode) or entry.split(b" ", 1)[0] != (b"100755" if mode & stat.S_IXUSR else b"100644"):
-    sys.exit(1)
-old_version = version(before(workspace))
-new_version = version(Path(workspace).read_bytes())
-if old_version == new_version:
-    sys.exit(1)
-old = before(path)
-new = Path(path).read_bytes()
-if path == workspace:
-    left, right = manifest(old, old_version), manifest(new, new_version)
-else:
-    left, right = lock(old, old_version), lock(new, new_version)
-sys.exit(not (old != new and left == right))
-PY
+  python3 scripts/release/_version-only.py path "$CHANGED_BASE" "$1"
 )
 
 GATE_LIST_MAX=40   # the changed paths a real run prints; --dry-run prints every one
@@ -133,7 +71,7 @@ changed_owner() {
       return ;;
     apps/fastgate/.cargo/*)
       echo "everything|Cargo settings used by parity"; return ;;
-    apps/fastgate/rust-toolchain|apps/fastgate/rust-toolchain.toml|apps/fastgate/schemas/fastgate.schema.json)
+    rust-toolchain.toml|apps/fastgate/rust-toolchain|apps/fastgate/rust-toolchain.toml|apps/fastgate/schemas/fastgate.schema.json)
       echo "everything|toolchain or schema used by parity"; return ;;
     apps/fastgate/*)
       if [[ -z $parity_paths ]]; then

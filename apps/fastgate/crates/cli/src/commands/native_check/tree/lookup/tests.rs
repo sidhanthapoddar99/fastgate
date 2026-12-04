@@ -43,6 +43,7 @@ fn ordinary_units_and_multiple_artifact_directories_share_the_cut() {
         .map(|job| Candidate {
             job,
             weak: Digest::of(job.unit.name.as_bytes()),
+            resets: ResetStamps::default(),
             facts: Facts::new(),
             required: None,
             portable_cargo: false,
@@ -190,4 +191,114 @@ fn check(name: &str, tool: Tool, root: &str) -> Check {
         project_file: None,
         args: Vec::new(),
     }
+}
+
+#[test]
+fn an_alias_reset_after_the_live_lookup_refuses_native_landing_credit() {
+    let case = CacheFixture::new();
+    let config = case.checkout.join("fastgate.toml");
+    fs::write(
+        &config,
+        r#"
+[target.lint]
+runner = "clippy"
+rung = "lint"
+version = "0.1.100"
+reads = ["**/*.rs"]
+
+[target.types]
+runner = "clippy"
+rung = "typecheck"
+version = "0.1.100"
+reads = ["**/*.rs"]
+"#,
+    )
+    .unwrap();
+    let loaded = fastgate_config::load(&fastgate_config::LoadOptions::files_only(
+        fastgate_config::Find::File(config),
+    ))
+    .unwrap();
+    let store = fastgate_reuse::open_store(&case.home, &case.project).unwrap();
+    let job = Job {
+        unit: &loaded.config.checks["lint"].unit,
+        scope: Scope::Full,
+        limit: loaded.config.checks["lint"].timeout,
+    };
+    let names = super::super::Subjects::of(&loaded, &job).unwrap().targets;
+    assert_eq!(names, ["lint", "types"]);
+    let resets = ResetStamps::capture(&store, names).unwrap();
+    let weak = resets.derive(&mut fastgate_tree::Recipe::new()).unwrap();
+    let candidate = Candidate {
+        job: &job,
+        weak,
+        resets,
+        facts: Facts::new(),
+        required: None,
+        portable_cargo: false,
+        cargo: None,
+    };
+    let mut plan = Plan {
+        entries: BTreeMap::new(),
+        generation: Some(store.generation()),
+        validate: Duration::ZERO,
+        timing: BatchTiming::default(),
+        coverage_time: Duration::ZERO,
+    };
+    plan.accept(
+        &loaded,
+        &candidate,
+        passing_native_lookup(&candidate, &store),
+        &store,
+        true,
+    );
+    assert!(matches!(plan.take(&job), Choice::Hit(_)));
+    store.reset_target("types").unwrap();
+    plan.accept(
+        &loaded,
+        &candidate,
+        passing_native_lookup(&candidate, &store),
+        &store,
+        true,
+    );
+    assert!(matches!(plan.take(&job), Choice::Fresh { why, .. } if why.contains("reset")));
+}
+
+fn passing_native_lookup(candidate: &Candidate<'_>, store: &Store) -> Lookup {
+    use fastgate_tree::{Check, Counts, Coverage, Label, Lane, PassRecord, Root};
+    let mut coverage = Coverage::new();
+    coverage
+        .cover(
+            &Check::new("clippy", "check", "lint").unwrap(),
+            Label::new(Root::Checkout, b"src/lib.rs").unwrap(),
+        )
+        .unwrap();
+    let lane = Lane::operational("no read lease").unwrap();
+    Lookup::Hit(Box::new(Hit {
+        record: PassRecord {
+            key: Digest::of(b"key"),
+            weak: candidate.weak,
+            shape: Digest::of(b"shape"),
+            answers: Digest::of(b"answers"),
+            coverage: coverage.digest(),
+            counts: Counts {
+                files: 1,
+                checked: 1,
+                ..Counts::default()
+            },
+            lane: lane.clone(),
+            run: "native-reset-fixture".into(),
+            started_ms: 1,
+            finished_ms: 2,
+            version: Some(candidate.job.unit.version.clone()),
+            producer_checkout: None,
+        },
+        coverage,
+        producer_checkout: fastgate_reuse::ProducerCheckout::Same,
+        needs_cross_hedge: false,
+        landing_calibrated: false,
+        generation: store.generation(),
+        lane,
+        validate_time: Duration::ZERO,
+        rehashed_nodes: 0,
+    }))
 }

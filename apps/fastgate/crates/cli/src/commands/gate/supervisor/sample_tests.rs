@@ -18,6 +18,9 @@ fn a_large_file_batch_leaves_sampling_to_the_admitted_worker() {
                     elevated: true,
                     counts: (1, 0),
                     generation: 3,
+                    finished_ms: 123,
+                    duration_ms: 42,
+                    landing_calibrated: false,
                 };
                 (weak.0, recipe.draw(rate).unwrap())
             })

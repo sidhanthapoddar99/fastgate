@@ -49,10 +49,15 @@ fn run_in_shared_home(
         ("HOME", home),
     ]
     .map(|(name, value)| (name, value.to_str().unwrap()));
+    let landing = command
+        .contains(&"--landing-reuse")
+        .then_some(("CTL_MERGE", "1"));
+    let landing = landing.as_slice();
     let (doc, output) = checkout.json_with_closed_inheritance(
         command,
         &[
             &env[..],
+            landing,
             &[
                 ("PATH", "/usr/bin:/bin"),
                 ("FASTGATE_CACHE_SAMPLE_BPS", rate),
@@ -177,6 +182,100 @@ fn a_sampled_junit_count_disagreement_quarantines_the_foreign_answer() {
     assert!(store.is_quarantined(&weak).unwrap(), "{fresh}");
 }
 
+#[test]
+fn a_landing_count_disagreement_is_red_and_quarantines_the_recipe() {
+    if guard_off() {
+        return;
+    }
+    let checkout = junit_landing_checkout();
+    let args = ["gate", "--delta", "HEAD~1", "--landing-reuse"];
+    let land = |exit| run_in_shared_home(&checkout, &checkout, &args, exit, "10000");
+    until_hit(
+        &checkout,
+        &[],
+        || land(0),
+        |_| stored_recipe(&checkout).is_some(),
+    );
+    let store = shared_store(&checkout).unwrap();
+    let key = super::sealed_pass_keys(&checkout, &store)[0];
+    let weak = plant_wrong_count(&store, key, None);
+    let dissent = land(1);
+    assert!(dissent.to_string().contains("FG6017"), "{dissent}");
+    assert!(store.is_quarantined(&weak).unwrap(), "{dissent}");
+    assert!(store.attempts(&weak).unwrap().is_resolved());
+}
+
+#[test]
+fn a_landing_runs_fresh_when_its_signed_pass_relied_on_external_age() {
+    if guard_off() {
+        return;
+    }
+    let checkout = junit_landing_checkout();
+    let args = ["gate", "--delta", "HEAD~1", "--landing-reuse"];
+    let land = || run_in_shared_home(&checkout, &checkout, &args, 0, "10000");
+    until_hit(&checkout, &[], land, |_| stored_recipe(&checkout).is_some());
+    let store = shared_store(&checkout).unwrap();
+    let key = super::sealed_pass_keys(&checkout, &store)[0];
+    let weak = plant_wrong_count(&store, key, Some("external file accepted by age"));
+    let fresh = land();
+    let note = &fresh["rungs"][2]["details"]["cache"][0];
+    assert_eq!(note["decision"], "miss", "{fresh}");
+    assert!(note["why"].as_str().unwrap().contains("landing allowlist"), "{fresh}");
+    assert!(!store.is_quarantined(&weak).unwrap());
+}
+
+fn plant_wrong_count(store: &Store, key: Digest, reason: Option<&str>) -> Digest {
+    let segments = store.segments().unwrap();
+    let Found::Pass(hit) = segments.pass(&key).unwrap() else {
+        panic!("missing seeded pass")
+    };
+    let mut record = hit.record;
+    assert!(
+        fastgate_reuse::landing_lane(&record.lane).is_ok(),
+        "{}",
+        record.lane
+    );
+    let weak = record.weak;
+    let shape = segments.shape(&record.shape).unwrap();
+    let coverage = segments.coverage(&record.coverage).unwrap().unwrap();
+    record.counts.passed += 1;
+    if let Some(reason) = reason { record.lane = record.lane.weaken(reason).unwrap(); }
+    let attempt = store.begin(&weak).unwrap();
+    let mut batch = fastgate_passes::Batch::new();
+    batch.pass(record, &shape, &coverage).unwrap();
+    store.publish(&batch, &[&attempt]).unwrap().unwrap();
+    attempt.end().unwrap();
+    weak
+}
+
+fn junit_landing_checkout() -> Sample {
+    let sample = crate::analysis::gate::fixture();
+    let root = sample.dir.path();
+    let basename = root.file_name().unwrap().to_str().unwrap();
+    let config = fs::read_to_string(root.join("fastgate.toml")).unwrap();
+    let needle = r#"command = ["/bin/sh", "-c", "test \"$(cat verdict.txt)\" = pass"]"#;
+    assert!(config.contains(needle));
+    let junit = r#"command = ["/bin/sh", "verify-junit"]
+junit = true
+path-independent = true"#;
+    fs::write(
+        root.join("fastgate.toml"),
+        format!(
+            "[project]\nid = \"scratch-portability-fixture\"\n{}",
+            config.replace(needle, junit)
+        ),
+    )
+    .unwrap();
+    fs::write(
+        root.join("verify-junit"),
+        junit_script(basename, "verdict.txt", "pass"),
+    )
+    .unwrap();
+    git(root, &["add", "--", "fastgate.toml", "verify-junit"]);
+    git(root, &["commit", "-qm", "configure counted command"]);
+    sample
+}
+
 fn junit_checkouts() -> (Sample, Sample) {
     let config = r#"
 [project]
@@ -191,8 +290,16 @@ path-independent = true
     let left = sample(config);
     let right = sample(config);
     let basename = left.dir.path().file_name().unwrap().to_str().unwrap();
-    let script = r#"
-read -r input < input.txt && test "$input" = A || exit 1
+    let script = junit_script(basename, "input.txt", "A");
+    for sample in [&left, &right] {
+        fs::write(sample.dir.path().join("verify-junit"), &script).unwrap();
+    }
+    (left, right)
+}
+
+fn junit_script(basename: &str, input: &str, expected: &str) -> String {
+    r#"
+read -r input < @INPUT@ && test "$input" = @EXPECTED@ || exit 1
 set -- first
 test "${PWD##*/}" = "@LEFT@" || set -- first second
 {
@@ -203,11 +310,9 @@ test "${PWD##*/}" = "@LEFT@" || set -- first second
     printf '%s\n' '</testsuite>'
 } > "$FASTGATE_JUNIT"
 "#
-    .replace("@LEFT@", basename);
-    for sample in [&left, &right] {
-        fs::write(sample.dir.path().join("verify-junit"), &script).unwrap();
-    }
-    (left, right)
+    .replace("@LEFT@", basename)
+    .replace("@INPUT@", input)
+    .replace("@EXPECTED@", expected)
 }
 
 #[test]

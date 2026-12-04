@@ -29,6 +29,10 @@ pub(in crate::commands::run) fn enabled(loaded: &Loaded) -> bool {
     loaded.cache_tree() == CacheTree::On
 }
 
+pub(super) fn enabled_for(work: &Work<'_>) -> bool {
+    work.landing_reuse || enabled(work.loaded)
+}
+
 pub(super) fn rust_eligible(loaded: &Loaded, target: &str, trace: bool) -> Result<(), String> {
     recipe::rust::embedded(recipe::eligible_settings(loaded, target, trace)?).map(|_| ())
 }
@@ -175,7 +179,11 @@ fn sample_key(source: &Source<'_, '_>, recipe: Hedge) -> Result<bool, &'static s
         return Ok(selected);
     }
     recipe
-        .draw(source.rate?)
+        .draw(if source.work.landing_reuse {
+            recipe.landing_floor(source.rate?)
+        } else {
+            source.rate?
+        })
         .map(|draw| draw.selected)
         .map_err(|_| "the test tree sample could not be drawn")
 }
@@ -220,15 +228,26 @@ fn validate_entries(
         .iter()
         .map(|(_, _, facts, weak)| Unit { weak: *weak, facts })
         .collect();
-    let batch = fastgate_reuse::validate_batch(&store, &checkout, &first.roots, &units, 1)
-        .map_err(|why| why.cause)?;
+    let validate = if source.work.landing_reuse {
+        fastgate_reuse::validate_landing_batch
+    } else {
+        fastgate_reuse::validate_batch
+    };
+    let batch = validate(&store, &checkout, &first.roots, &units, 1).map_err(|why| why.cause)?;
     if batch.units.len() != eligible.len() {
         return Err("the test tree lookup omitted targets".into());
     }
-    for ((index, claim, _, _), result) in eligible.into_iter().zip(batch.units) {
+    for ((index, claim, _, weak), result) in eligible.into_iter().zip(batch.units) {
+        let (target, prepared) = recipes[index];
         results[index] = Some(match result {
-            Lookup::Hit(hit) => confirm_scratch(source, recipes[index].1, claim.as_ref())
-                .and_then(|()| credit(recipes[index].0, *hit)),
+            Lookup::Hit(hit) => confirm_scratch(source, prepared, claim.as_ref()).and_then(|()| {
+                if source.work.landing_reuse {
+                    store
+                        .confirm_target_weak(target, &prepared.recipe, weak)
+                        .map_err(|why| why.cause)?;
+                }
+                credit(target, *hit)
+            }),
             Lookup::Miss(why) => Err(why.to_string()),
         });
     }

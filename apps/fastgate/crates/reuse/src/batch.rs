@@ -7,7 +7,10 @@ mod plan;
 mod tests;
 mod verify;
 
-pub use cut::{CheckedCut, RebuildAnswer, RebuildSnapshot, validate_cut, validate_rust_cut};
+pub use cut::{
+    CheckedCut, RebuildAnswer, RebuildSnapshot, validate_cut, validate_landing_rust_cut,
+    validate_rust_cut,
+};
 pub(crate) use cut::{CutKind, validate_own_cut};
 
 use crate::{checkout_digest, seal::SealState};
@@ -37,6 +40,7 @@ pub struct Hit {
     /// The producer authenticated by the pass record, relative to the checkout being validated.
     pub producer_checkout: ProducerCheckout,
     pub needs_cross_hedge: bool,
+    pub landing_calibrated: bool,
     pub generation: u64,
     /// The lane the record and this validation can jointly support.
     pub lane: Lane,
@@ -109,7 +113,18 @@ pub fn validate_batch(
     units: &[Unit<'_>],
     workers: usize,
 ) -> fastgate_diag::Result<Batch> {
-    validate(store, checkout, roots, units, workers, |_| {})
+    validate(store, checkout, roots, units, (workers, false), |_| {})
+}
+
+/// Landing validation always reads external content and enforces the landing pass policy.
+pub fn validate_landing_batch(
+    store: &Store,
+    checkout: &Checkout,
+    roots: &Roots,
+    units: &[Unit<'_>],
+    workers: usize,
+) -> fastgate_diag::Result<Batch> {
+    validate(store, checkout, roots, units, (workers, true), |_| {})
 }
 
 #[derive(Clone, Copy)]
@@ -123,7 +138,7 @@ fn validate(
     checkout: &Checkout,
     roots: &Roots,
     units: &[Unit<'_>],
-    workers: usize,
+    (workers, landing): (usize, bool),
     mut step: impl FnMut(Step),
 ) -> fastgate_diag::Result<Batch> {
     if units.is_empty() {
@@ -146,7 +161,14 @@ fn validate(
     let memo = seal.memo(&recipes);
     timing.seal_and_candidates = candidates_start.elapsed();
     step(Step::CandidatesLoaded);
-    let inputs = live::validate(checkout, roots, &plan, workers, &memo, &mut timing);
+    let inputs = live::validate(
+        checkout,
+        roots,
+        &plan,
+        (workers, landing),
+        &memo,
+        &mut timing,
+    );
     let lookup_start = Instant::now();
     let validation = verify::Validation {
         store,
@@ -156,6 +178,7 @@ fn validate(
         plan: &plan,
         inputs: &inputs,
         checkout_digest: checkout_digest(checkout),
+        landing,
     };
     let pending = validation.lookup(units)?;
     timing.lookups = lookup_start.elapsed();

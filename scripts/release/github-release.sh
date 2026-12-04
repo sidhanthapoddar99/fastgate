@@ -5,7 +5,8 @@
 #
 #   bash scripts/release/github-release.sh <part> [--changelog <file>] [--not-latest] [<file to attach>…]
 #
-# The tag is `versions.sh --tag <part>`, on the commit RELEASE_SHA names, the one the gate passed. The text is the version's
+# The tag is `versions.sh --tag <part>`, on the commit RELEASE_SHA names. The new-release path
+# also runs the full uncached gate on that exact checkout. The text is the version's
 # section of the changelog (notes.sh), or the notes GitHub writes from the commits when it has none.
 # A release that already exists is left as it is, and its files are not looked for, so a rerun
 # changes nothing. --not-latest keeps the repository's "Latest" badge where it is, for a part that is
@@ -18,6 +19,7 @@
 # release suits a repository with immutable releases turned on.
 set -euo pipefail
 source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)/../common/_lib.sh"; cd "$CTL_ROOT"
+source "$CTL_ROOT/scripts/worktree/_git.sh"
 here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 
 part="" changelog="" latest=1 files=()
@@ -31,7 +33,26 @@ esac; shift; done
 for v in GITHUB_REPOSITORY RELEASE_SHA; do [[ -n ${!v:-} ]] || die "$v is not set; the workflow gives RELEASE_SHA the commit the gate passed"; done
 [[ $RELEASE_SHA =~ ^[0-9a-f]{40}$ ]] || die "RELEASE_SHA is not a full commit: $RELEASE_SHA"
 [[ -n ${GH_TOKEN:-} ]] || die "GH_TOKEN is not set; give the step GH_TOKEN: \${{ github.token }} and the job contents: write"
-require_tools gh
+require_tools gh git
+
+release_require_checkout() {
+  local dirty
+  [[ $(wt_commit "$CTL_ROOT" HEAD) == "$RELEASE_SHA" ]] || die "check out RELEASE_SHA before publishing"
+  dirty=$(wt_dirty "$CTL_ROOT") || die "cannot verify the release checkout"
+  [[ -z $dirty ]] || die "the release checkout has uncommitted changes"
+}
+
+release_fresh_gate() {
+  release_require_checkout
+  say "· full uncached gate before publishing"
+  # The publishing process has credentials. Give the gate only its runtime and parity settings.
+  env -i "PATH=$PATH" "HOME=$HOME" "CI=${CI:-}" "XDG_RUNTIME_DIR=${XDG_RUNTIME_DIR:-}" \
+    "DBUS_SESSION_BUS_ADDRESS=${DBUS_SESSION_BUS_ADDRESS:-}" \
+    "FASTGATE_PARITY_STUDIO=${FASTGATE_PARITY_STUDIO:-}" \
+    WORKTREE_ONLY=0 CTL_MERGE=1 GATE_NATIVE=0 GATE_REUSE=0 ./ctl gate --all --rerun ||
+    die "the uncached release gate failed; nothing published"
+  release_require_checkout
+}
 
 version=$(bash "$here/versions.sh" --current "$part")
 tag=$(bash "$here/versions.sh" --tag "$part")
@@ -42,6 +63,7 @@ fi
 state=$(bash "$here/published.sh" github-release "$GITHUB_REPOSITORY" "$tag")
 if [[ $state == published ]]; then ok "the release $tag already exists; nothing to do"; exit 0; fi
 for f in ${files[@]+"${files[@]}"}; do [[ -f $f ]] || die "$f does not exist, so the release would ship without it"; done
+release_fresh_gate
 
 notes=$(mktemp); trap 'rm -f "$notes"' EXIT
 if [[ -n $changelog ]] || (( $(bash "$here/versions.sh" --parts | wc -l) == 1 )); then

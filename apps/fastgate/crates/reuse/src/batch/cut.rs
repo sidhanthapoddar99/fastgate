@@ -15,7 +15,7 @@ use fastgate_passes::{Attempt as Pending, Checkout, MarkCut, Store};
 use fastgate_tree::{Digest, Facts, Fold};
 use fastgate_walk::Roots;
 pub(crate) use producer::CutKind;
-pub use producer::validate_rust_cut;
+pub use producer::{validate_landing_rust_cut, validate_rust_cut};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// Exact changed labels and case marks, for use only with this authenticated target index.
@@ -134,6 +134,7 @@ fn validate(
         target: &target,
         questions: &assessment,
         mark,
+        landing: matches!(kind, CutKind::LandingRust),
     };
     let Some(assessment) = validation.check(roots, expiry, workers, facts, &target_before)? else {
         return Ok(None);
@@ -192,7 +193,7 @@ impl Questions {
     fn collect(target: &CutTarget<'_>, kind: CutKind) -> Option<Self> {
         let producer = match kind {
             CutKind::Generic => None,
-            CutKind::Rust => Some(producer::Common::read(target)?),
+            CutKind::Rust | CutKind::LandingRust => Some(producer::Common::read(target)?),
         };
         let mut shapes = BTreeMap::<_, BTreeMap<_, Vec<_>>>::new();
         for global in target.labels() {
@@ -273,6 +274,7 @@ struct Validation<'a, 's, 'm> {
     target: &'a CutTarget<'s>,
     questions: &'a Questions,
     mark: TargetMark<'a, 'm>,
+    landing: bool,
 }
 
 struct Assessment {
@@ -345,10 +347,18 @@ impl Validation<'_, '_, '_> {
             self.checkout,
             roots,
             plan,
-            workers,
+            (workers, self.landing),
             &self.target.memo(),
             &mut BatchTiming::default(),
         );
+        if self.landing
+            && inputs
+                .iter()
+                .flatten()
+                .any(live::Observation::operational_mount)
+        {
+            return None;
+        }
         let mut changes = Changes {
             labels: Vec::new(),
             rebuild: Some(RebuildSnapshot::new()),

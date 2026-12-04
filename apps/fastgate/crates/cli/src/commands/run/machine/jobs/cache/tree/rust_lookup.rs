@@ -6,7 +6,8 @@ use fastgate_cut::{
 };
 use fastgate_passes::{Checkout, KEEP_PASSES};
 use fastgate_reuse::{
-    CheckedCut, CutTarget, CutUnit, RebuildSnapshot, open_existing_store, validate_rust_cut,
+    CheckedCut, CutTarget, CutUnit, RebuildSnapshot, open_existing_store,
+    validate_landing_rust_cut, validate_rust_cut,
 };
 use fastgate_run::{CaseId, contract::CaseSubset};
 use fastgate_tree::Digest;
@@ -60,19 +61,29 @@ pub(in crate::commands::run::machine::jobs) fn assess(
         .weak_for_target(target, &prepared.recipe)
         .map_err(|why| why.cause)?;
     let checkout = Checkout::of(prepared.roots.checkout()).map_err(|why| why.to_string())?;
-    let Some(checked) = validate_rust_cut(
+    let validate = if source.work.landing_reuse {
+        validate_landing_rust_cut
+    } else {
+        validate_rust_cut
+    };
+    let Some(checked) = validate(
         &store,
         &checkout,
         &prepared.roots,
         weak,
-        expiry()?,
+        expiry(source.work.landing_reuse)?,
         1,
-        |unit| (rust::class_weak(weak, unit.shape) == unit.weak).then(rust::facts),
+        |unit: CutUnit| (rust::class_weak(weak, unit.shape) == unit.weak).then(rust::facts),
     )
     .map_err(|why| why.cause)?
     else {
         return Ok(None);
     };
+    if source.work.landing_reuse {
+        store
+            .confirm_target_weak(target, &prepared.recipe, weak)
+            .map_err(|why| why.cause)?;
+    }
     let column = checked.target().map_err(|why| why.cause)?;
     let rebuild_changed = checked
         .changed
@@ -81,7 +92,7 @@ pub(in crate::commands::run::machine::jobs) fn assess(
     let plan = decision(&column, &checked, None)?
         .decide(&mut NoRelook)
         .map_err(impossible)?;
-    if !plan.run().any() && !rebuild_changed {
+    if !source.work.landing_reuse && !plan.run().any() && !rebuild_changed {
         return Ok(all_hit(
             weak,
             &checked,
@@ -125,9 +136,27 @@ fn assess_subset(
         None
     };
     let mut random = entropy().ok_or("case hedge randomness is unavailable")?;
-    let plan = decision(column, checked, force)?
-        .decide_with_hedge(&mut NoRelook, &mut random)
-        .map_err(impossible)?;
+    let decision = decision(
+        column,
+        checked,
+        if source.work.landing_reuse {
+            None
+        } else {
+            force
+        },
+    )?;
+    let plan = if source.work.landing_reuse {
+        decision
+            .decide(&mut NoRelook)
+            .map_err(impossible)?
+            .with_landing_hedge(&mut random, |id| {
+                names.get(&id).is_some_and(|name| !is_doc(name))
+            })
+    } else {
+        decision
+            .decide_with_hedge(&mut NoRelook, &mut random)
+            .map_err(impossible)?
+    };
     if !plan.cut().any() {
         return Ok(None);
     }
@@ -140,13 +169,18 @@ fn assess_subset(
     ))
 }
 
-pub(super) fn expiry() -> Result<Expiry, String> {
+pub(super) fn expiry(landing: bool) -> Result<Expiry, String> {
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_err(|why| why.to_string())?;
     Ok(Expiry {
         now: now.as_secs(),
-        keep: KEEP_PASSES.as_secs(),
+        keep: if landing {
+            fastgate_reuse::LANDING_PASS_AGE
+        } else {
+            KEEP_PASSES
+        }
+        .as_secs(),
     })
 }
 
@@ -254,6 +288,9 @@ fn all_hit(
             producer: Some(Digest::of(&checkout.identity())),
             counts: (u64::from(count), 0),
             generation,
+            finished_ms: 0,
+            duration_ms: 0,
+            landing_calibrated: false,
         },
         origin: origin.to_owned(),
         passed: NonZeroUsize::new(count as usize)?,
@@ -261,7 +298,7 @@ fn all_hit(
     })
 }
 
-fn entropy() -> Option<fastgate_cut::SplitMix64> {
+pub(super) fn entropy() -> Option<fastgate_cut::SplitMix64> {
     let mut seed = [0; 8];
     File::open("/dev/urandom")
         .ok()?

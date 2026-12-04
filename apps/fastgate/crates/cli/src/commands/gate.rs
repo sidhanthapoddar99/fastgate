@@ -4,10 +4,20 @@ mod all_hit;
 mod capture;
 mod check_hook;
 mod git_target;
+mod landing;
 mod limits;
 mod plan;
 pub(super) mod pregate;
 mod report;
+mod required;
+pub(in crate::commands) fn reported_hedge_failure(document: &serde_json::Value) -> bool {
+    document["diagnostics"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .any(|diagnostic| diagnostic["code"] == fastgate_diag::codes::run::HEDGE_DISAGREED.id)
+}
+
 mod reuse_switch;
 mod supervisor;
 
@@ -26,21 +36,31 @@ use std::ops::Range;
 pub(super) enum Lane {
     Edit,
     Suite,
+    Test,
 }
 
 pub(super) struct Admission {
     pub(super) lane: Lane,
     pub(super) cap: Cap,
     pub(super) landing: bool,
+    pub(super) record_rust_cases: bool,
 }
 
 impl Lane {
-    const ALL: [Self; 2] = [Self::Edit, Self::Suite];
+    const LADDER: [Self; 2] = [Self::Edit, Self::Suite];
+
+    fn selected(mode: &plan::Mode<'_>) -> &'static [Self] {
+        if mode.test_only() {
+            &[Self::Test]
+        } else {
+            &Self::LADDER
+        }
+    }
 
     pub(super) fn class(self) -> Class {
         match self {
             Self::Edit => Class::Edit,
-            Self::Suite => Class::Suite,
+            Self::Suite | Self::Test => Class::Suite,
         }
     }
 
@@ -48,6 +68,7 @@ impl Lane {
         match self {
             Self::Edit => "gate-edit",
             Self::Suite => "gate-suite",
+            Self::Test => "gate-test",
         }
     }
 
@@ -55,13 +76,20 @@ impl Lane {
         match self {
             Self::Edit => 0..2,
             Self::Suite => 2..4,
+            Self::Test => 2..3,
         }
     }
 
-    fn from_worker(worker: &crate::frame::WorkerPlan) -> Result<Self, Failure> {
+    fn from_worker(
+        worker: &crate::frame::WorkerPlan,
+        mode: &plan::Mode<'_>,
+    ) -> Result<Self, Failure> {
         if let crate::frame::WorkerPlan::Whole(plan) = worker
             && let [target, _, ..] = plan.as_slice()
-            && let Some(lane) = Self::ALL.into_iter().find(|lane| lane.target() == target)
+            && let Some(lane) = Self::selected(mode)
+                .iter()
+                .copied()
+                .find(|lane| lane.target() == target)
         {
             return Ok(lane);
         }
@@ -89,6 +117,10 @@ pub const SPEC: Spec = Spec {
                 run: "fastgate gate --delta HEAD~1",
                 does: "Check changes from the previous commit to the working tree",
             },
+            Example {
+                run: "fastgate gate --test-target fastgate",
+                does: "Run just the named test suite in its own queue lane",
+            },
         ],
         failing: &[
             Example {
@@ -102,7 +134,7 @@ pub const SPEC: Spec = Spec {
         ],
         related: &["lint", "typecheck", "run", "check"],
         exit_codes: &[
-            (0, "the ladder passed, including its full config check"),
+            (0, "all requested checks passed"),
             (1, "a rung failed and stopped the ladder"),
             (2, "the command line is invalid"),
             (3, "one or more required checks could not run"),
@@ -161,7 +193,22 @@ fn command() -> Command {
                 .value_name("NAME")
                 .help("Gate this repository's worktree NAME, by path or as `git worktree list` names it, as if run inside it; a branch or commit (branch:NAME, commit:ID) is answered from stored passes only"),
         )
-        .group(ArgGroup::new("selection").args(["changed", "delta", "delta-git", "all"]))
+        .arg(
+            Arg::new("test-target")
+                .long("test-target")
+                .value_name("NAME")
+                .help("Run only this named test target under the native gate's own lease"),
+        )
+        .group(ArgGroup::new("selection").args(["changed", "delta", "delta-git", "all", "test-target"]))
+        .arg(
+            toggle("tree-cache", "Use verified question-tree passes for this gate invocation")
+                .conflicts_with_all(["no-cache", "delta-git"]),
+        )
+        .arg(
+            toggle("landing-reuse", "Apply landing reuse guards with CTL_MERGE=1 and a clean --delta checkout")
+                .requires("delta")
+                .conflicts_with("no-cache"),
+        )
         .arg(
             toggle(
                 "no-cache",
@@ -169,6 +216,7 @@ fn command() -> Command {
             )
             .visible_alias("rerun"),
         )
+        .args(required::args())
         .args(limits::args())
         .args(load_args())
 }

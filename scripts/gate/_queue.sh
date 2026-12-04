@@ -125,14 +125,21 @@ fg_gate_admit() {
   fi
   [[ -z ${GATE_LID:-} ]] || fg_queue_unavailable "the enclosing CTL lid has no mode interlock"
   export FG_CTL_REQUEST_BUILD_JOBS="${TEST_BUILD_JOBS:-}"
+  if [[ -n ${FG_CTL_NATIVE_TRIAL_PIN:-} ]]; then
+    local pin=$FG_CTL_NATIVE_TRIAL_PIN width=$FG_CTL_NATIVE_TRIAL_WIDTH memory=$FG_CTL_NATIVE_TRIAL_MEMORY
+    unset FG_CTL_NATIVE_TRIAL_PIN FG_CTL_NATIVE_TRIAL_WIDTH FG_CTL_NATIVE_TRIAL_MEMORY
+    exec bash "$CTL_ROOT/scripts/gate/queue-run.sh" trial "$name" "$CTL_ROOT" "$pin" "$width" "$memory" -- bash "$script" "$@"
+  fi
   exec bash "$CTL_ROOT/scripts/gate/queue-run.sh" auto "$name" "$CTL_ROOT" -- bash "$script" "$@"
 }
 
 fg_gate_worker() {
-  local name="$1" script="$2"
-  shift 2
   test_settings_prepare
-  fg_gate_admit "$name" "$script" "$@"
+  fg_gate_worker_ready "$@"
+}
+
+fg_gate_worker_ready() {
+  fg_gate_admit "$@"
   FG_GATE_THREADS= FG_GATE_MEMORY=
   if [[ -n ${FG_CTL_WORKER_THREADS:-}${FG_CTL_WORKER_MEMORY:-} ]]; then
     source "$CTL_ROOT/scripts/gate/_schedule.sh"
@@ -142,7 +149,7 @@ fg_gate_worker() {
 }
 
 fg_gate_cache_requested() {
-  [[ ${TEST_RESULTS_CACHE:-0} == 1 && ${CTL_MERGE:-} != 1 ]]
+  [[ ${TEST_RESULTS_CACHE:-0} == 1 && ${CTL_MERGE:-} != 1 && ${GATE_REUSE:-1} != 0 ]]
 }
 
 fg_gate_request_binary() {

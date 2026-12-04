@@ -68,7 +68,11 @@ pub(in crate::commands::native_check) fn check(
             recipe_ctx,
             home,
             project,
-            (lease.is_speculative(), gate_samples),
+            (
+                lease.is_speculative(),
+                access == cache::Access::Landing,
+                gate_samples,
+            ),
         )
     });
     if let Some(plan) = lookup.as_mut().filter(|plan| plan.ready()) {
@@ -150,6 +154,7 @@ pub(in crate::commands::native_check) fn check(
             project,
             lease,
             tree: access.looks_up_tree() || access == cache::Access::Shadow,
+            landing: access == cache::Access::Landing,
         },
         lookup,
         |fifo| {

@@ -18,6 +18,9 @@ use serde_json::{Map, Value};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
+mod recorder;
+pub use recorder::{RecorderBudget, RecorderPeak, cold_recorder_grant, recorder_room};
+
 /// How many recent runs a target keeps.
 pub const KEEP: usize = 20;
 
@@ -267,8 +270,16 @@ fn update_peaks(
     path: &Path,
     change: impl FnOnce(&mut Peaks) -> fastgate_diag::Result<bool>,
 ) -> fastgate_diag::Result<()> {
+    update_peaks_locked(path, lock, change)
+}
+
+fn update_peaks_locked(
+    path: &Path,
+    acquire: impl FnOnce(&Path) -> fastgate_diag::Result<fastgate_home::flock::FileLock>,
+    change: impl FnOnce(&mut Peaks) -> fastgate_diag::Result<bool>,
+) -> fastgate_diag::Result<()> {
     make_dir(path.parent().unwrap_or(path))?;
-    let _lock = lock(&path.with_extension("lock"))?;
+    let _lock = acquire(&path.with_extension("lock"))?;
     let mut peaks = read(path)?.unwrap_or_default();
     if !change(&mut peaks)? {
         return Ok(());
@@ -300,16 +311,19 @@ fn encode(path: &Path, peaks: &mut Peaks) -> fastgate_diag::Result<Vec<u8>> {
 
 /// Takes the lock at `path`, made if missing, waiting for it. Never through a link.
 fn lock(path: &Path) -> fastgate_diag::Result<fastgate_home::flock::FileLock> {
+    fastgate_home::flock::FileLock::exclusive(open_lock(path)?).map_err(|e| io(path, "locked", &e))
+}
+
+fn open_lock(path: &Path) -> fastgate_diag::Result<std::fs::File> {
     use std::os::unix::fs::OpenOptionsExt;
-    let file = std::fs::File::options()
+    std::fs::File::options()
         .read(true)
         .write(true)
         .create(true)
         .truncate(false)
         .custom_flags(rustix::fs::OFlags::NOFOLLOW.bits() as i32)
         .open(path)
-        .map_err(|e| io(path, "opened", &e))?;
-    fastgate_home::flock::FileLock::exclusive(file).map_err(|e| io(path, "locked", &e))
+        .map_err(|e| io(path, "opened", &e))
 }
 
 /// A temporary file beside `path` that no other write uses: this process's ID and a count of its

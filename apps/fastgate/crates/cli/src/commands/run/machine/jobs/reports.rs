@@ -19,6 +19,20 @@ pub(super) struct Packet {
 }
 
 impl Packet {
+    pub(super) fn mark_landing_disagreement(&mut self, why: impl Into<String>) -> Result<(), Failure> {
+        self.exit = 1;
+        self.worker.document["ok"] = false.into();
+        self.worker.document["exit_code"] = 1.into();
+        self.worker.document["targets"][0]["status"] = "failed".into();
+        self.timing = None;
+        let diagnostic = Diagnostic::error(&fastgate_diag::codes::run::HEDGE_DISAGREED, why.into());
+        append_warnings(&mut self.worker.document, &mut self.worker.diagnostics, vec![diagnostic])
+    }
+
+    pub(super) fn landing_disagreement(&self) -> bool {
+        crate::commands::gate::reported_hedge_failure(&self.worker.document)
+    }
+
     pub(super) fn read(
         report: File,
         (run, target): (&RunId, &str),
@@ -411,7 +425,7 @@ impl<'a> Reports<'a> {
             None if !self.unsettled.is_empty() => 3,
             None => 0,
         };
-        let exit = self
+        let observed_exit = self
             .packets
             .iter()
             .map(|packet| packet.exit)
@@ -419,6 +433,7 @@ impl<'a> Reports<'a> {
             .unwrap_or(0)
             .max(floor)
             .max(fastgate_diag::exit_code(&warnings));
+        let exit = if self.packets.iter().any(Packet::landing_disagreement) { 1 } else { observed_exit };
         let mut doc = self.document(dir, steps)?;
         if let Some(publication) = publication {
             doc["publication"] = publication;
