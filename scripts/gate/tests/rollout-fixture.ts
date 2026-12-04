@@ -91,6 +91,16 @@ async function createFixture(pinName: string) {
       fi
       exit
     fi
+    if [[ $1 == land && $FG_PIN_SCENARIO == merge-* ]]; then
+      [[ $FG_PIN_SCENARIO != merge-incapable ]] || exit 2
+      if [[ $2 == --help ]]; then
+        [[ $FG_PIN_SCENARIO != merge-probe-failed ]] || exit 70
+        exit 0
+      fi
+      flock -nx "$FG_FIXTURE/.local/state/fast-gate-dev/mode.lock" true || exit 42
+      printf '%s\\n' "$@" > "$FG_FIXTURE/land-args"
+      exit 3
+    fi
     [[ $1 == queue ]]
     if [[ $2 == --json ]]; then cat "$FG_FIXTURE/queue.json"; exit; fi
     if [[ $2 == exec && $# == 3 && $3 == --help ]]; then
