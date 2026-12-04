@@ -4,6 +4,7 @@ mod by_file;
 mod invoke;
 mod launch;
 mod mypy;
+mod publication;
 mod recipe;
 mod report_budget;
 pub(crate) mod rust;
@@ -422,6 +423,16 @@ impl WatchPaths {
     ) -> invoke::Result<Self> {
         let candidates = inputs::baseline::candidates(unit, root, paths)
             .map_err(|why| invoke::unreadable(unit, &why))?;
+        Self::with_candidates(unit, root, paths, project_files, candidates)
+    }
+
+    fn with_candidates(
+        unit: &Unit,
+        root: &Path,
+        paths: &Paths,
+        project_files: &[String],
+        candidates: BTreeSet<String>,
+    ) -> invoke::Result<Self> {
         let (configs, config_sources) = if unit.tool == Tool::Clippy {
             let (configs, sources) = inputs::rust::clippy_inputs(unit, root, project_files)
                 .map_err(|why| invoke::unreadable(unit, &why))?;
@@ -448,61 +459,8 @@ impl WatchPaths {
     }
 }
 
-/// Every path that needs evidence even when Git does not list it.
-pub fn publication_inputs(
-    unit: &Unit,
-    root: &Path,
-    files: &[String],
-) -> invoke::Result<BTreeSet<String>> {
-    publication_watch(unit, root, files).map(|watch| watch.names)
-}
-
-/// Files the native checker can see beyond its declared Git inputs.
-#[derive(PartialEq, Eq)]
-pub struct CacheWatch {
-    pub paths: BTreeSet<String>,
-    pub configs: BTreeSet<String>,
-}
-
-/// The command's stability watch and the unit-local files to add to its declared cache receipt.
-pub fn cache_watch(
-    unit: &Unit,
-    root: &Path,
-    files: &[String],
-) -> invoke::Result<(BTreeSet<String>, CacheWatch)> {
-    let unit = normalized(unit, root).map_err(|why| invoke::unreadable(unit, &why))?;
-    let watch = publication_watch(&unit, root, files)?;
-    let local = if unit.tool == Tool::Tsc {
-        watch
-            .configs
-            .iter()
-            .cloned()
-            .chain(
-                watch
-                    .candidates
-                    .into_iter()
-                    .filter(|name| unit.from_root(name).is_some()),
-            )
-            .collect()
-    } else {
-        watch.names.clone()
-    };
-    Ok((
-        watch.names,
-        CacheWatch {
-            paths: local,
-            configs: watch.configs,
-        },
-    ))
-}
-
-fn publication_watch(unit: &Unit, root: &Path, files: &[String]) -> invoke::Result<WatchPaths> {
-    let unit = normalized(unit, root).map_err(|why| invoke::unreadable(unit, &why))?;
-    let paths = inputs::paths(&unit, root, files).map_err(|why| invoke::unreadable(&unit, &why))?;
-    WatchPaths::of(&unit, root, &paths, files)
-}
-
 pub use launch::{CacheLaunch, RuntimeCheck, cache_launch};
+pub use publication::{CacheWatch, PublicationInputs};
 
 /// Check the installed version under the same lease and launch guard used by a full check.
 pub fn cache_version(unit: &Unit, ctx: Ctx<'_>) -> invoke::Result<String> {

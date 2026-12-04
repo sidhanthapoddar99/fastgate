@@ -209,7 +209,7 @@ impl Run {
         let proof = evidence.fifo;
         let walk = if result.1 {
             self.roots_for(job, ctx)
-                .and_then(|roots| walk(recording, &roots))
+                .and_then(|roots| walk(recording, &roots, ctx.threads))
         } else {
             Err("the existing native cache supplied the verdict".into())
         };
@@ -245,7 +245,7 @@ impl Run {
             .map(|(begun, logs)| verify_credit(begun, logs, &evidence));
         let walk = writer
             .roots_for(job)
-            .and_then(|roots| walk(captured, &roots));
+            .and_then(|roots| walk(captured, &roots, ctx.threads));
         self.artifact(job, &walk, started, analysis, finalize, evidence);
         writer.stage(job, attempt, result.as_ref(), walk, launch);
         (result, proof)
@@ -312,10 +312,11 @@ fn verify_credit(
 
 type Walk = Result<Result<Walked, Refusal>, String>;
 
-fn walk(recording: Option<UnitRecord>, roots: &Roots) -> Walk {
+fn walk(recording: Option<UnitRecord>, roots: &Roots, threads: usize) -> Walk {
     record::walk(
         recording.ok_or("the native unit started no recorded child")?,
         roots,
+        threads,
     )
 }
 

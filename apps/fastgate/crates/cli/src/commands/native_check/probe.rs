@@ -7,7 +7,7 @@ use fastgate_config::Loaded;
 use fastgate_diag::{Diagnostic, codes::lint as code};
 use fastgate_git::Repo;
 use fastgate_lint::inputs::{receipt::FileReceipts, snapshot::Snapshot};
-use fastgate_lint::run::CommandBaseline;
+use fastgate_lint::run::{CommandBaseline, PublicationInputs};
 use std::collections::BTreeMap;
 
 pub(super) struct Observation {
@@ -35,15 +35,13 @@ impl Observation {
             names.extend(pick.outside_paths(repo));
             let exclude = repo.common_dir()?.join("info/exclude");
             names.insert(exclude.display().to_string());
+            let mut publication = PublicationInputs::new(&loaded.root, &pick.files);
             for job in pick.jobs(loaded) {
-                let watch = if super::cache::declared(loaded, &job.unit.name) {
-                    let (watch, cache) =
-                        fastgate_lint::run::cache_watch(job.unit, &loaded.root, &pick.files)?;
+                let declared = super::cache::declared(loaded, &job.unit.name);
+                let (watch, cache) = publication.watch(job.unit, declared)?;
+                if let Some(cache) = cache {
                     cache_paths.insert(job.unit.name.clone(), cache);
-                    watch
-                } else {
-                    fastgate_lint::run::publication_inputs(job.unit, &loaded.root, &pick.files)?
-                };
+                }
                 names.extend(watch.iter().cloned());
                 units.insert(job.unit.name.clone(), watch);
             }
