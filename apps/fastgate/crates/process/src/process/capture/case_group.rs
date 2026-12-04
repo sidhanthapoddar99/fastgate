@@ -1,6 +1,6 @@
 //! Case trees below the scope that already holds the target's resource limits.
 
-use super::{ByteBudget, CaseDeadline, CaseTrace, Failed, RawOutput, case, case_time::Timing};
+use super::{ByteBudget, CaseTrace, Failed, RawOutput, case};
 use rustix::event::{PollFd, PollFlags, Timespec, poll};
 use rustix::fd::OwnedFd;
 use rustix::fs::{self, AtFlags, Mode, OFlags};
@@ -15,7 +15,7 @@ use std::time::{Duration, Instant};
 mod pipes;
 pub(super) use pipes::Pipes;
 pub(super) mod recording;
-pub use recording::{PressureWatch, RecorderGroup, RecorderMemory, RecorderUsage};
+pub use recording::{PressureWatch, RecorderGroup, RecorderMemory};
 
 const FILE: OFlags = OFlags::CLOEXEC
     .union(OFlags::NOFOLLOW)
@@ -75,72 +75,67 @@ impl CaseGroups {
         grace: Duration,
         bytes: ByteBudget,
     ) -> Result<RawOutput, Failed> {
-        let group = self.create().map_err(incomplete)?;
-        Self::capture_in(&group, command, Timing::Plain(deadline), grace, bytes).0
+        self.capture_with(command, deadline, grace, bytes, None)
     }
 
     /// A recorder receives a token for a case that starts with a verified descriptor table.
-    /// Returning no tracer runs the case as usual. The second result is the actual case deadline.
+    /// Returning no tracer runs the case as usual.
     pub fn capture_recorded(
         &self,
         command: Command,
-        deadline: CaseDeadline,
+        deadline: Instant,
         grace: Duration,
         bytes: ByteBudget,
-        recorder: impl FnOnce(&Command, crate::ClosedLaunch, Instant) -> Option<CaseTrace>,
-    ) -> (Result<RawOutput, Failed>, Instant) {
-        let group = match self.create() {
-            Ok(group) => group,
-            Err(why) => return (Err(incomplete(why)), deadline.plain()),
-        };
-        let recording = self
+        recorder: impl FnOnce(crate::ClosedLaunch) -> Option<CaseTrace>,
+    ) -> Result<RawOutput, Failed> {
+        let trace = self
             .recorder
             .as_ref()
             .filter(|group| group.pressure_fault().is_none())
-            .and_then(|recorder| {
-                deadline
-                    .start_recording(Instant::now())
-                    .map(|startup| (recorder, startup))
+            .and_then(|group| {
+                recorder(crate::ClosedLaunch::issue()).map(|trace| trace.with_group(group.clone()))
             });
-        let timing = match recording {
-            Some((scope, startup)) => {
-                let trace = recorder(&command, crate::ClosedLaunch::issue(), startup.until)
-                    .map(|trace| trace.with_group(scope.clone()));
-                Timing::Recording(startup, trace)
-            }
-            None => Timing::Plain(deadline.plain()),
-        };
-        Self::capture_in(&group, command, timing, grace, bytes)
+        self.capture_with(command, deadline, grace, bytes, trace)
     }
 
-    fn capture_in(
-        group: &CaseGroup<'_>,
+    fn capture_with(
+        &self,
         command: Command,
-        timing: Timing,
+        deadline: Instant,
         grace: Duration,
         bytes: ByteBudget,
-    ) -> (Result<RawOutput, Failed>, Instant) {
-        let (result, deadline) = case::capture(command, timing, grace, bytes, Some(group));
-        let result = (|| {
-            if result.as_ref().is_ok_and(|output| output.leaked) {
-                group.verify_killed().map_err(incomplete)?;
-                return result;
-            }
-            let settle = result.as_ref().map_or(Duration::ZERO, |_| {
-                grace.min(deadline.saturating_duration_since(Instant::now()))
-            });
-            let survivors = group.retire(settle).map_err(incomplete)?;
-            result.map(|mut output| {
-                output.survivors |= survivors;
-                output
-            })
-        })();
-        (result, deadline)
+        trace: Option<CaseTrace>,
+    ) -> Result<RawOutput, Failed> {
+        let group = self.create().map_err(incomplete)?;
+        let result = case::capture(command, deadline, grace, bytes, Some((&group, trace)));
+        if result.as_ref().is_ok_and(|output| output.leaked) {
+            group.verify_killed().map_err(incomplete)?;
+            return result;
+        }
+        let settle = result.as_ref().map_or(Duration::ZERO, |_| {
+            grace.min(deadline.saturating_duration_since(Instant::now()))
+        });
+        let survivors = group.retire(settle).map_err(incomplete)?;
+        result.map(|mut output| {
+            output.survivors |= survivors;
+            output
+        })
     }
 
     fn create(&self) -> io::Result<CaseGroup<'_>> {
         let name = format!("case-{:016x}", self.next.fetch_add(1, Ordering::Relaxed));
-        CaseGroup::create(&self.scope, name)
+        fs::mkdirat(&self.scope, &name, Mode::RWXU)?;
+        match crate::cgroup::child(&self.scope, &name) {
+            Ok(dir) => Ok(CaseGroup {
+                parent: &self.scope,
+                name,
+                dir,
+            }),
+            Err(why) => {
+                let _ = fs::unlinkat(&self.scope, &name, AtFlags::REMOVEDIR);
+                Err(why.into())
+            }
+        }
     }
 }
 
@@ -168,18 +163,7 @@ pub(super) struct CaseGroup<'a> {
     dir: OwnedFd,
 }
 
-impl<'a> CaseGroup<'a> {
-    fn create(parent: &'a OwnedFd, name: String) -> io::Result<Self> {
-        fs::mkdirat(parent, &name, Mode::RWXU)?;
-        match crate::cgroup::child(parent, &name) {
-            Ok(dir) => Ok(Self { parent, name, dir }),
-            Err(why) => {
-                let _ = fs::unlinkat(parent, &name, AtFlags::REMOVEDIR);
-                Err(why.into())
-            }
-        }
-    }
-
+impl CaseGroup<'_> {
     pub(super) fn place(&self, pid: u32) -> io::Result<()> {
         write!(self.open("cgroup.procs", OFlags::WRONLY)?, "{pid}")
     }
@@ -227,7 +211,7 @@ impl<'a> CaseGroup<'a> {
             .write_all(if state { b"1" } else { b"0" })
     }
 
-    fn retire(&self, grace: Duration) -> io::Result<bool> {
+    fn retire(self, grace: Duration) -> io::Result<bool> {
         let mut events = self.open("cgroup.events", OFlags::RDONLY)?;
         // A case that already retired pays one population read. If teardown is
         // still running, allow the same grace as for inherited output streams.

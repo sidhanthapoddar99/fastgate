@@ -58,7 +58,7 @@ fn a_refusal_after_cargo_lookup_still_blocks_the_answers() {
         &fixture.roots,
         &units,
         1,
-        Purpose::CargoInputs,
+        true,
         |step| {
             if matches!(step, Step::LookupsDone) {
                 other.refuse(&key).unwrap();

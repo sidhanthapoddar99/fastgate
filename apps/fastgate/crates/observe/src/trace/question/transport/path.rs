@@ -54,19 +54,6 @@ pub mod option {
     }
 }
 
-pub mod list {
-    use super::*;
-
-    pub fn serialize<S: Serializer>(paths: &[PathBuf], out: S) -> Result<S::Ok, S::Error> {
-        out.collect_seq(paths.iter().map(|path| PathRef(path)))
-    }
-
-    pub fn deserialize<'de, D: Deserializer<'de>>(input: D) -> Result<Vec<PathBuf>, D::Error> {
-        Vec::<PathValue>::deserialize(input)
-            .map(|paths| paths.into_iter().map(PathBuf::from).collect())
-    }
-}
-
 pub mod map {
     use super::*;
     use std::collections::BTreeMap;

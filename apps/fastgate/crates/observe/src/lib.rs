@@ -23,11 +23,7 @@ pub use cargo::{
 pub use classify::{External, Policy, forbidden};
 pub use dep_info::{RustcDepInfo, rustc_dep_info_file, rustc_dep_info_paths};
 pub use readonly::{ReadOnlyRoot, RootIdentity};
-pub use record::{
-    CaseTraceEvidence, IsolatedTrace, NarrowStart, Recorder, RustCargoTraceSetup, TRACER, Trace,
-    TraceTraffic, TraceTrafficReceipt, WriteTraceDiagnostics, dispatch_isolated_trace,
-    tracer_supported,
-};
+pub use record::{NarrowStart, Recorder, TRACER, Trace, WriteTraceDiagnostics, tracer_supported};
 pub use trace::{
     AccessRequest, Act, Base, Follow, Kernel, Outcome, Question, QuestionLog, WriteEvidence,
 };

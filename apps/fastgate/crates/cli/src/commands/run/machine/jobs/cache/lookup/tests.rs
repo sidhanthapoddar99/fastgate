@@ -141,68 +141,9 @@ fn a_run_without_reuse_misses_and_says_why() {
     fixture.warm("declared");
     let work = Work {
         result_reuse: false,
-        landing_reuse: false,
-        rust_case_mode: fastgate_run::contract::RustCaseMode::TracedProducer,
         tree_samples: None,
         ..fixture.work()
     };
     let why = miss(answer(&fixture.source(&work, Caller::Batch), "declared"));
     assert_eq!(why, "result reuse is off for this run");
-}
-
-#[test]
-fn runtime_case_recipe_changes_when_the_inherited_file_limit_changes() {
-    use fastgate_run::contract::RustCaseMode;
-    use std::{io::Write, process::Command};
-
-    const CHILD: &str = "FG_TEST_RUNTIME_RECIPE_CHILD";
-    const OUTPUT: &str = "runtime Rust recipe ";
-    let fixture = Fixture::new(
-        "[target.rust]\nrunner = 'rust'\nowns = ['Cargo.toml']\n",
-        GRANTED_FILES,
-    );
-    if let Some(config) = std::env::var_os(CHILD) {
-        let loaded = fastgate_config::load(&fastgate_config::LoadOptions::files_only(
-            fastgate_config::Find::File(config.into()),
-        ))
-        .unwrap();
-        let work = Work {
-            loaded: &loaded,
-            rust_case_mode: RustCaseMode::RetiredExecutables,
-            ..fixture.work()
-        };
-        let source = fixture.source(&work, Caller::Worker);
-        let recipe = super::super::tree::prepare_rust_fixture(&source, "rust").unwrap();
-        writeln!(std::io::stderr().lock(), "{OUTPUT}{}", recipe.recipe.weak()).unwrap();
-        return;
-    }
-
-    let binary = std::env::current_exe().unwrap();
-    let (_, module) = module_path!().split_once("::").unwrap();
-    let name =
-        format!("{module}::runtime_case_recipe_changes_when_the_inherited_file_limit_changes");
-    let probe = |limit: &str| {
-        let result = Command::new("bash")
-            .args([
-                "-c",
-                r#"ulimit -Sf "$1" && shift && exec "$@""#,
-                "limits",
-                limit,
-            ])
-            .arg(&binary)
-            .args(["--exact", &name, "--nocapture"])
-            .env(CHILD, fixture.loaded.root.join("fastgate.toml"))
-            .output()
-            .unwrap();
-        let stderr = String::from_utf8(result.stderr).unwrap();
-        assert!(result.status.success(), "{stderr}");
-        stderr
-            .lines()
-            .find_map(|line| line.strip_prefix(OUTPUT))
-            .unwrap()
-            .to_owned()
-    };
-    let low = probe("16384");
-    assert_eq!(low, probe("16384"));
-    assert_ne!(low, probe("32768"));
 }

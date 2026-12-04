@@ -192,7 +192,7 @@ pub fn save(
         width: run.width,
         load_max: run.load_max,
         over_full: run.over_full,
-        fastgate: env!("CARGO_PKG_VERSION").to_owned(),
+        fastgate: crate::version::shown().to_owned(),
         filter: run.filter,
     };
     let mut store = fastgate_home::Store::open(home)?;

@@ -2,7 +2,7 @@
 //! names, so every segment is self-contained: nothing in it refers to another file, no reference
 //! can dangle, and a merge can never take a node from under a concurrent publisher.
 
-use super::cross_clean::{self, Event, Kind};
+use super::cross_clean::{self, Event};
 use super::records::{self, CANDIDATE, COVERAGE, NODE, PASS};
 use crate::Attempt;
 use crate::error::not_stored;
@@ -22,7 +22,7 @@ pub struct Batch {
     coverage: Vec<(Digest, Vec<u8>)>,
     candidates: BTreeMap<Digest, Vec<Digest>>,
     passes: Vec<PassRecord>,
-    clean: Vec<Event>,
+    cross_clean: Vec<Event>,
 }
 
 /// One record as the segment writer takes it.
@@ -90,24 +90,6 @@ impl Batch {
         attempt: &Attempt<'_>,
         key: &Digest,
     ) -> fastgate_diag::Result<()> {
-        self.clean(Kind::CrossCheckout, attempt, key)
-    }
-
-    /// Stages a clean landing hedge with its matching pass and exact pending attempt.
-    pub fn landing_clean(
-        &mut self,
-        attempt: &Attempt<'_>,
-        key: &Digest,
-    ) -> fastgate_diag::Result<()> {
-        self.clean(Kind::Landing, attempt, key)
-    }
-
-    fn clean(
-        &mut self,
-        kind: Kind,
-        attempt: &Attempt<'_>,
-        key: &Digest,
-    ) -> fastgate_diag::Result<()> {
         let weak = *attempt.weak();
         if !self
             .passes
@@ -116,15 +98,11 @@ impl Batch {
         {
             return Err(not_stored("a clean hedge needs its matching pass"));
         }
-        let mut events = self
-            .clean
-            .iter()
-            .filter(|event| event.weak == weak && event.kind == kind);
+        let mut events = self.cross_clean.iter().filter(|event| event.weak == weak);
         if events.clone().count() < cross_clean::LIMIT
             && !events.any(|event| event.attempt == attempt.id())
         {
-            self.clean.push(Event {
-                kind,
+            self.cross_clean.push(Event {
                 weak,
                 pass: *key,
                 attempt: attempt.id().to_owned(),
@@ -134,7 +112,7 @@ impl Batch {
     }
 
     pub(super) fn clean_events(&self) -> &[Event] {
-        &self.clean
+        &self.cross_clean
     }
 
     pub fn is_empty(&self) -> bool {
@@ -192,7 +170,7 @@ impl Batch {
             });
         }
         entries.extend(
-            self.clean
+            self.cross_clean
                 .iter()
                 .map(|event| event.encode(signer, generation)),
         );

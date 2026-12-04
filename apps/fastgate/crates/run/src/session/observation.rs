@@ -30,7 +30,7 @@ pub(super) struct Watched {
 pub struct RustCaseRecordings {
     pub inventory: Vec<CaseId>,
     pub evidence: Box<RustCaseEvidence>,
-    pub producer: Option<crate::folder::RustProducerLease>,
+    pub producer: crate::folder::RustProducerLease,
 }
 
 /// Private results of the applied internal selection, before case IDs are masked.

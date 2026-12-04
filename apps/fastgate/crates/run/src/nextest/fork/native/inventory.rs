@@ -21,7 +21,7 @@ use nextest_runner::{PackageGraph, ReportUuid, Utf8Path, metadata::TestListSumma
 use std::io::Cursor;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 pub(in crate::nextest::fork) struct Setup<'a> {
     cargo: &'a CargoConfigs,
@@ -31,8 +31,6 @@ pub(in crate::nextest::fork) struct Setup<'a> {
     filter: &'a TestFilter,
     platforms: BuildPlatforms,
     pub(super) warning: Option<String>,
-    pub(in crate::nextest::fork) runtime_policy: Option<[u8; 32]>,
-    pub(super) runtime_policy_spent: Duration,
 }
 
 pub(super) fn with_setup<T>(
@@ -49,26 +47,8 @@ pub(super) fn with_setup<T>(
     let platforms = platforms(&cargo)?;
     let graph = PackageGraph::from_json(metadata).map_err(|why| why.to_string())?;
     let parse = ParseContext::new(&graph);
-    let runtime = request.case_recording.as_ref().is_some_and(|recording| {
-        recording.mode == crate::contract::RustCaseMode::RetiredExecutables
-    });
-    let policy = || {
-        runtime
-            .then(|| profile::runtime_policy(folder, graph.workspace().root(), request))
-            .flatten()
-    };
-    let started = Instant::now();
-    let runtime_policy = policy();
-    let before = started.elapsed();
     let (config, version_env_vars, warning) =
         profile::load(folder, graph.workspace().root(), &parse)?;
-    let started = Instant::now();
-    let runtime_policy = runtime_policy.filter(|proof| policy().as_ref() == Some(proof));
-    let runtime_policy_spent = if runtime {
-        before + started.elapsed()
-    } else {
-        Duration::ZERO
-    };
     let profile = config
         .profile(args::PROFILE)
         .map_err(|why| why.to_string())?;
@@ -89,8 +69,6 @@ pub(super) fn with_setup<T>(
         filter: &filter,
         platforms,
         warning,
-        runtime_policy,
-        runtime_policy_spent,
     })
 }
 
@@ -125,7 +103,16 @@ pub(in crate::nextest::fork) fn discover<T>(
     });
     let (inventory, snapshots) = with_setup(folder, request, metadata, run_id, |setup| {
         let build = Build::from_messages(messages, &setup)?;
-        let snapshot = before(build.paths().into_iter().collect());
+        let paths = build
+            .artifacts
+            .iter()
+            .flat_map(|artifact| {
+                std::iter::once(&artifact.binary_path)
+                    .chain(artifact.non_test_binaries.iter().map(|(_, path)| path))
+            })
+            .map(|path| path.as_std_path().to_owned())
+            .collect::<std::collections::BTreeSet<_>>();
+        let snapshot = before(paths.into_iter().collect());
         let cases = build.list(&setup, width as usize, &managed)?;
         Ok((cases.to_summary(), snapshot))
     })?;
@@ -164,17 +151,6 @@ impl<'a> Build<'a> {
             RustTestArtifact::from_binary_list(setup.graph, binaries, &meta, &map, None)
                 .map_err(|why| why.to_string())?;
         Ok(Self { artifacts, meta })
-    }
-
-    pub(super) fn paths(&self) -> std::collections::BTreeSet<PathBuf> {
-        self.artifacts
-            .iter()
-            .flat_map(|artifact| {
-                std::iter::once(&artifact.binary_path)
-                    .chain(artifact.non_test_binaries.iter().map(|(_, path)| path))
-            })
-            .map(|path| path.as_std_path().to_owned())
-            .collect()
     }
 
     pub(super) fn list(

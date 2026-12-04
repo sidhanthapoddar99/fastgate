@@ -43,14 +43,12 @@ source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)/../common/_lib.sh"; 
 #   The paths default to the folder of the first manifest; a tag: part names its own.
 # Empty: the repo has no version yet, and the step sets none.
 VERSION_PARTS=(
-  "fastgate apps/fastgate/Cargo.toml"
+  "fastgate apps/fastgate/VERSION"
 )
 # [ADAPT] PATH_LOCKS — Cargo packages outside every part's workspace whose Cargo.lock records a
 # part's crates through path dependencies. A raised version moves them too, because a locked build
 # refuses a lock that disagrees with the crates it names.
-PATH_LOCKS=(
-  tools/parity
-)
+PATH_LOCKS=()
 
 SEMVER='[0-9]+\.[0-9]+\.[0-9]+'
 base="" write=1 show="" show_part=""
@@ -93,13 +91,28 @@ read_version() {
   case "$(basename "$1")" in
     package.json) jq -r '.version // empty' 2>/dev/null ;;
     pyproject.toml|Cargo.toml) toml_version "$(toml_tables "$1")" ;;
+    VERSION)
+      local record version
+      record=$(cat && printf '.') || return 1
+      version=${record%$'\n'.}
+      if [[ $version =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then printf '%s\n' "$version"; fi
+      ;;
     *) tr -d '[:space:]' ;;
   esac | grep -xE "$SEMVER" || true
 }
+# Replace the version file without following a substituted output path.
+write_product_version() (
+  local file=$1 version=$2 temp
+  temp=$(mktemp -- "${file}.XXXXXX") || exit 1
+  trap 'rm -f -- "$temp"' EXIT
+  printf '%s\n' "$version" > "$temp" && chmod 0644 -- "$temp" && mv -T -- "$temp" "$file"
+)
+
 # write_version <file> <from> <to> — change only the line read_version reads, then read it back.
 write_version() {
   local f=$1 from=$2 to=$3
   case "$(basename "$f")" in
+    VERSION) write_product_version "$f" "$to" || die "cannot write $f" ;;
     package.json) sed -i -E "0,/\"version\"[[:space:]]*:[[:space:]]*\"${from//./\\.}\"/s//\"version\": \"$to\"/" "$f" ;;
     pyproject.toml|Cargo.toml)
       awk -v tables="^[[]($(toml_tables "$f"))[]][[:space:]]*(#.*)?$" -v from="\"$from\"" -v to="\"$to\"" '
@@ -144,6 +157,9 @@ manifest_current() {
   local name=$1 f v current=""; shift
   for f in "$@"; do
     [[ -f $f ]] || die "VERSION_PARTS: $name names $f, which does not exist"
+    if [[ $(basename "$f") == VERSION && ( -L $f || -x $f ) ]]; then
+      die "$f must be a regular, non-executable version file"
+    fi
     v=$(read_version "$f" < "$f")
     [[ -n $v ]] || die "$f holds no x.y.z version where its kind keeps one; a version that comes from git tags is tag:<prefix>"
     [[ -z $current || $v == "$current" ]] || die "$name's manifests disagree ($current, and $v in $f); put them on one version"
@@ -221,6 +237,14 @@ for line in "${VERSION_PARTS[@]}"; do
   (( ${#paths[@]} )) || paths=("$(dirname "${files[0]}")")
   current=$(manifest_current "$name" "${files[@]}")
   before=$( { git show "$base:${files[0]}" 2>/dev/null || true; } | read_version "${files[0]}")
+  if [[ $where == apps/fastgate/VERSION && -z $before ]]; then
+    # The migration branch may predate landings that still raised Cargo's version.
+    old_manifest=apps/fastgate/Cargo.toml
+    before=$( { git show "$base:$old_manifest" 2>/dev/null || true; } | read_version "$old_manifest")
+    if [[ -n $before && $(printf '%s\n' "$current" "$before" | sort -V | tail -1) == "$before" ]]; then
+      current=$before
+    fi
+  fi
   if [[ -n $before && $current != "$before" ]]; then echo "$name $before → $current (raised on the branch)"; set_any=1; continue; fi
   [[ -n $level ]] || level=$(shipped_level "${paths[@]}")
   [[ -n $level ]] || continue

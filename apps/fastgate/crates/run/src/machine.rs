@@ -63,10 +63,6 @@ pub trait Share {
     fn hold_unit(&self) -> Option<HoldUnit> {
         None
     }
-    /// Optional, independently measured recorder budget for this target under a verified grant.
-    fn recorder_budget(&self, _target: &str) -> Option<fastgate_queue::history::RecorderBudget> {
-        None
-    }
     /// The cgroup the queue owns around the runner and all of its producer slices.
     fn slice(&self) -> Option<&std::path::Path> {
         None

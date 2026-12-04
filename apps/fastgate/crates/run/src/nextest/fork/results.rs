@@ -70,8 +70,8 @@ pub(super) fn run(
         Err(why) => return incomplete(format!("native execution did not settle: {why:?}")),
     };
     let subset_applied = subset_applied.cloned().map(|mut applied| {
-        if (exit == 0 || applied.mode() == crate::contract::RustCaseMode::RetiredExecutables)
-            && recording.is_none_or(|(collector, _)| !collector.supports_omissions(&selected))
+        if exit == 0
+            && recording.is_none_or(|(collector, _)| !collector.no_shared_writes(&selected))
         {
             applied.refuse_omissions();
         }

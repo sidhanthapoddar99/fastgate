@@ -12,21 +12,6 @@ use fastgate_walk::Roots;
 pub(crate) enum CutKind {
     Generic,
     Rust,
-    LandingRust,
-    RuntimeRust { landing: bool },
-}
-
-impl CutKind {
-    pub(super) fn is_landing(self) -> bool {
-        matches!(
-            self,
-            Self::LandingRust | Self::RuntimeRust { landing: true }
-        )
-    }
-
-    pub(super) fn checkout_bound(self) -> bool {
-        !matches!(self, Self::Generic)
-    }
 }
 
 /// Checks both the exact producer and the cases for this checkout. The producer's live
@@ -45,49 +30,6 @@ pub fn validate_rust_cut(
         checkout,
         roots,
         (TargetMark::Settled(weak), CutKind::Rust),
-        expiry,
-        workers,
-        facts,
-    )
-}
-
-/// Checks a landing's cases and producer under the stricter operational-lane policy.
-pub fn validate_landing_rust_cut(
-    store: &Store,
-    checkout: &Checkout,
-    roots: &Roots,
-    weak: Digest,
-    expiry: Expiry,
-    workers: usize,
-    facts: impl FnMut(CutUnit) -> Option<Facts>,
-) -> Result<Option<CheckedCut>> {
-    validate(
-        store,
-        checkout,
-        roots,
-        (TargetMark::Settled(weak), CutKind::LandingRust),
-        expiry,
-        workers,
-        facts,
-    )
-}
-
-/// Checks checkout-bound Rust runtime passes. Cargo and discovery must run before credit:
-/// this column carries no common producer or rebuild questions.
-pub fn validate_runtime_rust_cut(
-    store: &Store,
-    checkout: &Checkout,
-    roots: &Roots,
-    weak: Digest,
-    (expiry, landing): (Expiry, bool),
-    workers: usize,
-    facts: impl FnMut(CutUnit) -> Option<Facts>,
-) -> Result<Option<CheckedCut>> {
-    validate(
-        store,
-        checkout,
-        roots,
-        (TargetMark::Settled(weak), CutKind::RuntimeRust { landing }),
         expiry,
         workers,
         facts,

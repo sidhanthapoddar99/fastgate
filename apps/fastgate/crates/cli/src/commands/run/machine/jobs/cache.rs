@@ -61,7 +61,7 @@ pub(super) struct Pending {
     record: Option<Recording>,
     tree: Option<String>,
     tree_sample: Option<crate::commands::worktree_cache::Sampled>,
-    rust_cases: Option<fastgate_run::contract::RustCaseMode>,
+    rust_cases: bool,
     rust_cut: Option<tree::Authorization>,
     files: Option<crate::commands::run::per_file::Assignment>,
 }
@@ -90,7 +90,7 @@ impl Pending {
     }
 
     pub(super) fn records_tree(&self) -> bool {
-        self.tree.is_some() && self.rust_cases.is_none()
+        self.tree.is_some() && !self.rust_cases
     }
 
     pub(super) fn traces(&self) -> bool {
@@ -149,13 +149,8 @@ impl Pending {
                 cross_checkout_credits,
             )?;
         } else if let Some(miss) = self.tree {
-            if !driver
-                .tree
-                .verify_landing_sample(driver, target, packet, self.tree_sample)?
-            {
-                let (decision, why) = driver.tree.settle(driver, target, packet, &miss);
-                apply(driver, target, packet, decision, detailed(why))?;
-            }
+            let (decision, why) = driver.tree.settle(driver, target, packet, &miss);
+            apply(driver, target, packet, decision, detailed(why))?;
         } else if let Some(record) = self.record {
             let (decision, why) = record.finish(driver, target, packet);
             apply(driver, target, packet, decision, detailed(why))?;

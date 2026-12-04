@@ -51,7 +51,7 @@ git archive --format=tar "$commit" | tar -xf - -C "$scratch/source"
 )
 binary="$scratch/target/release/$name"
 [[ $(timeout 5s "$binary" --version) == "$name $version" ]] ||
-  fg_queue_unavailable "the built CLI version differs from the landed manifest"
+  fg_queue_unavailable "the built CLI version differs from the landed source"
 incoming=$(mktemp -d "$FG_QUEUE_STATE/pins/.stage-XXXXXXXX")
 install -m 0500 -- "$binary" "$incoming/binary"
 digest=$(sha256sum -- "$incoming/binary")

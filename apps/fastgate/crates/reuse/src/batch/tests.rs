@@ -200,7 +200,7 @@ impl Fixture {
             &self.roots,
             &units,
             8,
-            Purpose::Ordinary,
+            false,
             step,
         )
         .expect("batch")

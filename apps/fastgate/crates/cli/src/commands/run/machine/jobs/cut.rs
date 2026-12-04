@@ -1,13 +1,9 @@
 //! Combine the exact subset verdict with the coordinator's independently proved case passes.
 
 use super::{Driver, Failure, RunId, cache::tree::Authorization, fault, reports::Packet};
-use fastgate_run::{
-    CaseId,
-    contract::{CaseSubset, RustCaseMode},
-    verdict::CaseStatus,
-};
+use fastgate_run::{CaseId, contract::CaseSubset, verdict::CaseStatus};
 use serde_json::{Value, json};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 pub(super) fn reconcile(
     driver: &Driver<'_, '_, '_>,
@@ -30,20 +26,10 @@ pub(super) fn reconcile(
             "the returned Rust subset differs from the verified coverage plan",
         ));
     }
-    let cohorts = retired_cohorts(packet, applied);
-    if packet.exit == 1 {
-        let hedged =
-            driver
-                .tree
-                .refuse_hedge(driver, run, requested, &evidence.subset_cases, cohorts);
-        if hedged && driver.work.landing_reuse {
-            driver.tree.note_landing_disagreement();
-            packet.mark_landing_disagreement("a hedged Rust case failed in the verified subset")?;
-            return Ok(None);
-        }
-    }
-    let runtime = applied.mode() == RustCaseMode::RetiredExecutables;
-    if packet.exit >= 2 || (packet.exit == 1 && !runtime) {
+    if packet.exit != 0 {
+        driver
+            .tree
+            .refuse_hedge(run, requested, &evidence.subset_cases);
         return Ok(None);
     }
     if applied.needs_whole_run() {
@@ -51,25 +37,11 @@ pub(super) fn reconcile(
             "the worker could no longer verify the omitted Rust cases".into(),
         ));
     }
-    if runtime && cohorts.is_none_or(|cohorts| !requested.retired_omissions_match(applied, cohorts))
-    {
-        return Ok(Some(
-            "the retired worker could not bind the omitted cases to their executables".into(),
-        ));
-    }
     if let Err(why) = driver.tree.verify_cut(driver, run, requested, applied) {
         return Ok(Some(why));
     }
-    if packet.exit != 0 {
-        return Ok(None);
-    }
     let actual = &evidence.subset_cases;
     let omitted = omitted_passes(applied, actual).map_err(fault)?;
-    let compared = requested.compared_hedges(cohorts);
-    let hedge = actual
-        .iter()
-        .filter(|(case, _)| compared.contains(case))
-        .count();
     let doc = &mut packet.worker.document;
     add_passes(&mut doc["cases"], actual.len() as u64, omitted)?;
     add_passes(
@@ -78,37 +50,12 @@ pub(super) fn reconcile(
         omitted,
     )?;
     use std::fmt::Write;
-    doc["targets"][0]["case_reuse"] =
-        json!({ "ran": actual.len(), "credited": omitted, "hedged": hedge });
     let _ = writeln!(
         packet.worker.text,
-        "  Rust cases: {} ran, {omitted} reused, {hedge} hedged",
+        "  Rust cases: {} ran, {omitted} reused",
         actual.len()
     );
     Ok(None)
-}
-
-fn retired_cohorts<'a>(
-    packet: &'a Packet,
-    applied: &CaseSubset,
-) -> Option<&'a BTreeMap<String, [u8; 32]>> {
-    if applied.mode() != RustCaseMode::RetiredExecutables || applied.needs_whole_run() {
-        return None;
-    }
-    let retired = packet.worker.rust_cases.as_ref()?;
-    let inventory = retired.inventory.iter().collect::<BTreeSet<_>>();
-    if retired.evidence.mode != applied.mode()
-        || retired.retained.is_none()
-        || inventory.len() != retired.inventory.len()
-        || inventory.len() != applied.inventory().len()
-        || !applied
-            .inventory()
-            .iter()
-            .all(|case| inventory.contains(case))
-    {
-        return None;
-    }
-    Some(&retired.evidence.cohort_digests)
 }
 
 fn omitted_passes(

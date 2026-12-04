@@ -8,7 +8,6 @@ use clap::ArgMatches;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Reuse {
     On,
-    Landing,
     Off(&'static str),
 }
 
@@ -17,27 +16,24 @@ pub(super) enum Reuse {
 pub(super) const DELTA_GIT: &str = "reuse is off for --delta-git";
 
 impl Reuse {
-    /// A landing opts in through the checkout-locking gate supervisor.
+    /// `--no-cache`, or its alias `--rerun`, then `--delta-git`, then `CTL_MERGE=1`, turn reuse
+    /// off for every rung.
     pub(super) fn decide(args: &ArgMatches, landing: bool) -> Self {
         if args.get_flag("no-cache") {
             Self::Off(cache::BY_REQUEST)
         } else if args.contains_id("delta-git") {
             Self::Off(DELTA_GIT)
         } else if landing {
-            if args.get_flag("landing-reuse") { Self::Landing } else { Self::Off(cache::LANDING) }
+            Self::Off(cache::LANDING)
         } else {
             Self::On
         }
     }
 
-    pub(super) fn enabled(self) -> bool {
-        !matches!(self, Self::Off(_))
-    }
-
     /// Why every rung runs fresh, or `None` when the rungs may reuse.
     pub(super) fn bypass(self) -> Option<&'static str> {
         match self {
-            Self::On | Self::Landing => None,
+            Self::On => None,
             Self::Off(why) => Some(why),
         }
     }
@@ -47,7 +43,6 @@ impl Reuse {
     pub(super) fn bind(self, binding: String) -> String {
         match self {
             Self::On => binding,
-            Self::Landing => format!("{binding} with restricted landing reuse"),
             Self::Off(why) => format!("{binding} without reuse: {why}"),
         }
     }
@@ -93,7 +88,6 @@ mod tests {
     #[test]
     fn landing_turns_reuse_off_and_a_request_names_itself_first() {
         assert_eq!(decide(&[], true), Reuse::Off(cache::LANDING));
-        assert_eq!(decide(&["--delta", "HEAD", "--landing-reuse"], true), Reuse::Landing);
         assert_eq!(decide(&["--no-cache"], true), Reuse::Off(cache::BY_REQUEST));
         assert_eq!(
             decide(&["--delta-git", "HEAD~1"], true),

@@ -20,7 +20,7 @@ pub(in crate::nextest::fork) fn cohort_digests(
     deadline: Instant,
     environments: &Environments,
 ) -> BTreeMap<String, [u8; 32]> {
-    if !product.proved() {
+    if product.questions.is_none() {
         return BTreeMap::new();
     }
     let until = fastgate_observe::probe::deadline(Some(deadline));
@@ -37,15 +37,8 @@ pub(in crate::nextest::fork) fn cohort_digests(
         .filter_map(|suite| {
             let group = suite.binary_id.to_string();
             let environment = environments.groups.get(&group)?;
-            suite_digest(
-                suite,
-                &common,
-                environment,
-                environments.runtime_policy.as_ref(),
-                product,
-                &digests,
-            )
-            .map(|digest| (group, digest))
+            suite_digest(suite, &common, environment, product, &digests)
+                .map(|digest| (group, digest))
         })
         .collect()
 }
@@ -54,18 +47,12 @@ fn suite_digest(
     suite: &RustTestSuite<'_>,
     common: &[u8; 32],
     environment: &[u8; 32],
-    runtime_policy: Option<&[u8; 32]>,
     product: &Product,
     digests: &BTreeMap<&Path, &[u8; 32]>,
 ) -> Option<[u8; 32]> {
     let path = suite.binary_path.as_std_path();
     let mut hash = Sha256::new();
-    if product.mode == crate::contract::RustCaseMode::RetiredExecutables {
-        hash.update(b"Rust retired executable cohort v2\0");
-        hash.update(runtime_policy?);
-    } else {
-        hash.update(b"Rust test cohort v3\0");
-    }
+    hash.update(b"Rust test cohort v3\0");
     hash.update(common);
     hash.update(environment);
     if !product.check(path) {
@@ -91,11 +78,7 @@ fn bind_executable(
 ) -> Option<()> {
     let (placement, relative) = product.private_output(path)?;
     hash.update([placement]);
-    if product.mode == crate::contract::RustCaseMode::RetiredExecutables {
-        word(hash, path.as_os_str().as_encoded_bytes());
-    } else {
-        word(hash, relative.as_os_str().as_encoded_bytes());
-    }
+    word(hash, relative.as_os_str().as_encoded_bytes());
     hash.update(digests.get(path)?);
     Some(())
 }

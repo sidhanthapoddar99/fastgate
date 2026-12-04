@@ -109,7 +109,7 @@ test("a refused queued gate cannot cache the green ladder it ran", () => withFix
     '',
   ].join("\n"));
   const gate = (scenario: string) => outcome(spawn(fixture, [
-    join(repo, "ctl"), "gate-queue", "trial", key, "1", "256", "--", "./ctl", "gate", "--all",
+    "env", "GATE_NATIVE=0", join(repo, "ctl"), "gate-queue", "trial", key, "1", "256", "--", "./ctl", "gate", "--all",
   ], scenario, repo));
   const refused = await gate("gate-retired");
   expect(refused.code, refused.err).toBe(3);
@@ -128,7 +128,7 @@ test("a refused queued gate cannot cache the green ladder it ran", () => withFix
     "lint\ntypecheck\ntest\ncheck\nlint\ntypecheck\nlint\ntypecheck\ntest\ncheck\n",
   );
   expect(await readdir(cache)).toHaveLength(5);
-  const reuse = await outcome(spawn(fixture, [join(repo, "ctl"), "gate", "--all"], "", repo));
+  const reuse = await outcome(spawn(fixture, ["env", "GATE_NATIVE=0", join(repo, "ctl"), "gate", "--all"], "", repo));
   expect(reuse.out).toContain("already green on this tree");
 }), 20_000);
 
@@ -162,7 +162,7 @@ test_allowed_cores() { echo 0-7; }
   await writeFile(join(hooks, "test.sh"), 'echo ready > "$FG_FIXTURE/test-started"\nexit "$(cat "$FG_FIXTURE/test-code")"\n');
   await writeFile(join(hooks, "check.sh"), 'echo ready > "$FG_FIXTURE/check-started"\necho "check ran"\n');
   const gate = () => outcome(spawn(fixture, [
-    "timeout", "10s", "env", "TEST_CPUS=", "TEST_MEMORY=16G", "CTL_MERGE=1", join(repo, "ctl"),
+    "timeout", "10s", "env", "TEST_CPUS=", "TEST_MEMORY=16G", "CTL_MERGE=1", "GATE_NATIVE=0", join(repo, "ctl"),
     "gate-queue", "trial", key, "8", "16384", "--", "./ctl", "gate", "--all",
   ], "gate-green", repo));
   const receipts = join(repo, ".git", "ctl-gate-green");

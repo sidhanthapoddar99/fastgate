@@ -17,6 +17,13 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Output, Stdio};
 use std::time::{Duration, Instant};
 
+pub fn product_version() -> String {
+    std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../VERSION"))
+        .expect("the checkout product version")
+        .trim_end()
+        .to_owned()
+}
+
 pub const LIGHT_JOBS: (&str, &str) = ("FG_TEST_COLD_MEMORY_MIB", "512");
 pub const NATIVE_MEMORY: &str = "FG_TEST_NATIVE_MEMORY_MIB";
 pub const ADMISSION_TIMEOUT: &str = "FG_TEST_ADMISSION_TIMEOUT_MS";

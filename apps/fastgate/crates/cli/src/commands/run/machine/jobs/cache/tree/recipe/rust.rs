@@ -2,7 +2,6 @@
 
 use super::{Source, ambient_facts, bytes, eligible, environment, error, normalized, roots};
 use fastgate_config::{Nextest, Run, RunKind};
-use fastgate_run::contract::RustCaseMode;
 use fastgate_tree::{Digest, Facts, Recipe, Value, forbidden};
 use fastgate_walk::Roots;
 use std::{ffi::OsStr, path::PathBuf};
@@ -11,7 +10,6 @@ pub(in crate::commands::run::machine::jobs) struct Rust {
     pub recipe: Recipe,
     pub roots: Roots,
     pub cwd: PathBuf,
-    pub mode: RustCaseMode,
     pub launch_facts: [u8; 32],
 }
 
@@ -19,8 +17,10 @@ pub(in crate::commands::run::machine::jobs) fn prepare(
     source: &Source<'_, '_>,
     target: &str,
 ) -> Result<Rust, String> {
+    if std::env::var_os("CTL_MERGE").is_some_and(|value| value == "1") {
+        return Err("a landing runs Rust cases fresh".into());
+    }
     let loaded = source.work.loaded;
-    let mode = source.work.rust_case_mode;
     let run = eligible(source, target)?;
     let settings = embedded(run)?;
     let cwd = run.cwd.as_deref().unwrap_or(&loaded.root);
@@ -36,14 +36,10 @@ pub(in crate::commands::run::machine::jobs) fn prepare(
         vars.remove(OsStr::new(name));
     }
     let roots = roots(loaded, &vars)?;
-    let adapter = match mode {
-        RustCaseMode::TracedProducer => "embedded nextest 0.9.152 case certificate v2",
-        RustCaseMode::RetiredExecutables => "embedded nextest 0.9.152 runtime case certificate v1",
-    };
     let mut recipe = super::identity(
         target,
         run,
-        adapter,
+        "embedded nextest 0.9.152 case certificate v2",
         settings.threads.map(|width| width.get()),
         None,
     )?;
@@ -60,14 +56,11 @@ pub(in crate::commands::run::machine::jobs) fn prepare(
         )
         .map_err(error)?;
     settings_binding(&mut recipe, settings, &loaded.root)?;
-    // Cases can consult attributes such as their inherited resource limits without
-    // opening a file. Both recipes bind the measured launch, even without a Cargo trace.
     let launch_facts = ambient_facts(&mut recipe)?;
     Ok(Rust {
         recipe,
         roots,
         cwd: cwd.to_owned(),
-        mode,
         launch_facts,
     })
 }

@@ -2,13 +2,13 @@
 
 mod cargo;
 mod discovery;
-pub(super) mod proof;
+mod proof;
 
 use super::{native, wire};
-use crate::contract::{RustCaseMode, RustDiscoveryExec, RustRuntimeDiscovery};
+use crate::contract::RustDiscoveryExec;
 use crate::folder::Folder;
 use fastgate_observe::ordinary::InputStamp;
-use fastgate_observe::{IsolatedTrace, QuestionLog, RustCargoTraceSetup};
+use fastgate_observe::{QuestionLog, Trace};
 use fastgate_process::deadline::MonotonicDeadline;
 use fastgate_process::process::capture::{
     ByteBudget, MAX_OUTPUT, RecorderGroup, Session, expected_streaming_launch_digest,
@@ -46,53 +46,18 @@ pub(super) struct Prepared {
 }
 
 pub(super) struct Product {
-    pub(super) prepared: Option<Prepared>,
-    pub(super) mode: RustCaseMode,
+    pub(super) prepared: Prepared,
     pub(super) questions: Option<QuestionLog>,
     pub(super) started_unix_ns: i64,
     pub(super) workspace: PathBuf,
     pub(super) discovery_execs: Vec<RustDiscoveryExec>,
-    pub(super) runtime_discovery: Vec<RustRuntimeDiscovery>,
     roots: Roots,
     executables: BTreeMap<PathBuf, Witness>,
 }
 
 impl Product {
-    pub(super) fn from_retired(
-        roots: Roots,
-        executables: BTreeMap<PathBuf, Witness>,
-        workspace: PathBuf,
-        started_unix_ns: i64,
-        discovery: Vec<RustRuntimeDiscovery>,
-    ) -> Self {
-        Self {
-            prepared: None,
-            mode: RustCaseMode::RetiredExecutables,
-            questions: None,
-            started_unix_ns,
-            workspace,
-            discovery_execs: Vec::new(),
-            runtime_discovery: discovery,
-            roots,
-            executables,
-        }
-    }
-
-    pub(super) fn proved(&self) -> bool {
-        match self.mode {
-            RustCaseMode::TracedProducer => self.questions.is_some(),
-            RustCaseMode::RetiredExecutables => !self.runtime_discovery.is_empty(),
-        }
-    }
-
-    pub(super) fn all_unchanged(&self) -> bool {
-        self.executables
-            .values()
-            .all(|file| file.check(&self.roots))
-    }
-
     pub(super) fn check(&self, path: &Path) -> bool {
-        self.proved()
+        self.questions.is_some()
             && self
                 .executables
                 .get(path)
@@ -157,18 +122,11 @@ fn record_inner(
     group: &RecorderGroup,
 ) -> Result<Product, String> {
     let root = &recording.root;
-    let directory = recording
+    recording
         .directory
-        .as_ref()
-        .ok_or("the producer directory is missing")?;
-    directory.verify(root).map_err(|why| why.to_string())?;
-    let roots = Roots::new(
-        recording
-            .directory
-            .as_ref()
-            .ok_or("the producer directory is missing")?
-            .reopen_artifacts(root)?,
-    );
+        .verify(root)
+        .map_err(|why| why.to_string())?;
+    let roots = Roots::new(recording.directory.reopen_artifacts(root)?);
     let scratch = folder.claim_child(PRODUCER)?;
     let toolchain = cargo::Toolchain::select(cwd, until, Some(group))?;
     let request: wire::Request = wire::read(folder, wire::REQUEST)?;
@@ -202,13 +160,11 @@ fn record_inner(
     let proved = validate(&roots, &prepared, &observed)
         .ok_or("the fresh Cargo build did not produce a complete executable and discovery proof")?;
     Ok(Product {
-        prepared: Some(prepared),
-        mode: RustCaseMode::TracedProducer,
+        prepared,
         questions: Some(observed),
         started_unix_ns: start.unix_ns,
         workspace: claim.workspace,
         discovery_execs: proved.discovery_execs,
-        runtime_discovery: Vec::new(),
         roots,
         executables: proved.executables,
     })
@@ -246,30 +202,30 @@ fn launch(
     let outputs = [roots.target().to_owned(), roots.build().to_owned()];
     // The internal scheduler has no CLI signal dispatch between this read and the held launch.
     let expected_launch = expected_streaming_launch_digest(0).ok();
-    let home = cargo::bookkeeping_home(&cwd);
-    let expected_launch = expected_launch.filter(|_| home.is_some());
-    let mut setup = Some(RustCargoTraceSetup {
-        root,
-        cwd,
-        scratch: std::iter::once(scratch)
-            .chain(outputs.iter().cloned())
-            .collect(),
-        home,
-        program: claim.toolchain.cargo().to_owned(),
-        workspace: claim.workspace.clone(),
-        targets: outputs.into(),
-        profile: profile_directory.into(),
-        streaming: expected_launch.is_some(),
+    let cargo = cargo::bookkeeping(&cwd, claim.toolchain.cargo()).map(|bookkeeping| {
+        let bookkeeping = bookkeeping
+            .with_filesystem_paths(Some(&claim.workspace), &outputs)
+            .with_build_lock_profile(Some(profile_directory));
+        if expected_launch.is_some() {
+            bookkeeping.with_streaming_producer()
+        } else {
+            bookkeeping
+        }
     });
+    let expected_launch = expected_launch.filter(|_| cargo.is_some());
     let mut trace = None;
     let mut unix_ns = 0;
     let mut recorder = |closed| {
-        let setup = setup.take().ok_or("the Rust producer was already placed")?;
-        let recording = IsolatedTrace::rust_cargo(group, setup, closed, until)
-            .map_err(|why| why.to_string())?;
-        if expected_launch.is_some() && !recording.streaming_cargo() {
-            return Err("the producer decoder could not pin its Cargo launch proof".into());
-        }
+        let recording = Trace::narrow_with_cargo(
+            root.clone(),
+            cwd.clone(),
+            std::iter::once(scratch.clone())
+                .chain(outputs.iter().cloned())
+                .collect(),
+            cargo.clone(),
+            closed,
+        )
+        .map_err(|why| why.to_string())?;
         let prefix = recording.prefix();
         trace = Some(recording);
         unix_ns = SystemTime::now()
@@ -295,11 +251,6 @@ fn launch(
     let launch = capture.take_launch_facts().and_then(Result::ok);
     drop(capture);
     if output.code != Some(0) {
-        if let Some(trace) = trace {
-            let receipt = trace.traffic_receipt();
-            drop(trace);
-            super::traffic::producer(receipt.and_then(|receipt| receipt.read()), false);
-        }
         return Err(format!(
             "the recorded Rust producer exited {:?}: {}",
             output.code,
@@ -307,10 +258,13 @@ fn launch(
         ));
     }
     let questions = trace.and_then(|trace| {
-        let traffic = trace.traffic_receipt();
-        let result = trace.finish_cargo(output.code, until, launch.as_ref().zip(expected_launch));
-        super::traffic::producer(traffic.and_then(|receipt| receipt.read()), result.is_ok());
-        result.map_or_else(
+        match launch.as_ref().zip(expected_launch) {
+            Some((facts, expected)) => {
+                trace.finish_narrow_streaming_cargo(output.code, until, facts, expected)
+            }
+            None => trace.finish_narrow(output.code, until),
+        }
+        .map_or_else(
             |why| {
                 eprintln!("Rust producer evidence refused: {why:?}");
                 None
@@ -344,13 +298,7 @@ pub(super) fn dispatch(path: &Path) -> Result<i32, String> {
         })
         .ok_or("invalid Rust producer recorder deadline")?;
     let root = &recording.root;
-    let roots = Roots::new(
-        recording
-            .directory
-            .as_ref()
-            .ok_or("the producer directory is missing")?
-            .reopen_artifacts(root)?,
-    );
+    let roots = Roots::new(recording.directory.reopen_artifacts(root)?);
     if !roots.pristine() {
         return Err("the Rust producer did not start from empty Cargo directories".into());
     }

@@ -3,6 +3,7 @@
 use super::{Act, Kernel, Question, target};
 use crate::cargo::{Effect, NAMES, Program, can_move_directory, can_replace_entry};
 use crate::{CargoBookkeeping, CargoHomeWitness, CargoProgramCall, ColdCargoMount};
+use fastgate_process::process::capture::RecordedLaunchFacts;
 use std::collections::BTreeMap;
 use std::path::Path;
 
@@ -268,10 +269,13 @@ impl Bookkeeping {
 
     pub(super) fn verify(
         &self,
-        launch: Option<(u32, &Path)>,
+        launch: Option<&RecordedLaunchFacts>,
     ) -> Result<Option<CargoHomeWitness>, String> {
         if self.streaming_payload.is_some_and(|pid| {
-            launch.is_none_or(|(helper, image)| helper != pid || image != self.paths.helper)
+            launch.is_none_or(|facts| {
+                facts.helper_pid() != pid
+                    || facts.exact_streaming_payload() != Some(self.paths.helper.as_path())
+            })
         }) {
             return Err("the measured streaming Cargo producer exec could not be verified".into());
         }

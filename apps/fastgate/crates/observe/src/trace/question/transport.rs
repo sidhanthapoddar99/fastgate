@@ -28,7 +28,7 @@ impl<'de> Deserialize<'de> for Question {
         let call = super::table::PATH_CALLS
             .iter()
             .map(|(name, _)| *name)
-            .chain(["bind", "ioctl", "fcntl", "fcntl64"])
+            .chain(["bind", "ioctl"])
             .find(|name| *name == raw.call)
             .ok_or_else(|| D::Error::custom("the worker sent an unknown question call"))?;
         Ok(Self {
@@ -43,33 +43,5 @@ impl<'de> Deserialize<'de> for Question {
             outcome: raw.outcome,
             kernel: raw.kernel,
         })
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn an_unprojected_advisory_lock_survives_the_decoder_wire() {
-        for call in ["fcntl", "fcntl64"] {
-            let question = Question {
-                order: 12,
-                pid: 23,
-                call,
-                act: Act::Change,
-                base: Base::Descriptor("/repo/fixture".into()),
-                path: PathBuf::new(),
-                follow: Follow::Follow,
-                flags: "F_SETLK".into(),
-                outcome: Outcome::Ok,
-                kernel: None,
-            };
-            let encoded = serde_json::to_vec(&question).unwrap();
-            assert_eq!(
-                serde_json::from_slice::<Question>(&encoded).unwrap(),
-                question
-            );
-        }
     }
 }

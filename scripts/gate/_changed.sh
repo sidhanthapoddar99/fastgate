@@ -42,13 +42,6 @@ parity_path_dependencies() (
       else error("parity dependency outside the checkout") end
   '
 )
-parity_paths=$(parity_path_dependencies 2>/dev/null) || parity_paths=
-# parity_version_only <path> — share the exact byte proof with the landing version step.
-parity_version_only() (
-  cd "$CTL_ROOT" || exit
-  python3 scripts/release/_version-only.py path "$CHANGED_BASE" "$1"
-)
-
 GATE_LIST_MAX=40   # the changed paths a real run prints; --dry-run prints every one
 
 # changed_owner <path> — "<owner>|<reason>", owner ∈ everything · check · a target name
@@ -60,15 +53,10 @@ changed_owner() {
     apps/packages/*)         echo "everything|a shared package; every app that imports it"; return ;;
   esac
   case "$1" in
-    apps/fastgate/Cargo.toml|apps/fastgate/Cargo.lock|tools/parity/Cargo.lock)
-      if [[ -n $parity_paths ]] && parity_version_only "$1" 2>/dev/null; then
-        echo "fastgate|only the workspace version changed"
-      elif [[ $1 == tools/parity/Cargo.lock ]]; then
-        echo "parity|the parity lockfile"
-      else
-        echo "everything|workspace manifest or lockfile used by parity"
-      fi
-      return ;;
+    apps/fastgate/VERSION) echo "check|the runtime product version"; return ;;
+    tools/parity/Cargo.lock) echo "parity|the parity lockfile"; return ;;
+    apps/fastgate/Cargo.toml|apps/fastgate/Cargo.lock)
+      echo "everything|workspace manifest or lockfile used by parity"; return ;;
     apps/fastgate/.cargo/*)
       echo "everything|Cargo settings used by parity"; return ;;
     rust-toolchain.toml|apps/fastgate/rust-toolchain|apps/fastgate/rust-toolchain.toml|apps/fastgate/schemas/fastgate.schema.json)

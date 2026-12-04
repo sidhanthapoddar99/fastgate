@@ -1,6 +1,6 @@
 //! Look up native verdicts at one read-only cut before a checker or writer starts.
 
-use super::{ResetStamps, coverage, environment::Variables, weak_with};
+use super::{coverage, environment::Variables, weak_with};
 use crate::commands::native_check::{cache::Note, coverage::Claim, pick::Pick, shadow::record};
 use crate::commands::run::ordinary_cache::sample_rate;
 use crate::commands::worktree_cache::{Draw, Recipe as Hedge};
@@ -47,17 +47,18 @@ impl Plan {
         ctx: Ctx<'_>,
         home: &Home,
         project: &ProjectId,
-        (speculative, landing, gate_samples): (bool, bool, Option<&BTreeMap<String, Draw>>),
+        (speculative, gate_samples): (bool, Option<&BTreeMap<String, Draw>>),
+        shared: &[UnitResult],
     ) -> Self {
-        let mut plan = Self::for_groups(
+        let mut plan = Self::for_groups_with_coverage(
             loaded,
             &[(pick, jobs, ctx)],
             (home, project),
             &std::env::vars_os().collect(),
-            landing,
+            shared,
         );
         if !speculative {
-            plan.draw_samples(gate_samples, landing);
+            plan.draw_samples(gate_samples);
         }
         plan
     }
@@ -67,7 +68,16 @@ impl Plan {
         groups: &[Group<'_>],
         (home, project): (&Home, &ProjectId),
         inherited: &Variables,
-        landing: bool,
+    ) -> Self {
+        Self::for_groups_with_coverage(loaded, groups, (home, project), inherited, &[])
+    }
+
+    fn for_groups_with_coverage(
+        loaded: &Loaded,
+        groups: &[Group<'_>],
+        (home, project): (&Home, &ProjectId),
+        inherited: &Variables,
+        shared: &[UnitResult],
     ) -> Self {
         let start = Instant::now();
         let mut plan = Self {
@@ -77,7 +87,7 @@ impl Plan {
             timing: BatchTiming::default(),
             coverage_time: Duration::ZERO,
         };
-        if let Err(why) = plan.validate(loaded, groups, home, project, inherited, landing) {
+        if let Err(why) = plan.validate(loaded, groups, home, project, inherited) {
             for job in groups.iter().flat_map(|(_, jobs, _)| jobs.iter()) {
                 plan.entries
                     .insert(job.unit.name.clone(), miss(why.clone()));
@@ -86,7 +96,7 @@ impl Plan {
         plan.validate = start.elapsed();
         let coverage = Instant::now();
         for (pick, _, _) in groups {
-            plan.require_coverage(loaded, pick);
+            plan.require_coverage(loaded, pick, shared);
         }
         plan.coverage_time = coverage.elapsed();
         plan
@@ -99,7 +109,6 @@ impl Plan {
         home: &Home,
         project: &ProjectId,
         inherited: &Variables,
-        landing: bool,
     ) -> Result<(), String> {
         let Some((_, _, ctx)) = groups.first() else {
             return Ok(());
@@ -118,17 +127,12 @@ impl Plan {
         let (roots, candidates) = self.one_cut(&roots, home, project, candidates);
         let queries: Vec<_> = candidates.iter().map(Candidate::query).collect();
         let preparation = started.elapsed();
-        let validate = if landing {
-            fastgate_reuse::validate_landing_batch
-        } else {
-            validate_batch
-        };
-        let batch =
-            validate(&store, &checkout, &roots, &queries, ctx.threads).map_err(|why| why.cause)?;
+        let batch = validate_batch(&store, &checkout, &roots, &queries, ctx.threads)
+            .map_err(|why| why.cause)?;
         self.timing = batch.timing;
         self.timing.seal_and_candidates += preparation;
         for (candidate, found) in candidates.iter().zip(batch.units) {
-            self.accept(loaded, candidate, found, &store, landing);
+            self.accept(loaded, candidate, found);
         }
         Ok(())
     }
@@ -188,14 +192,7 @@ impl Plan {
         candidates
     }
 
-    fn accept(
-        &mut self,
-        loaded: &Loaded,
-        candidate: &Candidate<'_>,
-        found: Lookup,
-        store: &Store,
-        landing: bool,
-    ) {
+    fn accept(&mut self, loaded: &Loaded, candidate: &Candidate<'_>, found: Lookup) {
         let unit = candidate.job.unit;
         let full = candidate.required.is_some();
         if full
@@ -211,9 +208,6 @@ impl Plan {
                 if let Some(Err(why)) = candidate.cargo.as_ref().map(record::CargoCut::recheck) =>
             {
                 miss(why.to_string())
-            }
-            Lookup::Hit(_) if landing && let Err(why) = candidate.resets.confirm(store) => {
-                miss(why)
             }
             Lookup::Hit(proof) => {
                 let rung = loaded.compiled.model().targets[&unit.name].rung;
@@ -244,20 +238,19 @@ impl Plan {
         self.entries.insert(unit.name.clone(), choice);
     }
 
-    fn require_coverage(&mut self, loaded: &Loaded, pick: &Pick) {
+    fn require_coverage(&mut self, loaded: &Loaded, pick: &Pick, shared: &[UnitResult]) {
         if pick.gate_sources.is_empty() || !self.all_hit() {
             return;
         }
         let claims: Vec<_> = self
             .entries
             .values()
-            .filter_map(|choice| {
-                let Choice::Hit(hit) = choice else {
-                    return None;
-                };
-                let rung = loaded.compiled.model().targets[hit.result.name()].rung;
-                Some(Claim::of(rung, &hit.result))
+            .filter_map(|choice| match choice {
+                Choice::Hit(hit) => Some(&hit.result),
+                Choice::Fresh { .. } => None,
             })
+            .chain(shared)
+            .map(|result| Claim::of(loaded.compiled.model().targets[result.name()].rung, result))
             .collect();
         if crate::commands::native_check::coverage::rule_for(pick, &claims).is_some() {
             for entry in self.entries.values_mut() {
@@ -266,7 +259,7 @@ impl Plan {
         }
     }
 
-    fn draw_samples(&mut self, gate_samples: Option<&BTreeMap<String, Draw>>, landing: bool) {
+    fn draw_samples(&mut self, gate_samples: Option<&BTreeMap<String, Draw>>) {
         let rate = sample_rate();
         for (target, entry) in &mut self.entries {
             if let Choice::Hit(hit) = entry {
@@ -279,11 +272,7 @@ impl Plan {
                 }
                 match rate.and_then(|rate| {
                     hit.hedge
-                        .draw(if landing {
-                            hit.hedge.landing_floor(rate)
-                        } else {
-                            rate
-                        })
+                        .draw(rate)
                         .map(|draw| draw.selected)
                         .map_err(|_| "the sample draw could not be read")
                 }) {
@@ -317,6 +306,19 @@ impl Plan {
                 _ => None,
             })
             .collect()
+    }
+
+    pub(in super::super) fn same_coverage(&self, left: &str, right: &str) -> bool {
+        let (Some(Choice::Hit(left)), Some(Choice::Hit(right))) =
+            (self.entries.get(left), self.entries.get(right))
+        else {
+            return false;
+        };
+        left.proof.record == right.proof.record
+            && left.hedge.generation == right.hedge.generation
+            && left.hedge.cross_key == right.hedge.cross_key
+            && left.hedge.elevated == right.hedge.elevated
+            && left.result.covered_paths() == right.result.covered_paths()
     }
 
     pub(in super::super) fn cross_checkout_credits(&self) -> usize {
@@ -393,7 +395,6 @@ fn note(job: &Job<'_>, decision: Decision, lane: String, why: String, validate: 
 struct Candidate<'a> {
     job: &'a Job<'a>,
     weak: Digest,
-    resets: ResetStamps,
     facts: Facts,
     required: Option<Vec<String>>,
     portable_cargo: bool,
@@ -414,7 +415,6 @@ impl<'a> Candidate<'a> {
         let mut candidates = vec![Self {
             job,
             weak: exact.weak,
-            resets: exact.resets,
             facts: facts.clone(),
             required: None,
             portable_cargo: exact.portable_cargo,
@@ -430,7 +430,6 @@ impl<'a> Candidate<'a> {
                 candidates.push(Self {
                     job,
                     weak: recipe.weak,
-                    resets: recipe.resets,
                     facts,
                     required: Some(exact.operands),
                     portable_cargo: recipe.portable_cargo,

@@ -15,7 +15,6 @@ fn changed_host_content_or_errno_fails_the_confirmation_pass() {
     let observation = Observation {
         presence: Presence::HostPseudo(first),
         mount_strict: false,
-        revision: None,
         details: Details::default(),
     };
     assert!(observation.confirm_host_value(first).is_ok());

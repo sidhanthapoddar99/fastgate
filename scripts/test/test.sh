@@ -35,7 +35,7 @@ Options
   -h, --help      show this help
 
 The TESTING section of .env sets the cores, compiler jobs, memory budget and db test workers.
-GATE_NATIVE=1 uses the native gate's test lane for ctl test fastgate with a capable verified pin.
+A capable verified pin runs the native test lane. GATE_NATIVE=0 selects the CTL worker.
 TEST_RESULTS_CACHE=1 opts branch tests into the pinned Cargo results cache on the compatibility route.
 A value in the shell wins over .env. ctl gate --help lists the resource settings."; }
 
@@ -57,18 +57,29 @@ for row in ${GATE_SELECTED[@]+"${GATE_SELECTED[@]}"}; do
   worker_rows=$(( worker_rows + 1 ))
 done
 test_settings_prepare
-if [[ ${names[*]} == fastgate && -f $CTL_ROOT/fastgate.toml ]]; then
+if [[ -f $CTL_ROOT/fastgate.toml ]]; then
   source "$CTL_ROOT/scripts/gate/_queue-mode.sh"
   source "$CTL_ROOT/scripts/gate/_queue-legacy.sh"
   source "$CTL_ROOT/scripts/gate/_queue-lock.sh"
   source "$CTL_ROOT/scripts/gate/_lock.sh"
   source "$CTL_ROOT/scripts/gate/_queue-native.sh"
-  if [[ -z ${TEST_BUILD_JOBS:-} ]]; then
+  if fg_gate_native_requested &&
+     [[ -z ${TEST_BUILD_JOBS:-}${FG_CTL_QUEUE_SESSION:-}${FG_CTL_LEGACY:-}${GATE_LID:-} ]]; then
     native_rc=125
-    read -r name dir ecosystem <<< "${GATE_SELECTED[0]}"
-    if [[ ${GATE_NATIVE:-0} != 1 ]] || contract=$(fg_gate_native_contract "$name" "$dir" "$ecosystem"); then
+    native_args=() native_contracts=() native_capable=1
+    if (( ${#names[@]} == 0 )); then native_args+=(--test-all); fi
+    for row in "${GATE_SELECTED[@]}"; do
+      read -r name dir ecosystem <<< "$row"
+      if ! contract=$(fg_gate_native_contract "$name" "$dir" "$ecosystem"); then
+        native_capable=0
+        break
+      fi
+      if (( ${#names[@]} != 0 )); then native_args+=(--test-target "$name"); fi
+      native_contracts+=(--require-test-target "$contract")
+    done
+    if (( native_capable )); then
       native_rc=0
-      fg_gate_native_ladder --test-target fastgate --require-test-target "${contract:-}" || native_rc=$?
+      fg_gate_native_ladder "${native_args[@]}" "${native_contracts[@]}" || native_rc=$?
     fi
     (( native_rc == 125 )) || exit "$native_rc"
   fi

@@ -19,20 +19,6 @@ pub(super) struct Packet {
 }
 
 impl Packet {
-    pub(super) fn mark_landing_disagreement(&mut self, why: impl Into<String>) -> Result<(), Failure> {
-        self.exit = 1;
-        self.worker.document["ok"] = false.into();
-        self.worker.document["exit_code"] = 1.into();
-        self.worker.document["targets"][0]["status"] = "failed".into();
-        self.timing = None;
-        let diagnostic = Diagnostic::error(&fastgate_diag::codes::run::HEDGE_DISAGREED, why.into());
-        append_warnings(&mut self.worker.document, &mut self.worker.diagnostics, vec![diagnostic])
-    }
-
-    pub(super) fn landing_disagreement(&self) -> bool {
-        crate::commands::gate::reported_hedge_failure(&self.worker.document)
-    }
-
     pub(super) fn read(
         report: File,
         (run, target): (&RunId, &str),
@@ -70,22 +56,10 @@ impl Packet {
                 "the leaf cannot certify a pass for {target}"
             )));
         }
-        use fastgate_run::contract::RustCaseMode;
-        let runtime_subset = worker
-            .evidence
-            .as_ref()
-            .and_then(|evidence| evidence.applied_subset.as_ref())
-            .is_some_and(|subset| subset.mode() == RustCaseMode::RetiredExecutables);
         worker.rust_cases = worker
             .rust_cases
             .take()
-            .filter(|recorded| {
-                expected
-                    && (exit == 0
-                        || (exit == 1
-                            && runtime_subset
-                            && recorded.evidence.mode == RustCaseMode::RetiredExecutables))
-            })
+            .filter(|_| expected && exit == 0)
             .and_then(|recorded| recorded.bind_retired(root?, run.as_str(), target));
         if !expected && let Some(evidence) = worker.evidence.as_mut() {
             evidence.applied_subset = None;
@@ -437,7 +411,7 @@ impl<'a> Reports<'a> {
             None if !self.unsettled.is_empty() => 3,
             None => 0,
         };
-        let observed_exit = self
+        let exit = self
             .packets
             .iter()
             .map(|packet| packet.exit)
@@ -445,7 +419,6 @@ impl<'a> Reports<'a> {
             .unwrap_or(0)
             .max(floor)
             .max(fastgate_diag::exit_code(&warnings));
-        let exit = if self.packets.iter().any(Packet::landing_disagreement) { 1 } else { observed_exit };
         let mut doc = self.document(dir, steps)?;
         if let Some(publication) = publication {
             doc["publication"] = publication;

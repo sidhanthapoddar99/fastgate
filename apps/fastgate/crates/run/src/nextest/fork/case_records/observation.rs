@@ -15,8 +15,7 @@ pub(in crate::nextest::fork) fn fixture(
     #[derive(Serialize)]
     struct Fixture<'a> {
         started_unix_ns: i64,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        producer: Option<Observation>,
+        producer: Observation,
         executables: &'a [InputStamp],
         cases: Vec<Case<'a>>,
     }
@@ -32,7 +31,7 @@ pub(in crate::nextest::fork) fn fixture(
 
     Fixture {
         started_unix_ns: evidence.started_unix_ns,
-        producer: evidence.producer.as_ref().map(Observation::from_log),
+        producer: Observation::from_log(&evidence.producer),
         executables: &evidence.executables,
         cases: evidence
             .cases

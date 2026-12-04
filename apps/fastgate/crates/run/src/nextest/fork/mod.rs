@@ -9,7 +9,6 @@ mod profile;
 mod results;
 mod subset;
 mod supervise;
-mod traffic;
 mod wire;
 
 use super::capacity::Plan;
@@ -146,10 +145,7 @@ fn read_case_evidence(
         return None;
     };
     let selected: std::collections::BTreeSet<_> = cases.iter().collect();
-    if selected.len() != cases.len()
-        || evidence.started_unix_ns <= 0
-        || evidence.mode != ctx.launcher.rust_case_mode()
-    {
+    if selected.len() != cases.len() || evidence.started_unix_ns <= 0 {
         return None;
     }
     let passed: std::collections::BTreeSet<_> = rows

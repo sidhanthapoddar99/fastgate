@@ -203,9 +203,6 @@ pub(super) fn eligible_settings<'a>(
     target: &str,
     trace: bool,
 ) -> Result<&'a Run, String> {
-    if let Some(why) = loaded.fresh_test_reason(target) {
-        return Err(why.into());
-    }
     let run = loaded
         .config
         .runs

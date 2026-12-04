@@ -2,7 +2,6 @@
 
 mod access;
 mod devices;
-mod revision;
 
 use access::AccessProof;
 use devices::{access_queries, character_device, special, terminal_device, verify_device};
@@ -98,7 +97,6 @@ impl Presence {
 pub(in crate::batch) struct Observation {
     presence: Presence,
     mount_strict: bool,
-    revision: Option<Digest>,
     details: Details,
 }
 
@@ -127,7 +125,6 @@ struct FileData {
 pub(super) struct ReadContext<'a> {
     pub(super) sampled: Coarse,
     pub(super) memo: &'a Memo,
-    pub(super) runtime_revisions: bool,
 }
 
 impl Observation {
@@ -147,7 +144,6 @@ impl Observation {
             ReadContext {
                 sampled,
                 memo: &Memo::new(),
-                runtime_revisions: false,
             },
         )
     }
@@ -178,14 +174,9 @@ impl Observation {
             details.access_queries = access_queries(root, path, ask, &stamp)?;
         }
         let mount_strict = root.file_system().operational_reason().is_none();
-        let revision = read
-            .runtime_revisions
-            .then(|| revision::read(root, path, ask, stat, read.sampled))
-            .flatten();
         Ok(Self {
             presence,
             mount_strict,
-            revision,
             details,
         })
     }
@@ -194,7 +185,6 @@ impl Observation {
         Ok(Self {
             presence: Presence::HostPseudo(host_pseudo(path, ask)?),
             mount_strict: false,
-            revision: None,
             details: Details::default(),
         })
     }
@@ -209,7 +199,6 @@ impl Observation {
                 ReadContext {
                     sampled,
                     memo: &Memo::new(),
-                    runtime_revisions: false,
                 },
             )
             .ok()
@@ -236,9 +225,6 @@ impl Observation {
         ask: Ask,
         stat: Stat,
     ) -> Result<(), Failure> {
-        self.revision = self.revision.filter(|first| {
-            revision::read(root, path, ask, stat, Coarse::now()).as_ref() == Some(first)
-        });
         if let Some(first) = self.details.anchor
             && root.directory_anchor(path, &stat?, ask.contains(Ask::ENTER))? != first
         {
@@ -333,11 +319,6 @@ impl Observation {
                 .answer(ask),
             Presence::LeaseAncestor(_) => Err(Failure::MissingDetail),
         }
-    }
-
-    /// A revision confirmed by both live observations for a runtime pass.
-    pub(in crate::batch) fn revision(&self) -> Option<Digest> {
-        self.revision
     }
 
     /// The entire stamp is available only when confirmation compared it in full. Device and

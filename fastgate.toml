@@ -95,5 +95,5 @@ paths = ["rust-toolchain.toml", "apps/fastgate/.cargo/**", "apps/fastgate/Cargo.
 owner = "parity-inputs"
 
 [[rule]]
-paths = ["**/*.md", "LICENSE-*"]
+paths = ["**/*.md", "LICENSE-*", "apps/fastgate/VERSION"]
 ignore = true

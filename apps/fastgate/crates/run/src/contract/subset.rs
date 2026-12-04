@@ -1,17 +1,14 @@
 //! The exact inventory and executable identities behind an internal Rust case selection.
 
-use crate::{CaseId, contract::RustCaseMode};
+use crate::CaseId;
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 /// A known complete target inventory partitioned into cases to run and cases to credit.
 /// An all-hit target has no execution job.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(try_from = "Selection")]
 pub struct CaseSubset {
-    mode: RustCaseMode,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    hedge: Option<Hedge>,
     inventory: Vec<CaseId>,
     run: Vec<CaseId>,
     executables: BTreeMap<String, [u8; 32]>,
@@ -21,10 +18,6 @@ pub struct CaseSubset {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Selection {
-    #[serde(default)]
-    mode: RustCaseMode,
-    #[serde(default)]
-    hedge: Option<Hedge>,
     inventory: Vec<CaseId>,
     run: Vec<CaseId>,
     #[serde(default)]
@@ -33,26 +26,13 @@ struct Selection {
     check_after_failed: bool,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Hedge {
-    random_order: Vec<CaseId>,
-    oldest_order: Vec<CaseId>,
-    cohorts: BTreeMap<String, [u8; 32]>,
-}
-
 impl TryFrom<Selection> for CaseSubset {
     type Error = &'static str;
 
     fn try_from(value: Selection) -> Result<Self, Self::Error> {
         let mut subset =
             Self::new(value.inventory, value.run)?.bind_executables(value.executables)?;
-        subset.mode = value.mode;
         subset.check_after_failed = value.check_after_failed;
-        if let Some(hedge) = value.hedge {
-            subset =
-                subset.with_runtime_hedge(hedge.random_order, hedge.oldest_order, hedge.cohorts)?;
-        }
         Ok(subset)
     }
 }
@@ -68,8 +48,6 @@ impl CaseSubset {
             return Err("a runnable case is outside the target inventory");
         }
         Ok(Self {
-            mode: RustCaseMode::default(),
-            hedge: None,
             inventory,
             run,
             executables: BTreeMap::new(),
@@ -103,66 +81,6 @@ impl CaseSubset {
         Ok(self)
     }
 
-    pub fn with_mode(mut self, mode: RustCaseMode) -> Self {
-        self.mode = mode;
-        self
-    }
-
-    pub fn mode(&self) -> RustCaseMode {
-        self.mode
-    }
-
-    /// Carry the coordinator's random order and pass-age order through live cohort selection.
-    pub fn with_runtime_hedge(
-        mut self,
-        random_order: Vec<CaseId>,
-        oldest_order: Vec<CaseId>,
-        cohorts: BTreeMap<String, [u8; 32]>,
-    ) -> Result<Self, &'static str> {
-        if self.mode != RustCaseMode::RetiredExecutables
-            || !Hedge::valid(&random_order, &oldest_order, &cohorts, &self)
-        {
-            return Err("the runtime hedge must bind one exact ordering of the cached cases");
-        }
-        self.hedge = Some(Hedge {
-            random_order,
-            oldest_order,
-            cohorts,
-        });
-        Ok(self)
-    }
-
-    /// Compute the hedge on cases whose exact recorded executable cohort still matches.
-    pub fn required_runtime_hedges(
-        &self,
-        current: &BTreeMap<String, [u8; 32]>,
-    ) -> Option<Vec<CaseId>> {
-        if self.mode != RustCaseMode::RetiredExecutables {
-            return None;
-        }
-        let hedge = self.hedge.as_ref()?;
-        let matches = |id: &&CaseId| {
-            id.group().is_some_and(|group| {
-                current
-                    .get(group)
-                    .is_some_and(|digest| hedge.cohorts.get(group) == Some(digest))
-            })
-        };
-        let mut eligible = hedge
-            .random_order
-            .iter()
-            .filter(matches)
-            .collect::<Vec<_>>();
-        eligible.truncate(eligible.len().div_ceil(100));
-        if let Some(oldest) = hedge.oldest_order.iter().find(matches)
-            && !eligible.contains(&oldest)
-        {
-            eligible.push(oldest);
-        }
-        eligible.sort_unstable();
-        Some(eligible.into_iter().cloned().collect())
-    }
-
     pub fn inventory(&self) -> &[CaseId] {
         &self.inventory
     }
@@ -192,9 +110,6 @@ impl CaseSubset {
     /// must run. Every omission still needs its original binding.
     pub fn permits(&self, applied: &Self) -> bool {
         !self.check_after_failed
-            && self.mode == applied.mode
-            && (self.mode != RustCaseMode::RetiredExecutables
-                || self.inventory == applied.inventory)
             && self
                 .inventory
                 .iter()
@@ -218,40 +133,6 @@ impl CaseSubset {
         let mut cases: Vec<_> = cases.iter().collect();
         cases.sort_unstable();
         cases.into_iter().eq(self.run.iter())
-    }
-}
-
-impl Hedge {
-    fn valid(
-        random: &[CaseId],
-        oldest: &[CaseId],
-        cohorts: &BTreeMap<String, [u8; 32]>,
-        subset: &CaseSubset,
-    ) -> bool {
-        let candidates: BTreeSet<_> = random.iter().collect();
-        let by_age: BTreeSet<_> = oldest.iter().collect();
-        let groups: BTreeSet<_> = random.iter().map(CaseId::group).collect();
-        !candidates.is_empty()
-            && candidates.len() == random.len()
-            && by_age.len() == oldest.len()
-            && candidates == by_age
-            && random
-                .iter()
-                .all(|id| subset.inventory.binary_search(id).is_ok())
-            && subset
-                .inventory
-                .iter()
-                .filter(|id| !subset.runs(id))
-                .all(|id| candidates.contains(id))
-            && groups.len() == cohorts.len()
-            && !groups.contains(&None)
-            && cohorts
-                .keys()
-                .all(|name| groups.contains(&Some(name.as_str())))
-            && subset
-                .executables
-                .iter()
-                .all(|(name, digest)| cohorts.get(name) == Some(digest))
     }
 }
 

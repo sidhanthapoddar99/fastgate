@@ -12,36 +12,22 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Component, Path, PathBuf};
 use std::time::Instant;
 
-pub(in crate::nextest::fork) struct Roots {
-    target: ArtifactRoot,
-    build: ArtifactRoot,
+pub(super) struct Roots {
+    target: Folder,
+    build: Folder,
 }
 
 impl Roots {
     pub(super) fn new([target, build]: [Folder; 2]) -> Self {
-        Self {
-            target: ArtifactRoot::from_folder(target),
-            build: ArtifactRoot::from_folder(build),
-        }
+        Self { target, build }
     }
 
-    pub(in crate::nextest::fork) fn retired(
-        root: &Path,
-        target: &Path,
-        build: &Path,
-    ) -> Option<Self> {
-        Some(Self {
-            target: ArtifactRoot::checkout(root, target)?,
-            build: ArtifactRoot::checkout(root, build)?,
-        })
+    pub(super) fn target(&self) -> &Path {
+        self.target.path()
     }
 
-    pub(in crate::nextest::fork) fn target(&self) -> &Path {
-        self.target.path.as_path()
-    }
-
-    pub(in crate::nextest::fork) fn build(&self) -> &Path {
-        self.build.path.as_path()
+    pub(super) fn build(&self) -> &Path {
+        self.build.path()
     }
 
     pub(super) fn pristine(&self) -> bool {
@@ -56,89 +42,23 @@ impl Roots {
             .is_ok_and(plain)
     }
 
-    fn identity(&self, executable: &Path) -> Option<ExecutableIdentity> {
+    fn identity(&self, executable: &Path) -> Option<Identity> {
         for root in [&self.target, &self.build] {
-            let Ok(relative) = executable.strip_prefix(root.path.as_path()) else {
+            let Ok(relative) = executable.strip_prefix(root.path()) else {
                 continue;
             };
             if !plain(relative) || relative.as_os_str().is_empty() {
                 return None;
             }
             let flags = OFlags::PATH | OFlags::CLOEXEC | OFlags::NOFOLLOW;
-            let (dir, ancestors) = root.open_for_check(flags)?;
+            let dir = fs::open(root.path(), flags | OFlags::DIRECTORY, Mode::empty()).ok()?;
             let stat = fs::fstat(&dir).ok()?;
-            if (stat.st_dev, stat.st_ino) != root.identity {
+            if (stat.st_dev, stat.st_ino) != root.identity() {
                 return None;
             }
-            return pinned_executable(dir, relative, flags, ancestors);
+            return pinned_executable(dir, relative, flags);
         }
         None
-    }
-}
-
-struct ArtifactRoot {
-    path: PathBuf,
-    identity: (u64, u64),
-    checkout: Option<PathBuf>,
-}
-
-impl ArtifactRoot {
-    fn from_folder(folder: Folder) -> Self {
-        Self {
-            path: folder.path().to_owned(),
-            identity: folder.identity(),
-            checkout: None,
-        }
-    }
-
-    fn checkout(root: &Path, path: &Path) -> Option<Self> {
-        let relative = path.strip_prefix(root).ok()?;
-        if !path.is_absolute()
-            || !plain(relative)
-            || relative.as_os_str().is_empty()
-            || fastgate_observe::forbidden(path)
-        {
-            return None;
-        }
-        let dir = Self::open(path)?;
-        let stat = fs::fstat(dir).ok()?;
-        Some(Self {
-            path: path.to_owned(),
-            identity: (stat.st_dev, stat.st_ino),
-            checkout: Some(root.to_owned()),
-        })
-    }
-
-    fn open_for_check(&self, flags: OFlags) -> Option<(OwnedFd, Option<Vec<DirectoryRevision>>)> {
-        let Some(checkout) = &self.checkout else {
-            let dir = fs::open(&self.path, flags | OFlags::DIRECTORY, Mode::empty()).ok()?;
-            return Some((dir, None));
-        };
-        let mut ancestors = Vec::new();
-        let mut dir = Self::open(checkout)?;
-        let first = DirectoryRevision::read(&dir)?;
-        let mount = first.mount;
-        ancestors.push(first);
-        for name in self.path.strip_prefix(checkout).ok()? {
-            dir = fs::openat(&dir, name, flags | OFlags::DIRECTORY, Mode::empty()).ok()?;
-            let revision = DirectoryRevision::read(&dir)?;
-            if revision.mount != mount {
-                return None;
-            }
-            ancestors.push(revision);
-        }
-        Some((dir, Some(ancestors)))
-    }
-
-    fn open(path: &Path) -> Option<OwnedFd> {
-        fs::openat2(
-            fs::CWD,
-            path,
-            OFlags::PATH | OFlags::NOFOLLOW | OFlags::DIRECTORY | OFlags::CLOEXEC,
-            Mode::empty(),
-            fs::ResolveFlags::NO_SYMLINKS,
-        )
-        .ok()
     }
 }
 
@@ -146,12 +66,7 @@ const MOUNT_ID: StatxFlags = StatxFlags::from_bits_retain(libc::STATX_MNT_ID_UNI
 
 /// Walk one component per descriptor-relative open. The recorder can replay these
 /// opens while links and mount crossings remain disallowed.
-fn pinned_executable(
-    mut directory: OwnedFd,
-    relative: &Path,
-    flags: OFlags,
-    mut ancestors: Option<Vec<DirectoryRevision>>,
-) -> Option<ExecutableIdentity> {
+fn pinned_executable(mut directory: OwnedFd, relative: &Path, flags: OFlags) -> Option<Identity> {
     let mount = fs::statx(&directory, "", AtFlags::EMPTY_PATH, MOUNT_ID).ok()?;
     if mount.stx_mask & MOUNT_ID.bits() == 0 {
         return None;
@@ -160,58 +75,15 @@ fn pinned_executable(
     while let Some(name) = names.next() {
         if names.peek().is_none() {
             let fd = fs::openat(&directory, name, flags, Mode::empty()).ok()?;
-            let file = Identity::from_fd(fd).filter(|file| file.mount == mount.stx_mnt_id)?;
-            return Some(ExecutableIdentity { file, ancestors });
+            return Identity::from_fd(fd).filter(|file| file.mount == mount.stx_mnt_id);
         }
         directory = fs::openat(&directory, name, flags | OFlags::DIRECTORY, Mode::empty()).ok()?;
-        let found = if let Some(revisions) = &mut ancestors {
-            let revision = DirectoryRevision::read(&directory)?;
-            let mount = revision.mount;
-            revisions.push(revision);
-            mount
-        } else {
-            let stat = fs::statx(&directory, "", AtFlags::EMPTY_PATH, MOUNT_ID).ok()?;
-            if stat.stx_mask & MOUNT_ID.bits() == 0 {
-                return None;
-            }
-            stat.stx_mnt_id
-        };
-        if found != mount.stx_mnt_id {
+        let stat = fs::statx(&directory, "", AtFlags::EMPTY_PATH, MOUNT_ID).ok()?;
+        if stat.stx_mask & MOUNT_ID.bits() == 0 || stat.stx_mnt_id != mount.stx_mnt_id {
             return None;
         }
     }
     None
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-struct ExecutableIdentity {
-    #[serde(flatten)]
-    file: Identity,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    ancestors: Option<Vec<DirectoryRevision>>,
-}
-
-/// A substituted directory may leave the final file's ctime unchanged after restoration.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-struct DirectoryRevision {
-    mount: u64,
-    inode: u64,
-    changed: (i64, u32),
-}
-
-impl DirectoryRevision {
-    fn read(fd: &OwnedFd) -> Option<Self> {
-        let kinds = StatxFlags::INO | StatxFlags::CTIME | MOUNT_ID;
-        let stat = fs::statx(fd, "", AtFlags::EMPTY_PATH, kinds).ok()?;
-        if stat.stx_mask & kinds.bits() != kinds.bits() {
-            return None;
-        }
-        Some(Self {
-            mount: stat.stx_mnt_id,
-            inode: stat.stx_ino,
-            changed: (stat.stx_ctime.tv_sec, stat.stx_ctime.tv_nsec),
-        })
-    }
 }
 
 fn plain(path: &Path) -> bool {
@@ -258,13 +130,13 @@ impl Identity {
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
-pub(in crate::nextest::fork) struct Witness {
+pub(super) struct Witness {
     stamp: InputStamp,
-    identity: ExecutableIdentity,
+    identity: Identity,
 }
 
 impl Witness {
-    pub(in crate::nextest::fork) fn snapshot(
+    pub(super) fn snapshot(
         root: &Path,
         roots: &Roots,
         executable: PathBuf,
@@ -277,15 +149,15 @@ impl Witness {
         witness.check(roots).then_some(witness)
     }
 
-    pub(in crate::nextest::fork) fn path(&self) -> &Path {
+    pub(super) fn path(&self) -> &Path {
         self.stamp.key().0
     }
 
-    pub(in crate::nextest::fork) fn stamp(&self) -> InputStamp {
+    pub(super) fn stamp(&self) -> InputStamp {
         self.stamp.clone()
     }
 
-    pub(in crate::nextest::fork) fn check(&self, roots: &Roots) -> bool {
+    pub(super) fn check(&self, roots: &Roots) -> bool {
         roots.identity(self.path()).as_ref() == Some(&self.identity)
     }
 }

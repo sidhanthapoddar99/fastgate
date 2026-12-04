@@ -5,6 +5,7 @@ use fastgate_diag::Diagnostic;
 use fastgate_home::{Home, ProjectId, Store};
 use fastgate_lint::{Job, UnitResult};
 use std::cmp::Reverse;
+use std::collections::BTreeSet;
 use std::time::Duration;
 
 pub(in super::super) struct Scheduled {
@@ -13,6 +14,7 @@ pub(in super::super) struct Scheduled {
     pub warnings: Vec<Diagnostic>,
     pub fifo: FifoProof,
     pub fresh_work: bool,
+    pub fresh: BTreeSet<String>,
 }
 
 pub(in super::super) fn run(
@@ -35,7 +37,7 @@ pub(in super::super) fn run(
     let mut outcomes = vec![None; jobs.len()];
     let mut timings = Vec::new();
     let mut fifo = FifoProof::Clear;
-    let mut fresh_units = 0;
+    let mut fresh_units = BTreeSet::new();
     for index in order(&history) {
         let job = &jobs[index];
         let (result, fresh, proof) = check(job);
@@ -44,7 +46,7 @@ pub(in super::super) fn run(
             && let Some(unit) = &result
             && unit.status() != fastgate_lint::Status::NotRun
         {
-            fresh_units += 1;
+            fresh_units.insert(job.unit.name.clone());
             timings.push((jobs[index].unit.name.as_str(), unit.millis));
         }
         outcomes[index] = result;
@@ -70,7 +72,8 @@ pub(in super::super) fn run(
         skipped,
         warnings,
         fifo,
-        fresh_work: !jobs.is_empty() && fresh_units == jobs.len(),
+        fresh_work: !jobs.is_empty() && fresh_units.len() == jobs.len(),
+        fresh: fresh_units,
     }
 }
 

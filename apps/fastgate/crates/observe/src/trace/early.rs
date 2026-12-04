@@ -33,14 +33,6 @@ impl Events {
             .map(|(position, (pid, event))| (position, pid, event))
     }
 
-    /// Numeric context for a refusal. The held syscall text is never printed.
-    pub(super) fn first_missing(&self) -> Option<(u32, usize)> {
-        self.held
-            .iter()
-            .filter_map(|(&pid, events)| events.first().map(|(at, _)| (pid, *at)))
-            .min_by_key(|&(_, at)| at)
-    }
-
     pub(super) fn is_empty(&self) -> bool {
         self.held.is_empty() && self.ready.is_empty()
     }

@@ -212,7 +212,9 @@ impl Execution<'_> {
         let env = |key: &str| environment.get(std::ffi::OsStr::new(key)).cloned();
         let mut inputs = Inputs::default();
         inputs.field(self.cwd);
-        inputs.field(env!("CARGO_PKG_VERSION"));
+        let version = crate::version::read()
+            .ok_or_else(|| io::Error::other("could not identify the warm server product version"))?;
+        inputs.field(version);
         inputs.field("warm-credit-v1");
         inputs.field(self.width.to_string());
         inputs.field(self.timeout.as_nanos().to_string());

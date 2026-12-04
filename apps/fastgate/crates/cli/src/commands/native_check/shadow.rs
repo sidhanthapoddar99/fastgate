@@ -8,7 +8,6 @@ mod sample;
 use super::{Kind, cache, fifo::FifoProof, pick::Pick, tree::lookup, worker::schedule};
 use crate::frame::spec::Failure;
 use fastgate_config::{Loaded, global::CacheTree};
-use fastgate_diag::Diagnostic;
 use fastgate_home::{Area, Home, ProjectId};
 use fastgate_lint::{
     Control, Ctx, Job, Recording, Tool, UnitRecord, UnitResult, run::clippy_target_dir,
@@ -34,7 +33,6 @@ pub(super) struct Scope<'a> {
     pub project: &'a ProjectId,
     pub lease: &'a Lease,
     pub tree: bool,
-    pub landing: bool,
 }
 
 #[derive(Serialize)]
@@ -94,37 +92,27 @@ pub(super) fn schedule(
         }
         match &mut writer {
             Some(writer) => {
-                let (result, proof, _) = shadow.credit(writer, job, ctx, None);
+                let (result, proof) = shadow.credit(writer, job, ctx, None);
                 (result, true, proof)
             }
             None => shadow.observe(job, ctx, cache, unavailable),
         }
     });
-    let checked = if writer.is_some() || !unrecorded.is_empty() || !speculative_origins.is_empty() {
-        confirm(results.fifo)
-    } else {
-        Ok(None)
-    };
-    let refusal = match &checked {
-        Ok(refusal) => refusal.as_deref(),
-        Err(_) => Some("the native inputs changed during the check"),
-    };
-    if let Some(writer) = writer
-        && (!scope.lease.is_speculative() || refusal.is_none())
+    if let Some(writer) = writer {
+        let checked = confirm(results.fifo);
+        let refusal = match &checked {
+            Ok(refusal) => refusal.as_deref(),
+            Err(_) => Some("the native inputs changed during the check"),
+        };
+        if !scope.lease.is_speculative() || refusal.is_none() {
+            writer.finish(refusal, cache, &shadow.redactor, active, scope.lease);
+        }
+        checked?;
+    } else if (!unrecorded.is_empty() || !speculative_origins.is_empty())
+        && confirm(results.fifo)?.is_none()
     {
-        writer.finish(refusal, cache, &shadow.redactor, active, scope.lease);
-    }
-    if scope.landing || refusal.is_none() {
         sample::finish(&scope, unrecorded, cache);
     }
-    if scope.landing && cache.landing_sample_disagreement {
-        return Err(Diagnostic::error(
-            &fastgate_diag::codes::run::HEDGE_DISAGREED,
-            "a fresh native check disagreed with its stored verdict or coverage",
-        )
-        .into());
-    }
-    checked?;
     for origin in speculative_origins {
         fastgate_status::insights::speculation::notify_hit(scope.home, scope.project, &origin);
     }
@@ -200,8 +188,8 @@ impl Run {
         };
         match writer {
             Some(writer) => {
-                let (result, proof, dissent) = self.credit(writer, &job, ctx, sample);
-                (result, true, proof, dissent)
+                let (result, proof) = self.credit(writer, &job, ctx, sample);
+                (result, true, proof, None)
             }
             None => {
                 let result = cache::fresh(&job, self.context(ctx));
@@ -272,12 +260,8 @@ impl Run {
         job: &Job<'_>,
         ctx: Ctx<'_>,
         sample: Option<credit::Sample>,
-    ) -> (Option<UnitResult>, FifoProof, Option<sample::Unrecorded>) {
+    ) -> (Option<UnitResult>, FifoProof) {
         let started = Instant::now();
-        let sampled = writer
-            .landing
-            .then(|| sample.as_ref().map(sample::SampleVerdict::of))
-            .flatten();
         let mut attempt = writer.begin(job, ctx, sample);
         let cargo_before = attempt
             .as_ref()
@@ -357,11 +341,8 @@ impl Run {
             }
         }
         self.artifact(job, &walk, started, analysis, finalize, evidence);
-        let dissent = sampled
-            .filter(|_| !attempt.as_ref().is_ok_and(|begun| begun.compares_sample()))
-            .and_then(|sampled| sampled.dissent(&job.unit.name, result.as_ref()));
         writer.stage(job, attempt, result.as_ref(), walk, launch, derived);
-        (result, proof, dissent)
+        (result, proof)
     }
 
     fn roots_for(&self, job: &Job<'_>, ctx: Ctx<'_>) -> Result<Roots, String> {

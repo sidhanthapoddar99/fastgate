@@ -127,6 +127,25 @@ test("a hand-raised CLI version can be pinned at main even without a reflog", as
   expect(result.stdout).toBe("0.2.0\n");
 });
 
+test("a new pin reads the landed product file and refuses malformed versions", async () => {
+  const result = await withLandingHistory(`
+    printf '0.2.0\\n' > apps/fastgate/VERSION
+    version 0.0.0
+    commit 'Use a separate product version'
+    fg_queue_landed_version "$(git rev-parse HEAD)"
+    fg_queue_landed_version "$initial"
+    printf '0.2.1\\n0.2.2\\n' > apps/fastgate/VERSION
+    commit 'Malformed product file'
+    refuse_pin "$(git rev-parse HEAD)"
+    rm apps/fastgate/VERSION
+    ln -s 0.2.1 apps/fastgate/VERSION
+    commit 'Linked product file'
+    refuse_pin "$(git rev-parse HEAD)"
+  `);
+  expect(result.code, result.stderr).toBe(0);
+  expect(result.stdout).toBe("0.2.0\n0.1.89\n");
+});
+
 test("the verified grant caps already resolved compiler and test settings", async () => {
   const result = await bash(`
     source scripts/common/_test-settings.sh
@@ -236,7 +255,7 @@ for (const [name, setting, merge, route, record, jqWorks, code, cached] of [
         warn() { printf '%s\\n' "$*" >&2; }
         CTL_ROOT=$1
         FG_GATE_ROUTE=$2
-        TEST_RESULTS_CACHE=$3
+        TEST_RESULTS_CACHE=$3 GATE_REUSE=1
         CTL_MERGE=$4
         FG_CTL_QUEUE_SESSION="$CTL_ROOT/queued"
         export PATH="$CTL_ROOT:$PATH" CACHE_FIXTURE_EXIT="$7" FG_CTL_CACHE_BIN=/unverified
@@ -298,7 +317,7 @@ for (const [name, route, source, compatible, cache, merge, pinExit, runner] of [
         source scripts/gate/_queue-pin.sh
         warn() { printf '%s\\n' "$*" >&2; }
         die() { printf '%s\\n' "$*" >&2; exit 2; }
-        CTL_ROOT=$1 FG_GATE_ROUTE=$2 TEST_RESULTS_CACHE=$5 CTL_MERGE=$6
+        CTL_ROOT=$1 FG_GATE_ROUTE=$2 TEST_RESULTS_CACHE=$5 CTL_MERGE=$6 GATE_REUSE=1
         commit=bdbe45f17354c09b75c7e51856c931ffb2ef38c4
         git() {
           if [[ $* == 'rev-parse --absolute-git-dir' ]]; then printf '%s\\n' "$CTL_ROOT/.git"; return; fi

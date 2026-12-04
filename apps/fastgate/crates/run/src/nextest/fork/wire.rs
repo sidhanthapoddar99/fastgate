@@ -1,7 +1,7 @@
 //! The guarded scheduler's inputs, live case messages and final receipt.
 
 use crate::case::{CaseId, CaseResult, Reported};
-use crate::contract::{CaseSubset, Filter, RustCaseEvidence, RustCaseMode};
+use crate::contract::{CaseSubset, Filter, RustCaseEvidence};
 use crate::folder::Folder;
 use fastgate_config::project::RunIgnored;
 use fastgate_process::deadline::MonotonicDeadline;
@@ -15,7 +15,6 @@ pub(super) const REQUEST: &str = "fork.request.json";
 pub(super) const ORDER: &str = "fork.order.json";
 pub(super) const EXECUTABLES: &str = "fork.executables.json";
 pub(super) const CASES: &str = "fork.cases.json";
-pub(super) const RECORDER_PEAK: &str = "fork.recorder-peak.json";
 pub(super) const REPLY: &str = "fork.reply.json";
 pub(super) const CASE_LINE: &str = "fastgate-native-case ";
 pub(super) const MAX_RECORD: usize = 32 * 1024 * 1024;
@@ -38,8 +37,7 @@ pub(super) fn read_cases(folder: &Folder, expected: [u8; 32]) -> Option<RustCase
     if digest != expected {
         return None;
     }
-    let evidence: RustCaseEvidence = serde_json::from_slice(&bytes).ok()?;
-    evidence.valid_mode().then_some(evidence)
+    serde_json::from_slice(&bytes).ok()
 }
 
 /// Wait only for an optional receipt. Without its digest the scheduler's completion cannot
@@ -107,11 +105,9 @@ pub(super) struct Request {
 #[serde(deny_unknown_fields)]
 pub(super) struct RecordCases {
     pub root: std::path::PathBuf,
-    pub mode: RustCaseMode,
-    pub directory: Option<crate::folder::RustProducerDirectory>,
+    pub directory: crate::folder::RustProducerDirectory,
     pub deadline: MonotonicDeadline,
     pub verdict_timeout: Duration,
-    pub memory_cap: Option<u64>,
 }
 
 #[derive(Debug, Deserialize, Serialize)]
@@ -225,19 +221,17 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let folder = Folder::claim(&root.path().join("receipt")).unwrap();
         let mut evidence = RustCaseEvidence {
-            mode: RustCaseMode::TracedProducer,
             started_unix_ns: 1,
             producer_workspace: root.path().to_owned(),
             discovery_execs: Vec::new(),
-            runtime_discovery: Vec::new(),
             producer_directory: None,
-            producer: Some(QuestionLog::from_parts(
+            producer: QuestionLog::from_parts(
                 root.path().to_owned(),
                 root.path().to_owned(),
                 Vec::new(),
                 Vec::new(),
                 0,
-            )),
+            ),
             executables: Vec::new(),
             cohort_digests: Default::default(),
             cases: Vec::new(),

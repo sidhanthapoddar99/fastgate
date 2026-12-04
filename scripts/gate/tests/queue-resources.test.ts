@@ -38,7 +38,7 @@ test("trusted test and lint workers opt into stable, workload-specific estimates
 
 test("cached, staged-only, arbitrary and unsupported workers keep their declared requests", () => withFixture(async fixture => {
   for (const argv of [
-    ["env", "TEST_RESULTS_CACHE=1", ctl, "test", "fastgate"],
+    ["env", "GATE_NATIVE=0", "TEST_RESULTS_CACHE=1", ctl, "test", "fastgate"],
     ["env", "TEST_RESULTS_CACHE=0", ctl, "gate", "lint", "--staged", "fastgate"],
     [ctl, "gate-queue", "run", "--", "bash", join(root, "scripts/test/test.sh"), "fastgate"],
   ]) {

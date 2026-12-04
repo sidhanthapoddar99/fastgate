@@ -86,6 +86,9 @@ case "$1" in
       printf 'clippy 0.1.100 (20ddd01716 2026-11-25)\n'
       exit 0
     fi
+    if [ -n "${FG_FIXTURE_CLIPPY_INVOCATIONS:-}" ]; then
+      printf '%s\n' clippy >> "$FG_FIXTURE_CLIPPY_INVOCATIONS"
+    fi
     test "$CARGO_BUILD_WARNINGS" = deny
     test "${RUSTC_WRAPPER+x}:$RUSTC_WRAPPER" = x:
     test -n "$CARGO_TARGET_DIR"

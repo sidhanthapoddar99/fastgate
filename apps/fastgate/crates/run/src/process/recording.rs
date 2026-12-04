@@ -90,27 +90,6 @@ impl Capture {
 }
 
 impl Launcher {
-    pub(crate) fn with_recorder_budget(
-        mut self,
-        share: &dyn crate::machine::Share,
-        target: &str,
-    ) -> Self {
-        if self.records_rust_cases() {
-            self.rust_recorder_budget = share.recorder_budget(target);
-        }
-        self
-    }
-
-    pub(crate) fn recorder_memory_cap(&self) -> Option<u64> {
-        self.rust_recorder_budget.as_ref()?.requested_cap()
-    }
-
-    pub(crate) fn remember_recorder_peak(&self, peak: fastgate_queue::history::RecorderPeak) {
-        if let Some(budget) = &self.rust_recorder_budget {
-            let _ = budget.record(peak);
-        }
-    }
-
     pub(crate) fn records_questions(&self) -> bool {
         self.narrow
     }

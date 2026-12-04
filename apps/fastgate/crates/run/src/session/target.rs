@@ -330,13 +330,9 @@ pub(super) fn judged(
             .map(|case| (case.result.id.clone(), case.status))
             .collect(),
     });
-    let rust_cases = primary_case_evidence(
-        &mut evidence,
-        &verdict,
-        schedule,
-        subset.as_ref(),
-        driven.rust_producer,
-    );
+    let rust_cases = driven.rust_producer.and_then(|producer| {
+        primary_case_evidence(&mut evidence, &verdict, schedule, subset.as_ref(), producer)
+    });
     Pass {
         verdict,
         first_failed,
@@ -365,15 +361,11 @@ fn primary_case_evidence(
     verdict: &verdict::Verdict,
     schedule: Schedule<'_>,
     subset: Option<&SubsetVerdict>,
-    producer: Option<crate::folder::RustProducerLease>,
+    producer: crate::folder::RustProducerLease,
 ) -> Option<RustCaseRecordings> {
-    let mode = evidence.rust_cases.as_ref()?.mode;
-    let runtime = mode == crate::contract::RustCaseMode::RetiredExecutables;
-    let runtime_failure = runtime && subset.is_some() && verdict.status == TargetStatus::Failed;
-    if runtime == producer.is_some()
-        || matches!(schedule, Schedule::Around(_))
+    if matches!(schedule, Schedule::Around(_))
         || !evidence.faults.is_empty()
-        || (verdict.status != TargetStatus::Passed && !runtime_failure)
+        || verdict.status != TargetStatus::Passed
     {
         return None;
     }
@@ -524,8 +516,7 @@ fn launcher(
         .with_lease_slice(if req.queue_job { t.share.slice() } else { None })
         .with_unit_evidence(t.share.hold_unit())
         .with_artifact_capture(req.root, req.cache_artifacts)
-        .with_rust_case_recording(super::observation::rust_cases(req, t), req.rust_case_mode)
-        .with_recorder_budget(t.share, t.name);
+        .with_rust_case_recording(super::observation::rust_cases(req, t));
     let launcher = match watched {
         Some(watched) if uses_explicit_environment => launcher
             .with_recorder(watched.recorder, true, watched.narrow)

@@ -1,7 +1,7 @@
 //! Hold the checkout while one worker in each lane runs and retires.
 
 use super::{
-    Admission, Lane, all_hit, landing, limits,
+    Admission, Lane, all_hit, limits,
     plan::{Inputs, Mode, Selection, cache_policy},
     report::Report,
     required,
@@ -40,7 +40,7 @@ pub(super) fn run(
     let repo = Repo::open(&loaded.root)?;
     if let Some(worker) = &ctx.run_worker {
         // The supervisor holds the checkout lock for its lane workers.
-        let (selection, _) = checked_selection(args, mode, ctx.landing, loaded, repo)?;
+        let selection = checked_selection(args, mode, ctx.landing, loaded, repo)?;
         return work(ctx, args, mode, worker, selection, report);
     }
     report.root = Some(loaded.root.clone());
@@ -52,21 +52,14 @@ pub(super) fn run(
         .map_err(|error| fault(format!("the gate could not lock the checkout ({error})")))?;
     let start_and_lock = start.elapsed();
     let selection_started = Instant::now();
-    let (selection, head) = checked_selection(args, mode, ctx.landing, loaded, repo)?;
+    let selection = checked_selection(args, mode, ctx.landing, loaded, repo)?;
     let locked = Locked {
         selection,
         _checkout: checkout,
         start_and_lock,
         selection_time: selection_started.elapsed(),
     };
-    let warnings = supervise(ctx, args, mode, &locked, report)?;
-    if let Some(head) = head
-        && report.exit() == 0
-    {
-        landing::clean(&locked.selection.inputs.repo, &head)?;
-        landing::base(args, &locked.selection.inputs)?;
-    }
-    Ok(warnings)
+    supervise(ctx, args, mode, &locked, report)
 }
 
 fn checked_selection(
@@ -75,14 +68,10 @@ fn checked_selection(
     landing: bool,
     loaded: fastgate_config::Loaded,
     repo: Repo,
-) -> Result<(Selection, Option<String>), Failure> {
-    let head = landing::checkout(args, &repo, landing)?;
+) -> Result<Selection, Failure> {
     let selection = Selection::make(loaded, repo, mode, landing)?;
-    if head.is_some() {
-        landing::base(args, &selection.inputs)?;
-    }
     required::verify(args, mode, landing, &selection)?;
-    Ok((selection, head))
+    Ok(selection)
 }
 
 /// The supervisor's selection, made while it holds the checkout lock. The lock lives as long as
@@ -254,7 +243,7 @@ fn supervise(
     };
     let interrupt = Interrupt::catch().map_err(io_fault)?;
     let mut samples = None;
-    if reuse.enabled() && !ctx.landing && !mode.test_only() && coordinator.queue.launcher.is_none()
+    if reuse == Reuse::On && !ctx.landing && !mode.test_only() && coordinator.queue.launcher.is_none()
     {
         let probe = all_hit::Probe {
             args,
@@ -296,7 +285,7 @@ fn supervise(
         samples.as_ref(),
     )?;
     report.refresh_insights(&home, &project, &inputs.loaded);
-    if reuse.enabled() && (report.ran_work() || report.segment_maintenance) {
+    if reuse == Reuse::On && (report.ran_work() || report.segment_maintenance) {
         let _ = ctx
             .cache_activity
             .set(crate::commands::cache::Activity::after_gate(
@@ -343,9 +332,7 @@ fn start(
             report,
             &mut warnings,
         )?;
-        if report.hedge_failed()
-            || (report.stops() && !(coordinator.ctx.landing && report.exit() == 1))
-        {
+        if report.stops() {
             break;
         }
     }
@@ -374,7 +361,6 @@ impl Coordinator<'_, '_> {
             lane: Lane::Suite,
             cap: self.cap,
             landing: false,
-            record_rust_cases: false,
         };
         let mut request = run::gate_request(
             &self.queue,
@@ -418,7 +404,6 @@ impl Coordinator<'_, '_> {
             lane,
             cap: self.cap,
             landing: self.ctx.landing,
-            record_rust_cases: lane != Lane::Edit && self.reuse.enabled(),
         };
         let request = run::gate_request(
             queue,

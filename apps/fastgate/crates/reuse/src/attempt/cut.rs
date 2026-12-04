@@ -32,44 +32,10 @@ impl Attempt<'_> {
         )
     }
 
-    /// Rechecks runtime passes while holding the exact pending attempt. The job separately
-    /// proves it built and discovered the current executables.
-    pub fn validate_runtime_rust_cut(
-        &self,
-        roots: &Roots,
-        (expiry, landing): (Expiry, bool),
-        workers: usize,
-        facts: impl FnMut(CutUnit) -> Option<Facts>,
-    ) -> fastgate_diag::Result<Option<CheckedCut>> {
-        self.validate_case_cut(
-            roots,
-            CutKind::RuntimeRust { landing },
-            expiry,
-            workers,
-            facts,
-        )
-    }
-
     /// Checks a Rust subset and its exact producer while holding this target's pending mark.
     pub fn validate_rust_cut(
         &self,
         roots: &Roots,
-        (expiry, landing): (Expiry, bool),
-        workers: usize,
-        facts: impl FnMut(CutUnit) -> Option<Facts>,
-    ) -> fastgate_diag::Result<Option<CheckedCut>> {
-        let kind = if landing {
-            CutKind::LandingRust
-        } else {
-            CutKind::Rust
-        };
-        self.validate_case_cut(roots, kind, expiry, workers, facts)
-    }
-
-    fn validate_case_cut(
-        &self,
-        roots: &Roots,
-        kind: CutKind,
         expiry: Expiry,
         workers: usize,
         facts: impl FnMut(CutUnit) -> Option<Facts>,
@@ -81,7 +47,7 @@ impl Attempt<'_> {
             self.store,
             self.checkout,
             roots,
-            (pending, kind),
+            (pending, CutKind::Rust),
             expiry,
             workers,
             facts,

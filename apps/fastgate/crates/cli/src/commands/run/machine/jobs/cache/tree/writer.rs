@@ -1,12 +1,10 @@
 //! Each launch gets a pending mark. One writer settles all verified leaves of the invocation.
 
 mod files;
-mod hedge;
 mod pregate;
 mod proof;
 mod rust;
-mod subset;
-use super::recipe;
+use super::{Authorization, recipe, rust_lookup};
 use crate::commands::run::machine::jobs::{
     Driver, RunId, TargetJob, cache::lookup::Source, reports::Packet,
 };
@@ -21,7 +19,7 @@ pub(in crate::commands::run) use pregate::speculative_files;
 use std::{
     collections::BTreeMap,
     path::Path,
-    sync::{Mutex, MutexGuard, OnceLock, atomic::AtomicBool},
+    sync::{Mutex, MutexGuard, OnceLock},
     time::{SystemTime, UNIX_EPOCH},
 };
 
@@ -54,7 +52,6 @@ impl Resources {
 pub(in crate::commands::run::machine::jobs) struct Session<'s> {
     resources: &'s Resources,
     state: Mutex<State<'s>>,
-    landing_disagreement: AtomicBool,
 }
 
 enum Prepared {
@@ -94,14 +91,12 @@ struct State<'s> {
 }
 
 struct Begun<'s> {
-    target: String,
     prepared: Prepared,
     attempt: Attempt<'s>,
     weak: fastgate_tree::Digest,
     started: u64,
     sample: Option<crate::commands::worktree_cache::Sampled>,
     cut_passes: BTreeMap<fastgate_cut::CaseId, fastgate_reuse::CutCaseDraft>,
-    cut_span: Option<fastgate_reuse::RuntimeRevisions>,
 }
 
 impl Begun<'_> {
@@ -122,7 +117,6 @@ impl<'s> Session<'s> {
         Self {
             resources,
             state: Mutex::new(State::default()),
-            landing_disagreement: AtomicBool::new(false),
         }
     }
 
@@ -144,12 +138,10 @@ impl<'s> Session<'s> {
             self.state().files.insert(run.as_str().to_owned(), prepared);
             return;
         }
-        let prepared = match job.record_rust_cases {
-            Some(mode) if mode == driver.work.rust_case_mode => {
-                recipe::rust::prepare(&source, &job.target).map(Prepared::Rust)
-            }
-            Some(_) => Err("the Rust job requested a different case proof mode".into()),
-            None => recipe::prepare(&source, &job.target).map(Prepared::Command),
+        let prepared = if job.record_rust_cases {
+            recipe::rust::prepare(&source, &job.target).map(Prepared::Rust)
+        } else {
+            recipe::prepare(&source, &job.target).map(Prepared::Command)
         };
         let result = prepared
             .and_then(|prepared| self.start(driver, &job.target, prepared, job.tree_sample));
@@ -189,14 +181,12 @@ impl<'s> Session<'s> {
             .map_err(|why| why.cause)?;
         let sample = sample.filter(|sample| sample.matches(weak, store.generation()));
         Ok(Begun {
-            target: target.to_owned(),
             prepared,
             attempt,
             weak,
             started: now(),
             sample,
             cut_passes: BTreeMap::new(),
-            cut_span: None,
         })
     }
 
@@ -242,6 +232,72 @@ impl<'s> Session<'s> {
                 Decision::Unkeyable,
                 "the test did not complete a reusable tree attempt".into(),
             ),
+        }
+    }
+
+    pub(in crate::commands::run::machine::jobs) fn verify_cut(
+        &self,
+        driver: &Driver<'_, '_, '_>,
+        run: &RunId,
+        requested: &Authorization,
+        applied: &fastgate_run::contract::CaseSubset,
+    ) -> Result<(), String> {
+        if !proof::recipe_unchanged(driver) {
+            return Err("the Rust settings changed after the subset was planned".into());
+        }
+        let mut state = self.state();
+        let begun = state
+            .begun
+            .get_mut(run.as_str())
+            .and_then(|entry| entry.as_mut().ok())
+            .filter(|entry| entry.weak == requested.weak)
+            .ok_or("the Rust subset has no matching begun attempt")?;
+        let checked = begun
+            .attempt
+            .validate_rust_cut(begun.prepared.roots(), rust_lookup::expiry()?, 1, |unit| {
+                (recipe::rust::class_weak(begun.weak, unit.shape) == unit.weak)
+                    .then(recipe::rust::facts)
+            })
+            .map_err(|why| why.cause)?
+            .ok_or("the Rust case tree changed after the subset was planned")?;
+        if !rust_lookup::omissions_still_pass(&checked, begun.weak, applied, requested)? {
+            return Err("an omitted Rust case no longer has its verified pass".into());
+        }
+        begun.cut_passes = inherit_cases(&checked, requested, applied).unwrap_or_default();
+        Ok(())
+    }
+
+    pub(in crate::commands::run::machine::jobs) fn refuse_hedge(
+        &self,
+        run: &RunId,
+        requested: &Authorization,
+        cases: &[(fastgate_run::CaseId, fastgate_run::verdict::CaseStatus)],
+    ) {
+        let state = self.state();
+        let begun = state
+            .begun
+            .get(run.as_str())
+            .and_then(|entry| entry.as_ref().ok());
+        let Some(store) = self
+            .resources
+            .store()
+            .filter(|_| begun.is_some_and(|begun| begun.weak == requested.weak))
+        else {
+            return;
+        };
+        for (id, status) in cases {
+            if *status == fastgate_run::verdict::CaseStatus::Failed
+                && let Some(proof) = requested.hedge.get(id)
+            {
+                // The target's pending mark stays open through this refusal and publication.
+                // A storage fault cannot change a judged case's red verdict.
+                if let Err(why) = store
+                    .quarantine(&requested.weak, "a hedged Rust case failed")
+                    .and_then(|_| store.refuse(&proof.class.key))
+                {
+                    crate::frame::emit::write_diagnostic(&why);
+                }
+            }
         }
     }
 
@@ -340,18 +396,14 @@ impl<'s> State<'s> {
             walk: fresh.walk.as_ref(),
             witness: &[],
             facts: &fresh.facts,
-            allow_old_external: !driver.work.landing_reuse,
+            allow_old_external: true,
             verdict,
         });
         let expected = begun
             .cross_sample()
             .and_then(|sample| sample.cross_key)
             .map(Digest);
-        let landing_key = begun
-            .sample
-            .filter(|_| driver.work.landing_reuse)
-            .map(|sample| Digest(sample.strong));
-        self.finish_attempt_with_samples(begun.attempt, outcome, expected, landing_key)
+        self.finish_attempt_with_cross(begun.attempt, outcome, expected)
     }
 
     fn finish_attempt(
@@ -359,24 +411,20 @@ impl<'s> State<'s> {
         attempt: Attempt<'s>,
         outcome: Outcome<'_>,
     ) -> Result<Disposition, String> {
-        self.finish_attempt_with_samples(attempt, outcome, None, None)
+        self.finish_attempt_with_cross(attempt, outcome, None)
     }
 
-    fn finish_attempt_with_samples(
+    fn finish_attempt_with_cross(
         &mut self,
         attempt: Attempt<'s>,
         outcome: Outcome<'_>,
         expected: Option<Digest>,
-        landing_key: Option<Digest>,
     ) -> Result<Disposition, String> {
         let mut ready = attempt
             .prepare(outcome, &mut self.memo, &NoLease)
             .map_err(|why| why.cause)?;
         if let Some(key) = expected {
             ready.mark_cross_clean(key);
-        }
-        if let Some(key) = landing_key {
-            ready.mark_landing_clean(key);
         }
         self.writer
             .as_mut()
@@ -392,4 +440,29 @@ fn now() -> u64 {
         .ok()
         .and_then(|d| u64::try_from(d.as_millis()).ok())
         .unwrap_or(0)
+}
+
+fn inherit_cases(
+    checked: &fastgate_reuse::CheckedCut,
+    requested: &Authorization,
+    applied: &fastgate_run::contract::CaseSubset,
+) -> Option<BTreeMap<fastgate_cut::CaseId, fastgate_reuse::CutCaseDraft>> {
+    let mut cases = checked
+        .target()
+        .ok()?
+        .draft()
+        .ok()?
+        .cases
+        .into_iter()
+        .map(|case| (case.id, case))
+        .collect::<BTreeMap<_, _>>();
+    applied
+        .inventory()
+        .iter()
+        .filter(|case| !applied.runs(case))
+        .map(|case| {
+            let proof = requested.omissions.get(case)?;
+            Some((proof.id, cases.remove(&proof.id)?))
+        })
+        .collect()
 }

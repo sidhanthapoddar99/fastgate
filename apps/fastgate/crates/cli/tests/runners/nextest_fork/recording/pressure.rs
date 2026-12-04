@@ -121,9 +121,7 @@ fn scoped_project(body: &str) -> Sample {
             }
             let membership = std::fs::read_to_string("/proc/self/cgroup").unwrap();
             let group = membership.trim().strip_prefix("0::/").unwrap();
-            let producer = std::path::Path::new("/sys/fs/cgroup").join(group);
-            assert_eq!(producer.file_name().unwrap(), "cargo-producer");
-            let group = producer.parent().unwrap();
+            let group = std::path::Path::new("/sys/fs/cgroup").join(group);
             assert_eq!(group.file_name().unwrap(), "rust-recorder");
             assert!(group.parent().unwrap().join("verdict/cgroup.procs").is_file());
     "#;

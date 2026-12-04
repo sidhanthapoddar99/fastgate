@@ -6,7 +6,7 @@ fastgate can reuse a stored pass instead of running a check again. It stores pas
 
 | Command | Reuse |
 |---|---|
-| `fastgate gate` | The test rung reuses passes by default. Native reuse follows the global `[cache] tree` setting. `--tree-cache` selects question trees for this gate. `--no-cache` (alias `--rerun`) and `--delta-git <ref>` bypass reuse. `CTL_MERGE=1` runs fresh unless the clean checkout qualifies for `--landing-reuse`. `--git <worktree>` reuses as a gate inside that worktree does, from the same passes |
+| `fastgate gate` | The test rung reuses passes by default. Native reuse follows the global `[cache] tree` setting. `--no-cache` (alias `--rerun`), `--delta-git <ref>` or `CTL_MERGE=1` bypasses reuse across the gate. `--git <worktree>` reuses as a gate inside that worktree does, from the same passes |
 | `fastgate run` | on by default for targets with `cache-inputs = "declared"`. A target without it is traced, and so reused, only with `--cache` or `[project] deterministic-apart-from-traced-inputs = true`. `--no-cache` (alias `--rerun`), `--filter`, `--case` and `CTL_MERGE=1` turn it off. `--verify-warm-tools` and `--use-warm-tools` also run fresh |
 | `fastgate lint` | follows the global `[cache] tree` setting. `--no-cache` and `CTL_MERGE=1` bypass reuse |
 | `fastgate typecheck` | follows the global `[cache] tree` setting. `--no-cache` and `CTL_MERGE=1` bypass reuse |
@@ -45,13 +45,9 @@ A JUnit command also needs its fresh report to prove zero retries before it can 
 
 Rust and Go tests run fresh with `tree = "on"` until their recorded builds can prove the link from source inputs to the exact test executable. Targets with shared preparation, parts, or a configured result-cache clock TTL also run fresh in this mode while their proofs are unavailable. CTL’s internal test-binary cache still uses the earlier store.
 
-The native gate builds with Cargo and takes a fresh embedded nextest inventory before crediting Rust cases. A case pass binds the executable's path and content, the live runtime inputs including libraries and fixtures, and its environment. A changed executable runs its cases fresh. The named mode assumes case verdicts are independent of scheduler slots, run and attempt IDs, runner-set thread counts, and Fastgate's verified case lease ID. The certificate preserves the provenance of those settings. Other environment values remain inputs. A sampled case that fails disables cutting for the target. A refused recording leaves the ordinary verdict in place.
+Rust case reuse requires a complete inventory from the embedded nextest runner and a producer proof for each reused case's executable. The named mode assumes case verdicts are independent of scheduler slots, run and attempt IDs, runner-set thread counts, and Fastgate's verified case lease ID. The certificate preserves the provenance of those settings. Other environment values remain inputs. A sampled case that fails disables cutting for the target. A refused recording leaves the ordinary verdict in place.
 
 A gate can credit the selected native units and command tests from the tree before starting their workers. With the tree off, eligible tests use the earlier store. The supervisor runs the built-in check in process, starts the declared hook in its own grant if present, and writes no pass records. If a selected unit or test needs work, the gate uses its usual lanes.
-
-On a landing, the native supervisor holds the checkout exclusively and checks its exact merged base. Credits use verified question-tree passes under 14 days old, with live inputs and clean store marks. External files are hashed. Passes that relied on external file age or an operational reason outside the landing allowlist run fresh. Rust cases also need the fresh inventory and executable checks, isolated cases and zero retries. A landing reruns a uniform 1 % of the credited Rust cases and the oldest pass. A disagreement on a matching executable and inputs stops the landing and quarantines that pass. The repository hook runs fresh.
-
-Each landing draws a uniform one-percent case sample, rounded up, and reruns the oldest eligible case. Whole units sample at 5% until 100 clean landing samples, then at 2% under 15 seconds or 1% otherwise. The separate cross-checkout floor still applies. `FASTGATE_CACHE_SAMPLE_BPS` can raise those floors. A disagreeing sample fails the landing and quarantines its recipe. `ctl merge` uses the full fresh path every 25th landing, and the release publisher uses that path before publishing.
 
 ## How fastgate knows a pass's inputs
 

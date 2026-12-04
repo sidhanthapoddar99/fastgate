@@ -145,12 +145,21 @@ fn the_narrow_filter_leaves_out_reads_and_keeps_fchdir() {
 
 #[test]
 fn an_optional_case_tracer_keeps_the_narrow_filter_without_owning_the_payload() {
-    use super::super::{mode::Mode, tracer::detached_argv};
-    let general = Mode::Narrow.rust_argv("strace", "/trace");
+    let trace = Trace::start(
+        "/fixture".into(),
+        None,
+        super::super::mode::Setup::Case {
+            root: "/fixture".into(),
+            helper: "/fixture/fastgate".into(),
+            program: "/fixture/test".into(),
+        },
+    )
+    .unwrap();
+    let general = trace.prefix();
     let mut expected = general.clone();
     expected.insert(2, "-D".to_owned());
     expected.retain(|word| word != "--kill-on-exit" && word != "--seccomp-bpf");
-    assert_eq!(detached_argv(general.clone()), expected);
+    assert_eq!(trace.detached_prefix(), expected);
     assert!(general.iter().any(|word| word == "--kill-on-exit"));
     assert!(general.iter().any(|word| word == "--seccomp-bpf"));
 }

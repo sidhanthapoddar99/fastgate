@@ -19,15 +19,17 @@ pub(super) enum Mode<'a> {
     Changed,
     Delta(&'a str),
     All,
-    Test(&'a str),
+    Test(Vec<String>),
 }
 
 impl<'a> Mode<'a> {
     /// `--delta-git REF` selects exactly as `--delta REF`; only its reuse differs, and the reuse
     /// switch decides that.
     pub(super) fn from(args: &'a ArgMatches) -> Self {
-        if let Some(name) = args.get_one::<String>("test-target") {
-            Self::Test(name)
+        if let Some(names) = args.get_many::<String>("test-target") {
+            Self::Test(names.cloned().collect())
+        } else if args.get_flag("test-all") {
+            Self::Test(Vec::new())
         } else if args.get_flag("all") {
             Self::All
         } else if let Some(base) = ["delta", "delta-git"]
@@ -104,7 +106,7 @@ impl Selection {
 }
 
 pub(super) fn cache_policy(args: &ArgMatches, mut loaded: Loaded) -> Loaded {
-    if args.get_flag("tree-cache") || args.get_flag("landing-reuse") {
+    if args.get_flag("tree-cache") {
         loaded.enable_tree_cache_for_invocation();
     }
     super::required::configure_fresh(args, &mut loaded);
@@ -174,8 +176,10 @@ impl Inputs {
 
     pub(super) fn tests(&self, mode: &Mode<'_>, landing: bool) -> Result<Picked, Failure> {
         let loaded = &self.loaded;
-        if let Mode::Test(name) = mode {
-            return runview::named(loaded, &[(*name).to_owned()]);
+        if let Mode::Test(names) = mode
+            && !names.is_empty()
+        {
+            return runview::named(loaded, names);
         }
         let mut names = self.automatic_test_names().cloned().peekable();
         if names.peek().is_none() {

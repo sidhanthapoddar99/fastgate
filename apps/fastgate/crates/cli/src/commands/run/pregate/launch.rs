@@ -51,7 +51,6 @@ pub(super) fn run(
             observation: Some(&observation),
             cache_artifacts: false,
             record_rust_cases: false,
-            rust_case_mode: Default::default(),
             subset: None,
             checkout_builds: None,
             filter: None,

@@ -36,7 +36,7 @@ pub(super) fn args() -> [Arg; 2] {
             .long("require-check-hook")
             .value_name("JSON_ARGV")
             .value_parser(ValueParser::new(hook_argv))
-            .conflicts_with("test-target")
+            .conflicts_with_all(["test-target", "test-all"])
             .help("Require the repository check to use this exact argument vector"),
     ]
 }

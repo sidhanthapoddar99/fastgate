@@ -10,7 +10,7 @@ mod staging;
 
 use super::{Ctx, Ended, Failure, Home, Launch, Outcome, Picked, Queue, RunId, Work};
 use super::{
-    fault, finish, fund_gate_worker, fund_rust_recorder, output_fault, queue_fault, request, reserve_prepare_cache,
+    fault, finish, fund_gate_worker, output_fault, queue_fault, request, reserve_prepare_cache,
     sample_peaks,
 };
 use crate::frame::{LogDirectory, TargetJob, WorkerPlan};
@@ -352,7 +352,6 @@ pub(super) fn dispatch(
         let diagnostic = Diagnostic::warning(&fastgate_diag::codes::home::PASS_NOT_STORED, why);
         crate::frame::emit::write_diagnostic(&diagnostic);
     }
-    let settled = preserve_landing_disagreement(ctx, settled, tree.landing_disagreed());
     let waits = handoff_waits
         .into_inner()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -364,32 +363,6 @@ pub(super) fn dispatch(
 pub(super) enum Dispatch {
     Finished(Box<Outcome>),
     RetryPrepare(Vec<Diagnostic>),
-}
-
-fn preserve_landing_disagreement(
-    ctx: &Ctx<'_>,
-    settled: Result<Outcome, Failure>,
-    disagreed: bool,
-) -> Result<Outcome, Failure> {
-    if !disagreed {
-        return settled;
-    }
-    let diagnostic = Diagnostic::error(
-        &fastgate_diag::codes::run::HEDGE_DISAGREED,
-        "a retired sample disagreed with its verified pass before the run settled",
-    );
-    match settled {
-        Ok(outcome) if outcome.exit_code(ctx.json) == 1 => Ok(outcome),
-        Ok(outcome) => record_status(ctx, outcome, 1, Some(diagnostic.clone()))
-            .or_else(|mut error| {
-                error.0.push(diagnostic);
-                Ok(Outcome::supervised(emit::failed(ctx.json, "run", &error.0, 1)))
-            }),
-        Err(mut error) => {
-            error.0.push(diagnostic);
-            Ok(Outcome::supervised(emit::failed(ctx.json, "run", &error.0, 1)))
-        }
-    }
 }
 
 fn record_status(
@@ -508,7 +481,7 @@ impl Driver<'_, '_, '_> {
             logs,
             record_result: false,
             record_tree: false,
-            record_rust_cases: None,
+            record_rust_cases: false,
             subset: None,
             tree_sample: None,
             files: None,
@@ -528,9 +501,6 @@ impl Driver<'_, '_, '_> {
         let (mut request, mut draft) = self.draft(assignment, run, u32::MAX, warnings)?;
         draft.rust_cut = cache.take_cut();
         fund_gate_worker(self.queue, self.work, &mut request)?;
-        if draft.plan.record_rust_cases.is_some() {
-            fund_rust_recorder(self.queue, &mut request, target);
-        }
         let mut prepared = self.register(draft)?;
         let ready = self.ledger.ready_job(&prepared.run, self.invocation)?;
         let queue = self.admission_queue(&request, &mut prepared)?;
@@ -781,13 +751,10 @@ impl Driver<'_, '_, '_> {
             vec![prepared.plan.target.clone()],
             prepared.plan.part.clone(),
         );
-        WorkerPlan::Target(Box::new(prepared.plan.clone()))
-            .write_report_plan(&prepared.report)
-            .map_err(output_fault)?;
         let args = self
             .work
             .worker_args(
-                crate::frame::worker::REPORT_PLAN,
+                &WorkerPlan::Target(Box::new(prepared.plan.clone())),
                 channel
                     .as_ref()
                     .map(crate::frame::events::worker::Channel::address),
@@ -795,13 +762,13 @@ impl Driver<'_, '_, '_> {
             .map_err(output_fault)?;
         let writer = prepared.report.try_clone().map_err(output_fault)?;
         self.work.share_checkout()?;
-        if prepared.plan.record_tree || prepared.plan.record_rust_cases.is_some() {
+        if prepared.plan.record_tree || prepared.plan.record_rust_cases {
             self.tree.begin(self, &prepared.plan, &prepared.run);
         }
         if let Some(plan) = &prepared.rust_cut
             && self
                 .tree
-                .approve_cut(self, &prepared.run, plan)
+                .verify_cut(self, &prepared.run, plan, &plan.subset)
                 .is_ok()
         {
             self.recipe

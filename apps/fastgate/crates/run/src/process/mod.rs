@@ -84,8 +84,6 @@ pub struct Launcher {
     stable_temp: Option<stable_temp::StableTemp>,
     avoid_stable_temp: AtomicBool,
     rust_case_recording: bool,
-    rust_case_mode: crate::contract::RustCaseMode,
-    rust_recorder_budget: Option<fastgate_queue::history::RecorderBudget>,
     retain_rust_case_proof: bool,
     artifacts: artifacts::Capture,
     isolated: bool,
@@ -207,8 +205,6 @@ impl Launcher {
             stable_temp: None,
             avoid_stable_temp: AtomicBool::new(false),
             rust_case_recording,
-            rust_case_mode: crate::contract::RustCaseMode::default(),
-            rust_recorder_budget: None,
             retain_rust_case_proof: false,
             artifacts: artifacts::Capture::default(),
             isolated: false,
@@ -224,21 +220,10 @@ impl Launcher {
             && !self.has_sealed_writes()
     }
 
-    pub(crate) fn with_rust_case_recording(
-        mut self,
-        enabled: bool,
-        mode: crate::contract::RustCaseMode,
-    ) -> Self {
-        if enabled {
-            self.rust_case_mode = mode;
-        }
+    pub(crate) fn with_rust_case_recording(mut self, enabled: bool) -> Self {
         self.rust_case_recording |= enabled;
         self.retain_rust_case_proof = enabled;
         self
-    }
-
-    pub(crate) fn rust_case_mode(&self) -> crate::contract::RustCaseMode {
-        self.rust_case_mode
     }
 
     pub(crate) fn retains_rust_case_proof(&self) -> bool {

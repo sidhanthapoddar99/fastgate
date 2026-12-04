@@ -7,10 +7,7 @@ mod plan;
 mod tests;
 mod verify;
 
-pub use cut::{
-    CheckedCut, RebuildAnswer, RebuildSnapshot, RuntimeRevisions, validate_cut,
-    validate_landing_rust_cut, validate_runtime_rust_cut, validate_rust_cut,
-};
+pub use cut::{CheckedCut, RebuildAnswer, RebuildSnapshot, validate_cut, validate_rust_cut};
 pub(crate) use cut::{CutKind, validate_own_cut};
 
 use crate::{checkout_digest, seal::SealState};
@@ -42,7 +39,6 @@ pub struct Hit {
     /// The producer authenticated by the pass record, relative to the checkout being validated.
     pub producer_checkout: ProducerCheckout,
     pub needs_cross_hedge: bool,
-    pub landing_calibrated: bool,
     pub generation: u64,
     /// The lane the record and this validation can jointly support.
     pub lane: Lane,
@@ -168,34 +164,7 @@ pub fn validate_batch(
     units: &[Unit<'_>],
     workers: usize,
 ) -> fastgate_diag::Result<Batch> {
-    validate(
-        store,
-        checkout,
-        roots,
-        units,
-        workers,
-        Purpose::Ordinary,
-        |_| {},
-    )
-}
-
-/// Landing validation always reads external content and enforces the landing pass policy.
-pub fn validate_landing_batch(
-    store: &Store,
-    checkout: &Checkout,
-    roots: &Roots,
-    units: &[Unit<'_>],
-    workers: usize,
-) -> fastgate_diag::Result<Batch> {
-    validate(
-        store,
-        checkout,
-        roots,
-        units,
-        workers,
-        Purpose::Landing,
-        |_| {},
-    )
+    validate(store, checkout, roots, units, workers, false, |_| {})
 }
 
 /// Validates Cargo proof members in the same read-only cut as a verdict lookup and retains the
@@ -207,22 +176,7 @@ pub fn validate_cargo_inputs(
     units: &[Unit<'_>],
     workers: usize,
 ) -> fastgate_diag::Result<Batch> {
-    validate(
-        store,
-        checkout,
-        roots,
-        units,
-        workers,
-        Purpose::CargoInputs,
-        |_| {},
-    )
-}
-
-#[derive(Clone, Copy)]
-enum Purpose {
-    Ordinary,
-    Landing,
-    CargoInputs,
+    validate(store, checkout, roots, units, workers, true, |_| {})
 }
 
 #[derive(Clone, Copy)]
@@ -237,7 +191,7 @@ fn validate(
     roots: &Roots,
     units: &[Unit<'_>],
     workers: usize,
-    purpose: Purpose,
+    capture_inputs: bool,
     mut step: impl FnMut(Step),
 ) -> fastgate_diag::Result<Batch> {
     if units.is_empty() {
@@ -260,24 +214,11 @@ fn validate(
     let memo = seal.memo(&recipes);
     timing.seal_and_candidates = candidates_start.elapsed();
     step(Step::CandidatesLoaded);
-    let landing = matches!(purpose, Purpose::Landing);
-    let capture_inputs = matches!(purpose, Purpose::CargoInputs);
     let read_start = capture_inputs
         .then(Moment::now)
         .transpose()
         .map_err(crate::attempt::not_stored)?;
-    let inputs = live::validate(
-        checkout,
-        roots,
-        &plan,
-        live::Mode {
-            workers,
-            landing,
-            runtime_revisions: false,
-        },
-        &memo,
-        &mut timing,
-    );
+    let inputs = live::validate(checkout, roots, &plan, workers, &memo, &mut timing);
     let lookup_start = Instant::now();
     let validation = verify::Validation {
         store,
@@ -287,7 +228,6 @@ fn validate(
         plan: &plan,
         inputs: &inputs,
         checkout_digest: checkout_digest(checkout),
-        landing,
         capture_inputs,
     };
     let pending = validation.lookup(units)?;

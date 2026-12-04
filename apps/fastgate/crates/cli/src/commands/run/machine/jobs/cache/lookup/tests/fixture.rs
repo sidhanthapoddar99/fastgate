@@ -145,8 +145,6 @@ impl Fixture {
             commit: None,
             rerun: "fastgate run",
             result_reuse: true,
-            landing_reuse: false,
-            rust_case_mode: fastgate_run::contract::RustCaseMode::TracedProducer,
             tree_samples: None,
             gate_samples: None,
             trace_undeclared: true,

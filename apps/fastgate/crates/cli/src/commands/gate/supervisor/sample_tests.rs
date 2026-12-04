@@ -4,6 +4,18 @@ use fastgate_cache::ordinary::SampleRate;
 use fastgate_tree::Digest;
 
 #[test]
+fn the_edit_lane_receives_the_exact_clippy_aliases_for_a_shared_hedge() {
+    let samples = Samples {
+        native_shared_clippy: ["workspace-types".into()].into(),
+        ..Samples::default()
+    };
+    let edit: Samples = serde_json::from_str(&samples.encode_for(Lane::Edit).unwrap()).unwrap();
+    assert_eq!(edit.native_shared_clippy, samples.native_shared_clippy);
+    let suite: Samples = serde_json::from_str(&samples.encode_for(Lane::Suite).unwrap()).unwrap();
+    assert!(suite.native_shared_clippy.is_empty());
+}
+
+#[test]
 fn a_large_file_batch_leaves_sampling_to_the_admitted_worker() {
     let rate = SampleRate::from_basis_points(10_000).unwrap();
     let gate = Samples {
@@ -18,9 +30,6 @@ fn a_large_file_batch_leaves_sampling_to_the_admitted_worker() {
                     elevated: true,
                     counts: (1, 0),
                     generation: 3,
-                    finished_ms: 123,
-                    duration_ms: 42,
-                    landing_calibrated: false,
                 };
                 (weak.0, recipe.draw(rate).unwrap())
             })

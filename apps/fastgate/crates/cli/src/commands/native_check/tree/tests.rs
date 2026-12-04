@@ -144,7 +144,6 @@ fn local_cargo_launches_bind_the_build_owner() {
     let b = Checkout::of(second.path()).unwrap();
     let make = |local_cargo| Prepared {
         weak: Recipe::new().weak(),
-        resets: ResetStamps::default(),
         launch: Vec::new(),
         operands: Vec::new(),
         launch_facts: [0; 32],
@@ -160,7 +159,6 @@ fn local_cargo_launches_bind_the_build_owner() {
 fn each_child_must_prove_the_recipe_chose_its_launcher() {
     let recipe = Prepared {
         weak: Recipe::new().weak(),
-        resets: ResetStamps::default(),
         operands: Vec::new(),
         launch_facts: [7; 32],
         local_cargo: false,

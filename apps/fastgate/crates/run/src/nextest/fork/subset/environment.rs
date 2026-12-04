@@ -10,7 +10,6 @@ use std::time::Instant;
 pub(in crate::nextest::fork) struct Environments {
     pub(in crate::nextest::fork) cases: BTreeMap<CaseId, [u8; 32]>,
     pub(super) groups: BTreeMap<String, [u8; 32]>,
-    pub(super) runtime_policy: Option<[u8; 32]>,
 }
 
 impl Environments {
@@ -50,10 +49,6 @@ impl Environments {
             .into_iter()
             .filter_map(|(name, hash)| Some((name, hash?.finalize().into())))
             .collect();
-        Some(Self {
-            cases,
-            groups,
-            runtime_policy: setup.runtime_policy,
-        })
+        Some(Self { cases, groups })
     }
 }

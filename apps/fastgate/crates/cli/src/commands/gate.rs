@@ -4,20 +4,11 @@ mod all_hit;
 mod capture;
 mod check_hook;
 mod git_target;
-mod landing;
-mod limits;
+pub(super) mod limits;
 mod plan;
 pub(super) mod pregate;
 mod report;
 mod required;
-pub(in crate::commands) fn reported_hedge_failure(document: &serde_json::Value) -> bool {
-    document["diagnostics"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .any(|diagnostic| diagnostic["code"] == fastgate_diag::codes::run::HEDGE_DISAGREED.id)
-}
-
 mod reuse_switch;
 mod supervisor;
 
@@ -43,7 +34,6 @@ pub(super) struct Admission {
     pub(super) lane: Lane,
     pub(super) cap: Cap,
     pub(super) landing: bool,
-    pub(super) record_rust_cases: bool,
 }
 
 impl Lane {
@@ -120,16 +110,20 @@ pub const SPEC: Spec = Spec {
         ],
         failing: &[
             Example {
+                run: "fastgate gate --delta no-such-ref",
+                does: "Exit 3: the comparison base could not be resolved",
+            },
+            Example {
                 run: "fastgate gate --delta-git no-such-ref",
                 does: "Exit 3: the comparison base could not be resolved",
             },
             Example {
-                run: "CTL_MERGE=1 fastgate gate --delta no-such-ref --landing-reuse",
-                does: "Exit 3: the required merged base could not be resolved",
-            },
-            Example {
                 run: "fastgate gate --require-test-target invalid --require-check-hook invalid",
                 does: "Exit 2: the runner contracts must be JSON",
+            },
+            Example {
+                run: "fastgate gate --test-all --test-target app-tests",
+                does: "Exit 2: choose all test suites or name the suites to run",
             },
             Example {
                 run: "fastgate gate --git main --all",
@@ -201,17 +195,14 @@ fn command() -> Command {
             Arg::new("test-target")
                 .long("test-target")
                 .value_name("NAME")
-                .help("Run only this named test target under the native gate's own lease"),
+                .action(ArgAction::Append)
+                .help("Run these named test targets under the native gate's own lease"),
         )
-        .group(ArgGroup::new("selection").args(["changed", "delta", "delta-git", "all", "test-target"]))
+        .arg(toggle("test-all", "Run every default and affected test target without other rungs"))
+        .group(ArgGroup::new("selection").args(["changed", "delta", "delta-git", "all", "test-target", "test-all"]))
         .arg(
             toggle("tree-cache", "Use verified question-tree passes for this gate invocation")
                 .conflicts_with_all(["no-cache", "delta-git"]),
-        )
-        .arg(
-            toggle("landing-reuse", "Apply landing reuse guards with CTL_MERGE=1 and a clean --delta checkout")
-                .requires("delta")
-                .conflicts_with("no-cache"),
         )
         .arg(
             toggle(

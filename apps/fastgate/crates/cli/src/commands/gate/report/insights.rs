@@ -139,7 +139,11 @@ fn rows<'a>(row: &'a Row, group: &str, duration: Option<&str>) -> impl Iterator<
                         .as_array()
                         .into_iter()
                         .flatten()
-                        .any(|note| note["target"] == item["name"] && note["decision"] == "hit")
+                        .any(|note| {
+                            note["target"] == item["name"]
+                                && (note["decision"] == "hit"
+                                    || note["lane"] == "same gate invocation")
+                        })
             })
     })
 }

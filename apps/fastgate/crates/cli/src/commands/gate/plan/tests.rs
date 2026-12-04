@@ -192,22 +192,35 @@ fn a_gate_can_use_the_tree_store_without_changing_machine_defaults() {
         CacheTree::Off
     );
 
-    for words in [
-        &["--tree-cache"][..],
-        &["--delta", "HEAD~1", "--landing-reuse"][..],
-    ] {
-        let opted_in = super::super::command()
-            .try_get_matches_from(std::iter::once("gate").chain(words.iter().copied()))
-            .unwrap();
-        assert_eq!(
-            super::cache_policy(&opted_in, loaded.clone()).cache_tree(),
-            CacheTree::On
-        );
-    }
+    let opted_in = super::super::command()
+        .try_get_matches_from(["gate", "--tree-cache"])
+        .unwrap();
+    assert_eq!(
+        super::cache_policy(&opted_in, loaded.clone()).cache_tree(),
+        CacheTree::On
+    );
     assert_eq!(loaded.cache_tree(), CacheTree::Off);
     assert!(
         super::super::command()
             .try_get_matches_from(["gate", "--tree-cache", "--no-cache"])
+            .is_err()
+    );
+}
+
+#[test]
+fn test_only_selection_keeps_all_exact_names_in_one_gate() {
+    let command = super::super::command;
+    let named = command()
+        .try_get_matches_from(["gate", "--test-target", "a", "--test-target", "b"])
+        .unwrap();
+    assert!(matches!(Mode::from(&named), Mode::Test(names) if names == ["a", "b"]));
+    let all = command()
+        .try_get_matches_from(["gate", "--test-all"])
+        .unwrap();
+    assert!(matches!(Mode::from(&all), Mode::Test(names) if names.is_empty()));
+    assert!(
+        command()
+            .try_get_matches_from(["gate", "--test-all", "--test-target", "a"])
             .is_err()
     );
 }

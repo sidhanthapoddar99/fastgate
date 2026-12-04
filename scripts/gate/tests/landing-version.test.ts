@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { cp, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { fixtureEnv, fixtureGit as git } from "./fixture-env";
 
@@ -7,8 +7,10 @@ const root = resolve(import.meta.dir, "../../..");
 const landingScript = "scripts/release/merge.sh";
 const workspace = "apps/fastgate";
 const appFile = `${workspace}/src/main.rs`;
-const versionFile = `${workspace}/Cargo.toml`;
+const versionFile = `${workspace}/VERSION`;
 const lockFile = `${workspace}/Cargo.lock`;
+const versionStep = "scripts/release/versions.sh";
+const landingTimeout = 30_000;
 
 async function put(dir: string, path: string, body: string, mode = 0o644) {
   const file = join(dir, path);
@@ -17,25 +19,13 @@ async function put(dir: string, path: string, body: string, mode = 0o644) {
 }
 
 const cargo = `#!/bin/bash
-set -eu
-case "$*" in
-  --version) echo 'cargo fixture' ;;
-  'update --workspace --offline --quiet')
-    sed -i 's/0.1.10/0.1.11/' Cargo.lock
-    if [[ $PWD == */apps/fastgate ]]; then
-      if [[ \${ADD_UNEXPECTED:-0} == 1 ]]; then echo 'fn changed_during_raise() {}' >> src/main.rs; fi
-    fi
-    ;;
-  'metadata --locked --offline --format-version 1')
-    printf 'metadata %s\\n' "\${PWD##*/}" >> "$LANDING_TRACE"
-    ;;
-  *) exit 99 ;;
-esac
+echo 'the version transaction called cargo directly' >&2
+exit 99
 `;
 
 const ctl = `#!/bin/bash
 set -eu
-version=$(sed -n 's/^version = "\\(.*\\)"/\\1/p' apps/fastgate/Cargo.toml)
+version=$(<apps/fastgate/VERSION)
 args=("$@")
 if [[ \${args[1]} == --delta ]]; then args[2]=BASE; fi
 trace=\${LANDING_TRACE:-$(dirname "$PWD")/trace}
@@ -45,12 +35,21 @@ if [[ -n \${GH_TOKEN:-} || -n \${ACTIONS_ID_TOKEN_REQUEST_TOKEN:-} ]]; then exit
 if [[ -e $(dirname "$PWD")/release-red ]]; then exit 3; fi
 `;
 
+const versions = `#!/bin/bash
+set -eu
+before=$(<apps/fastgate/VERSION)
+bash scripts/release/fixture-versions.sh "$@"
+if [[ \${ADD_UNEXPECTED:-0} == 1 && $before != "$(<apps/fastgate/VERSION)" ]]; then
+  printf 'fn changed_during_raise() {}\\n' >> apps/fastgate/src/main.rs
+fi
+`;
+
 function commit(dir: string, name: string) {
   git(dir, "add", "-A");
   git(dir, "commit", "--quiet", "-m", name);
 }
 
-async function initialiseFixture(dir: string, parityUsesCli = false) {
+async function initialiseFixture(dir: string) {
   for (const name of ["scripts/common", "scripts/config/_discovery.sh", "scripts/release", "scripts/worktree/_git.sh"]) {
     await mkdir(dirname(join(dir, name)), { recursive: true });
     await cp(join(root, name), join(dir, name), { recursive: true });
@@ -60,11 +59,14 @@ async function initialiseFixture(dir: string, parityUsesCli = false) {
   git(dir, "config", "user.email", "landing@example.test");
   git(dir, "config", "commit.gpgsign", "false");
   await put(dir, "ctl", ctl, 0o755);
-  await put(dir, versionFile, '[workspace.package]\nversion = "0.1.10"\n');
-  const appLock = 'version = 4\n\n[[package]]\nname = "fastgate"\nversion = "0.1.10"\n';
+  await cp(join(dir, versionStep), join(dir, "scripts/release/fixture-versions.sh"));
+  await put(dir, versionStep, versions, 0o755);
+  await put(dir, versionFile, "0.1.10\n");
+  await put(dir, `${workspace}/Cargo.toml`, '[package]\nname = "fastgate"\nversion = "0.0.0"\n');
+  const appLock = 'version = 4\n\n[[package]]\nname = "fastgate"\nversion = "0.0.0"\n';
   await put(dir, lockFile, appLock);
   await put(dir, "tools/parity/Cargo.toml", "[package]\n");
-  await put(dir, "tools/parity/Cargo.lock", parityUsesCli ? appLock : "version = 4\n");
+  await put(dir, "tools/parity/Cargo.lock", appLock);
   await put(dir, appFile, "fn main() {}\n");
   commit(dir, "Baseline");
 }
@@ -74,7 +76,9 @@ async function land(options: {
   unexpected?: boolean;
   failFinal?: boolean;
   retry?: boolean;
-  parityUsesCli?: boolean;
+  consecutive?: boolean;
+  migrated?: boolean;
+  versionLink?: boolean;
 } = {}) {
   const logs = join(root, "logs");
   await mkdir(logs, { recursive: true });
@@ -85,8 +89,23 @@ async function land(options: {
     const trace = join(fixture, "trace");
     const tools = join(fixture, "bin");
     await writeFile(trace, "");
-    await initialiseFixture(main, options.parityUsesCli);
+    await initialiseFixture(main);
+    if (options.migrated) {
+      await rm(join(main, versionFile));
+      await put(main, `${workspace}/Cargo.toml`, '[package]\nname = "fastgate"\nversion = "0.1.14"\n');
+      commit(main, "Legacy main with a newer release version");
+    }
     git(main, "worktree", "add", "--quiet", "-b", "feature", slot);
+    if (options.migrated) {
+      await put(slot, versionFile, "0.1.10\n");
+      await put(slot, `${workspace}/Cargo.toml`, '[package]\nname = "fastgate"\nversion = "0.0.0"\n');
+    }
+    const outsideVersion = join(fixture, "outside-version");
+    if (options.versionLink) {
+      await writeFile(outsideVersion, "0.1.10\n");
+      await rm(join(slot, versionFile));
+      await symlink(outsideVersion, join(slot, versionFile));
+    }
     await put(slot, appFile, 'fn main() { println!("feature"); }\n');
     commit(slot, "Feature");
     const base = Bun.spawnSync(["git", "rev-parse", "HEAD"], { cwd: main }).stdout.toString().trim();
@@ -101,14 +120,25 @@ async function land(options: {
     const retry = options.retry
       ? Bun.spawnSync(["bash", landingScript, "feature"], { cwd: main, env: { ...env, FAIL_FINAL: "0" } })
       : undefined;
+    let consecutive = undefined;
+    if (options.consecutive && result.exitCode === 0) {
+      git(slot, "switch", "--quiet", "-c", "second");
+      await put(slot, appFile, 'fn main() { println!("second feature"); }\n');
+      commit(slot, "Second feature");
+      consecutive = Bun.spawnSync(["bash", landingScript, "second"], { cwd: main, env });
+    }
     const next = Bun.spawnSync(["git", "rev-parse", "HEAD"], { cwd: main }).stdout.toString().trim();
     return {
       code: result.exitCode,
       err: result.stderr.toString(),
       retry: retry?.exitCode,
+      consecutive: consecutive?.exitCode,
+      consecutiveErr: consecutive?.stderr.toString(),
       trace: (await readFile(trace, "utf8")).trim().split("\n"),
       landed: base !== next,
       version: await readFile(join(main, versionFile), "utf8"),
+      outsideVersion: options.versionLink ? await readFile(outsideVersion, "utf8") : undefined,
+      appLock: await readFile(join(main, lockFile), "utf8"),
       parityLock: await readFile(join(main, "tools/parity/Cargo.lock"), "utf8"),
     };
   } finally {
@@ -116,24 +146,44 @@ async function land(options: {
   }
 }
 
-test("landing gates the old workspace version and proves the committed bump offline", async () => {
+test("landing gates the old product version and proves the committed bump without calling Cargo", async () => {
   const result = await land({ counter: 4 });
   expect(result.code, result.err).toBe(0);
   expect(result.trace).toEqual([
     "0.1.10 1 1 gate --delta BASE",
-    "metadata fastgate",
-    "metadata parity",
   ]);
   expect(result.landed).toBe(true);
-  expect(result.version).toContain('version = "0.1.11"');
-});
+  expect(result.version).toBe("0.1.11\n");
+}, landingTimeout);
 
-test("the exact matching CLI row in parity's refreshed lockfile is covered by the proof", async () => {
-  const result = await land({ counter: 4, parityUsesCli: true });
+test("two consecutive landings raise the product version without changing either Cargo lock", async () => {
+  const result = await land({ counter: 4, consecutive: true });
   expect(result.code, result.err).toBe(0);
-  expect(result.trace).toEqual(["0.1.10 1 1 gate --delta BASE", "metadata fastgate", "metadata parity"]);
-  expect(result.parityLock).toContain('version = "0.1.11"');
-});
+  expect(result.consecutive, result.consecutiveErr).toBe(0);
+  expect(result.trace).toEqual([
+    "0.1.10 1 1 gate --delta BASE",
+    "0.1.11 1 1 gate --delta BASE",
+  ]);
+  expect(result.version).toBe("0.1.12\n");
+  const unchanged = 'version = 4\n\n[[package]]\nname = "fastgate"\nversion = "0.0.0"\n';
+  expect(result.appLock).toBe(unchanged);
+  expect(result.parityLock).toBe(unchanged);
+}, landingTimeout);
+
+test("the first VERSION landing advances the newer legacy version on main", async () => {
+  const result = await land({ counter: 4, migrated: true });
+  expect(result.code, result.err).toBe(0);
+  expect(result.trace[0]).toBe("0.1.10 1 1 gate --delta BASE");
+  expect(result.version).toBe("0.1.15\n");
+}, landingTimeout);
+
+test("the version transaction refuses a linked product file before writing", async () => {
+  const result = await land({ counter: 4, versionLink: true });
+  expect(result.code).toBe(1);
+  expect(result.err).toContain("must be a regular, non-executable version file");
+  expect(result.landed).toBe(false);
+  expect(result.outsideVersion).toBe("0.1.10\n");
+}, landingTimeout);
 
 test("a non-version edit introduced by the raise must pass the full uncached gate", async () => {
   const result = await land({ counter: 4, unexpected: true, failFinal: true });
@@ -143,8 +193,8 @@ test("a non-version edit introduced by the raise must pass the full uncached gat
     "0.1.11 1 0 gate --all --rerun",
   ]);
   expect(result.landed).toBe(false);
-  expect(result.version).toContain('version = "0.1.10"');
-});
+  expect(result.version).toBe("0.1.10\n");
+}, landingTimeout);
 
 test("retrying a refused version commit requires the full uncached gate on that commit", async () => {
   const result = await land({ counter: 4, unexpected: true, failFinal: true, retry: true });
@@ -154,18 +204,16 @@ test("retrying a refused version commit requires the full uncached gate on that 
     "0.1.10 1 1 gate --delta BASE",
     "0.1.11 1 0 gate --all --rerun",
     "0.1.11 1 0 gate --all --rerun",
-    "metadata fastgate",
-    "metadata parity",
   ]);
   expect(result.landed).toBe(true);
-});
+}, landingTimeout);
 
 test.each([[undefined], [24]])("a counter of %s takes a full uncached landing", async counter => {
   const result = await land({ counter });
   expect(result.code, result.err).toBe(0);
   expect(result.trace[0]).toBe("0.1.10 1 0 gate --all --rerun");
   expect(result.landed).toBe(true);
-});
+}, landingTimeout);
 
 async function release(red: boolean) {
   const logs = join(root, "logs");
@@ -197,4 +245,4 @@ test("the fresh release gate withholds publishing credentials and blocks a refus
   const green = await release(false);
   expect(green.code, green.err).toBe(0);
   expect(green.trace).toBe("0.1.10 1 0 gate --all --rerun\npublished\n");
-});
+}, landingTimeout);

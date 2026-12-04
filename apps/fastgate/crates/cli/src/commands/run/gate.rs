@@ -14,6 +14,8 @@ use fastgate_queue::{Lease, Priority, Queue, Request, RunId};
 use std::ffi::OsString;
 use std::time::SystemTime;
 
+const LANDING_THREADS: u32 = 8;
+
 pub(in crate::commands) fn gate_request(
     queue: &Queue,
     loaded: &Loaded,
@@ -25,17 +27,25 @@ pub(in crate::commands) fn gate_request(
 ) -> Result<Request, Failure> {
     let work = work(loaded, project, picked, run);
     let (mut request, _) = machine::request(queue, &work, None, None, warnings)?;
-    let Admission { lane, cap, landing, record_rust_cases } = admission;
+    let Admission {
+        lane,
+        cap,
+        landing,
+    } = admission;
     request.class = lane.class();
     request.target = lane.target().into();
     request.checkout_cap = request.checkout_cap.strictest(cap);
-    if landing {
-        request.priority = Priority::Landing;
-    }
     if lane != Lane::Edit {
-        size_suite(queue, &work, &mut request, record_rust_cases)?;
+        size_suite(queue, &work, &mut request)?;
     } else if let Some(memory) = cap.memory {
         request.ask.memory = request.ask.memory.min(memory);
+    }
+    if landing {
+        request.priority = Priority::Landing;
+        let (available, _) = queue.stable_capacity(&request)?;
+        let ask = &mut request.ask;
+        ask.threads_max = ask.threads_max.min(available).max(ask.threads_min);
+        ask.threads_min = ask.threads_min.max(LANDING_THREADS.min(ask.threads_max));
     }
     warnings.extend(queue.fit_default_memory(&mut request)?);
     Ok(request)
@@ -45,7 +55,6 @@ fn size_suite(
     queue: &Queue,
     work: &machine::Work<'_>,
     request: &mut Request,
-    record_rust_cases: bool,
 ) -> Result<(), Failure> {
     if work.picked.targets.is_empty() {
         request.ask.threads_max = 1;
@@ -60,22 +69,8 @@ fn size_suite(
     let (threads, memory) = queue.stable_capacity(request)?;
     let lanes = (count as u64).min(u64::from(threads)).max(1);
     let ordinary = request.ask.memory;
-    let largest = if record_rust_cases {
-        leaves()
-            .filter(|(name, kind)| {
-                matches!(kind, fastgate_config::RunKind::Nextest(settings) if settings.embedded)
-                    && work.loaded.config.runs[*name].wrap.is_empty()
-                    && work.loaded.config.runs[*name].needs.is_empty()
-            })
-            .map(|(name, _)| machine::rust_recorder_grant(queue, request, name))
-            .max()
-            .unwrap_or(ordinary)
-    } else {
-        ordinary
-    };
-    // Room for one recorder, its peers at their ordinary size, and the coordinator.
-    request.ask.memory = largest
-        .saturating_add(ordinary.saturating_mul(lanes - 1))
+    request.ask.memory = ordinary
+        .saturating_mul(lanes)
         .saturating_add(256 << 20)
         .min(memory);
     Ok(())
@@ -108,7 +103,6 @@ pub(in crate::commands) fn gate_tests(
         .expect("the test rung runs `run`");
     let run = RunId::generate();
     let commit = super::head_of(&loaded.root);
-    let landing_reuse = ctx.landing && bypass.is_none();
     let (cache_notes, result_reuse) = reuse(bypass, run_args, picked, loaded)?;
     let tree_samples = gate_samples.map(|samples| {
         samples
@@ -122,7 +116,6 @@ pub(in crate::commands) fn gate_tests(
         matches: Some(run_args),
         cache_notes: &cache_notes,
         result_reuse,
-        landing_reuse,
         tree_samples: tree_samples.as_ref(),
         gate_samples: gate_samples.map(|samples| &samples.named),
         fail_fast: !ctx.landing && loaded.config.fail_fast,
@@ -196,8 +189,6 @@ pub(super) fn work<'a>(
         started: SystemTime::now(),
         rerun: "fastgate gate",
         result_reuse: false,
-        landing_reuse: false,
-        rust_case_mode: fastgate_run::contract::RustCaseMode::RetiredExecutables,
         tree_samples: None,
         gate_samples: None,
         trace_undeclared: false,
@@ -253,7 +244,6 @@ mod tests {
                 lane: Lane::Edit,
                 cap,
                 landing: false,
-                record_rust_cases: false,
             },
             &mut warnings,
         )
@@ -293,42 +283,39 @@ mod tests {
     }
 
     #[test]
-    fn suite_funds_the_recorder_from_history_within_the_native_gate_cap() {
-        let (_fixture, loaded, queue) =
+    fn a_landing_waits_for_eight_threads_up_to_its_verified_ceiling() {
+        let (_fixture, loaded, mut queue) =
             configured("[target.rust]\nrunner = 'rust'\nlib = true\n");
+        queue.probe = Probe::Fixed(Machine::fixed(32, 128 << 30, 128 << 30));
         let picked = crate::runview::named(&loaded, &["rust".into()]).unwrap();
-        let project = ProjectId::explicit("fixture").unwrap();
-        let request = |record_rust_cases| {
-            gate_request(
+        for (ceiling, landing, expected) in
+            [(4, true, 4), (8, true, 8), (16, true, 8), (16, false, 1)]
+        {
+            let request = gate_request(
                 &queue,
                 &loaded,
-                &project,
+                &ProjectId::explicit("fixture").unwrap(),
                 &picked,
-                &RunId::new("gate-cap").unwrap(),
+                &RunId::new("gate-width").unwrap(),
                 Admission {
-                    lane: Lane::Test,
-                    cap: Cap { memory: Some(8 << 30), ..Cap::default() },
-                    landing: true,
-                    record_rust_cases,
-                },
+                    lane: Lane::Suite,
+                    cap: Cap {
+                        threads: Some(ceiling),
+                        ..Cap::default()
+                    },
+                    landing,
+                    },
                 &mut Vec::new(),
             )
-            .unwrap()
-        };
-        let plain = request(false);
-        let cold = request(true);
-        assert_eq!(cold.ask.memory, 8 << 30);
-        assert!(cold.ask.memory > plain.ask.memory);
-        queue
-            .store
-            .recorder_budget(project.as_str(), &cold.worktree, "rust")
-            .unwrap()
-            .record(fastgate_queue::history::RecorderPeak {
-                bytes: 1 << 30,
-                limit: 2 << 30,
-                capped: false,
-            })
             .unwrap();
-        assert_eq!(request(true).ask.memory, plain.ask.memory);
+            assert_eq!(request.ask.threads_min, expected);
+            if landing {
+                assert_eq!(request.priority, Priority::Landing);
+                assert_eq!(request.ask.threads_max, ceiling);
+            } else {
+                assert_eq!(request.priority, Priority::Normal);
+            }
+        }
     }
+
 }

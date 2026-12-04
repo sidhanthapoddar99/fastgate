@@ -505,17 +505,6 @@
         "cases": {
           "oneOf": [{ "$ref": "#/$defs/counts" }, { "type": "null" }]
         },
-        "case_reuse": {
-          "type": "object",
-          "description": "Actual work and credit after the test subset and the omitted passes were verified.",
-          "additionalProperties": false,
-          "required": ["ran", "credited", "hedged"],
-          "properties": {
-            "ran": { "type": "integer", "minimum": 0 },
-            "credited": { "type": "integer", "minimum": 0 },
-            "hedged": { "type": "integer", "minimum": 0 }
-          }
-        },
         "cpu_ms": {
           "type": ["integer", "null"],
           "minimum": 0,

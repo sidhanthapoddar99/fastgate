@@ -23,11 +23,11 @@ test("CTL's native handoff leaves the checkout lock for the verified pin", async
   const scratch = await mkdtemp(join(root, "logs", "native-handoff-"));
   try {
     const result = await bash(`
-      export FG_LOCK_FIXTURE="$1/checkout.lock" GATE_NATIVE=1 GATE_REUSE=1
-      unset FG_CTL_QUEUE_SESSION FG_CTL_LEGACY GATE_LID TEST_MEMORY CTL_MERGE
+      export FG_LOCK_FIXTURE="$1/checkout.lock" GATE_REUSE=1
+      unset GATE_NATIVE FG_CTL_QUEUE_SESSION FG_CTL_LEGACY GATE_LID TEST_MEMORY CTL_MERGE
       fake_pin() {
-        if [[ $2 == --help ]]; then echo --max-threads --max-memory --landing-reuse --tree-cache; return; fi
-        [[ $* == *"--max-threads 4 --max-memory 8192MiB --all --tree-cache" ]]
+        if [[ $2 == --help ]]; then echo --max-threads --max-memory --test-all --no-cache; return; fi
+        [[ $* == *"--max-threads 4 --max-memory 8192MiB --all" ]]
         [[ -n $FG_CTL_FENCE_COPIES && $(umask) == 0077 ]] || return 1
         (
           fg_queue_close_fence_copies "$FG_CTL_FENCE_COPIES" || exit 1
@@ -66,7 +66,7 @@ test("CTL's native handoff leaves the checkout lock for the verified pin", async
 
 for (const [verdict, live, expected] of [
   [1, false, 1],
-  [3, false, 125],
+  [3, false, 3],
   [3, true, 3],
 ] as const) {
   test(`the native route keeps verdict ${verdict} with live work ${live}`, async () => {
@@ -94,11 +94,11 @@ for (const [verdict, live, expected] of [
       test_core_count() { echo 4; }
       fg_gate_go_fixture() { "$@"; }
       fake_pin() {
-        if [[ $2 == --help ]]; then echo --max-threads --max-memory --landing-reuse --tree-cache --test-target; return; fi
-        [[ $* == *" --delta main --landing-reuse" ]] || exit 9
+        if [[ $2 == --help ]]; then echo --max-threads --max-memory --test-target --test-all --no-cache; return; fi
+        [[ $* == *" --delta main" ]] || exit 9
         return "$fixture_verdict"
       }
-      fg_gate_native_retired() { [[ $live == false ]]; }
+      fg_gate_native_retired() { echo "the completed native route considered a replay" >&2; exit 9; }
       fg_gate_native_ladder --delta main
     `, [String(verdict), String(live)]);
     expect(result.code, result.stdout + result.stderr).toBe(expected);
@@ -107,9 +107,11 @@ for (const [verdict, live, expected] of [
 
 for (const [help, requested, expected] of [
   ["--max-threads --max-memory", "1", 125],
-  ["--max-threads --max-memory", "0", 0],
-  ["--max-threads --max-memory --landing-reuse", "1", 125],
-  ["--max-threads --max-memory --landing-reuse --tree-cache --test-target", "1", 0],
+  ["--max-threads --max-memory", "0", 125],
+  ["--max-threads --max-memory --test-all --no-cache", "0", 0],
+  ["--max-threads --max-memory --test-all", "1", 125],
+  ["--max-threads --max-memory --test-target", "1", 125],
+  ["--max-threads --max-memory --test-target --test-all --no-cache", "1", 0],
 ] as const) {
   test(`the staged native pin must advertise the requested features: ${help}, reuse=${requested}`, async () => {
     const result = await bash(`
@@ -133,7 +135,7 @@ for (const [help, requested, expected] of [
     `, [help, requested]);
     expect(result.code, result.stdout + result.stderr).toBe(expected);
     if (expected === 0) {
-      const args = requested === "0" ? "--all --no-cache" : "--test-target fastgate --tree-cache";
+      const args = requested === "0" ? "--all --no-cache" : "--test-target fastgate";
       expect(result.stdout).toBe(`8 8192 ${args}\n`);
     } else {
       expect(result.stdout).toBe("");
@@ -141,7 +143,7 @@ for (const [help, requested, expected] of [
   });
 }
 
-test("a staged native trial hands an ordinary ctl merge the pin and grant without an outer lease", async () => {
+test("a staged trial hands ctl merge the pin and grant without an outer lease even on compatibility", async () => {
   const scratch = await mkdtemp(join(root, "logs", "staged-merge-"));
   try {
     await writeFile(join(scratch, "ctl"), `#!/bin/bash
@@ -153,7 +155,7 @@ printf '%s %s %s %s\\n' "$FG_CTL_NATIVE_TRIAL_PIN" "$FG_CTL_NATIVE_TRIAL_WIDTH" 
     const result = await bash(`
       source scripts/gate/_queue-native.sh
       cd "$1"
-      CTL_ROOT=$PWD GATE_NATIVE=1
+      CTL_ROOT=$PWD GATE_NATIVE=0
       unset FG_CTL_QUEUE_SESSION
       exec {mode_fd}>mode.lock
       export fixture_mode_fd=$mode_fd
@@ -168,7 +170,6 @@ printf '%s %s %s %s\\n' "$FG_CTL_NATIVE_TRIAL_PIN" "$FG_CTL_NATIVE_TRIAL_WIDTH" 
 });
 
 for (const [setting, code, said] of [
-  ["unset", 125, ""],
   ["0", 125, ""],
   ["yes", 1, "GATE_NATIVE wants 0 or 1 (got: yes)\n"],
 ] as const) {
@@ -220,7 +221,7 @@ test("a native pin cannot start the CTL ladder without its required-target capab
     fg_queue_refuse_outer_lock() { :; }
     fg_queue_admission_take() { :; }
     fg_gate_native_pin() { FG_QUEUE_BINARY=fake_pin; }
-    fake_pin() { echo --max-threads --max-memory --require-check-hook; }
+    fake_pin() { echo --max-threads --max-memory --test-all --no-cache --require-check-hook; }
     fg_gate_native_execute() { exit 9; }
     fg_gate_native_ladder --all --require-test-target parity
   `);

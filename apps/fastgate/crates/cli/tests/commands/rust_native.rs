@@ -126,6 +126,53 @@ fn rust_native_gate_credits_the_lint_run_for_typecheck() {
 }
 
 #[test]
+fn rust_native_fresh_full_gate_runs_identical_clippy_once() {
+    let sample = project();
+    let (doc, invocations) = fresh_gate_invocations(&sample);
+    assert_eq!(invocations, 1, "{doc:#}");
+    let lint = &doc["rungs"][0]["details"]["units"];
+    let types = &doc["rungs"][1]["details"]["units"];
+    let clippy = lint
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|unit| unit["name"] == "clippy")
+        .unwrap();
+    assert_eq!(types[0]["name"], "rust-types");
+    assert_eq!(types[0]["status"], "passed");
+    assert_eq!(types[0]["checked"], clippy["checked"]);
+    assert_eq!(
+        doc["rungs"][1]["details"]["cache"][0]["decision"],
+        "bypassed"
+    );
+}
+
+#[test]
+fn rust_native_fresh_gate_runs_clippy_separately_at_different_timeouts() {
+    let sample = project();
+    let (lint, types) = CONFIG.split_once("[target.rust-types]").unwrap();
+    let config = format!(
+        "{lint}[target.rust-types]{}",
+        types.replacen("15s", "16s", 1)
+    );
+    fs::write(sample.dir.path().join("fastgate.toml"), config).unwrap();
+    let (doc, invocations) = fresh_gate_invocations(&sample);
+    assert_eq!(invocations, 2, "{doc:#}");
+}
+
+fn fresh_gate_invocations(sample: &Sample) -> (Value, usize) {
+    let path = sample.home.path().join("clippy-invocations");
+    fs::write(&path, "").unwrap();
+    let report = report_with_env(
+        sample,
+        &["gate", "--all", "--no-cache"],
+        0,
+        &[("FG_FIXTURE_CLIPPY_INVOCATIONS", path.to_str().unwrap())],
+    );
+    (report, fs::read_to_string(path).unwrap().lines().count())
+}
+
+#[test]
 fn rust_native_typecheck_needs_fresh_package_evidence_after_an_edit() {
     let sample = project();
     report(&sample, &["gate", "--all"], 0);

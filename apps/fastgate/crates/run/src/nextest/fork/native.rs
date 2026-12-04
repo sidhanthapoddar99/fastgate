@@ -2,7 +2,6 @@
 
 mod inventory;
 mod recording;
-pub(super) mod runtime;
 
 use inventory::{Build, with_setup};
 pub(super) use inventory::{Setup, discover};
@@ -10,10 +9,7 @@ use recording::{case_groups, finish_recording};
 
 use super::super::capacity;
 use super::{collector::Collector, producer, results, subset, wire};
-use crate::{
-    contract::{CasePriority, RustCaseMode},
-    folder::Folder,
-};
+use crate::{contract::CasePriority, folder::Folder};
 use fastgate_process::process::capture::{CaseGroups, MAX_OUTPUT};
 use nextest_runner::ReportUuid;
 use nextest_runner::config::core::EvaluatableProfile;
@@ -95,20 +91,7 @@ fn prepared(
     }
     let run_id = force_or_new_run_id();
     if let Some(recording) = &request.case_recording {
-        let group = groups.recorder().cloned();
-        let result = match recording.mode {
-            RustCaseMode::TracedProducer => {
-                try_recorded(folder, request, groups, recording, run_id, deadline)
-            }
-            RustCaseMode::RetiredExecutables => {
-                runtime::attempt(folder, request, groups, recording, run_id, deadline)
-            }
-        };
-        if let Some(group) = group {
-            let completed = matches!(result, Ok(Ok(wire::Reply::Completed { .. })));
-            recording::measure(folder, &group, completed);
-        }
-        return match result {
+        return match try_recorded(folder, request, groups, recording, run_id, deadline) {
             Ok(executed) => executed,
             Err(reason) => Ok(wire::Reply::RecordingUnavailable { reason }),
         };
@@ -141,15 +124,11 @@ fn try_recorded(
     let product = Arc::new(producer::record(
         folder, recording, &cwd, run_id, until, &group,
     )?);
-    let prepared = product
-        .prepared
-        .as_ref()
-        .ok_or("the traced producer has no prepared inventory")?;
-    let metadata = prepared.metadata.clone();
+    let metadata = product.prepared.metadata.clone();
     with_setup(folder, request, &metadata, run_id, |setup| {
-        let cases = Build::from_messages(&prepared.messages, &setup)?
-            .replay(&setup, &prepared.inventory)?;
-        let proof = ProvedProduct::new(&setup, &cases, Arc::clone(&product), recording, until)?;
+        let cases = Build::from_messages(&product.prepared.messages, &setup)?
+            .replay(&setup, &product.prepared.inventory)?;
+        let proof = ProvedProduct::new(&setup, &cases, product, recording, until)?;
         let verdict_deadline = Instant::now()
             .checked_add(recording.verdict_timeout)
             .filter(|deadline| *deadline <= outer_deadline)
@@ -163,7 +142,6 @@ struct ProvedProduct {
     product: Arc<producer::Product>,
     environments: subset::Environments,
     cohorts: BTreeMap<String, [u8; 32]>,
-    runtime_budget: Option<runtime::budget::Budget>,
 }
 
 impl ProvedProduct {
@@ -186,7 +164,6 @@ impl ProvedProduct {
             product,
             environments,
             cohorts,
-            runtime_budget: None,
         })
     }
 }
@@ -268,7 +245,6 @@ fn execute<'a>(
                 Arc::clone(&proof.product),
                 proof.cohorts.clone(),
                 std::mem::take(&mut proof.environments.cases),
-                proof.runtime_budget.take(),
             )
         } else {
             (managed, None)
@@ -344,10 +320,7 @@ fn execute<'a>(
         collector.as_deref().map(|collector| (collector, folder)),
     );
     if let (true, Some(plan), Some(proof), Some(root)) = (
-        reply.exit() == 0
-            || proof
-                .as_ref()
-                .is_some_and(|proof| proof.product.mode == RustCaseMode::RetiredExecutables),
+        reply.exit() == 0,
         subset.as_ref(),
         proof.as_ref(),
         request

@@ -16,8 +16,8 @@ usage() { print_help "merge" "land a worktree branch on the default branch: gate
   3. sets the version of each part the branch changes (VERSION_PARTS in scripts/release/versions.sh)
      and commits them: a part's patch number goes up when the branch changes a path that ships it,
      or the number --minor or --major names. A version the branch raised by hand is kept. A repo
-     with no parts sets none. The landing proves the commit changes only the workspace version and
-     its lockfile entries, or runs a full uncached gate on the final tree
+     with no parts sets none. The landing proves the commit changes only apps/fastgate/VERSION,
+     or runs a full uncached gate on the final tree
   4. fast-forwards the main tree's default branch to <branch>, and creates the tag of each part whose
      version is a git tag, such as a Go module's
 
@@ -129,8 +129,6 @@ if [[ $landed != "$version_base" ]]; then
     next_count=0
   fi
 fi
-if [[ $landed != "$version_base" || -n $versions ]]; then landing_locked_metadata; fi
-
 landing_require_checkout "$slot" "$branch" "$landed"
 landing_require_checkout "$main_tree" "$default" "$target"
 wt_git "$main_tree" merge --quiet --ff-only "$landed" || die "$default moved while the gate ran; run ctl merge $branch again"

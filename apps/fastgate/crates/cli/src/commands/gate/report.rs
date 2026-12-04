@@ -266,17 +266,7 @@ impl Report {
         }
     }
 
-    pub(super) fn hedge_failed(&self) -> bool {
-        self.rungs
-            .iter()
-            .filter_map(|row| row.details.as_ref())
-            .any(super::reported_hedge_failure)
-    }
-
     pub(super) fn exit(&self) -> u8 {
-        if self.hedge_failed() {
-            return 1;
-        }
         if let Some(exit) = self.failure {
             // A later refusal cannot erase a verified red rung and allow a replay.
             return if exit == 3 && self.rungs.iter().any(|row| row.status == Status::Failed) {

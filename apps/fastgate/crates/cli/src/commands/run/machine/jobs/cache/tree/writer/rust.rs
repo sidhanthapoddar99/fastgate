@@ -1,4 +1,4 @@
-//! Publish Rust case questions only after the exact worker and its evidence retired.
+//! Publish Rust case questions only after the exact worker and its producer retired.
 
 mod rebuild;
 use super::{Begun, Prepared, State, now, proof, recipe::rust};
@@ -13,7 +13,6 @@ use fastgate_reuse::{
     Attempt, Completed, CutCaseDraft, CutLabel, CutTargetDraft, CutUnit, Disposition, Outcome,
     PassDetails, Verdict, Writer,
 };
-use fastgate_run::contract::RustCaseMode;
 use fastgate_tree::{Counts, Coverage, Digest};
 use fastgate_walk::{CargoScratch, ProducedImage, Refusal, Walked};
 use std::{collections::BTreeMap, path::Path};
@@ -77,19 +76,17 @@ impl<'s> State<'s> {
             || evidence.identity.target != target
             || evidence.identity.lane != RustTreeEvidence::LANE
             || packet.worker.document["run_id"] != evidence.identity.run_id
-            || evidence.retained.is_none()
-            || evidence.evidence.mode != prepared.mode
-            || !evidence.evidence.valid_mode()
-            || u64::try_from(evidence.evidence.started_unix_ns / 1_000_000)
-                .ok()
-                .is_none_or(|started| started < begun.started || started > now())
         {
             return Err("the Rust recording does not match the retired passing job".into());
         }
         if !proof::recipe_unchanged(driver) {
             return Err("the Rust settings changed while the target ran".into());
         }
-        let walks = Recorded { driver, prepared };
+        let walks = Recorded {
+            driver,
+            prepared,
+            started_ms: begun.started,
+        };
         let mut credit = Credit {
             writer: self
                 .writer
@@ -101,7 +98,6 @@ impl<'s> State<'s> {
             started: begun.started,
             finished: now().max(begun.started),
             run: &evidence.identity.run_id,
-            allow_old_external: !driver.work.landing_reuse,
         };
         let keys = driver.home.case_keys().map_err(|why| why.cause)?;
         build_column(evidence, &keys, &walks, &mut credit, &begun.cut_passes)
@@ -112,6 +108,7 @@ impl<'s> State<'s> {
 struct Recorded<'a, 'd, 'w, 'q> {
     driver: &'a Driver<'d, 'w, 'q>,
     prepared: &'a rust::Rust,
+    started_ms: u64,
 }
 
 impl Recorded<'_, '_, '_, '_> {
@@ -144,19 +141,18 @@ impl Recorded<'_, '_, '_, '_> {
         images: &BTreeMap<&Path, ProducedImage>,
     ) -> Result<Walked, String> {
         let producer = &evidence.evidence;
-        let log = producer
-            .producer
-            .as_ref()
-            .ok_or("the Rust producer did not supply a recording")?;
-        if log.cwd() != self.prepared.cwd
-            || log.root() != self.prepared.roots.checkout()
+        if producer.producer.cwd() != self.prepared.cwd
+            || producer.producer.root() != self.prepared.roots.checkout()
             || !producer
                 .producer_workspace
                 .starts_with(self.prepared.roots.checkout())
+            || u64::try_from(producer.started_unix_ns / 1_000_000)
+                .ok()
+                .is_none_or(|started| started < self.started_ms || started > now())
         {
             return Err("the Cargo recording does not span this Rust attempt".into());
         }
-        if log.recorded_launches() != Some([self.prepared.launch_facts].as_slice()) {
+        if producer.producer.recorded_launches() != Some([self.prepared.launch_facts].as_slice()) {
             return Err("the recorded Rust producer launch facts did not match its recipe".into());
         }
         let [target, build] = evidence
@@ -188,7 +184,10 @@ impl Recorded<'_, '_, '_, '_> {
             artifacts: &artifacts,
         };
         self.private_walk(fastgate_walk::walk_rust_producer(
-            log, &roots, cargo, discovery,
+            &producer.producer,
+            &roots,
+            cargo,
+            discovery,
         ))
     }
 }
@@ -201,7 +200,6 @@ struct Credit<'w, 's> {
     started: u64,
     finished: u64,
     run: &'w str,
-    allow_old_external: bool,
 }
 
 impl Credit<'_, '_> {
@@ -215,7 +213,7 @@ impl Credit<'_, '_> {
                 walk: Ok(walk),
                 witness: &[],
                 facts: &rust::facts(),
-                allow_old_external: self.allow_old_external,
+                allow_old_external: true,
                 verdict: Verdict::Passed(PassDetails {
                     coverage: &Coverage::new(),
                     counts: Counts {
@@ -254,61 +252,8 @@ fn build_column(
 ) -> Result<CutTargetDraft, String> {
     let evidence = &recorded.evidence;
     let images = verified_executables(walks.prepared.roots.checkout(), &evidence.executables);
-    let column = match evidence.mode {
-        RustCaseMode::TracedProducer => {
-            let producer = walks.producer(recorded, &images)?;
-            let (unit, common) = credit.fold(&producer)?;
-            let log = evidence
-                .producer
-                .as_ref()
-                .ok_or("no retired Cargo recording")?;
-            ProducerRows {
-                common,
-                rebuild: rebuild::classify(log, &producer, unit),
-                unit: Some(unit),
-            }
-        }
-        RustCaseMode::RetiredExecutables => {
-            if evidence.producer.is_some() || recorded.retained_producer.is_some() {
-                return Err("a runtime Rust column carried producer evidence".into());
-            }
-            ProducerRows::default()
-        }
-    };
-    let cases = build_cases(
-        recorded,
-        keys,
-        walks,
-        credit,
-        previous,
-        &images,
-        column.unit,
-    )?;
-    Ok(CutTargetDraft {
-        weak: credit.weak,
-        common: column.common,
-        rebuild: column.rebuild,
-        cases,
-    })
-}
-
-#[derive(Default)]
-struct ProducerRows {
-    common: Vec<CutLabel>,
-    rebuild: Vec<CutLabel>,
-    unit: Option<CutUnit>,
-}
-
-fn build_cases(
-    recorded: &RustTreeEvidence,
-    keys: &CaseKeys,
-    walks: &Recorded<'_, '_, '_, '_>,
-    credit: &mut Credit<'_, '_>,
-    previous: &BTreeMap<fastgate_cut::CaseId, CutCaseDraft>,
-    images: &BTreeMap<&Path, ProducedImage>,
-    common_unit: Option<CutUnit>,
-) -> Result<Vec<CutCaseDraft>, String> {
-    let evidence = &recorded.evidence;
+    let producer = walks.producer(recorded, &images)?;
+    let (common_unit, common) = credit.fold(&producer)?;
     let records = evidence
         .cases
         .iter()
@@ -327,7 +272,7 @@ fn build_cases(
             if digest.copied() != Some(saved.cohort.0) {
                 return Err("the Rust executable changed before case credit settled".into());
             }
-            cases.push((id, Some(saved.clone())));
+            cases.push(saved.clone());
             continue;
         }
         let proved = records.get(case).zip(digest).and_then(|(row, digest)| {
@@ -342,37 +287,23 @@ fn build_cases(
                 cohort: Digest(*digest),
             })
         });
-        cases.push((id, proved));
+        cases.push(proved.unwrap_or(CutCaseDraft {
+            id,
+            class: common_unit,
+            asked: Vec::new(),
+            pass: None,
+            cohort: Digest([0; 32]),
+        }));
     }
-    complete_inventory(cases, common_unit)
-}
-
-fn complete_inventory(
-    cases: Vec<(fastgate_cut::CaseId, Option<CutCaseDraft>)>,
-    common_unit: Option<CutUnit>,
-) -> Result<Vec<CutCaseDraft>, String> {
-    let first = cases
-        .iter()
-        .find_map(|(_, row)| row.as_ref())
-        .ok_or("the Rust recording supplied no proved passing cases")?;
-    // A seal needs a real class for every inventory row and identical postings within
-    // each class. The absent pass and cohort below still require this case to run.
-    let (class, asked) = common_unit.map_or_else(
-        || (first.class, first.asked.clone()),
-        |common| (common, Vec::new()),
-    );
-    Ok(cases
-        .into_iter()
-        .map(|(id, row)| {
-            row.unwrap_or_else(|| CutCaseDraft {
-                id,
-                class,
-                asked: asked.clone(),
-                pass: None,
-                cohort: Digest::default(),
-            })
-        })
-        .collect())
+    if cases.iter().all(|case| case.pass.is_none()) {
+        return Err("the Rust recording supplied no proved passing cases".into());
+    }
+    Ok(CutTargetDraft {
+        weak: credit.weak,
+        rebuild: rebuild::classify(&evidence.producer, &producer, common_unit),
+        common,
+        cases,
+    })
 }
 
 fn verified_executables<'a>(

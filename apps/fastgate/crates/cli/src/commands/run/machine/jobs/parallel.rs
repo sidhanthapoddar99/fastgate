@@ -399,11 +399,7 @@ impl Driver<'_, '_, '_> {
     ) -> Result<BTreeMap<JobId, (Request, Prepared)>, Failure> {
         drafts
             .into_iter()
-            .map(|(id, (mut request, mut draft))| {
-                if draft.plan.record_rust_cases.is_some() {
-                    let target = draft.plan.part.as_deref().unwrap_or(&draft.plan.target);
-                    super::fund_rust_recorder(self.queue, &mut request, target);
-                }
+            .map(|(id, (request, mut draft))| {
                 draft.plan.logs = match (&id, logs) {
                     (JobId::Prepare(_), LogDirectory::Invocation(identity)) if multiple => {
                         LogDirectory::GraphJob(identity)
@@ -452,7 +448,7 @@ impl Driver<'_, '_, '_> {
                 logs: LogDirectory::Private,
                 record_result: false,
                 record_tree: false,
-                record_rust_cases: None,
+                record_rust_cases: false,
                 subset: None,
                 tree_sample: None,
                 files: None,
@@ -813,12 +809,8 @@ impl Driver<'_, '_, '_> {
                 _ => return Err(fault("a prepare job had a target cache record")),
             }
         }
-        let completed = if matches!(&result, Settled::Judged(packet) if packet.landing_disagreement()) {
-            Observation::SampleDisagreed
-        } else {
-            Observation::Finished(result.completion())
-        };
         let result = batch.retain_report(result);
+        let completed = Observation::Finished(result.completion());
         let close = batch
             .graph
             .observe(&id, batch.registrations[&id].clone(), completed)

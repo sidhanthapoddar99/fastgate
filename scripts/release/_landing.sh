@@ -47,11 +47,3 @@ landing_gate() {
   (( rc == 0 )) || die "the gate is red; fix it on $branch, then run ctl merge $branch again"
   landing_require_checkout "$slot" "$branch" "$head"
 }
-
-landing_locked_metadata() {
-  local workspace
-  for workspace in apps/fastgate tools/parity; do
-    (cd "$slot/$workspace" && cargo metadata --locked --offline --format-version 1 >/dev/null) ||
-      die "locked offline Cargo metadata failed for $workspace; nothing lands"
-  done
-}

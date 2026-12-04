@@ -13,35 +13,6 @@ pub(super) struct Unrecorded {
     generation: u64,
 }
 
-pub(super) struct SampleVerdict {
-    weak: Digest,
-    generation: u64,
-    counts: Counts,
-    version: Option<String>,
-}
-
-impl SampleVerdict {
-    pub(super) fn of(sample: &Sample) -> Self {
-        let record = &sample.prediction.record;
-        Self {
-            weak: record.weak,
-            generation: sample.generation,
-            counts: record.counts,
-            version: record.version.clone(),
-        }
-    }
-
-    pub(super) fn dissent(self, unit: &str, result: Option<&UnitResult>) -> Option<Unrecorded> {
-        result
-            .filter(|result| disagrees(result, self.counts, self.version.as_deref()))
-            .map(|_| Unrecorded {
-                target: unit.to_owned(),
-                weak: self.weak,
-                generation: self.generation,
-            })
-    }
-}
-
 impl Unrecorded {
     pub(super) fn of(
         unit: &str,
@@ -49,8 +20,14 @@ impl Unrecorded {
         sample: Sample,
         cache: &mut cache::Cache<'_>,
     ) -> Option<Self> {
-        if let Some(dissent) = SampleVerdict::of(&sample).dissent(unit, result) {
-            Some(dissent)
+        let record = &sample.prediction.record;
+        if result.is_some_and(|result| disagrees(result, record.counts, record.version.as_deref()))
+        {
+            Some(Self {
+                target: unit.to_owned(),
+                weak: sample.prediction.record.weak,
+                generation: sample.generation,
+            })
         } else {
             cache.tree_settled(
                 unit,
@@ -87,7 +64,6 @@ fn disagrees(result: &UnitResult, counts: Counts, version: Option<&str>) -> bool
 }
 
 pub(super) fn finish(scope: &Scope<'_>, pending: Vec<Unrecorded>, cache: &mut cache::Cache<'_>) {
-    cache.landing_sample_disagreement |= !pending.is_empty();
     let store = fastgate_reuse::open_existing_store(scope.home, scope.project)
         .map_err(|why| why.cause)
         .and_then(|store| {

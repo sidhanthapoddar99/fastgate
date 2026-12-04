@@ -19,7 +19,24 @@ fn choose(source: &Source<'_, '_>, target: &str) -> Result<Plan, String> {
     if files.is_empty() {
         return Ok(Plan::Run(Pending::default()));
     }
-    let (hit, rerun, why) = assign(source, answers(source, target, &files)?)?;
+    let mut hit = Vec::new();
+    let mut rerun = Vec::new();
+    let mut why = None;
+    for (index, answer) in answers(source, target, &files)?.into_iter().enumerate() {
+        match answer {
+            Ok(credit) => {
+                let recipe = hedge(&credit)?;
+                if sample_key(source, recipe)? {
+                    rerun.push((index, recipe.sampled()));
+                } else {
+                    hit.push((index, credit));
+                }
+            }
+            Err(reason) => {
+                why.get_or_insert(reason);
+            }
+        }
+    }
     if hit.len() == files.len() {
         unchanged_inventory(source, target, &files)?;
         return Ok(Plan::Hit(Hit {
@@ -36,40 +53,6 @@ fn choose(source: &Source<'_, '_>, target: &str) -> Result<Plan, String> {
         files: Some(files),
         ..Pending::default()
     }))
-}
-
-type AssignmentAnswer = (Vec<(usize, Credit)>, Vec<(usize, crate::commands::worktree_cache::Sampled)>, Option<String>);
-
-fn assign(source: &Source<'_, '_>, answers: Vec<Result<Credit, String>>) -> Result<AssignmentAnswer, String> {
-    let mut eligible = Vec::new();
-    let mut why = None;
-    for (index, answer) in answers.into_iter().enumerate() {
-        match answer {
-            Ok(credit) => eligible.push((index, hedge(&credit)?, credit)),
-            Err(reason) => { why.get_or_insert(reason); }
-        }
-    }
-    let draw = landing_sample(source, &eligible)?;
-    let mut hit = Vec::new();
-    let mut rerun = Vec::new();
-    for (index, recipe, credit) in eligible {
-        let sampled = if source.work.landing_reuse { draw.contains(&index) } else { sample_key(source, recipe)? };
-        if sampled {
-            rerun.push((index, recipe.sampled()));
-        } else {
-            hit.push((index, credit));
-        }
-    }
-    Ok((hit, rerun, why))
-}
-
-fn landing_sample(source: &Source<'_, '_>, eligible: &[(usize, Hedge, Credit)]) -> Result<std::collections::BTreeSet<usize>, String> {
-    if !source.work.landing_reuse || eligible.is_empty() {
-        return Ok(Default::default());
-    }
-    let ages = eligible.iter().map(|(index, recipe, _)| (*index, recipe.finished_ms)).collect();
-    let mut random = super::rust_lookup::entropy().ok_or("file hedge randomness is unavailable")?;
-    Ok(fastgate_cut::landing_sample(ages, &mut random).into_iter().collect())
 }
 
 pub(super) fn unchanged_inventory(
@@ -238,9 +221,6 @@ mod tests {
                     producer: None,
                     counts: (1, 0),
                     generation: 0,
-                    finished_ms: 0,
-                    duration_ms: 0,
-                    landing_calibrated: false,
                 }],
                 strong: None,
                 speculative: Vec::new(),
@@ -274,9 +254,6 @@ mod tests {
                     producer: Some(local),
                     counts: (1, 0),
                     generation: 1,
-                    finished_ms: 0,
-                    duration_ms: 0,
-                    landing_calibrated: false,
                 }],
                 lane: Lane::StrictCertified,
                 strong: Some(strong),

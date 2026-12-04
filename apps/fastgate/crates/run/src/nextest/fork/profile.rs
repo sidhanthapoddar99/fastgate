@@ -8,7 +8,6 @@ use nextest_runner::config::core::{
 };
 use nextest_runner::filtering::ParseContext;
 use nextest_runner::runner::VersionEnvVars;
-use sha2::{Digest, Sha256};
 
 pub(super) const VERSION: &str = "0.9.152";
 pub(super) const JUNIT: &str = "fork.junit.xml";
@@ -24,52 +23,6 @@ pub(super) fn write(p: &Pass<'_>, folder: &Folder) -> Result<(), String> {
         &[],
     );
     folder.replace(TOOL, text.as_bytes())
-}
-
-/// Identify the actually loaded project and tool policy. The private report path is the
-/// only per-invocation value in the generated tool file.
-pub(super) fn runtime_policy(
-    folder: &Folder,
-    workspace: &Utf8Path,
-    request: &super::wire::Request,
-) -> Option<[u8; 32]> {
-    let project = folder
-        .read_bounded(PROJECT, super::wire::MAX_RECORD)
-        .ok()??;
-    let tool = folder.read_bounded(TOOL, super::wire::MAX_RECORD).ok()??;
-    let tool = without_report_path(std::str::from_utf8(&tool).ok()?)?;
-    let scheduler = serde_json::to_vec(&(
-        request.case_cap,
-        request.fail_fast,
-        request.run_ignored,
-        &request.config_filter,
-    ))
-    .ok()?;
-    let config = workspace.join(".config/nextest.toml");
-    let mut hash = Sha256::new();
-    hash.update(b"fastgate Rust verdict policy v1\0");
-    for bytes in [
-        VERSION.as_bytes(),
-        config.as_str().as_bytes(),
-        &project,
-        tool.as_bytes(),
-        &scheduler,
-    ] {
-        hash.update((bytes.len() as u64).to_le_bytes());
-        hash.update(bytes);
-    }
-    Some(hash.finalize().into())
-}
-
-fn without_report_path(tool: &str) -> Option<String> {
-    let mut tool: toml::Value = toml::from_str(tool).ok()?;
-    tool.get_mut("profile")?
-        .get_mut(args::PROFILE)?
-        .get_mut("junit")?
-        .as_table_mut()?
-        .remove("path")?
-        .as_str()?;
-    toml::to_string(&tool).ok()
 }
 
 pub(super) fn load(

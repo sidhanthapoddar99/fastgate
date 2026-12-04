@@ -15,23 +15,17 @@ use std::time::Instant;
 use observation::ReadContext;
 pub(super) use observation::{Failure, Observation};
 
-pub(super) struct Mode {
-    pub workers: usize,
-    pub landing: bool,
-    pub runtime_revisions: bool,
-}
-
 /// The two passes start from separately pinned roots. Using A's handles for B could certify a
 /// directory that still exists at its old descriptor after the root path was replaced.
 pub(super) fn validate(
     checkout: &Checkout,
     roots: &Roots,
     plan: &Plan,
-    mode: Mode,
+    workers: usize,
     memo: &Memo,
     timing: &mut BatchTiming,
 ) -> Vec<Result<Observation, Failure>> {
-    let workers = mode.workers.clamp(
+    let workers = workers.clamp(
         1,
         std::thread::available_parallelism().map_or(1, |n| n.get()),
     );
@@ -42,19 +36,11 @@ pub(super) fn validate(
     let Ok(first_checkout) = pin(checkout, roots, &Class::Checkout) else {
         return observed;
     };
-    let sampled = Coarse::now();
-    let fresh = Memo::new();
+    let read = ReadContext {
+        sampled: Coarse::now(),
+        memo,
+    };
     for (class, questions) in plan.groups() {
-        let memo = if mode.landing && !matches!(class, Class::Checkout) {
-            &fresh
-        } else {
-            memo
-        };
-        let read = ReadContext {
-            sampled,
-            memo,
-            runtime_revisions: mode.runtime_revisions,
-        };
         let _ = with_group(checkout, roots, class, &first_checkout, |root| {
             collect(root, questions, &mut observed, read, workers);
         });

@@ -488,8 +488,6 @@ fn execute(
                     commit: commit.as_deref(),
                     rerun: &rerun,
                     result_reuse: eligible && off.is_none(),
-                    landing_reuse: false,
-                    rust_case_mode: fastgate_run::contract::RustCaseMode::TracedProducer,
                     tree_samples: None,
                     gate_samples: None,
                     trace_undeclared: trace,
@@ -571,6 +569,7 @@ fn execute(
                 subset_authorized,
                 staging,
                 fail_fast,
+                landing: ctx.landing,
                 audit: audit && !prepare_audit,
                 commit: commit.as_deref(),
             };
@@ -813,13 +812,9 @@ fn handoff_case_scratch(
     job: Option<&crate::frame::TargetJob>,
     report: &Report,
 ) -> Option<fastgate_run::folder::ScratchIdentity> {
-    let mode = job.and_then(|job| job.record_rust_cases);
-    let can_bind = report.exit() == 0
-        || (report.exit() == 1
-            && mode == Some(fastgate_run::contract::RustCaseMode::RetiredExecutables));
-    if can_bind
-        && matches!(report.targets.as_slice(), [target]
-            if target.rust_cases.as_ref().is_some_and(|recorded| Some(recorded.evidence.mode) == mode))
+    if job.is_some_and(|job| job.record_rust_cases)
+        && report.exit() == 0
+        && matches!(report.targets.as_slice(), [target] if target.rust_cases.is_some())
     {
         scratch.handoff().ok()
     } else {
@@ -909,7 +904,7 @@ fn worker_recordings(
             evidence: recorded.evidence,
             scratch,
             retained: None,
-            retained_producer: recorded.producer,
+            retained_producer: Some(recorded.producer),
         });
     }
     outcome
@@ -983,6 +978,7 @@ struct Started<'a> {
     subset_authorized: bool,
     staging: Option<session::Staging<'a>>,
     fail_fast: bool,
+    landing: bool,
     audit: bool,
     commit: Option<&'a str>,
 }
@@ -1023,12 +1019,11 @@ fn targets(
                 diags.push(warn(d));
                 Default::default()
             });
-    let case_mode = run
-        .job
-        .filter(|_| !run.audit && filter.is_none())
-        .filter(|_| matches!(guard, Guard::Required))
-        .and_then(|job| job.record_rust_cases);
-    let record_rust_cases = case_mode.is_some();
+    let record_rust_cases = !run.landing
+        && !run.audit
+        && filter.is_none()
+        && matches!(guard, Guard::Required)
+        && run.job.is_some_and(|job| job.record_rust_cases);
     let observations = if record_rust_cases {
         None
     } else if run
@@ -1061,7 +1056,7 @@ fn targets(
         }
     };
     let cache_artifacts = run.job.is_some_and(|job| job.cache_artifacts);
-    let checkout_builds = run.checkout_builds(cache_artifacts || record_rust_cases);
+    let checkout_builds = run.checkout_builds(cache_artifacts);
     let cache = if run.audit || run.staging.is_some() {
         Err("this route uses the configured Cargo output paths".to_owned())
     } else if let Some(reason) = checkout_builds {
@@ -1083,15 +1078,6 @@ fn targets(
     let part = run.job.and_then(|job| job.part.as_ref());
     let file_cases = per_file::for_run(run.loaded, &picked.targets, run.job)
         .map_err(|why| Diagnostic::error(&code::CANNOT_START, why))?;
-    let subset = run
-        .job
-        .filter(|_| run.subset_authorized)
-        .and_then(|job| job.subset.as_ref());
-    // The coordinator can still have to run the whole target once it checks the retired proof.
-    let fail_fast = run.fail_fast
-        && subset.is_none_or(|subset| {
-            subset.mode() != fastgate_run::contract::RustCaseMode::RetiredExecutables
-        });
     let prepare_cache = run.home.path(Area::Cache);
     let req = Request {
         root: &run.loaded.root,
@@ -1106,9 +1092,11 @@ fn targets(
         cache_artifacts,
         checkout_builds,
         filter,
-        subset,
+        subset: run
+            .job
+            .filter(|_| run.subset_authorized)
+            .and_then(|job| job.subset.as_ref()),
         record_rust_cases,
-        rust_case_mode: case_mode.unwrap_or_default(),
         priorities: &priorities,
         machine: run.machine,
         case_key: &|id| keys.as_ref().map(|keys| keys.for_case(id)),
@@ -1127,7 +1115,7 @@ fn targets(
         threads: u32::MAX,
         queue_job: run.job.is_some(),
         guard,
-        fail_fast,
+        fail_fast: run.fail_fast,
         close_on_failure: run
             .job
             .map(|_| &close as &dyn Fn() -> fastgate_diag::Result<()>),

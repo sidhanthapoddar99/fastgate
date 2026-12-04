@@ -277,14 +277,6 @@ pub const FLAKY_CASE: Code = Code {
     next: Some("fastgate run --rerun"),
 };
 
-pub const HEDGE_DISAGREED: Code = Code {
-    id: "FG6017",
-    exit: ExitClass::Failed,
-    title: "a landing sample disagreed with the stored pass",
-    explain: "A fresh check sampled for a landing disagreed with the verified pass. The landing failed and the disputed pass cannot be credited until investigated.",
-    next: Some("fastgate cache --help"),
-};
-
 pub const ALL: &[&Code] = &[
     &SERIAL_PARTS,
     &UNKNOWN_STEP,
@@ -292,7 +284,6 @@ pub const ALL: &[&Code] = &[
     &HEAVY_WITHOUT_BUDGET,
     &CASE_FAILED,
     &FLAKY_CASE,
-    &HEDGE_DISAGREED,
     &OVER_BUDGET,
     &TARGET_FAILED,
     &NO_TESTS,

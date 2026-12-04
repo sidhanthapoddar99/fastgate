@@ -2,8 +2,9 @@
 
 use super::mode::{Mode, Setup};
 use super::{FINALIZATION_BUDGET, STRACE, bounded, tracer_supported, version};
-use crate::{QuestionLog, Unkeyable, probe, trace};
+use crate::{Act, QuestionLog, Unkeyable, probe, trace};
 use fastgate_process::ClosedLaunch;
+use fastgate_process::process::capture::RecordedLaunchFacts;
 use std::{
     fs::File,
     io,
@@ -32,6 +33,25 @@ pub struct Trace {
     pub(super) mode: Mode,
     pub(super) writer: OwnedFd,
     reader: bounded::TraceReader,
+}
+
+fn verify_streaming_exec(log: &QuestionLog, facts: &RecordedLaunchFacts) -> Result<(), Unkeyable> {
+    let refuse = || {
+        Unkeyable::UnsupportedOperation(
+            "the streaming helper did not exec its measured Cargo producer".into(),
+        )
+    };
+    let image = facts.exact_streaming_payload().ok_or_else(refuse)?;
+    let mut execs = log.questions().iter().filter(|question| {
+        question.pid == facts.helper_pid() && question.act == Act::Exec && question.outcome.is_ok()
+    });
+    for _ in 0..2 {
+        let exec = execs.next().ok_or_else(refuse)?;
+        if exec.base.directory().join(&exec.path) != image {
+            return Err(refuse());
+        }
+    }
+    execs.next().is_none().then_some(()).ok_or_else(refuse)
 }
 
 impl Trace {
@@ -63,6 +83,35 @@ impl Trace {
     /// so a narrow trace needs the launch's token.
     pub fn narrow(root: PathBuf, cwd: PathBuf, launch: ClosedLaunch) -> io::Result<Self> {
         Self::narrow_with_scratch(root, cwd, Vec::new(), launch)
+    }
+
+    /// A closed case launch waits for cgroup placement in fastgate's own helper.
+    /// Recording starts at the verified exec of the case program.
+    pub fn narrow_case(
+        root: PathBuf,
+        cwd: PathBuf,
+        program: PathBuf,
+        launch: ClosedLaunch,
+    ) -> io::Result<Self> {
+        drop(launch);
+        let helper = std::env::current_exe()?;
+        if !program.is_absolute() || program.to_str().is_none() || helper.to_str().is_none() {
+            return Err(io::ErrorKind::InvalidInput.into());
+        }
+        if !tracer_supported()? {
+            return Err(io::Error::other(
+                "the supported strace recorder is unavailable",
+            ));
+        }
+        Self::start(
+            cwd,
+            None,
+            Setup::Case {
+                root,
+                helper,
+                program,
+            },
+        )
     }
 
     /// [`Trace::narrow`] for tools that keep their own work in `scratch`, such as Cargo's build
@@ -161,6 +210,32 @@ impl Trace {
         (parsed.into_questions(exit), start)
     }
 
+    /// Completes the exact measured streaming Cargo launch.
+    pub fn finish_narrow_streaming_cargo(
+        self,
+        exit: Option<i32>,
+        deadline: Instant,
+        facts: &RecordedLaunchFacts,
+        expected: [u8; 32],
+    ) -> Result<QuestionLog, Unkeyable> {
+        if self.mode != Mode::CargoNarrow {
+            return Err(Unkeyable::IncompleteTrace);
+        }
+        let parsed = self
+            .finish(deadline)
+            .map_err(|why| finalization_reason(&why))?;
+        let mut log = parsed.into_questions_with_cargo_launch(exit, Some(facts))?;
+        verify_streaming_exec(&log, facts)?;
+        log.verify_access_context(Some(facts.identity()))?;
+        log.bind_recorded_launch(facts.cgroup(), facts.digest(), Some(facts.helper_pid()));
+        if log.recorded_launches() != Some([expected].as_slice()) {
+            return Err(Unkeyable::UnsupportedOperation(
+                "the measured streaming Cargo launch differs from its recipe".into(),
+            ));
+        }
+        Ok(log.with_no_controlling_terminal(facts.no_controlling_terminal()))
+    }
+
     pub fn writes(cwd: PathBuf, deadline: Option<Instant>, raw: File) -> io::Result<Self> {
         if !version::supported(STRACE, probe::deadline(deadline))? {
             return Err(io::Error::other(
@@ -182,6 +257,18 @@ impl Trace {
 
     pub fn prefix(&self) -> Vec<String> {
         self.mode.argv(STRACE, &self.output_name())
+    }
+
+    /// The case helper must retain the PID that the case supervisor waits on.
+    pub fn detached_prefix(&self) -> Vec<String> {
+        let mut argv = self.prefix();
+        if self.mode.narrow() {
+            argv.insert(2, "-D".into());
+            // The case cgroup owns the payload. Its optional recorder may die
+            // while the payload is still running.
+            argv.retain(|word| word != "--kill-on-exit" && word != "--seccomp-bpf");
+        }
+        argv
     }
 
     /// The private output sink given to strace. A startup diagnostic can name this exact sink.
@@ -211,13 +298,6 @@ impl Trace {
         drop(writer);
         reader.finish(until)
     }
-}
-
-pub(super) fn detached_argv(mut argv: Vec<String>) -> Vec<String> {
-    argv.insert(2, "-D".into());
-    // The case cgroup owns the payload. Its optional recorder may die while it is running.
-    argv.retain(|word| word != "--kill-on-exit" && word != "--seccomp-bpf");
-    argv
 }
 
 /// The refusal for a stream that could not be read to its end in time.

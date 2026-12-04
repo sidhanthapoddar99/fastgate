@@ -6,10 +6,7 @@ use crate::frame::emit::{self, Printed};
 use crate::frame::spec::{Ctx, Failure, Outcome};
 use crate::runview::Picked;
 mod jobs;
-mod recorder;
 pub(super) use jobs::{any_eligible, ineligible, ordinary_lookup, tree};
-pub(super) use recorder::rust_recorder_grant;
-use recorder::{RecorderHistory, fund_rust_recorder};
 
 use fastgate_config::Loaded;
 use fastgate_diag::{Diagnostic, codes::queue as code};
@@ -127,7 +124,6 @@ struct ShareOf {
     lease_env: Vec<(String, String)>,
     slice: Option<PathBuf>,
     work_check: fastgate_run::machine::WorkCheck,
-    recorder: Option<RecorderHistory>,
 }
 
 impl Machine for Reserved {
@@ -138,7 +134,6 @@ impl Machine for Reserved {
             width: self.lease.threads().min(need.threads),
             lease_env: self.lease.env(),
             slice: self.slice.clone(),
-            recorder: self.slice.as_ref().map(|_| RecorderHistory::new(&self.lease)),
             work_check: std::sync::Arc::new(move |phase, deadline, allow| {
                 check(phase == WorkPhase::Preflight, deadline, allow)
             }),
@@ -182,10 +177,6 @@ impl Share for ShareOf {
         })
     }
 
-    fn recorder_budget(&self, target: &str) -> Option<fastgate_queue::history::RecorderBudget> {
-        self.recorder.as_ref()?.budget(target)
-    }
-
     fn slice(&self) -> Option<&Path> {
         self.slice.as_deref()
     }
@@ -202,10 +193,6 @@ pub(super) struct Work<'a> {
     pub commit: Option<&'a str>,
     pub rerun: &'a str,
     pub result_reuse: bool,
-    /// Restricted credit under the native gate's clean checkout fence.
-    pub landing_reuse: bool,
-    /// The Rust proof recipe this invocation is allowed to plan and publish.
-    pub rust_case_mode: fastgate_run::contract::RustCaseMode,
     pub tree_samples: Option<&'a std::collections::BTreeMap<
         fastgate_tree::Digest, crate::commands::worktree_cache::Draw,
     >>,

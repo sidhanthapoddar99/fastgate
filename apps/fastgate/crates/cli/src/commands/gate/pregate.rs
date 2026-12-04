@@ -66,7 +66,7 @@ pub(in crate::commands) fn execute(
         &inputs.repo,
         &pick,
         (&lease, home, project),
-        (None, false),
+        None,
         None,
         reload,
     )?;

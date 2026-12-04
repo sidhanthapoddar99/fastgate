@@ -14,7 +14,7 @@ pub(crate) use question::wire_path;
 pub use question::{AccessRequest, Act, Base, Follow, Kernel, Outcome, Question, QuestionLog};
 #[cfg(test)]
 pub(crate) use stream::read;
-pub(crate) use stream::{TRACE_LIMIT, decode, decode_case, decode_narrow, decode_rust_producer};
+pub(crate) use stream::{TRACE_LIMIT, decode, decode_case, decode_narrow};
 pub use writes::WriteEvidence;
 
 use crate::{InputKind, Presence, Unkeyable};
@@ -66,8 +66,6 @@ pub(crate) struct Parsed {
     call_start: usize,
     /// The private stream reached EOF without yielding a byte.
     pub(super) empty_stream: bool,
-    /// Numeric counters from the narrow reader, separate from question evidence.
-    pub(crate) traffic: Option<stream::Scan>,
     start: start::Start,
 }
 

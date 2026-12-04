@@ -29,7 +29,7 @@ usage() { print_help "gate-queue" "run heavy work under the local pin or the leg
         Resource options require an active pin and a new queue lease.
 legacy  explicitly run once under the old lock and lid after checking other heavy work is retired.
 trial   use an explicit staged pin and resource profile for a proof. Accepts the same resource options as run.
-        Leaves activation unchanged. With no resource options, GATE_NATIVE=1 can select the native route
+        Leaves activation unchanged. With no resource options, a capable pin can take the native route
         for ./ctl gate, ./ctl test fastgate or ./ctl merge when the staged pin supports it.
 pin     build and stage the tracked tree of an exact landed main commit.
         Historical commits need a local main reflog entry for their time as its tip.

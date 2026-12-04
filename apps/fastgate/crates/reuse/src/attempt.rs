@@ -96,7 +96,6 @@ pub struct PassDetails<'a> {
 pub struct Finished<'s> {
     attempt: Attempt<'s>,
     settlement: Settlement,
-    landing_clean: bool,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -256,7 +255,6 @@ impl<'s> Writer<'s> {
         let Finished {
             attempt,
             settlement,
-            landing_clean,
         } = finished;
         if !std::ptr::eq(self.store, attempt.store)
             || self.checkout != attempt.checkout
@@ -272,9 +270,6 @@ impl<'s> Writer<'s> {
                 self.batch.pass(pass.record, &shape, &pass.coverage)?;
                 if let Some(pending) = attempt.pending.as_ref().filter(|_| settlement.cross_clean) {
                     self.batch.cross_clean(pending, &key)?;
-                }
-                if let Some(pending) = attempt.pending.as_ref().filter(|_| landing_clean) {
-                    self.batch.landing_clean(pending, &key)?;
                 }
                 // Each idle unit has its own grant. Reuse its segment without rewriting the
                 // checkout-wide seal after every small speculative job.
@@ -527,7 +522,6 @@ impl<'s> Attempt<'s> {
         Ok(Finished {
             attempt: self,
             settlement,
-            landing_clean: false,
         })
     }
 
@@ -552,7 +546,6 @@ impl<'s> Attempt<'s> {
             Ok(settlement) => Ok(Finished {
                 attempt: self,
                 settlement,
-                landing_clean: false,
             }),
             Err(error) => {
                 if matches!(run.verdict, Verdict::Failed) || error.code == &RECORDER_WITNESS_MISSING
@@ -560,7 +553,6 @@ impl<'s> Attempt<'s> {
                     if self.pending.is_none() {
                         return Ok(Finished {
                             attempt: self,
-                            landing_clean: false,
                             settlement: Settlement::without_record(Disposition::Quarantined(
                                 error.cause,
                             )),
@@ -580,21 +572,12 @@ impl Finished<'_> {
     ///
     /// Credit requires the ordinary writer to publish a fresh pass with the same key.
     pub fn mark_cross_clean(&mut self, expected: Digest) {
-        self.settlement.cross_clean = self.matches_sampled_pass(expected);
-    }
-
-    /// Requests landing sample credit for a settled pass with the exact sampled key.
-    pub fn mark_landing_clean(&mut self, expected: Digest) {
-        self.landing_clean = self.matches_sampled_pass(expected);
-    }
-
-    fn matches_sampled_pass(&self, expected: Digest) -> bool {
-        self.attempt.pending.is_some()
+        self.settlement.cross_clean = self.attempt.pending.is_some()
             && self
                 .settlement
                 .pass
                 .as_ref()
-                .is_some_and(|pass| pass.record.key == expected)
+                .is_some_and(|pass| pass.record.key == expected);
     }
 }
 

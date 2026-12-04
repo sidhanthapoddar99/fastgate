@@ -42,7 +42,7 @@ fn record(records: &mut CaseRecords, root: &Path, name: &str, accesses: Option<Q
         id(name),
         &root.join("fixture-bin"),
         super::super::collector::case_environment::capture(&command, None),
-        accesses.map(|log| CaseTraceEvidence::Full(Box::new(log))),
+        accesses,
     );
 }
 
@@ -129,73 +129,6 @@ fn scheduler_facts_keep_provenance_and_ordinary_values_stay_private() {
         !serde_json::to_string(&facts)
             .unwrap()
             .contains("plain-example-secret")
-    );
-}
-
-#[test]
-fn a_complete_runtime_mutation_projection_can_clear_writes_but_never_earns_a_pass() {
-    let root = isolated();
-    let bin = root.path().join("fixture-bin");
-    let case = id("oversized");
-    let passed = BTreeSet::from([case.clone()]);
-    let full_without_matching_exec =
-        CaseTraceEvidence::Full(Box::new(log(root.path(), vec![], vec![])));
-    assert!(runtime_trace(full_without_matching_exec, 9, &bin).is_none());
-    for mutations in [vec![], vec![open(&root.path().join("peer"), "O_WRONLY")]] {
-        let readonly = mutations.is_empty();
-        let evidence = runtime_trace(CaseTraceEvidence::Mutations(mutations), 9, &bin);
-        let mut records = CaseRecords::new();
-        records.observe(case.clone(), &bin, Some(vec![]), evidence);
-        assert_eq!(
-            records.no_shared_writes(std::slice::from_ref(&case)),
-            readonly
-        );
-        assert!(
-            records
-                .finish_by(
-                    std::slice::from_ref(&case),
-                    &passed,
-                    SystemTime::now(),
-                    None
-                )
-                .is_empty()
-        );
-    }
-}
-
-#[test]
-fn a_complete_runtime_temporary_write_does_not_withhold_an_independent_peers_record() {
-    let root = isolated();
-    let fixture = root.path().join("fixture");
-    fs::write(&fixture, b"input").unwrap();
-    let temporary = root.path().join("temporary");
-    let write = open(&temporary, "O_CREAT|O_WRONLY");
-    let unlink = Question {
-        order: 1,
-        call: "unlink",
-        act: Act::Change,
-        ..write.clone()
-    };
-    let selected = [id("writer"), id("reader")];
-    let mut records = CaseRecords::new();
-    record(
-        &mut records,
-        root.path(),
-        "writer",
-        Some(log(root.path(), vec![write, unlink], vec![])),
-    );
-    assert!(!records.supports_omissions(&selected, RustCaseMode::RetiredExecutables));
-    let read = log(root.path(), vec![open(&fixture, "O_RDONLY")], vec![]);
-    record(&mut records, root.path(), "reader", Some(read));
-    assert!(records.supports_omissions(&selected, RustCaseMode::RetiredExecutables));
-    assert!(!records.supports_omissions(&selected, RustCaseMode::TracedProducer));
-    let finished = finish(records, &["writer", "reader"], &["writer", "reader"]);
-    assert_eq!(
-        finished
-            .iter()
-            .map(|record| record.id.clone())
-            .collect::<Vec<_>>(),
-        [id("reader")]
     );
 }
 
@@ -443,7 +376,7 @@ fn an_oversized_case_still_accounts_for_its_mutations() {
             "NEXTEST_TEST_NAME".into(),
             "x".repeat(MAX_CASE_BYTES + 1),
         )]),
-        Some(CaseTraceEvidence::Full(Box::new(large))),
+        Some(large),
     );
     let reader = log(root.path(), vec![open(&output, "O_RDONLY")], vec![]);
     let fixture = root.path().join("private");

@@ -66,7 +66,6 @@ pub struct Request<'a> {
     pub subset: Option<&'a CaseSubset>,
     /// A sealed Rust miss may capture cases without a target-level trace.
     pub record_rust_cases: bool,
-    pub rust_case_mode: crate::contract::RustCaseMode,
     /// Cases to start first, per target.
     pub priorities: &'a BTreeMap<String, CasePriorities>,
     pub machine: &'a dyn Machine,

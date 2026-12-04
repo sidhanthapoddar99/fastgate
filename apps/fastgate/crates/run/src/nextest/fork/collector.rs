@@ -2,13 +2,13 @@
 
 pub(super) mod case_environment;
 
-use super::{case_records::CaseRecords, native::runtime::budget::Budget};
+use super::case_records::CaseRecords;
 use super::{producer::Product, wire};
 use crate::case::CaseId;
 use crate::contract::RustCaseEvidence;
 use crate::folder::Folder;
-use fastgate_observe::{CaseTraceEvidence, IsolatedTrace};
-use fastgate_process::process::capture::{ByteBudget, CaseDeadline, CaseGroups, CaseTrace};
+use fastgate_observe::Trace;
+use fastgate_process::process::capture::{ByteBudget, CaseGroups, CaseTrace};
 use nextest_runner::managed::{CapturedCase, Managed};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -24,8 +24,6 @@ pub(super) struct Collector {
     cohort_digests: BTreeMap<String, [u8; 32]>,
     expected_environments: BTreeMap<CaseId, [u8; 32]>,
     records: Mutex<CaseRecords>,
-    runtime_budget: Option<Budget>,
-    traffic: Mutex<super::traffic::Cases>,
 }
 
 impl Collector {
@@ -35,9 +33,8 @@ impl Collector {
         product: Arc<Product>,
         cohort_digests: BTreeMap<String, [u8; 32]>,
         expected_environments: BTreeMap<CaseId, [u8; 32]>,
-        runtime_budget: Option<Budget>,
     ) -> (Managed, Option<Arc<Self>>) {
-        if !product.proved() {
+        if product.questions.is_none() {
             return (managed, None);
         }
         // The scheduler still needs time to report cases and publish its completion.
@@ -52,8 +49,6 @@ impl Collector {
             cohort_digests,
             expected_environments,
             records: Mutex::new(CaseRecords::new()),
-            runtime_budget,
-            traffic: Mutex::default(),
         });
         let captures = Arc::clone(&collector);
         let managed =
@@ -68,98 +63,62 @@ impl Collector {
         groups: &CaseGroups,
         id: &str,
         command: Command,
-        deadline: CaseDeadline,
+        deadline: Instant,
         grace: Duration,
         bytes: ByteBudget,
     ) -> CapturedCase {
         let id = CaseId(id.to_owned());
         let program = PathBuf::from(command.get_program());
-        let mut facts = None;
+        let facts = self.expected_environments.get(&id).and_then(|expected| {
+            case_environment::capture_verified(&command, self.lease.as_deref(), expected)
+        });
+        let cwd = command
+            .get_current_dir()
+            .map(Path::to_owned)
+            .or_else(|| std::env::current_dir().ok());
         let mut trace = None;
-        let window = self
-            .runtime_budget
-            .as_ref()
-            .map(|budget| budget.case(deadline, &command));
-        let deadline = window.as_ref().map_or(deadline, |window| window.clock);
-        let (outcome, deadline) =
-            groups.capture_recorded(command, deadline, grace, bytes, |command, closed, setup| {
-                let now = Instant::now();
-                let setup = setup.min(self.cutoff).min(now + Duration::from_millis(100));
-                if now >= setup || !self.product.check(&program) {
-                    return None;
-                }
-                let cwd = command
-                    .get_current_dir()
-                    .map(Path::to_owned)
-                    .or_else(|| std::env::current_dir().ok())?;
-                let expected = self.expected_environments.get(&id)?;
-                facts =
-                    case_environment::capture_verified(command, self.lease.as_deref(), expected);
-                facts.as_ref()?;
-                trace = IsolatedTrace::rust_case(
-                    groups.recorder()?,
-                    self.root.clone(),
-                    cwd,
-                    program.clone(),
-                    closed,
-                    setup,
-                    self.cutoff,
-                )
-                .ok();
+        let observe = cwd.filter(|_| {
+            facts.is_some() && Instant::now() < self.cutoff && self.product.check(&program)
+        });
+        let outcome = if let Some(cwd) = observe {
+            groups.capture_recorded(command, deadline, grace, bytes, |closed| {
+                trace = Trace::narrow_case(self.root.clone(), cwd, program.clone(), closed).ok();
                 trace
                     .as_ref()
                     .map(|trace| CaseTrace::detached(trace.detached_prefix()))
-            });
+            })
+        } else {
+            groups.capture(command, deadline, grace, bytes)
+        };
         let captured = CapturedCase::guard_finished(outcome);
-        let finalizing = Instant::now();
-        let until = deadline.min(self.cutoff);
-        let until = window.as_ref().map_or_else(
-            || until.min(finalizing + Duration::from_millis(250)),
-            |window| window.finish_by(finalizing, deadline, until),
-        );
-        let evidence = trace.and_then(|trace| {
-            let receipt = trace.traffic_receipt();
-            let evidence = (|| {
-                let output = captured
-                    .outcome
-                    .as_ref()
-                    .ok()
-                    .filter(|out| !out.leaked && !out.survivors)?;
-                if Instant::now() >= until || !self.product.check(&program) {
-                    return None;
-                }
-                let evidence = trace.finish_case(output.status.code(), until).ok()?;
-                if self.product.mode == crate::contract::RustCaseMode::RetiredExecutables {
-                    super::case_records::runtime_trace(evidence, output.pid, &program)
-                } else {
-                    Some(evidence)
-                }
-            })();
-            self.traffic
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .observe(
-                    receipt.and_then(|receipt| receipt.read()),
-                    matches!(&evidence, Some(CaseTraceEvidence::Full(_))),
-                );
-            evidence
+        let until = deadline
+            .min(self.cutoff)
+            .min(Instant::now() + Duration::from_millis(250));
+        let log = trace.and_then(|trace| {
+            let output = captured
+                .outcome
+                .as_ref()
+                .ok()
+                .filter(|out| !out.leaked && !out.survivors)?;
+            if Instant::now() >= until || !self.product.check(&program) {
+                return None;
+            }
+            trace.finish_narrow(output.status.code(), until).ok()
         });
-        if Instant::now() < self.cutoff {
-            self.records
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .observe(id, &program, facts, evidence);
+        if Instant::now() >= self.cutoff {
+            return captured;
         }
-        if let Some(window) = window {
-            window.settle(deadline, finalizing.elapsed());
-        }
+        self.records
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .observe(id, &program, facts, log);
         captured
     }
 
-    pub(super) fn supports_omissions(&self, selected: &[CaseId]) -> bool {
+    pub(super) fn no_shared_writes(&self, selected: &[CaseId]) -> bool {
         self.records
             .lock()
-            .is_ok_and(|records| records.supports_omissions(selected, self.product.mode))
+            .is_ok_and(|records| records.no_shared_writes(selected))
     }
 
     pub(super) fn finish(
@@ -169,12 +128,7 @@ impl Collector {
         passed: &BTreeSet<CaseId>,
     ) -> Option<[u8; 32]> {
         let product = self.product.clone();
-        if !product.proved()
-            || (product.mode == crate::contract::RustCaseMode::RetiredExecutables
-                && !product.all_unchanged())
-        {
-            return None;
-        }
+        product.questions.as_ref()?;
         let started = self.product.started_unix_ns;
         let nanos = u64::try_from(started).ok()?;
         let span_start = UNIX_EPOCH.checked_add(Duration::from_nanos(nanos))?;
@@ -192,26 +146,15 @@ impl Collector {
         wire::write_cases_before(folder.clone(), until, move || {
             let cases = records.finish_by(&selected, &passed, span_start, Some(until));
             Some(RustCaseEvidence {
-                mode: product.mode,
                 started_unix_ns: started,
-                producer: product.questions.clone(),
+                producer: product.questions.clone()?,
                 producer_workspace: product.workspace.clone(),
                 discovery_execs: product.discovery_execs.clone(),
-                runtime_discovery: product.runtime_discovery.clone(),
                 producer_directory: None,
                 executables: product.stamps(),
                 cohort_digests,
                 cases,
             })
         })
-    }
-}
-
-impl Drop for Collector {
-    fn drop(&mut self) {
-        self.traffic
-            .get_mut()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .report();
     }
 }

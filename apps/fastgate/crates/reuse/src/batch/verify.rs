@@ -22,7 +22,6 @@ pub(super) struct Validation<'a> {
     pub plan: &'a Plan,
     pub inputs: &'a [Result<Observation, Failure>],
     pub checkout_digest: Digest,
-    pub landing: bool,
     pub capture_inputs: bool,
 }
 
@@ -249,23 +248,13 @@ impl Validation<'_> {
             .evidence
             .lane(record.lane.clone())
             .map_err(fold_failure)?;
-        let producer_checkout =
-            ProducerCheckout::classify(record.producer_checkout, self.checkout_digest);
-        if self.landing {
-            crate::landing_pass(&record, &lane).map_err(|why| Miss::Fold(why.into()))?;
-            if producer_checkout != ProducerCheckout::Same
-                && matches!(&lane, Lane::Operational(reasons) if reasons.iter().any(|why| why == "no portability certificate"))
-            {
-                return Err(Miss::Fold(
-                    "the landing pass has no portability certificate for this checkout".into(),
-                ));
-            }
-        }
         let inputs = self
             .capture_inputs
             .then(|| self.capture(validated.candidate, checkout_bound, lane.clone()))
             .transpose()?
             .map(Box::new);
+        let producer_checkout =
+            ProducerCheckout::classify(record.producer_checkout, self.checkout_digest);
         let needs_cross_hedge = match producer_checkout {
             ProducerCheckout::Same => false,
             ProducerCheckout::Other => {
@@ -279,12 +268,6 @@ impl Validation<'_> {
         Ok(Box::new(Hit {
             producer_checkout,
             needs_cross_hedge,
-            landing_calibrated: self.landing
-                && self
-                    .segments
-                    .landing_clean_count(&record.weak)
-                    .unwrap_or_default()
-                    >= 100,
             generation: self.store.generation(),
             lane,
             record,

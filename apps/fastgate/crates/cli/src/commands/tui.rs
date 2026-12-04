@@ -193,7 +193,7 @@ pub fn open(json: bool) -> Result<Outcome, Failure> {
         home: home.clone(),
         folder,
         config: Some(options),
-        version: env!("CARGO_PKG_VERSION").to_owned(),
+        version: crate::version::shown().to_owned(),
         disk: Disk::Background,
         // Read while the Timings page shows them; the view asks.
         cases: false,

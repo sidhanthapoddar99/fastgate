@@ -24,22 +24,15 @@ impl Mutations {
     }
 
     pub(super) fn from_log(log: &QuestionLog, budget: &mut usize) -> Option<Self> {
-        Self::from_questions(
-            log.questions()
-                .iter()
-                .chain(log.outputs())
-                .chain(log.projected_openings()),
-            budget,
-        )
-    }
-
-    pub(super) fn from_questions<'a>(
-        questions: impl IntoIterator<Item = &'a Question>,
-        budget: &mut usize,
-    ) -> Option<Self> {
         let mut paths = BTreeSet::new();
         let mut retired_name = false;
-        for question in questions.into_iter().filter(|q| q.is_successful_mutation()) {
+        for question in log
+            .questions()
+            .iter()
+            .chain(log.outputs())
+            .chain(log.projected_openings())
+            .filter(|q| mutation(q))
+        {
             // An anonymous inode changes no name until a later link gives it one.
             if question.act == Act::Open && question.flag("O_TMPFILE") {
                 continue;
@@ -76,6 +69,15 @@ impl Mutations {
             retired_name,
         })
     }
+}
+
+fn mutation(q: &Question) -> bool {
+    q.outcome.is_ok()
+        && (q.act == Act::Change
+            || (q.act == Act::Open
+                && ["O_WRONLY", "O_RDWR", "O_CREAT", "O_TRUNC", "O_TMPFILE"]
+                    .into_iter()
+                    .any(|flag| q.flag(flag))))
 }
 
 enum Owners {

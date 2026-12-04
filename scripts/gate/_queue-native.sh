@@ -1,14 +1,18 @@
 #!/usr/bin/env bash
 # Native gate admission takes its own leases. Keep the CTL handoff and legacy
 # fences around that supervisor without placing it inside a second lease.
-# A native probe returns 125 only when CTL may run the fallback. The pin
-# itself may return 3; prove it has no work left before replaying the gate.
-fg_gate_native_ladder() (
-  case ${GATE_NATIVE:-0} in
-    1) ;;
-    0) return 125 ;;
+# Only preflight can return 125 and select the CTL fallback. Once the pin
+# starts a gate, its result owns the invocation, including a could-not-run.
+fg_gate_native_requested() {
+  case ${GATE_NATIVE:-1} in
+    1) return 0 ;;
+    0) return 1 ;;
     *) die "GATE_NATIVE wants 0 or 1 (got: $GATE_NATIVE)" ;;
   esac
+}
+
+fg_gate_native_ladder() (
+  fg_gate_native_requested || return 125
   case ${GATE_REUSE:-1} in
     0|1) ;;
     *) die "GATE_REUSE wants 0 or 1 (got: $GATE_REUSE)" ;;
@@ -29,24 +33,14 @@ fg_gate_native_ladder() (
     need_reuse=0
   fi
   help=$("$FG_QUEUE_BINARY" gate --help) || return 125
-  [[ $help == *--max-threads* && $help == *--max-memory* ]] || return 125
-  [[ $need_reuse == 0 || ( $help == *--landing-reuse* && $help == *--tree-cache* ) ]] || return 125
-  [[ ${1:-} != --test-target || $help == *--test-target* ]] || return 125
+  [[ $help == *--max-threads* && $help == *--max-memory* &&
+     $help == *--test-all* && $help == *--no-cache* ]] || return 125
   for word; do
     case $word in
-      --require-test-target|--require-check-hook)
+      --test-target|--test-all|--require-test-target|--require-check-hook)
         [[ $help == *"$word"* ]] || return 125 ;;
     esac
   done
-  if [[ $need_reuse == 1 ]]; then
-    if [[ ${CTL_MERGE:-} == 1 ]]; then
-      [[ ${1:-} == --delta ]] || return 125
-      native_args+=(--landing-reuse)
-    else
-      native_args+=(--tree-cache)
-    fi
-  fi
-
   fg_gate_native_execute "$need_reuse" "${native_args[@]}"
 )
 
@@ -55,11 +49,11 @@ fg_gate_native_ladder() (
 fg_queue_trial_native() {
   local key=$1 width=$2 memory=$3
   shift 3
-  [[ ${GATE_NATIVE:-0} == 1 && ${1:-} == -- && $# -ge 3 &&
+  [[ ${1:-} == -- && $# -ge 3 &&
     ( $2 == ./ctl || $2 == "$CTL_ROOT/ctl" ) ]] || return 0
   case $3 in
-    gate|merge) ;;
-    test) [[ ${4:-} == fastgate && $# == 4 ]] || return 0 ;;
+    merge) ;;
+    gate|test) fg_gate_native_requested || return 0 ;;
     *) return 0 ;;
   esac
   exec {mode_fd}>&-
@@ -101,22 +95,11 @@ fg_gate_native_execute() {
     "${launcher[@]}" "$FG_QUEUE_BINARY" gate --config "$CTL_ROOT/fastgate.toml" \
     --max-threads "$width" --max-memory "${memory}MiB" "$@" || rc=$?
   (( rc != 125 )) || fg_queue_unavailable "the verified pin returned an invalid gate verdict"
-  if (( rc == 3 )); then
-    if fg_gate_native_retired; then return 125; fi
-    fg_queue_unavailable "native gate work could not be proved retired. CTL cannot start the fallback."
-  fi
   return "$rc"
 }
 
-fg_gate_native_retired() {
-  timeout 5s "$FG_QUEUE_BINARY" queue --json | jq -e --arg root "$CTL_ROOT" '
-    .ok and (.queue | .damaged == [] and (.running | type) == "array" and (.waiting | type) == "array"
-      and all(.running[], .waiting[]; (.worktree | type) == "string" and .worktree != $root))
-  ' >/dev/null
-}
-
 fg_gate_native_fallback() {
-  [[ ${GATE_NATIVE:-0} == 1 ]] || return 0
+  fg_gate_native_requested || return 0
   [[ -z ${FG_CTL_QUEUE_SESSION:-}${FG_CTL_LEGACY:-}${GATE_LID:-} ]] || return 0
   warn "native gate unavailable for this run. CTL will run without cache."
   export GATE_REUSE=0
