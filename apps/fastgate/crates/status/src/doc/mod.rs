@@ -11,7 +11,7 @@ mod queue;
 pub use history::{
     CaseFailure, CaseLists, CaseTimes, History, RunResult, TargetResult, TargetTimes, Timings,
 };
-pub use insights::{InsightProject, ProjectInsights};
+pub use insights::{CrossCheckoutCoverage, CrossCheckoutCredits, InsightProject, ProjectInsights};
 pub use machine::{Capability, Machine, Point, Pressure, Remote, Share, ShareRow, Switch};
 pub use project::{Analytics, Builds, ConfigRow, ConfigView, ProjectStats, WorktreeBuild};
 pub use queue::{Budget, Clock, Damaged, QueueView, Running, Waiting};

@@ -70,8 +70,13 @@ pub(super) fn cargo_check(
     words: &[String],
     env: &[(String, String)],
     workspace: &Path,
+    cold_mount: Option<&fastgate_observe::ColdCargoMount>,
 ) -> Result<Output> {
-    call_with(unit, ctx, words, env, Call::CargoCheck(workspace))
+    let cargo = process::CargoLaunch {
+        workspace: Some(workspace),
+        cold_mount,
+    };
+    call_with(unit, ctx, words, env, Call::CargoCheck(cargo))
 }
 
 /// Metadata uses Cargo from the same pinned toolchain as the check.
@@ -83,7 +88,7 @@ enum Call<'a> {
     Probe,
     Check,
     Compiler(usize),
-    CargoCheck(&'a Path),
+    CargoCheck(process::CargoLaunch<'a>),
     CargoMetadata,
 }
 
@@ -95,11 +100,11 @@ fn call_with(
     call: Call<'_>,
 ) -> Result<Output> {
     let recorded_clippy = matches!(call, Call::CargoCheck(_)) && ctx.control.recording.is_some();
-    let (role, program, checker_arg, workspace) = match call {
+    let (role, program, checker_arg, cargo) = match call {
         Call::Probe => (Role::Probe, None, None, None),
         Call::Check => (Role::Check, None, None, None),
         Call::Compiler(arg) => (Role::Check, None, Some(arg), None),
-        Call::CargoCheck(workspace) => (Role::Check, None, None, Some(workspace)),
+        Call::CargoCheck(cargo) => (Role::Check, None, None, Some(cargo)),
         Call::CargoMetadata => (Role::Check, Some(crate::Tool::Clippy), None, None),
     };
     let rust = unit
@@ -119,7 +124,10 @@ fn call_with(
             && rust.is_some()
             && unit.launcher.is_empty()
             && unit.executable.is_none())
-        .then_some(process::CargoLaunch { workspace }),
+        .then_some(cargo.unwrap_or(process::CargoLaunch {
+            workspace: None,
+            cold_mount: None,
+        })),
         target: process::Target {
             unit: &unit.name,
             root: ctx.root,

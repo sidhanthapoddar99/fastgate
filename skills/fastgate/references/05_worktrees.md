@@ -8,7 +8,7 @@ Two separate clones have two common directories, so they are two projects and sh
 
 | What | How |
 |---|---|
-| Command passes, traced or with `cache-inputs = "declared"` | A pass recorded in one worktree is reused in another when the key and every input match (`04_cache.md`). The checkout's path is replaced by a placeholder before keying, so different checkout paths still match. The environment is in the key, so run both worktrees from the same environment, such as the same gate script. |
+| Command passes | The tree cache shares a pass when the target declares `path-independent = true` and every recorded input matches. The earlier cache can share traced or declared-input passes using its own key. The environment is in both keys, so run both worktrees from the same environment. See `04_cache.md`. |
 | Typecheck passes | A unit with `cache-inputs = "declared"` that passed with zero findings is reused in any worktree of the project. A hit still runs the tool's `--version` and requires the pinned version. |
 | The queue share | `[share]` caps what all of the project's worktrees hold at once (`06_queue-and-status.md`). |
 | Go builds | The go runner trims source paths by default and keeps its build cache at `cache/<project>/go` in the fastgate home, so worktrees reuse each other's compiled packages. `trimpath = false` turns it off, and a `GOCACHE` set in the target or the environment wins. |

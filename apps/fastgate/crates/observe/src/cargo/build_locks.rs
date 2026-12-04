@@ -45,6 +45,15 @@ impl BuildLocks {
         projected
     }
 
+    /// A cold mount probe can use a name the verified lineage has already created.
+    pub(crate) fn created(&self, path: &Path) -> bool {
+        self.0.iter().any(|lock| {
+            lock.tainted.is_none()
+                && (lock.parent == path && lock.directory_created
+                    || lock.name == path && lock.file_created)
+        })
+    }
+
     pub(crate) fn verify(&self) -> Result<(), String> {
         self.0.iter().try_for_each(BuildLock::verify)
     }

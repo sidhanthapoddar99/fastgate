@@ -127,6 +127,19 @@ impl Check<'_> {
         if ask.stable_directory_only() {
             return self.stable_directory(&path, label, ask, present);
         }
+        let mount_questions = Ask::EXISTS | Ask::ENTER | Ask::FILESYSTEM_KIND;
+        if self.walk.is_cold_cargo_mount(label)
+            && ask.contains(Ask::FILESYSTEM_KIND)
+            && mount_questions.contains(ask)
+        {
+            // The fresh launch pinned this parent around output-root creation. Adding that
+            // root changes its ctime, but the walk already matched its exact identity and mount.
+            return if self.filesystem_kind(&path, present)? {
+                Ok(Some(crate::walked::answer::present(present, ask, None)))
+            } else {
+                Ok(None)
+            };
+        }
         let anchor = if ask.contains(Ask::DIRECTORY_ANCHOR) {
             let Some(anchor) =
                 self.directory_anchor(&path, label, stamp, ask.contains(Ask::ENTER))?

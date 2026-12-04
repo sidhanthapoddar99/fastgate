@@ -128,6 +128,10 @@ impl Attempts {
         }
     }
 
+    pub(crate) fn completed(&self, id: &str) -> bool {
+        self.begun.contains(id) && self.ended.contains(id)
+    }
+
     /// Whether the listing contains only well-formed pairs of begin and end marks.
     pub fn is_resolved(&self) -> bool {
         !self.malformed && self.begun == self.ended

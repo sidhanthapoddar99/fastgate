@@ -1,7 +1,7 @@
 use super::{
     Attempt, Completed, CreditedPass, Disposition, PassDetails, Settlement, Verdict, not_stored,
 };
-use crate::{checkout_facts, seal::SealedUnit};
+use crate::{checkout_digest, checkout_facts, seal::SealedUnit};
 use fastgate_answer::{Lease, Memo};
 use fastgate_tree::{Answer, Facts, Fold, Label, Lane, PassRecord, Projection, pass_digest};
 use fastgate_walk::{Credit, RunCredit, Seen, Walked};
@@ -138,6 +138,7 @@ impl Attempt<'_> {
             started_ms: passed.started_ms,
             finished_ms: passed.finished_ms,
             version: passed.version.map(str::to_owned),
+            producer_checkout: Some(checkout_digest(self.checkout)),
         };
         passing(walked, &fold, record, passed, memo)
     }
@@ -228,6 +229,7 @@ fn passing(
     Ok(Settlement {
         disposition: Disposition::Pass(record.key),
         shape: Some(shape.clone()),
+        cross_clean: false,
         pass: Some(Box::new(CreditedPass {
             record,
             coverage: details.coverage.clone(),

@@ -32,7 +32,7 @@ struct TimedNote<'a> {
 
 pub(in crate::commands) struct TestCredit {
     pub(in crate::commands) outcome: Outcome,
-    pub(in crate::commands) tree_recipes: BTreeMap<String, Vec<[u8; 32]>>,
+    pub(in crate::commands) tree_recipes: BTreeMap<String, Vec<crate::commands::worktree_cache::Recipe>>,
     pub(in crate::commands) speculative_origins: Vec<String>,
 }
 
@@ -81,7 +81,7 @@ fn tree_credit(source: &Source<'_, '_>) -> Result<TestCredit, String> {
         let (target, key, elapsed, lane) = credit
             .tree_credit()
             .ok_or("missing tree recipe for a test pass")?;
-        tree_recipes.insert(target.to_owned(), key);
+        tree_recipes.insert(target.to_owned(), key.to_vec());
         notes.push(TimedNote {
             note: credit.note(),
             lane: if lane.is_strict() {

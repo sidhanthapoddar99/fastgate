@@ -22,6 +22,7 @@ pub(crate) use recording::{Role, Target};
 #[derive(Clone, Copy)]
 pub(crate) struct CargoLaunch<'a> {
     pub workspace: Option<&'a Path>,
+    pub cold_mount: Option<&'a fastgate_observe::ColdCargoMount>,
 }
 
 /// One child of a unit: what to start, where, and under which grant.

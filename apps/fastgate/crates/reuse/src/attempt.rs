@@ -102,6 +102,7 @@ struct Settlement {
     disposition: Disposition,
     shape: Option<Shape>,
     pass: Option<Box<CreditedPass>>,
+    cross_clean: bool,
 }
 
 struct CreditedPass {
@@ -213,7 +214,11 @@ impl<'s> Writer<'s> {
         }
         if let Some(shape) = settlement.shape {
             if let Some(pass) = settlement.pass {
+                let key = pass.record.key;
                 self.batch.pass(pass.record, &shape, &pass.coverage)?;
+                if let Some(pending) = attempt.pending.as_ref().filter(|_| settlement.cross_clean) {
+                    self.batch.cross_clean(pending, &key)?;
+                }
                 // Each idle unit has its own grant. Reuse its segment without rewriting the
                 // checkout-wide seal after every small speculative job.
                 if self.deferred.is_none() {
@@ -365,12 +370,27 @@ impl<'s> Attempt<'s> {
     }
 }
 
+impl Finished<'_> {
+    /// Requests credit for this completed cross-checkout sample of the authenticated key.
+    ///
+    /// Credit requires the ordinary writer to publish a fresh pass with the same key.
+    pub fn mark_cross_clean(&mut self, expected: Digest) {
+        self.settlement.cross_clean = self.attempt.pending.is_some()
+            && self
+                .settlement
+                .pass
+                .as_ref()
+                .is_some_and(|pass| pass.record.key == expected);
+    }
+}
+
 impl Settlement {
     fn without_record(disposition: Disposition) -> Self {
         Self {
             disposition,
             shape: None,
             pass: None,
+            cross_clean: false,
         }
     }
 

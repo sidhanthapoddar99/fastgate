@@ -543,6 +543,10 @@
           "description": "Declare that changed-path selection accounts for the target's complete checkout inputs.",
           "$ref": "#/$defs/CacheInputs"
         },
+        "path-independent": {
+          "type": "boolean",
+          "description": "Allow the tree cache to share a pass across checkouts. The verdict must be independent\nof the spelling of checkout and scratch paths and of metadata the portable key omits."
+        },
         "git-ignore": {
           "type": "boolean",
           "description": "Override the project's Git-ignore policy for this target's declared inputs."

@@ -5,6 +5,7 @@ mod scratch;
 mod signals;
 mod stable_temp;
 mod supplement;
+mod worktrees;
 
 use super::listing;
 use crate::common::{

@@ -130,7 +130,7 @@ impl<'s> Writer<'s> {
         let cargo = self.roots_for(job).ok();
         let roots = cargo.as_ref().unwrap_or(base);
         let recipe = tree::weak(store, self.loaded, job, ctx)?;
-        let facts = tree::facts(job.unit.tool, checkout).map_err(|why| why.to_string())?;
+        let facts = recipe.facts(checkout).map_err(|why| why.to_string())?;
         let validation_started = Instant::now();
         let (prediction, sampled) = match sample {
             Some(sample)
@@ -147,10 +147,28 @@ impl<'s> Writer<'s> {
                 Prediction::Miss("the active native lookup missed".into()),
                 false,
             ),
-            None => (
-                predict(store, checkout, roots, recipe.weak, &facts, ctx.threads),
-                false,
-            ),
+            None => {
+                let lookup = record::cargo_lookup_roots(
+                    base,
+                    self.home,
+                    self.project,
+                    job.unit,
+                    recipe.portable_cargo,
+                );
+                let prediction = match lookup {
+                    Ok((roots, cargo)) => predict(
+                        store,
+                        checkout,
+                        &roots,
+                        recipe.weak,
+                        &facts,
+                        ctx.threads,
+                        cargo.as_ref(),
+                    ),
+                    Err(why) => Prediction::Unavailable(why.to_string()),
+                };
+                (prediction, false)
+            }
         };
         let validate = validation_started.elapsed();
         let launch = [&self.config[..], &recipe.launch].concat();
@@ -211,6 +229,10 @@ impl<'s> Writer<'s> {
 }
 
 impl Begun<'_> {
+    pub(super) fn portable_cargo(&self) -> bool {
+        self.recipe.portable_cargo
+    }
+
     pub(super) fn verify_launches(&self, logs: &UnitRecord) -> Result<(), String> {
         self.recipe.verify_launches(logs)
     }
@@ -223,11 +245,15 @@ fn predict(
     weak: fastgate_tree::Digest,
     facts: &Facts,
     workers: usize,
+    cargo: Option<&record::CargoCut>,
 ) -> Prediction {
     let units = [fastgate_reuse::Unit { weak, facts }];
     match fastgate_reuse::validate_batch(store, checkout, roots, &units, workers) {
         Ok(batch) => match batch.units.into_iter().next() {
-            Some(Lookup::Hit(hit)) => Prediction::Hit(hit),
+            Some(Lookup::Hit(hit)) => match cargo.map(record::CargoCut::recheck).transpose() {
+                Ok(_) => Prediction::Hit(hit),
+                Err(why) => Prediction::Unavailable(why.to_string()),
+            },
             Some(Lookup::Miss(why)) => Prediction::Miss(why.to_string()),
             None => Prediction::Unavailable("the shadow lookup returned no result".into()),
         },

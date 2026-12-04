@@ -2,7 +2,7 @@
 
 use super::{Act, Kernel, Question, target};
 use crate::cargo::{Effect, NAMES, Program, can_move_directory, can_replace_entry};
-use crate::{CargoBookkeeping, CargoHomeWitness};
+use crate::{CargoBookkeeping, CargoHomeWitness, ColdCargoMount};
 use std::collections::BTreeMap;
 use std::path::Path;
 
@@ -40,8 +40,20 @@ impl Bookkeeping {
         }
     }
 
-    pub(super) fn owns_filesystem_query(&self, call: &Question, path: &Path) -> bool {
-        self.is_cargo(call.pid) && self.paths.owns_filesystem_path(path)
+    pub(super) fn accept_filesystem_query(&mut self, call: &Question, path: &Path) -> bool {
+        if !self.is_cargo(call.pid) || !self.paths.owns_filesystem_path(path) {
+            return false;
+        }
+        if let Some(mount) = &mut self.paths.cold_mount
+            && (path == mount.target() || self.paths.build_locks.created(path))
+        {
+            mount.record_call(call.order, call.pid);
+        }
+        true
+    }
+
+    pub(super) fn cold_mount(&self) -> Option<ColdCargoMount> {
+        self.paths.cold_mount.clone()
     }
 
     fn is_cargo(&self, pid: u32) -> bool {
@@ -84,6 +96,13 @@ impl Bookkeeping {
             return false;
         }
         let cargo = self.is_cargo(call.pid);
+        let producer = self.producer(call.pid);
+        if let Some(mount) = &mut self.paths.cold_mount {
+            mount.observe_topology(call, &path);
+            if producer {
+                mount.observe_setup(call, &path, cargo);
+            }
+        }
         if cargo && call.is_advisory_lock() {
             self.writable.lock(&path);
         }

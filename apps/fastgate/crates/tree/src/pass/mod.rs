@@ -22,8 +22,8 @@ pub struct Counts {
     pub checked: u64,
 }
 
-/// One passing run, stored under its strong key. The record names its own key, so a reader checks
-/// that the home's HMAC of [`PassRecord::pass_digest`] equals `key` before trusting anything else.
+/// One passing run, stored under its strong key. The store authenticates the entire record and
+/// checks that the home's HMAC of [`PassRecord::pass_digest`] equals `key`.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct PassRecord {
     /// K.
@@ -45,6 +45,8 @@ pub struct PassRecord {
     pub finished_ms: u64,
     /// The tool's version text, when the unit has a tool.
     pub version: Option<String>,
+    /// The digest of the producing checkout's identity. Legacy records have no producer.
+    pub producer_checkout: Option<Digest>,
 }
 
 impl PassRecord {
@@ -66,6 +68,9 @@ impl PassRecord {
         w.field(self.run.as_bytes());
         w.u64(self.started_ms).u64(self.finished_ms);
         w.field(self.version.as_deref().unwrap_or_default().as_bytes());
+        if let Some(producer) = &self.producer_checkout {
+            w.digest(producer);
+        }
         Ok(w.bytes())
     }
 
@@ -92,6 +97,7 @@ impl PassRecord {
             started_ms: r.u64("start")?,
             finished_ms: r.u64("finish")?,
             version: version(r.field()?)?,
+            producer_checkout: producer_checkout(&mut r)?,
         };
         r.finish()?;
         record.check()?;
@@ -108,6 +114,16 @@ impl PassRecord {
         }
         Ok(())
     }
+}
+
+fn producer_checkout(reader: &mut Reader<'_>) -> Result<Option<Digest>> {
+    if reader.is_empty() {
+        return Ok(None);
+    }
+    reader
+        .digest("producer checkout")
+        .map(Some)
+        .map_err(|_| Error::TrailingBytes)
 }
 
 fn version(bytes: &[u8]) -> Result<Option<String>> {

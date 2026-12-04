@@ -64,6 +64,7 @@ pub(crate) struct Collect<'r> {
     checkout_bound: bool,
     lease_ancestors: BTreeSet<PathBuf>,
     directory_anchors: BTreeSet<PathBuf>,
+    cargo_mounts: BTreeSet<Label>,
     stable_scratch_outputs: Option<Box<ScratchOutputs>>,
 }
 
@@ -82,6 +83,7 @@ impl<'r> Collect<'r> {
             checkout_bound: false,
             lease_ancestors: BTreeSet::new(),
             directory_anchors: BTreeSet::new(),
+            cargo_mounts: BTreeSet::new(),
             stable_scratch_outputs: None,
         }
     }
@@ -100,6 +102,10 @@ impl<'r> Collect<'r> {
 
     pub fn stable_scratch_outputs(&mut self, outputs: Option<ScratchOutputs>) {
         self.stable_scratch_outputs = outputs.map(Box::new);
+    }
+
+    pub fn cold_cargo_mount(&mut self, label: &Label) {
+        self.cargo_mounts.insert(label.clone());
     }
 
     pub fn roots(&self) -> &Roots {
@@ -286,6 +292,7 @@ impl<'r> Collect<'r> {
             deferred: self.deferred.into_iter().collect(),
             checkout: self.roots.checkout().to_owned(),
             checkout_bound: self.checkout_bound,
+            cargo_mounts: self.cargo_mounts,
             uncredited_scratch: self.uncredited_scratch.into_iter().collect(),
             generated: self.generated,
             walk_entry,

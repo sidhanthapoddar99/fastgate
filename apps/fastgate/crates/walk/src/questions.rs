@@ -154,6 +154,9 @@ impl Walker<'_, '_> {
         let names = changes::names(question);
         check_names(&names)?;
         let path = changes::spelled(question);
+        if direct && self.cold_cargo_setup(question, &path)? {
+            return Ok(());
+        }
         if question.act == Act::FileSystem
             && let Some(Kernel::FileSystem { magic, flags }) = &question.kernel
         {

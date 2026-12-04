@@ -26,7 +26,14 @@ fn private_walk(
     inputs: &[std::path::PathBuf],
 ) -> Result<Walked, Refusal> {
     let private = |value: &str| redactor.apply(value) != value;
-    match fastgate_walk::walk_with_inputs(logs, &prepared.roots, Certified::default(), inputs) {
+    let portable;
+    let roots = if prepared.path_independent {
+        portable = prepared.roots.clone().with_scratch(&prepared.temp)?;
+        &portable
+    } else {
+        &prepared.roots
+    };
+    match fastgate_walk::walk_with_inputs(logs, roots, Certified::default(), inputs) {
         Ok(walk) if walk.has_private_names(private) => Err(Refusal::PrivateValue),
         Err(why) if private(&why.to_string()) => Err(Refusal::PrivateValue),
         other => other,
@@ -105,7 +112,7 @@ pub(super) fn verified_walk_for(
     Ok(Fresh {
         walk,
         counts,
-        facts: stable_facts(identity)?,
+        facts: stable_facts(prepared.path_independent, Some(identity))?,
     })
 }
 

@@ -105,7 +105,7 @@ impl Work<'_, '_> {
             &pick,
             (self.lease, self.home, self.project),
             bypass,
-            self.samples.map(|samples| &samples.named),
+            self.samples.map(|samples| &samples.native_tree),
             || {
                 let current = Inputs::load(self.args, self.mode)?;
                 let pick = current.native(kind)?;

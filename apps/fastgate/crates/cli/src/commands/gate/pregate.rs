@@ -7,7 +7,7 @@ use fastgate_config::{Loaded, global::CacheTree};
 use fastgate_git::Repo;
 use fastgate_home::{Home, ProjectId};
 use fastgate_queue::Lease;
-use std::{collections::BTreeSet, path::Path};
+use std::path::Path;
 
 pub(in crate::commands) fn jobs(
     loaded: &Loaded,
@@ -67,7 +67,7 @@ pub(in crate::commands) fn execute(
         &pick,
         (&lease, home, project),
         None,
-        Some(&BTreeSet::new()),
+        None,
         reload,
     )?;
     Ok(())

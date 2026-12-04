@@ -48,3 +48,4 @@ commands! {
 pub(crate) mod insights;
 pub(crate) mod load_args;
 mod native_check;
+pub(crate) mod worktree_cache;

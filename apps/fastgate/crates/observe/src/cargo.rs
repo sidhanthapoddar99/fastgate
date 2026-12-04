@@ -9,6 +9,7 @@ use std::os::fd::OwnedFd;
 use std::path::{Component, Path, PathBuf};
 
 mod build_locks;
+mod cold_mount;
 mod diagnostic;
 mod home_witness;
 mod lifecycle;
@@ -16,6 +17,7 @@ mod programs;
 
 pub(crate) use build_locks::BuildLocks;
 pub(crate) use build_locks::{can_move_directory, can_replace_entry};
+pub use cold_mount::{CargoMountView, ColdCargoMount};
 pub(crate) use diagnostic::ObservedCall;
 pub(crate) use home_witness::proves_disjoint_mutations;
 pub(crate) use lifecycle::Effect;
@@ -85,6 +87,7 @@ pub struct CargoBookkeeping {
     lockfile: Option<PathBuf>,
     scratch: Vec<PathBuf>,
     pub(crate) build_locks: BuildLocks,
+    pub(crate) cold_mount: Option<ColdCargoMount>,
     pub(crate) programs: Programs,
     pub(crate) helper: PathBuf,
     directory: CargoHomeIdentity,
@@ -105,6 +108,7 @@ impl CargoBookkeeping {
             lockfile: None,
             scratch: Vec::new(),
             build_locks: BuildLocks::default(),
+            cold_mount: None,
             programs,
             helper: std::env::current_exe()?,
         };
@@ -114,6 +118,15 @@ impl CargoBookkeeping {
     /// Capture build lock identities for the declared Cargo target and selected profile.
     pub fn with_build_lock_profile(mut self, profile: Option<&str>) -> Self {
         self.build_locks = BuildLocks::capture(&self.scratch, profile);
+        self
+    }
+
+    /// Optional proof for the one private target native Clippy uses on a cold check.
+    pub fn with_cold_build_mount(mut self, created: Option<&ColdCargoMount>) -> Self {
+        self.cold_mount = created
+            .filter(|mount| self.scratch.iter().any(|target| target == mount.target()))
+            .filter(|mount| matches!(mount.verify_start(), Ok(true)))
+            .cloned();
         self
     }
 

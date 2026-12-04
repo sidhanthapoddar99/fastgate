@@ -60,12 +60,12 @@ pub(super) struct Pending {
     note: Option<String>,
     record: Option<Recording>,
     tree: Option<String>,
-    tree_sample: Option<[u8; 32]>,
+    tree_sample: Option<crate::commands::worktree_cache::Sampled>,
     files: Option<crate::commands::run::per_file::Assignment>,
 }
 
 impl Pending {
-    pub(super) fn tree_sample(&self) -> Option<[u8; 32]> {
+    pub(super) fn tree_sample(&self) -> Option<crate::commands::worktree_cache::Sampled> {
         self.tree_sample
     }
 
@@ -121,10 +121,12 @@ impl Pending {
                 .tree
                 .as_deref()
                 .unwrap_or("a file pass was not available");
-            let (decision, why) = driver
+            let (decision, why, cross_checkout_credits) = driver
                 .tree
                 .settle_files(driver, target, packet, assignment, miss)?;
-            apply(driver, target, packet, decision, detailed(why))?;
+            apply_with_cross(
+                driver, target, packet, decision, detailed(why), cross_checkout_credits,
+            )?;
         } else if let Some(miss) = self.tree {
             let (decision, why) = driver.tree.settle(driver, target, packet, &miss);
             apply(driver, target, packet, decision, detailed(why))?;
@@ -167,6 +169,9 @@ pub(super) fn hit(
     for origin in hit.credit.speculative_origins() {
         fastgate_status::insights::speculation::notify_hit(driver.home, work.project, origin);
     }
+    fastgate_status::insights::speculation::notify_cross_checkout(
+        driver.home, work.project, hit.credit.cross_checkout_credits(),
+    );
     Ok(outcome)
 }
 
@@ -383,12 +388,24 @@ pub(super) fn apply(
     decision: Decision,
     why: String,
 ) -> Result<(), Failure> {
+    apply_with_cross(driver, target, packet, decision, why, 0)
+}
+
+fn apply_with_cross(
+    driver: &Driver<'_, '_, '_>,
+    target: &str,
+    packet: &mut reports::Packet,
+    decision: Decision,
+    why: String,
+    cross_checkout_credits: usize,
+) -> Result<(), Failure> {
     let redactor =
         fastgate_run::session::run_redactor(&driver.work.loaded.config, driver.work.filter);
     let note = Note {
         target,
         decision,
         why: Cow::Owned(redactor.apply(&why)),
+        cross_checkout_credits,
     };
     packet.worker.document["cache"] = serde_json::json!([&note]);
     if driver.work.explain_cache || !driver.work.quiet {
