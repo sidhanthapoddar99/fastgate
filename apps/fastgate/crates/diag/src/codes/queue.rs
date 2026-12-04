@@ -339,6 +339,14 @@ pub const QUEUE_CUTOVER_BUSY: Code = Code {
     next: Some("fastgate queue"),
 };
 
+pub const MEMORY_THROTTLED: Code = Code {
+    id: "FG8033",
+    exit: ExitClass::CouldNotRun,
+    title: "the completed job hit its memory cap",
+    explain: "The retired job proved completion with its own report despite hard-limit events. The cap is retained as a lower bound for funding. The observed peak cannot size the next run.",
+    next: Some("fastgate queue"),
+};
+
 pub const ALL: &[&Code] = &[
     &MACHINE_UNREADABLE,
     &QUEUE_IO,
@@ -372,4 +380,5 @@ pub const ALL: &[&Code] = &[
     &SPECULATION_UNAVAILABLE,
     &ADMISSION_EXPIRED,
     &QUEUE_CUTOVER_BUSY,
+    &MEMORY_THROTTLED,
 ];

@@ -4,10 +4,12 @@ use super::{Draft, Driver, Failure, Work, digest};
 use crate::frame::{LogDirectory, TargetJob, emit};
 use fastgate_config::RunKind;
 use fastgate_diag::{Diagnostic, codes::queue as code};
+use fastgate_home::{Area, Home, ProjectId};
 use fastgate_queue::history::{MeasuredRun, WorkloadHistory, retry_at_ceiling};
 use fastgate_queue::{Ended, Finished, Request, RunId};
 use std::fs::File;
 use std::os::unix::ffi::OsStrExt;
+use std::os::unix::fs::FileExt;
 use std::time::Instant;
 
 pub(super) fn eligible(work: &Work<'_>, plan: &TargetJob) -> bool {
@@ -41,6 +43,31 @@ fn kind(work: &Work<'_>, plan: &TargetJob) -> Option<CompileKind> {
     }
 }
 
+pub(super) enum Completion {
+    Rust,
+    Parity(tempfile::NamedTempFile),
+}
+
+impl Completion {
+    pub(super) fn configure(&self, command: &mut std::process::Command) {
+        if let Self::Parity(report) = self {
+            command.env("FG_NATIVE_PARITY_COMPLETION", report.path());
+        }
+    }
+
+    pub(super) fn present(&self) -> bool {
+        let Self::Parity(report) = self else {
+            return true;
+        };
+        const EXPECTED: &[u8] = b"fastgate-parity-complete-v1\n";
+        let mut bytes = [0; EXPECTED.len() + 1];
+        report
+            .as_file()
+            .read_at(&mut bytes, 0)
+            .is_ok_and(|read| read == EXPECTED.len() && &bytes[..read] == EXPECTED)
+    }
+}
+
 pub(super) struct Sizing {
     history: WorkloadHistory,
     kind: CompileKind,
@@ -51,6 +78,33 @@ pub(super) struct Sizing {
 impl Sizing {
     pub(super) fn at_ceiling(&self, granted: u64) -> bool {
         granted == self.ceiling.ask.memory
+    }
+
+    pub(super) fn completion(
+        &self,
+        home: &Home,
+        project: &ProjectId,
+        plan: &TargetJob,
+    ) -> Option<Completion> {
+        if self.kind == CompileKind::Rust {
+            return Some(Completion::Rust);
+        }
+        let (LogDirectory::Invocation(identity) | LogDirectory::GraphJob(identity)) = plan.logs
+        else {
+            return None;
+        };
+        let path = home
+            .path(Area::Runs)
+            .join(project.folder_name())
+            .join(plan.invocation.run.as_str());
+        let folder = fastgate_run::folder::Folder::reopen_claim(&path, identity).ok()?;
+        tempfile::NamedTempFile::new_in(folder.path())
+            .ok()
+            .map(Completion::Parity)
+    }
+
+    pub(super) fn record_censor(&self, granted: u64) -> fastgate_diag::Result<()> {
+        self.history.record_censored_cap(granted)
     }
 
     pub(super) fn apply(
@@ -112,7 +166,6 @@ impl Sizing {
         {
             return Ok(None);
         }
-        self.history.invalidate()?;
         let expected = (
             &self.ceiling.run,
             plan.target.as_str(),
@@ -125,7 +178,7 @@ impl Sizing {
         let mut request = self.ceiling.clone();
         request.run = run.clone();
         let reason = format!(
-            "the first job hit its learned memory cap of {} and retired",
+            "the first job hit its learned memory cap of {} without proving completion",
             fastgate_queue::bytes(granted),
         );
         let warning = format!(
@@ -168,16 +221,24 @@ fn retryable(
     (run, target, part): (&RunId, &str, Option<&str>),
 ) -> bool {
     let exit = match finished.ended {
-        Ended::Retired(_) => None,
+        Ended::Retired(_) => match finished.payload_status {
+            Some(status) if status.code().is_none() => return false,
+            status => status.and_then(|status| status.code()),
+        },
         Ended::Exited(status) if matches!(status.code(), Some(1 | 3)) => status.code(),
         _ => return false,
     };
+    if !matches!(exit, None | Some(0 | 1 | 3)) {
+        return false;
+    }
     let packet = report
         .try_clone()
         .ok()
         .and_then(|report| emit::read_job_packet(report).ok());
     let Some((packet, _)) = packet else {
-        return false;
+        // The exact retired launcher still proved a local cap stop.
+        // A missing report cannot overturn a worker's red exit.
+        return exit != Some(1);
     };
     let doc = &packet.document;
     let Some(report_exit) = doc["exit_code"].as_i64() else {
@@ -236,6 +297,7 @@ mod tests {
     fn at_cap(exit: i32) -> Finished {
         Finished {
             ended: Ended::Exited(ExitStatus::from_raw(exit << 8)),
+            payload_status: Some(ExitStatus::from_raw(exit << 8)),
             wall_ms: 100,
             payload_timing: None,
             measured: None,
@@ -244,6 +306,7 @@ mod tests {
             warnings: Vec::new(),
             cap_at_peak: Some(256 << 20),
             hard_memory_limit: true,
+            memory_max_events: 0,
             temp: None,
             handoff_wait: None,
             unmeasured: None,
@@ -324,11 +387,11 @@ mod tests {
     }
 
     #[test]
-    fn an_unreadable_or_unrelated_report_cannot_authorize_replay() {
+    fn a_missing_report_allows_a_proved_stop_to_retry_but_a_foreign_report_does_not() {
         let finished = at_cap(3);
         let run = RunId::new("test").unwrap();
         let empty = tempfile::tempfile().unwrap();
-        assert!(!retryable(
+        assert!(retryable(
             CompileKind::Rust,
             &finished,
             &empty,
@@ -341,5 +404,25 @@ mod tests {
             &other,
             (&run, "parity", None)
         ));
+        for (status, allowed) in [
+            (Some(ExitStatus::from_raw(1 << 8)), false),
+            (Some(ExitStatus::from_raw(9)), false),
+            (None, true),
+        ] {
+            let retired = Finished {
+                ended: Ended::Retired("the kernel recorded an OOM kill".into()),
+                payload_status: status,
+                ..at_cap(1)
+            };
+            assert_eq!(
+                retryable(
+                    CompileKind::Parity,
+                    &retired,
+                    &empty,
+                    (&run, "parity", None)
+                ),
+                allowed
+            );
+        }
     }
 }

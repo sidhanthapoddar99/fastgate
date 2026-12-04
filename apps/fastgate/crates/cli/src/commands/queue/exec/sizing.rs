@@ -163,6 +163,8 @@ impl Sizing {
     ) -> Vec<Diagnostic> {
         let updated = if interrupted {
             Ok(())
+        } else if finished.hard_memory_limit {
+            self.history.record_censored_cap(lease.memory())
         } else if self.reduced && should_reset(finished) {
             self.history.invalidate()
         } else {
@@ -195,10 +197,9 @@ impl Sizing {
 }
 
 fn should_reset(finished: &Finished) -> bool {
-    finished.hard_memory_limit
-        || match finished.ended {
-            Ended::Retired(_) => true,
-            Ended::Exited(status) => status.code() == Some(3) || finished.cap_at_peak.is_some(),
-            _ => false,
-        }
+    match finished.ended {
+        Ended::Retired(_) => true,
+        Ended::Exited(status) => status.code() == Some(3) || finished.cap_at_peak.is_some(),
+        _ => false,
+    }
 }

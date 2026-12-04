@@ -1107,20 +1107,10 @@ impl Leaf {
                         receipt.cap_at_peak,
                         Some(&driver.work.loaded.root),
                     )?;
-                    let rows = packet.worker.document["targets"][0]["parts"].as_array();
-                    let expected = match &self.part {
-                        Some(name) => {
-                            rows.is_some_and(|rows| rows.len() == 1 && rows[0]["name"] == *name)
-                        }
-                        None => rows.is_none_or(Vec::is_empty),
-                    };
                     if !packet.has_target() {
                         return Ok(packet);
                     }
-                    let evidence = packet.worker.evidence.as_ref().filter(|evidence| {
-                        exit != 0 || (!evidence.filter_missed && evidence.reason.is_none())
-                    });
-                    if !expected || evidence.is_none() {
+                    if !reports::exact_leaf(&packet.worker, self.part.as_deref(), exit) {
                         return Err(fault("the worker did not report its exact leaf"));
                     }
                     retry = super::cut::reconcile(

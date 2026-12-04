@@ -30,6 +30,8 @@ fn the_private_receipt_transports_only_numeric_memory_evidence() {
         warnings: vec!["unreadable /other/worktree/private".into()],
         cap_at_peak: None,
         hard_memory_limit: false,
+        memory_max_events: 0,
+        payload_status: None,
         kernel_memory_peak: None,
         temp: None,
         handoff_wait: None,

@@ -40,6 +40,8 @@ fn finished(ended: Ended, left: usize) -> Finished {
         warnings: Vec::new(),
         cap_at_peak: None,
         hard_memory_limit: false,
+        memory_max_events: 0,
+        payload_status: None,
         kernel_memory_peak: None,
         handoff_wait: None,
         temp: None,

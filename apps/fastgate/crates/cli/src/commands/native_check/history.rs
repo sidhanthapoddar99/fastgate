@@ -59,13 +59,17 @@ impl Forecast {
         Ok(())
     }
 
-    pub(super) fn invalidate(&self, finished: &Finished) -> Option<Diagnostic> {
-        if self.reduced
+    pub(super) fn settle_memory(&self, lease: &Lease, finished: &Finished) -> Option<Diagnostic> {
+        let updated = if finished.hard_memory_limit {
+            self.history.record_censored_cap(lease.memory())
+        } else if self.reduced
             && (matches!(finished.ended, Ended::Retired(_)) || finished.cap_at_peak.is_some())
         {
-            return self.history.invalidate().err().map(|why| warning(*why));
-        }
-        None
+            self.history.invalidate()
+        } else {
+            Ok(())
+        };
+        updated.err().map(|why| warning(*why))
     }
 
     pub(super) fn observe(

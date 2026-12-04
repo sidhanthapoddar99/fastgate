@@ -92,3 +92,27 @@ fn invalidation_keeps_the_rebuild_budget_and_fences_late_acquisitions() {
     invalidated.record_rebuild_pass(sample(WARM_PEAK)).unwrap();
     assert_eq!(history(&store).rebuild_estimate().unwrap().memory, 5 * GIB);
 }
+
+#[test]
+fn a_censored_grant_funds_above_the_cap_after_a_warm_replay() {
+    let dir = tempfile::tempdir().expect("fixture");
+    let store = Store::at(dir.path()).expect("private queue");
+    let capped = 896 << 20;
+    let warm = 733 << 20;
+    history(&store).record_rebuild_pass(sample(warm)).unwrap();
+    let old = history(&store);
+    old.record_censored_cap(capped).unwrap();
+    old.record_pass(sample(3 * GIB), None).unwrap();
+    assert!(history(&store).rebuild_estimate().is_none());
+    assert_eq!(history(&store).censored_memory_floor(), Some(1120 << 20));
+    history(&store).record_rebuild_pass(sample(warm)).unwrap();
+    for _ in 0..=KEEP {
+        history(&store).record_pass(sample(warm), None).unwrap();
+    }
+    old.record_censored_cap(512 << 20).unwrap();
+
+    let history = history(&store);
+    assert_eq!(history.peaks.censored_cap.unwrap().get(), capped);
+    assert_eq!(history.peaks.rebuild_peak.unwrap().get(), warm);
+    assert!(history.rebuild_estimate().unwrap().memory >= 1120 << 20);
+}
