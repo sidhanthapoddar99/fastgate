@@ -169,7 +169,7 @@ impl Walker<'_, '_> {
                 .is_some_and(|log| log.verified_cargo_call(question.order, question.pid))
             && !self.changes.own(&path, question.order, false)
         {
-            return self.ask(question, false, direct);
+            return self.ask(question, false, direct, None);
         }
         if let [spelled, kernel] = names.as_slice()
             && question.act == Act::Open
