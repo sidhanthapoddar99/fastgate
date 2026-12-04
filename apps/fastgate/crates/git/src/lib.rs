@@ -8,6 +8,7 @@
 //! It also lists the repository's worktrees and says what a `--git` name means among them, the
 //! local branches and the commits: [`Target::resolve`].
 
+mod checkout;
 mod diff;
 mod inherited;
 mod run;
@@ -81,19 +82,16 @@ impl Repo {
 
     /// As [`Repo::open`], with the inherited variables given.
     pub fn open_with(root: &Path, inherited: &Inherited) -> fastgate_diag::Result<Self> {
-        in_a_work_tree(root)?;
-        // One value per call: a path may hold a newline, so two values on two lines cannot be
-        // told apart.
-        let top = git(root, &["rev-parse", "--show-toplevel"], &[])?;
-        let prefix = git(root, &["rev-parse", "--show-prefix"], &[])?;
-        let git_dir = git(root, &["rev-parse", "--absolute-git-dir"], &[])?;
-        let top = PathBuf::from(value(top.stdout, "the work tree's path")?);
-        let git_dir = PathBuf::from(value(git_dir.stdout, "the git directory's path")?);
+        let checkout::Paths {
+            top,
+            prefix,
+            git_dir,
+        } = checkout::paths(root)?;
         Ok(Self {
             index: inherited.index_for(&top, &git_dir)?,
             git_dir,
             top,
-            prefix: value(prefix.stdout, "the project's path in the work tree")?,
+            prefix: value(prefix, "the project's path in the work tree")?,
         })
     }
 
@@ -498,10 +496,6 @@ impl Repo {
     }
 }
 
-/// `root` is inside a git work tree, or the reason it is not. git exits 128 for many causes: only a
-/// folder with no `.git` at or above it is outside git (FG3001); anything else is a checkout git
-/// could not read, such as one owned by another user (FG3004). A git directory with no work tree is
-/// FG3001.
 /// A missing leaf is only a deletion if no ancestor redirected the lookup.
 fn confirm_missing(root: &std::path::Path, relative: &str) -> std::io::Result<()> {
     use std::io::{Error, ErrorKind};
@@ -519,31 +513,6 @@ fn confirm_missing(root: &std::path::Path, relative: &str) -> std::io::Result<()
             Err(e) if e.kind() == ErrorKind::NotFound => break,
             Err(e) => return Err(e),
         }
-    }
-    Ok(())
-}
-
-fn in_a_work_tree(root: &Path) -> fastgate_diag::Result<()> {
-    let inside = git(root, &["rev-parse", "--is-inside-work-tree"], &[128])?;
-    if inside.code != Some(0) {
-        let code = if in_a_checkout(root) {
-            &codes::git::GIT_FAILED
-        } else {
-            &codes::git::NOT_A_REPO
-        };
-        let cause = format!(
-            "git cannot read a work tree at {}: {}",
-            root.display(),
-            inside.stderr
-        );
-        return Err(fail(code, cause));
-    }
-    if line(&inside.stdout) != "true" {
-        let cause = format!(
-            "{} is inside a git directory, not a work tree",
-            root.display()
-        );
-        return Err(fail(&codes::git::NOT_A_REPO, cause));
     }
     Ok(())
 }
