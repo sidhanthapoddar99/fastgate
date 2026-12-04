@@ -16,7 +16,11 @@ use crate::layout::Kind;
 use crate::locate::{Located, Source};
 use crate::store::Schema;
 use crate::version::{self, Version};
-use fastgate_diag::{Diagnostic, Location, Result, codes::home as code};
+#[cfg(unix)]
+use fastgate_diag::Location;
+#[cfg(unix)]
+use fastgate_diag::codes::home as code;
+use fastgate_diag::{Diagnostic, Result};
 use serde::Serialize;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
@@ -204,25 +208,21 @@ fn open_to_others(root: &Path) -> Option<Diagnostic> {
     use std::os::unix::fs::PermissionsExt;
     let mode = std::fs::metadata(root).ok()?.permissions().mode();
     (mode & 0o077 != 0).then(|| {
-        finding(
+        Diagnostic::warning(
             &code::OPEN_TO_OTHERS,
-            root,
             format!(
                 "{} has mode {:o}; other users can reach it",
                 root.display(),
                 mode & 0o777
             ),
         )
+        .at(Location::file(root))
     })
 }
 
 #[cfg(not(unix))]
 fn open_to_others(_root: &Path) -> Option<Diagnostic> {
     None
-}
-
-fn finding(c: &'static fastgate_diag::Code, path: &Path, cause: String) -> Diagnostic {
-    Diagnostic::warning(c, cause).at(Location::file(path))
 }
 
 fn as_warning(mut d: Diagnostic) -> Diagnostic {

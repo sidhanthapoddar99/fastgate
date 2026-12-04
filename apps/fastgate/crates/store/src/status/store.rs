@@ -4,6 +4,7 @@
 //! stale.
 
 use super::{StoreInfo, StoreState, as_warning};
+use crate::file::{self, FileId};
 use crate::layout::Area;
 use crate::regular::{self, Refused};
 use crate::store::MIGRATIONS;
@@ -28,11 +29,14 @@ fn info_with(path: &Path, findings: &mut Vec<Diagnostic>, between: impl FnOnce()
         Err(Refused::TooLong) => return StoreInfo::unknown("it could not be read"),
         Err(Refused::Failed(e)) => return StoreInfo::unknown(format!("it could not be read: {e}")),
     }
-    let before = Seen::now(path);
+    let before = match Seen::now(path) {
+        Ok(before) => before,
+        Err(error) => return StoreInfo::unknown(error.to_string()),
+    };
     let mut found = Vec::new();
     let info = read(path, &mut found);
     between();
-    if Seen::now(path) != before {
+    if !Seen::now(path).is_ok_and(|after| after == before) {
         return StoreInfo::unknown(
             "a fastgate wrote to it while it was read; run the command again",
         );
@@ -64,37 +68,32 @@ fn read(path: &Path, findings: &mut Vec<Diagnostic>) -> StoreInfo {
 #[derive(Debug, PartialEq, Eq)]
 struct Seen([Option<Stamp>; 3]);
 
-type Stamp = (u64, u64, u64, Option<std::time::SystemTime>);
+type Stamp = (FileId, u64, Option<std::time::SystemTime>);
 
 impl Seen {
-    fn now(path: &Path) -> Self {
+    fn now(path: &Path) -> std::io::Result<Self> {
         let stamp = |p: &Path, contents: bool| {
-            std::fs::symlink_metadata(p).ok().map(|m| {
-                let (dev, ino) = identity(&m);
-                if contents {
-                    (dev, ino, m.len(), m.modified().ok())
-                } else {
-                    (dev, ino, 0, None)
-                }
-            })
+            let meta = match std::fs::symlink_metadata(p) {
+                Ok(meta) => meta,
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+                Err(error) => return Err(error),
+            };
+            if file::is_link(&meta) || !meta.is_file() {
+                return Err(std::io::Error::other("a store entry is not a plain file"));
+            }
+            let id = file::id_with_metadata(p, &meta)?;
+            Ok(Some(if contents {
+                (id, meta.len(), meta.modified().ok())
+            } else {
+                (id, 0, None)
+            }))
         };
-        Self([
-            stamp(path, true),
-            stamp(&side(path, "-wal"), true),
-            stamp(&side(path, "-shm"), false),
-        ])
+        Ok(Self([
+            stamp(path, true)?,
+            stamp(&side(path, "-wal"), true)?,
+            stamp(&side(path, "-shm"), false)?,
+        ]))
     }
-}
-
-#[cfg(unix)]
-fn identity(m: &std::fs::Metadata) -> (u64, u64) {
-    use std::os::unix::fs::MetadataExt;
-    (m.dev(), m.ino())
-}
-
-#[cfg(not(unix))]
-fn identity(_: &std::fs::Metadata) -> (u64, u64) {
-    (0, 0)
 }
 
 #[cfg(test)]

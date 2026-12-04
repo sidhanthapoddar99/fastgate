@@ -4,8 +4,11 @@
 mod parse;
 
 use crate::child_tests;
-use crate::common::{CHILD, commit, git, in_child, repo, write};
+#[cfg(unix)]
+use crate::common::{CHILD, in_child};
+use crate::common::{commit, git, repo, write};
 use fastgate_workspace::git::{Repo, Target, Worktree};
+#[cfg(unix)]
 use std::ffi::OsStr;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -66,10 +69,13 @@ child_tests! {
         assert_eq!(worktree(&slot.join("nested"), ".."), slot);
         assert_eq!(worktree(&slot, "../same/../slot-1"), slot);
         assert_eq!(worktree(dir, slot.to_str().unwrap()), slot);
-        let alias = dir.join("alias");
-        std::os::unix::fs::symlink(dir.join("slots"), &alias).unwrap();
-        let through = alias.join("slot-1");
-        assert_eq!(worktree(dir, through.to_str().unwrap()), slot, "a link is resolved");
+        #[cfg(unix)]
+        {
+            let alias = dir.join("alias");
+            std::os::unix::fs::symlink(dir.join("slots"), &alias).unwrap();
+            let through = alias.join("slot-1");
+            assert_eq!(worktree(dir, through.to_str().unwrap()), slot, "a link is resolved");
+        }
         assert_eq!(worktree(dir, &format!("worktree:{}", dir.display())), real(dir));
     }
 
@@ -197,6 +203,7 @@ child_tests! {
 
 /// A `git` first on PATH that appends each call's arguments to `FG_GIT_LOG`, when it is set, and
 /// runs the real one. A fixture's own git clears the variable, so only the library's calls count.
+#[cfg(unix)]
 fn recording_git(bin: &Path) {
     let real = std::env::split_paths(&std::env::var_os("PATH").unwrap())
         .map(|dir| dir.join("git"))
@@ -214,6 +221,7 @@ fn recording_git(bin: &Path) {
 
 /// In the child: every form of name resolves with at most two Git processes, not counting the
 /// one-time listing of Git's own repository variables.
+#[cfg(unix)]
 fn count_git_processes(dir: &Path, log: &Path) {
     for name in [
         "slot-1",
@@ -238,6 +246,7 @@ fn count_git_processes(dir: &Path, log: &Path) {
     }
 }
 
+#[cfg(unix)]
 fn recorded_calls(log: &Path) -> Vec<String> {
     fs::read_to_string(log)
         .unwrap()
@@ -247,6 +256,7 @@ fn recorded_calls(log: &Path) -> Vec<String> {
         .collect()
 }
 
+#[cfg(unix)]
 fn with_recorded_git(
     name: &str,
     fixture: impl FnOnce() -> tempfile::TempDir,
@@ -273,6 +283,7 @@ fn with_recorded_git(
     in_child(name, &extra, || {});
 }
 
+#[cfg(unix)]
 #[test]
 fn the_resolver_runs_at_most_two_git_processes() {
     with_recorded_git(
@@ -282,6 +293,7 @@ fn the_resolver_runs_at_most_two_git_processes() {
     );
 }
 
+#[cfg(unix)]
 #[test]
 fn opening_an_ordinary_checkout_uses_one_git_query() {
     with_recorded_git(

@@ -1,8 +1,11 @@
 use crate::frame::spec::{Doc, Example, Failure, Outcome};
 use clap::{Arg, ArgAction, ArgMatches, Command, value_parser};
 use fastgate_diag::{Diagnostic, codes::cli};
+#[cfg(target_os = "linux")]
 use fastgate_queue::builds::sweep::{self, Options};
-use std::{fmt::Write, path::PathBuf};
+#[cfg(target_os = "linux")]
+use std::fmt::Write;
+use std::path::PathBuf;
 
 pub(super) const DOC: Doc = Doc {
     path: "builds sweep",
@@ -69,6 +72,7 @@ pub(super) fn command() -> Command {
         )
 }
 
+#[cfg(target_os = "linux")]
 fn checkouts(args: &ArgMatches) -> Result<Vec<PathBuf>, Failure> {
     let cwd = std::env::current_dir()
         .map_err(|error| Diagnostic::error(&cli::BUILDS_SWEEP, error.to_string()))?;
@@ -80,6 +84,7 @@ fn checkouts(args: &ArgMatches) -> Result<Vec<PathBuf>, Failure> {
     }
 }
 
+#[cfg(target_os = "linux")]
 pub(super) fn run(args: &ArgMatches) -> Result<Outcome, Failure> {
     let options = Options {
         apply: args.get_flag("apply"),
@@ -112,4 +117,13 @@ pub(super) fn run(args: &ArgMatches) -> Result<Outcome, Failure> {
         let _ = writeln!(text, "Skipped {} ({})", skip.path.display(), skip.reason);
     }
     Ok(Outcome::new().text(text).field("sweep", &report))
+}
+
+#[cfg(not(target_os = "linux"))]
+pub(super) fn run(_: &ArgMatches) -> Result<Outcome, Failure> {
+    Err(Diagnostic::error(
+        &cli::BUILDS_SWEEP,
+        "verified Cargo incremental reclamation is unavailable on this platform",
+    )
+    .into())
 }

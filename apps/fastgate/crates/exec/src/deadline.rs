@@ -4,18 +4,18 @@ use std::{
     time::{Duration, Instant},
 };
 
-/// Absolute CLOCK_MONOTONIC time on this boot. Launchers can carry it unchanged across exec.
+/// Absolute monotonic time on this boot. Launchers can carry it unchanged across exec.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
 pub struct MonotonicDeadline(Duration);
 
 impl MonotonicDeadline {
     pub fn after(budget: Duration) -> Option<Self> {
-        monotonic_now().checked_add(budget).map(Self)
+        monotonic_now()?.checked_add(budget).map(Self)
     }
 
     /// Sample the kernel clock first so preemption during conversion can only shorten the cutoff.
     pub fn from_instant(end: Instant) -> Option<Self> {
-        let now = monotonic_now();
+        let now = monotonic_now()?;
         now.checked_add(end.saturating_duration_since(Instant::now()))
             .map(Self)
     }
@@ -38,17 +38,17 @@ impl MonotonicDeadline {
     }
 
     pub fn remaining(self) -> Duration {
-        self.0.saturating_sub(monotonic_now())
+        monotonic_now().map_or(Duration::ZERO, |now| self.0.saturating_sub(now))
     }
 
     pub fn expired(self) -> bool {
-        monotonic_now() >= self.0
+        monotonic_now().is_none_or(|now| now >= self.0)
     }
 
     /// A local timer for interfaces that still take Instant, preserving elapsed cutoffs.
     pub fn instant(self) -> Option<Instant> {
         let now = Instant::now();
-        let tick = monotonic_now();
+        let tick = monotonic_now()?;
         if let Some(remaining) = self.0.checked_sub(tick) {
             now.checked_add(remaining)
         } else {
@@ -65,7 +65,23 @@ impl MonotonicDeadline {
     }
 }
 
-fn monotonic_now() -> Duration {
+#[cfg(unix)]
+fn monotonic_now() -> Option<Duration> {
     let now = rustix::time::clock_gettime(rustix::time::ClockId::Monotonic);
-    Duration::new(now.tv_sec as u64, now.tv_nsec as u32)
+    Some(Duration::new(now.tv_sec as u64, now.tv_nsec as u32))
+}
+
+#[cfg(windows)]
+fn monotonic_now() -> Option<Duration> {
+    use std::sync::OnceLock;
+    static FREQUENCY: OnceLock<Option<u64>> = OnceLock::new();
+    let frequency = (*FREQUENCY.get_or_init(|| {
+        let value = u64::try_from(winsafe::QueryPerformanceFrequency().ok()?).ok()?;
+        (value > 0).then_some(value)
+    }))?;
+    let ticks = u64::try_from(winsafe::QueryPerformanceCounter().ok()?).ok()?;
+    let secs = ticks / frequency;
+    let fraction = u128::from(ticks % frequency) * 1_000_000_000;
+    let nanos = u32::try_from(fraction / u128::from(frequency)).ok()?;
+    Some(Duration::new(secs, nanos))
 }

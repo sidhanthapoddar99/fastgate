@@ -1,4 +1,4 @@
-use crate::bounded_io::MonotonicDeadline;
+use fastgate_exec::deadline::MonotonicDeadline;
 use serde::{Deserialize, Serialize};
 use std::time::Duration;
 
@@ -11,6 +11,7 @@ pub struct PayloadTiming {
 }
 
 impl PayloadTiming {
+    #[cfg(target_os = "linux")]
     pub(super) fn new(released: MonotonicDeadline, exited: MonotonicDeadline) -> Self {
         Self { released, exited }
     }
@@ -23,6 +24,7 @@ impl PayloadTiming {
         self.exited < cutoff
     }
 
+    #[cfg(target_os = "linux")]
     pub(super) fn ordered(self) -> bool {
         self.released <= self.exited
     }

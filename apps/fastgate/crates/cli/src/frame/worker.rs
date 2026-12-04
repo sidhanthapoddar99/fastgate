@@ -1,11 +1,13 @@
 //! The selected work a supervised worker may replay.
 
-use fastgate_queue::model::{Limits, Registration};
+use fastgate_queue::model::Limits;
+use fastgate_queue::model::Registration;
 use fastgate_workspace::config::Loaded;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::fs::File;
 use std::io;
+#[cfg(target_os = "linux")]
 use std::os::unix::fs::FileExt;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -100,10 +102,12 @@ impl Recipe {
         Self(Sha256::digest(recipe.as_bytes()).into())
     }
 
+    #[cfg(target_os = "linux")]
     pub fn prepare_report(&self, report: &File) -> io::Result<()> {
         report.write_all_at(&self.0, 0)
     }
 
+    #[cfg(target_os = "linux")]
     pub fn verify_report(&self) -> io::Result<()> {
         let stdout = io::stdout();
         let mut expected = [0; 32];
@@ -115,6 +119,42 @@ impl Recipe {
             ));
         }
         Ok(())
+    }
+
+    #[cfg(not(target_os = "linux"))]
+    pub fn prepare_report(&self, mut report: &File) -> io::Result<()> {
+        use std::io::{Seek, Write};
+        report.write_all(&self.0)?;
+        report.rewind()
+    }
+
+    #[cfg(not(target_os = "linux"))]
+    pub fn verify_report(&self) -> io::Result<()> {
+        use std::io::{Read, Seek};
+        let stdout = io::stdout();
+        #[cfg(unix)]
+        let handle = {
+            use std::os::fd::AsFd;
+            stdout.as_fd().try_clone_to_owned()?
+        };
+        #[cfg(windows)]
+        let handle = {
+            use std::os::windows::io::AsHandle;
+            stdout.as_handle().try_clone_to_owned()?
+        };
+        let mut report = File::from(handle);
+        report.rewind()?;
+        let mut expected = [0; 32];
+        report.read_exact(&mut expected)?;
+        report.set_len(0)?;
+        report.rewind()?;
+        if self.0 == expected {
+            Ok(())
+        } else {
+            Err(io::Error::other(
+                "the execution recipe changed while the job waited",
+            ))
+        }
     }
 }
 

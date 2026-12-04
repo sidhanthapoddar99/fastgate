@@ -11,8 +11,7 @@ use std::collections::BTreeMap;
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
-/// The variable that names the run file for every process of a run.
-pub const RUN_FILE_ENV: &str = "FASTGATE_DB_RUN_FILE";
+pub use crate::RUN_FILE_ENV;
 
 /// The run file's format. A reader refuses any other.
 pub const FORMAT: u32 = 2;

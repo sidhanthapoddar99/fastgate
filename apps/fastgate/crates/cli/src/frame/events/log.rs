@@ -9,7 +9,11 @@ use fastgate_diag::{Diagnostic, codes::home as code, render};
 use serde_json::{Value, json};
 use std::fs::{File, OpenOptions};
 use std::io::Write;
+
+#[cfg(unix)]
 use std::os::unix::fs::OpenOptionsExt;
+#[cfg(windows)]
+use std::os::windows::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -76,10 +80,12 @@ impl LogFile {
     pub fn open(place: Place) -> Result<Self, String> {
         let fault = |path: &Path, e: std::io::Error| format!("{}: {e}", path.display());
         let mut options = OpenOptions::new();
-        options
-            .write(true)
-            .mode(0o600)
-            .custom_flags(libc_nofollow());
+
+        options.write(true);
+        #[cfg(unix)]
+        options.mode(0o600).custom_flags(libc_nofollow());
+        #[cfg(windows)]
+        options.custom_flags(0x0020_0000); // FILE_FLAG_OPEN_REPARSE_POINT
         match &place.claim {
             Some(folder) => {
                 if let Some(parent) = folder.parent() {
@@ -92,10 +98,15 @@ impl LogFile {
                 if let Some(parent) = place.log.parent().filter(|p| !p.as_os_str().is_empty()) {
                     std::fs::create_dir_all(parent).map_err(|e| fault(parent, e))?;
                 }
-                options.create(true).truncate(true);
+                options.create(true).truncate(false);
             }
         }
         let file = options.open(&place.log).map_err(|e| fault(&place.log, e))?;
+        let metadata = file.metadata().map_err(|e| fault(&place.log, e))?;
+        if !metadata.is_file() || fastgate_store::file::is_link(&metadata) {
+            return Err(format!("{} is not a plain log file", place.log.display()));
+        }
+        file.set_len(0).map_err(|e| fault(&place.log, e))?;
         Ok(Self { file, place })
     }
 
@@ -142,8 +153,9 @@ impl LogFile {
 }
 
 /// `O_NOFOLLOW`, so a link at the log's name is refused rather than written through.
+#[cfg(unix)]
 fn libc_nofollow() -> i32 {
-    i32::try_from(rustix::fs::OFlags::NOFOLLOW.bits()).unwrap_or(0)
+    i32::try_from((rustix::fs::OFlags::NOFOLLOW | rustix::fs::OFlags::NONBLOCK).bits()).unwrap_or(0)
 }
 
 /// One log line, stamped with the time since the run started: `+12.3s text`.

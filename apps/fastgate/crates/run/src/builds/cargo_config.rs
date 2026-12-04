@@ -163,10 +163,12 @@ impl Config {
         self.target.is_some() || self.build.is_some() || self.platform
     }
 
+    #[cfg(target_os = "linux")]
     pub(super) fn seed_supported(&self) -> bool {
         self.build.is_none() && self.direct_compiler_supported()
     }
 
+    #[cfg(target_os = "linux")]
     pub(super) fn direct_compiler_supported(&self) -> bool {
         !self.platform && !self.seed_override
     }
@@ -253,7 +255,7 @@ impl Config {
             || doc
                 .get("env")
                 .and_then(toml::Value::as_table)
-                .is_some_and(|env| env.keys().any(|key| super::seed::compiler_override(key)));
+                .is_some_and(|env| env.keys().any(|key| super::compiler_override(key)));
         self.apply_build(path, base, &doc)?;
         stack.remove(&normalized);
         Ok(())

@@ -330,6 +330,7 @@ impl Ticket {
             .min(self.ask.memory)
     }
 
+    #[cfg(target_os = "linux")]
     pub(crate) fn explicit_share(&self) -> bool {
         self.parent.is_none()
             && !self.needs.iter().any(|need| need == APPLICATION_GRANT)

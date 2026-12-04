@@ -216,13 +216,17 @@ fn read_claim(file: &Path) -> fastgate_diag::Result<Option<Vec<u8>>> {
 /// its own folders below its area through this, at every level.
 pub fn entry_dir(dir: &Path) -> fastgate_diag::Result<Written> {
     match std::fs::symlink_metadata(dir) {
-        Ok(m) if m.file_type().is_symlink() => Err(fault::wrong_kind(
+        Ok(m) if crate::file::is_link(&m) => Err(fault::wrong_kind(
             dir,
             "a link; entries below the home's root may not be links",
         )),
         Ok(m) if m.is_dir() => Ok(Written::Durable),
         Ok(_) => Err(fault::wrong_kind(dir, "not a folder")),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => atomic::create_dir(dir),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            let written = atomic::create_dir(dir)?;
+            regular::open_plain_dir(dir).map_err(|e| fault::io(dir, "verified", &e))?;
+            Ok(written)
+        }
         Err(e) => Err(fault::io(dir, "read", &e)),
     }
 }
@@ -297,8 +301,10 @@ mod tests {
     }
 
     /// A folder that cannot be written proves the second open only read its claim.
+    #[cfg(unix)]
     #[test]
     fn opening_a_claimed_project_folder_again_writes_nothing() {
+        #[cfg(unix)]
         use std::os::unix::fs::PermissionsExt;
         let dir = tempfile::tempdir().expect("temp");
         let home = Home::open(&located(dir.path())).expect("open");
@@ -462,6 +468,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_new_home_is_private() {
+        #[cfg(unix)]
         use std::os::unix::fs::PermissionsExt;
         let dir = tempfile::tempdir().expect("temp");
         let home = Home::open(&located(dir.path())).expect("open");

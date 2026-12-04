@@ -1,7 +1,11 @@
 //! What `fastgate queue` shows: what runs, what waits and why, read without changing anything.
 
-use crate::admit::{Queue, plan_observed};
-use crate::machine::{Machine, procs};
+use crate::admit::Queue;
+#[cfg(target_os = "linux")]
+use crate::admit::plan_observed;
+use crate::machine::Machine;
+#[cfg(target_os = "linux")]
+use crate::machine::procs;
 use crate::model::{Budget, Class, Priority, RunId, now_ms};
 use crate::schedule::{HoldBy, Live, Reason, Verdict};
 use crate::store::{CpuWindow, Damaged, Holds};
@@ -35,15 +39,26 @@ pub struct Snapshot {
 pub enum Containment {
     Systemd,
     ProcessGroup,
+    #[cfg(windows)]
+    JobObject,
 }
 
 impl Containment {
+    #[cfg(target_os = "linux")]
     fn selected(scopes: bool) -> Self {
         if scopes && crate::scope::available() {
             Self::Systemd
         } else {
             Self::ProcessGroup
         }
+    }
+
+    #[cfg(not(target_os = "linux"))]
+    fn selected(_: bool) -> Self {
+        #[cfg(windows)]
+        return Self::JobObject;
+        #[cfg(target_os = "macos")]
+        Self::ProcessGroup
     }
 }
 
@@ -148,6 +163,7 @@ impl Snapshot {
     }
 }
 
+#[cfg(target_os = "linux")]
 impl Queue {
     /// The queue as it stands. Nothing is written but the CPU sampler's readings.
     pub fn snapshot(&self) -> fastgate_diag::Result<Snapshot> {
@@ -263,6 +279,7 @@ impl Queue {
     }
 }
 
+#[cfg(target_os = "linux")]
 fn running(
     store: &crate::Store,
     l: &Live,
@@ -298,6 +315,7 @@ fn running(
     }
 }
 
+#[cfg(target_os = "linux")]
 fn group_uncertainty(
     store: &crate::Store,
     ticket: &crate::model::Ticket,
@@ -373,6 +391,7 @@ fn add_ahead(waiting: &mut [Waiting]) {
 
 /// For each run that waits for threads or memory, the time until enough running leases end to
 /// make room for it and every run ahead of it. Unknown when a lease it needs has no history.
+#[cfg(target_os = "linux")]
 fn estimate_waits(waiting: &mut [Waiting], ends: &[(Option<u64>, u32, u64)]) {
     let mut ends: Vec<_> = ends.to_vec();
     ends.sort_by_key(|(left, ..)| left.unwrap_or(u64::MAX));
@@ -398,6 +417,7 @@ fn estimate_waits(waiting: &mut [Waiting], ends: &[(Option<u64>, u32, u64)]) {
 }
 
 /// When leases ending in order free `threads` and `memory`.
+#[cfg(target_os = "linux")]
 fn time_to_free(ends: &[(Option<u64>, u32, u64)], threads: u64, memory: u64) -> Option<u64> {
     let (mut t, mut m) = (0u64, 0u64);
     if threads == 0 && memory == 0 {
@@ -413,7 +433,7 @@ fn time_to_free(ends: &[(Option<u64>, u32, u64)], threads: u64, memory: u64) -> 
     None
 }
 
-#[cfg(test)]
+#[cfg(all(test, target_os = "linux"))]
 mod tests {
     use super::*;
 
@@ -463,5 +483,97 @@ mod tests {
         let mut rows = [offered, row("next", Reason::Threads { need: 1, free: 0 })];
         add_ahead(&mut rows);
         assert_eq!(rows[1].ahead, vec![RunId::new("offered").unwrap()]);
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+impl Queue {
+    pub fn snapshot(&self) -> fastgate_diag::Result<Snapshot> {
+        self.portable_snapshot(None)
+    }
+
+    pub fn glimpse(
+        &self,
+        window: &mut CpuWindow,
+        _: &crate::disk::DiskProbes,
+    ) -> fastgate_diag::Result<Snapshot> {
+        self.portable_snapshot(Some(window))
+    }
+
+    fn portable_snapshot(&self, window: Option<&mut CpuWindow>) -> fastgate_diag::Result<Snapshot> {
+        let mut machine = self.machine()?;
+        if let Some(window) = window
+            && matches!(self.probe, crate::Probe::Live)
+        {
+            machine.busy_threads = window.machine()?;
+        }
+        let scan = self.store.scan(false)?;
+        let plan = self.plan(&machine, &scan)?;
+        let at = now_ms();
+        let running = scan
+            .leases
+            .iter()
+            .map(|live| self.portable_running(live, at))
+            .collect::<fastgate_diag::Result<_>>()?;
+        let tickets: std::collections::BTreeMap<_, _> = scan
+            .tickets
+            .iter()
+            .map(|ticket| (&ticket.run, ticket))
+            .collect();
+        let mut waiting: Vec<_> = plan
+            .entries
+            .iter()
+            .filter_map(|(run, verdict)| {
+                let ticket = tickets.get(run)?;
+                let mut row = waiting_row(ticket, verdict, at);
+                if let Some(reason) = &row.reason {
+                    row.holding = holds::holding(ticket, reason, &scan.leases);
+                }
+                Some(row)
+            })
+            .collect();
+        add_ahead(&mut waiting);
+        Ok(Snapshot {
+            containment: Containment::selected(false),
+            budget: self.limits.budget(&machine)?,
+            machine,
+            running,
+            waiting,
+            holds: scan.holds,
+            damaged: scan.damaged,
+            pressure_start_block: None,
+            incremental_sweep: Ok(None),
+        })
+    }
+
+    fn portable_running(&self, live: &Live, now: u64) -> fastgate_diag::Result<Running> {
+        let ticket = &live.lease.ticket;
+        let holder_alive = self.store.owner_alive(&ticket.run)?;
+        Ok(Running {
+            run: ticket.run.clone(),
+            project: ticket.who.project.clone(),
+            worktree: ticket.who.worktree.clone(),
+            target: ticket.who.target.clone(),
+            class: ticket.who.class,
+            priority: ticket.who.priority,
+            threads: live.lease.grant.threads,
+            memory: live.lease.grant.memory,
+            memory_now: live.memory_now,
+            cpu_threads: live.cpu_threads,
+            running_ms: now.saturating_sub(live.lease.grant.at_ms),
+            pid: ticket.who.pid,
+            holder_alive,
+            machine_charge: true,
+            parent_project: None,
+            claim: false,
+            group_uncertainty: (!holder_alive)
+                .then(|| "the supervisor ended without a retirement proof".to_owned()),
+            disk_start_block: ticket
+                .disk
+                .as_ref()
+                .and_then(crate::disk::Policy::blocked)
+                .as_ref()
+                .map(reason_text),
+        })
     }
 }

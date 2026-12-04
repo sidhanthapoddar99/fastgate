@@ -14,7 +14,10 @@ fn a_missing_and_an_unreadable_checkpoint_give_different_results() {
 #[test]
 fn the_private_receipt_transports_only_numeric_memory_evidence() {
     use fastgate_queue::{history::Measured, launch::Ended};
+    #[cfg(unix)]
     use std::os::unix::process::ExitStatusExt;
+    #[cfg(windows)]
+    use std::os::windows::process::ExitStatusExt;
 
     let receipt = Finished {
         ended: Ended::Exited(std::process::ExitStatus::from_raw(0)),

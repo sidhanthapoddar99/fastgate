@@ -1,6 +1,7 @@
 //! The project folder is locked while any invocation may still publish run files.
 
 use super::{LockMode, Mode, Pruned, fs, fs::Folder};
+use crate::maintenance::PRUNING_RUN_PREFIX;
 use fastgate_store::{Area, Home, ProjectId, flock::FileLock};
 use rustix::fs::{AtFlags, RenameFlags, Stat, renameat_with};
 use rustix::io::Errno;
@@ -51,8 +52,6 @@ pub(super) fn queue_idle(path: &Path, project: &str) -> bool {
 pub(super) fn size(project: Option<&Folder>) -> io::Result<u64> {
     project.map_or(Ok(0), tree_size)
 }
-
-pub const PRUNING_RUN_PREFIX: &str = ".pruning-";
 
 pub(super) fn prune(
     project: Option<&Folder>,

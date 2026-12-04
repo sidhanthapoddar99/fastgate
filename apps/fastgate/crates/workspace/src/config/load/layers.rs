@@ -11,7 +11,6 @@ use crate::config::tree::{Node, Value, json_doc, toml_doc};
 use fastgate_diag::{Diagnostic, Severity, codes};
 use std::collections::BTreeMap;
 use std::io::{self, Read};
-use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 
 /// Faults and warnings found while reading the layers. A fault in one file never stops the
@@ -243,10 +242,11 @@ fn read_toml(root: &Path, file: &Path, found: &mut Found) -> Option<Node> {
 
 /// Open without waiting for a FIFO producer, then inspect the descriptor actually read.
 fn read_regular(path: &Path) -> io::Result<String> {
-    let mut file = std::fs::File::options()
-        .read(true)
-        .custom_flags(libc::O_NONBLOCK)
-        .open(path)?;
+    let mut options = std::fs::File::options();
+    options.read(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::custom_flags(&mut options, libc::O_NONBLOCK);
+    let mut file = options.open(path)?;
     if !file.metadata()?.is_file() {
         return Err(io::Error::other("a regular configuration file is required"));
     }
@@ -267,17 +267,14 @@ pub(in crate::config) fn shown(root: &Path, file: &Path) -> PathBuf {
 /// Every physical config file may play only one role, including when two names are hard links.
 pub(super) fn check_roles(layers: &[Layer], found: &mut Found) {
     use std::collections::BTreeMap;
-    use std::os::unix::fs::MetadataExt;
 
     let mut seen = BTreeMap::new();
     for file in layers.iter().filter_map(|layer| layer.file.as_deref()) {
-        let Some(meta) = found.keep(
-            file.metadata()
-                .map_err(|error| vec![unreadable(file, &error)]),
+        let Some(identity) = found.keep(
+            fastgate_diag::file::id_following(file).map_err(|error| vec![unreadable(file, &error)]),
         ) else {
             continue;
         };
-        let identity = (meta.dev(), meta.ino());
         if let Some(other) = seen.insert(identity, file) {
             let diagnostic = Diagnostic::error(
                 &codes::config::MULTIPLE_FILE_ROLES,

@@ -1,10 +1,10 @@
 //! A glob's directory walk and the directory state it observed.
 
+use fastgate_diag::file::{self, FileId};
 use std::collections::BTreeMap;
 use std::ffi::OsString;
-use std::fs::{self, FileType, Metadata};
+use std::fs::{self, FileType};
 use std::io;
-use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
@@ -90,10 +90,9 @@ enum Directory {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Stamp {
-    device: u64,
-    inode: u64,
+    id: FileId,
     size: u64,
-    ctime: (i64, i64),
+    changed: (i64, i64),
 }
 
 #[derive(PartialEq, Eq)]
@@ -105,17 +104,17 @@ enum Revision {
 
 fn revision(path: &Path) -> Revision {
     match fs::symlink_metadata(path) {
-        Ok(meta) if meta.is_dir() => Revision::Present(stamp(&meta)),
+        Ok(meta) if meta.is_dir() && !file::is_link(&meta) => {
+            match file::id_with_metadata(path, &meta) {
+                Ok(id) => Revision::Present(Stamp {
+                    id,
+                    size: meta.len(),
+                    changed: file::changed(&meta).unwrap_or_else(|| file::modified(&meta)),
+                }),
+                Err(_) => Revision::Unverified,
+            }
+        }
         Err(error) if error.kind() == io::ErrorKind::NotFound => Revision::Missing,
         _ => Revision::Unverified,
-    }
-}
-
-fn stamp(meta: &Metadata) -> Stamp {
-    Stamp {
-        device: meta.dev(),
-        inode: meta.ino(),
-        size: meta.size(),
-        ctime: (meta.ctime(), meta.ctime_nsec()),
     }
 }

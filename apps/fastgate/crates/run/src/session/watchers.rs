@@ -15,6 +15,7 @@ pub(super) fn start(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(target_os = "linux")]
     use crate::process::owned;
     use std::io;
     use std::thread::JoinHandle;
@@ -23,6 +24,7 @@ mod tests {
         Err(io::Error::other("fixture thread limit"))
     }
 
+    #[cfg(target_os = "linux")]
     #[test]
     fn a_signal_watcher_start_failure_blocks_launch_with_exit_3() {
         let found = start(

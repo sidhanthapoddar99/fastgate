@@ -13,12 +13,16 @@ fastgate-store.workspace = true
 getrandom = { workspace = true, features = ["std"] }
 sha1.workspace = true
 fastgate-exec.workspace = true
-fastgate-queue.workspace = true
-rustix.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
 tempfile.workspace = true
+
+[target.'cfg(target_os = "linux")'.dependencies]
+fastgate-queue.workspace = true
+
+[target."cfg(unix)".dependencies]
+rustix.workspace = true
 
 [dev-dependencies]
 # A test build takes its scratch from the fixture runtime, never the account's.

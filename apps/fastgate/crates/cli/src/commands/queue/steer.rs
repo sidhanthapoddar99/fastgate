@@ -109,11 +109,17 @@ fn line(c: &Cancelled) -> String {
     match &c.reached {
         Reached::Waiter => format!("run {run} leaves the queue\n"),
         Reached::BeforeLaunch => format!("run {run} is cancelled before its command starts\n"),
+        #[cfg(target_os = "linux")]
         Reached::Scope { name } => {
             format!("run {run}: retirement requested for slice {name}\n")
         }
+        #[cfg(target_os = "linux")]
         Reached::Group { leader } => {
             format!("run {run}: retirement requested for process group {leader}\n")
+        }
+        #[cfg(not(target_os = "linux"))]
+        Reached::Requested => {
+            format!("run {run}: cancellation requested, awaiting acknowledgement\n")
         }
         Reached::Ended => format!("run {run}'s command had already ended\n"),
     }

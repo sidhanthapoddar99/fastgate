@@ -85,7 +85,10 @@ impl Namespaces {
         let mut recorded = BTreeMap::new();
         for dir in dirs {
             if let Some(meta) = local_metadata(root, dir)?.filter(Metadata::is_dir) {
-                recorded.insert(dir.to_path_buf(), Identity::from(&meta));
+                recorded.insert(
+                    dir.to_path_buf(),
+                    Identity::from_path(&root.join(dir), &meta)?,
+                );
             }
         }
         Ok(Self(recorded))
@@ -116,7 +119,13 @@ impl Namespaces {
                 .ok_or_else(missing)?;
             if meta.is_file() {
                 files.push(path.into_os_string().into_string().map_err(|_| missing())?);
-            } else if !meta.is_dir() || self.0.get(&path) != Some(&Identity::from(&meta)) {
+            } else if !meta.is_dir()
+                || self.0.get(&path)
+                    != Some(
+                        &Identity::from_path(&place.root.join(&path), &meta)
+                            .map_err(|_| missing())?,
+                    )
+            {
                 return Err(missing());
             }
         }

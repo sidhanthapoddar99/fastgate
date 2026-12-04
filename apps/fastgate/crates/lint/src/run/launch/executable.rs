@@ -22,6 +22,22 @@ pub(super) fn interpreter(path: &Path) -> io::Result<Option<PathBuf>> {
             .and_then(|mut elf| elf.interpreter())
             .ok_or_else(invalid);
     }
+    #[cfg(target_os = "macos")]
+    if matches!(
+        entry.get(..4),
+        Some(
+            [0xfe, 0xed, 0xfa, 0xce | 0xcf]
+                | [0xce | 0xcf, 0xfa, 0xed, 0xfe]
+                | [0xca, 0xfe, 0xba, 0xbe | 0xbf]
+                | [0xbe | 0xbf, 0xba, 0xfe, 0xca]
+        )
+    ) {
+        return Ok(None);
+    }
+    #[cfg(windows)]
+    if entry.starts_with(b"MZ") {
+        return Ok(None);
+    }
     Err(invalid())
 }
 

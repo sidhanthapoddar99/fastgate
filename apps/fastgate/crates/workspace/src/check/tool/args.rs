@@ -66,6 +66,11 @@ impl Argv {
     }
 }
 
+#[cfg(unix)]
+const MYPY_NULL_CACHE: &str = "--cache-dir=/dev/null";
+#[cfg(windows)]
+const MYPY_NULL_CACHE: &str = "--cache-dir=NUL";
+
 fn command(tool: Tool, mode: Mode) -> (&'static [&'static str], &'static [&'static str]) {
     match (tool, mode) {
         (Tool::Ruff, Mode::Check) => (
@@ -106,7 +111,7 @@ fn command(tool: Tool, mode: Mode) -> (&'static [&'static str], &'static [&'stat
         ),
         (Tool::Mypy, _) => (
             &["-O", "json", "-v"],
-            &["--no-incremental", "--cache-dir=/dev/null", "--junit-xml="],
+            &["--no-incremental", MYPY_NULL_CACHE, "--junit-xml="],
         ),
         (Tool::Oxlint, Mode::Check) => (&["-f", "json"], &[]),
         (Tool::Oxlint, Mode::Fix) => (&["-f", "json"], &["--fix"]),

@@ -3,15 +3,19 @@
 //! copy to a caller inside a run. `wrap-db`, the per-case wrapper, is its own command.
 
 mod handout;
+#[cfg(target_os = "linux")]
 mod resolve;
 mod session;
+#[cfg(target_os = "linux")]
 mod status;
 
 use super::load_args::{CONFIG_VARS, load_args};
 use crate::frame::spec::{Ctx, Doc, EnvVar, Example, Failure, Group, Outcome, Spec};
 use clap::{Arg, ArgAction, ArgMatches, Command};
+#[cfg(target_os = "linux")]
 use fastgate_diag::{Diagnostic, codes::cli as cli_code};
 
+#[cfg(target_os = "linux")]
 fn maintain_borrower(
     store: &fastgate_queue::Store,
     action: fastgate_db::BorrowerAction<'_>,
@@ -146,6 +150,7 @@ fn command() -> Command {
         .subcommand(handout::drop_command())
 }
 
+#[cfg(target_os = "linux")]
 fn run(ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
     match m.subcommand() {
         Some(("status", _)) => status::status(),
@@ -162,6 +167,7 @@ fn run(ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
 }
 
 /// The run file this process's run set, for `copy`, `drop` and `wrap-db`.
+#[cfg(target_os = "linux")]
 pub(crate) fn run_file() -> Result<std::path::PathBuf, Failure> {
     std::env::var_os(fastgate_db::RUN_FILE_ENV)
         .filter(|v| !v.is_empty())
@@ -176,9 +182,15 @@ pub(crate) fn run_file() -> Result<std::path::PathBuf, Failure> {
 }
 
 /// How a wrapper passes its child's end on: the same exit code, or death by the same signal.
+#[cfg(target_os = "linux")]
 pub fn passing_on(status: &std::process::ExitStatus) -> crate::frame::spec::Exit {
     match fastgate_db::child::pass_on(status) {
         fastgate_db::child::PassOn::Code(c) => crate::frame::spec::Exit::Child(c),
         fastgate_db::child::PassOn::Signal(s) => crate::frame::spec::Exit::Signal(s),
     }
+}
+
+#[cfg(not(target_os = "linux"))]
+fn run(_ctx: &Ctx, _args: &ArgMatches) -> Result<Outcome, Failure> {
+    Err(fastgate_db::unavailable().into())
 }

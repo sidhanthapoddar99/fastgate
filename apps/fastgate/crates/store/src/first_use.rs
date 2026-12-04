@@ -116,6 +116,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_home_that_cannot_be_listed_is_an_error_not_new() {
+        #[cfg(unix)]
         use std::os::unix::fs::PermissionsExt;
         let dir = tempfile::tempdir().expect("temp");
         let root = dir.path().join("home");

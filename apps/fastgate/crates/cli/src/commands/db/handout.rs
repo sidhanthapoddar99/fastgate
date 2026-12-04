@@ -1,8 +1,12 @@
 //! `fastgate db copy` and `fastgate db drop`: a copy for a caller inside a database run, such as a
 //! pytest fixture, and its drop.
 
-use crate::frame::spec::{Doc, Example, Failure, Outcome};
-use clap::{Arg, ArgMatches, Command};
+use crate::frame::spec::{Doc, Example};
+#[cfg(target_os = "linux")]
+use crate::frame::spec::{Failure, Outcome};
+#[cfg(target_os = "linux")]
+use clap::ArgMatches;
+use clap::{Arg, Command};
 
 pub const COPY_DOC: Doc = Doc {
     path: "db copy",
@@ -74,6 +78,7 @@ pub fn drop_command() -> Command {
         )
 }
 
+#[cfg(target_os = "linux")]
 pub fn copy(m: &ArgMatches) -> Result<Outcome, Failure> {
     let run_file = super::run_file()?;
     let handed =
@@ -88,6 +93,7 @@ pub fn copy(m: &ArgMatches) -> Result<Outcome, Failure> {
     Ok(Outcome::new().text(text).field("copy", &handed))
 }
 
+#[cfg(target_os = "linux")]
 pub fn drop(m: &ArgMatches) -> Result<Outcome, Failure> {
     let run_file = super::run_file()?;
     let name = m.get_one::<String>("name").expect("required");

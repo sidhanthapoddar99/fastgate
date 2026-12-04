@@ -1,13 +1,17 @@
 //! Records each project's input metadata before and after a check.
 
+use fastgate_diag::file;
 use fastgate_diag::findings::input::{self, Identity};
+#[cfg(target_os = "linux")]
 use rustix::fs::{Mode, OFlags, ResolveFlags, open, openat2};
+#[cfg(target_os = "linux")]
 use rustix::io::Errno;
 use std::collections::BTreeMap;
 use std::fs::{File, Metadata};
 use std::io;
-use std::os::unix::fs::MetadataExt;
-use std::path::{Component, Path};
+#[cfg(target_os = "linux")]
+use std::path::Component;
+use std::path::Path;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize)]
 pub struct Snapshot(BTreeMap<String, Option<Identity>>);
@@ -39,7 +43,9 @@ impl Snapshot {
                 let identity = entry
                     .filter(|meta| !meta.is_dir())
                     .as_ref()
-                    .map(Identity::from);
+                    .map(|meta| Identity::from_path(&root.join(slot.key()), meta))
+                    .transpose()
+                    .map_err(|e| format!("could not identify the input: {e}"))?;
                 slot.insert(identity);
             }
         }
@@ -81,7 +87,7 @@ pub(crate) fn check_configs<'a>(
         let entry = reader
             .read(Path::new(path))
             .map_err(|e| format!("`{path}` could not be inspected: {e}"))?;
-        if entry.is_some_and(|meta| !meta.is_file()) {
+        if entry.is_some_and(|meta| !meta.is_file() || file::is_link(&meta)) {
             return Err(format!("`{path}` is not a regular config file"));
         }
     }
@@ -95,16 +101,19 @@ struct MetadataReader<'a> {
 
 impl<'a> MetadataReader<'a> {
     fn open(root: &'a Path) -> Result<Self, String> {
+        #[cfg(target_os = "linux")]
         let directory = open(
             root,
             OFlags::PATH | OFlags::DIRECTORY | OFlags::CLOEXEC,
             Mode::empty(),
         )
         .map_err(|e| format!("the project directory could not be opened: {e}"))?;
-        Ok(Self {
-            root,
-            directory: File::from(directory),
-        })
+        #[cfg(target_os = "linux")]
+        let directory = File::from(directory);
+        #[cfg(not(target_os = "linux"))]
+        let directory = fastgate_store::regular::open_plain_dir(root)
+            .map_err(|e| format!("the project directory could not be opened: {e}"))?;
+        Ok(Self { root, directory })
     }
 
     fn read(&self, path: &Path) -> io::Result<Option<Metadata>> {
@@ -119,6 +128,7 @@ impl<'a> MetadataReader<'a> {
         }
     }
 
+    #[cfg(target_os = "linux")]
     fn read_relative(&self, path: &Path) -> io::Result<Option<Metadata>> {
         let mut parts = path
             .components()
@@ -149,14 +159,15 @@ impl<'a> MetadataReader<'a> {
         }
     }
 
+    #[cfg(not(target_os = "linux"))]
+    fn read_relative(&self, path: &Path) -> io::Result<Option<Metadata>> {
+        input::metadata(self.root, path)
+    }
+
     fn verify(&self) -> Result<(), String> {
-        let pinned = self.directory.metadata();
-        let current = self.root.metadata();
-        if pinned
-            .into_iter()
-            .zip(current)
-            .any(|(old, new)| (old.dev(), old.ino()) == (new.dev(), new.ino()))
-        {
+        let pinned = file::id_from_file(&self.directory);
+        let current = file::id_following(self.root);
+        if pinned.into_iter().zip(current).any(|(old, new)| old == new) {
             Ok(())
         } else {
             Err("the project directory changed while its inputs were inspected".into())
@@ -167,6 +178,7 @@ impl<'a> MetadataReader<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(unix)]
     use std::os::unix::fs::PermissionsExt;
 
     #[test]
@@ -187,6 +199,7 @@ mod tests {
         assert!(Snapshot::take(&root, paths).is_err());
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_snapshot_binds_a_leaf_link_and_refuses_an_ancestor_link() {
         use std::os::unix::fs::symlink;
@@ -205,6 +218,7 @@ mod tests {
         assert!(!absent.has_file("link"));
     }
 
+    #[cfg(unix)]
     #[test]
     fn content_the_executable_bit_and_absence_each_change_a_snapshot() {
         let dir = tempfile::tempdir().expect("temp");

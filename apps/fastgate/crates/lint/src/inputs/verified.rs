@@ -10,7 +10,8 @@ pub(crate) fn open(path: &Path) -> io::Result<File> {
         ));
     }
     let file = open_no_links(path)?;
-    if !file.metadata()?.is_file() {
+    let meta = file.metadata()?;
+    if !meta.is_file() || fastgate_diag::file::is_link(&meta) {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
             "native input is not a regular file",
@@ -20,7 +21,7 @@ pub(crate) fn open(path: &Path) -> io::Result<File> {
 }
 
 #[cfg(target_os = "linux")]
-fn open_no_links(path: &Path) -> io::Result<File> {
+pub(super) fn open_no_links(path: &Path) -> io::Result<File> {
     use rustix::fs::{CWD, Mode, OFlags, ResolveFlags, openat2};
     Ok(File::from(openat2(
         CWD,
@@ -32,7 +33,7 @@ fn open_no_links(path: &Path) -> io::Result<File> {
 }
 
 #[cfg(all(unix, not(target_os = "linux")))]
-fn open_no_links(path: &Path) -> io::Result<File> {
+pub(super) fn open_no_links(path: &Path) -> io::Result<File> {
     use rustix::fs::{Mode, OFlags, open, openat};
     use std::path::Component;
 
@@ -55,10 +56,18 @@ fn open_no_links(path: &Path) -> io::Result<File> {
     Err(invalid())
 }
 
-#[cfg(not(unix))]
-fn open_no_links(_: &Path) -> io::Result<File> {
-    Err(io::Error::new(
-        io::ErrorKind::Unsupported,
-        "verified native input opens are unavailable on this platform",
-    ))
+#[cfg(windows)]
+pub(super) fn open_no_links(path: &Path) -> io::Result<File> {
+    use fastgate_diag::{file, findings::input};
+
+    let before = input::absolute(path)?.ok_or(io::ErrorKind::NotFound)?;
+    if file::is_link(&before) || !before.is_file() {
+        return Err(io::Error::other("native input is not a plain file"));
+    }
+    let file = file::open_windows(path, true, false)?;
+    let after = input::absolute(path)?.ok_or(io::ErrorKind::NotFound)?;
+    if file::is_link(&after) || file::id_at(path)? != file::id_from_file(&file)? {
+        return Err(io::Error::other("native input changed while it was opened"));
+    }
+    Ok(file)
 }

@@ -106,6 +106,7 @@ impl Room {
         room
     }
 
+    #[cfg(target_os = "linux")]
     pub(super) fn build_memory_room(&self) -> u64 {
         if self.pressure.is_some_and(|value| value >= PRESSURE_STOP) {
             return 0;

@@ -105,21 +105,7 @@ pub(super) fn reaping<T, E>(wait: impl FnOnce() -> Result<Option<T>, E>) -> Resu
     result
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Usage {
-    pub bytes: u64,
-    pub source: &'static str,
-}
-
-impl Usage {
-    /// Sum observations only when both were measured by the same counter.
-    pub fn combine(self, other: Self) -> Option<Self> {
-        (self.source == other.source).then_some(Self {
-            bytes: self.bytes.checked_add(other.bytes)?,
-            source: self.source,
-        })
-    }
-}
+pub use super::writes_usage::Usage;
 
 #[derive(Debug, Clone, Copy)]
 pub struct Reading {

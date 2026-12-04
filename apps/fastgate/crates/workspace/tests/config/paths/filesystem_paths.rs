@@ -2,8 +2,10 @@
 
 use crate::common::{Setup, TARGET, write};
 use fastgate_workspace::config::RunKind;
+#[cfg(unix)]
 use std::os::unix::fs::symlink;
 
+#[cfg(unix)]
 #[test]
 fn a_runner_path_can_leave_the_project_only_through_a_declared_external_root() {
     let external = tempfile::tempdir().expect("outside");
@@ -134,6 +136,7 @@ fn a_rust_target_directory_can_be_the_project_root() {
     assert_eq!(settings.build.target_dir.as_deref(), Some("."));
 }
 
+#[cfg(unix)]
 #[test]
 fn a_step_glob_cannot_hide_an_undeclared_outward_link() {
     let outside = tempfile::tempdir().expect("external tree");
@@ -178,6 +181,7 @@ fn a_step_output_can_name_a_sibling_folder_relative_to_the_project() {
     );
 }
 
+#[cfg(unix)]
 #[test]
 fn the_default_manifest_resolves_links_using_the_same_boundary_as_an_explicit_manifest() {
     let external = tempfile::tempdir().expect("outside project");

@@ -9,6 +9,7 @@ use crate::inputs::{Roots, config_pins::ConfigPins, receipt::FileReceipt};
 use crate::unit::Unit;
 use fastgate_diag::{Diagnostic, codes::lint as code};
 use fastgate_exec::process::owned::WorkPhase;
+#[cfg(unix)]
 use rustix::fs::{Access, AtFlags, CWD, accessat};
 use std::collections::BTreeSet;
 use std::io::{self, Read};
@@ -92,10 +93,11 @@ pub(super) fn guard<'a>(
 + Sync
 + 'a {
     move |phase, deadline, allow| {
-        if phase == WorkPhase::Handoff {
+        let handoff = matches!(phase, WorkPhase::Handoff);
+        if handoff {
             inputs.verify(unit, ctx)?;
         }
-        let configs = if phase == WorkPhase::Handoff && unit.tool == crate::Tool::Mypy {
+        let configs = if handoff && unit.tool == crate::Tool::Mypy {
             let limit = deadline.ok_or_else(|| config_changed(unit))?;
             let pins = ConfigPins::take(ctx.root, &watch.configs, &watch.before, limit)
                 .map_err(|_| config_changed(unit))?;
@@ -248,7 +250,7 @@ impl Entries {
 }
 
 pub(super) fn program(cwd: &Path, name: &str, executable: bool) -> io::Result<PathBuf> {
-    if name.contains('/') {
+    if name.contains('/') || (cfg!(windows) && name.contains('\\')) {
         let path = cwd.join(name);
         if path
             .components()
@@ -264,10 +266,28 @@ pub(super) fn program(cwd: &Path, name: &str, executable: bool) -> io::Result<Pa
         .ok_or_else(invalid)
 }
 
+#[cfg(unix)]
 fn candidate(path: PathBuf, executable: bool) -> Option<PathBuf> {
     (path.is_file()
         && (!executable || accessat(CWD, &path, Access::EXEC_OK, AtFlags::EACCESS).is_ok()))
     .then_some(path)
+}
+
+#[cfg(windows)]
+fn candidate(path: PathBuf, executable: bool) -> Option<PathBuf> {
+    if path.is_file()
+        && (!executable
+            || path
+                .extension()
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("exe")))
+    {
+        return Some(path);
+    }
+    if executable && path.extension().is_none() {
+        let path = path.with_extension(std::env::consts::EXE_EXTENSION);
+        return path.is_file().then_some(path);
+    }
+    None
 }
 
 fn program_inputs(

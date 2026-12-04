@@ -1,6 +1,7 @@
 //! Check inputs have plain directory ancestors and a regular file at the last component.
 
-use std::fs::{Metadata, symlink_metadata};
+use crate::file::{self, FileId};
+use std::fs::{File, Metadata, symlink_metadata};
 use std::io::{self, ErrorKind};
 use std::path::{Component, Path};
 
@@ -23,7 +24,7 @@ pub fn metadata(root: &Path, relative: &Path) -> io::Result<Option<Metadata>> {
         if parts.peek().is_none() {
             return Ok(Some(entry));
         }
-        if !entry.is_dir() {
+        if file::is_link(&entry) || !entry.is_dir() {
             return Err(io::Error::other(
                 "an ancestor is a link or is not a directory",
             ));
@@ -32,10 +33,30 @@ pub fn metadata(root: &Path, relative: &Path) -> io::Result<Option<Metadata>> {
     Err(io::Error::other("expected a path within the project"))
 }
 
+/// The native filesystem root and remaining path, including a Windows volume prefix.
+pub fn split_absolute(path: &Path) -> io::Result<(&Path, &Path)> {
+    let root = path
+        .ancestors()
+        .last()
+        .filter(|root| root.is_absolute())
+        .ok_or_else(|| io::Error::new(ErrorKind::InvalidInput, "expected an absolute path"))?;
+    let relative = path.strip_prefix(root).map_err(io::Error::other)?;
+    Ok((root, relative))
+}
+
+/// Inspect an absolute path without following a link in an ancestor.
+pub fn absolute(path: &Path) -> io::Result<Option<Metadata>> {
+    let (root, relative) = split_absolute(path)?;
+    if relative.as_os_str().is_empty() {
+        return symlink_metadata(root).map(Some);
+    }
+    metadata(root, relative)
+}
+
 /// Refuses every existing input that is a link, directory, pipe, socket, or device.
 pub fn regular(root: &Path, relative: &Path) -> io::Result<bool> {
     match metadata(root, relative)? {
-        Some(entry) if entry.is_file() => Ok(true),
+        Some(entry) if entry.is_file() && !file::is_link(&entry) => Ok(true),
         Some(_) => Err(io::Error::other(
             "expected a regular file without symbolic links",
         )),
@@ -43,34 +64,61 @@ pub fn regular(root: &Path, relative: &Path) -> io::Result<bool> {
     }
 }
 
-/// Linux file identity and change times. A restored timestamp leaves ctime evidence.
+/// File identity, length, and available change times.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct Identity {
     device: u64,
     inode: u64,
     size: u64,
     modified: (i64, i64),
-    changed: (i64, i64),
+    changed: Option<(i64, i64)>,
     mode: u32,
 }
 
+impl Identity {
+    fn new(meta: &Metadata, id: FileId) -> Self {
+        Self {
+            device: id.device,
+            inode: id.inode,
+            size: meta.len(),
+            modified: file::modified(meta),
+            changed: file::changed(meta),
+            mode: file::attributes(meta),
+        }
+    }
+
+    /// Read the revision of an open handle.
+    pub fn from_file(file: &File) -> io::Result<Self> {
+        Ok(Self::new(&file.metadata()?, file::id_from_file(file)?))
+    }
+
+    /// Read the revision represented by the final path component.
+    pub fn from_path(path: &Path, meta: &Metadata) -> io::Result<Self> {
+        #[cfg(unix)]
+        {
+            let _ = path;
+            Ok(Self::from(meta))
+        }
+        #[cfg(windows)]
+        {
+            let _ = meta;
+            Self::from_file(&file::open_windows(path, false, false)?)
+        }
+    }
+}
+
+#[cfg(unix)]
 impl From<&Metadata> for Identity {
     fn from(meta: &Metadata) -> Self {
-        use std::os::unix::fs::MetadataExt;
-        Self {
-            device: meta.dev(),
-            inode: meta.ino(),
-            size: meta.size(),
-            modified: (meta.mtime(), meta.mtime_nsec()),
-            changed: (meta.ctime(), meta.ctime_nsec()),
-            mode: meta.mode(),
-        }
+        Self::new(meta, file::id_from_metadata(meta))
     }
 }
 
 pub fn identity(root: &Path, relative: &Path) -> io::Result<Option<Identity>> {
     match metadata(root, relative)? {
-        Some(entry) if entry.is_file() => Ok(Some(Identity::from(&entry))),
+        Some(entry) if entry.is_file() && !file::is_link(&entry) => {
+            Identity::from_path(&root.join(relative), &entry).map(Some)
+        }
         Some(_) => Err(io::Error::other(
             "expected a regular file without symbolic links",
         )),
@@ -80,7 +128,7 @@ pub fn identity(root: &Path, relative: &Path) -> io::Result<Option<Identity>> {
 
 /// Directory identity stays stable when an unrelated sibling is created or removed.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct DirectoryIdentity(u64, u64);
+pub struct DirectoryIdentity(FileId);
 
 /// Record the identities of the directories that lead to selected files.
 pub fn directories<'a>(
@@ -103,9 +151,8 @@ pub fn directories<'a>(
     dirs.into_iter()
         .map(|dir| {
             let stamp = match symlink_metadata(&dir) {
-                Ok(meta) if meta.is_dir() => {
-                    use std::os::unix::fs::MetadataExt;
-                    Some(DirectoryIdentity(meta.dev(), meta.ino()))
+                Ok(meta) if meta.is_dir() && !file::is_link(&meta) => {
+                    Some(DirectoryIdentity(file::id_with_metadata(&dir, &meta)?))
                 }
                 Ok(_) => {
                     return Err(io::Error::other(

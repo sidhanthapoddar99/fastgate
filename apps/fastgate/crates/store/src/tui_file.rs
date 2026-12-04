@@ -77,6 +77,7 @@ fn unusable(path: &Path, why: &str) -> Box<Diagnostic> {
 mod tests {
     use super::*;
     use crate::locate::{Located, Source};
+    #[cfg(unix)]
     use std::os::unix::fs::PermissionsExt;
 
     fn home(dir: &Path) -> Home {
@@ -103,6 +104,7 @@ mod tests {
         assert_eq!(text, "theme = \"grey\"\n");
     }
 
+    #[cfg(unix)]
     #[test]
     fn saving_keeps_comments_other_keys_and_the_files_mode_and_a_new_file_is_private() {
         let dir = tempfile::tempdir().expect("temp");
@@ -156,6 +158,7 @@ mod tests {
         );
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_link_is_refused_and_never_replaced() {
         let dir = tempfile::tempdir().expect("temp");

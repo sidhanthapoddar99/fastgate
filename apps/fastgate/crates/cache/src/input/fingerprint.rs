@@ -1,4 +1,5 @@
 use super::*;
+use fastgate_store::{file, file::FileId};
 use sha1::Sha1;
 use std::time::Duration;
 
@@ -34,14 +35,22 @@ struct Revision {
 }
 
 impl Revision {
-    fn from(meta: &Metadata) -> Self {
+    fn from_path(path: &Path, meta: &Metadata) -> io::Result<Self> {
+        Ok(Self::observed(meta, file::id_with_metadata(path, meta)?))
+    }
+
+    fn from_file(file: &File) -> io::Result<Self> {
+        Ok(Self::observed(&file.metadata()?, file::id_from_file(file)?))
+    }
+
+    fn observed(meta: &Metadata, id: FileId) -> Self {
         Self {
-            dev: meta.dev(),
-            ino: meta.ino(),
-            size: meta.size(),
-            mode: meta.mode(),
-            mtime: (meta.mtime(), meta.mtime_nsec()),
-            ctime: (meta.ctime(), meta.ctime_nsec()),
+            dev: id.device,
+            ino: id.inode,
+            size: meta.len(),
+            mode: file::attributes(meta),
+            mtime: file::modified(meta),
+            ctime: file::changed(meta).unwrap_or_default(),
         }
     }
 
@@ -50,6 +59,10 @@ impl Revision {
     }
 
     fn quiet_at(&self, now: SystemTime) -> bool {
+        // Last-write time alone does not vouch for bytes on Windows.
+        if cfg!(windows) {
+            return false;
+        }
         now.checked_sub(QUIET_WINDOW)
             .and_then(stamp_of)
             .is_some_and(|boundary| !self.modified_after(boundary))
@@ -136,7 +149,7 @@ pub(super) fn capture_at(
         Err(why) => return Err(why),
     };
     let meta = fs::metadata(&real)?;
-    let revision = Revision::from(&meta);
+    let revision = Revision::from_path(&real, &meta)?;
     let relative = real.strip_prefix(root).ok();
     let memo = memo_for(path, &real, relative, &meta, &revision, kind, now);
     // A hint is used only when this check could keep a memo itself, so a racy file is hashed.
@@ -163,7 +176,7 @@ pub(super) fn link_metadata(root: &Path, path: &Path, real: &Path) -> io::Result
         real,
         real.strip_prefix(root).ok(),
         &meta,
-        &Revision::from(&meta),
+        &Revision::from_path(real, &meta)?,
         InputKind::Metadata,
     )
 }
@@ -191,7 +204,7 @@ fn memo_for(
     let key = relative.or_else(|| (kind == InputKind::NativeContent).then_some(real));
     key.map(|relative| Memo {
         revision: revision.clone(),
-        owner: (meta.uid(), meta.gid()),
+        owner: owner(meta),
         alias: (real != path)
             .then(|| Sha256::digest(relative.as_os_str().as_encoded_bytes()).into()),
     })
@@ -228,7 +241,9 @@ fn hash_present(
         (_, true, _) => revision.add_identity(&mut hash),
         _ => return Err(io::ErrorKind::Unsupported.into()),
     }
-    if fs::canonicalize(path)? != real || Revision::from(&fs::metadata(real)?) != *revision {
+    if fs::canonicalize(path)? != real
+        || Revision::from_path(real, &fs::metadata(real)?)? != *revision
+    {
         return Err(io::Error::other("input changed"));
     }
     Ok(hash.finalize().into())
@@ -240,7 +255,7 @@ pub(super) fn directory_digest(path: &Path, meta: &Metadata) -> [u8; 32] {
 
 fn metadata_hash(path: &Path, real: &Path, relative: Option<&Path>, meta: &Metadata) -> Sha256 {
     let mut hash = Sha256::new();
-    hash.update(meta.mode().to_le_bytes());
+    hash.update(file::attributes(meta).to_le_bytes());
     if real != path {
         match relative {
             Some(relative) => {
@@ -253,8 +268,9 @@ fn metadata_hash(path: &Path, real: &Path, relative: Option<&Path>, meta: &Metad
             }
         }
     }
-    hash.update(meta.uid().to_le_bytes());
-    hash.update(meta.gid().to_le_bytes());
+    let (user, group) = owner(meta);
+    hash.update(user.to_le_bytes());
+    hash.update(group.to_le_bytes());
     hash
 }
 
@@ -266,14 +282,8 @@ fn content(hash: &mut Sha256, path: &Path, before: &Revision) -> io::Result<()> 
 }
 
 fn read_content(path: &Path, before: &Revision, mut consume: impl FnMut(&[u8])) -> io::Result<()> {
-    let fd = openat(
-        CWD,
-        path,
-        OFlags::RDONLY | OFlags::CLOEXEC | OFlags::NONBLOCK,
-        Mode::empty(),
-    )?;
-    let mut file = File::from(fd);
-    if Revision::from(&file.metadata()?) != *before {
+    let mut file = open_content(path)?;
+    if Revision::from_file(&file)? != *before {
         return Err(io::Error::other("input changed before reading"));
     }
     let mut buffer = [0; 32 * 1024];
@@ -284,10 +294,39 @@ fn read_content(path: &Path, before: &Revision, mut consume: impl FnMut(&[u8])) 
         }
         consume(&buffer[..count]);
     }
-    if Revision::from(&file.metadata()?) != *before {
+    if Revision::from_file(&file)? != *before {
         return Err(io::Error::other("input changed while reading"));
     }
     Ok(())
+}
+
+#[cfg(unix)]
+fn owner(meta: &Metadata) -> (u32, u32) {
+    use std::os::unix::fs::MetadataExt;
+    (meta.uid(), meta.gid())
+}
+
+#[cfg(windows)]
+fn owner(_: &Metadata) -> (u32, u32) {
+    (0, 0)
+}
+
+#[cfg(unix)]
+fn open_content(path: &Path) -> io::Result<File> {
+    use rustix::fs::{CWD, Mode, OFlags, openat};
+    Ok(File::from(openat(
+        CWD,
+        path,
+        OFlags::RDONLY | OFlags::CLOEXEC | OFlags::NONBLOCK,
+        Mode::empty(),
+    )?))
+}
+
+#[cfg(windows)]
+fn open_content(path: &Path) -> io::Result<File> {
+    fastgate_store::regular::open(path)
+        .map_err(|error| io::Error::other(format!("could not open cache input: {error:?}")))?
+        .ok_or_else(|| io::ErrorKind::NotFound.into())
 }
 
 // Frame the actual working bytes as Git blobs. A clean tracked file has the
@@ -438,6 +477,7 @@ mod tests {
         assert!(fresh.same_input(&aged));
     }
 
+    #[cfg(unix)]
     #[test]
     fn redirecting_an_alias_to_a_new_name_for_the_same_inode_rechecks_the_digest() {
         use std::os::unix::fs::symlink;

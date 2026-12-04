@@ -1,11 +1,17 @@
+#[cfg(target_os = "linux")]
 use fastgate_exec::{launch, process::scope};
 use serde::Serialize;
+#[cfg(target_os = "linux")]
 use std::collections::BTreeSet;
 use std::io;
+#[cfg(target_os = "linux")]
 use std::path::Path;
+#[cfg(target_os = "linux")]
 use std::process::Command;
 
+#[cfg(target_os = "linux")]
 const CGROUP: &str = "/sys/fs/cgroup";
+#[cfg(target_os = "linux")]
 const DROP_IN: &str = "60-fastgate-io-accounting.conf";
 
 #[derive(Debug, Serialize)]
@@ -25,6 +31,7 @@ pub(super) struct Proposal {
 }
 
 impl Report {
+    #[cfg(target_os = "linux")]
     pub(super) fn inspect() -> Self {
         let uid = rustix::process::getuid().as_raw();
         let unit = format!("user@{uid}.service");
@@ -52,6 +59,17 @@ impl Report {
         }
     }
 
+    #[cfg(not(target_os = "linux"))]
+    pub(super) fn inspect() -> Self {
+        Self {
+            source: "unavailable",
+            reason: Some("systemd I/O accounting is unavailable on this platform".into()),
+            proposal: None,
+            applied: false,
+        }
+    }
+
+    #[cfg(target_os = "linux")]
     pub(super) fn fix(
         &mut self,
         confirm: impl FnOnce(&str) -> io::Result<bool>,
@@ -65,14 +83,28 @@ impl Report {
         }
         Ok(())
     }
+
+    #[cfg(not(target_os = "linux"))]
+    pub(super) fn fix(
+        &mut self,
+        _: impl FnOnce(&str) -> io::Result<bool>,
+        _: impl FnOnce(&Proposal) -> io::Result<()>,
+    ) -> io::Result<()> {
+        Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "systemd I/O accounting is unavailable on this platform",
+        ))
+    }
 }
 
+#[cfg(target_os = "linux")]
 fn controllers(path: &Path) -> Result<BTreeSet<String>, String> {
     std::fs::read_to_string(path)
         .map_err(|error| format!("{}: {error}", path.display()))
         .and_then(|value| parse(&value))
 }
 
+#[cfg(target_os = "linux")]
 fn parse(value: &str) -> Result<BTreeSet<String>, String> {
     let names: BTreeSet<_> = value.split_whitespace().map(str::to_owned).collect();
     if names.iter().all(|name| {
@@ -85,6 +117,7 @@ fn parse(value: &str) -> Result<BTreeSet<String>, String> {
     }
 }
 
+#[cfg(target_os = "linux")]
 fn propose(unit: &str) -> Result<Option<Proposal>, String> {
     let path = Path::new(CGROUP).join("cgroup.controllers");
     if !controllers(&path)?.contains("io") {
@@ -113,6 +146,7 @@ fn propose(unit: &str) -> Result<Option<Proposal>, String> {
 }
 
 impl Proposal {
+    #[cfg(target_os = "linux")]
     fn from_controllers(unit: &str, mut names: BTreeSet<String>) -> Option<Self> {
         if !names.insert("io".to_owned()) {
             // A restart or an ancestor of the user manager may be all that needs attention.
@@ -134,6 +168,7 @@ impl Proposal {
         )
     }
 
+    #[cfg(target_os = "linux")]
     pub(super) fn install(&self) -> io::Result<()> {
         let code = scope::io_accounting::install(&self.path, &self.content)?;
         if code.success() {
@@ -145,9 +180,17 @@ impl Proposal {
             )))
         }
     }
+
+    #[cfg(not(target_os = "linux"))]
+    pub(super) fn install(&self) -> io::Result<()> {
+        Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "systemd I/O accounting is unavailable on this platform",
+        ))
+    }
 }
 
-#[cfg(test)]
+#[cfg(all(test, target_os = "linux"))]
 mod tests {
     use super::*;
     use std::cell::Cell;

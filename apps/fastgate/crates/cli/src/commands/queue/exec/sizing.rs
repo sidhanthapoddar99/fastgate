@@ -1,10 +1,13 @@
 use crate::frame::spec::Failure;
 use fastgate_diag::{Diagnostic, codes::queue as code};
-use fastgate_queue::history::{Measured, MeasuredRun, WorkloadHistory};
+#[cfg(target_os = "linux")]
+use fastgate_queue::history::Measured;
+use fastgate_queue::history::{MeasuredRun, WorkloadHistory};
 use fastgate_queue::{Finished, Queue, Request};
 use sha2::{Digest, Sha256};
 
 /// Use the run's own cgroup high-water counter, which also sees peaks between polls.
+#[cfg(target_os = "linux")]
 pub(super) fn use_kernel_peak(finished: &mut Finished) {
     if let Some(sample) = Measured::at_kernel_peak(finished) {
         finished.measured = Some(sample);
@@ -29,6 +32,13 @@ impl Sizing {
         }
         let width = req.ask.threads_max;
         let mut digest = Sha256::new();
+        #[cfg(not(target_os = "linux"))]
+        {
+            digest.update(std::env::consts::OS);
+            digest.update([0]);
+            digest.update(std::env::consts::ARCH);
+            digest.update([0]);
+        }
         digest.update(req.worktree.as_os_str().as_encoded_bytes());
         digest.update([0]);
         digest.update(req.ask.threads_min.to_le_bytes());

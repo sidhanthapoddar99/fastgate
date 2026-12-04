@@ -1,13 +1,13 @@
 //! Bind native inventory paths to the identity of the file and every link used to reach it.
 
 use super::recent::{Ancestors, Roots, Window};
+use fastgate_diag::{file, findings::input};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::ffi::OsString;
 use std::fs::Metadata;
 use std::io;
-use std::os::unix::fs::MetadataExt;
 use std::path::{Component, Path, PathBuf};
 use std::sync::Mutex;
 
@@ -189,7 +189,7 @@ fn identify(name: &Path, kind: Kind) -> io::Result<[u8; 32]> {
     {
         return Err(invalid("an invalid native input path"));
     }
-    let mut at = PathBuf::from("/");
+    let mut at = input::split_absolute(name)?.0.to_path_buf();
     let mut remaining: VecDeque<_> = parts(name).collect();
     let mut digest = Sha256::new();
     let mut links = 0;
@@ -207,19 +207,21 @@ fn identify(name: &Path, kind: Kind) -> io::Result<[u8; 32]> {
             }
             Err(error) => return Err(error),
         };
-        digest.update(metadata.dev().to_le_bytes());
-        digest.update(metadata.ino().to_le_bytes());
-        digest.update(metadata.mode().to_le_bytes());
-        if metadata.is_symlink() {
+        let id = file::id_with_metadata(&at, &metadata)?;
+        digest.update(id.device.to_le_bytes());
+        digest.update(id.inode.to_le_bytes());
+        digest.update(file::attributes(&metadata).to_le_bytes());
+        if file::is_link(&metadata) {
             links += 1;
             if links > MAX_LINKS {
                 return Err(invalid("too many links in a native input path"));
             }
             let target = at.read_link()?;
-            if stamp(&metadata) != stamp(&at.symlink_metadata()?) {
+            let before = stamp(&at, &metadata)?;
+            if before != stamp(&at, &at.symlink_metadata()?)? {
                 return Err(invalid("a native input link changed during resolution"));
             }
-            for number in stamp(&metadata) {
+            for number in before {
                 digest.update(number.to_le_bytes());
             }
             let bytes = target.as_os_str().as_encoded_bytes();
@@ -227,7 +229,7 @@ fn identify(name: &Path, kind: Kind) -> io::Result<[u8; 32]> {
             digest.update(bytes);
             at.pop();
             if target.is_absolute() {
-                at = PathBuf::from("/");
+                at = input::split_absolute(&target)?.0.to_path_buf();
             }
             for part in parts(&target).rev() {
                 remaining.push_front(part);
@@ -238,7 +240,7 @@ fn identify(name: &Path, kind: Kind) -> io::Result<[u8; 32]> {
             {
                 return Err(invalid("a native input has the wrong file type"));
             }
-            for number in stamp(&metadata) {
+            for number in stamp(&at, &metadata)? {
                 digest.update(number.to_le_bytes());
             }
             return Ok(digest.finalize().into());
@@ -257,17 +259,20 @@ fn parts(path: &Path) -> impl DoubleEndedIterator<Item = OsString> + '_ {
     })
 }
 
-fn stamp(meta: &Metadata) -> [u64; 8] {
-    [
-        meta.dev(),
-        meta.ino(),
-        u64::from(meta.mode()),
-        meta.size(),
-        meta.mtime() as u64,
-        meta.mtime_nsec() as u64,
-        meta.ctime() as u64,
-        meta.ctime_nsec() as u64,
-    ]
+fn stamp(path: &Path, meta: &Metadata) -> io::Result<[u64; 8]> {
+    let id = file::id_with_metadata(path, meta)?;
+    let modified = file::modified(meta);
+    let changed = file::changed(meta).unwrap_or_default();
+    Ok([
+        id.device,
+        id.inode,
+        u64::from(file::attributes(meta)),
+        meta.len(),
+        modified.0 as u64,
+        modified.1 as u64,
+        changed.0 as u64,
+        changed.1 as u64,
+    ])
 }
 
 fn invalid(why: &str) -> io::Error {

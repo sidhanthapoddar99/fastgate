@@ -1,14 +1,13 @@
 //! Fingerprints declared input paths for a passing result.
 
 use fastgate_exec::forbidden;
-use rustix::fs::{CWD, Mode, OFlags, openat};
+
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
     cmp::Ordering,
     fs::{self, File, Metadata},
     io::{self, Read},
-    os::unix::fs::MetadataExt,
     path::{Path, PathBuf},
     time::{SystemTime, UNIX_EPOCH},
 };

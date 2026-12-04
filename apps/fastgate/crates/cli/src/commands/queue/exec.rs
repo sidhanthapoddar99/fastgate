@@ -3,11 +3,14 @@
 //! lasts until every process it started has exited. The caller can name a repeatable workload
 //! whose own scope supplies resource estimates for later admissions.
 
+#[cfg(target_os = "linux")]
 mod attempt;
 mod request;
 mod sizing;
 
+#[cfg(target_os = "linux")]
 use super::capture;
+#[cfg(target_os = "linux")]
 use attempt::{Attempt, Runner};
 use sizing::Sizing;
 
@@ -18,11 +21,18 @@ use crate::commands::load_args::config_file_arg;
 use crate::frame::spec::{Ctx, Exit, Failure, Outcome};
 use clap::{Arg, ArgAction, ArgMatches, Command};
 use fastgate_diag::{Diagnostic, codes::queue as code};
+#[cfg(target_os = "linux")]
+use fastgate_queue::Finished;
+#[cfg(target_os = "linux")]
+use fastgate_queue::Launch;
 use fastgate_queue::history::Measured;
-use fastgate_queue::launch::{Interrupt, StartWait};
-use fastgate_queue::{Ask, Class, Ended, Finished, Launch, Priority, RunId, bytes};
+use fastgate_queue::launch::Interrupt;
+#[cfg(target_os = "linux")]
+use fastgate_queue::launch::StartWait;
+use fastgate_queue::{Ask, Class, Ended, Priority, RunId, bytes};
 use serde::Serialize;
 use std::ffi::OsString;
+#[cfg(unix)]
 use std::os::unix::process::ExitStatusExt;
 use std::path::PathBuf;
 
@@ -34,7 +44,7 @@ pub fn command() -> Command {
              other fastgate run and the reserve, then run the command with the lease's width in \
              CARGO_BUILD_JOBS, RUST_TEST_THREADS, CMAKE_BUILD_PARALLEL_LEVEL and \
              CTEST_PARALLEL_LEVEL. The lease lasts until every process the command started has \
-             exited. Admission waits up to one hour. The command runs in a systemd user scope with swap off; processes it leaves \
+             exited. Admission waits up to one hour. The command runs in the platform supervisor; processes it leaves \
              behind are stopped a few seconds after it exits. A foreground interrupt requests \
              retirement and exits 130. Under --json its output goes to a log file the report names. The project is the one around the current folder.",
         )
@@ -105,6 +115,7 @@ impl From<&Ask> for Requested {
     }
 }
 
+#[cfg(target_os = "linux")]
 pub fn run(ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
     let (home, mut queue, mut warnings) = open()?;
     let project = project(&queue, m, &mut warnings)?;
@@ -213,6 +224,7 @@ pub fn run(ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
     })
 }
 
+#[cfg(target_os = "linux")]
 fn interrupted_outcome(
     run: &RunId,
     warnings: Vec<Diagnostic>,
@@ -231,6 +243,7 @@ fn interrupted_outcome(
     report.diagnostic(stopped)
 }
 
+#[cfg(target_os = "linux")]
 enum Destination<'a> {
     Log(&'a std::path::Path, std::fs::File),
     Inherit,
@@ -238,6 +251,7 @@ enum Destination<'a> {
 
 /// Starts the command under the lease, its output in the log at `output` when one is named, and
 /// waits for it; `None` when the run was cancelled before it started.
+#[cfg(target_os = "linux")]
 fn launch(
     lease: &mut fastgate_queue::Lease,
     argv: &[OsString],
@@ -307,6 +321,7 @@ fn launch(
 }
 
 /// The warnings a finished run earns: a run that could not be measured, and processes it left.
+#[cfg(target_os = "linux")]
 fn warn(
     lease: &fastgate_queue::Lease,
     ended: &Ended,
@@ -437,5 +452,90 @@ fn outcome(
     Ok(out.field("exec", &r).next("fastgate queue"))
 }
 
-#[cfg(test)]
+#[cfg(all(test, target_os = "linux"))]
 mod tests;
+
+#[cfg(not(target_os = "linux"))]
+pub fn run(ctx: &Ctx, args: &ArgMatches) -> Result<Outcome, Failure> {
+    use crate::commands::portable;
+    use fastgate_queue::Wait;
+    let (_home, mut queue, mut warnings) = open()?;
+    let project = project(&queue, args, &mut warnings)?;
+    let mut request = request::request(&project, args)?;
+    let requested = Requested::from(&request.ask);
+    let sizing = args
+        .get_one::<String>("estimate")
+        .map(|key| Sizing::load(&queue, &mut request, key))
+        .transpose()?;
+    let (target, class, priority) = (request.target.clone(), request.class, request.priority);
+    queue.disk_paths.push(project.root);
+    let argv: Vec<OsString> = args
+        .get_many::<OsString>("command")
+        .expect("required")
+        .cloned()
+        .collect();
+    let (program, arguments) = argv.split_first().expect("a program");
+    let mut command =
+        fastgate_exec::supervisor::command(program, arguments).map_err(portable::fault)?;
+    let wait = if args.get_flag("no-wait") {
+        Wait::No
+    } else {
+        Wait::Until(portable::deadline())
+    };
+    let interrupt = Interrupt::catch().map_err(portable::fault)?;
+    let run = request.run.clone();
+    let mut lease = queue.admit_observed(request, wait, &interrupt, &mut |verdict| {
+        ctx.admission.observe(&run, &target, verdict);
+    })?;
+    let output = ctx.json.then(|| queue.store.output_path(lease.run()));
+    if let Some(path) = &output {
+        let file = log_file(path)?;
+        command
+            .stdout(file.try_clone().map_err(portable::fault)?)
+            .stderr(file);
+    }
+    let started = lease.launch_command(&mut command, &interrupt)?;
+    let finished = started.wait_observed(&interrupt, None)?;
+    if let Some(sizing) = sizing {
+        warnings.extend(sizing.record(&finished));
+    }
+    let status = match &finished.ended {
+        Ended::Exited(status) | Ended::Cancelled(Some(status)) => Some(*status),
+        _ => None,
+    };
+    let report = Report {
+        run: lease.run().clone(),
+        project: project.id,
+        target,
+        class,
+        priority,
+        threads: lease.threads(),
+        memory: lease.memory(),
+        requested,
+        waited_ms: lease.waited().as_millis() as u64,
+        wall_ms: finished.wall_ms,
+        ended: match &finished.ended {
+            Ended::Exited(_) => "exited",
+            Ended::Cancelled(_) => "cancelled",
+            Ended::NotRun(_) => "not-run",
+            Ended::Retired(_) => "retired",
+        },
+        exit_code: status.and_then(|status| status.code()),
+        #[cfg(unix)]
+        signal: status.and_then(|status| status.signal()),
+        #[cfg(windows)]
+        signal: None,
+        measured: finished.measured,
+        expected_ms: lease.record().ticket.expected_ms,
+        handoff_wait: finished.handoff_wait,
+        tmpfs: finished.temp,
+        left: finished.left,
+        output,
+    };
+    let result = outcome(report, &finished.ended, &argv, warnings)?;
+    Ok(if interrupt.requested() {
+        result.exit(Exit::Interrupted)
+    } else {
+        result
+    })
+}

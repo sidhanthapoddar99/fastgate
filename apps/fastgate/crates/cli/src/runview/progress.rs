@@ -2,11 +2,9 @@
 //! run in this process, or sent to the foreground that draws the run when they run in a queue
 //! worker. This process prints nothing of its own while the targets run.
 
-use crate::frame::events::{
-    Live,
-    seen::Seen,
-    worker::{Address, Client},
-};
+#[cfg(target_os = "linux")]
+use crate::frame::events::worker::{Address, Client};
+use crate::frame::events::{Live, seen::Seen};
 use crate::frame::spec::Ctx;
 use fastgate_run::driver::Event;
 
@@ -15,6 +13,7 @@ const FAILURES: usize = crate::runview::failures::MAX_FAILURES;
 
 enum To<'a> {
     Live(&'a Live),
+    #[cfg(target_os = "linux")]
     Worker(Client),
     Nobody,
 }
@@ -28,6 +27,7 @@ pub struct Progress<'a> {
 
 impl<'a> Progress<'a> {
     pub fn new(ctx: &'a Ctx<'_>, run_id: &'a str, rerun: &'a str) -> Self {
+        #[cfg(target_os = "linux")]
         let part = ctx
             .run_worker
             .as_ref()
@@ -40,6 +40,7 @@ impl<'a> Progress<'a> {
                 live.serial();
                 To::Live(live)
             }
+            #[cfg(target_os = "linux")]
             (None, Some(address)) => open(address, run_id, part),
             _ => To::Nobody,
         };
@@ -64,12 +65,14 @@ impl<'a> Progress<'a> {
         }
         match &mut self.to {
             To::Live(live) => live.observe(Some(self.run_id), seen),
+            #[cfg(target_os = "linux")]
             To::Worker(client) => client.send(seen),
             To::Nobody => {}
         }
     }
 }
 
+#[cfg(target_os = "linux")]
 fn open<'a>(address: &Address, run_id: &str, part: Option<&str>) -> To<'a> {
     Client::open(address, run_id, part).map_or(To::Nobody, To::Worker)
 }

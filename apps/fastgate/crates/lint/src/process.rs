@@ -1,6 +1,22 @@
 //! Launch native checkers with the current capture budget and granted CPU lanes.
 
+#[cfg(target_os = "linux")]
 mod affinity;
+#[cfg(not(target_os = "linux"))]
+mod affinity {
+    use super::Failed;
+
+    pub(super) fn within<T>(
+        _: usize,
+        run: impl FnOnce() -> Result<T, Failed>,
+    ) -> Result<T, Failed> {
+        run()
+    }
+
+    pub(crate) fn set_lane(_: usize, _: usize) -> std::io::Result<()> {
+        Ok(())
+    }
+}
 
 use crate::run::Control;
 use fastgate_exec::process::capture::{
@@ -122,7 +138,7 @@ impl<'a> Capture<'a> {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(unix, test))]
 mod tests {
     use super::*;
     use std::time::Instant;

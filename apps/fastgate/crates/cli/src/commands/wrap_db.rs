@@ -73,6 +73,7 @@ fn command() -> Command {
         )
 }
 
+#[cfg(target_os = "linux")]
 fn run(_ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
     let words: Vec<OsString> = m
         .get_many::<OsString>("program")
@@ -85,4 +86,9 @@ fn run(_ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
     Ok(Outcome::new()
         .diagnostics(ended.warnings)
         .exit(super::db::passing_on(&ended.status)))
+}
+
+#[cfg(not(target_os = "linux"))]
+fn run(_ctx: &Ctx, _args: &ArgMatches) -> Result<Outcome, Failure> {
+    Err(fastgate_db::unavailable().into())
 }

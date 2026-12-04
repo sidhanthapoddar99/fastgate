@@ -240,6 +240,7 @@ fn walk(root: &Path, until: Instant) -> Result<Tree, Unkeyable> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(unix)]
     use std::os::unix::fs::symlink;
 
     #[test]
@@ -260,6 +261,7 @@ mod tests {
         assert!(!publication.verify(&before));
     }
 
+    #[cfg(unix)]
     #[test]
     fn runtime_aliases_share_file_stamps_and_keep_each_link_binding() {
         let checkout = tempfile::tempdir().unwrap();

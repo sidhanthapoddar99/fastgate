@@ -210,6 +210,16 @@ memory or the broker's server budget.",
     next: Some("fastgate db status"),
 };
 
+pub const UNSUPPORTED_PLATFORM: Code = Code {
+    id: "FG7021",
+    exit: ExitClass::CouldNotRun,
+    title: "the shared test database broker is unsupported on this platform",
+    explain: "The broker requires authenticated local peer identity, migration input change \
+watching, and a borrower retirement proof before deleting a test copy. Its Linux backend \
+provides these capabilities.",
+    next: None,
+};
+
 pub const ALL: &[&Code] = &[
     &NO_DOCKER,
     &DOCKER_FAILED,
@@ -230,4 +240,5 @@ pub const ALL: &[&Code] = &[
     &NAME_TAKEN,
     &NOT_THE_COPY,
     &DOCKER_MEMORY,
+    &UNSUPPORTED_PLATFORM,
 ];

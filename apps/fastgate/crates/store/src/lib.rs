@@ -22,6 +22,7 @@ mod version;
 #[cfg(unix)]
 pub use cargo_root::CargoRootIdentity;
 pub use case_key::CaseKeys;
+pub use fastgate_diag::file;
 pub use home::{Home, PROJECT_ID_FILE, entry_dir};
 pub use layout::{Area, CacheShare, Kind, VERSION_FILE};
 pub use locate::{DEFAULT_DIR, DEFAULT_TEXT, HOME_ENV, Located, Source, locate, locate_from};

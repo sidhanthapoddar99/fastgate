@@ -5,7 +5,9 @@ use crate::command::per_file::{Completed, Launch};
 use crate::contract::{CasePriority, Listing};
 use crate::driver::{CaseEvent, Event};
 use crate::folder::Folder;
-use crate::process::{FileLog, redact::Redactor, scope::Slice};
+#[cfg(target_os = "linux")]
+use crate::process::scope::Slice;
+use crate::process::{FileLog, redact::Redactor};
 use fastgate_diag::{Diagnostic, codes::run as code};
 use fastgate_workspace::config::PerFile;
 use std::cmp::Reverse;
@@ -25,6 +27,7 @@ pub(super) struct Group<'a, 'r> {
     redactor: Redactor,
     deadline: Instant,
     case_cap: Duration,
+    #[cfg(target_os = "linux")]
     pub(super) slice: Option<Slice>,
 }
 
@@ -53,6 +56,7 @@ impl<'a, 'r> Group<'a, 'r> {
             redactor: crate::session::run_redactor(req.config, req.filter),
             deadline,
             case_cap,
+            #[cfg(target_os = "linux")]
             slice: target::target_slice(t),
         })
     }
@@ -73,7 +77,7 @@ impl<'a, 'r> Group<'a, 'r> {
             .get(self.t.name)
             .map_or(&[][..], Vec::as_slice);
         let mut jobs = schedule(files, history).into_iter();
-        if self.slice.is_some() {
+        if self.parallel_cases() {
             self.parallel(&mut jobs, &mut batch, log, progress);
         } else {
             // The unguarded subreaper owns the whole process tree, so it can retire
@@ -94,6 +98,17 @@ impl<'a, 'r> Group<'a, 'r> {
             .extend(jobs.map(|(_, file)| crate::CaseId(file.to_owned())));
         batch.retire();
         batch
+    }
+
+    fn parallel_cases(&self) -> bool {
+        #[cfg(target_os = "linux")]
+        {
+            self.slice.is_some()
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            true
+        }
     }
 
     fn parallel<'f>(
@@ -187,19 +202,24 @@ impl<'a, 'r> Group<'a, 'r> {
             .folder
             .claim_child(&format!("file-{index}"))
             .map_err(bad)?;
+        #[cfg(target_os = "linux")]
         let slice = self
             .slice
             .as_ref()
             .map(|slice| slice.case(index, self.deadline))
             .transpose()
             .map_err(bad)?;
+        #[cfg(not(target_os = "linux"))]
+        let slice = None;
         let env = self.t.ordinary_environment(self.req);
         let cwd = self.t.run.cwd.as_deref().unwrap_or(self.req.root);
         let launcher = self
             .log
             .launch(cwd, &self.t.run.wrap, &env, &folder, slice)
             .with_redactor(self.redactor.clone())
-            .with_work_check(self.t.share.work_check())
+            .with_work_check(self.t.share.work_check());
+        #[cfg(target_os = "linux")]
+        let launcher = launcher
             .with_unit_evidence(self.t.share.hold_unit())
             .with_lease_slice(self.req.queue_job.then(|| self.t.share.slice()).flatten());
         Ok(Launch {

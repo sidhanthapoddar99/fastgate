@@ -49,8 +49,9 @@ pub fn in_child(name: &str, extra: &[(&str, &OsStr)], body: impl FnOnce()) {
 /// Tests whose body runs in an isolated child.
 #[macro_export]
 macro_rules! child_tests {
-    ($(fn $name:ident() $body:block)*) => {
+    ($($(#[$attr:meta])* fn $name:ident() $body:block)*) => {
         $(
+            $(#[$attr])*
             #[test]
             fn $name() {
                 let (_, name) = concat!(module_path!(), "::", stringify!($name))

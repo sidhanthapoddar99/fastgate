@@ -48,22 +48,28 @@ pub const fn for_allocation(allocation: Allocation) -> Capabilities {
 }
 
 #[cfg(target_os = "macos")]
-pub const fn for_allocation(_: Allocation) -> Capabilities {
+pub const fn for_allocation(allocation: Allocation) -> Capabilities {
     Capabilities {
         kill_tree: true,
         cpu_and_peak_rss: true,
-        aggregate_memory_cap: AggregateMemoryCap::None,
+        aggregate_memory_cap: match allocation {
+            Allocation::Managed => AggregateMemoryCap::Advisory,
+            Allocation::Local => AggregateMemoryCap::None,
+        },
         contain_session_escape: false,
         retirement_proof: RetirementProof::Unknown,
     }
 }
 
 #[cfg(windows)]
-pub const fn for_allocation(_: Allocation) -> Capabilities {
+pub const fn for_allocation(allocation: Allocation) -> Capabilities {
     Capabilities {
         kill_tree: true,
         cpu_and_peak_rss: true,
-        aggregate_memory_cap: AggregateMemoryCap::None,
+        aggregate_memory_cap: match allocation {
+            Allocation::Managed => AggregateMemoryCap::Enforced,
+            Allocation::Local => AggregateMemoryCap::None,
+        },
         contain_session_escape: true,
         retirement_proof: RetirementProof::Proved,
     }

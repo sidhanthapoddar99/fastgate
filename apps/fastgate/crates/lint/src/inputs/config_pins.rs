@@ -3,10 +3,15 @@
 use super::snapshot::Snapshot;
 use fastgate_diag::findings::input::Identity;
 use fastgate_exec::io_pool::IoPool;
+#[cfg(target_os = "linux")]
 use rustix::fd::OwnedFd;
+#[cfg(target_os = "linux")]
 use rustix::fs::{AtFlags, CWD, Mode, OFlags, ResolveFlags, openat2, statat};
+#[cfg(target_os = "linux")]
 use rustix::io::Errno;
+#[cfg(target_os = "linux")]
 use std::collections::BTreeMap;
+#[cfg(target_os = "linux")]
 use std::ffi::OsString;
 use std::fs::File;
 use std::io;
@@ -20,6 +25,7 @@ const ADMISSION_WAIT: Duration = Duration::from_millis(200);
 
 pub(crate) struct ConfigPins(Arc<[Pin]>);
 
+#[cfg(target_os = "linux")]
 enum Pin {
     File { file: File, identity: Identity },
     Absent { dir: Arc<OwnedFd>, name: OsString },
@@ -40,7 +46,10 @@ impl ConfigPins {
             })
             .collect::<io::Result<Vec<_>>>()?;
         READER.run(deadline.min(Instant::now() + PIN_WAIT), move || {
+            #[cfg(target_os = "linux")]
             let mut dirs = BTreeMap::new();
+            #[cfg(not(target_os = "linux"))]
+            let mut dirs = ();
             let pins = expected
                 .into_iter()
                 .map(|(path, identity)| Pin::open(&path, identity, &mut dirs))
@@ -65,6 +74,7 @@ impl ConfigPins {
     }
 }
 
+#[cfg(target_os = "linux")]
 impl Pin {
     fn open(
         path: &Path,
@@ -127,6 +137,7 @@ impl Pin {
     }
 }
 
+#[cfg(target_os = "linux")]
 fn open(path: &Path, flags: OFlags) -> rustix::io::Result<OwnedFd> {
     if !path.is_absolute()
         || path.components().any(|part| part == Component::ParentDir)
@@ -141,6 +152,53 @@ fn open(path: &Path, flags: OFlags) -> rustix::io::Result<OwnedFd> {
         Mode::empty(),
         ResolveFlags::NO_SYMLINKS | ResolveFlags::NO_MAGICLINKS,
     )
+}
+
+#[cfg(not(target_os = "linux"))]
+struct Pin {
+    path: PathBuf,
+    expected: Option<Identity>,
+    file: Option<File>,
+}
+
+#[cfg(not(target_os = "linux"))]
+impl Pin {
+    fn open(path: &Path, expected: Option<Identity>, _: &mut ()) -> io::Result<Self> {
+        if !path.is_absolute()
+            || path.components().any(|part| part == Component::ParentDir)
+            || fastgate_exec::forbidden(path)
+        {
+            return Err(io::ErrorKind::InvalidInput.into());
+        }
+        let file = match expected {
+            Some(_) => Some(super::verified::open(path)?),
+            None => None,
+        };
+        let pin = Self {
+            path: path.to_owned(),
+            expected,
+            file,
+        };
+        pin.verify()?;
+        Ok(pin)
+    }
+
+    fn verify(&self) -> io::Result<()> {
+        use fastgate_diag::{file, findings::input};
+
+        match (&self.file, &self.expected, input::absolute(&self.path)?) {
+            (None, None, None) => Ok(()),
+            (Some(pin), Some(expected), Some(meta))
+                if meta.is_file()
+                    && !file::is_link(&meta)
+                    && Identity::from_file(pin)? == *expected
+                    && Identity::from_path(&self.path, &meta)? == *expected =>
+            {
+                Ok(())
+            }
+            _ => Err(changed()),
+        }
+    }
 }
 
 fn changed() -> io::Error {

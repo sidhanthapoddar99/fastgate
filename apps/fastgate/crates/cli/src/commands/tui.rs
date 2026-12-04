@@ -143,6 +143,7 @@ pub fn here(json: bool) -> bool {
 /// interactive shell gives each command typed at its prompt a process group of its own and hands
 /// it the terminal; a command a script runs stays in the script's group, so a script's empty
 /// command never opens the view.
+#[cfg(unix)]
 pub fn invited(json: bool) -> bool {
     here(json)
         && !opted_out(std::env::var_os(NO_TUI_ENV).as_deref())
@@ -155,12 +156,19 @@ pub fn invited(json: bool) -> bool {
         )
 }
 
+#[cfg(windows)]
+pub fn invited(_json: bool) -> bool {
+    false
+}
+
 /// Whether `FASTGATE_NO_TUI` turns the view off.
+#[cfg(unix)]
 pub fn opted_out(value: Option<&std::ffi::OsStr>) -> bool {
     value.is_some_and(|v| !v.is_empty() && v != "0")
 }
 
 /// Whether process `pid`, in group `group`, leads the terminal's foreground group `foreground`.
+#[cfg(unix)]
 pub fn leads(pid: i32, group: i32, foreground: Option<i32>) -> bool {
     pid == group && foreground == Some(group)
 }
@@ -303,17 +311,10 @@ const LOG_WAIT: std::time::Duration = std::time::Duration::from_secs(2);
 /// The last `max` bytes of a regular file, from the first whole line in them. It never follows a
 /// link and never waits on a pipe, because the path comes from the store.
 fn tail(path: &Path, max: usize) -> std::io::Result<String> {
-    use rustix::fs::{Mode, OFlags};
-    let flags = OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::NOCTTY;
-    let mut file = std::fs::File::from(rustix::fs::open(
-        path,
-        flags | OFlags::CLOEXEC,
-        Mode::empty(),
-    )?);
+    let mut file = fastgate_store::regular::open(path)
+        .map_err(|why| std::io::Error::other(format!("{why:?}")))?
+        .ok_or(std::io::ErrorKind::NotFound)?;
     let meta = file.metadata()?;
-    if !meta.file_type().is_file() {
-        return Err(std::io::Error::other("it is not a regular file"));
-    }
     let len = meta.len();
     let start = len.saturating_sub(max as u64);
     file.seek(SeekFrom::Start(start))?;
@@ -326,7 +327,7 @@ fn tail(path: &Path, max: usize) -> std::io::Result<String> {
     })
 }
 
-#[cfg(test)]
+#[cfg(all(test, target_os = "linux"))]
 mod tests {
     use super::*;
 

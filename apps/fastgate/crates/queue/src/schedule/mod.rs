@@ -14,6 +14,7 @@ pub use capacity::{most, never_fits};
 pub use order::starved;
 pub use room::PRESSURE_STOP;
 
+#[cfg(target_os = "linux")]
 pub(crate) fn build_memory_room(
     budget: &crate::model::Budget,
     machine: &crate::machine::Machine,
@@ -279,6 +280,7 @@ fn nested_claim(ticket: &Ticket) -> bool {
 
 /// A conflict that would remain after every live grant drains. Held or stalled tickets do not
 /// publish a cap into the runnable plan.
+#[cfg(target_os = "linux")]
 pub(crate) fn pending_share_conflict(
     ticket: &Ticket,
     budget: &Budget,
@@ -350,7 +352,7 @@ pub(crate) fn plan_with_child_rooms(
             Some(previous) => {
                 adjusted = w.clone();
                 let ask =
-                    crate::admit::uncovered(&previous.iter().collect::<Vec<_>>(), &w.ticket.ask, 0);
+                    crate::claim::uncovered(&previous.iter().collect::<Vec<_>>(), &w.ticket.ask, 0);
                 match ask {
                     Ok(ask) => adjusted.ticket.ask = ask,
                     Err(e) => {
@@ -386,6 +388,7 @@ pub(crate) fn plan_with_child_rooms(
     Plan { entries }
 }
 
+#[cfg(any(test, target_os = "linux"))]
 pub(crate) fn compiler_room(
     budget: &Budget,
     machine: &Machine,

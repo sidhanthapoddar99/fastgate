@@ -18,35 +18,20 @@ pub(crate) use plan::{plan_budget, plan_observed};
 use validate::{check_ask, never_starts};
 pub use wait::Wait;
 use wait::WaitFor;
-pub(crate) use within::uncovered;
 
 use crate::jobs::lifecycle::Job;
 use crate::lease::{self, Lease};
 use crate::machine::{self, Machine};
-use crate::model::{self, Ask, Cap, Class, Limits, Priority, RunId, Ticket, Who, now_ms};
+#[cfg(test)]
+use crate::model::Ask;
+use crate::model::{self, Limits, RunId, Ticket, Who, now_ms};
 use crate::schedule::{Bound, HoldBy, Plan, Verdict, Waiter};
 use crate::store::{Admission, Scan, Store};
 use fastgate_diag::{Diagnostic, codes::queue as code};
 use std::path::PathBuf;
 use std::time::Instant;
 
-/// One run's request.
-#[derive(Debug, Clone)]
-pub struct Request {
-    pub run: RunId,
-    pub project: String,
-    pub worktree: PathBuf,
-    pub target: String,
-    pub class: Class,
-    pub priority: Priority,
-    pub ask: Ask,
-    pub cap: Cap,
-    /// A duration learned from this workload's completed runs.
-    pub expected_ms: Option<u64>,
-    /// Expected live memory demand, separate from the declared hard cap in ask.
-    pub memory_estimate: Option<u64>,
-    pub checkout_cap: Cap,
-}
+pub use crate::request::Request;
 
 /// An idle tmpfs cache still lowers MemAvailable after its writer's lease disappears.
 fn cache_shortfall(verdict: &Verdict) -> u64 {

@@ -7,7 +7,10 @@
 use super::super::supervisor::fault;
 use crate::frame::spec::Failure;
 use std::ffi::{OsStr, OsString};
+#[cfg(unix)]
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
+#[cfg(windows)]
+use std::os::windows::ffi::{OsStrExt, OsStringExt};
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
@@ -16,6 +19,7 @@ const HANDOFF: &str = "__gate-worktree";
 /// The encoded worktree this process hands on, once it resolved or took one.
 static KEPT: OnceLock<OsString> = OnceLock::new();
 
+#[cfg(unix)]
 fn value(pid: u32, path: &Path) -> OsString {
     let mut bytes = format!("{pid}:").into_bytes();
     bytes.extend_from_slice(path.as_os_str().as_bytes());
@@ -23,11 +27,28 @@ fn value(pid: u32, path: &Path) -> OsString {
 }
 
 /// The process ID and the absolute path, or `None` for a value this module did not write.
+#[cfg(unix)]
 fn parse(value: &OsStr) -> Option<(u32, PathBuf)> {
     let bytes = value.as_bytes();
     let colon = bytes.iter().position(|byte| *byte == b':')?;
     let pid = std::str::from_utf8(&bytes[..colon]).ok()?.parse().ok()?;
     let path = PathBuf::from(OsStr::from_bytes(&bytes[colon + 1..]));
+    path.is_absolute().then_some((pid, path))
+}
+
+#[cfg(windows)]
+fn value(pid: u32, path: &Path) -> OsString {
+    let mut wide: Vec<_> = format!("{pid}:").encode_utf16().collect();
+    wide.extend(path.as_os_str().encode_wide());
+    OsString::from_wide(&wide)
+}
+
+#[cfg(windows)]
+fn parse(value: &OsStr) -> Option<(u32, PathBuf)> {
+    let wide: Vec<_> = value.encode_wide().collect();
+    let colon = wide.iter().position(|unit| *unit == u16::from(b':'))?;
+    let pid = String::from_utf16(&wide[..colon]).ok()?.parse().ok()?;
+    let path = PathBuf::from(OsString::from_wide(&wide[colon + 1..]));
     path.is_absolute().then_some((pid, path))
 }
 
@@ -89,7 +110,7 @@ pub(super) fn current_dir() -> Result<PathBuf, Failure> {
         .map_err(|error| fault(format!("the current folder could not be read ({error})")))
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use super::{parse, take, value};
     use std::ffi::OsStr;

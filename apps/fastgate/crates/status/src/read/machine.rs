@@ -19,6 +19,33 @@ pub fn read(busy: Result<f64, String>) -> Result<Machine, String> {
             (None, None)
         }
     };
+    let pressure = read_pressure(&mut notes);
+    #[cfg(windows)]
+    notes.push("no Unix load average on Windows".to_owned());
+    Ok(Machine {
+        threads: probe.threads,
+        busy_threads,
+        load1: probe.load1,
+        memory_total: probe.memory_total,
+        memory_available: probe.memory_available,
+        swap_total,
+        swap_free,
+        pressure,
+        notes,
+    })
+}
+
+/// This machine's host name, from the kernel.
+#[cfg(target_os = "linux")]
+pub fn host() -> Option<String> {
+    std::fs::read_to_string("/proc/sys/kernel/hostname")
+        .ok()
+        .map(|name| name.trim().to_owned())
+        .filter(|name| !name.is_empty())
+}
+
+#[cfg(target_os = "linux")]
+fn read_pressure(notes: &mut Vec<String>) -> Pressure {
     let mut psi = |file: &str, line: &str| match machine::pressure(std::path::Path::new(file), line)
     {
         Ok(Some(value)) => Some(value),
@@ -34,30 +61,22 @@ pub fn read(busy: Result<f64, String>) -> Result<Machine, String> {
             None
         }
     };
-    let pressure = Pressure {
+    Pressure {
         cpu_some10: psi(machine::CPU_PSI, "some"),
         memory_some10: psi(machine::MEMORY_PSI, "some"),
         memory_full10: psi(machine::MEMORY_PSI, "full"),
         io_some10: psi(machine::IO_PSI, "some"),
         io_full10: psi(machine::IO_PSI, "full"),
-    };
-    Ok(Machine {
-        threads: probe.threads,
-        busy_threads,
-        load1: probe.load1,
-        memory_total: probe.memory_total,
-        memory_available: probe.memory_available,
-        swap_total,
-        swap_free,
-        pressure,
-        notes,
-    })
+    }
 }
 
-/// This machine's host name, from the kernel.
+#[cfg(not(target_os = "linux"))]
+fn read_pressure(notes: &mut Vec<String>) -> Pressure {
+    notes.push("pressure: Linux PSI counters are unavailable on this platform".into());
+    Pressure::default()
+}
+
+#[cfg(not(target_os = "linux"))]
 pub fn host() -> Option<String> {
-    std::fs::read_to_string("/proc/sys/kernel/hostname")
-        .ok()
-        .map(|name| name.trim().to_owned())
-        .filter(|name| !name.is_empty())
+    machine::host()
 }

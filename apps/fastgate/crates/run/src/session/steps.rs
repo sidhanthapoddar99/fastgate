@@ -110,10 +110,11 @@ fn one(
     let launcher = match Launcher::new(req.root, &step.wrap, &env, req.dir, &log_name, slice) {
         Ok(l) => l
             .with_redactor(super::run_redactor(req.config, req.filter))
-            .with_work_check(share.work_check())
-            .with_unit_evidence(share.hold_unit()),
+            .with_work_check(share.work_check()),
         Err(d) => return failed(log, d.cause.clone()),
     };
+    #[cfg(target_os = "linux")]
+    let launcher = launcher.with_unit_evidence(share.hold_unit());
     let ended = launcher.run(&step.argv, &[], Some(step.timeout), &mut |_| true);
     let finished = launcher.finish();
     let id = format!("step.{name}");

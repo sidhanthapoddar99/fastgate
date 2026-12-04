@@ -6,7 +6,9 @@
 //! reclaims what a live run uses. An empty slice with verified ownership stays unknown
 //! until the slice is removed.
 
+#[cfg(target_os = "linux")]
 use crate::model::RunId;
+#[cfg(target_os = "linux")]
 use crate::store::{Liveness, Store};
 use serde::Serialize;
 
@@ -24,6 +26,7 @@ pub enum TreeState {
     Unknown,
 }
 
+#[cfg(target_os = "linux")]
 impl Store {
     /// The state of `run`'s process tree. Anything that cannot be told, a lock, a launch record,
     /// the slice's `cgroup.events` or the retired folder, is `Unknown`, never `Exited`.

@@ -1,6 +1,6 @@
 //! Advisory counts from tracked Cargo manifests and integration entry points.
 
-use rustix::fd::OwnedFd;
+#[cfg(target_os = "linux")]
 use rustix::fs::{Mode, OFlags, ResolveFlags, open, openat2};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::File;
@@ -13,11 +13,7 @@ const MANIFEST_LIMIT: u64 = 1024 * 1024;
 type Entries<'a> = BTreeMap<&'a str, &'a Path>;
 
 pub(super) fn hints(root: &Path, tracked: &[String]) -> Vec<String> {
-    let Ok(dir) = open(
-        root,
-        OFlags::PATH | OFlags::DIRECTORY | OFlags::CLOEXEC,
-        Mode::empty(),
-    ) else {
+    let Some(dir) = ProjectFiles::open(root) else {
         return Vec::new();
     };
     let files: BTreeSet<_> = tracked.iter().map(Path::new).collect();
@@ -60,7 +56,7 @@ fn identifier(name: &str) -> Option<&str> {
 }
 
 fn package_hint(
-    root: &OwnedFd,
+    root: &ProjectFiles,
     manifest: &Path,
     files: &BTreeSet<&Path>,
     discovered: &BTreeMap<&Path, Entries<'_>>,
@@ -90,7 +86,7 @@ fn package_hint(
 }
 
 fn auto_tests(
-    root: &OwnedFd,
+    root: &ProjectFiles,
     folder: &Path,
     doc: &Table,
     package: &Table,
@@ -121,7 +117,7 @@ fn modern(edition: &str) -> bool {
 }
 
 fn inherited_modern_edition(
-    root: &OwnedFd,
+    root: &ProjectFiles,
     folder: &Path,
     doc: &Table,
     package: &Table,
@@ -207,7 +203,7 @@ fn is_libtest(test: &Value) -> bool {
             .is_none_or(|v| v.as_array().is_some_and(Vec::is_empty))
 }
 
-fn read_manifest(root: &OwnedFd, path: &Path) -> Option<Table> {
+fn read_manifest(root: &ProjectFiles, path: &Path) -> Option<Table> {
     let mut text = String::new();
     regular(root, path)?
         .take(MANIFEST_LIMIT + 1)
@@ -219,21 +215,67 @@ fn read_manifest(root: &OwnedFd, path: &Path) -> Option<Table> {
     toml::from_str(&text).ok()
 }
 
-fn regular(root: &OwnedFd, path: &Path) -> Option<File> {
+fn regular(root: &ProjectFiles, path: &Path) -> Option<File> {
     if !path
         .components()
         .all(|part| matches!(part, Component::Normal(_)))
     {
         return None;
     }
-    let fd = openat2(
-        root,
-        path,
-        OFlags::RDONLY | OFlags::NONBLOCK | OFlags::CLOEXEC,
-        Mode::empty(),
-        ResolveFlags::BENEATH | ResolveFlags::NO_SYMLINKS,
-    )
-    .ok()?;
-    let file = File::from(fd);
-    file.metadata().ok()?.is_file().then_some(file)
+    root.regular(path)
+}
+
+struct ProjectFiles {
+    #[cfg(not(target_os = "linux"))]
+    root: PathBuf,
+    folder: File,
+}
+
+impl ProjectFiles {
+    fn open(root: &Path) -> Option<Self> {
+        #[cfg(target_os = "linux")]
+        let folder = File::from(
+            open(
+                root,
+                OFlags::PATH | OFlags::DIRECTORY | OFlags::CLOEXEC,
+                Mode::empty(),
+            )
+            .ok()?,
+        );
+        #[cfg(not(target_os = "linux"))]
+        let folder = fastgate_store::regular::open_plain_dir(root).ok()?;
+        Some(Self {
+            #[cfg(not(target_os = "linux"))]
+            root: root.to_owned(),
+            folder,
+        })
+    }
+
+    #[cfg(target_os = "linux")]
+    fn regular(&self, path: &Path) -> Option<File> {
+        let fd = openat2(
+            &self.folder,
+            path,
+            OFlags::RDONLY | OFlags::NONBLOCK | OFlags::CLOEXEC,
+            Mode::empty(),
+            ResolveFlags::BENEATH | ResolveFlags::NO_SYMLINKS,
+        )
+        .ok()?;
+        let file = File::from(fd);
+        file.metadata().ok()?.is_file().then_some(file)
+    }
+
+    #[cfg(not(target_os = "linux"))]
+    fn regular(&self, path: &Path) -> Option<File> {
+        use fastgate_diag::{file, findings::input};
+
+        if !input::regular(&self.root, path).ok()? {
+            return None;
+        }
+        let full = self.root.join(path);
+        let opened = fastgate_store::regular::open(&full).ok()??;
+        let same_root = file::id_at(&self.root).ok()? == file::id_from_file(&self.folder).ok()?;
+        let same_file = file::id_at(&full).ok()? == file::id_from_file(&opened).ok()?;
+        (same_root && same_file && input::regular(&self.root, path).ok()?).then_some(opened)
+    }
 }

@@ -1,6 +1,7 @@
 //! `fastgate queue`: what runs and what waits on the machine, across every project; why a run
 //! waits; holds, releases and cancels; and `exec`, which runs a command under a lease.
 
+#[cfg(target_os = "linux")]
 pub(super) mod capture;
 mod docs;
 mod exec;

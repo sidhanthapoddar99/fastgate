@@ -1,10 +1,25 @@
 //! Placement of the native Cargo outputs of one run target.
 
 mod cargo_config;
+#[cfg(target_os = "linux")]
 pub(crate) mod seed;
 mod workspace;
 
-pub use seed::ENABLE as SEED_ENV;
+pub const SEED_ENV: &str = "FASTGATE_SEED_BUILDS";
+
+fn compiler_override(key: &str) -> bool {
+    matches!(
+        key,
+        "RUSTC"
+            | "RUSTC_WRAPPER"
+            | "RUSTC_WORKSPACE_WRAPPER"
+            | "CARGO_BUILD_RUSTC"
+            | "CARGO_BUILD_RUSTC_WRAPPER"
+            | "CARGO_BUILD_RUSTC_WORKSPACE_WRAPPER"
+            | "__CARGO_TEMPORARY_BUILD_DIR_NEW_LAYOUT_OPT_OUT"
+            | "RUSTC_BOOTSTRAP"
+    )
+}
 
 use fastgate_workspace::config::{Run, RunKind};
 use sha2::{Digest, Sha256};

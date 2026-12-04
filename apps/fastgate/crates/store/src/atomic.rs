@@ -113,7 +113,7 @@ fn prepare_with(
         .unwrap_or(Path::new("."))
         .to_path_buf();
     let old = match std::fs::symlink_metadata(path) {
-        Ok(m) if m.file_type().is_symlink() => {
+        Ok(m) if crate::file::is_link(&m) => {
             return Err(fail(
                 path,
                 "written",
@@ -149,8 +149,14 @@ fn fail(path: &Path, what: &str, e: io::Error) -> Box<Diagnostic> {
     fault::io(path, what, &e)
 }
 
+#[cfg(unix)]
 fn sync_dir(dir: &Path) -> io::Result<()> {
     File::open(dir)?.sync_all()
+}
+
+#[cfg(windows)]
+fn sync_dir(dir: &Path) -> io::Result<()> {
+    crate::file::open_windows(dir, false, true)?.sync_all()
 }
 
 /// Creates `dir` and each missing folder above it, private to the owner (mode 0700 on Unix), and

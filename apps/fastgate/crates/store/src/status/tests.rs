@@ -2,6 +2,7 @@ use super::*;
 use crate::layout::{Area, VERSION_FILE};
 use crate::store::MIGRATIONS;
 use crate::{Home, Store};
+use fastgate_diag::codes::home as code;
 
 fn located(path: PathBuf) -> Located {
     Located {

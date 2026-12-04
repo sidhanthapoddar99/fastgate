@@ -10,7 +10,7 @@ use crate::contract::{Filter, Listing, RunCtx, Schedule};
 use crate::driver::{self, Driven, Event};
 use crate::folder::Folder;
 use crate::go_test::{GoRunner, cache::Source};
-use crate::judge::evidence::{Evidence, Pressure};
+use crate::judge::evidence::Evidence;
 use crate::judge::mask;
 use crate::machine::{CARGO_JOB_BYTES, LoadWatch, RUST_CASE_BYTES, memory_width};
 use crate::process::{Launcher, Retire};
@@ -247,16 +247,24 @@ fn seed(
     placement: &Placement,
     launcher: &Launcher,
 ) -> Option<String> {
-    let note = builds::seed::prepare(
-        req.root,
-        target.run,
-        placement,
-        req.build_cache.ok(),
-        launcher,
-    )?;
-    let note = launcher.redact(&note);
-    launcher.note(&note);
-    Some(note)
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = (req, target, placement, launcher);
+        None
+    }
+    #[cfg(target_os = "linux")]
+    {
+        let note = builds::seed::prepare(
+            req.root,
+            target.run,
+            placement,
+            req.build_cache.ok(),
+            launcher,
+        )?;
+        let note = launcher.redact(&note);
+        launcher.note(&note);
+        Some(note)
+    }
 }
 
 fn part_case_order(
@@ -300,20 +308,20 @@ pub(super) fn judged(
     progress: &mut dyn FnMut(Event<'_>),
 ) -> Pass {
     watch.begin_window();
+    #[cfg(target_os = "linux")]
     let slice = ctx.launcher.slice();
+    #[cfg(target_os = "linux")]
     let read = move || crate::process::busy::reading(slice.as_deref());
+    #[cfg(not(target_os = "linux"))]
+    let read = || crate::process::busy::Reading::Unknown;
     let ((driven, finished), busy) = crate::process::busy::watched(&read, || {
         let driven = drive(ctx, filter, schedule, phase, progress);
         (driven, ctx.launcher.finish())
     });
     let mut evidence = driven.evidence;
-    evidence.pressure = match watch.window().pressure() {
-        Ok(over_full) => Pressure::Measured(over_full),
-        Err(why) => Pressure::Unread(Diagnostic::error(
-            &code::NOT_RUN,
-            format!("target `{}`: {why}", ctx.target),
-        )),
-    };
+    evidence.pressure = super::pressure(watch, |why| {
+        Diagnostic::error(&code::NOT_RUN, format!("target `{}`: {why}", ctx.target))
+    });
     evidence.faults.extend(finished.faults);
     evidence
         .faults
@@ -379,7 +387,9 @@ fn launcher(
     }
     let launcher = Launcher::new(cwd, &t.run.wrap, &env, t.dir, log_name, slice)?
         .with_redactor(super::run_redactor(req.config, req.filter))
-        .with_work_check(t.share.work_check())
+        .with_work_check(t.share.work_check());
+    #[cfg(target_os = "linux")]
+    let launcher = launcher
         .with_lease_slice(t.share.slice())
         .with_unit_evidence(t.share.hold_unit());
     Ok((folder, launcher))

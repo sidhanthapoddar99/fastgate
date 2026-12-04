@@ -1,7 +1,7 @@
 # fastgate
 
 fastgate selects checks from Git changes and runs them under a shared machine
-queue on Linux. Projects configure their targets in `fastgate.toml`.
+queue. Projects configure their targets in `fastgate.toml`.
 
 The CLI is in active development. Use `fastgate --help` to list commands.
 Use `fastgate plan` to see which targets would run.
@@ -91,9 +91,23 @@ target triple, so the native profile retains its own artifacts.
 
 Native Rust test runs using Cargo 1.100's host debug layout can seed missing dependency units from an idle Git worktree with the same Cargo lockfile and compiler. Cargo still checks each unit's profile, features and other build inputs. Run with `--why` to see the donor and file counts, or set `FASTGATE_SEED_BUILDS=0` to disable seeding.
 
+## Platform capabilities
+
+Linux uses its systemd and process-tree proofs where available. macOS uses
+process groups and reports `memory cap: advisory`. It samples process RSS and
+tries to stop work that exceeds the declared limit. An observed session escape
+leaves retirement unknown and keeps the lease. Windows uses Job Objects for
+aggregate memory caps and process-tree accounting.
+
+The macOS and Windows backends are cross-checked from Linux. Native runtime
+verification remains open. On those platforms, `fastgate db` and
+`fastgate wrap-db` exit 3 with the unavailable broker capabilities. The Linux
+broker supports the DB commands. Default binary builds bundle SQLite on each
+platform.
+
 ## CTL requirements
 
-Host process supervision requires Linux or WSL, Bash, `/proc`, util-linux (`setsid`, `flock`, `taskset`) and GNU coreutils, and `jq`. `ctl gate` caps its memory with `systemd-run --user` when it is available, and `ctl worktree` needs git 2.38 or later. `ctl setup` puts the declared mise tools on PATH before dependency commands.
+The repository's `ctl` scripts run on Linux or WSL and use Bash, `/proc`, util-linux (`setsid`, `flock`, `taskset`), GNU coreutils, and `jq`. `ctl gate` caps its memory with `systemd-run --user` when it is available, and `ctl worktree` needs git 2.38 or later. `ctl setup` puts the declared mise tools on PATH before dependency commands.
 
 `DATA_DIR`, `LOGS_DIR` and `BACKUP_DIR` derive from `BASE_DIR` in `.env`: `.` keeps them in the repo, and an absolute path moves all three.
 

@@ -174,6 +174,7 @@ fn a_crate_root_that_may_not_compile_credits_nothing() {
     }
 }
 
+#[cfg(unix)]
 #[test]
 fn a_linked_module_file_earns_no_credit() {
     let (dir, loaded) = crate_tree("mod alias;\nmod real;\n", &[("src/real.rs", "", true)]);

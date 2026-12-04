@@ -27,6 +27,7 @@ use crate::machine::{LoadWatch, Machine, Need, Seen, Share};
 use crate::process::{owned, scope};
 use crate::verdict::{Judged, TargetStatus};
 use fastgate_diag::{Diagnostic, codes::run as code};
+#[cfg(target_os = "linux")]
 use fastgate_exec::client;
 use fastgate_workspace::config::Config;
 use std::collections::BTreeMap;
@@ -194,6 +195,7 @@ pub fn run(
         None
     };
     // Targets and their prepare steps are serialized in this supervisor.
+    #[cfg(target_os = "linux")]
     let _reaper = fastgate_exec::process::reaper::Reaper::start()
         .map_err(|why| Diagnostic::error(&code::CANNOT_START, why))?;
     let share = req.machine.reserve(&Need {
@@ -201,7 +203,10 @@ pub fn run(
         connections: 0,
     })?;
     let mut diagnostics: Vec<Diagnostic> = no_queue(share.as_ref()).into_iter().collect();
+    #[cfg(unix)]
     let watch = watchers::start(owned::install, LoadWatch::start)?;
+    #[cfg(windows)]
+    let watch = watchers::start(|| Ok(()), LoadWatch::start)?;
     let slice = match guarded(req, share.as_ref(), &mut diagnostics) {
         Ok(slice) => slice,
         Err(d) => {
@@ -218,12 +223,14 @@ pub fn run(
         &mut done,
         progress,
     );
+    #[cfg(target_os = "linux")]
     owned::hold_if_stopping();
     if req.filter.is_some() {
         spare_filter_misses(&mut targets);
     }
     let seen = watch.stop();
     // The slice stops, and the share is let go, only after every tree has retired.
+    #[cfg(target_os = "linux")]
     if let Some(slice) = slice
         && let Err(why) = slice.close()
     {
@@ -377,6 +384,7 @@ fn no_queue(share: &dyn Share) -> Option<Diagnostic> {
 
 /// The run's slice with swap off, or with the guard off none, after making fastgate the reaper of
 /// its children's trees. Either way the run's processes are recorded for a signal to stop.
+#[cfg(target_os = "linux")]
 fn guarded(
     req: &Request<'_>,
     share: &dyn Share,
@@ -444,8 +452,10 @@ pub fn start_budget(config: &Config, targets: &[String]) -> Duration {
 }
 
 /// The run's slice, stopped when the run ends on any path.
+#[cfg(target_os = "linux")]
 pub(crate) struct OwnedSlice(Option<scope::RunSlice>, Option<crate::machine::UnitCheck>);
 
+#[cfg(target_os = "linux")]
 impl OwnedSlice {
     fn close(mut self) -> Result<(), String> {
         let evidence = self.1.take().map_or(Ok(()), |check| check());
@@ -457,6 +467,7 @@ impl OwnedSlice {
     }
 }
 
+#[cfg(target_os = "linux")]
 impl std::ops::Deref for OwnedSlice {
     type Target = scope::RunSlice;
     fn deref(&self) -> &scope::RunSlice {
@@ -464,6 +475,7 @@ impl std::ops::Deref for OwnedSlice {
     }
 }
 
+#[cfg(target_os = "linux")]
 impl Drop for OwnedSlice {
     fn drop(&mut self) {
         if let Some(slice) = self.0.take()
@@ -471,6 +483,58 @@ impl Drop for OwnedSlice {
         {
             owned::release();
         }
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+#[derive(Clone, Copy)]
+pub(crate) enum OwnedSlice {}
+
+#[cfg(not(target_os = "linux"))]
+impl OwnedSlice {
+    fn target(&self, _index: usize) -> scope::Slice {
+        match *self {}
+    }
+    fn part(&self, _target: usize, _part: usize) -> scope::Slice {
+        match *self {}
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+fn guarded(
+    req: &Request<'_>,
+    share: &dyn Share,
+    diagnostics: &mut Vec<Diagnostic>,
+) -> fastgate_diag::Result<Option<OwnedSlice>> {
+    match req.guard {
+        Guard::Required if share.work_check().is_none() => Err(guard::unavailable(
+            "a verified portable queue allocation is required",
+        )),
+        Guard::Off => {
+            diagnostics.push(Diagnostic::warning(
+                &code::NO_GUARD,
+                "the run uses local process supervision without a required queue memory allocation",
+            ));
+            Ok(None)
+        }
+        Guard::Required => Ok(None),
+    }
+}
+
+fn pressure(
+    watch: &LoadWatch,
+    unread: impl FnOnce(&str) -> Diagnostic,
+) -> crate::judge::evidence::Pressure {
+    use crate::judge::evidence::Pressure;
+    #[cfg(target_os = "linux")]
+    match watch.window().pressure() {
+        Ok(over_full) => Pressure::Measured(over_full),
+        Err(why) => Pressure::Unread(unread(why)),
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = (watch.window(), unread);
+        Pressure::NotApplicable
     }
 }
 

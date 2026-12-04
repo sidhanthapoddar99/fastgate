@@ -1,7 +1,7 @@
 //! A mismatch survives until an operator clears its exact marker.
 
 use super::LockMode;
-use super::{ORDINARY, digest, fs, fs::Folder, with_ordinary};
+use super::{Disable, Enable, ORDINARY, digest, fs, fs::Folder, with_ordinary};
 use fastgate_store::{CacheShare, atomic, regular};
 use rustix::fs::AtFlags;
 use serde::{Deserialize, Serialize};
@@ -12,23 +12,6 @@ use std::path::{Path, PathBuf};
 
 const LIMIT: usize = 16 << 10;
 
-#[derive(Serialize)]
-pub struct Disable {
-    pub kind: &'static str,
-    pub name: Option<String>,
-    pub selector: String,
-    pub disabled_at_unix_ms: i64,
-    pub reason: String,
-}
-
-#[derive(Serialize)]
-#[serde(tag = "state", rename_all = "snake_case")]
-pub enum Enable {
-    Cleared { disabled: Disable },
-    Absent,
-    Ambiguous,
-}
-
 #[derive(Deserialize, Serialize)]
 struct Reason<'a> {
     name: Option<String>,
@@ -37,10 +20,6 @@ struct Reason<'a> {
 
 fn target_hash(target: &str) -> String {
     crate::ordinary::hex(&Sha256::digest(target.as_bytes()))
-}
-
-pub(crate) fn target_marker(folder: &Path, target: &str) -> PathBuf {
-    folder.join(format!("disabled-{}", target_hash(target)))
 }
 
 pub fn record_disable(path: &Path, name: Option<&str>, reason: &str) -> io::Result<()> {

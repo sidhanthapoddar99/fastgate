@@ -16,23 +16,32 @@ test-scratch = []
 
 [dependencies]
 fastgate-diag.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tempfile.workspace = true
+
+[target.'cfg(unix)'.dependencies]
 libc.workspace = true
 nix = { workspace = true, features = ["socket"] }
 rustix.workspace = true
-serde.workspace = true
-serde_json.workspace = true
-sha2.workspace = true
 signal-hook.workspace = true
-tempfile.workspace = true
+
+[target.'cfg(target_os = "linux")'.dependencies]
+sha2.workspace = true
 
 [target.'cfg(target_os = "macos")'.dependencies]
 libproc.workspace = true
 
 [target.'cfg(windows)'.dependencies]
+abistr = { version = "=0.2.0-rc3", features = ["widestring"] }
 firehazard.workspace = true
+getrandom = "=0.4.3"
+winsafe.workspace = true
+
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+nix = { workspace = true, features = ["ptrace"] }
 
 [dev-dependencies]
-nix = { workspace = true, features = ["ptrace"] }
 toml.workspace = true
 
 [lints]

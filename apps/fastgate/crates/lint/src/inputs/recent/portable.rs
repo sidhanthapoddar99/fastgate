@@ -1,0 +1,135 @@
+//! Filesystem change checks for native inputs on macOS and Windows.
+
+use super::{Roots, changed, invalid};
+use fastgate_diag::file::{self, FileId};
+use serde::{Deserialize, Serialize};
+use std::collections::HashSet;
+use std::fs::Metadata;
+use std::io;
+use std::path::{Component, Path, PathBuf};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+#[derive(Debug, Deserialize, Serialize)]
+pub(crate) struct Window {
+    started: SystemTime,
+}
+
+impl Window {
+    pub(crate) fn start(_: usize) -> io::Result<Self> {
+        Ok(Self {
+            started: SystemTime::now(),
+        })
+    }
+
+    pub(super) fn check(&self, meta: &Metadata) -> io::Result<()> {
+        let written = meta.modified()?;
+        let changed_time = file::changed(meta)
+            .and_then(|(seconds, nanos)| {
+                let seconds = u64::try_from(seconds).ok()?;
+                let nanos = u32::try_from(nanos).ok()?;
+                UNIX_EPOCH.checked_add(std::time::Duration::new(seconds, nanos))
+            })
+            .unwrap_or(written);
+        if written >= self.started || changed_time >= self.started {
+            return Err(changed("a native input changed during the check"));
+        }
+        Ok(())
+    }
+
+    pub(crate) fn verify(&self, roots: &Roots) -> io::Result<bool> {
+        let mut scan = Scan {
+            window: self,
+            seen: HashSet::new(),
+            fifo: false,
+        };
+        let mut trees = roots.trees.iter().cloned().collect::<Vec<_>>();
+        for entry in &roots.entries {
+            scan.visit(entry, &mut trees)?;
+        }
+        while let Some(path) = trees.pop() {
+            scan.tree(&path, &mut trees)?;
+        }
+        Ok(scan.fifo)
+    }
+}
+
+struct Scan<'a> {
+    window: &'a Window,
+    seen: HashSet<FileId>,
+    fifo: bool,
+}
+
+impl Scan<'_> {
+    fn tree(&mut self, path: &Path, trees: &mut Vec<PathBuf>) -> io::Result<()> {
+        let path = physical(path)?;
+        let directory = fastgate_store::regular::open_plain_dir(&path)?;
+        let id = file::id_from_file(&directory)?;
+        if !self.seen.insert(id) {
+            return Ok(());
+        }
+        self.window.check(&directory.metadata()?)?;
+        for entry in path.read_dir()? {
+            let entry = entry?;
+            if entry.file_name() != ".git" {
+                self.visit(&entry.path(), trees)?;
+            }
+        }
+        if file::id_at(&path)? != id {
+            return Err(changed("a native input directory changed during the check"));
+        }
+        self.window.check(&directory.metadata()?)
+    }
+
+    fn visit(&mut self, path: &Path, trees: &mut Vec<PathBuf>) -> io::Result<()> {
+        safe(path)?;
+        let meta = path.symlink_metadata()?;
+        self.window.check(&meta)?;
+        let (path, meta) = if file::is_link(&meta) {
+            let original = file::id_with_metadata(path, &meta)?;
+            let target = match physical(path) {
+                Ok(target) => target,
+                Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+                Err(error) => return Err(error),
+            };
+            if file::id_at(path)? != original {
+                return Err(changed("a native input link changed during the check"));
+            }
+            let meta = target.symlink_metadata()?;
+            self.window.check(&meta)?;
+            (target, meta)
+        } else {
+            (path.to_owned(), meta)
+        };
+        if meta.is_dir() {
+            trees.push(path);
+        } else if !meta.is_file() {
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::FileTypeExt;
+                if meta.file_type().is_fifo() {
+                    self.fifo = true;
+                    return Ok(());
+                }
+            }
+            return Err(invalid());
+        }
+        Ok(())
+    }
+}
+
+fn physical(path: &Path) -> io::Result<PathBuf> {
+    safe(path)?;
+    let physical = path.canonicalize()?;
+    safe(&physical)?;
+    Ok(physical)
+}
+
+fn safe(path: &Path) -> io::Result<()> {
+    if !path.is_absolute()
+        || path.components().any(|part| part == Component::ParentDir)
+        || fastgate_exec::forbidden(path)
+    {
+        return Err(invalid());
+    }
+    Ok(())
+}

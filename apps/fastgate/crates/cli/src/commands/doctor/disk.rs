@@ -50,6 +50,7 @@ impl Report {
             }
         }
         if let Some(queue) = store {
+            #[cfg(target_os = "linux")]
             match queue.scan() {
                 Ok(scan) => {
                     roots.extend(
@@ -59,6 +60,11 @@ impl Report {
                     );
                     roots.extend(scan.tickets.into_iter().map(|ticket| ticket.who.worktree));
                 }
+                Err(error) => report.unknown.push(error.cause),
+            }
+            #[cfg(not(target_os = "linux"))]
+            match queue.checkout_roots() {
+                Ok(checkouts) => roots.extend(checkouts),
                 Err(error) => report.unknown.push(error.cause),
             }
         }

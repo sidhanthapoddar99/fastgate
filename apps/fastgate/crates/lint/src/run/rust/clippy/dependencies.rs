@@ -8,7 +8,6 @@ use crate::finding::{lexical, slashed};
 use crate::parse::ClippyArtifact;
 use std::collections::BTreeSet;
 use std::io;
-use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
 /// The local Rust files the build read, and those it compiled as modules of a crate.
@@ -145,9 +144,12 @@ fn legacy_build_script(path: &Path, build_dir: &Path) -> io::Result<Option<PathB
         return Ok(None);
     }
     let stem = format!("build_script_build-{hash}");
-    let linked = path.metadata()?;
-    let original = path.with_file_name(&stem).symlink_metadata()?;
-    if !original.is_file() || (linked.dev(), linked.ino()) != (original.dev(), original.ino()) {
+    let resolved = path.with_file_name(&stem);
+    let original = resolved.symlink_metadata()?;
+    if !original.is_file()
+        || fastgate_diag::file::id_following(path)?
+            != fastgate_diag::file::id_with_metadata(&resolved, &original)?
+    {
         return Ok(None);
     }
     rooted_sidecar(build_dir, &path.with_file_name(format!("{stem}.d")))

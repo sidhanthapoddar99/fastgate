@@ -63,6 +63,9 @@ pub(super) struct Report {
     insight_memory: Vec<fastgate_status::insights::MemorySample>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(super) leaf_insight_memory: Vec<fastgate_status::insights::MemorySample>,
+    #[cfg(not(target_os = "linux"))]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) pending_timings: Option<crate::runview::record::Pending>,
     #[serde(skip)]
     show_insights: bool,
     #[serde(skip)]
@@ -194,6 +197,8 @@ impl Report {
             insights: None,
             insight_memory: Vec::new(),
             leaf_insight_memory: Vec::new(),
+            #[cfg(not(target_os = "linux"))]
+            pending_timings: None,
             show_insights: false,
             measured_insight_work: false,
         }
@@ -274,6 +279,10 @@ impl Report {
         self.insight_memory
             .extend(worker.leaf_insight_memory.into_iter().take(128));
         self.failure = worker.failure;
+        #[cfg(not(target_os = "linux"))]
+        {
+            self.pending_timings = worker.pending_timings;
+        }
         Ok(())
     }
 
@@ -315,6 +324,11 @@ impl Report {
         let stdout = match encode(&self) {
             Err(_) if !self.leaf_insight_memory.is_empty() => {
                 self.leaf_insight_memory.clear();
+                encode(&self)
+            }
+            #[cfg(not(target_os = "linux"))]
+            Err(_) if self.pending_timings.is_some() => {
+                self.pending_timings = None;
                 encode(&self)
             }
             result => result,

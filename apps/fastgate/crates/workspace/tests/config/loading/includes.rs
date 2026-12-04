@@ -3,7 +3,9 @@
 use crate::common::*;
 use fastgate_diag::Severity;
 use fastgate_workspace::config::LayerKind;
-use fastgate_workspace::select::{RuleAction, Tier};
+use fastgate_workspace::select::RuleAction;
+#[cfg(unix)]
+use fastgate_workspace::select::Tier;
 use std::path::Path;
 
 #[test]
@@ -224,6 +226,7 @@ fn an_include_may_not_reach_outside_the_root_through_a_link() {
 #[cfg(unix)]
 #[test]
 fn an_unreadable_include_folder_is_an_error() {
+    #[cfg(unix)]
     use std::os::unix::fs::PermissionsExt;
     let s = Setup::new(
         &[
@@ -333,6 +336,7 @@ fn absolute_includes_merge_in_path_order_with_an_external_source() {
     );
 }
 
+#[cfg(unix)]
 #[test]
 fn external_include_globs_may_not_follow_a_file_link_beyond_their_folder() {
     let outside = tempfile::tempdir().expect("external include root");
@@ -360,6 +364,7 @@ fn external_include_globs_may_not_follow_a_file_link_beyond_their_folder() {
     assert!(faults.iter().any(|fault| fault.code.id == "FG2017"));
 }
 
+#[cfg(unix)]
 #[test]
 fn a_glob_refuses_each_matching_special_file_even_beside_a_regular_include() {
     let p = Setup::new(

@@ -38,8 +38,18 @@ pub struct Located {
 pub fn locate() -> fastgate_diag::Result<Located> {
     locate_from(
         std::env::var_os(HOME_ENV),
-        std::env::home_dir().map(PathBuf::into_os_string),
+        account_home().map(PathBuf::into_os_string),
     )
+}
+
+#[cfg(unix)]
+fn account_home() -> Option<PathBuf> {
+    std::env::home_dir()
+}
+
+#[cfg(windows)]
+fn account_home() -> Option<PathBuf> {
+    dirs_sys::known_folder_profile()
 }
 
 /// The home for these values of `FASTGATE_HOME` and `HOME`. `FASTGATE_HOME` must be an absolute

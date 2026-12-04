@@ -177,6 +177,7 @@ fn review_regression_a_declared_affected_target_rechecks_an_unowned_script() {
     Fixture::new("", "affected", Some("owned-by-t.txt")).edited_input_misses("test.sh", "exit 1\n");
 }
 
+#[cfg(unix)]
 #[test]
 fn symlinked_project_roots_still_hash_working_file_bytes() {
     use std::{
@@ -254,6 +255,7 @@ fn owned_tree(except: &str, reads: &str, later: &str) -> Fixture {
     fixture
 }
 
+#[cfg(unix)]
 fn linked_dependencies(except: &str) -> Fixture {
     let fixture = owned_tree(except, "", "\n[cache]\ndefault-excludes = false\n");
     let root = &fixture.project.root;
@@ -280,11 +282,13 @@ fn prime_run(fixture: &Fixture) {
     ));
 }
 
+#[cfg(unix)]
 #[test]
 fn a_fully_excluded_linked_directory_allows_a_declared_run_hit() {
     prime_run(&linked_dependencies(EXCLUDED_TREE));
 }
 
+#[cfg(unix)]
 #[test]
 fn a_file_outside_the_exclusion_still_invalidates_the_run() {
     let fixture = linked_dependencies(EXCLUDED_TREE);
@@ -303,6 +307,7 @@ fn a_file_outside_the_exclusion_still_invalidates_the_run() {
     ));
 }
 
+#[cfg(unix)]
 #[test]
 fn excluding_only_the_descendants_does_not_prune_a_linked_directory() {
     let fixture = linked_dependencies(r#""app/node_modules/**""#);

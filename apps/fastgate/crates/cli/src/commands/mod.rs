@@ -26,6 +26,8 @@ pub mod lint;
 pub(crate) mod load_args;
 mod native_check;
 pub mod plan;
+#[cfg(not(target_os = "linux"))]
+mod portable;
 pub mod queue;
 pub mod run;
 pub mod schema;

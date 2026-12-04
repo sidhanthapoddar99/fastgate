@@ -1,5 +1,6 @@
 //! Pin home directories so enumeration and deletion never traverse a link or a mount.
 
+use super::LockMode;
 use fastgate_store::flock::FileLock;
 use rustix::fd::{AsFd, AsRawFd};
 use rustix::fs::{self, AtFlags, CWD, Dir, FileType, Mode, OFlags, ResolveFlags, Stat};
@@ -18,14 +19,6 @@ const INSIDE: ResolveFlags = ResolveFlags::BENEATH
 
 #[derive(Debug)]
 pub(super) struct Folder(File);
-
-#[derive(Clone, Copy)]
-pub(crate) enum LockMode {
-    Shared,
-    Exclusive,
-    TryShared,
-    TryExclusive,
-}
 
 pub(super) struct FolderLock<'a>(&'a File);
 

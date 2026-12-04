@@ -7,7 +7,9 @@
 //! through a name in it.
 
 mod producer;
-pub use fastgate_exec::scratch::{Scratch, ScratchIdentity};
+pub use fastgate_exec::scratch::Scratch;
+#[cfg(target_os = "linux")]
+pub use fastgate_exec::scratch::ScratchIdentity;
 pub use producer::Producer;
 
 use nix::fcntl::{OFlag, openat, renameat};
@@ -49,7 +51,7 @@ impl Folder {
     pub fn reopen_claim(path: &Path, identity: (u64, u64)) -> Result<Self, String> {
         let fd = Self::open_path(path)?;
         let st = stat_of(&fd, path)?;
-        if (st.st_dev, st.st_ino) != identity
+        if stat_id(&st) != identity
             || st.st_uid != rustix::process::geteuid().as_raw()
             || st.st_mode & 0o077 != 0
         {
@@ -79,8 +81,8 @@ impl Folder {
         let st = stat_of(fd, &path)?;
         Ok(Self {
             path,
-            dev: st.st_dev,
-            ino: st.st_ino,
+            dev: stat_id(&st).0,
+            ino: stat_id(&st).1,
             uid: st.st_uid,
         })
     }
@@ -153,17 +155,14 @@ impl Folder {
     /// Puts `bytes` at `name` in a new file renamed over the name, so the name is replaced, never
     /// written through.
     pub fn replace(&self, name: &str, bytes: &[u8]) -> Result<(), String> {
-        self.replace_mode(name, bytes, 0o600)
-    }
-
-    fn replace_mode(&self, name: &str, bytes: &[u8], mode: u32) -> Result<(), String> {
+        file_name(name)?;
         let dir = self.open()?;
         let shown = self.path.join(name);
         let fresh = format!(".{name}.fastgate-new");
         let _ = unlinkat(&dir, fresh.as_str(), UnlinkatFlags::NoRemoveDir);
         let flags =
             OFlag::O_WRONLY | OFlag::O_CREAT | OFlag::O_EXCL | OFlag::O_NOFOLLOW | OFlag::O_CLOEXEC;
-        let fd = openat(&dir, fresh.as_str(), flags, Mode::from_bits_truncate(mode))
+        let fd = openat(&dir, fresh.as_str(), flags, Mode::S_IRUSR | Mode::S_IWUSR)
             .map_err(|e| format!("{} could not be written: {e}", shown.display()))?;
         let mut file = std::fs::File::from(fd);
         file.write_all(bytes)
@@ -188,7 +187,7 @@ impl Folder {
     fn open(&self) -> Result<OwnedFd, String> {
         let fd = Self::open_path(&self.path)?;
         let st = stat_of(&fd, &self.path)?;
-        if (st.st_dev, st.st_ino) != (self.dev, self.ino) {
+        if stat_id(&st) != (self.dev, self.ino) {
             return Err(format!(
                 "{} is no longer the folder this run made",
                 self.path.display()
@@ -224,6 +223,16 @@ fn file_name(name: &str) -> Result<(), String> {
         return Err("a run artifact needs a single file name".to_owned());
     }
     Ok(())
+}
+
+#[cfg(target_os = "linux")]
+fn stat_id(st: &FileStat) -> (u64, u64) {
+    (st.st_dev, st.st_ino)
+}
+
+#[cfg(target_os = "macos")]
+fn stat_id(st: &FileStat) -> (u64, u64) {
+    (u64::from(st.st_dev.cast_unsigned()), st.st_ino)
 }
 
 fn stat_of(fd: &OwnedFd, shown: &Path) -> Result<FileStat, String> {

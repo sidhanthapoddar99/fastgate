@@ -1,6 +1,8 @@
 //! Standalone runs share the checkout while a gate holds it exclusively.
 
-use super::{LOCK, enclosing, open_lock};
+#[cfg(target_os = "linux")]
+use super::enclosing;
+use super::{LOCK, open_lock};
 use crate::frame::spec::Failure;
 use fastgate_diag::{Diagnostic, codes::run as code};
 use fastgate_store::flock::FileLock;
@@ -14,6 +16,7 @@ pub(in crate::commands::run) enum Hold {
         _lock: FileLock,
     },
     /// A process this run runs inside holds the checkout exclusively.
+    #[cfg(target_os = "linux")]
     Enclosed,
 }
 
@@ -27,6 +30,7 @@ pub(in crate::commands::run) fn take(root: &Path) -> Result<Hold, Failure> {
         Err(why) if why.kind() == io::ErrorKind::WouldBlock => {}
         Err(why) => return Err(unlockable(&path, &why)),
     }
+    #[cfg(target_os = "linux")]
     if enclosing::holds(&path).map_err(|why| unlockable(&path, &why))? {
         return Ok(Hold::Enclosed);
     }

@@ -1,3 +1,4 @@
+#[cfg(target_os = "linux")]
 use super::tree;
 use crate::model::TempLimits;
 use serde::{Deserialize, Serialize};
@@ -57,6 +58,7 @@ impl ChargeSource {
 }
 
 impl TempUsage {
+    #[cfg(target_os = "linux")]
     pub(super) fn new(tmpdir_limit_bytes: u64, scratch_limit_bytes: u64) -> Self {
         Self {
             tmpdir_peak_bytes: 0,
@@ -68,6 +70,7 @@ impl TempUsage {
         }
     }
 
+    #[cfg(target_os = "linux")]
     pub(super) fn record(
         &mut self,
         kind: Root,
@@ -113,6 +116,7 @@ impl TempUsage {
         })
     }
 
+    #[cfg(any(test, target_os = "linux"))]
     pub(crate) fn from_line(rest: &str) -> Option<Self> {
         let (counts, notes) = rest
             .find(" [")
@@ -137,6 +141,7 @@ impl TempUsage {
         })
     }
 
+    #[cfg(target_os = "linux")]
     pub(in crate::launch) fn line(&self) -> serde_json::Result<String> {
         let shmem = self
             .shmem_peak_bytes

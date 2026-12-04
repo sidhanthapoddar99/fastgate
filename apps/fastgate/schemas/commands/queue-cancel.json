@@ -39,6 +39,7 @@
                       "before-launch",
                       "scope",
                       "group",
+                      "requested",
                       "ended"
                     ]
                   },

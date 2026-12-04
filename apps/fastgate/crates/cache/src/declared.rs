@@ -17,7 +17,6 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     ffi::{OsStr, OsString},
     fs,
-    os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
     time::Instant,
 };
@@ -279,7 +278,7 @@ fn resolve(
     name: &str,
     inputs: &mut BTreeSet<(PathBuf, InputKind)>,
 ) -> Option<PathBuf> {
-    let paths = if name.contains('/') {
+    let paths = if name.contains('/') || (cfg!(windows) && name.contains('\\')) {
         vec![cwd.join(name)]
     } else {
         std::env::split_paths(search)
@@ -287,17 +286,35 @@ fn resolve(
             .collect()
     };
     for path in paths {
+        #[cfg(windows)]
+        let path = if path.extension().is_none() {
+            path.with_extension(std::env::consts::EXE_EXTENSION)
+        } else {
+            path
+        };
         if forbidden(&path) {
             continue;
         }
         inputs.insert((path.clone(), InputKind::Metadata));
-        let exists = fs::metadata(&path)
-            .is_ok_and(|meta| meta.is_file() && meta.permissions().mode() & 0o111 != 0);
+        let exists = fs::metadata(&path).is_ok_and(|meta| native_executable(&path, &meta));
         if exists {
             return Some(path);
         }
     }
     None
+}
+
+#[cfg(unix)]
+fn native_executable(_: &Path, meta: &fs::Metadata) -> bool {
+    meta.is_file() && fastgate_store::file::attributes(meta) & 0o111 != 0
+}
+
+#[cfg(windows)]
+fn native_executable(path: &Path, meta: &fs::Metadata) -> bool {
+    meta.is_file()
+        && path
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case(std::env::consts::EXE_EXTENSION))
 }
 
 fn executable(inputs: &mut BTreeSet<(PathBuf, InputKind)>, path: PathBuf) -> Result<(), Unkeyable> {
@@ -317,10 +334,17 @@ pub fn search(environment: &[(OsString, OsString)]) -> OsString {
     environment
         .iter()
         .find(|(name, _)| name == "PATH")
-        .map_or_else(
-            || OsString::from("/usr/local/bin:/usr/bin:/bin"),
-            |(_, value)| value.clone(),
-        )
+        .map_or_else(default_search, |(_, value)| value.clone())
+}
+
+#[cfg(unix)]
+fn default_search() -> OsString {
+    OsString::from("/usr/local/bin:/usr/bin:/bin")
+}
+
+#[cfg(windows)]
+fn default_search() -> OsString {
+    std::env::var_os("PATH").unwrap_or_default()
 }
 
 fn refusal(why: &str) -> Unkeyable {

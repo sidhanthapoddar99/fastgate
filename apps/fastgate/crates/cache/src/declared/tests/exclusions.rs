@@ -1,5 +1,7 @@
 use super::*;
+#[cfg(unix)]
 mod final_review;
+#[cfg(unix)]
 mod review;
 
 fn write(fixture: &Fixture, relative: &str, content: &str) {
@@ -73,6 +75,7 @@ fn an_ignored_dependency_store_with_no_lockfile_refuses_reuse() {
     assert!(error.contains("lockfile"), "{error}");
 }
 
+#[cfg(unix)]
 #[test]
 fn git_ignored_dependency_directory_links_require_keyed_sources() {
     let fixture = owned_tree("", "\"dependency/**\"", "");

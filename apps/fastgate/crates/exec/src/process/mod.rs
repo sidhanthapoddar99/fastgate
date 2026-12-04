@@ -1,15 +1,14 @@
 //! Shared process admission, output monitoring and retirement.
 
-#[cfg(target_os = "linux")]
+#[cfg_attr(not(target_os = "linux"), path = "portable/capture.rs")]
 pub mod capture;
 #[cfg(target_os = "linux")]
 pub mod drain;
-#[cfg(target_os = "linux")]
 pub mod guard;
 #[cfg(target_os = "linux")]
 pub mod manager;
 pub mod native_case;
-#[cfg(target_os = "linux")]
+#[cfg_attr(not(target_os = "linux"), path = "portable/owned.rs")]
 pub mod owned;
 #[cfg(target_os = "linux")]
 pub mod reaper;
@@ -19,8 +18,9 @@ pub mod retire;
 pub mod scope;
 #[cfg(target_os = "linux")]
 pub mod tree;
-#[cfg(target_os = "linux")]
+#[cfg_attr(not(target_os = "linux"), path = "portable/writes.rs")]
 pub mod writes;
+mod writes_usage;
 
 #[cfg(target_os = "linux")]
 use std::sync::Mutex;

@@ -8,10 +8,7 @@ use crate::case::{CaseResult, Reported};
 use crate::command::per_file::{Completed, Plan};
 use crate::contract::{Grain, Listing, Report, RunEnd};
 use crate::driver::{self, Event};
-use crate::judge::{
-    evidence::{Evidence, Pressure},
-    mask,
-};
+use crate::judge::{evidence::Evidence, mask};
 use crate::machine::LoadWatch;
 use crate::process::{Retire, busy};
 use crate::verdict::{self, CaseStatus, TargetStatus, Verdict};
@@ -49,13 +46,18 @@ pub(super) fn execute(
     ));
     let selection = selection(target, plan);
     watch.begin_window();
-    let (mut batch, measured) = busy::watched(&|| busy::reading(group.slice.as_ref()), || {
-        group.collect(&selection, &log, progress)
-    });
+    #[cfg(target_os = "linux")]
+    let read = || busy::reading(group.slice.as_ref());
+    #[cfg(not(target_os = "linux"))]
+    let read = || busy::Reading::Unknown;
+    let (mut batch, measured) = busy::watched(&read, || group.collect(&selection, &log, progress));
+    #[cfg(target_os = "linux")]
     let peak = group
         .slice
         .as_ref()
         .and_then(crate::process::scope::Slice::peak_bytes);
+    #[cfg(not(target_os = "linux"))]
+    let peak = batch.peak;
     if matches!(&selection, Listing::Cases(files) if !files.is_empty())
         && let Err(why) = plan.recheck(req.root, settings)
     {
@@ -106,6 +108,8 @@ fn selection(target: &target::In<'_>, plan: &Plan) -> Listing {
 struct Batch {
     rows: Vec<CaseResult>,
     faults: Vec<Diagnostic>,
+    #[cfg(not(target_os = "linux"))]
+    peak: Option<u64>,
     writes: Option<Result<Usage, &'static str>>,
     first_failure: Option<CaseId>,
     deferred: Vec<CaseId>,
@@ -113,6 +117,10 @@ struct Batch {
 
 impl Batch {
     fn case(&mut self, result: Completed) {
+        #[cfg(not(target_os = "linux"))]
+        {
+            self.peak = self.peak.max(result.peak);
+        }
         self.rows.extend(result.row);
         self.faults.extend(result.faults);
         self.writes = Some(match self.writes.take() {
@@ -188,10 +196,7 @@ impl Batch {
         let mut evidence = Evidence::new(target.name, selection, Some(end));
         evidence.faults = std::mem::take(&mut self.faults);
         evidence.budget = target.run.budget;
-        evidence.pressure = match watch.window().pressure() {
-            Ok(over_full) => Pressure::Measured(over_full),
-            Err(why) => Pressure::Unread(Diagnostic::error(&code::NOT_RUN, why)),
-        };
+        evidence.pressure = super::pressure(watch, |why| Diagnostic::error(&code::NOT_RUN, why));
         verdict::decide(&evidence)
     }
 }

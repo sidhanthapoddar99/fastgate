@@ -178,6 +178,7 @@ child_tests! {
         assert_eq!(d.exit_code(), 2);
     }
 
+    #[cfg(unix)]
     fn a_ref_lookup_git_cannot_finish_is_a_git_failure_with_its_cause() {
         use std::os::unix::fs::PermissionsExt;
         let tmp = repo(&["a.txt"]);

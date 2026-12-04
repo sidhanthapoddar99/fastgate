@@ -28,6 +28,7 @@ const HELPER: &str = "__fastgate-native-case";
 #[cfg(unix)]
 const REPORT: &str = "process-outcome";
 const CLEANUP: Duration = Duration::from_secs(6);
+#[cfg(unix)]
 const CARRIED: &str = "FASTGATE_NATIVE_CASE_ENV_";
 
 pub struct Finished {

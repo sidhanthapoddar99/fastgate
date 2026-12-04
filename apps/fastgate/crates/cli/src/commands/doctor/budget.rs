@@ -1,13 +1,20 @@
 use clap::ArgMatches;
+#[cfg(target_os = "linux")]
 use fastgate_queue::builds::{self, Budget, Holding, Inventory};
-use fastgate_queue::{Limits, Store, bytes, machine};
+use fastgate_queue::bytes;
+#[cfg(target_os = "linux")]
+use fastgate_queue::{Limits, Store, machine};
+#[cfg(target_os = "linux")]
 use fastgate_store::Area;
 use fastgate_workspace::config::global::Builds;
 use serde::Serialize;
 use std::fmt::Write;
 
+#[cfg(target_os = "linux")]
 const MIB: u64 = 1 << 20;
+#[cfg(target_os = "linux")]
 const GIB: u64 = 1 << 30;
+#[cfg(target_os = "linux")]
 const FIRST_GRANT: u64 = 4 * GIB;
 
 #[derive(Debug, Serialize)]
@@ -17,7 +24,10 @@ pub(super) struct Report {
     pub effective_bytes: Option<u64>,
     pub budget_source: Option<&'static str>,
     pub occupied_bytes: Option<u64>,
+    #[cfg(target_os = "linux")]
     pub checkouts: Vec<Holding>,
+    #[cfg(not(target_os = "linux"))]
+    pub checkouts: [(); 0],
     pub retained_per_checkout_bytes: Option<u64>,
     pub active_grant_bytes: Option<u64>,
     pub requested_checkouts: u32,
@@ -40,7 +50,10 @@ impl Report {
             effective_bytes: None,
             budget_source: None,
             occupied_bytes: None,
+            #[cfg(target_os = "linux")]
             checkouts: Vec::new(),
+            #[cfg(not(target_os = "linux"))]
+            checkouts: [],
             retained_per_checkout_bytes: None,
             active_grant_bytes: None,
             requested_checkouts: checkouts,
@@ -59,12 +72,19 @@ impl Report {
         let builds = &global.global.builds;
         let checkouts = args.get_one::<u32>("ram-checkouts").copied().unwrap_or(1);
         let mut result = Self::empty(builds, checkouts);
+        #[cfg(target_os = "linux")]
         if let Err(why) = result.fill(args, &home.path, &global.global) {
             result.note = Some(why);
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            result.mode = "disk";
+            result.note = Some("RAM build placement is unavailable on this platform".into());
         }
         Ok(result)
     }
 
+    #[cfg(target_os = "linux")]
     fn fill(
         &mut self,
         args: &ArgMatches,
@@ -119,6 +139,7 @@ impl Report {
         Ok(())
     }
 
+    #[cfg(target_os = "linux")]
     fn record_budget(&mut self, budget: Budget) {
         if let Budget::Configured(value) = budget {
             self.configured_bytes = Some(value);
@@ -144,6 +165,7 @@ impl Report {
         if let Some(used) = self.occupied_bytes {
             let _ = writeln!(text, "  {} occupied", bytes(used));
         }
+        #[cfg(target_os = "linux")]
         for holder in &self.checkouts {
             let _ = writeln!(
                 text,
@@ -167,6 +189,7 @@ impl Report {
     }
 }
 
+#[cfg(target_os = "linux")]
 fn measurements(args: &ArgMatches, inventory: &Inventory) -> Option<(u64, u64, &'static str)> {
     if let (Some(retained), Some(peak)) = (
         args.get_one::<u64>("ram-retained-mib"),
@@ -184,10 +207,12 @@ fn measurements(args: &ArgMatches, inventory: &Inventory) -> Option<(u64, u64, &
     ))
 }
 
+#[cfg(target_os = "linux")]
 fn growth(peak: u64) -> Option<u64> {
     Some(peak.checked_add(peak.div_ceil(4))?.max(FIRST_GRANT))
 }
 
+#[cfg(target_os = "linux")]
 fn propose(
     requested: u32,
     retained: u64,
@@ -207,7 +232,7 @@ fn propose(
     (1..=requested).rev().find_map(fits)
 }
 
-#[cfg(test)]
+#[cfg(all(test, target_os = "linux"))]
 mod tests {
     use super::*;
 

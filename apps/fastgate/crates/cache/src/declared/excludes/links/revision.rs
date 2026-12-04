@@ -1,10 +1,12 @@
-use super::{refusal, unreadable};
+#[cfg(target_os = "linux")]
+use super::refusal;
+use super::unreadable;
 use crate::Unkeyable;
+#[cfg(target_os = "linux")]
 use rustix::fs::Stat;
 use std::{
     collections::BTreeMap,
     fs::Metadata,
-    os::unix::fs::MetadataExt,
     path::{Path, PathBuf},
 };
 
@@ -26,8 +28,10 @@ pub(super) struct Revision {
     changed: (i64, i64),
 }
 
+#[cfg(target_os = "linux")]
 impl From<&Metadata> for Revision {
     fn from(meta: &Metadata) -> Self {
+        use std::os::unix::fs::MetadataExt;
         Self {
             device: meta.dev(),
             inode: meta.ino(),
@@ -37,6 +41,7 @@ impl From<&Metadata> for Revision {
     }
 }
 
+#[cfg(target_os = "linux")]
 impl From<Stat> for Revision {
     fn from(stat: Stat) -> Self {
         Self {
@@ -48,6 +53,7 @@ impl From<Stat> for Revision {
     }
 }
 
+#[cfg(target_os = "linux")]
 pub(super) fn verify_consulted(store: &Path, consulted: &Revisions) -> Result<(), Unkeyable> {
     for (relative, revision) in consulted {
         let path = store.join(relative);
@@ -59,4 +65,18 @@ pub(super) fn verify_consulted(store: &Path, consulted: &Revisions) -> Result<()
         }
     }
     Ok(())
+}
+
+#[cfg(not(target_os = "linux"))]
+impl Revision {
+    pub(super) fn at(path: &Path, meta: &Metadata) -> Result<Self, Unkeyable> {
+        use fastgate_store::file;
+        let id = file::id_with_metadata(path, meta).map_err(|_| unreadable(path))?;
+        Ok(Self {
+            device: id.device,
+            inode: id.inode,
+            modified: file::modified(meta),
+            changed: file::changed(meta).unwrap_or_default(),
+        })
+    }
 }

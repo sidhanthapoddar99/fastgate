@@ -33,6 +33,8 @@ cognitive_complexity = "deny"
 [workspace.dependencies]
 firehazard = "=0.0.0-2022-09-10"
 clap = "4.6.10"
+ctrlc = "=3.5.4"
+dirs-sys = "=0.5.0"
 fastgate-cache = { path = "crates/cache" }
 fastgate-db = { path = "crates/db" }
 fastgate-diag = { path = "crates/diag" }
@@ -64,10 +66,13 @@ sha1 = "=0.11.0"
 sha2 = "0.11.2"
 signal-hook = "=0.3.18"
 strsim = "0.11.1"
+sysinfo = { version = "=0.40.5", default-features = false, features = ["system", "disk"] }
 syn = { version = "2.0.119", features = ["full"] }
 tempfile = "3.27.0"
 toml = "1.2.3"
 toml_edit = "0.25.21"
+winapi-util = "=0.1.11"
+winsafe = { version = "=0.0.29", default-features = false, features = ["kernel"] }
 
 # Dev and test builds (the test profile inherits dev): line numbers for this workspace's own crates,
 # so a panic or a backtrace still names the file and line, and no debug info for dependencies. Each

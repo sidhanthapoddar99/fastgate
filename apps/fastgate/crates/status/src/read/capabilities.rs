@@ -3,13 +3,16 @@
 //! terminal can make the same change.
 
 use crate::doc::{Capability, Switch};
+#[cfg(target_os = "linux")]
 use fastgate_queue::machine;
 
 /// Read the host capabilities shown in machine status.
+#[cfg(target_os = "linux")]
 pub fn read() -> Vec<Capability> {
     vec![containment(), io_accounting(), pressure_accounting()]
 }
 
+#[cfg(target_os = "linux")]
 fn containment() -> Capability {
     let (state, detail) = match fastgate_queue::scope::state() {
         Ok(true) => (
@@ -33,6 +36,7 @@ fn containment() -> Capability {
     }
 }
 
+#[cfg(target_os = "linux")]
 fn io_accounting() -> Capability {
     let (state, detail) = match fastgate_exec::process::scope::io_state() {
         Ok(true) => (
@@ -54,6 +58,7 @@ fn io_accounting() -> Capability {
     }
 }
 
+#[cfg(target_os = "linux")]
 fn pressure_accounting() -> Capability {
     let (state, detail) = match machine::pressure(std::path::Path::new(machine::MEMORY_PSI), "full")
     {
@@ -74,4 +79,28 @@ fn pressure_accounting() -> Capability {
         detail,
         enable: None,
     }
+}
+
+#[cfg(not(target_os = "linux"))]
+pub fn read() -> Vec<Capability> {
+    vec![
+        Capability {
+            name: "memory-cap".into(),
+            title: if cfg!(windows) { "memory cap: enforced" } else { "memory cap: advisory" }.into(),
+            state: Switch::On,
+            detail: if cfg!(windows) {
+                "A Windows Job Object enforces the declared memory across the worker tree."
+            } else {
+                "memory cap: advisory. The supervisor samples RSS and attempts to stop the tree at its declared limit."
+            }.into(),
+            enable: None,
+        },
+        Capability {
+            name: "db-broker".into(),
+            title: "db broker: unsupported".into(),
+            state: Switch::Off,
+            detail: "This platform needs authenticated local peer identity, migration input watching, and borrower retirement proof before the broker can run.".into(),
+            enable: None,
+        },
+    ]
 }

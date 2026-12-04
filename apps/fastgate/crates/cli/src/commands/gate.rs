@@ -5,6 +5,10 @@ mod git_target;
 pub(super) mod limits;
 mod plan;
 mod report;
+#[cfg(target_os = "linux")]
+mod supervisor;
+#[cfg(not(target_os = "linux"))]
+#[path = "gate/portable.rs"]
 mod supervisor;
 
 pub(crate) use git_target::{handoff_args, replay_args};

@@ -91,6 +91,7 @@ fn a_worktree_whose_head_git_cannot_read_is_listed_with_no_head() {
     );
 }
 
+#[cfg(unix)]
 #[test]
 fn a_path_holding_any_byte_but_nul_is_kept() {
     use std::os::unix::ffi::OsStrExt;

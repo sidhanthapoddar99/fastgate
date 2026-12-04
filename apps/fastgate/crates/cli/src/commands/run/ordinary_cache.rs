@@ -1,5 +1,6 @@
 //! A checkout lock coordinating fresh runs with a gate.
 
+#[cfg(target_os = "linux")]
 mod enclosing;
 mod hold;
 
@@ -9,8 +10,11 @@ use hold::Hold;
 pub(super) fn hold(root: &Path) -> Result<Hold, crate::frame::spec::Failure> {
     hold::take(root)
 }
+#[cfg(unix)]
 use rustix::fs::{self, CWD, Mode, OFlags};
-use std::{fs::File, io, path::Path};
+#[cfg(unix)]
+use std::fs::File;
+use std::{io, path::Path};
 
 /// The checkout lock's name in its Git folder.
 const LOCK: &str = "fastgate-checkout.lock";
@@ -21,6 +25,7 @@ pub(crate) fn checkout_lock(git_dir: &Path, exclusive: bool) -> io::Result<FileL
 
 /// Without `wait`, return `WouldBlock` when another process holds this lock.
 fn open_lock(path: &Path, exclusive: bool, wait: bool) -> io::Result<FileLock> {
+    #[cfg(unix)]
     let file = fs::openat(
         CWD,
         path,
@@ -28,7 +33,19 @@ fn open_lock(path: &Path, exclusive: bool, wait: bool) -> io::Result<FileLock> {
         Mode::RUSR | Mode::WUSR,
     )
     .map(File::from)?;
-    if !file.metadata()?.is_file() {
+    #[cfg(windows)]
+    let file = {
+        use std::os::windows::fs::OpenOptionsExt;
+        std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .custom_flags(0x0020_0000) // FILE_FLAG_OPEN_REPARSE_POINT
+            .open(path)?
+    };
+    let metadata = file.metadata()?;
+    if !metadata.is_file() || fastgate_store::file::is_link(&metadata) {
         return Err(io::Error::other("the checkout lock is not a regular file"));
     }
     match (exclusive, wait) {

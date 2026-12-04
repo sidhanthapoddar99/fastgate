@@ -156,20 +156,13 @@ pub fn raise(root: &Path, ours: Version) -> Result<(Version, Option<Written>)> {
 }
 
 /// Whether `path` still names the open `file`.
-#[cfg(unix)]
 fn still_at(file: &std::fs::File, path: &Path) -> std::io::Result<bool> {
-    use std::os::unix::fs::MetadataExt;
-    let open = file.metadata()?;
-    match std::fs::symlink_metadata(path) {
-        Ok(now) => Ok(now.dev() == open.dev() && now.ino() == open.ino()),
+    let open = crate::file::id_from_file(file)?;
+    match crate::file::id_at(path) {
+        Ok(now) => Ok(now == open),
         Err(e) if e.kind() == ErrorKind::NotFound => Ok(false),
         Err(e) => Err(e),
     }
-}
-
-#[cfg(not(unix))]
-fn still_at(_: &std::fs::File, _: &Path) -> std::io::Result<bool> {
-    Ok(true)
 }
 
 /// An error unless a build that writes `ours` can use the home at `root`, in `found`.

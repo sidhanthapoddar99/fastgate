@@ -9,9 +9,12 @@
 //! is an error and stays as it is: only a missing one starts a history afresh.
 
 use crate::Request;
+#[cfg(target_os = "linux")]
 use crate::bounded_io::MAX_BYTES;
 use crate::launch::{Ended, Finished, TempUsage};
 use crate::model::{Class, FORMAT, TempLimits};
+#[cfg(not(target_os = "linux"))]
+use crate::store::MAX_BYTES;
 use crate::store::{Store, io, make_dir, read_small};
 use fastgate_diag::{Diagnostic, codes::queue as code};
 use serde::{Deserialize, Serialize};
@@ -311,6 +314,7 @@ fn encode(path: &Path, peaks: &mut Peaks) -> fastgate_diag::Result<Vec<u8>> {
 }
 
 /// Takes the lock at `path`, made if missing, waiting for it. Never through a link.
+#[cfg(target_os = "linux")]
 fn lock(path: &Path) -> fastgate_diag::Result<fastgate_store::flock::FileLock> {
     use std::os::unix::fs::OpenOptionsExt;
     let file = std::fs::File::options()
@@ -322,6 +326,12 @@ fn lock(path: &Path) -> fastgate_diag::Result<fastgate_store::flock::FileLock> {
         .open(path)
         .map_err(|e| io(path, "opened", &e))?;
     fastgate_store::flock::FileLock::exclusive(file).map_err(|e| io(path, "locked", &e))
+}
+
+#[cfg(not(target_os = "linux"))]
+fn lock(path: &Path) -> fastgate_diag::Result<fastgate_store::flock::FileLock> {
+    let file = crate::store::open_lock(path)?;
+    fastgate_store::flock::FileLock::exclusive(file).map_err(|error| io(path, "locked", &error))
 }
 
 /// A temporary file beside `path` that no other write uses: this process's ID and a count of its
@@ -417,7 +427,10 @@ mod tests {
 
     #[test]
     fn unmeasured_temporary_peaks_still_preserve_the_memory_forecast() {
+        #[cfg(unix)]
         use std::os::unix::process::ExitStatusExt;
+        #[cfg(windows)]
+        use std::os::windows::process::ExitStatusExt;
         let dir = tempfile::tempdir().unwrap();
         let store = Store::at(dir.path()).unwrap();
         let finished = Finished {

@@ -1,3 +1,5 @@
+#![cfg(unix)]
+
 //! Many processes share one home.
 //!
 //! The main test: fifteen writers wait behind a barrier, then create a fresh home at once, across

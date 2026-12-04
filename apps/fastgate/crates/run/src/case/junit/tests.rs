@@ -182,6 +182,7 @@ fn claimed(dir: &tempfile::TempDir) -> crate::folder::Folder {
     crate::folder::Folder::claim(&dir.path().join("run")).expect("claim")
 }
 
+#[cfg(unix)]
 #[test]
 fn a_linked_report_is_refused_and_what_it_points_at_is_left_alone() {
     let dir = tempfile::tempdir().expect("temp");

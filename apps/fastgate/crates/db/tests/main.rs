@@ -1,4 +1,5 @@
 //! Database broker integration tests.
+#![cfg(target_os = "linux")]
 
 mod common;
 mod live;

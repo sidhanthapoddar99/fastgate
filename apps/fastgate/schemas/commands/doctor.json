@@ -20,7 +20,8 @@
             "source": {
               "enum": [
                 "io.stat",
-                "getrusage"
+                "getrusage",
+                "unavailable"
               ]
             },
             "reason": {

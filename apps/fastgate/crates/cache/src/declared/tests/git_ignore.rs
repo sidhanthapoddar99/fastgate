@@ -1,7 +1,10 @@
 use super::*;
 
+#[cfg(unix)]
 mod dangling;
+#[cfg(target_os = "linux")]
 mod round_one;
+#[cfg(unix)]
 mod workspace;
 
 fn fixture(target: &str, cache: &str) -> Fixture {
@@ -128,6 +131,7 @@ fn git_ignored_inputs_still_key_tracked_files_in_ignored_folders() {
     assert!(!has(&inputs, "app/nested/ignored/download.json"));
 }
 
+#[cfg(unix)]
 #[test]
 fn git_ignored_dependency_store_links_name_the_store_and_the_fix() {
     let fixture = fixture("", "");

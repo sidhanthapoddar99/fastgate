@@ -8,6 +8,7 @@
 //! target, exit 3, so an unguarded run on a normal machine is never silent.
 
 use fastgate_diag::{Diagnostic, codes::run as code};
+#[cfg(any(target_os = "linux", test))]
 use std::path::{Path, PathBuf};
 
 /// The variable that sets the guard: `required`, the default, or `off`.
@@ -50,12 +51,14 @@ impl Guard {
 
 /// The error of a required guard that cannot start, with what was checked.
 pub fn unavailable(why: &str) -> Box<Diagnostic> {
-    Box::new(Diagnostic::error(
-        &code::NO_GUARD,
-        format!(
-            "the memory guard cannot start: {why}; no target ran. Set {GUARD_ENV}=off only on a machine with no user systemd, such as CI"
-        ),
-    ))
+    #[cfg(target_os = "linux")]
+    let cause = format!(
+        "the memory guard cannot start: {why}; no target ran. Set {GUARD_ENV}=off only on a machine with no user systemd, such as CI"
+    );
+    #[cfg(not(target_os = "linux"))]
+    let cause =
+        format!("the required runtime memory allocation could not start: {why}; no target ran");
+    Box::new(Diagnostic::error(&code::NO_GUARD, cause))
 }
 
 /// The warning a run with the guard off carries, naming how no swap was verified.
@@ -70,6 +73,7 @@ pub fn off_warning(verified: &str) -> Diagnostic {
 
 /// How this machine shows that nothing fastgate starts can swap, or the error of a run with the
 /// guard off where that cannot be shown.
+#[cfg(target_os = "linux")]
 pub fn verify_no_swap() -> fastgate_diag::Result<String> {
     let read = |p: &Path| std::fs::read_to_string(p).ok();
     no_swap(
@@ -94,6 +98,7 @@ pub fn verify_no_swap() -> fastgate_diag::Result<String> {
 
 /// The check behind [`verify_no_swap`], on the text of `/proc/meminfo` and `/proc/self/cgroup`,
 /// with `read` for the cgroup files: how no swap was shown, or what was found instead.
+#[cfg(any(target_os = "linux", test))]
 fn no_swap(
     meminfo: Option<&str>,
     own: Option<&str>,

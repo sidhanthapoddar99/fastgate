@@ -5,6 +5,7 @@ use crate::doc::{Builds, WorktreeBuild};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, Metadata};
 use std::io;
+#[cfg(unix)]
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
@@ -43,6 +44,7 @@ pub fn build_folders(root: &Path) -> Vec<PathBuf> {
 
 /// The bytes the tree at `root` allocates on its own filesystem. A hard link counts once, and a
 /// link is never followed.
+#[cfg(unix)]
 pub fn allocated(root: &Path, root_meta: &Metadata) -> io::Result<u64> {
     let mut bytes = 0u64;
     let mut pending = vec![(root.to_path_buf(), root_meta.clone())];
@@ -64,6 +66,14 @@ pub fn allocated(root: &Path, root_meta: &Metadata) -> io::Result<u64> {
         }
     }
     Ok(bytes)
+}
+
+#[cfg(windows)]
+pub fn allocated(_: &Path, _: &Metadata) -> io::Result<u64> {
+    Err(io::Error::new(
+        io::ErrorKind::Unsupported,
+        "allocated build blocks are not measured on Windows",
+    ))
 }
 
 /// Measures the build folders of every worktree of the repositories in `roots`, each named by the
@@ -124,7 +134,7 @@ fn project_of(roots: &BTreeMap<PathBuf, String>, worktree: &Path) -> Option<Stri
         .map(|(_, project)| project.clone())
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
 

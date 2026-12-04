@@ -1,7 +1,10 @@
 //! Bind the directories and names used to resolve scanned inputs.
 
 use super::{Roots, Window, changed, invalid};
+use fastgate_diag::file;
+#[cfg(target_os = "linux")]
 use rustix::fs::{AtFlags, CWD, FileType, Stat, statat};
+#[cfg(target_os = "linux")]
 use rustix::io::Errno;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -53,7 +56,7 @@ impl Ancestors {
     }
 
     fn record_chain(&mut self, dir: &Path) -> io::Result<()> {
-        for path in dir.ancestors() {
+        for path in dir.ancestors().take_while(|path| path.is_absolute()) {
             if self.directories.contains_key(path) {
                 break;
             }
@@ -122,11 +125,11 @@ fn safe(path: &Path) -> io::Result<()> {
 
 fn directory(path: &Path) -> io::Result<Id> {
     safe(path)?;
-    let st = statat(CWD, path, AtFlags::empty())?;
-    if FileType::from_raw_mode(st.st_mode) != FileType::Directory {
+    if !path.metadata()?.is_dir() {
         return Err(invalid());
     }
-    Ok((st.st_dev, st.st_ino))
+    let id = file::id_following(path)?;
+    Ok((id.device, id.inode))
 }
 
 #[derive(Debug, PartialEq, Eq, Deserialize, Serialize)]
@@ -142,6 +145,7 @@ struct Stamp {
     modified: (i64, i64),
 }
 
+#[cfg(target_os = "linux")]
 fn observe(path: &Path, window: Option<&Window>) -> io::Result<Option<Name>> {
     safe(path)?;
     let entry = match statat(CWD, path, AtFlags::SYMLINK_NOFOLLOW) {
@@ -179,6 +183,7 @@ fn observe(path: &Path, window: Option<&Window>) -> io::Result<Option<Name>> {
     Ok(Some(Name { entry, target }))
 }
 
+#[cfg(target_os = "linux")]
 fn stamp(st: &Stat, window: Option<&Window>) -> io::Result<Stamp> {
     if let Some(window) = window {
         window.check(st)?;
@@ -190,7 +195,54 @@ fn stamp(st: &Stat, window: Option<&Window>) -> io::Result<Stamp> {
     })
 }
 
-#[cfg(test)]
+#[cfg(not(target_os = "linux"))]
+fn observe(path: &Path, window: Option<&Window>) -> io::Result<Option<Name>> {
+    safe(path)?;
+    let meta = match path.symlink_metadata() {
+        Ok(meta) => meta,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error),
+    };
+    let target = if file::is_link(&meta) {
+        match path.canonicalize() {
+            Ok(physical) => {
+                safe(&physical)?;
+                let target = physical.symlink_metadata()?;
+                Some(stamp_path(&physical, &target, window)?)
+            }
+            Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+            Err(error) => return Err(error),
+        }
+    } else {
+        None
+    };
+    let entry = if path.ends_with(".cargo") && meta.is_dir() && !file::is_link(&meta) {
+        let id = file::id_at(path)?;
+        Stamp {
+            id: (id.device, id.inode),
+            changed: (0, 0),
+            modified: (0, 0),
+        }
+    } else {
+        stamp_path(path, &meta, window)?
+    };
+    Ok(Some(Name { entry, target }))
+}
+
+#[cfg(not(target_os = "linux"))]
+fn stamp_path(path: &Path, meta: &std::fs::Metadata, window: Option<&Window>) -> io::Result<Stamp> {
+    if let Some(window) = window {
+        window.check(meta)?;
+    }
+    let id = file::id_at(path)?;
+    Ok(Stamp {
+        id: (id.device, id.inode),
+        changed: file::changed(meta).unwrap_or_default(),
+        modified: file::modified(meta),
+    })
+}
+
+#[cfg(all(test, target_os = "linux"))]
 mod tests {
     use super::*;
     use crate::inputs::recent::Reader;

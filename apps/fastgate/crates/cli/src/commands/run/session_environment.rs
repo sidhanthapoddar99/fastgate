@@ -1,15 +1,20 @@
 //! Remove inherited session state before either the coordinator or a child can observe it.
 
 use crate::frame::spec::Failure;
+#[cfg(target_os = "linux")]
 use fastgate_diag::{Diagnostic, codes::run::CANNOT_START};
-use fastgate_workspace::config::{Config, Loaded, session_environment};
+use fastgate_workspace::config::Loaded;
+#[cfg(target_os = "linux")]
+use fastgate_workspace::config::{Config, session_environment};
 
 pub(crate) fn load(args: &clap::ArgMatches) -> Result<Loaded, Failure> {
     let loaded = crate::selection::load(args)?;
+    #[cfg(target_os = "linux")]
     enter(&loaded.config)?;
     Ok(loaded)
 }
 
+#[cfg(target_os = "linux")]
 fn enter(config: &Config) -> Result<(), Failure> {
     let names: Vec<_> = std::env::vars_os()
         .map(|(name, _)| name)

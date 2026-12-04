@@ -1,13 +1,22 @@
 //! Shared selection and supervised execution for native Git-based checks.
 
+#[cfg(target_os = "linux")]
 mod execution;
+#[cfg(target_os = "linux")]
 mod gate;
+#[cfg(target_os = "linux")]
 mod history;
 pub(super) mod pick;
 mod probe;
+#[cfg(target_os = "linux")]
 mod worker;
 
+#[cfg(target_os = "linux")]
 pub(super) use gate::{SharedClippy, borrowed_rung};
+#[cfg(not(target_os = "linux"))]
+mod portable;
+#[cfg(not(target_os = "linux"))]
+pub(super) use portable::check as portable_check;
 
 use super::load_args::load_args;
 use crate::frame::spec::{Ctx, Exit, Failure, Outcome};
@@ -49,6 +58,7 @@ impl Kind {
         }
     }
 
+    #[cfg(target_os = "linux")]
     fn initial_memory(self) -> u64 {
         match self {
             Self::Lint => 1 << 30,
@@ -91,6 +101,7 @@ pub(super) fn command(kind: Kind) -> Command {
         .args(load_args())
 }
 
+#[cfg(target_os = "linux")]
 pub(super) fn run(kind: Kind, ctx: &Ctx<'_>, m: &ArgMatches) -> Result<Outcome, Failure> {
     let reference = m.get_one::<String>("changed").expect("a default base");
     let mut base = None;
@@ -144,6 +155,11 @@ fn scan_refusal(why: &std::io::Error) -> String {
     } else {
         format!("scan refused: {why}")
     }
+}
+
+#[cfg(not(target_os = "linux"))]
+pub(super) fn run(kind: Kind, ctx: &Ctx<'_>, m: &ArgMatches) -> Result<Outcome, Failure> {
+    portable::run(kind, ctx, m)
 }
 
 fn load_pick(
@@ -201,7 +217,7 @@ fn outcome(
     } else if results.is_empty() {
         String::new()
     } else {
-        match worker::report::text(kind, results) {
+        match results_text(kind, results) {
             Ok(text) => text,
             Err(why) => return comparison(kind, reference, Some(&pick.base), "").diagnostic(*why),
         }
@@ -232,3 +248,20 @@ fn outcome(
     };
     report.diagnostics(uncovered).exit(exit)
 }
+
+#[cfg(not(target_os = "linux"))]
+fn results_text(kind: Kind, results: &[UnitResult]) -> fastgate_diag::Result<String> {
+    let mut writer = crate::frame::emit::Bounded::new(8 << 20);
+    let too_large = || {
+        Box::new(Diagnostic::error(
+            &code::REPORT_LIMIT,
+            "the native check report exceeded its output limit",
+        ))
+    };
+    fastgate_lint::report::write_text(&mut writer, results, kind.name())
+        .map_err(|_| too_large())?;
+    writer.finish().map_err(|_| too_large())
+}
+
+#[cfg(target_os = "linux")]
+use worker::report::text as results_text;

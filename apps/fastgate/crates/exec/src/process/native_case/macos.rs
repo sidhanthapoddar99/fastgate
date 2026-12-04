@@ -1,14 +1,16 @@
 //! A separate Darwin process group for each case, pinned until retirement.
-//! Descendants that deliberately change groups are outside Darwin's group guarantee.
+//! Share the Darwin queue backend's observed-descendant accounting and retirement fence.
 
 use super::{Finished, Outcome, Request, pipes};
-use libproc::processes::{ProcFilter, pids_by_type};
+use crate::{
+    process::owned,
+    supervisor::{Retirement, Tree},
+};
 use nix::errno::Errno;
 use nix::sys::signal::{self, Signal};
 use nix::unistd::Pid;
-use rustix::process::{Pid as RustPid, WaitId, WaitIdOptions, waitid};
 use std::io;
-use std::os::unix::process::{CommandExt, ExitStatusExt};
+use std::os::unix::process::ExitStatusExt;
 use std::path::Path;
 use std::process::{Command, ExitStatus};
 use std::sync::Arc;
@@ -51,11 +53,16 @@ pub(super) fn run(request: Request<'_>) -> io::Result<Finished> {
         }
     };
     let exit = loop {
+        if owned::stopping() {
+            stop_supervisor(&mut child, pid)?;
+            return Err(io::ErrorKind::Interrupted.into());
+        }
         if let Some(exit) = child.try_wait()? {
             break exit;
         }
         if Instant::now() >= limit {
             // Ask the helper to retire its own group before it exits.
+            owned::block_launches();
             stop_supervisor(&mut child, pid)?;
             return Err(io::Error::other(
                 "case supervisor exceeded the retirement deadline",
@@ -64,11 +71,15 @@ pub(super) fn run(request: Request<'_>) -> io::Result<Finished> {
         std::thread::sleep(TICK);
     };
     if !exit.success() {
+        owned::block_launches();
         return Err(io::Error::other(format!(
             "case supervisor ended with {exit}"
         )));
     }
-    let outcome = super::read_report(&report)?;
+    let outcome = super::read_report(&report).inspect_err(|_| owned::block_launches())?;
+    if outcome.survivors {
+        owned::block_launches();
+    }
     let read_until = Instant::now() + super::CLEANUP;
     let stdout = pipes::finish(stdout, read_until)?;
     let stderr = pipes::finish(stderr, read_until)?;
@@ -115,53 +126,44 @@ pub(super) fn supervise(
     if !super::parent_present()? {
         return Err(io::ErrorKind::Interrupted.into());
     }
-    let mut child = command.process_group(0).spawn()?;
-    let group = child.id();
-    let pid = Pid::from_raw(group as i32);
-    let ended = watch(group, deadline, &interrupted);
+    let mut tree = Tree::spawn(command, None)?;
+    let ended = wait(&mut tree, deadline, &interrupted);
     let wall = started.elapsed();
-    let result = ended.and_then(|timed_out| {
-        if timed_out {
-            Ok((true, false))
-        } else {
-            grace_for(group, grace, &interrupted).map(|leaked| (false, leaked))
-        }
-    });
-    if !matches!(result, Ok((false, false))) {
-        stop(pid)?;
-        let deadline = Instant::now() + super::CLEANUP;
-        while !group_empty(group)? {
-            if Instant::now() >= deadline {
-                return Err(io::Error::other("the case process group did not retire"));
-            }
-            std::thread::sleep(TICK);
-        }
-    }
-    let raw_status = child.wait()?.into_raw();
-    let (timed_out, leaked) = result?;
-    let (cpu, peak_bytes) = super::unix_usage();
+    let needs_stop = match &ended {
+        Ok(false) => !drain(&mut tree, Instant::now() + grace, &interrupted)?,
+        Ok(true) | Err(_) => true,
+    };
+    let survivors = if needs_stop {
+        tree.stop_local()?;
+        tree.retire(Instant::now() + super::CLEANUP)? != Retirement::Proved
+    } else {
+        false
+    };
+    let raw_status = tree
+        .try_wait()?
+        .ok_or_else(|| io::Error::other("the case has no verified exit status"))?
+        .into_raw();
+    let timed_out = ended?;
+    let (cpu, peak) = super::unix_usage();
+    let usage = tree.usage();
     Ok(Outcome {
         raw_status,
         wall,
         timed_out,
-        leaked,
-        survivors: false,
-        cpu,
-        peak_bytes,
+        leaked: !timed_out && needs_stop,
+        survivors,
+        cpu: cpu.or(usage.cpu),
+        peak_bytes: peak.max(usage.peak_bytes),
     })
 }
 
-fn watch(pid: u32, deadline: Instant, interrupted: &AtomicBool) -> io::Result<bool> {
-    let pid = RustPid::from_raw(pid as i32).expect("child PID");
-    let flags = WaitIdOptions::EXITED | WaitIdOptions::NOWAIT | WaitIdOptions::NOHANG;
+fn wait(tree: &mut Tree, deadline: Instant, flag: &AtomicBool) -> io::Result<bool> {
     loop {
-        if interrupted.load(Ordering::Relaxed) || !super::parent_present()? {
+        if interrupted(flag)? {
             return Err(io::ErrorKind::Interrupted.into());
         }
-        match waitid(WaitId::Pid(pid), flags) {
-            Ok(Some(_)) => return Ok(false),
-            Err(rustix::io::Errno::INTR) | Ok(None) => {}
-            Err(error) => return Err(error.into()),
+        if tree.try_wait()?.is_some() {
+            return Ok(false);
         }
         if Instant::now() >= deadline {
             return Ok(true);
@@ -170,29 +172,21 @@ fn watch(pid: u32, deadline: Instant, interrupted: &AtomicBool) -> io::Result<bo
     }
 }
 
-fn grace_for(group: u32, grace: Duration, interrupted: &AtomicBool) -> io::Result<bool> {
-    let deadline = Instant::now() + grace;
-    while !group_empty(group)? {
-        if interrupted.load(Ordering::Relaxed) || !super::parent_present()? {
-            return Err(io::ErrorKind::Interrupted.into());
+fn drain(tree: &mut Tree, deadline: Instant, flag: &AtomicBool) -> io::Result<bool> {
+    let poll = Duration::from_millis(25);
+    loop {
+        if interrupted(flag)? {
+            return Ok(false);
         }
-        if Instant::now() >= deadline {
+        if tree.retire((Instant::now() + poll).min(deadline))? == Retirement::Proved {
             return Ok(true);
         }
-        std::thread::sleep(TICK);
+        if Instant::now() >= deadline {
+            return Ok(false);
+        }
     }
-    Ok(false)
 }
 
-fn group_empty(group: u32) -> io::Result<bool> {
-    // The unreaped leader pins the group number even after all descendants exit.
-    pids_by_type(ProcFilter::ByProgramGroup { pgrpid: group })
-        .map(|pids| pids.into_iter().all(|pid| pid == group))
-}
-
-fn stop(group: Pid) -> io::Result<()> {
-    match signal::killpg(group, Signal::SIGKILL) {
-        Ok(()) | Err(Errno::ESRCH) => Ok(()),
-        Err(error) => Err(error.into()),
-    }
+fn interrupted(flag: &AtomicBool) -> io::Result<bool> {
+    Ok(flag.load(Ordering::Relaxed) || !super::parent_present()?)
 }

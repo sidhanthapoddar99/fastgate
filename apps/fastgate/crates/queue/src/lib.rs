@@ -9,28 +9,70 @@
 //! The kernel drops a lock when its last holder exits, and empties a slice when its last process
 //! does, so a crash frees its share with no clean-up step.
 
+#[cfg(target_os = "linux")]
 pub mod admit;
+#[cfg(not(target_os = "linux"))]
+mod portable;
+#[cfg(not(target_os = "linux"))]
+pub use portable::admit;
+#[cfg(target_os = "linux")]
 mod bounded_io;
+#[cfg(target_os = "linux")]
 pub mod builds;
+#[cfg(not(target_os = "linux"))]
+pub use portable::builds;
+#[cfg(target_os = "linux")]
 pub mod disk;
+#[cfg(not(target_os = "linux"))]
+pub use portable::disk;
+mod claim;
 pub mod history;
+#[cfg(target_os = "linux")]
 pub mod jobs;
+#[cfg(target_os = "linux")]
 pub mod launch;
+mod lease_env;
+mod request;
+#[cfg(not(target_os = "linux"))]
+pub use portable::launch;
+#[cfg(target_os = "linux")]
 pub mod lease;
+#[cfg(not(target_os = "linux"))]
+pub use portable::lease;
+#[cfg(target_os = "linux")]
 pub mod machine;
+#[cfg(not(target_os = "linux"))]
+pub use portable::machine;
 pub mod model;
+#[cfg(target_os = "linux")]
 mod mountinfo;
+#[cfg(target_os = "linux")]
 pub mod pressure;
+#[cfg(not(target_os = "linux"))]
+pub use portable::pressure;
 pub mod schedule;
+#[cfg(target_os = "linux")]
 pub mod scope;
+#[cfg(not(target_os = "linux"))]
+pub use portable::scope;
+#[cfg(target_os = "linux")]
 pub mod steer;
+#[cfg(not(target_os = "linux"))]
+pub use portable::steer;
+#[cfg(target_os = "linux")]
 pub mod store;
+#[cfg(not(target_os = "linux"))]
+pub use portable::store;
 pub mod tree;
 pub mod view;
 
-pub use admit::{FIXED_QUEUE_CAPACITY_ENV, JobAdmission, Probe, Queue, QueuedJob, Request, Wait};
+pub use admit::{FIXED_QUEUE_CAPACITY_ENV, Probe, Queue, Request, Wait};
+#[cfg(target_os = "linux")]
+pub use admit::{JobAdmission, QueuedJob};
 pub use disk::DiskProbes;
-pub use launch::{Ended, Finished, LAUNCHER, Launch, Started};
+#[cfg(target_os = "linux")]
+pub use launch::LAUNCHER;
+pub use launch::{Ended, Finished, Launch, Started};
 pub use lease::{
     LEASE_ENV, LEASE_ENV_NAMES, Lease, MEMORY_ENV, SLOTS_ENV, THREADS_ENV, TOOL_WIDTH_ENV_NAMES,
 };

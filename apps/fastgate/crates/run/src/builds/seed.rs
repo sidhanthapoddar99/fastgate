@@ -2,29 +2,15 @@
 
 mod matching;
 
-use super::{Placement, cargo_config, namespace_path, rust_build, workspace};
+use super::{
+    Placement, SEED_ENV, cargo_config, compiler_override, namespace_path, rust_build, workspace,
+};
 use crate::process::Launcher;
 use fastgate_queue::builds::seed::{self, Match, Placed};
 use fastgate_workspace::config::Run;
 use fastgate_workspace::git::Repo;
 use std::path::{Component, Path, PathBuf};
 use std::time::{Duration, Instant};
-
-pub const ENABLE: &str = "FASTGATE_SEED_BUILDS";
-
-pub(super) fn compiler_override(key: &str) -> bool {
-    matches!(
-        key,
-        "RUSTC"
-            | "RUSTC_WRAPPER"
-            | "RUSTC_WORKSPACE_WRAPPER"
-            | "CARGO_BUILD_RUSTC"
-            | "CARGO_BUILD_RUSTC_WRAPPER"
-            | "CARGO_BUILD_RUSTC_WORKSPACE_WRAPPER"
-            | "__CARGO_TEMPORARY_BUILD_DIR_NEW_LAYOUT_OPT_OUT"
-            | "RUSTC_BOOTSTRAP"
-    )
-}
 
 pub(crate) fn prepare(
     root: &Path,
@@ -36,7 +22,7 @@ pub(crate) fn prepare(
     let environment = launcher.seed_environment();
     let build = rust_build(run)?;
     if !run.wrap.is_empty()
-        || cargo_config::env(environment, ENABLE).is_some_and(|v| v == "0")
+        || cargo_config::env(environment, SEED_ENV).is_some_and(|v| v == "0")
         || build
             .profile
             .as_deref()

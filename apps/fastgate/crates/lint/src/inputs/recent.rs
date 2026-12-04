@@ -1,29 +1,45 @@
 //! Reject filesystem changes during a native check, including changes later undone by a rename.
 
+#[cfg(target_os = "linux")]
 mod access;
 mod ancestors;
+#[cfg(not(target_os = "linux"))]
+mod portable;
+#[cfg(not(target_os = "linux"))]
+pub(crate) use portable::Window;
 mod roots;
 
+#[cfg(target_os = "linux")]
 use access::Reader;
 pub(crate) use ancestors::Ancestors;
 pub(crate) use roots::{Roots, nearest_package};
+#[cfg(target_os = "linux")]
 use rustix::fd::{AsFd, OwnedFd};
+#[cfg(target_os = "linux")]
 use rustix::fs::{
     AtFlags, CWD, Dir, FileType, Mode, OFlags, ResolveFlags, Stat, fstat, openat2, statat,
 };
+#[cfg(target_os = "linux")]
 use rustix::time::{ClockId, clock_getres, clock_gettime};
+#[cfg(target_os = "linux")]
 use serde::{Deserialize, Serialize};
+#[cfg(target_os = "linux")]
 use std::collections::{BTreeSet, HashSet};
+#[cfg(target_os = "linux")]
 use std::ffi::{CStr, OsStr};
 use std::io;
+#[cfg(target_os = "linux")]
 use std::os::unix::ffi::OsStrExt;
+#[cfg(target_os = "linux")]
 use std::path::{Component, Path, PathBuf};
+#[cfg(target_os = "linux")]
 use std::sync::{
     Mutex,
     atomic::{AtomicBool, Ordering},
 };
 
 /// A worker starts one window. The foreground scans only after the worker's tree is retired.
+#[cfg(target_os = "linux")]
 #[derive(Debug, Deserialize, Serialize)]
 pub(crate) struct Window {
     not_before: (i64, i64),
@@ -31,6 +47,7 @@ pub(crate) struct Window {
     reader: Reader,
 }
 
+#[cfg(target_os = "linux")]
 impl Window {
     pub(crate) fn start(threads: usize) -> io::Result<Self> {
         let clock = ClockId::RealtimeCoarse;
@@ -86,6 +103,7 @@ impl Window {
     }
 }
 
+#[cfg(target_os = "linux")]
 struct Scanner<'a> {
     window: &'a Window,
     cargo_scratch: &'a BTreeSet<PathBuf>,
@@ -93,6 +111,7 @@ struct Scanner<'a> {
     fifo: AtomicBool,
 }
 
+#[cfg(target_os = "linux")]
 impl Scanner<'_> {
     fn walk(&self, root: &Path) -> io::Result<()> {
         let mut todo = vec![root.to_owned()];
@@ -225,6 +244,7 @@ impl Scanner<'_> {
     }
 }
 
+#[cfg(target_os = "linux")]
 fn open_directory(parent: impl AsFd, path: impl rustix::path::Arg) -> rustix::io::Result<OwnedFd> {
     openat2(
         parent,
@@ -235,6 +255,7 @@ fn open_directory(parent: impl AsFd, path: impl rustix::path::Arg) -> rustix::io
     )
 }
 
+#[cfg(target_os = "linux")]
 impl Window {
     fn check(&self, meta: &Stat) -> io::Result<()> {
         unchanged(meta, self.not_before)?;
@@ -242,6 +263,7 @@ impl Window {
     }
 }
 
+#[cfg(target_os = "linux")]
 fn unchanged(meta: &Stat, not_before: (i64, i64)) -> io::Result<()> {
     if (meta.st_ctime, meta.st_ctime_nsec as i64) >= not_before
         || (meta.st_mtime, meta.st_mtime_nsec as i64) >= not_before
@@ -259,6 +281,7 @@ pub(super) fn changed(message: &'static str) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, message)
 }
 
+#[cfg(target_os = "linux")]
 fn at<T>(path: &Path, result: Result<T, impl Into<io::Error>>) -> io::Result<T> {
     result.map_err(|why| {
         let why = why.into();
@@ -266,5 +289,5 @@ fn at<T>(path: &Path, result: Result<T, impl Into<io::Error>>) -> io::Result<T> 
     })
 }
 
-#[cfg(test)]
+#[cfg(all(test, target_os = "linux"))]
 mod tests;

@@ -1,9 +1,9 @@
 //! A cold, immutable SQLite read can overlap a checkpoint. Compare only a stable file image.
 
-use crate::regular;
-use std::fs::{self, File, Metadata};
+use crate::{file, regular};
+use fastgate_diag::findings::input::Identity;
+use std::fs::{self, File};
 use std::io;
-use std::os::unix::fs::MetadataExt;
 use std::path::Path;
 
 pub(super) fn guarded<T>(
@@ -18,8 +18,8 @@ pub(super) fn guarded<T>(
 
 struct Image {
     file: File,
-    revision: Revision,
-    directory: Revision,
+    revision: Identity,
+    directory: Identity,
 }
 
 impl Image {
@@ -29,7 +29,7 @@ impl Image {
                 io::Error::other(format!("the database image could not be opened: {why:?}"))
             })?
             .ok_or(io::ErrorKind::NotFound)?;
-        let revision = Revision::from(&file.metadata()?);
+        let revision = Identity::from_file(&file)?;
         let directory = directory_revision(path)?;
         let image = Self {
             file,
@@ -43,8 +43,9 @@ impl Image {
     fn verify(&self, path: &Path) -> io::Result<()> {
         let name = fs::symlink_metadata(path)?;
         if !name.is_file()
-            || Revision::from(&name) != self.revision
-            || Revision::from(&self.file.metadata()?) != self.revision
+            || file::is_link(&name)
+            || Identity::from_path(path, &name)? != self.revision
+            || Identity::from_file(&self.file)? != self.revision
             || directory_revision(path)? != self.directory
         {
             return Err(io::Error::other(
@@ -55,30 +56,15 @@ impl Image {
     }
 }
 
-fn directory_revision(path: &Path) -> io::Result<Revision> {
+fn directory_revision(path: &Path) -> io::Result<Identity> {
     let parent = path
         .parent()
         .ok_or_else(|| io::Error::other("the database has no directory"))?;
-    Ok(Revision::from(&fs::metadata(parent)?))
-}
-
-#[derive(PartialEq, Eq)]
-struct Revision {
-    identity: (u64, u64),
-    bytes: u64,
-    mtime: (i64, i64),
-    ctime: (i64, i64),
-}
-
-impl From<&Metadata> for Revision {
-    fn from(meta: &Metadata) -> Self {
-        Self {
-            identity: (meta.dev(), meta.ino()),
-            bytes: meta.size(),
-            mtime: (meta.mtime(), meta.mtime_nsec()),
-            ctime: (meta.ctime(), meta.ctime_nsec()),
-        }
+    let meta = fs::symlink_metadata(parent)?;
+    if file::is_link(&meta) || !meta.is_dir() {
+        return Err(io::Error::other("the database directory is not plain"));
     }
+    Identity::from_path(parent, &meta)
 }
 
 fn checkpoint_error(why: io::Error) -> Box<fastgate_diag::Diagnostic> {

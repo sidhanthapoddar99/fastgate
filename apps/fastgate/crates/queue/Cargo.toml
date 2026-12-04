@@ -20,12 +20,25 @@ fastgate-diag.workspace = true
 fastgate-exec.workspace = true
 fastgate-store.workspace = true
 fastgate-workspace.workspace = true
-rustix = { workspace = true, features = ["param"] }
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
-signal-hook.workspace = true
 tempfile.workspace = true
+
+[target.'cfg(target_os = "linux")'.dependencies]
+rustix = { workspace = true, features = ["param"] }
+signal-hook.workspace = true
+
+[target.'cfg(not(target_os = "linux"))'.dependencies]
+sysinfo.workspace = true
+
+[target.'cfg(target_os = "macos")'.dependencies]
+nix = { workspace = true, features = ["user"] }
+signal-hook.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+ctrlc.workspace = true
+dirs-sys.workspace = true
 
 [dev-dependencies]
 # A test build takes its scratch from the fixture runtime, never the account's.

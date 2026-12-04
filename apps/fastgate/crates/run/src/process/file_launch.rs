@@ -1,8 +1,11 @@
 //! The target's common log and the retirement check shared by its file launches.
 
-use super::{GRACE, Launcher, Retire, owned, redact::Redactor, retire, scope, tree};
+#[cfg(target_os = "linux")]
+use super::{GRACE, retire, tree};
+use super::{Launcher, Retire, owned, redact::Redactor, scope};
 use crate::folder::Folder;
 use fastgate_diag::{Diagnostic, codes::run as code};
+#[cfg(target_os = "linux")]
 use fastgate_exec::capabilities::{Allocation, RetirementProof, for_allocation};
 use std::collections::BTreeMap;
 use std::fs::File;
@@ -51,6 +54,7 @@ impl FileLog {
 impl Launcher {
     /// Verify the enclosing allocation once, before its native case pool starts.
     pub(crate) fn authorize_native_cases(&self, deadline: Instant) -> fastgate_diag::Result<()> {
+        #[cfg(target_os = "linux")]
         if self.scoped() && self.lease_slice.is_none() {
             return Err(crate::guard::unavailable(
                 "native cases require an enclosing scoped allocation",
@@ -61,14 +65,18 @@ impl Launcher {
             check(WorkPhase::Preflight, Some(deadline), &mut || Ok(()))?;
             check(WorkPhase::Handoff, Some(deadline), &mut || Ok(()))?;
         }
+        #[cfg(target_os = "linux")]
         fastgate_exec::process::native_case::verify_allocation(self.lease_slice.as_deref())
             .map_err(|why| crate::guard::unavailable(&why.to_string()))?;
+        #[cfg(target_os = "linux")]
         let allocation = if self.lease_slice.is_some() {
             Allocation::Managed
         } else {
             Allocation::Local
         };
+        #[cfg(target_os = "linux")]
         let capabilities = for_allocation(allocation);
+        #[cfg(target_os = "linux")]
         if !capabilities.kill_tree || capabilities.retirement_proof == RetirementProof::Unknown {
             return Err(crate::guard::unavailable(
                 "the case backend cannot prove process-tree retirement",
@@ -89,7 +97,9 @@ impl Launcher {
         use fastgate_exec::process::{capture::CASE_LEASE_ENV, native_case};
         let args: Vec<_> = self.wrap.iter().chain(argv).cloned().collect();
         let mut env = self.child_env(extra_env);
+        #[cfg(target_os = "linux")]
         env.retain(|(key, _)| key != scope::SLICE_ENV);
+        #[cfg(target_os = "linux")]
         if let Some(slice) = std::env::var_os(scope::SLICE_ENV).and_then(|s| s.into_string().ok()) {
             env.push((scope::SLICE_ENV.to_owned(), slice));
         }
@@ -107,9 +117,12 @@ impl Launcher {
                 max_output: bytes,
             })
         };
-        tree::with_parallel_children(work)
-            .and_then(|result| result.map_err(|e| e.to_string()))
-            .map_err(|why| Diagnostic::error(&code::INTERRUPTED, self.redact(&why)).into())
+        #[cfg(target_os = "linux")]
+        let result =
+            tree::with_parallel_children(work).and_then(|result| result.map_err(|e| e.to_string()));
+        #[cfg(not(target_os = "linux"))]
+        let result = work().map_err(|why| why.to_string());
+        result.map_err(|why| Diagnostic::error(&code::INTERRUPTED, self.redact(&why)).into())
     }
 
     pub(crate) fn native_case_folder(&self, folder: &Folder) -> fastgate_diag::Result<Folder> {
@@ -125,6 +138,7 @@ impl Launcher {
 }
 
 /// Called only after every file launcher has joined and reaped its own child.
+#[cfg(target_os = "linux")]
 pub(crate) fn finish_case_group() -> (Retire, Option<String>) {
     if owned::children().is_empty() && tree::no_children() == Ok(true) {
         return (Retire::Clean, None);
@@ -135,4 +149,14 @@ pub(crate) fn finish_case_group() -> (Retire, Option<String>) {
         return (Retire::Unknown, why);
     }
     (retired, why)
+}
+
+#[cfg(not(target_os = "linux"))]
+pub(crate) fn finish_case_group() -> (Retire, Option<String>) {
+    if owned::launches_blocked() {
+        let why = "a native case did not prove its tree retired".to_owned();
+        (Retire::Unknown, Some(why))
+    } else {
+        (Retire::Clean, None)
+    }
 }

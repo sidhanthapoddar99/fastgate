@@ -142,6 +142,7 @@ fn a_quoted_key_the_global_config_does_not_know_is_left_out_whole() {
 #[cfg(unix)]
 #[test]
 fn a_global_config_that_cannot_be_looked_up_is_an_error() {
+    #[cfg(unix)]
     use std::os::unix::fs::PermissionsExt;
     let s = Setup::new(
         &[("fastgate.toml", TARGET)],

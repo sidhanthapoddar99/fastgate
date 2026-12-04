@@ -2,7 +2,6 @@
 
 use fastgate_cache::maintenance::PRUNING_RUN_PREFIX;
 use fastgate_store::{Area, ProjectId};
-use rustix::fs::{Mode, OFlags};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::fs::{self, File};
@@ -191,19 +190,8 @@ fn read_json(path: &Path) -> io::Result<Option<Value>> {
 }
 
 fn open_regular(path: &Path) -> io::Result<Option<File>> {
-    let flags = OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC;
-    let file = match rustix::fs::open(path, flags, Mode::empty()) {
-        Ok(fd) => File::from(fd),
-        Err(rustix::io::Errno::NOENT) => return Ok(None),
-        Err(e) => return Err(io::Error::other(format!("{}: {e}", path.display()))),
-    };
-    if !file.metadata()?.is_file() {
-        return Err(io::Error::other(format!(
-            "{} is not a regular file",
-            path.display()
-        )));
-    }
-    Ok(Some(file))
+    fastgate_store::regular::open(path)
+        .map_err(|why| io::Error::other(format!("{}: {why:?}", path.display())))
 }
 
 #[cfg(test)]

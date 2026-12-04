@@ -48,6 +48,8 @@ fn text(s: &Snapshot) -> String {
     let mode = match s.containment {
         Containment::Systemd => "systemd user scopes",
         Containment::ProcessGroup => "process groups (no systemd user scope)",
+        #[cfg(windows)]
+        Containment::JobObject => "Windows Job Objects",
     };
     let _ = writeln!(out, "process containment: {mode}");
     if s.running.is_empty() && s.waiting.is_empty() && s.damaged.is_empty() {

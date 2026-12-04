@@ -6,7 +6,6 @@ pub mod cargo;
 pub mod cgroup;
 #[cfg(target_os = "linux")]
 pub mod client;
-#[cfg(unix)]
 pub mod deadline;
 mod forbidden;
 pub use forbidden::forbidden;
@@ -14,5 +13,8 @@ pub mod io_pool;
 pub mod launch;
 pub mod probe;
 pub mod process;
-#[cfg(target_os = "linux")]
+#[cfg_attr(not(target_os = "linux"), path = "scratch_portable.rs")]
 pub mod scratch;
+
+#[cfg(any(target_os = "macos", windows))]
+pub mod supervisor;

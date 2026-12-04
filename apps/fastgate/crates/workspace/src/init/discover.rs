@@ -270,11 +270,8 @@ fn read(path: &Path) -> Result<Option<String>, Vec<Diagnostic>> {
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
         Err(e) => return Err(vec![unreadable(path, e)]),
     };
-    if !file
-        .metadata()
-        .map_err(|e| vec![unreadable(path, e)])?
-        .is_file()
-    {
+    let metadata = file.metadata().map_err(|e| vec![unreadable(path, e)])?;
+    if !metadata.is_file() || fastgate_diag::file::is_link(&metadata) {
         return Err(vec![unreadable(path, "manifest is not a regular file")]);
     }
     let mut text = String::new();
@@ -298,11 +295,5 @@ fn open_manifest(path: &Path) -> io::Result<File> {
 
 #[cfg(windows)]
 fn open_manifest(path: &Path) -> io::Result<File> {
-    use std::os::windows::fs::OpenOptionsExt;
-
-    const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
-    File::options()
-        .read(true)
-        .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
-        .open(path)
+    fastgate_diag::file::open_windows(path, true, false)
 }

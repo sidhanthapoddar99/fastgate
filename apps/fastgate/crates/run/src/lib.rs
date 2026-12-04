@@ -9,10 +9,12 @@ pub mod builds;
 pub mod case;
 pub mod command;
 pub mod contract;
+#[cfg_attr(windows, path = "folder/windows.rs")]
 pub mod folder;
 pub mod go_test;
 pub mod judge;
 pub mod machine;
+#[cfg_attr(not(target_os = "linux"), path = "process/portable.rs")]
 pub mod process;
 pub mod rust;
 pub mod session;

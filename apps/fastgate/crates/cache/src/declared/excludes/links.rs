@@ -1,15 +1,34 @@
 //! Inspect dependency-store links before letting a lockfile stand in for installed bytes.
 
 use super::refusal;
-use crate::Unkeyable;
+use crate::{Unkeyable, input::InputStamp};
 use fastgate_exec::forbidden;
-use std::path::Path;
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
 
+#[cfg(target_os = "linux")]
 mod dangling;
 mod revision;
+#[cfg(target_os = "linux")]
+mod scan;
+#[cfg(not(target_os = "linux"))]
+#[path = "links/portable.rs"]
 mod scan;
 pub(in crate::declared) use revision::StoreRevision;
-pub(super) use scan::{StorePurpose, inspect};
+pub(super) use scan::inspect;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(in crate::declared) enum StorePurpose {
+    Key,
+    Discover,
+}
+
+pub(super) struct StoreScan {
+    pub revision: StoreRevision,
+    pub links: BTreeMap<PathBuf, InputStamp>,
+    pub source_links: BTreeMap<PathBuf, PathBuf>,
+    pub interpreters: BTreeSet<PathBuf>,
+}
 
 pub(in crate::declared) fn verify_workspace_file(
     root: &Path,

@@ -2,6 +2,7 @@
 //! regular file is opened, never through a link and never blocking on a pipe, and at most a bounded
 //! number of bytes is read.
 
+use crate::file;
 use std::fs::File;
 use std::io::{self, ErrorKind, Read};
 use std::path::Path;
@@ -26,7 +27,9 @@ pub fn open(path: &Path) -> Result<Option<File>, Refused> {
         Err(e) => return Err(Refused::Failed(e)),
     };
     let meta = file.metadata().map_err(Refused::Failed)?;
-    if meta.is_file() {
+    if file::is_link(&meta) {
+        Err(Refused::NotRegular("a symbolic link"))
+    } else if meta.is_file() {
         Ok(Some(file))
     } else if meta.is_dir() {
         Err(Refused::NotRegular("a folder"))
@@ -60,7 +63,7 @@ pub fn read_from(file: impl Read, max: usize) -> Result<Vec<u8>, Refused> {
 /// path to a library, such as SQLite, that opens it itself.
 pub fn absent_or_regular(path: &Path) -> Result<bool, Refused> {
     match std::fs::symlink_metadata(path) {
-        Ok(m) if m.file_type().is_symlink() => Err(Refused::NotRegular("a symbolic link")),
+        Ok(m) if file::is_link(&m) => Err(Refused::NotRegular("a symbolic link")),
         Ok(m) if m.is_file() => Ok(true),
         Ok(m) if m.is_dir() => Err(Refused::NotRegular("a folder")),
         Ok(_) => Err(Refused::NotRegular("a pipe, socket or device")),
@@ -83,17 +86,38 @@ fn is_link_error(e: &io::Error) -> bool {
     e.raw_os_error() == Some(libc::ELOOP)
 }
 
-#[cfg(not(unix))]
+#[cfg(windows)]
 fn open_no_follow(path: &Path) -> io::Result<File> {
-    if std::fs::symlink_metadata(path)?.file_type().is_symlink() {
-        return Err(io::Error::other("a symbolic link"));
-    }
-    File::open(path)
+    file::open_windows(path, true, false)
 }
 
-#[cfg(not(unix))]
-fn is_link_error(e: &io::Error) -> bool {
-    e.to_string() == "a symbolic link"
+#[cfg(windows)]
+fn is_link_error(_: &io::Error) -> bool {
+    false
+}
+
+/// Open an existing plain directory without following a link at its final component.
+pub fn open_plain_dir(path: &Path) -> io::Result<File> {
+    let directory = open_dir(path)?;
+    let metadata = directory.metadata()?;
+    if file::is_link(&metadata) || !metadata.is_dir() {
+        return Err(io::Error::other("expected a plain directory"));
+    }
+    Ok(directory)
+}
+
+#[cfg(unix)]
+fn open_dir(path: &Path) -> io::Result<File> {
+    use std::os::unix::fs::OpenOptionsExt;
+    File::options()
+        .read(true)
+        .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW)
+        .open(path)
+}
+
+#[cfg(windows)]
+fn open_dir(path: &Path) -> io::Result<File> {
+    file::open_windows(path, false, false)
 }
 
 #[cfg(test)]

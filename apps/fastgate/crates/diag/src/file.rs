@@ -1,0 +1,164 @@
+//! Identity of an opened file or directory. No file bytes are read.
+
+#[cfg(unix)]
+use std::fs;
+use std::fs::{File, Metadata};
+use std::io;
+use std::path::Path;
+
+/// Device and inode on Unix, volume serial number and handle file index on Windows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize)]
+pub struct FileId {
+    pub device: u64,
+    pub inode: u64,
+}
+
+/// Identity of this exact open handle, even if its name has been replaced.
+#[cfg(unix)]
+pub fn id_from_file(file: &File) -> io::Result<FileId> {
+    Ok(id_from_metadata(&file.metadata()?))
+}
+
+/// Identity of this exact open handle, even if its name has been replaced.
+#[cfg(windows)]
+pub fn id_from_file(file: &File) -> io::Result<FileId> {
+    let info = winapi_util::file::information(winapi_util::HandleRef::from_file(file))?;
+    let inode = info.file_index();
+    if inode == 0 {
+        return Err(io::Error::other(
+            "the filesystem did not report a file index",
+        ));
+    }
+    Ok(FileId {
+        device: info.volume_serial_number(),
+        inode,
+    })
+}
+
+/// Identity already held by a Unix metadata observation.
+#[cfg(unix)]
+pub fn id_from_metadata(meta: &Metadata) -> FileId {
+    use std::os::unix::fs::MetadataExt;
+    FileId {
+        device: meta.dev(),
+        inode: meta.ino(),
+    }
+}
+
+/// Identity of the entry itself, without following a link at the final component.
+#[cfg(unix)]
+pub fn id_at(path: &Path) -> io::Result<FileId> {
+    Ok(id_from_metadata(&fs::symlink_metadata(path)?))
+}
+
+/// Identity of the entry itself, without following a link at the final component.
+#[cfg(windows)]
+pub fn id_at(path: &Path) -> io::Result<FileId> {
+    id_from_file(&open_windows(path, false, false)?)
+}
+
+/// Identity of a resolved file or directory, following a link intentionally.
+#[cfg(unix)]
+pub fn id_following(path: &Path) -> io::Result<FileId> {
+    Ok(id_from_metadata(&fs::metadata(path)?))
+}
+
+/// Identity of a resolved file or directory, following a link intentionally.
+#[cfg(windows)]
+pub fn id_following(path: &Path) -> io::Result<FileId> {
+    id_from_file(&open_windows(path, false, true)?)
+}
+
+/// Whether this entry redirects or supplies an alternate filesystem object.
+#[cfg(unix)]
+pub fn is_link(meta: &Metadata) -> bool {
+    meta.file_type().is_symlink()
+}
+
+/// Whether this entry redirects or supplies an alternate filesystem object.
+#[cfg(windows)]
+pub fn is_link(meta: &Metadata) -> bool {
+    use std::os::windows::fs::MetadataExt;
+    const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
+    meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
+}
+
+/// Open a Windows file or directory for metadata or reading, with explicit reparse handling.
+#[cfg(windows)]
+pub fn open_windows(path: &Path, read: bool, follow: bool) -> io::Result<File> {
+    use std::os::windows::fs::OpenOptionsExt;
+    const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000;
+    const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
+    let mut options = File::options();
+    if read {
+        options.read(true);
+    } else {
+        options.access_mode(0);
+    }
+    let flags = if follow {
+        FILE_FLAG_BACKUP_SEMANTICS
+    } else {
+        FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT
+    };
+    options.custom_flags(flags).open(path)
+}
+
+/// Device/volume identity of an entry described by a no-follow metadata observation.
+pub fn id_with_metadata(path: &Path, meta: &Metadata) -> io::Result<FileId> {
+    #[cfg(unix)]
+    {
+        let _ = path;
+        Ok(id_from_metadata(meta))
+    }
+    #[cfg(windows)]
+    {
+        let _ = meta;
+        id_at(path)
+    }
+}
+
+/// Last write time with subsecond precision.
+pub fn modified(meta: &Metadata) -> (i64, i64) {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        (meta.mtime(), meta.mtime_nsec())
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        let ticks = meta.last_write_time();
+        (
+            (ticks / 10_000_000) as i64,
+            ((ticks % 10_000_000) * 100) as i64,
+        )
+    }
+}
+
+/// Inode change time when the stable metadata API supplies it.
+pub fn changed(meta: &Metadata) -> Option<(i64, i64)> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        Some((meta.ctime(), meta.ctime_nsec()))
+    }
+    #[cfg(windows)]
+    {
+        let _ = meta;
+        None
+    }
+}
+
+/// Unix permissions and type, or Windows file attributes.
+pub fn attributes(meta: &Metadata) -> u32 {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        meta.mode()
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        meta.file_attributes()
+    }
+}

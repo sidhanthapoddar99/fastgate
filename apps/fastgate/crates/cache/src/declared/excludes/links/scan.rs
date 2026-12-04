@@ -1,11 +1,11 @@
 //! Walk managed dependency directories using the kernel's directory entry types.
 
 use super::{
-    dangling, internal, private, refusal,
+    StorePurpose, StoreScan, dangling, internal, private, refusal,
     revision::{Revision, StoreRevision, verify_consulted},
     unreadable,
 };
-use crate::input::{InputStamp, declared_live_link};
+use crate::input::declared_live_link;
 use crate::{
     Unkeyable,
     declared::excludes::{Store, merge_evidence},
@@ -26,12 +26,6 @@ const DIRECTORY_FLAGS: OFlags = OFlags::RDONLY
     .union(OFlags::DIRECTORY)
     .union(OFlags::CLOEXEC)
     .union(OFlags::NOFOLLOW);
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(in crate::declared) enum StorePurpose {
-    Key,
-    Discover,
-}
 
 impl StoreRevision {
     fn read(root: &Path, store: &Path, kind: Store) -> Result<Self, Unkeyable> {
@@ -55,13 +49,6 @@ impl StoreRevision {
             consulted: BTreeMap::new(),
         })
     }
-}
-
-pub(in super::super) struct StoreScan {
-    pub revision: StoreRevision,
-    pub links: BTreeMap<PathBuf, InputStamp>,
-    pub source_links: BTreeMap<PathBuf, PathBuf>,
-    pub interpreters: BTreeSet<PathBuf>,
 }
 
 pub(in super::super) fn inspect(

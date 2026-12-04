@@ -17,10 +17,20 @@ use fastgate_run::folder::Folder;
 use fastgate_run::guard::{GUARD_ENV, Guard};
 use fastgate_store::{Area, Home, ProjectId};
 use fastgate_workspace::config::Loaded;
+#[cfg(target_os = "linux")]
 mod disks;
+#[cfg(target_os = "linux")]
 mod gate;
+#[cfg(target_os = "linux")]
 mod machine;
+#[cfg(not(target_os = "linux"))]
+mod portable;
+#[cfg(not(target_os = "linux"))]
+use portable as machine;
+#[cfg(not(target_os = "linux"))]
+pub(super) use portable::gate_tests;
 pub(crate) mod per_file;
+#[cfg(target_os = "linux")]
 pub(super) use gate::{gate_request, gate_tests};
 pub(crate) mod ordinary_cache;
 pub(crate) mod session_environment;
@@ -259,6 +269,7 @@ fn verify_worker_selection(
     Ok(())
 }
 
+#[cfg(target_os = "linux")]
 fn verify_worker_recipe(
     worker: Option<&crate::frame::WorkerPlan>,
     job: Option<&crate::frame::worker::TargetJob>,
@@ -325,6 +336,7 @@ fn execute(ctx: &Ctx, m: &ArgMatches, (guard, loaded): &Prepared) -> Result<Outc
         .then(|| super::cache::run_activity(home, &project))
         .transpose()?;
     let commit = head_of(&loaded.root);
+    #[cfg(target_os = "linux")]
     let machine = if nothing.is_none() {
         let (mut queue, warnings) = super::queue::open_for(home)?;
         match queue.enclosing_for_run(ctx.run_worker.is_some())? {
@@ -382,6 +394,21 @@ fn execute(ctx: &Ctx, m: &ArgMatches, (guard, loaded): &Prepared) -> Result<Outc
     } else {
         None
     };
+    #[cfg(not(target_os = "linux"))]
+    let machine = if nothing.is_none() {
+        if let Some(worker) = &ctx.run_worker {
+            if !matches!(worker, crate::frame::WorkerPlan::Run { .. }) {
+                return Err(machine::unleased());
+            }
+            let lease = machine::verify(home, loaded, &project, &picked)?;
+            run_id = lease.run().to_string();
+            Some(machine::Reserved::new(&lease))
+        } else {
+            return machine::launch(ctx, home, &project, loaded, &picked, &run_id);
+        }
+    } else {
+        None
+    };
     let run_dir = report_directory(home, &project, &run_id, target_job)?;
     let mut diags = loaded.warnings.clone();
     diags.extend(home.warnings().iter().cloned());
@@ -393,7 +420,11 @@ fn execute(ctx: &Ctx, m: &ArgMatches, (guard, loaded): &Prepared) -> Result<Outc
             (runview::early(&picked, why, &mut diags), None)
         }
         (None, Some(machine)) => {
+            #[cfg(target_os = "linux")]
             let scratch = Scratch::start(home.root(), &run_id, &mut scratch_warnings)?;
+            #[cfg(not(target_os = "linux"))]
+            let scratch = super::portable::scratch(home, &run_id, &mut scratch_warnings)?;
+            #[cfg(target_os = "linux")]
             machine.register_scratch(scratch.path())?;
             let run = Started {
                 loaded,
@@ -644,6 +675,7 @@ fn targets(
                 diags.push(warn(d));
                 Default::default()
             });
+    #[cfg(target_os = "linux")]
     let cache = if run.machine.borrows_enclosing_grant() {
         Err("checkout builds preserve memory in the enclosing grant".to_owned())
     } else if matches!(guard, Guard::Required)
@@ -656,6 +688,7 @@ fn targets(
     } else {
         Err("this run has no guarded native Cargo target".to_owned())
     };
+    #[cfg(target_os = "linux")]
     let close = || {
         let job = run.job.expect("only an assigned job fences the invocation");
         run.machine.close_after_case_failure(&job.invocation)
@@ -682,19 +715,26 @@ fn targets(
                 .cache_dir(fastgate_store::CacheShare::Go, run.project)
                 .map(|(path, _)| path)
         },
+        #[cfg(target_os = "linux")]
         build_cache: cache
             .as_ref()
             .map(fastgate_queue::builds::Cache::directory)
             .map_err(String::as_str),
+        #[cfg(not(target_os = "linux"))]
+        build_cache: Err("RAM Cargo placement requires a Linux allocation"),
         threads: u32::MAX,
         queue_job: run.job.is_some(),
         guard,
         fail_fast: run.fail_fast,
+        #[cfg(target_os = "linux")]
         close_on_failure: run
             .job
             .map(|_| &close as &dyn Fn() -> fastgate_diag::Result<()>),
+        #[cfg(not(target_os = "linux"))]
+        close_on_failure: None,
     };
     let report = session::run(&req, &mut |e| progress.event(e))?;
+    #[cfg(target_os = "linux")]
     if report.exit() == 0
         && report
             .targets
@@ -721,6 +761,7 @@ fn targets(
     Ok((report, timing))
 }
 
+#[cfg(target_os = "linux")]
 fn targets_use_cargo(config: &fastgate_workspace::config::Config, names: &[String]) -> bool {
     names
         .iter()
@@ -854,7 +895,7 @@ mod run_dir_tests {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, target_os = "linux"))]
 mod disk_paths_tests {
     use super::*;
 
