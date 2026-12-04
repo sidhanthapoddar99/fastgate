@@ -57,6 +57,23 @@ impl Queue {
         &self,
         req: &mut Request,
     ) -> fastgate_diag::Result<Option<Diagnostic>> {
+        let suite_waits_alone = req.class == Class::Suite;
+        self.fit_memory(req, suite_waits_alone)
+    }
+
+    /// Fit the default cap and retain the request's sharing policy.
+    pub fn fit_shared_default_memory(
+        &self,
+        req: &mut Request,
+    ) -> fastgate_diag::Result<Option<Diagnostic>> {
+        self.fit_memory(req, false)
+    }
+
+    fn fit_memory(
+        &self,
+        req: &mut Request,
+        wait_alone: bool,
+    ) -> fastgate_diag::Result<Option<Diagnostic>> {
         if self.parent.is_some() {
             // A delegated request must fit the authority of its enclosing grant.
             return Ok(None);
@@ -75,7 +92,7 @@ impl Queue {
         if req.ask.memory <= maximum {
             return Ok(None);
         }
-        let alone = req.ask.alone || req.class == Class::Suite;
+        let alone = req.ask.alone || wait_alone;
         let admission = if alone {
             "waits to run alone"
         } else {

@@ -29,7 +29,7 @@ pub(in crate::commands) fn gate_request(
     if let Some(memory) = cap.memory {
         request.ask.memory = request.ask.memory.min(memory);
     }
-    warnings.extend(queue.fit_default_memory(&mut request)?);
+    warnings.extend(queue.fit_shared_default_memory(&mut request)?);
     Ok(request)
 }
 
@@ -217,5 +217,6 @@ mod tests {
             warnings[0].code.id,
             fastgate_diag::codes::queue::ESTIMATE_ABOVE.id
         );
+        assert!(warnings[0].cause.contains("may run beside other work"));
     }
 }

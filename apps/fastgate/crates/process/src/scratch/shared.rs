@@ -39,7 +39,11 @@ impl Scratch {
         let file = lock_file(&root.join(LOCK)).map_err(cannot)?;
         verify(&file).map_err(cannot)?;
         let lock =
-            super::lock::ScratchLock::take(file, super::lock::LockWait::Try).map_err(cannot)?;
+            super::lock::ScratchLock::take(file, super::lock::LockWait::Try).map_err(|why| {
+                cannot(io::Error::other(format!(
+                    "shared step outputs could not be locked: {why}"
+                )))
+            })?;
         Owner::read(&root)
             .and_then(|owner| owner.transfer(&root, run))
             .map_err(cannot)?;

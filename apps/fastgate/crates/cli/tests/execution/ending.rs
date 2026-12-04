@@ -209,7 +209,7 @@ fn a_leftover_in_fastgates_own_group_is_never_clean_for_a_target() {
 }
 
 #[test]
-fn a_prepare_is_never_clean_when_namespace_teardown_kills_a_descendant() {
+fn a_prepare_fails_when_retirement_kills_a_descendant() {
     let s = Sample::new();
     std::fs::write(
         s.dir.path().join("fastgate.toml"),
@@ -228,7 +228,10 @@ command = ["touch", "consumer-started"]
     assert_eq!(code(&out), 3, "{doc}");
     let log = std::fs::read_to_string(doc["steps"][0]["log"].as_str().unwrap()).unwrap();
     assert!(log.contains("child-started"), "{log}");
-    assert!(log.contains("left descendants running"), "{log}");
+    assert!(
+        log.contains("FG6027") && log.contains("were killed"),
+        "{log}"
+    );
     assert_eq!(doc["steps"][0]["passed"], false, "{doc}");
     assert!(!s.dir.path().join("consumer-started").exists());
 }
