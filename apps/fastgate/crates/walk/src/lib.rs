@@ -16,6 +16,7 @@
 mod credit;
 mod enrol;
 mod live;
+mod producer_exec;
 mod questions;
 mod refusal;
 mod roots;
@@ -25,6 +26,7 @@ mod witness;
 
 pub use credit::{Credit, RunCredit, RunStart};
 pub use enrol::{Enrolment, HostBefore, enrol, enrol_reads};
+pub use producer_exec::ProducedImage;
 pub use refusal::Refusal;
 pub use roots::{Certified, Roots};
 pub use scratch::{ArtifactProof, CargoScratch};
@@ -53,6 +55,32 @@ pub fn walk_with_scratch(
     certified: Certified,
     cargo: Option<CargoScratch<'_>>,
 ) -> Result<Walked, Refusal> {
+    walk_questions(logs, roots, certified, cargo, None)
+}
+
+/// Walk a case whose authenticated payload exec belongs to this run's exact producer.
+/// All subprocess events other than that exec, including opens of the same path, stay ordinary.
+pub fn walk_rust_case(
+    log: &QuestionLog,
+    roots: &Roots,
+    image: &ProducedImage,
+) -> Result<Walked, Refusal> {
+    walk_questions(
+        std::slice::from_ref(log),
+        roots,
+        Certified::default(),
+        None,
+        Some(image.binding(log)?),
+    )
+}
+
+fn walk_questions(
+    logs: &[QuestionLog],
+    roots: &Roots,
+    certified: Certified,
+    cargo: Option<CargoScratch<'_>>,
+    payload: Option<producer_exec::BoundExec<'_>>,
+) -> Result<Walked, Refusal> {
     let walk_entry = Moment::now().map_err(Refusal::WalkClock)?;
     let mut live = Live::new()?;
     let mut collect = Collect::new(roots);
@@ -74,6 +102,7 @@ pub fn walk_with_scratch(
             certified,
             cargo.is_some(),
             logs.len() == 1,
+            payload,
         )?;
     }
     scratch::expand(&mut live, &mut collect, cargo)?;

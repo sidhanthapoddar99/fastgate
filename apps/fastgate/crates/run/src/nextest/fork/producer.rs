@@ -7,6 +7,7 @@ use super::{native, wire};
 use crate::folder::Folder;
 use fastgate_observe::ordinary::InputStamp;
 use fastgate_observe::{QuestionLog, Trace};
+use fastgate_process::deadline::MonotonicDeadline;
 use fastgate_process::process::capture::{ByteBudget, MAX_OUTPUT, Session};
 use nextest_runner::{ReportUuid, metadata::TestListSummary};
 use proof::{Generation, Roots, Witness};
@@ -24,6 +25,7 @@ const READY: &str = "inventory.json";
 #[serde(deny_unknown_fields)]
 struct Claim {
     generation: Generation,
+    deadline: MonotonicDeadline,
     run_id: String,
     toolchain: cargo::Toolchain,
     workspace: PathBuf,
@@ -58,19 +60,35 @@ impl Product {
     pub(super) fn stamps(&self) -> Vec<InputStamp> {
         self.executables.values().map(Witness::stamp).collect()
     }
+
+    pub(super) fn private_output<'a>(&self, path: &'a Path) -> Option<(u8, &'a Path)> {
+        path.strip_prefix(self.roots.target())
+            .map(|relative| (0, relative))
+            .or_else(|_| {
+                path.strip_prefix(self.roots.build())
+                    .map(|relative| (1, relative))
+            })
+            .ok()
+    }
 }
 
 /// Run the one producer under the scheduler's already admitted target scope.
 pub(super) fn record(
     folder: &Folder,
-    root: &Path,
+    recording: &wire::RecordCases,
     cwd: &Path,
     run_id: ReportUuid,
     until: Instant,
 ) -> Result<Product, String> {
+    let root = &recording.root;
+    recording
+        .directory
+        .verify(root)
+        .map_err(|why| why.to_string())?;
+    let disk = recording.directory.reopen(root)?;
+    let generation = Generation::claim(&disk)?;
+    let roots = generation.open(&disk)?;
     let scratch = folder.claim_child("rust-producer")?;
-    let generation = Generation::claim(&scratch)?;
-    let roots = generation.open(&scratch)?;
     let toolchain = cargo::Toolchain::select(cwd, until)?;
     let request: wire::Request = wire::read(folder, wire::REQUEST)?;
     let workspace = request
@@ -81,22 +99,22 @@ pub(super) fn record(
     }
     let claim = Claim {
         generation,
+        deadline: recording.deadline,
         run_id: run_id.to_string(),
         toolchain,
         workspace,
     };
     wire::write(&scratch, CLAIM, &claim)?;
-    let start = launch(folder, &scratch, root, cwd, &claim, until)?;
+    let start = launch(folder, &scratch, root, cwd, &claim, &roots)?;
     let prepared: Prepared = wire::read(&scratch, READY)?;
     let observed = start.questions.filter(|log| claim.toolchain.observed(log));
     let executables = validate(&roots, &prepared, observed.as_ref());
-    let questions = match executables.is_empty() {
-        true => None,
-        false => observed,
-    };
+    if executables.is_empty() || observed.is_none() {
+        return Err("the fresh Cargo build did not produce a complete executable proof".into());
+    }
     Ok(Product {
         prepared,
-        questions,
+        questions: observed,
         started_unix_ns: start.unix_ns,
         roots,
         executables,
@@ -114,8 +132,12 @@ fn launch(
     root: &Path,
     cwd: &Path,
     claim: &Claim,
-    until: Instant,
+    roots: &Roots,
 ) -> Result<RecordedStart, String> {
+    let until = claim
+        .deadline
+        .instant()
+        .ok_or("invalid Rust producer deadline")?;
     let exe = std::env::current_exe().map_err(|why| why.to_string())?;
     let mut command = Command::new(exe);
     command.arg(COMMAND).arg(folder.path()).current_dir(cwd);
@@ -126,19 +148,18 @@ fn launch(
         .canonicalize()
         .map_err(|why| why.to_string())?;
     let session = Session::in_lease_tree(|_| Ok(())).map_err(|why| format!("{why:?}"))?;
-    let cargo = cargo::bookkeeping(&cwd, claim.toolchain.cargo()).map(|bookkeeping| {
-        bookkeeping.with_filesystem_paths(
-            Some(&claim.workspace),
-            &[scratch.join("cargo-target"), scratch.join("cargo-build")],
-        )
-    });
+    let outputs = [roots.target().to_owned(), roots.build().to_owned()];
+    let cargo = cargo::bookkeeping(&cwd, claim.toolchain.cargo())
+        .map(|bookkeeping| bookkeeping.with_filesystem_paths(Some(&claim.workspace), &outputs));
     let mut trace = None;
     let mut unix_ns = 0;
     let mut recorder = |closed| {
         let recording = Trace::narrow_with_cargo(
             root.clone(),
             cwd.clone(),
-            vec![scratch.clone()],
+            std::iter::once(scratch.clone())
+                .chain(outputs.iter().cloned())
+                .collect(),
             cargo.clone(),
             closed,
         )
@@ -184,17 +205,26 @@ fn launch(
 pub(super) fn dispatch(path: &Path) -> Result<i32, String> {
     let folder = Folder::open_private(path)?;
     let request: wire::Request = wire::read(&folder, wire::REQUEST)?;
-    let root = request
+    let recording = request
         .case_recording
-        .as_deref()
+        .as_ref()
         .ok_or("Rust producer recording is disabled")?;
-    let until = request
+    let target_deadline = request
         .deadline
         .instant()
         .ok_or("invalid Rust producer deadline")?;
     let scratch = Folder::open_private(&folder.path().join("rust-producer"))?;
     let claim: Claim = wire::read(&scratch, CLAIM)?;
-    let roots = claim.generation.open(&scratch)?;
+    let until = claim
+        .deadline
+        .instant()
+        .filter(|deadline| {
+            *deadline <= target_deadline && claim.deadline.stamp() == recording.deadline.stamp()
+        })
+        .ok_or("invalid Rust producer recorder deadline")?;
+    let root = &recording.root;
+    let disk = recording.directory.reopen(root)?;
+    let roots = claim.generation.open(&disk)?;
     if !roots.pristine() {
         return Err("the Rust producer did not start from empty Cargo directories".into());
     }

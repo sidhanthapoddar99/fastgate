@@ -84,13 +84,16 @@ fn settle(
     mut bootstrap: Option<case::Bootstrap>,
 ) -> Parsed {
     let read = consume(&mut source, &mut parsed, |parsed, text, total| {
-        if let Some(pending) = &mut bootstrap {
-            if !pending.observe(text)? {
-                return Some(());
-            }
-            bootstrap = None;
+        let Some(pending) = &mut bootstrap else {
+            return parsed.line(text, total, root);
+        };
+        if !pending.observe(text)? {
+            return Some(());
         }
-        parsed.line(text, total, root)
+        parsed.line(text, total, root)?;
+        parsed.questions.as_mut()?.mark_case_payload(total as u64)?;
+        bootstrap = None;
+        Some(())
     });
     let read_failed = read.is_err();
     if read_failed

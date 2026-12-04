@@ -342,20 +342,21 @@ fn verify_worker_recipe(
     loaded: &Loaded,
     limits: &fastgate_queue::model::Limits,
     lease: &fastgate_queue::Lease,
-) -> Result<(), Failure> {
+) -> Result<bool, Failure> {
     if let Some(job) = job {
         let input = job.input().map_err(machine::output_fault)?;
         lease.verify_job_worker(&job.registration, &job.invocation, &input)?;
-        crate::frame::worker::Recipe::new(loaded, limits)
+        return crate::frame::worker::Recipe::new(loaded, limits)
             .verify_report()
             .map_err(|_| {
                 Diagnostic::error(
                     &code::CANNOT_START,
                     "the job could not verify the coordinator's execution recipe",
                 )
-            })?;
+            })
+            .map_err(Into::into);
     }
-    Ok(())
+    Ok(false)
 }
 
 fn execute(
@@ -427,6 +428,7 @@ fn execute(
         start_activity(home, &run_id)?;
     }
     let mut entered_staging = None;
+    let mut subset_authorized = false;
     let machine = if nothing.is_none() {
         let (mut queue, warnings, enclosing) = storage.queue(ctx.run_worker.is_some())?;
         match enclosing {
@@ -434,7 +436,8 @@ fn execute(
                 return Err(machine::fault("a prepare audit needs its own queue job"));
             }
             Some(lease) => {
-                verify_worker_recipe(target_job, loaded, &queue.limits, &lease)?;
+                subset_authorized =
+                    verify_worker_recipe(target_job, loaded, &queue.limits, &lease)?;
                 entered_staging = target_job
                     .and_then(|job| job.staging.as_ref())
                     .map(|staging| staging.enter(&lease))
@@ -543,10 +546,10 @@ fn execute(
     diags.extend(home.warnings().iter().cloned());
     let mut scratch_warnings = Vec::new();
     use fastgate_run::folder::Scratch;
-    let (report, timing) = match (nothing, machine.as_ref()) {
+    let (mut report, timing, proof_scratch) = match (nothing, machine.as_ref()) {
         (Some(why), _) => {
             Scratch::sweep_only(home.root(), &mut scratch_warnings);
-            (runview::early(&picked, why, &mut diags), None)
+            (runview::early(&picked, why, &mut diags), None, None)
         }
         (None, Some(machine)) => {
             let scratch = Scratch::start(home.root(), &run_id, &mut scratch_warnings)?;
@@ -561,20 +564,24 @@ fn execute(
                 scratch: &scratch,
                 machine,
                 job: target_job,
+                subset_authorized,
                 staging,
                 fail_fast,
+                landing: ctx.landing,
                 audit: audit && !prepare_audit,
                 commit: commit.as_deref(),
             };
             let mut progress = Progress::new(ctx, &run_id, &rerun);
-            targets(
+            let (report, timing) = targets(
                 &run,
                 &picked,
                 filter.as_ref(),
                 guard,
                 &mut progress,
                 &mut diags,
-            )?
+            )?;
+            let proof = handoff_case_scratch(scratch, target_job, &report);
+            (report, timing, proof)
         }
         (None, None) => return Err(machine::unleased()),
     };
@@ -624,7 +631,14 @@ fn execute(
         .field("root", &loaded.root)
         .diagnostics(diags)
         .exit(worst(&report));
-    let outcome = worker_evidence(outcome, target_job, &report, producer_started);
+    let outcome = worker_evidence(
+        outcome,
+        target_job,
+        &mut report,
+        &run_id,
+        producer_started,
+        proof_scratch,
+    );
     Ok(with_timings(
         ctx,
         home,
@@ -791,11 +805,28 @@ fn stream_log(
     })
 }
 
+fn handoff_case_scratch(
+    scratch: fastgate_run::folder::Scratch,
+    job: Option<&crate::frame::TargetJob>,
+    report: &Report,
+) -> Option<fastgate_run::folder::ScratchIdentity> {
+    if job.is_some_and(|job| job.record_rust_cases)
+        && report.exit() == 0
+        && matches!(report.targets.as_slice(), [target] if target.rust_cases.is_some())
+    {
+        scratch.handoff().ok()
+    } else {
+        None
+    }
+}
+
 fn worker_evidence(
     mut outcome: Outcome,
     target_job: Option<&crate::frame::TargetJob>,
-    report: &Report,
+    report: &mut Report,
+    run_id: &str,
     producer_started: Option<std::time::SystemTime>,
+    proof_scratch: Option<fastgate_run::folder::ScratchIdentity>,
 ) -> Outcome {
     if let Some(started) = producer_started {
         outcome = outcome.field("producer_started", started);
@@ -803,36 +834,71 @@ fn worker_evidence(
             outcome = outcome.field("prepare_failure", why);
         }
     }
-    if let Some(job) = target_job
-        && let [target] = report.targets.as_slice()
-    {
+    let Some(job) = target_job else {
+        return outcome;
+    };
+    let exit = report.exit();
+    let cases = if job.part.is_some() {
+        record::case_rows(report)
+    } else {
+        Vec::new()
+    };
+    if let [target] = report.targets.as_mut_slice() {
         let reason = match target.parts.as_slice() {
             [session::PartReport::Result { reason, .. }] => *reason,
             _ => None,
         };
-        if job.record_tree
-            && let [recorded] = target.observations.as_slice()
-        {
-            outcome = outcome.job_tree(crate::frame::worker::TreeEvidence {
-                identity: recorded.identity().clone(),
-                logs: recorded
-                    .questions()
-                    .map(<[_]>::to_vec)
-                    .map_err(ordinary_cache::observation_fault),
+        outcome = worker_recordings(outcome, job, target, run_id, proof_scratch);
+        let (applied_subset, subset_cases) =
+            target.subset.take().map_or((None, Vec::new()), |subset| {
+                (Some(subset.applied), subset.cases)
             });
-        }
         outcome = outcome.job_evidence(crate::frame::worker::JobEvidence {
             reason,
             filter_missed: target.filter_missed,
-            cache: job
-                .record_result
-                .then(|| ordinary_evidence(target, report.exit())),
+            cache: job.record_result.then(|| ordinary_evidence(target, exit)),
             artifacts: target.artifacts.clone(),
-            cases: if job.part.is_some() {
-                record::case_rows(report)
-            } else {
-                Vec::new()
+            cases,
+            applied_subset,
+            subset_cases,
+        });
+    }
+    outcome
+}
+
+fn worker_recordings(
+    mut outcome: Outcome,
+    job: &crate::frame::TargetJob,
+    target: &mut session::TargetReport,
+    run_id: &str,
+    proof_scratch: Option<fastgate_run::folder::ScratchIdentity>,
+) -> Outcome {
+    use crate::frame::worker::{RustTreeEvidence, TreeEvidence};
+    if job.record_tree
+        && let [recorded] = target.observations.as_slice()
+    {
+        outcome = outcome.job_tree(TreeEvidence {
+            identity: recorded.identity().clone(),
+            logs: recorded
+                .questions()
+                .map(<[_]>::to_vec)
+                .map_err(ordinary_cache::observation_fault),
+        });
+    }
+    if let Some(scratch) = proof_scratch
+        && let Some(recorded) = target.rust_cases.take()
+    {
+        outcome = outcome.job_rust_cases(RustTreeEvidence {
+            identity: fastgate_observe::RunIdentity {
+                run_id: run_id.to_owned(),
+                target: job.target.clone(),
+                lane: RustTreeEvidence::LANE.into(),
             },
+            inventory: recorded.inventory,
+            evidence: recorded.evidence,
+            scratch,
+            retained: None,
+            retained_producer: Some(recorded.producer),
         });
     }
     outcome
@@ -903,8 +969,10 @@ struct Started<'a> {
     scratch: &'a fastgate_run::folder::Scratch,
     machine: &'a machine::Reserved,
     job: Option<&'a crate::frame::TargetJob>,
+    subset_authorized: bool,
     staging: Option<session::Staging<'a>>,
     fail_fast: bool,
+    landing: bool,
     audit: bool,
     commit: Option<&'a str>,
 }
@@ -945,7 +1013,14 @@ fn targets(
                 diags.push(warn(d));
                 Default::default()
             });
-    let observations = if run
+    let record_rust_cases = !run.landing
+        && !run.audit
+        && filter.is_none()
+        && matches!(guard, Guard::Required)
+        && run.job.is_some_and(|job| job.record_rust_cases);
+    let observations = if record_rust_cases {
+        None
+    } else if run
         .job
         .is_some_and(|job| job.record_result || job.record_tree)
     {
@@ -1008,6 +1083,11 @@ fn targets(
         cache_artifacts,
         checkout_builds,
         filter,
+        subset: run
+            .job
+            .filter(|_| run.subset_authorized)
+            .and_then(|job| job.subset.as_ref()),
+        record_rust_cases,
         priorities: &priorities,
         machine: run.machine,
         case_key: &|id| keys.as_ref().map(|keys| keys.for_case(id)),

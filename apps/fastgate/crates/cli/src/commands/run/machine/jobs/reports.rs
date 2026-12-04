@@ -21,12 +21,12 @@ pub(super) struct Packet {
 impl Packet {
     pub(super) fn read(
         report: File,
-        run: &RunId,
-        target: &str,
+        (run, target): (&RunId, &str),
         exit: u8,
         mut warnings: Vec<Diagnostic>,
         temp: Option<TempUsage>,
         cap_at_peak: Option<u64>,
+        root: Option<&Path>,
     ) -> Result<Self, Failure> {
         let (mut worker, packet_bytes) = emit::read_job_packet(report).map_err(output_fault)?;
         let doc = &mut worker.document;
@@ -55,6 +55,15 @@ impl Packet {
             return Err(fault(format!(
                 "the leaf cannot certify a pass for {target}"
             )));
+        }
+        worker.rust_cases = worker
+            .rust_cases
+            .take()
+            .filter(|_| expected && exit == 0)
+            .and_then(|recorded| recorded.bind_retired(root?, run.as_str(), target));
+        if !expected && let Some(evidence) = worker.evidence.as_mut() {
+            evidence.applied_subset = None;
+            evidence.subset_cases.clear();
         }
         warnings.extend(crate::runview::cap::note(doc, exit, cap_at_peak));
         let timing = match std::mem::take(&mut worker.timings) {
@@ -369,6 +378,7 @@ impl<'a> Reports<'a> {
                     text: String::new(),
                     evidence: None,
                     tree: None,
+                    rust_cases: None,
                     timings: Default::default(),
                 },
                 exit: 0,

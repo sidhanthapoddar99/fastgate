@@ -39,6 +39,8 @@ A JUnit command also needs its fresh report to prove zero retries before it can 
 
 Rust and Go tests run fresh with `tree = "on"` until their recorded builds can prove the link from source inputs to the exact test executable. Targets with shared preparation, parts, or a configured result-cache clock TTL also run fresh in this mode while their proofs are unavailable. CTL’s internal test-binary cache still uses the earlier store.
 
+Rust case reuse requires a complete inventory from the embedded nextest runner and a producer proof for each reused case's executable. The named mode assumes case verdicts are independent of scheduler slots, run and attempt IDs, runner-set thread counts, and Fastgate's verified case lease ID. The certificate preserves the provenance of those settings. Other environment values remain inputs. A sampled case that fails disables cutting for the target. A refused recording leaves the ordinary verdict in place.
+
 A gate can credit the selected native units and command tests from the tree before starting their workers. With the tree off, eligible tests use the earlier store. The supervisor runs the built-in check in process, starts the declared hook in its own grant if present, and writes no pass records. If a selected unit or test needs work, the gate uses its usual lanes.
 
 ## How fastgate knows a pass's inputs

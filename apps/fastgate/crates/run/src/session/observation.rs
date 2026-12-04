@@ -1,6 +1,9 @@
 //! Chooses the execution and environment that are allowed to produce input evidence.
 
 use super::{Request, target};
+use crate::CaseId;
+use crate::contract::{CaseSubset, RustCaseEvidence};
+use crate::verdict::CaseStatus;
 use fastgate_config::{Run, RunKind};
 use fastgate_observe::{Policy, Recorder, RunIdentity, Unkeyable, probe};
 use std::collections::BTreeMap;
@@ -23,10 +26,36 @@ pub(super) struct Watched {
     pub narrow: bool,
 }
 
+/// The full discovered inventory and closed case observations from the primary verdict.
+pub struct RustCaseRecordings {
+    pub inventory: Vec<CaseId>,
+    pub evidence: Box<RustCaseEvidence>,
+    pub producer: crate::folder::RustProducerLease,
+}
+
+/// Private results of the applied internal selection, before case IDs are masked.
+pub struct SubsetVerdict {
+    pub applied: CaseSubset,
+    pub cases: Vec<(CaseId, CaseStatus)>,
+}
+
+pub(super) fn rust_cases(req: &Request<'_>, target: &target::In<'_>) -> bool {
+    req.record_rust_cases
+        && req.queue_job
+        && req.staging.is_none()
+        && target.part.is_none()
+        && target.filter.is_none()
+        && target.run.wrap.is_empty()
+        && matches!(&target.run.kind, RunKind::Nextest(settings) if settings.embedded)
+}
+
 pub(super) fn target(
     req: &Request<'_>,
     t: &target::In<'_>,
 ) -> fastgate_diag::Result<Option<Watched>> {
+    if rust_cases(req, t) {
+        return Ok(None);
+    }
     let Some(plan) = req.observation else {
         return Ok(None);
     };

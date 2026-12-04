@@ -63,6 +63,7 @@ mod tests {
 
     const HELPER: &str = "1 execve(\"/fastgate\", [...], 0x123 /* 2 vars */) = 0\n";
     const PAYLOAD: &str = "1 execve(\"/repo/case\", [...], 0x123 /* 2 vars */) = 0\n";
+    const NEXT_EXEC: &str = "1 execve(\"/repo/other\", [...], 0x123 /* 2 vars */) = 0\n";
     const EXIT: &str = "1 +++ exited with 0 +++\n";
     const PIPES: &str = concat!(
         "1 recvmsg(5<UNIX-STREAM:[2->1]>, {msg_name=NULL, msg_namelen=0, msg_iov=[...], ",
@@ -70,18 +71,19 @@ mod tests {
         "cmsg_data=[...]}], msg_controllen=24, msg_flags=0}, MSG_CMSG_CLOEXEC) = 1\n"
     );
 
+    fn decode(parts: &[&str]) -> Result<crate::QuestionLog, Unkeyable> {
+        decode_case(
+            parts.concat().as_bytes(),
+            Path::new("/repo"),
+            PathBuf::from("/repo"),
+            PathBuf::from("/fastgate"),
+            PathBuf::from("/repo/case"),
+        )
+        .into_questions(Some(0))
+    }
+
     #[test]
     fn only_the_trusted_setup_can_receive_case_output_pipes() {
-        let decode = |parts: &[&str]| {
-            decode_case(
-                parts.concat().as_bytes(),
-                Path::new("/repo"),
-                PathBuf::from("/repo"),
-                PathBuf::from("/fastgate"),
-                PathBuf::from("/repo/case"),
-            )
-            .into_questions(Some(0))
-        };
         assert!(decode(&[HELPER, PIPES, PAYLOAD, EXIT]).is_ok());
         assert_eq!(
             decode(&[HELPER, PIPES, PAYLOAD, PIPES, EXIT]).unwrap_err(),
@@ -92,5 +94,17 @@ mod tests {
             decode(&[HELPER, foreign, PAYLOAD, EXIT]).unwrap_err(),
             Unkeyable::IncompleteTrace
         );
+    }
+
+    #[test]
+    fn case_payload_exec_survives_question_log_transport() {
+        let log = decode(&[HELPER, PIPES, PAYLOAD, NEXT_EXEC, EXIT]).unwrap();
+        let exec = log.recorded_payload_exec().expect("verified case exec");
+        assert_eq!(exec.path, Path::new("/repo/case"));
+        assert_eq!(log.questions().len(), 2);
+        assert_eq!(log.questions()[1].path, Path::new("/repo/other"));
+        let bytes = serde_json::to_vec(&log).unwrap();
+        let decoded: crate::QuestionLog = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(decoded.recorded_payload_exec(), Some(exec));
     }
 }

@@ -1,6 +1,6 @@
 //! Check the retired verdict, its exact trace, and the privacy of resolved names.
 
-use super::{Prepared, recipe::stable_facts};
+use super::recipe::{Prepared, stable_facts};
 use crate::commands::run::machine::jobs::{Driver, Recipe, cache::report, reports::Packet};
 use fastgate_config::RunKind;
 use fastgate_run::process::stable_temp::{Output, OutputKind, StableTemp};
@@ -49,12 +49,7 @@ pub(super) fn evidence_for(
     if !complete(packet) {
         return Err("the test did not complete the whole selection".into());
     }
-    if !driver
-        .work
-        .matches
-        .and_then(|args| crate::selection::load(args).ok())
-        .is_some_and(|loaded| Recipe::new(&loaded, &driver.queue.limits) == driver.recipe)
-    {
+    if !recipe_unchanged(driver) {
         return Err("the run settings changed during the command".into());
     }
     let evidence = evidence.ok_or("the target supplied no complete narrow recording")?;
@@ -83,6 +78,14 @@ pub(super) fn evidence_for(
         counts,
         facts: stable_facts(identity)?,
     })
+}
+
+pub(super) fn recipe_unchanged(driver: &Driver<'_, '_, '_>) -> bool {
+    driver
+        .work
+        .matches
+        .and_then(|args| crate::selection::load(args).ok())
+        .is_some_and(|loaded| Recipe::new(&loaded, &driver.queue.limits) == driver.recipe)
 }
 
 fn empty_scratch(

@@ -22,6 +22,7 @@ mod output;
 mod private_scratch;
 
 use crate::live::{Ending, Live, Spot, Step, Trail, errno_name};
+use crate::producer_exec::BoundExec;
 use crate::walked::{Collect, Present, Seen};
 use crate::{Certified, NO_KERNEL_NAME, Refusal};
 use changes::{Changes, Role};
@@ -41,6 +42,7 @@ pub(crate) struct Walker<'w, 'r> {
     go_cpu: exec::GoCpuProbes,
     cargo: Option<cargo::Outputs>,
     private_scratch: Option<&'w Path>,
+    payload: Option<BoundExec<'w>>,
     log: Option<&'w QuestionLog>,
 }
 
@@ -52,6 +54,7 @@ pub(crate) fn walk(
     certified: Certified,
     cargo: bool,
     capture_scratch_outputs: bool,
+    payload: Option<BoundExec<'_>>,
 ) -> Result<(), Refusal> {
     if log.root() != collect.roots().checkout() {
         let log = log.root().to_owned();
@@ -73,6 +76,7 @@ pub(crate) fn walk(
         go_cpu: exec::GoCpuProbes::of(log),
         cargo,
         private_scratch,
+        payload,
         log: Some(log),
     };
     if let Some(scratch) = Scratch::of(log) {
@@ -104,6 +108,7 @@ pub(crate) fn input(
         go_cpu: exec::GoCpuProbes::default(),
         cargo: None,
         private_scratch: None,
+        payload: None,
         log: None,
     };
     let trail = walker.live.resolve(path, LastLink::Follow)?;
@@ -128,6 +133,9 @@ impl Walker<'_, '_> {
         let names = changes::names(question);
         check_names(&names)?;
         let path = changes::spelled(question);
+        if let Some(payload) = self.payload.filter(|payload| payload.applies(question)) {
+            return self.produced_exec(question, &path, payload);
+        }
         if question.act == Act::FileSystem
             && let Some(Kernel::FileSystem { magic, flags }) = &question.kernel
         {
@@ -164,6 +172,31 @@ impl Walker<'_, '_> {
             Role::Writes => self.ask(question, true, direct),
             Role::Makes => self.folder_of(question),
             Role::Changes => Err(refuse_change(question, &names[0])),
+        }
+    }
+
+    fn produced_exec(
+        &mut self,
+        question: &Question,
+        path: &Path,
+        payload: BoundExec<'_>,
+    ) -> Result<(), Refusal> {
+        let trail = self.live.resolve(path, LastLink::Stop)?;
+        self.require_ordinary_trail(&trail)?;
+        let plain = trail
+            .steps
+            .iter()
+            .all(|step| !matches!(step, Step::Link { .. }));
+        match trail.end {
+            Ending::Found { spot, stamp } if plain && spot.path == path => {
+                payload.verify(stamp)?;
+                exec::interpreters(self, &spot, stamp)
+            }
+            _ => Err(Refusal::Unanswered {
+                order: question.order,
+                call: question.call,
+                path: path.to_owned(),
+            }),
         }
     }
 

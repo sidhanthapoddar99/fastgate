@@ -2,9 +2,10 @@
 //! durable decision that the next reader should see: a pass, a refusal, or a run with no record.
 
 mod complete;
+mod cut;
 
 use crate::candidates;
-use crate::seal::{self, SealState, SealedUnit};
+use crate::seal::{self, CutTargetDraft, SealState, SealedUnit, TargetRows};
 use fastgate_answer::{Lease, Memo};
 use fastgate_diag::{
     Diagnostic,
@@ -22,6 +23,7 @@ pub struct Writer<'s> {
     batch: Batch,
     ends: Vec<Pending<'s>>,
     seals: Vec<SealedUnit>,
+    cut_targets: TargetRows,
     refused: Vec<Digest>,
 }
 
@@ -106,6 +108,7 @@ impl<'s> Writer<'s> {
             batch: Batch::new(),
             ends: Vec::new(),
             seals: Vec::new(),
+            cut_targets: TargetRows::new(),
             refused: Vec::new(),
         }
     }
@@ -195,7 +198,69 @@ impl<'s> Writer<'s> {
         Ok(settlement.disposition)
     }
 
-    /// Makes one segment durable, ends the attempts, then updates the checkout's seal.
+    /// Queues a judged inventory for publication with its credited folds. The target's begun
+    /// attempt must have been pushed to this writer and retains its mark through the update.
+    pub fn record_cut_target(&mut self, target: CutTargetDraft) -> fastgate_diag::Result<()> {
+        target.check()?;
+        if !self
+            .ends
+            .iter()
+            .any(|attempt| attempt.weak() == &target.weak)
+        {
+            return Err(not_stored(
+                "the cut target has no settled attempt in this writer",
+            ));
+        }
+        if self.cut_targets.contains_key(&target.weak) {
+            return Err(not_stored(
+                "the cut target was recorded twice in the same writer",
+            ));
+        }
+        self.cut_targets.insert(target.weak, target);
+        Ok(())
+    }
+
+    /// Stage one Rust cohort's questions with the enclosing target's before-launch witness.
+    /// No cohort pass is exposed until the enclosing attempt and authenticated inventory settle.
+    pub fn credit_cut_unit(
+        &mut self,
+        target: &Attempt<'s>,
+        weak: Digest,
+        run: &Completed<'_>,
+        memo: &mut Memo,
+        lease: &dyn Lease,
+    ) -> fastgate_diag::Result<Option<crate::CutUnit>> {
+        if !std::ptr::eq(self.store, target.store)
+            || self.checkout != target.checkout
+            || !matches!(run.verdict, Verdict::Passed(_))
+        {
+            return Err(not_stored(
+                "the cut unit is outside the passing target attempt",
+            ));
+        }
+        let settlement = target.completed_for(weak, run, memo, lease)?;
+        let Some(shape) = settlement.shape else {
+            return Ok(None);
+        };
+        if let Some(pass) = settlement.pass {
+            let Some(seal) = pass.seal else {
+                return Ok(None);
+            };
+            let unit = crate::CutUnit {
+                weak: pass.record.weak,
+                shape: pass.record.shape,
+                key: pass.record.key,
+            };
+            self.batch.pass(pass.record, &shape, &pass.coverage)?;
+            self.seals.push(seal);
+            Ok(Some(unit))
+        } else {
+            self.batch.shape(target.pending.weak(), &shape)?;
+            Ok(None)
+        }
+    }
+
+    /// Makes the segment durable and publishes case columns while their pending marks are held.
     pub fn publish(self) -> fastgate_diag::Result<Option<Published>> {
         let borrowed = self.ends.iter().collect::<Vec<_>>();
         let written = self.store.publish(&self.batch, &borrowed)?;
@@ -206,11 +271,21 @@ impl<'s> Writer<'s> {
                     .quarantine(&weak, "the failed run's question tree could not be stored")?;
             }
         }
+        let ordinary = self.cut_targets.is_empty();
+        let mut seals = self.seals;
+        if written.is_some() && !ordinary {
+            seal::write(
+                self.store,
+                self.checkout,
+                std::mem::take(&mut seals),
+                self.cut_targets,
+            )?;
+        }
         for pending in self.ends {
             pending.end()?;
         }
-        if written.is_some() && !self.seals.is_empty() {
-            seal::write(self.store, self.checkout, self.seals)?;
+        if written.is_some() && ordinary && !seals.is_empty() {
+            seal::write(self.store, self.checkout, seals, TargetRows::new())?;
         }
         Ok(written)
     }
@@ -273,7 +348,7 @@ impl Settlement {
     }
 }
 
-fn not_stored(why: impl Display) -> Box<Diagnostic> {
+pub(crate) fn not_stored(why: impl Display) -> Box<Diagnostic> {
     Box::new(Diagnostic::error(
         &PASS_NOT_STORED,
         format!("the pass was not stored: {why}"),

@@ -2,11 +2,11 @@
 
 mod inventory;
 
-pub(super) use inventory::discover;
-use inventory::{Build, Setup, with_setup};
+use inventory::{Build, with_setup};
+pub(super) use inventory::{Setup, discover};
 
 use super::super::capacity;
-use super::{collector::Collector, producer, results, wire};
+use super::{collector::Collector, producer, results, subset, wire};
 use crate::{contract::CasePriority, folder::Folder};
 use fastgate_process::process::capture::{CaseGroups, MAX_OUTPUT, has_closed_case_descriptors};
 use nextest_runner::ReportUuid;
@@ -20,6 +20,7 @@ use nextest_runner::list::{HistoryOrder, TestExecuteContext, TestList};
 use nextest_runner::managed::Managed;
 use nextest_runner::runner::{TestRunner, TestRunnerBuilder};
 use nextest_runner::signal::SignalHandlerKind;
+use std::collections::BTreeMap;
 use std::path::Path;
 use std::process::ExitCode;
 use std::sync::Arc;
@@ -53,18 +54,20 @@ pub fn dispatch() -> Option<ExitCode> {
 
 fn launch(path: &Path) -> Result<i32, String> {
     let folder = Folder::open_private(path)?;
-    let mut request: wire::Request = wire::read(&folder, wire::REQUEST)?;
-    if request.case_recording.is_some() && !has_closed_case_descriptors() {
-        request.case_recording = None;
-        eprintln!("Rust case recording requires a closed inherited descriptor table");
-    }
+    let request: wire::Request = wire::read(&folder, wire::REQUEST)?;
     fastgate_process::process::tree::become_subreaper()?;
-    let mut reply = match CaseGroups::open() {
-        Ok(groups) => prepared(&folder, &request, groups)
-            .unwrap_or_else(|reason| wire::Reply::Unavailable { reason }),
-        Err(why) => wire::Reply::Incomplete {
-            reason: format!("the target scope cannot host separate case cgroups: {why}"),
-        },
+    let mut reply = if request.case_recording.is_some() && !has_closed_case_descriptors() {
+        wire::Reply::RecordingUnavailable {
+            reason: "Rust case recording requires a closed inherited descriptor table".into(),
+        }
+    } else {
+        match CaseGroups::open() {
+            Ok(groups) => prepared(&folder, &request, groups)
+                .unwrap_or_else(|reason| wire::Reply::Unavailable { reason }),
+            Err(why) => wire::Reply::Incomplete {
+                reason: format!("the target scope cannot host separate case cgroups: {why}"),
+            },
+        }
     };
     use fastgate_process::process::{Retire, retire, tree};
     if tree::no_children() != Ok(true) {
@@ -93,75 +96,122 @@ fn prepared(
         return Err("the native runner has no available capacity or time".into());
     }
     let run_id = force_or_new_run_id();
-    let product = request
-        .case_recording
-        .as_ref()
-        .and_then(|root| recorded(folder, root, run_id, deadline));
-    let metadata = match &product {
-        Some(product) => product.prepared.metadata.clone(),
-        None => {
-            String::from_utf8(request.cargo.metadata(deadline)?).map_err(|why| why.to_string())?
-        }
-    };
-    with_setup(folder, request, &metadata, run_id, |setup| {
-        execute(folder, request, groups, setup, product, deadline)
-    })
-}
-
-fn recorded(
-    folder: &Folder,
-    root: &Path,
-    run_id: ReportUuid,
-    until: Instant,
-) -> Option<Arc<producer::Product>> {
-    let cwd = std::env::current_dir().ok()?;
-    match producer::record(folder, root, &cwd, run_id, until) {
-        Ok(product) => Some(Arc::new(product)),
-        Err(why) => {
-            eprintln!("Rust producer evidence unavailable: {why}");
-            None
-        }
+    if let Some(recording) = &request.case_recording {
+        return match try_recorded(folder, request, groups, recording, run_id, deadline) {
+            Ok(executed) => executed,
+            Err(reason) => Ok(wire::Reply::RecordingUnavailable { reason }),
+        };
     }
+    PreparedRun::new(folder, request, groups, deadline)?.ordinary(run_id)
 }
 
-fn execute(
+/// The outer result stops at discovery. Once execution begins there is no retry.
+fn try_recorded(
     folder: &Folder,
     request: &wire::Request,
     groups: CaseGroups,
-    setup: Setup<'_>,
-    product: Option<Arc<producer::Product>>,
+    recording: &wire::RecordCases,
+    run_id: ReportUuid,
+    outer_deadline: Instant,
+) -> Result<Result<wire::Reply, String>, String> {
+    let cwd = std::env::current_dir().map_err(|why| why.to_string())?;
+    let until = recording
+        .deadline
+        .instant()
+        .filter(|deadline| *deadline < outer_deadline)
+        .ok_or("the Rust producer has no separate recording deadline")?;
+    let product = Arc::new(producer::record(folder, recording, &cwd, run_id, until)?);
+    let metadata = product.prepared.metadata.clone();
+    with_setup(folder, request, &metadata, run_id, |setup| {
+        let cases = Build::from_messages(&product.prepared.messages, &setup)?
+            .replay(&setup, &product.prepared.inventory)?;
+        let verdict_deadline = Instant::now()
+            .checked_add(recording.verdict_timeout)
+            .filter(|deadline| *deadline <= outer_deadline)
+            .ok_or("the separate Rust verdict window no longer fits")?;
+        let run = PreparedRun::new(folder, request, groups, verdict_deadline)?;
+        Ok(execute(&run, setup, cases, Some(product)))
+    })
+}
+
+struct PreparedRun<'a> {
+    folder: &'a Folder,
+    request: &'a wire::Request,
+    managed: Managed,
+    listing_width: usize,
     deadline: Instant,
+}
+
+impl<'a> PreparedRun<'a> {
+    fn new(
+        folder: &'a Folder,
+        request: &'a wire::Request,
+        groups: CaseGroups,
+        deadline: Instant,
+    ) -> Result<Self, String> {
+        let managed = Managed::new(
+            deadline,
+            request.case_cap,
+            MAX_OUTPUT,
+            std::env::var(fastgate_queue::LEASE_ENV).ok(),
+            groups,
+        );
+        let (managed, listing_width) = resizable(managed, request)?;
+        Ok(Self {
+            folder,
+            request,
+            managed,
+            listing_width,
+            deadline,
+        })
+    }
+
+    fn ordinary(&self, run_id: ReportUuid) -> Result<wire::Reply, String> {
+        let metadata = String::from_utf8(self.request.cargo.metadata(self.deadline)?)
+            .map_err(|why| why.to_string())?;
+        with_setup(self.folder, self.request, &metadata, run_id, |setup| {
+            let binaries = match self.request.cargo.binaries(self.deadline) {
+                Ok(binaries) => binaries,
+                Err(reply) => return Ok(reply),
+            };
+            let cases = Build::from_messages(binaries, &setup)?.list(
+                &setup,
+                self.listing_width,
+                &self.managed,
+            )?;
+            execute(self, setup, cases, None)
+        })
+    }
+}
+
+fn execute<'a>(
+    prepared: &PreparedRun<'_>,
+    setup: Setup<'a>,
+    mut cases: TestList<'a>,
+    product: Option<Arc<producer::Product>>,
 ) -> Result<wire::Reply, String> {
-    let managed = Managed::new(
+    let PreparedRun {
+        folder,
+        request,
+        listing_width,
         deadline,
-        request.case_cap,
-        MAX_OUTPUT,
-        std::env::var(fastgate_queue::LEASE_ENV).ok(),
-        groups,
-    );
-    let (managed, listing_width) = resizable(managed, request)?;
+        ..
+    } = *prepared;
+    let managed = prepared.managed.clone();
     let retained = product
         .is_none()
         .then_some(request.artifact_root.as_ref())
         .flatten();
-    let (mut cases, managed, collector) = if let Some(product) = product {
-        let cases = Build::from_messages(&product.prepared.messages, &setup)?
-            .replay(&setup, &product.prepared.inventory)?;
-        let root = request
-            .case_recording
-            .clone()
-            .ok_or("missing Rust producer root")?;
-        let (managed, collector) = Collector::attach(managed, root, product);
-        (cases, managed, collector)
-    } else {
-        let binaries = match request.cargo.binaries(deadline) {
-            Ok(binaries) => binaries,
-            Err(reply) => return Ok(reply),
+    let (managed, collector, cohorts) =
+        if let (Some(product), Some(recording)) = (&product, &request.case_recording) {
+            let root = recording.root.clone();
+            let cohorts = subset::cohort_digests(&root, &cases, product, deadline);
+            let (managed, collector) =
+                Collector::attach(managed, root, Arc::clone(product), cohorts.clone());
+            (managed, collector, cohorts)
+        } else {
+            (managed, None, BTreeMap::new())
         };
-        let cases =
-            Build::from_messages(binaries, &setup)?.list(&setup, listing_width, &managed)?;
-        (cases, managed, None)
-    };
     if let Some(root) = retained {
         let paths = cases
             .iter()
@@ -175,11 +225,21 @@ fn execute(
             let _ = wire::write(folder, wire::EXECUTABLES, &stamps);
         }
     }
-    let selected = cases
+    let mut selected: Vec<_> = cases
         .iter_tests()
         .filter(|test| test.test_info.filter_match.is_match())
         .map(|test| results::case_id(test.id()))
         .collect();
+    let subset = product.as_deref().and_then(|product| {
+        subset::approved(request, &setup, &cases, product, &selected, &cohorts)
+    });
+    if let Some(subset) = &subset {
+        selected.retain(|id| subset.runs(id));
+    } else if request.subset.is_some() {
+        eprintln!(
+            "Rust case selection was not proved for this producer; running the whole inventory"
+        );
+    }
     cases.restrict(|id| {
         let id = results::case_id(id);
         request
@@ -190,6 +250,7 @@ fn execute(
                 .around
                 .as_ref()
                 .is_none_or(|cases| cases.contains(&id))
+            && subset.as_ref().is_none_or(|plan| plan.runs(&id))
     });
     let history = case_order(folder);
     if request.capacity.is_some() {
@@ -205,14 +266,30 @@ fn execute(
     )?;
     // Reap orphans during execution, since a case can wait for a detached child to disappear.
     let _reaper = fastgate_process::process::reaper::Reaper::start()?;
-    Ok(results::run(
+    let reply = results::run(
         runner,
         setup.profile,
         managed,
         selected,
+        subset.as_ref(),
         setup.warning,
         collector.as_deref().map(|collector| (collector, folder)),
-    ))
+    );
+    if let (true, Some(plan), Some(product), Some(root)) = (
+        reply.exit() == 0,
+        subset.as_ref(),
+        product.as_deref(),
+        request
+            .case_recording
+            .as_ref()
+            .map(|recording| recording.root.as_path()),
+    ) && !subset::omissions_unchanged(plan, &cases, product, root, deadline)
+    {
+        return Ok(wire::Reply::Incomplete {
+            reason: "a Rust executable cohort changed while selected cases ran".into(),
+        });
+    }
+    Ok(reply)
 }
 
 fn resizable(managed: Managed, request: &wire::Request) -> Result<(Managed, usize), String> {

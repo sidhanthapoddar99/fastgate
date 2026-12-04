@@ -4,7 +4,9 @@
 //! counts. Generic over the runner, so every language takes the same path.
 
 use crate::case::{CaseId, CaseResult};
-use crate::contract::{Filter, Grain, Listing, ResultSink, RunCtx, RunEnd, Runner};
+use crate::contract::{
+    CaseSubset, Executed, Filter, Grain, Listing, ResultSink, RunCtx, RunEnd, Runner,
+};
 use crate::judge::evidence::{Evidence, Pressure};
 use crate::process::Launcher;
 use fastgate_diag::{Diagnostic, codes::run as code};
@@ -42,6 +44,9 @@ pub struct CaseEvent<'a> {
 pub struct Driven {
     pub evidence: Evidence,
     pub tool: Option<String>,
+    /// Which internal selection actually ran, if the runner accepted it.
+    pub applied_subset: Option<CaseSubset>,
+    pub rust_producer: Option<crate::folder::RustProducerLease>,
     /// The runner can run a chosen case.
     pub filterable: bool,
 }
@@ -51,6 +56,8 @@ pub struct Driven {
 struct Collect<'p> {
     target: String,
     results: Vec<CaseResult>,
+    applied_subset: Option<CaseSubset>,
+    rust_producer: Option<crate::folder::RustProducerLease>,
     progress: &'p mut dyn FnMut(Event<'_>),
     launcher: &'p Launcher,
     filterable: bool,
@@ -77,6 +84,14 @@ impl ResultSink for Collect<'_> {
         }));
         self.results.push(result);
     }
+
+    fn applied_subset(&mut self, subset: &CaseSubset) {
+        self.applied_subset = Some(subset.clone());
+    }
+
+    fn rust_producer(&mut self, lease: crate::folder::RustProducerLease) {
+        self.rust_producer = Some(lease);
+    }
 }
 
 /// Drives one target and gathers its evidence.
@@ -91,11 +106,14 @@ pub fn drive<R: Runner>(
     let mut sink = Collect {
         target: ctx.target.to_owned(),
         results: Vec::new(),
+        applied_subset: None,
+        rust_producer: None,
         progress,
         launcher: ctx.launcher,
         filterable: caps.filter,
     };
-    let executed = runner.execute(ctx, filter, phase, &mut sink);
+    let mut executed = runner.execute(ctx, filter, phase, &mut sink);
+    let applied_subset = checked_subset(ctx, filter, &mut executed, sink.applied_subset);
     let selection = selected(
         ctx.target,
         caps.grain,
@@ -120,8 +138,32 @@ pub fn drive<R: Runner>(
             pressure: Pressure::NotApplicable,
         },
         tool,
+        applied_subset,
+        rust_producer: sink.rust_producer,
         filterable: caps.filter,
     }
+}
+
+fn checked_subset(
+    ctx: &RunCtx<'_>,
+    filter: Option<&Filter>,
+    executed: &mut Executed,
+    subset: Option<CaseSubset>,
+) -> Option<CaseSubset> {
+    let subset = subset?;
+    let expected = filter.is_none() && ctx.subset.is_some_and(|plan| plan.permits(&subset));
+    let complete = !executed.end.as_ref().is_some_and(|end| end.exit == Some(0))
+        || matches!(&executed.inventory, Listing::Cases(cases) if subset.exactly_runs(cases));
+    if !expected || !complete {
+        executed.faults.push(Diagnostic::error(
+            &code::REPORT_DISAGREES,
+            format!(
+                "target `{}`: the runner's inventory disagrees with its internal case selection",
+                ctx.target
+            ),
+        ));
+    }
+    expected.then_some(subset)
 }
 
 /// A runner that lists only the whole command learns its cases from its report, so every case in

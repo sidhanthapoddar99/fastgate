@@ -71,7 +71,7 @@ impl Planned {
             .all(|(_, plan)| matches!(plan, cache::Plan::Hit(_)));
         for (id, plan) in group {
             let (_, draft) = drafts.get_mut(&id).expect("a selected target draft");
-            let pending = match plan {
+            let mut pending = match plan {
                 cache::Plan::Run(pending) => pending,
                 cache::Plan::Hit(hit) if all_hit => {
                     draft.plan.logs = logs;
@@ -85,10 +85,8 @@ impl Planned {
                 }
                 cache::Plan::Hit(hit) => hit.run_with_parts(),
             };
-            draft.plan.record_result = pending.traces();
-            draft.plan.record_tree = pending.records_tree();
-            draft.plan.tree_sample = pending.tree_sample();
-            draft.plan.cache_artifacts = pending.collects_artifacts();
+            pending.configure(&mut draft.plan);
+            draft.rust_cut = pending.take_cut();
             self.pending.insert(id, pending);
         }
         Ok(())

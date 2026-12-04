@@ -259,6 +259,9 @@ fn capture(
         .args(rest)
         .env_remove("RUSTDOC")
         .env_remove("RUSTC_BOOTSTRAP");
+    if producer.is_some() {
+        command.env("CARGO_INCREMENTAL", "0");
+    }
     let output = capture_case(
         command,
         deadline,

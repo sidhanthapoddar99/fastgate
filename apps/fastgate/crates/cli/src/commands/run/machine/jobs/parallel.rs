@@ -448,6 +448,8 @@ impl Driver<'_, '_, '_> {
                 logs: LogDirectory::Private,
                 record_result: false,
                 record_tree: false,
+                record_rust_cases: false,
+                subset: None,
                 tree_sample: None,
                 cache_artifacts: false,
             };
@@ -726,7 +728,7 @@ impl Driver<'_, '_, '_> {
                 });
         }
         self.cancel_tree_if_proved(&leaf);
-        leaf.settled(self.ctx)
+        leaf.settled(self)
     }
 
     fn settle_grant(&self, batch: &mut Batch, id: JobId, result: Settled) -> Result<(), Failure> {
@@ -974,7 +976,7 @@ impl Batch {
 }
 
 impl Leaf {
-    fn settled(self, ctx: &crate::frame::spec::Ctx<'_>) -> Result<Settled, Failure> {
+    fn settled(self, driver: &Driver<'_, '_, '_>) -> Result<Settled, Failure> {
         let receipt = self.retired.finished();
         let result = match &receipt.ended {
             Ended::Exited(status) if receipt.left == 0 => {
@@ -982,15 +984,16 @@ impl Leaf {
                     .code()
                     .and_then(|code| u8::try_from(code).ok())
                     .ok_or_else(|| fault("unreadable worker exit"));
+                let mut retry = None;
                 let packet = exit.and_then(|exit| {
-                    let packet = reports::Packet::read(
+                    let mut packet = reports::Packet::read(
                         self.report,
-                        &self.run,
-                        &self.target,
+                        (&self.run, &self.target),
                         exit,
                         self.warnings,
                         receipt.temp.clone(),
                         receipt.cap_at_peak,
+                        Some(&driver.work.loaded.root),
                     )?;
                     let rows = packet.worker.document["targets"][0]["parts"].as_array();
                     let expected = match &self.part {
@@ -1008,8 +1011,28 @@ impl Leaf {
                     if !expected || evidence.is_none() {
                         return Err(fault("the worker did not report its exact leaf"));
                     }
+                    retry = super::cut::reconcile(
+                        driver,
+                        &self.run,
+                        self.rust_cut.as_ref(),
+                        &mut packet,
+                    )?;
                     Ok(packet)
                 });
+                if let Some(why) = retry {
+                    return match driver.retry_rust_full(
+                        &self.run,
+                        self.retired,
+                        &self.target,
+                        self.logs,
+                        why,
+                    )? {
+                        super::LeafOutcome::Report(packet) => Ok(Settled::Judged(Box::new(packet))),
+                        super::LeafOutcome::Abort(_) => {
+                            Err(fault("the whole Rust retry had no judged target"))
+                        }
+                    };
+                }
                 let measured = fastgate_queue::history::MeasuredRun::exited(receipt);
                 let sample = fastgate_status::insights::MemorySample::from_finished(
                     self.part.as_deref().unwrap_or(&self.target),
@@ -1022,7 +1045,7 @@ impl Leaf {
                 if let Some((timing, _)) = &mut packet.timing {
                     timing.memory = sample;
                 }
-                packet.observe(ctx);
+                packet.observe(driver.ctx);
                 super::record_verified(self.history, self.whole_command, measured, &job, &packet);
                 return Ok(Settled::Judged(Box::new(packet)));
             }

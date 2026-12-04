@@ -61,15 +61,30 @@ pub(super) struct Pending {
     record: Option<Recording>,
     tree: Option<String>,
     tree_sample: Option<[u8; 32]>,
+    rust_cases: bool,
+    rust_cut: Option<tree::Authorization>,
 }
 
 impl Pending {
+    pub(super) fn configure(&self, job: &mut TargetJob) {
+        job.record_result = self.traces();
+        job.record_tree = self.records_tree();
+        job.tree_sample = self.tree_sample();
+        job.cache_artifacts = self.collects_artifacts();
+        job.record_rust_cases = self.rust_cases;
+        job.subset = self.rust_cut.as_ref().map(|plan| plan.subset.clone());
+    }
+
+    pub(super) fn take_cut(&mut self) -> Option<tree::Authorization> {
+        self.rust_cut.take()
+    }
+
     pub(super) fn tree_sample(&self) -> Option<[u8; 32]> {
         self.tree_sample
     }
 
     pub(super) fn records_tree(&self) -> bool {
-        self.tree.is_some()
+        self.tree.is_some() && !self.rust_cases
     }
 
     pub(super) fn traces(&self) -> bool {

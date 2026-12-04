@@ -113,6 +113,10 @@ impl Attempt<'_> {
     pub(crate) fn belongs_to(&self, store: &Store) -> bool {
         std::ptr::eq(self.store, store)
     }
+
+    pub(super) fn belongs_to_generation(&self, identity: (u64, u64), generation: u64) -> bool {
+        self.store.live.identity == identity && self.store.generation() == generation
+    }
 }
 
 impl Attempts {
@@ -131,6 +135,15 @@ impl Attempts {
     /// Whether the listing contains only well-formed pairs of begin and end marks.
     pub fn is_resolved(&self) -> bool {
         !self.malformed && self.begun == self.ended
+    }
+
+    /// Only an exact, well-formed beginning without its end can be exempted by its owner.
+    pub(super) fn resolved_except(&self, id: &str) -> bool {
+        !self.malformed
+            && self.begun.contains(id)
+            && !self.ended.contains(id)
+            && self.begun.len() == self.ended.len() + 1
+            && self.ended.is_subset(&self.begun)
     }
 
     /// How many attempts began and have not ended.

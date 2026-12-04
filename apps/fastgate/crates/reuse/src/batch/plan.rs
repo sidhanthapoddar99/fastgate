@@ -13,6 +13,7 @@ use std::path::{Path, PathBuf};
 pub(super) struct Plan {
     groups: BTreeMap<Root, Vec<Question>>,
     shapes: Vec<Candidate>,
+    loaded: HashMap<Digest, Option<usize>>,
     recipes: BTreeMap<Digest, Vec<usize>>,
     labels: usize,
 }
@@ -53,8 +54,30 @@ impl Plan {
             labels: collect.labels.len(),
             groups: groups(collect.labels),
             shapes: collect.shapes,
+            loaded: collect.loaded,
             recipes,
         })
+    }
+
+    pub fn exact(
+        segments: &Segments<'_>,
+        shapes: impl IntoIterator<Item = Digest>,
+    ) -> Option<Self> {
+        let mut collect = Collect::default();
+        for digest in shapes {
+            collect.candidate(segments, digest)?;
+        }
+        Some(Self {
+            labels: collect.labels.len(),
+            groups: groups(collect.labels),
+            shapes: collect.shapes,
+            loaded: collect.loaded,
+            recipes: BTreeMap::new(),
+        })
+    }
+
+    pub fn exact_shape(&self, digest: &Digest) -> Option<&Candidate> {
+        self.loaded.get(digest)?.map(|index| &self.shapes[index])
     }
 
     pub fn candidates(&self, weak: &Digest) -> impl Iterator<Item = &Candidate> {

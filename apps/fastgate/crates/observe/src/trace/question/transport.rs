@@ -4,6 +4,8 @@ use super::{Act, Base, Follow, Kernel, Outcome, Question};
 use serde::{Deserialize, Deserializer, de::Error};
 use std::path::PathBuf;
 
+pub(super) mod path;
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct RecordedQuestion {
@@ -12,6 +14,7 @@ struct RecordedQuestion {
     call: String,
     act: Act,
     base: Base,
+    #[serde(with = "path")]
     path: PathBuf,
     follow: Follow,
     flags: String,

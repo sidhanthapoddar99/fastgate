@@ -18,11 +18,13 @@ pub(crate) enum PrivateScratch {
 #[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Evidence {
+    #[serde(with = "super::transport::path::option")]
     pub(super) root: Option<PathBuf>,
     #[serde(default)]
     stable: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     identity: Option<(u64, u64)>,
+    #[serde(with = "super::transport::path::map")]
     pub(super) targets: BTreeMap<u64, PathBuf>,
     pub(super) starts: BTreeMap<u64, u64>,
 }

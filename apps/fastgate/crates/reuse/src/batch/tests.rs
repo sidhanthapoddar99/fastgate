@@ -1,3 +1,4 @@
+mod cut;
 mod marks;
 
 use super::*;
@@ -103,7 +104,10 @@ impl Fixture {
     }
 
     fn publish(&self, name: &str, save_seal: bool) -> Digest {
-        let shape = &self.shape;
+        self.publish_shape(name, save_seal, &self.shape).key
+    }
+
+    fn publish_shape(&self, name: &str, save_seal: bool, shape: &Shape) -> PassRecord {
         let path = self.checkout.path();
         let pinned = Pinned::pin(path).expect("pinned checkout");
         let labels = shape
@@ -122,18 +126,19 @@ impl Fixture {
         }
         let coverage = Coverage::new();
         let pass = record(&self.store, name, shape, &coverage, &mut fold);
-        let digest = pass.key;
         let sealed = save_seal.then(|| {
             SealedUnit::capture(&pass, shape, &fold, stamps.into_iter().map(Some))
                 .expect("seal state")
         });
         let mut batch = Records::new();
         let attempt = self.store.begin(&pass.weak).expect("pending begin");
-        batch.pass(pass, shape, &coverage).expect("stage pass");
+        batch
+            .pass(pass.clone(), shape, &coverage)
+            .expect("stage pass");
         self.store.publish(&batch, &[&attempt]).expect("publish");
         attempt.end().expect("record end");
-        write(&self.store, &self.checkout, sealed).expect("seal");
-        digest
+        write(&self.store, &self.checkout, sealed, Default::default()).expect("seal");
+        pass
     }
 
     fn seal_state(&self) -> (u64, i64, i64) {
@@ -218,7 +223,10 @@ fn record(
         shape: shape.digest(),
         answers,
         coverage: coverage.digest(),
-        counts: Counts::default(),
+        counts: Counts {
+            passed: 1,
+            ..Counts::default()
+        },
         lane: Lane::operational("fixture").expect("fixture lane"),
         run: name.to_owned(),
         started_ms: now,

@@ -53,6 +53,7 @@ pub struct Outcome {
     next: Vec<String>,
     pub(super) evidence: Option<super::worker::JobEvidence>,
     pub(super) tree: Option<super::worker::TreeEvidence>,
+    pub(super) rust_cases: Option<super::worker::RustTreeEvidence>,
     pub(super) timings: Option<crate::runview::record::Pending>,
 }
 
@@ -122,6 +123,11 @@ impl Outcome {
 
     pub(crate) fn job_tree(mut self, tree: super::worker::TreeEvidence) -> Self {
         self.tree = Some(tree);
+        self
+    }
+
+    pub(crate) fn job_rust_cases(mut self, evidence: super::worker::RustTreeEvidence) -> Self {
+        self.rust_cases = Some(evidence);
         self
     }
 

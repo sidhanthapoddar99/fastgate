@@ -1,8 +1,50 @@
-//! Lossless data from a narrow trace, without authority to construct a recorded log.
+//! The test-only display of a narrow trace carried beside the verdict.
 
 use fastgate_observe::{Act, Base, Follow, Kernel, Question, QuestionLog};
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
+
+#[cfg(feature = "test-scratch")]
+pub(in crate::nextest::fork) fn fixture(
+    evidence: &crate::contract::RustCaseEvidence,
+) -> impl Serialize + '_ {
+    use crate::case::CaseId;
+    use fastgate_observe::ordinary::InputStamp;
+    use std::path::Path;
+
+    #[derive(Serialize)]
+    struct Fixture<'a> {
+        started_unix_ns: i64,
+        producer: Observation,
+        executables: &'a [InputStamp],
+        cases: Vec<Case<'a>>,
+    }
+
+    #[derive(Serialize)]
+    struct Case<'a> {
+        id: &'a CaseId,
+        #[serde(serialize_with = "path::serialize")]
+        executable: &'a Path,
+        facts: &'a [(String, String)],
+        observation: Observation,
+    }
+
+    Fixture {
+        started_unix_ns: evidence.started_unix_ns,
+        producer: Observation::from_log(&evidence.producer),
+        executables: &evidence.executables,
+        cases: evidence
+            .cases
+            .iter()
+            .map(|record| Case {
+                id: &record.id,
+                executable: &record.executable,
+                facts: &record.facts,
+                observation: Observation::from_log(&record.observation),
+            })
+            .collect(),
+    }
+}
 
 /// A wire view of the recorder's evidence. Decoding these bytes does not prove
 /// that a run produced them or that its input answers stayed valid.

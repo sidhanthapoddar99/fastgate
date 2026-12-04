@@ -1,7 +1,6 @@
 //! Refuse observations that may have consumed another case's output.
 
 use super::CaseRecord;
-use super::observation::{ObservedAct, ObservedBase, ObservedKernel, ObservedQuestion};
 use crate::case::CaseId;
 use fastgate_observe::{Act, Kernel, Question, QuestionLog, forbidden};
 use rustix::fs::{self, FileType, Mode, OFlags, ResolveFlags};
@@ -19,6 +18,11 @@ pub(super) struct Mutations {
 }
 
 impl Mutations {
+    /// A passing case may be absent from a later run, so no peer may depend on its writes.
+    pub(super) fn no_shared_writes(&self) -> bool {
+        self.names.is_empty() && !self.retired_name
+    }
+
     pub(super) fn from_log(log: &QuestionLog, budget: &mut usize) -> Option<Self> {
         let mut paths = BTreeSet::new();
         let mut retired_name = false;
@@ -26,6 +30,7 @@ impl Mutations {
             .questions()
             .iter()
             .chain(log.outputs())
+            .chain(log.projected_openings())
             .filter(|q| mutation(q))
         {
             // An anonymous inode changes no name until a later link gives it one.
@@ -166,25 +171,22 @@ impl Peers {
         }
         record
             .observation
-            .questions
+            .questions()
             .iter()
-            .chain(&record.observation.outputs)
-            .chain(&record.observation.projected_openings)
+            .chain(record.observation.outputs())
+            .chain(record.observation.projected_openings())
             .all(|q| self.accepts(record, q))
     }
 
-    fn accepts(&mut self, record: &CaseRecord, q: &ObservedQuestion) -> bool {
-        let base = match &q.base {
-            ObservedBase::Root => Path::new("/"),
-            ObservedBase::Cwd(path) | ObservedBase::Descriptor(path) => path.as_path(),
-        };
+    fn accepts(&mut self, record: &CaseRecord, q: &Question) -> bool {
+        let base = q.base.directory();
         let Some(spelling) = plain(&base.join(&q.path)) else {
             // '..' crosses a link boundary. A descriptor identity by itself cannot
             // establish which link or directory the kernel walked to get there.
             return false;
         };
         let kernel = match &q.kernel {
-            Some(ObservedKernel::Path(path) | ObservedKernel::Deleted(path)) => Some(path),
+            Some(Kernel::Path(path) | Kernel::Deleted(path)) => Some(path),
             _ => None,
         };
         let distinct = kernel.filter(|path| *path != &spelling);
@@ -195,7 +197,7 @@ impl Peers {
     fn accepts_path(
         &mut self,
         record: &CaseRecord,
-        q: &ObservedQuestion,
+        q: &Question,
         path: &Path,
         has_kernel_endpoint: bool,
     ) -> bool {
@@ -207,7 +209,7 @@ impl Peers {
         }) {
             return false;
         }
-        if matches!(q.act, ObservedAct::List | ObservedAct::Stat)
+        if matches!(q.act, Act::List | Act::Stat)
             && self
                 .directories
                 .get(path)
@@ -239,25 +241,27 @@ impl Peers {
     fn unwritten(
         &mut self,
         path: &Path,
-        question: &ObservedQuestion,
+        question: &Question,
         owner: &CaseId,
         has_kernel_endpoint: bool,
     ) -> bool {
         match self.node(path) {
             Ok(node) => {
-                (!node.symlink || !question.follow || has_kernel_endpoint)
+                (!node.symlink
+                    || question.follow != fastgate_observe::Follow::Follow
+                    || has_kernel_endpoint)
                     && self
                         .identities
                         .get(&node.id)
                         .is_none_or(|owners| !owners.other_than(owner))
             }
             Err(Errno::LOOP) => has_kernel_endpoint,
-            Err(Errno::NOENT) => has_kernel_endpoint || question.errno.as_deref() == Some("ENOENT"),
+            Err(Errno::NOENT) => has_kernel_endpoint || question.outcome.errno() == Some("ENOENT"),
             Err(_) => false,
         }
     }
 
-    fn predates_suite(&mut self, path: &Path, q: &ObservedQuestion) -> bool {
+    fn predates_suite(&mut self, path: &Path, q: &Question) -> bool {
         let Some(started) = self.started else {
             return false;
         };
@@ -267,7 +271,7 @@ impl Peers {
         };
         match self.node(path) {
             Ok(node) if node.ctime < started && !node.symlink => {}
-            Err(Errno::NOENT) if q.errno.as_deref() == Some("ENOENT") => {}
+            Err(Errno::NOENT) if q.outcome.errno() == Some("ENOENT") => {}
             _ => return false,
         }
         ancestors.all(|parent| {

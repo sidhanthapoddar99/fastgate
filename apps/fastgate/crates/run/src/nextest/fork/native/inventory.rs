@@ -23,11 +23,11 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Instant;
 
-pub(super) struct Setup<'a> {
+pub(in crate::nextest::fork) struct Setup<'a> {
     cargo: &'a CargoConfigs,
     pub(super) graph: &'a PackageGraph,
-    pub(super) profile: &'a EvaluatableProfile<'a>,
-    pub(super) launch: &'a TestExecuteContext<'a>,
+    pub(in crate::nextest::fork) profile: &'a EvaluatableProfile<'a>,
+    pub(in crate::nextest::fork) launch: &'a TestExecuteContext<'a>,
     filter: &'a TestFilter,
     platforms: BuildPlatforms,
     pub(super) warning: Option<String>,

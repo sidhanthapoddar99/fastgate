@@ -16,6 +16,16 @@ impl Attempt<'_> {
         memo: &mut Memo,
         lease: &dyn Lease,
     ) -> fastgate_diag::Result<Settlement> {
+        self.completed_for(*self.pending.weak(), run, memo, lease)
+    }
+
+    pub(super) fn completed_for(
+        &self,
+        weak: fastgate_tree::Digest,
+        run: &Completed<'_>,
+        memo: &mut Memo,
+        lease: &dyn Lease,
+    ) -> fastgate_diag::Result<Settlement> {
         let walked = match run.walk {
             Ok(walked) => walked,
             Err(why) => return self.unkeyable(&run.verdict, why.to_string()),
@@ -45,6 +55,7 @@ impl Attempt<'_> {
                     &answers,
                     lane,
                     bound.as_ref().unwrap_or(run.facts),
+                    weak,
                 )
             }
             Credit::ShapeOnly {
@@ -110,11 +121,11 @@ impl Attempt<'_> {
         answers: &[Answer],
         lane: Lane,
         facts: &Facts,
+        weak: fastgate_tree::Digest,
     ) -> fastgate_diag::Result<Settlement> {
         let shape = walked.shape();
         let mut fold = fold_walk(walked, answers, &lane).map_err(not_stored)?;
         let root = fold.root(facts).map_err(not_stored)?;
-        let weak = *self.pending.weak();
         let key = self.store.strong_key(&pass_digest(&weak, &root));
         let Verdict::Passed(passed) = verdict else {
             self.store.refuse(&key)?;

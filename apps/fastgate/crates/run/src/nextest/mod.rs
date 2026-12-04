@@ -27,7 +27,7 @@ pub(crate) use docs::is_doc;
 mod events;
 mod fault;
 mod fork;
-pub use fork::case_records::{CaseRecord, Observation};
+pub use fork::case_records::CaseRecord;
 mod list;
 mod period;
 #[cfg(test)]
@@ -162,6 +162,8 @@ impl NextestRunner<'_> {
         let ctx = pass.ctx;
         let adaptive = capacity.is_some();
         if !self.settings.embedded {
+            // The external runner can express exact IDs for retries. An internal case cut
+            // additionally requires the fresh producer proof held by the embedded runner.
             if adaptive {
                 return capacity_fault(ctx, "a gate worker plan needs the bundled Rust runner");
             }

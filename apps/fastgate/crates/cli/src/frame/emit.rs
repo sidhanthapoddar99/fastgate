@@ -46,6 +46,8 @@ pub struct JobPacket {
     pub timings: JobTimings,
     #[serde(skip)]
     pub tree: Option<super::worker::TreeEvidence>,
+    #[serde(skip)]
+    pub rust_cases: Option<super::worker::RustTreeEvidence>,
 }
 
 pub(crate) fn job_result(command: &str, result: Result<Outcome, Failure>) -> Printed {
@@ -58,6 +60,7 @@ pub(crate) fn job_result(command: &str, result: Result<Outcome, Failure>) -> Pri
                     outcome.evidence.as_ref(),
                     outcome.timings.as_ref(),
                     outcome.tree.as_ref(),
+                    outcome.rust_cases.as_ref(),
                 )
             },
             |_| {
@@ -72,6 +75,7 @@ pub(crate) fn job_result(command: &str, result: Result<Outcome, Failure>) -> Pri
             pack_job(
                 failed(false, command, &diags, exit),
                 failed(true, command, &diags, exit),
+                None,
                 None,
                 None,
                 None,
@@ -97,6 +101,7 @@ fn pack_job(
     evidence: Option<&super::worker::JobEvidence>,
     timings: Option<&crate::runview::record::Pending>,
     tree: Option<&super::worker::TreeEvidence>,
+    rust_cases: Option<&super::worker::RustTreeEvidence>,
 ) -> io::Result<Printed> {
     if text.exit != json.exit {
         return Err(io::Error::other(
@@ -109,13 +114,16 @@ fn pack_job(
         diagnostics: text.stderr,
         evidence: evidence.cloned(),
         tree: None,
+        rust_cases: None,
         timings: timings
             .cloned()
             .map_or(JobTimings::None, |rows| JobTimings::Pending(Box::new(rows))),
     };
     let mut stdout = encode_job(&mut packet)?;
     if let Some(tree) = tree {
-        job_tree::append(&mut stdout, tree);
+        job_tree::append_tree(&mut stdout, tree);
+    } else if let Some(rust_cases) = rust_cases {
+        job_tree::append_rust_cases(&mut stdout, rust_cases);
     }
     Ok(Printed {
         signal: None,
@@ -161,8 +169,8 @@ pub(crate) fn read_job_packet(mut file: std::fs::File) -> io::Result<(JobPacket,
         .by_ref()
         .take((JOB_PACKET_LIMIT + 2) as u64)
         .read_until(job_tree::SEPARATOR, &mut bytes)?;
-    let has_tree = bytes.last() == Some(&job_tree::SEPARATOR);
-    if has_tree {
+    let has_sidecar = bytes.last() == Some(&job_tree::SEPARATOR);
+    if has_sidecar {
         bytes.pop();
     }
     if bytes.len() > JOB_PACKET_LIMIT {
@@ -179,8 +187,12 @@ pub(crate) fn read_job_packet(mut file: std::fs::File) -> io::Result<(JobPacket,
     } else {
         return Err(io::Error::other("the worker report exceeded its limit"));
     };
-    if has_tree {
-        packet.tree = job_tree::read(reader);
+    if has_sidecar {
+        match job_tree::read(reader) {
+            Some(job_tree::Sidecar::Tree(tree)) => packet.tree = Some(tree),
+            Some(job_tree::Sidecar::Rust(rust_cases)) => packet.rust_cases = Some(rust_cases),
+            None => {}
+        }
     }
     Ok((packet, report_bytes))
 }

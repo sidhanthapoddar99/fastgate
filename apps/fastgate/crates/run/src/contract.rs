@@ -9,6 +9,9 @@ use serde::Serialize;
 use std::path::Path;
 use std::time::Duration;
 
+mod subset;
+pub use subset::CaseSubset;
+
 /// What a runner's list step names, because tools list at different grains: nextest lists every
 /// case, bun lists files, Go lists top-level tests, and a plain command is one case.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -71,6 +74,8 @@ pub struct RunCtx<'a> {
     pub priorities: &'a [(CaseId, i32)],
     /// The bundled runner's history, in this test program's case IDs.
     pub case_order: &'a [CasePriority],
+    /// A private coordinator plan. User name filters never supply this field.
+    pub subset: Option<&'a CaseSubset>,
     /// Starts every child under the target's guard, scope, variables and log.
     pub launcher: &'a Launcher,
     pub(crate) cargo_placement: Option<&'a crate::builds::Placement>,
@@ -169,6 +174,12 @@ impl Filter {
 /// Where results go as each case ends, so a killed run keeps what finished and progress is live.
 pub trait ResultSink {
     fn case(&mut self, result: CaseResult);
+
+    /// The runner verified and applied the exact internal selection.
+    fn applied_subset(&mut self, _: &CaseSubset) {}
+
+    /// Hold the recorded Rust producer through judging and any coordinator proof read.
+    fn rust_producer(&mut self, _: crate::folder::RustProducerLease) {}
 }
 
 /// The final per-case report a runner keeps, read after it ended. The streamed results give
@@ -251,7 +262,7 @@ pub struct Executed {
     pub warnings: Vec<fastgate_diag::Diagnostic>,
 }
 
-pub use crate::nextest::{CaseRecord, Observation};
+pub use crate::nextest::CaseRecord;
 
 /// Retired Rust observations. The judge still decides the verdict and later credit checks the
 /// producer's inputs over its whole lifetime before reusing any case.
@@ -259,8 +270,13 @@ pub use crate::nextest::{CaseRecord, Observation};
 #[serde(deny_unknown_fields)]
 pub struct RustCaseEvidence {
     pub started_unix_ns: i64,
-    pub producer: Observation,
+    pub producer: fastgate_observe::QuestionLog,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub producer_directory: Option<crate::folder::RustProducerDirectory>,
     pub executables: Vec<fastgate_observe::ordinary::InputStamp>,
+    /// Content identity of each nextest binary and the producer outputs it can load.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub cohort_digests: std::collections::BTreeMap<String, [u8; 32]>,
     pub cases: Vec<CaseRecord>,
 }
 

@@ -2,11 +2,12 @@
 //! still has to rebuild live answers and look up the pass under the current marks.
 
 mod codec;
+mod cut;
 #[cfg(test)]
 mod tests;
 
+use crate::attempt::not_stored;
 use fastgate_answer::Stamp;
-use fastgate_diag::{Diagnostic, codes::home::PASS_NOT_STORED};
 use fastgate_passes::{Checkout, SealRead, Store};
 use fastgate_segment::Seal;
 use fastgate_tree::{Digest, Fold, PassRecord, Projection, Shape};
@@ -19,7 +20,10 @@ pub(crate) struct SealState {
 }
 
 pub(crate) use codec::SealedView;
+pub(crate) use cut::TargetRows;
+pub use cut::{CutCaseDraft, CutLabel, CutSeal, CutTarget, CutTargetDraft, CutUnit};
 
+#[derive(Clone)]
 pub(crate) struct SealedUnit {
     pub(crate) shape: Digest,
     pub(crate) projection: Projection,
@@ -31,6 +35,7 @@ pub(crate) struct SealedUnit {
     names: Vec<Vec<u8>>,
 }
 
+#[derive(Clone)]
 pub(crate) struct SealedLabel {
     pub(crate) own: Digest,
     pub(crate) walks: bool,
@@ -59,17 +64,25 @@ impl SealState {
         Some(self.rows.get(weak)?.view(self.file.as_deref()?))
     }
 
-    fn into_units(self) -> BTreeMap<Digest, SealedUnit> {
-        self.file.map_or_else(BTreeMap::new, |file| {
+    fn units(&self) -> BTreeMap<Digest, SealedUnit> {
+        self.file.as_ref().map_or_else(BTreeMap::new, |file| {
             self.rows
-                .into_iter()
-                .filter_map(|(weak, row)| Some((weak, row.view(&file).to_owned(weak)?)))
+                .iter()
+                .filter_map(|(&weak, row)| Some((weak, row.view(file).to_owned(weak)?)))
                 .collect()
         })
     }
 }
 
 impl SealedUnit {
+    fn identity(&self) -> CutUnit {
+        CutUnit {
+            weak: self.weak,
+            shape: self.shape,
+            key: self.key,
+        }
+    }
+
     /// Saves the digests from one completed fold. Stamps are in the shape's label order.
     pub(crate) fn capture(
         record: &PassRecord,
@@ -116,18 +129,51 @@ pub(crate) fn write(
     store: &Store,
     checkout: &Checkout,
     units: impl IntoIterator<Item = SealedUnit>,
+    updates: TargetRows,
 ) -> fastgate_diag::Result<()> {
     let mut units = units.into_iter().peekable();
-    if units.peek().is_none() {
+    if units.peek().is_none() && updates.is_empty() {
         return Ok(());
     }
-    let mut state = SealState::read(store, checkout)?.into_units();
-    state.extend(units.map(|unit| (unit.weak, unit)));
-    let seal = codec::encode(checkout, state).map_err(|error| {
-        Box::new(Diagnostic::error(
-            &PASS_NOT_STORED,
-            format!("the checkout's seal could not be encoded: {error}"),
-        ))
-    })?;
+    let previous = SealState::read(store, checkout)?;
+    let (ordinary, support, targets) = merge(&previous, units, updates)?;
+    let seal = codec::encode(checkout, ordinary, support, &targets).map_err(not_stored)?;
     store.write_seal(checkout, seal)
+}
+
+type Contents = (
+    BTreeMap<Digest, SealedUnit>,
+    BTreeMap<CutUnit, SealedUnit>,
+    TargetRows,
+);
+
+fn merge(
+    previous: &SealState,
+    units: impl IntoIterator<Item = SealedUnit>,
+    updates: TargetRows,
+) -> fastgate_diag::Result<Contents> {
+    let mut targets = previous
+        .file
+        .as_deref()
+        .map(cut::read_targets)
+        .transpose()?
+        .unwrap_or_default();
+    targets.extend(updates);
+    let mut required = cut::units(&targets);
+    let mut ordinary = previous.units();
+    let mut support = BTreeMap::new();
+    for unit in units {
+        let id = unit.identity();
+        if required.remove(&id) {
+            support.insert(id, unit.clone());
+        }
+        ordinary.insert(unit.weak, unit);
+    }
+    if let Some(file) = previous.file.as_deref() {
+        support.extend(codec::supporting(file, &mut required));
+    }
+    if !required.is_empty() {
+        return Err(not_stored("a test column has no matching credited fold"));
+    }
+    Ok((ordinary, support, targets))
 }

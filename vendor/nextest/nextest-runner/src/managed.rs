@@ -86,6 +86,11 @@ impl Managed {
         self.deadline
     }
 
+    /// The exact lease this managed scope supplies to case commands.
+    pub fn case_lease(&self) -> Option<&str> {
+        self.lease.as_deref()
+    }
+
     /// A capture adapter for real cases, after nextest has assembled the final command.
     pub fn with_case_capture(
         mut self,

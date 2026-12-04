@@ -699,6 +699,7 @@ dependencies = [
  "fastgate-answer",
  "fastgate-cache",
  "fastgate-config",
+ "fastgate-cut",
  "fastgate-db",
  "fastgate-diag",
  "fastgate-findings",
@@ -870,6 +871,7 @@ dependencies = [
  "nix 0.32.0",
  "rustix",
  "serde",
+ "serde_json",
  "sha1",
  "sha2",
  "tempfile",
@@ -933,6 +935,7 @@ name = "fastgate-reuse"
 version = "0.0.0"
 dependencies = [
  "fastgate-answer",
+ "fastgate-cut",
  "fastgate-diag",
  "fastgate-home",
  "fastgate-observe",

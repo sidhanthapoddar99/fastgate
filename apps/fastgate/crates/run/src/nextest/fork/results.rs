@@ -29,6 +29,7 @@ pub(super) fn run(
     profile: &EvaluatableProfile<'_>,
     managed: Managed,
     selected: Vec<CaseId>,
+    subset_applied: Option<&crate::contract::CaseSubset>,
     warning: Option<String>,
     recording: Option<(&Collector, &Folder)>,
 ) -> wire::Reply {
@@ -73,6 +74,7 @@ pub(super) fn run(
     wire::Reply::Completed {
         exit,
         selected,
+        subset_applied: subset_applied.cloned().map(Box::new),
         first_failure: evidence.first,
         warning,
         case_evidence,

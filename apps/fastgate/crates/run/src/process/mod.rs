@@ -80,6 +80,7 @@ pub struct Launcher {
     stable_temp: Option<stable_temp::StableTemp>,
     avoid_stable_temp: AtomicBool,
     rust_case_recording: bool,
+    retain_rust_case_proof: bool,
     artifacts: artifacts::Capture,
     isolated: bool,
     explicit: bool,
@@ -188,6 +189,7 @@ impl Launcher {
             stable_temp: None,
             avoid_stable_temp: AtomicBool::new(false),
             rust_case_recording,
+            retain_rust_case_proof: false,
             artifacts: artifacts::Capture::default(),
             isolated: false,
             explicit: false,
@@ -200,6 +202,16 @@ impl Launcher {
             && self.wrap.is_empty()
             && lock(&self.recorder).is_none()
             && !self.has_sealed_writes()
+    }
+
+    pub(crate) fn with_rust_case_recording(mut self, enabled: bool) -> Self {
+        self.rust_case_recording |= enabled;
+        self.retain_rust_case_proof = enabled;
+        self
+    }
+
+    pub(crate) fn retains_rust_case_proof(&self) -> bool {
+        self.retain_rust_case_proof
     }
 
     #[cfg(test)]

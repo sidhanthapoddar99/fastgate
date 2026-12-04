@@ -74,6 +74,7 @@ mod tests {
             go_cpu: Default::default(),
             cargo: None,
             private_scratch: None,
+            payload: None,
             log: None,
         };
         walker

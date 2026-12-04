@@ -2,6 +2,7 @@
 
 mod environment;
 mod launch;
+pub(super) mod rust;
 
 use super::super::lookup::Source;
 use crate::commands::run::ordinary_cache;
@@ -76,7 +77,12 @@ pub(super) fn prepare(source: &Source<'_, '_>, target: &str) -> Result<Prepared,
     environment.insert("TMPDIR".into(), temp.as_os_str().to_owned());
     let roots = roots(loaded, &environment)?;
     let launcher = launch::Launch::new(&run.wrap, argv, cwd, &environment)?;
-    let mut recipe = identity(target, run, *junit, threads.map(|width| width.get()))?;
+    let adapter = if *junit {
+        "whole JUnit command v1"
+    } else {
+        "whole command v1"
+    };
+    let mut recipe = identity(target, run, adapter, threads.map(|width| width.get()))?;
     recipe
         .set(
             "working-directory",
@@ -155,19 +161,17 @@ fn eligible<'a>(source: &'a Source<'_, '_>, target: &str) -> Result<&'a Run, Str
     Ok(run)
 }
 
-fn identity(target: &str, run: &Run, junit: bool, threads: Option<u32>) -> Result<Recipe, String> {
+fn identity(
+    target: &str,
+    run: &Run,
+    adapter: &str,
+    threads: Option<u32>,
+) -> Result<Recipe, String> {
     let mut recipe = Recipe::new();
     for (field, value) in [
         ("rung", bytes("test")),
         ("target", bytes(target)),
-        (
-            "adapter",
-            bytes(if junit {
-                "whole JUnit command v1"
-            } else {
-                "whole command v1"
-            }),
-        ),
+        ("adapter", bytes(adapter)),
         ("policy", bytes("closed target recorder")),
         (
             "grant-class",

@@ -1,4 +1,4 @@
-use super::{TARGET, project, run_output, run_with};
+use super::{TARGET, run_output, run_with};
 use crate::common::Sample;
 use serde_json::Value;
 use std::{fs, path::Path, process::Command};
@@ -7,6 +7,16 @@ const RECORD: &[(&str, &str)] = &[
     ("FG_RUST_CASE_RECORDING", "1"),
     ("FG_TEST_RUST_CASE_RECEIPT", "1"),
 ];
+
+fn project(source: &str) -> Sample {
+    let checkout = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .ancestors()
+        .nth(4)
+        .unwrap();
+    let fixtures = checkout.join("target");
+    fs::create_dir_all(&fixtures).unwrap();
+    super::project_at(Sample::on_disk_at(&fixtures), source)
+}
 
 fn toolchain(sample: &Sample) -> (String, String, String) {
     let cargo = Path::new(env!("CARGO")).canonicalize().unwrap();
@@ -27,6 +37,7 @@ fn toolchain(sample: &Sample) -> (String, String, String) {
     let output = Command::new(cargo)
         .current_dir(sample.dir.path())
         .envs(tools(&path, &home, &rustup))
+        .env_remove("CARGO_INCREMENTAL")
         .args(["test", "--no-run", "--offline", "--locked", "-j", "1"])
         .output()
         .unwrap();
@@ -53,6 +64,107 @@ fn tools<'a>(path: &'a str, home: &'a str, rustup: &'a str) -> [(&'static str, &
 }
 
 #[test]
+fn a_large_recorded_build_preserves_the_runner_scratch_fence_and_ordinary_verdict() {
+    if crate::common::guard_off() {
+        return;
+    }
+    let sample = project("#[test] fn passes() { assert_eq!(2 + 2, 4); }\n");
+    fs::write(
+        sample.dir.path().join("build.rs"),
+        r#"
+        use std::{env, fs, io::Write, path::PathBuf};
+        fn main() {
+            let output = PathBuf::from(env::var_os("OUT_DIR").unwrap()).join("large-build-output");
+            let mut file = fs::File::create(output).unwrap();
+            let block = vec![0_u8; 1024 * 1024];
+            for _ in 0..272 {
+                file.write_all(&block).unwrap();
+            }
+        }
+        "#,
+    )
+    .unwrap();
+
+    let (path, home, rustup) = toolchain(&sample);
+    let plain: Vec<_> = tools(&path, &home, &rustup)
+        .into_iter()
+        .chain([("FG_TEST_COLD_MEMORY_MIB", "3072")])
+        .collect();
+    let recorded: Vec<_> = plain
+        .iter()
+        .copied()
+        .chain(RECORD.iter().copied())
+        .collect();
+    let baseline = run_with(&sample, 0, &plain);
+    let observed = run_with(&sample, 0, &recorded);
+    assert_eq!(baseline["cases"], observed["cases"]);
+    assert_eq!(observed["cases"]["passed"], 1);
+    let scratch = &observed["tmpfs"];
+    assert_eq!(scratch["scratch_limit_bytes"], 256 << 20, "{observed}");
+    assert!(
+        scratch["scratch_peak_bytes"].as_u64().unwrap() <= 256 << 20,
+        "{observed}"
+    );
+    let recorded = receipt(&observed);
+    let path = Path::new(recorded["executables"][0]["path"].as_str().unwrap());
+    assert!(path.starts_with(sample.dir.path().join("target/fastgate-producer")));
+    assert!(
+        !path.exists(),
+        "the retired producer left an executable behind"
+    );
+}
+
+#[test]
+fn a_timed_out_optional_producer_leaves_the_full_ordinary_verdict_window() {
+    let sample = project(
+        r#"
+        #[test]
+        fn uses_most_of_its_window() {
+            // This workload crosses the former remaining deadline after speculative work.
+            std::thread::sleep(std::time::Duration::from_millis(2200));
+        }
+        "#,
+    );
+    let dir = sample.dir.path();
+    fs::write(
+        dir.join("build.rs"),
+        r#"
+        fn main() {
+            if std::env::var("CARGO_INCREMENTAL").as_deref() == Ok("0") {
+                loop { std::thread::park(); }
+            }
+        }
+        "#,
+    )
+    .unwrap();
+    fs::write(
+        dir.join("fastgate.toml"),
+        format!("{}timeout = '4s'\n", TARGET.replace("30s", "3s")),
+    )
+    .unwrap();
+    let (path, home, rustup) = toolchain(&sample);
+    let plain: Vec<_> = tools(&path, &home, &rustup)
+        .into_iter()
+        .chain([("CARGO_INCREMENTAL", "1")])
+        .collect();
+    let recorded: Vec<_> = plain
+        .iter()
+        .copied()
+        .chain(RECORD.iter().copied())
+        .collect();
+    assert_eq!(run_with(&sample, 0, &plain)["cases"]["passed"], 1);
+    let doc = run_with(&sample, 0, &recorded);
+    assert_eq!(doc["cases"]["passed"], 1);
+    let log = Path::new(doc["targets"][0]["log"].as_str().unwrap());
+    assert!(
+        fs::read_to_string(log)
+            .unwrap()
+            .contains("Rust producer evidence unavailable")
+    );
+    assert!(!log.with_extension("cases.json").exists());
+}
+
+#[test]
 fn records_case_inputs_and_refuses_another_cases_output_and_an_oversized_log() {
     let sample = project(
         r#"
@@ -60,18 +172,21 @@ fn records_case_inputs_and_refuses_another_cases_output_and_an_oversized_log() {
         #[test]
         fn a_reads_first() {
             assert_eq!(fs::read("first.txt").unwrap(), b"first");
-            fs::File::create_new("generated.txt").unwrap().write_all(b"peer").unwrap();
         }
         #[test]
         fn b_reads_second() {
             assert_eq!(fs::read("second.txt").unwrap(), b"second");
         }
         #[test]
-        fn c_reads_peer() {
+        fn c_writes_peer() {
+            fs::File::create_new("generated.txt").unwrap().write_all(b"peer").unwrap();
+        }
+        #[test]
+        fn d_reads_peer() {
             assert_eq!(fs::read("generated.txt").unwrap(), b"peer");
         }
         #[test]
-        fn d_overflows() {
+        fn e_overflows() {
             for _ in 0..5500 {
                 assert_eq!(fs::read("second.txt").unwrap(), b"second");
             }
@@ -91,7 +206,7 @@ fn records_case_inputs_and_refuses_another_cases_output_and_an_oversized_log() {
         .chain(RECORD.iter().copied())
         .collect();
     let doc = run_with(&sample, 0, &env);
-    assert_eq!(doc["targets"][0]["cases"]["passed"], 4);
+    assert_eq!(doc["targets"][0]["cases"]["passed"], 5);
     let wire = receipt(&doc);
     let cases = wire["cases"].as_array().unwrap();
     let ids: Vec<_> = cases.iter().map(|case| &case["id"]).collect();
@@ -247,8 +362,7 @@ fn a_case_that_reads_a_peers_descriptor_metadata_change_has_no_record() {
     assert_eq!(doc["cases"]["passed"], 2);
     let evidence = receipt(&doc);
     let cases = evidence["cases"].as_array().unwrap();
-    let ids: Vec<_> = cases.iter().map(|case| &case["id"]).collect();
-    assert_eq!(ids, vec!["fork-fixture a_changes_mode"]);
+    assert!(cases.is_empty());
 }
 
 fn receipt(run: &Value) -> Value {

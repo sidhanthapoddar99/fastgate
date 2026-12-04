@@ -13,6 +13,7 @@ mod recorded;
 
 const EXEC: &str = "__fastgate-case-exec";
 const PREFIX: &[u8] = b"FASTGATE_CASE_ENV_";
+const MAX_RECORDER_START: Duration = Duration::from_secs(1);
 
 /// A detached tracing prefix whose child execs the case helper in the original PID.
 pub struct CaseTrace {
@@ -36,20 +37,22 @@ pub(super) fn spawn(
     deadline: Instant,
     trace: Option<CaseTrace>,
 ) -> io::Result<Child> {
-    let mut held = match trace {
-        Some(trace) => match recording_start(work, trace, deadline)? {
-            Some(held) => held,
-            None => hold(work, None)?,
-        },
-        None => hold(work, None)?,
-    };
-    match release(&mut held.gate, group, &mut held.child, deadline, held.pipes) {
-        Ok(()) => Ok(held.child),
-        Err(why) => {
-            let _ = super::super::owned::reap(held.child);
-            Err(why)
+    if let Some(trace) = trace {
+        let start_deadline = recorder_start_deadline(Instant::now(), deadline);
+        if let Some(held) = recording_start(work, trace, start_deadline)? {
+            match release(held, group, start_deadline, deadline) {
+                Ok(child) => return Ok(child),
+                Err(ReleaseError::MaybeStarted(why)) => return Err(why),
+                Err(ReleaseError::Untouched(_)) => {}
+            }
         }
     }
+    remaining(deadline)?;
+    release(hold(work, None)?, group, deadline, deadline).map_err(ReleaseError::into_error)
+}
+
+fn recorder_start_deadline(now: Instant, deadline: Instant) -> Instant {
+    now + (deadline.saturating_duration_since(now) / 4).min(MAX_RECORDER_START)
 }
 
 struct Held {
@@ -63,6 +66,9 @@ fn recording_start(
     trace: CaseTrace,
     deadline: Instant,
 ) -> io::Result<Option<Held>> {
+    if remaining(deadline).is_err() {
+        return Ok(None);
+    }
     if let Ok(mut held) = hold(work, Some(trace)) {
         if recorded::wait_for_helper(&mut held.gate, held.child.id(), deadline).is_ok() {
             return Ok(Some(held));
@@ -71,7 +77,6 @@ fn recording_start(
         // only after reaping this attempt, and within the same deadline.
         super::super::owned::reap(held.child).map_err(io::Error::other)?;
     }
-    remaining(deadline)?;
     Ok(None)
 }
 
@@ -125,24 +130,54 @@ fn helper(trace: Option<CaseTrace>) -> io::Result<(Command, Option<recorded::Pip
     Ok((tracer, Some(recorded::Pipes::new()?)))
 }
 
-fn release(
-    gate: &mut UnixStream,
-    group: &CaseGroup<'_>,
-    child: &mut Child,
-    deadline: Instant,
-    pipes: Option<recorded::Pipes>,
-) -> io::Result<()> {
-    group.place(child.id())?;
-    remaining(deadline)?;
-    if let Some(pipes) = pipes {
-        pipes.release(gate, child, deadline)?;
-    } else {
-        gate.write_all(b"g")?;
+enum ReleaseError {
+    Untouched(io::Error),
+    MaybeStarted(io::Error),
+}
+
+impl ReleaseError {
+    fn into_error(self) -> io::Error {
+        match self {
+            Self::Untouched(why) | Self::MaybeStarted(why) => why,
+        }
     }
-    confirm_exec(deadline, |timeout, bytes| {
-        gate.set_read_timeout(Some(timeout))?;
-        gate.read(bytes)
-    })
+}
+
+fn release(
+    mut held: Held,
+    group: &CaseGroup<'_>,
+    start_deadline: Instant,
+    deadline: Instant,
+) -> Result<Child, ReleaseError> {
+    let result = go(&mut held, group, start_deadline).and_then(|()| {
+        confirm_exec(deadline, |timeout, bytes| {
+            held.gate.set_read_timeout(Some(timeout))?;
+            held.gate.read(bytes)
+        })
+        .map_err(ReleaseError::MaybeStarted)
+    });
+    match result {
+        Ok(()) => Ok(held.child),
+        Err(why) => {
+            super::super::owned::reap(held.child)
+                .map_err(|error| ReleaseError::MaybeStarted(io::Error::other(error)))?;
+            Err(why)
+        }
+    }
+}
+
+fn go(held: &mut Held, group: &CaseGroup<'_>, deadline: Instant) -> Result<(), ReleaseError> {
+    group
+        .place(held.child.id())
+        .map_err(ReleaseError::Untouched)?;
+    remaining(deadline).map_err(ReleaseError::Untouched)?;
+    if let Some(pipes) = held.pipes.take() {
+        pipes.release(&held.gate, &mut held.child, deadline)
+    } else {
+        held.gate
+            .write_all(b"g")
+            .map_err(ReleaseError::MaybeStarted)
+    }
 }
 
 fn confirm_exec(
@@ -281,5 +316,32 @@ mod tests {
         })
         .unwrap();
         assert_eq!(calls, 4);
+    }
+
+    #[test]
+    fn recording_start_reserves_the_case_window() {
+        let now = Instant::now();
+        assert_eq!(
+            recorder_start_deadline(now, now + Duration::from_millis(200)),
+            now + Duration::from_millis(50),
+        );
+        assert_eq!(
+            recorder_start_deadline(now, now + Duration::from_secs(20)),
+            now + MAX_RECORDER_START
+        );
+    }
+
+    #[test]
+    fn a_disconnected_recording_helper_has_received_no_go_byte() {
+        let (gate, helper) = UnixStream::pair().unwrap();
+        drop(helper);
+        let mut placeholder = Command::new("/bin/true").spawn().unwrap();
+        let release = recorded::Pipes::new().unwrap().release(
+            &gate,
+            &mut placeholder,
+            Instant::now() + Duration::from_secs(1),
+        );
+        assert!(placeholder.wait().unwrap().success());
+        assert!(matches!(release, Err(ReleaseError::Untouched(_))));
     }
 }
