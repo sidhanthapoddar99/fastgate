@@ -48,45 +48,6 @@ impl FileLog {
 }
 
 impl Launcher {
-    /// Keeps a case's working directory and process tree separate while sharing the target log.
-    pub(crate) fn for_case(
-        &self,
-        cwd: &Path,
-        folder: &Folder,
-        deadline: Instant,
-    ) -> fastgate_diag::Result<(Self, Folder)> {
-        let bad = |why| Diagnostic::error(&code::CANNOT_START, why);
-        let index = self.starts.fetch_add(1, Ordering::Relaxed);
-        let marker = folder.claim_child(&format!("rust-{index}")).map_err(bad)?;
-        let slice = lock(&self.slice)
-            .as_ref()
-            .map(|slice| slice.case(index as usize, deadline))
-            .transpose()
-            .map_err(bad)?;
-        let mut launcher = Self::with_shared_log(
-            cwd,
-            &self.wrap,
-            &self.env,
-            self.log_path.clone(),
-            self.log.clone(),
-            slice,
-            self.redactor.clone(),
-        );
-        launcher.file_markers = Some(marker.path().join("case"));
-        if launcher.scoped()
-            && let Some(lease) = self.env.get(fastgate_queue::LEASE_ENV)
-        {
-            use fastgate_process::process::capture::CASE_LEASE_ENV;
-            launcher
-                .env
-                .insert(CASE_LEASE_ENV.to_owned(), lease.clone());
-        }
-        launcher.work_check.clone_from(&self.work_check);
-        launcher.lease_slice.clone_from(&self.lease_slice);
-        launcher.hold_unit = self.hold_unit;
-        Ok((launcher, marker))
-    }
-
     /// Verify the enclosing allocation once, before its native case pool starts.
     pub(crate) fn authorize_native_cases(&self, deadline: Instant) -> fastgate_diag::Result<()> {
         if self.writes.is_some() {
@@ -101,18 +62,8 @@ impl Launcher {
             check(WorkPhase::Preflight, Some(deadline), &mut || Ok(()))?;
             check(WorkPhase::Handoff, Some(deadline), &mut || Ok(()))?;
         }
-        if let Some(path) = &self.lease_slice {
-            let own = std::fs::read_to_string("/proc/self/cgroup")
-                .map_err(|e| Diagnostic::error(&code::CANNOT_START, e.to_string()))?;
-            if !own.lines().any(|line| {
-                line.strip_prefix("0::/")
-                    .is_some_and(|part| Path::new("/sys/fs/cgroup").join(part).starts_with(path))
-            }) {
-                return Err(crate::guard::unavailable(
-                    "case workers are outside their queue allocation",
-                ));
-            }
-        }
+        fastgate_process::process::native_case::verify_allocation(self.lease_slice.as_deref())
+            .map_err(|why| crate::guard::unavailable(&why.to_string()))?;
         Ok(())
     }
 

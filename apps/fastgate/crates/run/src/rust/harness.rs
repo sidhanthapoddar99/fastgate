@@ -7,9 +7,9 @@ use super::{
 use crate::case::{CaseId, CaseResult, Reported, output::Output};
 use crate::contract::{Filter, RunCtx};
 use crate::folder::Folder;
-use crate::process::{Captured, Launcher, Retire};
+use crate::process::Captured;
 use fastgate_config::project::RunIgnored;
-use fastgate_diag::{Diagnostic, codes::run as code};
+use fastgate_diag::Diagnostic;
 use fastgate_process::process::capture::MAX_OUTPUT;
 use std::collections::BTreeSet;
 use std::time::{Duration, Instant};
@@ -44,19 +44,8 @@ pub(super) fn discover<'a>(
         skipped: Vec::new(),
     };
     for binary in binaries {
-        let (launcher, _) = ctx.launcher.for_case(&binary.cwd, ctx.folder, deadline)?;
-        let all = list(ctx, &launcher, binary, false, deadline)?;
-        let ignored = list(ctx, &launcher, binary, true, deadline)?;
-        let finished = launcher.finish();
-        if let Some(why) = finished.faults.into_iter().next() {
-            return Err(Box::new(why));
-        }
-        if finished.retire != Retire::Clean {
-            return Err(incomplete(
-                ctx,
-                format!("the inventory for {} left a process running", binary.id),
-            ));
-        }
+        let all = list(ctx, binary, false, deadline)?;
+        let ignored = list(ctx, binary, true, deadline)?;
         if !ignored.is_subset(&all) {
             return Err(incomplete(
                 ctx,
@@ -95,7 +84,6 @@ pub(super) fn discover<'a>(
 
 fn list(
     ctx: &RunCtx<'_>,
-    launcher: &Launcher,
     binary: &Binary,
     ignored: bool,
     deadline: Instant,
@@ -109,17 +97,20 @@ fn list(
     if ignored {
         args.push("--ignored".into());
     }
-    let output = launcher.run_bounded(&args, &binary.env, remaining(ctx, deadline)?, MAX_OUTPUT)?;
-    if launcher.freeze()? != Retire::Clean {
-        return Err(incomplete(
-            ctx,
-            format!("listing {} left a process running", binary.id),
-        ));
-    }
+    let launcher = ctx.launcher;
+    let folder = launcher.native_case_folder(ctx.folder)?;
+    let output = launcher.native_case(
+        &binary.cwd,
+        &folder,
+        &args,
+        &binary.env,
+        remaining(ctx, deadline)?,
+        MAX_OUTPUT,
+    )?;
     for line in String::from_utf8_lossy(&output.stderr).lines() {
         launcher.note(line);
     }
-    if output.end.exit != Some(0) || output.end.killed {
+    if output.exit != Some(0) || output.timed_out || output.leaked || output.survivors {
         return Err(incomplete(
             ctx,
             format!("{} did not finish listing its tests", binary.id),

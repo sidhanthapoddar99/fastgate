@@ -42,6 +42,11 @@ pub struct Request<'a> {
     pub max_output: usize,
 }
 
+/// A scoped worker may launch cases only while it is part of that verified allocation.
+pub fn verify_allocation(path: Option<&Path>) -> io::Result<()> {
+    unix::verify_allocation(path)
+}
+
 /// Starts the case supervisor in the caller's allocation. A supervisor error provides no verdict.
 pub fn run(request: Request<'_>) -> io::Result<Finished> {
     let started = Instant::now();

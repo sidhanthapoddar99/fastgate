@@ -12,6 +12,24 @@ use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::process::{Command, ExitStatus};
 use std::time::{Duration, Instant};
 
+pub(super) fn verify_allocation(path: Option<&std::path::Path>) -> io::Result<()> {
+    if let Some(path) = path {
+        let own = std::fs::read_to_string("/proc/self/cgroup")?;
+        if !own.lines().any(|line| {
+            line.strip_prefix("0::/").is_some_and(|part| {
+                std::path::Path::new("/sys/fs/cgroup")
+                    .join(part)
+                    .starts_with(path)
+            })
+        }) {
+            return Err(io::Error::other(
+                "case workers are outside their queue allocation",
+            ));
+        }
+    }
+    Ok(())
+}
+
 pub(super) fn exit_code(raw: i32) -> Option<i32> {
     ExitStatus::from_raw(raw).code()
 }

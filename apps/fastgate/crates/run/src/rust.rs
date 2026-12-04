@@ -124,6 +124,7 @@ impl RustRunner<'_> {
         } else {
             None
         };
+        ctx.launcher.authorize_native_cases(deadline)?;
         let inventory = harness::discover(
             ctx,
             &binaries,

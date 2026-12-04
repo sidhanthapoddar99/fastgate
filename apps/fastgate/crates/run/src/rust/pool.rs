@@ -31,10 +31,6 @@ pub(super) fn execute(
     if jobs.is_empty() {
         return run;
     }
-    if let Err(why) = ctx.launcher.authorize_native_cases(deadline) {
-        run.faults.push(*why);
-        return run;
-    }
     let started = Instant::now();
     order(&mut jobs, ctx.case_order, |case| &case.id);
     let width = (requested_width as usize).min(jobs.len());
