@@ -4,7 +4,7 @@
 use fastgate_tree::Digest;
 use std::{fs, io, path::Path, path::PathBuf, sync::OnceLock};
 
-const CONFIG: &str = "[target.t]\nrunner = \"command\"\ncommand = [\"true\"]\n";
+pub(super) const CONFIG: &str = "[target.t]\nrunner = \"command\"\ncommand = [\"true\"]\n";
 const IGNORE: &str = ".git-fixture-home/\n/logs/\n";
 
 pub(super) fn populate(dir: &Path) {

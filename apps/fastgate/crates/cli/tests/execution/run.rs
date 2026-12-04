@@ -581,7 +581,7 @@ fn the_guard_runs_each_target_in_its_slice_and_off_says_so() {
 
 #[test]
 fn a_target_named_twice_runs_once_and_its_run_is_recorded() {
-    let s = Sample::new();
+    let s = Sample::command_without_repo();
     let (doc, out) = s.json(&["run", "t", "t"]);
     assert_eq!(code(&out), 0, "{}", stdout(&out));
     assert_eq!(doc["targets"].as_array().map(Vec::len), Some(1), "{doc}");

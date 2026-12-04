@@ -5,7 +5,7 @@ mod parse;
 
 use crate::child_tests;
 use crate::common::{CHILD, commit, git, in_child, repo, write};
-use fastgate_git::{Target, Worktree};
+use fastgate_git::{Repo, Target, Worktree};
 use std::ffi::OsStr;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -214,9 +214,7 @@ fn recording_git(bin: &Path) {
 
 /// In the child: every form of name resolves with at most two Git processes, not counting the
 /// one-time listing of Git's own repository variables.
-fn count_git_processes() {
-    let dir = PathBuf::from(std::env::var_os("FG_TEST_REPO").unwrap());
-    let log = PathBuf::from(std::env::var_os("FG_GIT_LOG").unwrap());
+fn count_git_processes(dir: &Path, log: &Path) {
     for name in [
         "slot-1",
         "same",
@@ -228,14 +226,9 @@ fn count_git_processes() {
         "branch:topic",
         "commit:v1",
     ] {
-        fs::write(&log, "").unwrap();
-        let _ = Target::resolve(&dir, name);
-        let calls: Vec<String> = fs::read_to_string(&log)
-            .unwrap()
-            .lines()
-            .filter(|call| *call != "rev-parse --local-env-vars")
-            .map(String::from)
-            .collect();
+        fs::write(log, "").unwrap();
+        let _ = Target::resolve(dir, name);
+        let calls = recorded_calls(log);
         assert!(!calls.is_empty(), "{name}: the recording git was not used");
         assert!(
             calls.len() <= 2,
@@ -245,13 +238,27 @@ fn count_git_processes() {
     }
 }
 
-#[test]
-fn the_resolver_runs_at_most_two_git_processes() {
-    const NAME: &str = "worktree::the_resolver_runs_at_most_two_git_processes";
+fn recorded_calls(log: &Path) -> Vec<String> {
+    fs::read_to_string(log)
+        .unwrap()
+        .lines()
+        .filter(|call| *call != "rev-parse --local-env-vars")
+        .map(String::from)
+        .collect()
+}
+
+fn with_recorded_git(
+    name: &str,
+    fixture: impl FnOnce() -> tempfile::TempDir,
+    record: impl FnOnce(&Path, &Path),
+) {
     if std::env::var_os(CHILD).is_some() {
-        return count_git_processes();
+        let dir = PathBuf::from(std::env::var_os("FG_TEST_REPO").unwrap());
+        let log = PathBuf::from(std::env::var_os("FG_GIT_LOG").unwrap());
+        record(&dir, &log);
+        return;
     }
-    let tmp = slots();
+    let tmp = fixture();
     let bin = tempfile::tempdir().unwrap();
     recording_git(bin.path());
     let log = bin.path().join("calls.log");
@@ -263,5 +270,30 @@ fn the_resolver_runs_at_most_two_git_processes() {
         ("FG_GIT_LOG", log.as_os_str()),
         ("PATH", &path),
     ];
-    in_child(NAME, &extra, || {});
+    in_child(name, &extra, || {});
+}
+
+#[test]
+fn the_resolver_runs_at_most_two_git_processes() {
+    with_recorded_git(
+        "worktree::the_resolver_runs_at_most_two_git_processes",
+        slots,
+        count_git_processes,
+    );
+}
+
+#[test]
+fn opening_an_ordinary_checkout_uses_one_git_query() {
+    with_recorded_git(
+        "worktree::opening_an_ordinary_checkout_uses_one_git_query",
+        || repo(&["README.md"]),
+        |dir, log| {
+            let checkout = Repo::open(dir).expect("a checkout");
+            assert_eq!(checkout.top, real(dir));
+            assert!(checkout.prefix.is_empty());
+            assert_eq!(checkout.git_dir, real(&dir.join(".git")));
+            let calls = recorded_calls(log);
+            assert_eq!(calls.len(), 1, "{calls:?}");
+        },
+    );
 }

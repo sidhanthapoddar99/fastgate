@@ -1,4 +1,4 @@
-//! `fastgate plan` on a small project in a real git repo.
+//! `fastgate plan` with explicit paths and with changes from a real Git repository.
 
 use crate::common;
 use crate::common::{Sample, code, git, stdout};
@@ -52,11 +52,14 @@ fn write(dir: &Path, path: &str) {
     fs::write(file, path).expect("a file");
 }
 
-/// The sample with this file's config and a few sources committed on `main`, HEAD on `work`.
-fn project() -> Sample {
-    let s = Sample::new();
-    let dir = s.dir.path();
-    fs::write(dir.join("fastgate.toml"), CONFIG).expect("config");
+/// An explicit project ID lets the plan read timing history without consulting Git.
+fn project_without_git() -> Sample {
+    let sample = Sample::without_repo(CONFIG);
+    write_sources(sample.dir.path());
+    sample
+}
+
+fn write_sources(dir: &Path) {
     for f in [
         "lib/a.rs",
         "api/b.py",
@@ -66,6 +69,14 @@ fn project() -> Sample {
     ] {
         write(dir, f);
     }
+}
+
+/// The sample with this file's config and a few sources committed on `main`, HEAD on `work`.
+fn project() -> Sample {
+    let s = Sample::new();
+    let dir = s.dir.path();
+    fs::write(dir.join("fastgate.toml"), CONFIG).expect("config");
+    write_sources(dir);
     git(dir, &["add", "-A"]);
     git(dir, &["commit", "-q", "-m", "project"]);
     git(dir, &["checkout", "-q", "-b", "work"]);
@@ -83,7 +94,7 @@ fn names(doc: &Value, key: &str) -> Vec<String> {
 
 #[test]
 fn without_a_change_set_the_plan_is_every_default_target() {
-    let s = project();
+    let s = project_without_git();
     let (doc, out) = s.json(&["plan"]);
     assert_eq!(code(&out), 0);
     assert_eq!(doc["outcome"], "full-run");
@@ -166,7 +177,7 @@ fn an_unowned_path_runs_every_default_target() {
 
 #[test]
 fn explain_shows_the_rule_the_lost_rules_and_the_targets() {
-    let s = project();
+    let s = project_without_git();
     let (doc, out) = s.json(&["plan", "--explain", "web/layout/d.ts"]);
     assert_eq!(code(&out), 0);
     let path = &doc["paths"][0];
@@ -179,7 +190,7 @@ fn explain_shows_the_rule_the_lost_rules_and_the_targets() {
 
 #[test]
 fn paths_from_a_file_select_without_git() {
-    let s = project();
+    let s = project_without_git();
     fs::write(s.dir.path().join("paths.txt"), "api/b.py\n").expect("a list");
     let (doc, _) = s.json(&["plan", "--paths-from", "paths.txt"]);
     assert_eq!(names(&doc, "targets"), ["api"]);
@@ -187,7 +198,7 @@ fn paths_from_a_file_select_without_git() {
 
 #[test]
 fn paths_from_a_file_are_placed_against_the_root() {
-    let s = project();
+    let s = project_without_git();
     let outside = s.dir.path().parent().expect("a parent").join("x.rs");
     let list = format!("api/b.py\n../other.rs\n{}\n", outside.display());
     fs::write(s.dir.path().join("paths.txt"), list).expect("a list");
@@ -225,7 +236,7 @@ fn a_bad_ref_or_a_missing_merge_base_exits_2() {
 
 #[test]
 fn an_invalid_model_exits_2_before_any_selection() {
-    let s = project();
+    let s = project_without_git();
     let bad = CONFIG.replace(
         "reaches = [\"api\", \"web\"]",
         "reaches = [\"api\", \"ghost\"]",
@@ -261,7 +272,7 @@ fn a_git_dir_naming_another_checkout_stops_with_exit_3_and_its_own_is_honoured()
 
 #[test]
 fn explaining_a_path_above_the_root_runs_every_default_target() {
-    let s = project();
+    let s = project_without_git();
     let (doc, out) = s.json(&["plan", "--explain", "../sibling/README.md"]);
     assert_eq!(code(&out), 0, "{doc:#}");
     assert_eq!(doc["outcome"], "unowned");
@@ -296,7 +307,7 @@ fn the_follow_up_for_a_project_below_the_git_root_climbs_out_for_an_outside_path
 
 #[test]
 fn a_check_rung_with_no_follows_to_load_could_not_be_planned() {
-    let s = project();
+    let s = project_without_git();
     for rung in ["lint", "format", "typecheck"] {
         let out = s.run(&["plan", "--rung", rung]);
         assert_eq!(code(&out), 3, "{rung}");
