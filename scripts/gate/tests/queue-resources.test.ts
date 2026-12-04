@@ -2,11 +2,11 @@ import { expect, test } from "bun:test";
 import { access, mkdir, readFile, readdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fixtureCheckout } from "./fixture-env";
-import { ctl, key, outcome, root, spawn, withFixture, type Fixture } from "./rollout-fixture";
+import { key, outcome, root, spawn, withFixture, type Fixture } from "./rollout-fixture";
 
 async function runWithRequest(fixture: Fixture, ...args: string[]) {
   await writeFile(join(fixture.state, "active"), `${key} 4 256\n`, { mode: 0o600 });
-  const result = await outcome(spawn(fixture, [ctl, "gate-queue", "run", ...args], "refuse"));
+  const result = await outcome(spawn(fixture, [fixture.ctl, "gate-queue", "run", ...args], "refuse"));
   expect(result.code, result.err).toBe(3);
   expect(result.err).toContain("the ask cannot fit");
   return (await readFile(join(fixture.home, "pin-args"), "utf8")).trimEnd().split("\n");
@@ -25,7 +25,7 @@ function estimateKey(args: string[]) {
 }
 
 test("trusted test and lint workers opt into stable, workload-specific estimates", () => withFixture(async fixture => {
-  const run = (...args: string[]) => workerArgs(fixture, ["env", "TEST_RESULTS_CACHE=0", ctl, ...args]);
+  const run = (...args: string[]) => workerArgs(fixture, ["env", "TEST_RESULTS_CACHE=0", fixture.ctl, ...args]);
   const first = await run("test", "fastgate");
   const stable = estimateKey(first);
   expect(stable).toMatch(/^--estimate=ctl-[a-f0-9]{60}$/);
@@ -40,14 +40,14 @@ test("trusted test and lint workers opt into stable, workload-specific estimates
 
 test("cached, staged-only, arbitrary and unsupported workers keep their declared requests", () => withFixture(async fixture => {
   for (const argv of [
-    ["env", "GATE_NATIVE=0", "TEST_RESULTS_CACHE=1", ctl, "test", "fastgate"],
-    ["env", "TEST_RESULTS_CACHE=0", ctl, "gate", "lint", "--staged", "fastgate"],
-    [ctl, "gate-queue", "run", "--", "bash", join(root, "scripts/test/test.sh"), "fastgate"],
+    ["env", "GATE_NATIVE=0", "TEST_RESULTS_CACHE=1", fixture.ctl, "test", "fastgate"],
+    ["env", "TEST_RESULTS_CACHE=0", fixture.ctl, "gate", "lint", "--staged", "fastgate"],
+    [fixture.ctl, "gate-queue", "run", "--", "bash", join(fixture.checkout, "scripts/test/test.sh"), "fastgate"],
   ]) {
     expect(estimateKey(await workerArgs(fixture, argv))).toBeUndefined();
   }
-  expect(estimateKey(await workerArgs(fixture, [ctl, "test", "fastgate"], "refuse"))).toBeUndefined();
-  expect(estimateKey(await workerArgs(fixture, [ctl, "test", "fastgate"], "refuse-old-estimate"))).toBeUndefined();
+  expect(estimateKey(await workerArgs(fixture, [fixture.ctl, "test", "fastgate"], "refuse"))).toBeUndefined();
+  expect(estimateKey(await workerArgs(fixture, [fixture.ctl, "test", "fastgate"], "refuse-old-estimate"))).toBeUndefined();
 }, "fastgate"));
 
 test("a managed cap retry archives the first attempt and publishes only the ceiling pass", () => withFixture(async fixture => {
@@ -72,7 +72,7 @@ test("a managed cap retry archives the first attempt and publishes only the ceil
 
 test("a full-ceiling refusal cannot request a third attempt", () => withFixture(async fixture => {
   const result = await outcome(spawn(fixture, [
-    ctl, "gate-queue", "trial", key, "1", "512", "--memory", "512M", "--estimate", "format", "--", "true",
+    fixture.ctl, "gate-queue", "trial", key, "1", "512", "--memory", "512M", "--estimate", "format", "--", "true",
   ], "resource-retry-twice"));
   expect(result.code, result.err).toBe(3);
   const attempts = (await readFile(join(fixture.home, "attempts"), "utf8")).trim().split("\n");
@@ -81,7 +81,7 @@ test("a full-ceiling refusal cannot request a third attempt", () => withFixture(
 
 test("a contradictory retry receipt cannot launch another command", () => withFixture(async fixture => {
   const result = await outcome(spawn(fixture, [
-    ctl, "gate-queue", "trial", key, "1", "512", "--memory", "512M", "--estimate", "format", "--", "true",
+    fixture.ctl, "gate-queue", "trial", key, "1", "512", "--memory", "512M", "--estimate", "format", "--", "true",
   ], "resource-retry-invalid"));
   expect(result.code, result.err).toBe(3);
   const attempts = (await readFile(join(fixture.home, "attempts"), "utf8")).trim().split("\n");
@@ -90,7 +90,7 @@ test("a contradictory retry receipt cannot launch another command", () => withFi
 
 test("an interrupt prevents replay after a proved cap exhaustion", () => withFixture(async fixture => {
   const result = await outcome(spawn(fixture, [
-    ctl, "gate-queue", "trial", key, "1", "512", "--memory", "512M", "--estimate", "format", "--", "true",
+    fixture.ctl, "gate-queue", "trial", key, "1", "512", "--memory", "512M", "--estimate", "format", "--", "true",
   ], "resource-retry-interrupt"));
   expect(result.code, result.err).toBe(130);
   const attempts = (await readFile(join(fixture.home, "attempts"), "utf8")).trim().split("\n");
@@ -99,14 +99,14 @@ test("an interrupt prevents replay after a proved cap exhaustion", () => withFix
 }, "fastgate"));
 
 test("whole gate estimates require a full plan that bypasses green receipts", () => withFixture(async fixture => {
-  const run = (...args: string[]) => workerArgs(fixture, ["env", "TEST_RESULTS_CACHE=0", ctl, "gate",
+  const run = (...args: string[]) => workerArgs(fixture, ["env", "TEST_RESULTS_CACHE=0", fixture.ctl, "gate",
     "--build-jobs", "1", ...args]);
   expect(estimateKey(await run("--all", "--rerun"))).toMatch(/^--estimate=ctl-/);
   expect(estimateKey(await run("--changed", "--rerun"))).toBeUndefined();
 }, "fastgate"));
 
 test("gate-queue run sends explicit threads and memory to the queue plan", () => withFixture(async fixture => {
-  const args = await runWithRequest(fixture, "--memory", "768M", "--in", root, "--threads", "1", "--",
+  const args = await runWithRequest(fixture, "--memory", "768M", "--in", fixture.checkout, "--threads", "1", "--",
     "printf", "%s\\n", "--memory");
   expect(args[args.indexOf("--threads") + 1]).toBe("1");
   expect(args[args.indexOf("--memory") + 1]).toBe("768MiB");
@@ -131,7 +131,7 @@ test("gate-queue run passes the explicit estimate key and its memory ceiling", (
 }));
 
 test("gate-queue trial passes resource options to the staged pin", () => withFixture(async fixture => {
-  const result = await outcome(spawn(fixture, [ctl, "gate-queue", "trial", key, "4", "1024", "--short",
+  const result = await outcome(spawn(fixture, [fixture.ctl, "gate-queue", "trial", key, "4", "1024", "--short",
     "--threads", "1", "--memory", "768M", "--estimate", "fastgate-fmt", "--", "true"], "refuse"));
   expect(result.code, result.err).toBe(3);
   expect(result.err).toContain("the ask cannot fit");
@@ -146,7 +146,7 @@ test("gate-queue trial passes resource options to the staged pin", () => withFix
 test("gate-queue rejects a malformed estimate key before opening a lease", () => withFixture(async fixture => {
   await writeFile(join(fixture.state, "active"), `${key} 4 256\n`, { mode: 0o600 });
   for (const invalid of ["bad/key", "é", "a".repeat(65)]) {
-    const result = await outcome(spawn(fixture, [ctl, "gate-queue", "run", "--estimate", invalid, "--", "true"], "refuse"));
+    const result = await outcome(spawn(fixture, [fixture.ctl, "gate-queue", "run", "--estimate", invalid, "--", "true"], "refuse"));
     expect(result.code, result.err).toBe(1);
     expect(result.err).toContain("--estimate needs a workload name");
   }
@@ -154,7 +154,7 @@ test("gate-queue rejects a malformed estimate key before opening a lease", () =>
 }));
 
 test("gate-queue run does not drop an explicit grant when no queue pin is active", () => withFixture(async fixture => {
-  const result = await outcome(spawn(fixture, [ctl, "gate-queue", "run", "--threads", "1", "--", "cargo"]));
+  const result = await outcome(spawn(fixture, [fixture.ctl, "gate-queue", "run", "--threads", "1", "--", "cargo"]));
   expect(result.code, result.err).toBe(3);
   expect(result.err).toContain("requires an active queue pin");
   expect(await access(join(fixture.home, "cargo-ran")).then(() => true, () => false)).toBe(false);
@@ -162,14 +162,14 @@ test("gate-queue run does not drop an explicit grant when no queue pin is active
 
 test("gate-queue run refuses a thread count outside the active profile", () => withFixture(async fixture => {
   await writeFile(join(fixture.state, "active"), `${key} 1 256\n`, { mode: 0o600 });
-  const result = await outcome(spawn(fixture, [ctl, "gate-queue", "run", "--threads", "2", "--", "cargo"]));
+  const result = await outcome(spawn(fixture, [fixture.ctl, "gate-queue", "run", "--threads", "2", "--", "cargo"]));
   expect(result.code, result.err).toBe(3);
   expect(result.err).toContain("--threads exceeds the available width (1)");
   expect(await access(join(fixture.home, "pin-args")).then(() => true, () => false)).toBe(false);
 }));
 
 test("an enclosing job cannot silently override a new resource request", () => withFixture(async fixture => {
-  const result = await outcome(spawn(fixture, ["env", "GATE_LID=1", ctl, "gate-queue", "run", "--short", "--", "cargo"]));
+  const result = await outcome(spawn(fixture, ["env", "GATE_LID=1", fixture.ctl, "gate-queue", "run", "--short", "--", "cargo"]));
   expect(result.code, result.err).toBe(3);
   expect(result.err).toContain("resource options require a new queue lease");
   expect(await access(join(fixture.home, "cargo-ran")).then(() => true, () => false)).toBe(false);

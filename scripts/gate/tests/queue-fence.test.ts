@@ -3,10 +3,10 @@ import { access, mkdir, readFile, readdir, writeFile } from "node:fs/promises";
 import { availableParallelism, userInfo } from "node:os";
 import { join } from "node:path";
 import { CHILD_HANG_LIMIT, TEST_HANG_LIMIT_MS, readMarker, waitFor, waitForMarker } from "./fixture-wait";
-import { ctl, key, outcome, spawn, tryTrial, withFixture, type Fixture } from "./rollout-fixture";
+import { key, outcome, spawn, tryTrial, withFixture, type Fixture } from "./rollout-fixture";
 
 function runCtl(fixture: Fixture, ...args: string[]) {
-  return outcome(spawn(fixture, ["timeout", CHILD_HANG_LIMIT, ctl, "gate-queue", ...args]));
+  return outcome(spawn(fixture, ["timeout", CHILD_HANG_LIMIT, fixture.ctl, "gate-queue", ...args]));
 }
 
 function exclusive(fixture: Fixture, lock: string, ...args: string[]) {
@@ -151,7 +151,7 @@ test("the queued fence leaves Studio's separate CTL lock available", () => withF
 
 test("deactivation closes admission and lets an already selected pin settle", () => withFixture(async (fixture) => {
   await writeFile(join(fixture.state, "active"), `${key} 1 256\n`, { mode: 0o600 });
-  const job = outcome(spawn(fixture, ["timeout", CHILD_HANG_LIMIT, ctl, "gate-queue", "run", "--", "true"], "hold-profile"));
+  const job = outcome(spawn(fixture, ["timeout", CHILD_HANG_LIMIT, fixture.ctl, "gate-queue", "run", "--", "true"], "hold-profile"));
   let drain: ReturnType<typeof runCtl> | undefined;
   try {
     await waitForMarker(join(fixture.home, "profile-ready"), job);
@@ -188,7 +188,7 @@ test("a timed-out drain stays closed until pending work is resolved", () => with
   const job = outcome(tryTrial(fixture, "live-output", ["timeout", CHILD_HANG_LIMIT]));
   try {
     await waitForMarker(join(fixture.home, "pin-args"), job);
-    const timedOut = await outcome(spawn(fixture, [ctl, "gate-queue", "deactivate"], "drain-timeout"));
+    const timedOut = await outcome(spawn(fixture, [fixture.ctl, "gate-queue", "deactivate"], "drain-timeout"));
     expect(timedOut.code).toBe(3);
     expect(timedOut.err).toContain("deactivation is still draining");
   } finally {
@@ -212,7 +212,7 @@ test("a timed-out drain stays closed until pending work is resolved", () => with
 }), TEST_HANG_LIMIT_MS);
 
 test("a queued test width can exceed the compiler width", () => withFixture(async (fixture) => {
-  const job = await outcome(spawn(fixture, [ctl, "gate-queue", "trial", key, "4", "256", "--", "false"], "refuse"));
+  const job = await outcome(spawn(fixture, [fixture.ctl, "gate-queue", "trial", key, "4", "256", "--", "false"], "refuse"));
   expect(job.code, job.err).toBe(3);
   const args = (await readFile(join(fixture.home, "pin-args"), "utf8")).trimEnd().split("\n");
   const width = Math.min(4, availableParallelism());

@@ -49,6 +49,10 @@ pub enum ScopeMemory {
 pub trait Share {
     /// How many test processes the run may start at once.
     fn width(&self) -> u32;
+    /// The verified memory limit of a native gate's target allocation, in bytes.
+    fn gate_memory(&self) -> Option<u64> {
+        None
+    }
     /// The queue that granted the share, or `none`.
     fn queue(&self) -> &str;
     /// Runtime bindings supplied by the verified lease.
@@ -67,6 +71,18 @@ pub trait Share {
     fn slice(&self) -> Option<&std::path::Path> {
         None
     }
+}
+
+// Round twice the 736 MiB case-phase peak (including the runner) up to a multiple of 256 MiB.
+pub const RUST_CASE_BYTES: u64 = 1536 << 20;
+// A compiler job shares the memory cap with its linker, artifacts and page cache.
+pub(crate) const CARGO_JOB_BYTES: u64 = 2 << 30;
+
+pub(crate) fn memory_width(share: &dyn Share, bytes_per_slot: u64) -> u32 {
+    let width = share.width();
+    share.gate_memory().map_or(width, |memory| {
+        (memory / bytes_per_slot).min(u64::from(width)) as u32
+    })
 }
 
 /// No queue: nothing is reserved, and the width is the machine's thread count, capped by the need.

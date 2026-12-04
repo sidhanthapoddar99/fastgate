@@ -12,6 +12,7 @@ mod hook_payload;
 mod landing;
 mod lanes;
 mod prepared;
+mod rebuild;
 mod reuse;
 mod review;
 mod shared_store;

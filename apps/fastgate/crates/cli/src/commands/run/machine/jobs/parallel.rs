@@ -6,7 +6,7 @@ mod report;
 
 use super::{
     Delivery, Draft, Driver, Launching, Leaf, Preparation, Prepared, Selection, fault, leaf_width,
-    output_fault, reports, staging,
+    output_fault, rebuild, reports, staging,
 };
 use crate::frame::{LogDirectory, TargetJob};
 use fastgate_config::JobId;
@@ -36,6 +36,11 @@ struct Pending {
     plan: Prepared,
     check_at: Instant,
     wait: Option<Reason>,
+}
+
+enum Attempt {
+    Settled(Settled),
+    Rebuild(Registration, Box<rebuild::Retry>),
 }
 
 enum Settled {
@@ -97,6 +102,7 @@ struct Batch {
     registrations: BTreeMap<JobId, Registration>,
     waiting: BTreeMap<JobId, Pending>,
     results: BTreeMap<JobId, Settled>,
+    rebuild_causes: BTreeMap<JobId, String>,
     cache: BTreeMap<JobId, super::cache::Pending>,
     report_bytes: usize,
     timing_bytes: usize,
@@ -347,6 +353,7 @@ impl Driver<'_, '_, '_> {
             registrations: BTreeMap::new(),
             waiting: BTreeMap::new(),
             results: BTreeMap::new(),
+            rebuild_causes: BTreeMap::new(),
             cache: cached.pending,
             report_bytes: 0,
             timing_bytes: 0,
@@ -379,6 +386,7 @@ impl Driver<'_, '_, '_> {
             }
         }
         self.reconcile_publication(&mut batch)?;
+        batch.retain_abandoned_rebuilds();
         report::render_selection(self, &dir, batch, warnings, &producers)
     }
 
@@ -486,6 +494,7 @@ impl Driver<'_, '_, '_> {
                 if let Some(spare) = &mut spare_threads {
                     gate_budget::reserve_siblings(&mut request.ask, spare);
                 }
+                self.size_rebuild(request, plan)?;
                 let ready = self.ledger.ready_job(&plan.run, self.invocation)?;
                 let uses = batch
                     .stages
@@ -553,7 +562,9 @@ impl Driver<'_, '_, '_> {
             Some(Verdict::NotRun(why)) => Settled::NotRun(why.clone()),
             _ => Settled::Unjudged(Failure(std::mem::take(&mut failure.0))),
         };
-        batch.results.insert(id.clone(), result);
+        let id = id.clone();
+        let result = batch.keep_first_cap(&id, result);
+        batch.results.insert(id, result);
         Ok(())
     }
 
@@ -586,7 +597,7 @@ impl Driver<'_, '_, '_> {
     fn drive_until_settled(
         &self,
         batch: &mut Batch,
-        receive: &mpsc::Receiver<(JobId, Result<Settled, Failure>)>,
+        receive: &mpsc::Receiver<(JobId, Result<Attempt, Failure>)>,
         mut launch: impl FnMut(
             JobId,
             Prepared,
@@ -597,7 +608,7 @@ impl Driver<'_, '_, '_> {
         loop {
             self.observe_trigger(batch)?;
             for (id, result) in receive.try_iter() {
-                self.settle_grant(batch, id, result.unwrap_or_else(Settled::Unjudged))?;
+                self.settle_attempt(batch, id, result)?;
             }
             if let Some(retry) = batch.mount_retry() {
                 self.ledger
@@ -615,7 +626,7 @@ impl Driver<'_, '_, '_> {
                 return Ok(None);
             }
             if let Ok((id, result)) = receive.recv_timeout(batch.next_poll()) {
-                self.settle_grant(batch, id, result.unwrap_or_else(Settled::Unjudged))?;
+                self.settle_attempt(batch, id, result)?;
             }
         }
     }
@@ -694,7 +705,10 @@ impl Driver<'_, '_, '_> {
                     } else {
                         None
                     };
-                    batch.spans.insert(id.clone(), (Instant::now(), None));
+                    batch
+                        .spans
+                        .entry(id.clone())
+                        .or_insert((Instant::now(), None));
                     launch(id, pending.plan, job, writer)?;
                 }
                 JobAdmission::NotRun(job) => {
@@ -721,7 +735,7 @@ impl Driver<'_, '_, '_> {
         prepared: Prepared,
         job: AdmittedJob,
         writer: Option<staging::WriterPlan>,
-    ) -> Result<Settled, Failure> {
+    ) -> Result<Attempt, Failure> {
         let registration = job.grant().registration;
         let output = writer
             .map(|writer| {
@@ -730,9 +744,11 @@ impl Driver<'_, '_, '_> {
             })
             .transpose()?;
         let Launching::Started(active) = self.start(prepared, job)? else {
-            return Ok(Settled::NotRun("cancelled before launch".into()));
+            return Ok(Attempt::Settled(Settled::NotRun(
+                "cancelled before launch".into(),
+            )));
         };
-        let leaf = self.retire(active)?;
+        let mut leaf = self.retire(active)?;
         if let Some((writer, output)) = output
             && !matches!(leaf.retired.finished().ended, Ended::Cancelled(_))
         {
@@ -741,10 +757,58 @@ impl Driver<'_, '_, '_> {
                 .map(|publication| match publication {
                     staging::Publication::Verified(stage) => Settled::Prepared(stage),
                     staging::Publication::MountChanged(log) => Settled::MountChanged(log),
-                });
+                })
+                .map(Attempt::Settled);
+        }
+        if let Some(retry) = leaf.retry.take() {
+            leaf.finish_rebuild_attempt(self, &retry.reason)?;
+            return Ok(Attempt::Rebuild(registration, Box::new(retry)));
         }
         self.cancel_tree_if_proved(&leaf);
-        leaf.settled(self)
+        leaf.settled(self).map(Attempt::Settled)
+    }
+
+    fn settle_attempt(
+        &self,
+        batch: &mut Batch,
+        id: JobId,
+        result: Result<Attempt, Failure>,
+    ) -> Result<(), Failure> {
+        let (registration, retry) = match result {
+            Ok(Attempt::Settled(result)) => return self.settle_grant(batch, id, result),
+            Err(error) => return self.settle_grant(batch, id, Settled::Unjudged(error)),
+            Ok(Attempt::Rebuild(registration, retry)) => (registration, *retry),
+        };
+        if batch.registrations.get(&id) != Some(&registration) {
+            return Err(fault("the memory retry names a different job registration"));
+        }
+        self.observe_trigger(batch)?;
+        if batch.graph.stopped().is_some()
+            || self.interrupt.requested()
+            || Instant::now() >= retry.draft.deadline
+        {
+            return self.settle_grant(batch, id, Settled::Unjudged(fault(retry.reason)));
+        }
+        let prepared = match self.register(retry.draft) {
+            Ok(prepared) => prepared,
+            Err(mut error) => {
+                error
+                    .0
+                    .push(Diagnostic::warning(&code::NOT_MEASURED, retry.reason));
+                return self.settle_grant(batch, id, Settled::Unjudged(error));
+            }
+        };
+        batch
+            .graph
+            .retry_retired(&id, registration)
+            .map_err(|_| fault("the retiring memory attempt was not eligible for retry"))?;
+        batch.registrations.remove(&id);
+        if let Some(threads) = &mut batch.gate_threads {
+            threads.claims.remove(&id);
+        }
+        batch.rebuild_causes.insert(id.clone(), retry.reason);
+        batch.frozen.insert(id, (retry.request, prepared));
+        Ok(())
     }
 
     fn settle_grant(&self, batch: &mut Batch, id: JobId, result: Settled) -> Result<(), Failure> {
@@ -814,6 +878,7 @@ impl Driver<'_, '_, '_> {
 
     fn settle(&self, batch: &mut Batch, id: JobId, mut result: Settled) -> Result<(), Failure> {
         self.observe_trigger(batch)?;
+        result = batch.keep_first_cap(&id, result);
         if let Some(pending) = batch.cache.remove(&id)
             && let Settled::Judged(packet) = &mut result
         {
@@ -866,6 +931,33 @@ fn prepare_warning(cause: impl Into<String>) -> Diagnostic {
 }
 
 impl Batch {
+    fn keep_first_cap(&mut self, id: &JobId, result: Settled) -> Settled {
+        let Some(cause) = self.rebuild_causes.remove(id) else {
+            return result;
+        };
+        match result {
+            Settled::Unjudged(mut error) => {
+                error
+                    .0
+                    .push(Diagnostic::warning(&code::NOT_MEASURED, cause));
+                Settled::Unjudged(error)
+            }
+            Settled::NotRun(why) | Settled::Expired(why) | Settled::Stopped(why) => {
+                Settled::Unjudged(fault(format!(
+                    "{cause}. The replacement could not finish: {why}"
+                )))
+            }
+            _ => result,
+        }
+    }
+
+    fn retain_abandoned_rebuilds(&mut self) {
+        for (id, cause) in std::mem::take(&mut self.rebuild_causes) {
+            let fault = fault(format!("{cause}. The replacement was not admitted"));
+            self.results.insert(id, Settled::Unjudged(fault));
+        }
+    }
+
     fn mount_retry(&self) -> Option<Diagnostic> {
         if let Some(log) = self.results.values().find_map(|result| match result {
             Settled::MountChanged(log) => Some(log),
@@ -999,6 +1091,7 @@ impl Leaf {
         let receipt = self.retired.finished();
         let result = match &receipt.ended {
             Ended::Exited(status) if receipt.left == 0 => {
+                let measured = self.measure();
                 let exit = status
                     .code()
                     .and_then(|code| u8::try_from(code).ok())
@@ -1052,7 +1145,6 @@ impl Leaf {
                         }
                     };
                 }
-                let measured = fastgate_queue::history::MeasuredRun::exited(receipt);
                 let sample = fastgate_status::insights::MemorySample::from_finished(
                     self.part.as_deref().unwrap_or(&self.target),
                     fastgate_status::insights::UnitKind::Test,
@@ -1065,7 +1157,15 @@ impl Leaf {
                     timing.memory = sample;
                 }
                 packet.observe(driver.ctx);
-                super::record_verified(self.history, self.whole_command, measured, &job, &packet);
+                super::record_verified(
+                    self.history,
+                    self.rebuild,
+                    (self.grant_threads, self.grant_memory),
+                    self.whole_command,
+                    measured,
+                    &job,
+                    &packet,
+                );
                 return Ok(Settled::Judged(Box::new(packet)));
             }
             Ended::Cancelled(None) => Settled::NotRun("cancelled before payload exec".into()),

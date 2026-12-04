@@ -4,6 +4,7 @@ mod cache;
 mod cut;
 pub(in crate::commands::run) use cache::lookup as ordinary_lookup;
 mod parallel;
+mod rebuild;
 pub(in crate::commands::run) use cache::{any_eligible, ineligible, tree};
 mod reports;
 mod staging;
@@ -501,34 +502,56 @@ impl Driver<'_, '_, '_> {
         let (mut request, mut draft) = self.draft(assignment, run, u32::MAX, warnings)?;
         draft.rust_cut = cache.take_cut();
         fund_gate_worker(self.queue, self.work, &mut request)?;
-        let mut prepared = self.register(draft)?;
-        let ready = self.ledger.ready_job(&prepared.run, self.invocation)?;
-        let queue = self.admission_queue(&request, &mut prepared)?;
-        let job = queue
-            .admit_job_observed(request, &ready, self.interrupt, &mut |verdict| {
-                self.ctx
-                    .admission
-                    .observe_in(&queue, &prepared.run, target, verdict);
-            })
-            .map_err(queue_fault)?;
-        if let Some(hit) = cache.reuse_granted(self, target, &job) {
-            return self.reuse_granted(prepared, job, hit);
+        self.execute_leaf(target, request, draft, cache)
+    }
+
+    fn execute_leaf(
+        &self,
+        target: &str,
+        mut request: Request,
+        mut draft: Draft,
+        mut cache: cache::Pending,
+    ) -> Result<LeafOutcome, Failure> {
+        loop {
+            let mut prepared = self.register(draft)?;
+            self.size_rebuild(&mut request, &mut prepared)?;
+            let ready = self.ledger.ready_job(&prepared.run, self.invocation)?;
+            let queue = self.admission_queue(&request, &mut prepared)?;
+            let job = queue
+                .admit_job_observed(request, &ready, self.interrupt, &mut |verdict| {
+                    self.ctx
+                        .admission
+                        .observe_in(&queue, &prepared.run, target, verdict);
+                })
+                .map_err(queue_fault)?;
+            if let Some(hit) = cache.reuse_granted(self, target, &job) {
+                return self.reuse_granted(prepared, job, hit);
+            }
+            let Launching::Started(active) = self.start(prepared, job)? else {
+                return Err(Diagnostic::error(
+                    &code::CANCELLED,
+                    "the job was cancelled before launch",
+                )
+                .into());
+            };
+            let mut leaf = self.retire(active)?;
+            if let Some(retry) = leaf.retry.take()
+                && !self.interrupt.requested()
+            {
+                leaf.finish_rebuild_attempt(self, &retry.reason)?;
+                (request, draft) = (retry.request, retry.draft);
+                continue;
+            }
+            self.cancel_tree_if_proved(&leaf);
+            let run = leaf.run.clone();
+            let mut outcome = leaf.packet(self, target)?;
+            if let LeafOutcome::Report(packet) = &mut outcome
+                && packet.worker.document["run_id"] == run.as_str()
+            {
+                cache.settle(self, target, packet)?;
+            }
+            return Ok(outcome);
         }
-        let Launching::Started(active) = self.start(prepared, job)? else {
-            return Err(
-                Diagnostic::error(&code::CANCELLED, "the job was cancelled before launch").into(),
-            );
-        };
-        let leaf = self.retire(active)?;
-        self.cancel_tree_if_proved(&leaf);
-        let run = leaf.run.clone();
-        let mut outcome = leaf.packet(self, target)?;
-        if let LeafOutcome::Report(packet) = &mut outcome
-            && packet.worker.document["run_id"] == run.as_str()
-        {
-            cache.settle(self, target, packet)?;
-        }
-        Ok(outcome)
     }
 
     fn retry_rust_full(
@@ -625,7 +648,7 @@ impl Driver<'_, '_, '_> {
             }
             _ => None,
         };
-        let key = if work.prepare_audit {
+        let key = if work.prepare_audit || rebuild::eligible(&work, &plan) {
             None
         } else {
             workload(&work, name, &plan)
@@ -674,9 +697,16 @@ impl Driver<'_, '_, '_> {
                 run,
                 deadline,
                 history,
+                rebuild_ceiling: false,
                 warnings,
             },
         ))
+    }
+
+    fn size_rebuild(&self, request: &mut Request, prepared: &mut Prepared) -> Result<(), Failure> {
+        prepared.rebuild =
+            rebuild::Sizing::apply(self, &prepared.plan, request, prepared.rebuild_ceiling)?;
+        Ok(())
     }
 
     fn admission_queue(
@@ -704,6 +734,7 @@ impl Driver<'_, '_, '_> {
             run,
             deadline,
             history,
+            rebuild_ceiling,
             warnings,
         } = draft;
         let input = plan.input().map_err(output_fault)?;
@@ -726,6 +757,8 @@ impl Driver<'_, '_, '_> {
             input,
             deadline,
             history,
+            rebuild_ceiling,
+            rebuild: None,
             warnings,
         })
     }
@@ -770,12 +803,24 @@ impl Driver<'_, '_, '_> {
                 .approve_subset(&prepared.report)
                 .map_err(output_fault)?;
         }
-        let start = job.launch(&prepared.input, &args, |cmd| {
+        let setup = |cmd: &mut std::process::Command| {
             cmd.stdout(writer);
             if self.ctx.json {
                 cmd.stderr(std::process::Stdio::null());
             }
-        })?;
+        };
+        let grant = job.grant();
+        let gate_high = rebuild::eligible(self.work, &prepared.plan)
+            && prepared.rebuild.as_ref().is_none_or(|rebuild| {
+                // A deliberately small learned grant must stop before reclaim pressure can
+                // reach the enclosing gate's pressure terminator.
+                rebuild.at_ceiling(grant.grant.memory)
+            });
+        let start = if gate_high {
+            job.launch_gate(&prepared.input, &args, setup)
+        } else {
+            job.launch(&prepared.input, &args, setup)
+        }?;
         let Launch::Started(mut started) = start else {
             job.finish_unstarted("the job was cancelled before launch".into())?;
             self.tree.cancel(&prepared.run);
@@ -811,7 +856,7 @@ impl Driver<'_, '_, '_> {
             ..*self.work
         };
         let mut peaks = [None];
-        let grant_memory = job.grant().grant.memory;
+        let grant = job.grant().grant;
         let retired = job.retire_observed(*started, self.interrupt, |slice| {
             sample_peaks(slice, &work, &mut peaks);
         })?;
@@ -834,6 +879,16 @@ impl Driver<'_, '_, '_> {
         if stopped {
             fastgate_run::folder::Scratch::sweep_only(self.home.root(), &mut prepared.warnings);
         }
+        let retry = match &prepared.rebuild {
+            Some(rebuild) if !self.interrupt.requested() => rebuild.retry(
+                receipt,
+                grant.memory,
+                &prepared.plan,
+                prepared.deadline,
+                &prepared.report,
+            )?,
+            _ => None,
+        };
         let name = prepared.plan.part.as_ref().unwrap_or(&prepared.plan.target);
         let whole_command = work.filter.is_none()
             && matches!(work.loaded.config.runs[name].kind, RunKind::Command { .. });
@@ -847,7 +902,10 @@ impl Driver<'_, '_, '_> {
             history: prepared.history,
             whole_command,
             retired,
-            grant_memory,
+            grant_memory: grant.memory,
+            grant_threads: grant.threads,
+            rebuild: prepared.rebuild,
+            retry,
             interrupted: self.interrupt.requested(),
             warnings: prepared.warnings,
             peak: peaks[0],
@@ -873,6 +931,7 @@ struct Draft {
     run: RunId,
     deadline: std::time::Instant,
     history: Option<WorkloadHistory>,
+    rebuild_ceiling: bool,
     warnings: Vec<Diagnostic>,
 }
 
@@ -884,6 +943,8 @@ struct Prepared {
     input: String,
     deadline: std::time::Instant,
     history: Option<WorkloadHistory>,
+    rebuild_ceiling: bool,
+    rebuild: Option<rebuild::Sizing>,
     warnings: Vec<Diagnostic>,
 }
 
@@ -914,12 +975,25 @@ struct Leaf {
     whole_command: bool,
     retired: RetiredJob,
     grant_memory: u64,
+    grant_threads: u32,
+    rebuild: Option<rebuild::Sizing>,
+    retry: Option<rebuild::Retry>,
     interrupted: bool,
     warnings: Vec<Diagnostic>,
     peak: Option<u64>,
 }
 
 impl Leaf {
+    fn finish_rebuild_attempt(
+        self,
+        driver: &Driver<'_, '_, '_>,
+        reason: &str,
+    ) -> Result<(), Failure> {
+        self.retired.finish(Verdict::Unjudged(reason.into()))?;
+        driver.tree.cancel(&self.run);
+        Ok(())
+    }
+
     fn render_aborted(self, ctx: &Ctx<'_>, target: &str) -> Result<Outcome, Failure> {
         let outcome = finish(
             ctx,
@@ -950,6 +1024,7 @@ impl Leaf {
             .code()
             .and_then(|code| u8::try_from(code).ok())
             .ok_or_else(|| fault("unreadable worker exit"))?;
+        let measured = self.measure();
         let mut result = reports::Packet::read(
             self.report,
             (&self.run, target),
@@ -968,11 +1043,18 @@ impl Leaf {
                 Err(why) => result = Err(why),
             }
         }
-        let measured = MeasuredRun::exited(receipt);
         let job = self.retired.finish(reports::verdict(&result))?;
         let packet = result?;
         packet.observe(ctx);
-        record_verified(self.history, self.whole_command, measured, &job, &packet);
+        record_verified(
+            self.history,
+            self.rebuild,
+            (self.grant_threads, self.grant_memory),
+            self.whole_command,
+            measured,
+            &job,
+            &packet,
+        );
         if packet.has_target() {
             Ok(LeafOutcome::Report(packet))
         } else {
@@ -981,15 +1063,31 @@ impl Leaf {
     }
 }
 
+impl Leaf {
+    fn measure(&self) -> Option<MeasuredRun> {
+        if self.rebuild.is_some() {
+            MeasuredRun::exited_at_kernel_peak(self.retired.finished())
+        } else {
+            MeasuredRun::exited(self.retired.finished())
+        }
+    }
+}
+
 fn record_verified(
     history: Option<WorkloadHistory>,
+    rebuild: Option<rebuild::Sizing>,
+    (threads, memory): (u32, u64),
     whole_command: bool,
     measured: Option<MeasuredRun>,
     job: &fastgate_queue::jobs::lifecycle::Job,
     packet: &reports::Packet,
 ) {
-    if let (Some(history), Some(measured), Some(Verdict::Pass)) = (history, measured, job.result())
-        && packet.exit == 0
+    let (Some(measured), Some(Verdict::Pass), 0) = (measured, job.result(), packet.exit) else {
+        return;
+    };
+    if let Some(rebuild) = rebuild {
+        rebuild.record(measured, threads, memory);
+    } else if let Some(history) = history
         && (whole_command || packet.worker.document["cases"]["selected"] == 1)
     {
         let _ = history.record_pass(measured, None);

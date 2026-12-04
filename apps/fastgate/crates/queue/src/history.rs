@@ -32,6 +32,21 @@ pub struct Measured {
     pub wall_ms: u64,
 }
 
+impl Measured {
+    /// Use the exact retired scope's high-water counter, which also sees peaks between polls.
+    pub fn at_kernel_peak(finished: &Finished) -> Option<Self> {
+        let peak = finished.kernel_memory_peak?;
+        let mut sample = finished.measured.unwrap_or_else(|| Self {
+            at_ms: crate::model::now_ms(),
+            peak,
+            cpu_usec: None,
+            wall_ms: finished.wall_ms,
+        });
+        sample.peak = sample.peak.max(peak);
+        Some(sample)
+    }
+}
+
 #[derive(Debug, Default, Serialize, Deserialize)]
 struct Peaks {
     format: u32,
@@ -62,6 +77,14 @@ impl MeasuredRun {
 
     /// Sample a retired worker that used a verified result protocol with its own success exit.
     pub fn exited_with(finished: &Finished, code: i32) -> Option<Self> {
+        Self::exited_sample(finished, code, finished.measured)
+    }
+
+    pub fn exited_at_kernel_peak(finished: &Finished) -> Option<Self> {
+        Self::exited_sample(finished, 0, Measured::at_kernel_peak(finished))
+    }
+
+    fn exited_sample(finished: &Finished, code: i32, measured: Option<Measured>) -> Option<Self> {
         let Ended::Exited(status) = finished.ended else {
             return None;
         };
@@ -69,11 +92,16 @@ impl MeasuredRun {
             return None;
         }
         Some(Self(Sample {
-            measured: finished.measured.filter(|sample| sample.peak != 0)?,
+            measured: measured.filter(|sample| sample.peak != 0)?,
             temp_peaks: finished.temp.as_ref().and_then(TempUsage::complete_peaks),
             rest: Map::new(),
         }))
     }
+}
+
+/// A smaller estimated grant gets one replay only for a proved stop at its own hard cap.
+pub fn retry_at_ceiling(finished: &Finished, attempted: u64, ceiling: u64) -> Option<u64> {
+    (attempted < ceiling && finished.hard_memory_limit).then_some(ceiling)
 }
 
 /// A frozen read of one exact workload's history. A limit stop clears the
@@ -115,6 +143,19 @@ impl WorkloadHistory {
     /// Keep the highest measured peak after a compile-capable workload proves its ceiling run.
     pub fn record_rebuild_pass(&self, measured: MeasuredRun) -> fastgate_diag::Result<()> {
         self.record_success(measured, None, true)
+    }
+
+    /// A reduced grant can update history without proving a rebuild floor for the declared cap.
+    pub fn record_compile_pass(
+        &self,
+        measured: MeasuredRun,
+        at_ceiling: bool,
+    ) -> fastgate_diag::Result<()> {
+        if at_ceiling {
+            self.record_rebuild_pass(measured)
+        } else {
+            self.record_pass(measured, None)
+        }
     }
 
     fn record_success(

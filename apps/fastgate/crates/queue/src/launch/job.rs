@@ -1,10 +1,10 @@
 //! Job results require an owned lease and the verified retirement of its actual launcher.
 
-use super::{Ended, Finished, Interrupt, Launch, StartWait, Started, ack_name};
+use super::{Ended, Finished, Interrupt, Launch, LaunchBinding, StartWait, Started, ack_name};
 use crate::Lease;
 use crate::jobs::lifecycle::{AdmittedJob, Job, Verdict};
 use crate::model::Registration;
-use crate::scope::Slice;
+use crate::scope::{MemoryHigh, Slice};
 use fastgate_diag::{Diagnostic, Result, codes::queue as code};
 use fastgate_process::deadline::MonotonicDeadline;
 use std::ffi::OsString;
@@ -27,15 +27,49 @@ impl AdmittedJob {
         argv: &[OsString],
         setup: impl FnOnce(&mut Command),
     ) -> fastgate_diag::Result<Launch> {
+        self.launch_with_high(input, argv, setup, MemoryHigh::Unlimited)
+    }
+
+    /// Keep the job's own page-cache reclaim below its hard cap.
+    pub fn launch_gate(
+        &mut self,
+        input: &str,
+        argv: &[OsString],
+        setup: impl FnOnce(&mut Command),
+    ) -> Result<Launch> {
+        if !self.0.has_owned_scope() {
+            return Err(Diagnostic::error(
+                &code::COMMAND_NOT_RUN,
+                "a gate job requires its own systemd scope",
+            )
+            .into());
+        }
+        self.launch_with_high(input, argv, setup, MemoryHigh::Gate)
+    }
+
+    fn launch_with_high(
+        &mut self,
+        input: &str,
+        argv: &[OsString],
+        setup: impl FnOnce(&mut Command),
+        memory_high: MemoryHigh,
+    ) -> Result<Launch> {
         let deadline = self.0.store.job_deadline(&self.grant().registration)?;
-        let cutoff = fastgate_process::deadline::MonotonicDeadline::from_instant(deadline)
-            .ok_or_else(super::watch::clock_limit)?;
-        self.0.launch_with_creator(
+        let cutoff =
+            MonotonicDeadline::from_instant(deadline).ok_or_else(super::watch::clock_limit)?;
+        self.0.launch_configured(
             argv,
             StartWait::Until(cutoff),
-            Some(input),
             setup,
-            Slice::create,
+            |slice: &Slice, ack, bytes, weight| match memory_high {
+                MemoryHigh::Unlimited => slice.create(ack, bytes, weight),
+                MemoryHigh::Gate => slice.create_gate(ack, bytes, weight),
+            },
+            LaunchBinding {
+                job_input: Some(input),
+                memory_high,
+                ..LaunchBinding::default()
+            },
         )
     }
 }

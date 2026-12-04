@@ -3,17 +3,20 @@ import { access, appendFile, mkdir, readFile, readdir, rm, writeFile } from "nod
 import { join } from "node:path";
 import { activationFence, firstQueuedCommit, fixtureCheckout, fixtureGit } from "./fixture-env";
 import { CHILD_HANG_LIMIT, TEST_HANG_LIMIT_MS, waitForMarker } from "./fixture-wait";
-import { ctl, idle, key, outcome, root, spawn, tryTrial, withFixture, type Fixture } from "./rollout-fixture";
+import { idle, key, outcome, root, spawn, tryTrial, withFixture, type Fixture } from "./rollout-fixture";
 
 test("the renamed executable is accepted as a queue pin", () => withFixture(async (fixture) => {
   const result = await outcome(tryTrial(fixture, "refuse"));
+  expect(result.code, result.err).toBe(3);
   expect(result.err).toContain("the ask cannot fit");
-  expect(await readFile(join(fixture.home, "pin-args"), "utf8")).toContain("exec\n");
+  const args = (await readFile(join(fixture.home, "pin-args"), "utf8")).trimEnd().split("\n");
+  expect(args.slice(0, 2)).toEqual(["queue", "exec"]);
+  expect(args[args.indexOf("--") + 4]).toBe(fixture.checkout);
 }, "fastgate"));
 
 test("plain ctl test respects the pending-run fence", () => withFixture(async (fixture) => {
   await mkdir(join(fixture.state, "pending", "ctl-Abc01234"));
-  const result = await outcome(spawn(fixture, [ctl, "test", "fastgate"]));
+  const result = await outcome(spawn(fixture, [fixture.ctl, "test", "fastgate"]));
   expect(result.code, result.err).toBe(3);
   expect(result.err).toContain("ctl-Abc01234 has unsettled evidence");
   expect(await access(join(fixture.home, "cargo-ran")).then(() => true, () => false)).toBe(false);
@@ -21,7 +24,7 @@ test("plain ctl test respects the pending-run fence", () => withFixture(async (f
 
 test("plain ctl refuses an ancestor's flock -o without waiting on itself", () => withFixture(async (fixture) => {
   const result = await outcome(spawn(fixture, [
-    "timeout", "5s", "flock", "-o", fixture.fullLock, ctl, "test", "fastgate",
+    "timeout", "5s", "flock", "-o", fixture.fullLock, fixture.ctl, "test", "fastgate",
   ]));
   expect(result.code, result.err).toBe(3);
   expect(result.err).toContain("an outer flock holds");
@@ -36,7 +39,7 @@ test("activation refuses a covered run or either legacy guard", () => withFixtur
     ["-x", fixture.gateLock, "legacy gate is busy"],
   ]) {
     const result = await outcome(spawn(fixture, [
-      "timeout", "5s", "flock", flags, "-o", lock, ctl, "gate-queue", "activate", key, "1", "256",
+      "timeout", "5s", "flock", flags, "-o", lock, fixture.ctl, "gate-queue", "activate", key, "1", "256",
     ]));
     expect(result.code, result.err).toBe(3);
     expect(result.err).toContain(message);
@@ -47,7 +50,7 @@ test("activation refuses a covered run or either legacy guard", () => withFixtur
 test("plain ctl keeps its exclusive mode lock until its legacy worker exits", () => withFixture(async (fixture) => {
   const repo = await fixtureCheckout(root, join(fixture.home, "checkout"));
   const activate = () => outcome(spawn(fixture, [join(repo, "ctl"), "gate-queue", "activate", key, "1", "256"], "", repo));
-  const job = outcome(spawn(fixture, ["timeout", CHILD_HANG_LIMIT, ctl, "test", "fastgate"], "hold-legacy"));
+  const job = outcome(spawn(fixture, ["timeout", CHILD_HANG_LIMIT, fixture.ctl, "test", "fastgate"], "hold-legacy"));
   try {
     await waitForMarker(join(fixture.home, "cargo-ran"), job);
     const blocked = await activate();
@@ -61,7 +64,7 @@ test("plain ctl keeps its exclusive mode lock until its legacy worker exits", ()
   const enabled = await activate();
   expect(enabled.code, enabled.err).toBe(0);
   expect(await readFile(join(fixture.state, "active"), "utf8")).toBe(`${key} 1 256\n`);
-  const rollback = await outcome(spawn(fixture, [ctl, "gate-queue", "deactivate"]));
+  const rollback = await outcome(spawn(fixture, [fixture.ctl, "gate-queue", "deactivate"]));
   expect(rollback.code, rollback.err).toBe(0);
   expect(await access(join(fixture.state, "active")).then(() => true, () => false)).toBe(false);
 }), TEST_HANG_LIMIT_MS);
@@ -267,10 +270,10 @@ test("settle rejects live, started or unreadable evidence before archiving a mis
   const units = join(fixture.home, "units");
   const queue = join(fixture.home, "queue.json");
   await mkdir(session, { mode: 0o700 });
-  await writeFile(join(session, "request"), `${root}\n${fixture.binary}\n`, { mode: 0o600 });
+  await writeFile(join(session, "request"), `${fixture.checkout}\n${fixture.binary}\n`, { mode: 0o600 });
   await writeFile(join(session, "exec.json"), "", { mode: 0o600 });
   await writeFile(join(session, "pin-exit"), "2\n", { mode: 0o600 });
-  const settle = () => outcome(spawn(fixture, [ctl, "gate-queue", "settle", "--not-launched", id]));
+  const settle = () => outcome(spawn(fixture, [fixture.ctl, "gate-queue", "settle", "--not-launched", id]));
 
   for (const snapshot of [
     { ok: true, queue: { running: [{ run: id }], waiting: [], damaged: [] } },
@@ -294,7 +297,7 @@ test("settle rejects live, started or unreadable evidence before archiving a mis
 async function startedWithoutVerdict(fixture: Fixture, id: string) {
   const session = join(fixture.state, "pending", id);
   await mkdir(session, { mode: 0o700 });
-  await writeFile(join(session, "request"), `${root}\n${fixture.binary}\n`, { mode: 0o600 });
+  await writeFile(join(session, "request"), `${fixture.checkout}\n${fixture.binary}\n`, { mode: 0o600 });
   await writeFile(join(session, "exec.json"), "", { mode: 0o600 });
   await writeFile(join(session, "payload-start"), "", { mode: 0o600 });
   return session;
@@ -305,18 +308,18 @@ const exists = (path: string) => access(path).then(() => true, () => false);
 test("settle --retired archives a started run with no verdict and reopens legacy", () => withFixture(async (fixture) => {
   const id = "ctl-Ret01234";
   await startedWithoutVerdict(fixture, id);
-  expect((await outcome(spawn(fixture, [ctl, "test", "fastgate"]))).err).toContain(`${id} has unsettled evidence`);
-  expect((await outcome(spawn(fixture, [ctl, "gate-queue", "settle", "--not-launched", id]))).err)
+  expect((await outcome(spawn(fixture, [fixture.ctl, "test", "fastgate"]))).err).toContain(`${id} has unsettled evidence`);
+  expect((await outcome(spawn(fixture, [fixture.ctl, "gate-queue", "settle", "--not-launched", id]))).err)
     .toContain("could not prove");
 
-  const result = await outcome(spawn(fixture, [ctl, "gate-queue", "settle", "--retired", id]));
+  const result = await outcome(spawn(fixture, [fixture.ctl, "gate-queue", "settle", "--retired", id]));
   expect(result.code, result.err).toBe(3);
   expect(result.err).toContain(`run ${id} retired without a verdict; nothing from it is still running`);
   expect(await readdir(join(fixture.state, "pending"))).toEqual([]);
   expect(await readFile(join(fixture.state, "receipts", id, "retired"), "utf8")).toBe("3\n");
   expect(await exists(join(fixture.state, "receipts", id, "never-launched"))).toBe(false);
 
-  const legacy = await outcome(spawn(fixture, [ctl, "test", "fastgate"]));
+  const legacy = await outcome(spawn(fixture, [fixture.ctl, "test", "fastgate"]));
   expect(legacy.err).not.toContain("unsettled evidence");
   expect(await exists(join(fixture.home, "cargo-ran"))).toBe(true);
 }));
@@ -326,7 +329,7 @@ test("settle --retired keeps a run that is still queued, still loaded or already
   const session = await startedWithoutVerdict(fixture, id);
   const units = join(fixture.home, "units");
   const queue = join(fixture.home, "queue.json");
-  const retire = () => outcome(spawn(fixture, [ctl, "gate-queue", "settle", "--retired", id]));
+  const retire = () => outcome(spawn(fixture, [fixture.ctl, "gate-queue", "settle", "--retired", id]));
   const kept = async (message: string) => {
     const result = await retire();
     expect(result.code, result.err).toBe(3);
