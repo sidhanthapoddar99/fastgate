@@ -84,6 +84,17 @@ impl Mode {
         }
     }
 
+    /// Rust proof uses stat arguments and outcomes, never the returned stat structures.
+    pub(super) fn rust_argv(self, tracer: &str, output: &str) -> Vec<String> {
+        let mut argv = self.argv(tracer, output);
+        let before_output = argv.len() - 3;
+        argv.splice(before_output..before_output, [
+            "-e".to_owned(),
+            "verbose=!?stat,?stat64,?lstat,?lstat64,?fstat,?fstat64,?newfstatat,?fstatat64,?statx".to_owned(),
+        ]);
+        argv
+    }
+
     /// The tracer's words before the command, writing its stream to `output`.
     pub(super) fn argv(self, tracer: &str, output: &str) -> Vec<String> {
         let filter = self.filter();
@@ -130,11 +141,6 @@ pub(super) enum Setup {
         private_scratch: Option<crate::trace::PrivateScratch>,
         cargo: Option<Box<crate::CargoBookkeeping>>,
     },
-    Case {
-        root: PathBuf,
-        helper: PathBuf,
-        program: PathBuf,
-    },
     /// The launcher authenticates `helper` before it lets it exec `payload`.
     Protected {
         helper: PathBuf,
@@ -150,7 +156,7 @@ impl Setup {
             Self::Audit => Mode::Audit,
             Self::Ordinary(_) => Mode::Ordinary,
             Self::Narrow { cargo: Some(_), .. } => Mode::CargoNarrow,
-            Self::Narrow { .. } | Self::Case { .. } => Mode::Narrow,
+            Self::Narrow { .. } => Mode::Narrow,
             Self::Protected { .. } => Mode::Protected,
             Self::Writes(_) => Mode::Writes,
         }

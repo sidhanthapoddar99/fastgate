@@ -114,11 +114,7 @@ pub const SPEC: Spec = Spec {
                 does: "Run all configured default and affected targets without verdict reuse",
             },
             Example {
-                run: "fastgate gate --delta HEAD~1",
-                does: "Check changes from the previous commit to the working tree",
-            },
-            Example {
-                run: "fastgate gate --test-target fastgate",
+                run: "fastgate gate --test-target app-tests --tree-cache",
                 does: "Run just the named test suite in its own queue lane",
             },
         ],
@@ -126,6 +122,14 @@ pub const SPEC: Spec = Spec {
             Example {
                 run: "fastgate gate --delta-git no-such-ref",
                 does: "Exit 3: the comparison base could not be resolved",
+            },
+            Example {
+                run: "CTL_MERGE=1 fastgate gate --delta no-such-ref --landing-reuse",
+                does: "Exit 3: the required merged base could not be resolved",
+            },
+            Example {
+                run: "fastgate gate --require-test-target invalid --require-check-hook invalid",
+                does: "Exit 2: the runner contracts must be JSON",
             },
             Example {
                 run: "fastgate gate --git main --all",

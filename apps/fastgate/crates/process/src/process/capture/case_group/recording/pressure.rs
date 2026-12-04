@@ -1,9 +1,13 @@
 //! Stop speculative recorders before their reclaim stalls accumulate in the admitted job.
 
-use super::{OFlags, open_file, read, write};
+use super::{OFlags, count, open_file, read, write};
 use rustix::fd::OwnedFd;
 use std::io;
-use std::sync::{Arc, OnceLock, mpsc};
+use std::sync::{
+    Arc, OnceLock,
+    atomic::{AtomicU64, Ordering},
+    mpsc,
+};
 use std::thread::{Builder, JoinHandle};
 use std::time::{Duration, Instant};
 
@@ -18,13 +22,18 @@ pub struct PressureWatch {
 }
 
 impl PressureWatch {
-    pub(super) fn start(group: Arc<OwnedFd>, fault: Arc<OnceLock<String>>) -> io::Result<Self> {
+    pub(super) fn start(
+        group: Arc<OwnedFd>,
+        fault: Arc<OnceLock<String>>,
+        sampled_resident: Arc<AtomicU64>,
+    ) -> io::Result<Self> {
         Pressure::read(&group)?;
         open_file(&group, "cgroup.kill", OFlags::WRONLY)?;
         let (stop, events) = mpsc::channel();
+        let samples = resident_sampler(Arc::clone(&group), sampled_resident);
         let worker = Builder::new()
             .name("fastgate-recorder-pressure".into())
-            .spawn(move || supervise(&group, &fault, &events))?;
+            .spawn(move || supervise(&group, &fault, &events, samples))?;
         Ok(Self {
             stop,
             worker: Some(worker),
@@ -41,9 +50,41 @@ impl Drop for PressureWatch {
     }
 }
 
-fn supervise(group: &OwnedFd, fault: &OnceLock<String>, stop: &mpsc::Receiver<()>) {
+fn resident_sampler(group: Arc<OwnedFd>, peak: Arc<AtomicU64>) -> mpsc::SyncSender<()> {
+    let (sample, requests) = mpsc::sync_channel(1);
+    // Reading optional counters on another thread prevents a stalled memory.stat from
+    // delaying the pressure stop or the original verdict.
+    let _ = Builder::new()
+        .name("fastgate-recorder-memory-sample".into())
+        .spawn(move || {
+            while requests.recv().is_ok() {
+                if let Some(bytes) = read(&group, "memory.stat")
+                    .ok()
+                    .as_deref()
+                    .and_then(resident)
+                {
+                    peak.fetch_max(bytes, Ordering::Relaxed);
+                }
+            }
+        });
+    sample
+}
+
+fn resident(stat: &str) -> Option<u64> {
+    count(stat, "anon")
+        .ok()?
+        .checked_add(count(stat, "file_mapped").ok()?)
+}
+
+fn supervise(
+    group: &OwnedFd,
+    fault: &OnceLock<String>,
+    stop: &mpsc::Receiver<()>,
+    samples: mpsc::SyncSender<()>,
+) {
     let mut window = Window::default();
     while stop.recv_timeout(SAMPLE) == Err(mpsc::RecvTimeoutError::Timeout) {
+        let _ = samples.try_send(());
         if fault.get().is_none() {
             match observe(group, &mut window) {
                 Ok(None) => continue,
@@ -135,6 +176,13 @@ fn average(text: &str, kind: &str) -> Option<f64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn resident_samples_require_both_unique_fields_and_exclude_unmapped_cache() {
+        assert_eq!(resident("anon 10\nfile 1000\nfile_mapped 20\n"), Some(30));
+        assert_eq!(resident("anon 10\nfile 1000\n"), None);
+        assert_eq!(resident("anon 10\nanon 1\nfile_mapped 20\n"), None);
+    }
 
     #[test]
     fn either_local_average_can_exceed_its_limit() {

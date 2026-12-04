@@ -51,6 +51,7 @@ toml.workspace = true
 [dev-dependencies]
 fastgate-db = { workspace = true, features = ["test-fixtures"] }
 # A test build takes its scratch from the fixture runtime, never the account's.
+fastgate-observe = { workspace = true, features = ["test-scratch"] }
 fastgate-process = { workspace = true, features = ["test-scratch"] }
 fastgate-queue = { workspace = true, features = ["test-machine", "test-queue"] }
 fastgate-run = { workspace = true, features = ["test-retirement", "test-scratch"] }

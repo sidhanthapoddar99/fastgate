@@ -13,7 +13,7 @@ mod record;
 pub use bits::Bits;
 pub use column::{RecordedCase, TestsColumn};
 pub use decision::{Credit, Decision, DirtyClass, Expiry, Marks, Relook};
-pub use hedge::{Random, SplitMix64, landing_sample};
+pub use hedge::{Random, SplitMix64, landing_sample, shuffle};
 pub use index::{Asked, TargetIndex};
 pub use inventory::{CaseId, CaseSet, Current, Inventory};
 pub use plan::Plan;

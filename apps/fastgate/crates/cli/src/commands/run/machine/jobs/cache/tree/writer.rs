@@ -5,7 +5,8 @@ mod hedge;
 mod pregate;
 mod proof;
 mod rust;
-use super::{Authorization, recipe, rust_lookup};
+mod subset;
+use super::recipe;
 use crate::commands::run::machine::jobs::{
     Driver, RunId, TargetJob, cache::lookup::Source, reports::Packet,
 };
@@ -100,6 +101,7 @@ struct Begun<'s> {
     started: u64,
     sample: Option<crate::commands::worktree_cache::Sampled>,
     cut_passes: BTreeMap<fastgate_cut::CaseId, fastgate_reuse::CutCaseDraft>,
+    cut_span: Option<fastgate_reuse::RuntimeRevisions>,
 }
 
 impl Begun<'_> {
@@ -142,10 +144,12 @@ impl<'s> Session<'s> {
             self.state().files.insert(run.as_str().to_owned(), prepared);
             return;
         }
-        let prepared = if job.record_rust_cases {
-            recipe::rust::prepare(&source, &job.target).map(Prepared::Rust)
-        } else {
-            recipe::prepare(&source, &job.target).map(Prepared::Command)
+        let prepared = match job.record_rust_cases {
+            Some(mode) if mode == driver.work.rust_case_mode => {
+                recipe::rust::prepare(&source, &job.target).map(Prepared::Rust)
+            }
+            Some(_) => Err("the Rust job requested a different case proof mode".into()),
+            None => recipe::prepare(&source, &job.target).map(Prepared::Command),
         };
         let result = prepared
             .and_then(|prepared| self.start(driver, &job.target, prepared, job.tree_sample));
@@ -192,6 +196,7 @@ impl<'s> Session<'s> {
             started: now(),
             sample,
             cut_passes: BTreeMap::new(),
+            cut_span: None,
         })
     }
 
@@ -238,43 +243,6 @@ impl<'s> Session<'s> {
                 "the test did not complete a reusable tree attempt".into(),
             ),
         }
-    }
-
-    pub(in crate::commands::run::machine::jobs) fn verify_cut(
-        &self,
-        driver: &Driver<'_, '_, '_>,
-        run: &RunId,
-        requested: &Authorization,
-        applied: &fastgate_run::contract::CaseSubset,
-    ) -> Result<(), String> {
-        if !proof::recipe_unchanged(driver) {
-            return Err("the Rust settings changed after the subset was planned".into());
-        }
-        let mut state = self.state();
-        let begun = state
-            .begun
-            .get_mut(run.as_str())
-            .and_then(|entry| entry.as_mut().ok())
-            .filter(|entry| entry.weak == requested.weak)
-            .ok_or("the Rust subset has no matching begun attempt")?;
-        let checked = begun
-            .attempt
-            .validate_rust_cut(begun.prepared.roots(), (rust_lookup::expiry(driver.work.landing_reuse)?, driver.work.landing_reuse), 1, |unit| {
-                (recipe::rust::class_weak(begun.weak, unit.shape) == unit.weak)
-                    .then(recipe::rust::facts)
-            })
-            .map_err(|why| why.cause)?
-            .ok_or("the Rust case tree changed after the subset was planned")?;
-        if !rust_lookup::omissions_still_pass(&checked, begun.weak, applied, requested)? {
-            return Err("an omitted Rust case no longer has its verified pass".into());
-        }
-        if driver.work.landing_reuse {
-            self.resources.store().ok_or("the Rust test tree store is unavailable")?
-                .confirm_target_weak(&begun.target, begun.prepared.recipe(), begun.weak)
-                .map_err(|why| why.cause)?;
-        }
-        begun.cut_passes = inherit_cases(&checked, requested, applied).unwrap_or_default();
-        Ok(())
     }
 
     pub(in crate::commands::run::machine::jobs) fn cancel(&self, run: &RunId) {
@@ -379,7 +347,10 @@ impl<'s> State<'s> {
             .cross_sample()
             .and_then(|sample| sample.cross_key)
             .map(Digest);
-        let landing_key = begun.sample.filter(|_| driver.work.landing_reuse).map(|sample| Digest(sample.strong));
+        let landing_key = begun
+            .sample
+            .filter(|_| driver.work.landing_reuse)
+            .map(|sample| Digest(sample.strong));
         self.finish_attempt_with_samples(begun.attempt, outcome, expected, landing_key)
     }
 
@@ -421,29 +392,4 @@ fn now() -> u64 {
         .ok()
         .and_then(|d| u64::try_from(d.as_millis()).ok())
         .unwrap_or(0)
-}
-
-fn inherit_cases(
-    checked: &fastgate_reuse::CheckedCut,
-    requested: &Authorization,
-    applied: &fastgate_run::contract::CaseSubset,
-) -> Option<BTreeMap<fastgate_cut::CaseId, fastgate_reuse::CutCaseDraft>> {
-    let mut cases = checked
-        .target()
-        .ok()?
-        .draft()
-        .ok()?
-        .cases
-        .into_iter()
-        .map(|case| (case.id, case))
-        .collect::<BTreeMap<_, _>>();
-    applied
-        .inventory()
-        .iter()
-        .filter(|case| !applied.runs(case))
-        .map(|case| {
-            let proof = requested.omissions.get(case)?;
-            Some((proof.id, cases.remove(&proof.id)?))
-        })
-        .collect()
 }

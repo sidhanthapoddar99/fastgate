@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { bash, root } from "./fixture-shell";
 
@@ -140,6 +140,32 @@ for (const [help, requested, expected] of [
     }
   });
 }
+
+test("a staged native trial hands an ordinary ctl merge the pin and grant without an outer lease", async () => {
+  const scratch = await mkdtemp(join(root, "logs", "staged-merge-"));
+  try {
+    await writeFile(join(scratch, "ctl"), `#!/bin/bash
+set -eu
+[[ -z \${FG_CTL_QUEUE_SESSION:-} ]]
+[[ ! -e /proc/self/fd/$fixture_mode_fd ]]
+printf '%s %s %s %s\\n' "$FG_CTL_NATIVE_TRIAL_PIN" "$FG_CTL_NATIVE_TRIAL_WIDTH" "$FG_CTL_NATIVE_TRIAL_MEMORY" "$*"
+`, { mode: 0o700 });
+    const result = await bash(`
+      source scripts/gate/_queue-native.sh
+      cd "$1"
+      CTL_ROOT=$PWD GATE_NATIVE=1
+      unset FG_CTL_QUEUE_SESSION
+      exec {mode_fd}>mode.lock
+      export fixture_mode_fd=$mode_fd
+      fg_queue_trial_native fixture-pin 8 8192 -- ./ctl merge fixture-branch
+      exit 9
+    `, [scratch]);
+    expect(result.code, result.stdout + result.stderr).toBe(0);
+    expect(result.stdout).toBe("fixture-pin 8 8192 merge fixture-branch\n");
+  } finally {
+    await rm(scratch, { recursive: true, force: true });
+  }
+});
 
 for (const [setting, code, said] of [
   ["unset", 125, ""],

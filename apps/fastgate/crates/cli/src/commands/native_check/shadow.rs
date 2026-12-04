@@ -109,10 +109,10 @@ pub(super) fn schedule(
         Ok(refusal) => refusal.as_deref(),
         Err(_) => Some("the native inputs changed during the check"),
     };
-    if let Some(writer) = writer {
-        if !scope.lease.is_speculative() || refusal.is_none() {
-            writer.finish(refusal, cache, &shadow.redactor, active, scope.lease);
-        }
+    if let Some(writer) = writer
+        && (!scope.lease.is_speculative() || refusal.is_none())
+    {
+        writer.finish(refusal, cache, &shadow.redactor, active, scope.lease);
     }
     if scope.landing || refusal.is_none() {
         sample::finish(&scope, unrecorded, cache);
@@ -266,7 +266,10 @@ impl Run {
         sample: Option<credit::Sample>,
     ) -> (Option<UnitResult>, FifoProof, Option<sample::Unrecorded>) {
         let started = Instant::now();
-        let sampled = writer.landing.then(|| sample.as_ref().map(sample::SampleVerdict::of)).flatten();
+        let sampled = writer
+            .landing
+            .then(|| sample.as_ref().map(sample::SampleVerdict::of))
+            .flatten();
         let attempt = writer.begin(job, ctx, sample);
         let result = cache::fresh(job, self.context(ctx));
         let captured = self.recording.take(&job.unit.name);
@@ -284,7 +287,8 @@ impl Run {
             .roots_for(job)
             .and_then(|roots| walk(captured, &roots, ctx.threads, portable_cargo));
         self.artifact(job, &walk, started, analysis, finalize, evidence);
-        let dissent = sampled.filter(|_| !attempt.as_ref().is_ok_and(|begun| begun.compares_sample()))
+        let dissent = sampled
+            .filter(|_| !attempt.as_ref().is_ok_and(|begun| begun.compares_sample()))
             .and_then(|sampled| sampled.dissent(&job.unit.name, result.as_ref()));
         writer.stage(job, attempt, result.as_ref(), walk, launch);
         (result, proof, dissent)

@@ -1,7 +1,11 @@
 //! A command within a supervised target, with bounded capture and retirement.
 
 use super::{
-    ByteBudget, CaseTrace, Failed, case_exec, case_group::CaseGroup, case_group::Pipes, drain,
+    ByteBudget, Failed, case_exec,
+    case_group::CaseGroup,
+    case_group::Pipes,
+    case_time::{CaseClock, Timing},
+    drain,
 };
 use nix::sys::signal::{Signal, killpg};
 use nix::unistd::Pid;
@@ -32,37 +36,39 @@ pub fn capture_case(
     grace: Duration,
     bytes: ByteBudget,
 ) -> Result<RawOutput, Failed> {
-    capture(command, deadline, grace, bytes, None)
+    capture(command, Timing::Plain(deadline), grace, bytes, None).0
 }
 
 pub(super) fn capture(
     mut command: Command,
-    deadline: Instant,
+    timing: Timing,
     grace: Duration,
     bytes: ByteBudget,
-    placement: Option<(&CaseGroup<'_>, Option<CaseTrace>)>,
+    placement: Option<&CaseGroup<'_>>,
+) -> (Result<RawOutput, Failed>, Instant) {
+    let original = timing.original();
+    let (child, clock) = match spawn(&mut command, timing, grace, placement) {
+        Ok(launched) => launched,
+        Err(why) => return (Err(why), original),
+    };
+    (
+        monitor(child, &clock, placement, grace, bytes),
+        clock.deadline,
+    )
+}
+
+fn monitor(
+    child: Child,
+    clock: &CaseClock,
+    placement: Option<&CaseGroup<'_>>,
+    grace: Duration,
+    bytes: ByteBudget,
 ) -> Result<RawOutput, Failed> {
-    let started = Instant::now();
-    let cap = deadline.saturating_duration_since(started);
-    if cap.is_zero() {
-        return Err(Failed::Start(
-            "the test deadline elapsed before launch".into(),
-        ));
-    }
-    let limits = drain::Limits {
-        cap: Some(cap),
-        grace,
-    };
-    limits.check().map_err(Failed::Start)?;
-    let (placement, trace) = match placement {
-        Some((group, trace)) => (Some(group), trace),
-        None => (None, None),
-    };
-    let child = spawn(&mut command, deadline, placement, trace)?;
+    let limits = limits(clock.deadline, clock.started, grace);
     let group = Pid::from_raw(child.id() as i32);
     let Some(placement) = placement else {
         // The wait keeps the group leader unreaped until after its last signal.
-        return capture_child(child, &limits, started, bytes, || kill_group(group));
+        return capture_child(child, &limits, clock.started, bytes, || kill_group(group));
     };
     let pipes = match Pipes::of(&child) {
         Ok(pipes) => pipes,
@@ -73,9 +79,16 @@ pub(super) fn capture(
             )));
         }
     };
-    capture_child(child, &limits, started, bytes, || {
+    capture_child(child, &limits, clock.started, bytes, || {
         placement.kill_classified(&pipes)
     })
+}
+
+fn limits(deadline: Instant, started: Instant, grace: Duration) -> drain::Limits {
+    drain::Limits {
+        cap: Some(deadline.saturating_duration_since(started)),
+        grace,
+    }
 }
 
 fn capture_child(
@@ -115,12 +128,27 @@ fn kill_group(group: Pid) -> io::Result<bool> {
 
 fn spawn(
     command: &mut Command,
-    deadline: Instant,
+    timing: Timing,
+    grace: Duration,
     placement: Option<&CaseGroup<'_>>,
-    trace: Option<CaseTrace>,
-) -> Result<Child, Failed> {
+) -> Result<(Child, CaseClock), Failed> {
+    let started = Instant::now();
+    let latest = timing.latest();
+    if latest <= started {
+        if matches!(timing, Timing::Recording(..)) {
+            return Err(Failed::Incomplete(
+                "the target deadline elapsed during optional recorder startup".into(),
+            ));
+        }
+        return Err(Failed::Start(
+            "the test deadline elapsed before launch".into(),
+        ));
+    }
+    limits(latest, started, grace)
+        .check()
+        .map_err(Failed::Start)?;
     if let Some(group) = placement {
-        return case_exec::spawn(command, group, deadline, trace).map_err(|why| {
+        return case_exec::spawn(command, group, timing, started).map_err(|why| {
             Failed::Incomplete(format!("the case could not start in its cgroup: {why}"))
         });
     }
@@ -129,7 +157,15 @@ fn spawn(
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    super::super::reaper::spawn(command).map_err(|error| Failed::Start(error.to_string()))
+    let child =
+        super::super::reaper::spawn(command).map_err(|error| Failed::Start(error.to_string()))?;
+    Ok((
+        child,
+        CaseClock {
+            started,
+            deadline: timing.original(),
+        },
+    ))
 }
 
 fn finish(mut observed: drain::Drained, cap: Duration) -> Result<RawOutput, Failed> {

@@ -220,7 +220,10 @@ fn a_landing_runs_fresh_when_its_signed_pass_relied_on_external_age() {
     let fresh = land();
     let note = &fresh["rungs"][2]["details"]["cache"][0];
     assert_eq!(note["decision"], "miss", "{fresh}");
-    assert!(note["why"].as_str().unwrap().contains("landing allowlist"), "{fresh}");
+    assert!(
+        note["why"].as_str().unwrap().contains("landing allowlist"),
+        "{fresh}"
+    );
     assert!(!store.is_quarantined(&weak).unwrap());
 }
 
@@ -239,7 +242,9 @@ fn plant_wrong_count(store: &Store, key: Digest, reason: Option<&str>) -> Digest
     let shape = segments.shape(&record.shape).unwrap();
     let coverage = segments.coverage(&record.coverage).unwrap().unwrap();
     record.counts.passed += 1;
-    if let Some(reason) = reason { record.lane = record.lane.weaken(reason).unwrap(); }
+    if let Some(reason) = reason {
+        record.lane = record.lane.weaken(reason).unwrap();
+    }
     let attempt = store.begin(&weak).unwrap();
     let mut batch = fastgate_passes::Batch::new();
     batch.pass(record, &shape, &coverage).unwrap();

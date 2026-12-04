@@ -48,6 +48,15 @@ pub fn output(command: &mut Command) -> io::Result<Output> {
     spawn(command)?.wait_with_output()
 }
 
+/// Stop an optional direct child and give its wait to the ordinary subreaper.
+/// The caller must run a reaper or confirm no children remain at teardown.
+pub fn abandon(mut child: Child) {
+    let pid = Pid::from_child(&child);
+    let mut direct = super::lock(&DIRECT);
+    let _ = child.kill();
+    direct.remove(&pid);
+}
+
 fn prune(direct: &mut HashMap<Pid, Option<OwnedFd>>) {
     direct.retain(|pid, fd| {
         !retired(

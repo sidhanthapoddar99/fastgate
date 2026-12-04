@@ -4,6 +4,7 @@ use serde_json::Value;
 use std::{fs, path::Path, process::Command};
 
 mod environment;
+mod parser_pressure;
 mod peak;
 mod pressure;
 

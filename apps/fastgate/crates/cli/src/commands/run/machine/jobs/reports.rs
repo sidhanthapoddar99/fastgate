@@ -70,10 +70,22 @@ impl Packet {
                 "the leaf cannot certify a pass for {target}"
             )));
         }
+        use fastgate_run::contract::RustCaseMode;
+        let runtime_subset = worker
+            .evidence
+            .as_ref()
+            .and_then(|evidence| evidence.applied_subset.as_ref())
+            .is_some_and(|subset| subset.mode() == RustCaseMode::RetiredExecutables);
         worker.rust_cases = worker
             .rust_cases
             .take()
-            .filter(|_| expected && exit == 0)
+            .filter(|recorded| {
+                expected
+                    && (exit == 0
+                        || (exit == 1
+                            && runtime_subset
+                            && recorded.evidence.mode == RustCaseMode::RetiredExecutables))
+            })
             .and_then(|recorded| recorded.bind_retired(root?, run.as_str(), target));
         if !expected && let Some(evidence) = worker.evidence.as_mut() {
             evidence.applied_subset = None;

@@ -9,6 +9,7 @@ fn a_change_fails_confirmation(alter: impl FnOnce(&mut FileSystemKind)) {
     let mut observation = Observation {
         presence: Presence::Present(stamp),
         mount_strict: false,
+        revision: None,
         details: Details {
             filesystem_kind: Some(before),
             ..Details::default()

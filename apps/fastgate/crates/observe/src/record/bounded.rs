@@ -90,11 +90,6 @@ fn decode(
             private_scratch,
             cargo.map(|proof| *proof),
         ),
-        Setup::Case {
-            root,
-            helper,
-            program,
-        } => trace::decode_case(source, cwd, root, helper, program),
         Setup::Protected { helper, payload } => {
             trace::decode(source, cwd, scratch, Some((helper, payload)), false, None)
         }

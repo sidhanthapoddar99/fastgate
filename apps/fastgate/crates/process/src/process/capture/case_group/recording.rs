@@ -8,11 +8,16 @@ use std::io::{self, Read, Write};
 use std::os::unix::process::CommandExt;
 use std::path::Path;
 use std::process::{Command, ExitCode};
-use std::sync::{Arc, OnceLock};
+use std::sync::{
+    Arc, OnceLock,
+    atomic::{AtomicU64, Ordering},
+};
 use std::time::Duration;
 
 mod pressure;
+mod producer;
 pub use pressure::PressureWatch;
+pub(in crate::process::capture) use producer::RecorderCapture;
 
 const PLAIN: &str = "verdict";
 const RECORDER: &str = "rust-recorder";
@@ -25,6 +30,7 @@ pub struct RecorderGroup {
     verdict: Arc<OwnedFd>,
     limit: u64,
     pressure_fault: Arc<OnceLock<String>>,
+    sampled_resident: Arc<AtomicU64>,
 }
 
 /// Counters read from the retired recorder child, excluding the verdict and parent groups.
@@ -38,6 +44,8 @@ pub struct RecorderUsage {
     pub peak: u64,
     pub limit: u64,
     pub events: RecorderMemory,
+    /// Highest sampled anon + file_mapped, a resident proxy rather than a kernel peak.
+    pub sampled_resident_proxy: Option<u64>,
 }
 
 impl RecorderGroup {
@@ -63,18 +71,17 @@ impl RecorderGroup {
                 verdict: Arc::new(verdict),
                 limit,
                 pressure_fault: Arc::default(),
+                sampled_resident: Arc::default(),
             },
         ))
     }
 
-    /// Called by the startup gate before the child can exec a recorder or any Cargo work.
-    pub(in crate::process::capture) fn place(&self, pid: u32) -> io::Result<()> {
-        self.check_pressure()?;
-        place(&self.recorder, pid)
-    }
-
     pub fn watch_pressure(&self) -> io::Result<PressureWatch> {
-        PressureWatch::start(Arc::clone(&self.recorder), Arc::clone(&self.pressure_fault))
+        PressureWatch::start(
+            Arc::clone(&self.recorder),
+            Arc::clone(&self.pressure_fault),
+            Arc::clone(&self.sampled_resident),
+        )
     }
 
     pub fn pressure_fault(&self) -> Option<&str> {
@@ -114,10 +121,12 @@ impl RecorderGroup {
             .trim()
             .parse()
             .map_err(io::Error::other)?;
+        let sampled = self.sampled_resident.load(Ordering::Relaxed);
         Ok(RecorderUsage {
             peak,
             limit: self.limit,
             events,
+            sampled_resident_proxy: (sampled > 0).then_some(sampled),
         })
     }
 
@@ -258,12 +267,14 @@ mod tests {
             verdict: Arc::new(fd()),
             limit: 1024,
             pressure_fault: Arc::default(),
+            sampled_resident: Arc::new(AtomicU64::new(420)),
         };
         let measured = group.retired_usage().unwrap();
         assert_eq!(measured.peak, 960);
         assert_eq!(measured.limit, 1024);
         assert_eq!(measured.events.max, 3);
         assert_eq!(measured.events.oom_kill, 2);
+        assert_eq!(measured.sampled_resident_proxy, Some(420));
         write("memory.max", "2048");
         assert!(group.retired_usage().is_err());
         write("memory.max", "1024");

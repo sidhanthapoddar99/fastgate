@@ -5,6 +5,7 @@ source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)/../common/_lib.sh"
 source "$CTL_ROOT/scripts/common/_test-settings.sh"
 source "$CTL_ROOT/scripts/gate/_queue.sh"
 source "$CTL_ROOT/scripts/gate/_queue-pin.sh"
+source "$CTL_ROOT/scripts/gate/_queue-native.sh"
 source "$CTL_ROOT/scripts/gate/_lock.sh"
 source "$CTL_ROOT/scripts/gate/_queue-lock.sh"
 source "$CTL_ROOT/scripts/gate/_queue-fd.sh"
@@ -141,19 +142,6 @@ fg_queue_auto() {
     exec bash "$run_wrapper" auto "$label" "$worktree" "$@"
   fi
   fg_queue_start_legacy "$worktree" "$@"
-}
-
-# Keep a staged native supervisor outside queue exec. Its own lanes admit against
-# this profile; a CTL fallback still enters through the same verified trial.
-fg_queue_trial_native() {
-  local key=$1 width=$2 memory=$3
-  shift 3
-  [[ ${GATE_NATIVE:-0} == 1 && ${1:-} == -- && $# -ge 3 &&
-    ( $2 == ./ctl || $2 == "$CTL_ROOT/ctl" ) ]] || return 0
-  [[ $3 == gate || ( $3 == test && ${4:-} == fastgate && $# == 4 ) ]] || return 0
-  exec {mode_fd}>&-
-  FG_CTL_NATIVE_TRIAL_PIN=$key FG_CTL_NATIVE_TRIAL_WIDTH=$width FG_CTL_NATIVE_TRIAL_MEMORY=$memory \
-    exec "${@:2}"
 }
 
 fg_queue_trial() {

@@ -19,8 +19,8 @@ pub use attempt::{
 };
 pub use batch::{
     Batch, BatchTiming, CheckedCut, Hit, Lookup, Miss, ProducerCheckout, RebuildAnswer,
-    RebuildSnapshot, Unit, validate_batch, validate_cut, validate_landing_batch,
-    validate_landing_rust_cut, validate_rust_cut,
+    RebuildSnapshot, RuntimeRevisions, Unit, validate_batch, validate_cut, validate_landing_batch,
+    validate_landing_rust_cut, validate_runtime_rust_cut, validate_rust_cut,
 };
 pub use landing::{LANDING_PASS_AGE, landing_lane, landing_pass};
 pub use seal::{CutCaseDraft, CutLabel, CutSeal, CutTarget, CutTargetDraft, CutUnit};

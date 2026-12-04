@@ -1,6 +1,6 @@
 //! Verify the historical class keys and both cuts of their refusal and attempt marks.
 
-use super::{Validation, producer::Common};
+use super::{RuntimeRevisions, Validation, producer::Common};
 use crate::batch::plan::Plan;
 use crate::{CutUnit, checkout_digest, checkout_facts};
 use fastgate_cut::{CaseSet, Expiry, Marks};
@@ -14,6 +14,7 @@ impl Validation<'_, '_, '_> {
         &self,
         segments: &Segments<'_>,
         plan: &Plan,
+        revisions: Option<&RuntimeRevisions>,
         facts: &mut impl FnMut(CutUnit) -> Option<Facts>,
     ) -> Result<Option<ProvedPasses>> {
         let producer = match &self.questions.producer {
@@ -25,7 +26,7 @@ impl Validation<'_, '_, '_> {
             }
             None => None,
         };
-        let cases = self.class_passes(segments, plan, facts)?;
+        let cases = self.class_passes(segments, plan, revisions, facts)?;
         Ok(Some(ProvedPasses { producer, cases }))
     }
 
@@ -52,10 +53,14 @@ impl Validation<'_, '_, '_> {
         &self,
         segments: &Segments<'_>,
         plan: &Plan,
+        revisions: Option<&RuntimeRevisions>,
         facts: &mut impl FnMut(CutUnit) -> Option<Facts>,
     ) -> Result<BTreeMap<u32, ClassPass>> {
         let mut passes = BTreeMap::new();
         for (&row, class) in &self.questions.classes {
+            if revisions.is_some_and(|revisions| !revisions.contains_key(&class.unit)) {
+                continue;
+            }
             let Some(candidate) = plan.exact_shape(&class.unit.shape) else {
                 continue;
             };
@@ -92,9 +97,9 @@ impl Validation<'_, '_, '_> {
             return Ok(None);
         };
         // A Rust column carries its own case hedge. Its passes must come from this checkout.
-        let rust = self.questions.producer.is_some();
+        let checkout_bound = self.kind.checkout_bound();
         let bound = (saved, class.key);
-        if (rust && keys[1] != bound) || !keys.contains(&bound) {
+        if (checkout_bound && keys[1] != bound) || !keys.contains(&bound) {
             return Ok(None);
         }
         let Found::Pass(hit) = segments.pass(&class.key)? else {
@@ -107,8 +112,8 @@ impl Validation<'_, '_, '_> {
             || record.shape != class.shape
             || record.answers != saved
             || record.lane.projection() != Projection::Portable
-            || (self.landing && crate::landing_pass(&record, &record.lane).is_err())
-            || (rust && record.producer_checkout != Some(checkout_digest(self.checkout)))
+            || (self.kind.is_landing() && crate::landing_pass(&record, &record.lane).is_err())
+            || (checkout_bound && record.producer_checkout != Some(checkout_digest(self.checkout)))
         {
             return Ok(None);
         }

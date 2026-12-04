@@ -3,7 +3,9 @@
 use super::wire;
 use crate::contract::RunCtx;
 use fastgate_config::Nextest;
-use fastgate_process::process::capture::{ByteBudget, MAX_OUTPUT, RecorderGroup, capture_case};
+use fastgate_process::process::capture::{
+    ByteBudget, CaseGroups, MAX_OUTPUT, RawOutput, RecorderGroup, capture_case,
+};
 use serde::{Deserialize, Serialize};
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -43,37 +45,33 @@ impl Cargo {
     }
 
     pub fn metadata(&self, deadline: Instant) -> Result<Vec<u8>, String> {
-        let output = run(&self.metadata, "metadata", deadline)?;
-        if output.status.success() {
-            Ok(output.stdout)
-        } else {
-            Err(format!("Cargo metadata returned {}", output.status))
-        }
+        metadata_output(capture(&self.metadata, "metadata", deadline, None, None)?)
     }
 
     pub fn binaries(&self, deadline: Instant) -> Result<Vec<u8>, wire::Reply> {
-        use wire::Reply::{Incomplete, Unbuilt};
-        let output =
-            run(&self.binaries, "test", deadline).map_err(|reason| Incomplete { reason })?;
-        if output.status.success() {
-            return Ok(output.stdout);
-        }
-        for line in output.stdout.split(|byte| *byte == b'\n') {
-            if let Ok(message) = serde_json::from_slice::<serde_json::Value>(line)
-                && let Some(rendered) = message["message"]["rendered"].as_str()
-            {
-                eprint!("{rendered}");
-            }
-        }
-        if output.status.code() == Some(super::super::BUILD_FAILED) {
-            Err(Unbuilt {
-                reason: "Cargo failed to build the native tests".into(),
-            })
-        } else {
-            Err(Incomplete {
-                reason: format!("Cargo build returned {}", output.status),
-            })
-        }
+        binaries_output(capture(&self.binaries, "test", deadline, None, None))
+    }
+
+    pub(super) fn retired_metadata(
+        &self,
+        groups: &CaseGroups,
+        deadline: Instant,
+    ) -> Result<(Vec<u8>, bool), String> {
+        let output = capture(&self.metadata, "metadata", deadline, None, Some(groups))?;
+        let retired = !output.survivors && !output.leaked;
+        Ok((metadata_output(output)?, retired))
+    }
+
+    pub(super) fn retired_binaries(
+        &self,
+        groups: &CaseGroups,
+        deadline: Instant,
+    ) -> Result<(Vec<u8>, bool), wire::Reply> {
+        let output = capture(&self.binaries, "test", deadline, None, Some(groups));
+        let retired = output
+            .as_ref()
+            .is_ok_and(|output| !output.survivors && !output.leaked);
+        Ok((binaries_output(output)?, retired))
     }
 
     pub(super) fn producer_metadata(
@@ -163,7 +161,7 @@ fn producer_run(
     deadline: Instant,
 ) -> Result<Vec<u8>, String> {
     let argv = producer_args(argv, target, build)?;
-    let output = capture(&argv, verb, deadline, Some(program))?;
+    let output = capture(&argv, verb, deadline, Some(program), None)?;
     if output.survivors || !output.status.success() {
         return Err(format!(
             "Cargo {verb} did not complete the recorded producer"
@@ -263,12 +261,36 @@ pub(in crate::nextest) fn metadata_args(ctx: &RunCtx<'_>, settings: &Nextest) ->
     argv
 }
 
-fn run(
-    argv: &[String],
-    verb: &str,
-    deadline: Instant,
-) -> Result<fastgate_process::process::capture::RawOutput, String> {
-    capture(argv, verb, deadline, None)
+fn metadata_output(output: RawOutput) -> Result<Vec<u8>, String> {
+    if output.status.success() {
+        Ok(output.stdout)
+    } else {
+        Err(format!("Cargo metadata returned {}", output.status))
+    }
+}
+
+fn binaries_output(output: Result<RawOutput, String>) -> Result<Vec<u8>, wire::Reply> {
+    use wire::Reply::{Incomplete, Unbuilt};
+    let output = output.map_err(|reason| Incomplete { reason })?;
+    if output.status.success() {
+        return Ok(output.stdout);
+    }
+    for line in output.stdout.split(|byte| *byte == b'\n') {
+        if let Ok(message) = serde_json::from_slice::<serde_json::Value>(line)
+            && let Some(rendered) = message["message"]["rendered"].as_str()
+        {
+            eprint!("{rendered}");
+        }
+    }
+    if output.status.code() == Some(super::super::BUILD_FAILED) {
+        Err(Unbuilt {
+            reason: "Cargo failed to build the native tests".into(),
+        })
+    } else {
+        Err(Incomplete {
+            reason: format!("Cargo build returned {}", output.status),
+        })
+    }
 }
 
 fn capture(
@@ -276,7 +298,8 @@ fn capture(
     verb: &str,
     deadline: Instant,
     producer: Option<&Path>,
-) -> Result<fastgate_process::process::capture::RawOutput, String> {
+    groups: Option<&CaseGroups>,
+) -> Result<RawOutput, String> {
     let [cargo, action, rest @ ..] = argv else {
         return Err("the native runner received no Cargo command".into());
     };
@@ -289,12 +312,12 @@ fn capture(
         .args(rest)
         .env_remove("RUSTDOC")
         .env_remove("RUSTC_BOOTSTRAP");
-    let output = capture_case(
-        command,
-        deadline,
-        Duration::from_secs(2),
-        ByteBudget::new(MAX_OUTPUT),
-    )
+    let grace = Duration::from_secs(2);
+    let bytes = ByteBudget::new(MAX_OUTPUT);
+    let output = match groups {
+        Some(groups) => groups.capture(command, deadline, grace, bytes),
+        None => capture_case(command, deadline, grace, bytes),
+    }
     .map_err(|why| format!("could not verify Cargo {verb}: {why:?}"))?;
     std::io::stderr()
         .write_all(&output.stderr)

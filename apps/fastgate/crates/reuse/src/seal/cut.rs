@@ -256,6 +256,10 @@ impl<'a> CutTarget<'a> {
         })
     }
 
+    pub(crate) fn is_runtime_only(&self) -> bool {
+        self.rebuild.is_none() && self.common_labels().next().is_none()
+    }
+
     fn owner(&self, global: u32) -> Option<&LabelOwner> {
         let next = self
             .owners

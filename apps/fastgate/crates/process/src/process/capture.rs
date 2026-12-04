@@ -16,6 +16,7 @@ mod budget;
 mod case;
 mod case_exec;
 mod case_group;
+mod case_time;
 mod facts;
 pub use facts::{
     RecordedLaunchFacts, expected_recorded_launch_digest, expected_streaming_launch_digest,
@@ -26,7 +27,9 @@ mod pipe;
 pub use budget::{ByteBudget, DiagnosticBudget, MAX_OUTPUT};
 pub use case::{CASE_LEASE_ENV, RawOutput, capture_case};
 pub use case_exec::{CaseTrace, dispatch_case, has_closed_case_descriptors};
+use case_group::recording::RecorderCapture;
 pub use case_group::{CaseGroups, PressureWatch, RecorderGroup, RecorderMemory, RecorderUsage};
+pub use case_time::CaseDeadline;
 use launch::Launch;
 pub use launch::{Recorded, Recorder};
 pub use pipe::OutputPipes;
@@ -61,6 +64,24 @@ enum Placement<'a> {
     Independent,
     Leased(Option<&'a Path>),
     LeaseTree,
+}
+
+struct CapturePlace<'a> {
+    slice: Option<scope::Slice>,
+    producer: Option<RecorderCapture<'a>>,
+}
+
+impl CapturePlace<'_> {
+    fn kill(&self, pid: i32) {
+        if let Some(slice) = &self.slice {
+            retire::kill_capture(pid, slice);
+        } else if let Some(producer) = &self.producer {
+            producer.kill();
+            owned::kill_child(pid);
+        } else {
+            let _ = tree::kill_all();
+        }
+    }
 }
 
 /// The enclosing lease authorizes each producer, including at the payload gate.
@@ -255,7 +276,7 @@ impl Session {
     ) -> Result<Output, Failed> {
         launch.admits(&output)?;
         let run = || self.run_owned(command, launch, limit, output, gate);
-        if self.slice.is_some() {
+        if self.slice.is_some() || self.recorder_group.is_some() {
             tree::with_parallel_children(run).map_err(Failed::Start)?
         } else {
             tree::with_exclusive_children(run).map_err(Failed::Start)?
@@ -276,10 +297,18 @@ impl Session {
         };
         limits.check().map_err(Failed::Start)?;
         let index = self.index.fetch_add(1, Ordering::Relaxed);
-        let slice = self.slice.as_ref().map(|scope| scope.target(index));
+        let place = CapturePlace {
+            slice: self.slice.as_ref().map(|scope| scope.target(index)),
+            producer: self
+                .recorder_group
+                .as_ref()
+                .map(RecorderGroup::capture_producer)
+                .transpose()
+                .map_err(start)?,
+        };
         let marker = self.scratch.path().join(format!("ready-{index}"));
         let checker_arg = gate.compiler().map(|compiler| compiler.checker_arg);
-        let mut command = launch.command(command, slice.as_ref(), &marker, checker_arg)?;
+        let mut command = launch.command(command, place.slice.as_ref(), &marker, checker_arg)?;
         let (bytes, redirected) = match output {
             CaptureOutput::Bounded(bytes) => (bytes, None),
             CaptureOutput::Redirected([out, err], wall) => {
@@ -291,7 +320,7 @@ impl Session {
         let deadline = started + limit;
         let (mut child, staged, spawned) = self.start(
             &mut command,
-            slice.as_ref(),
+            &place,
             gate,
             deadline,
             limit,
@@ -306,7 +335,7 @@ impl Session {
         if let Err(timeout) = launch.measure(child.id(), deadline, limit) {
             // Keep the helper gated until its tree has been retired.
             let _input_gate = child.stdin.take();
-            let retirement = self.retire(child, slice, true);
+            let retirement = self.retire(child, place, true);
             let _ = std::fs::remove_file(&marker);
             retirement?;
             retired();
@@ -315,18 +344,14 @@ impl Session {
         let writer = match write_input(&mut child, launch.into_input(), deadline) {
             Ok(writer) => writer,
             Err(why) => {
-                self.retire(child, slice, true)?;
+                self.retire(child, place, true)?;
                 retired();
                 return Err(incomplete(why));
             }
         };
         let captured = drain::capture(child, &limits, started, bytes, &mut || {
             let observed = scope::workload_observed(pid as u32, &marker);
-            if let Some(slice) = &slice {
-                retire::kill_capture(pid, slice);
-            } else {
-                let _ = tree::kill_all();
-            }
+            place.kill(pid);
             observed
         })
         .map(|mut seen| {
@@ -337,13 +362,13 @@ impl Session {
             }
             seen
         });
-        self.finish(captured, slice, &marker, writer, limit, retired)
+        self.finish(captured, place, &marker, writer, limit, retired)
     }
 
     fn start(
         &self,
         command: &mut Command,
-        slice: Option<&scope::Slice>,
+        place: &CapturePlace<'_>,
         gate: Gate<'_>,
         deadline: Instant,
         limit: Duration,
@@ -366,7 +391,7 @@ impl Session {
         let spawned = std::cell::Cell::new(Instant::now());
         authorize(owned::WorkPhase::Preflight, &mut || Ok(()))
             .and_then(|()| {
-                if let Some(slice) = slice {
+                if let Some(slice) = &place.slice {
                     slice
                         .prepare(Some(deadline))
                         .map_err(|why| fault(&io::Error::other(why)))?;
@@ -383,8 +408,8 @@ impl Session {
                     Some(deadline),
                     detached,
                     |pid| {
-                        if let Some(group) = &self.recorder_group {
-                            group.place(pid).map_err(|why| fault(&why))?;
+                        if let Some(producer) = &place.producer {
+                            producer.place(pid).map_err(|why| fault(&why))?;
                         }
                         if let Some(compiler) = gate.compiler() {
                             staged.set(Some(compiler.reserve(pid, deadline)?));
@@ -421,7 +446,7 @@ impl Session {
     fn finish(
         &self,
         monitored: Result<drain::Drained, drain::MonitorFailed>,
-        slice: Option<scope::Slice>,
+        place: CapturePlace<'_>,
         marker: &Path,
         writer: Option<InputWriter>,
         limit: Duration,
@@ -430,14 +455,14 @@ impl Session {
         let mut seen = match monitored {
             Ok(seen) => seen,
             Err(failure) => {
-                self.retire(failure.child, slice, true)?;
+                self.retire(failure.child, place, true)?;
                 retired();
                 return Err(Failed::Incomplete(failure.why));
             }
         };
         let Some(child) = seen.child.take() else {
             self.scratch.retain_for_recovery();
-            if slice.is_none() {
+            if place.slice.is_none() && place.producer.is_none() {
                 // The exit watcher still owns the leader. Kill the tree without reaping
                 // that registered PID, and keep later launches away from this handoff.
                 owned::block_launches();
@@ -448,7 +473,7 @@ impl Session {
             ));
         };
         let stopped = seen.termination != drain::Termination::Natural || seen.unread.is_some();
-        let retire = self.retire(child, slice, stopped);
+        let retire = self.retire(child, place, stopped);
         let ready = std::fs::read(marker);
         let _ = std::fs::remove_file(marker);
         let retire = retire?;
@@ -480,13 +505,24 @@ impl Session {
     fn retire(
         &self,
         child: Child,
-        slice: Option<scope::Slice>,
+        place: CapturePlace<'_>,
         stopped: bool,
     ) -> Result<Retire, Failed> {
         let pid = child.id() as i32;
         let grace = if stopped { Duration::ZERO } else { GRACE };
-        let (retired, fault) = match slice {
-            Some(slice) => {
+        let (retired, fault) = match (place.slice, place.producer) {
+            (_, Some(producer)) => {
+                if stopped {
+                    producer.kill();
+                    owned::kill_child(pid);
+                }
+                self.reap(child)?;
+                match producer.retire(grace) {
+                    Ok(retired) => (retired, None),
+                    Err(why) => (Retire::Unknown, Some(why.to_string())),
+                }
+            }
+            (Some(slice), None) => {
                 if stopped {
                     retire::kill_capture(pid, &slice);
                 }
@@ -494,7 +530,7 @@ impl Session {
                 self.reap(child)?;
                 retire::slice(&slice, grace)
             }
-            None if !stopped => {
+            (None, None) if !stopped => {
                 self.reap(child)?;
                 // A kernel ECHILD proves that the subreaper holds no adopted tree.
                 match tree::no_children() {
@@ -506,7 +542,7 @@ impl Session {
                     }
                 }
             }
-            None => self.retire_tree(grace, || owned::reap(child)),
+            (None, None) => self.retire_tree(grace, || owned::reap(child)),
         };
         if retired == Retire::Unknown {
             self.scratch.retain_for_recovery();

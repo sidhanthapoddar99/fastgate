@@ -8,8 +8,8 @@ mod tests;
 mod verify;
 
 pub use cut::{
-    CheckedCut, RebuildAnswer, RebuildSnapshot, validate_cut, validate_landing_rust_cut,
-    validate_rust_cut,
+    CheckedCut, RebuildAnswer, RebuildSnapshot, RuntimeRevisions, validate_cut,
+    validate_landing_rust_cut, validate_runtime_rust_cut, validate_rust_cut,
 };
 pub(crate) use cut::{CutKind, validate_own_cut};
 
@@ -165,7 +165,11 @@ fn validate(
         checkout,
         roots,
         &plan,
-        (workers, landing),
+        live::Mode {
+            workers,
+            landing,
+            runtime_revisions: false,
+        },
         &memo,
         &mut timing,
     );

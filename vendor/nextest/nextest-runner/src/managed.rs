@@ -6,15 +6,18 @@ mod capacity;
 use active::Active;
 use capacity::{Capacity, Running};
 use fastgate_process::process::capture::{
-    ByteBudget, CASE_LEASE_ENV, CaseGroups, Failed, RawOutput, capture_case,
+    ByteBudget, CASE_LEASE_ENV, CaseDeadline, CaseGroups, Failed, RawOutput, capture_case,
 };
 use std::path::PathBuf;
 use std::process::Command;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-type CaseCapture =
-    dyn Fn(&CaseGroups, &str, Command, Instant, Duration, ByteBudget) -> CapturedCase + Send + Sync;
+type CaseCapture = dyn Fn(&CaseGroups, &str, Command, CaseDeadline, Duration, ByteBudget) -> CapturedCase
+    + Send
+    + Sync;
+type DiscoveryCapture =
+    dyn Fn(&CaseGroups, Command, CaseDeadline, ByteBudget) -> CapturedCase + Send + Sync;
 type DiscoveryObserver = dyn Fn(u32, PathBuf) + Send + Sync;
 
 /// A case verdict and the time the guard settled it, before any recording work.
@@ -50,6 +53,7 @@ pub struct Managed {
     groups: Option<Arc<CaseGroups>>,
     case_capture: Option<Arc<CaseCapture>>,
     discovery_observer: Option<Arc<DiscoveryObserver>>,
+    discovery_capture: Option<(Instant, Arc<DiscoveryCapture>)>,
     capacity: Option<Capacity>,
 }
 
@@ -82,6 +86,7 @@ impl Managed {
             groups: None,
             case_capture: None,
             discovery_observer: None,
+            discovery_capture: None,
             capacity: None,
         }
     }
@@ -90,12 +95,31 @@ impl Managed {
         self.deadline
     }
 
+    /// Keep the same admitted groups after the optional inventory phase has settled.
+    pub fn with_deadline(mut self, deadline: Instant) -> Self {
+        self.deadline = self.deadline.min(deadline);
+        self
+    }
+
     /// Records the PID and image of each successful direct libtest inventory launch.
     pub fn with_discovery_observer(
         mut self,
         observer: impl Fn(u32, PathBuf) + Send + Sync + 'static,
     ) -> Self {
         self.discovery_observer = Some(Arc::new(observer));
+        self
+    }
+
+    /// Capture direct inventory launches with an optional proof before any case is selected.
+    pub fn with_discovery_capture(
+        mut self,
+        plain_deadline: Instant,
+        capture: impl Fn(&CaseGroups, Command, CaseDeadline, ByteBudget) -> CapturedCase
+        + Send
+        + Sync
+        + 'static,
+    ) -> Self {
+        self.discovery_capture = Some((plain_deadline, Arc::new(capture)));
         self
     }
 
@@ -114,7 +138,7 @@ impl Managed {
     /// A capture adapter for real cases, after nextest has assembled the final command.
     pub fn with_case_capture(
         mut self,
-        capture: impl Fn(&CaseGroups, &str, Command, Instant, Duration, ByteBudget) -> CapturedCase
+        capture: impl Fn(&CaseGroups, &str, Command, CaseDeadline, Duration, ByteBudget) -> CapturedCase
         + Send
         + Sync
         + 'static,
@@ -183,10 +207,31 @@ impl Managed {
         let active = Arc::clone(&self.active);
         let groups = self.groups.clone();
         let capture = self.case_capture.clone();
+        let target_deadline = self.deadline;
         let discovery_observer = self.discovery_observer.clone();
+        let discovery_capture = self.discovery_capture.clone();
         tokio::task::spawn_blocking(move || {
             let _claim = active.enter()?;
             let Some(grace) = leak_grace else {
+                if let Some((plain_deadline, capture)) = discovery_capture
+                    && let Some(groups) = &groups
+                {
+                    return Ok(if discovery_image(&command).is_some() {
+                        capture(
+                            groups,
+                            command,
+                            CaseDeadline::new(deadline, target_deadline),
+                            bytes,
+                        )
+                    } else {
+                        CapturedCase::ordinary(groups.capture(
+                            command,
+                            deadline.min(plain_deadline),
+                            Duration::from_secs(2),
+                            bytes,
+                        ))
+                    });
+                }
                 // Discovery runs in the guarded target before any test is scheduled.
                 let image = discovery_observer
                     .as_ref()
@@ -206,7 +251,14 @@ impl Managed {
                 Failed::Incomplete("case execution requires a guarded case cgroup".into())
             })?;
             let captured = match (capture, id) {
-                (Some(capture), Some(id)) => capture(&groups, &id, command, deadline, grace, bytes),
+                (Some(capture), Some(id)) => capture(
+                    &groups,
+                    &id,
+                    command,
+                    CaseDeadline::new(deadline, target_deadline),
+                    grace,
+                    bytes,
+                ),
                 _ => CapturedCase::ordinary(groups.capture(command, deadline, grace, bytes)),
             };
             if matches!(captured.outcome, Err(Failed::Incomplete(_))) {

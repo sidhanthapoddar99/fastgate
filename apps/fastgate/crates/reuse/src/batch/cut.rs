@@ -2,6 +2,9 @@
 
 mod claims;
 mod producer;
+mod runtime;
+
+pub use runtime::RuntimeRevisions;
 
 use super::{
     BatchTiming, live,
@@ -15,7 +18,7 @@ use fastgate_passes::{Attempt as Pending, Checkout, MarkCut, Store};
 use fastgate_tree::{Digest, Facts, Fold};
 use fastgate_walk::Roots;
 pub(crate) use producer::CutKind;
-pub use producer::{validate_landing_rust_cut, validate_rust_cut};
+pub use producer::{validate_landing_rust_cut, validate_runtime_rust_cut, validate_rust_cut};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// Exact changed labels and case marks, for use only with this authenticated target index.
@@ -24,6 +27,7 @@ pub struct CheckedCut {
     weak: Digest,
     origin: Option<String>,
     rebuild: Option<RebuildSnapshot>,
+    runtime: Option<RuntimeRevisions>,
     pub changed: Vec<u32>,
     pub marks: Marks,
 }
@@ -48,6 +52,11 @@ impl CheckedCut {
     /// anything other than a regular file at any of those labels, leaves no snapshot.
     pub fn rebuild_answers(&self) -> Option<&RebuildSnapshot> {
         self.rebuild.as_ref()
+    }
+
+    /// Twice-confirmed revisions for every question of each eligible runtime class.
+    pub fn runtime_revisions(&self) -> Option<&RuntimeRevisions> {
+        self.runtime.as_ref()
     }
 }
 
@@ -134,7 +143,7 @@ fn validate(
         target: &target,
         questions: &assessment,
         mark,
-        landing: matches!(kind, CutKind::LandingRust),
+        kind,
     };
     let Some(assessment) = validation.check(roots, expiry, workers, facts, &target_before)? else {
         return Ok(None);
@@ -145,6 +154,7 @@ fn validate(
         origin: assessment.origin,
         changed: assessment.changes.labels,
         rebuild: assessment.changes.rebuild,
+        runtime: assessment.changes.runtime,
         marks: assessment.marks,
     }))
 }
@@ -194,6 +204,12 @@ impl Questions {
         let producer = match kind {
             CutKind::Generic => None,
             CutKind::Rust | CutKind::LandingRust => Some(producer::Common::read(target)?),
+            CutKind::RuntimeRust { .. } => {
+                if !target.is_runtime_only() {
+                    return None;
+                }
+                None
+            }
         };
         let mut shapes = BTreeMap::<_, BTreeMap<_, Vec<_>>>::new();
         for global in target.labels() {
@@ -274,7 +290,7 @@ struct Validation<'a, 's, 'm> {
     target: &'a CutTarget<'s>,
     questions: &'a Questions,
     mark: TargetMark<'a, 'm>,
-    landing: bool,
+    kind: CutKind,
 }
 
 struct Assessment {
@@ -286,6 +302,7 @@ struct Assessment {
 struct Changes {
     labels: Vec<u32>,
     rebuild: Option<RebuildSnapshot>,
+    runtime: Option<RuntimeRevisions>,
 }
 
 impl Changes {
@@ -324,7 +341,9 @@ impl Validation<'_, '_, '_> {
         let Some(changes) = self.changed(roots, &plan, workers) else {
             return Ok(None);
         };
-        let Some(passes) = self.verified_passes(&segments, &plan, &mut facts)? else {
+        let Some(passes) =
+            self.verified_passes(&segments, &plan, changes.runtime.as_ref(), &mut facts)?
+        else {
             return Ok(None);
         };
         let after = self.store.cut(&recipes, &passes.keys())?;
@@ -343,15 +362,22 @@ impl Validation<'_, '_, '_> {
     }
 
     fn changed(&self, roots: &Roots, plan: &Plan, workers: usize) -> Option<Changes> {
+        let runtime = matches!(self.kind, CutKind::RuntimeRust { .. });
         let inputs = live::validate(
             self.checkout,
             roots,
             plan,
-            (workers, self.landing),
+            live::Mode {
+                workers,
+                landing: self.kind.is_landing(),
+                runtime_revisions: runtime,
+            },
             &self.target.memo(),
             &mut BatchTiming::default(),
         );
-        if self.landing
+        // Runtime classes without reliable per-input revisions are refused below.
+        if !runtime
+            && self.kind.is_landing()
             && inputs
                 .iter()
                 .flatten()
@@ -361,10 +387,14 @@ impl Validation<'_, '_, '_> {
         }
         let mut changes = Changes {
             labels: Vec::new(),
-            rebuild: Some(RebuildSnapshot::new()),
+            rebuild: (!runtime).then(RebuildSnapshot::new),
+            runtime: runtime.then(RuntimeRevisions::new),
         };
         for (shape, units) in &self.questions.shapes {
             let candidate = plan.exact_shape(shape)?;
+            if let Some(revisions) = &mut changes.runtime {
+                runtime::collect(revisions, candidate, units, &inputs);
+            }
             let current = live_labels(candidate, &inputs);
             for posting in units.values().flatten() {
                 let saved = self.target.portable_answer(posting.global)?;

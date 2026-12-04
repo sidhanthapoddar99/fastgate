@@ -83,11 +83,13 @@ pub fn main() -> std::process::ExitCode {
         return std::process::ExitCode::from(server::run(&args[2..]));
     }
     let run_worker = if args.get(1).is_some_and(|arg| arg == "__run") {
-        let Some(targets) = args
-            .get(2)
-            .and_then(|s| s.to_str())
-            .and_then(|s| serde_json::from_str(s).ok())
-        else {
+        let Some(targets) = args.get(2).and_then(|s| s.to_str()).and_then(|s| {
+            if serde_json::from_str::<String>(s).ok().as_deref() == Some(worker::REPORT_PLAN) {
+                WorkerPlan::read_report_plan().ok()
+            } else {
+                serde_json::from_str(s).ok()
+            }
+        }) else {
             return std::process::ExitCode::from(3);
         };
         args.drain(1..3);

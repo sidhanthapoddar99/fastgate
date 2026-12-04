@@ -170,6 +170,14 @@ impl QuestionLog {
         &self.projected_openings
     }
 
+    pub(crate) fn into_mutations(self) -> impl Iterator<Item = Question> {
+        self.questions
+            .into_iter()
+            .chain(self.outputs)
+            .chain(self.projected_openings)
+            .filter(Question::is_successful_mutation)
+    }
+
     /// Heap storage for the question buffers and their metadata, apart from a question's strings.
     pub fn retained_vector_bytes(&self) -> Option<usize> {
         let questions = [
@@ -343,6 +351,16 @@ impl Question {
     /// Whether the call's flags include `name`, such as `O_CREAT` or `AT_EMPTY_PATH`.
     pub fn flag(&self, name: &str) -> bool {
         self.flags.split('|').any(|flag| flag == name)
+    }
+
+    /// A successful path change or open that may let the caller change the file.
+    pub fn is_successful_mutation(&self) -> bool {
+        self.outcome.is_ok()
+            && (self.act == Act::Change
+                || (self.act == Act::Open
+                    && ["O_WRONLY", "O_RDWR", "O_CREAT", "O_TRUNC", "O_TMPFILE"]
+                        .into_iter()
+                        .any(|flag| self.flag(flag))))
     }
 
     /// Whether this is one of Linux's access probes.
@@ -741,7 +759,7 @@ impl Parsed {
     pub(crate) fn into_questions_with_cargo_launch(
         self,
         exit: Option<i32>,
-        launch: Option<&fastgate_process::process::capture::RecordedLaunchFacts>,
+        launch: Option<(u32, &Path)>,
     ) -> Result<QuestionLog, Unkeyable> {
         if let Some(gap) = self.gap {
             return Err(Unkeyable::UnsupportedOperation(gap));

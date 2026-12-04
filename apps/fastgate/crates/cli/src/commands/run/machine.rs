@@ -204,6 +204,8 @@ pub(super) struct Work<'a> {
     pub result_reuse: bool,
     /// Restricted credit under the native gate's clean checkout fence.
     pub landing_reuse: bool,
+    /// The Rust proof recipe this invocation is allowed to plan and publish.
+    pub rust_case_mode: fastgate_run::contract::RustCaseMode,
     pub tree_samples: Option<&'a std::collections::BTreeMap<
         fastgate_tree::Digest, crate::commands::worktree_cache::Draw,
     >>,

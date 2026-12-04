@@ -15,9 +15,7 @@ use super::{Interceptor, VersionEnvVars};
 use crate::{
     config::{
         core::EvaluatableProfile,
-        elements::{
-            FlakyResult, LeakTimeout, LeakTimeoutResult, RetryPolicy, SlowTimeoutResult,
-        },
+        elements::{FlakyResult, LeakTimeout, LeakTimeoutResult, RetryPolicy, SlowTimeoutResult},
         overrides::TestSettings,
         scripts::{
             ScriptId, SetupScriptCommand, SetupScriptConfig, SetupScriptExecuteData,

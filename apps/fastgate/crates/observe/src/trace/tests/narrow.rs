@@ -549,3 +549,18 @@ fn the_stable_private_root_is_bound_to_the_recorded_launch_scope() {
             .stable_private_scratch()
     );
 }
+
+#[test]
+fn abbreviated_rust_stat_replies_keep_the_same_questions() {
+    let calls = concat!(
+        "1 newfstatat(AT_FDCWD</p>, \"input\", {st_mode=S_IFREG|0644, st_size=12, ...}, AT_SYMLINK_NOFOLLOW) = 0\n",
+        "1 fstat(4</p/input>, {st_mode=S_IFREG|0644, st_size=12, ...}) = 0\n",
+        "1 newfstatat(AT_FDCWD</p>, \"absent\", 0x2, 0) = -1 ENOENT (No such file or directory)\n",
+        "1 statx(AT_FDCWD</p>, \"input\", AT_SYMLINK_NOFOLLOW, STATX_BASIC_STATS, {stx_mode=S_IFREG|0644, ...}) = 0\n",
+    );
+    let short = calls
+        .replace("{st_mode=S_IFREG|0644, st_size=12, ...}", "0x1")
+        .replace("{stx_mode=S_IFREG|0644, ...}", "0x1");
+    assert!(short.len() < calls.len());
+    assert_eq!(log(calls), log(&short));
+}

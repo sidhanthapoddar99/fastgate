@@ -296,6 +296,64 @@ mod tests {
     }
 
     #[test]
+    fn retained_file_cache_blocks_a_second_producer_inside_the_same_live_grant() {
+        const MIB: u64 = 1 << 20;
+        const CHILD: u64 = 12 * 1024 * MIB;
+        const HEADROOM: u64 = 256 * MIB;
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::at(&dir.path().join("queue")).unwrap();
+        let parent = grant("parent", 1, CHILD + HEADROOM, None);
+        let child = grant("child", 2, CHILD, Some(&parent.ticket.registration()));
+        let parent_group = dir.path().join("parent.slice");
+        let child_group = parent_group.join("parent-child.slice");
+        std::fs::create_dir_all(&child_group).unwrap();
+        let set = |path: &Path, field: &str, value: u64| {
+            std::fs::write(path.join(field), value.to_string()).unwrap();
+        };
+        set(&parent_group, "memory.max", CHILD + HEADROOM);
+        set(&child_group, "memory.max", CHILD);
+        let admission = store.admission().unwrap();
+        let hold = |lease: &crate::model::Lease, group: &Path| {
+            let mut launch = LaunchRecord::admitted();
+            launch.registered = Some(lease.ticket.seq);
+            launch.stage = crate::store::Stage::Running;
+            launch.slice_dir = Some(group.to_owned());
+            let (device, inode) = crate::store::identity(group).unwrap();
+            launch.slice_ownership = crate::scope::SliceOwnership::Owned {
+                device,
+                inode,
+                invocation: "a".repeat(32),
+            };
+            store
+                .write_lease_with_launch(&admission, lease, &launch)
+                .unwrap()
+        };
+        let _parent = hold(&parent, &parent_group);
+        let _child = hold(&child, &child_group);
+        admission.release().unwrap();
+        let check = |cached| {
+            set(&parent_group, "memory.current", cached);
+            set(&child_group, "memory.current", cached);
+            std::fs::write(
+                child_group.join("memory.stat"),
+                format!("anon 0\nfile {cached}\n"),
+            )
+            .unwrap();
+            let _admission = store.admission().unwrap();
+            store.check_child_capacity(&store.scan().unwrap(), &child.ticket.registration())
+        };
+        assert!(check(HEADROOM).is_ok());
+        let blocked = check(3 * 1024 * MIB).unwrap_err();
+        assert_eq!(blocked.code.id, code::WOULD_WAIT.id);
+        assert!(
+            blocked.cause.contains("enclosing run parent has room"),
+            "{}",
+            blocked.cause
+        );
+        assert!(check(HEADROOM).is_ok());
+    }
+
+    #[test]
     fn a_sibling_pressure_spike_retries_handoff_with_the_original_deadline() {
         let dir = tempfile::tempdir().unwrap();
         let store = Store::at(&dir.path().join("queue")).unwrap();

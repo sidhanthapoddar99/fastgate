@@ -43,8 +43,28 @@ fn recorder_limit(requested: Option<u64>) -> Result<u64, String> {
 }
 
 pub(super) fn measure(folder: &Folder, group: &RecorderGroup, completed: bool) {
-    if let Ok(usage) = group.retired_usage()
-        && let Some(peak) = eligible(usage, completed, group.pressure_fault().is_some())
+    use std::io::Write;
+    let Ok(usage) = group.retired_usage() else {
+        let _ = writeln!(
+            std::io::stderr().lock(),
+            "Rust recorder memory telemetry unavailable"
+        );
+        return;
+    };
+    let pressure = group.pressure_fault().is_some();
+    let resident = usage
+        .sampled_resident_proxy
+        .map_or_else(|| "unknown".into(), |bytes| bytes.to_string());
+    let _ = writeln!(
+        std::io::stderr().lock(),
+        "Rust recorder memory peak_bytes={} cap_bytes={} max_events={} oom_kill={} \
+         sampled_resident_proxy_bytes={resident} pressure_fault={pressure} recording_completed={completed}",
+        usage.peak,
+        usage.limit,
+        usage.events.max,
+        usage.events.oom_kill,
+    );
+    if let Some(peak) = eligible(usage, completed, pressure)
         && wire::write(folder, wire::RECORDER_PEAK, &peak).is_ok()
     {
         eprintln!(
@@ -111,6 +131,7 @@ mod tests {
             peak,
             limit,
             events: RecorderMemory { max, oom_kill: 0 },
+            sampled_resident_proxy: None,
         };
         assert!(eligible(usage(6, 8, 0), false, false).is_none());
         assert!(eligible(usage(6, 8, 0), true, true).is_none());

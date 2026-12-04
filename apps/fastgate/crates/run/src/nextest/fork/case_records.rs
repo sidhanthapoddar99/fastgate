@@ -6,8 +6,8 @@ mod observation;
 #[cfg(test)]
 mod tests;
 
-use crate::case::CaseId;
-use fastgate_observe::QuestionLog;
+use crate::{case::CaseId, contract::RustCaseMode};
+use fastgate_observe::{CaseTraceEvidence, QuestionLog};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{self, Write};
@@ -18,6 +18,26 @@ use std::time::{Instant, SystemTime};
 use observation::Observation;
 #[cfg(feature = "test-scratch")]
 pub(super) use observation::fixture;
+
+/// The isolated decoder projects mutations only after finishing the exact trace.
+pub(super) fn runtime_trace(
+    evidence: CaseTraceEvidence,
+    pid: u32,
+    executable: &Path,
+) -> Option<CaseTraceEvidence> {
+    if let CaseTraceEvidence::Full(log) = &evidence
+        && !super::native::runtime::executed(log, pid, executable)
+    {
+        return None;
+    }
+    Some(evidence)
+}
+
+pub(super) fn enumerable_without_writes(log: &QuestionLog) -> bool {
+    let mut budget = MAX_CASE_BYTES;
+    isolation::Mutations::from_log(log, &mut budget)
+        .is_some_and(|mutations| mutations.no_shared_writes())
+}
 
 const MAX_CASE_QUESTIONS: usize = 4096;
 const MAX_CASE_BYTES: usize = 256 * 1024;
@@ -70,7 +90,7 @@ impl CaseRecords {
         id: CaseId,
         executable: &Path,
         facts: Option<Vec<(String, String)>>,
-        log: Option<QuestionLog>,
+        evidence: Option<CaseTraceEvidence>,
     ) {
         use std::collections::btree_map::Entry;
         match self.attempts.entry(id.clone()) {
@@ -82,9 +102,17 @@ impl CaseRecords {
                 });
             }
             Entry::Vacant(entry) => {
-                let mutations = log
-                    .as_ref()
-                    .and_then(|log| isolation::Mutations::from_log(log, &mut self.mutation_bytes));
+                let (mutations, log) = match evidence {
+                    Some(CaseTraceEvidence::Full(log)) => (
+                        isolation::Mutations::from_log(&log, &mut self.mutation_bytes),
+                        Some(*log),
+                    ),
+                    Some(CaseTraceEvidence::Mutations(questions)) => (
+                        isolation::Mutations::from_questions(&questions, &mut self.mutation_bytes),
+                        None,
+                    ),
+                    None => (None, None),
+                };
                 let record = facts.zip(log).and_then(|(facts, log)| {
                     new_record(id, executable, facts, log, &mut self.remaining)
                 });
@@ -93,8 +121,9 @@ impl CaseRecords {
         }
     }
 
-    /// An omitted case cannot check what a peer changed during this execution.
-    pub(super) fn no_shared_writes(&self, selected: &[CaseId]) -> bool {
+    /// Runtime omissions are checked against exact live revisions on both sides of execution.
+    /// Traced producers also require the executed cases to leave every shared name alone.
+    pub(super) fn supports_omissions(&self, selected: &[CaseId], mode: RustCaseMode) -> bool {
         !selected.is_empty()
             && self.attempts.len() == selected.len()
             && selected.iter().collect::<BTreeSet<_>>().len() == selected.len()
@@ -102,8 +131,15 @@ impl CaseRecords {
                 self.attempts
                     .get(case)
                     .and_then(|attempt| attempt.mutations.as_ref())
-                    .is_some_and(isolation::Mutations::no_shared_writes)
+                    .is_some_and(|mutations| {
+                        mode == RustCaseMode::RetiredExecutables || mutations.no_shared_writes()
+                    })
             })
+    }
+
+    #[cfg(test)]
+    fn no_shared_writes(&self, selected: &[CaseId]) -> bool {
+        self.supports_omissions(selected, RustCaseMode::TracedProducer)
     }
 
     pub(super) fn finish_by(

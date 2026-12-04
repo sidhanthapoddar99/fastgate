@@ -142,9 +142,63 @@ fn a_run_without_reuse_misses_and_says_why() {
     let work = Work {
         result_reuse: false,
         landing_reuse: false,
+        rust_case_mode: fastgate_run::contract::RustCaseMode::TracedProducer,
         tree_samples: None,
         ..fixture.work()
     };
     let why = miss(answer(&fixture.source(&work, Caller::Batch), "declared"));
     assert_eq!(why, "result reuse is off for this run");
+}
+
+#[test]
+fn runtime_case_recipe_changes_when_the_inherited_file_limit_changes() {
+    use fastgate_run::contract::RustCaseMode;
+    use std::process::Command;
+
+    const CHILD: &str = "FG_TEST_RUNTIME_RECIPE_CHILD";
+    const OUTPUT: &str = "runtime Rust recipe ";
+    if std::env::var_os(CHILD).is_some() {
+        let fixture = Fixture::new(
+            "[target.rust]
+runner = 'rust'
+owns = ['Cargo.toml']
+",
+            GRANTED_FILES,
+        );
+        let work = Work {
+            rust_case_mode: RustCaseMode::RetiredExecutables,
+            ..fixture.work()
+        };
+        let source = fixture.source(&work, Caller::Worker);
+        let recipe = super::super::tree::prepare_rust_fixture(&source, "rust").unwrap();
+        eprintln!("{OUTPUT}{}", recipe.recipe.weak());
+        return;
+    }
+
+    let binary = std::env::current_exe().unwrap();
+    let (_, module) = module_path!().split_once("::").unwrap();
+    let name =
+        format!("{module}::runtime_case_recipe_changes_when_the_inherited_file_limit_changes");
+    let probe = |limit: &str| {
+        let result = Command::new("bash")
+            .args([
+                "-c",
+                r#"ulimit -Sf "$1" && shift && exec "$@""#,
+                "limits",
+                limit,
+            ])
+            .arg(&binary)
+            .args(["--exact", &name, "--nocapture"])
+            .env(CHILD, "1")
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8(result.stderr).unwrap();
+        assert!(result.status.success(), "{stderr}");
+        stderr
+            .lines()
+            .find_map(|line| line.strip_prefix(OUTPUT))
+            .unwrap()
+            .to_owned()
+    };
+    assert_ne!(probe("16384"), probe("32768"));
 }

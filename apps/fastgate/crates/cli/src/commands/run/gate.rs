@@ -197,6 +197,7 @@ pub(super) fn work<'a>(
         rerun: "fastgate gate",
         result_reuse: false,
         landing_reuse: false,
+        rust_case_mode: fastgate_run::contract::RustCaseMode::RetiredExecutables,
         tree_samples: None,
         gate_samples: None,
         trace_undeclared: false,

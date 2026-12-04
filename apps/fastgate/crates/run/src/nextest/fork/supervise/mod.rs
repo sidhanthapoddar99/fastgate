@@ -4,7 +4,9 @@ use super::super::capacity::Plan;
 use super::super::{BUILD_FAILED, NextestRunner, Pass, Schedule};
 use super::{Attempt, Completed, build, failed, profile, tool, wire};
 use crate::CaseId;
-use crate::contract::{CaseSubset, Executed, Filter, Listing, ResultSink, RunCtx, RunEnd};
+use crate::contract::{
+    CaseSubset, Executed, Filter, Listing, ResultSink, RunCtx, RunEnd, RustCaseMode,
+};
 use crate::folder::{Folder, Producer, RustProducerLease};
 use crate::process::Retire;
 use crate::session::Phase;
@@ -22,7 +24,15 @@ pub(super) fn supervised(
     capacity: Option<Plan>,
 ) -> Result<Attempt> {
     let ctx = pass.ctx;
-    if let Some(disk) = producer_disk(ctx, runner.schedule, filter)
+    let mode = ctx.launcher.rust_case_mode();
+    let enabled = filter.is_none()
+        && !matches!(runner.schedule, Schedule::Around(_))
+        && ctx.launcher.records_rust_cases();
+    let disk = (enabled && mode == RustCaseMode::TracedProducer)
+        .then(|| producer_disk(ctx))
+        .flatten();
+    if enabled
+        && (disk.is_some() || mode == RustCaseMode::RetiredExecutables)
         && let Some(result) = launch_attempt(
             runner,
             pass,
@@ -32,7 +42,8 @@ pub(super) fn supervised(
             Launch {
                 exe: &exe,
                 capacity: capacity.clone(),
-                disk: Some(disk),
+                disk,
+                mode: Some(mode),
             },
         )?
     {
@@ -48,6 +59,7 @@ pub(super) fn supervised(
             exe: &exe,
             capacity,
             disk: None,
+            mode: None,
         },
     )?
     .ok_or_else(|| {
@@ -62,6 +74,7 @@ struct Launch<'a> {
     exe: &'a str,
     capacity: Option<Plan>,
     disk: Option<RustProducerLease>,
+    mode: Option<RustCaseMode>,
 }
 
 fn launch_attempt(
@@ -78,9 +91,10 @@ fn launch_attempt(
         exe,
         capacity,
         disk,
+        mode,
     } = launch;
-    let (deadline, recording) = launch_limits(ctx, disk.as_ref())?;
-    let record_cases = disk.is_some();
+    let (deadline, recording) = launch_limits(ctx, mode, disk.as_ref())?;
+    let record_cases = mode.is_some();
     stage(
         runner,
         pass,
@@ -104,7 +118,15 @@ fn launch_attempt(
         argv.extend(scope::scheduler_prefix(fences));
     }
     argv.extend([exe.into(), wire::COMMAND.into(), path.into()]);
-    let reply = observe(ctx, &producer.folder, &argv, deadline, sink, disk.as_ref())?;
+    let reply = observe(
+        ctx,
+        &producer.folder,
+        &argv,
+        deadline,
+        sink,
+        mode,
+        disk.as_ref(),
+    )?;
     if record_cases
         && let Ok(Some(peak)) = wire::read_optional(&producer.folder, wire::RECORDER_PEAK)
     {
@@ -207,17 +229,21 @@ fn matches_native_report(applied: &CaseSubset, selected: &[CaseId]) -> bool {
 
 fn launch_limits(
     ctx: &RunCtx<'_>,
+    mode: Option<RustCaseMode>,
     disk: Option<&RustProducerLease>,
 ) -> Result<(Instant, Option<wire::RecordCases>)> {
     let clock_fault = || failed(ctx, "the target deadline overflowed");
     let now = Instant::now();
-    let Some(disk) = disk else {
+    let Some(mode) = mode else {
         return Ok((
             now.checked_add(ctx.run.timeout).ok_or_else(clock_fault)?,
             None,
         ));
     };
-    let recorder = (ctx.run.timeout / 2).min(Duration::from_secs(300));
+    let recorder = match mode {
+        RustCaseMode::TracedProducer => (ctx.run.timeout / 2).min(Duration::from_secs(300)),
+        RustCaseMode::RetiredExecutables => (ctx.run.timeout / 10).min(Duration::from_secs(10)),
+    };
     let until = now.checked_add(recorder).ok_or_else(clock_fault)?;
     let deadline = until
         .checked_add(ctx.run.timeout)
@@ -225,7 +251,8 @@ fn launch_limits(
         .ok_or_else(clock_fault)?;
     let recording = wire::RecordCases {
         root: ctx.root.to_owned(),
-        directory: disk.token().clone(),
+        mode,
+        directory: disk.map(|lease| lease.token().clone()),
         deadline: MonotonicDeadline::from_instant(until).ok_or_else(clock_fault)?,
         verdict_timeout: ctx.run.timeout,
         memory_cap: ctx.launcher.recorder_memory_cap(),
@@ -233,17 +260,7 @@ fn launch_limits(
     Ok((deadline, Some(recording)))
 }
 
-fn producer_disk(
-    ctx: &RunCtx<'_>,
-    schedule: Schedule<'_>,
-    filter: Option<&Filter>,
-) -> Option<RustProducerLease> {
-    if filter.is_some()
-        || matches!(schedule, Schedule::Around(_))
-        || !ctx.launcher.records_rust_cases()
-    {
-        return None;
-    }
+fn producer_disk(ctx: &RunCtx<'_>) -> Option<RustProducerLease> {
     match RustProducerLease::claim(ctx.root, ctx.target) {
         Ok(lease) => Some(lease),
         Err(why) => {
@@ -282,7 +299,10 @@ fn stage(
         case_cap: ctx.case_cap().unwrap_or(ctx.run.timeout),
         width: width as usize,
         capacity,
-        subset: recording.as_ref().and(ctx.subset).cloned(),
+        subset: recording
+            .as_ref()
+            .and_then(|recording| ctx.subset.filter(|subset| subset.mode() == recording.mode))
+            .cloned(),
         case_recording: recording,
         config_filter: runner.settings.filter.clone(),
         filter: filter.cloned(),
@@ -312,6 +332,7 @@ fn observe(
     argv: &[String],
     deadline: Instant,
     sink: &mut dyn ResultSink,
+    mode: Option<RustCaseMode>,
     disk: Option<&RustProducerLease>,
 ) -> Result<wire::Reply> {
     let mut saw_case = false;
@@ -320,7 +341,7 @@ fn observe(
         argv,
         &crate::rust_runner_env(),
         remaining(ctx, deadline)?,
-        disk.is_some(),
+        mode.is_some(),
         &mut |line| {
             let Some(text) = line.strip_prefix(wire::CASE_LINE) else {
                 return true;

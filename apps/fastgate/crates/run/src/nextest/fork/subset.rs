@@ -5,7 +5,7 @@ mod environment;
 
 use super::{native::Setup, producer::Product, results::case_id, wire};
 use crate::CaseId;
-use crate::contract::CaseSubset;
+use crate::contract::{CaseSubset, RustCaseMode};
 pub(super) use artifacts::cohort_digests;
 pub(super) use environment::Environments;
 use nextest_runner::config::elements::ThreadsRequired;
@@ -53,11 +53,18 @@ pub(super) fn approved(
             .all_build_platforms()
             .iter()
             .any(|(_, runner)| runner.is_some())
-        || product.questions.is_none()
+        || !product.proved()
+        || plan.mode() != product.mode
+        || (plan.mode() == RustCaseMode::RetiredExecutables && !added.is_empty())
     {
         return None;
     }
-    expand(plan, setup, cases, product, current, &added)
+    let hedge = if plan.mode() == RustCaseMode::RetiredExecutables {
+        plan.required_runtime_hedges(current)?
+    } else {
+        Vec::new()
+    };
+    expand(plan, setup, cases, product, current, &added, &hedge)
 }
 
 pub(super) fn omissions_unchanged(
@@ -68,6 +75,9 @@ pub(super) fn omissions_unchanged(
     deadline: std::time::Instant,
     environments: &Environments,
 ) -> bool {
+    if product.mode == RustCaseMode::RetiredExecutables && !product.all_unchanged() {
+        return false;
+    }
     let current = cohort_digests(root, cases, product, deadline, environments);
     plan.executable_digests()
         .iter()
@@ -88,6 +98,7 @@ fn expand(
     product: &Product,
     current: &BTreeMap<String, [u8; 32]>,
     added: &[CaseId],
+    hedge: &[CaseId],
 ) -> Option<CaseSubset> {
     let mut cohorts = BTreeMap::<_, Cohort>::new();
     for test in cases
@@ -108,7 +119,10 @@ fn expand(
                 .list_settings_for(&suite.to_binary_query())
                 .list_wrapper()
                 .is_some();
-        if plan.runs(&case) || added.binary_search(&case).is_ok() {
+        if plan.runs(&case)
+            || added.binary_search(&case).is_ok()
+            || hedge.binary_search(&case).is_ok()
+        {
             cohort.ran = true;
             continue;
         }
@@ -124,6 +138,7 @@ fn expand(
             .map(|(id, cohort)| (id.as_str(), cohort)),
         current,
         added,
+        hedge,
     )
 }
 
@@ -132,9 +147,11 @@ fn finish<'a>(
     cohorts: impl Iterator<Item = (&'a str, Cohort)>,
     current: &BTreeMap<String, [u8; 32]>,
     added: &[CaseId],
+    hedge: &[CaseId],
 ) -> Option<CaseSubset> {
     let mut run = plan.run().to_vec();
     run.extend_from_slice(added);
+    run.extend(hedge.iter().filter(|case| !plan.runs(case)).cloned());
     let mut keep = BTreeMap::new();
     for (id, cohort) in cohorts.filter(|(_, cohort)| !cohort.omitted.is_empty()) {
         let current = current.get(id)?;
@@ -152,6 +169,7 @@ fn finish<'a>(
     inventory.extend_from_slice(added);
     let applied = CaseSubset::new(inventory, run)
         .ok()?
+        .with_mode(plan.mode())
         .bind_executables(keep)
         .ok()?;
     plan.permits(&applied).then_some(applied)
@@ -214,10 +232,10 @@ mod tests {
         let mut current =
             BTreeMap::from([("changed".into(), [3; 32]), ("unchanged".into(), [2; 32])]);
         let new = CaseId("changed new".into());
-        let expanded = finish(&plan, cohorts(), &current, std::slice::from_ref(&new)).unwrap();
+        let expanded = finish(&plan, cohorts(), &current, std::slice::from_ref(&new), &[]).unwrap();
         assert_eq!(expanded.run(), &[a, c.clone(), new]);
         assert!(!expanded.runs(&b));
         current.remove("unchanged");
-        assert!(finish(&plan, cohorts(), &current, &[]).is_none());
+        assert!(finish(&plan, cohorts(), &current, &[], &[]).is_none());
     }
 }

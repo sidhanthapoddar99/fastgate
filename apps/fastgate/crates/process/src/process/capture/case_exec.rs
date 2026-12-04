@@ -1,6 +1,7 @@
 //! The trusted child waits for placement before loading the test's environment or program.
 
 use super::case_group::{CaseGroup, RecorderGroup, recording};
+use super::case_time::{CaseClock, Startup, Timing};
 use rustix::fd::OwnedFd;
 use std::collections::BTreeMap;
 use std::ffi::OsString;
@@ -13,7 +14,6 @@ mod recorded;
 
 const EXEC: &str = "__fastgate-case-exec";
 const PREFIX: &[u8] = b"FASTGATE_CASE_ENV_";
-const MAX_RECORDER_START: Duration = Duration::from_secs(1);
 
 /// A detached tracing prefix whose child execs the case helper in the original PID.
 pub struct CaseTrace {
@@ -40,25 +40,48 @@ pub fn has_closed_case_descriptors() -> bool {
 pub(super) fn spawn(
     work: &Command,
     group: &CaseGroup<'_>,
-    deadline: Instant,
-    trace: Option<CaseTrace>,
-) -> io::Result<Child> {
-    if let Some(trace) = trace {
-        let start_deadline = recorder_start_deadline(Instant::now(), deadline);
-        if let Some(held) = recording_start(work, trace, start_deadline)? {
-            match release(held, group, start_deadline, deadline) {
-                Ok(child) => return Ok(child),
-                Err(ReleaseError::MaybeStarted(why)) => return Err(why),
-                Err(ReleaseError::Untouched(_)) => {}
+    timing: Timing,
+    started: Instant,
+) -> io::Result<(Child, CaseClock)> {
+    let clock = match timing {
+        Timing::Plain(deadline) => CaseClock { started, deadline },
+        Timing::Recording(startup, trace) => {
+            if let Some(trace) = trace
+                && let Some(launched) = spawn_recorded(work, group, startup, trace)?
+            {
+                return Ok(launched);
             }
+            startup.finish(Instant::now())?
         }
-    }
-    remaining(deadline)?;
-    release(hold(work, None)?, group, deadline, deadline).map_err(ReleaseError::into_error)
+    };
+    remaining(clock.deadline)?;
+    let child = release(hold(work, None)?, group, clock.deadline, clock.deadline)
+        .map_err(ReleaseError::into_error)?;
+    Ok((child, clock))
 }
 
-fn recorder_start_deadline(now: Instant, deadline: Instant) -> Instant {
-    now + (deadline.saturating_duration_since(now) / 4).min(MAX_RECORDER_START)
+fn spawn_recorded(
+    work: &Command,
+    group: &CaseGroup<'_>,
+    startup: Startup,
+    trace: CaseTrace,
+) -> io::Result<Option<(Child, CaseClock)>> {
+    let attach_until = startup.attachment_deadline(Instant::now());
+    let Some(held) = recording_start(work, trace, attach_until)? else {
+        return Ok(None);
+    };
+    let clock = match startup.finish(Instant::now()) {
+        Ok(clock) => clock,
+        Err(why) => {
+            super::super::owned::reap(held.child).map_err(io::Error::other)?;
+            return Err(why);
+        }
+    };
+    match release(held, group, attach_until, clock.deadline) {
+        Ok(child) => Ok(Some((child, clock))),
+        Err(ReleaseError::MaybeStarted(why)) => Err(why),
+        Err(ReleaseError::Untouched(_)) => Ok(None),
+    }
 }
 
 struct Held {
@@ -79,8 +102,8 @@ fn recording_start(
         if recorded::wait_for_helper(&mut held.gate, held.child.id(), deadline).is_ok() {
             return Ok(Some(held));
         }
-        // The helper cannot exec until release sends its go byte. Retry the untouched case
-        // only after reaping this attempt, and within the same deadline.
+        // The helper cannot exec until release sends its go byte. Reap this attempt before
+        // allowing the untouched case to start on its ordinary path.
         super::super::owned::reap(held.child).map_err(io::Error::other)?;
     }
     Ok(None)
@@ -327,19 +350,6 @@ mod tests {
         })
         .unwrap();
         assert_eq!(calls, 4);
-    }
-
-    #[test]
-    fn recording_start_reserves_the_case_window() {
-        let now = Instant::now();
-        assert_eq!(
-            recorder_start_deadline(now, now + Duration::from_millis(200)),
-            now + Duration::from_millis(50),
-        );
-        assert_eq!(
-            recorder_start_deadline(now, now + Duration::from_secs(20)),
-            now + MAX_RECORDER_START
-        );
     }
 
     #[test]

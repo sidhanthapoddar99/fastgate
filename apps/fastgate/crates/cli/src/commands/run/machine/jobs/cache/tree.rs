@@ -6,6 +6,9 @@ pub(in crate::commands::run::machine::jobs) mod rust_lookup;
 mod writer;
 pub(in crate::commands::run::machine::jobs) use rust_lookup::Authorization;
 
+#[cfg(test)]
+pub(super) use recipe::rust::prepare as prepare_rust_fixture;
+
 use super::{
     Hit, Pending, Plan,
     lookup::{Credit, Source},
@@ -89,7 +92,7 @@ fn rust_lookup(source: &Source<'_, '_>, target: &str) -> Plan {
     }
     let pending = |why: String| Pending {
         tree: Some(why),
-        rust_cases: true,
+        rust_cases: Some(source.work.rust_case_mode),
         ..Pending::default()
     };
     match rust_lookup::assess(source, target) {

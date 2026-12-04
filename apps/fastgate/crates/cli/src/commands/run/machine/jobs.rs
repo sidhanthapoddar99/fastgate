@@ -508,7 +508,7 @@ impl Driver<'_, '_, '_> {
             logs,
             record_result: false,
             record_tree: false,
-            record_rust_cases: false,
+            record_rust_cases: None,
             subset: None,
             tree_sample: None,
             files: None,
@@ -528,7 +528,7 @@ impl Driver<'_, '_, '_> {
         let (mut request, mut draft) = self.draft(assignment, run, u32::MAX, warnings)?;
         draft.rust_cut = cache.take_cut();
         fund_gate_worker(self.queue, self.work, &mut request)?;
-        if draft.plan.record_rust_cases {
+        if draft.plan.record_rust_cases.is_some() {
             fund_rust_recorder(self.queue, &mut request, target);
         }
         let mut prepared = self.register(draft)?;
@@ -776,10 +776,13 @@ impl Driver<'_, '_, '_> {
             vec![prepared.plan.target.clone()],
             prepared.plan.part.clone(),
         );
+        WorkerPlan::Target(Box::new(prepared.plan.clone()))
+            .write_report_plan(&prepared.report)
+            .map_err(output_fault)?;
         let args = self
             .work
             .worker_args(
-                &WorkerPlan::Target(Box::new(prepared.plan.clone())),
+                crate::frame::worker::REPORT_PLAN,
                 channel
                     .as_ref()
                     .map(crate::frame::events::worker::Channel::address),
@@ -787,13 +790,13 @@ impl Driver<'_, '_, '_> {
             .map_err(output_fault)?;
         let writer = prepared.report.try_clone().map_err(output_fault)?;
         self.work.share_checkout()?;
-        if prepared.plan.record_tree || prepared.plan.record_rust_cases {
+        if prepared.plan.record_tree || prepared.plan.record_rust_cases.is_some() {
             self.tree.begin(self, &prepared.plan, &prepared.run);
         }
         if let Some(plan) = &prepared.rust_cut
             && self
                 .tree
-                .verify_cut(self, &prepared.run, plan, &plan.subset)
+                .approve_cut(self, &prepared.run, plan)
                 .is_ok()
         {
             self.recipe

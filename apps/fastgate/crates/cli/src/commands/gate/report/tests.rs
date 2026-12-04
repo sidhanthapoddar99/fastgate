@@ -43,3 +43,24 @@ fn a_later_refusal_cannot_turn_a_verified_red_rung_into_a_replay() {
 fn passed(details: Value) -> Row {
     Row::new(Status::Passed, Duration::ZERO, Some(details), String::new())
 }
+
+#[test]
+fn the_text_rung_keeps_retired_case_counts_and_elapsed_time() {
+    let mut out = String::new();
+    let row = Row::new(
+        Status::Passed,
+        Duration::from_millis(1340),
+        Some(json!({
+            "targets": [
+                {"name":"rust", "case_reuse": {"ran":43, "credited":19, "hedged":2}},
+                {"name":"parity", "cases": {"passed":1}},
+            ],
+        })),
+        String::new(),
+    );
+    timing::rung(&mut out, "test", &row);
+    assert_eq!(
+        out,
+        "test: passed (1.340 s)\n  rust: 43 Rust cases ran, 19 reused, 2 hedged\n"
+    );
+}

@@ -62,7 +62,10 @@ mod tests {
     use super::{MAX_TREE_BYTES, SEPARATOR, append_rust_cases};
     use crate::frame::{emit::read_job_packet, worker::RustTreeEvidence};
     use fastgate_observe::{QuestionLog, RunIdentity};
-    use fastgate_run::{CaseId, contract::RustCaseEvidence};
+    use fastgate_run::{
+        CaseId,
+        contract::{RustCaseEvidence, RustCaseMode},
+    };
     use rustix::fs::{MemfdFlags, memfd_create};
     use std::{fs::File, io::Write};
 
@@ -81,10 +84,18 @@ mod tests {
             retained_producer: None,
             evidence: Box::new(RustCaseEvidence {
                 started_unix_ns: 1,
+                mode: RustCaseMode::TracedProducer,
+                runtime_discovery: Vec::new(),
                 producer_workspace: root.clone(),
                 discovery_execs: Vec::new(),
                 producer_directory: None,
-                producer: QuestionLog::from_parts(root.clone(), root, Vec::new(), Vec::new(), 0),
+                producer: Some(QuestionLog::from_parts(
+                    root.clone(),
+                    root,
+                    Vec::new(),
+                    Vec::new(),
+                    0,
+                )),
                 executables: Vec::new(),
                 cohort_digests: [("bin".into(), [1; 32])].into(),
                 cases: Vec::new(),

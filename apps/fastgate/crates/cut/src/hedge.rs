@@ -68,6 +68,14 @@ pub fn landing_sample<T: Copy>(mut eligible: Vec<(T, u64)>, random: &mut impl Ra
     sample
 }
 
+/// A uniform order whose restriction to any later eligible subset is still uniform.
+pub fn shuffle<T>(entries: &mut [T], random: &mut impl Random) {
+    for index in 0..entries.len().saturating_sub(1) {
+        let picked = index + index_below(random, entries.len() - index);
+        entries.swap(index, picked);
+    }
+}
+
 fn index_below(random: &mut impl Random, upper: usize) -> usize {
     let upper = upper as u64;
     let bound = u64::MAX - (u64::MAX % upper);

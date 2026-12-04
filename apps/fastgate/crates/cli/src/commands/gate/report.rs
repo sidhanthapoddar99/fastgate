@@ -430,12 +430,7 @@ impl Report {
         let mut text = String::new();
         use std::fmt::Write;
         for (name, rung) in RUNGS.iter().zip(&self.rungs) {
-            let status = json!(rung.status);
-            let _ = writeln!(
-                text,
-                "{name}: {}",
-                status.as_str().expect("rung status is text")
-            );
+            timing::rung(&mut text, name, rung);
             text.push_str(&rung.text);
         }
         let cross_checkout_credits = self.cross_checkout_credits();

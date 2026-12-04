@@ -50,6 +50,23 @@ fg_gate_native_ladder() (
   fg_gate_native_execute "$need_reuse" "${native_args[@]}"
 )
 
+# Keep a staged native supervisor outside queue exec. Its own lanes admit against
+# this profile; a CTL fallback still enters through the same verified trial.
+fg_queue_trial_native() {
+  local key=$1 width=$2 memory=$3
+  shift 3
+  [[ ${GATE_NATIVE:-0} == 1 && ${1:-} == -- && $# -ge 3 &&
+    ( $2 == ./ctl || $2 == "$CTL_ROOT/ctl" ) ]] || return 0
+  case $3 in
+    gate|merge) ;;
+    test) [[ ${4:-} == fastgate && $# == 4 ]] || return 0 ;;
+    *) return 0 ;;
+  esac
+  exec {mode_fd}>&-
+  FG_CTL_NATIVE_TRIAL_PIN=$key FG_CTL_NATIVE_TRIAL_WIDTH=$width FG_CTL_NATIVE_TRIAL_MEMORY=$memory \
+    exec "${@:2}"
+}
+
 fg_gate_native_pin() {
   if [[ -n ${FG_CTL_NATIVE_TRIAL_PIN:-} ]]; then
     fg_queue_profile "$FG_CTL_NATIVE_TRIAL_PIN" "$FG_CTL_NATIVE_TRIAL_WIDTH" "$FG_CTL_NATIVE_TRIAL_MEMORY" ||

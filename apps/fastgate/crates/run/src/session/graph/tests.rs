@@ -91,9 +91,15 @@ fn a_confirmed_sample_disagreement_stops_even_when_case_fail_fast_is_off() {
     let mut queue = Queue::default();
     queue.publish(&mut graph);
     let peer = target("peer");
-    assert_eq!(graph.observe(&peer, queue.handle(&peer), Observation::SampleDisagreed), Ok(Some(StopReason::CaseFailure)));
+    assert_eq!(
+        graph.observe(&peer, queue.handle(&peer), Observation::SampleDisagreed),
+        Ok(Some(StopReason::CaseFailure))
+    );
     assert_eq!(graph.stopped(), Some((&peer, StopReason::CaseFailure)));
-    assert_eq!(graph.state(&target("consumer")), Some(State::NotRun(StopReason::CaseFailure)));
+    assert_eq!(
+        graph.state(&target("consumer")),
+        Some(State::NotRun(StopReason::CaseFailure))
+    );
 }
 
 #[test]

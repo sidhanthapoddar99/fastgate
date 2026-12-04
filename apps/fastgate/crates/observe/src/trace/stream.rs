@@ -4,12 +4,16 @@ use super::{Parsed, WriteEvidence, question::Asked};
 use std::{
     io::{self, BufRead},
     path::{Path, PathBuf},
+    time::Instant,
 };
 
 mod case;
 
 const LINE_LIMIT: usize = 64 * 1024;
 pub(crate) const TRACE_LIMIT: usize = 128 * 1024 * 1024;
+// A cold full Rust producer emitted 448,140,280 bytes. Round twice its volume
+// up to 1 GiB, while keeping all limits on retained decoder state independent.
+const RUST_PRODUCER_TRACE_LIMIT: usize = 1024 * 1024 * 1024;
 const PATH_LIMIT: usize = 100_000;
 /// The questions one narrow log may hold. Past it the trace is incomplete.
 const QUESTION_LIMIT: usize = 1_000_000;
@@ -29,9 +33,29 @@ const LIMITS: Limits = Limits {
     questions: QUESTION_LIMIT,
 };
 
+#[derive(Debug, Default)]
+pub(crate) struct Scan {
+    pub consumed: usize,
+    pub parse_wall_ns: u64,
+    pub parse_cpu_ns: u64,
+    pub drain_wall_ns: u64,
+}
+
+fn wall_ns(since: Instant) -> u64 {
+    since.elapsed().as_nanos().try_into().unwrap_or(u64::MAX)
+}
+
+fn thread_cpu_ns() -> u64 {
+    use rustix::time::{ClockId, clock_gettime};
+    let time = clock_gettime(ClockId::ThreadCPUTime);
+    let seconds = u64::try_from(time.tv_sec).unwrap_or_default();
+    let nanos = u64::try_from(time.tv_nsec).unwrap_or_default();
+    seconds.saturating_mul(1_000_000_000).saturating_add(nanos)
+}
+
 #[derive(Debug)]
 enum Stop {
-    Eof(usize),
+    Eof,
     Limit { kind: Limit, byte: usize },
 }
 
@@ -89,13 +113,45 @@ pub(crate) fn decode_narrow(
     private_scratch: Option<super::PrivateScratch>,
     cargo: Option<crate::CargoBookkeeping>,
 ) -> Parsed {
+    decode_narrow_with_limits(source, cwd, root, scratch, private_scratch, cargo, LIMITS)
+}
+
+pub(crate) fn decode_rust_producer(
+    source: impl BufRead,
+    cwd: &Path,
+    root: PathBuf,
+    scratch: Vec<PathBuf>,
+    cargo: Option<crate::CargoBookkeeping>,
+) -> Parsed {
+    let limits = if cargo.as_ref().is_some_and(|proof| proof.streaming_producer) {
+        Limits {
+            bytes: RUST_PRODUCER_TRACE_LIMIT,
+            ..LIMITS
+        }
+    } else {
+        LIMITS
+    };
+    decode_narrow_with_limits(source, cwd, root, scratch, None, cargo, limits)
+}
+
+fn decode_narrow_with_limits(
+    source: impl BufRead,
+    cwd: &Path,
+    root: PathBuf,
+    scratch: Vec<PathBuf>,
+    private_scratch: Option<super::PrivateScratch>,
+    cargo: Option<crate::CargoBookkeeping>,
+    limits: Limits,
+) -> Parsed {
+    let streaming = cargo.as_ref().is_some_and(|proof| proof.streaming_producer);
     let parsed = Parsed {
         questions: Some(
             Asked::new(root, cwd.to_owned(), scratch, cargo).with_private_scratch(private_scratch),
         ),
+        traffic: streaming.then(Scan::default),
         ..Parsed::default()
     };
-    settle(source, cwd, parsed, None)
+    settle_with_limits(source, cwd, parsed, None, limits)
 }
 
 pub(crate) fn decode_case(
@@ -107,6 +163,7 @@ pub(crate) fn decode_case(
 ) -> Parsed {
     let parsed = Parsed {
         questions: Some(Asked::new(root, cwd.to_owned(), Vec::new(), None)),
+        traffic: Some(Scan::default()),
         ..Parsed::default()
     };
     settle(
@@ -133,18 +190,34 @@ fn settle_with_limits(
     mut bootstrap: Option<case::Bootstrap>,
     limits: Limits,
 ) -> Parsed {
-    let read = consume(&mut source, &mut parsed, limits, |parsed, text, total| {
-        let Some(pending) = &mut bootstrap else {
-            return parsed.line(text, total, root);
-        };
-        if !pending.observe(text)? {
-            return Some(());
-        }
-        parsed.line(text, total, root)?;
-        parsed.questions.as_mut()?.mark_case_payload(total as u64)?;
-        bootstrap = None;
-        Some(())
-    });
+    let start = parsed
+        .traffic
+        .as_ref()
+        .map(|_| (Instant::now(), thread_cpu_ns()));
+    let mut consumed = 0;
+    let read = consume(
+        &mut source,
+        &mut parsed,
+        limits,
+        &mut consumed,
+        |parsed, text, total| {
+            let Some(pending) = &mut bootstrap else {
+                return parsed.line(text, total, root);
+            };
+            if !pending.observe(text)? {
+                return Some(());
+            }
+            parsed.line(text, total, root)?;
+            parsed.questions.as_mut()?.mark_case_payload(total as u64)?;
+            bootstrap = None;
+            Some(())
+        },
+    );
+    if let Some(((wall, cpu), scan)) = start.zip(parsed.traffic.as_mut()) {
+        scan.consumed = consumed;
+        scan.parse_cpu_ns = thread_cpu_ns().saturating_sub(cpu);
+        scan.parse_wall_ns = wall_ns(wall);
+    }
     let read_failed = read.is_err();
     if read_failed
         || matches!(read, Ok(Stop::Limit { .. }))
@@ -163,20 +236,24 @@ fn settle_with_limits(
                 Ok(Stop::Limit { kind, byte }) => {
                     format!("the {} was exceeded at byte {byte}", kind.name())
                 }
-                Ok(Stop::Eof(_)) if !parsed.early.is_empty() => missing_birth(&parsed.early),
-                Ok(Stop::Eof(_)) if !parsed.pending.is_empty() => {
+                Ok(Stop::Eof) if !parsed.early.is_empty() => missing_birth(&parsed.early),
+                Ok(Stop::Eof) if !parsed.pending.is_empty() => {
                     "a syscall without a matching return".into()
                 }
-                Ok(Stop::Eof(_)) => "a process whose exit status was missing".into(),
+                Ok(Stop::Eof) => "a process whose exit status was missing".into(),
             };
             parsed.gap = Some(reason);
         }
     }
     // Keep draining even on overflow so recording does not stop the workload.
+    let drain_start = start.map(|_| Instant::now());
     match (read, io::copy(&mut source, &mut io::sink())) {
-        (Ok(Stop::Eof(0)), Ok(0)) => parsed.empty_stream = true,
+        (Ok(Stop::Eof), Ok(0)) => parsed.empty_stream = consumed == 0,
         (_, Err(_)) => parsed.incomplete(),
         _ => {}
+    }
+    if let Some((since, scan)) = drain_start.zip(parsed.traffic.as_mut()) {
+        scan.drain_wall_ns = wall_ns(since);
     }
     parsed
 }
@@ -193,9 +270,9 @@ fn consume(
     source: &mut impl BufRead,
     parsed: &mut Parsed,
     limits: Limits,
+    consumed: &mut usize,
     mut event: impl FnMut(&mut Parsed, &str, usize) -> Option<()>,
 ) -> io::Result<Stop> {
-    let mut total = 0;
     let mut line = Vec::new();
     loop {
         let available = source.fill_buf()?;
@@ -203,11 +280,11 @@ fn consume(
             if !line.is_empty() {
                 parsed.incomplete();
             }
-            return Ok(Stop::Eof(total));
+            return Ok(Stop::Eof);
         }
         let newline = available.iter().position(|&b| b == b'\n');
         let count = newline.map_or(available.len(), |i| i + 1);
-        total += count;
+        let total = *consumed + count;
         if total > limits.bytes {
             return Ok(Stop::Limit {
                 kind: Limit::Bytes,
@@ -222,6 +299,7 @@ fn consume(
         }
         line.extend_from_slice(&available[..count]);
         source.consume(count);
+        *consumed = total;
         if newline.is_some() {
             if std::str::from_utf8(&line[..line.len() - 1])
                 .ok()
@@ -280,14 +358,25 @@ mod tests {
                     Vec::new(),
                     None,
                 )),
+                traffic: Some(Scan::default()),
                 ..Parsed::default()
             };
             settle_with_limits(stream.as_bytes(), root, parsed, None, limits)
-                .into_questions(Some(0))
         };
-        assert!(decode(LIMITS).is_ok());
+        let complete = decode(LIMITS);
+        assert_eq!(complete.traffic.as_ref().unwrap().consumed, stream.len());
+        assert!(complete.into_questions(Some(0)).is_ok());
+
+        let capped = decode(Limits {
+            bytes: before_birth.len(),
+            ..LIMITS
+        });
+        assert_eq!(
+            capped.traffic.as_ref().unwrap().consumed,
+            before_birth.len()
+        );
         assert!(matches!(
-            decode(Limits { bytes: before_birth.len(), ..LIMITS }),
+            capped.into_questions(Some(0)),
             Err(crate::Unkeyable::UnsupportedOperation(why)) if why.contains("trace byte limit")
         ));
     }

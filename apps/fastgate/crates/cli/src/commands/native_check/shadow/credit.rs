@@ -115,7 +115,9 @@ enum Prediction {
 }
 
 impl Begun<'_> {
-    pub(super) fn compares_sample(&self) -> bool { self.sampled }
+    pub(super) fn compares_sample(&self) -> bool {
+        self.sampled
+    }
 }
 
 impl<'s> Writer<'s> {

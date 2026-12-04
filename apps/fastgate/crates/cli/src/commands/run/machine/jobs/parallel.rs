@@ -400,7 +400,7 @@ impl Driver<'_, '_, '_> {
         drafts
             .into_iter()
             .map(|(id, (mut request, mut draft))| {
-                if draft.plan.record_rust_cases {
+                if draft.plan.record_rust_cases.is_some() {
                     let target = draft.plan.part.as_deref().unwrap_or(&draft.plan.target);
                     super::fund_rust_recorder(self.queue, &mut request, target);
                 }
@@ -452,7 +452,7 @@ impl Driver<'_, '_, '_> {
                 logs: LogDirectory::Private,
                 record_result: false,
                 record_tree: false,
-                record_rust_cases: false,
+                record_rust_cases: None,
                 subset: None,
                 tree_sample: None,
                 files: None,

@@ -2,10 +2,16 @@
 
 mod bounded;
 mod classification;
+mod isolated;
 mod mode;
+mod streaming;
 mod tracer;
 mod version;
 
+pub use isolated::{
+    CaseTraceEvidence, IsolatedTrace, RustCargoTraceSetup, TraceTraffic, TraceTrafficReceipt,
+    dispatch_isolated_trace,
+};
 pub use tracer::{NarrowStart, Trace, WriteTraceDiagnostics};
 
 use crate::{Evidence, Policy, Presence, QuestionLog, RunIdentity, Unkeyable, probe, trace};

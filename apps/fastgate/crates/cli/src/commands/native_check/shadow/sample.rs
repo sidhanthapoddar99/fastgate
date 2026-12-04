@@ -23,13 +23,22 @@ pub(super) struct SampleVerdict {
 impl SampleVerdict {
     pub(super) fn of(sample: &Sample) -> Self {
         let record = &sample.prediction.record;
-        Self { weak: record.weak, generation: sample.generation, counts: record.counts, version: record.version.clone() }
+        Self {
+            weak: record.weak,
+            generation: sample.generation,
+            counts: record.counts,
+            version: record.version.clone(),
+        }
     }
 
     pub(super) fn dissent(self, unit: &str, result: Option<&UnitResult>) -> Option<Unrecorded> {
-        result.filter(|result| disagrees(result, self.counts, self.version.as_deref())).map(|_| Unrecorded {
-            target: unit.to_owned(), weak: self.weak, generation: self.generation,
-        })
+        result
+            .filter(|result| disagrees(result, self.counts, self.version.as_deref()))
+            .map(|_| Unrecorded {
+                target: unit.to_owned(),
+                weak: self.weak,
+                generation: self.generation,
+            })
     }
 }
 

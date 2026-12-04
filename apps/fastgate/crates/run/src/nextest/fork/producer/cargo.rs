@@ -1,6 +1,6 @@
 //! Identify the installed Cargo and rustc pair whose execution the producer can prove.
 
-use fastgate_observe::{Act, CargoBookkeeping, QuestionLog};
+use fastgate_observe::{Act, QuestionLog};
 use fastgate_process::process::capture::{ByteBudget, RecorderGroup, capture_case};
 use serde::{Deserialize, Serialize};
 use std::ffi::OsStr;
@@ -214,14 +214,14 @@ impl Revision {
     }
 }
 
-pub(super) fn bookkeeping(cwd: &Path, program: &Path) -> Option<CargoBookkeeping> {
+pub(super) fn bookkeeping_home(cwd: &Path) -> Option<PathBuf> {
     if ["LD_PRELOAD", "LD_AUDIT", "LD_LIBRARY_PATH"]
         .iter()
         .any(|key| std::env::var_os(key).is_some_and(|value| !value.is_empty()))
     {
         return None;
     }
-    CargoBookkeeping::capture(cargo_home(cwd)?, program.to_owned()).ok()
+    cargo_home(cwd)
 }
 
 fn cargo_home(cwd: &Path) -> Option<PathBuf> {

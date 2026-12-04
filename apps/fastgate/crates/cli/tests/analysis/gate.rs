@@ -14,6 +14,7 @@ mod lanes;
 mod prepared;
 mod reuse;
 mod review;
+mod rust_artifacts;
 mod shared_store;
 
 const CONFIG: &str = r#"

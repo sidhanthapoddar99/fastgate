@@ -1,15 +1,23 @@
 //! Decide which native Rust cases still need to run from one authenticated test column.
 
+mod authorization;
+mod runtime;
+
 use super::{Hedge, Source, recipe::rust};
+pub(in crate::commands::run::machine::jobs) use authorization::Authorization;
+pub(super) use authorization::{Omission, live_claims, omissions_still_pass};
 use fastgate_cut::{
     Asked, CaseId as Opaque, CaseSet, Credit, Current, Decision, DirtyClass, Expiry, Marks, Relook,
 };
 use fastgate_passes::{Checkout, KEEP_PASSES};
 use fastgate_reuse::{
     CheckedCut, CutTarget, CutUnit, RebuildSnapshot, open_existing_store,
-    validate_landing_rust_cut, validate_rust_cut,
+    validate_landing_rust_cut, validate_runtime_rust_cut, validate_rust_cut,
 };
-use fastgate_run::{CaseId, contract::CaseSubset};
+use fastgate_run::{
+    CaseId,
+    contract::{CaseSubset, RustCaseMode},
+};
 use fastgate_tree::Digest;
 use std::collections::{BTreeMap, btree_map::Entry};
 use std::convert::Infallible;
@@ -26,22 +34,6 @@ pub(in crate::commands::run::machine::jobs) enum Assessed {
         validate: Duration,
     },
     Subset(Authorization),
-}
-
-pub(in crate::commands::run::machine::jobs) struct Authorization {
-    pub weak: Digest,
-    pub subset: CaseSubset,
-    pub hedge: BTreeMap<CaseId, Omission>,
-    pub omissions: BTreeMap<CaseId, Omission>,
-    pub rebuild: RebuildSnapshot,
-}
-
-#[derive(Debug, PartialEq, Eq)]
-pub(in crate::commands::run::machine::jobs) struct Omission {
-    pub id: Opaque,
-    pub class: CutUnit,
-    pub cohort: Digest,
-    pub pass: u64,
 }
 
 /// The caller holds the checkout lock. A partial plan still needs worker-side producer proof and
@@ -61,23 +53,12 @@ pub(in crate::commands::run::machine::jobs) fn assess(
         .weak_for_target(target, &prepared.recipe)
         .map_err(|why| why.cause)?;
     let checkout = Checkout::of(prepared.roots.checkout()).map_err(|why| why.to_string())?;
-    let validate = if source.work.landing_reuse {
-        validate_landing_rust_cut
-    } else {
-        validate_rust_cut
-    };
-    let Some(checked) = validate(
-        &store,
-        &checkout,
-        &prepared.roots,
-        weak,
-        expiry(source.work.landing_reuse)?,
-        1,
-        |unit: CutUnit| (rust::class_weak(weak, unit.shape) == unit.weak).then(rust::facts),
-    )
-    .map_err(|why| why.cause)?
-    else {
-        return Ok(None);
+    let Some(checked) = validate(source, &prepared, &store, &checkout, weak)? else {
+        return if prepared.mode == RustCaseMode::RetiredExecutables {
+            Err("no verified Rust runtime column matched this recipe and checkout".into())
+        } else {
+            Ok(None)
+        };
     };
     if source.work.landing_reuse {
         store
@@ -92,7 +73,11 @@ pub(in crate::commands::run::machine::jobs) fn assess(
     let plan = decision(&column, &checked, None)?
         .decide(&mut NoRelook)
         .map_err(impossible)?;
-    if !source.work.landing_reuse && !plan.run().any() && !rebuild_changed {
+    if prepared.mode == RustCaseMode::TracedProducer
+        && !source.work.landing_reuse
+        && !plan.run().any()
+        && !rebuild_changed
+    {
         return Ok(all_hit(
             weak,
             &checked,
@@ -103,9 +88,50 @@ pub(in crate::commands::run::machine::jobs) fn assess(
         ));
     }
     if !plan.cut().any() {
-        return Ok(None);
+        return if let Some(revisions) = checked.runtime_revisions() {
+            Err(format!(
+                "the Rust runtime cut had no reusable cases ({} cases, {} changed labels, {} revisioned classes, {} refused cases, {} pending cases)",
+                column.index().cases(),
+                checked.changed.len(),
+                revisions.len(),
+                checked.marks.refused.ids().len(),
+                checked.marks.pending.ids().len(),
+            ))
+        } else {
+            Ok(None)
+        };
     }
     assess_subset(source, target, &checked, &column, &plan, rebuild_changed)
+}
+
+fn validate(
+    source: &Source<'_, '_>,
+    prepared: &rust::Rust,
+    store: &fastgate_passes::Store,
+    checkout: &Checkout,
+    weak: Digest,
+) -> Result<Option<CheckedCut>, String> {
+    let landing = source.work.landing_reuse;
+    let expiry = expiry(landing)?;
+    let facts = |unit: CutUnit| (rust::class_weak(weak, unit.shape) == unit.weak).then(rust::facts);
+    let result = match (prepared.mode, landing) {
+        (RustCaseMode::RetiredExecutables, _) => validate_runtime_rust_cut(
+            store,
+            checkout,
+            &prepared.roots,
+            weak,
+            (expiry, landing),
+            1,
+            facts,
+        ),
+        (RustCaseMode::TracedProducer, true) => {
+            validate_landing_rust_cut(store, checkout, &prepared.roots, weak, expiry, 1, facts)
+        }
+        (RustCaseMode::TracedProducer, false) => {
+            validate_rust_cut(store, checkout, &prepared.roots, weak, expiry, 1, facts)
+        }
+    };
+    result.map_err(|why| why.cause)
 }
 
 fn assess_subset(
@@ -116,10 +142,22 @@ fn assess_subset(
     before_sample: &fastgate_cut::Plan<'_>,
     rebuild_changed: bool,
 ) -> Result<Option<Assessed>, String> {
+    let mode = source.work.rust_case_mode;
+    let names = retained_names(source, target, column)?;
+    let mut random = entropy().ok_or("case hedge randomness is unavailable")?;
+    if mode == RustCaseMode::RetiredExecutables {
+        if names.len() != column.index().cases() as usize {
+            return Err("the retained Rust case names do not cover the sealed inventory".into());
+        }
+        return runtime::plan(checked.weak(), column, before_sample, &names, &mut random)
+            .map(Some)
+            .ok_or_else(|| {
+                "the Rust case plan could not bind its full inventory and hedge".into()
+            });
+    }
     let Some(rebuild) = checked.rebuild_answers() else {
         return Ok(None);
     };
-    let names = retained_names(source, target, column)?;
     let force = if rebuild_changed
         && !before_sample.run().ones().any(|pos| {
             before_sample
@@ -135,7 +173,6 @@ fn assess_subset(
     } else {
         None
     };
-    let mut random = entropy().ok_or("case hedge randomness is unavailable")?;
     let decision = decision(
         column,
         checked,
@@ -160,13 +197,9 @@ fn assess_subset(
     if !plan.cut().any() {
         return Ok(None);
     }
-    Ok(partition(
-        checked.weak(),
-        column,
-        &plan,
-        &names,
-        rebuild.clone(),
-    ))
+    Ok(partition(column, &plan, &names, mode)
+        .and_then(|selection| selection.finish(checked.weak(), mode, Some(rebuild.clone())))
+        .map(Assessed::Subset))
 }
 
 pub(super) fn expiry(landing: bool) -> Result<Expiry, String> {
@@ -220,40 +253,6 @@ fn decision<'a>(
         &changed,
     )
     .map_err(|why| why.to_string())
-}
-
-/// Verifies exactly the still-omitted cases of the applied job against the final live cut.
-pub(in crate::commands::run::machine::jobs) fn omissions_still_pass(
-    checked: &CheckedCut,
-    expected: Digest,
-    applied: &CaseSubset,
-    requested: &Authorization,
-) -> Result<bool, String> {
-    if checked.weak() != expected || checked.rebuild_answers() != Some(&requested.rebuild) {
-        return Ok(false);
-    }
-    let column = checked.target().map_err(|why| why.cause)?;
-    let decision = decision(&column, checked, None)?
-        .decide(&mut NoRelook)
-        .map_err(impossible)?;
-    let omitted = applied
-        .inventory()
-        .iter()
-        .filter(|case| !applied.runs(case));
-    for case in omitted {
-        let Some(proof) = requested.omissions.get(case) else {
-            return Ok(false);
-        };
-        let Some(position) = column.index().find(&proof.id) else {
-            return Ok(false);
-        };
-        if !decision.cut().has(position)
-            || omission(&column, position, proof.id).as_ref() != Some(proof)
-        {
-            return Ok(false);
-        }
-    }
-    Ok(applied.inventory().len() > applied.run().len())
 }
 
 fn all_hit(
@@ -359,12 +358,11 @@ fn cohort(column: &CutTarget<'_>, position: u32) -> Option<Digest> {
 }
 
 fn partition(
-    weak: Digest,
     column: &CutTarget<'_>,
     plan: &fastgate_cut::Plan<'_>,
     names: &BTreeMap<Opaque, CaseId>,
-    rebuild: RebuildSnapshot,
-) -> Option<Assessed> {
+    mode: RustCaseMode,
+) -> Option<Selection> {
     let mut selection = Selection::default();
     for position in 0..column.index().cases() {
         let opaque = plan.case_id(position)?;
@@ -376,11 +374,15 @@ fn partition(
             }
             selection.run.push(name.clone());
         } else {
-            selection.omit(column, position, opaque, &name)?;
+            let proof = omission(column, position, opaque)?;
+            if mode == RustCaseMode::RetiredExecutables {
+                selection.hedge.insert(name.clone(), proof.clone());
+            }
+            selection.omit(&name, proof)?;
         }
         selection.inventory.push(name);
     }
-    selection.finish(weak, rebuild)
+    Some(selection)
 }
 
 #[derive(Default)]
@@ -393,14 +395,7 @@ struct Selection {
 }
 
 impl Selection {
-    fn omit(
-        &mut self,
-        column: &CutTarget<'_>,
-        position: u32,
-        id: Opaque,
-        case: &CaseId,
-    ) -> Option<()> {
-        let proof = omission(column, position, id)?;
+    fn omit(&mut self, case: &CaseId, proof: Omission) -> Option<()> {
         self.bind(case.group()?, proof.cohort)?;
         self.omissions
             .insert(case.clone(), proof)
@@ -421,21 +416,27 @@ impl Selection {
         }
     }
 
-    fn finish(self, weak: Digest, rebuild: RebuildSnapshot) -> Option<Assessed> {
+    fn finish(
+        self,
+        weak: Digest,
+        mode: RustCaseMode,
+        rebuild: Option<RebuildSnapshot>,
+    ) -> Option<Authorization> {
         if self.bindings.is_empty() || !self.run.iter().any(|name| !is_doc(name)) {
             return None;
         }
         let subset = CaseSubset::new(self.inventory, self.run)
             .ok()?
+            .with_mode(mode)
             .bind_executables(self.bindings)
             .ok()?;
-        Some(Assessed::Subset(Authorization {
+        Some(Authorization {
             weak,
             subset,
             hedge: self.hedge,
             omissions: self.omissions,
             rebuild,
-        }))
+        })
     }
 }
 
@@ -454,29 +455,4 @@ fn is_doc(id: &CaseId) -> bool {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_real_subset_requires_matching_omitted_programs_and_a_compiled_run() {
-        let a = CaseId("suite one".into());
-        let b = CaseId("other omitted".into());
-        let docs = CaseId("rustdoc/crate smoke".into());
-        let mut selection = Selection {
-            inventory: vec![a.clone(), b, docs.clone()],
-            run: vec![docs.clone()],
-            ..Selection::default()
-        };
-        assert!(selection.bind("other", Digest([3; 32])).is_some());
-        assert!(selection.bind("other", Digest([3; 32])).is_some());
-        assert!(selection.bind("other", Digest([4; 32])).is_none());
-        assert!(selection.bind("", Digest([3; 32])).is_none());
-        selection.run.push(a);
-        let Some(Assessed::Subset(authorization)) =
-            selection.finish(Digest::default(), RebuildSnapshot::new())
-        else {
-            panic!("expected a compiled subset with doctests");
-        };
-        assert!(authorization.subset.runs(&docs));
-    }
-}
+mod tests;
