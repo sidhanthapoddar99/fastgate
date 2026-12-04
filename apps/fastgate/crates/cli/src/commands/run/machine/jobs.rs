@@ -501,7 +501,16 @@ impl Driver<'_, '_, '_> {
         cache.configure(&mut assignment);
         let (mut request, mut draft) = self.draft(assignment, run, u32::MAX, warnings)?;
         draft.rust_cut = cache.take_cut();
+        let planned_memory = request.ask.memory;
         fund_gate_worker(self.queue, self.work, &mut request)?;
+        if request.ask.memory > planned_memory
+            && let Some(temp) = request.ask.temp.as_mut()
+        {
+            // This gate funded a larger single leaf after the history projection.
+            *temp = temp.max(fastgate_queue::model::TempLimits::for_memory(
+                request.ask.memory,
+            ));
+        }
         self.execute_leaf(target, request, draft, cache)
     }
 
@@ -672,12 +681,11 @@ impl Driver<'_, '_, '_> {
             request.ask.threads_max = width;
         }
         if !produces && let Some(estimate) = history.as_ref().and_then(WorkloadHistory::estimate) {
-            let preferred = estimate.memory.max(256 << 20);
-            request.expected_ms = Some(estimate.wall_ms);
-            request.ask.memory = request.ask.memory.min(preferred);
+            let preferred = estimate.bounded_memory(u64::MAX);
             self.queue
                 .raise_memory_from_history(&mut request, preferred)
                 .map_err(queue_fault)?;
+            estimate.apply(&mut request, 0);
         }
         if let Some(warning) = self
             .queue

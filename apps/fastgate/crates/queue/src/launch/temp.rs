@@ -67,7 +67,10 @@ impl TempBudget {
                 (max, ChargeSource::MemoryMax)
             });
         Self {
-            limits,
+            limits: TempLimits {
+                tmpdir: limits.tmpdir.min(charged_bytes),
+                scratch: limits.scratch.min(charged_bytes),
+            },
             charged_bytes,
             charge_source,
         }

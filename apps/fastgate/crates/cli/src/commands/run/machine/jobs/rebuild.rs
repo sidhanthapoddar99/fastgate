@@ -84,12 +84,11 @@ impl Sizing {
         let ceiling = request.clone();
         if !ceiling_only && let Some(estimate) = history.rebuild_estimate() {
             let minimum = if kind == CompileKind::Rust {
-                fastgate_run::machine::RUST_CASE_BYTES.min(ceiling.ask.memory)
+                fastgate_run::machine::RUST_CASE_BYTES
             } else {
                 0
             };
-            request.ask.memory = estimate.bounded_memory(ceiling.ask.memory).max(minimum);
-            request.expected_ms = Some(estimate.wall_ms);
+            estimate.apply(request, minimum);
         }
         Ok(Some(Self {
             history,

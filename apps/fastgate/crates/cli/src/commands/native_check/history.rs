@@ -39,8 +39,7 @@ impl Forecast {
             .workload_history(&req.project, &key, req.class)?;
         let declared = req.ask.memory;
         if let Some(estimate) = history.estimate() {
-            req.ask.memory = estimate.bounded_memory(declared);
-            req.expected_ms = Some(estimate.wall_ms);
+            estimate.apply(req, 0);
         }
         Ok(Some(Self {
             history,
