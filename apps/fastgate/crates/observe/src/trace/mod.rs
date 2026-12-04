@@ -386,7 +386,7 @@ impl Parsed {
             return writes::record(self, pid, name, &args, result, sharing);
         }
         if self.questions.is_some() {
-            return question::record(self, pid, name, &args, result);
+            return question::record(self, pid, name, &args, result, sharing.files);
         }
         calls::record(self, pid, name, &args, result)
     }

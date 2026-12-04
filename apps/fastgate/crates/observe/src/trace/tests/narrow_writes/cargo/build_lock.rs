@@ -109,6 +109,21 @@ fn a_foreign_flock_cannot_be_projected_as_build_lock_bookkeeping() {
 }
 
 #[test]
+fn cargo_can_take_an_fcntl_lock_on_its_exact_build_lock() {
+    let target = Target::new();
+    let lock = target.root.join(LOCK);
+    let proof = target.capture("debug");
+    fs::write(&lock, "").unwrap();
+    let events = format!(
+        "{}1 fcntl(4<{}>, F_SETLKW, {{l_type=F_WRLCK, l_whence=SEEK_SET, l_start=0, l_len=0}}) = 0\n",
+        open(&lock, &lock, WRITE),
+        lock.display()
+    );
+    let log = target.setup.finish(&events, Some(proof)).unwrap();
+    assert_eq!(log.questions().len(), 1);
+}
+
+#[test]
 fn cargo_can_create_the_profile_folder_before_opening_the_lock() {
     let target = Target::new();
     let proof = target.capture("verified-ci");

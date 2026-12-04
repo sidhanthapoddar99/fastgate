@@ -65,6 +65,7 @@ fn succeeded(question: &Question, kind: Kind, kernel_device: bool) -> Result<Ask
         Act::Exec => (Ask::EXEC, kind == Kind::File),
         Act::Chdir => (Ask::ENTER, kind == Kind::Directory),
         Act::List => (Ask::LIST, kind == Kind::Directory),
+        Act::Change if question.is_advisory_lock() => (Ask::READ, kind == Kind::File),
         Act::Attributes | Act::FileSystem | Act::Change => return Err(Miss::Unanswered),
     };
     if fits { Ok(ask) } else { Err(Miss::Mismatch) }
