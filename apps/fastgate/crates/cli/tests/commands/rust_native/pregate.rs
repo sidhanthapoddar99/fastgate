@@ -42,7 +42,7 @@ impl Fixture {
         fs::write(&config, keep).unwrap();
         git(root, &["commit", "-qam", "configure the pre-gate fixture"]);
         fx_shadow::enable_reuse(&sample);
-        fx_shadow::prepare_compiler_outputs(&sample);
+        fx_shadow::prepare_clippy(&sample, None);
         let global = sample.home.path().join("fastgate/fastgate.toml");
         let text = fs::read_to_string(&global).unwrap();
         fs::write(

@@ -61,7 +61,7 @@ fn clippy_decision(doc: &Value, expected: &str) {
 
 fn warm(sample: &Sample) {
     fx_shadow::enable_reuse(sample);
-    fx_shadow::prepare_compiler_outputs(sample);
+    fx_shadow::prepare_clippy(sample, None);
     until_hit(
         sample,
         &[],
