@@ -7,6 +7,8 @@ use fastgate_diag::{Diagnostic, Result, codes::queue as code};
 use rustix::fd::OwnedFd;
 use std::path::{Path, PathBuf};
 
+mod capacity;
+
 impl Store {
     pub(super) fn child_request_limit(&self, parent: &Registration) -> Result<u64> {
         let scan = self.scan()?;
@@ -82,51 +84,6 @@ impl Store {
         }
     }
 
-    pub(crate) fn check_child_capacity(
-        &self,
-        scan: &Scan,
-        registration: &Registration,
-    ) -> Result<()> {
-        let mut lease = live(scan, registration).ok_or_else(|| {
-            super::refused(
-                registration,
-                "the starting registration is absent from the live inventory",
-            )
-        })?;
-        if lease.ticket.allocation_parent().is_none() {
-            return Ok(());
-        }
-        scan.require_complete()?;
-        let mut waiting = None;
-        while let Some(parent) = lease.ticket.allocation_parent() {
-            if parent.seq >= lease.ticket.seq {
-                return Err(super::refused(
-                    parent,
-                    "the enclosing grants are out of order",
-                ));
-            }
-            let room = self.child_room(scan, parent)?;
-            let claims = claims_for(scan, parent);
-            if claims > room {
-                // This process may already be in the child being started. The starter's
-                // original scope is part of its parent; the child's own charge is not.
-                let caller = lease.ticket.bounds.first().map(PathBuf::as_path);
-                let upper = self.permanent_child_limit_from(scan, parent, caller)?;
-                check_request(parent, lease.run(), lease.grant.memory, upper)?;
-                waiting.get_or_insert_with(|| Diagnostic::error(
-                    &code::WOULD_WAIT,
-                    format!(
-                        "run {}: enclosing run {} has room for {} of its {} in live child allocations",
-                        registration.run, parent.run, crate::bytes(room), crate::bytes(claims)
-                    ),
-                ));
-            }
-            lease = live(scan, parent)
-                .ok_or_else(|| super::refused(parent, "the enclosing grant is no longer live"))?;
-        }
-        waiting.map_or(Ok(()), |d| Err(d.into()))
-    }
-
     /// Check impossibility even when a returned claim is no longer in the aggregate.
     pub(crate) fn check_returned_limit(
         &self,
@@ -187,7 +144,7 @@ pub(super) fn check_request(
         return Err(Diagnostic::error(
             &code::NEVER_FITS,
             format!(
-                "run {run} needs {} from enclosing run {}, and that run's own memory use leaves {}",
+                "run {run} needs {} from enclosing run {}, which can provide at most {}",
                 crate::bytes(need),
                 parent.run,
                 crate::bytes(room)
@@ -225,7 +182,7 @@ fn claims_for(scan: &Scan, parent: &Registration) -> u64 {
 mod tests {
     use super::*;
 
-    fn grant(
+    pub(super) fn grant(
         run: &str,
         seq: u64,
         bytes: u64,

@@ -368,8 +368,7 @@ impl Store {
         Ok(crate::disk::ProbeSet::observe(own))
     }
 
-    /// An admitted command makes one last read immediately before forking. The same rule is used
-    /// before fastgate starts another producer inside that lease.
+    /// Recheck a held lease before starting another producer inside it.
     pub(crate) fn resources_allow_start(
         &self,
         registration: &Registration,
@@ -378,7 +377,7 @@ impl Store {
         inherited: bool,
     ) -> Result<()> {
         let scan = self.start_inventory(registration, inherited)?;
-        self.check_child_capacity(&scan, registration)?;
+        self.check_held_child_capacity(&scan, registration)?;
         self.start_floors(registration, watch, disk, &scan)
     }
 
