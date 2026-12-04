@@ -75,11 +75,12 @@ impl RecordedLaunchFacts {
 }
 
 /// Expected stop-point evidence for a child launched by the closed recorder from this thread.
+/// Include the coordinator's planned signal handlers when it has yet to install them.
 /// A recording is reusable only when its actual, independently measured samples match this.
-pub fn expected_recorded_launch_digest() -> io::Result<[u8; 32]> {
+pub fn expected_recorded_launch_digest(caught_signals: u64) -> io::Result<[u8; 32]> {
     let task = Path::new("/proc/thread-self");
     let read = || {
-        let status = status::Snapshot::read(task)?.expected_recorded()?;
+        let status = status::Snapshot::read(task)?.expected_recorded(caught_signals)?;
         let digest = Fingerprint::read(task, &status)?.digest()?;
         let slack = rustix::thread::current_timer_slack()?;
         Ok::<_, io::Error>((with_recorded_timer_slack(digest, slack), status.tracer))

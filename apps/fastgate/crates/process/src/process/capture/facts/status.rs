@@ -71,8 +71,17 @@ impl Snapshot {
 
     /// Predict the fixed security transition of the closed recorder. Publication compares
     /// this projection to the state of the independently sampled, stopped helper.
-    pub(super) fn expected_recorded(mut self) -> io::Result<Self> {
+    pub(super) fn expected_recorded(mut self, caught_signals: u64) -> io::Result<Self> {
         self.verify_unfiltered()?;
+        if caught_signals != 0 {
+            // A caught disposition resets on exec, while other ignored dispositions survive.
+            let ignored = u64::from_str_radix(self.field("SigIgn")?, 16)
+                .map_err(|_| invalid("invalid ignored signal mask"))?;
+            self.bound.insert(
+                "SigIgn".into(),
+                format!("{:016x}", ignored & !caught_signals),
+            );
+        }
         for (name, value) in [
             ("NoNewPrivs", "1"),
             ("Seccomp", "2"),

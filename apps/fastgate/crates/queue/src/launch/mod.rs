@@ -69,6 +69,13 @@ const STOP_SIGNALS: [std::ffi::c_int; 3] = [
 ];
 
 impl Interrupt {
+    /// The Linux signal mask for the dispositions replaced by `catch`.
+    pub fn caught_signal_mask() -> u64 {
+        STOP_SIGNALS
+            .iter()
+            .fold(0, |mask, signal| mask | 1 << (signal - 1))
+    }
+
     pub fn catch() -> std::io::Result<Self> {
         let mut flag = Self {
             asked: Default::default(),
