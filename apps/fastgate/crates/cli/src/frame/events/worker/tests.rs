@@ -254,6 +254,8 @@ fn a_worker_cannot_move_a_target_or_part_its_job_does_not_run() {
 fn send_raw(channel: &Channel, bytes: &[u8]) {
     let mut peer = UnixStream::connect_addr(&channel.address().socket().unwrap()).unwrap();
     peer.write_all(bytes).unwrap();
+    // A parallel fixture can fork before this peer's descriptor is closed.
+    peer.shutdown(Shutdown::Write).unwrap();
 }
 
 fn send(channel: &Channel, bytes: &[u8]) {
