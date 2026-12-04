@@ -80,6 +80,19 @@ fn collect(node: OwnedFd, path: &Path, stamps: &mut Vec<(PathBuf, Stamp)>) {
     }
 }
 
+/// A folder that only `test` writes to, for a fixture with inputs outside its checkout. Native
+/// pass credit refuses an outside input when any folder above it changed during the check. The
+/// shared fixture folder changes whenever another test makes or removes a sample, so this folder
+/// sits beside it, not inside it. A fixture puts its checkout and its outside inputs here before
+/// it warms up, and nothing else writes here while it runs.
+pub fn quiet_folder(test: &str) -> PathBuf {
+    let shared = Path::new(env!("CARGO_TARGET_TMPDIR"));
+    let target = shared.parent().expect("the Cargo target folder");
+    let folder = target.join("quiet-fixtures").join(test);
+    std::fs::create_dir_all(&folder).expect("a quiet fixture folder");
+    folder
+}
+
 #[track_caller]
 pub fn until_hit(
     sample: &Sample,

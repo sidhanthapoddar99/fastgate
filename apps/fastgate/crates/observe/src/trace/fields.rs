@@ -74,6 +74,18 @@ pub(super) fn annotation(fd: &str) -> Option<&str> {
     path.starts_with('/').then_some(path)
 }
 
+/// The character device number in a descriptor such as `3</dev/null<char 1:3>>`, which strace
+/// prints in decimal after the path. `None` for any other descriptor, a block device included.
+pub(super) fn char_device(fd: &str) -> Option<(u32, u32)> {
+    let (_, label) = fd.trim().split_once('<')?;
+    let (_, device) = label.strip_suffix('>')?.split_once('<')?;
+    let (major, minor) = device
+        .strip_suffix('>')?
+        .strip_prefix("char ")?
+        .split_once(':')?;
+    Some((major.parse().ok()?, minor.parse().ok()?))
+}
+
 pub(super) fn quoted(field: &str) -> Option<String> {
     decode(field.strip_prefix('"')?.strip_suffix('"')?)
 }

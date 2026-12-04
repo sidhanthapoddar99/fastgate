@@ -11,7 +11,9 @@ mod stream;
 mod writes;
 pub(crate) use question::PrivateScratch;
 pub(crate) use question::wire_path;
-pub use question::{AccessRequest, Act, Base, Follow, Kernel, Outcome, Question, QuestionLog};
+pub use question::{
+    AccessRequest, Act, Base, Follow, Kernel, OpenedDevices, Outcome, Question, QuestionLog,
+};
 #[cfg(test)]
 pub(crate) use stream::read;
 pub(crate) use stream::{TRACE_LIMIT, decode, decode_case, decode_narrow};

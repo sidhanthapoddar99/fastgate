@@ -1,5 +1,6 @@
 //! Verify the type of a recorded open against the native publication window.
 
+use super::memory::Devices;
 use super::{Window, changed, invalid, unchanged};
 use fastgate_observe::{CargoHomeIdentity, CargoHomeWitness};
 use rustix::fs::{CWD, FileType, Mode, OFlags, ResolveFlags, Stat, fstat, openat2};
@@ -14,6 +15,8 @@ pub struct FifoProbe {
     not_before: (i64, i64),
     directories: HashSet<PathBuf>,
     objects: HashMap<PathBuf, bool>,
+    /// Pinned at the first open that received a character device.
+    devices: Option<Devices>,
 }
 
 impl FifoProbe {
@@ -22,22 +25,35 @@ impl FifoProbe {
             not_before: window.not_before,
             directories: HashSet::new(),
             objects: HashMap::new(),
+            devices: None,
         }
     }
 
     /// Checks a kernel-reported name without opening it for data. The whole-checkout scan
     /// checks the namespace inside `root`; other namespaces need their own ancestor checks.
     pub fn is_fifo(&mut self, root: &Path, path: &Path) -> io::Result<bool> {
-        self.is_fifo_with_cargo_home(root, path, None)
+        self.is_fifo_opened(root, path, None, None)
     }
 
-    /// Only the exact witnessed Cargo home can use directory identity in place of its times.
-    pub fn is_fifo_with_cargo_home(
+    /// Checks the kernel's name for an open's descriptor. Only the exact witnessed Cargo home
+    /// can use directory identity in place of its times. `device` is the character device
+    /// number the open received: a memory device in a devtmpfs `/dev` that the same name still
+    /// holds is answered by that identity, whatever else changed in the directory.
+    pub fn is_fifo_opened(
         &mut self,
         root: &Path,
         path: &Path,
         cargo_home: Option<&CargoHomeWitness>,
+        device: Option<(u32, u32)>,
     ) -> io::Result<bool> {
+        if let Some(number) = device
+            && self
+                .devices
+                .get_or_insert_with(Devices::pin)
+                .identify(path, number)
+        {
+            return Ok(false);
+        }
         let home = cargo_home
             .filter(|home| path.starts_with(home.path()) && path != home.path())
             .map(|home| (home.path(), home.identity()));
@@ -151,6 +167,7 @@ mod tests {
             not_before: (cutoff, 0),
             directories: HashSet::new(),
             objects: HashMap::new(),
+            devices: None,
         };
         assert!(probe.check_parents(&input, Some((&home, identity))).is_ok());
         assert!(probe.check_parents(&input, None).is_err());
@@ -171,5 +188,81 @@ mod tests {
             .check_parents(&input, Some((&home, identity)))
             .unwrap_err();
         assert!(why.to_string().contains("Cargo home directory changed"));
+    }
+
+    /// A window that starts at `directory`'s last change, as if an entry had come or gone in it
+    /// during the check.
+    fn changed_during_the_check(directory: &Path, devices: Option<Devices>) -> FifoProbe {
+        let found = stat(directory).unwrap();
+        FifoProbe {
+            not_before: (found.st_ctime, found.st_ctime_nsec as i64)
+                .max((found.st_mtime, found.st_mtime_nsec as i64)),
+            directories: HashSet::new(),
+            objects: HashMap::new(),
+            devices,
+        }
+    }
+
+    const CHECKOUT: &str = "/a-checkout-elsewhere";
+
+    #[test]
+    fn a_memory_device_keeps_its_answer_when_the_device_directory_changes() {
+        let mut probe = changed_during_the_check(Path::new("/dev"), None);
+        for (path, minor) in [("/dev/null", 3), ("/dev/urandom", 9)] {
+            let path = Path::new(path);
+            let checkout = Path::new(CHECKOUT);
+            assert!(
+                !probe
+                    .is_fifo_opened(checkout, path, None, Some((1, minor)))
+                    .unwrap()
+            );
+            // Without the open's device number, the directory's change refuses the name.
+            assert!(probe.is_fifo_opened(checkout, path, None, None).is_err());
+        }
+    }
+
+    #[test]
+    fn a_replaced_memory_device_keeps_the_directory_rule() {
+        let checkout = Path::new(CHECKOUT);
+        let mut probe = changed_during_the_check(Path::new("/dev"), None);
+        // The name now holds another device than the one its open received.
+        let null = Path::new("/dev/null");
+        assert!(
+            probe
+                .is_fifo_opened(checkout, null, None, Some((1, 5)))
+                .is_err()
+        );
+        let zero = Path::new("/dev/zero");
+        assert!(
+            probe
+                .is_fifo_opened(checkout, zero, None, Some((1, 3)))
+                .is_err()
+        );
+
+        let fixture = tempfile::tempdir().unwrap();
+        let regular = fixture.path().join("null");
+        fs::write(&regular, "").unwrap();
+        let devices = Some(Devices::trusting(fixture.path()));
+        let mut probe = changed_during_the_check(fixture.path(), devices);
+        assert!(
+            probe
+                .is_fifo_opened(checkout, &regular, None, Some((1, 3)))
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn another_device_entry_still_refuses_when_the_device_directory_changes() {
+        let checkout = Path::new(CHECKOUT);
+        let mut probe = changed_during_the_check(Path::new("/dev"), None);
+        for (path, number) in [("/dev/tty", (5, 0)), ("/dev/kmsg", (1, 11))] {
+            let path = Path::new(path);
+            assert!(
+                probe
+                    .is_fifo_opened(checkout, path, None, Some(number))
+                    .is_err(),
+                "{path:?}"
+            );
+        }
     }
 }

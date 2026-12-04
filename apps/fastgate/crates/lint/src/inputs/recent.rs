@@ -3,6 +3,7 @@
 mod access;
 mod ancestors;
 mod fifo;
+mod memory;
 mod roots;
 
 use access::Reader;

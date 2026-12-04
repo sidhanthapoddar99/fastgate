@@ -116,29 +116,9 @@ fn open(
     why: &mut Option<String>,
 ) -> FifoProof {
     if let Some(errno) = question.outcome.errno() {
-        if errno != "ENXIO" {
-            return FifoProof::Clear;
-        }
-        let name = question.base.directory().join(&question.path);
-        return match probe.is_fifo(root, &name) {
-            Ok(true) => FifoProof::Opened,
-            Ok(false) if matches!(proves_terminal_open(log, question), Ok(true)) => {
-                FifoProof::Clear
-            }
-            outcome => {
-                why.get_or_insert_with(|| match outcome {
-                    Err(error) => format!("{} returned ENXIO: {error}", name.display()),
-                    Ok(_) => format!("{} returned ENXIO", name.display()),
-                });
-                FifoProof::Unproven
-            }
-        };
+        return failed_open(log, probe, root, question, errno, why);
     }
-    // Linux ignores O_CREAT and O_EXCL with O_PATH. O_DIRECTORY still requires a directory.
-    if question.flag("O_DIRECTORY")
-        || !question.flag("O_PATH")
-            && (question.flag("O_TMPFILE") || question.flag("O_CREAT") && question.flag("O_EXCL"))
-    {
+    if opens_no_existing_object(question) {
         return FifoProof::Clear;
     }
     let cargo_home = log
@@ -148,24 +128,57 @@ fn open(
         Some(Kernel::Path(path)) if path == &question.path && own_proc_file(path) => {
             FifoProof::Clear
         }
-        Some(Kernel::Path(path)) => match probe.is_fifo_with_cargo_home(root, path, cargo_home) {
-            Ok(true) => FifoProof::Opened,
-            Ok(false) => FifoProof::Clear,
-            Err(error) => {
-                why.get_or_insert_with(|| format!("{}: {error}", path.display()));
-                FifoProof::Unproven
+        Some(Kernel::Path(path)) => {
+            match probe.is_fifo_opened(root, path, cargo_home, log.opened_device(path)) {
+                Ok(true) => FifoProof::Opened,
+                Ok(false) => FifoProof::Clear,
+                Err(error) => {
+                    why.get_or_insert_with(|| format!("{}: {error}", path.display()));
+                    FifoProof::Unproven
+                }
             }
-        },
+        }
         _ => {
-            why.get_or_insert_with(|| {
-                format!(
-                    "{} has no verified descriptor path",
-                    question.path.display()
-                )
+            let name = question.path.display();
+            why.get_or_insert_with(|| format!("{name} has no verified descriptor path"));
+            FifoProof::Unproven
+        }
+    }
+}
+
+/// A failed open. Opening a FIFO for writing without blocking fails with ENXIO while it has no
+/// reader, so only that error needs the name checked.
+fn failed_open(
+    log: &QuestionLog,
+    probe: &mut FifoProbe,
+    root: &Path,
+    question: &Question,
+    errno: &str,
+    why: &mut Option<String>,
+) -> FifoProof {
+    if errno != "ENXIO" {
+        return FifoProof::Clear;
+    }
+    let name = question.base.directory().join(&question.path);
+    match probe.is_fifo(root, &name) {
+        Ok(true) => FifoProof::Opened,
+        Ok(false) if matches!(proves_terminal_open(log, question), Ok(true)) => FifoProof::Clear,
+        outcome => {
+            why.get_or_insert_with(|| match outcome {
+                Err(error) => format!("{} returned ENXIO: {error}", name.display()),
+                Ok(_) => format!("{} returned ENXIO", name.display()),
             });
             FifoProof::Unproven
         }
     }
+}
+
+/// An open that makes a new object or requires a directory cannot open an existing FIFO. Linux
+/// ignores O_CREAT and O_EXCL with O_PATH. O_DIRECTORY still requires a directory.
+fn opens_no_existing_object(question: &Question) -> bool {
+    question.flag("O_DIRECTORY")
+        || !question.flag("O_PATH")
+            && (question.flag("O_TMPFILE") || question.flag("O_CREAT") && question.flag("O_EXCL"))
 }
 
 fn scope_resource(question: &Question) -> bool {
