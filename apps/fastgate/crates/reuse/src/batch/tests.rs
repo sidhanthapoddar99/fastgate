@@ -267,6 +267,7 @@ fn record(
         finished_ms: now,
         version: None,
         producer_checkout: checkout.map(crate::checkout_digest),
+        script_environment: None,
     }
 }
 

@@ -6,7 +6,7 @@ use super::dependencies::EpochInputs;
 use super::units::Unit;
 use fastgate_answer::{Moment, Root, Stamp};
 use fastgate_lint::UnitRecord;
-use fastgate_observe::{Act, CargoProgram, Question};
+use fastgate_observe::{Act, CargoProgram, CargoScriptRole, Question};
 use fastgate_passes::{Checkout, Store};
 use fastgate_reuse::{CheckedInputs, Lookup, validate_cargo_inputs};
 use fastgate_tree::{Digest, Facts, Label, Root as LabelRoot};
@@ -18,6 +18,7 @@ use std::path::{Path, PathBuf};
 pub(in super::super) struct Derived {
     pub groups: BTreeMap<(u64, u32), Vec<Digest>>,
     pub rebuilt: BTreeMap<Digest, BTreeSet<Label>>,
+    pub script_environments: BTreeMap<Digest, Digest>,
     pub reused: Vec<CheckedInputs>,
     pub reused_coverage: BTreeSet<Label>,
     pub opens: BTreeSet<(u64, u32)>,
@@ -27,6 +28,7 @@ pub(in super::super) struct Derived {
     pub program_calls: usize,
     pub import_misses: BTreeMap<&'static str, usize>,
     pub unverified_units: BTreeMap<&'static str, usize>,
+    pub ran_build_script: bool,
 }
 
 pub(in super::super) struct Check<'a> {
@@ -51,8 +53,28 @@ impl Derived {
         else {
             return Self::default();
         };
-        if !inventory.build_scripts.is_empty() || check.roots.checkout() != check.checkout.path() {
+        if check.roots.checkout() != check.checkout.path() {
             return Self::default();
+        }
+        let ran_build_script = log.cargo_scripts().is_some_and(|scripts| {
+            scripts
+                .execs
+                .iter()
+                .any(|exec| exec.role == CargoScriptRole::Execute)
+        });
+        if !inventory.build_scripts.is_empty() {
+            let mut plan = Self {
+                ran_build_script,
+                ..Self::default()
+            };
+            if let Some((scripts, before)) = log.cargo_scripts().zip(before) {
+                for script in &inventory.build_scripts {
+                    if let Err(reason) = super::script_outputs::retained(script, scripts, before) {
+                        *plan.unverified_units.entry(reason).or_default() += 1;
+                    }
+                }
+            }
+            return plan;
         }
         let Ok(target) = Root::pin(&inventory.target_dir) else {
             return Self::default();
@@ -61,6 +83,7 @@ impl Derived {
         let mut plan = Self {
             inventory_units: inventory.artifacts.len(),
             program_calls: log.cargo_program_calls().len(),
+            ran_build_script,
             ..Self::default()
         };
         let units: Vec<_> = inventory
@@ -211,6 +234,7 @@ impl Derived {
     pub(in super::super) fn proofs(&self) -> fastgate_reuse::CargoProofs<'_> {
         fastgate_reuse::CargoProofs {
             rebuilt: &self.rebuilt,
+            script_environments: &self.script_environments,
             reused: &self.reused,
             retired: self.retired.as_ref(),
         }

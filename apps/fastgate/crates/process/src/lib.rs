@@ -8,5 +8,6 @@ pub mod io_pool;
 pub mod process;
 pub mod sandbox;
 pub mod scratch;
+pub mod stable_temp;
 
 pub use process::scope::{ClosedLaunch, ClosedPrefix};

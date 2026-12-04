@@ -23,7 +23,7 @@ pub(crate) use transport::path as wire_path;
 use super::Parsed;
 use crate::{
     CargoCompilerOverwrite, CargoFingerprintRewrite, CargoHomeWitness, CargoOutputReplacement,
-    CargoProgramCall, ColdCargoMount, Unkeyable,
+    CargoProgramCall, CargoScripts, ColdCargoMount, Unkeyable,
 };
 use std::{
     collections::BTreeSet,
@@ -90,6 +90,8 @@ struct CargoCalls {
     output_replacements: Vec<CargoOutputReplacement>,
     #[serde(skip)]
     compiler_overwrites: Vec<CargoCompilerOverwrite>,
+    #[serde(skip)]
+    scripts: Option<Box<CargoScripts>>,
 }
 
 impl CargoCalls {
@@ -105,6 +107,7 @@ impl CargoCalls {
                 programs: Vec::new(),
                 output_replacements: Vec::new(),
                 compiler_overwrites: Vec::new(),
+                scripts: None,
             })
         })
     }
@@ -128,6 +131,12 @@ impl CargoCalls {
                 .checked_mul(size_of::<CargoCompilerOverwrite>())?,
             |total, proof| total.checked_add(proof.retained_bytes()?),
         )?;
+        let scripts = match &self.scripts {
+            Some(scripts) => scripts
+                .retained_bytes()?
+                .checked_add(size_of::<CargoScripts>())?,
+            None => 0,
+        };
         self.calls
             .len()
             .checked_mul(size_of::<(u64, u32)>())?
@@ -145,6 +154,7 @@ impl CargoCalls {
             .checked_add(fingerprints)?
             .checked_add(replacements)?
             .checked_add(overwrites)?
+            .checked_add(scripts)?
             .checked_add(
                 self.programs
                     .capacity()
@@ -154,6 +164,19 @@ impl CargoCalls {
 }
 
 impl QuestionLog {
+    /// The in-memory script execs and process ownership established by the closed recorder.
+    pub fn cargo_scripts(&self) -> Option<&CargoScripts> {
+        self.verified_cargo_calls.as_deref()?.scripts.as_deref()
+    }
+
+    #[must_use]
+    pub fn with_cargo_scripts(mut self, scripts: Option<CargoScripts>) -> Self {
+        if let Some(proof) = &mut self.verified_cargo_calls {
+            proof.scripts = scripts.map(Box::new);
+        }
+        self
+    }
+
     /// A log made from its parts, for a reader that replays or tests a log it did not record.
     /// The parts are kept as given, so a log made this way proves nothing about a closed launch:
     /// only [`crate::Trace::finish_narrow`] and a narrow recorder's evidence give a recorded one.
@@ -740,13 +763,12 @@ impl Asked {
     }
 
     fn remember_cargo(&mut self, question: &Question) {
-        if let Some(call) = self
-            .cargo
-            .as_ref()
-            .and_then(|cargo| cargo.program_call(question))
-        {
-            self.cargo_calls.push((call.order, call.pid));
-            self.cargo_programs.push(call);
+        if let Some(cargo) = &mut self.cargo {
+            cargo.script_call(question.order, question.pid);
+            if let Some(call) = cargo.program_call(question) {
+                self.cargo_calls.push((call.order, call.pid));
+                self.cargo_programs.push(call);
+            }
         }
     }
 
@@ -771,6 +793,7 @@ impl Asked {
         } else {
             Default::default()
         };
+        let mut scripts = verified.then(|| self.cargo.as_mut()?.scripts()).flatten();
         let mut lines: Vec<u64> = self
             .questions
             .iter()
@@ -784,6 +807,14 @@ impl Asked {
                     .filter_map(|proof| proof.write().map(|(order, _)| order)),
             )
             .collect();
+        if let Some(scripts) = &scripts {
+            lines.extend(
+                scripts
+                    .file_writes
+                    .iter()
+                    .flat_map(|write| [write.start, write.order]),
+            );
+        }
         lines.sort_unstable();
         lines.dedup();
         if !verified {
@@ -840,6 +871,13 @@ impl Asked {
                 .map_orders(|order| lines.binary_search(&order).ok().map(|index| index as u64))
                 .is_some()
         });
+        if let Some(recorded) = &mut scripts
+            && recorded
+                .map_orders(|order| lines.binary_search(&order).ok().map(|index| index as u64))
+                .is_none()
+        {
+            scripts = None;
+        }
         QuestionLog {
             root: self.root,
             cwd: self.cwd,
@@ -860,6 +898,7 @@ impl Asked {
         .with_cargo_fingerprints(fingerprints)
         .with_cargo_output_replacements(replacements)
         .with_cargo_compiler_overwrites(overwrites)
+        .with_cargo_scripts(scripts)
     }
 }
 

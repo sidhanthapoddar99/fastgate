@@ -185,6 +185,7 @@ fn record(
         finished_ms: now,
         version: None,
         producer_checkout: None,
+        script_environment: None,
     }
 }
 

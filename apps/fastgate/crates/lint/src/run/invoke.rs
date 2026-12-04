@@ -11,6 +11,8 @@ use fastgate_diag::{Diagnostic, codes::lint as code};
 use std::path::Path;
 use std::process::Command;
 
+mod cargo_scripts;
+
 pub type Result<T> = std::result::Result<T, Box<Diagnostic>>;
 
 /// The tool's version, which must be the one the unit pins. A recording keeps the probe as its
@@ -72,9 +74,11 @@ pub(super) fn cargo_check(
     workspace: &Path,
     cold_mount: Option<&fastgate_observe::ColdCargoMount>,
 ) -> Result<Output> {
+    let script_temp = cargo_scripts::claim(unit, ctx);
     let cargo = process::CargoLaunch {
         workspace: Some(workspace),
         cold_mount,
+        script_temp: script_temp.as_ref(),
     };
     call_with(unit, ctx, words, env, Call::CargoCheck(cargo))
 }
@@ -127,6 +131,7 @@ fn call_with(
         .then_some(cargo.unwrap_or(process::CargoLaunch {
             workspace: None,
             cold_mount: None,
+            script_temp: None,
         })),
         target: process::Target {
             unit: &unit.name,
@@ -134,9 +139,16 @@ fn call_with(
             role,
         },
     };
+    let apply = environment(unit, ctx, env, rust.as_ref(), recorded_clippy);
+    let temp = launch.cargo.and_then(|cargo| cargo.script_temp);
     process::run(
         launch,
-        environment(unit, ctx, env, rust.as_ref(), recorded_clippy),
+        |command| {
+            apply(command);
+            if let Some(temp) = temp {
+                cargo_scripts::environment(command, temp.path());
+            }
+        },
         ctx.control,
     )
     .map_err(|f| failed(unit, f))

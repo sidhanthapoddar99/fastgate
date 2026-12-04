@@ -12,6 +12,7 @@ mod fingerprints;
 mod home_witness;
 mod lifecycle;
 mod lineage;
+mod scripts;
 
 struct Setup {
     _directory: tempfile::TempDir,

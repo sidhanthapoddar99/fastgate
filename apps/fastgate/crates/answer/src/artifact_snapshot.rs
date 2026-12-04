@@ -1,7 +1,11 @@
 //! The regular files seen below a build root before a producer started.
 
+mod contents;
 mod namespace;
 mod scan;
+
+#[cfg(test)]
+mod script_tests;
 
 use self::namespace::Namespace;
 use self::scan::{Directory, Scan};

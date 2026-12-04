@@ -7,6 +7,8 @@ use fastgate_observe::{Act, CargoProgram, CargoProgramCall, Kernel, Question, Qu
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Component, Path, PathBuf};
 
+mod script;
+
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub(super) struct Epoch(u64, u32);
 
@@ -150,9 +152,12 @@ impl Compiled {
                 return Err("compiler output is not regular");
             }
             let sidecar = sidecar(output).ok_or("output has no recognized dep-info name")?;
-            let (epoch, order) = calls
-                .wrote(output)
-                .ok_or("no verified compiler produced the exact output")?;
+            let written = if artifact.target.kind.as_slice() == ["custom-build"] {
+                calls.linked_script(output, target, path, output_stamp)
+            } else {
+                calls.wrote(output)
+            };
+            let (epoch, order) = written.ok_or("no verified compiler produced the exact output")?;
             let (sidecar_epoch, dep_order) = calls
                 .wrote(&sidecar)
                 .ok_or("no verified compiler produced the dep-info")?;

@@ -2,11 +2,15 @@
 
 use super::{Act, Kernel, Question, target};
 use crate::cargo::{Effect, NAMES, Program, can_move_directory, can_replace_entry};
-use crate::{CargoBookkeeping, CargoHomeWitness, CargoProgramCall, ColdCargoMount};
+use crate::{
+    CargoBookkeeping, CargoHomeWitness, CargoProgramCall, CargoScriptEpoch, CargoScripts,
+    ColdCargoMount,
+};
 use fastgate_process::process::capture::RecordedLaunchFacts;
 use std::collections::BTreeMap;
 use std::path::Path;
 
+mod build_scripts;
 pub(super) mod compiler_outputs;
 pub(super) mod fingerprints;
 pub(super) mod writable;
@@ -21,7 +25,11 @@ pub(super) struct Bookkeeping {
     writable: writable::Writable,
     fingerprints: Option<fingerprints::Fingerprints>,
     compiler_outputs: Option<compiler_outputs::CompilerOutputs>,
+    scripts: Option<build_scripts::Recorder>,
 }
+
+const SCRIPT_WRITE: &str =
+    "a Cargo build script wrote outside its declared outputs and private scratch";
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Active {
@@ -57,6 +65,10 @@ impl Bookkeeping {
         let fingerprints = fingerprints::Fingerprints::new(paths.scratch.clone(), fingerprints);
         let compiler_outputs =
             compiler_outputs::CompilerOutputs::new(paths.scratch.clone(), outputs);
+        let scripts = paths
+            .script_target
+            .clone()
+            .map(build_scripts::Recorder::new);
         Self {
             paths,
             started: false,
@@ -67,10 +79,14 @@ impl Bookkeeping {
             writable: writable::Writable::default(),
             fingerprints,
             compiler_outputs,
+            scripts,
         }
     }
 
     pub(super) fn inherit(&mut self, parent: u32, child: u32, share_files: bool) {
+        if let Some(scripts) = &mut self.scripts {
+            scripts.inherit(parent, child);
+        }
         if let Some(fingerprints) = &mut self.fingerprints {
             fingerprints.born(parent, child, share_files);
         }
@@ -83,6 +99,9 @@ impl Bookkeeping {
     }
 
     pub(super) fn exit(&mut self, pid: u32) {
+        if let Some(scripts) = &mut self.scripts {
+            scripts.exit(pid);
+        }
         self.active.remove(&pid);
         self.leave_descriptors(pid);
     }
@@ -152,6 +171,84 @@ impl Bookkeeping {
         Some(self.actor(call.pid)?.call(call.order, call.pid))
     }
 
+    pub(super) fn script_call(&mut self, order: u64, pid: u32) {
+        if let Some(scripts) = &mut self.scripts {
+            scripts.call(order, pid);
+        }
+    }
+
+    pub(super) fn script_exec_arguments(
+        &mut self,
+        epoch: CargoScriptEpoch,
+        checkout: &Path,
+        argv: &str,
+        envp: &str,
+    ) {
+        let actor = self.actor(epoch.pid);
+        if let Some(scripts) = &mut self.scripts {
+            scripts.exec_arguments(epoch, actor, checkout, argv, envp);
+        }
+    }
+
+    pub(super) fn scripts(&mut self) -> Option<CargoScripts> {
+        Some(self.scripts.take()?.finish())
+    }
+
+    pub(super) fn accepts_script_path_write(
+        &self,
+        call: &Question,
+        scratch: Option<&Path>,
+    ) -> bool {
+        self.scripts
+            .as_ref()
+            .is_none_or(|scripts| scripts.accepts_path_write(call, scratch))
+    }
+
+    pub(super) fn script_descriptor_write(
+        trace: &mut crate::trace::Parsed,
+        pid: u32,
+        name: &str,
+        args: &[&str],
+        result: &str,
+    ) {
+        if super::Outcome::parse(result).is_some_and(|outcome| outcome.is_ok())
+            && let Some(asked) = trace.questions.as_mut()
+            && let Some(scripts) = asked
+                .cargo
+                .as_mut()
+                .and_then(|cargo| cargo.scripts.as_mut())
+            && !scripts.descriptor_write(
+                pid,
+                name,
+                args,
+                (trace.call_start as u64, trace.at as u64),
+                asked.scratch_evidence.root.as_deref(),
+            )
+        {
+            trace
+                .faults
+                .insert(crate::Unkeyable::UnsupportedOperation(format!(
+                    "{SCRIPT_WRITE}: {name}"
+                )));
+        }
+    }
+
+    pub(super) fn script_path_write(trace: &mut crate::trace::Parsed, call: &Question) {
+        if let Some(asked) = trace.questions.as_ref()
+            && asked.cargo.as_ref().is_some_and(|cargo| {
+                !cargo.accepts_script_path_write(call, asked.scratch_evidence.root.as_deref())
+            })
+        {
+            trace
+                .faults
+                .insert(crate::Unkeyable::UnsupportedOperation(format!(
+                    "{SCRIPT_WRITE}: {} {}",
+                    call.call,
+                    target(call).display()
+                )));
+        }
+    }
+
     fn actor(&self, pid: u32) -> Option<Actor> {
         match self.active.get(&pid) {
             Some(Active::Producer(actor)) => Some(*actor),
@@ -168,6 +265,10 @@ impl Bookkeeping {
     }
 
     fn exec(&mut self, pid: u32, order: u64, path: &Path) {
+        let preceding = self.actor(pid);
+        if let Some(scripts) = &mut self.scripts {
+            scripts.entered(CargoScriptEpoch { order, pid }, path, preceding);
+        }
         self.leave_descriptors(pid);
         let first = !std::mem::replace(&mut self.started, true);
         let same_helper = self.streaming_helper == Some(pid);

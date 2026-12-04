@@ -23,6 +23,7 @@ pub(crate) use recording::{Role, Target};
 pub(crate) struct CargoLaunch<'a> {
     pub workspace: Option<&'a Path>,
     pub cold_mount: Option<&'a fastgate_observe::ColdCargoMount>,
+    pub script_temp: Option<&'a fastgate_process::stable_temp::StableTemp>,
 }
 
 /// One child of a unit: what to start, where, and under which grant.

@@ -11,7 +11,7 @@ use super::start::{self, Start, named};
 use super::table::{Asks, CLONE_IOCTLS, CREAT_FLAGS, DESCRIPTOR_IOCTLS, ON_DESCRIPTOR, PATH_CALLS};
 use super::{Act, Base, Kernel, Outcome, Question, cwd, output, rules};
 use crate::trace::{Parsed, calls, fields};
-use crate::{Unkeyable, forbidden};
+use crate::{CargoScriptEpoch, Unkeyable, forbidden};
 use std::path::{Path, PathBuf};
 
 mod filesystem;
@@ -27,6 +27,7 @@ pub(in crate::trace) fn record(
     shared_files: bool,
 ) -> Option<()> {
     super::cargo::compiler_outputs::descriptor(trace, pid, name, args, result);
+    super::cargo::Bookkeeping::script_descriptor_write(trace, pid, name, args, result);
     if super::cargo::fingerprints::descriptor(trace, pid, name, args, result)? {
         return Some(());
     }
@@ -64,6 +65,7 @@ pub(in crate::trace) fn record(
         }
         Act::Exec if call.outcome.is_ok() => {
             super::cargo::compiler_outputs::exec(trace, pid, name, args);
+            script_exec(trace, pid, name, args);
         }
         Act::Change if call.outcome.is_ok() => {
             super::cargo::compiler_outputs::rename(trace, pid, name, args, &names);
@@ -73,6 +75,26 @@ pub(in crate::trace) fn record(
         _ => {}
     }
     Some(())
+}
+
+fn script_exec(trace: &mut Parsed, pid: u32, call: &str, args: &[&str]) {
+    let index = if call == "execveat" { 2 } else { 1 };
+    if let (Some(argv), Some(envp), Some(asked)) = (
+        args.get(index),
+        args.get(index + 1),
+        trace.questions.as_mut(),
+    ) && let Some(cargo) = &mut asked.cargo
+    {
+        cargo.script_exec_arguments(
+            CargoScriptEpoch {
+                order: trace.at as u64,
+                pid,
+            },
+            &asked.root,
+            argv,
+            envp,
+        );
+    }
 }
 
 /// A call that is not a path call: `ioctl`, a call with a narrow rule, or one the other modes'
@@ -357,6 +379,7 @@ pub(super) fn admit(trace: &mut Parsed, mut question: Question) -> Option<Option
         trace.faults.insert(Unkeyable::ForbiddenPath);
         return Some(Some(target));
     }
+    super::cargo::Bookkeeping::script_path_write(trace, &question);
     if trace
         .questions
         .as_mut()?

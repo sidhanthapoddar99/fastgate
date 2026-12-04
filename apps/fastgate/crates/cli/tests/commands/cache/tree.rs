@@ -174,6 +174,7 @@ fn publish(store: &Store, n: u8) -> Digest {
         finished_ms: now,
         version: None,
         producer_checkout: None,
+        script_environment: None,
     };
     let mut batch = Batch::new();
     batch.pass(record, &shape, &coverage).unwrap();
