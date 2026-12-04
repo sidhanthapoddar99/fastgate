@@ -205,7 +205,15 @@ shopt -s execfail || exit 125
         text.push_str(&format!("check_name {name} || exit 125\n"));
     }
     if environment.isolated {
-        text.push_str("while IFS= read -r name; do export -n \"$name\"; done < <(compgen -e)\n");
+        // A command substitution, because the shell waits for its child before the next
+        // command. A process substitution's child is reaped only when its exit is signalled, so
+        // it can outlive the exec and still be the workload's. A detached strace's start-up
+        // takes any child's exit for its attach helper's and execs the target untraced, where
+        // its seccomp filter fails the exec with ENOSYS. Bash always exports SHLVL, so an empty
+        // or failed listing means isolation could not run. `compgen -e` lists only identifiers,
+        // which hold no blank or glob character, so the unquoted expansion yields each exactly.
+        text.push_str("names=$(compgen -e) || exit 125\n");
+        text.push_str("for name in $names; do export -n \"$name\"; done\n");
     }
     // The scope launcher can set a new invocation ID after fastgate cleaned its own environment.
     // Remove it here. An explicit workload value is installed from its carrier below.
@@ -267,6 +275,9 @@ pub fn workload_observed(pid: u32, marker: &std::path::Path) -> bool {
                 .any(|arg| arg == marker.as_os_str().as_encoded_bytes())
     })
 }
+
+#[cfg(test)]
+mod joins;
 
 #[cfg(test)]
 mod tests {
