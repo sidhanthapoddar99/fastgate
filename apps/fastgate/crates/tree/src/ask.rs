@@ -55,10 +55,23 @@ impl Ask {
     /// Traversed a kernel directory on the direct route to a recorded host setting.
     pub const HOST_PSEUDO_PARENT: Self = Self(1 << 19);
 
-    const KNOWN: u32 = 0x7fff
-        | Self::CONTROLLING_TERMINAL_DEVICE.0
-        | Self::STABLE_DIRECTORY.0
-        | Self::HOST_PSEUDO_PARENT.0;
+    /// Opened a directory handle used only as a path anchor.
+    pub const DIRECTORY_ANCHOR: Self = Self(1 << 15);
+    /// Observed the stable identity and permissions of an authenticated lease TMPDIR ancestor.
+    pub const LEASE_ANCESTOR_STAT: Self = Self(1 << 16);
+
+    const KNOWN: u32 = 0x000f_ffff;
+
+    pub const fn is_lease_ancestor_stat(self) -> bool {
+        self.contains(Self::LEASE_ANCESTOR_STAT)
+            && (Self::LEASE_ANCESTOR_STAT.0 | Self::ENTER.0 | Self::DIRECTORY_ANCHOR.0) & self.0
+                == self.0
+    }
+
+    /// This question needs no directory details besides the opened handle.
+    pub const fn is_directory_anchor(self) -> bool {
+        self.0 == Self::DIRECTORY_ANCHOR.0 || self.0 == (Self::DIRECTORY_ANCHOR.0 | Self::ENTER.0)
+    }
 
     /// A permission probe does not open or execute the checked object. Each mask has its own
     /// bit so a conjunction cannot be confused with separately observed permissions.
@@ -72,10 +85,14 @@ impl Ask {
             .filter(move |&mode| self.contains(Self::access(mode)))
     }
 
-    /// Bits read from a store: at least one, and only known ones.
+    /// Bits read from a store: a nonempty combination of compatible, known questions.
     pub fn from_bits(bits: u32) -> Result<Self> {
-        if bits != 0 && bits & !Self::KNOWN == 0 {
-            Ok(Self(bits))
+        let ask = Self(bits);
+        if bits != 0
+            && bits & !Self::KNOWN == 0
+            && (!ask.contains(Self::LEASE_ANCESTOR_STAT) || ask.is_lease_ancestor_stat())
+        {
+            Ok(ask)
         } else {
             Err(Error::BadAsk(bits))
         }
@@ -85,6 +102,7 @@ impl Ask {
         self.0
     }
 
+    /// The shortest little-endian encoding keeps older one- and two-byte questions intact.
     pub(crate) fn encode<S: Sink>(self, frame: &mut Frame<S>) {
         let bytes = self.0.to_le_bytes();
         let width = if bytes[2] != 0 {
@@ -100,7 +118,7 @@ impl Ask {
     pub(crate) fn decode(bytes: &[u8]) -> Result<Self> {
         match *bytes {
             [low] => Self::from_bits(u32::from(low)),
-            [low, high] if high != 0 => Self::from_bits(u32::from(u16::from_le_bytes([low, high]))),
+            [low, high] if high != 0 => Self::from_bits(u32::from_le_bytes([low, high, 0, 0])),
             [low, middle, high] if high != 0 => {
                 Self::from_bits(u32::from_le_bytes([low, middle, high, 0]))
             }
@@ -181,6 +199,12 @@ impl fmt::Debug for Ask {
             self.accesses()
                 .map(|mode| format!("ACCESS({})", mode.bits())),
         );
+        if self.contains(Self::DIRECTORY_ANCHOR) {
+            set.push("DIRECTORY_ANCHOR".into());
+        }
+        if self.contains(Self::LEASE_ANCESTOR_STAT) {
+            set.push("LEASE_ANCESTOR_STAT".into());
+        }
         if self.contains(Self::CONTROLLING_TERMINAL_DEVICE) {
             set.push("CONTROLLING_TERMINAL_DEVICE".to_owned());
         }
@@ -191,5 +215,30 @@ impl fmt::Debug for Ask {
             set.push("HOST_PSEUDO_PARENT".to_owned());
         }
         write!(f, "Ask({})", set.join("|"))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn lease_ancestor_stat_can_only_be_combined_with_directory_traversal() {
+        let bit = Ask::LEASE_ANCESTOR_STAT.bits();
+        assert!(Ask::from_bits(bit).is_ok());
+        assert!(Ask::from_bits(bit | Ask::ENTER.bits()).is_ok());
+        assert!(Ask::from_bits(bit | Ask::DIRECTORY_ANCHOR.bits()).is_ok());
+        for extra in [
+            Ask::EXISTS,
+            Ask::STAT,
+            Ask::READ,
+            Ask::EXEC,
+            Ask::LINK,
+            Ask::LIST,
+            Ask::FILESYSTEM_KIND,
+            Ask::access(AccessMode::EXECUTE),
+        ] {
+            assert!(Ask::from_bits(bit | extra.bits()).is_err(), "{extra:?}");
+        }
     }
 }

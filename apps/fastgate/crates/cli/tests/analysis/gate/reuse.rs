@@ -200,12 +200,11 @@ fn cached_native_units_keep_coverage_and_an_edit_misses_only_its_units() {
         &[],
         || recorded_gate(&sample, RUN, 0),
         |doc| {
-            native_cache_matches(doc, |_, note| {
-                note["decision"] == "hit"
-                    || note["why"]
-                        .as_str()
-                        .is_some_and(|why| why.contains(". pass-stored: "))
-            })
+            let tests = doc["rungs"][2]["details"]["cache"].as_array();
+            native_cache_matches(doc, |_, note| note["decision"] == "hit")
+                && tests.is_some_and(|notes| {
+                    notes.len() == 2 && notes.iter().all(|note| note["decision"] == "hit")
+                })
         },
     );
     fs::write(sample.dir.path().join("unused.txt"), "unread fixture").unwrap();

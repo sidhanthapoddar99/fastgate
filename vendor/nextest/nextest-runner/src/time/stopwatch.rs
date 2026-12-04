@@ -65,11 +65,17 @@ impl StopwatchStart {
     }
 
     pub(crate) fn snapshot(&self) -> StopwatchSnapshot {
+        self.snapshot_at(Instant::now())
+    }
+
+    pub(crate) fn snapshot_at(&self, completed_at: Instant) -> StopwatchSnapshot {
         StopwatchSnapshot {
             start_time: self.start_time,
             // self.instant is supposed to be monotonic but might not be so on
             // some weird systems. If the duration underflows, just return 0.
-            active: self.instant.elapsed().saturating_sub(self.paused_time),
+            active: completed_at
+                .saturating_duration_since(self.instant)
+                .saturating_sub(self.paused_time),
             paused: self.paused_time,
         }
     }
@@ -97,6 +103,20 @@ enum StopwatchPauseState {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_case_stops_its_clock_before_recording_finishes() {
+        let mut start = stopwatch();
+        start.instant = Instant::now() - Duration::from_secs(2);
+        let guard_completed = start.instant + Duration::from_millis(20);
+        let budget = Duration::from_millis(100);
+
+        assert!(start.snapshot().active > budget);
+        assert_eq!(
+            start.snapshot_at(guard_completed).active,
+            Duration::from_millis(20)
+        );
+    }
 
     #[test]
     fn stopwatch_pause() {

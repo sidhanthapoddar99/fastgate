@@ -48,7 +48,7 @@ impl ShapeBuilder {
                 Entry::default()
             });
         }
-        entry.ask |= ask;
+        entry.ask = Ask::from_bits((entry.ask | ask).bits())?;
         if ask.has_child() {
             entry.child.get_or_insert_with(Dir::default);
         }

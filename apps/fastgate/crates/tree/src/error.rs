@@ -61,7 +61,9 @@ impl fmt::Display for Error {
             Self::BadField(what) => write!(f, "the {what} field is malformed"),
             Self::BadName => f.write_str("a name is empty, too long, `.`, `..`, or holds NUL or /"),
             Self::BadRoot => f.write_str("a root is not one of the known classes"),
-            Self::BadAsk(bits) => write!(f, "ask bits {bits:#04x} are empty or unknown"),
+            Self::BadAsk(bits) => {
+                write!(f, "ask bits {bits:#04x} are empty, unknown or incompatible")
+            }
             Self::Duplicate(what) => write!(f, "two {what} are equal"),
             Self::Unsorted(what) => write!(f, "the {what} are out of order"),
             Self::TooDeep => f.write_str("a path is deeper than 64 directories"),

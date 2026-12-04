@@ -49,6 +49,15 @@ fn omit_covered_source(sample: &Sample) {
     let original = open();
     let checkout = Checkout::of(sample.dir.path()).unwrap();
     let original_passes = sealed_passes(&original, &checkout);
+    let mut verdicts: Vec<_> = original_passes
+        .iter()
+        .map(|(pass, ..)| (pass.version.as_deref(), pass.counts.passed))
+        .collect();
+    verdicts.sort_unstable();
+    assert_eq!(
+        verdicts,
+        [(None, 1), (Some("0.17.6"), 0), (Some("7.0.2"), 0)]
+    );
     original.reset().unwrap();
     let store = open();
     let mut batch = Batch::new();
@@ -66,7 +75,7 @@ fn omit_covered_source(sample: &Sample) {
     store
         .publish(&batch, &attempts.iter().collect::<Vec<_>>())
         .unwrap()
-        .expect("publish the authenticated test passes");
+        .expect("publish the authenticated gate passes");
     for attempt in attempts {
         attempt.end().unwrap();
     }
@@ -74,10 +83,9 @@ fn omit_covered_source(sample: &Sample) {
 
 fn sealed_passes(store: &Store, checkout: &Checkout) -> Vec<(PassRecord, Shape, Coverage)> {
     let SealRead::Found(seal) = store.read_seal(checkout).unwrap() else {
-        panic!("the warmed native units left no seal");
+        panic!("the warmed gate left no seal");
     };
     let segments = store.segments().unwrap();
-    assert_eq!(seal.units(), 2);
     (0..seal.units())
         .map(|index| {
             let key = Digest(seal.unit(index).unwrap().k);

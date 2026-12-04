@@ -4,14 +4,19 @@
 mod cargo;
 mod cwd;
 mod decode;
+mod directory;
 mod launch;
 pub(super) use launch::startup_boundary;
 mod output;
 mod procfs;
+mod report;
 mod rules;
+mod scratch;
+pub(crate) use scratch::PrivateScratch;
 mod socket;
 mod start;
 mod table;
+mod transport;
 pub(super) use decode::record;
 
 use super::Parsed;
@@ -24,7 +29,7 @@ use std::{
 
 /// The questions one traced command asked of the file tree. A log exists only for a trace that
 /// ended complete: every process exited, every call returned and every line was read.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct QuestionLog {
     root: PathBuf,
     cwd: PathBuf,
@@ -37,9 +42,13 @@ pub struct QuestionLog {
     recorded_launches: Option<Box<LaunchSamples>>,
     launch_payload: Option<u64>,
     launch_events: Vec<launch::Event>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    scratch_evidence: Option<Box<scratch::Evidence>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    directory_anchors: Option<Box<directory::Orders>>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 struct LaunchSamples {
     digests: Vec<[u8; 32]>,
     no_controlling_terminal: bool,
@@ -61,7 +70,7 @@ impl LaunchSamples {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 struct CargoCalls {
     calls: Box<[(u64, u32)]>,
     home: Option<CargoHomeWitness>,
@@ -115,6 +124,8 @@ impl QuestionLog {
             recorded_launches: None,
             launch_payload: None,
             launch_events: Vec::new(),
+            scratch_evidence: None,
+            directory_anchors: None,
         }
     }
 
@@ -148,7 +159,7 @@ impl QuestionLog {
         &self.projected_openings
     }
 
-    /// Heap storage reserved by the vectors themselves, apart from each question's strings.
+    /// Heap storage for the question buffers and their metadata, apart from a question's strings.
     pub fn retained_vector_bytes(&self) -> Option<usize> {
         let questions = [
             self.questions.capacity(),
@@ -171,6 +182,12 @@ impl QuestionLog {
             self.launch_events
                 .capacity()
                 .checked_mul(size_of::<launch::Event>())?,
+            self.scratch_evidence
+                .as_ref()
+                .map_or(Some(0), |proof| proof.retained_bytes())?,
+            self.directory_anchors
+                .as_ref()
+                .map_or(Some(0), |proof| proof.retained_bytes())?,
         ]
         .into_iter()
         .try_fold(0_usize, usize::checked_add)
@@ -237,6 +254,13 @@ impl QuestionLog {
             .map(|samples| samples.digests.as_slice())
     }
 
+    /// Whether the complete trace proves that this directory opened only for path resolution.
+    pub fn is_directory_anchor(&self, order: u64) -> bool {
+        self.directory_anchors
+            .as_ref()
+            .is_some_and(|anchors| anchors.contains(order))
+    }
+
     /// The successful exec made by the measured helper after its own startup.
     pub fn recorded_payload_exec(&self) -> Option<&Question> {
         let order = self.launch_payload?;
@@ -261,7 +285,7 @@ impl QuestionLog {
 }
 
 /// One path that one call named. A call that named two paths, such as `rename`, gives two.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct Question {
     /// The call's place in the log, counted from 0 in the order the calls returned.
     pub order: u64,
@@ -332,7 +356,9 @@ pub enum AccessRequest {
 }
 
 /// What a call did with the object its path names.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize,
+)]
 pub enum Act {
     /// Opened it: `open`, `openat`, `openat2` or `creat`. The flags say for what.
     Open,
@@ -356,7 +382,7 @@ pub enum Act {
 }
 
 /// Where a call's path starts, as it was when the call ran.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Base {
     /// The path is absolute, so it starts at `/` whatever the call's directory.
     Root,
@@ -382,14 +408,18 @@ impl Base {
 
 /// Whether the kernel follows a link in a call's last component. Links in earlier components are
 /// always followed.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize,
+)]
 pub enum Follow {
     Follow,
     NoFollow,
 }
 
 /// How a call returned.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(
+    Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize,
+)]
 pub enum Outcome {
     Ok,
     /// Failed with this error, by its name, such as `ENOENT` or `ENOTDIR`.
@@ -425,7 +455,9 @@ impl Outcome {
 }
 
 /// Kernel evidence carried separately from the path a syscall asked about.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(
+    Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize,
+)]
 pub enum Kernel {
     /// The object's path. A real name may end in ` (deleted)`.
     Path(PathBuf),
@@ -471,6 +503,8 @@ pub(super) struct Asked {
     cargo: Option<cargo::Bookkeeping>,
     cargo_calls: Vec<(u64, u32)>,
     launch_events: Vec<launch::Event>,
+    scratch_evidence: scratch::Evidence,
+    directories: directory::Uses,
 }
 
 impl Asked {
@@ -495,6 +529,8 @@ impl Asked {
             cargo: cargo.map(cargo::Bookkeeping::new),
             cargo_calls: Vec::new(),
             launch_events: Vec::new(),
+            scratch_evidence: scratch::Evidence::default(),
+            directories: directory::Uses::default(),
         }
     }
 
@@ -552,6 +588,7 @@ impl Asked {
             .chain(&self.outputs)
             .map(|question| question.order)
             .chain(self.launch_events.iter().map(|event| event.order))
+            .chain(self.scratch_evidence.starts.values().copied())
             .collect();
         lines.sort_unstable();
         lines.dedup();
@@ -568,6 +605,13 @@ impl Asked {
         {
             *order = lines.partition_point(|&line| line < *order) as u64;
         }
+        let directory_anchors = self
+            .directories
+            .anchors(&self.questions, self.scratch_evidence.root.as_deref());
+        let scratch_evidence = self.scratch_evidence.root.is_some().then(|| {
+            self.scratch_evidence.renumber(&lines);
+            Box::new(self.scratch_evidence)
+        });
         QuestionLog {
             root: self.root,
             cwd: self.cwd,
@@ -580,6 +624,8 @@ impl Asked {
             recorded_launches: None,
             launch_payload: None,
             launch_events: self.launch_events,
+            scratch_evidence,
+            directory_anchors,
         }
     }
 }

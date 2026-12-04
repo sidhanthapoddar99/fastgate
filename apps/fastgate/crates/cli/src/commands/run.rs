@@ -20,7 +20,9 @@ use fastgate_run::guard::{GUARD_ENV, Guard};
 mod disks;
 mod gate;
 mod machine;
-pub(super) use gate::{gate_request, gate_test_hits, gate_tests};
+pub(crate) mod per_file;
+mod storage;
+pub(super) use gate::{TestCredit, gate_request, gate_test_hits, gate_tests};
 pub(crate) mod ordinary_cache;
 #[cfg(test)]
 mod reuse_tests;
@@ -301,25 +303,17 @@ fn trace_undeclared(m: &ArgMatches, loaded: &Loaded) -> bool {
     m.get_flag("cache") || loaded.config.deterministic_apart_from_traced_inputs
 }
 
-fn execute(
+fn verify_worker_selection(
     ctx: &Ctx,
-    m: &ArgMatches,
+    selected: &mut Vec<String>,
+    target_job: Option<&crate::frame::worker::TargetJob>,
     audit: bool,
-    (guard, loaded): &Prepared,
-) -> Result<Outcome, Failure> {
-    let guard = *guard;
-    let mut picked = runview::pick(loaded, m)?;
-    let prepare_audit = audit && m.get_flag("prepare");
-    let cache_args = (!audit).then_some(m);
-    let bypass = cache_args.and_then(|args| cache::bypass(args, ctx.landing));
-    let target_job = ctx
-        .run_worker
-        .as_ref()
-        .and_then(crate::frame::WorkerPlan::target);
+    prepare_audit: bool,
+) -> Result<(), Failure> {
     if ctx
         .run_worker
         .as_ref()
-        .is_some_and(|plan| !plan.matches(&picked.targets))
+        .is_some_and(|plan| !plan.matches(selected))
         || (audit
             && target_job.is_some_and(|job| {
                 !prepare_audit
@@ -339,8 +333,48 @@ fn execute(
         .into());
     }
     if let Some(job) = target_job {
-        picked.targets.retain(|name| name == &job.target);
+        selected.retain(|name| name == &job.target);
     }
+    Ok(())
+}
+
+fn verify_worker_recipe(
+    job: Option<&crate::frame::worker::TargetJob>,
+    loaded: &Loaded,
+    limits: &fastgate_queue::model::Limits,
+    lease: &fastgate_queue::Lease,
+) -> Result<(), Failure> {
+    if let Some(job) = job {
+        let input = job.input().map_err(machine::output_fault)?;
+        lease.verify_job_worker(&job.registration, &job.invocation, &input)?;
+        crate::frame::worker::Recipe::new(loaded, limits)
+            .verify_report()
+            .map_err(|_| {
+                Diagnostic::error(
+                    &code::CANNOT_START,
+                    "the job could not verify the coordinator's execution recipe",
+                )
+            })?;
+    }
+    Ok(())
+}
+
+fn execute(
+    ctx: &Ctx,
+    m: &ArgMatches,
+    audit: bool,
+    (guard, loaded): &Prepared,
+) -> Result<Outcome, Failure> {
+    let guard = *guard;
+    let mut picked = runview::pick(loaded, m)?;
+    let prepare_audit = audit && m.get_flag("prepare");
+    let cache_args = (!audit).then_some(m);
+    let bypass = cache_args.and_then(|args| cache::bypass(args, ctx.landing));
+    let target_job = ctx
+        .run_worker
+        .as_ref()
+        .and_then(crate::frame::WorkerPlan::target);
+    verify_worker_selection(ctx, &mut picked.targets, target_job, audit, prepare_audit)?;
     let rerun = rerun_of(m);
     let filter = if prepare_audit {
         m.get_one::<String>("case")
@@ -357,51 +391,55 @@ fn execute(
     } else {
         m.get_one::<usize>("max-output").copied().unwrap_or(30)
     };
-    let (home, project) = runview::home_and_project(loaded)?;
     let nothing = runview::nothing_to_run(&picked);
+    let delay_activity = ctx.run_worker.is_none()
+        && result_reuse(bypass, audit, &guard)
+        && machine::tree::enabled(loaded);
+    let project = runview::project_id(loaded)?;
+    let storage = storage::Open::for_run(delay_activity && nothing.is_none())?;
+    let home = storage.home();
     // `--no-cache` touches no verdict store, so it also skips the prune on exit.
     let automatic =
         !audit && !m.get_flag("no-cache") && ctx.run_worker.is_none() && nothing.is_none();
-    let activity = super::cache::Activity::start(&home, &project, automatic)?;
-    let _ = ctx.cache_activity.set(activity);
-    // The run's start, kept from here to its history row, because a queue run's ID does not say it.
+    let plan_stream = |run_id: &str, fresh| {
+        prepare_stream(
+            ctx,
+            Stream {
+                loaded,
+                home,
+                project: &project,
+                run_id,
+                picked: &picked,
+                filter: filter.as_ref(),
+                log: log_flag(m),
+            },
+            fresh,
+        );
+    };
+    let start_activity = |home: &Home, run_id: &str| -> Result<(), Failure> {
+        let activity = super::cache::Activity::start(home, &project, automatic)?;
+        let _ = ctx.cache_activity.set(activity);
+        plan_stream(run_id, true);
+        Ok(())
+    };
     let started = SystemTime::now();
     let mut run_id = new_run_id(started);
-    prepare_stream(
-        ctx,
-        Stream {
-            loaded,
-            home: &home,
-            project: &project,
-            run_id: &run_id,
-            picked: &picked,
-            filter: filter.as_ref(),
-            log: log_flag(m),
-        },
-    );
+    if !delay_activity {
+        start_activity(home, &run_id)?;
+    }
     let mut entered_staging = None;
     let machine = if nothing.is_none() {
-        let (mut queue, warnings) = super::queue::open_for(&home)?;
-        match queue.enclosing_for_run(ctx.run_worker.is_some())? {
+        let (mut queue, warnings, enclosing) = storage.queue(ctx.run_worker.is_some())?;
+        match enclosing {
             Some(_) if prepare_audit && target_job.is_none() => {
                 return Err(machine::fault("a prepare audit needs its own queue job"));
             }
             Some(lease) => {
-                if let Some(job) = target_job {
-                    let input = job.input().map_err(machine::output_fault)?;
-                    lease.verify_job_worker(&job.registration, &job.invocation, &input)?;
-                    crate::frame::worker::Recipe::new(loaded, &queue.limits)
-                        .verify_report()
-                        .map_err(|_| {
-                            Diagnostic::error(
-                                &code::CANNOT_START,
-                                "the job could not verify the coordinator's execution recipe",
-                            )
-                        })?;
-                    if let Some(staging) = &job.staging {
-                        entered_staging = Some(staging.enter(&lease)?);
-                    }
-                }
+                verify_worker_recipe(target_job, loaded, &queue.limits, &lease)?;
+                entered_staging = target_job
+                    .and_then(|job| job.staging.as_ref())
+                    .map(|staging| staging.enter(&lease))
+                    .transpose()?;
                 let checkout = machine::verify_scope(
                     &queue,
                     &lease,
@@ -432,12 +470,11 @@ fn execute(
                 let eligible = reuse && machine::any_eligible(loaded, &picked.targets, trace);
                 let hold = ordinary_cache::hold(&loaded.root, eligible || verify_warm.is_some())?;
                 let off = reuse_off(guard, verify_warm, &hold, eligible);
-                let _pressure = fastgate_queue::pressure::record(&queue, &home);
                 let cache_notes = cache_args
                     .map(|args| reuse_notes(bypass, args, &picked, loaded, off, (eligible, trace)))
                     .unwrap_or_default();
                 let commit = head_of(&loaded.root);
-                let work = machine::Work {
+                let mut work = machine::Work {
                     loaded,
                     project: &project,
                     picked: &picked,
@@ -447,6 +484,7 @@ fn execute(
                     commit: commit.as_deref(),
                     rerun: &rerun,
                     result_reuse: eligible && off.is_none(),
+                    tree_samples: None,
                     gate_samples: None,
                     trace_undeclared: trace,
                     // A warm comparison keeps the checkout exclusive through its fresh runs.
@@ -459,9 +497,24 @@ fn execute(
                     explain_cache: !audit && m.get_flag("why"),
                     worker_command: None,
                 };
+                let mut samples = std::collections::BTreeMap::new();
+                if delay_activity
+                    && verify_warm.is_none()
+                    && let Some(outcome) = machine::tree::early(home, &work, &mut samples)
+                {
+                    plan_stream(&run_id, false);
+                    return Ok(outcome.diagnostics(warnings));
+                }
+                work.tree_samples = (!samples.is_empty()).then_some(&samples);
+                let (opened, queue, warnings) = storage.for_execution(queue, warnings)?;
+                let home = opened.as_ref().unwrap_or(home);
+                if delay_activity {
+                    start_activity(home, &run_id)?;
+                }
+                let _pressure = fastgate_queue::pressure::record(&queue, home);
                 return warm::launch(
                     ctx,
-                    &home,
+                    home,
                     &queue,
                     warnings,
                     work,
@@ -472,13 +525,16 @@ fn execute(
     } else {
         None
     };
+    if delay_activity {
+        start_activity(home, &run_id)?;
+    }
     let staging = entered_staging.as_ref().map(|proof| proof.assignment());
     let producer_started =
         matches!(staging, Some(session::Staging::Produce { .. })).then(std::time::SystemTime::now);
     if matches!(staging, Some(session::Staging::Produce { .. })) {
         picked.targets.clear();
     }
-    let run_dir = report_directory(&home, &project, &run_id, target_job)?;
+    let run_dir = report_directory(home, &project, &run_id, target_job)?;
     let (commit, clean_at_start) = if audit && !prepare_audit {
         super::audit::source_at_start(&loaded.root)?
     } else {
@@ -498,7 +554,7 @@ fn execute(
             machine.register_scratch(scratch.path())?;
             let run = Started {
                 loaded,
-                home: &home,
+                home,
                 project: &project,
                 run_id: &run_id,
                 started,
@@ -537,7 +593,7 @@ fn execute(
     if audit && !prepare_audit {
         return Ok(super::audit::finish(
             loaded,
-            &home,
+            home,
             &project,
             commit,
             clean_at_start,
@@ -572,7 +628,7 @@ fn execute(
     let outcome = worker_evidence(outcome, target_job, &report, producer_started);
     Ok(with_timings(
         ctx,
-        &home,
+        home,
         &project,
         &loaded.root,
         outcome,
@@ -667,24 +723,19 @@ struct Stream<'a> {
     log: Option<&'a std::path::Path>,
 }
 
-fn prepare_stream(ctx: &Ctx<'_>, s: Stream<'_>) {
+fn prepare_stream(ctx: &Ctx<'_>, s: Stream<'_>, fresh: bool) {
     if let Some(live) = ctx.live {
         live.run_id(s.run_id);
         live.show_insights(s.loaded.show_insights());
-        live.remember(runview::explain::Retention::new(
-            &s.loaded.root,
-            s.project.clone(),
-            s.picked,
-            session::run_redactor(&s.loaded.config, s.filter),
-        ));
-        let log = runview::log_place(
-            s.loaded,
-            s.home,
-            s.project,
-            s.run_id,
-            s.log,
-            live.headless(),
-        );
+        if fresh {
+            live.remember(runview::explain::Retention::new(
+                &s.loaded.root,
+                s.project.clone(),
+                s.picked,
+                session::run_redactor(&s.loaded.config, s.filter),
+            ));
+        }
+        let log = stream_log(&s, live.headless(), fresh);
         // The live view draws in the theme `fastgate tui` saved; one it cannot read draws violet,
         // because a run's look never stops a run.
         let theme = live.draws().then(|| {
@@ -694,12 +745,51 @@ fn prepare_stream(ctx: &Ctx<'_>, s: Stream<'_>) {
                 .and_then(|name| fastgate_tui::Scheme::named(&name))
         });
         live.plan(crate::frame::events::Plan {
-            targets: runview::expected(s.home, s.project, &s.picked.targets),
+            targets: if fresh {
+                runview::expected(s.home, s.project, &s.picked.targets)
+            } else {
+                s.picked
+                    .targets
+                    .iter()
+                    .map(|name| runview::model::Planned {
+                        name: name.clone(),
+                        median: None,
+                        cases: None,
+                    })
+                    .collect()
+            },
             header: s.picked.header.clone(),
             log,
             theme: theme.flatten(),
         });
     }
+}
+
+fn stream_log(
+    s: &Stream<'_>,
+    headless: bool,
+    fresh: bool,
+) -> Option<Result<crate::frame::events::LogPlace, String>> {
+    use crate::frame::events::LogPlace;
+    if fresh {
+        return runview::log_place(s.loaded, s.home, s.project, s.run_id, s.log, headless);
+    }
+    // A hit already has an original log. Write only requested output and skip history.
+    if let Some(path) = s.log {
+        return Some(Ok(LogPlace::named(path)));
+    }
+    let log = &s.loaded.config.log;
+    if let Some(dir) = &log.dir
+        && (log.enabled || headless)
+    {
+        return Some(Ok(LogPlace::in_folder(dir, s.run_id)));
+    }
+    headless.then(|| {
+        s.home
+            .project_dir(Area::Runs, s.project)
+            .map(|(runs, _)| LogPlace::in_folder(&runs.join("logs"), s.run_id))
+            .map_err(|why| why.cause)
+    })
 }
 
 fn worker_evidence(
@@ -721,6 +811,20 @@ fn worker_evidence(
             [session::PartReport::Result { reason, .. }] => *reason,
             _ => None,
         };
+        if job.files.is_some() {
+            outcome = outcome.job_tree(per_file::evidence(job, target));
+        } else if job.record_tree
+            && let [recorded] = target.observations.as_slice()
+        {
+            outcome = outcome.job_tree(crate::frame::worker::TreeEvidence {
+                identity: recorded.identity().clone(),
+                logs: recorded
+                    .questions()
+                    .map(<[_]>::to_vec)
+                    .map_err(ordinary_cache::observation_fault),
+                files: Vec::new(),
+            });
+        }
         outcome = outcome.job_evidence(crate::frame::worker::JobEvidence {
             reason,
             filter_missed: target.filter_missed,
@@ -728,6 +832,7 @@ fn worker_evidence(
                 .record_result
                 .then(|| ordinary_evidence(target, report.exit())),
             artifacts: target.artifacts.clone(),
+            file_failures: per_file::failures(job, target),
             cases: if job.part.is_some() {
                 record::case_rows(report)
             } else {
@@ -845,7 +950,10 @@ fn targets(
                 diags.push(warn(d));
                 Default::default()
             });
-    let observations = if run.job.is_some_and(|job| job.record_result) {
+    let observations = if run
+        .job
+        .is_some_and(|job| job.record_result || job.record_tree)
+    {
         Some(session::Observations {
             policy: fastgate_observe::Policy::project(run.loaded.root.clone()),
             targets: picked
@@ -855,6 +963,11 @@ fn targets(
                 .collect(),
             audit: false,
             result_cache: true,
+            narrow: run.job.is_some_and(|job| job.record_tree),
+            stable_temp_home: run
+                .job
+                .filter(|job| job.record_tree)
+                .map(|_| run.home.root().to_owned()),
         })
     } else {
         match super::audit::observations(run.loaded, &picked.targets, run.audit) {
@@ -887,12 +1000,15 @@ fn targets(
         run.machine.close_after_case_failure(&job.invocation)
     };
     let part = run.job.and_then(|job| job.part.as_ref());
+    let file_cases = per_file::for_run(run.loaded, &picked.targets, run.job)
+        .map_err(|why| Diagnostic::error(&code::CANNOT_START, why))?;
     let prepare_cache = run.home.path(Area::Cache);
     let req = Request {
         root: &run.loaded.root,
         config: &run.loaded.config,
         targets: &picked.targets,
         part,
+        file_cases: Some(&file_cases),
         staging: run.staging,
         dir: run.run_dir,
         run_id: run.run_id,

@@ -6,6 +6,7 @@ pub(in crate::commands::run) mod lookup;
 mod prepare;
 mod report;
 mod steps;
+pub(in crate::commands::run) mod tree;
 pub(in crate::commands::run) use eligible::{any as any_eligible, why_not as ineligible};
 pub(super) use prepare::can_prepare_locally;
 
@@ -58,9 +59,24 @@ pub(super) struct Hit {
 pub(super) struct Pending {
     note: Option<String>,
     record: Option<Recording>,
+    tree: Option<String>,
+    tree_sample: Option<[u8; 32]>,
+    files: Option<crate::commands::run::per_file::Assignment>,
 }
 
 impl Pending {
+    pub(super) fn tree_sample(&self) -> Option<[u8; 32]> {
+        self.tree_sample
+    }
+
+    pub(super) fn files(&self) -> Option<crate::commands::run::per_file::Assignment> {
+        self.files.clone()
+    }
+
+    pub(super) fn records_tree(&self) -> bool {
+        self.tree.is_some()
+    }
+
     pub(super) fn traces(&self) -> bool {
         self.record
             .as_ref()
@@ -75,7 +91,7 @@ impl Pending {
 
     pub(super) fn reuse_granted(
         &mut self,
-        driver: &Driver<'_, '_>,
+        driver: &Driver<'_, '_, '_>,
         target: &str,
         job: &fastgate_queue::jobs::lifecycle::AdmittedJob,
     ) -> Option<Hit> {
@@ -84,7 +100,7 @@ impl Pending {
 
     pub(super) fn settle(
         self,
-        driver: &Driver<'_, '_>,
+        driver: &Driver<'_, '_, '_>,
         target: &str,
         packet: &mut reports::Packet,
     ) -> Result<(), Failure> {
@@ -100,7 +116,19 @@ impl Pending {
                 None => why,
             }
         };
-        if let Some(record) = self.record {
+        if let Some(assignment) = &self.files {
+            let miss = self
+                .tree
+                .as_deref()
+                .unwrap_or("a file pass was not available");
+            let (decision, why) = driver
+                .tree
+                .settle_files(driver, target, packet, assignment, miss)?;
+            apply(driver, target, packet, decision, detailed(why))?;
+        } else if let Some(miss) = self.tree {
+            let (decision, why) = driver.tree.settle(driver, target, packet, &miss);
+            apply(driver, target, packet, decision, detailed(why))?;
+        } else if let Some(record) = self.record {
             let (decision, why) = record.finish(driver, target, packet);
             apply(driver, target, packet, decision, detailed(why))?;
         } else if let Some(why) = self.note {
@@ -115,7 +143,7 @@ impl Pending {
 }
 
 /// The worker's decision for a target or one of its parts, before its job is admitted.
-pub(super) fn plan(driver: &Driver<'_, '_>, target: &str, part: Option<&str>) -> Plan {
+pub(super) fn plan(driver: &Driver<'_, '_, '_>, target: &str, part: Option<&str>) -> Plan {
     if !driver.queue.scopes {
         return Plan::Run(Pending::default());
     }
@@ -130,7 +158,7 @@ impl Hit {
 }
 
 pub(super) fn hit(
-    driver: &Driver<'_, '_>,
+    driver: &Driver<'_, '_, '_>,
     work: &Work<'_>,
     plan: &TargetJob,
     hit: Hit,
@@ -149,7 +177,7 @@ impl Recording {
 
     fn finish(
         &self,
-        driver: &Driver<'_, '_>,
+        driver: &Driver<'_, '_, '_>,
         target: &str,
         packet: &reports::Packet,
     ) -> (Decision, String) {
@@ -203,7 +231,7 @@ impl Recording {
 
     fn publish(
         &self,
-        driver: &Driver<'_, '_>,
+        driver: &Driver<'_, '_, '_>,
         target: &str,
         packet: &reports::Packet,
     ) -> Result<(), String> {
@@ -345,7 +373,7 @@ impl Recording {
 }
 
 pub(super) fn apply(
-    driver: &Driver<'_, '_>,
+    driver: &Driver<'_, '_, '_>,
     target: &str,
     packet: &mut reports::Packet,
     decision: Decision,

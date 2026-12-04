@@ -11,12 +11,15 @@
 mod access;
 mod cargo;
 mod changes;
+pub(crate) mod directory_anchor;
 mod exec;
 mod filesystem;
 mod host;
+pub(crate) mod lease_ancestor;
 mod listing;
 mod outcome;
 mod output;
+mod private_scratch;
 pub(crate) mod terminal;
 
 pub use terminal::proves_terminal_open;
@@ -30,6 +33,7 @@ use fastgate_answer::{Kind, LastLink, Stamp, shared_temp_path};
 use fastgate_observe::{Act, Base, Follow, Kernel, Outcome, Question, QuestionLog};
 use fastgate_tree::{Ask, Label};
 use outcome::{Found, Miss};
+use private_scratch::Scratch;
 use rustix::io::Errno;
 use std::path::Path;
 
@@ -40,7 +44,9 @@ pub(crate) struct Walker<'w, 'r> {
     certified: Certified,
     go_cpu: exec::GoCpuProbes,
     cargo: bool,
-    no_controlling_terminal: bool,
+    generated: &'w [CargoGeneratedOpens],
+    private_scratch: Option<&'w Path>,
+    log: Option<&'w QuestionLog>,
 }
 
 /// Walks every call of `log` and the folders of the run's outputs.
@@ -50,14 +56,18 @@ pub(crate) fn walk(
     collect: &mut Collect,
     certified: Certified,
     cargo: bool,
+    capture_scratch_outputs: bool,
 ) -> Result<(), Refusal> {
     if log.root() != collect.roots().checkout() {
         let log = log.root().to_owned();
         return Err(Refusal::OtherCheckout { log });
     }
     let changes = Changes::of(log);
+    let private_scratch = log.private_scratch();
     for name in changes.made() {
-        collect.made(name);
+        if private_scratch.is_none_or(|root| !name.starts_with(root)) {
+            collect.made(name);
+        }
     }
     let generated = if cargo {
         cargo::generated(log, collect.roots())
@@ -71,20 +81,21 @@ pub(crate) fn walk(
         certified,
         go_cpu: exec::GoCpuProbes::of(log),
         cargo,
-        no_controlling_terminal: log.no_controlling_terminal(),
+        generated: &generated,
+        private_scratch,
+        log: Some(log),
     };
+    if let Some(scratch) = Scratch::of(log) {
+        return walker.walk_private(log, scratch, capture_scratch_outputs);
+    }
     let questions = log.questions();
     for (index, question) in questions.iter().enumerate() {
-        if !walker.generated(question, &generated)
-            && !walker.go_cpu.is_resource_open(question.order)
-        {
-            walker.question(question, changes::role(questions, index), &generated)?;
+        if !walker.go_cpu.is_resource_open(question.order) {
+            walker.question(question, changes::role(questions, index), true)?;
         }
     }
     for output in log.outputs() {
-        if !walker.generated(output, &generated) {
-            walker.folder_of(output, &generated)?;
-        }
+        walker.recorded_output(output)?;
     }
     Ok(())
 }
@@ -102,7 +113,9 @@ pub(crate) fn input(
         certified: Certified::default(),
         go_cpu: exec::GoCpuProbes::default(),
         cargo: false,
-        no_controlling_terminal: false,
+        generated: &[],
+        private_scratch: None,
+        log: None,
     };
     let trail = walker.live.resolve(path, LastLink::Follow)?;
     walker.steps(&trail)?;
@@ -122,19 +135,17 @@ pub(crate) fn input(
 }
 
 impl Walker<'_, '_> {
-    fn question(
-        &mut self,
-        question: &Question,
-        role: Role,
-        generated: &[CargoGeneratedOpens],
-    ) -> Result<(), Refusal> {
+    fn question(&mut self, question: &Question, role: Role, direct: bool) -> Result<(), Refusal> {
+        if direct && self.generated(question) {
+            return Ok(());
+        }
         let names = changes::names(question);
         check_names(&names)?;
         let path = changes::spelled(question);
         if question.act == Act::FileSystem
             && let Some(Kernel::FileSystem { magic, flags }) = &question.kernel
         {
-            return self.filesystem(question, &path, *magic, *flags, generated);
+            return self.filesystem(question, &path, *magic, *flags);
         }
         if fastgate_tree::host_pseudo_path(&path) {
             return self.host(question, &path);
@@ -160,11 +171,18 @@ impl Walker<'_, '_> {
             return Ok(());
         }
         match role {
-            Role::Asks => self.ask(question, false, generated),
-            Role::Writes => self.ask(question, true, generated),
-            Role::Makes => self.folder_of(question, generated),
+            Role::Asks => self.ask(question, false, direct),
+            Role::Writes => self.ask(question, true, direct),
+            Role::Makes => self.folder_of(question),
             Role::Changes => Err(refuse_change(question, &names[0])),
         }
+    }
+
+    fn recorded_output(&mut self, question: &Question) -> Result<(), Refusal> {
+        if self.generated(question) {
+            return Ok(());
+        }
+        self.folder_of(question)
     }
 
     fn prior_scratch_input(&self, question: &Question, role: Role, path: &Path) -> bool {
@@ -189,17 +207,13 @@ impl Walker<'_, '_> {
         let last = last_link(question.follow);
         let trail = self.live.resolve(&changes::spelled(question), last)?;
         Self::refuse_fifo(question, &trail.end)?;
+        self.require_ordinary_trail(&trail)?;
         // A current alias, or a missing ancestor, cannot establish either where the call
         // wrote or which artifact produced its inputs.
         Ok(trail.end.path() == names[0])
     }
 
-    fn ask(
-        &mut self,
-        question: &Question,
-        writes: bool,
-        generated: &[CargoGeneratedOpens],
-    ) -> Result<(), Refusal> {
+    fn ask(&mut self, question: &Question, writes: bool, direct: bool) -> Result<(), Refusal> {
         let last = last_link(question.follow);
         let trail = self.live.resolve(&changes::spelled(question), last)?;
         if self.terminal_open(question, &trail)? {
@@ -210,13 +224,15 @@ impl Walker<'_, '_> {
         if writes && device != Some(fastgate_answer::KernelDevice::Null) {
             return Err(refuse_change(question, trail.end.path()));
         }
-        let directory = cargo::directory_metadata(question, &trail, generated);
+        let directory = cargo::directory_metadata(question, &trail, self.generated);
         self.steps_for(&trail, &directory)?;
         let (label, found) = self.end(&trail)?;
-        let mut ask = match self.access(question, &trail, found)? {
-            Some(ask) => ask,
-            None => outcome::ask(question, found, device.is_some())
-                .map_err(|miss| miss_of(question, &trail, found, miss))?,
+        let mut ask = if let Some(ask) = self.directory_anchor(question, &trail)? {
+            ask
+        } else if let Some(ask) = self.lease_ancestor(question, &trail, direct)? {
+            ask
+        } else {
+            self.ordinary_ask(question, &trail, found, device.is_some())?
         };
         if matches!(ask, Ask::READ | Ask::STAT | Ask::EXISTS)
             && let Ending::Found { spot, stamp } = &trail.end
@@ -227,7 +243,9 @@ impl Walker<'_, '_> {
                 _ => Ask::STABLE_DIRECTORY,
             };
         }
-        if ask == Ask::ENTER && shared_temp_path(trail.end.path()) {
+        if ask == Ask::ENTER
+            && (shared_temp_path(trail.end.path()) || self.is_lease_ancestor(trail.end.path()))
+        {
             // A terminal chdir is not merely a hop on the way to another input.
             ask |= Ask::EXISTS;
         }
@@ -240,6 +258,20 @@ impl Walker<'_, '_> {
         }
         self.follow_up(question, &trail, &label, ask)?;
         self.verify(question, &trail)
+    }
+
+    fn ordinary_ask(
+        &mut self,
+        question: &Question,
+        trail: &Trail,
+        found: Found,
+        kernel_device: bool,
+    ) -> Result<Ask, Refusal> {
+        match self.access(question, trail, found)? {
+            Some(ask) => Ok(ask),
+            None => outcome::ask(question, found, kernel_device)
+                .map_err(|miss| miss_of(question, trail, found, miss)),
+        }
     }
 
     fn refuse_fifo(question: &Question, end: &Ending) -> Result<(), Refusal> {
@@ -267,6 +299,7 @@ impl Walker<'_, '_> {
         trail: &Trail,
         directory: impl Fn(&Spot, &Stamp) -> DirectoryEvidence,
     ) -> Result<(), Refusal> {
+        self.require_ordinary_trail(trail)?;
         for step in &trail.steps {
             match step {
                 Step::Enter { spot, stamp } => {
@@ -300,6 +333,27 @@ impl Walker<'_, '_> {
         Ok(())
     }
 
+    fn require_ordinary_trail(&self, trail: &Trail) -> Result<(), Refusal> {
+        let (Some(log), Some(root)) = (self.log, self.private_scratch) else {
+            return Ok(());
+        };
+        let boundary = private_scratch::boundary(log, root);
+        let mut paths = trail
+            .steps
+            .iter()
+            .map(|step| match step {
+                Step::Enter { spot, .. } | Step::Link { spot, .. } => spot.path.as_path(),
+            })
+            .chain(std::iter::once(trail.end.path()));
+        if let Some(path) = paths.find(|path| path.starts_with(boundary)) {
+            return Err(Refusal::Unanswerable {
+                label: path.to_string_lossy().into_owned(),
+                field: "unproved route into private scratch",
+            });
+        }
+        Ok(())
+    }
+
     /// Records where a lookup ended and says what was found there.
     fn end(&mut self, trail: &Trail) -> Result<(Label, Found), Refusal> {
         if let Some(blocker) = trail.blocking_object() {
@@ -316,7 +370,7 @@ impl Walker<'_, '_> {
                 Ok((label, Found::Object(stamp.kind())))
             }
             Ending::Missing { spot, errno } => {
-                self.keep_shared_parent(&spot.path)?;
+                self.keep_parent_namespace(&spot.path)?;
                 let seen = match *errno {
                     Errno::NOENT => Seen::Absent,
                     errno => Seen::Denied(errno.raw_os_error()),
@@ -327,12 +381,14 @@ impl Walker<'_, '_> {
         }
     }
 
-    fn keep_shared_parent(&mut self, missing: &Path) -> Result<(), Refusal> {
-        let Some(parent) = missing.parent().filter(|path| shared_temp_path(path)) else {
+    fn keep_parent_namespace(&mut self, missing: &Path) -> Result<(), Refusal> {
+        let Some(parent) = missing.parent() else {
             return Ok(());
         };
         let roots = self.collect.roots();
-        if !roots.above_checkout(parent) {
+        if self.is_lease_ancestor(parent)
+            || shared_temp_path(parent) && !roots.above_checkout(parent)
+        {
             let label = roots.label(parent)?;
             if self.collect.stamp(&label).is_some() {
                 // Replaying a failed child lookup needs this directory's whole stamp.

@@ -551,6 +551,55 @@ impl<'g> TestList<'g> {
         })
     }
 
+    /// Restores a just-recorded discovery for execution using the same Cargo build metadata.
+    pub fn from_prepared(
+        graph: &'g PackageGraph,
+        summary: &TestListSummary,
+        mode: NextestRunMode,
+        artifacts: impl IntoIterator<Item = RustTestArtifact<'g>>,
+        rust_build_meta: RustBuildMeta<TestListState>,
+        env: EnvironmentMap,
+    ) -> Result<Self, String> {
+        let mut prepared =
+            Self::from_summary(graph, summary, mode).map_err(|why| why.to_string())?;
+        let mut originals = BTreeMap::new();
+        for artifact in artifacts {
+            if originals
+                .insert(artifact.binary_id.clone(), artifact)
+                .is_some()
+            {
+                return Err("duplicate executable in Cargo metadata".into());
+            }
+        }
+        let mut suites = IdOrdMap::new();
+        for suite in prepared.rust_suites.iter() {
+            let artifact = originals.remove(&suite.binary_id).ok_or_else(|| {
+                format!("discovery named an unknown executable: {}", suite.binary_id)
+            })?;
+            if artifact.binary_path != suite.binary_path
+                || artifact.package.id() != suite.package.id()
+                || artifact.binary_name != suite.binary_name
+                || artifact.kind != suite.kind
+                || artifact.cwd != suite.cwd
+                || artifact.build_platform != suite.build_platform
+            {
+                return Err(format!("discovery changed executable {}", suite.binary_id));
+            }
+            let mut suite = suite.clone();
+            suite.non_test_binaries = artifact.non_test_binaries;
+            let _ = suites.insert_unique(suite);
+        }
+        if !originals.is_empty() || prepared.test_count != summary.test_count {
+            return Err("discovery omitted part of the Cargo inventory".into());
+        }
+        prepared.updated_dylib_path =
+            Self::create_dylib_path(&rust_build_meta).map_err(|why| why.to_string())?;
+        prepared.rust_suites = suites;
+        prepared.env = env;
+        prepared.rust_build_meta = rust_build_meta;
+        Ok(prepared)
+    }
+
     /// Returns the total number of tests across all binaries.
     pub fn test_count(&self) -> usize {
         self.test_count

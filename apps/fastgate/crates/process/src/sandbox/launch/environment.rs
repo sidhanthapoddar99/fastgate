@@ -61,6 +61,7 @@ pub(super) fn read(mut socket: impl Read) -> io::Result<Variables> {
 }
 
 pub(super) const EXPLICIT: &str = "__explicit_environment_exec";
+pub(super) const EXPLICIT_RECORDED: &str = "__explicit_recorded_environment_exec";
 const CARRIER: &str = "FASTGATE_INTERNAL_PAYLOAD_VALUE_";
 
 /// Carry target values through the guard without placing them in an argv or giving them control
@@ -68,6 +69,22 @@ const CARRIER: &str = "FASTGATE_INTERNAL_PAYLOAD_VALUE_";
 pub fn explicit_prefix(
     marker: &std::path::Path,
     env: &mut [(String, String)],
+) -> io::Result<Vec<String>> {
+    prefix(marker, env, EXPLICIT)
+}
+
+/// Restore a recorded producer's exact environment before strace, retaining its held stdin.
+pub fn explicit_recorded_prefix(
+    marker: &std::path::Path,
+    env: &mut [(String, String)],
+) -> io::Result<Vec<String>> {
+    prefix(marker, env, EXPLICIT_RECORDED)
+}
+
+fn prefix(
+    marker: &std::path::Path,
+    env: &mut [(String, String)],
+    role: &str,
 ) -> io::Result<Vec<String>> {
     let helper = std::env::current_exe()?;
     let text = |arg: &OsStr| {
@@ -77,7 +94,7 @@ pub fn explicit_prefix(
     };
     Ok(vec![
         text(helper.as_os_str())?,
-        EXPLICIT.into(),
+        role.into(),
         text(marker.as_os_str())?,
         carry(env)?,
         "--".into(),
@@ -135,7 +152,10 @@ pub(super) fn restore(command: &mut std::process::Command, names: &[String]) -> 
     Ok(())
 }
 
-pub(super) fn enter(mut args: impl Iterator<Item = OsString>) -> std::process::ExitCode {
+pub(super) fn enter(
+    mut args: impl Iterator<Item = OsString>,
+    replace_input: bool,
+) -> std::process::ExitCode {
     let marker = args.next();
     let error = (|| -> io::Result<()> {
         let names = args.next().ok_or(io::ErrorKind::InvalidInput)?;
@@ -149,9 +169,10 @@ pub(super) fn enter(mut args: impl Iterator<Item = OsString>) -> std::process::E
         command.env_clear().args(args);
         restore(&mut command, &names)?;
         use std::{os::fd::AsFd, os::unix::process::CommandExt};
-        let input = super::payload_io::eof_pipe()?;
-        crate::sandbox::replace_stdin(input.as_fd())?;
-        drop(input);
+        if replace_input {
+            let input = super::payload_io::eof_pipe()?;
+            crate::sandbox::replace_stdin(input.as_fd())?;
+        }
         Err(command.exec())
     })()
     .expect_err("a successful exec cannot return");

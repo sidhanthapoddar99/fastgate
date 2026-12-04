@@ -4,6 +4,7 @@ set -euo pipefail
 source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)/../common/_lib.sh"
 source "$CTL_ROOT/scripts/gate/_queue.sh"
 source "$CTL_ROOT/scripts/gate/_queue-scope.sh"
+source "$CTL_ROOT/scripts/gate/_queue-fd.sh"
 
 session=$1 worktree=$2 memory=$3 width=$4 build=$5 tests=$6
 shift 6
@@ -27,5 +28,11 @@ printf '%s\n' "$worktree" > "$session/checkout"
 export FG_CTL_QUEUE_SESSION="$session"
 export CARGO_BUILD_JOBS="$build" RUST_TEST_THREADS="$tests"
 export NEXTEST_TEST_THREADS="$tests" CMAKE_BUILD_PARALLEL_LEVEL="$build" CTEST_PARALLEL_LEVEL="$tests"
+unset -v FG_CTL_FENCE_COPIES
+fence_receipt="$session/fence-copies"
+if [[ -f $fence_receipt && ! -L $fence_receipt && -O $fence_receipt ]] &&
+    [[ $(stat -Lc %s -- "$fence_receipt") -le 512 ]]; then
+  fg_queue_close_fence_copies "$(< "$fence_receipt")" || :
+fi
 : > "$session/payload-start"
 exec "$@"

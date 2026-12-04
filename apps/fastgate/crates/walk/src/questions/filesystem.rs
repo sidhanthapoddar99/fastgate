@@ -1,9 +1,9 @@
 //! Replay the recorded mount type and flags at the exact path the verified Cargo process asked.
 
 use super::{Walker, cargo, changes};
+use crate::Refusal;
 use crate::live::{Ending, Step};
 use crate::walked::{Present, Seen};
-use crate::{CargoGeneratedOpens, Refusal};
 use fastgate_answer::{Kind, LastLink};
 use fastgate_observe::Question;
 use fastgate_tree::{Ask, FileSystemKind};
@@ -16,7 +16,6 @@ impl Walker<'_, '_> {
         path: &Path,
         magic: u64,
         flags: u64,
-        generated: &[CargoGeneratedOpens],
     ) -> Result<(), Refusal> {
         let unanswerable = || Refusal::Unanswered {
             order: question.order,
@@ -47,7 +46,7 @@ impl Walker<'_, '_> {
         }
         self.steps_for(
             &trail,
-            cargo::directory_metadata(question, &trail, generated),
+            cargo::directory_metadata(question, &trail, self.generated),
         )?;
         let seen = Seen::Present(Present::new(*stamp, None).with_filesystem_kind(recorded));
         let label = self.collect.observe(spot, seen)?;

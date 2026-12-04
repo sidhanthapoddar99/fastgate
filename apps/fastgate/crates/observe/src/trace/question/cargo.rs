@@ -77,7 +77,7 @@ impl Bookkeeping {
         if self.paths.build_locks.project(call, &path, cargo) {
             return true;
         }
-        index.is_some_and(|index| self.effects[index].project(call, &path, cargo))
+        index.is_some_and(|index| self.effects[index].project(call, &path, cargo, index < 2))
     }
 
     fn home_aliases(&mut self, call: &Question, path: &Path, exact: Option<usize>) {

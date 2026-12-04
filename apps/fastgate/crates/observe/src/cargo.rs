@@ -35,7 +35,7 @@ const LINKS: ResolveFlags = ResolveFlags::NO_SYMLINKS.union(ResolveFlags::NO_MAG
 const PATH: OFlags = OFlags::PATH.union(OFlags::CLOEXEC);
 
 /// The recorded Cargo home's directory identity, kind, permissions and owner.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct CargoHomeIdentity {
     pub device: u64,
     pub inode: u64,
@@ -58,7 +58,7 @@ impl From<Stat> for CargoHomeIdentity {
 }
 
 /// Evidence for the exact Cargo home as one ancestor of a recorded input path.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct CargoHomeWitness {
     path: PathBuf,
     identity: CargoHomeIdentity,

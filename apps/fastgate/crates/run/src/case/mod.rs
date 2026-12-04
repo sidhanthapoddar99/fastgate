@@ -87,6 +87,9 @@ pub struct CaseResult {
     /// target's history already holds, never a test case of its own.
     #[serde(skip)]
     pub whole: bool,
+    /// The caller validated this case's recorded pass for the current recipe.
+    #[serde(skip)]
+    pub reused: bool,
 }
 
 impl CaseResult {
@@ -150,6 +153,7 @@ impl CaseResult {
             retries: None,
             retry_count_unknown: false,
             whole: false,
+            reused: false,
         }
     }
 }

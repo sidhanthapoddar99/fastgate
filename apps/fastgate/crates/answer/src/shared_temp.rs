@@ -1,7 +1,7 @@
 //! Identity and search permission of the two shared host temp directories.
 
 use crate::{Refused, Root, Stamp};
-use fastgate_tree::{Ask, StableDirectory};
+use fastgate_tree::{Answer, Ask, StableDirectory};
 use rustix::fs::{Access, AtFlags, accessat};
 use rustix::io::Errno;
 use std::path::Path;
@@ -83,6 +83,44 @@ pub fn same_shared_temp(left: &Stamp, right: &Stamp) -> bool {
     left.same_stable_directory(right)
 }
 
+/// The exact persistent ancestors of a queue lease's temporary directory.
+pub fn lease_ancestor_path(path: &Path) -> bool {
+    let path = path.as_os_str().as_encoded_bytes();
+    matches!(path, b"/" | b"/tmp")
+        || path.starts_with(b"/tmp/.fastgate-")
+            && path == format!("/tmp/.fastgate-{}", rustix::process::geteuid().as_raw()).as_bytes()
+}
+
+/// A stable observation of an exact lease ancestor. Secret paths and aliases are refused by
+/// the pinned-root reader. Birth time detects replacement within the two reads, not in keys.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LeaseAncestor(Identity);
+
+impl LeaseAncestor {
+    pub fn read(path: &Path, expected: Option<Stamp>) -> Result<Self, Refused> {
+        if !lease_ancestor_path(path) {
+            return Err(Refused::NotALabel);
+        }
+        Self::pin(path, expected)
+    }
+
+    fn pin(path: &Path, expected: Option<Stamp>) -> Result<Self, Refused> {
+        let root = Root::pin(path)?;
+        let live = root.stamp();
+        if expected
+            .as_ref()
+            .is_some_and(|first| !same_shared_temp(first, live))
+        {
+            return Err(Refused::Changed);
+        }
+        Ok(Self(Identity::of(live)?))
+    }
+
+    pub fn answer(&self) -> Answer {
+        self.0.lease_ancestor()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -112,6 +150,91 @@ mod tests {
             );
         }
     }
+
+    #[test]
+    fn lease_ancestor_stat_rejects_noncanonical_and_ephemeral_names() {
+        let private = format!("/tmp/.fastgate-{}", rustix::process::geteuid().as_raw());
+        for path in ["/", "/tmp", &private] {
+            assert!(lease_ancestor_path(Path::new(path)));
+        }
+        for path in [
+            "/dev/shm",
+            "/tmp/",
+            "/tmp//.fastgate-0",
+            "/tmp/.fastgate-0/run-anything",
+            "/tmp/.fastgate-0/..",
+        ] {
+            assert_eq!(
+                LeaseAncestor::read(Path::new(path), None),
+                Err(Refused::NotALabel)
+            );
+        }
+    }
+
+    #[test]
+    fn lease_ancestor_stat_survives_contents_but_detects_mode_and_inode_changes() {
+        use std::fs::{self, Permissions};
+        use std::os::unix::fs::PermissionsExt;
+
+        let fixture = tempfile::tempdir().unwrap();
+        let path = fixture.path().canonicalize().unwrap().join("ancestor");
+        fs::create_dir(&path).unwrap();
+        fs::set_permissions(&path, Permissions::from_mode(0o700)).unwrap();
+        let first = LeaseAncestor::pin(&path, None).unwrap();
+        let stamp = *Root::pin(&path).unwrap().stamp();
+        fs::create_dir(path.join("other-lease")).unwrap();
+        assert_eq!(LeaseAncestor::pin(&path, Some(stamp)), Ok(first));
+
+        fs::set_permissions(&path, Permissions::from_mode(0o750)).unwrap();
+        let chmod = LeaseAncestor::pin(&path, None).unwrap();
+        assert_ne!(chmod.answer(), first.answer());
+        assert_eq!(
+            LeaseAncestor::pin(&path, Some(stamp)),
+            Err(Refused::Changed)
+        );
+
+        fs::rename(&path, path.with_extension("old")).unwrap();
+        fs::create_dir(&path).unwrap();
+        fs::set_permissions(&path, Permissions::from_mode(0o750)).unwrap();
+        let renamed = LeaseAncestor::pin(&path, None).unwrap();
+        assert_ne!(renamed.answer(), chmod.answer());
+    }
+
+    #[test]
+    fn lease_ancestor_stat_binds_owner_and_group_but_not_birth_in_the_answer() {
+        let root = Root::pin(Path::new("/")).unwrap();
+        let first = Identity::of(root.stamp()).unwrap();
+        for changed in [
+            Identity {
+                directory: StableDirectory {
+                    meta: fastgate_tree::Meta {
+                        uid: first.directory.meta.uid ^ 1,
+                        ..first.directory.meta
+                    },
+                    ..first.directory
+                },
+                ..first
+            },
+            Identity {
+                directory: StableDirectory {
+                    meta: fastgate_tree::Meta {
+                        gid: first.directory.meta.gid ^ 1,
+                        ..first.directory.meta
+                    },
+                    ..first.directory
+                },
+                ..first
+            },
+        ] {
+            assert_ne!(first.lease_ancestor(), changed.lease_ancestor());
+        }
+        let other_birth = Identity {
+            birth: first.birth ^ 1,
+            ..first
+        };
+        assert_ne!(first, other_birth);
+        assert_eq!(first.lease_ancestor(), other_birth.lease_ancestor());
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -130,5 +253,14 @@ impl Identity {
                 .stable_directory()
                 .ok_or_else(|| Refused::Kind(stamp.kind()))?,
         })
+    }
+
+    fn lease_ancestor(self) -> Answer {
+        Answer::LeaseAncestor(Box::new(fastgate_tree::LeaseAncestor {
+            meta: self.directory.meta,
+            device: self.directory.device,
+            inode: self.directory.inode,
+            mount: self.mount,
+        }))
     }
 }

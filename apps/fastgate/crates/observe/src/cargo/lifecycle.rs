@@ -1,7 +1,7 @@
 //! The observed lifetime of an exact Cargo-home bookkeeping file.
 
 use super::{ObservedCall, diagnostic};
-use crate::{Act, Kernel, Question};
+use crate::{Act, Base, Kernel, Question};
 use std::path::{Path, PathBuf};
 
 pub(crate) struct Effect {
@@ -37,7 +37,27 @@ impl Effect {
         });
     }
 
-    pub(crate) fn project(&mut self, call: &Question, path: &Path, cargo: bool) -> bool {
+    pub(crate) fn project(
+        &mut self,
+        call: &Question,
+        path: &Path,
+        cargo: bool,
+        package_lock: bool,
+    ) -> bool {
+        if call.call == "flock" {
+            let supported = cargo
+                && package_lock
+                && self.regular
+                && self.interference.is_none()
+                && call.outcome.is_ok()
+                && matches!(call.base, Base::Descriptor(_))
+                && call.path.as_os_str().is_empty();
+            if !cargo {
+                self.interfere(call, path, "a call outside the verified Cargo lineage");
+            }
+            self.projected |= supported;
+            return supported;
+        }
         let seen = ObservedCall::of(call);
         if call.outcome.is_ok() && (call.act == Act::Change || creates(call)) {
             self.last_mutation = Some(seen.clone());

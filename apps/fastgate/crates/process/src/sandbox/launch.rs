@@ -19,7 +19,7 @@ use crate::{deadline::MonotonicDeadline, process::capture::OutputPipes};
 use control::Control;
 use entry::{DISPATCH, EXECUTE, READY, Setup, TraceSink};
 use environment::{Environment, Variables};
-pub use environment::{explicit_prefix, reserved_environment_name};
+pub use environment::{explicit_prefix, explicit_recorded_prefix, reserved_environment_name};
 use inherited::Inherited;
 use payload_io::PayloadPipes;
 use rustix::net::{RecvAncillaryBuffer, RecvAncillaryMessage, RecvFlags, ReturnFlags, recvmsg};

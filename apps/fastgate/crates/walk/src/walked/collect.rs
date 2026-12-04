@@ -1,9 +1,11 @@
 //! Collects observations by portable label before the shape assigns their indices.
 
-use super::{Seen, Walked};
+use super::{ScratchOutputs, Seen, Walked};
 use crate::live::{Live, Spot};
 use crate::{Certified, Refusal, Roots};
-use fastgate_answer::{HostPseudo, Moment, Stamp, same_shared_temp, shared_temp_path};
+use fastgate_answer::{
+    DirectoryAnchor, HostPseudo, Moment, Stamp, same_shared_temp, shared_temp_path,
+};
 use fastgate_tree::{Ask, Label, Lane, Root, ShapeBuilder};
 use std::collections::{BTreeMap, BTreeSet};
 use std::os::unix::ffi::OsStrExt;
@@ -13,7 +15,40 @@ struct Observed {
     seen: Seen,
     anchor: usize,
     moved: Option<PathBuf>,
-    shared_temp_changed: bool,
+    directory_changed: Option<DirectoryChange>,
+}
+
+struct DirectoryChange {
+    path: PathBuf,
+    shared_temp: bool,
+    lease_ancestor: bool,
+    anchor: bool,
+}
+
+impl DirectoryChange {
+    fn of(
+        path: &Path,
+        first: &Stamp,
+        next: &Stamp,
+        shared_temp: bool,
+        lease_ancestor: bool,
+        anchor: bool,
+    ) -> Option<Self> {
+        let stable_shared = (shared_temp || lease_ancestor) && same_shared_temp(first, next);
+        let anchor = anchor && DirectoryAnchor::same(first, next);
+        (stable_shared || anchor).then(|| Self {
+            path: path.to_owned(),
+            shared_temp: stable_shared && shared_temp,
+            lease_ancestor: stable_shared && lease_ancestor,
+            anchor,
+        })
+    }
+
+    fn restrict(&mut self, next: Self) {
+        self.shared_temp &= next.shared_temp;
+        self.lease_ancestor &= next.lease_ancestor;
+        self.anchor &= next.anchor;
+    }
 }
 
 pub(crate) struct Collect<'r> {
@@ -27,6 +62,9 @@ pub(crate) struct Collect<'r> {
     uncredited_scratch: BTreeSet<PathBuf>,
     generated: BTreeMap<PathBuf, Stamp>,
     checkout_bound: bool,
+    lease_ancestors: BTreeSet<PathBuf>,
+    directory_anchors: BTreeSet<PathBuf>,
+    stable_scratch_outputs: Option<Box<ScratchOutputs>>,
 }
 
 impl<'r> Collect<'r> {
@@ -42,7 +80,26 @@ impl<'r> Collect<'r> {
             uncredited_scratch: BTreeSet::new(),
             generated: BTreeMap::new(),
             checkout_bound: false,
+            lease_ancestors: BTreeSet::new(),
+            directory_anchors: BTreeSet::new(),
+            stable_scratch_outputs: None,
         }
+    }
+
+    pub fn lease_ancestor(&mut self, path: &Path) {
+        self.lease_ancestors.insert(path.to_owned());
+    }
+
+    pub fn directory_anchor(&mut self, path: &Path) {
+        self.directory_anchors.insert(path.to_owned());
+    }
+
+    pub fn is_directory_anchor(&self, path: &Path) -> bool {
+        self.directory_anchors.contains(path)
+    }
+
+    pub fn stable_scratch_outputs(&mut self, outputs: Option<ScratchOutputs>) {
+        self.stable_scratch_outputs = outputs.map(Box::new);
     }
 
     pub fn roots(&self) -> &Roots {
@@ -68,14 +125,26 @@ impl<'r> Collect<'r> {
 
     fn hold(&mut self, label: Label, spot: &Spot, seen: Seen) -> Result<Label, Refusal> {
         if let Some(held) = self.seen.get_mut(&label) {
-            if label.root() == &Root::Host
-                && shared_temp_path(&spot.path)
+            let shared_temp = label.root() == &Root::Host && shared_temp_path(&spot.path);
+            let lease_ancestor = self.lease_ancestors.contains(&spot.path);
+            let anchor = self.directory_anchors.contains(&spot.path);
+            if (shared_temp || lease_ancestor || anchor)
                 && let (Seen::Present(first), Seen::Present(next)) = (&held.seen, &seen)
                 && first.stamp() != next.stamp()
-                && same_shared_temp(first.stamp(), next.stamp())
+                && let Some(change) = DirectoryChange::of(
+                    &spot.path,
+                    first.stamp(),
+                    next.stamp(),
+                    shared_temp,
+                    lease_ancestor,
+                    anchor,
+                )
             {
-                // The final union of questions decides whether this partial stamp is enough.
-                held.shared_temp_changed = true;
+                if let Some(previous) = &mut held.directory_changed {
+                    previous.restrict(change);
+                } else {
+                    held.directory_changed = Some(change);
+                }
             } else if combine(&mut held.seen, seen).is_none() {
                 held.moved = Some(spot.path.clone());
             }
@@ -89,7 +158,7 @@ impl<'r> Collect<'r> {
                     seen,
                     anchor: spot.anchor,
                     moved: None,
-                    shared_temp_changed: false,
+                    directory_changed: None,
                 },
             );
         }
@@ -179,9 +248,19 @@ impl<'r> Collect<'r> {
             if let Some(path) = observed.moved {
                 return Err(Refusal::Moved { path });
             }
-            if observed.shared_temp_changed && shape.ask(id) != Ask::ENTER {
-                let path = Path::new("/").join(std::ffi::OsStr::from_bytes(&label.path()));
-                return Err(Refusal::Moved { path });
+            let ask = shape.ask(id);
+            if ask.contains(Ask::LEASE_ANCESTOR_STAT) && !ask.is_lease_ancestor_stat() {
+                return Err(Refusal::Unanswerable {
+                    label: label.to_string(),
+                    field: "lease ancestor metadata mixed with another question",
+                });
+            }
+            if let Some(change) = observed.directory_changed
+                && !(change.shared_temp && ask == Ask::ENTER
+                    || change.lease_ancestor && ask.is_lease_ancestor_stat()
+                    || change.anchor && ask.is_directory_anchor())
+            {
+                return Err(Refusal::Moved { path: change.path });
             }
             if let Some(reason) = live.reason(observed.anchor) {
                 lane = lane.weaken(reason)?;
@@ -210,6 +289,7 @@ impl<'r> Collect<'r> {
             uncredited_scratch: self.uncredited_scratch.into_iter().collect(),
             generated: self.generated,
             walk_entry,
+            stable_scratch_outputs: self.stable_scratch_outputs,
         })
     }
 }

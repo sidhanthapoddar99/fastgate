@@ -6,8 +6,8 @@ mod devices;
 use access::AccessProof;
 use devices::{access_queries, character_device, special, terminal_device, verify_device};
 use fastgate_answer::{
-    Coarse, HostPseudo, Kind, Memo, NoLease, Refused, Root, SharedTemp, Stamp, host_pseudo,
-    shared_temp_traversal,
+    Coarse, DirectoryAnchor, HostPseudo, Kind, LeaseAncestor, Memo, NoLease, Refused, Root,
+    SharedTemp, Stamp, host_pseudo, shared_temp_traversal,
 };
 use fastgate_tree::{
     AccessAnswers, Answer, Ask, Digest, FileSystemKind, Kind as TreeKind, Listing, Meta, Name,
@@ -62,6 +62,7 @@ enum Presence {
     Denied(Errno),
     HostPseudo(HostPseudo),
     SharedTemp(SharedTemp),
+    LeaseAncestor(LeaseAncestor),
 }
 
 impl Presence {
@@ -101,6 +102,8 @@ pub(in crate::batch) struct Observation {
 
 #[derive(Debug, Default)]
 struct Details {
+    traversal: Option<Box<Observation>>,
+    anchor: Option<DirectoryAnchor>,
     file: Option<Result<FileData, Failure>>,
     exec: Option<Result<u16, Failure>>,
     link: Option<Vec<u8>>,
@@ -152,19 +155,20 @@ impl Observation {
         stat: Stat,
         read: ReadContext<'_>,
     ) -> Result<Self, Failure> {
-        if let Some(anchor) = shared_temp_traversal(root.path(), path, ask) {
-            let stamp = stat?;
-            return Ok(Self {
-                presence: Presence::SharedTemp(SharedTemp::read(anchor, Some(stamp))?),
-                mount_strict: root.file_system().operational_reason().is_none(),
-                details: Details::default(),
-            });
-        }
-        let presence = Presence::collect(stat, ask)?;
+        let presence = if ask.contains(Ask::LEASE_ANCESTOR_STAT) {
+            Presence::LeaseAncestor(lease_ancestor(root, path, ask, stat)?)
+        } else if let Some(anchor) = shared_temp_traversal(root.path(), path, ask) {
+            Presence::SharedTemp(SharedTemp::read(anchor, Some(stat?))?)
+        } else {
+            Presence::collect(stat, ask)?
+        };
         let mut details = match presence {
             Presence::Present(stamp) => Details::read(root, path, ask, &stamp, read)?,
             _ => Details::default(),
         };
+        if ask.contains(Ask::DIRECTORY_ANCHOR) {
+            details.anchor = Some(root.directory_anchor(path, &stat?, ask.contains(Ask::ENTER))?);
+        }
         if let Presence::Present(stamp) = presence {
             details.access.check(root, path, ask, &stamp);
             details.access_queries = access_queries(root, path, ask, &stamp)?;
@@ -183,6 +187,23 @@ impl Observation {
             mount_strict: false,
             details: Details::default(),
         })
+    }
+
+    pub fn keep_plain_enter(&mut self, root: &Root, path: &Path, stat: Stat, sampled: Coarse) {
+        if matches!(self.presence, Presence::LeaseAncestor(_)) || self.details.anchor.is_some() {
+            self.details.traversal = Self::read_with_memo(
+                root,
+                path,
+                Ask::ENTER,
+                stat,
+                ReadContext {
+                    sampled,
+                    memo: &Memo::new(),
+                },
+            )
+            .ok()
+            .map(Box::new);
+        }
     }
 
     pub fn confirm_host(&self, path: &Path, ask: Ask) -> Result<(), Failure> {
@@ -204,6 +225,23 @@ impl Observation {
         ask: Ask,
         stat: Stat,
     ) -> Result<(), Failure> {
+        if let Some(first) = self.details.anchor
+            && root.directory_anchor(path, &stat?, ask.contains(Ask::ENTER))? != first
+        {
+            return Err(Failure::Moved);
+        }
+        if let Presence::LeaseAncestor(first) = self.presence {
+            if lease_ancestor(root, path, ask, stat)? != first {
+                return Err(Failure::Moved);
+            }
+            self.confirm_plain_enter(root, path, stat);
+            return Ok(());
+        }
+        if ask.is_directory_anchor() {
+            self.details.access.check(root, path, ask, &stat?);
+            self.confirm_plain_enter(root, path, stat);
+            return Ok(());
+        }
         if let Presence::SharedTemp(first) = self.presence {
             let anchor = shared_temp_traversal(root.path(), path, ask).ok_or(Failure::Moved)?;
             let current = SharedTemp::read(anchor, Some(stat?))?;
@@ -235,7 +273,26 @@ impl Observation {
         Ok(())
     }
 
+    fn confirm_plain_enter(&mut self, root: &Root, path: &Path, stat: Stat) {
+        if self
+            .details
+            .traversal
+            .as_mut()
+            .is_some_and(|traversal| traversal.confirm(root, path, Ask::ENTER, stat).is_err())
+        {
+            self.details.traversal = None;
+        }
+    }
+
     pub fn answer(&self, ask: Ask) -> Result<Answer, Failure> {
+        if ask == Ask::ENTER && self.details.anchor.is_some() {
+            return self
+                .details
+                .traversal
+                .as_ref()
+                .ok_or(Failure::MissingDetail)?
+                .answer(ask);
+        }
         match self.presence {
             Presence::Present(stamp) => self.details.answer(ask, &stamp),
             Presence::StableDirectory(stamp) if ask.stable_directory_only() => {
@@ -251,6 +308,16 @@ impl Observation {
                 Ok(Answer::present(Object::new(TreeKind::Directory)))
             }
             Presence::SharedTemp(_) => Err(Failure::MissingDetail),
+            Presence::LeaseAncestor(identity) if ask.is_lease_ancestor_stat() => {
+                Ok(identity.answer())
+            }
+            Presence::LeaseAncestor(_) if ask == Ask::ENTER => self
+                .details
+                .traversal
+                .as_ref()
+                .ok_or(Failure::MissingDetail)?
+                .answer(ask),
+            Presence::LeaseAncestor(_) => Err(Failure::MissingDetail),
         }
     }
 
@@ -259,10 +326,35 @@ impl Observation {
     }
 
     pub fn no_lease(&self, ask: Ask) -> bool {
-        matches!(self.presence, Presence::SharedTemp(_))
+        (ask.contains(Ask::DIRECTORY_ANCHOR) && self.details.anchor.is_some())
+            || matches!(self.presence, Presence::SharedTemp(_))
+            || matches!(self.presence, Presence::LeaseAncestor(_))
+                && (ask.is_lease_ancestor_stat()
+                    || self
+                        .details
+                        .traversal
+                        .as_ref()
+                        .is_some_and(|obs| obs.no_lease(ask)))
             || ask.stable_directory_only()
             || wants_metadata(ask)
                 && matches!(&self.details.file, Some(Ok(file)) if file.lease_reason.is_some())
+    }
+}
+
+fn lease_ancestor(
+    root: &Root,
+    path: &Path,
+    ask: Ask,
+    stat: Stat,
+) -> Result<LeaseAncestor, Failure> {
+    if !ask.is_lease_ancestor_stat() {
+        return Err(Failure::MissingDetail);
+    }
+    let stamp = stat?;
+    if path.as_os_str().is_empty() {
+        Ok(LeaseAncestor::read(root.path(), Some(stamp))?)
+    } else {
+        Ok(LeaseAncestor::read(&root.path().join(path), Some(stamp))?)
     }
 }
 
@@ -283,7 +375,10 @@ impl Details {
         stamp: &Stamp,
         read: ReadContext<'_>,
     ) -> Result<Self, Failure> {
-        if !character_device(ask, stamp) && !stamp.settled(read.sampled) {
+        if !ask.is_directory_anchor()
+            && !character_device(ask, stamp)
+            && !stamp.settled(read.sampled)
+        {
             return Err(Refused::Unsettled.into());
         }
         let mut details = Self::default();
@@ -363,6 +458,9 @@ impl Details {
     fn answer(&self, ask: Ask, stamp: &Stamp) -> Result<Answer, Failure> {
         self.access.require(ask, stamp.kind())?;
         let mut object = Object::new(kind(stamp.kind()));
+        if ask.contains(Ask::DIRECTORY_ANCHOR) {
+            object.anchor = Some(self.anchor.ok_or(Failure::MissingDetail)?.identity);
+        }
         for mode in ask.accesses() {
             let result = self
                 .access_queries

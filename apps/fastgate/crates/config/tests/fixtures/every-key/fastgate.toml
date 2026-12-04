@@ -81,6 +81,11 @@ runner = "command"
 command = ["./ctl", "test", "web-browser"]
 selection = "opt-in"
 
+[target.web-files]
+runner = "command"
+per-file = { files = ["apps/web/**/*.test.ts"], command = ["bun", "test", "{file}"] }
+selection = "opt-in"
+
 [target.gateway-crates]
 runner = "rust"
 manifest = "apps/agent-gateway/Cargo.toml"

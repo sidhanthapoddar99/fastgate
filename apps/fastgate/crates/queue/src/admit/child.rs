@@ -38,6 +38,24 @@ impl Queue {
         self.route_nested(worker)
     }
 
+    /// A standalone caller can check saved results without opening an admission lock.
+    pub fn read_only_outer(&self) -> Result<bool> {
+        if self.enclosing()?.is_some() {
+            return Ok(false);
+        }
+        let own = crate::machine::cgroup::own()?;
+        if !own
+            .ancestors()
+            .any(|dir| crate::scope::Slice::from_dir(dir).is_some())
+        {
+            return Ok(true);
+        }
+        if Store::uses_private_fixture() {
+            return Ok(nearest(&self.store.scan()?, &own)?.is_none());
+        }
+        Ok(false)
+    }
+
     /// Give the gate worker's test coordinator access to its own already charged budget.
     pub fn gate_jobs(&mut self, lease: &crate::Lease) -> Result<()> {
         let registration = lease.record().ticket.registration();

@@ -1,7 +1,7 @@
 //! The strict decoder: each malformation and each limit is an error, never a smaller shape.
 
-use crate::common::{Bytes, flat, root_record};
-use fastgate_tree::{Digest, Error, Shape};
+use crate::common::{Bytes, checkout, flat, root_record};
+use fastgate_tree::{Ask, Digest, Error, Shape};
 use std::collections::HashMap;
 
 const READ: u8 = 1 << 2;
@@ -20,6 +20,12 @@ fn decode(root: Vec<u8>, nodes: Vec<Vec<u8>>) -> fastgate_tree::Result<Shape> {
 fn with_node(node: Vec<u8>) -> fastgate_tree::Result<Shape> {
     let root = root_record(&[(b"checkout", ENTER, Some(Digest::of(&node)))]);
     decode(root, vec![node])
+}
+
+fn node_with_ask(ask: &[u8]) -> Vec<u8> {
+    let mut node = Bytes::new(b"shape");
+    node.u32(1).field(b"a").field(ask).field(&[]);
+    node.0
 }
 
 #[test]
@@ -78,10 +84,54 @@ fn unknown_tags_and_noncanonical_asks_are_refused() {
     let mut bad_ask = Bytes::new(b"shape");
     bad_ask.u32(1).field(b"a").field(&[1, 0]).field(&[]);
     assert_eq!(with_node(bad_ask.0), Err(Error::BadField("ask")));
+    assert_eq!(
+        with_node(node_with_ask(&[0, 0, 0x10])),
+        Err(Error::BadAsk(0x10_0000))
+    );
+    assert_eq!(
+        with_node(node_with_ask(&[1, 0, 1])),
+        Err(Error::BadAsk(0x1_0001))
+    );
     assert_eq!(with_node(flat(&[(b"a", 0, None)])), Err(Error::BadAsk(0)));
     let mut root = Bytes::new(b"shape-root");
     root.u32(2).u32(0);
     assert_eq!(decode(root.0, vec![]), Err(Error::BadField("format")));
+}
+
+#[test]
+fn special_questions_keep_distinct_canonical_bytes() {
+    for (bytes, ask) in [
+        (&[0x80][..], Ask::FILESYSTEM_KIND),
+        (&[0, 0x80][..], Ask::DIRECTORY_ANCHOR),
+        (
+            &[0, 0x80, 1][..],
+            Ask::DIRECTORY_ANCHOR | Ask::LEASE_ANCESTOR_STAT,
+        ),
+        (&[0, 0, 2][..], Ask::CONTROLLING_TERMINAL_DEVICE),
+        (&[0, 0, 4][..], Ask::STABLE_DIRECTORY),
+    ] {
+        let node = node_with_ask(bytes);
+        let shape = with_node(node.clone()).unwrap();
+        assert_eq!(shape.ask(shape.find(&checkout("a")).unwrap()), ask);
+        assert!(shape.encode().contains(&(Digest::of(&node), node)));
+    }
+    let child = flat(&[(b"leaf", READ, None)]);
+    let mut parent = Bytes::new(b"shape");
+    parent
+        .u32(1)
+        .field(b"a")
+        .field(&[ENTER, 0, 8])
+        .field(&Digest::of(&child).0);
+    let shape = with_node_chain(vec![child, parent.0.clone()]).unwrap();
+    assert_eq!(
+        shape.ask(shape.find(&checkout("a")).unwrap()),
+        Ask::ENTER | Ask::HOST_PSEUDO_PARENT
+    );
+    assert!(shape.encode().contains(&(parent.digest(), parent.0)));
+
+    for bytes in [&[0x80, 0][..], &[0, 0x80, 0][..], &[0, 0, 1, 0][..]] {
+        assert_eq!(with_node(node_with_ask(bytes)), Err(Error::BadField("ask")));
+    }
 }
 
 #[test]

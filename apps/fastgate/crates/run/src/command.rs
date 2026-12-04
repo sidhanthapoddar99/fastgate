@@ -3,6 +3,7 @@
 //! status is judged beside them, never as a case of its own.
 
 pub mod gradle;
+pub mod per_file;
 
 use crate::case::output::Output;
 use crate::case::{CaseId, CaseResult, Reported};
@@ -12,7 +13,7 @@ use crate::contract::{
 };
 use crate::folder::Producer;
 use crate::junit;
-use crate::process::Ended;
+use crate::process::{Ended, Launcher};
 use fastgate_config::RunKind;
 use fastgate_diag::{Diagnostic, codes::run as code};
 
@@ -37,9 +38,7 @@ impl<'a> CommandRunner<'a> {
                 argv,
                 junit: *junit,
             }),
-            RunKind::Nextest(_) | RunKind::CargoTest(_) | RunKind::Go(_) | RunKind::Parts(_) => {
-                None
-            }
+            _ => None,
         }
     }
 
@@ -99,6 +98,7 @@ impl Runner for CommandRunner<'_> {
             faults: Vec::new(),
             tool: ToolObservation::NotApplicable,
             prior_attempts: Vec::new(),
+            rust_cases: None,
             warnings: Vec::new(),
         }
     }
@@ -114,6 +114,7 @@ impl CommandRunner<'_> {
         // A fresh path in the target's own folder: no other run reads or writes it, and fastgate
         // never removes a file it did not name.
         let producer = Producer::create(ctx.scratch, ctx.launcher)?;
+        let traced_report = producer.trace_report(ctx.scratch, REPORT);
         let path = producer.folder.path().join(REPORT);
         let shown = path.to_string_lossy().into_owned();
         let argv: Vec<String> = argv
@@ -124,24 +125,13 @@ impl CommandRunner<'_> {
         let ended = ctx
             .launcher
             .run(&argv, &env, ctx.target_cap(), &mut |_| true)?;
-        let frozen = ctx.launcher.freeze();
-        let kept = frozen.map_err(|d| d.cause).and_then(|_| {
-            junit::read_copy(
-                &producer.folder,
-                REPORT,
-                ctx.folder,
-                "report.json",
-                junit::CaseNames::NumberDuplicates,
-                &|xml| ctx.launcher.redact(xml),
-            )
-        });
-        let report = match kept {
-            Ok(Some(rows)) => Report::Read(rows),
-            Ok(None) => Report::Missing,
-            Err(why) => {
-                Report::Unreadable(format!("the report {shown} is not a JUnit report: {why}"))
-            }
-        };
+        let report = read_report(
+            &producer,
+            ctx.folder,
+            ctx.launcher,
+            &shown,
+            traced_report.as_deref(),
+        );
         for c in report.rows().unwrap_or_default() {
             // A command's report is the only place its failures are told, so each goes to the
             // log the failure view points at.
@@ -162,32 +152,74 @@ impl CommandRunner<'_> {
     }
 }
 
+fn read_report(
+    producer: &Producer,
+    folder: &crate::folder::Folder,
+    launcher: &Launcher,
+    shown: &str,
+    traced_path: Option<&std::path::Path>,
+) -> Report {
+    let frozen = launcher.freeze();
+    let retired = matches!(&frozen, Ok(crate::process::Retire::Clean));
+    let kept = frozen.map_err(|d| d.cause).and_then(|_| {
+        junit::read_copy(
+            &producer.folder,
+            REPORT,
+            folder,
+            "report.json",
+            junit::CaseNames::NumberDuplicates,
+            &|xml| launcher.redact(xml),
+        )
+    });
+    match kept {
+        Ok(Some(rows)) => {
+            if retired && let Some(path) = traced_path {
+                launcher.verified_report(path);
+            }
+            Report::Read(rows)
+        }
+        Ok(None) => Report::Missing,
+        Err(why) => Report::Unreadable(format!("the report {shown} is not a JUnit report: {why}")),
+    }
+}
+
 fn run_whole(
     ctx: &RunCtx<'_>,
     argv: &[String],
     sink: &mut dyn ResultSink,
 ) -> fastgate_diag::Result<RunEnd> {
+    let ended = capture_whole(ctx.launcher, ctx.target, argv, ctx.case_cap())?;
+    for row in ended.report.rows().unwrap_or_default() {
+        sink.case(row.clone());
+    }
+    Ok(ended)
+}
+
+fn capture_whole(
+    launcher: &Launcher,
+    id: &str,
+    argv: &[String],
+    cap: Option<std::time::Duration>,
+) -> fastgate_diag::Result<RunEnd> {
     const STREAM_LIMIT: usize = 128 * 1024;
     let mut stdout = Output::<STREAM_LIMIT>::default();
     let mut stderr = Output::<STREAM_LIMIT>::default();
-    let ended = ctx.launcher.run_capturing(
+    let ended = launcher.run_capturing(
         argv,
-        ctx.case_cap(),
-        &mut |line| stdout.push(&ctx.launcher.redact(line)),
-        &mut |line| stderr.push(&ctx.launcher.redact(line)),
+        cap,
+        &mut |line| stdout.push(&launcher.redact(line)),
+        &mut |line| stderr.push(&launcher.redact(line)),
     )?;
-    let mut end = whole_end(ctx.target, &ended);
+    let mut end = whole_end(id, &ended);
     if let Report::Read(rows) = &mut end.report
         && let Some(row) = rows.first_mut()
+        && row.reported != Reported::Passed
     {
-        if row.reported != Reported::Passed {
-            let (out, out_dropped) = stdout.finish();
-            let (err, err_dropped) = stderr.finish();
-            row.output = out;
-            row.output.push_str(&err);
-            row.output_bytes_dropped = out_dropped.saturating_add(err_dropped);
-        }
-        sink.case(row.clone());
+        let (out, out_dropped) = stdout.finish();
+        let (err, err_dropped) = stderr.finish();
+        row.output = out;
+        row.output.push_str(&err);
+        row.output_bytes_dropped = out_dropped.saturating_add(err_dropped);
     }
     Ok(end)
 }

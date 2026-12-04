@@ -72,7 +72,10 @@ pub fn dispatch() -> Option<ExitCode> {
     let mut args = std::env::args_os().skip(1);
     let role = args.next()?;
     if role == environment::EXPLICIT {
-        return Some(environment::enter(args));
+        return Some(environment::enter(args, true));
+    }
+    if role == environment::EXPLICIT_RECORDED {
+        return Some(environment::enter(args, false));
     }
     if [
         super::writes::PREPARE,

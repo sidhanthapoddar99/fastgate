@@ -11,16 +11,37 @@ pub struct Observations {
     pub targets: BTreeMap<String, Option<Vec<String>>>,
     pub audit: bool,
     pub result_cache: bool,
+    /// A complete question log for the tree cache, instead of ordinary input stamps.
+    pub narrow: bool,
+    /// The Fastgate home authorized to hold persistent recorded test scratch.
+    pub stable_temp_home: Option<std::path::PathBuf>,
 }
 
 pub(super) struct Watched {
     pub recorder: Recorder,
     pub environment: Option<BTreeMap<String, String>>,
+    pub narrow: bool,
 }
 
 pub(super) fn target(
     req: &Request<'_>,
     t: &target::In<'_>,
+) -> fastgate_diag::Result<Option<Watched>> {
+    observe(req, t, None)
+}
+
+pub(super) fn file(
+    req: &Request<'_>,
+    t: &target::In<'_>,
+    file: &str,
+) -> fastgate_diag::Result<Option<Watched>> {
+    observe(req, t, Some(crate::command::per_file::lane(file)))
+}
+
+fn observe(
+    req: &Request<'_>,
+    t: &target::In<'_>,
+    file_lane: Option<String>,
 ) -> fastgate_diag::Result<Option<Watched>> {
     let Some(plan) = req.observation else {
         return Ok(None);
@@ -28,6 +49,7 @@ pub(super) fn target(
     let (target, lane) = t
         .part
         .map_or((t.name, "whole"), |part| (part.parent, t.name));
+    let lane = file_lane.unwrap_or_else(|| lane.to_owned());
     let Some(allowed) = plan
         .targets
         .get(t.name)
@@ -44,17 +66,22 @@ pub(super) fn target(
             RunIdentity {
                 run_id: req.run_id.to_owned(),
                 target: target.to_owned(),
-                lane: lane.to_owned(),
+                lane,
             },
         );
-        recorder.ordinary();
-        recorder.scratch(req.scratch.path().to_owned());
-        if let Some(cwd) = &t.run.cwd {
-            recorder.working_dir(cwd.clone());
+        if plan.narrow {
+            configure_narrow(&mut recorder, req, t);
+        } else {
+            recorder.ordinary();
+            recorder.scratch(req.scratch.path().to_owned());
+            if let Some(cwd) = &t.run.cwd {
+                recorder.working_dir(cwd.clone());
+            }
         }
         return Ok(Some(Watched {
             recorder,
             environment: None,
+            narrow: plan.narrow,
         }));
     }
     let environment = allowed
@@ -66,7 +93,7 @@ pub(super) fn target(
     let identity = RunIdentity {
         run_id: req.run_id.to_owned(),
         target: target.to_owned(),
-        lane: lane.to_owned(),
+        lane,
     };
     let mut recorder = Recorder::new(plan.policy.clone(), identity);
     recorder.scratch(req.scratch.path().to_owned());
@@ -108,7 +135,29 @@ pub(super) fn target(
     Ok(Some(Watched {
         recorder,
         environment,
+        narrow: false,
     }))
+}
+
+fn configure_narrow(recorder: &mut Recorder, req: &Request<'_>, t: &target::In<'_>) {
+    recorder.narrow();
+    let cwd = t.run.cwd.as_deref().unwrap_or(req.root);
+    match (cwd.canonicalize(), req.scratch.path().canonicalize()) {
+        (Ok(cwd), Ok(scratch)) => {
+            recorder.working_dir(cwd);
+            recorder.scratch(scratch);
+        }
+        _ => recorder.refuse(Unkeyable::UnboundPath),
+    }
+    let parent = t.part.and_then(|part| req.config.runs.get(part.parent));
+    for step in t
+        .run
+        .needs
+        .iter()
+        .chain(parent.into_iter().flat_map(|run| &run.needs))
+    {
+        recorder.refuse(Unkeyable::UnobservedStep(step.clone()));
+    }
 }
 
 /// The same exact environment used for a simple command and for its cache lookup. Returns none

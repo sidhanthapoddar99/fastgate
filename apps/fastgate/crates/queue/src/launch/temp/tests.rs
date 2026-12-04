@@ -21,6 +21,62 @@ fn registration() -> Registration {
 }
 
 #[test]
+fn exact_queue_tmpdir_can_be_claimed_once_and_rechecked_for_emptiness() {
+    let fixture = fixture();
+    let temp = TempRun::start(
+        fixture.path(),
+        registration(),
+        Owner::Slice(fixture.path().join("scope")),
+        budget(16 * MIB),
+    )
+    .expect("claim");
+    let tmpdir = temp.path.join(DATA);
+    let claim =
+        |path: &Path| read::fresh(&temp.path, &temp.directory, &temp.claim, path.as_os_str());
+    assert!(
+        claim(fixture.path()).is_err(),
+        "an override cannot be credited"
+    );
+    let foreign = tmpdir.join("foreign");
+    std::fs::write(&foreign, "").expect("pre-existing entry");
+    assert!(
+        claim(&tmpdir).is_err(),
+        "an occupied TMPDIR cannot be credited"
+    );
+    std::fs::remove_file(&foreign).expect("remove fixture entry");
+    let proof = claim(&tmpdir).expect("the exact empty TMPDIR");
+    assert_eq!(proof.path(), tmpdir);
+    proof.check_empty().expect("still empty");
+    assert!(
+        claim(&tmpdir).is_err(),
+        "a second recorder cannot share TMPDIR"
+    );
+    std::fs::write(&foreign, "").expect("late entry");
+    assert!(
+        proof.check_empty().is_err(),
+        "recheck refused the late entry"
+    );
+    temp.finish().expect("retire temp fixture");
+}
+
+#[test]
+fn a_replacement_tmpdir_cannot_use_the_original_queue_claim() {
+    let fixture = fixture();
+    let temp = TempRun::start(
+        fixture.path(),
+        registration(),
+        Owner::Slice(fixture.path().join("scope")),
+        budget(16 * MIB),
+    )
+    .expect("claim");
+    let tmpdir = temp.path.join(DATA);
+    std::fs::rename(&tmpdir, temp.path.join("original")).expect("retain old inode");
+    private_dir(&tmpdir).expect("replacement directory");
+    assert!(read::fresh(&temp.path, &temp.directory, &temp.claim, tmpdir.as_os_str()).is_err());
+    temp.finish().expect("retire temp fixture");
+}
+
+#[test]
 fn a_sweep_removes_only_claims_whose_tree_is_gone() {
     let fixture = fixture();
     let root = fixture.path();

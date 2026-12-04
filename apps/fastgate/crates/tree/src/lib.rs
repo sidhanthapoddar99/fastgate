@@ -33,8 +33,8 @@ mod pseudo;
 mod shape;
 
 pub use answer::{
-    AccessAnswers, Answer, Errno, FileSystemKind, Fold, HostFilesystem, Kind, Listing, Meta,
-    Object, Projection, RawEntry, RawMeta, StableDirectory, Time,
+    AccessAnswers, Answer, DirectoryIdentity, Errno, FileSystemKind, Fold, HostFilesystem, Kind,
+    LeaseAncestor, Listing, Meta, Object, Projection, RawEntry, RawMeta, StableDirectory, Time,
 };
 pub use ask::{AccessMode, Ask};
 pub use error::{Error, Result};

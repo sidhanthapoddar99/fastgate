@@ -3,7 +3,7 @@
 mod cache;
 pub(in crate::commands::run) use cache::lookup as ordinary_lookup;
 mod parallel;
-pub(in crate::commands::run) use cache::{any_eligible, ineligible};
+pub(in crate::commands::run) use cache::{any_eligible, ineligible, tree};
 mod reports;
 mod staging;
 
@@ -268,6 +268,8 @@ pub(super) fn dispatch(
     let handoff_waits = Mutex::default();
     let pending_timings = Mutex::default();
     let selection_memo = SelectionMemo::default();
+    let tree_store = tree::Resources::default();
+    let tree = tree::Session::new(&tree_store);
     let driver = Driver {
         recipe: Recipe::new(work.loaded, &queue.limits),
         ctx,
@@ -280,6 +282,7 @@ pub(super) fn dispatch(
         handoff_waits: &handoff_waits,
         timings: &pending_timings,
         selection_memo: &selection_memo,
+        tree: &tree,
     };
     let mut timings = Vec::new();
     let outcome = driver.run(selection, warnings);
@@ -343,11 +346,15 @@ pub(super) fn dispatch(
                 Delivery::PerPart(_) => unreachable!("the fallback was already handled"),
             })
         }
-    }?;
+    };
+    if let Err(why) = tree.publish() {
+        let diagnostic = Diagnostic::warning(&fastgate_diag::codes::home::PASS_NOT_STORED, why);
+        crate::frame::emit::write_diagnostic(&diagnostic);
+    }
     let waits = handoff_waits
         .into_inner()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    let settled = super::with_handoff_waits(ctx, settled, waits)?;
+    let settled = super::with_handoff_waits(ctx, settled?, waits)?;
     super::keep_timings(ctx, home, work, &settled, timings);
     Ok(Dispatch::Finished(Box::new(settled)))
 }
@@ -368,7 +375,7 @@ fn record_status(
     Ok(Outcome::supervised(printed))
 }
 
-struct Driver<'a, 'run> {
+struct Driver<'a, 'run, 'tree> {
     recipe: Recipe,
     ctx: &'a Ctx<'a>,
     home: &'a Home,
@@ -380,6 +387,7 @@ struct Driver<'a, 'run> {
     handoff_waits: &'a Mutex<BTreeMap<RunId, HandoffWait>>,
     timings: &'a Mutex<Vec<record::Pending>>,
     selection_memo: &'a SelectionMemo,
+    tree: &'a tree::Session<'tree>,
 }
 
 enum Delivery {
@@ -389,7 +397,7 @@ enum Delivery {
     PerPart(Vec<Diagnostic>),
 }
 
-impl Driver<'_, '_> {
+impl Driver<'_, '_, '_> {
     fn run(
         &self,
         selection: Selection<'_>,
@@ -460,6 +468,9 @@ impl Driver<'_, '_> {
             invocation: self.invocation.clone(),
             logs,
             record_result: false,
+            record_tree: false,
+            tree_sample: None,
+            files: None,
             cache_artifacts: false,
         };
         let mut cache = match plan {
@@ -473,6 +484,9 @@ impl Driver<'_, '_> {
             cache::Plan::Run(pending) => pending,
         };
         assignment.record_result = cache.traces();
+        assignment.record_tree = cache.records_tree();
+        assignment.tree_sample = cache.tree_sample();
+        assignment.files = cache.files();
         assignment.cache_artifacts = cache.collects_artifacts();
         let (mut request, draft) = self.draft(assignment, run, u32::MAX, warnings)?;
         fund_gate_worker(self.queue, self.work, &mut request)?;
@@ -494,11 +508,24 @@ impl Driver<'_, '_> {
                 Diagnostic::error(&code::CANCELLED, "the job was cancelled before launch").into(),
             );
         };
-        let mut outcome = self.retire(active)?.packet(self.ctx, target)?;
+        let leaf = self.retire(active)?;
+        self.cancel_tree_if_proved(&leaf);
+        let mut outcome = leaf.packet(self.ctx, target)?;
         if let LeafOutcome::Report(packet) = &mut outcome {
             cache.settle(self, target, packet)?;
         }
         Ok(outcome)
+    }
+
+    fn cancel_tree_if_proved(&self, leaf: &Leaf) {
+        let receipt = leaf.retired.finished();
+        let cancelled = match &receipt.ended {
+            Ended::Cancelled(_) | Ended::NotRun(_) | Ended::Retired(_) => true,
+            Ended::Exited(status) => matches!(status.code(), None | Some(130)),
+        };
+        if receipt.left == 0 && cancelled {
+            self.tree.cancel(&leaf.run);
+        }
     }
 
     fn reuse_granted(
@@ -685,7 +712,7 @@ impl Driver<'_, '_> {
         let args = self
             .work
             .worker_args(
-                &WorkerPlan::Target(prepared.plan.clone()),
+                &WorkerPlan::Target(Box::new(prepared.plan.clone())),
                 channel
                     .as_ref()
                     .map(crate::frame::events::worker::Channel::address),
@@ -693,6 +720,9 @@ impl Driver<'_, '_> {
             .map_err(output_fault)?;
         let writer = prepared.report.try_clone().map_err(output_fault)?;
         self.work.share_checkout()?;
+        if prepared.plan.record_tree {
+            self.tree.begin(self, &prepared.plan, &prepared.run);
+        }
         let start = job.launch(&prepared.input, &args, |cmd| {
             cmd.stdout(writer);
             if self.ctx.json {
@@ -701,6 +731,7 @@ impl Driver<'_, '_> {
         })?;
         let Launch::Started(mut started) = start else {
             job.finish_unstarted("the job was cancelled before launch".into())?;
+            self.tree.cancel(&prepared.run);
             return Ok(Launching::NotRun);
         };
         if let Some(channel) = channel {
@@ -775,6 +806,7 @@ impl Driver<'_, '_> {
 fn leaf_width(run: &fastgate_config::Run) -> u32 {
     let max = match &run.kind {
         RunKind::Command { .. } => return 1,
+        RunKind::PerFile(test) => test.threads,
         RunKind::CargoTest(test) => test.threads,
         RunKind::Nextest(test) => test.threads,
         RunKind::Go(test) => test.threads,

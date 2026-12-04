@@ -26,6 +26,7 @@ pub(super) struct Candidate {
 pub(super) struct Question {
     pub index: usize,
     pub ask: Ask,
+    pub plain_enter: bool,
     pub path: PathBuf,
 }
 
@@ -76,12 +77,13 @@ struct Collect {
     labels: LabelQuestions,
 }
 
-type LabelQuestions = BTreeMap<(Label, ObservationClass), (usize, Ask)>;
+type LabelQuestions = BTreeMap<(Label, ObservationClass), (usize, Ask, bool)>;
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum ObservationClass {
     Ordinary,
     StableDirectory,
+    LeaseAncestor,
     HostParent,
 }
 
@@ -89,6 +91,8 @@ impl ObservationClass {
     fn of(ask: Ask) -> Self {
         if ask.stable_directory_only() {
             Self::StableDirectory
+        } else if ask.is_lease_ancestor_stat() {
+            Self::LeaseAncestor
         } else if ask.is_host_pseudo_parent() {
             Self::HostParent
         } else {
@@ -134,21 +138,23 @@ impl Collect {
     fn question(&mut self, label: Label, ask: Ask) -> usize {
         let next = self.labels.len();
         let key = (label, ObservationClass::of(ask));
-        let (index, held) = self.labels.entry(key).or_insert((next, ask));
+        let (index, held, plain_enter) = self.labels.entry(key).or_insert((next, ask, false));
         *held |= ask;
+        *plain_enter |= ask == Ask::ENTER;
         *index
     }
 }
 
 fn groups(labels: LabelQuestions) -> BTreeMap<Root, Vec<Question>> {
     let mut groups = BTreeMap::<Root, Vec<Question>>::new();
-    for ((label, _), (index, ask)) in labels {
+    for ((label, _), (index, ask, plain_enter)) in labels {
         groups
             .entry(label.root().clone())
             .or_default()
             .push(Question {
                 index,
                 ask,
+                plain_enter,
                 path: OsString::from_vec(label.path()).into(),
             });
     }
@@ -184,5 +190,14 @@ mod tests {
         let direct = collect.question(host.clone(), Ask::STAT);
         assert_ne!(ancestor, direct);
         assert_eq!(collect.question(host, parent), ancestor);
+
+        let lease = Label::new(Root::Host, b"tmp").unwrap();
+        let ancestor = collect.question(lease.clone(), Ask::LEASE_ANCESTOR_STAT);
+        let ordinary = collect.question(lease.clone(), Ask::STAT);
+        assert_ne!(ancestor, ordinary);
+        assert_eq!(
+            collect.question(lease, Ask::LEASE_ANCESTOR_STAT | Ask::ENTER),
+            ancestor
+        );
     }
 }

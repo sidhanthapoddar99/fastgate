@@ -6,7 +6,7 @@ use crate::frame::emit::{self, Printed};
 use crate::frame::spec::{Ctx, Failure, Outcome};
 use crate::runview::Picked;
 mod jobs;
-pub(super) use jobs::{any_eligible, ineligible, ordinary_lookup};
+pub(super) use jobs::{any_eligible, ineligible, ordinary_lookup, tree};
 
 use fastgate_config::Loaded;
 use fastgate_diag::{Diagnostic, codes::queue as code};
@@ -134,7 +134,7 @@ impl Machine for Reserved {
             width: self.lease.threads().min(need.threads),
             lease_env: self.lease.env(),
             slice: self.slice.clone(),
-            work_check: std::rc::Rc::new(move |phase, deadline, allow| {
+            work_check: std::sync::Arc::new(move |phase, deadline, allow| {
                 check(phase == WorkPhase::Preflight, deadline, allow)
             }),
         }))
@@ -188,6 +188,7 @@ pub(super) struct Work<'a> {
     pub commit: Option<&'a str>,
     pub rerun: &'a str,
     pub result_reuse: bool,
+    pub tree_samples: Option<&'a std::collections::BTreeMap<fastgate_tree::Digest, bool>>,
     pub gate_samples: Option<&'a std::collections::BTreeSet<String>>,
     /// Whether a target that declares no inputs may be traced to key its pass. A trace changes how
     /// a program runs, and one that uses ptrace, as a leak checker or a debugger test does, then

@@ -242,7 +242,7 @@ impl Group {
 
     pub fn funding(
         &self,
-        driver: &Driver<'_, '_>,
+        driver: &Driver<'_, '_, '_>,
         drafts: &BTreeMap<JobId, (Request, Draft)>,
     ) -> Result<Funding, Failure> {
         let (request, producer) = &drafts[&self.id];
@@ -291,7 +291,7 @@ impl Group {
 
     pub fn declare(
         &self,
-        driver: &Driver<'_, '_>,
+        driver: &Driver<'_, '_, '_>,
         manifest: OutputManifest,
     ) -> Result<(), Failure> {
         let id = driver.ledger.declare_output(driver.invocation, manifest)?;
@@ -360,7 +360,7 @@ impl Group {
 
     pub fn retire(
         mut self,
-        driver: &Driver<'_, '_>,
+        driver: &Driver<'_, '_, '_>,
         blocked: impl IntoIterator<Item = RunId>,
     ) -> Result<(), Failure> {
         // Drain can prove the blocked jobs never ran while still reporting live output backing.
@@ -390,7 +390,7 @@ impl WriterPlan {
         leaf: Leaf,
         output: OutputWriter,
         registration: &Registration,
-        driver: &Driver<'_, '_>,
+        driver: &Driver<'_, '_, '_>,
     ) -> Result<Publication, Failure> {
         let audit = super::audit_command(driver.work);
         let (steps, started) = match self.steps(&leaf, Some(&audit)) {

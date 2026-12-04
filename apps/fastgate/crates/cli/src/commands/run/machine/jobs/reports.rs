@@ -368,6 +368,7 @@ impl<'a> Reports<'a> {
                     diagnostics: String::new(),
                     text: String::new(),
                     evidence: None,
+                    tree: None,
                     timings: Default::default(),
                 },
                 exit: 0,

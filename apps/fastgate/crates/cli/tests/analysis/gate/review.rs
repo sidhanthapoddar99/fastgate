@@ -45,7 +45,10 @@ fn standalone_typecheck_and_gate_share_a_pass_across_different_grants() {
     gate(&sample, &["--all"], 0);
     let (doc, out) = sample.json_env(
         &["typecheck", "--changed", "HEAD~1"],
-        &[("HC_TERMINAL_ID", "new-terminal")],
+        &[
+            ("HC_TERMINAL_ID", "new-terminal"),
+            ("FASTGATE_CACHE_SAMPLE_BPS", "0"),
+        ],
     );
     assert_eq!(code(&out), 0, "{doc}");
     assert_hit(&doc);

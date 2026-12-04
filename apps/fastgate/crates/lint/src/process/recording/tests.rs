@@ -48,14 +48,14 @@ fn one_unrecorded_child_leaves_its_part_unrecorded_and_the_other_part_whole() {
         elapsed: Duration::from_millis(3),
         finish: Duration::from_millis(1),
     };
-    recording.add(target(Role::Probe), Child::Recorded(log()), one);
+    recording.add(target(Role::Probe), Child::Recorded(Box::new(log())), one);
     recording.add(target(Role::Check), Child::Refused("ioctl".into()), one);
     recording.add(
         target(Role::Check),
         Child::NotRecorded("missing".into()),
         one,
     );
-    recording.add(target(Role::Check), Child::Recorded(log()), one);
+    recording.add(target(Role::Check), Child::Recorded(Box::new(log())), one);
     recording.version("unit", "7.0.2");
     drop(run);
     let record = recording.take("unit").expect("a record");
@@ -72,7 +72,11 @@ fn one_unrecorded_child_leaves_its_part_unrecorded_and_the_other_part_whole() {
 fn a_refused_child_refuses_its_part_and_a_part_with_no_child_is_not_recorded() {
     let recording = Recording::probed(Ok(true));
     let run = recording.begin("unit");
-    recording.add(target(Role::Check), Child::Recorded(log()), child_cost());
+    recording.add(
+        target(Role::Check),
+        Child::Recorded(Box::new(log())),
+        child_cost(),
+    );
     recording.add(
         target(Role::Check),
         Child::Refused("network".into()),
@@ -143,12 +147,20 @@ fn distinct_jobs_with_one_name_keep_their_verdicts_but_have_no_joint_evidence() 
 fn overlapping_writers_keep_the_record_private_until_all_have_finished() {
     let recording = Recording::probed(Ok(true));
     let first = recording.begin("unit");
-    recording.add(target(Role::Probe), Child::Recorded(log()), child_cost());
+    recording.add(
+        target(Role::Probe),
+        Child::Recorded(Box::new(log())),
+        child_cost(),
+    );
     recording.version("unit", "7.0.2");
     assert!(recording.take("unit").is_none());
 
     let second = recording.begin("unit");
-    recording.add(target(Role::Check), Child::Recorded(log()), child_cost());
+    recording.add(
+        target(Role::Check),
+        Child::Recorded(Box::new(log())),
+        child_cost(),
+    );
     recording.version("unit", "7.0.3");
     drop(first);
     assert!(recording.take("unit").is_none());
@@ -166,7 +178,11 @@ fn overlapping_writers_keep_the_record_private_until_all_have_finished() {
 fn a_new_job_cannot_claim_a_finished_record_with_the_same_name() {
     let recording = Recording::probed(Ok(true));
     let first = recording.begin("unit");
-    recording.add(target(Role::Check), Child::Recorded(log()), child_cost());
+    recording.add(
+        target(Role::Check),
+        Child::Recorded(Box::new(log())),
+        child_cost(),
+    );
     drop(first);
 
     let second = recording.begin("unit");
@@ -175,7 +191,11 @@ fn a_new_job_cannot_claim_a_finished_record_with_the_same_name() {
     let record = recording.take("unit").expect("the duplicate job was noted");
     assert!(record.check.log.note().contains("same unit name"));
     let clean = recording.begin("unit");
-    recording.add(target(Role::Check), Child::Recorded(log()), child_cost());
+    recording.add(
+        target(Role::Check),
+        Child::Recorded(Box::new(log())),
+        child_cost(),
+    );
     drop(clean);
     assert!(
         recording
@@ -217,8 +237,8 @@ fn a_large_native_unit_keeps_every_child_within_its_funded_allowance() {
     let first = large_log_from(1);
     let second = large_log_from(2);
     let expected = first.questions().len() + second.questions().len();
-    recording.add(child, Child::Recorded(first), child_cost());
-    recording.add(child, Child::Recorded(second), child_cost());
+    recording.add(child, Child::Recorded(Box::new(first)), child_cost());
+    recording.add(child, Child::Recorded(Box::new(second)), child_cost());
     drop(writer);
     let record = recording.take(child.unit).unwrap();
     let log = record.check.log.recorded().expect("the complete large log");
@@ -236,8 +256,8 @@ fn two_units_share_one_allowance_for_retained_logs() {
     };
     let one_run = recording.begin(one.unit);
     let other_run = recording.begin(other.unit);
-    recording.add(one, Child::Recorded(large_log()), child_cost());
-    recording.add(other, Child::Recorded(large_log()), child_cost());
+    recording.add(one, Child::Recorded(Box::new(large_log())), child_cost());
+    recording.add(other, Child::Recorded(Box::new(large_log())), child_cost());
     drop(one_run);
     drop(other_run);
     let accepted = recording.take(one.unit).expect("first record");
@@ -257,9 +277,9 @@ fn an_overflowing_part_releases_its_logs_and_discards_later_ones() {
     let one_run = recording.begin(one.unit);
     let other_run = recording.begin(other.unit);
     for _ in 0..3 {
-        recording.add(one, Child::Recorded(large_log()), child_cost());
+        recording.add(one, Child::Recorded(Box::new(large_log())), child_cost());
     }
-    recording.add(other, Child::Recorded(large_log()), child_cost());
+    recording.add(other, Child::Recorded(Box::new(large_log())), child_cost());
     drop(one_run);
     drop(other_run);
 

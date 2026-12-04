@@ -28,8 +28,12 @@ const WRITE_SYSCALLS: &str = concat!(
 /// Every path call and its outcome, process birth and exit, the calls that move the working
 /// directory or list a directory, the write-class calls on a descriptor, and every call that
 /// makes a run unkeyable. It leaves out `read`, the `pread` and `readv` families, `mmap`,
-/// `fstat`, `sendfile`, `splice` and `copy_file_range`: they act only on a descriptor, and a
-/// closed launch's tree holds no descriptor that it did not open with a call this filter keeps.
+/// `sendfile`, `splice` and `copy_file_range`: they act only on a descriptor, and a closed
+/// launch's tree holds no descriptor that it did not open with a call this filter keeps.
+/// Descriptor metadata reads such as `fstat`, locks and working-directory changes keep
+/// directory anchor proof from hiding a stronger use.
+/// Descriptor calls that change metadata stay too. A peer may observe new permissions,
+/// ownership or attributes even when no process opened the file for writing.
 /// `fchdir` is listed by name because strace's `%file` and `%process` classes leave it out.
 /// `ioctl` stays so a clone of another file's extents is seen.
 const NARROW_SYSCALLS: &str = concat!(
@@ -37,9 +41,11 @@ const NARROW_SYSCALLS: &str = concat!(
     "mq_open,mq_unlink,mq_timedsend,mq_timedreceive,mq_notify,mq_getsetattr,",
     "io_uring_setup,io_uring_enter,io_uring_register,io_setup,io_submit,",
     "open_by_handle_at,pidfd_getfd,unshare,setns,seccomp,prctl,",
-    "ptrace,process_vm_readv,process_vm_writev,fanotify_init,bpf,ftruncate,fallocate,ioctl,",
+    "ptrace,process_vm_readv,process_vm_writev,fanotify_init,bpf,ioctl,",
+    "ftruncate,?ftruncate64,fallocate,fchmod,fchown,?fchown32,fsetxattr,fremovexattr,",
     "umask,personality,capget,capset,getrlimit,setrlimit,prlimit64,rt_sigaction,rt_sigprocmask,",
-    "?arch_prctl,?fstat,?fstat64,?fstatfs,?fstatfs64,?landlock_restrict_self"
+    "?arch_prctl,?fstat,?fstat64,?fstatfs,?fstatfs64,?fgetxattr,?flistxattr,?flock,",
+    "?landlock_restrict_self"
 );
 
 /// What a trace records. Each mode has its own strace filter and its own reading of the stream.
@@ -110,7 +116,13 @@ pub(super) enum Setup {
     Narrow {
         root: PathBuf,
         scratch: Vec<PathBuf>,
+        private_scratch: Option<crate::trace::PrivateScratch>,
         cargo: Option<Box<crate::CargoBookkeeping>>,
+    },
+    Case {
+        root: PathBuf,
+        helper: PathBuf,
+        program: PathBuf,
     },
     /// The launcher authenticates `helper` before it lets it exec `payload`.
     Protected {
@@ -126,7 +138,7 @@ impl Setup {
         match self {
             Self::Audit => Mode::Audit,
             Self::Ordinary(_) => Mode::Ordinary,
-            Self::Narrow { .. } => Mode::Narrow,
+            Self::Narrow { .. } | Self::Case { .. } => Mode::Narrow,
             Self::Protected { .. } => Mode::Protected,
             Self::Writes(_) => Mode::Writes,
         }

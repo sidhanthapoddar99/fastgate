@@ -112,7 +112,7 @@ enum Publication {
     },
 }
 
-impl Driver<'_, '_> {
+impl Driver<'_, '_, '_> {
     pub(super) fn audit_prepare(
         &self,
         selection: Selection<'_>,
@@ -447,6 +447,9 @@ impl Driver<'_, '_> {
                 invocation: self.invocation.clone(),
                 logs: LogDirectory::Private,
                 record_result: false,
+                record_tree: false,
+                tree_sample: None,
+                files: None,
                 cache_artifacts: false,
             };
             let width = match id {
@@ -723,6 +726,7 @@ impl Driver<'_, '_> {
                     staging::Publication::MountChanged(log) => Settled::MountChanged(log),
                 });
         }
+        self.cancel_tree_if_proved(&leaf);
         leaf.settled(self.ctx)
     }
 

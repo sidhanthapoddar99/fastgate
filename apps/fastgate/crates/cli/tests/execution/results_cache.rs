@@ -1,6 +1,11 @@
 use crate::common::{Sample, code, stdout};
 use serde_json::{Value, json};
-use std::path::Path;
+use std::{
+    collections::BTreeMap,
+    fs,
+    path::{Path, PathBuf},
+    time::SystemTime,
+};
 
 mod default_on;
 mod locations;
@@ -8,9 +13,27 @@ mod redaction;
 mod retries;
 mod run_contract;
 mod session_environment;
+mod tree;
 
 /// With the guard off, a run reuses nothing, and its note names the guard.
 const GUARD_OFF: (&str, &str) = ("FASTGATE_GUARD", "off");
+
+/// Snapshot names, lengths and mtimes without following symlinks.
+fn listing(root: &Path) -> BTreeMap<PathBuf, (u64, SystemTime)> {
+    let mut seen = BTreeMap::new();
+    let mut pending = vec![root.to_owned()];
+    while let Some(dir) = pending.pop() {
+        for entry in fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            let meta = fs::symlink_metadata(&path).unwrap();
+            if meta.is_dir() {
+                pending.push(path.clone());
+            }
+            seen.insert(path, (meta.len(), meta.modified().unwrap()));
+        }
+    }
+    seen
+}
 
 #[test]
 fn delta_runs_targets_without_observed_evidence_and_keeps_the_explanation() {

@@ -23,7 +23,7 @@ mod supervise;
 pub(crate) mod temp;
 mod worker;
 pub use ack::HandoffWait;
-pub use temp::{TempDirectories, TempUsage};
+pub use temp::{FreshTemp, TempDirectories, TempUsage};
 mod timing;
 mod wait;
 mod watch;

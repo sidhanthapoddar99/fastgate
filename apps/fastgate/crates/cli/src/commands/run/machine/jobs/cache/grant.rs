@@ -6,7 +6,7 @@ use fastgate_queue::jobs::lifecycle::AdmittedJob;
 
 pub(super) fn resolve(
     pending: &mut Pending,
-    driver: &Driver<'_, '_>,
+    driver: &Driver<'_, '_, '_>,
     target: &str,
     job: &AdmittedJob,
 ) -> Option<Hit> {
@@ -48,6 +48,7 @@ pub(super) fn resolve(
                     origin,
                     declared: record.declared.is_some(),
                     counts,
+                    tree: None,
                 },
                 fallthrough: Pending::default(),
             })

@@ -15,6 +15,8 @@ pub(super) struct Claim {
     pub(super) registration: Registration,
     pub(super) owner: Owner,
     phase: Phase,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    data: Option<(u64, u64)>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -44,6 +46,7 @@ impl Claim {
             registration,
             owner,
             phase: Phase::Reserved,
+            data: None,
         };
         let lock = claim.publish(root)?;
         Ok((claim, lock))
@@ -56,6 +59,19 @@ impl Claim {
             inode: stat.st_ino,
         };
         self.publish(root)
+    }
+
+    pub(super) fn bind_data(&mut self, root: &Path, data: &OwnedFd) -> io::Result<FileLock> {
+        self.data = Some(inode(data)?);
+        self.publish(root)
+    }
+
+    pub(super) fn owns_data(&self, data: &OwnedFd) -> io::Result<()> {
+        if self.data == Some(inode(data)?) {
+            Ok(())
+        } else {
+            Err(rustix::io::Errno::STALE.into())
+        }
     }
 
     fn publish(&self, root: &Path) -> io::Result<FileLock> {
@@ -131,6 +147,11 @@ impl Claim {
         tree::unlink(root, &sidecar(name), AtFlags::empty())?;
         Ok(())
     }
+}
+
+fn inode(fd: &OwnedFd) -> io::Result<(u64, u64)> {
+    let stat = fs::fstat(fd)?;
+    Ok((stat.st_dev, stat.st_ino))
 }
 
 fn valid_uuid(s: &str) -> bool {

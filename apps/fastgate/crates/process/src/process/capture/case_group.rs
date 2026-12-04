@@ -1,6 +1,6 @@
 //! Case trees below the scope that already holds the target's resource limits.
 
-use super::{ByteBudget, Failed, RawOutput, case};
+use super::{ByteBudget, CaseTrace, Failed, RawOutput, case};
 use rustix::event::{PollFd, PollFlags, Timespec, poll};
 use rustix::fd::OwnedFd;
 use rustix::fs::{self, AtFlags, Mode, OFlags};
@@ -55,8 +55,33 @@ impl CaseGroups {
         grace: Duration,
         bytes: ByteBudget,
     ) -> Result<RawOutput, Failed> {
+        self.capture_with(command, deadline, grace, bytes, None)
+    }
+
+    /// A recorder receives a token for a case that starts with a verified descriptor table.
+    /// Returning no tracer runs the case as usual.
+    pub fn capture_recorded(
+        &self,
+        command: Command,
+        deadline: Instant,
+        grace: Duration,
+        bytes: ByteBudget,
+        recorder: impl FnOnce(crate::ClosedLaunch) -> Option<CaseTrace>,
+    ) -> Result<RawOutput, Failed> {
+        let trace = recorder(crate::ClosedLaunch::issue());
+        self.capture_with(command, deadline, grace, bytes, trace)
+    }
+
+    fn capture_with(
+        &self,
+        command: Command,
+        deadline: Instant,
+        grace: Duration,
+        bytes: ByteBudget,
+        trace: Option<CaseTrace>,
+    ) -> Result<RawOutput, Failed> {
         let group = self.create().map_err(incomplete)?;
-        let result = case::capture(command, deadline, grace, bytes, Some(&group));
+        let result = case::capture(command, deadline, grace, bytes, Some((&group, trace)));
         if result.as_ref().is_ok_and(|output| output.leaked) {
             group.verify_killed().map_err(incomplete)?;
             return result;

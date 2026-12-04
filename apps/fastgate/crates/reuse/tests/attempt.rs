@@ -258,6 +258,25 @@ fn a_failure_without_a_key_quarantines_the_recipe_before_the_end() {
 }
 
 #[test]
+fn a_failed_sample_refuses_its_recipe_without_optional_trace_evidence() {
+    let fixture = Fixture::new();
+    let weak = Digest::of(b"sampled file");
+    let mut writer = fixture.writer();
+    let mut memo = Memo::new();
+    let key = passing(&fixture, &mut writer, &weak, &mut memo);
+    writer.publish().unwrap();
+
+    let writer = fixture.writer();
+    let attempt = fixture.begin(&writer, &weak, &mut memo);
+    attempt.refuse_retired_sample().unwrap();
+    assert!(fixture.store.attempts(&weak).unwrap().is_resolved());
+    assert_eq!(
+        fixture.store.segments().unwrap().pass(&key).unwrap(),
+        Found::Miss(Miss::Quarantined)
+    );
+}
+
+#[test]
 fn cancellation_partial_and_unretired_runs_close_without_a_segment_or_seal() {
     let fixture = Fixture::new();
     let mut writer = fixture.writer();

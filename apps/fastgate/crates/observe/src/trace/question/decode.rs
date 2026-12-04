@@ -25,6 +25,7 @@ pub(in crate::trace) fn record(
     args: &[&str],
     result: &str,
 ) -> Option<()> {
+    super::directory::record(trace, name, args, result)?;
     let Some(&(name, asks)) = PATH_CALLS.iter().find(|(call, _)| *call == name) else {
         return other(trace, pid, name, args, result);
     };
@@ -46,6 +47,7 @@ pub(in crate::trace) fn record(
         names.push(call.ask(trace, asks)?);
     }
     let target = names.last().cloned().flatten();
+    super::scratch::call(trace, name, args, call.outcome.is_ok(), &names)?;
     match asks[0].act {
         Act::Chdir if call.outcome.is_ok() => cwd::changed(trace, pid, target),
         // A docker client's inputs live in its daemon, out of the trace's sight.
@@ -132,6 +134,24 @@ impl Call<'_> {
                 trace
                     .faults
                     .insert(Unkeyable::UnsupportedOperation(NAMELESS_EXEC.into()));
+                return Some(None);
+            }
+            Start::Pathless
+                if matches!(
+                    self.name,
+                    "fgetxattr"
+                        | "flistxattr"
+                        | "flock"
+                        | "fchmod"
+                        | "fchown"
+                        | "fchown32"
+                        | "fsetxattr"
+                        | "fremovexattr"
+                ) =>
+            {
+                trace.faults.insert(Unkeyable::UnsupportedOperation(
+                    "an operation on an unnamed descriptor".into(),
+                ));
                 return Some(None);
             }
             Start::Pathless if self.name == "faccessat2" => {

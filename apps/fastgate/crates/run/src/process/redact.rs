@@ -105,6 +105,10 @@ impl Redactor {
     pub fn apply(&self, text: &str) -> String {
         mask_values(text, &self.values)
     }
+
+    pub(crate) fn contains_private_value(&self, text: &str) -> bool {
+        self.values.iter().any(|value| text.contains(value)) || url_passwords(text).next().is_some()
+    }
 }
 
 #[cfg(test)]

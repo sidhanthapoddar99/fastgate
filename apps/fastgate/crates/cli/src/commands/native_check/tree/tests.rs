@@ -143,8 +143,11 @@ fn each_child_must_prove_the_recipe_chose_its_launcher() {
     let Log::Recorded(log) = different.log else {
         unreachable!()
     };
-    different.log =
-        Log::Recorded(log.with_launch_evidence(Some(vec![[7; 32], [8; 32]]), vec![], vec![]));
+    different.log = Log::Recorded(Box::new(log.with_launch_evidence(
+        Some(vec![[7; 32], [8; 32]]),
+        vec![],
+        vec![],
+    )));
     assert!(
         recipe
             .verify_launches(&record(different))
@@ -160,10 +163,10 @@ fn recorded(paths: &[&str], children: usize) -> Record {
             children,
             ..Cost::default()
         },
-        log: Log::Recorded(
+        log: Log::Recorded(Box::new(
             QuestionLog::from_parts("/worktree".into(), "/worktree".into(), vec![], vec![], 0)
                 .with_launch_evidence(Some(vec![[7; 32]; children]), vec![], vec![]),
-        ),
+        )),
     }
 }
 

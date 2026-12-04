@@ -442,6 +442,7 @@ fn tty_probes_and_eventfd_notifications_leave_no_filesystem_mutation() {
     );
 }
 
+mod directory_anchors;
 mod narrow;
 mod narrow_places;
 mod narrow_refusals;

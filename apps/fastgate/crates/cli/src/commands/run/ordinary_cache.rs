@@ -59,6 +59,22 @@ pub(crate) fn keyed_environment(
     })
 }
 
+/// The recorded test sees the coordinator's user-supplied cache controls too.
+pub(in crate::commands::run) fn tree_environment()
+-> impl Iterator<Item = (std::ffi::OsString, std::ffi::OsString)> {
+    let guarded_temp = fastgate_queue::launch::TempDirectories::current().is_ok();
+    tree_keyed_environment(std::env::vars_os(), guarded_temp)
+}
+
+pub(in crate::commands::run) fn tree_keyed_environment(
+    vars: impl Iterator<Item = (std::ffi::OsString, std::ffi::OsString)>,
+    guarded_temp: bool,
+) -> impl Iterator<Item = (std::ffi::OsString, std::ffi::OsString)> {
+    vars.filter(move |(key, _)| {
+        !(guarded_temp && matches!(key.to_str(), Some("FG_TEMP_CONTROL" | "TMPDIR")))
+    })
+}
+
 pub(crate) fn sample_rate() -> Result<SampleRate, &'static str> {
     match std::env::var(RATE) {
         Err(std::env::VarError::NotPresent) => Ok(SampleRate::DEFAULT),
@@ -111,6 +127,7 @@ pub(crate) fn observation_fault(why: fastgate_observe::Unkeyable) -> String {
         Unkeyable::UnsupportedOperation(operation) => format!("trace could not verify {operation}"),
         Unkeyable::IncompleteTrace => "the tracer could not account for the complete run".into(),
         Unkeyable::UnverifiedDescriptor => "the tracer saw an unidentified input descriptor".into(),
+        Unkeyable::Network => "the tracer saw a socket that the target did not bind".into(),
         Unkeyable::IoUring => "the tracer cannot see I/O submitted through io_uring".into(),
         Unkeyable::ForbiddenPath => "the tracer saw a private input".into(),
         Unkeyable::TracerUnavailable => "the supported strace recorder is unavailable".into(),

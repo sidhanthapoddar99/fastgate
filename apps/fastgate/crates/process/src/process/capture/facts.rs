@@ -84,14 +84,22 @@ impl RecordedLaunchFacts {
     }
 }
 
-/// Expected stop-point evidence for a child launched by the closed recorder from this thread.
-/// A recording is reusable only when its actual, independently measured samples match this.
+/// Expected stop-point evidence for a closed native recorder in its own session.
 pub fn expected_recorded_launch_digest() -> io::Result<[u8; 32]> {
+    expected_launch_digest(true)
+}
+
+/// Expected stop-point evidence for a streaming recorder in the caller's session.
+pub fn expected_streaming_launch_digest() -> io::Result<[u8; 32]> {
+    expected_launch_digest(false)
+}
+
+fn expected_launch_digest(detached: bool) -> io::Result<[u8; 32]> {
     let task = Path::new("/proc/thread-self");
     let read = || {
         let status = status::Snapshot::read(task)?.expected_recorded()?;
-        // A recorded child starts detached, even when its supervisor has a terminal.
-        let digest = Fingerprint::read(task, &status, true)?.digest()?;
+        let no_controlling_terminal = detached || tty_number(task)? == 0;
+        let digest = Fingerprint::read(task, &status, no_controlling_terminal)?.digest()?;
         let slack = rustix::thread::current_timer_slack()?;
         Ok::<_, io::Error>((with_recorded_timer_slack(digest, slack), status.tracer))
     };

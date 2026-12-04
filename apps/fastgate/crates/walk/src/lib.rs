@@ -31,7 +31,7 @@ pub use questions::proves_terminal_open;
 pub use refusal::Refusal;
 pub use roots::{Certified, Roots};
 pub use scratch::{ArtifactProof, CargoScratch};
-pub use walked::{Present, Seen, Walked};
+pub use walked::{Present, ScratchOutput, ScratchOutputKind, Seen, Walked};
 
 use fastgate_answer::Moment;
 use fastgate_observe::QuestionLog;
@@ -56,13 +56,53 @@ pub fn walk_with_scratch(
     certified: Certified,
     cargo: Option<CargoScratch<'_>>,
 ) -> Result<Walked, Refusal> {
+    walk_inner(logs, roots, certified, cargo, &[])
+}
+
+/// Include declared file operands as ordinary read questions alongside the recorded calls.
+pub fn walk_with_inputs(
+    logs: &[QuestionLog],
+    roots: &Roots,
+    certified: Certified,
+    inputs: &[std::path::PathBuf],
+) -> Result<Walked, Refusal> {
+    walk_inner(logs, roots, certified, None, inputs)
+}
+
+fn walk_inner(
+    logs: &[QuestionLog],
+    roots: &Roots,
+    certified: Certified,
+    cargo: Option<CargoScratch<'_>>,
+    inputs: &[std::path::PathBuf],
+) -> Result<Walked, Refusal> {
     let walk_entry = Moment::now().map_err(Refusal::WalkClock)?;
     let mut live = Live::new()?;
     let mut collect = Collect::new(roots);
+    for ancestor in logs
+        .iter()
+        .filter_map(questions::lease_ancestor::ephemeral_scratch)
+        .flat_map(questions::lease_ancestor::ancestors)
+    {
+        collect.lease_ancestor(ancestor);
+    }
+    for path in logs.iter().flat_map(questions::directory_anchor::paths) {
+        collect.directory_anchor(path);
+    }
     for log in logs {
-        questions::walk(log, &mut live, &mut collect, certified, cargo.is_some())?;
+        questions::walk(
+            log,
+            &mut live,
+            &mut collect,
+            certified,
+            cargo.is_some(),
+            logs.len() == 1,
+        )?;
     }
     scratch::expand(&mut live, &mut collect, cargo)?;
+    for path in inputs {
+        questions::input(&mut live, &mut collect, path)?;
+    }
     collect.finish(&live, certified, walk_entry)
 }
 

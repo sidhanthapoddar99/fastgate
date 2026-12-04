@@ -14,6 +14,46 @@ fn valid(schema: &serde_json::Value, toml_text: &str) -> bool {
         .is_valid(&doc)
 }
 
+#[test]
+fn the_schema_and_loader_agree_on_the_per_file_command_form() {
+    let project = schema::project();
+    let fragment = schema::fragment();
+    let per_file =
+        "per-file = { files = ['spec/**/*.test.ts'], command = ['bun', 'test', '{file}'] }";
+    let fragment_header = "[target.t]\n";
+    let command_settings = format!("{fragment_header}runner = 'command'\n");
+    for (body, expected) in [
+        (per_file.to_owned(), true),
+        (format!("{per_file}\ncommand = ['true']"), false),
+        (per_file.replace("'{file}'", "'missing'"), false),
+        (per_file.replace("['spec/**/*.test.ts']", "[]"), false),
+        (per_file.replace("['spec/**/*.test.ts']", "['']"), false),
+        (
+            per_file.replace("['bun', 'test', '{file}']", "['{file}', 'test']"),
+            false,
+        ),
+    ] {
+        let text = format!("{command_settings}{body}");
+        assert_eq!(valid(&project, &text), expected, "project schema on {text}");
+        assert_eq!(
+            valid(&fragment, &text),
+            expected,
+            "fragment schema on {text}"
+        );
+        assert_eq!(
+            loads(&[("fastgate.toml", &text)]),
+            expected,
+            "loader on {text}"
+        );
+    }
+    let text = format!("{fragment_header}runner = 'go'\n{per_file}");
+    assert!(!valid(&project, &text), "project permits a foreign key");
+    let complete = "[project]\ninclude = ['part.toml']\n[target.t]\nrunner = 'command'";
+    let part = format!("{fragment_header}{per_file}");
+    assert!(valid(&fragment, &part));
+    assert!(loads(&[("fastgate.toml", complete), ("part.toml", &part)]));
+}
+
 fn loads(files: &[(&str, &str)]) -> bool {
     let dir = tempfile::tempdir().expect("temp");
     for (name, text) in files {

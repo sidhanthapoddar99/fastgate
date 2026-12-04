@@ -224,6 +224,7 @@ pub const REFUSED_EXIT: i32 = 125;
 mod closed;
 mod start;
 pub use closed::{ClosedLaunch, ClosedPrefix};
+pub use start::{CTL_FENCE_COPIES_ENV, scheduler_prefix};
 pub(super) use start::{Descriptors, Environment};
 use start::{check_script, start_transient, wait_script};
 pub use start::{valid_name, workload_observed};
@@ -263,13 +264,48 @@ pub fn start_recorded_prefix(
     names: &[&str],
     isolated: bool,
 ) -> Result<ClosedPrefix, String> {
+    start_closed_prefix(slice, marker, names, isolated, Descriptors::NullInput)
+}
+
+/// Starts closed while retaining fastgate's stdin pipe to hold the measured helper at EOF.
+pub fn start_sampled_prefix(
+    slice: Option<&Slice>,
+    marker: &Path,
+    names: &[&str],
+    isolated: bool,
+    removed: &[&str],
+) -> Result<ClosedPrefix, String> {
     let argv = startup_prefix(
         slice,
         marker,
         names,
         Environment {
             isolated,
-            descriptors: Descriptors::NullInput,
+            removed,
+            descriptors: Descriptors::Pipes,
+            ..Environment::default()
+        },
+    )?;
+    Ok(ClosedPrefix {
+        argv,
+        launch: ClosedLaunch::issue(),
+    })
+}
+
+fn start_closed_prefix(
+    slice: Option<&Slice>,
+    marker: &Path,
+    names: &[&str],
+    isolated: bool,
+    descriptors: Descriptors,
+) -> Result<ClosedPrefix, String> {
+    let argv = startup_prefix(
+        slice,
+        marker,
+        names,
+        Environment {
+            isolated,
+            descriptors,
             ..Environment::default()
         },
     )?;

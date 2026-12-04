@@ -79,9 +79,9 @@ const WAIT: &str = r#"acknowledge() {
 acknowledge || exit 125
 "#;
 
-// The final shell owns the descriptor table. Close inherited descriptors above stderr and check
-// the resulting table before writing the readiness marker.
-const RECORDED_DESCRIPTORS: &str = r#"
+// The final shell owns the descriptor table. Close inherited descriptors above stderr and verify
+// the resulting table.
+const CLOSE_INHERITED: &str = r#"
 close_inherited() {
   local directory=/proc/$BASHPID/fd entry fd
   [[ -r $directory && -x $directory ]] || return 1
@@ -103,9 +103,35 @@ close_inherited() {
     esac
   done
 }
-close_inherited || exit 125
-[[ -p /proc/$BASHPID/fd/1 && -p /proc/$BASHPID/fd/2 ]] || exit 125
 "#;
+
+fn recorded_descriptors(text: &mut String) {
+    text.push_str(CLOSE_INHERITED);
+    text.push_str("close_inherited || exit 125\n");
+    text.push_str("[[ -p /proc/$BASHPID/fd/1 && -p /proc/$BASHPID/fd/2 ]] || exit 125\n");
+}
+
+const CTL_FENCE_COPIES: &str = include_str!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../../../../scripts/gate/_queue-fd.sh"
+));
+/// Exact child lock copies named by the native CTL launcher.
+pub const CTL_FENCE_COPIES_ENV: &str = "FG_CTL_FENCE_COPIES";
+
+/// Close only the native CTL supervisor's verified fence copies. Unrelated inherited
+/// descriptors must reach the scheduler, which can then decline optional recording.
+pub fn scheduler_prefix(fences: String) -> [String; 6] {
+    [
+        "/bin/bash".into(),
+        "-p".into(),
+        "-c".into(),
+        format!(
+            "{CTL_FENCE_COPIES}\nfg_queue_close_fence_copies \"$1\" || :\nshift\nexec -- \"$@\"\n"
+        ),
+        "fastgate-scheduler".into(),
+        fences,
+    ]
+}
 
 /// What the startup shell does before the workload: which variables it carries, and which
 /// descriptors the workload starts with.
@@ -194,11 +220,11 @@ shopt -s execfail || exit 125
         Descriptors::Inherit => {}
         Descriptors::NullInput => {
             text.push_str("exec </dev/null || exit 125\n");
-            text.push_str(RECORDED_DESCRIPTORS);
+            recorded_descriptors(&mut text);
             text.push_str("[[ /proc/$BASHPID/fd/0 -ef /dev/null ]] || exit 125\n");
         }
         Descriptors::Pipes => {
-            text.push_str(RECORDED_DESCRIPTORS);
+            recorded_descriptors(&mut text);
             text.push_str("[[ -p /proc/$BASHPID/fd/0 ]] || exit 125\n");
         }
     }

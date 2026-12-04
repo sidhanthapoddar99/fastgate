@@ -7,9 +7,13 @@ mod artifacts;
 pub mod busy;
 pub(crate) use artifacts::executable_stamps;
 mod charges;
+mod file_launch;
+pub(crate) use file_launch::{FileLog, finish_case_group};
 mod launch;
 pub(crate) use launch::WriteProfile;
+mod recording;
 pub mod redact;
+pub mod stable_temp;
 use charges::Charges;
 pub use fastgate_process::process::{Retire, guard, owned, scope, tree};
 use fastgate_process::process::{drain, retire, writes::Usage};
@@ -52,6 +56,7 @@ pub struct Launcher {
     env: BTreeMap<String, String>,
     log: Arc<Mutex<File>>,
     log_path: PathBuf,
+    file_markers: Option<PathBuf>,
     redactor: Redactor,
     slice: Mutex<Option<Arc<Slice>>>,
     /// How long a tree may outlive its child.
@@ -65,6 +70,7 @@ pub struct Launcher {
     /// child not seen inside its guard or a log line that could not be written.
     faults: Mutex<Vec<Diagnostic>>,
     work_check: Option<crate::machine::WorkCheck>,
+    lease_slice: Option<PathBuf>,
     hold_unit: Option<crate::machine::HoldUnit>,
     unit_checks: Mutex<Vec<crate::machine::UnitCheck>>,
     /// A log write failed, so the log the output points at is not whole.
@@ -73,6 +79,10 @@ pub struct Launcher {
     exited: Mutex<Vec<Child>>,
     charges: Mutex<Charges>,
     recorder: Mutex<Option<Recorder>>,
+    narrow: bool,
+    stable_temp: Option<stable_temp::StableTemp>,
+    avoid_stable_temp: AtomicBool,
+    rust_case_recording: bool,
     artifacts: artifacts::Capture,
     isolated: bool,
     explicit: bool,
@@ -136,18 +146,44 @@ impl Launcher {
         log: File,
         slice: Option<Slice>,
     ) -> Self {
+        Self::with_shared_log(root, wrap, env, log_path, Arc::new(Mutex::new(log)), slice)
+    }
+
+    fn with_shared_log(
+        root: &Path,
+        wrap: &[String],
+        env: &BTreeMap<String, String>,
+        log_path: PathBuf,
+        log: Arc<Mutex<File>>,
+        slice: Option<Slice>,
+    ) -> Self {
         let mut environment = env.clone();
         // The gate's plan belongs to this runner. Tools and nested runs only see its limits.
         let width_plan = crate::nextest::capacity::ENV;
         if env.contains_key(width_plan) || std::env::var_os(width_plan).is_some() {
             environment.insert(width_plan.into(), String::new());
         }
+        let case_plan = "FG_RUST_CASE_RECORDING";
+        let rust_case_recording = std::env::var_os(case_plan).is_some_and(|value| value == "1")
+            && std::env::var_os("CTL_MERGE").is_none_or(|value| value != "1");
+        if env.contains_key(case_plan) || std::env::var_os(case_plan).is_some() {
+            environment.insert(case_plan.into(), String::new());
+        }
+        let fence_copies = fastgate_process::process::scope::CTL_FENCE_COPIES_ENV;
+        if env.contains_key(fence_copies) || std::env::var_os(fence_copies).is_some() {
+            environment.insert(fence_copies.into(), String::new());
+        }
+        #[cfg(feature = "test-scratch")]
+        if std::env::var_os("FG_TEST_RUST_CASE_RECEIPT").is_some() {
+            environment.insert("FG_TEST_RUST_CASE_RECEIPT".into(), String::new());
+        }
         Self {
             root: root.to_owned(),
             wrap: wrap.to_vec(),
             env: environment,
-            log: Arc::new(Mutex::new(log)),
+            log,
             log_path,
+            file_markers: None,
             redactor: Redactor::from_process(env).with_arguments(wrap),
             slice: Mutex::new(slice.map(Arc::new)),
             grace: launcher_grace(),
@@ -156,17 +192,29 @@ impl Launcher {
             launched: AtomicBool::new(false),
             faults: Mutex::new(Vec::new()),
             work_check: None,
+            lease_slice: None,
             hold_unit: None,
             unit_checks: Mutex::new(Vec::new()),
             log_failed: AtomicBool::new(false),
             exited: Mutex::new(Vec::new()),
             charges: Mutex::new(Charges::new()),
             recorder: Mutex::new(None),
+            narrow: false,
+            stable_temp: None,
+            avoid_stable_temp: AtomicBool::new(false),
+            rust_case_recording,
             artifacts: artifacts::Capture::default(),
             isolated: false,
             explicit: false,
             writes: None,
         }
+    }
+
+    pub(crate) fn records_rust_cases(&self) -> bool {
+        self.rust_case_recording
+            && self.wrap.is_empty()
+            && lock(&self.recorder).is_none()
+            && !self.has_sealed_writes()
     }
 
     #[cfg(test)]
@@ -182,6 +230,11 @@ impl Launcher {
 
     pub fn with_work_check(mut self, check: Option<crate::machine::WorkCheck>) -> Self {
         self.work_check = check;
+        self
+    }
+
+    pub(crate) fn with_lease_slice(mut self, slice: Option<&Path>) -> Self {
+        self.lease_slice = slice.map(Path::to_path_buf);
         self
     }
 
@@ -325,19 +378,8 @@ impl Launcher {
             .map_err(|why| Box::new(Diagnostic::error(&code::CANNOT_START, why)))?;
         let started = Instant::now();
         let deadline = cap.and_then(|cap| started.checked_add(cap));
-        let env = self.child_env(extra_env);
-        let trace = self.begin_trace(&env, deadline)?;
-        let (full, marker, env) =
-            self.command_line(argv, env, trace.as_ref(), deadline, delegated)?;
         self.note(&format!("$ {program}"));
-        let child = match self.spawn(&full, &env, deadline) {
-            Ok(child) => child,
-            Err(error) => {
-                lock(&self.charges).retired(None, false);
-                self.stop_trace(trace, None);
-                return Err(error);
-            }
-        };
+        let (args, child) = self.start_producer(argv, extra_env, deadline, delegated)?;
         self.launched.store(true, Ordering::Relaxed);
         let pid = child.id();
         let drained = drain::wait(
@@ -354,7 +396,7 @@ impl Launcher {
                 on_err(line);
             },
             &mut || {
-                let workload_exec = scope::workload_observed(pid, &marker);
+                let workload_exec = scope::workload_observed(pid, &args.marker);
                 self.kill_tree();
                 workload_exec
             },
@@ -371,8 +413,11 @@ impl Launcher {
                     killed: true,
                     wall: started.elapsed(),
                 };
-                self.stop_trace(trace, (retire == Ok(Retire::Clean)).then_some(&interrupted));
-                let _ = std::fs::remove_file(&marker);
+                self.stop_trace(
+                    args.capture,
+                    (retire == Ok(Retire::Clean)).then_some(&interrupted),
+                );
+                let _ = std::fs::remove_file(&args.marker);
                 return Err(Box::new(Diagnostic::error(&code::CANNOT_START, failed.why)));
             }
         };
@@ -383,8 +428,8 @@ impl Launcher {
             lock(&self.charges).retired(None, false);
         }
         let ended = self.ended(&drained, started);
-        let never_executed = self.stop_trace(trace, Some(&ended));
-        self.started(&marker, exec)?;
+        let natural = drained.termination == drain::Termination::Natural;
+        let never_executed = self.finish_producer_trace(args, exec, &ended, natural)?;
         if never_executed {
             // The guard execs the tracer, which then looks the program up itself.
             return Err(self.not_executed(exec));
@@ -396,6 +441,48 @@ impl Launcher {
             )));
         }
         Ok(ended)
+    }
+
+    fn start_producer(
+        &self,
+        argv: &[String],
+        extra_env: &[(String, String)],
+        deadline: Option<Instant>,
+        delegated: bool,
+    ) -> fastgate_diag::Result<(recording::ChildArgs, Child)> {
+        loop {
+            let env = self.child_env(extra_env);
+            let mut args = self.command_line(argv, env, deadline, delegated)?;
+            match self.spawn(&mut args, deadline) {
+                Ok(Some(child)) => return Ok((args, child)),
+                // The held command did not reach its payload. The next attempt uses lease TMPDIR.
+                Ok(None) => continue,
+                Err(error) => {
+                    lock(&self.charges).retired(None, false);
+                    self.stop_trace(args.capture, None);
+                    return Err(error);
+                }
+            }
+        }
+    }
+
+    fn finish_producer_trace(
+        &self,
+        args: recording::ChildArgs,
+        exec: &str,
+        ended: &Ended,
+        natural: bool,
+    ) -> fastgate_diag::Result<bool> {
+        if args.capture.narrow {
+            let verified = self.started(&args.marker, exec);
+            let never_executed =
+                self.stop_trace(args.capture, (natural && verified.is_ok()).then_some(ended));
+            verified?;
+            return Ok(never_executed);
+        }
+        let never_executed = self.stop_trace(args.capture, Some(ended));
+        self.started(&args.marker, exec)?;
+        Ok(never_executed)
     }
 
     /// How a drained child ended, noted in the log. Leftovers that held its output mark the tree
@@ -480,13 +567,18 @@ impl Launcher {
     fn retire_tree(&self, reap: impl FnOnce()) -> Retire {
         let began = Instant::now();
         let slice = lock(&self.slice);
+        let separate_case = self.file_markers.is_some() && slice.is_some();
         let (mut retired, fault) = if let Some(slice) = slice.as_ref() {
             reap();
-            lock(&self.charges)
-                .if_exclusive(|| {
-                    retire::slice_reaping(slice, self.grace, || tree::no_children().map(|_| ()))
-                })
-                .unwrap_or_else(|| retire::slice(slice, self.grace))
+            if separate_case {
+                retire::slice(slice, self.grace)
+            } else {
+                lock(&self.charges)
+                    .if_exclusive(|| {
+                        retire::slice_reaping(slice, self.grace, || tree::no_children().map(|_| ()))
+                    })
+                    .unwrap_or_else(|| retire::slice(slice, self.grace))
+            }
         } else {
             let mut reap = Some(reap);
             let retirement = lock(&self.charges)
@@ -500,6 +592,11 @@ impl Launcher {
             self.fault(Diagnostic::error(&code::INTERRUPTED, why));
         }
         // A wrapper may leave a child outside its scope. The subreaper owns it even then.
+        if separate_case {
+            // A sibling can still own children. The coordinator proves global retirement
+            // after joining every case, before it returns any records.
+            return retired;
+        }
         if slice.is_some() && retired != Retire::Unknown {
             retired = lock(&self.charges)
                 .if_exclusive(|| {
@@ -541,6 +638,15 @@ impl Launcher {
         };
         self.verify_reader_mounts();
         let faults = std::mem::take(&mut *lock(&self.faults));
+        if self.narrow && (retire != Retire::Clean || !faults.is_empty()) {
+            self.refuse_observation(fastgate_observe::Unkeyable::IncompleteTrace);
+        }
+        if let Some(temp) = &self.stable_temp
+            && !self.avoid_stable_temp.load(Ordering::Relaxed)
+            && let Err(why) = temp.check_identity()
+        {
+            self.refuse_stable_temp(&why);
+        }
         Finished {
             peak_bytes,
             retire,

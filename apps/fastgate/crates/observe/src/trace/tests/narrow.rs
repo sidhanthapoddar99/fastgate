@@ -15,6 +15,7 @@ pub(super) fn narrow_in(events: &str, scratch: &[&str]) -> Parsed {
         "/checkout".into(),
         scratch.iter().map(PathBuf::from).collect(),
         None,
+        None,
     )
 }
 
@@ -22,6 +23,58 @@ pub(super) fn log(events: &str) -> QuestionLog {
     narrow(events)
         .into_questions(Some(0))
         .expect("a complete narrow log")
+}
+
+#[test]
+fn private_tmpdir_records_symlink_text_and_unfinished_call_order() {
+    let root = Path::new("/lease/data");
+    let events = concat!(
+        "1 symlinkat(\"../../checkout/source\", AT_FDCWD, \"/lease/data/alias\" <unfinished ...>\n",
+        "1 <... symlinkat resumed>) = 0\n",
+        "1 unlink(\"/lease/data/alias\") = 0\n"
+    );
+    let log = decode_narrow(
+        Cursor::new(format!("{START}{events}{END}")),
+        Path::new("/checkout"),
+        "/checkout".into(),
+        Vec::new(),
+        Some(PrivateScratch::Lease(root.into())),
+        None,
+    )
+    .into_questions(Some(0))
+    .expect("a complete private scratch trace");
+    let link = log
+        .questions()
+        .iter()
+        .find(|q| q.call == "symlinkat")
+        .unwrap();
+    assert_eq!(log.private_scratch(), Some(root));
+    assert_eq!(
+        log.scratch_symlink(link.order),
+        Some(Path::new("../../checkout/source"))
+    );
+    assert!(log.scratch_call_start(link.order) < link.order);
+    assert!(
+        narrow(events)
+            .into_questions(Some(0))
+            .unwrap()
+            .private_scratch()
+            .is_none()
+    );
+}
+
+#[test]
+fn private_tmpdir_cannot_hide_a_symlink_target_with_a_forbidden_name() {
+    let events = "1 symlink(\"../.env\", \"/lease/data/alias\") = 0\n";
+    let log = decode_narrow(
+        Cursor::new(format!("{START}{events}{END}")),
+        Path::new("/checkout"),
+        "/checkout".into(),
+        Vec::new(),
+        Some(PrivateScratch::Lease("/lease/data".into())),
+        None,
+    );
+    assert_eq!(log.into_questions(Some(0)), Err(Unkeyable::ForbiddenPath));
 }
 
 /// The questions after the first process's own exec.
@@ -139,6 +192,32 @@ fn each_failed_lookup_keeps_its_exact_errno() {
     assert_eq!(questions[2].follow, Follow::NoFollow);
     assert_eq!(questions[2].flags, "O_RDONLY|O_NOFOLLOW");
     assert!(questions[2].flag("O_NOFOLLOW") && !questions[2].flag("O_RDONLY|O_NOFOLLOW"));
+}
+
+#[test]
+fn descriptor_metadata_changes_keep_the_kernel_name_and_outcome() {
+    let questions = asked(concat!(
+        "1 fchmod(3</p/mode>, 0644) = 0\n",
+        "1 fchown(3</p/owner>, 1000, 1000) = 0\n",
+        "1 fchown32(3</p/group>, 1000, 1001) = 0\n",
+        "1 fsetxattr(3</p/attr>, \"user.name\", \"value\", 5, 0) = 0\n",
+        "1 fremovexattr(3</p/attr>, \"user.missing\") = -1 ENODATA (No data available)\n",
+    ));
+    let expected = [
+        ("fchmod", "/p/mode", Outcome::Ok),
+        ("fchown", "/p/owner", Outcome::Ok),
+        ("fchown32", "/p/group", Outcome::Ok),
+        ("fsetxattr", "/p/attr", Outcome::Ok),
+        ("fremovexattr", "/p/attr", error("ENODATA")),
+    ];
+    assert_eq!(questions.len(), expected.len());
+    for (question, (call, name, outcome)) in questions.iter().zip(expected) {
+        assert_eq!(question.call, call);
+        assert_eq!(question.act, Act::Change);
+        assert_eq!(question.base, Base::Descriptor(PathBuf::from(name)));
+        assert!(question.path.as_os_str().is_empty());
+        assert_eq!(question.outcome, outcome);
+    }
 }
 
 #[test]
@@ -409,6 +488,7 @@ fn a_narrow_log_needs_the_whole_tree_and_its_exit() {
         "/p".into(),
         Vec::new(),
         None,
+        None,
     );
     assert!(matches!(
         unfinished.into_questions(Some(0)),
@@ -444,4 +524,28 @@ fn a_log_made_from_its_parts_equals_the_recorded_one() {
         recorded.unmarked_groups(),
     );
     assert_eq!(made, recorded);
+}
+
+#[test]
+fn the_stable_private_root_is_bound_to_the_recorded_launch_scope() {
+    let events = "1 mkdir(\"/home/cache/tmp/unit/new\", 0700) = 0\n";
+    let path = Path::new("/home/cache/tmp/unit");
+    let log = decode_narrow(
+        Cursor::new(format!("{START}{events}{END}")),
+        Path::new("/checkout"),
+        "/checkout".into(),
+        Vec::new(),
+        Some(PrivateScratch::Stable(path.into(), (1, 2))),
+        None,
+    )
+    .into_questions(Some(0))
+    .unwrap();
+    assert_eq!(log.private_scratch(), Some(path));
+    assert!(log.stable_private_scratch());
+    assert!(
+        !narrow(events)
+            .into_questions(Some(0))
+            .unwrap()
+            .stable_private_scratch()
+    );
 }

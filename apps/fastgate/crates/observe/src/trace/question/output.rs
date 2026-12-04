@@ -192,6 +192,7 @@ fn made_by_run(trace: &Parsed, path: &Path) -> bool {
     if asked
         .scratch
         .iter()
+        .chain(asked.scratch_evidence.root.iter())
         .any(|root| path != root && path.starts_with(root))
     {
         return true;

@@ -27,6 +27,7 @@ pub(crate) use docs::is_doc;
 mod events;
 mod fault;
 mod fork;
+pub use fork::case_records::{CaseRecord, Observation};
 mod list;
 mod period;
 #[cfg(test)]
@@ -74,6 +75,7 @@ impl<'a> NextestRunner<'a> {
                 schedule: Schedule::Full,
             }),
             RunKind::Command { .. }
+            | RunKind::PerFile(_)
             | RunKind::CargoTest(_)
             | RunKind::Go(_)
             | RunKind::Parts(_) => None,
@@ -341,6 +343,7 @@ impl NextestRunner<'_> {
             faults,
             warnings,
             prior_attempts,
+            rust_cases: None,
         }
     }
 

@@ -47,7 +47,7 @@ pub struct Record {
 pub enum Log {
     /// Every child ran closed under the tracer and gave a complete log. The logs are joined in
     /// the order the children ran, so every order of a later child is above every earlier one.
-    Recorded(QuestionLog),
+    Recorded(Box<QuestionLog>),
     /// The recorder could give no complete, unambiguous log, with the reason.
     Refused(String),
     /// A child ran without the tracer, or none ran, with the reason.
@@ -115,7 +115,7 @@ pub(crate) enum Role {
 
 /// One child's contribution to its part.
 pub(super) enum Child {
-    Recorded(QuestionLog),
+    Recorded(Box<QuestionLog>),
     Refused(String),
     NotRecorded(String),
 }

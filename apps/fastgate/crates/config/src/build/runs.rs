@@ -4,6 +4,7 @@
 
 use super::duration;
 mod go;
+mod per_file;
 use super::paths::Paths;
 use super::resolve::location;
 use super::values::command_fault;
@@ -13,6 +14,7 @@ use crate::keys::target::{self, Runner, StepDef, TargetDef};
 use fastgate_diag::{Diagnostic, codes};
 use fastgate_select::Pattern;
 use fastgate_select::matcher::PatternSet;
+pub use per_file::PerFile;
 use std::collections::{BTreeMap, BTreeSet};
 use std::num::{NonZeroU32, NonZeroU64};
 use std::path::{Component, Path, PathBuf};
@@ -60,6 +62,8 @@ pub enum RunKind {
         junit: bool,
         threads: Option<NonZeroU32>,
     },
+    /// A command target with one case for each matching tracked file.
+    PerFile(PerFile),
     /// `cargo nextest` over one Cargo manifest.
     Nextest(Nextest),
     /// `cargo test` over one Cargo manifest.
@@ -74,7 +78,9 @@ impl RunKind {
     /// A command's exact CPU request. Rust runners take a share up to their ceiling.
     pub fn command_width(&self) -> Option<u32> {
         match self {
-            Self::Command { threads, .. } => threads.map(NonZeroU32::get),
+            Self::Command { threads, .. } | Self::PerFile(PerFile { threads, .. }) => {
+                threads.map(NonZeroU32::get)
+            }
             _ => None,
         }
     }
@@ -350,10 +356,20 @@ fn wrap_of(wrap: Option<&Sourced<Vec<String>>>, faults: &mut Vec<Diagnostic>) ->
 
 fn command_kind(target: &Sourced<TargetDef>, faults: &mut Vec<Diagnostic>) -> Option<RunKind> {
     let def = &target.value;
+    if let Some(per_file) = &def.per_file {
+        if let Some(command) = &def.command {
+            faults.push(command.diagnostic(
+                &codes::config::BAD_VALUE,
+                "give either `command` or `per-file`",
+            ));
+            return None;
+        }
+        return per_file::kind(target, per_file, faults);
+    }
     let Some(argv) = &def.command else {
         let mut d = target.diagnostic(
             &codes::config::MISSING_KEY,
-            "`command` is required when `runner = \"command\"`",
+            "give `command` or `per-file` when `runner = \"command\"`",
         );
         if let Some(loc) = &mut d.location {
             loc.key = Some(format!("{}.command", target.key));
@@ -666,6 +682,10 @@ fn foreign_keys(target: &Sourced<TargetDef>, faults: &mut Vec<Diagnostic>) {
         .into_iter()
         .chain(super::checks::keys(def))
         .chain([("parts", def.runner != Runner::Parts && def.parts.is_some())])
+        .chain([(
+            "per-file",
+            def.runner != Runner::Command && def.per_file.is_some(),
+        )])
         .chain([(
             "trimpath",
             def.runner != Runner::Go && def.trimpath.is_some(),

@@ -1,8 +1,8 @@
 //! Binds the directory in which a run made or removed one of its own names.
 
 use super::{Walker, cargo, changes, check_names};
+use crate::Refusal;
 use crate::live::Ending;
-use crate::{CargoGeneratedOpens, Refusal};
 use fastgate_answer::{Kind, LastLink, shared_temp_path};
 use fastgate_observe::{Kernel, Question};
 use fastgate_tree::Ask;
@@ -10,11 +10,7 @@ use fastgate_tree::Ask;
 impl Walker<'_, '_> {
     /// Asks about the folder a call made a name in, which had to be a folder for the make to
     /// succeed. An `O_TMPFILE` open names that folder itself.
-    pub(super) fn folder_of(
-        &mut self,
-        question: &Question,
-        generated: &[CargoGeneratedOpens],
-    ) -> Result<(), Refusal> {
+    pub(super) fn folder_of(&mut self, question: &Question) -> Result<(), Refusal> {
         check_names(&changes::names(question))?;
         let spelled = changes::spelled(question);
         let parent = if question.flag("O_TMPFILE") {
@@ -32,19 +28,22 @@ impl Walker<'_, '_> {
         check_parent(question, &trail.end)?;
         self.steps_for(
             &trail,
-            cargo::directory_metadata(question, &trail, generated),
+            cargo::directory_metadata(question, &trail, self.generated),
         )?;
         if question.kernel.is_none() {
             self.unproved();
         }
         let roots = self.collect.roots();
-        if self.changes.own(folder, question.order, true) || roots.in_artifacts(folder) {
+        let lease_ancestor = self.is_lease_ancestor(folder);
+        let anchor = self.collect.is_directory_anchor(folder);
+        if !anchor && (self.changes.own(folder, question.order, true) || roots.in_artifacts(folder))
+        {
             return Ok(());
         }
-        if !roots.above_checkout(folder) {
+        if lease_ancestor || anchor || !roots.above_checkout(folder) {
             let (label, _) = self.end(&trail)?;
-            let ask = if shared_temp_path(folder) {
-                // A new direct entry depends on the shared directory's namespace.
+            let ask = if lease_ancestor || anchor || shared_temp_path(folder) {
+                // A new direct entry depends on the directory's namespace.
                 Ask::ENTER | Ask::EXISTS
             } else {
                 Ask::ENTER

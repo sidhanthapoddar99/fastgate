@@ -20,7 +20,6 @@ use fastgate_queue::{
     launch::{Interrupt, StartWait},
 };
 use std::{
-    collections::BTreeSet,
     fs::File,
     time::{Duration, Instant},
 };
@@ -151,7 +150,7 @@ fn verify_worker(
     lease: &Lease,
     lane: Lane,
     worker: &crate::frame::WorkerPlan,
-    (binding, samples): (String, Option<&BTreeSet<String>>),
+    (binding, samples): (String, Option<&all_hit::Samples>),
     ceiling: Cap,
 ) -> Result<(), Failure> {
     let (cap, checkout) = queue::project::caps(&machine.queue, &inputs.loaded, &mut Vec::new())?;
@@ -171,7 +170,7 @@ fn verify_worker(
     Ok(())
 }
 
-fn lane_samples(worker: &crate::frame::WorkerPlan) -> Result<Option<BTreeSet<String>>, Failure> {
+fn lane_samples(worker: &crate::frame::WorkerPlan) -> Result<Option<all_hit::Samples>, Failure> {
     let crate::frame::WorkerPlan::Whole(args) = worker else {
         return Err(fault("the gate worker has no sampling plan"));
     };
@@ -184,10 +183,13 @@ fn lane_samples(worker: &crate::frame::WorkerPlan) -> Result<Option<BTreeSet<Str
     }
 }
 
-fn lane_args(lane: Lane, binding: String, samples: Option<&BTreeSet<String>>) -> Vec<String> {
+fn lane_args(lane: Lane, binding: String, samples: Option<&all_hit::Samples>) -> Vec<String> {
     let mut args = vec![lane.target().to_owned(), binding];
     if let Some(samples) = samples {
-        args.push(serde_json::to_string(samples).expect("sample names are strings"));
+        args.push(
+            serde_json::to_string(samples)
+                .expect("the sampling plan contains only names and digests"),
+        );
     }
     args
 }
@@ -277,7 +279,7 @@ fn start(
     report: &mut Report,
     mut warnings: Vec<Diagnostic>,
     interrupt: &Interrupt,
-    samples: Option<&BTreeSet<String>>,
+    samples: Option<&all_hit::Samples>,
 ) -> Result<Vec<Diagnostic>, Failure> {
     let Selection { inputs, tests } = &locked.selection;
     let tests = tests.as_ref().ok();
@@ -363,7 +365,7 @@ impl Coordinator<'_, '_> {
         &self,
         lane: Lane,
         picked: &Picked,
-        recipe: (&str, Option<&BTreeSet<String>>),
+        recipe: (&str, Option<&all_hit::Samples>),
         interrupt: &Interrupt,
         report: &mut Report,
         warnings: &mut Vec<Diagnostic>,
@@ -409,7 +411,7 @@ impl Coordinator<'_, '_> {
 fn launch_lane(
     lease: &mut Lease,
     lane: Lane,
-    (binding, samples): (&str, Option<&BTreeSet<String>>),
+    (binding, samples): (&str, Option<&all_hit::Samples>),
     timeout: Duration,
     interrupt: &Interrupt,
     report: &mut Report,

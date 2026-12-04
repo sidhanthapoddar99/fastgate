@@ -20,7 +20,10 @@ fg_gate_native_ladder() (
   [[ $help == *--max-threads* && $help == *--max-memory* ]] || return 125
   # The native supervisor acquires the checkout lock exclusively.
   fg_queue_legacy_fence -s
-  local cores width=$FG_QUEUE_PROFILE_WIDTH memory=$FG_QUEUE_PROFILE_MEMORY requested rc=0
+  source "$CTL_ROOT/scripts/gate/_queue-fd.sh"
+  local cores width=$FG_QUEUE_PROFILE_WIDTH memory=$FG_QUEUE_PROFILE_MEMORY requested rc=0 fence_copies owner=$BASHPID
+  fence_copies=$(fg_queue_fence_copies "$owner" "$mode_fd" "$FG_QUEUE_HEAVY_FD" "$GATE_LOCK_FD") ||
+    fg_queue_unavailable "cannot verify the acquired native gate fences"
   cores=$(test_core_count "$(test_allowed_cores)") || fg_queue_unavailable "cannot read available CPUs"
   (( width <= cores )) || width=$cores
   if [[ -n ${TEST_MEMORY:-} ]]; then
@@ -30,7 +33,7 @@ fg_gate_native_ladder() (
   # Preserve a private Go fixture cache for the Rust suite and reject an
   # inherited setting that would turn off the native containment guard.
   export FASTGATE_GUARD=required
-  FG_TEST_RUNTIME="$CTL_ROOT/apps/fastgate/target/fixture-runtime" fg_gate_go_fixture \
+  FG_CTL_FENCE_COPIES="$fence_copies" FG_TEST_RUNTIME="$CTL_ROOT/apps/fastgate/target/fixture-runtime" fg_gate_go_fixture \
     "$FG_QUEUE_BINARY" gate --config "$CTL_ROOT/fastgate.toml" \
     --max-threads "$width" --max-memory "${memory}MiB" "$@" || rc=$?
   (( rc != 125 )) || fg_queue_unavailable "the active pin returned an invalid gate verdict"

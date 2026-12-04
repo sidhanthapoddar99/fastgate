@@ -11,11 +11,12 @@ pub use tracer::{NarrowStart, Trace, WriteTraceDiagnostics};
 use crate::{Evidence, Policy, Presence, QuestionLog, RunIdentity, Unkeyable, probe, trace};
 use classification::Classifier;
 use fastgate_process::ClosedLaunch;
+use fastgate_process::process::capture::RecordedLaunchFacts;
 use mode::{Mode, Setup};
 use std::{
     collections::BTreeMap,
     io,
-    path::PathBuf,
+    path::{Path, PathBuf},
     time::{Duration, Instant},
 };
 
@@ -111,9 +112,23 @@ impl Recorder {
         self.evidence.record_environment(names);
     }
 
+    /// Remove the one private report whose launcher verified absence before startup and safe
+    /// ownership after retirement. Any other access stays a question or a refusal.
+    pub fn verified_report(&mut self, path: &Path) {
+        let omitted = match self.questions.as_mut_slice() {
+            [log] => log.omit_report(path),
+            _ => false,
+        };
+        if !omitted {
+            self.refuse(Unkeyable::UnsupportedOperation(
+                "the assigned report was not proved to be an output".into(),
+            ));
+        }
+    }
+
     /// A missing tracer can leave the normal workload runnable, but the result cannot get a key.
     pub fn begin(&mut self, deadline: Option<Instant>) -> io::Result<Option<Trace>> {
-        self.start(deadline, None)
+        self.start(deadline, None, None)
     }
 
     /// [`Recorder::begin`] for a producer that `launch` starts closed. A narrow recorder begins
@@ -123,13 +138,43 @@ impl Recorder {
         deadline: Option<Instant>,
         launch: ClosedLaunch,
     ) -> io::Result<Option<Trace>> {
-        self.start(deadline, Some(launch))
+        self.begin_closed_in(deadline, launch, None)
+    }
+
+    /// Begin a closed producer with its own queue-proved empty TMPDIR, when one exists.
+    pub fn begin_closed_in(
+        &mut self,
+        deadline: Option<Instant>,
+        launch: ClosedLaunch,
+        private_scratch: Option<PathBuf>,
+    ) -> io::Result<Option<Trace>> {
+        self.start(
+            deadline,
+            Some(launch),
+            private_scratch.map(trace::PrivateScratch::Lease),
+        )
+    }
+
+    /// Begin with the authenticated stable TMPDIR the launcher has proved empty and bound.
+    pub fn begin_closed_in_stable(
+        &mut self,
+        deadline: Option<Instant>,
+        launch: ClosedLaunch,
+        private_scratch: PathBuf,
+        identity: (u64, u64),
+    ) -> io::Result<Option<Trace>> {
+        self.start(
+            deadline,
+            Some(launch),
+            Some(trace::PrivateScratch::Stable(private_scratch, identity)),
+        )
     }
 
     fn start(
         &mut self,
         deadline: Option<Instant>,
         launch: Option<ClosedLaunch>,
+        private_scratch: Option<trace::PrivateScratch>,
     ) -> io::Result<Option<Trace>> {
         if self
             .evidence
@@ -141,7 +186,10 @@ impl Recorder {
         if !self.probe(deadline)? {
             return Ok(None);
         }
-        let (setup, scratch) = match self.setup(launch).and_then(|setup| self.one_scratch(setup)) {
+        let (setup, scratch) = match self
+            .setup(launch, private_scratch)
+            .and_then(|setup| self.one_scratch(setup))
+        {
             Ok(prepared) => prepared,
             Err(why) => {
                 self.refuse(why);
@@ -190,7 +238,11 @@ impl Recorder {
         }
     }
 
-    fn setup(&self, launch: Option<ClosedLaunch>) -> Result<Setup, Unkeyable> {
+    fn setup(
+        &self,
+        launch: Option<ClosedLaunch>,
+        private_scratch: Option<trace::PrivateScratch>,
+    ) -> Result<Setup, Unkeyable> {
         let root = &self.classifier.policy.root;
         match self.mode {
             Mode::Audit => Ok(Setup::Audit),
@@ -201,6 +253,7 @@ impl Recorder {
                 .map(|_| Setup::Narrow {
                     root: root.clone(),
                     scratch: self.scratch.clone(),
+                    private_scratch,
                     cargo: None,
                 })
                 .ok_or_else(|| {
@@ -221,6 +274,34 @@ impl Recorder {
     /// the audited or ordinary command's own program never started.
     pub fn ended(&mut self, trace: Trace, exit: Option<i32>, killed: bool) -> bool {
         self.ended_before(trace, exit, killed, Instant::now() + FINALIZATION_BUDGET)
+    }
+
+    /// Settles a narrow producer with the launch sample measured before sending it EOF.
+    pub fn ended_sampled(
+        &mut self,
+        trace: Trace,
+        exit: Option<i32>,
+        killed: bool,
+        facts: Option<&RecordedLaunchFacts>,
+    ) {
+        let index = self.questions.len();
+        self.ended(trace, exit, killed);
+        let bound = self
+            .questions
+            .get_mut(index)
+            .zip(facts)
+            .is_some_and(|(log, facts)| {
+                if log.verify_access_context(Some(facts.identity())).is_err() {
+                    return false;
+                }
+                log.bind_recorded_launch(facts.cgroup(), facts.digest(), Some(facts.helper_pid()));
+                log.recorded_launches().is_some()
+            });
+        if !bound {
+            self.refuse(Unkeyable::UnsupportedOperation(
+                "the recorded producer's launch facts could not be verified".into(),
+            ));
+        }
     }
 
     pub fn ended_before(

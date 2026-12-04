@@ -24,7 +24,10 @@ pub use trace::{
 };
 
 use serde::{Deserialize, Serialize};
-use std::{collections::BTreeSet, path::PathBuf};
+use std::{
+    collections::BTreeSet,
+    path::{Path, PathBuf},
+};
 
 pub const VERSION: u32 = 3;
 
@@ -235,15 +238,93 @@ impl Evidence {
         let before = self.inputs.len() + self.unkeyable.len();
         self.inputs
             .retain(|input| !input.path.to_str().is_some_and(&private));
-        self.unkeyable.retain(|reason| {
-            !matches!(reason, Unkeyable::UnknownRoot(path) if path.to_str().is_some_and(&private))
+        self.unkeyable.retain(|reason| match reason {
+            Unkeyable::UnknownRoot(path) => !private(&path.to_string_lossy()),
+            Unkeyable::UnsupportedOperation(text) | Unkeyable::UnobservedStep(text) => {
+                !private(text)
+            }
+            _ => true,
         });
         if self.inputs.len() + self.unkeyable.len() != before {
+            self.unkeyable.insert(Unkeyable::ForbiddenPath);
+        }
+        if self
+            .questions
+            .as_ref()
+            .is_some_and(|logs| logs.iter().any(|log| private_log(log, &private)))
+        {
+            self.questions = None;
             self.unkeyable.insert(Unkeyable::ForbiddenPath);
         }
     }
 
     pub fn declared_environment(&self) -> &BTreeSet<String> {
         &self.environment
+    }
+}
+
+fn private_log(log: &QuestionLog, private: &impl Fn(&str) -> bool) -> bool {
+    let named = |path: &Path| private(&path.to_string_lossy());
+    named(log.root())
+        || named(log.cwd())
+        || log.private_scratch().is_some_and(named)
+        || log
+            .questions()
+            .iter()
+            .chain(log.outputs())
+            .chain(log.projected_openings())
+            .any(|question| {
+                let directory = question.base.directory();
+                named(directory)
+                    || named(&question.path)
+                    || named(&directory.join(&question.path))
+                    || private(&question.flags)
+                    || log.scratch_symlink(question.order).is_some_and(|target| {
+                        named(target)
+                            || directory
+                                .join(&question.path)
+                                .parent()
+                                .is_some_and(|parent| named(&parent.join(target)))
+                    })
+                    || match &question.kernel {
+                        Some(Kernel::Path(path) | Kernel::Deleted(path)) => named(path),
+                        Some(Kernel::Object(name)) => private(name),
+                        Some(Kernel::FileSystem { .. }) | None => false,
+                    }
+            })
+}
+
+#[cfg(test)]
+mod privacy_tests {
+    use super::*;
+
+    #[test]
+    fn a_secret_spanning_the_directory_and_relative_name_refuses_the_narrow_log() {
+        let mut evidence = Evidence::new(RunIdentity {
+            run_id: "run".into(),
+            target: "test".into(),
+            lane: "whole".into(),
+        });
+        evidence.questions = Some(vec![QuestionLog::from_parts(
+            "/work".into(),
+            "/work".into(),
+            vec![Question {
+                order: 0,
+                pid: 1,
+                call: "openat",
+                act: Act::Open,
+                base: Base::Descriptor("/work/private".into()),
+                path: "value".into(),
+                follow: Follow::Follow,
+                flags: "O_RDONLY".into(),
+                outcome: Outcome::Ok,
+                kernel: None,
+            }],
+            Vec::new(),
+            0,
+        )]);
+        evidence.hide_private_paths(|text| text.contains("private/value"));
+        assert_eq!(evidence.questions(), Err(Unkeyable::ForbiddenPath));
+        assert!(evidence.questions.is_none());
     }
 }

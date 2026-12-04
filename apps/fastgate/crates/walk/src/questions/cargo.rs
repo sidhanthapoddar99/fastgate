@@ -54,13 +54,16 @@ pub(super) fn directory_metadata<'a>(
 }
 
 impl Walker<'_, '_> {
-    pub(super) fn generated(
-        &mut self,
-        question: &Question,
-        proofs: &[CargoGeneratedOpens],
-    ) -> bool {
-        let Some(stamp) = proofs.iter().find_map(|proof| proof.witness(question)) else {
-            return proofs.iter().any(|proof| proof.replayed_lookup(question));
+    pub(super) fn generated(&mut self, question: &Question) -> bool {
+        let Some(stamp) = self
+            .generated
+            .iter()
+            .find_map(|proof| proof.witness(question))
+        else {
+            return self
+                .generated
+                .iter()
+                .any(|proof| proof.replayed_lookup(question));
         };
         if let Some(stamp) = stamp {
             self.collect.generated(&spelled(question), stamp);

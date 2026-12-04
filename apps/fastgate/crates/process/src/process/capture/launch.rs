@@ -19,6 +19,52 @@ use std::time::{Duration, Instant};
 /// a tracer's own command line. An error stops the capture before anything starts.
 pub type Recorder<'r> = dyn FnMut(ClosedLaunch) -> Result<Vec<String>, String> + 'r;
 
+/// Holds a traced helper at its empty stdin pipe until a streaming launcher measures it.
+pub struct HeldLaunch {
+    probe: Probe,
+    sample: Sample,
+}
+
+impl HeldLaunch {
+    pub fn prepare(words: &mut Vec<String>, command: &Command, isolated: bool) -> io::Result<Self> {
+        let sample = Sample::default();
+        let probe =
+            held_probe(words, sample.clone(), command, isolated, false).ok_or_else(|| {
+                super::lock(&sample)
+                    .take()
+                    .and_then(Result::err)
+                    .unwrap_or_else(|| io::Error::other("the recorded launch could not be held"))
+            })?;
+        Ok(Self { probe, sample })
+    }
+
+    pub fn measure(
+        self,
+        leader: u32,
+        deadline: std::time::Instant,
+    ) -> io::Result<RecordedLaunchFacts> {
+        self.probe.measure(leader, deadline);
+        super::lock(&self.sample)
+            .take()
+            .ok_or_else(|| io::Error::other("the recorded launch was not sampled"))?
+    }
+}
+
+fn held_probe(
+    words: &mut Vec<String>,
+    sample: Sample,
+    command: &Command,
+    isolated: bool,
+    detached: bool,
+) -> Option<Probe> {
+    static NEXT: AtomicU64 = AtomicU64::new(1);
+    let tag = format!(
+        "fastgate-launch-facts-{}",
+        NEXT.fetch_add(1, Ordering::Relaxed)
+    );
+    Probe::add(words, tag, sample, command, isolated, detached)
+}
+
 /// The captures of a session that start closed: empty stdin, fastgate's own pipes on stdout and
 /// stderr, and no other descriptor, checked through `/proc` before the workload starts.
 /// Each capture hands its own token to the recorder.
@@ -117,12 +163,7 @@ impl Recorded<'_, '_> {
                 )));
                 return None;
             }
-            static NEXT: AtomicU64 = AtomicU64::new(1);
-            let tag = format!(
-                "fastgate-launch-facts-{}",
-                NEXT.fetch_add(1, Ordering::Relaxed)
-            );
-            Probe::add(&mut words, tag, sample.clone(), command, isolated)
+            held_probe(&mut words, sample.clone(), command, isolated, self.detached)
         });
         Ok(Launch::Closed {
             isolated,

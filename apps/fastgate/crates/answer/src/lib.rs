@@ -22,6 +22,7 @@
 //! [`LeaseProof`]. No name the forbidden-name rule refuses is ever opened or stamped: every name
 //! is checked before its lookup, those reached through a link included.
 
+mod directory_anchor;
 mod list;
 mod memo;
 mod pass;
@@ -36,6 +37,7 @@ mod stamp;
 #[cfg(test)]
 mod touched;
 
+pub use directory_anchor::DirectoryAnchor;
 pub use list::{Entry, Listing};
 pub use memo::{MEMO_ENTRY_LEN, Memo, MemoEntry};
 pub use pass::stat_pass;
@@ -44,5 +46,8 @@ pub use read::{GuardedRead, Lease, LeaseProof, NoLease};
 pub use refused::Refused;
 pub use resolve::{End, LastLink, Resolution, Step};
 pub use root::{FileSystem, KernelDevice, Root};
-pub use shared_temp::{SharedTemp, same_shared_temp, shared_temp_path, shared_temp_traversal};
+pub use shared_temp::{
+    LeaseAncestor, SharedTemp, lease_ancestor_path, same_shared_temp, shared_temp_path,
+    shared_temp_traversal,
+};
 pub use stamp::{Coarse, Kind, Moment, STAMP_LEN, Stamp};

@@ -1,7 +1,7 @@
 //! Translate the scheduler's case events and check its final JUnit evidence.
 
 use super::super::{NO_TESTS_RUN, Pass, TEST_RUN_FAILED, docs};
-use super::{profile, wire};
+use super::{collector::Collector, profile, wire};
 use crate::case::{CaseId, Reported, junit};
 use crate::contract::{Filter, Report};
 use crate::folder::Folder;
@@ -30,6 +30,7 @@ pub(super) fn run(
     managed: Managed,
     selected: Vec<CaseId>,
     warning: Option<String>,
+    recording: Option<(&Collector, &Folder)>,
 ) -> wire::Reply {
     let mut evidence = Evidence::default();
     let mut junit = profile
@@ -38,6 +39,9 @@ pub(super) fn run(
     let outcome = running.try_execute(|event| -> Result<(), String> {
         if let ReporterEvent::Test(event) = event {
             if let Some(row) = evidence.event(&event.kind) {
+                if recording.is_some() && row.reported == Reported::Passed {
+                    evidence.passed.insert(row.id.clone());
+                }
                 let text = serde_json::to_string(&row).map_err(|why| why.to_string())?;
                 use std::io::Write;
                 writeln!(std::io::stdout().lock(), "{}{text}", wire::CASE_LINE)
@@ -64,11 +68,14 @@ pub(super) fn run(
         }
         Err(why) => return incomplete(format!("native execution did not settle: {why:?}")),
     };
+    let case_evidence = recording
+        .and_then(|(collector, folder)| collector.finish(folder, &selected, &evidence.passed));
     wire::Reply::Completed {
         exit,
         selected,
         first_failure: evidence.first,
         warning,
+        case_evidence,
     }
 }
 
@@ -80,6 +87,7 @@ fn incomplete(reason: String) -> wire::Reply {
 struct Evidence {
     first: Option<CaseId>,
     missing: Option<CaseId>,
+    passed: BTreeSet<CaseId>,
 }
 
 impl Evidence {

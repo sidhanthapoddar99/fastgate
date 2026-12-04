@@ -55,7 +55,8 @@ impl Walker<'_, '_> {
         question: &Question,
         trail: &Trail,
     ) -> Result<bool, Refusal> {
-        let Some(mode) = requested_access(self.no_controlling_terminal, question) else {
+        let detached = self.log.is_some_and(QuestionLog::no_controlling_terminal);
+        let Some(mode) = requested_access(detached, question) else {
             return Ok(false);
         };
         let Some((spot, stamp, access)) = open_proof(self.live, &question.path, trail, mode)?
