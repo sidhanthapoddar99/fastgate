@@ -70,9 +70,15 @@ impl Namespace {
                     self.lost.set(true);
                     return Err(Refused::Errno(why));
                 }
-                // File metadata changes can be reported on the parent watch. They do
-                // not change the watched directory's identity or its child names.
-                Ok(event) if event.file_name().is_some() && event.events() == ReadFlags::ATTRIB => {
+                // A named attribute event reports a metadata change to a child of a watched
+                // directory, a file or a directory (which adds ISDIR). It changes neither the
+                // watched directory's identity nor its child names. Every directory the
+                // evidence depends on has its own watch, which reports its own attribute
+                // change with no name, so such a change still breaks the namespace below.
+                Ok(event)
+                    if event.file_name().is_some()
+                        && event.events().difference(ReadFlags::ISDIR) == ReadFlags::ATTRIB =>
+                {
                     continue;
                 }
                 // A directory event, watch loss or overflow breaks namespace evidence.

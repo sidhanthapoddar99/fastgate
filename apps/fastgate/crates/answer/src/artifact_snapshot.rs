@@ -5,6 +5,8 @@ mod namespace;
 mod scan;
 
 #[cfg(test)]
+mod namespace_tests;
+#[cfg(test)]
 mod script_tests;
 
 use self::namespace::Namespace;
