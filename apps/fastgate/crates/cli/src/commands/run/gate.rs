@@ -26,10 +26,13 @@ pub(in crate::commands) fn gate_request(
     let work = work(loaded, project, picked, run);
     let (mut request, _) = machine::request(queue, &work, None, None, warnings)?;
     let Admission { lane, cap, landing } = admission;
-    request.class = lane.class();
+    request.class = lane.scheduled_class(landing);
+    if request.class == fastgate_queue::Class::Speculative {
+        queue.prepare_speculative()?;
+    }
     request.target = lane.target().into();
     request.checkout_cap = request.checkout_cap.strictest(cap);
-    if landing {
+    if landing && request.class != fastgate_queue::Class::Speculative {
         request.priority = Priority::Landing;
     }
     if lane == Lane::Suite {
@@ -37,8 +40,23 @@ pub(in crate::commands) fn gate_request(
     } else if let Some(memory) = cap.memory {
         request.ask.memory = request.ask.memory.min(memory);
     }
+    if landing && std::env::var_os("FG_LANDING_QUEUE").is_some_and(|mode| mode == "landing") {
+        landing_width(queue, &mut request)?;
+    }
     warnings.extend(queue.fit_default_memory(&mut request)?);
     Ok(request)
+}
+
+fn landing_width(queue: &Queue, request: &mut Request) -> Result<(), Failure> {
+    let (threads, _) = queue.stable_capacity(request)?;
+    if threads < 8 {
+        return Err(crate::commands::land::fault(format!(
+            "a landing needs at least 8 threads (the profile offers {threads})"
+        )).into());
+    }
+    request.ask.threads_min = request.ask.threads_min.max(8);
+    request.ask.threads_max = threads;
+    Ok(())
 }
 
 fn size_suite(

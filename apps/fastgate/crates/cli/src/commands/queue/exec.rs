@@ -48,6 +48,8 @@ pub fn command() -> Command {
             .help("An edit-loop run, a single test or a filter: it goes ahead of suites and may use the edit lane"))
         .arg(Arg::new("landing").long("landing").action(ArgAction::SetTrue)
             .help("A landing gate: it goes ahead of every other waiting run"))
+        .arg(Arg::new("speculative").long("speculative").hide(true).action(ArgAction::SetTrue)
+            .conflicts_with_all(["landing", "edit"]))
         .arg(Arg::new("no-wait").long("no-wait").action(ArgAction::SetTrue)
             .help("Exit 3 with the run's place instead of waiting when it does not fit now"))
         .arg(Arg::new("run").long("run").value_name("ID")
@@ -108,6 +110,9 @@ pub fn run(ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
     let (home, mut queue, mut warnings) = open()?;
     let project = project(&queue, m, &mut warnings)?;
     let mut request = request::request(&project, m)?;
+    if request.class == Class::Speculative {
+        queue.prepare_speculative()?;
+    }
     let requested = Requested::from(&request.ask);
     let sizing = m
         .get_one::<String>("estimate")

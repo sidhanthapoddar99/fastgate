@@ -65,7 +65,7 @@ ctl_help() {
   row "check"                           "the repo contract — layout, env contract, compose validity, brief"
   row "status"                          "config doctor (env · runtimes · deps · health · stack)"
   printf '\n%sWorktrees%s (work in the warm slot .worktrees/slot-<n> that create prints)\n' "$C_B" "$C_RESET"
-  row "merge <branch> [--minor[=PART]]" "land a worktree branch: merge the default branch in, set versions, one gate, fast-forward"
+  row "merge <branch> [--wait]"        "queue a branch for presubmit and fast-forward; wait only when requested"
   row "worktree create <name> [--from R]" "put a free slot on branch <name> and print its path"
   row "worktree list"                   "each slot: branch or free · clean or dirty · merged · builds · last use"
   row "worktree remove <name>"          "free the slot of a clean, merged branch; keep the branch and the builds"

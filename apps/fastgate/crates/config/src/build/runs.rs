@@ -119,8 +119,17 @@ pub struct Nextest {
     pub embedded: bool,
     pub build: RustBuild,
     pub filter: Option<String>,
+    /// One queued landing's test selection, supplied by the coordinator.
+    pub presubmit: Option<RustPresubmit>,
     pub run_ignored: target::RunIgnored,
     pub threads: Option<NonZeroU32>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RustPresubmit {
+    pub changed: Vec<PathBuf>,
+    pub smoke: Vec<String>,
 }
 
 /// A plain Cargo test target's settings.
@@ -516,6 +525,7 @@ fn rust_kind(
                 embedded: runner == RustRunner::FastGate,
                 build,
                 filter: def.filter.as_ref().map(|f| f.value.clone()),
+                presubmit: None,
                 run_ignored,
                 threads,
             })

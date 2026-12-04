@@ -173,7 +173,9 @@ impl NextestRunner<'_> {
         }
         match fork::execute(self, pass, filter, phase, sink, capacity) {
             fork::Attempt::Executed(result) => *result,
-            fork::Attempt::Unavailable(why) if adaptive => capacity_fault(ctx, &why),
+            fork::Attempt::Unavailable(why) if adaptive || self.settings.presubmit.is_some() => {
+                capacity_fault(ctx, &why)
+            }
             fork::Attempt::Unavailable(why) => {
                 ctx.launcher.refuse_artifacts();
                 let mut external = self.judged(pass, filter, phase, sink);

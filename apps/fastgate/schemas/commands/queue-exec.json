@@ -44,7 +44,8 @@
             "class": {
               "enum": [
                 "edit",
-                "suite"
+                "suite",
+                "speculative"
               ]
             },
             "priority": {

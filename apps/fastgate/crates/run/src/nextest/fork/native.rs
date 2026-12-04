@@ -1,6 +1,7 @@
 //! The scheduler process. Its caller owns one scope around this process and every case.
 
 mod inventory;
+mod presubmit;
 mod recording;
 
 use inventory::{Build, with_setup};
@@ -262,6 +263,7 @@ fn execute<'a>(
             let _ = wire::write(folder, wire::EXECUTABLES, &stamps);
         }
     }
+    presubmit::verify(&cases, request.presubmit.as_ref())?;
     let mut selected: Vec<_> = cases
         .iter_tests()
         .filter(|test| test.test_info.filter_match.is_match())

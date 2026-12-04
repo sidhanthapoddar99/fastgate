@@ -1,0 +1,212 @@
+use super::*;
+use crate::landing::tests::{fixture, outcome, queue, request};
+use crate::landing::{Job, Verdict};
+
+fn land(queue: &LandingQueue, branch: &str, repo: &str) -> Job {
+    let job = queue
+        .submit(|_| {
+            let mut request = request(branch);
+            request.repository = repo.into();
+            Ok(request)
+        })
+        .unwrap();
+    let worker = queue.worker().unwrap();
+    assert_eq!(worker.next().unwrap().unwrap(), job);
+    let mut outcome = outcome(Verdict::Landed);
+    outcome.new_main = Some(branch.to_owned());
+    worker.finish(&job, outcome, true).unwrap();
+    job
+}
+
+fn result(checked_main: &str, verdict: PostsubmitVerdict) -> BatchResult {
+    BatchResult {
+        checked_main: checked_main.to_owned(),
+        verdict,
+        elapsed_ms: 13,
+        culprit: None,
+        reverted_main: None,
+        reason: None,
+    }
+}
+
+#[test]
+fn batches_group_pending_landings_by_repository_and_publish_the_exact_green_tip() {
+    let dir = fixture();
+    let queue = queue(dir.path());
+    let first = land(&queue, "first", "/a");
+    let other = land(&queue, "extra", "/b");
+    let second = land(&queue, "second", "/a");
+    let worker = queue.postsubmit_worker().unwrap();
+    let batch = worker.next().unwrap().unwrap();
+    assert_eq!(batch.id, first.id);
+    assert_eq!(batch.checked_main, "second");
+    assert_eq!(
+        batch.receipts.iter().map(|r| r.job.id).collect::<Vec<_>>(),
+        [first.id, second.id]
+    );
+    assert_eq!(queue.pushable(Path::new("/a")).unwrap(), None);
+    assert!(
+        worker
+            .finish(&batch, result("extra", PostsubmitVerdict::Passed))
+            .is_err()
+    );
+    let third = land(&queue, "third", "/a");
+    let receipts = worker
+        .finish(&batch, result("second", PostsubmitVerdict::Passed))
+        .unwrap();
+    assert_eq!(
+        queue.pushable(Path::new("/a")).unwrap().as_deref(),
+        Some("second")
+    );
+    assert_eq!(queue.pushable(Path::new("/b")).unwrap(), None);
+    assert!(
+        receipts
+            .iter()
+            .all(|r| r.batch.as_ref().is_some_and(|b| b.id == first.id))
+    );
+    let other_batch = worker.next().unwrap().unwrap();
+    assert_eq!(other_batch.id, other.id);
+    worker
+        .finish(&other_batch, result("extra", PostsubmitVerdict::Passed))
+        .unwrap();
+    assert_eq!(worker.next().unwrap().unwrap().id, third.id);
+}
+
+#[test]
+fn red_and_interrupted_postsubmit_leave_the_last_passed_commit_pushable() {
+    let dir = fixture();
+    let queue = queue(dir.path());
+    let repo = Path::new("/a");
+    land(&queue, "green", "/a");
+    let not_run = {
+        let worker = queue.postsubmit_worker().unwrap();
+        let green = worker.next().unwrap().unwrap();
+        worker
+            .finish(&green, result("green", PostsubmitVerdict::Passed))
+            .unwrap();
+        record_red_batch(&queue, &worker);
+        let not_run = land(&queue, "interrupted", "/a");
+        assert_eq!(worker.next().unwrap().unwrap().id, not_run.id);
+        not_run
+    };
+    let worker = queue.postsubmit_worker().unwrap();
+    assert!(worker.next().unwrap().is_none());
+    assert_eq!(queue.pushable(repo).unwrap().as_deref(), Some("green"));
+    let State::Finished(receipt) = queue.lookup(not_run.id).unwrap() else {
+        panic!("the interrupted batch is resolved at startup");
+    };
+    assert!(matches!(
+        receipt.postsubmit,
+        PostsubmitState::Finished(Postsubmit {
+            verdict: PostsubmitVerdict::CouldNotRun,
+            ..
+        })
+    ));
+}
+
+fn record_red_batch(queue: &LandingQueue, worker: &PostsubmitWorker<'_>) {
+    let culprit = land(queue, "culprit", "/a");
+    let later = land(queue, "later", "/a");
+    let red = worker.next().unwrap().unwrap();
+    let mut attributed = result("later", PostsubmitVerdict::Red);
+    attributed.culprit = Some(culprit.id);
+    attributed.reverted_main = Some("revert".to_owned());
+    let receipts = worker.finish(&red, attributed).unwrap();
+    assert_eq!(receipts[1].job.id, later.id);
+    assert_eq!(
+        receipts[1].batch.as_ref().unwrap().culprit,
+        Some(culprit.id)
+    );
+}
+
+#[test]
+fn postsubmit_window_is_machine_wide_and_extends_past_a_slow_attempt() {
+    let dir = fixture();
+    let queue = queue(dir.path());
+    let first = land(&queue, "first", "/a");
+    let second = land(&queue, "second", "/b");
+    let window = Duration::from_millis(20);
+    {
+        let worker = queue.postsubmit_worker().unwrap();
+        let batch = ready(&worker, window, 10);
+        assert_eq!(batch.id, first.id);
+        let unavailable = result("first", PostsubmitVerdict::CouldNotRun);
+        worker.finish_at(&batch, unavailable, 80).unwrap();
+    }
+    let worker = queue.postsubmit_worker().unwrap();
+    assert_eq!(
+        worker.next_after(window, 79).unwrap(),
+        PostsubmitNext::Wait(window)
+    );
+    assert_eq!(
+        worker.next_after(window, 99).unwrap(),
+        PostsubmitNext::Wait(Duration::from_millis(1))
+    );
+    assert_eq!(ready(&worker, window, 100).id, second.id);
+}
+
+#[test]
+fn a_preempted_group_has_a_visible_verdict_and_retries_the_same_head_with_a_fresh_log() {
+    let dir = fixture();
+    let queue = queue(dir.path());
+    let first = land(&queue, "first", "/a");
+    let second = land(&queue, "second", "/a");
+    let window = Duration::from_millis(20);
+    let (interrupted, later) = {
+        let worker = queue.postsubmit_worker().unwrap();
+        let batch = ready(&worker, window, 10);
+        let later = land(&queue, "later", "/a");
+        worker
+            .preempted_at(&batch, 11, "foreground arrived".to_owned(), 21)
+            .unwrap();
+        (batch, later)
+    };
+    assert_retry_visible(&queue, first.id);
+    let worker = queue.postsubmit_worker().unwrap();
+    assert_eq!(
+        worker.next_after(window, 40).unwrap(),
+        PostsubmitNext::Wait(Duration::from_millis(1))
+    );
+    let retried = ready(&worker, window, 41);
+    assert_eq!(retried.id, interrupted.id);
+    assert_eq!(retried.attempt, 2);
+    assert_eq!(retried.checked_main, "second");
+    assert_ne!(retried.log, interrupted.log);
+    assert_eq!(ids(&retried), [first.id, second.id]);
+    let passed = result("second", PostsubmitVerdict::Passed);
+    assert!(worker.finish_at(&interrupted, passed.clone(), 50).is_err());
+    worker.finish_at(&retried, passed, 50).unwrap();
+    assert_eq!(
+        queue.pushable(Path::new("/a")).unwrap().as_deref(),
+        Some("second")
+    );
+    assert_eq!(ids(&ready(&worker, window, 70)), [later.id]);
+}
+
+fn ids(batch: &PostsubmitBatch) -> Vec<Id> {
+    batch
+        .receipts
+        .iter()
+        .map(|receipt| receipt.job.id)
+        .collect()
+}
+
+fn ready(worker: &PostsubmitWorker<'_>, window: Duration, now_ms: u64) -> PostsubmitBatch {
+    let PostsubmitNext::Ready(batch) = worker.next_after(window, now_ms).unwrap() else {
+        panic!("postsubmit attempt should be eligible");
+    };
+    batch
+}
+
+fn assert_retry_visible(queue: &LandingQueue, id: Id) {
+    assert!(queue.has_postsubmit().unwrap());
+    assert_eq!(queue.pushable(Path::new("/a")).unwrap(), None);
+    let State::Finished(receipt) = queue.lookup(id).unwrap() else {
+        panic!("the interrupted attempt has a receipt");
+    };
+    assert!(!receipt.postsubmit.outstanding());
+    assert_eq!(
+        receipt.postsubmit.result().unwrap().verdict,
+        PostsubmitVerdict::CouldNotRun
+    );
+}

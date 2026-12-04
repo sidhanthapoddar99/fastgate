@@ -283,6 +283,7 @@ fn stage(
         subset: recording.as_ref().and(ctx.subset).cloned(),
         case_recording: recording,
         config_filter: runner.settings.filter.clone(),
+        presubmit: runner.settings.presubmit.clone(),
         filter: filter.cloned(),
         run_ignored: runner.settings.run_ignored,
         fail_fast: matches!(runner.schedule, Schedule::FailFast),

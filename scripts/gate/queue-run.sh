@@ -26,9 +26,16 @@ fg_queue_plan() {
   cores=$(test_core_count "$(test_allowed_cores)")
   (( width <= cores )) || width=$cores
   threads="1-$width"
+  if [[ ${FG_LANDING_QUEUE:-} == landing && ${CTL_MERGE:-} == 1 ]]; then
+    (( width >= 8 )) || fg_queue_unavailable "a landing needs at least 8 threads (profile offers $width)"
+    threads="8-$width"
+  fi
   if [[ -n $requested_threads ]]; then
     [[ $requested_threads =~ ^[1-9][0-9]{0,3}$ ]] || fg_queue_unavailable "invalid exact thread count"
     (( requested_threads <= width )) || fg_queue_unavailable "--threads exceeds the available width ($width)"
+    if [[ ${FG_LANDING_QUEUE:-} == landing && ${CTL_MERGE:-} == 1 ]]; then
+      (( requested_threads >= 8 )) || fg_queue_unavailable "a landing needs at least 8 threads"
+    fi
     width=$requested_threads
     threads=$requested_threads
   fi
@@ -118,8 +125,9 @@ fg_queue_execute() {
   printf '%s\n%s\n%s\n%s\n' "$worktree" "$FG_QUEUE_BINARY" "$test_cache" "$source" > "$staged/request"
   printf '%s\n' "$fence_copies" > "$staged/fence-copies"
   local -a options=() scope_mode=()
-  [[ ${CTL_MERGE:-} != 1 ]] || options+=(--landing)
+  if [[ ${CTL_MERGE:-} == 1 && ${FG_LANDING_QUEUE:-} != prepare ]]; then options+=(--landing); fi
   [[ $short != 1 ]] || options+=(--edit)
+  [[ ${FG_LANDING_POSTSUBMIT:-} != 1 ]] || options+=(--speculative)
   if [[ -n $estimate ]]; then
     options+=("--estimate=$estimate")
     scope_mode=(estimated)
@@ -197,6 +205,8 @@ fg_queue_auto() {
     exec bash "$run_wrapper" auto "$label" "$worktree" "$@"
   fi
   [[ ${1:-} != --resources ]] || fg_queue_unavailable "requesting queue resources requires an active queue pin"
+  [[ ${FG_LANDING_QUEUE:-} != landing ]] || fg_queue_unavailable "a queued landing needs an active queue pin"
+  [[ ${FG_LANDING_POSTSUBMIT:-} != 1 ]] || fg_queue_unavailable "postsubmit needs a preemptible active queue pin"
   fg_queue_start_legacy "$worktree" "$@"
 }
 

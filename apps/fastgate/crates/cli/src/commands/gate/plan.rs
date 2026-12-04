@@ -158,6 +158,7 @@ impl Inputs {
 
     pub(super) fn tests(&self, mode: &Mode<'_>, landing: bool) -> Result<Picked, Failure> {
         let loaded = &self.loaded;
+        let presubmit = super::super::land::presubmit::policy(loaded).is_some();
         let mut names = loaded
             .config
             .model
@@ -165,6 +166,7 @@ impl Inputs {
             .iter()
             .filter(|(name, target)| {
                 target.rung == Rung::Test
+                    && (!presubmit || name.as_str() != "parity")
                     && target.selection != SelectionKind::OptIn
                     && loaded.config.runs.contains_key(*name)
             })
@@ -231,6 +233,7 @@ impl Inputs {
         let bytes = serde_json::to_vec(&(
             &self.loaded.root,
             &self.loaded.project,
+            super::super::land::presubmit::policy(&self.loaded),
             head,
             index,
             self.base(),

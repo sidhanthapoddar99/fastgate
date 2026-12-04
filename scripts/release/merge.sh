@@ -9,7 +9,7 @@ source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)/../common/_lib.sh"; 
 source "$CTL_ROOT/scripts/worktree/_git.sh"
 
 usage() { print_help "merge" "land a worktree branch on the default branch: versions, one gate, fast-forward" \
-  'merge <branch> [--minor[=PART]] [--major[=PART]] [--dry-run] [-h]' \
+  'merge <branch> [--wait] [--minor[=PART]] [--major[=PART]] [--dry-run] [-h]' \
 "What it does, in the worktree that holds <branch>
   1. merges the default branch into <branch> when the branch does not already contain it. A conflict
      stops the run and leaves nothing half merged: merge it in that worktree, then run ctl merge again
@@ -22,6 +22,7 @@ usage() { print_help "merge" "land a worktree branch on the default branch: vers
      version is a git tag, such as a Go module's
 
 Options
+  --wait           wait for the queued landing's verdict
   --minor[=PART]   raise PART's minor number instead of its patch number; PART may be left out when
                    the repo has one part. Repeat it for several parts
   --major[=PART]   the same for the major number
@@ -29,18 +30,23 @@ Options
   -h, --help       show this help
 
 The main tree must hold the default branch with no uncommitted change, and the worktree must be
-clean. Push afterwards with git push --follow-tags." \
+clean. Read the postsubmit-green commit with fastgate land status --json before a push." \
 "It never pushes, never rewrites a commit, and fast-forwards only."; }
 
-branch="" dry=0 version_args=()
+branch="" dry=0 wait_args=() version_args=()
 while (( $# )); do case "$1" in
   -h|--help) usage; exit 0 ;;
   --dry-run) dry=1 ;;
+  --wait) wait_args=(--wait) ;;
   --minor|--major|--minor=*|--major=*) version_args+=("$1") ;;
   -*) die "unknown flag $1" ;;
   *) [[ -z $branch ]] || die "ctl merge lands one branch"; branch="$1" ;;
 esac; shift; done
 [[ -n $branch ]] || { usage; exit 1; }
+if (( ! dry )) && command -v fastgate >/dev/null && fastgate land --help >/dev/null 2>&1; then
+  exec fastgate land "${wait_args[@]}" "${version_args[@]}" -- "$branch"
+fi
+(( dry )) || say "· installed fastgate has no landing queue; using the synchronous merge"
 require_tools git
 
 main_tree=$(wt_main_tree "$CTL_ROOT") || die "cannot find the main tree of this repository"
@@ -103,7 +109,7 @@ while IFS= read -r line; do
   wt_git "$main_tree" tag -a "${BASH_REMATCH[3]}" -m "${BASH_REMATCH[1]} ${BASH_REMATCH[2]}" || die "could not create the tag ${BASH_REMATCH[3]}"
   ok "tagged ${BASH_REMATCH[3]}"
 done <<<"$versions"
-ok "$default is at $(wt_short "$main_tree" HEAD) — push it with: git push --follow-tags origin $default"
+ok "$default is at $(wt_short "$main_tree" HEAD) after the synchronous gate"
 grep -q '→' <<<"$versions" && say "  record each new version in the changelog or version log the project keeps"
 # A repo with release workflows releases on the push: the gate runs in CI, then each workflow
 # publishes its part's new version and tags it.

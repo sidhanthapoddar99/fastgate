@@ -5,7 +5,12 @@
 # none it exits 3, "skipped: no Studio checkout", because a parity check that could not run never
 # passes, and CI has no Studio.
 set -euo pipefail
-source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)/../common/_lib.sh"; cd "$CTL_ROOT"
+if [[ -n ${FG_LANDING_POSTSUBMIT_DIR:-} && -n ${FG_CTL_QUEUE_SESSION:-} ]]; then
+  source "$CTL_ROOT/scripts/common/_lib.sh"
+else
+  source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)/../common/_lib.sh"
+fi
+cd "$CTL_ROOT"
 source "$CTL_ROOT/scripts/common/_test-settings.sh"
 source "$CTL_ROOT/scripts/gate/_queue.sh"
 
@@ -86,6 +91,10 @@ filter = '''
 threads-required = $FASTGATE_PARITY_CASE_THREADS
 priority = 100
 EOF
+  if [[ -n ${FG_LANDING_POSTSUBMIT_DIR:-} ]]; then
+    parity_postsubmit "$config"
+    return
+  fi
   parity_timed "unit and integration tests" cargo-nextest nextest run --locked \
     --config-file "$config" --user-config-file none --profile default --ignore-default-filter \
     --test-threads "$workers" --retries 0 --no-fail-fast --no-tests fail \
@@ -93,6 +102,20 @@ EOF
   # Nextest runs the test binaries. Cargo still owns the rustdoc pass.
   parity_timed "doctests" cargo test --locked --doc -- --nocapture || status=1
   return "$status"
+}
+
+parity_postsubmit() {
+  local config=$1 status=0 docs=0 dir=$FG_LANDING_POSTSUBMIT_DIR
+  [[ $FG_GATE_ROUTE == queued && -n ${FG_CTL_QUEUE_SESSION:-} ]] || return 3
+  source "$dir/driver.sh"
+  parity_timed "unit and integration tests" fg_postsubmit_nextest parity --config-file "$config" || status=$?
+  (( status <= 1 )) || return 3
+  printf '%s\n' "$status" > "$dir/parity.exit" || return 3
+  if [[ ! -f $dir/parity.request.json ]]; then
+    parity_timed "doctests" fg_postsubmit_doctests parity-docs || docs=$?
+    (( docs <= 1 )) || return 3
+  fi
+  (( status == 0 && docs == 0 ))
 }
 
 FG_GATE_ARGS=("$@")
@@ -121,6 +144,10 @@ fi
 [[ -f $FASTGATE_PARITY_STUDIO/fastgate.toml && -f $FASTGATE_PARITY_STUDIO/scripts/common/targets.sh ]] \
   || die "FASTGATE_PARITY_STUDIO is $FASTGATE_PARITY_STUDIO, which is no Studio checkout with a fastgate.toml"
 export FASTGATE_PARITY_STUDIO
+if [[ -n ${FG_LANDING_POSTSUBMIT_DIR:-} ]]; then
+  [[ $FASTGATE_PARITY_STUDIO == /* && $FG_GATE_ROUTE == queued && -n ${FG_CTL_QUEUE_SESSION:-} ]] || exit 3
+  printf '%s' "$FASTGATE_PARITY_STUDIO" > "$FG_LANDING_POSTSUBMIT_DIR/parity.oracle" || exit 3
+fi
 require_tools cargo bash git perl
 workers=${RUST_TEST_THREADS:-$(test_core_count "$(test_allowed_cores)")}
 [[ $workers =~ ^[1-9][0-9]{0,4}$ ]] || die "parity needs a positive test worker count"
@@ -152,7 +179,10 @@ fi
 # --locked: a lock that disagrees with the crates it names fails here instead of being rewritten in
 # the checkout; scripts/release/versions.sh refreshes it with every raised version.
 status=0
-if (( ${#filter[@]} == 0 && workers > 1 )) && command -v cargo-nextest >/dev/null; then
+if [[ -n ${FG_LANDING_POSTSUBMIT_DIR:-} ]]; then
+  step "tools/parity (postsubmit, $workers test workers)"
+  parity_nextest "$workers" || status=$?
+elif (( ${#filter[@]} == 0 && workers > 1 )) && command -v cargo-nextest >/dev/null; then
   step "tools/parity (nextest, $workers test workers)"
   parity_nextest "$workers" || status=$?
 else
@@ -164,5 +194,6 @@ else
     cargo test --locked --no-fail-fast "${filter[@]}" -- --nocapture --test-threads "$workers" || status=$?
 fi
 if [[ -f $FASTGATE_PARITY_INCOMPLETE ]]; then err "Studio oracle selection could not be verified"; exit 3; fi
+if [[ -n ${FG_LANDING_POSTSUBMIT_DIR:-} ]] && (( status > 1 )); then exit 3; fi
 if (( status != 0 )); then err "parity failed"; exit 1; fi
 ok "parity passed — reports in tools/parity/target/parity/"

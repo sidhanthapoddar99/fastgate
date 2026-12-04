@@ -42,6 +42,7 @@ commands! {
     db,
     wrap_db,
     queue,
+    land,
     pregate,
 }
 

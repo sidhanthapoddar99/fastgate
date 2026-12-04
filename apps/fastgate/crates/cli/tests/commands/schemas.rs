@@ -214,6 +214,7 @@ fn check_examples(command: &Value, path: &str, help: &jsonschema::Validator) {
     let sample = match path {
         "lint" | "typecheck" => native_check_sample(),
         "gate" => crate::analysis::gate::fixture(),
+        "land" => super::land::schema_sample(),
         "audit" => audit_sample(),
         _ => Sample::new(),
     };

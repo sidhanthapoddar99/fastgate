@@ -295,6 +295,7 @@ slow-timeout = "10m"
                     targets: Default::default(),
                 },
                 filter: None,
+                presubmit: None,
                 run_ignored: fastgate_config::project::RunIgnored::Default,
                 threads: None,
             }),

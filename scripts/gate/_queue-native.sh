@@ -33,6 +33,7 @@ fg_gate_native_ladder() (
   # Preserve a private Go fixture cache for the Rust suite and reject an
   # inherited setting that would turn off the native containment guard.
   export FASTGATE_GUARD=required
+  if [[ ${FG_LANDING_TIMINGS:-} == 1 ]]; then set -- --json "$@"; fi
   FG_CTL_FENCE_COPIES="$fence_copies" FG_TEST_RUNTIME="$CTL_ROOT/apps/fastgate/target/fixture-runtime" fg_gate_go_fixture \
     "$FG_QUEUE_BINARY" gate --config "$CTL_ROOT/fastgate.toml" \
     --max-threads "$width" --max-memory "${memory}MiB" "$@" || rc=$?

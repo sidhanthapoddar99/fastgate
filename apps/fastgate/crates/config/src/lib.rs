@@ -23,7 +23,7 @@ pub use build::graph::{JobId, RunGraph};
 pub use build::resolve::{Config, Log};
 pub use build::runs::{
     CargoTest, CargoTestScope, DEFAULT_TIMEOUT, GoTest, Nextest, PerFile, PrepareOutput, Run,
-    RunKind, RustBuild, RustTargets, Step, StepPath,
+    RunKind, RustBuild, RustPresubmit, RustTargets, Step, StepPath,
 };
 pub use keys::database;
 pub use keys::options::{CONFIG_DIR, CONFIG_ENV, FlagValue, OPTIONS, OptionDef};

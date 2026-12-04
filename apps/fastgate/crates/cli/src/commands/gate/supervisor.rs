@@ -45,7 +45,11 @@ pub(super) fn run(
     }
     report.root = Some(loaded.root.clone());
     let located = fastgate_home::locate()?;
-    let _foreground = Queue::enter_foreground_if_active(&located.path)?;
+    let _foreground = if super::landing_idle(ctx.landing) {
+        None
+    } else {
+        Some(Queue::enter_foreground_if_active(&located.path)?)
+    };
     // Lock before any Git selection: a second gate in this checkout is refused before it selects,
     // and the lanes run the selection made under this lock.
     let checkout = run::ordinary_cache::checkout_lock(&repo.git_dir, true)
@@ -166,7 +170,7 @@ fn verify_worker(
     )?;
     let who = &lease.record().ticket.who;
     if who.target != lane.target()
-        || who.class != lane.class()
+        || who.class != lane.scheduled_class(std::env::var_os("CTL_MERGE").is_some_and(|mode| mode == "1"))
         || !worker.matches(&lane_args(lane, binding, samples))
     {
         return Err(fault("the gate plan changed while waiting for its lease"));
@@ -342,7 +346,7 @@ impl Coordinator<'_, '_> {
         let admission = Admission {
             lane: Lane::Suite,
             cap: self.cap,
-            landing: false,
+            landing: self.ctx.landing,
         };
         let mut request = run::gate_request(
             &self.queue,
