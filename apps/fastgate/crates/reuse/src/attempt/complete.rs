@@ -1,10 +1,11 @@
+use super::cargo::{self, Answers, CargoProofs};
 use super::{
     Attempt, Completed, CreditedPass, Disposition, PassDetails, Settlement, Verdict, not_stored,
 };
 use crate::{checkout_digest, checkout_facts, seal::SealedUnit};
-use fastgate_answer::{Lease, Memo};
+use fastgate_answer::{Lease, Memo, Stamp};
 use fastgate_tree::{
-    Answer, Digest, Facts, Fold, Label, Lane, PassRecord, Projection, pass_digest,
+    Answer, Coverage, Digest, Facts, Fold, Label, Lane, PassRecord, Projection, Shape, pass_digest,
 };
 use fastgate_walk::{Credit, RunCredit, Seen, Walked};
 use std::collections::BTreeMap;
@@ -15,16 +16,18 @@ impl Attempt<'_> {
     pub(super) fn completed(
         &self,
         run: &Completed<'_>,
+        cargo: Option<&CargoProofs<'_>>,
         memo: &mut Memo,
         lease: &dyn Lease,
     ) -> fastgate_diag::Result<Settlement> {
-        self.completed_for(self.weak, run, memo, lease, false)
+        self.completed_for(self.weak, run, cargo, memo, lease, false)
     }
 
     pub(super) fn completed_for(
         &self,
         weak: Digest,
         run: &Completed<'_>,
+        cargo: Option<&CargoProofs<'_>>,
         memo: &mut Memo,
         lease: &dyn Lease,
         checkout_only: bool,
@@ -40,7 +43,23 @@ impl Attempt<'_> {
         {
             return Err(not_stored("the retired walk names another checkout"));
         }
-        walked.audit_witness(run.witness)?;
+        let cargo = cargo
+            .filter(|proofs| {
+                matches!(run.verdict, Verdict::Passed(_))
+                    && (!proofs.rebuilt.is_empty() || !proofs.reused.is_empty())
+            })
+            .map(|proofs| {
+                Ok::<_, Box<fastgate_diag::Diagnostic>>((
+                    proofs,
+                    proofs.imports(checkout_digest(self.checkout))?,
+                ))
+            })
+            .transpose()?;
+        if let Some((proofs, _)) = &cargo {
+            cargo::audit_witness(walked, run.witness, self.start, proofs.reused)?;
+        } else {
+            walked.audit_witness(run.witness)?;
+        }
         let proof = RunCredit {
             start: self.start,
             sealed_before: &BTreeMap::new(),
@@ -64,7 +83,15 @@ impl Attempt<'_> {
                 } else {
                     run.facts
                 };
-                self.credited(walked, &run.verdict, &answers, lane, (weak, facts), memo)
+                if let Some((proofs, imports)) = cargo {
+                    let fresh = cargo::fresh_answers(walked, answers, lane);
+                    let mut settlement =
+                        self.credit_cargo(walked, run, fresh, facts, proofs, memo)?;
+                    settlement.imports = imports;
+                    Ok(settlement)
+                } else {
+                    self.credited(walked, &run.verdict, &answers, lane, (weak, facts), memo)
+                }
             }
             Credit::ShapeOnly {
                 uncredited,
@@ -119,30 +146,73 @@ impl Attempt<'_> {
         memo: &Memo,
     ) -> fastgate_diag::Result<Settlement> {
         let shape = walked.shape();
-        let mut fold = fold_walk(walked, answers, &lane).map_err(not_stored)?;
+        let mut fold = fold_walk(walked, shape, answers, &lane).map_err(not_stored)?;
         let root = fold.root(facts).map_err(not_stored)?;
-        let key = self.store.strong_key(&pass_digest(&weak, &root));
         let Verdict::Passed(passed) = verdict else {
+            let key = self.store.strong_key(&pass_digest(&weak, &root));
             if self.pending.is_some() {
                 self.store.refuse(&key)?;
             }
             return Ok(Settlement::without_record(Disposition::Refused(key)).with_shape(shape));
         };
+        let record =
+            self.pass_record(weak, (shape.digest(), root), lane, passed, passed.coverage)?;
+        passing(shape, stamps(walked, shape), &fold, record, passed, memo)
+    }
+
+    pub(super) fn pass_answers(
+        &self,
+        walked: &Walked,
+        fresh: &Answers,
+        facts: &Facts,
+        passed: &PassDetails<'_>,
+        memo: &Memo,
+    ) -> fastgate_diag::Result<Settlement> {
+        let shape = &fresh.shape;
+        let mut fold = fold_walk(walked, shape, &fresh.answers, &fresh.lane).map_err(not_stored)?;
+        let root = fold.root(facts).map_err(not_stored)?;
+        let record = self.pass_record(
+            self.weak,
+            (shape.digest(), root),
+            fresh.lane.clone(),
+            passed,
+            passed.coverage,
+        )?;
+        passing(
+            shape,
+            fresh.stamps.iter().copied(),
+            &fold,
+            record,
+            passed,
+            memo,
+        )
+    }
+
+    pub(super) fn pass_record(
+        &self,
+        weak: Digest,
+        (shape, root): (Digest, Digest),
+        lane: Lane,
+        details: &PassDetails<'_>,
+        coverage: &Coverage,
+    ) -> fastgate_diag::Result<PassRecord> {
+        let key = self.store.strong_key(&pass_digest(&weak, &root));
         let record = PassRecord {
             key,
             weak,
-            shape: shape.digest(),
+            shape,
             answers: root,
-            coverage: passed.coverage.digest(),
-            counts: passed.counts,
+            coverage: coverage.digest(),
+            counts: details.counts,
             lane,
-            run: passed.run.to_owned(),
-            started_ms: passed.started_ms,
-            finished_ms: passed.finished_ms,
-            version: passed.version.map(str::to_owned),
+            run: details.run.to_owned(),
+            started_ms: details.started_ms,
+            finished_ms: details.finished_ms,
+            version: details.version.map(str::to_owned),
             producer_checkout: Some(checkout_digest(self.checkout)),
         };
-        passing(walked, &fold, record, passed, memo)
+        record.encode().map_err(not_stored)?;
+        Ok(record)
     }
 }
 
@@ -186,11 +256,11 @@ fn abbreviated(mut value: String) -> String {
 }
 
 fn fold_walk<'s>(
-    walked: &'s Walked,
+    walked: &Walked,
+    shape: &'s Shape,
     answers: &[Answer],
     lane: &Lane,
 ) -> fastgate_tree::Result<Fold<'s>> {
-    let shape = walked.shape();
     if answers.len() != shape.label_count() {
         return Err(fastgate_tree::Error::BadField("credited answer count"));
     }
@@ -212,30 +282,33 @@ fn fold_walk<'s>(
 }
 
 fn passing(
-    walked: &Walked,
+    shape: &Shape,
+    stamps: impl IntoIterator<Item = Option<Stamp>>,
     fold: &Fold<'_>,
     record: PassRecord,
     details: &PassDetails<'_>,
     memo: &Memo,
 ) -> fastgate_diag::Result<Settlement> {
-    let shape = walked.shape();
     details.coverage.check(shape).map_err(not_stored)?;
-    record.encode().map_err(not_stored)?;
-    let stamps = shape
+    let seal = SealedUnit::capture(&record, shape, fold, stamps, memo);
+    let mut settlement =
+        Settlement::without_record(Disposition::Pass(record.key)).with_shape(shape);
+    settlement.pass = Some(Box::new(CreditedPass {
+        record,
+        coverage: details.coverage.clone(),
+        seal,
+    }));
+    Ok(settlement)
+}
+
+pub(super) fn stamps<'s>(
+    walked: &'s Walked,
+    shape: &'s Shape,
+) -> impl Iterator<Item = Option<Stamp>> + 's {
+    shape
         .labels()
         .map(|id| match walked.seen(&shape.label(id)) {
             Some(Seen::Present(present)) => Some(*present.stamp()),
             _ => None,
-        });
-    let seal = SealedUnit::capture(&record, shape, fold, stamps, memo);
-    Ok(Settlement {
-        disposition: Disposition::Pass(record.key),
-        shape: Some(shape.clone()),
-        cross_clean: false,
-        pass: Some(Box::new(CreditedPass {
-            record,
-            coverage: details.coverage.clone(),
-            seal,
-        })),
-    })
+        })
 }

@@ -30,6 +30,11 @@ impl RunStart {
             coarse,
         })
     }
+
+    /// A complete stamp that was settled before this attempt, for a validated imported input.
+    pub fn settled_before(&self, stamp: &Stamp) -> bool {
+        stamp.settled(self.coarse)
+    }
 }
 
 /// Evidence in hand before launch. The optional age policy applies only to external files and can
@@ -121,7 +126,7 @@ impl Check<'_> {
         let present = match self.walk.seen_at(id).ok_or_else(unobserved)? {
             Seen::Present(present) => present,
             Seen::HostPseudo(value) => return self.host(&path, label, ask, *value),
-            missing => return self.missing(&path, missing),
+            missing => return self.missing(&path, label, missing),
         };
         let stamp = present.stamp();
         if ask.stable_directory_only() {
@@ -327,7 +332,22 @@ impl Check<'_> {
             && &self.live.access(&spot, &stamp, ask)? == present.access())
     }
 
-    fn missing(&self, path: &Path, seen: &Seen) -> Result<Option<Answer>, Refusal> {
+    fn missing(
+        &mut self,
+        path: &Path,
+        label: &Label,
+        seen: &Seen,
+    ) -> Result<Option<Answer>, Refusal> {
+        if matches!(seen, Seen::Absent) && self.walk.is_proved_cargo_absence(label) {
+            let trail = self.live.resolve(path, LastLink::Stop)?;
+            let absent = matches!(&trail.end, Ending::Missing { spot, errno }
+                if spot.path == path && *errno == rustix::io::Errno::NOENT)
+                && !trail
+                    .steps
+                    .iter()
+                    .any(|step| matches!(step, crate::live::Step::Link { .. }));
+            return Ok(absent.then_some(Answer::Absent));
+        }
         let proved_parent = path
             .parent()
             .and_then(|path| self.walk.observation(path))
@@ -369,6 +389,10 @@ impl Check<'_> {
         let Some(latest) = self.enrol_file(path, stamp, ask)? else {
             return Ok(None);
         };
+        if self.walk.is_proved_cargo_artifact(label) {
+            self.lease_reason(latest.lease())?;
+            return Ok(Some(Digest(*latest.digest())));
+        }
         if !matches!(label.root(), fastgate_tree::Root::Artifact(_))
             && self.old_external(path, stamp)
         {

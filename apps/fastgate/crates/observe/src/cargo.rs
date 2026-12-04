@@ -3,6 +3,7 @@
 use rustix::fd::AsFd;
 use rustix::fs::{CWD, FileType, Mode, OFlags, ResolveFlags, Stat, fstat, openat2};
 use rustix::io::Errno;
+use std::collections::BTreeMap;
 use std::fs::File;
 use std::io::{self, Read};
 use std::os::fd::OwnedFd;
@@ -10,19 +11,30 @@ use std::path::{Component, Path, PathBuf};
 
 mod build_locks;
 mod cold_mount;
+pub(crate) mod compiler_output;
 mod diagnostic;
+mod fingerprint;
 mod home_witness;
 mod lifecycle;
 mod programs;
 
 pub(crate) use build_locks::BuildLocks;
 pub(crate) use build_locks::{can_move_directory, can_replace_entry};
-pub use cold_mount::{CargoMountView, ColdCargoMount};
+use cold_mount::TrustedCargoTarget;
+pub use cold_mount::{CargoMountView, CargoTargetIdentity, ColdCargoMount};
+pub(crate) use compiler_output::RetiredOutput;
+pub use compiler_output::{CargoCompilerOverwrite, CargoOutputReplacement};
 pub(crate) use diagnostic::ObservedCall;
+pub(crate) use fingerprint::FingerprintKind;
+pub use fingerprint::{
+    CargoArtifactVersion, CargoFingerprintIdentity, CargoFingerprintReplacement,
+    CargoFingerprintRewrite,
+};
 pub(crate) use home_witness::proves_disjoint_mutations;
 pub(crate) use lifecycle::Effect;
 pub(crate) use programs::Program;
 use programs::Programs;
+pub use programs::{CargoProgram, CargoProgramCall};
 
 pub(crate) const NAMES: [&str; 6] = [
     ".package-cache",
@@ -86,14 +98,28 @@ impl CargoHomeWitness {
 pub struct CargoBookkeeping {
     pub(crate) home: PathBuf,
     lockfile: Option<PathBuf>,
-    scratch: Vec<PathBuf>,
+    pub(crate) scratch: Vec<PathBuf>,
+    pub(crate) fingerprints: BTreeMap<PathBuf, CargoFingerprintIdentity>,
     pub(crate) build_locks: BuildLocks,
     pub(crate) cold_mount: Option<ColdCargoMount>,
+    pub(crate) trusted_cargo_target: Option<TrustedCargoTarget>,
     pub(crate) programs: Programs,
     pub(crate) helper: PathBuf,
     pub(crate) streaming_producer: bool,
     directory: CargoHomeIdentity,
     files: [bool; NAMES.len()],
+}
+
+pub(crate) fn is_compiler_output(path: &Path) -> bool {
+    let parent = path
+        .parent()
+        .and_then(Path::file_name)
+        .and_then(std::ffi::OsStr::to_str);
+    matches!(parent, Some("deps" | "out"))
+        && matches!(
+            path.extension().and_then(std::ffi::OsStr::to_str),
+            Some("d" | "rmeta" | "rlib")
+        )
 }
 
 impl CargoBookkeeping {
@@ -109,8 +135,10 @@ impl CargoBookkeeping {
             home,
             lockfile: None,
             scratch: Vec::new(),
+            fingerprints: BTreeMap::new(),
             build_locks: BuildLocks::default(),
             cold_mount: None,
+            trusted_cargo_target: None,
             programs,
             helper: std::env::current_exe()?,
             streaming_producer: false,
@@ -148,6 +176,30 @@ impl CargoBookkeeping {
             .iter()
             .filter_map(|path| direct(path.clone()).ok())
             .collect();
+        self
+    }
+
+    /// Enables retimed-output evidence only for an exact declared target whose creation record
+    /// the caller has authenticated. Call after selecting the build directories.
+    pub fn with_trusted_cargo_target(
+        mut self,
+        target: PathBuf,
+        created: CargoTargetIdentity,
+    ) -> Self {
+        self.trusted_cargo_target = direct(target)
+            .ok()
+            .filter(|target| self.scratch.contains(target))
+            .and_then(|target| TrustedCargoTarget::capture(target, created).ok());
+        self
+    }
+
+    /// Carries exact single-link fingerprints from the caller's pre-launch artifact snapshot.
+    /// A path outside the declared build directories cannot qualify.
+    pub fn with_fingerprint_before(
+        mut self,
+        before: BTreeMap<PathBuf, CargoFingerprintIdentity>,
+    ) -> Self {
+        self.fingerprints = before;
         self
     }
 

@@ -1,5 +1,6 @@
 //! Observe both the fresh native verdict and the question-tree result.
 
+mod cargo_warm;
 mod credit;
 pub(super) mod record;
 mod sample;
@@ -134,7 +135,8 @@ impl Run {
     ) -> Option<Self> {
         let shadow = loaded.cache_tree() == CacheTree::Shadow;
         (shadow || active).then(|| Self {
-            recording: Recording::shadow_with_budget(pick.files.len(), lease.memory()),
+            recording: Recording::shadow_with_budget(pick.files.len(), lease.memory())
+                .with_cargo_creation_run(lease.run().to_string()),
             home: home.clone(),
             dir: shadow
                 .then(|| artifact_dir(home, project, lease.run(), pick.kind))
@@ -230,8 +232,15 @@ impl Run {
         let evidence = self.measure(job, recording.as_ref(), ctx);
         let proof = evidence.fifo;
         let walk = if result.1 {
-            self.roots_for(job, ctx)
-                .and_then(|roots| walk(recording, &roots, ctx.threads, false))
+            self.roots_for(job, ctx).and_then(|roots| {
+                walk(
+                    recording,
+                    &roots,
+                    ctx.threads,
+                    false,
+                    fastgate_walk::NativeEvidence::default(),
+                )
+            })
         } else {
             Err("the existing native cache supplied the verdict".into())
         };
@@ -253,12 +262,57 @@ impl Run {
         sample: Option<credit::Sample>,
     ) -> (Option<UnitResult>, FifoProof) {
         let started = Instant::now();
-        let attempt = writer.begin(job, ctx, sample);
+        let mut attempt = writer.begin(job, ctx, sample);
+        let cargo_before = attempt
+            .as_ref()
+            .ok()
+            .and_then(|_| cargo_target(job, ctx, &self.home))
+            .and_then(|root| cargo_warm::Before::capture(root, &self.home, ctx.control.project?));
+        if let Some(before) = &cargo_before {
+            if let (Ok(begun), Ok(roots)) = (&mut attempt, writer.roots_for(job)) {
+                begun.enrol_cargo_directories(&roots, before);
+            }
+            before.record(&self.recording, &job.unit.name);
+        }
         let result = cache::fresh(job, self.context(ctx));
         let captured = self.recording.take(&job.unit.name);
         let analysis = Instant::now();
         let finalize = finish_cost(captured.as_ref());
-        let evidence = self.measure(job, captured.as_ref(), ctx);
+        let roots = writer.roots_for(job);
+        let derived = writer.derived(
+            cargo_before.as_ref(),
+            captured.as_ref(),
+            attempt.as_ref().ok(),
+            roots.as_ref().ok(),
+            ctx.threads,
+        );
+        let mut rewrites = cargo_warm::Rewrites::of(cargo_before.as_ref(), captured.as_ref());
+        rewrites.opens.extend(&derived.opens);
+        let outputs = cargo_warm::OutputProofs::of(cargo_before.as_ref(), captured.as_ref());
+        let target = cargo_target(job, ctx, &self.home);
+        let mut evidence = record::Proof::measure(
+            captured.as_ref(),
+            ctx,
+            target.as_deref(),
+            Some(&rewrites.opens),
+            &outputs,
+        );
+        if job.unit.tool == Tool::Clippy {
+            evidence.cargo = Some(record::CargoEvidence {
+                inventory_units: derived.inventory_units,
+                verified_program_calls: derived.program_calls,
+                import_misses: derived.import_misses.clone(),
+                unverified_units: derived.unverified_units.clone(),
+                compiled_units: derived.rebuilt.len(),
+                reused_units: derived.reused.len(),
+                observed_replacements: captured
+                    .as_ref()
+                    .and_then(|unit| unit.check.log.recorded())
+                    .map_or(0, |log| log.cargo_fingerprints().len()),
+                verified_replacements: rewrites.len(),
+                replaced_outputs: outputs.replacements.len() + outputs.overwrites.len(),
+            });
+        }
         let proof = evidence.fifo;
         let launch = attempt
             .as_ref()
@@ -266,11 +320,28 @@ impl Run {
             .zip(captured.as_ref())
             .map(|(begun, logs)| verify_credit(begun, logs, &evidence));
         let portable_cargo = attempt.as_ref().is_ok_and(credit::Begun::portable_cargo);
-        let walk = writer
-            .roots_for(job)
-            .and_then(|roots| walk(captured, &roots, ctx.threads, portable_cargo));
+        let mut walk = roots.and_then(|roots| {
+            walk(
+                captured,
+                &roots,
+                ctx.threads,
+                portable_cargo,
+                fastgate_walk::NativeEvidence {
+                    groups: (!derived.groups.is_empty()).then_some(&derived.groups),
+                    replacements: &outputs.replacements,
+                    overwrites: &outputs.overwrites,
+                },
+            )
+        });
+        if let Ok(Ok(walked)) = &mut walk {
+            rewrites.bind(walked);
+            derived.bind(walked);
+            if let Some(before) = &cargo_before {
+                before.bind_absences(walked);
+            }
+        }
         self.artifact(job, &walk, started, analysis, finalize, evidence);
-        writer.stage(job, attempt, result.as_ref(), walk, launch);
+        writer.stage(job, attempt, result.as_ref(), walk, launch, derived);
         (result, proof)
     }
 
@@ -284,12 +355,8 @@ impl Run {
     }
 
     fn measure(&self, job: &Job<'_>, record: Option<&UnitRecord>, ctx: Ctx<'_>) -> record::Proof {
-        let target = ctx
-            .control
-            .project
-            .filter(|_| job.unit.tool == Tool::Clippy)
-            .map(|project| clippy_target_dir(&self.home, project, &job.unit.cwd(ctx.root)));
-        record::Proof::measure(record, ctx, target.as_deref())
+        let target = cargo_target(job, ctx, &self.home);
+        record::Proof::measure(record, ctx, target.as_deref(), None, &Default::default())
     }
 
     fn artifact(
@@ -322,6 +389,13 @@ impl Run {
     }
 }
 
+fn cargo_target(job: &Job<'_>, ctx: Ctx<'_>, home: &Home) -> Option<PathBuf> {
+    ctx.control
+        .project
+        .filter(|_| job.unit.tool == Tool::Clippy)
+        .map(|project| clippy_target_dir(home, project, &job.unit.cwd(ctx.root)))
+}
+
 fn verify_credit(
     begun: &credit::Begun<'_>,
     logs: &UnitRecord,
@@ -340,12 +414,14 @@ fn walk(
     roots: &Roots,
     threads: usize,
     portable_cargo: bool,
+    evidence: fastgate_walk::NativeEvidence<'_>,
 ) -> Walk {
     record::walk(
         recording.ok_or("the native unit started no recorded child")?,
         roots,
         threads,
         portable_cargo,
+        evidence,
     )
 }
 

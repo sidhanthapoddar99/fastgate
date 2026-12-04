@@ -3,6 +3,8 @@ use crate::{Control, Ctx, Mode, Status, Tool, Unit, run_all};
 use fastgate_observe::{Act, Base, Follow, Outcome, Question};
 use std::fs;
 
+mod cargo;
+
 fn target(role: Role) -> Target<'static> {
     Target {
         unit: "unit",

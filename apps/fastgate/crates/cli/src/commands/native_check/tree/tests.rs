@@ -170,6 +170,7 @@ fn each_child_must_prove_the_recipe_chose_its_launcher() {
         probe: probe(),
         version: None,
         check,
+        cargo: None,
     };
     assert!(
         recipe

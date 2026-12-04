@@ -2,6 +2,8 @@
 //! SQLite store.
 
 pub mod atomic;
+#[cfg(unix)]
+mod cargo_root;
 mod case_key;
 mod fault;
 mod first_use;
@@ -16,6 +18,8 @@ pub mod store;
 pub mod tui_file;
 mod version;
 
+#[cfg(unix)]
+pub use cargo_root::CargoRootIdentity;
 pub use case_key::CaseKeys;
 pub use home::{Home, PROJECT_ID_FILE, entry_dir};
 pub use layout::{Area, CacheShare, Kind, VERSION_FILE};

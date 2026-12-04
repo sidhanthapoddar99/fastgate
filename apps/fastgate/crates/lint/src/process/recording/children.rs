@@ -65,6 +65,10 @@ impl Children {
         }
     }
 
+    pub(super) fn has_recordings(&self) -> bool {
+        matches!(&self.evidence, Evidence::Collecting(part) if !part.logs.is_empty())
+    }
+
     pub(super) fn record(self) -> Record {
         let mut cost = self.cost;
         let mut initial_execs = Vec::new();

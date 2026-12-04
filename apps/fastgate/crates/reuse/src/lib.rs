@@ -14,11 +14,13 @@ mod seal;
 mod signer;
 
 pub use attempt::{
-    Attempt, Completed, Disposition, Finished, Outcome, PassDetails, Verdict, Writer,
+    Attempt, CargoProofs, Completed, Disposition, Finished, Outcome, PassDetails, Verdict, Writer,
+    combined_cargo_shape,
 };
 pub use batch::{
-    Batch, BatchTiming, CheckedCut, Hit, Lookup, Miss, ProducerCheckout, RebuildAnswer,
-    RebuildSnapshot, Unit, validate_batch, validate_cut, validate_rust_cut,
+    Batch, BatchTiming, CheckedCut, CheckedInputs, Hit, Lookup, Miss, ProducerCheckout,
+    RebuildAnswer, RebuildSnapshot, Unit, validate_batch, validate_cargo_inputs, validate_cut,
+    validate_rust_cut,
 };
 pub use seal::{CutCaseDraft, CutLabel, CutSeal, CutTarget, CutTargetDraft, CutUnit};
 pub use signer::{TreeSigner, open_existing_store, open_store};

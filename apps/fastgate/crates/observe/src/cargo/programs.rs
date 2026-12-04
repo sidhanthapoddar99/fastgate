@@ -4,13 +4,35 @@ use super::{Image, image};
 use std::io;
 use std::path::{Path, PathBuf};
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Program {
+/// Which pinned toolchain image executed this call.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CargoProgram {
     Cargo,
     CargoClippy,
     Rustc,
     ClippyDriver,
 }
+
+/// A path call in a verified Cargo executable epoch. Threads carry the epoch they inherited;
+/// their actual caller PID stays separate from the task that executed the pinned image.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CargoProgramCall {
+    pub order: u64,
+    pub pid: u32,
+    pub program: CargoProgram,
+    pub exec_order: u64,
+    pub exec_pid: u32,
+}
+
+impl CargoProgramCall {
+    pub fn shift_orders(&mut self, offset: u64) -> Option<()> {
+        self.order = self.order.checked_add(offset)?;
+        self.exec_order = self.exec_order.checked_add(offset)?;
+        Some(())
+    }
+}
+
+pub(crate) use CargoProgram as Program;
 
 #[derive(Clone)]
 pub(crate) struct Programs(Vec<Pinned>);

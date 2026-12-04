@@ -1,12 +1,14 @@
 use super::*;
-use crate::CargoBookkeeping;
 use crate::cargo::NAMES;
+use crate::{CargoBookkeeping, ColdCargoMount};
 use std::fs;
 use std::os::unix::fs::symlink;
 
 mod advisory;
 mod build_lock;
+mod compiler_outputs;
 mod filesystem;
+mod fingerprints;
 mod home_witness;
 mod lifecycle;
 mod lineage;
@@ -59,6 +61,14 @@ impl Setup {
         )
         .into_questions(Some(0))
     }
+}
+
+fn make_target(setup: &Setup) -> ColdCargoMount {
+    use std::os::unix::fs::DirBuilderExt;
+
+    let lint = setup.home.parent().unwrap().join("lint");
+    fs::DirBuilder::new().mode(0o700).create(&lint).unwrap();
+    ColdCargoMount::create(&lint.join("target"), "debug").unwrap()
 }
 
 fn open(path: &Path, kernel: &Path, flags: &str) -> String {

@@ -249,7 +249,7 @@ impl Recorder {
             Mode::Ordinary => Ok(Setup::Ordinary(crate::ordinary::Observing::new(
                 root.clone(),
             ))),
-            Mode::Narrow | Mode::CargoNarrow => launch
+            Mode::Narrow | Mode::CargoNarrow | Mode::CargoFingerprints { .. } => launch
                 .map(|_| Setup::Narrow {
                     root: root.clone(),
                     scratch: self.scratch.clone(),
@@ -450,7 +450,9 @@ impl Recorder {
             Mode::Ordinary => {
                 self.evidence.ordinary = Some(self.ordinary_inputs.into_values().collect());
             }
-            Mode::Narrow | Mode::CargoNarrow => self.evidence.questions = Some(self.questions),
+            Mode::Narrow | Mode::CargoNarrow | Mode::CargoFingerprints { .. } => {
+                self.evidence.questions = Some(self.questions)
+            }
             Mode::Audit | Mode::Protected | Mode::Writes => {}
         }
         self.evidence

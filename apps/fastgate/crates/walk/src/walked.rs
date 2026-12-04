@@ -3,15 +3,17 @@
 
 pub(crate) mod answer;
 mod collect;
+mod groups;
 mod scratch_outputs;
 
 pub(crate) use collect::Collect;
 pub(crate) use scratch_outputs::ScratchOutputs;
 pub use scratch_outputs::{ScratchOutput, ScratchOutputKind};
 
-use fastgate_answer::{HostPseudo, Kind, Moment, Stamp};
+use fastgate_answer::{ArtifactSnapshot, HostPseudo, Kind, Moment, Stamp};
 use fastgate_tree::{
-    AccessAnswers, DirectoryIdentity, FileSystemKind, Label, LabelId, Lane, Listing, Root, Shape,
+    AccessAnswers, Digest, DirectoryIdentity, FileSystemKind, Label, LabelId, Lane, Listing, Root,
+    Shape,
 };
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsStr;
@@ -98,6 +100,7 @@ impl Present {
 #[derive(Clone, Debug)]
 pub struct Walked {
     shape: Shape,
+    group_shapes: BTreeMap<Digest, Shape>,
     seen: Vec<Seen>,
     lane: Lane,
     places: BTreeMap<Root, PathBuf>,
@@ -106,6 +109,8 @@ pub struct Walked {
     checkout: PathBuf,
     checkout_bound: bool,
     cargo_mounts: BTreeSet<Label>,
+    proved_cargo_artifacts: BTreeSet<Label>,
+    proved_cargo_absences: BTreeSet<Label>,
     uncredited_scratch: Vec<PathBuf>,
     generated: BTreeMap<PathBuf, Stamp>,
     walk_entry: Moment,
@@ -115,6 +120,12 @@ pub struct Walked {
 impl Walked {
     pub fn shape(&self) -> &Shape {
         &self.shape
+    }
+
+    /// Each attributed group's exact asks from the whole shape, including its ancestors.
+    /// A walk without attribution or one that exceeds its attribution allowance has no groups.
+    pub fn group_shapes(&self) -> Option<&BTreeMap<Digest, Shape>> {
+        (!self.group_shapes.is_empty()).then_some(&self.group_shapes)
     }
 
     /// A proved, freshly created Cargo namespace whose questions name no retained artifacts.
@@ -134,6 +145,50 @@ impl Walked {
 
     pub(crate) fn is_cold_cargo_mount(&self, label: &Label) -> bool {
         self.cargo_mounts.contains(label)
+    }
+
+    /// Keeps the bytes of a recognized Cargo artifact. The native adapter must have validated
+    /// its producing unit or established that a verified rebuild replaced its old fingerprint.
+    pub fn bind_proved_cargo_artifact(&mut self, path: &Path, stamp: Stamp) {
+        let Some((label, Seen::Present(seen))) = self.observation(path) else {
+            return;
+        };
+        if matches!(label.root(), Root::Artifact(_))
+            && self
+                .shape
+                .find(&label)
+                .is_some_and(|id| !self.shape.ask(id).contains(fastgate_tree::Ask::EXEC))
+            && seen.stamp() == &stamp
+            && stamp.kind() == Kind::File
+        {
+            self.proved_cargo_artifacts.insert(label);
+            self.uncredited_scratch.retain(|unproved| unproved != path);
+        }
+    }
+
+    pub(crate) fn is_proved_cargo_artifact(&self, label: &Label) -> bool {
+        self.proved_cargo_artifacts.contains(label)
+    }
+
+    /// Keeps exact absent answers observed under a pinned pre-launch Cargo root.
+    pub fn bind_proved_cargo_absences(&mut self, root: &Path, before: &ArtifactSnapshot) {
+        self.proved_cargo_absences = self
+            .shape
+            .labels()
+            .filter(|&id| matches!(self.seen_at(id), Some(Seen::Absent)))
+            .map(|id| self.shape.label(id))
+            .filter(|label| matches!(label.root(), Root::Artifact(_)))
+            .filter(|label| {
+                self.path(label).is_some_and(|path| {
+                    path.strip_prefix(root)
+                        .is_ok_and(|name| before.absent(name))
+                })
+            })
+            .collect();
+    }
+
+    pub(crate) fn is_proved_cargo_absence(&self, label: &Label) -> bool {
+        self.proved_cargo_absences.contains(label)
     }
 
     /// The one stable producer's remaining outputs, for a fresh retirement check only.

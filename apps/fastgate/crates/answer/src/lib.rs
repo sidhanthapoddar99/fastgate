@@ -22,6 +22,7 @@
 //! [`LeaseProof`]. No name the forbidden-name rule refuses is ever opened or stamped: every name
 //! is checked before its lookup, those reached through a link included.
 
+mod artifact_snapshot;
 mod directory_anchor;
 mod list;
 mod memo;
@@ -37,6 +38,7 @@ mod stamp;
 #[cfg(test)]
 mod touched;
 
+pub use artifact_snapshot::ArtifactSnapshot;
 pub use directory_anchor::DirectoryAnchor;
 pub use list::{Entry, Listing};
 pub use memo::{MEMO_ENTRY_LEN, Memo, MemoEntry};

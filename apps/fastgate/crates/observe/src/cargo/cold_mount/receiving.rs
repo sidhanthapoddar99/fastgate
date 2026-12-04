@@ -1,6 +1,6 @@
 //! Read-only check of the receiving checkout's cache namespace.
 
-use super::{Identity, PATH, below, directory, filesystem, invalid, parent};
+use super::{CargoTargetIdentity, PATH, below, directory, filesystem, invalid, parent};
 use fastgate_tree::FileSystemKind;
 use rustix::fd::AsFd;
 use rustix::fs::{self, Access, AtFlags, OFlags, StatVfsMountFlags};
@@ -11,23 +11,23 @@ use std::{io, path::Path};
 /// stayed in place. Only the filesystem kind is shared between checkouts.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CargoMountView {
-    parent: Identity,
+    parent: CargoTargetIdentity,
     filesystem: FileSystemKind,
-    target: Option<Identity>,
+    target: Option<CargoTargetIdentity>,
 }
 
 impl CargoMountView {
     pub fn read(target: &Path) -> io::Result<Self> {
         let root = directory(parent(target)?)?;
         let name = target.file_name().ok_or_else(invalid)?;
-        let parent = Identity::of(&root)?;
+        let parent = CargoTargetIdentity::of(&root)?;
         let filesystem = filesystem(&root)?;
         if !parent.protected() {
             return Err(invalid());
         }
         let target = match below(&root, Path::new(name), PATH | OFlags::DIRECTORY) {
             Ok(fd) => {
-                let identity = Identity::of(fd)?;
+                let identity = CargoTargetIdentity::of(fd)?;
                 if !identity.protected() {
                     return Err(invalid());
                 }

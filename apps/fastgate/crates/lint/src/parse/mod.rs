@@ -31,6 +31,9 @@ use crate::tool::{Exit, Mode, Tool, meaning};
 
 pub use fastgate_process::process::capture::Output;
 pub(crate) use rust::clippy::Artifact as ClippyArtifact;
+pub use rust::clippy::inventory::{
+    CargoArtifact, CargoBuildScript, CargoDebuginfo, CargoInventory, CargoProfile, CargoTarget,
+};
 
 pub(crate) fn clippy_report(
     stdout: &str,

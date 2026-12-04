@@ -2,10 +2,11 @@
 
 use super::Walker;
 use super::changes::{normal, spelled};
-use crate::live::{Spot, Step, Trail};
-use crate::{CargoGeneratedOpens, Roots};
-use fastgate_answer::Stamp;
+use crate::live::{Ending, Spot, Step, Trail};
+use crate::{CargoGeneratedOpens, NativeEvidence, Refusal, Roots};
+use fastgate_answer::{LastLink, Stamp};
 use fastgate_observe::{Kernel, Question, QuestionLog};
+use fastgate_tree::{Ask, Root};
 use std::path::Path;
 
 pub(super) fn makes_bytes(call: &Question, path: &Path) -> bool {
@@ -14,10 +15,21 @@ pub(super) fn makes_bytes(call: &Question, path: &Path) -> bool {
         && matches!(&call.kernel, Some(Kernel::Path(actual)) if normal(actual) == path)
 }
 
-pub(super) fn generated(log: &QuestionLog, roots: &Roots) -> Vec<CargoGeneratedOpens> {
+pub(super) fn generated(
+    log: &QuestionLog,
+    roots: &Roots,
+    evidence: NativeEvidence<'_>,
+) -> Vec<CargoGeneratedOpens> {
     roots
         .artifact_dirs()
-        .map(|root| CargoGeneratedOpens::read(log, root))
+        .map(|root| {
+            CargoGeneratedOpens::read_with_evidence(
+                log,
+                root,
+                evidence.replacements,
+                evidence.overwrites,
+            )
+        })
         .collect()
 }
 
@@ -54,20 +66,91 @@ pub(super) fn directory_metadata<'a>(
 }
 
 impl Walker<'_, '_> {
-    pub(super) fn generated(&mut self, question: &Question) -> bool {
+    pub(super) fn generated(&mut self, question: &Question) -> Result<bool, Refusal> {
+        if !self
+            .generated
+            .iter()
+            .all(CargoGeneratedOpens::has_no_replacements)
+        {
+            let path = spelled(question);
+            if let Some(stamp) = self
+                .generated
+                .iter()
+                .find_map(|proof| proof.replacement_stamp(question, &path))
+            {
+                self.bind_replacement(question, &path, stamp)?;
+                return Ok(true);
+            }
+            if self
+                .generated
+                .iter()
+                .any(|proof| proof.replacement_call(question, &path))
+            {
+                return Ok(true);
+            }
+        }
         let Some(stamp) = self
             .generated
             .iter()
             .find_map(|proof| proof.witness(question))
         else {
-            return self
+            return Ok(self
                 .generated
                 .iter()
-                .any(|proof| proof.replayed_lookup(question));
+                .any(|proof| proof.replayed_lookup(question)));
         };
         if let Some(stamp) = stamp {
             self.collect.generated(&spelled(question), stamp);
         }
-        true
+        Ok(true)
+    }
+
+    pub(super) fn refuse_replacement_alias(
+        &self,
+        question: &Question,
+        trail: &Trail,
+    ) -> Result<(), Refusal> {
+        let path = trail.end.path();
+        if self.generated.iter().any(|proof| proof.replaced_path(path)) && spelled(question) != path
+        {
+            return Err(Refusal::Unanswered {
+                order: question.order,
+                call: question.call,
+                path: path.to_owned(),
+            });
+        }
+        Ok(())
+    }
+
+    fn bind_replacement(
+        &mut self,
+        question: &Question,
+        path: &Path,
+        retired: Stamp,
+    ) -> Result<(), Refusal> {
+        let trail = self.live.resolve(path, LastLink::Stop)?;
+        if !matches!(&trail.end, Ending::Found { spot, stamp }
+            if spot.path == path && *stamp == retired)
+            || trail
+                .steps
+                .iter()
+                .any(|step| matches!(step, Step::Link { .. }))
+        {
+            return Err(Refusal::Moved {
+                path: path.to_owned(),
+            });
+        }
+        let directory = directory_metadata(question, &trail, self.generated);
+        self.steps_for(&trail, &directory)?;
+        let (label, _) = self.end(&trail)?;
+        if !matches!(label.root(), Root::Artifact(_)) {
+            return Err(Refusal::Unanswerable {
+                label: label.to_string(),
+                field: "compiler replacement output",
+            });
+        }
+        self.collect.ask(&label, Ask::READ)?;
+        self.collect.proved_cargo_artifact(label);
+        self.verify(question, &trail)
     }
 }

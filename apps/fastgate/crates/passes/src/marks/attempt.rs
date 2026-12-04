@@ -3,9 +3,9 @@
 //! lives, so a reader that lists the folder twice sees every attempt that began or ended between.
 
 use crate::Store;
+use crate::disk::Folder;
 use crate::disk::ids::{now_ms, random_id};
 use crate::disk::layout::{attempt_id, begin_name, digest_name, end_name, parse_attempt_mark};
-use crate::disk::{Folder, file};
 use crate::error::{At, damaged, io};
 use fastgate_tree::Digest;
 use std::collections::BTreeSet;
@@ -38,7 +38,7 @@ impl Store {
         let name = begin_name(&id);
         let path = folder.join(&name);
         let body = format!("pid {}\n", std::process::id());
-        if !file::create_mark(&folder, &name, body.as_bytes()).at(&path, "written")? {
+        if !self.write_mark(&folder, &name, body.as_bytes())? {
             let taken = std::io::Error::other("another attempt took its random ID");
             return Err(io(&path, "written", &taken));
         }
@@ -92,7 +92,7 @@ impl Attempt<'_> {
             .at(&pending.join(&recipe), "opened")?;
         let name = end_name(&self.id);
         let path = folder.join(&name);
-        if !file::create_mark(&folder, &name, b"").at(&path, "written")? {
+        if !self.store.write_mark(&folder, &name, b"")? {
             return Err(damaged(
                 &path,
                 "an end mark already exists for this active attempt",

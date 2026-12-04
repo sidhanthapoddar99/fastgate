@@ -2,11 +2,16 @@
 
 use super::live::{Failure, Observation};
 use super::plan::{Candidate, Plan};
-use super::{Hit, Lookup, Miss, ProducerCheckout, Unit};
+use super::{CheckedInputs, Hit, ImportedProof, Lookup, Miss, ProducerCheckout, Unit};
 use crate::checkout_facts;
 use crate::seal::{SealState, SealedView};
+use fastgate_answer::Moment;
 use fastgate_passes::{Checkout, Found, MarkCut, Segments, Store};
-use fastgate_tree::{Digest, Facts, Fold, Lane, Projection, Shape, pass_digest};
+use fastgate_tree::{
+    Answer, Ask, Coverage, Digest, Facts, Fold, LabelId, Lane, PassRecord, Projection, Shape,
+    pass_digest,
+};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 pub(super) struct Validation<'a> {
@@ -17,6 +22,7 @@ pub(super) struct Validation<'a> {
     pub plan: &'a Plan,
     pub inputs: &'a [Result<Observation, Failure>],
     pub checkout_digest: Digest,
+    pub capture_inputs: bool,
 }
 
 pub(super) enum Pending {
@@ -32,13 +38,27 @@ impl Pending {
         }
     }
 
-    pub fn admit(self, before: &MarkCut, after: &MarkCut, began: Instant) -> Lookup {
+    pub fn admit(
+        self,
+        before: &MarkCut,
+        after: &MarkCut,
+        began: Instant,
+        imported: Option<&(Arc<MarkCut>, Moment)>,
+    ) -> Lookup {
         match self {
             Self::Hit { mut hit, keys } => {
-                for key in keys {
-                    if let Err(why) = before.admits(after, &hit.record.weak, &key) {
+                for key in &keys {
+                    if let Err(why) = before.admits(after, &hit.record.weak, key) {
                         return Lookup::Miss(Miss::Store(why));
                     }
+                }
+                if let Some((inputs, (cut, started))) = hit.inputs.as_mut().zip(imported) {
+                    inputs.proof = Some(ImportedProof {
+                        weak: hit.record.weak,
+                        keys: keys.into(),
+                        cut: Arc::clone(cut),
+                        started: *started,
+                    });
                 }
                 hit.validate_time = began.elapsed();
                 Lookup::Hit(hit)
@@ -95,12 +115,13 @@ impl Validation<'_> {
         let normal = fold.root(unit.facts).map_err(fold_failure)?;
         let rehashed_nodes = fold.rehashed();
         let local = fold.root(bound).map_err(fold_failure)?;
-        let lookups = [normal, local].map(|answers| Key {
+        let lookups = [(normal, false), (local, true)].map(|(answers, checkout_bound)| Key {
             answers,
             key: self.store.strong_key(&pass_digest(&unit.weak, &answers)),
+            checkout_bound,
         });
         Ok(Validated {
-            shape: &candidate.shape,
+            candidate,
             lookups,
             evidence,
             rehashed_nodes,
@@ -134,27 +155,68 @@ impl Validation<'_> {
         let mut evidence = Evidence::default();
         for (id, &index) in shape.labels().zip(&candidate.questions) {
             let ask = shape.ask(id);
-            let input = |why: Failure| Miss::Input {
-                label: shape.label(id).to_string(),
-                why: why.to_string(),
-            };
-            let observed = self.inputs[index].as_ref().map_err(|why| input(*why))?;
-            let answer = observed.answer(ask).map_err(input)?;
+            let (observed, answer) = self.answer(shape, id, index, ask)?;
             evidence.add(observed, ask);
             fold.answer(id, &answer).map_err(fold_failure)?;
         }
         Ok((fold, evidence))
     }
 
+    fn answer(
+        &self,
+        shape: &Shape,
+        id: LabelId,
+        index: usize,
+        ask: Ask,
+    ) -> Result<(&Observation, Answer), Miss> {
+        let input = |why: Failure| Miss::Input {
+            label: shape.label(id).to_string(),
+            why: why.to_string(),
+        };
+        let observed = self.inputs[index].as_ref().map_err(|why| input(*why))?;
+        let answer = observed.answer(ask).map_err(input)?;
+        Ok((observed, answer))
+    }
+
+    fn capture(
+        &self,
+        candidate: &Candidate,
+        checkout_bound: bool,
+        lane: Lane,
+    ) -> Result<CheckedInputs, Miss> {
+        let shape = &candidate.shape;
+        let mut answers = Vec::with_capacity(shape.label_count());
+        let mut stamps = Vec::with_capacity(shape.label_count());
+        for (id, &index) in shape.labels().zip(&candidate.questions) {
+            let (observed, answer) = self.answer(shape, id, index, shape.ask(id))?;
+            answers.push(answer);
+            stamps.push(observed.confirmed_stamp());
+        }
+        Ok(CheckedInputs {
+            shape: shape.clone(),
+            answers,
+            stamps,
+            checkout_bound,
+            lane,
+            checkout: self.checkout_digest,
+            proof: None,
+        })
+    }
+
     fn check(
         &self,
         weak: Digest,
         validated: &Validated<'_>,
-        Key { key, answers }: &Key,
+        Key {
+            key,
+            answers,
+            checkout_bound,
+        }: &Key,
     ) -> fastgate_diag::Result<Result<Box<Hit>, Miss>> {
+        let shape = &validated.candidate.shape;
         let hit = match self.segments.pass(key)? {
             Found::Pass(hit)
-                if hit.record.shape == validated.shape.digest()
+                if hit.record.shape == shape.digest()
                     && hit.record.weak == weak
                     && hit.record.answers == *answers
                     && hit.record.lane.projection() == Projection::Portable =>
@@ -169,43 +231,62 @@ impl Validation<'_> {
             Found::Miss(why) => return Ok(Err(Miss::Store(why))),
         };
         let coverage = self.segments.coverage(&hit.record.coverage)?;
-        let Some(coverage) = coverage.filter(|coverage| coverage.check(validated.shape).is_ok())
-        else {
+        let Some(coverage) = coverage.filter(|coverage| coverage.check(shape).is_ok()) else {
             return Ok(Err(Miss::MissingCoverage));
         };
-        let lane = match validated.evidence.lane(hit.record.lane.clone()) {
-            Ok(lane) => lane,
-            Err(why) => return Ok(Err(fold_failure(why))),
-        };
+        Ok(self.build_hit(validated, hit.record, coverage, *checkout_bound))
+    }
+
+    fn build_hit(
+        &self,
+        validated: &Validated<'_>,
+        record: PassRecord,
+        coverage: Coverage,
+        checkout_bound: bool,
+    ) -> Result<Box<Hit>, Miss> {
+        let lane = validated
+            .evidence
+            .lane(record.lane.clone())
+            .map_err(fold_failure)?;
+        let inputs = self
+            .capture_inputs
+            .then(|| self.capture(validated.candidate, checkout_bound, lane.clone()))
+            .transpose()?
+            .map(Box::new);
         let producer_checkout =
-            ProducerCheckout::classify(hit.record.producer_checkout, self.checkout_digest);
+            ProducerCheckout::classify(record.producer_checkout, self.checkout_digest);
         let needs_cross_hedge = match producer_checkout {
             ProducerCheckout::Same => false,
             ProducerCheckout::Other => {
-                self.segments.cross_clean_count(&weak).unwrap_or_default() < 100
+                self.segments
+                    .cross_clean_count(&record.weak)
+                    .unwrap_or_default()
+                    < 100
             }
             ProducerCheckout::Unknown => true,
         };
-        Ok(Ok(Box::new(Hit {
+        Ok(Box::new(Hit {
             producer_checkout,
             needs_cross_hedge,
             generation: self.store.generation(),
             lane,
-            record: hit.record,
+            record,
             coverage,
             validate_time: Duration::ZERO,
             rehashed_nodes: validated.rehashed_nodes,
-        })))
+            inputs,
+        }))
     }
 }
 
 struct Key {
     key: Digest,
     answers: Digest,
+    checkout_bound: bool,
 }
 
 struct Validated<'a> {
-    shape: &'a Shape,
+    candidate: &'a Candidate,
     lookups: [Key; 2],
     evidence: Evidence,
     rehashed_nodes: usize,

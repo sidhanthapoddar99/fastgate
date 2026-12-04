@@ -5,8 +5,11 @@
 mod children;
 mod retention;
 
+use crate::CargoInventory;
 use children::Children;
-use fastgate_observe::{QuestionLog, TRACER, tracer_supported};
+use fastgate_observe::{
+    CargoFingerprintIdentity, CargoTargetIdentity, QuestionLog, TRACER, tracer_supported,
+};
 use retention::Retention;
 use std::collections::{BTreeMap, btree_map::Entry};
 use std::io;
@@ -20,6 +23,7 @@ pub struct Recording {
     /// Why no child can be recorded, when the pinned tracer is not there.
     unavailable: Option<String>,
     preserve_inheritance: bool,
+    cargo_creation_run: Option<String>,
     state: Mutex<State>,
 }
 
@@ -32,6 +36,8 @@ pub struct UnitRecord {
     pub version: Option<String>,
     /// Every other child: listings, preflights, printed configs, Cargo metadata and the check.
     pub check: Record,
+    /// Cargo's complete artifact report from a clean recorded Clippy run.
+    pub cargo: Option<CargoInventory>,
 }
 
 /// The log of one recorded part of a unit, and what recording it cost.
@@ -124,6 +130,13 @@ pub(super) enum Child {
 struct State {
     units: BTreeMap<String, Gathered>,
     retention: Retention,
+    cargo_before: BTreeMap<String, CargoBefore>,
+}
+
+#[derive(Default)]
+pub(super) struct CargoBefore {
+    pub files: BTreeMap<PathBuf, CargoFingerprintIdentity>,
+    pub target: Option<(PathBuf, CargoTargetIdentity)>,
 }
 
 #[derive(Default)]
@@ -132,6 +145,7 @@ struct Gathered {
     probe: Children,
     check: Children,
     version: Option<String>,
+    cargo: Option<(CargoInventory, usize)>,
 }
 
 impl Gathered {
@@ -141,6 +155,13 @@ impl Gathered {
         self.probe.refuse(why, budget);
         self.check.refuse(why, budget);
         self.version = None;
+        if let Some((_, bytes)) = self.cargo.take() {
+            budget.release(bytes);
+        }
+    }
+
+    fn can_hold_cargo(&self) -> bool {
+        matches!(self.writers, Writers::One) && self.cargo.is_none() && self.check.has_recordings()
     }
 }
 
@@ -234,6 +255,7 @@ impl Recording {
         Self {
             unavailable,
             preserve_inheritance: false,
+            cargo_creation_run: None,
             state: Mutex::new(State {
                 retention,
                 ..State::default()
@@ -246,34 +268,75 @@ impl Recording {
         self.unavailable.as_deref()
     }
 
+    /// Supplies the verified lease that owns any Cargo output directory created by this recording.
+    pub fn with_cargo_creation_run(mut self, run: String) -> Self {
+        self.cargo_creation_run = Some(run);
+        self
+    }
+
+    pub(crate) fn cargo_creation_run(&self) -> Option<&str> {
+        self.cargo_creation_run.as_deref()
+    }
+
+    /// Gives the recorder an authenticated root and its pre-launch sample of exact artifact names.
+    pub fn prepare_cargo_fingerprints(
+        &self,
+        unit: &str,
+        target: PathBuf,
+        identity: CargoTargetIdentity,
+        files: BTreeMap<PathBuf, CargoFingerprintIdentity>,
+    ) {
+        self.lock().cargo_before.insert(
+            unit.to_owned(),
+            CargoBefore {
+                files,
+                target: Some((target, identity)),
+            },
+        );
+    }
+
+    pub(super) fn take_cargo_before(&self, unit: &str) -> CargoBefore {
+        self.lock().cargo_before.remove(unit).unwrap_or_default()
+    }
+
     /// The finished record of `unit`, taken out of the recording. `None` when a job still
     /// uses the name or no child ran.
     pub fn take(&self, unit: &str) -> Option<UnitRecord> {
         let gathered = {
             let mut state = self.lock();
+            state.cargo_before.remove(unit);
             if !state.units.get(unit)?.writers.finished() {
                 return None;
             }
             let gathered = state.units.remove(unit)?;
+            let cargo_bytes = gathered.cargo.as_ref().map_or(0, |(_, bytes)| *bytes);
             state
                 .retention
-                .release(gathered.probe.bytes() + gathered.check.bytes());
+                .release(gathered.probe.bytes() + gathered.check.bytes() + cargo_bytes);
             gathered
         };
         if gathered.probe.cost.children == 0 && gathered.check.cost.children == 0 {
             return None;
         }
+        let check = gathered.check.record();
+        let cargo = check
+            .log
+            .recorded()
+            .and(gathered.cargo.map(|(inventory, _)| inventory));
         Some(UnitRecord {
             probe: gathered.probe.record(),
             version: gathered.version,
-            check: gathered.check.record(),
+            check,
+            cargo,
         })
     }
 
     /// Registers a job before it starts any child and keeps its record private while it runs.
     pub(crate) fn begin<'a>(&'a self, unit: &'a str) -> UnitWriter<'a> {
         let mut state = self.lock();
-        let State { units, retention } = &mut *state;
+        let State {
+            units, retention, ..
+        } = &mut *state;
         match units.entry(unit.to_owned()) {
             Entry::Vacant(entry) => {
                 entry.insert(Gathered::default());
@@ -295,10 +358,38 @@ impl Recording {
         }
     }
 
+    /// Keeps the bounded proof-only interpretation of the completed Clippy output.
+    pub(crate) fn cargo(&self, unit: &str, stdout: &str, workspace: &Path, target_dir: &Path) {
+        let allowance = {
+            let state = self.lock();
+            if !state.units.get(unit).is_some_and(Gathered::can_hold_cargo) {
+                return;
+            }
+            state.retention.available()
+        };
+        let Some((inventory, bytes)) =
+            CargoInventory::read(stdout, workspace, target_dir, allowance)
+        else {
+            return;
+        };
+        let mut state = self.lock();
+        let State {
+            units, retention, ..
+        } = &mut *state;
+        if let Some(gathered) = units.get_mut(unit)
+            && gathered.can_hold_cargo()
+            && retention.reserve_bytes(bytes).is_some()
+        {
+            gathered.cargo = Some((inventory, bytes));
+        }
+    }
+
     pub(super) fn add(&self, target: Target<'_>, child: Child, cost: Cost) {
         let started = Instant::now();
         let mut state = self.lock();
-        let State { units, retention } = &mut *state;
+        let State {
+            units, retention, ..
+        } = &mut *state;
         let Some(gathered) = units.get_mut(target.unit) else {
             return;
         };
