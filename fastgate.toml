@@ -27,6 +27,7 @@ budget = "2m"
 
 [target.workspace-format]
 runner = "rustfmt"
+path-independent = true
 rung = "format"
 root = "apps/fastgate"
 version = "1.11.0-stable"
