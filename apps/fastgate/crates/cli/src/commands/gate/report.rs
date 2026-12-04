@@ -67,6 +67,8 @@ pub(super) struct Report {
     insight_memory: Vec<fastgate_status::insights::MemorySample>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(super) leaf_insight_memory: Vec<fastgate_status::insights::MemorySample>,
+    #[serde(default)]
+    pub(super) segment_maintenance: bool,
     #[serde(skip)]
     show_insights: bool,
     #[serde(skip)]
@@ -219,6 +221,7 @@ impl Report {
             insights: None,
             insight_memory: Vec::new(),
             leaf_insight_memory: Vec::new(),
+            segment_maintenance: false,
             show_insights: false,
             measured_insight_work: false,
         }
@@ -308,6 +311,7 @@ impl Report {
             }
         }
         self.diagnostics.extend(worker.diagnostics);
+        self.segment_maintenance |= worker.segment_maintenance;
         if lane == Lane::Suite {
             self.insight_memory
                 .extend(worker.leaf_insight_memory.into_iter().take(128));

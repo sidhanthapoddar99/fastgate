@@ -39,23 +39,19 @@ pub fn prune_automatically(
     home: &Home,
     project: &ProjectId,
     policy: impl FnOnce() -> io::Result<Policy> + Send + 'static,
+    before_prune: impl FnOnce(Instant, SystemTime) -> io::Result<()>,
     after_passes: impl FnOnce(u64, Instant, SystemTime) -> io::Result<()>,
 ) -> io::Result<()> {
     let until = Instant::now() + BUDGET;
     let now = SystemTime::now();
-    let mut dirs = projects(home, Some(project))?
-        .remove(project.as_str())
-        .unwrap_or_default();
-    if dirs.runs.is_none() {
-        let (path, _) = home
-            .project_dir(Area::Runs, project)
-            .map_err(io::Error::other)?;
-        dirs.runs = super::Folder::open(&path)?;
-    }
-    let Some(_permit) = permit(&dirs, now)? else {
-        return Ok(());
-    };
     let result = (|| {
+        // Segment pressure can build over many publishing gates within one prune interval.
+        before_prune(until, now)?;
+        probe::remaining(until)?;
+        let dirs = project_dirs(home, project)?;
+        let Some(_permit) = permit(&dirs, now)? else {
+            return Ok(());
+        };
         let policy = probe::within(until, policy)??;
         prune_project(
             &dirs,
@@ -72,6 +68,19 @@ pub fn prune_automatically(
         Err(error) if error.kind() == io::ErrorKind::TimedOut => Ok(()),
         other => other,
     }
+}
+
+fn project_dirs(home: &Home, project: &ProjectId) -> io::Result<Dirs> {
+    let mut dirs = projects(home, Some(project))?
+        .remove(project.as_str())
+        .unwrap_or_default();
+    if dirs.runs.is_none() {
+        let (path, _) = home
+            .project_dir(Area::Runs, project)
+            .map_err(io::Error::other)?;
+        dirs.runs = super::Folder::open(&path)?;
+    }
+    Ok(dirs)
 }
 
 fn permit(dirs: &Dirs, now: SystemTime) -> io::Result<Option<FileLock>> {

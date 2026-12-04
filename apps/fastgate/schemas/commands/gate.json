@@ -69,6 +69,7 @@
               "decision": { "enum": ["hit", "miss", "unkeyable", "bypassed"] },
               "why": { "type": "string" },
               "lane": { "type": "string", "description": "The proof lane credited by this cache hit." },
+              "lane_detail": { "type": "string", "description": "The tree proof lane and representative operational reasons, when present." },
               "validate_ms": { "type": "integer", "minimum": 0 }
             },
             "required": ["target", "decision", "why"]

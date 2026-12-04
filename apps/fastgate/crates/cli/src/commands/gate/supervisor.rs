@@ -263,11 +263,11 @@ fn supervise(
         samples.as_ref(),
     )?;
     report.refresh_insights(&home, &project, &inputs.loaded);
-    if reuse == Reuse::On && report.ran_work() {
+    if reuse == Reuse::On && (report.ran_work() || report.segment_maintenance) {
         let _ = ctx
             .cache_activity
             .set(crate::commands::cache::Activity::after_gate(
-                &home, &project,
+                &home, &project, report.segment_maintenance,
             ));
     }
     Ok(warnings)

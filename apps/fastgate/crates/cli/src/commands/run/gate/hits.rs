@@ -24,7 +24,9 @@ use std::{collections::BTreeMap, ffi::OsString};
 struct TimedNote<'a> {
     #[serde(flatten)]
     note: Note<'a>,
-    lane: &'static str,
+    lane: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    lane_detail: Option<String>,
     validate_ms: u64,
 }
 
@@ -76,13 +78,18 @@ fn tree_credit(source: &Source<'_, '_>) -> Result<TestCredit, String> {
     let mut tree_recipes = BTreeMap::new();
     let mut notes = Vec::with_capacity(credits.len());
     for credit in &credits {
-        let (target, key, elapsed) = credit
+        let (target, key, elapsed, lane) = credit
             .tree_credit()
             .ok_or("missing tree recipe for a test pass")?;
         tree_recipes.insert(target.to_owned(), key);
         notes.push(TimedNote {
             note: credit.note(),
-            lane: LANE,
+            lane: if lane.is_strict() {
+                lane.to_string()
+            } else {
+                LANE.to_owned()
+            },
+            lane_detail: Some(lane.to_string()),
             validate_ms: elapsed.as_millis().try_into().unwrap_or(u64::MAX),
         });
     }
@@ -139,7 +146,8 @@ fn ordinary_credit(
         .iter()
         .map(|(credit, lane, elapsed)| TimedNote {
             note: credit.note(),
-            lane,
+            lane: (*lane).to_owned(),
+            lane_detail: None,
             validate_ms: elapsed.as_millis().try_into().unwrap_or(u64::MAX),
         })
         .collect();

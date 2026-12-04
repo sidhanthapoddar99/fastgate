@@ -40,30 +40,35 @@ pub(super) fn bytes(group: &[Input]) -> u64 {
 }
 
 pub(super) fn select(segments: &[Input], mode: Maintenance) -> Option<Vec<Input>> {
-    same_tier(segments, mode, |size| size < SMALL).or_else(|| {
-        if matches!(mode, Maintenance::Automatic(_)) {
-            return None;
-        }
-        same_tier(segments, mode, |size| (SMALL..MEDIUM).contains(&size))
+    same_tier(segments, mode, GROUP, |size| size < SMALL).or_else(|| {
+        let width = match mode {
+            Maintenance::Automatic(_) => return None,
+            Maintenance::SegmentPressure(_) => 2,
+            _ => GROUP,
+        };
+        same_tier(segments, mode, width, |size| {
+            (SMALL..MEDIUM).contains(&size)
+        })
     })
 }
 
 fn same_tier(
     segments: &[Input],
     mode: Maintenance,
+    width: usize,
     fits: impl Fn(u64) -> bool,
 ) -> Option<Vec<Input>> {
     let mut candidates: Vec<_> = segments
         .iter()
         .filter(|segment| fits(segment.bytes))
         .collect();
-    if candidates.len() < GROUP {
+    if candidates.len() < width {
         return None;
     }
-    if matches!(mode, Maintenance::Automatic(_)) {
+    if mode.deadline().is_some() {
         candidates.sort_unstable_by_key(|segment| (segment.bytes, &segment.name));
     }
-    candidates.truncate(GROUP);
+    candidates.truncate(width);
     candidates.sort_unstable_by_key(|segment| &segment.name);
     Some(candidates.into_iter().cloned().collect())
 }

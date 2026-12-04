@@ -9,11 +9,22 @@ use crate::error::At;
 use crate::store::existing_tree;
 use fastgate_home::{Home, ProjectId};
 use std::io;
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 pub const PROJECT_CAP_BYTES: u64 = 512 << 20;
 pub const MAX_SEGMENTS: usize = 64;
 pub(crate) const MAX_SEGMENT_BYTES: u64 = 256 << 20;
+
+static SEGMENT_MAINTENANCE: AtomicBool = AtomicBool::new(false);
+
+/// This process published a segment or could not publish because the segment count was full.
+pub fn segment_maintenance_requested() -> bool {
+    SEGMENT_MAINTENANCE.load(Ordering::Relaxed)
+}
+
+pub(crate) fn request_segment_maintenance() {
+    SEGMENT_MAINTENANCE.store(true, Ordering::Relaxed);
+}
 
 impl Store {
     /// Refresh the legacy results inventory on an already borrowed store.
@@ -52,14 +63,29 @@ impl Store {
             return Ok(false);
         }
         let folder = &self.live.segments;
-        let count = folder
-            .names()
-            .at(folder.path(), "listed")?
+        let full = self
+            .has_segments(MAX_SEGMENTS, || Ok(()))
+            .at(folder.path(), "listed")?;
+        if full {
+            request_segment_maintenance();
+        }
+        Ok(!full && self.fits(0, bytes)?)
+    }
+
+    pub(crate) fn has_segments(
+        &self,
+        limit: usize,
+        checkpoint: impl FnMut() -> io::Result<()>,
+    ) -> io::Result<bool> {
+        Ok(self
+            .live
+            .segments
+            .names_checked(checkpoint)?
             .iter()
             .filter(|name| is_segment_name(name))
-            .take(MAX_SEGMENTS)
-            .count();
-        Ok(count < MAX_SEGMENTS && self.fits(0, bytes)?)
+            .take(limit)
+            .count()
+            == limit)
     }
 
     pub(crate) fn seal_fits(

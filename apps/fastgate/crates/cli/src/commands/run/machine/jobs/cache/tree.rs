@@ -16,7 +16,7 @@ use fastgate_home::{Area, Home};
 use fastgate_passes::Checkout;
 use fastgate_reuse::{Lookup, Unit};
 use fastgate_run::process::stable_temp::StableTemp;
-use fastgate_tree::Digest;
+use fastgate_tree::{Digest, Lane};
 use std::{collections::BTreeMap, num::NonZeroUsize, time::Duration};
 
 pub(in crate::commands::run) use writer::speculative_files;
@@ -28,6 +28,7 @@ pub(in crate::commands::run) fn enabled(loaded: &Loaded) -> bool {
 
 pub(super) struct TreeHit {
     pub(super) validate: Duration,
+    pub(super) lane: Lane,
     pub(super) keys: Vec<Digest>,
     strong: Option<Digest>,
     pub(super) speculative: Vec<String>,
@@ -194,6 +195,7 @@ fn credit(target: &str, hit: fastgate_reuse::Hit) -> Result<Credit, String> {
             strong: Some(hit.record.key),
             validate: hit.validate_time,
             speculative,
+            lane: hit.lane,
         }),
     })
 }

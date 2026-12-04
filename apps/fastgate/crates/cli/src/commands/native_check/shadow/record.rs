@@ -120,7 +120,11 @@ fn launch_digest(unit: &UnitRecord) -> Option<String> {
     Some(recipe.weak().hex())
 }
 
-pub(super) fn walk(captured: UnitRecord, roots: &Roots) -> Result<Result<Walked, Refusal>, String> {
+pub(super) fn walk(
+    captured: UnitRecord,
+    roots: &Roots,
+    threads: usize,
+) -> Result<Result<Walked, Refusal>, String> {
     let mut logs = Vec::new();
     for (part, record) in [("version probe", captured.probe), ("check", captured.check)] {
         match record.log {
@@ -133,11 +137,12 @@ pub(super) fn walk(captured: UnitRecord, roots: &Roots) -> Result<Result<Walked,
         workspace: roots.checkout(),
         artifacts: &artifacts,
     });
-    Ok(fastgate_walk::walk_with_scratch(
+    Ok(fastgate_walk::walk_native(
         &logs,
         roots,
         Certified::default(),
         cargo,
+        threads,
     ))
 }
 

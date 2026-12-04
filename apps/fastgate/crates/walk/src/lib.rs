@@ -56,7 +56,22 @@ pub fn walk_with_scratch(
     certified: Certified,
     cargo: Option<CargoScratch<'_>>,
 ) -> Result<Walked, Refusal> {
-    walk_inner(logs, roots, certified, cargo, &[])
+    walk_inner(logs, roots, certified, cargo, &[], 1)
+}
+
+/// Walk a retired native check using at most its verified grant's threads.
+pub fn walk_native(
+    logs: &[QuestionLog],
+    roots: &Roots,
+    certified: Certified,
+    cargo: Option<CargoScratch<'_>>,
+    threads: usize,
+) -> Result<Walked, Refusal> {
+    let threads = threads.clamp(
+        1,
+        std::thread::available_parallelism().map_or(1, usize::from),
+    );
+    walk_inner(logs, roots, certified, cargo, &[], threads)
 }
 
 /// Include declared file operands as ordinary read questions alongside the recorded calls.
@@ -66,7 +81,7 @@ pub fn walk_with_inputs(
     certified: Certified,
     inputs: &[std::path::PathBuf],
 ) -> Result<Walked, Refusal> {
-    walk_inner(logs, roots, certified, None, inputs)
+    walk_inner(logs, roots, certified, None, inputs, 1)
 }
 
 fn walk_inner(
@@ -75,6 +90,7 @@ fn walk_inner(
     certified: Certified,
     cargo: Option<CargoScratch<'_>>,
     inputs: &[std::path::PathBuf],
+    threads: usize,
 ) -> Result<Walked, Refusal> {
     let walk_entry = Moment::now().map_err(Refusal::WalkClock)?;
     let mut live = Live::new()?;
@@ -97,6 +113,7 @@ fn walk_inner(
             certified,
             cargo.is_some(),
             logs.len() == 1,
+            threads,
         )?;
     }
     scratch::expand(&mut live, &mut collect, cargo)?;

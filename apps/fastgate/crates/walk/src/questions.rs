@@ -19,6 +19,7 @@ pub(crate) mod lease_ancestor;
 mod listing;
 mod outcome;
 mod output;
+mod parallel;
 mod private_scratch;
 pub(crate) mod terminal;
 
@@ -57,6 +58,7 @@ pub(crate) fn walk(
     certified: Certified,
     cargo: bool,
     capture_scratch_outputs: bool,
+    threads: usize,
 ) -> Result<(), Refusal> {
     if log.root() != collect.roots().checkout() {
         let log = log.root().to_owned();
@@ -88,12 +90,12 @@ pub(crate) fn walk(
     if let Some(scratch) = Scratch::of(log) {
         return walker.walk_private(log, scratch, capture_scratch_outputs);
     }
-    let questions = log.questions();
-    for (index, question) in questions.iter().enumerate() {
-        if !walker.go_cpu.is_resource_open(question.order) {
-            walker.question(question, changes::role(questions, index), true)?;
-        }
-    }
+    let threads = if cargo || private_scratch.is_some() {
+        1
+    } else {
+        threads
+    };
+    parallel::walk_questions(&mut walker, log.questions(), threads)?;
     for output in log.outputs() {
         walker.recorded_output(output)?;
     }
@@ -136,6 +138,16 @@ pub(crate) fn input(
 
 impl Walker<'_, '_> {
     fn question(&mut self, question: &Question, role: Role, direct: bool) -> Result<(), Refusal> {
+        self.question_with(question, role, direct, None)
+    }
+
+    fn question_with(
+        &mut self,
+        question: &Question,
+        role: Role,
+        direct: bool,
+        prefetched: Option<Trail>,
+    ) -> Result<(), Refusal> {
         if direct && self.generated(question) {
             return Ok(());
         }
@@ -157,7 +169,7 @@ impl Walker<'_, '_> {
                 .is_some_and(|log| log.verified_cargo_call(question.order, question.pid))
             && !self.changes.own(&path, question.order, false)
         {
-            return self.ask(question, false, direct);
+            return self.ask(question, false, direct, None);
         }
         if let [spelled, kernel] = names.as_slice()
             && question.act == Act::Open
@@ -180,8 +192,8 @@ impl Walker<'_, '_> {
             return Ok(());
         }
         match role {
-            Role::Asks => self.ask(question, false, direct),
-            Role::Writes => self.ask(question, true, direct),
+            Role::Asks => self.ask(question, false, direct, prefetched),
+            Role::Writes => self.ask(question, true, direct, None),
             Role::Makes => self.folder_of(question),
             Role::Changes => Err(refuse_change(question, &names[0])),
         }
@@ -222,9 +234,19 @@ impl Walker<'_, '_> {
         Ok(trail.end.path() == names[0])
     }
 
-    fn ask(&mut self, question: &Question, writes: bool, direct: bool) -> Result<(), Refusal> {
-        let last = last_link(question.follow);
-        let trail = self.live.resolve(&changes::spelled(question), last)?;
+    fn ask(
+        &mut self,
+        question: &Question,
+        writes: bool,
+        direct: bool,
+        prefetched: Option<Trail>,
+    ) -> Result<(), Refusal> {
+        let trail = match prefetched {
+            Some(trail) => trail,
+            None => self
+                .live
+                .resolve(&changes::spelled(question), last_link(question.follow))?,
+        };
         if self.terminal_open(question, &trail)? {
             return Ok(());
         }

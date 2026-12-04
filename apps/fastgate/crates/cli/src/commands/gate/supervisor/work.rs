@@ -64,6 +64,7 @@ impl Work<'_, '_> {
             };
             let stop = row.status.stops();
             report.rungs[index] = row;
+            report.segment_maintenance |= fastgate_passes::segment_maintenance_requested();
             capture::checkpoint(report, index)?;
             if stop {
                 return Ok(());

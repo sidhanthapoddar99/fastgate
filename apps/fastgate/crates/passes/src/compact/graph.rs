@@ -116,7 +116,8 @@ impl Graph {
             mode.checkpoint()?;
             let record = &pass.record;
             let named = seals.get(&record.key).copied().map(millis);
-            if survives(record, named, now_ms, store.keep_ms())
+            if (matches!(mode, Maintenance::SegmentPressure(_))
+                || survives(record, named, now_ms, store.keep_ms()))
                 && !store.is_refused(&record.key).map_err(io::Error::other)?
             {
                 keep.push((named, record.finished_ms, pass));

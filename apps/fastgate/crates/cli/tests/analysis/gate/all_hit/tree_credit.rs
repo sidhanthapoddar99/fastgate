@@ -115,6 +115,11 @@ fn the_gate_credits_the_current_file_inventory_without_a_test_grant() {
     warm(&sample, ALL);
     let gate = gate_without_admission(&sample, &[]);
     assert_eq!(gate["rungs"][2]["details"]["cases"]["passed"], 3, "{gate}");
+    let lane = cache(&gate, 2)["lane_detail"].as_str().unwrap();
+    assert!(
+        lane.starts_with("operational: ") || lane.starts_with("strict, "),
+        "{gate}"
+    );
 }
 
 #[test]
@@ -165,12 +170,12 @@ fn test_reason(doc: &Value) -> &str {
     cache(doc, 2)["why"].as_str().unwrap()
 }
 
-fn stored_test(s: &Sample) -> PassRecord {
+pub(super) fn stored_test(s: &Sample) -> PassRecord {
     let store = stored_tree(s).expect("a warmed gate has a pass tree");
     test_pass(s, &store).expect("the seal names an authenticated test pass")
 }
 
-fn stored_tree(s: &Sample) -> Option<Store> {
+pub(super) fn stored_tree(s: &Sample) -> Option<Store> {
     let home = Home::open(&Located {
         path: s.home.path().join("fastgate"),
         source: Source::Variable,
