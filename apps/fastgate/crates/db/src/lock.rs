@@ -4,6 +4,7 @@
 //! A run holds a server's lock shared while it uses the server; start, stop and garbage collection
 //! take it exclusively, so a server is never stopped under a run.
 
+use fastgate_store::flock::FileLock;
 use std::fs::{File, OpenOptions, TryLockError};
 use std::io;
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
@@ -16,10 +17,7 @@ pub enum Mode {
 }
 
 /// A held lock. Dropping it releases the lock.
-#[derive(Debug)]
-pub struct Held {
-    _file: File,
-}
+pub type Held = FileLock;
 
 fn open(path: &Path) -> io::Result<File> {
     OpenOptions::new()
@@ -57,7 +55,7 @@ pub fn acquire(path: &Path, mode: Mode) -> io::Result<Held> {
         Mode::Shared => file.lock_shared()?,
         Mode::Exclusive => file.lock()?,
     }
-    Ok(Held { _file: file })
+    Ok(Held::from_locked(file))
 }
 
 /// Take the lock at `path` only if no one holds it in a conflicting mode.
@@ -68,7 +66,7 @@ pub fn try_acquire(path: &Path, mode: Mode) -> io::Result<Option<Held>> {
         Mode::Exclusive => file.try_lock(),
     };
     match got {
-        Ok(()) => Ok(Some(Held { _file: file })),
+        Ok(()) => Ok(Some(Held::from_locked(file))),
         Err(TryLockError::WouldBlock) => Ok(None),
         Err(TryLockError::Error(e)) => Err(e),
     }
@@ -86,6 +84,8 @@ mod tests {
         let b = try_acquire(&path, Mode::Shared).expect("try");
         assert!(b.is_some(), "two shared holders");
         assert!(try_acquire(&path, Mode::Exclusive).expect("try").is_none());
+        // A fork can briefly retain the open file description after the hold ends.
+        let _inherited = a.file().try_clone().expect("shared file description");
         drop((a, b));
         let x = try_acquire(&path, Mode::Exclusive).expect("try");
         assert!(x.is_some(), "free once both left");
