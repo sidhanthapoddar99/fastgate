@@ -73,7 +73,7 @@ pub struct Stream {
     /// Test events that could not be read: no name, or a name with no test program.
     malformed: Vec<String>,
     /// What the log holds for each case that did not pass, from the stream.
-    logged: BTreeMap<CaseId, CaseResult>,
+    pub(super) logged: super::logged::Logged,
     first_failure: Option<(String, usize)>,
 }
 
@@ -232,15 +232,6 @@ impl Stream {
             let pending = count.saturating_sub(proved);
             (pending != 0).then_some((name.as_str(), pending))
         })
-    }
-
-    /// Records the original fields written to the log for a streamed failure.
-    pub fn log(&mut self, result: &CaseResult) {
-        self.logged.insert(result.id.clone(), result.clone());
-    }
-
-    pub fn logged(&self, id: &CaseId) -> Option<&CaseResult> {
-        self.logged.get(id)
     }
 
     /// A setup exit may be retried only when nothing ran or even tried to start.

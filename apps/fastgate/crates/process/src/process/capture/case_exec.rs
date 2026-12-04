@@ -305,12 +305,21 @@ fn exec(mut args: impl Iterator<Item = OsString>) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::net::Shutdown;
+
+    /// Disconnects a socket end however many descriptors still name it. Another test's fork
+    /// copies every descriptor this process holds until its exec closes the copy, so dropping
+    /// this one does not close the socket.
+    fn disconnect(end: UnixStream) {
+        end.shutdown(Shutdown::Both).unwrap();
+    }
 
     #[test]
     fn case_exec_reads_retry_interruptions_without_resetting_the_deadline() {
         let (mut control, child) = UnixStream::pair().unwrap();
         (&child).write_all(b"r").unwrap();
-        drop(child); // Closing the CLOEXEC descriptor is the exec acknowledgement.
+        // The end of the stream stands for the CLOEXEC descriptor closing at the exec.
+        disconnect(child);
         let mut calls = 0;
         let mut last_timeout = Duration::from_secs(1);
         confirm_exec(Instant::now() + last_timeout, |timeout, bytes| {
@@ -345,14 +354,23 @@ mod tests {
     #[test]
     fn a_disconnected_recording_helper_has_received_no_go_byte() {
         let (gate, helper) = UnixStream::pair().unwrap();
-        drop(helper);
-        let mut placeholder = Command::new("/bin/true").spawn().unwrap();
-        let release = recorded::Pipes::new().unwrap().release(
-            &gate,
-            &mut placeholder,
-            Instant::now() + Duration::from_secs(1),
-        );
-        assert!(placeholder.wait().unwrap().success());
+        // The copy a concurrent fork can hold, kept for the whole release.
+        let forked_copy = helper.try_clone().unwrap();
+        disconnect(helper);
+        // A fallback capture elsewhere in the process may reap or kill any child it does not
+        // own, so the placeholder lives under the shared child lease.
+        let (status, release) = crate::process::tree::with_parallel_children(|| {
+            let mut placeholder = Command::new("/bin/true").spawn().unwrap();
+            let release = recorded::Pipes::new().unwrap().release(
+                &gate,
+                &mut placeholder,
+                Instant::now() + Duration::from_secs(1),
+            );
+            (placeholder.wait().unwrap(), release)
+        })
+        .unwrap();
+        drop(forked_copy);
+        assert!(status.success());
         assert!(matches!(release, Err(ReleaseError::Untouched(_))));
     }
 }

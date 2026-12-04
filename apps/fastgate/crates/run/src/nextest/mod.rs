@@ -29,6 +29,7 @@ mod fault;
 mod fork;
 pub use fork::case_records::CaseRecord;
 mod list;
+mod logged;
 mod period;
 #[cfg(test)]
 mod retained;
@@ -518,7 +519,7 @@ impl NextestRunner<'_> {
                 Report::Unreadable(d.cause.clone()),
             ),
         };
-        log_report(ctx, Some(&stream), &report);
+        stream.logged.report(ctx, &report);
         Ok(Attempt {
             ended,
             stream,
@@ -666,23 +667,6 @@ fn keep_fault(ctx: &RunCtx<'_>, prefix: &str, name: &str, text: &str) {
     }
 }
 
-fn log_report(ctx: &RunCtx<'_>, stream: Option<&Stream>, report: &Report) {
-    let Report::Read(rows) = report else { return };
-    for row in rows
-        .iter()
-        .filter(|r| matches!(r.reported, Reported::Failed | Reported::TimedOut))
-    {
-        match stream.and_then(|stream| stream.logged(&row.id)) {
-            None => ctx.launcher.note(&row.log_block()),
-            Some(logged) => {
-                if let Some(more) = row.details_beyond(logged) {
-                    ctx.launcher.note(&more);
-                }
-            }
-        }
-    }
-}
-
 /// One line of the run's output: a case result goes to the sink, and a case that did not pass
 /// gets its whole output in the log, because the failure view shows only its first lines and
 /// points there. Event lines stay out of the log, so the log is readable. Whether the line is
@@ -701,11 +685,7 @@ fn take_line(
     match stream.read(line) {
         Line::Case(r) => {
             observe(r.reported);
-            if !matches!(r.reported, Reported::Passed | Reported::Skipped) {
-                let block = r.log_block();
-                ctx.launcher.note(&block);
-                stream.log(&r);
-            }
+            stream.logged.case(ctx, &r);
             sink.case(r);
             false
         }
