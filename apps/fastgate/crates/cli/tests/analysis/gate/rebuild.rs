@@ -1,7 +1,10 @@
 use crate::common::{Sample, code, fixture, guard_off};
 use serde_json::Value;
 use std::fs;
+use std::os::unix::fs::symlink;
 use std::process::Command;
+
+const COLD_BYTES: u64 = 640 << 20;
 
 #[test]
 fn a_cold_native_parity_build_retries_a_proved_cap_stop_at_the_ceiling() {
@@ -41,7 +44,11 @@ command = ['bash', '-c', 'echo ran >> .git/peer-runs']
         ])
         .env("FG_TEST_COLD_MEMORY_MIB", "2048");
     gate(&mut command);
-    fs::write(root.join(".git/cold"), []).unwrap();
+    // Reading a fresh file can hit memory.max during page-cache reclaim while
+    // leaving the worker alive to write the report required for replay.
+    let cold = tempfile::NamedTempFile::new_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+    cold.as_file().set_len(COLD_BYTES).unwrap();
+    symlink(cold.path(), root.join(".git/cold")).unwrap();
     gate(&mut command);
 
     let text = fs::read_to_string(root.join(".git/allocations")).unwrap();
@@ -49,8 +56,8 @@ command = ['bash', '-c', 'echo ran >> .git/peer-runs']
     let [ceiling, learned, retry] = grants[..] else {
         panic!("expected a warm run, a cold attempt and one replay, got {grants:?}");
     };
-    assert!(learned < 640 << 20, "{grants:?}");
-    assert!(retry > 640 << 20, "{grants:?}");
+    assert!(learned < COLD_BYTES, "{grants:?}");
+    assert!(retry > COLD_BYTES, "{grants:?}");
     assert_eq!(retry, ceiling, "{grants:?}");
     assert_eq!(
         fs::read_to_string(root.join(".git/peer-runs")).unwrap(),
@@ -72,12 +79,8 @@ const PAYLOAD: &str = r#"set -eu
 [[ $1 == --gate-payload ]]
 printf '%s\n' "$FASTGATE_LEASE_MEMORY" >> .git/allocations
 if [[ -f .git/cold ]]; then
-    exec /usr/bin/python3 - <<'PY'
-data = bytearray(640 * 2**20)
-data[::4096] = b"1" * (len(data) // 4096)
-with open(".git/parity-completed", "a") as completed:
-    completed.write("done\n")
-PY
+    dd if=.git/cold of=/dev/null bs=1M status=none
+    if (( FASTGATE_LEASE_MEMORY < $(stat -Lc %s .git/cold) )); then exit 0; fi
 fi
 echo done >> .git/parity-completed
 "#;
