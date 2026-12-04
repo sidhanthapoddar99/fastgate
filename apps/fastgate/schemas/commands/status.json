@@ -605,6 +605,21 @@
         "why": {
           "type": "string"
         },
+        "expected_ms": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Expected duration of the workload after it starts."
+        },
+        "ahead": {
+          "type": "array",
+          "items": {"type": "string"},
+          "description": "Waiting or offered runs ahead in the plan."
+        },
+        "holding": {
+          "type": "array",
+          "items": {"type": "string"},
+          "description": "Live grants relevant to the reported resource."
+        },
         "estimate_ms": {
           "oneOf": [
             {

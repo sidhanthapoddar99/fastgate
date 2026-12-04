@@ -146,6 +146,7 @@ mod tests {
                 alone: false,
             },
             cap: Cap::default(),
+            expected_ms: None,
             checkout_cap: Cap::default(),
         };
         (q, req)

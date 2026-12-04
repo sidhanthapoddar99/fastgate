@@ -3,7 +3,7 @@
 
 use super::room::Room;
 use super::{Live, Reason, Verdict, Waiter};
-use crate::model::{Budget, LockMode, Priority, RunId, Ticket};
+use crate::model::{Budget, Class, LockMode, Priority, RunId, Ticket};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
@@ -43,7 +43,7 @@ pub(super) fn spent_under(leases: &[Live], waiters: &[Waiter]) -> BTreeMap<PathB
 pub(super) struct Walk<'a> {
     pub room: Room,
     /// The first starved run or landing gate that did not fit for lack of room every run shares:
-    /// after it, only the edit lane passes.
+    /// after it, only the edit lane passes if it does not need the machine to itself.
     pub ahead: Option<Ahead>,
     /// What each waiter's cgroup has spent: the leases under it, then the grants of this pass.
     pub spent: BTreeMap<PathBuf, CgroupCharges>,
@@ -56,13 +56,15 @@ pub(super) struct Walk<'a> {
 pub(super) struct Ahead {
     run: RunId,
     landing: bool,
+    blocks_edit_lane: bool,
     slots: Vec<String>,
     locks: Vec<String>,
 }
 
 impl Ahead {
     fn reserves(&self, ticket: &Ticket) -> bool {
-        ticket.ask.slots.keys().any(|n| self.slots.contains(n))
+        (self.blocks_edit_lane && !ticket.ask.claims_only())
+            || ticket.ask.slots.keys().any(|n| self.slots.contains(n))
             || ticket.ask.locks.keys().any(|n| self.locks.contains(n))
     }
 }
@@ -173,6 +175,9 @@ impl Walk<'_> {
         .then(|| Ahead {
             run: t.run.clone(),
             landing: landing && !starved,
+            blocks_edit_lane: t.ask.alone
+                || (starved
+                    && (t.who.class == Class::Edit || matches!(reason, Reason::Floor { .. }))),
             slots: t.ask.slots.keys().cloned().collect(),
             locks: t.ask.locks.keys().cloned().collect(),
         })
@@ -187,6 +192,10 @@ impl Walk<'_> {
         edits: impl Iterator<Item = (&'a Waiter, Budget)>,
     ) {
         let t = &w.ticket;
+        if starved && t.who.class == Class::Edit {
+            self.room.set_edit_waiting(std::iter::once(t));
+            return;
+        }
         let compatible: Vec<_> = edits
             .filter(|(edit, budget)| {
                 let peer = &edit.ticket;
@@ -196,7 +205,7 @@ impl Walk<'_> {
             .collect();
         self.room
             .set_edit_waiting(compatible.iter().map(|(edit, _)| &edit.ticket));
-        if t.who.class == crate::model::Class::Edit
+        if t.who.class == Class::Edit
             && let Err(reason) = self.check(w)
             && let Some(reservation) = self.reservation(t, starved, &reason)
         {

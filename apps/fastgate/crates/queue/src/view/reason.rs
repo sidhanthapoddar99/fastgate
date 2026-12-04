@@ -6,13 +6,10 @@ use crate::schedule::{HoldBy, Reason};
 fn behind_text(r: &Reason) -> String {
     match r {
         Reason::BehindLock { name, run } => format!("run {run} waits for the lock `{name}` first"),
-        Reason::BehindStarved { run } => format!(
-            "run {run} has waited past the bound, and nothing passes it outside the edit lane"
-        ),
-        Reason::BehindLanding { run } => format!(
-            "run {run} is a landing gate that waits for room, and nothing passes it outside the \
-             edit lane"
-        ),
+        Reason::BehindStarved { run } => {
+            format!("run {run} has waited past the bound and is reserving room")
+        }
+        Reason::BehindLanding { run } => format!("landing gate {run} is reserving room"),
         Reason::BehindAlone { run } => {
             format!("run {run} runs alone, and nothing starts beside it")
         }

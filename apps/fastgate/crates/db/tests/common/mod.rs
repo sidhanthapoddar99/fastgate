@@ -93,6 +93,7 @@ pub fn request(root: &Path) -> Request {
         class: Class::Suite,
         priority: Priority::Normal,
         cap: Cap::default(),
+        expected_ms: None,
         checkout_cap: Cap::default(),
         ask: Ask {
             threads_min: 1,

@@ -70,9 +70,18 @@ impl Startup {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum ReceiptOwner {
-    Waiter,
+    Waiter(i32),
     Observed,
     Job,
+}
+
+impl ReceiptOwner {
+    fn success_code(self) -> i32 {
+        match self {
+            Self::Waiter(code) => code,
+            Self::Observed | Self::Job => 0,
+        }
+    }
 }
 
 pub(super) struct SampledSlice {
@@ -163,13 +172,13 @@ impl Started {
     /// reads what the slice measured. A run whose end cannot be told, or whose slice still holds a
     /// process, is FG8011, exit 3: its lease stays for as long as that is so.
     pub fn wait(self) -> fastgate_diag::Result<Finished> {
-        self.wait_with(|| None, || false, |_| {}, ReceiptOwner::Waiter)
+        self.wait_with(|| None, || false, |_| {}, ReceiptOwner::Waiter(0))
     }
 
     /// Ask the supervisor to retire on deadline and keep the registration when retirement is not
     /// established. Only a settled, clean return can supply a completion receipt.
     pub fn wait_until(self, cutoff: MonotonicDeadline) -> fastgate_diag::Result<Finished> {
-        self.wait_with(|| Some(cutoff), || false, |_| {}, ReceiptOwner::Waiter)
+        self.wait_with(|| Some(cutoff), || false, |_| {}, ReceiptOwner::Waiter(0))
     }
 
     /// Waits through a caller's terminal interrupt, asking the launcher to retire its tree.
@@ -178,11 +187,22 @@ impl Started {
         interrupt: &super::Interrupt,
         observe: impl FnMut(&std::path::Path),
     ) -> fastgate_diag::Result<Finished> {
+        self.wait_observed_with_exit(interrupt, 0, observe)
+    }
+
+    /// Wait for an internal worker that encodes success in a private exit code. The code
+    /// alone cannot prove success after the kernel reports a hit on the hard memory cap.
+    pub fn wait_observed_with_exit(
+        self,
+        interrupt: &super::Interrupt,
+        success_code: i32,
+        observe: impl FnMut(&std::path::Path),
+    ) -> fastgate_diag::Result<Finished> {
         self.wait_with(
             || None,
             || interrupt.requested(),
             observe,
-            ReceiptOwner::Waiter,
+            ReceiptOwner::Waiter(success_code),
         )
     }
 
@@ -278,7 +298,7 @@ impl Started {
                 .flatten();
             (Ended::Cancelled(ack.as_ref().and_then(|a| a.end)), memory)
         } else {
-            self.verdict(retired, ack.as_ref(), status)?
+            self.verdict(retired, ack.as_ref(), status, receipt.success_code())?
         };
         if let Some(recorder) = recorder {
             recorder.annotate(&mut ended);
@@ -313,6 +333,7 @@ impl Started {
         retired: Option<RetiredSlice>,
         ack: Option<&'a Ack>,
         status: std::process::ExitStatus,
+        success_code: i32,
     ) -> fastgate_diag::Result<(Ended, Option<&'a SliceMemory>)> {
         if let Some(oom) = retired.as_ref().and_then(|retired| retired.oom.as_ref()) {
             let ended = match oom {
@@ -328,7 +349,7 @@ impl Started {
             (memory.kills, memory.local_oom, memory.max)
         });
         let result = ended(ack, status, |why| self.unknown(why));
-        let ended = judge_memory(result, kills, local_oom, max)?;
+        let ended = judge_memory(result, kills, local_oom, max, success_code)?;
         Ok((ended, memory))
     }
 
@@ -773,15 +794,18 @@ fn judge_memory(
     kills: u64,
     local_oom: u64,
     max: u64,
+    success_code: i32,
 ) -> fastgate_diag::Result<Ended> {
     if local_oom > 0 {
         return Ok(hard_cap_oom(local_oom));
     }
     match result {
         Err(_) if kills > 0 => Ok(Ended::Retired(kernel_oom(kills))),
-        Ok(Ended::Exited(status)) if max > 0 && kills == 0 && status.success() => {
+        Ok(Ended::Exited(status))
+            if max > 0 && kills == 0 && status.code() == Some(success_code) =>
+        {
             // The kernel can deny an allocation at the cap without recording an OOM.
-            // A zero exit cannot distinguish that denial from successful reclaim.
+            // A passing exit code cannot distinguish that denial from successful reclaim.
             Ok(Ended::Retired(format!(
                 "the run hit its hard memory cap ({max} max events) and its exit status could not prove completion. Check the configured memory share or `fastgate queue exec --memory`"
             )))
@@ -923,7 +947,7 @@ mod tests {
                 }),
                 Some(ack),
                 None,
-                ReceiptOwner::Waiter,
+                ReceiptOwner::Waiter(0),
                 &|| false,
             )
             .expect("the verified terminal receipt keeps the original verdict");
@@ -1056,7 +1080,7 @@ mod tests {
                 Some(fixture.original),
                 Some(ack),
                 None,
-                ReceiptOwner::Waiter,
+                ReceiptOwner::Waiter(0),
                 &|| false,
             )
             .expect_err("neither the replacement nor an absent scope proves an OOM");
@@ -1131,12 +1155,21 @@ mod tests {
         use std::os::unix::process::ExitStatusExt;
         for code in [0, 1] {
             let worker = std::process::ExitStatus::from_raw(code << 8);
-            let result = judge_memory(Ok(Ended::Exited(worker)), 0, 1, 0).expect("settled");
+            let result = judge_memory(Ok(Ended::Exited(worker)), 0, 1, 0, 0).expect("settled");
             assert!(matches!(
                 result,
                 Ended::Retired(why) if why.contains("--memory") && why.contains("OOM count 1")
             ));
         }
+    }
+
+    #[test]
+    fn an_ambiguous_hard_cap_event_cannot_authorize_provisional_success() {
+        let encoded_pass = ExitStatus::from_raw(64 << 8);
+        let verdict = judge_memory(Ok(Ended::Exited(encoded_pass)), 0, 0, 1, 64).unwrap();
+        assert!(matches!(verdict, Ended::Retired(_)), "{verdict:?}");
+        let ordinary = judge_memory(Ok(Ended::Exited(encoded_pass)), 0, 0, 1, 0).unwrap();
+        assert!(matches!(ordinary, Ended::Exited(exit) if exit == encoded_pass));
     }
 
     #[test]
@@ -1165,6 +1198,7 @@ mod tests {
                 }),
                 Some(&ack),
                 ExitStatus::from_raw(0),
+                0,
             )
             .expect("verified receipt");
         assert!(matches!(
@@ -1177,10 +1211,10 @@ mod tests {
     fn a_successful_wrapper_with_a_local_victim_is_unjudged_without_a_cap_hit() {
         let clean = Ended::Exited(ExitStatus::from_raw(0));
         assert_eq!(
-            judge_memory(Ok(clean.clone()), 0, 0, 0).expect("settled"),
+            judge_memory(Ok(clean.clone()), 0, 0, 0, 0).expect("settled"),
             clean
         );
-        let verdict = judge_memory(Ok(clean), 1, 0, 0).expect("settled");
+        let verdict = judge_memory(Ok(clean), 1, 0, 0, 0).expect("settled");
         assert!(matches!(verdict, Ended::Retired(why) if why.contains("OOM kill")));
     }
 

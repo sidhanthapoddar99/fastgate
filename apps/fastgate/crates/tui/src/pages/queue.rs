@@ -26,7 +26,7 @@ pub fn rows(app: &App) -> usize {
     running.len() + waiting.len()
 }
 
-/// Two lines about the selected row, which the table has no room for: a waiting run's whole
+/// Details about the selected row, which the table has no room for: a waiting run's whole
 /// reason, or a run's ID, process and folder.
 pub fn detail(app: &App) -> Vec<Line<'static>> {
     let t = &app.theme;
@@ -63,6 +63,10 @@ pub fn detail(app: &App) -> Vec<Line<'static>> {
     let Some(w) = waiting.get(at.saturating_sub(running.len())) else {
         return Vec::new();
     };
+    waiting_detail(w, t)
+}
+
+fn waiting_detail(w: &Waiting, t: &Theme) -> Vec<Line<'static>> {
     let eta = w
         .estimate_ms
         .map(|e| format!("; about {} more", fmt::duration(e)))
@@ -72,21 +76,29 @@ pub fn detail(app: &App) -> Vec<Line<'static>> {
     } else {
         ""
     };
-    vec![
-        Line::styled(format!("waits: {}{eta}", w.why), t.s(t.warn())),
+    let expected = w.expected_ms.map_or_else(String::new, |ms| {
+        format!(" · expected {}", fmt::duration(ms))
+    });
+    let mut lines = vec![
+        Line::styled(format!("waits: {}{eta}{expected}", w.why), t.s(t.warn())),
         Line::styled(
             format!("run {}{class} · {}", w.run, w.worktree.display()),
             t.s_faint(),
         ),
-    ]
+    ];
+    let context = w.queue_context();
+    if !context.is_empty() {
+        lines.push(Line::styled(context, t.s_faint()));
+    }
+    lines
 }
 
 /// The table area and, below it, room for [`detail`].
-pub fn split(area: Rect) -> (Rect, Rect) {
+pub fn split(area: Rect, details: &[Line<'_>]) -> (Rect, Rect) {
     let [table, _, detail] = Layout::vertical([
         Constraint::Min(3),
         Constraint::Length(1),
-        Constraint::Length(2),
+        Constraint::Length(if details.len() > 2 { 3 } else { 2 }),
     ])
     .areas(area);
     (table, detail)
@@ -113,7 +125,8 @@ pub fn draw(f: &mut Frame, area: Rect, app: &App) {
     }
     let mut rows: Vec<Row> = running.iter().map(|r| running_row(r, app)).collect();
     rows.extend(waiting.iter().map(|w| waiting_row(w, app)));
-    let (table, below) = split(body);
+    let details = detail(app);
+    let (table, below) = split(body, &details);
     widgets::table(
         f,
         table,
@@ -139,7 +152,7 @@ pub fn draw(f: &mut Frame, area: Rect, app: &App) {
         Some(app.selected()),
         t,
     );
-    widgets::text(f, below, detail(app));
+    widgets::text(f, below, details);
 }
 
 fn running_row(r: &Running, app: &App) -> Row<'static> {
@@ -296,6 +309,28 @@ mod tests {
         let drawn = screen(&view, 132, 40);
         for label in ["◇ spec", "○ spec", "speculative"] {
             assert!(drawn.contains(label), "{drawn}");
+        }
+    }
+
+    #[test]
+    fn a_waiting_row_shows_plan_order_holds_and_the_expected_work() {
+        let mut status = fixture();
+        let Part::Read(queue) = &mut status.queue else {
+            panic!("the fixture's queue is read");
+        };
+        queue.running.clear();
+        queue.waiting[0].ahead = vec!["first".into()];
+        queue.waiting[0].holding = vec!["active".into()];
+        queue.waiting[0].expected_ms = Some(1_400);
+        let mut view = app(status);
+        view.page = Page::Queue;
+        let drawn = screen(&view, 132, 40);
+        for expected in [
+            "ahead in plan first",
+            "related grants active",
+            "expected 1.4s",
+        ] {
+            assert!(drawn.contains(expected), "{drawn}");
         }
     }
 }

@@ -6,7 +6,7 @@ pub(super) mod schedule;
 
 use super::super::queue;
 use super::probe::Observation;
-use super::{Kind, cache, header, pick::Pick};
+use super::{Kind, cache, header, history, pick::Pick};
 use crate::frame::emit::Printed;
 use crate::frame::spec::{Ctx, Exit, Failure, Outcome};
 use fastgate_config::Loaded;
@@ -79,13 +79,15 @@ pub(super) fn run(
             };
             let memory =
                 queue.cold_memory_for_run(estimate.min(limit.memory.unwrap_or(u64::MAX)))?;
-            let threads_max = queue.child_thread_share().map_or(u32::MAX, |share| {
-                nested_threads_max(jobs.iter().map(|job| job.unit), share)
-            });
+            let units = || jobs.iter().map(|job| job.unit);
+            let threads_max = queue.child_thread_share().map_or_else(
+                || standalone_threads_max(units()),
+                |share| nested_threads_max(units(), share),
+            );
             if threads_max < 4 && matches!(jobs.as_slice(), [job] if job.unit.tool == Tool::Tsc) {
                 queue.enable_compiler_loan();
             }
-            let request = Request {
+            let mut request = Request {
                 run: RunId::generate(),
                 project: project.as_str().to_owned(),
                 worktree: repo.top.clone(),
@@ -93,6 +95,7 @@ pub(super) fn run(
                 class: Class::Edit,
                 priority: Priority::Normal,
                 cap,
+                expected_ms: None,
                 checkout_cap,
                 ask: Ask {
                     threads_min: 1,
@@ -113,7 +116,17 @@ pub(super) fn run(
                 .into_iter()
                 .chain(access.binding())
                 .collect::<Vec<_>>();
-            let (report, receipt) = start(ctx, reference, pick, &queue, request, wait, &plan)?;
+            let forecast = history::Forecast::load(&queue, &mut request, loaded, pick, access)?;
+            let resources = Resources {
+                request,
+                forecast,
+                wait,
+            };
+            let Settled {
+                report,
+                receipt,
+                measured,
+            } = start(ctx, reference, pick, &queue, resources, &plan)?;
             observed
                 .receipts
                 .add(receipt.live)
@@ -128,8 +141,20 @@ pub(super) fn run(
                 ));
             }
             observed.defer_warm.set(receipt.defer_warm);
+            observed.history.replace(measured);
             Ok(report)
         }
+    }
+}
+
+fn standalone_threads_max<'a>(units: impl IntoIterator<Item = &'a Unit>) -> u32 {
+    if units
+        .into_iter()
+        .all(|unit| matches!(unit.tool, Tool::Rustfmt | Tool::Mypy))
+    {
+        1
+    } else {
+        u32::MAX
     }
 }
 
@@ -150,18 +175,36 @@ fn nested_threads_max<'a>(units: impl IntoIterator<Item = &'a Unit>, share: u32)
     lanes.max(1)
 }
 
+struct Resources {
+    request: Request,
+    forecast: Option<history::Forecast>,
+    wait: std::time::Duration,
+}
+
+struct Settled {
+    report: Outcome,
+    receipt: report::Evidence,
+    measured: Option<history::Pending>,
+}
+
 fn start(
     ctx: &Ctx<'_>,
     reference: &str,
     pick: &Pick,
     queue: &Queue,
-    mut request: Request,
-    wait: std::time::Duration,
+    resources: Resources,
     plan: &[&str],
-) -> Result<(Outcome, report::Evidence), Failure> {
-    let warnings = queue
+) -> Result<Settled, Failure> {
+    let Resources {
+        mut request,
+        forecast,
+        wait,
+    } = resources;
+    let mut warnings: Vec<_> = queue
         .fit_default_memory(&mut request)
-        .map_err(queue_fault)?;
+        .map_err(queue_fault)?
+        .into_iter()
+        .collect();
     let (run, target) = (request.run.clone(), request.target.clone());
     let mut lease = queue
         .admit(
@@ -172,6 +215,9 @@ fn start(
             },
         )
         .map_err(queue_fault)?;
+    if let Some(forecast) = &forecast {
+        forecast.verify_lease(&lease)?;
+    }
     let mut stdout = report::Capture::new(report::LIMIT)?;
     let mut stderr = report::Capture::new(report::LIMIT)?;
     let out = stdout.writer()?;
@@ -183,7 +229,9 @@ fn start(
             cmd.stdout(out).stderr(err);
         })
         .and_then(|launch| match launch {
-            Launch::Started(started) => started.wait_observed(&interrupt, |_| {}).map(Some),
+            Launch::Started(started) => started
+                .wait_observed_with_exit(&interrupt, report::PROVISIONAL_PASS, |_| {})
+                .map(Some),
             Launch::Cancelled => Ok(None),
         });
     let kind = pick.kind;
@@ -206,7 +254,11 @@ fn start(
         if let Err(fault) = finished {
             outcome = outcome.diagnostic((*fault).note("retirement was not proved"));
         }
-        return Ok((outcome, Default::default()));
+        return Ok(Settled {
+            report: outcome,
+            receipt: Default::default(),
+            measured: None,
+        });
     }
     let finished = finished?.ok_or_else(|| {
         Diagnostic::error(
@@ -214,21 +266,32 @@ fn start(
             format!("{} was cancelled before it started", kind.name()),
         )
     })?;
-    let exit = worker_exit(kind, finished)?;
+    warnings.extend(forecast.as_ref().and_then(|f| f.invalidate(&finished)));
+    let exit = worker_exit(kind, &finished).map_err(|mut failure| {
+        failure.0.extend_from_slice(&warnings);
+        failure
+    })?;
     let (printed, receipt) = report::open_provisional(exit, stdout.read()?, stderr.read()?)?;
-    relay(
+    let printed = relay(
         pick.kind,
         ctx.json,
         reference,
         &pick.base,
         printed,
         warnings.as_slice(),
-    )
-    .map(|printed| (Outcome::supervised(printed), receipt))
+    )?;
+    let measured = forecast.and_then(|forecast| {
+        forecast.observe(&lease, &finished, &receipt, report::PROVISIONAL_PASS)
+    });
+    Ok(Settled {
+        report: Outcome::supervised(printed),
+        receipt,
+        measured,
+    })
 }
 
-fn worker_exit(kind: Kind, finished: Finished) -> Result<u8, Failure> {
-    match finished.ended {
+fn worker_exit(kind: Kind, finished: &Finished) -> Result<u8, Failure> {
+    match &finished.ended {
         Ended::Exited(status) if finished.left == 0 => status
             .code()
             .and_then(|n| u8::try_from(n).ok())
@@ -389,5 +452,14 @@ mod width_tests {
         for tool in [Tool::Oxlint, Tool::Oxfmt, Tool::Ruff] {
             assert_eq!(nested_threads_max([&unit(tool, "")], 1), u32::MAX);
         }
+    }
+
+    #[test]
+    fn standalone_serial_checks_ask_for_one_thread() {
+        let fmt = unit(Tool::Rustfmt, "");
+        let mypy = unit(Tool::Mypy, "");
+        let clippy = unit(Tool::Clippy, "");
+        assert_eq!(standalone_threads_max([&fmt, &mypy]), 1);
+        assert_eq!(standalone_threads_max([&fmt, &clippy]), u32::MAX);
     }
 }

@@ -6,7 +6,7 @@ mod docs;
 mod exec;
 pub(crate) mod output_view;
 pub(super) mod project;
-mod show;
+pub(super) mod show;
 mod steer;
 
 use crate::frame::spec::{Ctx, Failure, Group, Outcome, Spec};

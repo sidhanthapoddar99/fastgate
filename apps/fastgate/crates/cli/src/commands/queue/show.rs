@@ -219,12 +219,7 @@ fn one<'a>(snap: &'a Snapshot, run: &'a RunId) -> Result<Why<'a>, Failure> {
         )
         .into());
     };
-    let ahead = snap
-        .waiting
-        .iter()
-        .filter(|o| o.place > 0 && w.place > 0 && o.place < w.place)
-        .map(|o| &o.run)
-        .collect();
+    let ahead = w.ahead.iter().collect();
     Ok(Why {
         run,
         state: "waiting",
@@ -271,6 +266,10 @@ fn why_text(w: &Why) -> String {
     if !w.ahead.is_empty() {
         let names: Vec<String> = w.ahead.iter().map(ToString::to_string).collect();
         let _ = write!(out, "; ahead of it: {}", names.join(", "));
+    }
+    if !wait.holding.is_empty() {
+        let names: Vec<_> = wait.holding.iter().map(ToString::to_string).collect();
+        let _ = write!(out, " · related grants {}", names.join(", "));
     }
     if let Some(e) = wait.estimate_ms {
         let _ = write!(out, "; about {} more", duration(e));

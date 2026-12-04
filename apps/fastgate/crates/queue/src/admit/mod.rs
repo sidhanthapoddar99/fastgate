@@ -43,6 +43,8 @@ pub struct Request {
     pub priority: Priority,
     pub ask: Ask,
     pub cap: Cap,
+    /// A duration learned from this workload's completed runs.
+    pub expected_ms: Option<u64>,
     pub checkout_cap: Cap,
 }
 
@@ -318,6 +320,15 @@ impl Queue {
             format!("it needs at least {need} threads, and this process may run on {own}")
         });
         ask.threads_max = ask.threads_max.min(own).max(ask.threads_min);
+        let class = if req.class == Class::Suite
+            && req.priority == Priority::Normal
+            && self.parent.is_none()
+            && crate::schedule::short_ask(&budget, &ask, req.expected_ms)
+        {
+            Class::Edit
+        } else {
+            req.class
+        };
         let disk = self.disk_policy(&req.worktree)?;
         let ticket = Ticket {
             format: model::FORMAT,
@@ -326,7 +337,7 @@ impl Queue {
                 project: req.project,
                 worktree: req.worktree,
                 target: req.target,
-                class: req.class,
+                class,
                 priority: req.priority,
                 pid,
                 pid_start,
@@ -343,6 +354,7 @@ impl Queue {
             output_bindings: Default::default(),
             registered_tick: None,
             deadline_tick: None,
+            expected_ms: req.expected_ms,
             policy: Some(model::WaitingPolicy {
                 kept: budget.kept(),
                 edit_lane: self.limits.edit_lane,

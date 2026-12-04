@@ -43,6 +43,7 @@ fn claim_helper() {
         priority: Priority::Normal,
         ask: ask.connections("pg-test", 2, 2 * width).expect("a pool"),
         cap: Cap::default(),
+        expected_ms: None,
         checkout_cap: Default::default(),
     };
     let code = match queue.admit(request, Wait::No, &mut |_| {}) {

@@ -8,6 +8,9 @@ source "$CTL_ROOT/scripts/gate/_queue-fd.sh"
 
 session=$1 worktree=$2 memory=$3 width=$4 build=$5 tests=$6
 shift 6
+scope_mode=exact minimum_width=1
+if [[ ${1:-} == estimated ]]; then scope_mode=estimated; shift; fi
+if [[ ${1:-} == exact-threads ]]; then minimum_width=$width; shift; fi
 [[ -d $session && ! -L $session && -O $session ]] ||
   fg_queue_unavailable "the queued worker has no owned registration"
 refuse() {
@@ -18,8 +21,11 @@ refuse() {
 shift
 [[ $# -gt 0 && $(pwd -P) == "$worktree" ]] ||
   refuse "the queued worker is not in its registered checkout"
-if ! scope=$(fg_queue_scope "${session##*/}" "$memory" "$width"); then
+if ! scope=$(fg_queue_scope "${session##*/}" "$memory" "$width" "$scope_mode" "$minimum_width"); then
   refuse "the pinned binary did not place the worker in its exact capped, no-swap scope"
+fi
+if [[ $scope_mode == estimated ]]; then
+  export TEST_MEMORY="$(( FASTGATE_LEASE_MEMORY / 1048576 ))M"
 fi
 (( build <= FASTGATE_LEASE_THREADS )) || build=$FASTGATE_LEASE_THREADS
 (( tests <= FASTGATE_LEASE_THREADS )) || tests=$FASTGATE_LEASE_THREADS

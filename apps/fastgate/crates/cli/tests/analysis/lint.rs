@@ -2,6 +2,7 @@
 
 mod fifo;
 mod shadow;
+mod sizing;
 mod tree;
 
 use crate::common;

@@ -122,6 +122,7 @@ pub(super) fn execute(
         observed.confirm(m, reference, &loaded, &pick, !no_work)?;
     }
     let cache_paths = std::mem::take(&mut observed.cache_paths);
+    let measured = observed.history.get_mut().take();
     let mut receipt = observed.finish()?;
     if ctx.run_worker.is_none() {
         let (warnings, publication_refused) = settle(&mut receipt, &loaded, &repo, &cache_paths)?;
@@ -138,6 +139,11 @@ pub(super) fn execute(
             && warm::mode(m) == Some(warm::Mode::Verify)
         {
             mypy::report(&loaded, &repo, job, &pick.files, &mut report);
+        }
+        if report.exit_code(ctx.json) == 0
+            && let Some(warning) = measured.and_then(super::history::Pending::record)
+        {
+            report = worker::warnings(report, ctx.json, vec![warning])?;
         }
     }
     Ok((report, receipt))

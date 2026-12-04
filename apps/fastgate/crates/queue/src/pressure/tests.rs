@@ -82,6 +82,7 @@ fn a_new_admission_waits_for_pressure_and_can_grant_after_relief() {
             alone: false,
         },
         cap: Cap::default(),
+        expected_ms: None,
         checkout_cap: Cap::default(),
     };
     test_signal(&store, available, Phase::Holding);
