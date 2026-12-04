@@ -9,7 +9,7 @@ source "$CTL_ROOT/scripts/release/_landing.sh"
 
 usage() { print_help "merge" "queue a local landing on the default branch" \
   'merge <branch> [--wait] [--minor[=PART]] [--major[=PART]] [--dry-run] [-h]' \
-"With a compatible fastgate, returns a landing ID after preflight. Use --wait for the verdict.
+"With a compatible active pin, returns a landing ID after preflight. Use --wait for the verdict.
 The synchronous bootstrap route performs the same Git and version steps in the foreground.
 
 In the worktree that holds <branch>
@@ -46,10 +46,20 @@ while (( $# )); do case "$1" in
   *) [[ -z $branch ]] || die "ctl merge lands one branch"; branch="$1" ;;
 esac; shift; done
 [[ -n $branch ]] || { usage; exit 1; }
-if (( ! dry )) && command -v fastgate >/dev/null && fastgate land --help >/dev/null 2>&1; then
-  exec fastgate land "${wait_args[@]}" "${version_args[@]}" -- "$branch"
+if (( ! dry )); then
+  # A staged trial keeps its explicit pin and grant for the synchronous route's gate.
+  if [[ -n ${FG_CTL_NATIVE_TRIAL_PIN:-} ]]; then
+    say "· staged pin trial; using the synchronous merge"
+  else
+    pin_status=0
+    pin=$(landing_queue_binary) || pin_status=$?
+    if (( pin_status == 0 )); then
+      exec "$pin" land "${wait_args[@]}" "${version_args[@]}" -- "$branch"
+    fi
+    (( pin_status == 125 )) || exit "$pin_status"
+    say "· no capable active pin; using the synchronous merge"
+  fi
 fi
-(( dry )) || say "· installed fastgate has no landing queue; using the synchronous merge"
 require_tools git
 
 main_tree=$(wt_main_tree "$CTL_ROOT") || die "cannot find the main tree of this repository"

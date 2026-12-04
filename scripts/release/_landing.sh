@@ -1,6 +1,33 @@
 #!/usr/bin/env bash
 # Source from merge.sh after _git.sh.
 
+# Verify the active pin under the mode interlock. The landing worker admits its own gates.
+landing_queue_binary() (
+  local helper probe=0
+  source "$CTL_ROOT/scripts/common/_test-settings.sh" || return 3
+  for helper in _queue _queue-pin _queue-mode _queue-lock _queue-legacy _queue-native; do
+    source "$CTL_ROOT/scripts/gate/$helper.sh" || return 3
+  done
+  fg_queue_open_state
+  fg_queue_refuse_outer_lock
+  fg_queue_admission_take
+  if ! fg_queue_has_active; then
+    fg_queue_require_accepting
+    return 125
+  fi
+  if ! fg_gate_native_pin; then
+    fg_queue_require_accepting
+    fg_queue_unavailable "the active pin is unavailable"
+  fi
+  timeout 5s "$FG_QUEUE_BINARY" land --help >/dev/null 2>&1 || probe=$?
+  fg_queue_require_accepting
+  case $probe in
+    0) printf '%s\n' "$FG_QUEUE_BINARY" ;;
+    2) return 125 ;;
+    *) fg_queue_unavailable "cannot verify landing support on the active pin (exit $probe)" ;;
+  esac
+)
+
 landing_require_checkout() {
   local checkout=$1 expected_branch=$2 expected_head=$3 dirty
   [[ $(wt_current_branch "$checkout") == "$expected_branch" && $(wt_commit "$checkout" HEAD) == "$expected_head" ]] ||

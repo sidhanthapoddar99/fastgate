@@ -50,7 +50,7 @@ function commit(dir: string, name: string) {
 }
 
 async function initialiseFixture(dir: string) {
-  for (const name of ["scripts/common", "scripts/config/_discovery.sh", "scripts/release", "scripts/worktree/_git.sh"]) {
+  for (const name of ["scripts/common", "scripts/config/_discovery.sh", "scripts/gate", "scripts/release", "scripts/worktree/_git.sh"]) {
     await mkdir(dirname(join(dir, name)), { recursive: true });
     await cp(join(root, name), join(dir, name), { recursive: true });
   }
@@ -113,8 +113,11 @@ async function land(options: {
       await put(main, ".git/ctl-landing-reuse", `${base} ${options.counter}\n`, 0o600);
     }
     await put(fixture, "bin/cargo", cargo, 0o755);
+    await put(fixture, "bin/getent", `#!/bin/bash
+printf 'fixture:x:%s:%s::%s:/bin/bash\\n' "$EUID" "$(id -g)" "$LANDING_FIXTURE_HOME"
+`, 0o755);
     const env = { ...fixtureEnv(), CTL_ROOT: main, GATE_REUSE: "1", PATH: `${tools}:${process.env.PATH}`,
-      LANDING_TRACE: trace, ADD_UNEXPECTED: Number(!!options.unexpected).toString(),
+      LANDING_FIXTURE_HOME: fixture, LANDING_TRACE: trace, ADD_UNEXPECTED: Number(!!options.unexpected).toString(),
       FAIL_FINAL: Number(!!options.failFinal).toString() };
     const result = Bun.spawnSync(["bash", landingScript, "feature"], { cwd: main, env });
     const retry = options.retry

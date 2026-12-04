@@ -259,6 +259,58 @@ for (const [help, requested, expected] of [
   });
 }
 
+async function pathFastgate(fixture: Fixture, help: number) {
+  await writeFile(join(fixture.tools, "fastgate"),
+    `#!/bin/bash\nprintf '%s\\n' "$*" >> "$FG_FIXTURE/path-fastgate"\nexit ${help}\n`,
+    { mode: 0o700 });
+}
+
+test("ctl merge execs the verified active pin even when PATH fastgate has no land", () => withFixture(async (fixture) => {
+  await pathFastgate(fixture, 2);
+  await writeFile(join(fixture.state, "active"), `${key} 8 8192\n`, { mode: 0o600 });
+  const result = await outcome(spawn(fixture,
+    [fixture.ctl, "merge", "feature", "--wait", "--minor=fastgate"], "merge-capable"));
+  expect(result.code, result.out + result.err).toBe(3);
+  expect(await readFile(join(fixture.home, "land-args"), "utf8"))
+    .toBe("land\n--wait\n--minor=fastgate\n--\nfeature\n");
+  await expect(access(join(fixture.home, "path-fastgate"))).rejects.toThrow();
+  expect(result.out).not.toContain("using the synchronous merge");
+}, "fastgate"));
+
+for (const mode of ["no active pin", "incapable pin", "staged trial"]) {
+  test(`ctl merge uses the synchronous route with ${mode}`, () => withFixture(async (fixture) => {
+    await pathFastgate(fixture, 0);
+    if (mode !== "no active pin") {
+      await writeFile(join(fixture.state, "active"), `${key} 8 8192\n`, { mode: 0o600 });
+    }
+    const trial = mode === "staged trial"
+      ? ["env", `FG_CTL_NATIVE_TRIAL_PIN=${key}`, "FG_CTL_NATIVE_TRIAL_WIDTH=8", "FG_CTL_NATIVE_TRIAL_MEMORY=8192"]
+      : [];
+    const result = await outcome(spawn(fixture, [...trial, fixture.ctl, "merge", "missing-feature"],
+      mode === "incapable pin" ? "merge-incapable" : "merge-capable"));
+    expect(result.code, result.out + result.err).toBe(1);
+    expect(result.out).toContain("using the synchronous merge");
+    expect(result.err).toContain("no branch missing-feature");
+    await expect(access(join(fixture.home, "path-fastgate"))).rejects.toThrow();
+    await expect(access(join(fixture.home, "land-args"))).rejects.toThrow();
+  }, "fastgate"));
+}
+
+for (const [record, scenario, message] of [
+  ["invalid", "merge-capable", "the active pin is unavailable"],
+  [`${key} 8 8192`, "merge-probe-failed", "cannot verify landing support"],
+]) {
+  test(`ctl merge refuses before the synchronous route when ${message}`, () => withFixture(async (fixture) => {
+    await pathFastgate(fixture, 2);
+    await writeFile(join(fixture.state, "active"), `${record}\n`, { mode: 0o600 });
+    const result = await outcome(spawn(fixture, [fixture.ctl, "merge", "missing-feature"], scenario));
+    expect(result.code, result.out + result.err).toBe(3);
+    expect(result.err).toContain(message);
+    expect(result.out).not.toContain("using the synchronous merge");
+    await expect(access(join(fixture.home, "path-fastgate"))).rejects.toThrow();
+  }, "fastgate"));
+}
+
 test("a staged trial hands ctl merge the pin and grant without an outer lease even on compatibility", async () => {
   const scratch = await mkdtemp(join(root, "logs", "staged-merge-"));
   try {
