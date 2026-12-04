@@ -256,6 +256,15 @@ impl Plan {
             .all(|entry| matches!(entry, Choice::Hit(hit) if !hit.sample))
     }
 
+    pub(in super::super) fn speculative_origins(&self) -> impl Iterator<Item = &str> {
+        self.entries.values().filter_map(|entry| match entry {
+            Choice::Hit(hit) if !hit.sample && hit.proof.record.run.starts_with("pregate-") => {
+                Some(hit.proof.record.run.as_str())
+            }
+            _ => None,
+        })
+    }
+
     pub(in super::super) fn has_sample(&self) -> bool {
         self.entries
             .values()

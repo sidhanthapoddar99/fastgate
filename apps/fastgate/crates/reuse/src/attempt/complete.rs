@@ -78,7 +78,9 @@ impl Attempt<'_> {
         let disposition = match verdict {
             Verdict::Passed(_) => Disposition::Unkeyable(reason),
             Verdict::Failed => {
-                self.store.quarantine(self.pending.weak(), &reason)?;
+                if self.pending.is_some() {
+                    self.store.quarantine(&self.weak, &reason)?;
+                }
                 Disposition::Quarantined(reason)
             }
         };
@@ -116,10 +118,12 @@ impl Attempt<'_> {
         let shape = walked.shape();
         let mut fold = fold_walk(walked, answers, &lane).map_err(not_stored)?;
         let root = fold.root(facts).map_err(not_stored)?;
-        let weak = *self.pending.weak();
+        let weak = self.weak;
         let key = self.store.strong_key(&pass_digest(&weak, &root));
         let Verdict::Passed(passed) = verdict else {
-            self.store.refuse(&key)?;
+            if self.pending.is_some() {
+                self.store.refuse(&key)?;
+            }
             return Ok(Settlement::without_record(Disposition::Refused(key)).with_shape(shape));
         };
         let record = PassRecord {

@@ -8,6 +8,7 @@ mod child;
 mod order;
 mod outputs;
 mod room;
+mod speculative;
 mod walk;
 
 pub use order::starved;
@@ -228,6 +229,12 @@ pub enum Reason {
     /// The run's process has not checked the queue for a while: it is stopped or stuck. It keeps
     /// its place, and the plan keeps no room for it until it checks again.
     Stalled,
+    /// Optional work needs an idle foreground queue and one free speculative slot.
+    SpeculativeBusy,
+    /// A speculative scope must be empty before its foreground replacement starts.
+    SpeculativeRetiring {
+        run: RunId,
+    },
 }
 
 /// What the plan says about one waiter.
@@ -357,6 +364,7 @@ pub(crate) fn plan_with_child_rooms(
         now_ms,
         budget.starve_after_ms,
     );
+    let mut speculation = speculative::Policy::new(machine, leases, waiters);
     let mut room = Room::new(budget, machine, leases);
     let mut outputs = outputs::OutputRoom::charge(&mut room, output_debits);
     if !output_debits.is_empty() {
@@ -385,6 +393,10 @@ pub(crate) fn plan_with_child_rooms(
             continue;
         }
         place += 1;
+        if let Some(reason) = speculation.hold(&w.ticket) {
+            entries.push((w.ticket.run.clone(), Verdict::Waits { reason, place }));
+            continue;
+        }
         let policy = w.ticket.policy;
         let candidate = policy
             .map_or(*budget, |p| p.budget(machine))
@@ -423,6 +435,7 @@ pub(crate) fn plan_with_child_rooms(
             });
         walk.share_edit_lane(w, starved, edits);
         let verdict = outputs.decide(&mut walk, w, starved, place);
+        speculation.observe(&w.ticket, &verdict);
         if matches!(verdict, Verdict::Granted { .. })
             && w.ticket.parent.is_none()
             && !w.ticket.ask.claims_only()
@@ -471,7 +484,7 @@ pub(crate) fn compiler_room(
 /// nothing else running.
 pub fn most(budget: &Budget, machine: &Machine, class: Class, cap: Cap) -> (u32, u64) {
     let (mut threads, mut memory) = (budget.threads, budget.memory);
-    if class == Class::Suite {
+    if class != Class::Edit {
         threads = threads.saturating_sub(budget.lane_threads);
         memory = memory.saturating_sub(budget.lane_memory);
     }

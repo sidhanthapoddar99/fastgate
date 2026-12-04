@@ -150,6 +150,15 @@ impl Walker<'_, '_> {
         if fastgate_tree::host_pseudo_path(&path) {
             return self.host(question, &path);
         }
+        if direct
+            && (question.is_advisory_lock() || question.is_unchanged_cargo_open())
+            && self
+                .log
+                .is_some_and(|log| log.verified_cargo_call(question.order, question.pid))
+            && !self.changes.own(&path, question.order, false)
+        {
+            return self.ask(question, false, direct);
+        }
         if let [spelled, kernel] = names.as_slice()
             && question.act == Act::Open
             && question.outcome.is_ok()
@@ -234,6 +243,9 @@ impl Walker<'_, '_> {
         } else {
             self.ordinary_ask(question, &trail, found, device.is_some())?
         };
+        if question.is_unchanged_cargo_open() {
+            ask |= self.writable_input_access(question, &trail, found)?;
+        }
         if matches!(ask, Ask::READ | Ask::STAT | Ask::EXISTS)
             && let Ending::Found { spot, stamp } = &trail.end
             && directory(spot, stamp) == DirectoryEvidence::Written

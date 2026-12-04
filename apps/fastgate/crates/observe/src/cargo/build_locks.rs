@@ -123,7 +123,8 @@ impl BuildLock {
                             && matches!(&call.kernel, Some(Kernel::Path(path)) if *path == self.name))
             }
             Act::Stat => !call.is_access() && (!call.outcome.is_ok() || present),
-            Act::Change => present && truncates(call),
+            // These advisory locks act on the existing descriptor without replacing the entry.
+            Act::Change => present && (truncates(call) || call.is_advisory_lock()),
             _ => false,
         }
     }

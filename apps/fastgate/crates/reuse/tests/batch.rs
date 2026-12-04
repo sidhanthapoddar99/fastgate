@@ -4,6 +4,7 @@ mod compaction;
 mod devices;
 mod filesystem_kind;
 mod fixture;
+mod locked_input;
 mod measurement;
 mod permissions;
 mod pseudo;

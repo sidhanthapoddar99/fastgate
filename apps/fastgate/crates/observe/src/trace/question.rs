@@ -324,6 +324,21 @@ impl Question {
         self.act == Act::Stat && matches!(self.call, "access" | "faccessat" | "faccessat2")
     }
 
+    /// A successful advisory lock operation on the descriptor itself.
+    pub fn is_advisory_lock(&self) -> bool {
+        self.act == Act::Change
+            && self.outcome.is_ok()
+            && matches!(self.base, Base::Descriptor(_))
+            && self.path.as_os_str().is_empty()
+            && (self.call == "flock"
+                || matches!(self.call, "fcntl" | "fcntl64") && fcntl_lock(&self.flags))
+    }
+
+    /// A successful read-write open whose closed Cargo trace proved no write to the input.
+    pub fn is_unchanged_cargo_open(&self) -> bool {
+        self.act == Act::Open && self.outcome.is_ok() && self.flag(cargo::writable::UNCHANGED)
+    }
+
     /// Decodes the permission mask of an access call whose kernel lookup flags we can replay.
     pub fn access_request(&self) -> Option<AccessRequest> {
         if !self.is_access() {
@@ -347,6 +362,13 @@ impl Question {
             _ => None,
         }
     }
+}
+
+fn fcntl_lock(command: &str) -> bool {
+    matches!(
+        command,
+        "F_SETLK" | "F_SETLK64" | "F_SETLKW" | "F_SETLKW64" | "F_OFD_SETLK" | "F_OFD_SETLKW"
+    )
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -673,7 +695,14 @@ impl Parsed {
         if let Some(why) = self.faults.into_iter().next() {
             return Err(why);
         }
-        let asked = self.questions.ok_or(Unkeyable::IncompleteTrace)?;
+        let mut asked = self.questions.ok_or(Unkeyable::IncompleteTrace)?;
+        if asked
+            .cargo
+            .as_ref()
+            .is_some_and(|cargo| !cargo.mark_writable_inputs(&mut asked.questions))
+        {
+            return Err(Unkeyable::UnsupportedOperation(output::REWRITE.into()));
+        }
         let home = asked
             .cargo
             .as_ref()

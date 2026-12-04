@@ -6,6 +6,7 @@ mod estimate;
 mod job;
 mod pending;
 mod plan;
+mod speculative;
 mod validate;
 mod wait;
 mod within;
@@ -15,6 +16,7 @@ use plan::above_bound;
 pub(crate) use plan::budget;
 pub use plan::plan;
 pub(crate) use plan::{plan_budget, plan_observed};
+pub use speculative::Foreground;
 use validate::{check_ask, never_starts};
 pub use wait::Wait;
 use wait::WaitFor;
@@ -267,7 +269,7 @@ impl Queue {
             }
             return self.within(outer, req, wait, waiting);
         }
-        if self.application != Application::Explicit
+        if (self.application != Application::Explicit || req.class == Class::Speculative)
             && self.parent.is_none()
             && self.scopes
             && crate::scope::available()
@@ -422,6 +424,9 @@ impl Queue {
         }
         let served = self.store.served(a)?;
         scan.require_complete()?;
+        if own.who.class != Class::Speculative {
+            speculative::exclude_revoked(&self.store, &mut scan);
+        }
         let mut plan = plan::plan_for(
             &self.limits,
             &machine,
@@ -432,6 +437,11 @@ impl Queue {
             disk,
         )?;
         self.hold_pressure_starts(&mut plan, &machine, &scan, Some(own));
+        if own.who.class == Class::Speculative && !speculative::idle(&self.store, &scan)? {
+            plan.wait_for(&crate::schedule::Reason::SpeculativeBusy, |run| {
+                run == &own.run
+            });
+        }
         Ok((scan, plan))
     }
 

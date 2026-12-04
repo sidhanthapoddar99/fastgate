@@ -165,7 +165,7 @@ fn test_command(args: &ArgMatches, picked: &Picked, reuse: bool, landing: bool) 
     words
 }
 
-fn work<'a>(
+pub(super) fn work<'a>(
     loaded: &'a Loaded,
     project: &'a ProjectId,
     picked: &'a Picked,

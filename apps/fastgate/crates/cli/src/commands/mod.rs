@@ -42,6 +42,7 @@ commands! {
     db,
     wrap_db,
     queue,
+    pregate,
 }
 
 pub(crate) mod insights;

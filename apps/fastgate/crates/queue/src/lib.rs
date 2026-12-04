@@ -29,7 +29,7 @@ pub mod store;
 pub mod tree;
 pub mod view;
 
-pub use admit::{JobAdmission, Probe, Queue, QueuedJob, Request, Wait};
+pub use admit::{Foreground, JobAdmission, Probe, Queue, QueuedJob, Request, Wait};
 pub use disk::DiskProbes;
 pub use launch::{Ended, Finished, LAUNCHER, Launch, Started};
 pub use lease::{

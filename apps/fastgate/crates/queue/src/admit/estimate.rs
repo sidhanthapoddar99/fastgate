@@ -75,7 +75,7 @@ impl Queue {
         if req.ask.memory <= maximum {
             return Ok(None);
         }
-        let alone = req.ask.alone || req.class != Class::Edit;
+        let alone = req.ask.alone || !matches!(req.class, Class::Edit | Class::Speculative);
         let admission = if alone {
             "waits to run alone"
         } else {
@@ -161,6 +161,7 @@ mod tests {
         let (threads, memory) = queue.stable_capacity(&request).unwrap();
         assert!(threads > 1 && memory > GIB);
         queue.parent = Some(Parent {
+            speculative: false,
             registration: Registration {
                 run: RunId::new("parent").unwrap(),
                 seq: 1,

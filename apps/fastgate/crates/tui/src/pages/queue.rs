@@ -33,9 +33,14 @@ pub fn detail(app: &App) -> Vec<Line<'static>> {
     let (running, waiting) = lists(app);
     let at = app.selected();
     if let Some(r) = running.get(at) {
+        let priority = if r.class == "speculative" {
+            "lowest"
+        } else {
+            r.priority.as_str()
+        };
         let mut first = format!(
-            "run {} · pid {} · {} at {} priority",
-            r.run, r.pid, r.class, r.priority
+            "run {} · pid {} · {} at {priority} priority",
+            r.run, r.pid, r.class
         );
         if !r.holder_alive {
             first.push_str(" · the process that asked for it has ended");
@@ -62,10 +67,15 @@ pub fn detail(app: &App) -> Vec<Line<'static>> {
         .estimate_ms
         .map(|e| format!("; about {} more", fmt::duration(e)))
         .unwrap_or_default();
+    let class = if w.class == "speculative" {
+        " · speculative"
+    } else {
+        ""
+    };
     vec![
         Line::styled(format!("waits: {}{eta}", w.why), t.s(t.warn())),
         Line::styled(
-            format!("run {} · {}", w.run, w.worktree.display()),
+            format!("run {}{class} · {}", w.run, w.worktree.display()),
             t.s_faint(),
         ),
     ]
@@ -156,11 +166,14 @@ fn running_row(r: &Running, app: &App) -> Row<'static> {
 /// A running row's mark: green while the process that holds its lease lives. Once that process
 /// has ended the lease is stale but still holds its grant, so it is marked as a warning. A claim,
 /// such as on a run's outputs, is part of a run and holds nothing of its own, so it is dim.
+/// Speculative runs are also dim so they can be recognized as background work at a glance.
 pub fn run_mark(r: &Running, t: &Theme) -> Cell<'static> {
     if !r.holder_alive {
         Cell::from(Span::styled("◌ stale", t.s(t.warn())))
     } else if r.claim {
         Cell::from(Span::styled("◇ claim", t.s_dim()))
+    } else if r.class == "speculative" {
+        Cell::from(Span::styled("◇ spec", t.s_dim()))
     } else {
         Cell::from(Span::styled("● run", t.s(t.ok())))
     }
@@ -168,18 +181,13 @@ pub fn run_mark(r: &Running, t: &Theme) -> Cell<'static> {
 
 fn waiting_row(w: &Waiting, app: &App) -> Row<'static> {
     let t = &app.theme;
-    let place = if w.place > 0 {
-        format!("○ {}.", w.place)
-    } else {
-        "○ –".into()
-    };
     let threads = if w.threads_min == w.threads_max {
         w.threads_min.to_string()
     } else {
         format!("{}-{}", w.threads_min, w.threads_max)
     };
     Row::new(vec![
-        Cell::from(Span::styled(place, t.s(t.warn()))),
+        wait_mark(w, t),
         Cell::from(w.project.clone()),
         Cell::from(w.target.clone()),
         Cell::from(format!("{threads} thr · {}", fmt::bytes(w.memory))),
@@ -190,6 +198,18 @@ fn waiting_row(w: &Waiting, app: &App) -> Row<'static> {
             t.s(t.warn()),
         )),
     ])
+}
+
+fn wait_mark(w: &Waiting, t: &Theme) -> Cell<'static> {
+    if w.class == "speculative" {
+        return Cell::from(Span::styled("○ spec", t.s_dim()));
+    }
+    let place = if w.place > 0 {
+        format!("○ {}.", w.place)
+    } else {
+        "○ –".into()
+    };
+    Cell::from(Span::styled(place, t.s(t.warn())))
 }
 
 /// The budget, the reserve, the floor and what is held.
@@ -255,4 +275,27 @@ fn budget(q: &QueueView, app: &App) -> Vec<Line<'static>> {
         lines.push(Line::styled(notes.join(" · "), t.s(t.warn())));
     }
     lines
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::pages::Page;
+    use crate::tests::{app, fixture, screen};
+    use fastgate_status::Part;
+
+    #[test]
+    fn speculative_jobs_have_their_own_mark_in_the_live_queue() {
+        let mut status = fixture();
+        let Part::Read(queue) = &mut status.queue else {
+            panic!("the fixture's queue is read");
+        };
+        queue.running[0].class = "speculative".into();
+        queue.waiting[0].class = "speculative".into();
+        let mut view = app(status);
+        view.page = Page::Queue;
+        let drawn = screen(&view, 132, 40);
+        for label in ["◇ spec", "○ spec", "speculative"] {
+            assert!(drawn.contains(label), "{drawn}");
+        }
+    }
 }

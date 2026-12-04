@@ -6,11 +6,14 @@ use crate::{CargoBookkeeping, CargoHomeWitness};
 use std::collections::BTreeMap;
 use std::path::Path;
 
+pub(super) mod writable;
+
 pub(super) struct Bookkeeping {
     paths: CargoBookkeeping,
     started: bool,
     active: BTreeMap<u32, Active>,
     effects: [Effect; NAMES.len()],
+    writable: writable::Writable,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -27,6 +30,7 @@ impl Bookkeeping {
             started: false,
             active: BTreeMap::new(),
             effects,
+            writable: writable::Writable::default(),
         }
     }
 
@@ -46,6 +50,14 @@ impl Bookkeeping {
 
     pub(super) fn producer(&self, pid: u32) -> bool {
         matches!(self.active.get(&pid), Some(Active::Producer(_)))
+    }
+
+    pub(super) fn writable_input(&mut self, call: &Question, path: &Path) -> bool {
+        self.is_cargo(call.pid) && self.writable.open(call, path)
+    }
+
+    pub(super) fn mark_writable_inputs(&self, questions: &mut [Question]) -> bool {
+        self.writable.mark(questions)
     }
 
     fn exec(&mut self, pid: u32, path: &Path) {
@@ -72,6 +84,9 @@ impl Bookkeeping {
             return false;
         }
         let cargo = self.is_cargo(call.pid);
+        if cargo && call.is_advisory_lock() {
+            self.writable.lock(&path);
+        }
         let index = self.paths.index(&path);
         self.home_aliases(call, &path, index);
         if self.paths.build_locks.project(call, &path, cargo) {

@@ -63,6 +63,11 @@ pub(in crate::commands::native_check) fn check(
         .then(|| lookup::Plan::read(loaded, pick, &jobs, recipe_ctx, home, project, gate_samples));
     if let Some(plan) = lookup.as_mut().filter(|plan| plan.ready()) {
         confirm()?;
+        if !lease.is_speculative() {
+            for origin in plan.speculative_origins() {
+                fastgate_status::insights::speculation::notify_hit(home, project, origin);
+            }
+        }
         return Ok(lease_report(
             hit_report(json, reference, loaded, pick, &jobs, plan),
             lease,

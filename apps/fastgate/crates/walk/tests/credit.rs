@@ -1,4 +1,5 @@
 mod cargo;
+mod locks;
 
 use fastgate_observe::{Act, Base, Follow, Kernel, Outcome, Question, QuestionLog};
 use fastgate_tree::{Ask, Label, Root};

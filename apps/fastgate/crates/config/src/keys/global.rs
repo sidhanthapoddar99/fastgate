@@ -5,6 +5,7 @@ use crate::de::Sourced;
 use crate::keys::project::{Defaults, LogSection};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
+use std::path::PathBuf;
 
 /// `~/.fastgate/fastgate.toml`, or `$FASTGATE_HOME/fastgate.toml`. Every fastgate version on the
 /// machine reads it, so a section or key this version does not know is a warning, and is ignored.
@@ -29,9 +30,23 @@ pub struct GlobalFile {
     /// Native question-tree recording and retention of completed runs and reusable cache entries.
     #[serde(default)]
     pub cache: CacheRetention,
+    /// Opt-in idle pre-gating for this user.
+    #[serde(default)]
+    pub pregate: Pregate,
     /// This machine's log setting for every project. A project's own `[log]` wins over it.
     #[serde(default)]
     pub log: LogSection,
+}
+
+/// The local service's idle pre-gating settings.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
+#[serde(default, deny_unknown_fields, rename_all = "kebab-case")]
+pub struct Pregate {
+    /// Allow the service to run speculative checks when the queue is idle.
+    pub enabled: bool,
+    /// The absolute paths of the checkouts the service may watch.
+    #[schemars(extend("items" = {"type": "string", "pattern": r"^/[^\x00]*$"}))]
+    pub checkouts: Vec<PathBuf>,
 }
 
 /// `[cache]`: question-tree recording and retention in the fastgate home. Sizes are in bytes.
@@ -189,7 +204,9 @@ fn default_starve_after() -> Sourced<String> {
 }
 
 /// The top-level keys of [`GlobalFile`].
-pub const GLOBAL_KEYS: &[&str] = &["defaults", "reserve", "builds", "log", "db", "cache"];
+pub const GLOBAL_KEYS: &[&str] = &[
+    "defaults", "reserve", "builds", "log", "db", "cache", "pregate",
+];
 
 /// The sections a global config shares with project files. They are the lowest file layer
 /// under the project's own values.

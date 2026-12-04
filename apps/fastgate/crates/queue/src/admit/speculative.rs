@@ -1,0 +1,190 @@
+//! Lifecycle fences for the optional lane, shared by admission and cache publication.
+
+mod fence;
+mod retire;
+#[cfg(test)]
+mod tests;
+
+use super::{Queue, Request};
+use crate::machine;
+use crate::model::{Class, Registration, RunId};
+use crate::store::{Scan, Stage, Store};
+use fastgate_diag::{Diagnostic, Result, codes::queue as code};
+use fastgate_home::{Area, flock::FileLock};
+use std::path::Path;
+use std::time::Instant;
+
+/// Keeps an optional workload that is not yet admitted behind this foreground request.
+#[must_use]
+pub struct Foreground {
+    _lock: Option<FileLock>,
+}
+
+impl Queue {
+    /// Install the foreground interlock when the user explicitly enables the service.
+    pub fn prepare_speculative(&self) -> Result<()> {
+        let _admission = self.store.admission()?;
+        fence::open(&self.store, true)?;
+        Ok(())
+    }
+
+    /// Check the effective machine floor and availability of an independently owned scope.
+    pub fn speculative_supported(&self) -> Result<bool> {
+        let machine = self.machine()?;
+        if !self.scopes || !machine.supports_speculation() || self.own_threads(&machine)? < 8 {
+            return Ok(false);
+        }
+        for dir in self.bounds(None)? {
+            if machine::cgroup::memory_max(&dir)?.is_some_and(|max| max < 16 << 30) {
+                return Ok(false);
+            }
+        }
+        Ok(crate::scope::available())
+    }
+
+    /// Start foreground work before acquiring a checkout lock. A machine where the service was
+    /// never initialized has no speculative interlock to open or create.
+    pub fn enter_foreground_if_active(home_root: &Path) -> Result<Foreground> {
+        let Some(store) =
+            Store::existing_with_interlock(&Area::Queue.path(home_root), fence::NAME)?
+        else {
+            return Ok(Foreground { _lock: None });
+        };
+        enter(&store)
+    }
+
+    pub fn enter_foreground(&self) -> Result<Foreground> {
+        enter(&self.store)
+    }
+
+    /// Sample whether it is worth preparing an optional run. Admission rechecks this state.
+    pub fn speculative_idle(&self) -> Result<bool> {
+        let store = self.store.clone().routed()?;
+        let scan = store.scan()?;
+        scan.require_complete()?;
+        idle(&store, &scan)
+    }
+
+    /// Cancel an exact speculative ticket or grant, and prove its tree cannot still hold locks.
+    pub fn stop_speculative(&self, registration: &Registration) -> Result<()> {
+        let store = self.store.clone().routed()?;
+        let until = Instant::now() + retire::LIMIT;
+        let marked = retire::mark(&store, until, Some(registration))?;
+        retire::wait_for_empty(&store, until, marked)
+    }
+
+    /// Serialize the final, already prepared publication with foreground arrival and cancellation.
+    /// The closure should only install prepared records. Work that scans or hashes belongs before
+    /// this call, so it cannot delay a foreground request.
+    pub fn publish_speculative<T>(
+        &self,
+        registration: &Registration,
+        commit: impl FnOnce() -> Result<T>,
+    ) -> Result<Option<T>> {
+        let store = self.store.clone().routed()?;
+        let _admission = store.admission()?;
+        let Some(_idle) = fence::idle(&store)? else {
+            return Ok(None);
+        };
+        let scan = store.scan()?;
+        scan.require_complete()?;
+        if foreground_pending(&scan) || !can_publish(&store, &scan, registration)? {
+            return Ok(None);
+        }
+        commit().map(Some)
+    }
+
+    pub(super) fn fence_request(
+        &self,
+        req: &Request,
+        shared_parent: Option<&Registration>,
+    ) -> Result<Foreground> {
+        if self.parent.is_some() || shared_parent.is_some() {
+            return Ok(Foreground { _lock: None });
+        }
+        if req.class != Class::Speculative {
+            return enter(&self.store);
+        }
+        if fence::open(&self.store, false)?.is_none() || !self.speculative_supported()? {
+            return Err(refuse(
+                &req.run,
+                "speculation requires an enabled user service, 8 usable threads and 16 GiB",
+            ));
+        }
+        Ok(Foreground { _lock: None })
+    }
+}
+
+fn can_publish(store: &Store, scan: &Scan, registration: &Registration) -> Result<bool> {
+    let mut current = registration;
+    loop {
+        let Some(ticket) = scan
+            .leases
+            .iter()
+            .map(|live| &live.lease.ticket)
+            .find(|ticket| {
+                ticket.who.class == Class::Speculative && ticket.registration() == *current
+            })
+        else {
+            return Ok(false);
+        };
+        if store.cancelled(current)? || store.registered_launch(current)?.stage != Stage::Running {
+            return Ok(false);
+        }
+        let Some(parent) = &ticket.parent else {
+            return Ok(true);
+        };
+        if parent.seq >= current.seq {
+            return Ok(false);
+        }
+        current = parent;
+    }
+}
+
+// Only active, ready or held foreground work is sufficient to block a speculative grant.
+// Stalled tickets remain pending until the owner leaves the queue.
+pub(super) fn foreground_pending(scan: &Scan) -> bool {
+    !scan.retiring.is_empty()
+        || scan
+            .leases
+            .iter()
+            .any(|l| l.lease.ticket.who.class != Class::Speculative)
+        || scan
+            .tickets
+            .iter()
+            .chain(&scan.stalled)
+            .any(|t| t.who.class != Class::Speculative)
+}
+
+pub(super) fn idle(store: &Store, scan: &Scan) -> Result<bool> {
+    Ok(!foreground_pending(scan) && fence::idle(store)?.is_some())
+}
+
+/// Preserve durable records, but a cancelled launch that can no longer hold a process
+/// should not delay the foreground planner while its coordinator drops the lease file.
+pub(super) fn exclude_revoked(store: &Store, scan: &mut Scan) {
+    scan.leases.retain(|live| {
+        let ticket = &live.lease.ticket;
+        ticket.who.class != Class::Speculative
+            || !retire::revoked(store, &ticket.registration()).unwrap_or(false)
+    });
+}
+
+fn enter(store: &Store) -> Result<Foreground> {
+    let until = Instant::now() + retire::LIMIT;
+    let Some(lock) = fence::shared(store, until)? else {
+        return Ok(Foreground { _lock: None });
+    };
+    let store = store.clone().routed()?;
+    let marked = retire::mark(&store, until, None)?;
+    retire::wait_for_empty(&store, until, marked)?;
+    Ok(Foreground { _lock: Some(lock) })
+}
+
+pub(super) fn refuse(run: &RunId, why: &str) -> Box<Diagnostic> {
+    Diagnostic::error(
+        &code::COMMAND_NOT_RUN,
+        format!("speculative run {run}: {why}"),
+    )
+    .into()
+}

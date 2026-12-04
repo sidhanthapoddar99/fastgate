@@ -311,6 +311,7 @@ pub(super) fn finish(
     cache: &mut cache::Cache<'_>,
     redactor: &Redactor,
     active: bool,
+    lease: &fastgate_queue::Lease,
 ) {
     let notes: Vec<_> = run
         .staged
@@ -332,7 +333,12 @@ pub(super) fn finish(
             .copied()
             .unwrap_or(fastgate_passes::PROJECT_CAP_BYTES),
     );
-    let published = run.writer.publish();
+    let published = if lease.is_speculative() {
+        crate::commands::pregate::publish(run.home, lease, || run.writer.publish())
+            .map(Option::flatten)
+    } else {
+        run.writer.publish()
+    };
     for (unit, mut note) in notes {
         if matches!(note.tree, "pass-stored" | "shape-only") && !matches!(published, Ok(Some(_))) {
             note.tree = "not-stored";

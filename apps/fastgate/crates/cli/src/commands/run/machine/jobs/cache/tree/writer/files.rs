@@ -67,12 +67,24 @@ impl<'s> Session<'s> {
         if let Some(evidence) = &packet.worker.evidence {
             begun.refuse_failed_samples(&evidence.file_failures);
         }
-        if let Err(why) = completed_selection(driver, target, assignment, &begun.credited) {
-            state.cancel_file_attempts(begun);
-            if packet.exit == 0 {
-                return Err(stopped(why));
+        let origins = match completed_selection(driver, target, assignment, &begun.credited) {
+            Ok(origins) => origins,
+            Err(why) => {
+                state.cancel_file_attempts(begun);
+                if packet.exit == 0 {
+                    return Err(stopped(why));
+                }
+                return Ok((Decision::Unkeyable, why));
             }
-            return Ok((Decision::Unkeyable, why));
+        };
+        if packet.exit <= 1 {
+            for origin in &origins {
+                fastgate_status::insights::speculation::notify_hit(
+                    driver.home,
+                    driver.work.project,
+                    origin,
+                );
+            }
         }
         let rows = packet
             .worker
@@ -118,7 +130,7 @@ fn completed_selection(
     target: &str,
     assignment: &Assignment,
     credited: &[String],
-) -> Result<(), String> {
+) -> Result<Vec<String>, String> {
     if !driver
         .work
         .matches
@@ -129,14 +141,15 @@ fn completed_selection(
     }
     assignment.plan(inventory(driver.work.loaded, target)?)?;
     let source = Source::worker(driver.work, driver.home, driver.selection_memo);
-    let current = super::super::files::snapshot_for(&source, target, credited).map_err(|why| {
-        format!("the reused file inputs or passes changed during the file launches: {why}")
-    })?;
+    let (current, origins) =
+        super::super::files::snapshot_for(&source, target, credited).map_err(|why| {
+            format!("the reused file inputs or passes changed during the file launches: {why}")
+        })?;
     if current != assignment.credit_snapshot {
         return Err("a reused file's inputs changed during the file launches".into());
     }
     assignment.plan(inventory(driver.work.loaded, target)?)?;
-    Ok(())
+    Ok(origins)
 }
 
 fn indexed(rows: Vec<FileTreeEvidence>) -> BTreeMap<String, FileTreeEvidence> {

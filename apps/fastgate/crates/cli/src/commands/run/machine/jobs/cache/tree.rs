@@ -19,6 +19,7 @@ use fastgate_run::process::stable_temp::StableTemp;
 use fastgate_tree::Digest;
 use std::{collections::BTreeMap, num::NonZeroUsize, time::Duration};
 
+pub(in crate::commands::run) use writer::speculative_files;
 pub(in crate::commands::run::machine::jobs) use writer::{Resources, Session};
 
 pub(in crate::commands::run) fn enabled(loaded: &Loaded) -> bool {
@@ -29,6 +30,7 @@ pub(super) struct TreeHit {
     pub(super) validate: Duration,
     pub(super) keys: Vec<Digest>,
     strong: Option<Digest>,
+    pub(super) speculative: Vec<String>,
 }
 
 pub(super) fn lookup(source: &Source<'_, '_>, target: &str, part: Option<&str>) -> Plan {
@@ -177,6 +179,11 @@ fn credit(target: &str, hit: fastgate_reuse::Hit) -> Result<Credit, String> {
         .ok_or("the stored pass did not prove a passing case")?;
     let skipped = usize::try_from(count.skipped).map_err(|why| why.to_string())?;
     fastgate_queue::RunId::new(&hit.record.run).map_err(|why| why.cause)?;
+    let speculative = if hit.record.run.starts_with("pregate-") {
+        vec![hit.record.run.clone()]
+    } else {
+        Vec::new()
+    };
     Ok(Credit {
         target: target.to_owned(),
         origin: hit.record.run,
@@ -186,6 +193,7 @@ fn credit(target: &str, hit: fastgate_reuse::Hit) -> Result<Credit, String> {
             keys: vec![hit.record.weak],
             strong: Some(hit.record.key),
             validate: hit.validate_time,
+            speculative,
         }),
     })
 }
@@ -211,6 +219,9 @@ pub(in crate::commands::run) fn early(
     if chosen.values().any(|&selected| selected) {
         *samples = chosen;
         return None;
+    }
+    for origin in hits.iter().flat_map(Credit::speculative_origins) {
+        fastgate_status::insights::speculation::notify_hit(home, work.project, origin);
     }
     Some(batch_outcome(&source, &hits))
 }

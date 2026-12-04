@@ -25,6 +25,10 @@ const WRITE_SYSCALLS: &str = concat!(
     "fchdir,fchmod,fchown,fsetxattr,fremovexattr,ftruncate,fallocate,",
     "write,writev,pwrite64,pwritev,pwritev2,mount,move_mount"
 );
+const CARGO_DESCRIPTOR_SYSCALLS: &str = concat!(
+    "?fcntl,?fcntl64,write,writev,pwrite64,pwritev,pwritev2,",
+    "sendfile,?sendfile64,splice,copy_file_range,mmap,mmap2"
+);
 /// Every path call and its outcome, process birth and exit, the calls that move the working
 /// directory or list a directory, the write-class calls on a descriptor, and every call that
 /// makes a run unkeyable. It leaves out `read`, the `pread` and `readv` families, `mmap`,
@@ -57,6 +61,8 @@ pub(crate) enum Mode {
     Ordinary,
     /// The question log of a closed launch: every path call with its exact outcome, and no reads.
     Narrow,
+    /// A narrow Cargo launch also records advisory locks and descriptor writes.
+    CargoNarrow,
     /// A sandboxed payload behind its helper, with the sandbox's own calls.
     Protected,
     /// A prepare audit's mutations, with the raw stream kept.
@@ -64,10 +70,15 @@ pub(crate) enum Mode {
 }
 
 impl Mode {
+    pub(super) fn narrow(self) -> bool {
+        matches!(self, Self::Narrow | Self::CargoNarrow)
+    }
+
     fn filter(self) -> String {
         match self {
             Self::Audit | Self::Ordinary => format!("trace={SYSCALLS}"),
             Self::Narrow => format!("trace={NARROW_SYSCALLS}"),
+            Self::CargoNarrow => format!("trace={NARROW_SYSCALLS},{CARGO_DESCRIPTOR_SYSCALLS}"),
             Self::Protected => format!("trace={SYSCALLS},{PROTECTED_SYSCALLS},exit,exit_group"),
             Self::Writes => format!("trace={SYSCALLS},{WRITE_SYSCALLS}"),
         }
@@ -88,7 +99,7 @@ impl Mode {
             argv.push("--seccomp-bpf");
         }
         // pipe and pipe2 are printed unabbreviated, so each end of a pair is named.
-        if matches!(self, Self::Ordinary | Self::Narrow) {
+        if self == Self::Ordinary || self.narrow() {
             argv.extend(["-e", "abbrev=!pipe,pipe2"]);
         }
         argv.extend([
@@ -138,6 +149,7 @@ impl Setup {
         match self {
             Self::Audit => Mode::Audit,
             Self::Ordinary(_) => Mode::Ordinary,
+            Self::Narrow { cargo: Some(_), .. } => Mode::CargoNarrow,
             Self::Narrow { .. } | Self::Case { .. } => Mode::Narrow,
             Self::Protected { .. } => Mode::Protected,
             Self::Writes(_) => Mode::Writes,

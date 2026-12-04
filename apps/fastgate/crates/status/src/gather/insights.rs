@@ -1,3 +1,4 @@
+use crate::insights::speculation;
 use crate::read::config::Read as Config;
 use crate::{InsightProject, Part, ProjectInsights, insights};
 use fastgate_home::ProjectId;
@@ -43,22 +44,45 @@ fn read(home: &Path, config: Option<&Config>, at_ms: u64) -> Part<ProjectInsight
             };
         }
     };
+    let projects = display_projects(projects, speculation::read(home).unwrap_or_default());
     if projects.is_empty() {
         return Part::None {
             why: "no project insights have been recorded yet".into(),
         };
     }
     Part::Read(ProjectInsights {
-        projects: projects
-            .into_iter()
-            .map(|(project, snapshot)| InsightProject {
-                project,
-                read_at_ms: snapshot.read_at_ms,
-                suggestions: snapshot.suggestions,
-            })
-            .collect(),
+        projects,
         read_at_ms: at_ms,
     })
+}
+
+fn display_projects(
+    snapshots: Vec<(String, insights::Snapshot)>,
+    speculation::Saved {
+        read_at_ms,
+        mut projects,
+    }: speculation::Saved,
+) -> Vec<InsightProject> {
+    let mut rows: Vec<_> = snapshots
+        .into_iter()
+        .map(|(project, snapshot)| InsightProject {
+            pregate: projects.remove(&project),
+            project,
+            read_at_ms: snapshot.read_at_ms,
+            suggestions: snapshot.suggestions,
+        })
+        .collect();
+    rows.extend(
+        projects
+            .into_iter()
+            .map(|(project, pregate)| InsightProject {
+                project,
+                read_at_ms,
+                suggestions: Vec::new(),
+                pregate: Some(pregate),
+            }),
+    );
+    rows
 }
 
 fn with_preview(

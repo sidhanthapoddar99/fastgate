@@ -23,6 +23,18 @@ pub struct Writer<'s> {
     ends: Vec<Pending<'s>>,
     seals: Vec<SealedUnit>,
     refused: Vec<Digest>,
+    deferred: Option<Vec<Deferred>>,
+}
+
+/// A speculative run keeps its attempts and marks private until admission authorizes publication.
+struct Deferred {
+    weak: Digest,
+    mark: Option<Mark>,
+}
+
+enum Mark {
+    Refuse(Digest),
+    Quarantine(String),
 }
 
 /// One begun run. Dropping it leaves a pending mark, because no outcome was made durable.
@@ -30,7 +42,8 @@ pub struct Writer<'s> {
 pub struct Attempt<'s> {
     store: &'s Store,
     checkout: &'s Checkout,
-    pending: Pending<'s>,
+    pending: Option<Pending<'s>>,
+    weak: Digest,
     start: RunStart,
     host_before: HostBefore,
 }
@@ -107,6 +120,16 @@ impl<'s> Writer<'s> {
             ends: Vec::new(),
             seals: Vec::new(),
             refused: Vec::new(),
+            deferred: None,
+        }
+    }
+
+    /// Prepare outcomes without writing pending, refusal, quarantine or pass records.
+    /// The caller must fence publication against foreground admission and checkout edits.
+    pub fn speculative(store: &'s Store, checkout: &'s Checkout) -> Self {
+        Self {
+            deferred: Some(Vec::new()),
+            ..Self::new(store, checkout)
         }
     }
 
@@ -126,17 +149,22 @@ impl<'s> Writer<'s> {
             return Err(not_stored("the attempt's roots name another checkout"));
         }
         let host_before = self.enrol(weak, roots, enrolment, memo, lease)?;
-        let pending = self.store.begin(weak)?;
+        let pending = self
+            .deferred
+            .is_none()
+            .then(|| self.store.begin(weak))
+            .transpose()?;
         match RunStart::now() {
             Ok(start) => Ok(Attempt {
                 store: self.store,
                 checkout: self.checkout,
                 pending,
+                weak: *weak,
                 start,
                 host_before,
             }),
             Err(why) => {
-                pending.end()?;
+                end(pending)?;
                 Err(not_stored(why))
             }
         }
@@ -175,7 +203,10 @@ impl<'s> Writer<'s> {
             attempt,
             settlement,
         } = finished;
-        if !std::ptr::eq(self.store, attempt.store) || self.checkout != attempt.checkout {
+        if !std::ptr::eq(self.store, attempt.store)
+            || self.checkout != attempt.checkout
+            || self.deferred.is_some() != attempt.pending.is_none()
+        {
             return Err(not_stored(
                 "the finished attempt belongs to another writer's store or checkout",
             ));
@@ -183,20 +214,41 @@ impl<'s> Writer<'s> {
         if let Some(shape) = settlement.shape {
             if let Some(pass) = settlement.pass {
                 self.batch.pass(pass.record, &shape, &pass.coverage)?;
-                self.seals.extend(pass.seal);
+                // Each idle unit has its own grant. Reuse its segment without rewriting the
+                // checkout-wide seal after every small speculative job.
+                if self.deferred.is_none() {
+                    self.seals.extend(pass.seal);
+                }
             } else {
-                self.batch.shape(attempt.pending.weak(), &shape)?;
+                self.batch.shape(&attempt.weak, &shape)?;
             }
         }
         if matches!(settlement.disposition, Disposition::Refused(_)) {
-            self.refused.push(*attempt.pending.weak());
+            self.refused.push(attempt.weak);
         }
-        self.ends.push(attempt.pending);
+        if let Some(pending) = attempt.pending {
+            self.ends.push(pending);
+        } else if let Some(deferred) = &mut self.deferred {
+            let mark = match &settlement.disposition {
+                Disposition::Refused(key) => Some(Mark::Refuse(*key)),
+                Disposition::Quarantined(reason) => Some(Mark::Quarantine(reason.clone())),
+                _ => None,
+            };
+            if mark.is_some() || matches!(settlement.disposition, Disposition::Pass(_)) {
+                deferred.push(Deferred {
+                    weak: attempt.weak,
+                    mark,
+                });
+            }
+        }
         Ok(settlement.disposition)
     }
 
     /// Makes one segment durable, ends the attempts, then updates the checkout's seal.
-    pub fn publish(self) -> fastgate_diag::Result<Option<Published>> {
+    pub fn publish(mut self) -> fastgate_diag::Result<Option<Published>> {
+        if let Some(deferred) = self.deferred.take() {
+            self.activate(deferred)?;
+        }
         let borrowed = self.ends.iter().collect::<Vec<_>>();
         let written = self.store.publish(&self.batch, &borrowed)?;
         if written.is_none() {
@@ -214,21 +266,54 @@ impl<'s> Writer<'s> {
         }
         Ok(written)
     }
+
+    fn activate(&mut self, attempts: Vec<Deferred>) -> fastgate_diag::Result<()> {
+        if self.store.live_generation()? != self.store.generation() {
+            return Err(not_stored(
+                "the pass store was reset during speculative work",
+            ));
+        }
+        for deferred in attempts {
+            let pending = self.store.begin(&deferred.weak)?;
+            match deferred.mark {
+                Some(Mark::Refuse(key)) => {
+                    self.store.refuse(&key)?;
+                }
+                Some(Mark::Quarantine(reason)) => {
+                    self.store.quarantine(&deferred.weak, &reason)?;
+                }
+                None => {}
+            }
+            self.ends.push(pending);
+        }
+        Ok(())
+    }
+}
+
+fn end(pending: Option<Pending<'_>>) -> fastgate_diag::Result<()> {
+    match pending {
+        Some(pending) => pending.end(),
+        None => Ok(()),
+    }
 }
 
 impl<'s> Attempt<'s> {
     /// Ends a retired attempt without storing evidence. Use this when returning an error
     /// that prevents the caller from reaching its normal batch publication.
     pub fn end_retired_without_record(self) -> fastgate_diag::Result<()> {
-        self.pending.end()
+        end(self.pending)
     }
 
     /// Refuses reuse for a retired sample whose verdict disproved the cached pass, even when
     /// this attempt cannot supply a complete new question log.
     pub fn refuse_retired_sample(self) -> fastgate_diag::Result<()> {
-        self.store
-            .quarantine(self.pending.weak(), "a sampled file failed")?;
-        self.pending.end()
+        let Some(pending) = self.pending else {
+            return Err(not_stored(
+                "a speculative attempt cannot publish a sample refusal",
+            ));
+        };
+        self.store.quarantine(&self.weak, "a sampled file failed")?;
+        pending.end()
     }
 
     pub fn prepare(
@@ -263,9 +348,17 @@ impl<'s> Attempt<'s> {
             Err(error) => {
                 if matches!(run.verdict, Verdict::Failed) || error.code == &RECORDER_WITNESS_MISSING
                 {
-                    self.store.quarantine(self.pending.weak(), &error.cause)?;
+                    if self.pending.is_none() {
+                        return Ok(Finished {
+                            attempt: self,
+                            settlement: Settlement::without_record(Disposition::Quarantined(
+                                error.cause,
+                            )),
+                        });
+                    }
+                    self.store.quarantine(&self.weak, &error.cause)?;
                 }
-                self.pending.end()?;
+                end(self.pending)?;
                 Err(error)
             }
         }

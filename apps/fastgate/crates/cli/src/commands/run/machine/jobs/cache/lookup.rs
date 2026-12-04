@@ -107,6 +107,12 @@ impl Credit {
         ))
     }
 
+    pub(in crate::commands::run) fn speculative_origins(&self) -> impl Iterator<Item = &str> {
+        self.tree
+            .iter()
+            .flat_map(|tree| tree.speculative.iter().map(String::as_str))
+    }
+
     /// The cache row a run shows for this target.
     pub(in crate::commands::run) fn note(&self) -> Note<'_> {
         let label = if self.tree.is_some() {

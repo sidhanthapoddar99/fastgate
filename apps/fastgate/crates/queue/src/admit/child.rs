@@ -16,6 +16,7 @@ use std::time::Duration;
 pub(super) struct Parent {
     pub(super) registration: Registration,
     pub(super) grant: Grant,
+    pub(super) speculative: bool,
     pub(super) dir: PathBuf,
 }
 
@@ -306,6 +307,7 @@ fn discover(store: &Store, own: &Path) -> Result<Option<Parent>> {
     Ok(Some(Parent {
         registration,
         grant: lease.grant,
+        speculative: lease.ticket.who.class == crate::model::Class::Speculative,
         dir: dir.clone(),
     }))
 }
@@ -475,6 +477,7 @@ mod tests {
         assert_eq!(queue.child_thread_share(), None);
         for (threads, share) in [(1, 1), (4, 1), (7, 1), (8, 2), (12, 3), (16, 4), (32, 8)] {
             queue.parent = Some(Parent {
+                speculative: false,
                 registration: Registration {
                     run: crate::RunId::new("parent").unwrap(),
                     seq: 1,

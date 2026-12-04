@@ -46,6 +46,17 @@ impl Resources {
     }
 
     pub(super) fn writer<'s>(&'s self, scope: &Scope<'s>, active: bool) -> Writer<'s> {
+        let (writer, run) = if scope.lease.is_speculative() {
+            (
+                fastgate_reuse::Writer::speculative(&self.store, &self.checkout),
+                fastgate_status::insights::speculation::origin(scope.lease.run()),
+            )
+        } else {
+            (
+                fastgate_reuse::Writer::new(&self.store, &self.checkout),
+                scope.lease.run().to_string(),
+            )
+        };
         Writer {
             resources: self,
             active,
@@ -55,8 +66,8 @@ impl Resources {
             changed: scope.pick.paths.iter().map(PathBuf::from).collect(),
             tracked: scope.pick.tracked.iter().map(PathBuf::from).collect(),
             config: scope.pick.configuration.iter().map(PathBuf::from).collect(),
-            writer: fastgate_reuse::Writer::new(&self.store, &self.checkout),
-            run: scope.lease.run().to_string(),
+            writer,
+            run,
             memo: Memo::new(),
             staged: Vec::new(),
         }
@@ -193,8 +204,9 @@ impl<'s> Writer<'s> {
         cache: &mut cache::Cache<'_>,
         redactor: &Redactor,
         active: bool,
+        lease: &fastgate_queue::Lease,
     ) {
-        settle::finish(self, refusal, cache, redactor, active);
+        settle::finish(self, refusal, cache, redactor, active, lease);
     }
 }
 

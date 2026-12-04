@@ -998,6 +998,7 @@ dependencies = [
  "fastgate-process",
  "fastgate-queue",
  "fastgate-timings",
+ "rustix",
  "serde",
  "serde_json",
  "tempfile",
