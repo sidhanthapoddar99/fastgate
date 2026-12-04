@@ -79,10 +79,14 @@ pub(in crate::commands) fn apply_worker(
     base: &str,
 ) -> Result<()> {
     if !git_oid(base) || repo.top != loaded.root || repo.git_dir == repo.common_dir()? {
-        return Err(fault("worker presubmit requires a linked worktree and an exact merge base"));
+        return Err(fault(
+            "worker presubmit requires a linked worktree and an exact merge base",
+        ));
     }
     if policy(loaded).is_some() {
-        return Err(fault("worker presubmit cannot replace a landing's selection"));
+        return Err(fault(
+            "worker presubmit cannot replace a landing's selection",
+        ));
     }
     let changed = repo.changed_since(base, |_| false)?;
     let paths = changed

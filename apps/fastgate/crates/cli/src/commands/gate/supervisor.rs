@@ -74,8 +74,12 @@ fn checked_selection(
     repo: Repo,
 ) -> Result<Selection, Failure> {
     if let Some(base) = args.get_one::<String>(presubmit::WORKER_BASE) {
-        if landing || !matches!(mode, Mode::Test(names) if names.iter().any(|name| name == "fastgate")) {
-            return Err(fault("worker presubmit requires the named fastgate test suite"));
+        if landing
+            || !matches!(mode, Mode::Test(names) if names.iter().any(|name| name == "fastgate"))
+        {
+            return Err(fault(
+                "worker presubmit requires the named fastgate test suite",
+            ));
         }
         presubmit::apply_worker(&mut loaded, &repo, base)?;
     }

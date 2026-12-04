@@ -105,7 +105,11 @@ fn worker_presubmit_includes_committed_and_local_edits_since_the_merge_base() {
 
 fn fixture_main(main: &Path, worker: &Path) {
     std::fs::create_dir_all(main.join("apps/fastgate/crates")).unwrap();
-    std::fs::write(main.join("apps/fastgate/Cargo.toml"), "[workspace]\nmembers = []").unwrap();
+    std::fs::write(
+        main.join("apps/fastgate/Cargo.toml"),
+        "[workspace]\nmembers = []",
+    )
+    .unwrap();
     std::fs::write(
         main.join("fastgate.toml"),
         r#"[defaults]
@@ -121,7 +125,10 @@ manifest = "apps/fastgate/Cargo.toml"
     git(main, &["init", "-qb", "main"]);
     git(main, &["add", "."]);
     git(main, &["commit", "-qm", "base"]);
-    git(main, &["worktree", "add", "-qb", "worker", worker.to_str().unwrap()]);
+    git(
+        main,
+        &["worktree", "add", "-qb", "worker", worker.to_str().unwrap()],
+    );
 }
 
 fn fixture_edit(root: &Path, name: &str) {
@@ -131,11 +138,21 @@ fn fixture_edit(root: &Path, name: &str) {
 fn git(root: &Path, args: &[&str]) {
     let out = git_command(root)
         .args([
-            "-c", "user.name=Fixture", "-c", "user.email=fixture@example.test",
-            "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null",
+            "-c",
+            "user.name=Fixture",
+            "-c",
+            "user.email=fixture@example.test",
+            "-c",
+            "commit.gpgsign=false",
+            "-c",
+            "core.hooksPath=/dev/null",
         ])
         .args(args)
         .output()
         .unwrap();
-    assert!(out.status.success(), "{args:?}: {}", String::from_utf8_lossy(&out.stderr));
+    assert!(
+        out.status.success(),
+        "{args:?}: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
 }
