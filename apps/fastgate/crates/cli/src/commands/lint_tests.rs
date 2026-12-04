@@ -111,7 +111,7 @@ fn run(_ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
         settings: &Settings::default(),
         threads,
     });
-    result.version = Some(env!("CARGO_PKG_VERSION").to_owned());
+    result.version = Some(crate::version::shown().to_owned());
     let results = [result];
     let (sarif_path, warnings) = if m.get_flag("sarif") {
         let home = Home::open(&fastgate_home::locate()?)?;

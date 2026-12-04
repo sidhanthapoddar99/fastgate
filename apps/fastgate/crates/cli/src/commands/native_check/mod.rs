@@ -11,7 +11,7 @@ mod shadow;
 mod tree;
 mod worker;
 
-pub(super) use gate::{borrowed, credited_batch};
+pub(super) use gate::{EditClippy, borrowed, borrowed_rung, credited_batch};
 
 use super::load_args::load_args;
 use crate::frame::spec::{Ctx, Exit, Failure, Outcome};

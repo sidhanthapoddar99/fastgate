@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
-import { access, readFile, writeFile } from "node:fs/promises";
+import { access, mkdir, readFile, readdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { fixtureCheckout } from "./fixture-env";
 import { ctl, key, outcome, root, spawn, withFixture, type Fixture } from "./rollout-fixture";
 
 async function runWithRequest(fixture: Fixture, ...args: string[]) {
@@ -29,6 +30,7 @@ test("trusted test and lint workers opt into stable, workload-specific estimates
   const stable = estimateKey(first);
   expect(stable).toMatch(/^--estimate=ctl-[a-f0-9]{60}$/);
   expect(first).toContain("estimated");
+  expect(first).toContain("--estimate-mode=managed-rebuild");
   expect(estimateKey(await run("test", "fastgate"))).toBe(stable);
   expect(estimateKey(await run("test", "fastgate", "parity"))).not.toBe(stable);
   expect(estimateKey(await run("gate", "lint", "fastgate"))).toMatch(/^--estimate=ctl-/);
@@ -38,13 +40,62 @@ test("trusted test and lint workers opt into stable, workload-specific estimates
 
 test("cached, staged-only, arbitrary and unsupported workers keep their declared requests", () => withFixture(async fixture => {
   for (const argv of [
-    ["env", "TEST_RESULTS_CACHE=1", ctl, "test", "fastgate"],
+    ["env", "GATE_NATIVE=0", "TEST_RESULTS_CACHE=1", ctl, "test", "fastgate"],
     ["env", "TEST_RESULTS_CACHE=0", ctl, "gate", "lint", "--staged", "fastgate"],
     [ctl, "gate-queue", "run", "--", "bash", join(root, "scripts/test/test.sh"), "fastgate"],
   ]) {
     expect(estimateKey(await workerArgs(fixture, argv))).toBeUndefined();
   }
   expect(estimateKey(await workerArgs(fixture, [ctl, "test", "fastgate"], "refuse"))).toBeUndefined();
+  expect(estimateKey(await workerArgs(fixture, [ctl, "test", "fastgate"], "refuse-old-estimate"))).toBeUndefined();
+}, "fastgate"));
+
+test("a managed cap retry archives the first attempt and publishes only the ceiling pass", () => withFixture(async fixture => {
+  const repo = await fixtureCheckout(root, join(fixture.home, "checkout"));
+  await mkdir(join(repo, "apps", "fastgate"), { recursive: true });
+  await writeFile(join(fixture.state, "active"), `${key} 1 512\n`, { mode: 0o600 });
+  const result = await outcome(spawn(fixture, [
+    "env", "TEST_MEMORY=512M", "TEST_RESULTS_CACHE=0", join(repo, "ctl"), "test", "fastgate",
+  ], "resource-retry-pass", repo));
+  expect(result.code, result.err).toBe(0);
+  expect(result.out).toBe("successful attempt output\n");
+  const attempts = (await readFile(join(fixture.home, "attempts"), "utf8")).trim().split("\n");
+  const [[first, firstMode, firstKey], [second, secondMode, secondKey]] = attempts.map(line => line.split(" "));
+  expect([firstMode, secondMode]).toEqual(["managed-rebuild", "rebuild-ceiling"]);
+  expect(firstKey).toMatch(/^--estimate=ctl-/);
+  expect(secondKey).toBe(firstKey);
+  expect(first).not.toBe(second);
+  expect(await readdir(join(fixture.state, "pending"))).toEqual([]);
+  expect((await readdir(join(fixture.state, "receipts"))).sort()).toEqual([first, second].sort());
+  expect(await readdir(join(repo, ".git", "ctl-gate-green"))).toEqual([`${"b".repeat(40)}.all.all`]);
+}, "fastgate"), 15_000);
+
+test("a full-ceiling refusal cannot request a third attempt", () => withFixture(async fixture => {
+  const result = await outcome(spawn(fixture, [
+    ctl, "gate-queue", "trial", key, "1", "512", "--memory", "512M", "--estimate", "format", "--", "true",
+  ], "resource-retry-twice"));
+  expect(result.code, result.err).toBe(3);
+  const attempts = (await readFile(join(fixture.home, "attempts"), "utf8")).trim().split("\n");
+  expect(attempts.map(line => line.split(" ")[1])).toEqual(["managed", "ceiling"]);
+}, "fastgate"));
+
+test("a contradictory retry receipt cannot launch another command", () => withFixture(async fixture => {
+  const result = await outcome(spawn(fixture, [
+    ctl, "gate-queue", "trial", key, "1", "512", "--memory", "512M", "--estimate", "format", "--", "true",
+  ], "resource-retry-invalid"));
+  expect(result.code, result.err).toBe(3);
+  const attempts = (await readFile(join(fixture.home, "attempts"), "utf8")).trim().split("\n");
+  expect(attempts.map(line => line.split(" ")[1])).toEqual(["managed"]);
+}, "fastgate"));
+
+test("an interrupt prevents replay after a proved cap exhaustion", () => withFixture(async fixture => {
+  const result = await outcome(spawn(fixture, [
+    ctl, "gate-queue", "trial", key, "1", "512", "--memory", "512M", "--estimate", "format", "--", "true",
+  ], "resource-retry-interrupt"));
+  expect(result.code, result.err).toBe(130);
+  const attempts = (await readFile(join(fixture.home, "attempts"), "utf8")).trim().split("\n");
+  expect(attempts.map(line => line.split(" ")[1])).toEqual(["managed"]);
+  expect(await readdir(join(fixture.state, "pending"))).toEqual([]);
 }, "fastgate"));
 
 test("whole gate estimates require a full plan that bypasses green receipts", () => withFixture(async fixture => {

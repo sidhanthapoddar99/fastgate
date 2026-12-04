@@ -106,7 +106,7 @@ fn machine_status(m: &ArgMatches) -> Result<Outcome, Failure> {
         home,
         folder: folder(&options.find),
         config: Some(options),
-        version: env!("CARGO_PKG_VERSION").to_owned(),
+        version: crate::version::shown().to_owned(),
         disk: if m.get_flag("disk") {
             Disk::Wait
         } else {
@@ -193,7 +193,11 @@ fn text(s: &Status) -> String {
                 let _ = write!(out, " · {context}");
             }
             if let Some(expected) = waiting.expected_ms {
-                let _ = write!(out, " · expected work {}", super::queue::show::duration(expected));
+                let _ = write!(
+                    out,
+                    " · expected work {}",
+                    super::queue::show::duration(expected)
+                );
             }
             out.push('\n');
         }

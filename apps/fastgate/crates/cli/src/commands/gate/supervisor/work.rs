@@ -9,7 +9,7 @@ use super::super::{
 use super::{fault, io_fault};
 use crate::commands::{
     check,
-    native_check::{self, Kind},
+    native_check::{self, EditClippy, Kind, pick::Pick},
     run,
 };
 use crate::frame::spec::{Ctx, Failure, Outcome};
@@ -41,6 +41,20 @@ impl Work<'_, '_> {
     ) -> Result<(), Failure> {
         let interrupt = Interrupt::catch().map_err(io_fault)?;
         let bypass = self.reuse.bypass();
+        let picks = (lane == Lane::Edit)
+            .then(|| self.inputs.native_pair().ok())
+            .flatten();
+        let mut clippy = picks.as_ref().and_then(|picks| {
+            EditClippy::new(&self.inputs.loaded, picks, |name| {
+                self.samples.is_none_or(|samples| {
+                    samples
+                        .native_tree
+                        .get(name)
+                        .is_none_or(|draw| !draw.selected)
+                        || samples.native_shared_clippy.contains(name)
+                })
+            })
+        });
         let mut tests = Some(tests);
         for index in lane.rungs() {
             let start = Instant::now();
@@ -48,8 +62,24 @@ impl Work<'_, '_> {
                 Row::new(Status::Interrupted, Duration::ZERO, None, String::new())
             } else {
                 let (name, outcome) = match index {
-                    0 => ("lint", self.native(Kind::Lint, bypass)),
-                    1 => ("typecheck", self.native(Kind::Typecheck, bypass)),
+                    0 => (
+                        "lint",
+                        self.native(
+                            Kind::Lint,
+                            bypass,
+                            picks.as_ref().map(|picks| &picks[0]),
+                            clippy.as_mut(),
+                        ),
+                    ),
+                    1 => (
+                        "typecheck",
+                        self.native(
+                            Kind::Typecheck,
+                            bypass,
+                            picks.as_ref().map(|picks| &picks[1]),
+                            clippy.as_mut(),
+                        ),
+                    ),
                     2 => (
                         "run",
                         self.test(
@@ -96,16 +126,30 @@ impl Work<'_, '_> {
         )
     }
 
-    fn native(&self, kind: Kind, bypass: Option<&'static str>) -> Result<Outcome, Failure> {
-        let pick = self.inputs.native(kind)?;
-        native_check::borrowed(
+    fn native(
+        &self,
+        kind: Kind,
+        bypass: Option<&'static str>,
+        prepared: Option<&Pick>,
+        clippy: Option<&mut EditClippy<'_>>,
+    ) -> Result<Outcome, Failure> {
+        let fallback;
+        let pick = match prepared {
+            Some(pick) => pick,
+            None => {
+                fallback = self.inputs.native(kind)?;
+                &fallback
+            }
+        };
+        native_check::borrowed_rung(
             self.mode.reference().unwrap_or("all"),
             &self.inputs.loaded,
             &self.inputs.repo,
-            &pick,
+            pick,
             (self.lease, self.home, self.project),
             bypass,
             self.samples.map(|samples| &samples.native_tree),
+            clippy,
             || {
                 let current = Inputs::load(self.args, self.mode)?;
                 let pick = current.native(kind)?;

@@ -463,7 +463,7 @@ fn version_is_a_document_in_every_spelling() {
         assert_eq!(code(&out), 0, "{args:?}");
         let doc: Value = serde_json::from_slice(&out.stdout).expect("one document");
         check(&v, &doc, &format!("{args:?}"));
-        assert_eq!(doc["version"], env!("CARGO_PKG_VERSION"));
+        assert_eq!(doc["version"], crate::common::product_version());
     }
 }
 

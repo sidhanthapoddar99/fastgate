@@ -48,12 +48,14 @@ impl Plan {
         home: &Home,
         project: &ProjectId,
         (speculative, gate_samples): (bool, Option<&BTreeMap<String, Draw>>),
+        shared: &[UnitResult],
     ) -> Self {
-        let mut plan = Self::for_groups(
+        let mut plan = Self::for_groups_with_coverage(
             loaded,
             &[(pick, jobs, ctx)],
             (home, project),
             &std::env::vars_os().collect(),
+            shared,
         );
         if !speculative {
             plan.draw_samples(gate_samples);
@@ -66,6 +68,16 @@ impl Plan {
         groups: &[Group<'_>],
         (home, project): (&Home, &ProjectId),
         inherited: &Variables,
+    ) -> Self {
+        Self::for_groups_with_coverage(loaded, groups, (home, project), inherited, &[])
+    }
+
+    fn for_groups_with_coverage(
+        loaded: &Loaded,
+        groups: &[Group<'_>],
+        (home, project): (&Home, &ProjectId),
+        inherited: &Variables,
+        shared: &[UnitResult],
     ) -> Self {
         let start = Instant::now();
         let mut plan = Self {
@@ -84,7 +96,7 @@ impl Plan {
         plan.validate = start.elapsed();
         let coverage = Instant::now();
         for (pick, _, _) in groups {
-            plan.require_coverage(loaded, pick);
+            plan.require_coverage(loaded, pick, shared);
         }
         plan.coverage_time = coverage.elapsed();
         plan
@@ -226,20 +238,19 @@ impl Plan {
         self.entries.insert(unit.name.clone(), choice);
     }
 
-    fn require_coverage(&mut self, loaded: &Loaded, pick: &Pick) {
+    fn require_coverage(&mut self, loaded: &Loaded, pick: &Pick, shared: &[UnitResult]) {
         if pick.gate_sources.is_empty() || !self.all_hit() {
             return;
         }
         let claims: Vec<_> = self
             .entries
             .values()
-            .filter_map(|choice| {
-                let Choice::Hit(hit) = choice else {
-                    return None;
-                };
-                let rung = loaded.compiled.model().targets[hit.result.name()].rung;
-                Some(Claim::of(rung, &hit.result))
+            .filter_map(|choice| match choice {
+                Choice::Hit(hit) => Some(&hit.result),
+                Choice::Fresh { .. } => None,
             })
+            .chain(shared)
+            .map(|result| Claim::of(loaded.compiled.model().targets[result.name()].rung, result))
             .collect();
         if crate::commands::native_check::coverage::rule_for(pick, &claims).is_some() {
             for entry in self.entries.values_mut() {
@@ -295,6 +306,19 @@ impl Plan {
                 _ => None,
             })
             .collect()
+    }
+
+    pub(in super::super) fn same_coverage(&self, left: &str, right: &str) -> bool {
+        let (Some(Choice::Hit(left)), Some(Choice::Hit(right))) =
+            (self.entries.get(left), self.entries.get(right))
+        else {
+            return false;
+        };
+        left.proof.record == right.proof.record
+            && left.hedge.generation == right.hedge.generation
+            && left.hedge.cross_key == right.hedge.cross_key
+            && left.hedge.elevated == right.hedge.elevated
+            && left.result.covered_paths() == right.result.covered_paths()
     }
 
     pub(in super::super) fn cross_checkout_credits(&self) -> usize {

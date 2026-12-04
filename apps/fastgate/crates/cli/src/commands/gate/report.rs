@@ -153,10 +153,6 @@ impl Row {
             text: String::new(),
         }
     }
-
-    fn ran_fresh(&self, group: &str) -> bool {
-        insights::fresh(self, group).next().is_some()
-    }
 }
 
 fn test_failure(details: &Value, text: &mut String) {
@@ -258,7 +254,8 @@ impl Report {
 
     pub(super) fn interrupt_worker(&mut self) {
         self.interrupted();
-        for row in &mut self.rungs {
+        let rungs = self.requested_rungs();
+        for row in &mut self.rungs[rungs] {
             if row.status.stops() {
                 break;
             }
@@ -271,11 +268,15 @@ impl Report {
 
     pub(super) fn exit(&self) -> u8 {
         if let Some(exit) = self.failure {
-            return exit;
+            // A later refusal cannot erase a verified red rung and allow a replay.
+            return if exit == 3 && self.rungs.iter().any(|row| row.status == Status::Failed) {
+                1
+            } else {
+                exit
+            };
         }
         let mut exit = 0;
-        let rungs = self.lane.map_or(0..RUNGS.len(), Lane::rungs);
-        for rung in &self.rungs[rungs] {
+        for rung in &self.rungs[self.requested_rungs()] {
             if rung.status.stops() {
                 return rung.status.exit().expect("a stopping rung has an exit");
             }
@@ -284,6 +285,14 @@ impl Report {
             }
         }
         exit
+    }
+
+    fn requested_rungs(&self) -> std::ops::Range<usize> {
+        match (self.lane, self.mode.as_str()) {
+            (Some(lane), _) => lane.rungs(),
+            (None, "test") => Lane::Test.rungs(),
+            (None, _) => 0..RUNGS.len(),
+        }
     }
 
     pub(super) fn complete_lane(
@@ -312,7 +321,7 @@ impl Report {
         }
         self.diagnostics.extend(worker.diagnostics);
         self.segment_maintenance |= worker.segment_maintenance;
-        if lane == Lane::Suite {
+        if lane != Lane::Edit {
             self.insight_memory
                 .extend(worker.leaf_insight_memory.into_iter().take(128));
         }
@@ -320,27 +329,13 @@ impl Report {
         Ok(())
     }
 
-    pub(super) fn stops(&self) -> bool {
-        self.failure.is_some() || self.rungs.iter().any(|rung| rung.status.stops())
-    }
-
-    /// Whether any verified worker result describes work beyond cached credit and config checks.
-    pub(super) fn ran_work(&self) -> bool {
-        let [lint, typecheck, test, check] = &self.rungs;
-        [lint, typecheck].iter().any(|row| row.ran_fresh("units"))
-            || test.ran_fresh("targets")
-            || test.details.as_ref().is_some_and(|details| {
-                details["steps"].as_array().is_some_and(|steps| {
-                    steps.iter().any(|step| {
-                        step["passed"] == true
-                            || step["wall_ms"].as_f64().is_some_and(|ms| ms > 0.0)
-                    })
-                })
+    pub(super) fn stops_after_lane(&self, lane: Lane, landing: bool) -> bool {
+        // The suite is independently required on a landing, even after a red edit lane.
+        self.failure.is_some()
+            || self.rungs[lane.rungs()].iter().any(|row| {
+                row.status.stops()
+                    && !(landing && lane == Lane::Edit && row.status == Status::Failed)
             })
-            || check
-                .details
-                .as_ref()
-                .is_some_and(|details| details["hook_body_ms"].is_u64())
     }
 
     fn valid_order(&self, lane: Lane) -> bool {
@@ -430,17 +425,15 @@ impl Report {
         let mut text = String::new();
         use std::fmt::Write;
         for (name, rung) in RUNGS.iter().zip(&self.rungs) {
-            let status = json!(rung.status);
-            let _ = writeln!(
-                text,
-                "{name}: {}",
-                status.as_str().expect("rung status is text")
-            );
+            timing::rung(&mut text, name, rung);
             text.push_str(&rung.text);
         }
         let cross_checkout_credits = self.cross_checkout_credits();
         if cross_checkout_credits != 0 {
-            let _ = writeln!(text, "{cross_checkout_credits} verified passes from other worktrees");
+            let _ = writeln!(
+                text,
+                "{cross_checkout_credits} verified passes from other worktrees"
+            );
         }
         let verdict = match exit {
             0 => "passed",
@@ -463,7 +456,9 @@ impl Report {
     }
 
     fn cross_checkout_credits(&self) -> u64 {
-        self.rungs.iter().filter_map(|row| row.details.as_ref())
+        self.rungs
+            .iter()
+            .filter_map(|row| row.details.as_ref())
             .filter_map(|details| details["cache"].as_array())
             .flatten()
             .filter_map(|note| note["cross_checkout_credits"].as_u64())

@@ -16,6 +16,7 @@ pub(in crate::commands) struct Credit {
     pub coverage: Duration,
     pub speculative_origins: Vec<String>,
     pub recipes: BTreeMap<String, crate::commands::worktree_cache::Recipe>,
+    pub shared_clippy: BTreeMap<String, String>,
     pub cross_checkout_credits: usize,
 }
 
@@ -52,6 +53,11 @@ pub(in crate::commands) fn credited_batch(
     }
     let speculative_origins = plan.speculative_origins().map(str::to_owned).collect();
     let recipes = plan.recipes();
+    let shared_clippy = super::clippy::aliases(loaded, picks[0], picks[1])
+        .into_iter()
+        .filter(|(alias, source)| plan.same_coverage(alias, source))
+        .map(|(alias, source)| (alias.to_owned(), source.to_owned()))
+        .collect();
     let cross_checkout_credits = plan.cross_checkout_credits();
     let outcomes = std::array::from_fn(|i| {
         if no_work[i] {
@@ -69,6 +75,7 @@ pub(in crate::commands) fn credited_batch(
             coverage: plan.coverage_time,
             speculative_origins,
             recipes,
+            shared_clippy,
             cross_checkout_credits,
         })
 }

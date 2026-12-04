@@ -35,7 +35,7 @@ fn version_prints_in_every_spelling() {
         assert_eq!(code(&out), 0);
         assert_eq!(
             stdout(&out),
-            format!("fastgate {}\n", env!("CARGO_PKG_VERSION"))
+            format!("fastgate {}\n", crate::common::product_version())
         );
     }
 }

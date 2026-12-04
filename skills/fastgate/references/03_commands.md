@@ -40,6 +40,8 @@ Runs targets through their runners and judges each case against its budget. Case
 
 ## `fastgate gate`
 
+`--test-all` runs every automatic test target without the other rungs. Repeat `--test-target NAME` to run named test targets in the same gate.
+
 Runs four rungs in two queue lanes: lint and typecheck in the edit lane, then test and check in the suite lane.
 
 | Rung | What it runs |
@@ -51,7 +53,7 @@ Runs four rungs in two queue lanes: lint and typecheck in the edit lane, then te
 
 Each rung ends `passed`, `failed`, `could-not-run`, `interrupted` or `no-work`, and a rung after a failure or an interrupt shows `not-run`. A failed rung stops the ladder with exit 1. An interrupt stops it with exit 130. A rung that could not run leaves the ladder incomplete, the later rungs still run, and the gate exits 3. `no-work` means the changes reached no unit or target of that rung, and it passes. What a bare `fastgate gate` checks on a clean tree is in `SKILL.md` § Which command proves a change.
 
-The lint and typecheck rungs each need a unit in the config, or the rung is `could-not-run` with FG9014 (`SKILL.md` § Which command proves a change). `--no-cache` (alias `--rerun`) and `CTL_MERGE=1` run all selected lint, format, typecheck and test checks without verdict reuse.
+The lint and typecheck rungs each need a unit in the config, or the rung is `could-not-run` with FG9014 (`SKILL.md` § Which command proves a change). `--no-cache` (alias `--rerun`) runs all selected checks fresh. `--tree-cache` selects the question-tree store for this gate. `--test-target <name>` runs only that suite under the native gate’s queue and checkout lock. `--test-all` runs the default and affected test suites. `CTL_MERGE=1` keeps the full test selection and runs it fresh.
 
 `--delta-git <ref>` is exactly `--delta <ref> --no-cache`, for a server or a deployment with no store. `fastgate --delta-git <ref>` is short for `fastgate gate --delta-git <ref>`; bare `fastgate` still opens the live view or prints the help.
 

@@ -9,7 +9,7 @@
       "properties": {
         "insights": { "type": "array", "items": { "$ref": "envelope.json#/$defs/insight" } },
         "command": { "const": "gate" },
-        "mode": { "enum": ["changed", "delta", "all"] },
+        "mode": { "enum": ["changed", "delta", "all", "test"] },
         "base_ref": { "type": ["string", "null"] },
         "base": { "type": ["string", "null"] },
         "root": { "type": ["string", "null"] },

@@ -83,7 +83,7 @@ pub fn catalog(root: &Command) -> Catalog {
     }
     Catalog {
         program: "fastgate",
-        version: env!("CARGO_PKG_VERSION"),
+        version: crate::version::shown(),
         exit_codes: exits::EXIT_CODES,
         global_flags: root
             .get_arguments()

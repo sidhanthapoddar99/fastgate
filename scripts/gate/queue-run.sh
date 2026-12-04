@@ -5,6 +5,7 @@ source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)/../common/_lib.sh"
 source "$CTL_ROOT/scripts/common/_test-settings.sh"
 source "$CTL_ROOT/scripts/gate/_queue.sh"
 source "$CTL_ROOT/scripts/gate/_queue-pin.sh"
+source "$CTL_ROOT/scripts/gate/_queue-native.sh"
 source "$CTL_ROOT/scripts/gate/_lock.sh"
 source "$CTL_ROOT/scripts/gate/_queue-lock.sh"
 source "$CTL_ROOT/scripts/gate/_queue-fd.sh"
@@ -20,7 +21,7 @@ run_wrapper="$CTL_ROOT/scripts/gate/queue-run.sh"
 fg_queue_open_state
 
 fg_queue_plan() {
-  local requested_threads=$1
+  local source=$1 requested_threads=$2
   local width=$FG_QUEUE_PROFILE_WIDTH memory=$FG_QUEUE_PROFILE_MEMORY
   local threads cores build=${FG_CTL_REQUEST_BUILD_JOBS-${TEST_BUILD_JOBS:-}} tests=${RUST_TEST_THREADS:-}
   cores=$(test_core_count "$(test_allowed_cores)")
@@ -39,7 +40,11 @@ fg_queue_plan() {
     width=$requested_threads
     threads=$requested_threads
   fi
-  [[ -z ${TEST_MEMORY:-} ]] || memory=$(test_memory_budget_mib)
+  if [[ -n ${TEST_MEMORY:-} ]]; then
+    local requested
+    requested=$(test_memory_budget_mib) || fg_queue_unavailable "could not read the requested memory limit"
+    if [[ $source == active ]] || (( requested < memory )); then memory=$requested; fi
+  fi
   if [[ -z $build ]]; then
     build=$(( memory / TEST_JOB_MIB ))
     (( build >= 1 )) || build=1
@@ -57,7 +62,7 @@ fg_queue_worker_key() {
   shift 5
   [[ $source == active && $1 == bash && ${2:-} == "$CTL_ROOT/"* ]] || return 1
   fg_gate_cache_requested && return 1
-  local script=${2#"$CTL_ROOT/"} arg full=0 rerun=${CTL_MERGE:-0} digest help
+  local script=${2#"$CTL_ROOT/"} arg full=0 rerun=${CTL_MERGE:-0} digest
   shift 2
   case "$label:$script" in
     test:scripts/test/test.sh|parity:scripts/test/parity.sh|typecheck:scripts/gate/typecheck.sh) ;;
@@ -70,8 +75,7 @@ fg_queue_worker_key() {
       [[ $full == 1 && $rerun == 1 ]] || return 1 ;;
     *) return 1 ;;
   esac
-  help=$(timeout 5s "$FG_QUEUE_BINARY" queue exec --help 2>/dev/null) || return 1
-  [[ $help == *'--estimate <KEY>'* ]] || return 1
+  fg_queue_retry_capable || return 1
   (( build <= width )) || build=$width
   (( tests <= width )) || tests=$width
   digest=$(printf '%s\0' ctl-resource-v1 "$label" "$width" "$build" "$tests" "${CTL_MERGE:-0}" "$@" | sha256sum) ||
@@ -79,10 +83,16 @@ fg_queue_worker_key() {
   printf 'ctl-%.60s\n' "$digest"
 }
 
+fg_queue_retry_capable() {
+  local help
+  help=$(timeout 5s "$FG_QUEUE_BINARY" queue exec --help 2>/dev/null) &&
+    [[ $help == *'--estimate-mode <MODE>'* ]]
+}
+
 fg_queue_run() {
   local source=$1 label=$2 worktree=$3
   local GATE_CHECKOUT_FD FG_QUEUE_HEAVY_FD GATE_LOCK_FD
-  local requested_threads= requested_memory= short=0 estimate=
+  local requested_threads= requested_memory= short=0 estimate= estimate_mode=
   shift 3
   if [[ $1 == --resources ]]; then
     requested_threads=$2 requested_memory=$3 short=$4 estimate=$5
@@ -94,53 +104,88 @@ fg_queue_run() {
   cd -- "$worktree" || fg_queue_unavailable "cannot enter the selected worktree"
   test_settings_prepare "" "" "$requested_memory"
   local plan memory width build tests threads
-  plan=$(fg_queue_plan "$requested_threads") || exit "$?"
+  plan=$(fg_queue_plan "$source" "$requested_threads") || exit "$?"
   read -r memory width build tests threads <<< "$plan"
+  if [[ -z $estimate ]]; then
+    if estimate=$(fg_queue_worker_key "$source" "$label" "$width" "$build" "$tests" "$@"); then
+      estimate_mode=managed-rebuild
+    fi
+  elif fg_queue_retry_capable; then
+    estimate_mode=managed
+  fi
   local test_cache=0 checkout_lock=-s
-  if fg_gate_cache_requested && fg_queue_pin_has_test_cache "$worktree"; then
+  if [[ -z $estimate_mode ]] && fg_gate_cache_requested && fg_queue_pin_has_test_cache "$worktree"; then
     test_cache=1
     checkout_lock=-x
   fi
   gate_checkout_busy_take "$worktree" "$checkout_lock"
   fg_queue_legacy_fence -s
-  if [[ -z $estimate ]]; then
-    estimate=$(fg_queue_worker_key "$source" "$label" "$width" "$build" "$tests" "$@") || estimate=
-  fi
   fg_queue_execute "$source" "$label" "$worktree" "$test_cache" "$threads" "$memory" \
-    "$width" "$build" "$tests" "$short" "$estimate" "$@"
+    "$width" "$build" "$tests" "$short" "$estimate" "$estimate_mode" "$@"
 }
 
 fg_queue_execute() {
   local source=$1 label=$2 worktree=$3 test_cache=$4 threads=$5 memory=$6
-  local width=$7 build=$8 tests=$9 short=${10} estimate=${11}
-  shift 11
-  local staged session id rc=0 interrupted=0 parent=$BASHPID reader="" fence_copies
+  local width=$7 build=$8 tests=$9 short=${10} estimate=${11} estimate_mode=${12}
+  shift 12
+  local session rc interrupted=0 parent=$BASHPID fence_copies
   fence_copies=$(fg_queue_fence_copies "$parent" "$mode_fd" "$FG_QUEUE_HEAVY_FD" "$GATE_LOCK_FD" "${GATE_CHECKOUT_FD:-}") ||
     fg_queue_unavailable "cannot verify the acquired queue fences"
+  trap 'interrupted=1' INT
+  fg_queue_attempt "$@"
+  if [[ $estimate_mode == managed* ]] && fg_queue_retry_receipt "$session" "$rc" "$(( memory * 1048576 ))"; then
+    # Each attempt gets an isolated registration. Only the terminal attempt can
+    # relay payload output or publish its staged passes.
+    fg_queue_archive "$session"
+    (( ! interrupted )) || exit 130
+    fg_queue_require_accepting
+    say "· gate queue: run ${session##*/} hit its learned cap. Retrying once at ${memory} MiB" >&2
+    case $estimate_mode in
+      managed-rebuild) estimate_mode=rebuild-ceiling ;;
+      managed) estimate_mode=ceiling ;;
+    esac
+    fg_queue_attempt "$@"
+  fi
+  fg_queue_receipt "$session" "$rc"
+}
+
+fg_queue_register_attempt() {
+  local staged
   staged=$(mktemp -d "$FG_QUEUE_STATE/ctl-XXXXXXXX") ||
     fg_queue_unavailable "cannot register the queue invocation"
-  id=${staged##*/}
-  session="$FG_QUEUE_STATE/pending/$id"
-  # Bind the pin and cache eligibility to the same checkout lock as this launch.
+  # Bind the pin and cache eligibility to the checkout lock across both attempts.
   printf '%s\n%s\n%s\n%s\n' "$worktree" "$FG_QUEUE_BINARY" "$test_cache" "$source" > "$staged/request"
   printf '%s\n' "$fence_copies" > "$staged/fence-copies"
+  : > "$staged/exec.json"
+  session="$FG_QUEUE_STATE/pending/${staged##*/}"
+  mv -T -- "$staged" "$session"
+}
+
+# Set the enclosing execution's session and exit code after the pinned attempt.
+fg_queue_attempt() {
+  local id reader=""
   local -a options=() scope_mode=()
   if [[ ${CTL_MERGE:-} == 1 && ${FG_LANDING_QUEUE:-} != prepare ]]; then options+=(--landing); fi
   [[ $short != 1 ]] || options+=(--edit)
   [[ ${FG_LANDING_POSTSUBMIT:-} != 1 ]] || options+=(--speculative)
   if [[ -n $estimate ]]; then
     options+=("--estimate=$estimate")
-    scope_mode=(estimated)
+    [[ -z $estimate_mode ]] || options+=("--estimate-mode=$estimate_mode")
+    case $estimate_mode in
+      ceiling|rebuild-ceiling) ;; # Verify the retry's full declared cap exactly.
+      *) scope_mode=(estimated) ;;
+    esac
   fi
   [[ $threads != "$width" ]] || scope_mode+=(exact-threads)
-  # Keep the wrapper alive when the foreground process group is interrupted.
-  trap 'interrupted=1' INT
-  : > "$staged/exec.json"
-  mv -T -- "$staged" "$session"
+  fg_queue_register_attempt
+  id=${session##*/}
+  rc=0
   if (( interrupted )); then rc=130
   else
-    fg_queue_follow_log "$session" "$parent" &
-    reader=$!
+    if [[ $estimate_mode != managed* ]]; then
+      fg_queue_follow_log "$session" "$parent" &
+      reader=$!
+    fi
     "$FG_QUEUE_BINARY" queue exec --json --run "$id" --target "$label" \
       --threads "$threads" --memory "${memory}MiB" "${options[@]}" -- \
       bash "$CTL_ROOT/scripts/gate/queue-enter.sh" "$session" "$worktree" \
@@ -151,7 +196,6 @@ fg_queue_execute() {
   if [[ -n $reader ]]; then
     wait "$reader" || { trap '' INT; wait "$reader" || true; }
   fi
-  fg_queue_receipt "$session" "$rc"
 }
 
 fg_queue_activate() {
@@ -218,8 +262,11 @@ fg_queue_trial() {
   # A trial of the exact active pin in this checkout can measure the native
   # suite without changing activation or admitting a new runner binary.
   pin=$FG_QUEUE_BINARY
-  if [[ $worktree == "$CTL_ROOT" ]] && (fg_queue_active_pin && [[ $FG_QUEUE_BINARY == "$pin" ]]); then
-    source=active-trial
+  if [[ $worktree == "$CTL_ROOT" ]]; then
+    fg_queue_trial_native "$@"
+    if (fg_queue_active_pin && [[ $FG_QUEUE_BINARY == "$pin" ]]); then
+      source=active-trial
+    fi
   fi
   fg_queue_run "$source" "$label" "$worktree" "${@:4}"
 }

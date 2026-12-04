@@ -75,4 +75,3 @@ fn memory(text: &str) -> Result<u64, Failure> {
         .into()),
     }
 }
-

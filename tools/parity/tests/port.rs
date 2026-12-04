@@ -91,126 +91,35 @@ fn parity_gate_follows_cargo_inputs_and_widens_when_resolution_fails() {
         r#"
 source scripts/gate/_targets.sh
 source scripts/gate/_changed.sh
+parity_paths=$(parity_path_dependencies)
 owner() { local line; line=$(changed_owner "$1"); printf '%s' "${line%%|*}"; }
 for path in apps/fastgate/crates/{config,findings}/src/lib.rs \
-            apps/fastgate/rust-toolchain.toml apps/fastgate/schemas/fastgate.schema.json
+            rust-toolchain.toml apps/fastgate/schemas/fastgate.schema.json
 do
   [[ $(owner "$path") == everything ]]
 done
 [[ $(owner tools/parity/src/oracle.rs) == parity ]]
 [[ $(owner apps/fastgate/crates/queue/src/lib.rs) == fastgate ]]
 cargo() { return 1; }
-source scripts/gate/_changed.sh
+parity_paths=$(parity_path_dependencies) || parity_paths=
 [[ $(owner apps/fastgate/crates/queue/src/lib.rs) == everything ]]
 "#,
     );
 }
 
 #[test]
-fn parity_gate_exempts_only_the_workspace_version_fields() {
+fn parity_gate_exempts_only_the_product_version_file() {
     run_gate_rules(
         r#"
-rules=$CTL_ROOT/scripts/gate
-CTL_ROOT=$(mktemp -d)
-trap 'rm -rf -- "$CTL_ROOT"' EXIT
-cd "$CTL_ROOT"
-mkdir -p apps/fastgate/crates/{cli,dep}/src tools/parity/src
-cat > apps/fastgate/Cargo.toml <<'TOML'
-[workspace]
-members = ["crates/cli", "crates/dep"]
-resolver = "3"
-[workspace.package]
-version = "1.2.3"
-TOML
-cat > apps/fastgate/crates/cli/Cargo.toml <<'TOML'
-[package]
-name = "fastgate"
-version.workspace = true
-edition = "2024"
-TOML
-cat > apps/fastgate/crates/dep/Cargo.toml <<'TOML'
-[package]
-name = "fastgate-fixture"
-version = "0.0.0"
-edition = "2024"
-TOML
-cat > tools/parity/Cargo.toml <<'TOML'
-[package]
-name = "fastgate-parity-fixture"
-version = "1.2.3"
-edition = "2024"
-[workspace]
-[dependencies]
-fastgate-fixture = { path = "../../apps/fastgate/crates/dep" }
-TOML
-touch apps/fastgate/crates/{cli,dep}/src/lib.rs tools/parity/src/lib.rs
-cat > apps/fastgate/Cargo.lock <<'LOCK'
-version = 4
-
-[[package]]
-name = "fastgate"
-version = "1.2.3"
-
-[[package]]
-name = "fastgate-fixture"
-version = "0.0.0"
-LOCK
-cat > tools/parity/Cargo.lock <<'LOCK'
-version = 4
-
-[[package]]
-name = "fastgate-fixture"
-version = "0.0.0"
-
-[[package]]
-name = "fastgate-parity-fixture"
-version = "1.2.3"
-dependencies = [
- "fastgate-fixture",
-]
-LOCK
-git init -q
-git add apps tools
-git -c user.name=fixture -c user.email=fixture@example.test -c core.hooksPath=/dev/null \
-  -c commit.gpgsign=false commit -qm version
-CHANGED_BASE=$(git rev-parse HEAD)
-files=(apps/fastgate/Cargo.toml apps/fastgate/Cargo.lock)
-sed -i 's/1\.2\.3/1.2.4/' "${files[@]}"
-source "$rules/_targets.sh"
-source "$rules/_changed.sh"
-if ! python3 -c 'import tomllib' >/dev/null 2>&1; then
-  [[ $(changed_owner "${files[0]}") == everything\|* ]]
-  exit
-fi
-for file in "${files[@]}"; do
-  [[ $(changed_owner "$file") == 'fastgate|only the workspace version changed' ]]
-done
-for file in "${files[@]}"; do
-  cp "$file" keep
-  printf '\n' >> "$file"
-  [[ $(changed_owner "$file") == everything\|* ]]
-  mv keep "$file"
-done
-cp apps/fastgate/Cargo.lock keep
-sed -i '/^name = "fastgate"$/{n;s/1\.2\.4/1.2.5/;}' apps/fastgate/Cargo.lock
+source scripts/gate/_targets.sh
+proof=$(mktemp -d)
+trap 'rm -rf -- "$proof"' EXIT
+cargo() { touch "$proof/cargo"; return 1; }
+source scripts/gate/_changed.sh
+[[ ! -e $proof/cargo ]]
+[[ $(changed_owner apps/fastgate/VERSION) == check\|* ]]
+[[ $(changed_owner apps/fastgate/Cargo.toml) == everything\|* ]]
 [[ $(changed_owner apps/fastgate/Cargo.lock) == everything\|* ]]
-mv keep apps/fastgate/Cargo.lock
-# A fixed library that moves to the newly raised workspace version is a library change, even
-# when its manifest takes the workspace version and so agrees with the lock.
-cp apps/fastgate/Cargo.lock keep
-cp apps/fastgate/crates/dep/Cargo.toml keep-dep
-sed -i 's/^version = "0\.0\.0"$/version.workspace = true/' apps/fastgate/crates/dep/Cargo.toml
-sed -i '/^name = "fastgate-fixture"$/{n;s/0\.0\.0/1.2.4/;}' apps/fastgate/Cargo.lock tools/parity/Cargo.lock
-[[ $(changed_owner apps/fastgate/Cargo.lock) == everything\|* ]]
-[[ $(changed_owner tools/parity/Cargo.lock) == parity\|* ]]
-(
-  python3() { return 1; }
-  [[ $(changed_owner "${files[0]}") == everything\|* ]]
-  [[ $(changed_owner tools/parity/Cargo.lock) == parity\|* ]]
-)
-mv keep apps/fastgate/Cargo.lock
-mv keep-dep apps/fastgate/crates/dep/Cargo.toml
-sed -i '/^name = "fastgate-parity-fixture"$/{n;s/1\.2\.3/1.2.4/;}' tools/parity/Cargo.lock
 [[ $(changed_owner tools/parity/Cargo.lock) == parity\|* ]]
 "#,
     );

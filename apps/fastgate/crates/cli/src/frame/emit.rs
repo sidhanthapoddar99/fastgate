@@ -350,7 +350,17 @@ fn render_outcome(
 
 /// `fastgate --version`: `fastgate <version>`, or a document with the program and its version.
 pub fn version(json: bool) -> Printed {
-    let version = env!("CARGO_PKG_VERSION");
+    let Some(version) = crate::version::read() else {
+        return failed(
+            json,
+            "--version",
+            &[Diagnostic::error(
+                &code::INTERNAL,
+                "the fastgate product version could not be read",
+            )],
+            3,
+        );
+    };
     let stdout = if json {
         let mut fields = Map::new();
         fields.insert("program".into(), json!("fastgate"));

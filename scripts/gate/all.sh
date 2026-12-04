@@ -108,6 +108,8 @@ group, says so and runs nothing, in every checkout of this repository.
 
 AGENTS.md names the ladder this repo runs (RUNGS in this file). Each started rung reports its result.
 Independent rungs overlap within a verified resource budget.
+A capable verified pin runs the full ladder. GATE_NATIVE=0 selects the CTL ladder explicitly.
+GATE_REUSE=0 runs without reuse. An explicit --rerun also turns off native reuse.
 Each rung has its own help: ctl gate <rung> -h." \
 "A gate that cannot find its target fails by name. It never reports green for work it did not run."; }
 
@@ -143,6 +145,9 @@ is_help "${1:-}" && { usage; exit 0; }
 gate_reject_args "gate $GROUP" "run one rung with \`ctl gate <rung>\`" "$@"
 (( FULL + CHANGED_FLAG + DELTA_FLAG <= 1 )) || die "--changed, --delta and --all each choose what runs; give one of them"
 (( ! (FULL && DRY_RUN) )) || die "--dry-run shows what a changed-only run selects; --all selects every rung and target"
+# A landing always bypasses whole-tree CTL receipts. Its question-tree policy
+# is independent of an explicit --rerun or GATE_REUSE=0.
+FRESH=$RERUN
 if [[ ${CTL_MERGE:-} == 1 ]]; then RERUN=1; fi
 
 # RUNGS must be a subset of LADDER, in ladder order; a typo here must not read as a green rung.
@@ -191,6 +196,7 @@ plan_rungs() {
   (( ! DRY_RUN )) || list=all
   gate_reaches_check
   if (( ! FULL )); then
+    parity_paths=$(parity_path_dependencies 2>/dev/null) || parity_paths=
     if [[ -n $quiet ]]; then gate_changed_select "$DELTA_BASE" >/dev/null; else gate_changed_select "$DELTA_BASE" "$list"; fi
   fi
   for rung in "${RUNGS[@]}"; do
@@ -236,19 +242,28 @@ test_cpus_apply
 test_jobs_apply
 test_db_workers_apply
 
+[[ ${GATE_REUSE:-1} != 0 ]] || RERUN=1
 if [[ $GROUP == all && -z ${TEST_BUILD_JOBS:-} && -f $CTL_ROOT/fastgate.toml ]]; then
   native_args=()
   if (( FULL )); then native_args+=(--all)
-  elif (( DELTA_FLAG )); then native_args+=(--delta "$DELTA_BASE"); fi
-  (( RERUN == 0 )) || native_args+=(--no-cache)
-  native_rc=0
-  fg_gate_native_ladder "${native_args[@]}" || native_rc=$?
+  elif (( DELTA_FLAG )); then
+    native_base=$(gate_resolve_base "$DELTA_BASE") || exit $?
+    native_args+=(--delta "$native_base")
+  fi
+  (( FRESH == 0 )) || native_args+=(--no-cache)
+  native_rc=125
+  if fg_gate_native_requested && fg_gate_native_ladder_contracts; then
+    native_rc=0
+    fg_gate_native_ladder "${native_args[@]}" || native_rc=$?
+  fi
   (( native_rc == 125 )) || exit "$native_rc"
 fi
 if [[ -n ${FG_LANDING_PRESUBMIT_BASE:-} ]]; then
   err "queued presubmit requires a compatible active native gate and its profile"
   exit 3
 fi
+fg_gate_native_fallback
+[[ ${GATE_REUSE:-1} != 0 ]] || RERUN=1
 
 # The plan comes before the lock too, so a bad --delta base fails at once. The half inside the lid
 # works it out again, quietly, because it is a new process.
@@ -257,7 +272,7 @@ if (( INNER )); then plan_rungs quiet; else plan_rungs; fi
 # A tree that already passed with the same base needs no second run. The key is taken now, so files
 # edited during the run cannot be recorded as checked.
 RECEIPT=0
-if gate_receipt_key "$FULL" "${CHANGED_BASE:-}"; then
+if [[ ${GATE_REUSE:-1} != 0 ]] && gate_receipt_key "$FULL" "${CHANGED_BASE:-}"; then
   RECEIPT=1
   if (( ! RERUN && ! INNER )) && receipt=$(gate_receipt_find "$GROUP"); then
     ok "gate $GROUP: already green on this tree — $(<"$receipt") — nothing ran; --rerun runs it again"

@@ -1,5 +1,6 @@
 use super::*;
 use crate::Coarse;
+use crate::settle::settle_tree;
 use rustix::fd::BorrowedFd;
 use std::{
     cell::Cell,
@@ -7,7 +8,6 @@ use std::{
     io::Write,
     path::PathBuf,
     sync::atomic::{AtomicU32, Ordering},
-    time::{Duration, Instant},
 };
 use tempfile::TempDir;
 
@@ -15,15 +15,8 @@ fn fixture(bytes: &[u8]) -> (TempDir, Root, PathBuf) {
     let dir = tempfile::tempdir().unwrap();
     let base = dir.path().canonicalize().unwrap();
     fs::write(base.join("file"), bytes).unwrap();
+    settle_tree(&base);
     let root = Root::pin(&base).unwrap();
-    let deadline = Instant::now() + Duration::from_secs(10);
-    while !root.stat(Path::new("file")).unwrap().settled(Coarse::now()) {
-        assert!(
-            Instant::now() < deadline,
-            "the clock never passed the ctime"
-        );
-        std::thread::yield_now();
-    }
     (dir, root, base.join("file"))
 }
 

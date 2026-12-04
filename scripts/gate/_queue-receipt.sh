@@ -117,6 +117,20 @@ fg_queue_publish_gate_receipts() {
   fi
 }
 
+fg_queue_retry_receipt() {
+  local session=$1 rc=$2 ceiling=$3 receipt="$1/exec.json"
+  # The pin only marks a retry after proving the capped grant and retirement.
+  [[ $rc == 3 && ! -e $session/scope-refused && ! -L $session/scope-refused ]] &&
+    fg_queue_file "$receipt" &&
+    fg_queue_retired_receipt "$receipt" "$rc" &&
+    jq -e --arg id "${session##*/}" --argjson ceiling "$ceiling" '
+      .command == "queue exec" and .ok == false and
+      (.exec | .run == $id and .signal == null and
+        .requested.memory == $ceiling and .retry_memory == $ceiling and
+        (.memory | type == "number" and . > 0 and . < $ceiling and floor == .))
+    ' "$receipt" >/dev/null
+}
+
 fg_queue_receipt() {
   local session=$1 id=${1##*/} rc=$2 receipt="$1/exec.json" ended
   ended=$(jq -er --arg id "$id" --argjson rc "$rc" '

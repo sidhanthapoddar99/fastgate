@@ -15,6 +15,7 @@ use crate::store::{Store, io, make_dir, read_small};
 use fastgate_diag::{Diagnostic, codes::queue as code};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
+use std::num::NonZeroU64;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -38,6 +39,9 @@ struct Peaks {
     revision: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     output: Option<(u64, u64)>,
+    /// A ceiling-funded sample establishes a floor that warm runs cannot erase.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    rebuild_peak: Option<NonZeroU64>,
     /// Each run as it was written, so a field this version does not know is kept.
     runs: Vec<Sample>,
     #[serde(flatten)]
@@ -65,7 +69,7 @@ impl MeasuredRun {
             return None;
         }
         Some(Self(Sample {
-            measured: finished.measured?,
+            measured: finished.measured.filter(|sample| sample.peak != 0)?,
             temp_peaks: finished.temp.as_ref().and_then(TempUsage::complete_peaks),
             rest: Map::new(),
         }))
@@ -73,7 +77,8 @@ impl MeasuredRun {
 }
 
 /// A frozen read of one exact workload's history. A limit stop clears the
-/// samples and advances the revision, fencing observations from earlier grants.
+/// recent samples and advances the revision, fencing observations from earlier grants.
+/// The rebuild floor remains available once a ceiling-funded recovery adds a fresh sample.
 pub struct WorkloadHistory {
     path: PathBuf,
     peaks: Peaks,
@@ -87,7 +92,16 @@ impl WorkloadHistory {
             .iter()
             .map(|sample| sample.measured)
             .collect();
-        estimate(&samples)
+        let mut projection = estimate(&samples)?;
+        if let Some(peak) = self.peaks.rebuild_peak {
+            projection.memory = projection.memory.max(round_mib(with_headroom(peak.get())));
+        }
+        Some(projection)
+    }
+
+    /// Rebuild-cap sizing starts after a successful ceiling-funded run.
+    pub fn rebuild_estimate(&self) -> Option<Estimate> {
+        self.peaks.rebuild_peak.and_then(|_| self.estimate())
     }
 
     pub fn record_pass(
@@ -95,7 +109,29 @@ impl WorkloadHistory {
         measured: MeasuredRun,
         output: Option<(u64, u64)>,
     ) -> fastgate_diag::Result<()> {
+        self.record_success(measured, output, false)
+    }
+
+    /// Keep the highest measured peak after a compile-capable workload proves its ceiling run.
+    pub fn record_rebuild_pass(&self, measured: MeasuredRun) -> fastgate_diag::Result<()> {
+        self.record_success(measured, None, true)
+    }
+
+    fn record_success(
+        &self,
+        measured: MeasuredRun,
+        output: Option<(u64, u64)>,
+        rebuild: bool,
+    ) -> fastgate_diag::Result<()> {
         self.update(|peaks| {
+            if rebuild && peaks.rebuild_peak.is_none() {
+                peaks.rebuild_peak = peaks
+                    .runs
+                    .iter()
+                    .chain(std::iter::once(&measured.0))
+                    .filter_map(|sample| NonZeroU64::new(sample.measured.peak))
+                    .max();
+            }
             push_sample(peaks, measured.0);
             if let Some((disk, ram)) = output {
                 let (old_disk, old_ram) = peaks.output.unwrap_or_default();
@@ -270,6 +306,11 @@ impl Store {
 }
 
 fn push_sample(peaks: &mut Peaks, sample: Sample) {
+    if peaks.rebuild_peak.is_some() {
+        peaks.rebuild_peak = peaks
+            .rebuild_peak
+            .max(NonZeroU64::new(sample.measured.peak));
+    }
     peaks.runs.push(sample);
     let excess = peaks.runs.len().saturating_sub(KEEP);
     peaks.runs.drain(..excess);
@@ -363,11 +404,7 @@ fn read(path: &Path) -> fastgate_diag::Result<Option<Peaks>> {
 pub fn estimate(runs: &[Measured]) -> Option<Estimate> {
     let top = runs.iter().map(|m| m.peak).max()?;
     let low = runs.iter().map(|m| m.peak).min()?;
-    let mib = 1u64 << 20;
-    let memory = top
-        .saturating_add((top - low).max(top / 4))
-        .div_ceil(mib)
-        .saturating_mul(mib);
+    let memory = round_mib(top.saturating_add((top - low).max(top / 4)));
     let mut walls: Vec<u64> = runs.iter().map(|m| m.wall_ms).collect();
     walls.sort_unstable();
     Some(Estimate {
@@ -375,6 +412,11 @@ pub fn estimate(runs: &[Measured]) -> Option<Estimate> {
         wall_ms: walls[walls.len() / 2],
         runs: runs.len(),
     })
+}
+
+fn round_mib(bytes: u64) -> u64 {
+    let mib = 1u64 << 20;
+    bytes.div_ceil(mib).saturating_mul(mib)
 }
 
 fn with_headroom(bytes: u64) -> u64 {
@@ -402,6 +444,9 @@ fn safe(name: &str) -> String {
 }
 
 #[cfg(test)]
+mod rebuild_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -427,6 +472,8 @@ mod tests {
             left: 0,
             warnings: Vec::new(),
             cap_at_peak: None,
+            hard_memory_limit: false,
+            kernel_memory_peak: None,
             handoff_wait: None,
             temp: TempUsage::from_line(concat!(
                 "0 1024 8192 1073741824 268435456 ",

@@ -4,7 +4,12 @@ use fastgate_queue::landing::{Job, Outcome};
 use std::path::Path;
 use std::process::{Command, Stdio};
 
-pub(super) fn merge(draft: &preflight::Draft, branch: &str, base: &str, log: &mut Log) -> Result<String> {
+pub(super) fn merge(
+    draft: &preflight::Draft,
+    branch: &str,
+    base: &str,
+    log: &mut Log,
+) -> Result<String> {
     let _lock = lock(&draft.slot)?;
     preflight::validate_source_under_lock(draft, branch, &draft.head)?;
     preflight::validate_main(draft, Some(base))?;
@@ -14,14 +19,22 @@ pub(super) fn merge(draft: &preflight::Draft, branch: &str, base: &str, log: &mu
         if git_dir(&draft.slot)?.join("MERGE_HEAD").is_file() {
             let _ = log.run(command(&draft.slot).args(["merge", "--abort"]));
         }
-        return Err(fault("the checked-out branch could not merge the current default tip"));
+        return Err(fault(
+            "the checked-out branch could not merge the current default tip",
+        ));
     }
     let head = read(&draft.slot, &["rev-parse", "--verify", "HEAD"])?;
     preflight::validate_source_under_lock(draft, branch, &head)?;
     Ok(head)
 }
 
-pub(super) fn promote(job: &Job, draft: &preflight::Draft, base: &str, head: &str, log: &mut Log) -> Result<()> {
+pub(super) fn promote(
+    job: &Job,
+    draft: &preflight::Draft,
+    base: &str,
+    head: &str,
+    log: &mut Log,
+) -> Result<()> {
     let _main = lock(&draft.repo)?;
     let _slot = lock(&draft.slot)?;
     preflight::validate_source_under_lock(draft, &job.request.branch, head)?;
@@ -44,7 +57,10 @@ pub(in crate::commands::land) fn promoted(job: &Job, outcome: &Outcome) -> bool 
 
 pub(in crate::commands::land) fn promotion_base(job: &Job, head: &str) -> Result<String> {
     let branch = format!("refs/heads/{}", job.request.default_branch);
-    let actions = read(&job.request.repository, &["reflog", "show", "-n", "500", "--format=%H%x09%gs", &branch])?;
+    let actions = read(
+        &job.request.repository,
+        &["reflog", "show", "-n", "500", "--format=%H%x09%gs", &branch],
+    )?;
     let record = format!("{head}\t{}", action(job));
     let mut entries = actions.lines();
     if entries.any(|entry| entry == record)
@@ -62,13 +78,24 @@ pub(in crate::commands::land) fn lock(checkout: &Path) -> Result<fastgate_home::
 }
 
 pub(in crate::commands::land) fn tree(checkout: &Path, head: &str) -> Result<String> {
-    read(checkout, &["rev-parse", "--verify", &format!("{head}^{{tree}}")])
+    read(
+        checkout,
+        &["rev-parse", "--verify", &format!("{head}^{{tree}}")],
+    )
 }
 
 pub(in crate::commands::land) fn read(checkout: &Path, args: &[&str]) -> Result<String> {
-    let result = command(checkout).args(args).stdin(Stdio::null()).output().map_err(io_fault)?;
+    let result = command(checkout)
+        .args(args)
+        .stdin(Stdio::null())
+        .output()
+        .map_err(io_fault)?;
     if !result.status.success() {
-        return Err(fault(format!("git {} failed: {}", args[0], String::from_utf8_lossy(&result.stderr).trim())));
+        return Err(fault(format!(
+            "git {} failed: {}",
+            args[0],
+            String::from_utf8_lossy(&result.stderr).trim()
+        )));
     }
     let text = String::from_utf8(result.stdout).map_err(|why| fault(why.to_string()))?;
     Ok(text.trim_end_matches('\n').to_owned())
@@ -76,13 +103,31 @@ pub(in crate::commands::land) fn read(checkout: &Path, args: &[&str]) -> Result<
 
 pub(in crate::commands::land) fn command(checkout: &Path) -> Command {
     let mut command = preflight::git_command(checkout);
-    command.args(["-c", "core.hooksPath=/dev/null", "-c", "commit.gpgSign=false"]);
+    command.args([
+        "-c",
+        "core.hooksPath=/dev/null",
+        "-c",
+        "commit.gpgSign=false",
+    ]);
     command
 }
 
-pub(in crate::commands::land) fn require_ancestor(checkout: &Path, ancestor: &str, tip: &str) -> Result<()> {
-    let status = command(checkout).args(["merge-base", "--is-ancestor", ancestor, tip])
-        .stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).status().map_err(io_fault)?;
-    if status.success() { return Ok(()); }
-    Err(fault(format!("could not prove {ancestor} is an ancestor of {tip}")))
+pub(in crate::commands::land) fn require_ancestor(
+    checkout: &Path,
+    ancestor: &str,
+    tip: &str,
+) -> Result<()> {
+    let status = command(checkout)
+        .args(["merge-base", "--is-ancestor", ancestor, tip])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .map_err(io_fault)?;
+    if status.success() {
+        return Ok(());
+    }
+    Err(fault(format!(
+        "could not prove {ancestor} is an ancestor of {tip}"
+    )))
 }

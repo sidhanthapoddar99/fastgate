@@ -104,10 +104,17 @@ fn rust(
         .args(["postsubmit", mode]))
         .map_err(io_fault)?.code();
     if status.is_some_and(|status| matches!(status, 3 | 130))
-        && fastgate_home::regular::read(&reports.join("queue-preempted"), 64).ok().flatten().as_deref() == Some(b"cancelled\n")
+        && fastgate_home::regular::read(&reports.join("queue-preempted"), 64)
+            .ok()
+            .flatten()
+            .as_deref()
+            == Some(b"cancelled\n")
     {
-        return Err(fastgate_diag::Diagnostic::error(&fastgate_diag::codes::queue::CANCELLED,
-            "foreground work preempted this postsubmit attempt").into());
+        return Err(fastgate_diag::Diagnostic::error(
+            &fastgate_diag::codes::queue::CANCELLED,
+            "foreground work preempted this postsubmit attempt",
+        )
+        .into());
     }
     keep_oracle(reports, context)?;
     rust_verdict(reports, only, status, log)

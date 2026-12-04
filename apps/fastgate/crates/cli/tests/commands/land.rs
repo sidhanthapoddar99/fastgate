@@ -55,7 +55,12 @@ impl Repo {
             .chain(args.iter().copied())
             .chain(["--json"])
             .collect::<Vec<_>>();
-        let output = crate::common::fastgate(&self.main, &self.home, &command, &[("FASTGATE_POSTSUBMIT_WINDOW", "1ms")]);
+        let output = crate::common::fastgate(
+            &self.main,
+            &self.home,
+            &command,
+            &[("FASTGATE_POSTSUBMIT_WINDOW", "1ms")],
+        );
         let doc = serde_json::from_slice(&output.stdout)
             .unwrap_or_else(|why| panic!("{why}: {output:?}"));
         (doc, output.status.code().unwrap())

@@ -115,3 +115,24 @@ fn pin(cwd: &Path) -> Option<String> {
 fn home() -> Option<PathBuf> {
     std::env::var_os("HOME").map(PathBuf::from)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn native_workspace_and_parity_resolve_the_same_checkout_rust_pin() {
+        let checkout = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .ancestors()
+            .nth(4)
+            .unwrap();
+        let expected = pin(checkout).expect("the checkout declares one exact Rust toolchain");
+        for root in ["apps/fastgate", "tools/parity"] {
+            assert_eq!(
+                pin(&checkout.join(root)).as_deref(),
+                Some(expected.as_str()),
+                "{root}"
+            );
+        }
+    }
+}

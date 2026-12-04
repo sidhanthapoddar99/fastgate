@@ -27,7 +27,7 @@ use crate::tree::merge::{Policy, merge};
 use crate::tree::source::Source;
 use crate::tree::{Node, Table, Value};
 use fastgate_diag::Diagnostic;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 /// The project file's name.
@@ -125,9 +125,23 @@ pub struct Loaded {
     /// `config.model` validated and compiled, once: every glob built and every name checked.
     pub compiled: fastgate_select::Compiled,
     pub warnings: Vec<Diagnostic>,
+    pub(crate) use_tree_cache: bool,
+    fresh_tests: BTreeSet<String>,
 }
 
 impl Loaded {
+    /// Mark a verified live gate payload to run fresh for this invocation.
+    pub fn require_fresh_test_for_invocation(&mut self, name: String) {
+        self.fresh_tests.insert(name);
+    }
+
+    /// Why this invocation must run a test fresh, even when reuse is otherwise enabled.
+    pub fn fresh_test_reason(&self, name: &str) -> Option<&'static str> {
+        self.fresh_tests
+            .contains(name)
+            .then_some("the gate's live payload always runs fresh")
+    }
+
     pub fn show_insights(&self) -> bool {
         self.project
             .project
@@ -203,6 +217,8 @@ pub fn load(options: &LoadOptions) -> Result<Loaded, Vec<Diagnostic>> {
         config,
         compiled,
         warnings,
+        use_tree_cache: false,
+        fresh_tests: BTreeSet::new(),
     })
 }
 

@@ -4,6 +4,7 @@ mod commands;
 mod frame;
 mod runview;
 mod selection;
+mod version;
 
 fn main() -> std::process::ExitCode {
     fastgate_process::sandbox::launch::dispatch()

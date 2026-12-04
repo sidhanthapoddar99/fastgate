@@ -13,7 +13,7 @@ use crate::commands::native_check::{
 use crate::frame::spec::{Failure, Outcome};
 use fastgate_config::Loaded;
 use fastgate_git::Repo;
-use fastgate_lint::{Control, Mode, ReportBudget};
+use fastgate_lint::{Control, Mode, ReportBudget, UnitResult};
 use fastgate_process::process::{
     capture::{CompilerCpu, Session},
     owned::WorkPhase,
@@ -22,6 +22,17 @@ use fastgate_queue::Lease;
 
 const NATIVE_BYTES: usize = 8 * 1024 * 1024;
 const NATIVE_FINDINGS: usize = 20_000;
+
+#[derive(Default)]
+pub(in crate::commands::native_check) struct SharedChecks {
+    pub units: Vec<UnitResult>,
+    pub notes: Vec<cache::Note>,
+}
+
+pub(in crate::commands::native_check) struct Checked {
+    pub outcome: Outcome,
+    pub fresh: Vec<UnitResult>,
+}
 
 #[allow(clippy::too_many_arguments)]
 pub(in crate::commands::native_check) fn check(
@@ -39,9 +50,26 @@ pub(in crate::commands::native_check) fn check(
     gate_samples: Option<
         &std::collections::BTreeMap<String, crate::commands::worktree_cache::Draw>,
     >,
+    shared: SharedChecks,
     confirm: impl FnOnce() -> Result<(), Failure>,
-) -> Result<Outcome, Failure> {
-    let jobs = pick.jobs(loaded);
+) -> Result<Checked, Failure> {
+    let jobs: Vec<_> = pick
+        .jobs(loaded)
+        .into_iter()
+        .filter(|job| !shared.units.iter().any(|unit| unit.name() == job.unit.name))
+        .collect();
+    if jobs.is_empty() && !shared.units.is_empty() {
+        confirm()?;
+        return Ok(checked(
+            json,
+            reference,
+            loaded,
+            pick,
+            (&[], &shared.notes),
+            shared.units,
+            lease,
+        ));
+    }
     let serial = pick.short_capture_batch(&jobs);
     if serial {
         lease.verify_capture_scope()?;
@@ -69,6 +97,7 @@ pub(in crate::commands::native_check) fn check(
             home,
             project,
             (lease.is_speculative(), gate_samples),
+            &shared.units,
         )
     });
     if let Some(plan) = lookup.as_mut().filter(|plan| plan.ready()) {
@@ -83,16 +112,28 @@ pub(in crate::commands::native_check) fn check(
                 plan.cross_checkout_credits(),
             );
         }
-        return Ok(lease_report(
-            hit_report(json, reference, loaded, pick, &jobs, plan),
+        let (mut units, mut notes) = hit_units(loaded, &jobs, plan);
+        merge_shared(pick, &mut units, &mut notes, shared);
+        return Ok(checked(
+            json,
+            reference,
+            loaded,
+            pick,
+            (&[], &notes),
+            units,
             lease,
         ));
     }
     if access == cache::Access::TreeProbe && lookup.as_ref().is_none_or(|plan| !plan.has_sample()) {
         confirm()?;
         observed.defer_warm.set(true);
-        return Ok(lease_report(
-            outcome(json, reference, loaded, pick, &[], &[], &[]),
+        return Ok(checked(
+            json,
+            reference,
+            loaded,
+            pick,
+            (&[], &[]),
+            Vec::new(),
             lease,
         ));
     }
@@ -138,7 +179,7 @@ pub(in crate::commands::native_check) fn check(
         lease.run().to_string(),
     );
     let shadow = shadow::Run::new(loaded, pick, home, project, lease, access.looks_up_tree());
-    let scheduled = shadow::schedule(
+    let mut scheduled = shadow::schedule(
         shadow.as_ref(),
         &jobs,
         ctx,
@@ -160,23 +201,66 @@ pub(in crate::commands::native_check) fn check(
     observed.cache_records.replace(cache.batch.records);
     observed.fifo.set(scheduled.fifo);
     observed.fresh_work.set(scheduled.fresh_work);
-    let report = outcome(
+    let fresh = scheduled
+        .results
+        .iter()
+        .filter(|unit| scheduled.fresh.contains(unit.name()))
+        .cloned()
+        .collect();
+    merge_shared(pick, &mut scheduled.results, &mut cache.batch.notes, shared);
+    let mut checked = checked(
         json,
         reference,
         loaded,
         pick,
-        &scheduled.results,
-        &scheduled.skipped,
-        &cache.batch.notes,
-    )
-    .diagnostics(scheduled.warnings)
-    .diagnostics(
-        scan_start
-            .iter()
-            .map(|why| super::super::publication_warning(loaded, &super::super::scan_refusal(why))),
-    )
-    .diagnostics(compiler.iter().flat_map(|loan| loan.take_warnings()));
-    Ok(lease_report(report, lease))
+        (&scheduled.skipped, &cache.batch.notes),
+        scheduled.results,
+        lease,
+    );
+    checked.fresh = fresh;
+    checked.outcome =
+        checked
+            .outcome
+            .diagnostics(scheduled.warnings)
+            .diagnostics(scan_start.iter().map(|why| {
+                super::super::publication_warning(loaded, &super::super::scan_refusal(why))
+            }))
+            .diagnostics(compiler.iter().flat_map(|loan| loan.take_warnings()));
+    Ok(checked)
+}
+
+fn merge_shared(
+    pick: &Pick,
+    units: &mut Vec<UnitResult>,
+    notes: &mut Vec<cache::Note>,
+    shared: SharedChecks,
+) {
+    if shared.units.is_empty() {
+        return;
+    }
+    units.extend(shared.units);
+    notes.extend(shared.notes);
+    let order = |name: &str| pick.units.iter().position(|unit| unit.name == name);
+    units.sort_by_key(|unit| order(unit.name()));
+    notes.sort_by_key(|note| order(&note.target));
+}
+
+fn checked(
+    json: bool,
+    reference: &str,
+    loaded: &Loaded,
+    pick: &Pick,
+    (skipped, notes): (&[String], &[cache::Note]),
+    units: Vec<UnitResult>,
+    lease: &Lease,
+) -> Checked {
+    Checked {
+        outcome: lease_report(
+            outcome(json, reference, loaded, pick, &units, skipped, notes),
+            lease,
+        ),
+        fresh: Vec::new(),
+    }
 }
 
 fn recorded_publication(
@@ -215,6 +299,15 @@ pub(in crate::commands::native_check) fn hit_report(
     jobs: &[fastgate_lint::Job<'_>],
     plan: &mut lookup::Plan,
 ) -> Outcome {
+    let (results, notes) = hit_units(loaded, jobs, plan);
+    outcome(json, reference, loaded, pick, &results, &[], &notes)
+}
+
+fn hit_units(
+    loaded: &Loaded,
+    jobs: &[fastgate_lint::Job<'_>],
+    plan: &mut lookup::Plan,
+) -> (Vec<UnitResult>, Vec<cache::Note>) {
     let redactor = fastgate_run::session::run_redactor(&loaded.config, None);
     let mut results = Vec::with_capacity(jobs.len());
     let mut notes = Vec::with_capacity(jobs.len());
@@ -227,5 +320,5 @@ pub(in crate::commands::native_check) fn hit_report(
             results.push(hit.result);
         }
     }
-    outcome(json, reference, loaded, pick, &results, &[], &notes)
+    (results, notes)
 }

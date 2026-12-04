@@ -1,6 +1,7 @@
 use super::*;
 use crate::landing::tests::{fixture, outcome, queue, request};
 use crate::landing::{Job, Verdict};
+use std::path::Path;
 
 fn land(queue: &LandingQueue, branch: &str, repo: &str) -> Job {
     let job = queue

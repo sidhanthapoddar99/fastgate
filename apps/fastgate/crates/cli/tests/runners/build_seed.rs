@@ -35,7 +35,7 @@ impl Project {
         fs::write(donor.join(".gitignore"), "/target/\n").unwrap();
         fs::write(
             donor.join("rust-toolchain.toml"),
-            include_str!("../../../../rust-toolchain.toml"),
+            include_str!("../../../../../../rust-toolchain.toml"),
         )
         .unwrap();
         fixture::configure_home(&home);

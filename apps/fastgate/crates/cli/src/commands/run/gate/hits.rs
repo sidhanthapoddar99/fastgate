@@ -53,6 +53,13 @@ pub(in crate::commands) fn gate_test_hits(
     project: &ProjectId,
     ambient: Vec<(OsString, OsString)>,
 ) -> Result<TestCredit, String> {
+    if let Some(why) = picked
+        .targets
+        .iter()
+        .find_map(|target| loaded.fresh_test_reason(target))
+    {
+        return Err(why.into());
+    }
     let run = RunId::generate();
     let tree = tree::enabled(loaded);
     let work = super::machine::Work {

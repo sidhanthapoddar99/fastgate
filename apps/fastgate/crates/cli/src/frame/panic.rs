@@ -91,7 +91,7 @@ fn describe(info: &PanicHookInfo<'_>) -> String {
 
 /// The diagnostic for one panic, described by `what`.
 pub fn diagnostic(what: &str) -> Diagnostic {
-    let version = env!("CARGO_PKG_VERSION");
+    let version = crate::version::shown();
     let repo = env!("CARGO_PKG_REPOSITORY");
     let report = if repo.is_empty() {
         "report it to the fastgate maintainers with this message, the command line and the output of `fastgate --version`".to_owned()

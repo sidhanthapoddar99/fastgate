@@ -1,4 +1,35 @@
 use super::*;
+
+#[test]
+fn presubmit_parity_reaches_the_shared_toolchain_and_parity_inputs() {
+    use fastgate_config::{Find, LoadOptions, load};
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .ancestors()
+        .nth(4)
+        .unwrap();
+    let mut loaded = load(&LoadOptions::files_only(Find::File(
+        root.join("fastgate.toml"),
+    )))
+    .unwrap();
+    for (path, expected) in [
+        ("apps/fastgate/crates/cli/src/main.rs", false),
+        ("apps/fastgate/VERSION", false),
+        ("rust-toolchain.toml", true),
+        ("apps/fastgate/crates/select/src/lib.rs", true),
+        ("tools/parity/Cargo.lock", true),
+    ] {
+        let settings = settings(
+            loaded.config.runs.get_mut("fastgate").unwrap(),
+            &root.join("apps/fastgate"),
+        )
+        .unwrap();
+        settings.presubmit = Some(RustPresubmit {
+            changed: vec![root.join(path)],
+            smoke: Vec::new(),
+        });
+        assert_eq!(requires_parity(&loaded).unwrap(), expected, "{path}");
+    }
+}
 use sha2::{Digest, Sha256};
 
 #[test]

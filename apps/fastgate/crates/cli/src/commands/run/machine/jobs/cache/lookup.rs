@@ -191,6 +191,9 @@ pub(super) fn lookup(source: &Source<'_, '_>, target: &str, part: Option<&str>) 
     if !source.work.result_reuse {
         return Plan::Run(Pending::default());
     }
+    if let Some(why) = source.work.loaded.fresh_test_reason(target) {
+        return unkeyable(why.into());
+    }
     if super::tree::enabled(source.work.loaded) {
         return super::tree::lookup(source, target, part);
     }

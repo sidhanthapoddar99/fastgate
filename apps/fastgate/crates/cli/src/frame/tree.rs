@@ -37,7 +37,8 @@ pub fn json_arg() -> Arg {
 /// The whole parser, built: subcommands know their full `fastgate …` names.
 pub fn tree() -> Command {
     let mut root = Command::new("fastgate")
-        .version(env!("CARGO_PKG_VERSION"))
+        // Enable Clap's version flag. The frame renders the product version on demand.
+        .version("")
         .about("Selects, builds, tests, lints and caches for every major language.")
         .disable_help_subcommand(true)
         .help_template(ROOT_TEMPLATE)

@@ -14,6 +14,8 @@ use fastgate_queue::{Lease, Priority, Queue, Request, RunId};
 use std::ffi::OsString;
 use std::time::SystemTime;
 
+const LANDING_THREADS: u32 = 8;
+
 pub(in crate::commands) fn gate_request(
     queue: &Queue,
     loaded: &Loaded,
@@ -32,15 +34,12 @@ pub(in crate::commands) fn gate_request(
     }
     request.target = lane.target().into();
     request.checkout_cap = request.checkout_cap.strictest(cap);
-    if landing && request.class != fastgate_queue::Class::Speculative {
-        request.priority = Priority::Landing;
-    }
-    if lane == Lane::Suite {
+    if lane != Lane::Edit {
         size_suite(queue, &work, &mut request)?;
     } else if let Some(memory) = cap.memory {
         request.ask.memory = request.ask.memory.min(memory);
     }
-    if landing && std::env::var_os("FG_LANDING_QUEUE").is_some_and(|mode| mode == "landing") {
+    if landing {
         landing_width(queue, &mut request)?;
     }
     warnings.extend(queue.fit_default_memory(&mut request)?);
@@ -48,14 +47,29 @@ pub(in crate::commands) fn gate_request(
 }
 
 fn landing_width(queue: &Queue, request: &mut Request) -> Result<(), Failure> {
-    let (threads, _) = queue.stable_capacity(request)?;
-    if threads < 8 {
-        return Err(crate::commands::land::fault(format!(
-            "a landing needs at least 8 threads (the profile offers {threads})"
-        )).into());
+    if request.class != fastgate_queue::Class::Speculative {
+        request.priority = Priority::Landing;
     }
-    request.ask.threads_min = request.ask.threads_min.max(8);
-    request.ask.threads_max = threads;
+    let (threads, _) = queue.stable_capacity(request)?;
+    if std::env::var_os("FG_LANDING_QUEUE").is_some_and(|mode| mode == "landing") {
+        if threads < LANDING_THREADS {
+            return Err(crate::commands::land::fault(format!(
+                "a landing needs at least {LANDING_THREADS} threads (the profile offers {threads})"
+            ))
+            .into());
+        }
+        request.ask.threads_max = threads;
+    } else {
+        request.ask.threads_max = request
+            .ask
+            .threads_max
+            .min(threads)
+            .max(request.ask.threads_min);
+    }
+    request.ask.threads_min = request
+        .ask
+        .threads_min
+        .max(LANDING_THREADS.min(request.ask.threads_max));
     Ok(())
 }
 
@@ -69,16 +83,15 @@ fn size_suite(
         return Ok(());
     }
     machine::serial_width(work, &mut request.ask);
-    let leaves = machine::selected_leaves(&work.loaded.config, &work.picked.targets).count();
-    if leaves > 1 {
+    let leaves = || machine::selected_leaves(&work.loaded.config, &work.picked.targets);
+    let count = leaves().count();
+    if count > 1 {
         request.ask.threads_max = u32::MAX;
     }
     let (threads, memory) = queue.stable_capacity(request)?;
-    let lanes = (leaves as u64).min(u64::from(threads)).max(1);
-    // The queue charges each running child against the lane grant, with room for the coordinator.
-    request.ask.memory = request
-        .ask
-        .memory
+    let lanes = (count as u64).min(u64::from(threads)).max(1);
+    let ordinary = request.ask.memory;
+    request.ask.memory = ordinary
         .saturating_mul(lanes)
         .saturating_add(256 << 20)
         .min(memory);
@@ -112,7 +125,7 @@ pub(in crate::commands) fn gate_tests(
         .expect("the test rung runs `run`");
     let run = RunId::generate();
     let commit = super::head_of(&loaded.root);
-    let (cache_notes, result_reuse) = reuse(bypass, ctx.landing, run_args, picked, loaded)?;
+    let (cache_notes, result_reuse) = reuse(bypass, run_args, picked, loaded)?;
     let tree_samples = gate_samples.map(|samples| {
         samples
             .test_tree
@@ -146,7 +159,6 @@ pub(in crate::commands) fn gate_tests(
 /// the inner run's `--no-cache` would only say that reuse was bypassed by request.
 fn reuse<'a>(
     bypass: Option<&'static str>,
-    landing: bool,
     run_args: &ArgMatches,
     picked: &'a Picked,
     loaded: &Loaded,
@@ -156,7 +168,7 @@ fn reuse<'a>(
         !matches!(guard, fastgate_run::guard::Guard::Required),
         cache::Off::Guard,
     )]);
-    let bypass = bypass.or_else(|| cache::bypass(run_args, landing));
+    let bypass = bypass.or_else(|| cache::bypass(run_args, false));
     let notes = cache::notes(bypass, run_args, picked, &loaded.config.runs, off);
     Ok((notes, bypass.is_none() && off.is_none()))
 }
@@ -221,13 +233,13 @@ mod tests {
     use fastgate_queue::{Cap, Limits, Probe, Store, machine::Machine};
 
     fn fixture() -> (tempfile::TempDir, Loaded, Queue) {
+        configured("[target.t]\nrunner = 'command'\ncommand = ['true']\n")
+    }
+
+    fn configured(settings: &str) -> (tempfile::TempDir, Loaded, Queue) {
         let fixture = tempfile::tempdir().unwrap();
         let config = fixture.path().join("fastgate.toml");
-        std::fs::write(
-            &config,
-            "[target.t]\nrunner = 'command'\ncommand = ['true']\n",
-        )
-        .unwrap();
+        std::fs::write(&config, settings).unwrap();
         let loaded = fastgate_config::load(&LoadOptions::files_only(Find::File(config))).unwrap();
         let store = Store::at(&fixture.path().join("queue")).unwrap();
         let mut queue = Queue::new(store, Limits::from_config(&Default::default()).unwrap());
@@ -290,5 +302,41 @@ mod tests {
             warnings[0].code.id,
             fastgate_diag::codes::queue::ESTIMATE_ABOVE.id
         );
+    }
+
+    #[test]
+    fn a_landing_waits_for_eight_threads_up_to_its_verified_ceiling() {
+        let (_fixture, loaded, mut queue) =
+            configured("[target.rust]\nrunner = 'rust'\nlib = true\n");
+        queue.probe = Probe::Fixed(Machine::fixed(32, 128 << 30, 128 << 30));
+        let picked = crate::runview::named(&loaded, &["rust".into()]).unwrap();
+        for (ceiling, landing, expected) in
+            [(4, true, 4), (8, true, 8), (16, true, 8), (16, false, 1)]
+        {
+            let request = gate_request(
+                &queue,
+                &loaded,
+                &ProjectId::explicit("fixture").unwrap(),
+                &picked,
+                &RunId::new("gate-width").unwrap(),
+                Admission {
+                    lane: Lane::Suite,
+                    cap: Cap {
+                        threads: Some(ceiling),
+                        ..Cap::default()
+                    },
+                    landing,
+                },
+                &mut Vec::new(),
+            )
+            .unwrap();
+            assert_eq!(request.ask.threads_min, expected);
+            if landing {
+                assert_eq!(request.priority, Priority::Landing);
+                assert_eq!(request.ask.threads_max, ceiling);
+            } else {
+                assert_eq!(request.priority, Priority::Normal);
+            }
+        }
     }
 }

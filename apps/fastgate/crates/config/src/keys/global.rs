@@ -86,8 +86,16 @@ pub enum CacheTree {
 }
 
 impl crate::Loaded {
-    /// The already validated question-tree mode from the selected machine settings.
+    /// Opt into the verified tree store for this invocation without changing machine settings.
+    pub fn enable_tree_cache_for_invocation(&mut self) {
+        self.use_tree_cache = true;
+    }
+
+    /// The verified invocation override or the question-tree mode from machine settings.
     pub fn cache_tree(&self) -> CacheTree {
+        if self.use_tree_cache {
+            return CacheTree::On;
+        }
         self.layers
             .iter()
             .filter(|layer| layer.kind == crate::LayerKind::Global)

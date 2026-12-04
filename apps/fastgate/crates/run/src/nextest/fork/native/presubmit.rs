@@ -50,7 +50,11 @@ fn shared_input(workspace: &Path, path: &Path) -> bool {
         .ancestors()
         .nth(2)
         .and_then(|root| path.strip_prefix(root).ok())
-        .is_some_and(|relative| relative.starts_with(".cargo") || relative.starts_with("vendor"))
+        .is_some_and(|relative| {
+            relative.starts_with(".cargo")
+                || relative.starts_with("vendor")
+                || relative == Path::new("rust-toolchain.toml")
+        })
 }
 
 fn owning_member<'a>(path: &Path, members: &[(&Path, &'a str)]) -> Option<&'a str> {
@@ -165,6 +169,11 @@ mod tests {
         let shared = [root.join("Cargo.lock")];
         assert_eq!(
             selected_members(root, &shared, &members),
+            BTreeSet::from(["a", "b"])
+        );
+        let toolchain = [Path::new("/repo/rust-toolchain.toml").to_path_buf()];
+        assert_eq!(
+            selected_members(root, &toolchain, &members),
             BTreeSet::from(["a", "b"])
         );
     }

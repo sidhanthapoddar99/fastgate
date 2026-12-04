@@ -67,6 +67,35 @@ pub(in crate::commands) fn policy(loaded: &Loaded) -> Option<&RustPresubmit> {
     }
 }
 
+/// Use the project's shared-input rules for parity on a queued landing.
+pub(in crate::commands) fn requires_parity(
+    loaded: &Loaded,
+) -> std::result::Result<bool, crate::frame::spec::Failure> {
+    let Some(policy) = policy(loaded) else {
+        return Ok(true);
+    };
+    let paths = policy
+        .changed
+        .iter()
+        .map(|path| {
+            path.strip_prefix(&loaded.root)
+                .ok()?
+                .to_str()
+                .map(str::to_owned)
+        })
+        .collect::<Option<Vec<_>>>();
+    let Some(paths) = paths else { return Ok(true) };
+    let plan = fastgate_select::select(
+        &loaded.compiled,
+        &fastgate_select::Changes {
+            paths,
+            outside: Vec::new(),
+        },
+    )
+    .map_err(crate::frame::spec::Failure)?;
+    Ok(plan.reached.contains_key("parity"))
+}
+
 pub(in crate::commands) fn gate_base(args: &clap::ArgMatches) -> Result<Option<String>> {
     if std::env::var_os(BASE).is_none() {
         return Ok(None);

@@ -35,7 +35,8 @@ Options
   -h, --help      show this help
 
 The TESTING section of .env sets the cores, compiler jobs, memory budget and db test workers.
-TEST_RESULTS_CACHE=1 opts branch tests into the pinned Cargo results cache when available.
+A capable verified pin runs the native test lane. GATE_NATIVE=0 selects the CTL worker.
+TEST_RESULTS_CACHE=1 opts branch tests into the pinned Cargo results cache on the compatibility route.
 A value in the shell wins over .env. ctl gate --help lists the resource settings."; }
 
 FG_GATE_ARGS=("$@")
@@ -55,7 +56,36 @@ for row in ${GATE_SELECTED[@]+"${GATE_SELECTED[@]}"}; do
   gate_target_needs_db "$name" || die "scripts/gate/_targets.sh marks $name with workers but not db; workers are database test workers, so mark it db too"
   worker_rows=$(( worker_rows + 1 ))
 done
-fg_gate_worker test "${BASH_SOURCE[0]}" "${FG_GATE_ARGS[@]}"
+test_settings_prepare
+if [[ -f $CTL_ROOT/fastgate.toml ]]; then
+  source "$CTL_ROOT/scripts/gate/_queue-mode.sh"
+  source "$CTL_ROOT/scripts/gate/_queue-legacy.sh"
+  source "$CTL_ROOT/scripts/gate/_queue-lock.sh"
+  source "$CTL_ROOT/scripts/gate/_lock.sh"
+  source "$CTL_ROOT/scripts/gate/_queue-native.sh"
+  if fg_gate_native_requested &&
+     [[ -z ${TEST_BUILD_JOBS:-}${FG_CTL_QUEUE_SESSION:-}${FG_CTL_LEGACY:-}${GATE_LID:-} ]]; then
+    native_rc=125
+    native_args=() native_contracts=() native_capable=1
+    if (( ${#names[@]} == 0 )); then native_args+=(--test-all); fi
+    for row in "${GATE_SELECTED[@]}"; do
+      read -r name dir ecosystem <<< "$row"
+      if ! contract=$(fg_gate_native_contract "$name" "$dir" "$ecosystem"); then
+        native_capable=0
+        break
+      fi
+      if (( ${#names[@]} != 0 )); then native_args+=(--test-target "$name"); fi
+      native_contracts+=(--require-test-target "$contract")
+    done
+    if (( native_capable )); then
+      native_rc=0
+      fg_gate_native_ladder "${native_args[@]}" "${native_contracts[@]}" || native_rc=$?
+    fi
+    (( native_rc == 125 )) || exit "$native_rc"
+  fi
+  fg_gate_native_fallback
+fi
+fg_gate_worker_ready test "${BASH_SOURCE[0]}" "${FG_GATE_ARGS[@]}"
 unset FG_CTL_RUST_WIDTH_PLAN FG_CTL_RUST_WIDTH_MAX
 has_postgres() { [[ " ${DATA_SVCS[*]} " == *" postgres "* ]]; }
 # One worker prints nothing, so a serial run reads as it always did.
