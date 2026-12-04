@@ -15,10 +15,14 @@ use fastgate_diag::{Diagnostic, codes::run as code};
 use std::collections::{BTreeMap, BTreeSet};
 
 pub(super) fn first_failed(evidence: &Evidence, verdict: &Verdict) -> Option<CaseId> {
+    // A whole-command row needs the command's verdict before it can close admission.
     let failed: BTreeSet<_> = verdict
         .cases
         .iter()
-        .filter(|case| case.status == CaseStatus::Failed)
+        .filter(|case| {
+            case.status == CaseStatus::Failed
+                && (!case.result.whole || verdict.status == TargetStatus::Failed)
+        })
         .map(|case| &case.result.id)
         .collect();
     if failed.is_empty() {
@@ -33,7 +37,7 @@ pub(super) fn first_failed(evidence: &Evidence, verdict: &Verdict) -> Option<Cas
             verdict
                 .cases
                 .iter()
-                .find(|c| c.status == CaseStatus::Failed)
+                .find(|c| failed.contains(&c.result.id))
                 .map(|c| &c.result.id)
         })
         .cloned()

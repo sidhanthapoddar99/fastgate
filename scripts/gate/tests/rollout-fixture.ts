@@ -1,11 +1,10 @@
 import { createHash } from "node:crypto";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { fixtureEnv } from "./fixture-env";
+import { fixtureEnv, fixtureGit } from "./fixture-env";
 
 export const root = resolve(import.meta.dir, "../../..");
-export const ctl = join(root, "ctl");
 const commit = "a".repeat(40);
 const OLD_PIN_NAME = "fast-gate";
 export const key = `0.1.63-${commit}`;
@@ -13,8 +12,21 @@ export const idle = JSON.stringify({ ok: true, queue: { running: [], waiting: []
 
 export type Fixture = Awaited<ReturnType<typeof createFixture>>;
 
+async function privateCheckout(home: string) {
+  const checkout = join(home, "default-checkout");
+  await mkdir(checkout);
+  // The native gate holds the source checkout's gate lock for the whole test rung.
+  fixtureGit(checkout, "init", "--quiet", "--initial-branch=main");
+  await Promise.all([
+    ...["ctl", "fastgate.toml", "scripts"].map(name => symlink(join(root, name), join(checkout, name))),
+    ...["apps/fastgate", "tools/parity"].map(path => mkdir(join(checkout, path), { recursive: true })),
+  ]);
+  return checkout;
+}
+
 async function createFixture(pinName: string) {
   const home = await mkdtemp(join(tmpdir(), "fg-gate-rollout-"));
+  const checkout = await privateCheckout(home);
   const tools = join(home, "bin");
   const state = join(home, ".local", "state", "fast-gate-dev");
   const pin = join(state, "pins", key);
@@ -174,14 +186,15 @@ async function createFixture(pinName: string) {
   `);
   const digest = createHash("sha256").update(contents).digest("hex");
   await writeFile(join(pin, "source"), `0.1.63 ${commit} ${digest}\n`, { mode: 0o600 });
-  return { home, tools, state, gateLock, fullLock, binary };
+  return { home, checkout, ctl: join(checkout, "ctl"), tools, state, gateLock, fullLock, binary };
 }
 
-export function spawn(fixture: Fixture, args: string[], scenario = "", cwd = root) {
+export function spawn(fixture: Fixture, args: string[], scenario = "", cwd = fixture.checkout) {
   return Bun.spawn(args, {
     cwd,
     env: {
       ...fixtureEnv(),
+      CTL_ROOT: cwd,
       PATH: `${fixture.tools}:${process.env.PATH}`,
       FG_FIXTURE: fixture.home,
       FG_PIN_SCENARIO: scenario,
@@ -205,7 +218,7 @@ export async function outcome(child: ReturnType<typeof spawn>) {
 }
 
 export function tryTrial(fixture: Fixture, scenario: string, command: string[] = []) {
-  return spawn(fixture, [...command, ctl, "gate-queue", "trial", key, "1", "256", "--", "false"], scenario);
+  return spawn(fixture, [...command, fixture.ctl, "gate-queue", "trial", key, "1", "256", "--", "false"], scenario);
 }
 
 export async function withFixture(run: (fixture: Fixture) => Promise<void>, pinName = OLD_PIN_NAME) {

@@ -1,6 +1,6 @@
 use crate::frame::spec::Failure;
 use fastgate_diag::{Diagnostic, codes::queue as code};
-use fastgate_queue::history::{Measured, MeasuredRun, WorkloadHistory};
+use fastgate_queue::history::{Measured, MeasuredRun, WorkloadHistory, retry_at_ceiling};
 use fastgate_queue::{Ended, Finished, Lease, Queue, Request, RunId};
 use sha2::{Digest, Sha256};
 use std::ffi::{OsStr, OsString};
@@ -9,16 +9,9 @@ use std::path::Path;
 
 /// Use the run's own cgroup high-water counter, which also sees peaks between polls.
 pub(super) fn use_kernel_peak(finished: &mut Finished) {
-    let Some(peak) = finished.kernel_memory_peak else {
-        return;
-    };
-    let sample = finished.measured.get_or_insert_with(|| Measured {
-        at_ms: fastgate_queue::model::now_ms(),
-        peak,
-        cpu_usec: None,
-        wall_ms: finished.wall_ms,
-    });
-    sample.peak = sample.peak.max(peak);
+    if let Some(sample) = Measured::at_kernel_peak(finished) {
+        finished.measured = Some(sample);
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -82,6 +75,7 @@ pub(super) struct Sizing {
     history: WorkloadHistory,
     width: u32,
     declared: u64,
+    requested: u64,
     mode: Mode,
     pub(super) reduced: bool,
 }
@@ -136,13 +130,14 @@ impl Sizing {
             history,
             width,
             declared,
+            requested: req.ask.memory,
             mode,
             reduced: req.ask.memory < declared,
         })
     }
 
     pub(super) fn cap_retry(&self, finished: &Finished) -> Option<u64> {
-        (self.reduced && finished.hard_memory_limit).then_some(self.declared)
+        retry_at_ceiling(finished, self.requested, self.declared)
     }
 
     pub(super) fn finish(
@@ -173,8 +168,9 @@ impl Sizing {
         let Some(sample) = MeasuredRun::exited(finished) else {
             return Ok(());
         };
-        if self.mode.rebuild() && lease.memory() == self.declared && lease.threads() == self.width {
-            self.history.record_rebuild_pass(sample)
+        if self.mode.rebuild() && lease.threads() == self.width {
+            self.history
+                .record_compile_pass(sample, lease.memory() == self.declared)
         } else if self.mode.at_ceiling() || lease.threads() == self.width {
             self.history.record_pass(sample, None)
         } else {

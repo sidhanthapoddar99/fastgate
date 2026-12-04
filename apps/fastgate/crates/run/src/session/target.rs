@@ -16,7 +16,7 @@ use crate::folder::Folder;
 use crate::go_test::{GoRunner, cache::Source};
 use crate::judge::evidence::{Evidence, Pressure};
 use crate::judge::mask;
-use crate::machine::LoadWatch;
+use crate::machine::{CARGO_JOB_BYTES, LoadWatch, RUST_CASE_BYTES, memory_width};
 use crate::nextest::{NextestRunner, Schedule};
 use crate::process::{Launcher, Retire};
 use crate::verdict;
@@ -148,6 +148,19 @@ pub(super) fn run(
     if let fastgate_config::RunKind::PerFile(settings) = &t.run.kind {
         return super::per_file::execute(req, t, settings, watch, progress, phase);
     }
+    let width = if uses_cargo(t.run) {
+        memory_width(t.share, RUST_CASE_BYTES)
+    } else {
+        t.share.width()
+    };
+    if width == 0 {
+        let why = format!(
+            "target `{}`: the gate grant cannot fund one Rust case ({} MiB)",
+            t.name,
+            RUST_CASE_BYTES >> 20,
+        );
+        return Leaf::blocked(faulted(t.name, log, Diagnostic::error(&code::NOT_RUN, why)));
+    }
     let route = route(req, t);
     let (folder, launcher) = match launcher(req, t, &log_name, &route) {
         Ok(made) => made,
@@ -162,7 +175,7 @@ pub(super) fn run(
         run: t.run,
         folder: &folder,
         scratch: req.scratch,
-        width: t.share.width(),
+        width,
         priorities: &priorities.external,
         case_order: part_order.as_deref().unwrap_or(&priorities.bundled),
         launcher: &launcher,
@@ -490,13 +503,8 @@ fn launcher(
     if matches!(t.run.kind, fastgate_config::RunKind::Go(_)) {
         Source::of(&t.run.env).apply(&mut env, req.go_cache)?;
     }
-    if req.queue_job
-        && matches!(
-            t.run.kind,
-            fastgate_config::RunKind::Nextest(_) | fastgate_config::RunKind::CargoTest(_)
-        )
-    {
-        let width = t.share.width();
+    if uses_cargo(t.run) && (req.queue_job || t.share.gate_memory().is_some()) {
+        let width = memory_width(t.share, CARGO_JOB_BYTES).max(1);
         // Stay within this job's grant even if a checkout or its environment asks for more.
         let jobs = env.get("CARGO_BUILD_JOBS").map_or(width, |configured| {
             configured
@@ -538,6 +546,13 @@ fn launcher(
         launcher
     };
     Ok((folder, super::staging::constrain(launcher, req, t.run)?))
+}
+
+fn uses_cargo(run: &Run) -> bool {
+    matches!(
+        run.kind,
+        fastgate_config::RunKind::Nextest(_) | fastgate_config::RunKind::CargoTest(_)
+    )
 }
 
 impl Route {

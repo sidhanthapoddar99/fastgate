@@ -50,6 +50,7 @@ pub(super) struct Reserved {
     lease: Lease,
     slice: Option<PathBuf>,
     borrowed: bool,
+    gate_memory: Option<u64>,
 }
 
 impl Reserved {
@@ -67,10 +68,20 @@ impl Reserved {
         }
         // A supervisor can receive its own grant through the same inheritance handshake.
         let borrowed = !worker || lease.is_child_allocation() || lease.is_explicit_share();
+        let gate_memory = if worker {
+            lease.application_parent_target()?.and_then(|name| {
+                use crate::commands::gate::Lane;
+                (name == Lane::Suite.target() || name == Lane::Test.target())
+                    .then(|| lease.memory())
+            })
+        } else {
+            None
+        };
         Ok(Self {
             lease,
             slice,
             borrowed,
+            gate_memory,
         })
     }
 
@@ -121,6 +132,7 @@ impl Reserved {
 
 struct ShareOf {
     width: u32,
+    gate_memory: Option<u64>,
     lease_env: Vec<(String, String)>,
     slice: Option<PathBuf>,
     work_check: fastgate_run::machine::WorkCheck,
@@ -132,6 +144,7 @@ impl Machine for Reserved {
         let check = self.lease.work_check();
         Ok(Box::new(ShareOf {
             width: self.lease.threads().min(need.threads),
+            gate_memory: self.gate_memory,
             lease_env: self.lease.env(),
             slice: self.slice.clone(),
             work_check: std::sync::Arc::new(move |phase, deadline, allow| {
@@ -144,6 +157,10 @@ impl Machine for Reserved {
 impl Share for ShareOf {
     fn width(&self) -> u32 {
         self.width
+    }
+
+    fn gate_memory(&self) -> Option<u64> {
+        self.gate_memory
     }
 
     fn queue(&self) -> &str {
