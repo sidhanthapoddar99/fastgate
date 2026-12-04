@@ -83,6 +83,7 @@ pub struct Launcher {
     narrow: bool,
     stable_temp: Option<stable_temp::StableTemp>,
     avoid_stable_temp: AtomicBool,
+    landing: bool,
     rust_case_recording: bool,
     retain_rust_case_proof: bool,
     artifacts: artifacts::Capture,
@@ -166,8 +167,9 @@ impl Launcher {
             environment.insert(width_plan.into(), String::new());
         }
         let case_plan = "FG_RUST_CASE_RECORDING";
-        let rust_case_recording = std::env::var_os(case_plan).is_some_and(|value| value == "1")
-            && std::env::var_os("CTL_MERGE").is_none_or(|value| value != "1");
+        let landing = std::env::var_os("CTL_MERGE").is_some_and(|value| value == "1");
+        let rust_case_recording =
+            !landing && std::env::var_os(case_plan).is_some_and(|value| value == "1");
         if env.contains_key(case_plan) || std::env::var_os(case_plan).is_some() {
             environment.insert(case_plan.into(), String::new());
         }
@@ -204,6 +206,7 @@ impl Launcher {
             narrow: false,
             stable_temp: None,
             avoid_stable_temp: AtomicBool::new(false),
+            landing,
             rust_case_recording,
             retain_rust_case_proof: false,
             artifacts: artifacts::Capture::default(),

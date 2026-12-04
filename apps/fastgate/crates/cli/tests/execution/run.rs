@@ -1,6 +1,7 @@
 //! `run` judges, records and reports; `times` and `plan` read what it recorded and never create a
 //! home of their own.
 
+mod landing_environment;
 mod live;
 mod manager_deadline;
 mod modes;
