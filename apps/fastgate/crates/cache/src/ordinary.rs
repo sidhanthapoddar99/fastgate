@@ -102,7 +102,7 @@ pub struct Coverage {
     pub checked: usize,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SampleRate(u16);
 
 impl SampleRate {
@@ -114,6 +114,14 @@ impl SampleRate {
 
     pub fn for_declared(self) -> Self {
         Self(self.0.saturating_mul(4).min(10_000))
+    }
+
+    pub fn at_least(self, minimum: Self) -> Self {
+        Self(self.0.max(minimum.0))
+    }
+
+    pub fn is_disabled(self) -> bool {
+        self.0 == 0
     }
 
     fn choose(self) -> bool {

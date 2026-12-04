@@ -9,6 +9,7 @@ use super::{
     lookup::{Credit, Source},
 };
 use crate::commands::run::machine::Work;
+use crate::commands::worktree_cache::{Draw, Recipe as Hedge};
 use crate::frame::spec::Outcome;
 use fastgate_cache::{declared::SelectionMemo, ordinary::PassCounts};
 use fastgate_config::{Loaded, global::CacheTree};
@@ -29,7 +30,7 @@ pub(in crate::commands::run) fn enabled(loaded: &Loaded) -> bool {
 pub(super) struct TreeHit {
     pub(super) validate: Duration,
     pub(super) lane: Lane,
-    pub(super) keys: Vec<Digest>,
+    pub(super) recipes: Vec<Hedge>,
     strong: Option<Digest>,
     pub(super) speculative: Vec<String>,
 }
@@ -60,7 +61,7 @@ pub(super) fn lookup(source: &Source<'_, '_>, target: &str, part: Option<&str>) 
                 tree_sample: credit
                     .tree
                     .as_ref()
-                    .and_then(|tree| tree.keys.first().map(|key| key.0)),
+                    .and_then(|tree| tree.recipes.first().copied().map(Hedge::sampled)),
                 ..Pending::default()
             }),
             Err(why) => unavailable(why),
@@ -74,19 +75,20 @@ fn sampled(source: &Source<'_, '_>, credit: &Credit) -> Result<bool, &'static st
         return Err("the test tree hit has no recipe key");
     };
     let mut rerun = false;
-    for &key in &tree.keys {
-        rerun |= sample_key(source, key)?;
+    for &recipe in &tree.recipes {
+        rerun |= sample_key(source, recipe)?;
     }
     Ok(rerun)
 }
 
-fn sample_key(source: &Source<'_, '_>, key: Digest) -> Result<bool, &'static str> {
-    if let Some(&selected) = source.work.tree_samples.and_then(|known| known.get(&key)) {
+fn sample_key(source: &Source<'_, '_>, recipe: Hedge) -> Result<bool, &'static str> {
+    if let Some(selected) = source.work.tree_samples
+        .and_then(|known| known.get(&recipe.weak))
+        .and_then(|&prior| recipe.reuse_draw(prior))
+    {
         return Ok(selected);
     }
-    source
-        .rate?
-        .sample()
+    recipe.draw(source.rate?).map(|draw| draw.selected)
         .map_err(|_| "the test tree sample could not be drawn")
 }
 
@@ -137,9 +139,7 @@ fn validate_entries(
     }
     for ((index, claim, _, _), result) in eligible.into_iter().zip(batch.units) {
         results[index] = Some(match result {
-            Lookup::Hit(hit) => claim
-                .check_empty()
-                .map_err(|why| format!("stable TMPDIR could not be verified: {why}"))
+            Lookup::Hit(hit) => confirm_scratch(source, recipes[index].1, claim.as_ref())
                 .and_then(|()| credit(recipes[index].0, *hit)),
             Lookup::Miss(why) => Err(why.to_string()),
         });
@@ -155,21 +155,45 @@ fn entry(
     store: &fastgate_passes::Store,
     target: &str,
     prepared: &recipe::Prepared,
-) -> Result<(StableTemp, fastgate_tree::Facts, Digest), String> {
-    let claim = StableTemp::existing(
+) -> Result<(Option<StableTemp>, fastgate_tree::Facts, Digest), String> {
+    let claim = StableTemp::lookup(
         source.home.root(),
         prepared.roots.checkout(),
         &prepared.scratch_key,
     )
     .map_err(|why| format!("stable TMPDIR could not be verified: {why}"))?;
-    if claim.path() != prepared.temp {
+    if claim.as_ref().is_some_and(|claim| claim.path() != prepared.temp) {
         return Err("the stable TMPDIR changed after keying the target".into());
     }
-    let facts = recipe::stable_facts(claim.root_identity())?;
+    let facts = recipe::stable_facts(
+        prepared.path_independent,
+        claim.as_ref().map(StableTemp::root_identity),
+    )?;
     let weak = store
         .weak_for_target(target, &prepared.recipe)
         .map_err(|why| why.cause)?;
     Ok((claim, facts, weak))
+}
+
+fn confirm_scratch(
+    source: &Source<'_, '_>,
+    prepared: &recipe::Prepared,
+    claim: Option<&StableTemp>,
+) -> Result<(), String> {
+    if let Some(claim) = claim {
+        return claim.check_empty().map_err(|why| {
+            format!("stable TMPDIR could not be verified: {why}")
+        });
+    }
+    match StableTemp::lookup(
+        source.home.root(),
+        prepared.roots.checkout(),
+        &prepared.scratch_key,
+    ) {
+        Ok(None) => Ok(()),
+        Ok(Some(_)) => Err("the stable TMPDIR appeared during pass validation".into()),
+        Err(why) => Err(format!("stable TMPDIR could not be verified: {why}")),
+    }
 }
 
 fn credit(target: &str, hit: fastgate_reuse::Hit) -> Result<Credit, String> {
@@ -185,13 +209,14 @@ fn credit(target: &str, hit: fastgate_reuse::Hit) -> Result<Credit, String> {
     } else {
         Vec::new()
     };
+    let recipe = Hedge::of(&hit);
     Ok(Credit {
         target: target.to_owned(),
         origin: hit.record.run,
         declared: false,
         counts: PassCounts { passed, skipped },
         tree: Some(TreeHit {
-            keys: vec![hit.record.weak],
+            recipes: vec![recipe],
             strong: Some(hit.record.key),
             validate: hit.validate_time,
             speculative,
@@ -204,7 +229,7 @@ fn credit(target: &str, hit: fastgate_reuse::Hit) -> Result<Credit, String> {
 pub(in crate::commands::run) fn early(
     home: &Home,
     work: &Work<'_>,
-    samples: &mut BTreeMap<Digest, bool>,
+    samples: &mut BTreeMap<Digest, Draw>,
 ) -> Option<Outcome> {
     if !enabled(work.loaded) || !work.result_reuse || work.picked.targets.is_empty() {
         return None;
@@ -214,17 +239,20 @@ pub(in crate::commands::run) fn early(
     let hits = batch(&source).ok()?;
     let mut chosen = BTreeMap::new();
     for credit in &hits {
-        for &key in &credit.tree.as_ref()?.keys {
-            chosen.insert(key, sample_key(&source, key).ok()?);
+        for &recipe in &credit.tree.as_ref()?.recipes {
+            chosen.insert(recipe.weak, recipe.draw(source.rate.ok()?).ok()?);
         }
     }
-    if chosen.values().any(|&selected| selected) {
+    if chosen.values().any(|draw| draw.selected) {
         *samples = chosen;
         return None;
     }
     for origin in hits.iter().flat_map(Credit::speculative_origins) {
         fastgate_status::insights::speculation::notify_hit(home, work.project, origin);
     }
+    fastgate_status::insights::speculation::notify_cross_checkout(
+        home, work.project, hits.iter().map(Credit::cross_checkout_credits).sum(),
+    );
     Some(batch_outcome(&source, &hits))
 }
 

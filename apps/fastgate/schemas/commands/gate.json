@@ -14,6 +14,7 @@
         "base": { "type": ["string", "null"] },
         "root": { "type": ["string", "null"] },
         "lease": { "type": ["string", "null"], "description": "The latest admitted lane or check-hook lease, or null when the gate needed no grant." },
+        "cross_checkout_credits": { "type": "integer", "minimum": 0, "description": "Verified tree passes this gate used from other checkouts, including individual per-file passes." },
         "phases": { "$ref": "#/$defs/phases" },
         "rungs": {
           "type": "array",

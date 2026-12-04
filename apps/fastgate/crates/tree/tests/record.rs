@@ -123,6 +123,7 @@ fn record(lane: Lane) -> PassRecord {
         started_ms: 1_764_780_000_000,
         finished_ms: 1_764_780_000_450,
         version: Some("oxlint 1.2.0".into()),
+        producer_checkout: None,
     }
 }
 
@@ -149,6 +150,24 @@ fn a_pass_record_round_trips_in_every_lane() {
         r.pass_digest(),
         fastgate_tree::pass_digest(&r.weak, &r.answers)
     );
+}
+
+#[test]
+fn a_producer_checkout_suffix_round_trips_without_changing_the_pass_key() {
+    let original = record(Lane::StrictCertified);
+    let producer = Digest::of(b"producer checkout");
+    let legacy = original.encode().unwrap();
+    let mut bytes = legacy.clone();
+    bytes.extend_from_slice(&32_u64.to_le_bytes());
+    bytes.extend_from_slice(producer.as_bytes());
+
+    let decoded = PassRecord::decode(&bytes).expect("a framed producer digest");
+    assert_eq!(decoded.producer_checkout, Some(producer));
+    assert_eq!(decoded.pass_digest(), original.pass_digest());
+    assert_eq!(decoded.encode().unwrap(), bytes);
+    assert_eq!(PassRecord::decode(&legacy), Ok(original));
+    bytes.push(0);
+    assert_eq!(PassRecord::decode(&bytes), Err(Error::TrailingBytes));
 }
 
 #[test]

@@ -1,8 +1,9 @@
 //! Look up native verdicts at one read-only cut before a checker or writer starts.
 
-use super::{coverage, environment::Variables, facts, weak_with};
+use super::{coverage, environment::Variables, weak_with};
 use crate::commands::native_check::{cache::Note, coverage::Claim, pick::Pick, shadow::record};
 use crate::commands::run::ordinary_cache::sample_rate;
+use crate::commands::worktree_cache::{Draw, Recipe as Hedge};
 use crate::runview::cache::Decision;
 use fastgate_config::Loaded;
 use fastgate_home::{Home, ProjectId};
@@ -11,7 +12,7 @@ use fastgate_passes::{Checkout, Miss as StoreMiss, Store};
 use fastgate_reuse::{BatchTiming, Hit, Lookup, Miss, Unit, open_existing_store, validate_batch};
 use fastgate_tree::{Digest, Facts};
 use fastgate_walk::Roots;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 
 pub(in super::super) struct Plan {
@@ -30,6 +31,7 @@ pub(in super::super) enum Choice {
 }
 
 pub(in super::super) struct Accepted {
+    hedge: Hedge,
     pub result: UnitResult,
     pub proof: Box<Hit>,
     pub full: bool,
@@ -45,7 +47,7 @@ impl Plan {
         ctx: Ctx<'_>,
         home: &Home,
         project: &ProjectId,
-        gate_samples: Option<&BTreeSet<String>>,
+        (speculative, gate_samples): (bool, Option<&BTreeMap<String, Draw>>),
     ) -> Self {
         let mut plan = Self::for_groups(
             loaded,
@@ -53,7 +55,9 @@ impl Plan {
             (home, project),
             &std::env::vars_os().collect(),
         );
-        plan.draw_samples(gate_samples);
+        if !speculative {
+            plan.draw_samples(gate_samples);
+        }
         plan
     }
 
@@ -130,11 +134,18 @@ impl Plan {
     ) -> (Roots, Vec<Candidate<'a>>) {
         let mut selected = roots.clone();
         let mut compatible = Vec::new();
-        for candidate in candidates {
+        for mut candidate in candidates {
             let unit = candidate.job.unit;
-            match record::cargo_roots(&selected, home, project, unit) {
-                Ok(roots) => {
+            match record::cargo_lookup_roots(
+                &selected,
+                home,
+                project,
+                unit,
+                candidate.portable_cargo,
+            ) {
+                Ok((roots, cargo)) => {
                     selected = roots;
+                    candidate.cargo = cargo;
                     compatible.push(candidate);
                 }
                 Err(why) => {
@@ -181,6 +192,11 @@ impl Plan {
             return;
         }
         let choice = match found {
+            Lookup::Hit(_)
+                if let Some(Err(why)) = candidate.cargo.as_ref().map(record::CargoCut::recheck) =>
+            {
+                miss(why.to_string())
+            }
             Lookup::Hit(proof) => {
                 let rung = loaded.compiled.model().targets[&unit.name].rung;
                 match coverage::from_pass(
@@ -193,6 +209,7 @@ impl Plan {
                     candidate.required.as_deref(),
                 ) {
                     Ok(result) => Choice::Hit(Box::new(Accepted {
+                        hedge: Hedge::of(&proof),
                         result,
                         proof,
                         full,
@@ -231,16 +248,21 @@ impl Plan {
         }
     }
 
-    fn draw_samples(&mut self, gate_samples: Option<&BTreeSet<String>>) {
+    fn draw_samples(&mut self, gate_samples: Option<&BTreeMap<String, Draw>>) {
         let rate = sample_rate();
         for (target, entry) in &mut self.entries {
             if let Choice::Hit(hit) = entry {
-                if let Some(samples) = gate_samples {
-                    hit.sample = samples.contains(target);
+                if let Some(selected) = gate_samples
+                    .and_then(|known| known.get(target))
+                    .and_then(|&prior| hit.hedge.reuse_draw(prior))
+                {
+                    hit.sample = selected;
                     continue;
                 }
                 match rate.and_then(|rate| {
-                    rate.sample()
+                    hit.hedge
+                        .draw(rate)
+                        .map(|draw| draw.selected)
                         .map_err(|_| "the sample draw could not be read")
                 }) {
                     Ok(sample) => hit.sample = sample,
@@ -263,6 +285,22 @@ impl Plan {
             }
             _ => None,
         })
+    }
+
+    pub(in super::super) fn recipes(&self) -> BTreeMap<String, Hedge> {
+        self.entries
+            .iter()
+            .filter_map(|(name, choice)| match choice {
+                Choice::Hit(hit) => Some((name.clone(), hit.hedge)),
+                _ => None,
+            })
+            .collect()
+    }
+
+    pub(in super::super) fn cross_checkout_credits(&self) -> usize {
+        self.entries.values().filter(|entry| {
+            matches!(entry, Choice::Hit(hit) if !hit.sample && hit.hedge.cross_key.is_some())
+        }).count()
     }
 
     pub(in super::super) fn has_sample(&self) -> bool {
@@ -289,7 +327,11 @@ impl Plan {
             Choice::Hit(hit) => (Decision::Hit, hit.proof.lane.to_string(), hit.origin()),
             Choice::Fresh { why, .. } => (Decision::Miss, "tree".into(), why.clone()),
         };
-        note(job, decision, lane, why, self.validate)
+        let mut note = note(job, decision, lane, why, self.validate);
+        if matches!(choice, Choice::Hit(hit) if hit.hedge.cross_key.is_some()) {
+            note.cross_checkout_credits = 1;
+        }
+        note
     }
 }
 
@@ -321,6 +363,7 @@ fn note(job: &Job<'_>, decision: Decision, lane: String, why: String, validate: 
         why,
         lane,
         validate_ms: validate.as_millis().try_into().unwrap_or(u64::MAX),
+        cross_checkout_credits: 0,
         shadow: None,
     }
 }
@@ -330,6 +373,8 @@ struct Candidate<'a> {
     weak: Digest,
     facts: Facts,
     required: Option<Vec<String>>,
+    portable_cargo: bool,
+    cargo: Option<record::CargoCut>,
 }
 
 impl<'a> Candidate<'a> {
@@ -342,12 +387,14 @@ impl<'a> Candidate<'a> {
         inherited: &Variables,
     ) -> Result<Vec<Self>, String> {
         let exact = weak_with(store, loaded, job, ctx, inherited)?;
-        let facts = facts(job.unit.tool, checkout).map_err(|why| why.to_string())?;
+        let facts = exact.facts(checkout).map_err(|why| why.to_string())?;
         let mut candidates = vec![Self {
             job,
             weak: exact.weak,
             facts: facts.clone(),
             required: None,
+            portable_cargo: exact.portable_cargo,
+            cargo: None,
         }];
         if matches!(job.scope, Scope::Changed(_)) && !exact.operands.is_empty() {
             let full = Job {
@@ -361,6 +408,8 @@ impl<'a> Candidate<'a> {
                     weak: recipe.weak,
                     facts,
                     required: Some(exact.operands),
+                    portable_cargo: recipe.portable_cargo,
+                    cargo: None,
                 });
             }
         }
@@ -397,91 +446,4 @@ fn allows_full(why: &Miss) -> bool {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use fastgate_home::{Located, Source};
-    use fastgate_lint::{Tool, Unit as Check};
-    use std::path::PathBuf;
-
-    #[test]
-    fn ordinary_units_and_multiple_artifact_directories_share_the_cut() {
-        let scratch = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target");
-        std::fs::create_dir_all(&scratch).unwrap();
-        let fixture = tempfile::tempdir_in(scratch.canonicalize().unwrap()).unwrap();
-        let checkout = fixture.path().join("checkout");
-        for dir in ["a", "b"] {
-            std::fs::create_dir_all(checkout.join(dir)).unwrap();
-        }
-        let home = Home::open(&Located {
-            path: fixture.path().join("home"),
-            source: Source::Variable,
-        })
-        .unwrap();
-        let project = ProjectId::explicit("artifact-cut").unwrap();
-        let first = check("first", Tool::Clippy, "a");
-        let same = check("same", Tool::Clippy, "a");
-        let other = check("other", Tool::Clippy, "b");
-        let ordinary = check("ordinary", Tool::Rustfmt, "");
-        for unit in [&first, &other] {
-            std::fs::create_dir_all(fastgate_lint::run::clippy_target_dir(
-                &home,
-                &project,
-                &unit.cwd(&checkout),
-            ))
-            .unwrap();
-        }
-        let roots = Roots::new(&checkout).unwrap();
-        let jobs = [&ordinary, &first, &other, &same].map(|unit| Job {
-            unit,
-            scope: Scope::Full,
-            limit: Duration::from_secs(1),
-        });
-        let candidates = jobs
-            .iter()
-            .map(|job| Candidate {
-                job,
-                weak: Digest::of(job.unit.name.as_bytes()),
-                facts: Facts::new(),
-                required: None,
-            })
-            .collect();
-        let mut plan = Plan {
-            entries: BTreeMap::new(),
-            generation: None,
-            validate: Duration::ZERO,
-            timing: BatchTiming::default(),
-            coverage_time: Duration::ZERO,
-        };
-        let (roots, candidates) = plan.one_cut(&roots, &home, &project, candidates);
-        for unit in [&first, &other] {
-            let target =
-                fastgate_lint::run::clippy_target_dir(&home, &project, &unit.cwd(&checkout));
-            assert_eq!(
-                roots.place(&record::cargo_class(&target)),
-                Some(target.as_path())
-            );
-        }
-        assert_eq!(
-            candidates
-                .iter()
-                .map(|c| c.job.unit.name.as_str())
-                .collect::<Vec<_>>(),
-            ["ordinary", "first", "other", "same"]
-        );
-        assert!(plan.entries.is_empty());
-    }
-
-    fn check(name: &str, tool: Tool, root: &str) -> Check {
-        Check {
-            name: name.into(),
-            tool,
-            root: root.into(),
-            paths: Vec::new(),
-            launcher: Vec::new(),
-            executable: None,
-            version: String::new(),
-            project_file: None,
-            args: Vec::new(),
-        }
-    }
-}
+mod tests;

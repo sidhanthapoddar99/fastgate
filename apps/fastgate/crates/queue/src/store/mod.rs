@@ -126,7 +126,7 @@ impl Store {
     }
 
     /// A test build selected an isolated queue explicitly.
-    pub(crate) fn uses_private_fixture() -> bool {
+    pub fn uses_private_fixture() -> bool {
         private_runtime().is_some()
     }
 

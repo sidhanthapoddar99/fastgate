@@ -3,6 +3,7 @@
 //! segment or a record that fails its checks can only cause a miss.
 
 use super::batch::MAX_CANDIDATES;
+use super::cross_clean::{self, CROSS_CLEAN, Event};
 use super::records::{self, CANDIDATE, COVERAGE, Candidate, NODE, PASS};
 use super::view::{Opened, Segments};
 use crate::disk::ids;
@@ -64,6 +65,50 @@ impl Segments<'_> {
             (false, Some(why)) => Miss::Damaged(why.to_owned()),
             (false, None) => Miss::Absent,
         }))
+    }
+
+    /// Counts completed authenticated cross-checkout hedges in this view, up to 100.
+    pub fn cross_clean_count(&self, weak: &Digest) -> fastgate_diag::Result<usize> {
+        let store = self.store;
+        let generation = store.generation();
+        let path = store.live.segments.path();
+        if store.live_generation()? != generation || !self.skipped().is_empty() {
+            return Err(damaged(path, "the clean hedge history could not be read"));
+        }
+        let index = Event::index(weak, generation);
+        let mut attempts = None;
+        let mut clean = HashSet::new();
+        for opened in &self.open {
+            let mut damage = None;
+            let records = self.records(opened, &index, CROSS_CLEAN, &mut damage)?;
+            if let Some(why) = damage {
+                return Err(damaged(&store.live.segments.join(&opened.name), why));
+            }
+            for record in records {
+                let Some(event) = Event::read(store.signer(), generation, &index, &record.bytes)
+                    .filter(|event| event.weak == *weak)
+                else {
+                    return Err(damaged(
+                        path,
+                        "a clean hedge fails authentication or format",
+                    ));
+                };
+                let attempts = match &attempts {
+                    Some(attempts) => attempts,
+                    None => attempts.insert(store.attempts(weak)?),
+                };
+                if attempts.completed(&event.attempt) && clean.len() < cross_clean::LIMIT {
+                    clean.insert(event.attempt);
+                }
+            }
+        }
+        if store.live_generation()? != generation {
+            return Err(damaged(
+                path,
+                "the clean hedge generation changed while reading",
+            ));
+        }
+        Ok(clean.len())
     }
 
     /// The question trees runs of recipe `weak` asked, newest first, each once, at most 64.

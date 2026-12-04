@@ -1,6 +1,7 @@
 //! Credit only recorded launches from the selected file inventory of the retired worker.
 
 use super::{Begun, Driver, Outcome, Session, Source, State, proof, recipe};
+use super::super::files::Rechecked;
 use crate::commands::run::{
     machine::jobs::{Failure, Recipe, reports::Packet},
     per_file::{Assignment, inventory},
@@ -36,7 +37,7 @@ impl<'s> Session<'s> {
                     return None;
                 }
                 let attempt = recipe::prepare_file(source, target, &file).and_then(|prepared| {
-                    self.start(driver, target, prepared, |_| assignment.sampled(index))
+                    self.start(driver, target, prepared, assignment.sampled(index))
                 });
                 Some((file, attempt))
             })
@@ -54,7 +55,7 @@ impl<'s> Session<'s> {
         packet: &mut Packet,
         assignment: &Assignment,
         miss: &str,
-    ) -> Result<(Decision, String), Failure> {
+    ) -> Result<(Decision, String, usize), Failure> {
         let mut state = self.state();
         let run = packet.worker.document["run_id"]
             .as_str()
@@ -67,18 +68,18 @@ impl<'s> Session<'s> {
         if let Some(evidence) = &packet.worker.evidence {
             begun.refuse_failed_samples(&evidence.file_failures);
         }
-        let origins = match completed_selection(driver, target, assignment, &begun.credited) {
-            Ok(origins) => origins,
+        let verified = match completed_selection(driver, target, assignment, &begun.credited) {
+            Ok(verified) => verified,
             Err(why) => {
                 state.cancel_file_attempts(begun);
                 if packet.exit == 0 {
                     return Err(stopped(why));
                 }
-                return Ok((Decision::Unkeyable, why));
+                return Ok((Decision::Unkeyable, why, 0));
             }
         };
         if packet.exit <= 1 {
-            for origin in &origins {
+            for origin in &verified.origins {
                 fastgate_status::insights::speculation::notify_hit(
                     driver.home,
                     driver.work.project,
@@ -97,7 +98,16 @@ impl<'s> Session<'s> {
             })
             .map(|tree| indexed(tree.files))
             .unwrap_or_default();
-        Ok(state.finish_files(driver, packet.exit, begun, rows, miss))
+        let (decision, why) = state.finish_files(driver, packet.exit, begun, rows, miss);
+        let cross_checkout_credits = if packet.exit <= 1 {
+            verified.cross_checkout_credits
+        } else {
+            0
+        };
+        fastgate_status::insights::speculation::notify_cross_checkout(
+            driver.home, driver.work.project, cross_checkout_credits,
+        );
+        Ok((decision, why, cross_checkout_credits))
     }
 }
 
@@ -130,7 +140,7 @@ fn completed_selection(
     target: &str,
     assignment: &Assignment,
     credited: &[String],
-) -> Result<Vec<String>, String> {
+) -> Result<Rechecked, String> {
     if !driver
         .work
         .matches
@@ -141,15 +151,15 @@ fn completed_selection(
     }
     assignment.plan(inventory(driver.work.loaded, target)?)?;
     let source = Source::worker(driver.work, driver.home, driver.selection_memo);
-    let (current, origins) =
+    let checked =
         super::super::files::snapshot_for(&source, target, credited).map_err(|why| {
             format!("the reused file inputs or passes changed during the file launches: {why}")
         })?;
-    if current != assignment.credit_snapshot {
+    if checked.snapshot != assignment.credit_snapshot {
         return Err("a reused file's inputs changed during the file launches".into());
     }
     assignment.plan(inventory(driver.work.loaded, target)?)?;
-    Ok(origins)
+    Ok(checked)
 }
 
 fn indexed(rows: Vec<FileTreeEvidence>) -> BTreeMap<String, FileTreeEvidence> {

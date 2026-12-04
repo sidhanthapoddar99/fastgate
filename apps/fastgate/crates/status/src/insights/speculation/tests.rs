@@ -1,5 +1,6 @@
 use super::*;
-use fastgate_home::{Located, Source};
+use fastgate_home::{Area, Located, Source};
+use std::fs;
 use tempfile::TempDir;
 
 fn fixture() -> (TempDir, Home, ProjectId) {
@@ -83,4 +84,63 @@ fn the_home_has_only_one_live_receiver() {
     ));
     drop(service);
     assert!(Telemetry::bind(&home).is_ok());
+}
+
+#[test]
+fn cross_checkout_credits_do_not_count_as_speculative_hits() {
+    let (_directory, home, project) = fixture();
+    let mut service = Telemetry::bind(&home).unwrap();
+    socket::send(home.root(), b"speculation\0cross-checkout:4").unwrap();
+    notify_cross_checkout(&home, &project, 2);
+    let path = home.path(Area::Queue).join(CROSS_CHECKOUT_FILE);
+    assert!(!path.exists());
+    service.flush().unwrap();
+    assert!(read(home.root()).unwrap().projects.is_empty());
+    assert_eq!(
+        read_cross_checkout(home.root()).unwrap().projects[project.as_str()],
+        6
+    );
+
+    drop(service);
+    notify_cross_checkout(&home, &project, 10);
+    assert_eq!(
+        read_cross_checkout(home.root()).unwrap().projects[project.as_str()],
+        6
+    );
+    let mut service = Telemetry::bind(&home).unwrap();
+    notify_cross_checkout(&home, &project, 3);
+    service.flush().unwrap();
+    assert_eq!(
+        read_cross_checkout(home.root()).unwrap().projects[project.as_str()],
+        9
+    );
+}
+
+#[test]
+fn invalid_cross_checkout_counts_cannot_create_a_snapshot() {
+    let (_directory, home, project) = fixture();
+    let mut service = Telemetry::bind(&home).unwrap();
+    notify_cross_checkout(&home, &project, 0);
+    for invalid in ["0", "+1", "-1", "1\0", "18446744073709551616"] {
+        let packet = format!("{project}\0{CROSS_CHECKOUT}{invalid}");
+        socket::send(home.root(), packet.as_bytes()).unwrap();
+    }
+    service.flush().unwrap();
+    assert!(!home.path(Area::Queue).join(CROSS_CHECKOUT_FILE).exists());
+}
+
+#[test]
+fn unreadable_cross_checkout_counts_leave_the_speculation_snapshot_readable() {
+    let (_directory, home, project) = fixture();
+    let cross_checkout = home.path(Area::Queue).join(CROSS_CHECKOUT_FILE);
+    fs::write(&cross_checkout, b"damaged").unwrap();
+    let mut service = Telemetry::bind(&home).unwrap();
+    service.record_run(&project, Some(42));
+    notify_cross_checkout(&home, &project, 1);
+    service.flush().unwrap();
+    assert_eq!(
+        read(home.root()).unwrap().projects[project.as_str()].cpu_usec,
+        42
+    );
+    assert_eq!(fs::read(&cross_checkout).unwrap(), b"damaged");
 }

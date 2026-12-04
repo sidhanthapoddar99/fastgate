@@ -28,10 +28,18 @@ pub(super) fn draw(f: &mut Frame, area: Rect, part: &Part<ProjectInsights>, app:
     let room = usize::from(inner.height);
     let mut lines: Vec<_> = projects
         .clone()
-        .filter_map(|project| {
-            project
-                .pregate
-                .map(|m| pregate(project, m, inner.width, app))
+        .flat_map(|project| {
+            [
+                project
+                    .pregate
+                    .map(|m| pregate(project, m, inner.width, app)),
+                project.cross_checkout.map(|credit| {
+                    let hits = fmt::count(credit.hits, "cross-worktree hit");
+                    activity(project, &format!("{hits} (partial)"), "", inner.width, app)
+                }),
+            ]
+            .into_iter()
+            .flatten()
         })
         .take(room)
         .collect();
@@ -91,9 +99,19 @@ fn pregate(project: &InsightProject, m: Metrics, width: u16, app: &App) -> Line<
     };
     let hits = fmt::count(m.foreground_hits, "foreground hit");
     let summary = format!("pre-gate · {cpu} · {hits}");
+    activity(project, &summary, &unmeasured, width, app)
+}
+
+fn activity(
+    project: &InsightProject,
+    summary: &str,
+    suffix: &str,
+    width: u16,
+    app: &App,
+) -> Line<'static> {
     let remaining = usize::from(width).saturating_sub(summary.chars().count() + 3);
     let name = fmt::fit(&project.project.replace(char::is_control, " "), remaining);
-    Line::styled(format!("{summary} · {name}{unmeasured}"), app.theme.s_dim())
+    Line::styled(format!("{summary} · {name}{suffix}"), app.theme.s_dim())
 }
 
 fn info(project: &InsightProject, item: &Insight, app: &App) -> [Line<'static>; 2] {
@@ -168,5 +186,25 @@ mod tests {
         assert!(shown.contains("Project insights"), "{shown}");
         assert!(shown.contains("FG6916"), "{shown}");
         assert!(!shown.contains("FG6910"), "{shown}");
+    }
+
+    #[test]
+    fn insights_show_cross_checkout_hits_as_partial_without_pregating() {
+        let mut document = serde_json::to_value(fixture()).unwrap();
+        document["insights"] = serde_json::json!({
+            "state": "read",
+            "read_at_ms": 0,
+            "projects": [{
+                "project": "cross-checkout-test",
+                "read_at_ms": 0,
+                "suggestions": [],
+                "cross_checkout": { "hits": 4, "coverage": "partial" }
+            }]
+        });
+        let mut view = app(serde_json::from_value(document).unwrap());
+        view.page = Page::Analytics;
+        let shown = screen(&view, crate::ui::MIN_W, crate::ui::MIN_H);
+        assert!(shown.contains("4 cross-worktree hits (partial)"), "{shown}");
+        assert!(!shown.contains("pre-gate"), "{shown}");
     }
 }

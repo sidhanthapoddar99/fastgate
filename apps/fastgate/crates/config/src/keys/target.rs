@@ -37,6 +37,10 @@ pub struct TargetDef {
     /// Declare that changed-path selection accounts for the target's complete checkout inputs.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cache_inputs: Option<CacheInputs>,
+    /// Allow the tree cache to share a pass across checkouts. The verdict must be independent
+    /// of the spelling of checkout and scratch paths and of metadata the portable key omits.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub path_independent: Option<Sourced<bool>>,
     /// Override the project's Git-ignore policy for this target's declared inputs.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub git_ignore: Option<Sourced<bool>>,

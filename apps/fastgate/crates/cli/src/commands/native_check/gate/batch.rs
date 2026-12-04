@@ -15,6 +15,8 @@ pub(in crate::commands) struct Credit {
     pub timing: BatchTiming,
     pub coverage: Duration,
     pub speculative_origins: Vec<String>,
+    pub recipes: BTreeMap<String, crate::commands::worktree_cache::Recipe>,
+    pub cross_checkout_credits: usize,
 }
 
 pub(in crate::commands) fn credited_batch(
@@ -49,6 +51,8 @@ pub(in crate::commands) fn credited_batch(
         return None;
     }
     let speculative_origins = plan.speculative_origins().map(str::to_owned).collect();
+    let recipes = plan.recipes();
+    let cross_checkout_credits = plan.cross_checkout_credits();
     let outcomes = std::array::from_fn(|i| {
         if no_work[i] {
             outcome(false, reference, loaded, picks[i], &[], &[], &[])
@@ -64,6 +68,8 @@ pub(in crate::commands) fn credited_batch(
             timing: plan.timing,
             coverage: plan.coverage_time,
             speculative_origins,
+            recipes,
+            cross_checkout_credits,
         })
 }
 

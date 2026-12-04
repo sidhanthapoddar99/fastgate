@@ -100,14 +100,59 @@ fn checkout_tokens_are_portable_and_unambiguous() {
 }
 
 #[test]
-fn clippy_only_predicts_a_pass_for_the_owner_of_its_build_directory() {
-    let a = config_fixture();
-    let b = config_fixture();
-    let a = fastgate_passes::Checkout::of(a.path()).unwrap();
-    let b = fastgate_passes::Checkout::of(b.path()).unwrap();
-    let answers = |tool, checkout| facts(tool, checkout).unwrap().digest();
-    assert_ne!(answers(Tool::Clippy, &a), answers(Tool::Clippy, &b));
-    assert_eq!(answers(Tool::Ruff, &a), answers(Tool::Ruff, &b));
+fn clippy_sharing_requires_every_alias_to_declare_path_independence() {
+    let root = config_fixture();
+    let dir = root.path();
+    let project = dir.join("fastgate.toml");
+    let original = std::fs::read_to_string(&project).unwrap();
+    std::fs::write(
+        &project,
+        original.replace(
+            "[target.clippy-lint]",
+            "[target.clippy-lint]\npath-independent = true",
+        ),
+    )
+    .unwrap();
+    let local = load(&root);
+    let local_key = clippy_subject_key(&local, "clippy-lint");
+    assert_eq!(local_key, clippy_subject_key(&local, "clippy-types"));
+
+    std::fs::write(
+        &project,
+        original.replace(
+            "args = [\"--package=one\"]",
+            "args = [\"--package=one\"]\npath-independent = true",
+        ),
+    )
+    .unwrap();
+    let shared = load(&root);
+    let shared_key = clippy_subject_key(&shared, "clippy-lint");
+    assert_eq!(shared_key, clippy_subject_key(&shared, "clippy-types"));
+    assert_ne!(local_key, shared_key);
+}
+
+fn clippy_subject_key(loaded: &Loaded, target: &str) -> Digest {
+    let check = &loaded.config.checks[target];
+    subject_key(loaded, &full(&check.unit, check.timeout))
+}
+
+#[test]
+fn local_cargo_launches_bind_the_build_owner() {
+    let first = config_fixture();
+    let second = config_fixture();
+    let a = Checkout::of(first.path()).unwrap();
+    let b = Checkout::of(second.path()).unwrap();
+    let make = |local_cargo| Prepared {
+        weak: Recipe::new().weak(),
+        launch: Vec::new(),
+        operands: Vec::new(),
+        launch_facts: [0; 32],
+        local_cargo,
+        portable_cargo: false,
+    };
+    let facts = |local_cargo, checkout| make(local_cargo).facts(checkout).unwrap().digest();
+    assert_ne!(facts(true, &a), facts(true, &b));
+    assert_eq!(facts(false, &a), facts(false, &b));
 }
 
 #[test]
@@ -116,6 +161,8 @@ fn each_child_must_prove_the_recipe_chose_its_launcher() {
         weak: Recipe::new().weak(),
         operands: Vec::new(),
         launch_facts: [7; 32],
+        local_cargo: false,
+        portable_cargo: false,
         launch: vec!["/tools/rustfmt".into(), "/tools/cargo".into()],
     };
     let probe = || recorded(&["/tools/rustfmt"], 1);

@@ -25,6 +25,8 @@ use std::{
 };
 
 mod work;
+#[cfg(test)]
+mod sample_tests;
 use work::Work;
 
 pub(super) fn run(
@@ -186,12 +188,14 @@ fn lane_samples(worker: &crate::frame::WorkerPlan) -> Result<Option<all_hit::Sam
 }
 
 fn lane_args(lane: Lane, binding: String, samples: Option<&all_hit::Samples>) -> Vec<String> {
+    // The JSON plan is passed as one argument, with room below Linux's per-argument limit.
+    const PLAN_BYTES: usize = 96 * 1024;
     let mut args = vec![lane.target().to_owned(), binding];
-    if let Some(samples) = samples {
-        args.push(
-            serde_json::to_string(samples)
-                .expect("the sampling plan contains only names and digests"),
-        );
+    if let Some(encoded) = samples.and_then(|samples| samples.encode_for(lane).ok()) {
+        args.push(encoded);
+        if serde_json::to_vec(&args).map_or(true, |plan| plan.len() > PLAN_BYTES) {
+            args.pop();
+        }
     }
     args
 }
@@ -239,6 +243,9 @@ fn supervise(
         phases.git_selection_ms = all_hit::millis(locked.selection_time);
         if let Some((outcomes, sampled)) = probe.lookup(&mut phases)
             && !interrupt.requested()
+            && Lane::ALL
+                .iter()
+                .all(|lane| lane_args(*lane, outcomes.binding.clone(), Some(&sampled)).len() == 3)
         {
             if sampled.is_empty() {
                 probe.finish(outcomes, report, phases, |cancel| {

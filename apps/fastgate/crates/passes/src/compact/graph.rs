@@ -2,11 +2,12 @@
 
 use super::{Maintenance, millis};
 use crate::Store;
+use crate::segments::cross_clean::{self, CROSS_CLEAN, Event};
 use crate::segments::records::{self, CANDIDATE, COVERAGE, Candidate, NODE, PASS, Rank};
 use crate::sweep::Names;
 use fastgate_segment::{Record, Segment};
 use fastgate_tree::{Coverage, Digest, PassRecord, Shape};
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fs::File;
 use std::io;
 use std::time::Duration;
@@ -31,6 +32,7 @@ pub(super) struct Graph {
     nodes: BTreeMap<Digest, Record>,
     coverages: BTreeMap<Digest, Record>,
     candidates: Vec<StoredCandidate>,
+    cross_clean: BTreeMap<Digest, BTreeMap<String, Record>>,
 }
 
 impl Graph {
@@ -69,6 +71,7 @@ impl Graph {
                 self.coverages.insert(key, record);
             }
             CANDIDATE => self.record_candidate(store, name, record)?,
+            CROSS_CLEAN => self.record_cross_clean(store, &key, record),
             PASS => {
                 if let Ok(pass) = records::read_pass(signer, &key, &record.bytes)
                     && pass.finished_ms.saturating_add(store.keep_ms()) >= now_ms
@@ -85,6 +88,16 @@ impl Graph {
             _ => {}
         }
         Ok(())
+    }
+
+    fn record_cross_clean(&mut self, store: &Store, index: &Digest, raw: Record) {
+        let Some(event) = Event::read(store.signer(), store.generation(), index, &raw.bytes) else {
+            return;
+        };
+        let samples = self.cross_clean.entry(event.weak).or_default();
+        if samples.len() < cross_clean::LIMIT {
+            samples.entry(event.attempt).or_insert(raw);
+        }
     }
 
     fn record_candidate(&mut self, store: &Store, name: &str, mut raw: Record) -> io::Result<()> {
@@ -141,6 +154,12 @@ impl Graph {
             self.keep_pass(&mut keep, &mut paths, store, pass, mode)?;
         }
         self.keep_candidates(&mut keep, &mut paths, store, keep_history, mode)?;
+        for recipe in keep.recipes {
+            mode.checkpoint()?;
+            if let Some(samples) = self.cross_clean.get(&recipe) {
+                keep.entries.extend(samples.values());
+            }
+        }
         Ok(keep.entries)
     }
 
@@ -172,6 +191,7 @@ impl Graph {
             keep.once(coverage);
             keep.entries.push(&pass.raw);
             keep.witnesses.insert((pass_key.weak, pass_key.shape));
+            keep.recipes.insert(pass_key.weak);
         }
         Ok(())
     }
@@ -246,6 +266,7 @@ struct Kept<'a> {
     entries: Vec<&'a Record>,
     named: HashSet<(u32, [u8; 32])>,
     witnesses: HashSet<(Digest, Digest)>,
+    recipes: BTreeSet<Digest>,
 }
 
 impl<'a> Kept<'a> {

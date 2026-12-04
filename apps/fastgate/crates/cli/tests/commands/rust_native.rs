@@ -49,6 +49,7 @@ mod follow_ups;
 mod modules;
 mod pregate;
 mod reuse_review;
+mod worktrees;
 
 fn project() -> Sample {
     configure_project(Sample::new())

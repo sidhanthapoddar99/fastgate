@@ -263,7 +263,9 @@ impl Places {
                     let proof = proof.with_filesystem_paths(launch.workspace, &scratch);
                     if launch.workspace.is_some() {
                         // Native Clippy uses Cargo's default profile and disallows overrides.
-                        proof.with_build_lock_profile(Some("debug"))
+                        proof
+                            .with_build_lock_profile(Some("debug"))
+                            .with_cold_build_mount(launch.cold_mount)
                     } else {
                         proof
                     }

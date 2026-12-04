@@ -1410,6 +1410,16 @@
                       "unmeasured_runs": {"$ref": "#/$defs/count"},
                       "foreground_hits": {"$ref": "#/$defs/count"}
                     }
+                  },
+                  "cross_checkout": {
+                    "description": "Cumulative cross-worktree credits observed by the optional pre-gate listener. Counts are partial because the listener can be off and notices can be dropped. Absence means no credits were observed.",
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": ["hits", "coverage"],
+                    "properties": {
+                      "hits": {"$ref": "#/$defs/count"},
+                      "coverage": {"const": "partial"}
+                    }
                   }
                 }
               }

@@ -1,23 +1,25 @@
-//! The optional service records its CPU and foreground hit yield. A cache hit may send a notice
-//! after credit without opening any file for writing.
+//! The optional service records its CPU and foreground yield, and observes cross-worktree hits.
+//! A hit may send a notice after credit without opening any file for writing.
 
+mod snapshot;
 mod socket;
 
-use fastgate_home::{Area, Home, ProjectId, atomic, regular};
+use fastgate_home::{Home, ProjectId};
 use fastgate_queue::RunId;
 use serde::{Deserialize, Serialize};
+use snapshot::Publisher;
 use std::{
-    collections::BTreeMap,
-    fs, io,
+    io,
+    num::NonZeroU64,
     os::fd::OwnedFd,
-    path::{Path, PathBuf},
+    path::Path,
     time::{Duration, Instant},
 };
 
 const ORIGIN: &str = "pregate-";
+const CROSS_CHECKOUT: &str = "cross-checkout:";
 const FILE: &str = "pregate-insights-v1.json";
-const MAX_PROJECTS: usize = 256;
-const MAX_BYTES: usize = 64 << 10;
+const CROSS_CHECKOUT_FILE: &str = "cross-checkout-insights-v1.json";
 const MAX_PACKET: usize = 2 * fastgate_home::MAX_PROJECT_ID_LEN + 1;
 const PACKETS_PER_TICK: usize = 64;
 const FLUSH_EVERY: Duration = Duration::from_secs(30);
@@ -33,31 +35,23 @@ pub struct Metrics {
     pub foreground_hits: u64,
 }
 
-#[derive(Default, Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct Saved {
-    pub(crate) read_at_ms: u64,
-    pub(crate) projects: BTreeMap<String, Metrics>,
-}
+pub(crate) use snapshot::Saved;
 
 /// The one live receiver for a home. Its socket is unlinked automatically when the service ends.
 pub struct Telemetry {
     socket: OwnedFd,
-    path: PathBuf,
-    saved: Saved,
-    dirty: bool,
+    pregate: Publisher<Metrics>,
+    cross_checkout: Option<Publisher<u64>>,
     last_flush: Option<Instant>,
 }
 
 impl Telemetry {
     pub fn bind(home: &Home) -> io::Result<Self> {
         let socket = socket::listen(home.root())?;
-        let saved = read(home.root())?;
         Ok(Self {
             socket,
-            path: home.path(Area::Queue).join(FILE),
-            saved,
-            dirty: false,
+            pregate: Publisher::open(home, FILE)?,
+            cross_checkout: Publisher::open(home, CROSS_CHECKOUT_FILE).ok(),
             last_flush: None,
         })
     }
@@ -65,7 +59,7 @@ impl Telemetry {
     /// Record any speculative job that started, including an interrupted job. A missing cgroup
     /// measurement is distinct from a measured zero.
     pub fn record_run(&mut self, project: &ProjectId, cpu_usec: Option<u64>) {
-        if let Some(row) = self.row(project) {
+        if let Some(row) = self.pregate.row(project) {
             row.runs = row.runs.saturating_add(1);
             if let Some(cpu) = cpu_usec {
                 row.cpu_usec = row.cpu_usec.saturating_add(cpu);
@@ -94,11 +88,12 @@ impl Telemetry {
     }
 
     fn write(&mut self) -> io::Result<()> {
-        if self.dirty {
-            self.saved.read_at_ms = crate::now_ms();
-            let bytes = serde_json::to_vec(&self.saved)?;
-            let _ = atomic::write(&self.path, &bytes).map_err(|d| io::Error::other(d.cause))?;
-            self.dirty = false;
+        let pregate = self.pregate.write();
+        let cross_checkout = self
+            .cross_checkout
+            .as_mut()
+            .is_some_and(|credits| credits.write().unwrap_or_default());
+        if pregate? || cross_checkout {
             self.last_flush = Some(Instant::now());
         }
         Ok(())
@@ -112,22 +107,25 @@ impl Telemetry {
                 socket::Read::Ignored => continue,
                 socket::Read::Bytes(len) => len,
             };
-            if let Some(project) = decode(&packet[..len])
-                && let Some(row) = self.row(&project)
-            {
-                row.foreground_hits = row.foreground_hits.saturating_add(1);
+            match decode(&packet[..len]) {
+                Some((project, Notice::Pregate)) => {
+                    if let Some(row) = self.pregate.row(&project) {
+                        row.foreground_hits = row.foreground_hits.saturating_add(1);
+                    }
+                }
+                Some((project, Notice::CrossCheckout(count))) => {
+                    if let Some(row) = self
+                        .cross_checkout
+                        .as_mut()
+                        .and_then(|credits| credits.row(&project))
+                    {
+                        *row = row.saturating_add(count.get());
+                    }
+                }
+                None => {}
             }
         }
         Ok(())
-    }
-
-    fn row(&mut self, project: &ProjectId) -> Option<&mut Metrics> {
-        let name = project.as_str();
-        if self.saved.projects.len() == MAX_PROJECTS && !self.saved.projects.contains_key(name) {
-            return None;
-        }
-        self.dirty = true;
-        Some(self.saved.projects.entry(name.to_owned()).or_default())
     }
 }
 
@@ -145,47 +143,44 @@ pub fn notify_hit(home: &Home, project: &ProjectId, producer: &str) {
     }
 }
 
+/// Send this invocation's credits from other worktrees to the optional Insights receiver.
+/// The caller supplies its count after validation. A zero count does no work.
+pub fn notify_cross_checkout(home: &Home, project: &ProjectId, count: usize) {
+    if count != 0 {
+        let packet = format!("{project}\0{CROSS_CHECKOUT}{count}");
+        let _ = socket::send(home.root(), packet.as_bytes());
+    }
+}
+
 fn speculative(producer: &str) -> bool {
     producer.starts_with(ORIGIN) && RunId::new(producer).is_ok() && producer.len() > ORIGIN.len()
 }
 
-fn decode(packet: &[u8]) -> Option<ProjectId> {
-    let (project, producer) = std::str::from_utf8(packet).ok()?.split_once('\0')?;
-    speculative(producer)
-        .then(|| ProjectId::explicit(project).ok())
-        .flatten()
+enum Notice {
+    Pregate,
+    CrossCheckout(NonZeroU64),
 }
 
-pub(crate) fn read(home: &Path) -> io::Result<Saved> {
-    let dir = Area::Queue.path(home);
-    match fs::symlink_metadata(&dir) {
-        Ok(meta) if meta.is_dir() => {}
-        Ok(_) => {
-            return Err(io::Error::other(
-                "the pregate insights folder is not a directory",
-            ));
+fn decode(packet: &[u8]) -> Option<(ProjectId, Notice)> {
+    let (project, payload) = std::str::from_utf8(packet).ok()?.split_once('\0')?;
+    let notice = if speculative(payload) {
+        Notice::Pregate
+    } else {
+        let count = payload.strip_prefix(CROSS_CHECKOUT)?;
+        if !count.bytes().all(|byte| byte.is_ascii_digit()) {
+            return None;
         }
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Saved::default()),
-        Err(error) => return Err(error),
-    }
-    let bytes = regular::read(&dir.join(FILE), MAX_BYTES).map_err(|_| {
-        io::Error::other("the pregate insights snapshot is not a bounded regular file")
-    })?;
-    let Some(bytes) = bytes else {
-        return Ok(Saved::default());
+        Notice::CrossCheckout(count.parse().ok()?)
     };
-    let saved: Saved = serde_json::from_slice(&bytes)?;
-    if saved.projects.len() > MAX_PROJECTS
-        || saved
-            .projects
-            .keys()
-            .any(|project| ProjectId::explicit(project).is_err())
-    {
-        return Err(io::Error::other(
-            "the pregate insights snapshot has invalid projects",
-        ));
-    }
-    Ok(saved)
+    Some((ProjectId::explicit(project).ok()?, notice))
+}
+
+pub(crate) fn read(home: &Path) -> io::Result<Saved<Metrics>> {
+    snapshot::read(home, FILE)
+}
+
+pub(crate) fn read_cross_checkout(home: &Path) -> io::Result<Saved<u64>> {
+    snapshot::read(home, CROSS_CHECKOUT_FILE)
 }
 
 #[cfg(test)]

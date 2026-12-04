@@ -3,13 +3,15 @@
 use super::super::fifo::{self, FifoProof};
 use fastgate_home::{Home, ProjectId};
 use fastgate_lint::{Ctx, Log, Tool, Unit, UnitRecord, run::clippy_target_dir};
+use fastgate_observe::CargoMountView;
 use fastgate_run::process::redact::Redactor;
 use fastgate_tree::{Label, Recipe, Root};
 use fastgate_walk::{CargoScratch, Certified, Refusal, Roots, Walked};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
-use std::{collections::BTreeMap, path::Path};
 
 #[derive(Serialize)]
 pub(super) struct Record<'a> {
@@ -124,26 +126,36 @@ pub(super) fn walk(
     captured: UnitRecord,
     roots: &Roots,
     threads: usize,
+    portable_cargo: bool,
 ) -> Result<Result<Walked, Refusal>, String> {
     let mut logs = Vec::new();
     for (part, record) in [("version probe", captured.probe), ("check", captured.check)] {
         match record.log {
-            Log::Recorded(log) => logs.push(*log),
+            Log::Recorded(log) => logs.push(if portable_cargo {
+                *log
+            } else {
+                log.with_cold_cargo_mount(None)
+            }),
             other => return Err(format!("{part}: {}", other.note())),
         }
     }
+    // A reused Cargo file needs separate evidence of its producing inputs. Only outputs
+    // proved to have been created by this run can be dropped from a cold Clippy proof.
     let artifacts = BTreeMap::new();
     let cargo = roots.has_artifacts().then_some(CargoScratch {
         workspace: roots.checkout(),
         artifacts: &artifacts,
     });
-    Ok(fastgate_walk::walk_native(
-        &logs,
-        roots,
-        Certified::default(),
-        cargo,
-        threads,
-    ))
+    Ok(
+        fastgate_walk::walk_native(&logs, roots, Certified::default(), cargo, threads).map(
+            |mut walked| {
+                if portable_cargo && !walked.cold_cargo_root() {
+                    walked.require_checkout();
+                }
+                walked
+            },
+        ),
+    )
 }
 
 pub(in crate::commands::native_check) fn roots(checkout: &Path) -> Result<Roots, Refusal> {
@@ -166,19 +178,72 @@ pub(in crate::commands::native_check) fn cargo_roots(
     if unit.tool != Tool::Clippy {
         return Ok(roots.clone());
     }
+    place_cargo(
+        roots,
+        &clippy_target_dir(home, project, &unit.cwd(roots.checkout())),
+    )
+}
+
+/// A proven vacancy can validate a cold pass whose shape asks nothing under the artifact root.
+pub(in crate::commands::native_check) fn cargo_lookup_roots(
+    roots: &Roots,
+    home: &Home,
+    project: &ProjectId,
+    unit: &Unit,
+    portable: bool,
+) -> Result<(Roots, Option<CargoCut>), Refusal> {
+    if unit.tool != Tool::Clippy {
+        return Ok((roots.clone(), None));
+    }
     let target = clippy_target_dir(home, project, &unit.cwd(roots.checkout()));
-    let class = cargo_class(&target);
-    if roots.place(&class) == Some(target.as_path()) {
+    let cut = portable.then(|| CargoCut::read(&target)).transpose()?;
+    let roots = if cut.as_ref().is_some_and(|cut| cut.view.is_vacant()) {
+        roots.clone()
+    } else {
+        place_cargo(roots, &target)?
+    };
+    Ok((roots, cut))
+}
+
+pub(in crate::commands::native_check) struct CargoCut {
+    target: PathBuf,
+    view: CargoMountView,
+}
+
+impl CargoCut {
+    fn read(target: &Path) -> Result<Self, Refusal> {
+        let view = CargoMountView::read(target).map_err(|why| Refusal::Root {
+            path: target.to_owned(),
+            why: format!("the cold Cargo recipient could not be verified: {why}"),
+        })?;
+        Ok(Self {
+            target: target.to_owned(),
+            view,
+        })
+    }
+
+    pub(in crate::commands::native_check) fn recheck(&self) -> Result<(), Refusal> {
+        if Self::read(&self.target)?.view != self.view {
+            return Err(Refusal::Moved {
+                path: self.target.clone(),
+            });
+        }
+        Ok(())
+    }
+}
+
+fn place_cargo(roots: &Roots, target: &Path) -> Result<Roots, Refusal> {
+    let class = cargo_class(target);
+    if roots.place(&class) == Some(target) {
         return Ok(roots.clone());
     }
     let Root::Artifact(name) = class else {
         unreachable!("a Cargo build directory is an artifact root");
     };
-    roots.clone().with_artifacts(name.as_str(), &target)
+    roots.clone().with_artifacts(name.as_str(), target)
 }
 
-/// Cargo keeps one build directory per working directory. Its existing directory name also
-/// distinguishes these artifact namespaces when a batch credits multiple Cargo workspaces.
+/// Distinguishes checkout-local artifact namespaces in mixed Cargo batches.
 pub(in crate::commands::native_check) fn cargo_class(target: &Path) -> Root {
     let name = target
         .file_name()

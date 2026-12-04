@@ -90,6 +90,9 @@ case "$1" in
     test "${RUSTC_WRAPPER+x}:$RUSTC_WRAPPER" = x:
     test -n "$CARGO_TARGET_DIR"
     test "$CARGO_TARGET_DIR" != "$PWD/target"
+    if [ "${FG_FIXTURE_READ_PRIOR_ARTIFACT:-}" = 1 ]; then
+      cat -- "$CARGO_TARGET_DIR/previous.rmeta" >/dev/null
+    fi
     case " $* " in *' -j '*) ;; *) exit 2 ;; esac
     case " $* " in *' -- '*) exit 2 ;; esac
     if grep -q 'bad-type' src/lib.rs ||

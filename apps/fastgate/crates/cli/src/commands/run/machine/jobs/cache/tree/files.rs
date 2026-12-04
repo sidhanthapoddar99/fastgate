@@ -2,6 +2,7 @@
 
 use super::{Credit, Hit, Pending, Plan, Source, TreeHit, recipe, sample_key, validate_entries};
 use crate::commands::run::per_file::{Assignment, inventory};
+use crate::commands::worktree_cache::Recipe as Hedge;
 use fastgate_config::{Loaded, RunKind};
 use fastgate_tree::{Digest, Lane};
 
@@ -23,8 +24,14 @@ fn choose(source: &Source<'_, '_>, target: &str) -> Result<Plan, String> {
     let mut why = None;
     for (index, answer) in answers(source, target, &files)?.into_iter().enumerate() {
         match answer {
-            Ok(credit) if sample_key(source, weak(&credit)?)? => rerun.push(index),
-            Ok(credit) => hit.push((index, credit)),
+            Ok(credit) => {
+                let recipe = hedge(&credit)?;
+                if sample_key(source, recipe)? {
+                    rerun.push((index, recipe.sampled()));
+                } else {
+                    hit.push((index, credit));
+                }
+            }
             Err(reason) => {
                 why.get_or_insert(reason);
             }
@@ -94,11 +101,17 @@ pub(super) fn prepare(
         .collect()
 }
 
+pub(super) struct Rechecked {
+    pub snapshot: [u8; 32],
+    pub origins: Vec<String>,
+    pub cross_checkout_credits: usize,
+}
+
 pub(super) fn snapshot_for(
     source: &Source<'_, '_>,
     target: &str,
     files: &[String],
-) -> Result<([u8; 32], Vec<String>), String> {
+) -> Result<Rechecked, String> {
     let answers = answers(source, target, files)?
         .into_iter()
         .collect::<Result<Vec<_>, _>>()?;
@@ -107,7 +120,11 @@ pub(super) fn snapshot_for(
         .flat_map(Credit::speculative_origins)
         .map(str::to_owned)
         .collect();
-    Ok((snapshot(answers.iter())?, origins))
+    Ok(Rechecked {
+        snapshot: snapshot(answers.iter())?,
+        origins,
+        cross_checkout_credits: answers.iter().map(Credit::cross_checkout_credits).sum(),
+    })
 }
 
 fn snapshot<'a>(credits: impl IntoIterator<Item = &'a Credit>) -> Result<[u8; 32], String> {
@@ -123,12 +140,12 @@ fn snapshot<'a>(credits: impl IntoIterator<Item = &'a Credit>) -> Result<[u8; 32
     Ok(Digest::of(&bytes).0)
 }
 
-fn weak(credit: &Credit) -> Result<Digest, String> {
+fn hedge(credit: &Credit) -> Result<Hedge, String> {
     let tree = credit.tree.as_ref().ok_or("a file pass has no recipe")?;
-    let [key] = tree.keys.as_slice() else {
+    let [recipe] = tree.recipes.as_slice() else {
         return Err("a file pass has no exact recipe".into());
     };
-    Ok(*key)
+    Ok(*recipe)
 }
 
 pub(super) fn group(credits: Vec<Credit>) -> Result<Credit, String> {
@@ -149,7 +166,7 @@ pub(super) fn group(credits: Vec<Credit>) -> Result<Credit, String> {
             return Err("a file pass has the wrong case count".into());
         }
         let next: TreeHit = credit.tree.ok_or("a file pass has no tree recipe")?;
-        tree.keys.extend(next.keys);
+        tree.recipes.extend(next.recipes);
         tree.speculative.extend(next.speculative);
         // Each hit measures elapsed time from the same batch start.
         tree.validate = tree.validate.max(next.validate);
@@ -168,7 +185,7 @@ pub(super) fn group(credits: Vec<Credit>) -> Result<Credit, String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Credit, Digest, TreeHit, group};
+    use super::{Credit, Digest, Hedge, TreeHit, group};
     use fastgate_cache::ordinary::PassCounts;
     use fastgate_tree::Lane;
     use std::{num::NonZeroUsize, time::Duration};
@@ -190,7 +207,15 @@ mod tests {
                 } else {
                     Lane::StrictRaw
                 },
-                keys: vec![Digest::of(&[millis])],
+                recipes: vec![Hedge {
+                    weak: Digest::of(&[millis]),
+                    cross_key: None,
+                    elevated: false,
+                    strong: Digest::of(&[millis]),
+                    producer: None,
+                    counts: (1, 0),
+                    generation: 0,
+                }],
                 strong: None,
                 speculative: Vec::new(),
             }),

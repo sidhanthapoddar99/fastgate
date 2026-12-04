@@ -2,7 +2,7 @@
 
 use super::live::{Failure, Observation};
 use super::plan::{Candidate, Plan};
-use super::{Hit, Lookup, Miss, Unit};
+use super::{Hit, Lookup, Miss, ProducerCheckout, Unit};
 use crate::checkout_facts;
 use crate::seal::{SealState, SealedView};
 use fastgate_passes::{Checkout, Found, MarkCut, Segments, Store};
@@ -16,6 +16,7 @@ pub(super) struct Validation<'a> {
     pub seal: &'a SealState,
     pub plan: &'a Plan,
     pub inputs: &'a [Result<Observation, Failure>],
+    pub checkout_digest: Digest,
 }
 
 pub(super) enum Pending {
@@ -176,7 +177,19 @@ impl Validation<'_> {
             Ok(lane) => lane,
             Err(why) => return Ok(Err(fold_failure(why))),
         };
+        let producer_checkout =
+            ProducerCheckout::classify(hit.record.producer_checkout, self.checkout_digest);
+        let needs_cross_hedge = match producer_checkout {
+            ProducerCheckout::Same => false,
+            ProducerCheckout::Other => {
+                self.segments.cross_clean_count(&weak).unwrap_or_default() < 100
+            }
+            ProducerCheckout::Unknown => true,
+        };
         Ok(Ok(Box::new(Hit {
+            producer_checkout,
+            needs_cross_hedge,
+            generation: self.store.generation(),
             lane,
             record: hit.record,
             coverage,

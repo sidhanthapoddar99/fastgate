@@ -1,6 +1,6 @@
 //! One question log from the logs of a unit's children, which run one after another.
 
-use fastgate_observe::{Question, QuestionLog};
+use fastgate_observe::{ColdCargoMount, Question, QuestionLog};
 use std::collections::BTreeSet;
 
 /// Joins the complete logs of children that ran in this order into one log. Each child's orders
@@ -35,6 +35,7 @@ pub(super) fn logs(logs: impl IntoIterator<Item = QuestionLog>) -> Result<Questi
             )
             .with_verified_cargo_calls(joined.cargo_calls)
             .with_cargo_home(cargo_home)
+            .with_cold_cargo_mount(joined.cold_mount)
             .with_no_controlling_terminal(!joined.terminal_unverified),
     )
 }
@@ -46,6 +47,7 @@ struct Joined {
     projected_openings: Vec<Question>,
     go_startup_probes: Vec<(u64, u64)>,
     cargo_calls: Vec<(u64, u32)>,
+    cold_mount: Option<ColdCargoMount>,
     groups: usize,
     launches: Vec<[u8; 32]>,
     launch_unverified: bool,
@@ -75,6 +77,13 @@ impl Joined {
         }
         self.pids.extend(pids);
         let overflow = || "a unit's joined log has more calls than it can number".to_owned();
+        if let Some(mut proof) = log.cold_cargo_mount().cloned() {
+            if self.cold_mount.is_some() {
+                return Err("separate Cargo launches claimed the same cold mount".into());
+            }
+            proof.shift_orders(self.offset).ok_or_else(overflow)?;
+            self.cold_mount = Some(proof);
+        }
         let mut next = self.offset;
         for (from, to) in [
             (log.questions(), &mut self.questions),

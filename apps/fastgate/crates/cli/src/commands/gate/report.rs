@@ -412,6 +412,7 @@ impl Report {
             document["base"] = json!(self.base);
             document["root"] = json!(self.root);
             document["lease"] = json!(self.lease);
+            document["cross_checkout_credits"] = json!(self.cross_checkout_credits());
             document["rungs"] = json!(rungs);
             if let Some(suggestions) = self
                 .insights
@@ -437,6 +438,10 @@ impl Report {
             );
             text.push_str(&rung.text);
         }
+        let cross_checkout_credits = self.cross_checkout_credits();
+        if cross_checkout_credits != 0 {
+            let _ = writeln!(text, "{cross_checkout_credits} verified passes from other worktrees");
+        }
         let verdict = match exit {
             0 => "passed",
             1 => "failed",
@@ -455,6 +460,14 @@ impl Report {
             .filter_map(|diag| diag["rendered"].as_str())
             .collect();
         printed(exit, text, errors)
+    }
+
+    fn cross_checkout_credits(&self) -> u64 {
+        self.rungs.iter().filter_map(|row| row.details.as_ref())
+            .filter_map(|details| details["cache"].as_array())
+            .flatten()
+            .filter_map(|note| note["cross_checkout_credits"].as_u64())
+            .sum()
     }
 }
 

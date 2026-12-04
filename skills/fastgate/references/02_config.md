@@ -71,6 +71,7 @@ Keys every test target can take:
 | `needs` | steps that run before this target, once per run |
 | `env` | variables set for every child of the target |
 | `cache-inputs` | `"declared"`: a promise that the rules name every checkout input. See `04_cache.md` |
+| `path-independent` | `true` lets recorded command passes and eligible cold Clippy passes share across worktrees. It promises that path spelling and the metadata omitted by the portable key cannot affect the verdict. Default `false`. See `04_cache.md`. |
 
 `fastgate check` refuses a key the target's runner does not read (FG6002).
 

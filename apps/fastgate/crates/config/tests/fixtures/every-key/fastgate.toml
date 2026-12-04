@@ -50,6 +50,7 @@ cwd = "."
 rung = "test"
 runner = "command"
 cache-inputs = "declared"
+path-independent = true
 command = ["./ctl", "test", "platform-api"]
 selection = "default"
 tier = "heavy"

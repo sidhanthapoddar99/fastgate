@@ -11,7 +11,7 @@ mod pseudo;
 mod stable_directory;
 
 use fastgate_passes::Miss as StoreMiss;
-use fastgate_reuse::{Lookup, Miss};
+use fastgate_reuse::{Lookup, Miss, ProducerCheckout};
 use fastgate_tree::{Ask, Facts, Lane};
 use fixture::{Fixture, Tree, portable, shape, snapshot, unit};
 
@@ -82,6 +82,10 @@ fn a_portable_pass_crosses_checkouts_while_raw_proof_is_unavailable() {
         claim(&validation.units[0]).lane,
         Lane::Operational(_)
     ));
+    assert_eq!(
+        claim(&validation.units[0]).producer_checkout,
+        ProducerCheckout::Unknown
+    );
     assert!(matches!(validation.units[1], Lookup::Miss(_)));
     assert!(matches!(fixture.validate(units).units[1], Lookup::Miss(_)));
 }

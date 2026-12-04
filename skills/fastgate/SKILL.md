@@ -106,6 +106,7 @@ Decide these yourself, then name each one in your reply to the user:
 
 - a budget above the default, or a target in the heavy tier, because a slow case fails on purpose;
 - `cache-inputs = "declared"` on a target, because it promises that the rules name every input;
+- `path-independent = true` on a target, because it promises that moving the checkout or scratch path cannot affect the verdict when the recorded inputs match;
 - an explicit `[project] id`, because it decides which checkouts share passes;
 - `selection = "opt-in"` on a target, because the target then never runs on a change.
 

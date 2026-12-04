@@ -84,6 +84,10 @@ pub(crate) fn attempt_id(time_ms: u64, random: &[u8; 16]) -> String {
     format!("{time_ms:0TIME_DIGITS$}-{}", hex(random))
 }
 
+pub(crate) fn is_attempt_id(id: &str) -> bool {
+    timed(id, "").is_some()
+}
+
 pub(crate) fn begin_name(id: &str) -> String {
     format!("{id}{BEGIN_SUFFIX}")
 }

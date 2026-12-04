@@ -2,7 +2,9 @@
 //! names, so every segment is self-contained: nothing in it refers to another file, no reference
 //! can dangle, and a merge can never take a node from under a concurrent publisher.
 
+use super::cross_clean::{self, Event};
 use super::records::{self, CANDIDATE, COVERAGE, NODE, PASS};
+use crate::Attempt;
 use crate::error::not_stored;
 use crate::key::{Signer, strong_key};
 use fastgate_tree::{Coverage, Digest, PassRecord, Shape};
@@ -20,6 +22,7 @@ pub struct Batch {
     coverage: Vec<(Digest, Vec<u8>)>,
     candidates: BTreeMap<Digest, Vec<Digest>>,
     passes: Vec<PassRecord>,
+    cross_clean: Vec<Event>,
 }
 
 /// One record as the segment writer takes it.
@@ -81,6 +84,37 @@ impl Batch {
         Ok(())
     }
 
+    /// Stages a clean hedge with the matching pass already in this publication.
+    pub fn cross_clean(
+        &mut self,
+        attempt: &Attempt<'_>,
+        key: &Digest,
+    ) -> fastgate_diag::Result<()> {
+        let weak = *attempt.weak();
+        if !self
+            .passes
+            .iter()
+            .any(|pass| pass.weak == weak && pass.key == *key)
+        {
+            return Err(not_stored("a clean hedge needs its matching pass"));
+        }
+        let mut events = self.cross_clean.iter().filter(|event| event.weak == weak);
+        if events.clone().count() < cross_clean::LIMIT
+            && !events.any(|event| event.attempt == attempt.id())
+        {
+            self.cross_clean.push(Event {
+                weak,
+                pass: *key,
+                attempt: attempt.id().to_owned(),
+            });
+        }
+        Ok(())
+    }
+
+    pub(super) fn clean_events(&self) -> &[Event] {
+        &self.cross_clean
+    }
+
     pub fn is_empty(&self) -> bool {
         self.nodes.is_empty() && self.passes.is_empty()
     }
@@ -92,7 +126,11 @@ impl Batch {
 
     /// Every record in writing order, signing those that carry a code. Every pass's key must be
     /// the home key's code of its recipe and answers, or nothing is written.
-    pub(crate) fn entries(&self, signer: &dyn Signer) -> fastgate_diag::Result<Vec<Entry>> {
+    pub(crate) fn entries(
+        &self,
+        signer: &dyn Signer,
+        generation: u64,
+    ) -> fastgate_diag::Result<Vec<Entry>> {
         for pass in &self.passes {
             if strong_key(signer, &pass.pass_digest()) != pass.key {
                 return Err(not_stored(
@@ -131,6 +169,11 @@ impl Batch {
                 bytes,
             });
         }
+        entries.extend(
+            self.cross_clean
+                .iter()
+                .map(|event| event.encode(signer, generation)),
+        );
         Ok(entries)
     }
 }

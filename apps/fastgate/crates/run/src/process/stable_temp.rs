@@ -40,9 +40,17 @@ impl StableTemp {
 
     /// Validates an existing private path without creating anything.
     pub fn existing(home: &Path, checkout: &Path, target: &str) -> io::Result<Self> {
-        let claim = Self::open(home, checkout, target, false)?;
+        Self::lookup(home, checkout, target)?.ok_or_else(|| Errno::NOENT.into())
+    }
+
+    /// Checks an empty directory under a claim, or proves the private path has not been made.
+    /// A portable pass may treat the latter as the empty scratch that a fresh launch would get.
+    pub fn lookup(home: &Path, checkout: &Path, target: &str) -> io::Result<Option<Self>> {
+        let Some(claim) = Self::open_if_present(home, checkout, target, false)? else {
+            return Ok(None);
+        };
         claim.check_empty()?;
-        Ok(claim)
+        Ok(Some(claim))
     }
 
     /// The stable path bound into the recipe and used by the recorded child.
@@ -97,7 +105,8 @@ impl StableTemp {
     }
 
     fn checked_directory(&self) -> io::Result<OwnedFd> {
-        let (directory, identities) = open_path(&self.home, &self.path, false)?;
+        let (directory, identities) =
+            open_path(&self.home, &self.path, false)?.ok_or(Errno::NOENT)?;
         if identities != self.named {
             return Err(Errno::STALE.into());
         }
@@ -105,16 +114,27 @@ impl StableTemp {
     }
 
     fn open(home: &Path, checkout: &Path, target: &str, create: bool) -> io::Result<Self> {
+        Self::open_if_present(home, checkout, target, create)?.ok_or_else(|| Errno::NOENT.into())
+    }
+
+    fn open_if_present(
+        home: &Path,
+        checkout: &Path,
+        target: &str,
+        create: bool,
+    ) -> io::Result<Option<Self>> {
         let path = Self::path_for(home, checkout, target)?;
-        let (directory, named) = open_path(home, &path, create)?;
+        let Some((directory, named)) = open_path(home, &path, create)? else {
+            return Ok(None);
+        };
         // The lock lives on the directory itself and needs no extra name in the scratch tree.
         fs::flock(&directory, FlockOperation::NonBlockingLockExclusive)?;
-        Ok(Self {
+        Ok(Some(Self {
             home: home.to_owned(),
             path,
             named,
             lock: directory,
-        })
+        }))
     }
 }
 
@@ -130,7 +150,11 @@ fn hash_name(domain: &[u8], value: &[u8]) -> String {
     name
 }
 
-fn open_path(home: &Path, path: &Path, create: bool) -> io::Result<(OwnedFd, [Identity; 4])> {
+fn open_path(
+    home: &Path,
+    path: &Path,
+    create: bool,
+) -> io::Result<Option<(OwnedFd, [Identity; 4])>> {
     let mut directory = open_home(home)?;
     let mut identities = [(0, 0); 4];
     identities[0] = private_identity(&directory)?;
@@ -142,10 +166,22 @@ fn open_path(home: &Path, path: &Path, create: bool) -> io::Result<(OwnedFd, [Id
                 Err(error) => return Err(error.into()),
             }
         }
-        directory = fs::openat2(&directory, name, DIRECTORY, Mode::empty(), SUBDIR)?;
+        directory = match fs::openat2(&directory, name, DIRECTORY, Mode::empty(), SUBDIR) {
+            Ok(child) => child,
+            Err(Errno::NOENT) if !create => {
+                fs::accessat(
+                    &directory,
+                    ".",
+                    fs::Access::WRITE_OK | fs::Access::EXEC_OK,
+                    fs::AtFlags::EACCESS,
+                )?;
+                return Ok(None);
+            }
+            Err(why) => return Err(why.into()),
+        };
         *identity = private_identity(&directory)?;
     }
-    Ok((directory, identities))
+    Ok(Some((directory, identities)))
 }
 
 fn open_home(home: &Path) -> io::Result<OwnedFd> {

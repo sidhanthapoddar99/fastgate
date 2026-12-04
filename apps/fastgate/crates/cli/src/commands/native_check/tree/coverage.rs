@@ -117,6 +117,7 @@ mod tests {
             started_ms: 1,
             finished_ms: 2,
             version: Some("1.95.0".into()),
+            producer_checkout: None,
         };
         let result = from_pass(
             &record,

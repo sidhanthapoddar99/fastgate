@@ -18,24 +18,24 @@ use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-pub(super) fn facts(tool: Tool, checkout: &Checkout) -> fastgate_tree::Result<Facts> {
-    let mut facts = Facts::new();
-    if tool == Tool::Clippy {
-        // Cargo keeps builds by checkout. Until the walk can prove the consumed artifacts'
-        // inputs, a candidate must not validate another checkout's build files.
-        facts.insert("native.clippy-build-owner", &checkout.identity())?;
-    }
-    Ok(facts)
-}
-
 pub(super) struct Prepared {
     pub weak: Digest,
     pub launch: Vec<PathBuf>,
     pub operands: Vec<String>,
     launch_facts: [u8; 32],
+    local_cargo: bool,
+    pub(super) portable_cargo: bool,
 }
 
 impl Prepared {
+    pub(super) fn facts(&self, checkout: &Checkout) -> fastgate_tree::Result<Facts> {
+        let mut facts = Facts::new();
+        if self.local_cargo {
+            facts.insert("native.clippy-build-owner", &checkout.identity())?;
+        }
+        Ok(facts)
+    }
+
     /// PATH selection can precede the trace. Every retired child must have started with the
     /// program the recipe chose, including a Rustfmt unit's optional Cargo metadata child.
     pub(super) fn verify_launches(&self, record: &UnitRecord) -> Result<(), String> {
@@ -129,6 +129,8 @@ fn weak_with(
         launch: commands.launches,
         operands: commands.operands,
         launch_facts,
+        local_cargo: job.unit.tool == Tool::Clippy && !subjects.portable_cargo,
+        portable_cargo: subjects.portable_cargo,
     })
 }
 
@@ -161,6 +163,11 @@ fn identity(subjects: &Subjects<'_>, job: &Job<'_>) -> Result<Recipe, String> {
         ("grant-class", bytes("native check, empty stdin pipe")),
     ] {
         recipe.set(field, value).map_err(error)?;
+    }
+    if subjects.portable_cargo {
+        recipe
+            .set("artifact-scope", bytes("portable cold build"))
+            .map_err(error)?;
     }
     Ok(recipe)
 }
@@ -221,6 +228,7 @@ fn ambient_facts(recipe: &mut Recipe, launch_facts: [u8; 32]) -> Result<(), Stri
 struct Subjects<'a> {
     rungs: BTreeSet<Rung>,
     targets: Vec<&'a str>,
+    portable_cargo: bool,
 }
 
 impl<'a> Subjects<'a> {
@@ -234,6 +242,7 @@ impl<'a> Subjects<'a> {
         let mut subjects = Self {
             rungs: BTreeSet::from([selected.rung]),
             targets: vec![&unit.name],
+            portable_cargo: false,
         };
         if unit.tool == Tool::Clippy {
             for (name, candidate) in &loaded.config.checks {
@@ -247,6 +256,10 @@ impl<'a> Subjects<'a> {
                 }
             }
             subjects.targets.sort_unstable();
+            subjects.portable_cargo = subjects
+                .targets
+                .iter()
+                .all(|target| loaded.target_path_independent(target));
         }
         Ok(subjects)
     }
