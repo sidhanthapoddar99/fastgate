@@ -4,7 +4,6 @@ mod fail_fast;
 mod fixtures;
 mod go;
 mod junit;
-mod nextest;
 mod per_file;
 mod retry_reporters;
 mod runner_start;

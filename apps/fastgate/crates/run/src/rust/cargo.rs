@@ -1,7 +1,6 @@
 //! Cargo supplies build completion, compiled harnesses, package roots and runtime paths.
 
 use super::{DocPackage, incomplete, remaining};
-use crate::cargo_test::selection::{tree_command, tree_matches};
 use crate::case::rust_binary_id;
 use crate::contract::RunCtx;
 use crate::process::{Captured, Retire};
@@ -581,4 +580,26 @@ fn log_lines(ctx: &RunCtx<'_>, bytes: &[u8]) {
 
 fn words(args: &[&str]) -> Vec<String> {
     args.iter().map(|arg| (*arg).to_owned()).collect()
+}
+
+fn tree_command(build: &RustBuild) -> Vec<String> {
+    let mut argv = words(&[
+        "cargo",
+        "tree",
+        "--depth",
+        "0",
+        "--prefix",
+        "none",
+        "--no-dedupe",
+        "--color",
+        "never",
+    ]);
+    argv.extend(crate::cargo_selection_args(build));
+    argv
+}
+
+fn tree_matches(line: &str, name: &str, version: &str, manifest: &Path) -> bool {
+    manifest
+        .parent()
+        .is_some_and(|dir| line == format!("{name} v{version} ({})", dir.display()))
 }

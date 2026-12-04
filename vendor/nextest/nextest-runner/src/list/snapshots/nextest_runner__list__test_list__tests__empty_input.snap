@@ -1,5 +1,0 @@
----
-source: nextest-runner/src/list/test_list.rs
-expression: results
----
-[]

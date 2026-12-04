@@ -61,12 +61,10 @@ fn workload(work: &Work<'_>, name: &str) -> Option<String> {
             return digest(work, &("command-width-v1", name, width, junit, overrides));
         }
         RunKind::Command { junit: false, .. } => name,
-        RunKind::Rust(_) | RunKind::Nextest(_) | RunKind::CargoTest(_) | RunKind::Go(_) => {
-            match work.filter {
-                Some(fastgate_run::contract::Filter::Case(case)) => &case.0,
-                _ => return None,
-            }
-        }
+        RunKind::Rust(_) | RunKind::CargoTest(_) | RunKind::Go(_) => match work.filter {
+            Some(fastgate_run::contract::Filter::Case(case)) => &case.0,
+            _ => return None,
+        },
         _ => return None,
     };
     digest(work, &[case])
@@ -692,7 +690,6 @@ fn leaf_width(run: &fastgate_config::Run) -> u32 {
         RunKind::PerFile(test) => test.threads,
         RunKind::Rust(test) => test.threads,
         RunKind::CargoTest(test) => test.threads,
-        RunKind::Nextest(test) => test.threads,
         RunKind::Go(test) => test.threads,
         RunKind::Parts(_) => unreachable!("a part is a leaf"),
     };

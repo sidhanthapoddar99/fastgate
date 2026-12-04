@@ -185,7 +185,6 @@ pub(super) fn rust_build(kind: &RunKind) -> Option<&RustBuild> {
     match kind {
         RunKind::Rust(test) => Some(&test.build),
         RunKind::CargoTest(test) => Some(&test.build),
-        RunKind::Nextest(test) => Some(&test.build),
         RunKind::Command { .. } | RunKind::PerFile(_) | RunKind::Go(_) | RunKind::Parts(_) => None,
     }
 }

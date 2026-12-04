@@ -22,7 +22,7 @@ pub use build::checks::Check;
 pub use build::graph::{JobId, RunGraph};
 pub use build::resolve::{Config, Log};
 pub use build::runs::{
-    CargoTest, CargoTestScope, DEFAULT_TIMEOUT, GoTest, Nextest, PerFile, Run, RunKind, RustBuild,
+    CargoTest, CargoTestScope, DEFAULT_TIMEOUT, GoTest, PerFile, Run, RunKind, RustBuild,
     RustScope, RustTargets, RustTest, Step, StepPath,
 };
 pub use keys::database;

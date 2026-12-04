@@ -1,10 +1,7 @@
-//! Prepare both nextest engines' dispatch priorities from one history read per target.
+//! Prepare dispatch priorities from one history read per target.
 
 use fastgate_home::{CaseKeys, Home, ProjectId};
-use fastgate_run::{
-    CaseId,
-    contract::{CasePriorities, CasePriority},
-};
+use fastgate_run::{CaseId, contract::CasePriority};
 use fastgate_timings::CaseHistory;
 use std::collections::BTreeMap;
 use std::time::Duration;
@@ -14,7 +11,7 @@ pub fn priorities(
     project: &ProjectId,
     targets: &[String],
     keys: Option<&CaseKeys>,
-) -> fastgate_diag::Result<BTreeMap<String, CasePriorities>> {
+) -> fastgate_diag::Result<BTreeMap<String, Vec<CasePriority>>> {
     let mut out = BTreeMap::new();
     let Some((reader, keys)) = fastgate_timings::open_reader(home)?.zip(keys) else {
         return Ok(out);
@@ -31,9 +28,8 @@ pub fn priorities(
     Ok(out)
 }
 
-fn order(cases: Vec<CaseHistory>) -> CasePriorities {
-    let external = external(&cases);
-    let bundled = cases
+fn order(cases: Vec<CaseHistory>) -> Vec<CasePriority> {
+    cases
         .into_iter()
         .map(|case| CasePriority {
             case: CaseId(case.case_id),
@@ -42,24 +38,5 @@ fn order(cases: Vec<CaseHistory>) -> CasePriorities {
                 .passing
                 .map(|times| Duration::from_secs_f64(times.p95_ms / 1000.0)),
         })
-        .collect();
-    CasePriorities { external, bundled }
-}
-
-fn external(cases: &[CaseHistory]) -> Vec<(CaseId, i32)> {
-    let mut timed: Vec<_> = cases
-        .iter()
-        .filter_map(|case| Some((&case.case_id, case.passing?)))
-        .collect();
-    // The old external route breaks p95 ties by the last passing time and then key.
-    timed.sort_by(|(_, a), (_, b)| {
-        b.p95_ms
-            .total_cmp(&a.p95_ms)
-            .then_with(|| b.last_ms.total_cmp(&a.last_ms))
-    });
-    timed
-        .into_iter()
-        .zip((1..=100).rev())
-        .map(|((id, _), priority)| (CaseId(id.clone()), priority))
         .collect()
 }

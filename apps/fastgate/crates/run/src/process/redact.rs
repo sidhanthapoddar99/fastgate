@@ -4,6 +4,15 @@
 pub use fastgate_config::secret::{MASK, is_secret_name};
 use fastgate_config::secret::{mask_values, url_passwords};
 
+fn regex_escape(text: &str) -> String {
+    text.chars()
+        .flat_map(|c| {
+            let meta = "\\.+*?()|[]{}^$/".contains(c);
+            meta.then_some('\\').into_iter().chain([c])
+        })
+        .collect()
+}
+
 /// The secret values and literal encodings to hide, longest first.
 #[derive(Debug, Clone, Default)]
 pub struct Redactor {
@@ -41,7 +50,7 @@ impl Redactor {
                     .replace('>', "&gt;")
                     .replace('"', "&quot;")
                     .replace('\'', "&apos;"),
-                crate::nextest::args::regex_escape(&value),
+                regex_escape(&value),
                 value,
             ]);
         }

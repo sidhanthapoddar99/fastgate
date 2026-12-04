@@ -263,12 +263,12 @@ fn rust_runner_precedence_is_shared_with_config_show() {
 
     std::fs::write(
         dir.path().join("fastgate.toml"),
-        format!("[defaults]\nrust-runner = 'nextest'\n{target}"),
+        format!("[defaults]\nrust-runner = 'fastgate'\n{target}"),
     )
     .unwrap();
     let (kind, row) = read();
-    assert!(matches!(kind, RunKind::Nextest(_)));
-    assert_eq!(row.value, "nextest");
+    assert!(matches!(kind, RunKind::Rust(_)));
+    assert_eq!(row.value, "fastgate");
     assert_eq!(row.source.file(), Some(Path::new("fastgate.toml")));
     assert_eq!(row.overrides[0].value, "cargo-test");
     assert_eq!(row.overrides[0].source.file(), Some(global.as_path()));

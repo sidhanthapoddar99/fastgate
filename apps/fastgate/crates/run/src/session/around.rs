@@ -2,11 +2,10 @@
 
 use super::target::{Pass, judged};
 use crate::CaseId;
-use crate::contract::{Filter, Listing, RunCtx, Schedule};
+use crate::contract::{Filter, RunCtx, Schedule};
 use crate::driver::Event;
 use crate::judge::evidence::Evidence;
 use crate::machine::LoadWatch;
-use crate::nextest::NextestRunner;
 use crate::session::fail_fast::{
     CaseOutcome, Move, NativeStop, Phase, Stopped, TargetCompletion, neighbours,
 };
@@ -63,11 +62,11 @@ pub(super) fn after(
         .or_else(|| primary.first_failed.clone());
     move_first(primary, first.as_ref());
     let stop = stopped(ctx, filter, primary, phase, first.as_ref());
-    let cases = match first {
-        Some(first)
-            if can_investigate(primary, native) && (native.is_some() || filter.is_some()) =>
+    let cases = match (first, native.and_then(|stop| stop.remaining.as_ref())) {
+        (Some(first), Some(remaining))
+            if can_investigate(primary, native) && !crate::rust::is_doc(&first) =>
         {
-            plan(ctx, primary, native, &first)
+            neighbours(&first, remaining.iter())
         }
         _ => Vec::new(),
     };
@@ -136,33 +135,6 @@ fn stopped(
         not_run,
         untouched_targets: Vec::new(),
         untouched_parts: Vec::new(),
-    }
-}
-
-fn plan(
-    ctx: &RunCtx<'_>,
-    primary: &mut Pass,
-    native: Option<&NativeStop>,
-    first: &CaseId,
-) -> Vec<CaseId> {
-    if crate::nextest::is_doc(first) {
-        return Vec::new();
-    }
-    if let Some(stop) = native {
-        return neighbours(first, stop.remaining.iter().flatten());
-    }
-    let Some(nextest) = NextestRunner::of(&ctx.run.kind) else {
-        return Vec::new();
-    };
-    match nextest.inventory(ctx) {
-        Listing::Cases(cases) => {
-            let ran: BTreeSet<_> = primary.verdict.cases.iter().map(|c| &c.result.id).collect();
-            neighbours(first, cases.iter().filter(|id| !ran.contains(id)))
-        }
-        Listing::Unknown(why) | Listing::Unbuilt(why) | Listing::Missed(why) => {
-            could_not_run(primary, ctx, &why.cause);
-            Vec::new()
-        }
     }
 }
 

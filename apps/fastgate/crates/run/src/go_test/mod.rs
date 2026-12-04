@@ -217,7 +217,6 @@ fn execution(inventory: Listing, end: Option<RunEnd>, faults: Vec<Diagnostic>) -
         end,
         faults,
         tool: ToolObservation::NotApplicable,
-        prior_attempts: Vec::new(),
 
         warnings: Vec::new(),
     }

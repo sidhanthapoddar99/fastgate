@@ -3,7 +3,7 @@
 mod scan;
 
 use super::DocPackage;
-use crate::case::{CaseId, CaseResult, Reported};
+use crate::case::{CaseId, CaseResult, RUSTDOC_PREFIX, Reported};
 use crate::contract::{
     Executed, Filter, Listing, Report, ResultSink, RunCtx, RunEnd, ToolObservation,
 };
@@ -13,10 +13,9 @@ use fastgate_diag::{Diagnostic, codes::run as code};
 use fastgate_process::process::capture::MAX_OUTPUT;
 use std::time::Instant;
 
-const PREFIX: &str = crate::cargo_test::AUTOMATIC_DOCTEST_PREFIX;
-
 pub(super) fn is_doc(id: &CaseId) -> bool {
-    id.group().is_some_and(|group| group.starts_with(PREFIX))
+    id.group()
+        .is_some_and(|group| group.starts_with(RUSTDOC_PREFIX))
 }
 
 pub(super) fn run(
@@ -49,7 +48,7 @@ pub(super) fn run(
     }
     let width = crate::test_width(settings.threads, width);
     for package in packages.iter().filter(|package| package.has_doctests) {
-        let prefix = format!("{PREFIX}{}", package.name);
+        let prefix = format!("{RUSTDOC_PREFIX}{}", package.name);
         let step = Step {
             prefix: &prefix,
             selection,
@@ -238,7 +237,7 @@ fn evidence(
         }),
         faults: fault.into_iter().collect(),
         tool: ToolObservation::NotApplicable,
-        prior_attempts: Vec::new(),
+
         warnings: Vec::new(),
     }
 }

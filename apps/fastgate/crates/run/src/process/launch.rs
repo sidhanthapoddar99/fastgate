@@ -26,10 +26,6 @@ pub(super) struct WriteBoundary {
 }
 
 impl Launcher {
-    pub(crate) fn has_sealed_writes(&self) -> bool {
-        self.writes.is_some()
-    }
-
     pub(crate) fn with_write_boundary(
         mut self,
         declared: Vec<PathBuf>,
@@ -121,7 +117,6 @@ impl Launcher {
         argv: &[String],
         mut env: Vec<(String, String)>,
         deadline: Option<Instant>,
-        delegated: bool,
     ) -> fastgate_diag::Result<ChildArgs> {
         let n = self.starts.fetch_add(1, Ordering::Relaxed);
         let marker = self
@@ -175,13 +170,6 @@ impl Launcher {
         // Bash preserves non-shell Unix keys in the inherited environment. They cannot bind a
         // variable in the guard-off acknowledgement shell.
         env.extend(scope::guard_env(&carried));
-        if delegated {
-            let end = words
-                .iter()
-                .position(|arg| arg == "--")
-                .ok_or_else(|| crate::guard::unavailable("delegation requires a target scope"))?;
-            words.insert(end, "--property=Delegate=memory".into());
-        }
         words.extend(sealed.into_iter().flatten());
         if !cargo_binaries.is_empty() {
             words.push("/usr/bin/env".to_owned());

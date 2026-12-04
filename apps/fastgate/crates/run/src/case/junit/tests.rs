@@ -1,7 +1,7 @@
 use super::*;
 
-const NEXTEST: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
-<testsuites name="nextest-run" tests="4" failures="2">
+const REPORT: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<testsuites name="command-run" tests="4" failures="2">
   <testsuite name="probe" tests="4">
 <testcase name="tests::fast" classname="probe" time="0.003"/>
 <testcase name="tests::fails" classname="probe" time="0.004">
@@ -16,8 +16,8 @@ const NEXTEST: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
 </testsuites>"#;
 
 #[test]
-fn nextest_junit_reads_into_cases() {
-    let cases = parse(NEXTEST).expect("parses");
+fn junit_reads_into_cases() {
+    let cases = parse(REPORT).expect("parses");
     assert_eq!(cases.len(), 4);
     assert_eq!(cases[0].id.0, "probe tests::fast");
     assert_eq!(cases[0].reported, Reported::Passed);

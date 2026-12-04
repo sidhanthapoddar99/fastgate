@@ -50,12 +50,14 @@ pub(super) fn history(
 }
 
 fn measured(target: records::Target, output: &mut output::Reports<'_>) -> Target {
-    let nextest = target
+    let binary_cases = target
         .runs
         .first()
         .and_then(|run| run.tool.as_deref())
         .is_some_and(|tool| {
-            tool.starts_with("fastgate nextest ") || tool.starts_with("cargo-nextest ")
+            tool == "fastgate rust"
+                || tool.starts_with("fastgate nextest ")
+                || tool.starts_with("cargo-nextest ")
         });
     let log_bytes = target
         .log_runs
@@ -67,7 +69,7 @@ fn measured(target: records::Target, output: &mut output::Reports<'_>) -> Target
         .cases
         .into_iter()
         .map(|case| Case {
-            program: nextest
+            program: binary_cases
                 .then(|| binary(&case.name))
                 .flatten()
                 .map(str::to_owned),

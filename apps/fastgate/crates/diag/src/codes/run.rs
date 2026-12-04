@@ -123,7 +123,7 @@ pub const CANNOT_START: Code = Code {
     exit: ExitClass::CouldNotRun,
     title: "a runner's program could not be started",
     explain: "fastgate could not start the target's program, its `wrap` prefix, or the runner's tool, \
-such as `cargo-nextest`. Install the tool the project pins, for example with `mise install`.",
+named by the target's command or toolchain. Read the log and install the project's tools.",
     next: Some("mise install"),
 };
 
@@ -193,16 +193,6 @@ a case fastgate cannot place, so no verdict built on the report can be trusted."
     next: Some("fastgate run --max-output 100"),
 };
 
-pub const PRIORITIES_REJECTED: Code = Code {
-    id: "FG6034",
-    exit: ExitClass::CouldNotRun,
-    title: "nextest refused the slow-first order, so the target ran without it",
-    explain: "fastgate writes the cases that were slowest in earlier runs into nextest's tool config, so \
-they start first. When nextest refuses that config before any test starts, the target runs again with \
-no order, which costs time but no result. The log shows nextest's reason.",
-    next: Some("fastgate times --slowest 10"),
-};
-
 pub const NO_GUARD: Code = Code {
     id: "FG6031",
     exit: ExitClass::CouldNotRun,
@@ -220,18 +210,6 @@ pub const BAD_GUARD: Code = Code {
     title: "FASTGATE_GUARD has a value fastgate does not know",
     explain: "`FASTGATE_GUARD` takes `required`, the default, or `off`.",
     next: Some("fastgate help run"),
-};
-
-pub const NEXTEST_CONFIG: Code = Code {
-    id: "FG6040",
-    exit: ExitClass::Usage,
-    title: "the project's nextest config undoes a fastgate setting",
-    explain: "fastgate passes its own settings to nextest in a tool config, and a project's \
-`.config/nextest.toml` beats a tool config. So the project file may not set a `slow-timeout` whose hard \
-cap is above three times a target's budget, nor `on-timeout = \"pass\"`, because either would let a slow \
-case pass. A wrapper script needs `experimental = [\"wrapper-scripts\"]` in the project file, because \
-nextest refuses experimental features from a tool config.",
-    next: Some("fastgate check"),
 };
 
 pub const SERIAL_PARTS: Code = Code {
@@ -271,9 +249,7 @@ pub const ALL: &[&Code] = &[
     &NO_QUEUE,
     &UNKNOWN_TARGET,
     &FILTER_MATCHES_NOTHING,
-    &NEXTEST_CONFIG,
     &REPORT_DISAGREES,
-    &PRIORITIES_REJECTED,
     &NO_GUARD,
     &BAD_GUARD,
 ];

@@ -25,7 +25,7 @@ fastgate treats a test that needs a retry, or that grows slow, as a failure, bec
 
 A case that failed once and then passed fails the run with FG6016 (exit 1), and its pass is never stored for reuse. Do not hide the retry: find out why the first attempt failed.
 
-- fastgate's two nextest engines run Rust tests with retries off, so a Rust test gets one attempt.
+- Fastgate gives each built-in Rust test case one attempt.
 - For a command target with `junit = true`, fastgate reads retries from the JUnit report. A case counts as retried when it carries a `fastgate.retries` property above zero, or a `flakyFailure`, `flakyError`, `rerunFailure` or `rerunError` element.
 - A JUnit report can prove zero retries by recording `fastgate.retries = 0` for each passing case.
 

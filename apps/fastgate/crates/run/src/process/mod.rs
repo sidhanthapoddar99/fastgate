@@ -282,7 +282,6 @@ impl Launcher {
                 stdout: &mut |line| on_line(line_text(line)),
                 stderr: &mut |line| on_err(line_text(line)),
             },
-            false,
         )
         .map(|run| run.end)
     }
@@ -306,7 +305,6 @@ impl Launcher {
                 },
                 stderr: err,
             },
-            false,
         )
         .map(|run| run.end)
     }
@@ -324,28 +322,7 @@ impl Launcher {
             extra_env,
             Some(cap),
             RunOutput::Bounded(ByteBudget::new(bytes)),
-            false,
         )
-    }
-
-    pub(crate) fn run_delegated(
-        &self,
-        argv: &[String],
-        extra_env: &[(String, String)],
-        cap: Duration,
-        on_line: &mut dyn FnMut(&str) -> bool,
-    ) -> fastgate_diag::Result<Ended> {
-        self.run_producer(
-            argv,
-            extra_env,
-            Some(cap),
-            RunOutput::Lines {
-                stdout: &mut |line| on_line(line_text(line)),
-                stderr: &mut |_| {},
-            },
-            true,
-        )
-        .map(|run| run.end)
     }
 
     fn run_producer(
@@ -354,7 +331,6 @@ impl Launcher {
         extra_env: &[(String, String)],
         cap: Option<Duration>,
         output: RunOutput<'_>,
-        delegated: bool,
     ) -> fastgate_diag::Result<Captured> {
         let Some(program) = argv.first() else {
             return Err(Box::new(Diagnostic::error(
@@ -373,7 +349,7 @@ impl Launcher {
         let started = Instant::now();
         let deadline = cap.and_then(|cap| started.checked_add(cap));
         self.note(&format!("$ {program}"));
-        let (args, child) = self.start_producer(argv, extra_env, deadline, delegated)?;
+        let (args, child) = self.start_producer(argv, extra_env, deadline)?;
         self.launched.store(true, Ordering::Relaxed);
         let pid = child.id();
         let mut kill = || {
@@ -441,10 +417,9 @@ impl Launcher {
         argv: &[String],
         extra_env: &[(String, String)],
         deadline: Option<Instant>,
-        delegated: bool,
     ) -> fastgate_diag::Result<(ChildArgs, Child)> {
         let env = self.child_env(extra_env);
-        let args = self.command_line(argv, env, deadline, delegated)?;
+        let args = self.command_line(argv, env, deadline)?;
         match self.spawn(&args, deadline) {
             Ok(child) => Ok((args, child)),
             Err(error) => {

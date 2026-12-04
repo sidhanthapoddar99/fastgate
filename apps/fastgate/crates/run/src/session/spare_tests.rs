@@ -43,7 +43,7 @@ fn miss() -> Listing {
     Listing::Missed(Diagnostic::error(&code::FILTER_MATCHES_NOTHING, "missed"))
 }
 
-/// A clean miss: nextest ran no case and exited 4.
+/// A clean miss with an explicit empty-run outcome.
 fn missed(name: &str) -> TargetReport {
     target(name, miss(), 4, Vec::new())
 }

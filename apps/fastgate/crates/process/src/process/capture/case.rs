@@ -1,6 +1,6 @@
 //! A command within a supervised target, with bounded capture and retirement.
 
-use super::{ByteBudget, Failed, case_exec, case_group::CaseGroup, case_group::Pipes, drain};
+use super::{ByteBudget, Failed, drain};
 use nix::sys::signal::{Signal, killpg};
 use nix::unistd::Pid;
 use std::io;
@@ -16,27 +16,15 @@ pub struct RawOutput {
     pub stdout: Vec<u8>,
     pub stderr: Vec<u8>,
     pub leaked: bool,
-    /// A process outlived the grace without holding the case's output.
-    pub survivors: bool,
 }
 
 /// Start and wait for one owned group inside the caller's target scope.
 /// The caller must verify the whole target has no escaped descendants before using its results.
 pub fn capture_case(
-    command: Command,
-    deadline: Instant,
-    grace: Duration,
-    bytes: ByteBudget,
-) -> Result<RawOutput, Failed> {
-    capture(command, deadline, grace, bytes, None)
-}
-
-pub(super) fn capture(
     mut command: Command,
     deadline: Instant,
     grace: Duration,
     bytes: ByteBudget,
-    placement: Option<&CaseGroup<'_>>,
 ) -> Result<RawOutput, Failed> {
     let started = Instant::now();
     let cap = deadline.saturating_duration_since(started);
@@ -50,24 +38,10 @@ pub(super) fn capture(
         grace,
     };
     limits.check().map_err(Failed::Start)?;
-    let child = spawn(&mut command, deadline, placement)?;
+    let child = spawn(&mut command)?;
     let group = Pid::from_raw(child.id() as i32);
-    let Some(placement) = placement else {
-        // The wait keeps the group leader unreaped until after its last signal.
-        return capture_child(child, &limits, started, bytes, || kill_group(group));
-    };
-    let pipes = match Pipes::of(&child) {
-        Ok(pipes) => pipes,
-        Err(why) => {
-            reap_failed_monitor(child);
-            return Err(Failed::Incomplete(format!(
-                "could not identify the case pipes: {why}"
-            )));
-        }
-    };
-    capture_child(child, &limits, started, bytes, || {
-        placement.kill_classified(&pipes)
-    })
+    // The wait keeps the group leader unreaped until after its last signal.
+    capture_child(child, &limits, started, bytes, || kill_group(group))
 }
 
 fn capture_child(
@@ -75,9 +49,9 @@ fn capture_child(
     limits: &drain::Limits,
     started: Instant,
     bytes: ByteBudget,
-    mut kill: impl FnMut() -> io::Result<bool>,
+    mut kill: impl FnMut() -> io::Result<()>,
 ) -> Result<RawOutput, Failed> {
-    let mut forced = Ok(false);
+    let mut forced = Ok(());
     let observed = drain::capture(child, limits, started, bytes, &mut || {
         forced = kill();
         forced.is_ok()
@@ -89,32 +63,20 @@ fn capture_child(
             Err(Failed::Incomplete(error.why))
         }
     };
-    let survivors = forced.map_err(|why| {
+    forced.map_err(|why| {
         Failed::Incomplete(format!("could not retire the case process tree: {why}"))
     })?;
-    result.map(|mut output| {
-        output.survivors = survivors;
-        output
-    })
+    result
 }
 
-fn kill_group(group: Pid) -> io::Result<bool> {
+fn kill_group(group: Pid) -> io::Result<()> {
     match killpg(group, Signal::SIGKILL) {
-        Ok(()) | Err(nix::errno::Errno::ESRCH) => Ok(false),
+        Ok(()) | Err(nix::errno::Errno::ESRCH) => Ok(()),
         Err(why) => Err(why.into()),
     }
 }
 
-fn spawn(
-    command: &mut Command,
-    deadline: Instant,
-    placement: Option<&CaseGroup<'_>>,
-) -> Result<Child, Failed> {
-    if let Some(group) = placement {
-        return case_exec::spawn(command, group, deadline).map_err(|why| {
-            Failed::Incomplete(format!("the case could not start in its cgroup: {why}"))
-        });
-    }
+fn spawn(command: &mut Command) -> Result<Child, Failed> {
     command
         .process_group(0)
         .stdin(Stdio::null())
@@ -157,7 +119,6 @@ fn finish(mut observed: drain::Drained, cap: Duration) -> Result<RawOutput, Fail
         stdout: stdout.unwrap_or_default(),
         stderr: stderr.unwrap_or_default(),
         leaked: matches!(observed.termination, drain::Termination::PipeGrace),
-        survivors: false,
     })
 }
 

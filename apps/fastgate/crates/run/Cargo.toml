@@ -18,7 +18,6 @@ fastgate-home.workspace = true
 fastgate-process.workspace = true
 fastgate-queue.workspace = true
 libc.workspace = true
-nextest-runner = { path = "../../../../vendor/nextest/nextest-runner" }
 nix.workspace = true
 quick-xml.workspace = true
 rustix = { workspace = true, features = ["fs"] }

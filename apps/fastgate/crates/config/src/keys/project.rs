@@ -207,7 +207,6 @@ fn default_log_enabled() -> Sourced<bool> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize, Serialize, JsonSchema)]
 #[serde(rename_all = "kebab-case")]
 pub enum RustRunner {
-    Nextest,
     #[default]
     #[serde(rename = "fastgate")]
     FastGate,

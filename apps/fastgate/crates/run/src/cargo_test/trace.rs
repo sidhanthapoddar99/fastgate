@@ -5,7 +5,6 @@ mod suite;
 #[cfg(test)]
 mod tests;
 
-use super::{AUTOMATIC_DOCTEST_PREFIX, DocPolicy};
 use crate::case::{CaseId, CaseResult, rust_binary_id};
 use fastgate_config::project::RunIgnored;
 use protocol::{Event, package, text};
@@ -18,26 +17,16 @@ use suite::{Output, Suite};
 pub(super) enum Program {
     Binary(String),
     Doc(String),
-    DisabledDoc(String),
 }
 
 #[derive(Clone, Default, Serialize, Deserialize)]
 pub(super) struct Programs {
     pub pick: Option<Program>,
-    pub doc_packages: Option<BTreeSet<String>>,
 }
 
 impl Programs {
     pub fn accepts(&self, program: &Program) -> bool {
-        let in_scope = match program {
-            Program::DisabledDoc(_) => false,
-            Program::Doc(package) => self
-                .doc_packages
-                .as_ref()
-                .is_none_or(|pkgs| pkgs.contains(package)),
-            Program::Binary(_) => true,
-        };
-        in_scope && self.pick.as_ref().is_none_or(|pick| pick == program)
+        self.pick.as_ref().is_none_or(|pick| pick == program)
     }
 }
 
@@ -77,26 +66,22 @@ pub(super) enum Line {
 
 pub(super) struct Trace {
     mode: Mode,
-    doc_policy: DocPolicy,
     phase: Phase,
     binaries: BTreeMap<String, String>,
     marked: BTreeSet<Program>,
     pub rows: BTreeMap<CaseId, CaseResult>,
     pub listed: BTreeMap<CaseId, Program>,
-    docs_with_cases: BTreeSet<String>,
 }
 
 impl Trace {
-    pub fn new(mode: Mode, doc_policy: DocPolicy) -> Self {
+    pub fn new(mode: Mode) -> Self {
         Self {
             mode,
-            doc_policy,
             phase: Phase::AwaitingVersion,
             binaries: BTreeMap::new(),
             marked: BTreeSet::new(),
             rows: BTreeMap::new(),
             listed: BTreeMap::new(),
-            docs_with_cases: BTreeSet::new(),
         }
     }
 
@@ -183,9 +168,6 @@ impl Trace {
                 match program {
                     Program::Binary(_) => Stage::Between,
                     Program::Doc(package) => Stage::BetweenDocSuites(package),
-                    Program::DisabledDoc(_) => {
-                        return Err("a disabled doctest opened a suite".into());
-                    }
                 }
             }
             (Stage::BetweenDocSuites(name), Event::DocClosed(package)) if name == package => {
@@ -201,7 +183,7 @@ impl Trace {
 
     fn mark(&mut self, program: Program, selected: bool) -> Result<Stage, String> {
         let expected = match &self.mode {
-            Mode::Discover(_) => !matches!(&program, Program::DisabledDoc(_)),
+            Mode::Discover(_) => true,
             Mode::Run(programs) => programs.accepts(&program),
         };
         if selected != expected {
@@ -235,9 +217,6 @@ impl Trace {
                 Ok(Line::Case(row))
             }
             Output::Discovered(ignored) => {
-                if let Program::Doc(package) = program {
-                    self.docs_with_cases.insert(package.clone());
-                }
                 let include = match self.mode {
                     Mode::Discover(RunIgnored::Default) => !ignored,
                     Mode::Discover(RunIgnored::Only) => ignored,
@@ -265,20 +244,6 @@ impl Trace {
             Phase::Invalid { why, .. } => Some(why),
             _ => None,
         }
-    }
-
-    pub fn docs_with_cases(&self) -> &BTreeSet<String> {
-        &self.docs_with_cases
-    }
-
-    pub fn selecting(&self) -> bool {
-        matches!(
-            self.phase,
-            Phase::Observing {
-                stage: Stage::Building,
-                ..
-            }
-        ) && self.binaries.is_empty()
     }
 
     pub fn built_failed(&self) -> bool {
@@ -310,20 +275,17 @@ impl Trace {
     pub fn matches_doctests(&self, inventory: &Self) -> bool {
         self.marked
             .iter()
-            .filter(|id| matches!(id, Program::Doc(_) | Program::DisabledDoc(_)))
+            .filter(|id| matches!(id, Program::Doc(_)))
             .eq(inventory
                 .marked
                 .iter()
-                .filter(|id| matches!(id, Program::Doc(_) | Program::DisabledDoc(_))))
+                .filter(|id| matches!(id, Program::Doc(_))))
     }
 
     fn case_id(&self, program: &Program, name: &str) -> CaseId {
         let group = match program {
             Program::Binary(path) => self.binaries[path].clone(),
-            Program::Doc(package) | Program::DisabledDoc(package) => match self.doc_policy {
-                DocPolicy::Cargo => format!("{package}::doctest"),
-                DocPolicy::Automatic => format!("{AUTOMATIC_DOCTEST_PREFIX}{package}"),
-            },
+            Program::Doc(package) => format!("{package}::doctest"),
         };
         CaseId(format!("{group} {name}"))
     }

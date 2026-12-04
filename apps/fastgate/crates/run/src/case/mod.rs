@@ -7,6 +7,9 @@ use serde::Serialize;
 use std::fmt;
 use std::time::Duration;
 
+/// Cargo package names cannot contain a slash, so the prefix identifies built-in Rustdoc IDs.
+pub(crate) const RUSTDOC_PREFIX: &str = "rustdoc/";
+
 /// The shared Rust test-program ID from the package name and Cargo target.
 pub(crate) fn rust_binary_id(krate: &str, name: &str, kind: &str) -> String {
     match kind {
@@ -18,7 +21,7 @@ pub(crate) fn rust_binary_id(krate: &str, name: &str, kind: &str) -> String {
 }
 
 /// A case's stable ID within its target, such as `agent-gateway::manager tests::lease_expires`
-/// for nextest: the test program, a space, and the test's name.
+/// for Rust: the test program, a space, and the test's name.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, serde::Deserialize)]
 #[serde(transparent)]
 pub struct CaseId(pub String);
@@ -34,9 +37,7 @@ impl CaseId {
 
     /// Automatic rustdoc cases and cases from a doctest binary.
     pub fn is_doctest(&self) -> bool {
-        self.0
-            .starts_with(crate::cargo_test::AUTOMATIC_DOCTEST_PREFIX)
-            || self.0.contains("::doctest ")
+        self.0.starts_with(RUSTDOC_PREFIX) || self.0.contains("::doctest ")
     }
 
     /// The group, such as the test program, when the ID has one.
@@ -184,8 +185,7 @@ pub fn proves_zero_retry_pass(rows: &[CaseResult]) -> bool {
         })
 }
 
-/// Nextest writes a float to its stream and rounds the same duration to milliseconds in
-/// JUnit. Treat different budget outcomes as a contradiction only beyond that rounding.
+/// A runner may round a streamed duration to milliseconds in its final report. Treat different budget outcomes as a contradiction only beyond that rounding.
 pub(crate) fn budget_conflict(
     streamed: Option<Duration>,
     report: Option<Duration>,

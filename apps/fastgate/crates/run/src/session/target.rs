@@ -14,7 +14,6 @@ use crate::go_test::{GoRunner, cache::Source};
 use crate::judge::evidence::{Evidence, Pressure};
 use crate::judge::mask;
 use crate::machine::{CARGO_JOB_BYTES, LoadWatch, RUST_CASE_BYTES, memory_width};
-use crate::nextest::NextestRunner;
 use crate::process::{Launcher, Retire};
 use crate::rust::RustRunner;
 use crate::verdict;
@@ -170,8 +169,7 @@ pub(super) fn run(
         Ok(made) => made,
         Err(d) => return Leaf::blocked(faulted(t.name, log, *d)),
     };
-    let none = crate::contract::CasePriorities::default();
-    let priorities = req.priorities.get(t.name).unwrap_or(&none);
+    let priorities = req.priorities.get(t.name).map_or(&[][..], Vec::as_slice);
     let part_order = t.part.map(|part| part_case_order(req, part.parent, t.name));
     let ctx = RunCtx {
         root: req.root,
@@ -180,8 +178,7 @@ pub(super) fn run(
         folder: &folder,
         scratch: req.scratch,
         width,
-        priorities: &priorities.external,
-        case_order: part_order.as_deref().unwrap_or(&priorities.bundled),
+        case_order: part_order.as_deref().unwrap_or(priorities),
         launcher: &launcher,
         cargo_placement: route.cargo_placement(),
     };
@@ -268,7 +265,7 @@ fn part_case_order(
     req.priorities
         .get(parent)
         .into_iter()
-        .flat_map(|order| &order.bundled)
+        .flatten()
         .filter_map(|entry| {
             let id = entry.case.0.strip_prefix(&prefix)?;
             Some(crate::contract::CasePriority {
@@ -454,10 +451,7 @@ fn scoped_run(req: &Request<'_>, target: &In<'_>) -> Option<Run> {
 }
 
 fn uses_cargo(run: &Run) -> bool {
-    matches!(
-        run.kind,
-        RunKind::Rust(_) | RunKind::Nextest(_) | RunKind::CargoTest(_)
-    )
+    matches!(run.kind, RunKind::Rust(_) | RunKind::CargoTest(_))
 }
 
 fn drive(
@@ -475,8 +469,6 @@ fn drive(
             phase,
             progress,
         )
-    } else if let Some(r) = NextestRunner::of(&ctx.run.kind) {
-        driver::drive(&r.scheduled(schedule), ctx, filter, phase, progress)
     } else if let Some(r) = CargoTestRunner::of(&ctx.run.kind) {
         driver::drive(&r, ctx, filter, phase, progress)
     } else if let Some(r) = GoRunner::of(&ctx.run.kind) {

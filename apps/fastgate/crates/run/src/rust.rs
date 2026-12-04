@@ -36,7 +36,8 @@ impl<'a> RustRunner<'a> {
     }
 }
 
-pub(crate) fn is_doc(id: &CaseId) -> bool {
+/// Whether an ID names a built-in Rustdoc case.
+pub fn is_doc(id: &CaseId) -> bool {
     docs::is_doc(id)
 }
 
@@ -230,7 +231,7 @@ fn unbuilt(why: Diagnostic) -> Executed {
         end: None,
         faults: Vec::new(),
         tool: tool(),
-        prior_attempts: Vec::new(),
+
         warnings: Vec::new(),
     }
 }
@@ -251,7 +252,7 @@ fn result(ids: Vec<CaseId>, rows: Vec<CaseResult>, faults: Vec<Diagnostic>) -> E
         }),
         faults,
         tool: tool(),
-        prior_attempts: Vec::new(),
+
         warnings: Vec::new(),
     }
 }

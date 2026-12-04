@@ -1,6 +1,5 @@
-//! `fastgate check`: validates the config, measures its rules against the files git tracks, checks
-//! the nextest config each nextest target runs under, and reports every diagnostic. Exit 0 when there are no errors (warnings allowed), 2 on any config
-//! error, 3 when a check could not run.
+//! Validate the config and measure its rules against the files Git tracks. Warnings allow
+//! exit 0. Configuration errors exit 2. A check that could not run exits 3.
 
 mod declared;
 mod rust;
@@ -52,11 +51,8 @@ fn command() -> Command {
         .about("Check the config: every key, type, value, name and glob, and the rules against the tracked files")
         .long_about(
             "Check the config: every key, type, value, name and glob, and the rules against the \
-             tracked files. For each nextest target, also check the project's \
-             `.config/nextest.toml`: it may not define fastgate's own profile, let a slow case \
-             pass, or allow a case more than three times its budget, and wrapper scripts need its \
-             `experimental` line. Suggest a single integration harness for Rust crates with \
-             multiple tracked test binaries.",
+             tracked files. Suggest a single integration harness for Rust crates with multiple \
+             tracked test binaries.",
         )
         .args(load_args())
 }
@@ -97,10 +93,6 @@ fn check_loaded(
         .all(|note| note.severity != fastgate_diag::Severity::Error);
     diagnostics.extend(loaded.warnings.iter().cloned());
     diagnostics.extend(tree);
-    diagnostics.extend(fastgate_run::nextest::check::targets(
-        &loaded.root,
-        &loaded.config.runs,
-    ));
     let mut hints = rust::hints(&loaded.root, tracked);
     hints.extend(retry_hints(&loaded.config.runs));
     declared::inspect(loaded, git_ok, &mut diagnostics, &mut hints);

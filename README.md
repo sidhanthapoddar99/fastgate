@@ -67,7 +67,23 @@ changed source that still exists. The rung exits 3 and names any uncovered file.
 
 See the [program README](apps/fastgate/README.md) for the Cargo build and test commands.
 
-Rust targets use fastgate's runner by default on native Linux. It retires each test's cgroup before reporting the result. The cases share the enclosing target's resource limits. After the leak grace, a live descendant holding the test's output follows the `leak-timeout.result` setting. A live descendant without an output pipe fails the case. Set `[defaults] rust-runner = "nextest"` to use external cargo-nextest or `"cargo-test"` to use Cargo's harness. Fastgate can fall back to external nextest when it confirms a startup refusal before any case executes. See the upstream credits in [NOTICE](vendor/nextest/NOTICE).
+The built-in Rust runner uses Cargo to build test executables and libtest to list
+their cases. It starts each selected case in its own process, applies the case
+timeout, and retires descendants before recording a result. Cases that failed on their last run start
+first, followed by cases with the longest recorded p95 passing times. Configure `case-wrap = ["fastgate", "wrap-db"]`
+on a Rust target to run its native cases inside a database session.
+
+Changed selections use Cargo metadata. A leaf edit can build one package, an
+integration-test edit can build one named harness, and a shared crate edit can
+build its dependent packages. Changes to manifests or an uncertain mapping keep
+the configured selection. Default Rust runs also invoke Cargo once per selected
+doctest package. Use a single-token `--filter` for a doctest name fragment.
+
+For compile-only WASM work, use a command target that passes
+`--target wasm32-unknown-unknown` to Cargo. Cargo writes that build below its
+target triple, so the native profile retains its own artifacts.
+
+Set `[defaults] rust-runner = "cargo-test"` for Cargo's separate test harness mode.
 
 Native Rust test runs using Cargo 1.100's host debug layout can seed missing dependency units from an idle Git worktree with the same Cargo lockfile and compiler. Cargo still checks each unit's profile, features and other build inputs. Run with `--why` to see the donor and file counts, or set `FASTGATE_SEED_BUILDS=0` to disable seeding.
 
@@ -83,7 +99,7 @@ Host process supervision requires Linux or WSL, Bash, `/proc`, util-linux (`sets
 |---|---|
 | Language | Rust 1.100.1 (clippy, rustfmt) |
 | Argument parser | clap 4.6.10 |
-| Test runner | fastgate's runner, with cargo-nextest 0.9.152 for the external route |
+| Test runner | fastgate's built-in per-case Rust runner |
 | Dev | mise · jq 1.8.2 |
 
 ## Documentation
@@ -166,7 +182,7 @@ flaky and reports that the count is unknown.
   into the project. Pass `--reporter=./vitest-retries.mjs` to `vitest run`.
   It writes only when `FASTGATE_JUNIT` supplies a path.
 
-Fastgate's runner and external nextest run with retries disabled. For command
+Fastgate runs each Rust case once. For command
 targets without JUnit, fastgate uses the whole command's exit status.
 
 To run the live reporter fixtures, set `FG_RETRY_PYTHON` to the Python

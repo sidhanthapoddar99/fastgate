@@ -219,7 +219,6 @@ fn snapshot(
 fn settings(path: &Path) -> bool {
     path.ends_with(".cargo/config")
         || path.ends_with(".cargo/config.toml")
-        || path.ends_with(".config/nextest.toml")
         || matches!(
             path.file_name().and_then(OsStr::to_str),
             Some(

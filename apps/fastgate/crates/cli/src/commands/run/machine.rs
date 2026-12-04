@@ -402,10 +402,7 @@ pub(super) fn serial_width(work: &Work<'_>, ask: &mut Ask) {
 }
 
 pub(super) fn is_rust(kind: &RunKind) -> bool {
-    matches!(
-        kind,
-        RunKind::Rust(_) | RunKind::CargoTest(_) | RunKind::Nextest(_)
-    )
+    matches!(kind, RunKind::Rust(_) | RunKind::CargoTest(_))
 }
 
 fn verify_command_widths(
@@ -453,7 +450,6 @@ pub(super) fn request(
     if let [name] = work.picked.targets.as_slice() {
         match work.loaded.config.runs[name].kind {
             fastgate_config::RunKind::Rust(_) => target.push_str(":rust"),
-            fastgate_config::RunKind::Nextest(_) => target.push_str(":nextest"),
             fastgate_config::RunKind::CargoTest(_) => target.push_str(":cargo-test"),
             fastgate_config::RunKind::Go(_) => target.push_str(":go"),
             _ => {}

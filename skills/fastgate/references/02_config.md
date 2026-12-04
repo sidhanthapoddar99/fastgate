@@ -35,7 +35,7 @@ A target is `[target.<name>]`. Its `runner` says how it runs.
 
 | `runner` | Runs | Keys you usually set |
 |---|---|---|
-| `rust` | Cargo tests, with the engine `[defaults] rust-runner` names: `fastgate` (bundled nextest, the default), `nextest` (external cargo-nextest) or `cargo-test` | `packages` (as `cargo test -p` takes them), `manifest` (default `Cargo.toml`), `features`, `filter` (a nextest filterset), `run-ignored` |
+| `rust` | Cargo tests with the built-in `fastgate` runner by default, or Cargo's test harness with `[defaults] rust-runner = "cargo-test"` | `packages` (as `cargo test -p` takes them), `manifest` (default `Cargo.toml`), `features`, `filter` (case name substring), `run-ignored`, `case-wrap` (native case command prefix) |
 | `go` | `go test` over `packages` (default `["./..."]`), each top-level test, example and fuzz target judged on its own | `packages`, `cwd`, `trimpath` |
 | `command` | one command or one launch per tracked test file, with optional JUnit reports | `command` or `per-file`, `junit`, `cwd`, `env`, `threads` |
 | `parts` | named opt-in leaf targets in a fixed order, as one target | `parts` |
@@ -126,8 +126,7 @@ A whole-command target without `junit`, and a `parts` target, run as one case an
 ## Rust targets
 
 - Commit `Cargo.lock`, as step 5 of `SKILL.md` § Adopt fastgate in a repository says. When a Rust target stops with exit 3 and a hint to run `mise install`, read the target's log first, because a missing lockfile shows only there.
-- `[defaults] rust-runner` picks the engine for every Rust target in the project. The bundled engine needs no installed cargo-nextest. It falls back to external cargo-nextest only when it can confirm a startup refusal before any case ran.
-- `fastgate check` also reads the project's `.config/nextest.toml` for each nextest target. It refuses a config that defines fastgate's own profile, lets a slow case pass, or allows a case more than three times its budget. A wrapper script needs that file's `experimental` line.
+- The built-in runner applies `case-wrap` only to native test cases. The command receives the test executable and its arguments. For database tests, start a database session and set `case-wrap = ["fastgate", "wrap-db"]`.
 - `fastgate plan` can add Rust targets from Cargo metadata that the rules miss.
 
 ## `fastgate check`

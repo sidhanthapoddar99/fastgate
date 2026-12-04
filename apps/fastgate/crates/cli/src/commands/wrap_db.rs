@@ -59,8 +59,7 @@ fn command() -> Command {
              again. Its stdout, stderr and exit status are the test's own: the test's exit code, \
              or, when a signal killed the test, the wrapper ends by the same signal after its cleanup. When the broker itself fails, the wrapper exits 3 \
              and records the case as broker-failed beside the run file, so the session reports it as \
-             could-not-run, never as a failed test. It takes no --json. nextest names it as a \
-             run-wrapper in .config/nextest.toml.",
+             could-not-run. Invoke the wrapper with the test program and its arguments.",
         )
         .arg(
             Arg::new("program")

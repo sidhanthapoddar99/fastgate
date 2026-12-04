@@ -14,14 +14,10 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 mod budget;
 mod case;
-mod case_exec;
-mod case_group;
 mod launch;
 mod pipe;
 pub use budget::{ByteBudget, MAX_OUTPUT};
 pub use case::{CASE_LEASE_ENV, RawOutput, capture_case};
-pub use case_exec::dispatch_case;
-pub use case_group::CaseGroups;
 use launch::Launch;
 pub use pipe::OutputPipes;
 

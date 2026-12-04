@@ -5,14 +5,6 @@ use crate::case::{CaseId, CaseResult};
 use crate::folder::Folder;
 use std::collections::HashMap;
 
-/// How the runner identifies cases with the same JUnit name.
-pub enum CaseNames {
-    /// Nextest reconciles JUnit with an independent inventory and events.
-    AsReported,
-    /// A command's report supplies both the inventory and results for its cases.
-    NumberDuplicates,
-}
-
 /// The cases in the report a producer wrote as `name` in its fresh `folder`: `None` when it
 /// wrote none, an error when the file is not the runner's own (see [`Folder::read`]), is not
 /// UTF-8, or is not a whole JUnit document. Retained summaries contain masked decoded fields.
@@ -22,7 +14,7 @@ pub fn read_kept(
     name: &str,
     mask: &dyn Fn(&str) -> String,
 ) -> Result<Option<Vec<CaseResult>>, String> {
-    read_copy(folder, name, folder, name, CaseNames::AsReported, mask)
+    read_copy(folder, name, folder, name, mask)
 }
 
 /// Reads private evidence and publishes only the masked copy.
@@ -31,7 +23,6 @@ pub fn read_copy(
     name: &str,
     retained: &Folder,
     retained_name: &str,
-    names: CaseNames,
     mask: &dyn Fn(&str) -> String,
 ) -> Result<Option<Vec<CaseResult>>, String> {
     let Some(bytes) = folder.read(name)? else {
@@ -41,7 +32,7 @@ pub fn read_copy(
         Ok(xml) => parse(xml),
         Err(e) => Err(format!("it is not UTF-8: {e}")),
     };
-    if let (CaseNames::NumberDuplicates, Ok(rows)) = (names, &mut parsed) {
+    if let Ok(rows) = &mut parsed {
         number_duplicates(rows);
     }
     let kept = match &parsed {

@@ -55,8 +55,6 @@ pub enum RunKind {
     PerFile(PerFile),
     /// Built-in per-case Rust tests over one Cargo manifest.
     Rust(RustTest),
-    /// `cargo nextest` over one Cargo manifest.
-    Nextest(Nextest),
     /// `cargo test` over one Cargo manifest.
     CargoTest(CargoTest),
     /// `go test` over one or more package patterns.
@@ -77,7 +75,7 @@ impl RunKind {
     }
 }
 
-/// Cargo inputs shared by nextest, libtest and rustdoc.
+/// Cargo inputs shared by the Rust runners.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RustBuild {
     pub manifest: String,
@@ -135,16 +133,6 @@ impl RustScope {
             }
         }
     }
-}
-
-/// A nextest target's settings.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Nextest {
-    pub embedded: bool,
-    pub build: RustBuild,
-    pub filter: Option<String>,
-    pub run_ignored: target::RunIgnored,
-    pub threads: Option<NonZeroU32>,
 }
 
 /// A plain Cargo test target's settings.
@@ -461,8 +449,7 @@ fn rust_kind(
     let run_ignored = def.run_ignored.unwrap_or_default();
     let threads = def.threads.as_ref().map(|v| v.value);
     if let Some(filter) = &def.filter
-        && (runner == RustRunner::CargoTest
-            || runner == RustRunner::Nextest && scope == CargoTestScope::Doc)
+        && runner == RustRunner::CargoTest
     {
         faults.push(filter.diagnostic(&codes::run::FOREIGN_KEY,
             "`filter` applies to individual native test cases. Remove it or select the built-in Rust runner."));
@@ -480,13 +467,6 @@ fn rust_kind(
             build,
             doc_only: scope == CargoTestScope::Doc,
             case_wrap: wrap_of(def.case_wrap.as_ref(), faults),
-            filter: def.filter.as_ref().map(|f| f.value.clone()),
-            run_ignored,
-            threads,
-        }),
-        (RustRunner::Nextest, CargoTestScope::Default) => RunKind::Nextest(Nextest {
-            embedded: false,
-            build,
             filter: def.filter.as_ref().map(|f| f.value.clone()),
             run_ignored,
             threads,

@@ -80,7 +80,7 @@ fn fix(s: &Share) -> &'static str {
             "use the copy the database broker gives each test, through the `DATABASE_URL` it sets, so no two tests share a name"
         }
         (Rule::TestGlobalEnv, Lang::Rust) => {
-            "pass the value in, or set it with a guard that restores it on drop; nextest's process per test keeps a change to one test, but `cargo test` runs tests as threads of one process"
+            "pass the value in, or set it with a guard that restores it on drop; fastgate's built-in Rust runner isolates each test in its own process, but `cargo test` runs tests as threads of one process"
         }
         (Rule::TestGlobalEnv, Lang::Python) => {
             "use pytest's `monkeypatch.setenv` or `monkeypatch.chdir`, or `mock.patch.dict(os.environ, ..)`, which restore it"

@@ -66,7 +66,7 @@ pub struct TargetRow {
     pub completion: Completion,
     /// The target's wall time, from prepare to the end of its run.
     pub wall: Duration,
-    /// The runner's tool and version, such as `cargo-nextest 0.9.152`.
+    /// The runner's tool and version, such as `fastgate rust`.
     pub tool: Option<String>,
     /// The peak memory of the target's process tree, in bytes, when a cgroup measured it.
     pub peak_bytes: Option<u64>,

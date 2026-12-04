@@ -100,7 +100,6 @@ No web frontend. The terminal view's palettes live in `apps/fastgate/crates/tui/
 
 ## Exceptions to the standard layout
 
-- `vendor/nextest/` preserves upstream paths. It is outside the local lint and size rules so its diffs stay readable. Keep its licence files and `NOTICE` beside the code, and forbid unsafe code in the compiled fork.
 - This CLI has no Compose stack or local data core. The template's data-service and schema settings are empty. `ctl dev` has no host app to reload.
 - `ctl test` and `ctl gate test` share the Rust worker. The full ladder takes the template's per-user lock and memory lid. A focused test also uses the lid. The scope preserves dollar signs in command arguments and closes gate lock descriptors before running tools. The Rust test worker uses umask 077 for private fixtures. From the Cargo workspace, run raw commands as `../../scripts/common/memory-scope.sh -- cargo …`.
 - `doc-pointer scripts/common/_container-logs.sh` keeps the copied helper's link to the template documentation, so the helper stays identical to the template.
@@ -121,8 +120,7 @@ No web frontend. The terminal view's palettes live in `apps/fastgate/crates/tui/
 | Test reports | quick-xml 0.42.0, for the JUnit files runners write |
 | JSON Schemas | schemars 1.2.3, generated from the config types |
 | Test helpers | tempfile 3.27.0; regex 1.13.2, which checks the duration and name patterns against their checks; jsonschema 0.63.2, which checks sample documents against the committed schemas and the loader |
-| Product Rust runner | One cgroup per case under the target scope. See `vendor/nextest/NOTICE`. Rust targets can select external cargo-nextest 0.9.152. |
-| Async runtime | Tokio 1.54.1 for the vendored nextest executor, so the fork retains its scheduler and event loop |
+| Product Rust runner | Cargo builds and lists libtest harnesses for one process per case. A Linux guard gives each case its own process tree beneath the target. Cargo runs doctests once per selected package. |
 | Config | `.env` from `.env.template` |
 | Protected launch policy | landlock 0.4.8 and seccompiler 0.5.0, for file and socket restrictions and IPC refusal through safe Rust bindings |
 | Terminal view | ratatui 0.30.2 with crossterm 0.29 through its `crossterm_0_29` feature |

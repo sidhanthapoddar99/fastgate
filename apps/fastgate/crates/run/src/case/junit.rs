@@ -1,5 +1,5 @@
 //! Reading a JUnit XML report into case results, because most runners can write one. A case's ID is
-//! its `classname`, a space, and its `name`, which for nextest is the test program and the test.
+//! its `classname`, a space, and its `name`.
 //!
 //! The reader is strict, because a report is evidence: the root must be `<testsuites>` or
 //! `<testsuite>`, the document must close it, a `<testcase>` must have a name, and every suite's
@@ -16,9 +16,9 @@
 use crate::case::{CaseResult, Reported};
 use attributes::{attr, declared_kind, testcase, time_of, totals, unescape};
 mod attributes;
+pub use file::read_copy;
 #[cfg(test)]
 use file::read_kept;
-pub use file::{CaseNames, read_copy};
 use quick_xml::Reader;
 use quick_xml::events::{BytesStart, Event};
 #[cfg(test)]

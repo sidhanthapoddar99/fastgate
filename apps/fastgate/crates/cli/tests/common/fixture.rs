@@ -1,19 +1,9 @@
-//! A Cargo workspace whose test programs collide, for running the nextest runner end to end: a
-//! library and a binary both named `foo`, `tests/foo.rs` beside them, an example and a bench with
-//! tests, and a test program whose own harness names its tests with `/`, `(`, `.`, `,` and spaces,
-//! which no `#[test]` function can.
-//!
-//! It is written to a fixed folder under Cargo's temporary folder for tests, so its build stays
-//! warm across test processes and runs. It is a git repository of its own, so fastgate takes it
-//! as its own checkout.
+//! Private homes, admissions and tool shims for CLI integration fixtures.
 
 use std::os::unix::fs::DirBuilderExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
-mod initialization;
-
-const WORKSPACE_OVERRIDE: &str = "FG_TEST_NEXTEST_FIXTURE_ROOT";
 pub const DISK_RESERVE: &str = "[reserve]\ndisk-floor = '0KiB'\n";
 
 /// Fixtures that exercise disk policy supply their own config before this runs.
@@ -30,195 +20,6 @@ pub fn configure_home(home: &Path) {
     }
 }
 
-/// Every case the fixture holds, as nextest names it: the binary ID, a space, the test.
-pub const CASES: &[&str] = &[
-    "foo tests::works",
-    "foo tests::slow",
-    "foo::bin/foo tests::works",
-    "foo::foo works",
-    "foo::example/ex works",
-    "foo::bench/bn works",
-    "foo::odd a/b",
-    "foo::odd call(1)",
-    "foo::odd v1.2",
-    "foo::odd x,y",
-    "foo::odd with space",
-];
-
-const FILES: &[(&str, &str)] = &[
-    (
-        "Cargo.toml",
-        r#"[workspace]
-
-[package]
-name = "foo"
-version = "0.1.0"
-edition = "2021"
-publish = false
-
-[[example]]
-name = "ex"
-test = true
-
-[[bench]]
-name = "bn"
-test = true
-
-[[test]]
-name = "odd"
-harness = false
-"#,
-    ),
-    (
-        "Cargo.lock",
-        "version = 4\n\n[[package]]\nname = 'foo'\nversion = '0.1.0'\n",
-    ),
-    (
-        "src/lib.rs",
-        r#"#[cfg(test)]
-mod tests {
-    #[test]
-    fn works() {
-        assert!(std::env::var("FIXTURE_FAIL").as_deref() != Ok("lib"), "the library failed");
-    }
-
-    #[test]
-    fn slow() {
-        let ms: u64 = std::env::var("FIXTURE_SLOW_MS").ok().and_then(|v| v.parse().ok()).unwrap_or(0);
-        std::thread::sleep(std::time::Duration::from_millis(ms));
-    }
-}
-"#,
-    ),
-    (
-        "src/main.rs",
-        r#"fn main() {}
-
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn works() {
-        assert!(std::env::var("FIXTURE_FAIL").as_deref() != Ok("bin"), "the binary failed");
-    }
-}
-"#,
-    ),
-    (
-        "tests/foo.rs",
-        r#"#[test]
-fn works() {
-    assert!(std::env::var("FIXTURE_FAIL").as_deref() != Ok("test"), "the test failed");
-}
-"#,
-    ),
-    ("examples/ex.rs", "fn main() {}\n\n#[test]\nfn works() {}\n"),
-    ("benches/bn.rs", "#[test]\nfn works() {}\n"),
-    (
-        "tests/odd.rs",
-        r#"//! A harness of its own, speaking the part of libtest's protocol nextest uses.
-
-const NAMES: &[&str] = &["a/b", "call(1)", "v1.2", "x,y", "with space"];
-
-fn main() {
-    let args: Vec<String> = std::env::args().skip(1).collect();
-    if args.iter().any(|a| a == "--list") {
-        if !args.iter().any(|a| a == "--ignored") {
-            for n in NAMES {
-                println!("{n}: test");
-            }
-        }
-        return;
-    }
-    let name = args.iter().find(|a| !a.starts_with("--")).expect("a test name");
-    assert!(NAMES.contains(&name.as_str()), "unknown test {name}");
-    if std::env::var("FIXTURE_FAIL").as_deref() == Ok(name.as_str()) {
-        eprintln!("{name} failed");
-        std::process::exit(101);
-    }
-}
-"#,
-    ),
-    (
-        "fastgate.toml",
-        r#"[defaults]
-rust-runner = "nextest"
-[target.all]
-runner = "rust"
-manifest = "Cargo.toml"
-"#,
-    ),
-    (".gitignore", "/target\n/.git-fixture-home\n"),
-];
-
-/// The fixture's folder, initialized once even when different test processes start together.
-pub fn workspace() -> PathBuf {
-    static DIR: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
-    DIR.get_or_init(|| {
-        let base = std::env::var_os(WORKSPACE_OVERRIDE)
-            .map(PathBuf::from)
-            .unwrap_or_else(|| PathBuf::from(env!("CARGO_TARGET_TMPDIR")));
-        write(&base)
-    })
-    .clone()
-}
-
-fn write(base: &Path) -> PathBuf {
-    std::fs::create_dir_all(base).expect("Cargo's fixture parent");
-    let lock = std::fs::File::options()
-        .create(true)
-        .append(true)
-        .open(base.join("nextest-fixture.lock"))
-        .expect("open the fixture initialization lock");
-    lock.lock().expect("lock the fixture across test processes");
-    let dir = base.join("nextest-fixture");
-    let ready = base.join("nextest-fixture.ready");
-    if std::fs::read(&ready).is_ok_and(|bytes| bytes == b"ready\n") && initialized(&dir) {
-        return dir;
-    }
-    if let Err(error) = std::fs::remove_file(&ready)
-        && error.kind() != std::io::ErrorKind::NotFound
-    {
-        panic!(
-            "cannot remove the fixture readiness marker {}: {error}",
-            ready.display()
-        );
-    }
-    write_and_commit(&dir);
-    std::fs::write(ready, b"ready\n").expect("publish the committed fixture");
-    dir
-}
-
-fn initialized(dir: &Path) -> bool {
-    dir.join(".git/HEAD").is_file()
-        && FILES.iter().all(|(name, text)| {
-            std::fs::read(dir.join(name)).is_ok_and(|bytes| bytes == text.as_bytes())
-        })
-}
-
-fn write_and_commit(dir: &Path) {
-    for (name, text) in FILES {
-        let path = dir.join(name);
-        if std::fs::read_to_string(&path).ok().as_deref() != Some(*text) {
-            std::fs::create_dir_all(path.parent().expect("a folder")).expect("mkdir");
-            std::fs::write(&path, text).expect("write");
-        }
-    }
-    if !dir.join(".git/HEAD").is_file() {
-        super::git(dir, &["init", "-q", "-b", "main"]);
-    }
-    let status = super::git_command(dir, &["status", "--porcelain"])
-        .output()
-        .expect("git runs");
-    assert!(
-        status.status.success(),
-        "git could not read the fixture status"
-    );
-    if !status.stdout.is_empty() {
-        super::git(dir, &["add", "-A"]);
-        super::git(dir, &["commit", "-q", "-m", "fixture"]);
-    }
-}
-
 pub fn lock(root: &Path, name: &str) {
     std::fs::write(
         root.join("Cargo.lock"),
@@ -228,7 +29,7 @@ pub fn lock(root: &Path, name: &str) {
 }
 
 /// Runs fastgate with its own home and scratch. Keep the Rust tool directories available for
-/// nextest, and drop inherited fastgate settings apart from the guard's.
+/// Cargo, and drop inherited fastgate settings apart from the guard's.
 pub fn run(dir: &Path, home: &Path, args: &[&str], env: &[(&str, &str)]) -> Output {
     let (mut cmd, _runtime) = command(dir, home);
     cmd.args(args)

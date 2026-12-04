@@ -120,10 +120,9 @@ fn a_huge_panic_location_is_cut_and_marked() {
     assert!(cut, "the cut is marked");
 }
 
-#[test]
-fn a_case_whose_shown_id_is_masked_reruns_its_whole_target() {
+fn failed_target(case: &str) -> TargetReport {
     let result = fastgate_run::case::CaseResult::new(
-        fastgate_run::case::CaseId(format!("foo {}", fastgate_config::secret::MASK)),
+        CaseId(case.into()),
         fastgate_run::case::Reported::Failed,
         None,
     );
@@ -133,10 +132,10 @@ fn a_case_whose_shown_id_is_masked_reruns_its_whole_target() {
         status: CaseStatus::Failed,
         why: Some(Why::Failed),
     };
-    let t = TargetReport {
+    TargetReport {
         name: "all".into(),
         status: fastgate_run::verdict::TargetStatus::Failed,
-        cases: vec![c.clone()],
+        cases: vec![c],
         skipped: 0,
         diagnostics: Vec::new(),
         filter_missed: false,
@@ -151,9 +150,50 @@ fn a_case_whose_shown_id_is_masked_reruns_its_whole_target() {
         busy: None,
         log: "/l".into(),
         parts: Vec::new(),
-    };
-    let f = failure(&t, &c, "fastgate run");
+    }
+}
+
+#[test]
+fn a_case_whose_shown_id_is_masked_reruns_its_whole_target() {
+    let t = failed_target(&format!("foo {}", fastgate_config::secret::MASK));
+    let f = failure(&t, &t.cases[0], "fastgate run");
     assert_eq!(f.rerun, "fastgate run all", "{}", f.rerun);
+}
+
+#[test]
+fn native_doctest_reruns_run_the_target_without_an_exact_case() {
+    let t = failed_target("rustdoc/sample src/lib.rs - demo (line 2)");
+    let run = "fastgate run --config project.toml";
+    let expected = "fastgate run --config project.toml --no-fail-fast all";
+    let f = failure(&t, &t.cases[0], run);
+    assert_eq!(f.rerun, expected);
+
+    let event = fastgate_run::driver::CaseEvent {
+        target: "all",
+        part: Some("docs"),
+        result: &t.cases[0].result,
+        filterable: true,
+        log: &t.log,
+    };
+    assert_eq!(observed(&event, run).unwrap().rerun, expected);
+
+    let mut part = failed_target("docs::rustdoc/sample src/lib.rs - demo (line 2)");
+    part.parts.push(fastgate_run::session::PartReport::Result {
+        name: "docs".into(),
+        status: part.status,
+        tool: Some("fastgate rust".into()),
+        log: part.log.clone(),
+        wall: std::time::Duration::ZERO,
+        filterable: true,
+        skipped: 0,
+        reason: None,
+    });
+    let f = failure(&part, &part.cases[0], run);
+    assert_eq!(f.rerun, expected);
+
+    let t = failed_target("sample regular_test");
+    let f = failure(&t, &t.cases[0], run);
+    assert_eq!(f.rerun, format!("{expected} --case 'sample regular_test'"));
 }
 
 #[test]

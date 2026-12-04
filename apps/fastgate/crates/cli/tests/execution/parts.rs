@@ -362,7 +362,7 @@ command = ["sh", "-c", "cat prepared > consumed"]
     assert!(!root.join("consumed").exists());
 }
 
-// ctl's Cargo test rung uses libtest, which has no nextest test groups.
+// The built-in Rust runner runs each case in its own process.
 static PARALLEL_PARTS_BARRIER: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 const INDEPENDENT: &str = r#"

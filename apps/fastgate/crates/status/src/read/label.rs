@@ -1,7 +1,7 @@
 //! The target a queue lease names, as a person reads it.
 //!
 //! fastgate's runs label a lease `run:<kind>:<target>`. A run of one target adds its runner
-//! (`:nextest` or `:cargo-test`) and then a 64-hex-digit digest of its inputs; a part adds
+//! (`:rust` or `:cargo-test`) and then a 64-hex-digit digest of its inputs; a part adds
 //! `::<part>`. A label of any other form, such as `typecheck`, is shown as it is, so a form this
 //! does not know is never renamed into something it is not.
 
@@ -63,7 +63,8 @@ fn without_digest(kind: &str) -> &str {
 }
 
 fn without_runner(kind: &str) -> &str {
-    kind.strip_suffix(":nextest")
+    kind.strip_suffix(":rust")
+        .or_else(|| kind.strip_suffix(":nextest"))
         .or_else(|| kind.strip_suffix(":cargo-test"))
         .unwrap_or(kind)
 }
@@ -86,6 +87,7 @@ mod tests {
             "run:target:api:nextest".to_owned(),
             format!("run:target:api:{DIGEST}"),
             format!("run:target:api:cargo-test:{DIGEST}"),
+            format!("run:target:api:rust:{DIGEST}"),
         ] {
             assert_eq!(shown(&label), ("api".into(), Some("api".into())), "{label}");
         }

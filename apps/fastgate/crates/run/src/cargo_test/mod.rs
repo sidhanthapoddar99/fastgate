@@ -2,7 +2,6 @@
 
 pub mod args;
 mod rustdoc_tool;
-pub(crate) mod selection;
 mod trace;
 mod wrap;
 
@@ -15,49 +14,20 @@ use crate::contract::{
 };
 use crate::folder::Producer;
 use crate::process::Ended;
-use fastgate_config::{CargoTest, CargoTestScope, Nextest, RunKind};
+use fastgate_config::{CargoTest, RunKind};
 use fastgate_diag::{Diagnostic, codes::run as code};
 use trace::{Line, Mode, Programs, Trace};
 
-/// Cargo package names cannot contain a slash, so no nextest binary ID has this prefix.
-pub(crate) const AUTOMATIC_DOCTEST_PREFIX: &str = "rustdoc/";
-
 pub struct CargoTestRunner<'a> {
     settings: &'a CargoTest,
-    docs: DocPolicy,
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum DocPolicy {
-    Cargo,
-    Automatic,
-}
-
-pub(crate) fn doctests(nextest: &Nextest) -> CargoTest {
-    CargoTest {
-        build: nextest.build.clone(),
-        run_ignored: nextest.run_ignored,
-        threads: nextest.threads,
-        scope: CargoTestScope::Doc,
-    }
 }
 
 impl<'a> CargoTestRunner<'a> {
     pub fn of(kind: &'a RunKind) -> Option<Self> {
         if let RunKind::CargoTest(settings) = kind {
-            Some(Self {
-                settings,
-                docs: DocPolicy::Cargo,
-            })
+            Some(Self { settings })
         } else {
             None
-        }
-    }
-
-    pub(crate) fn automatic_docs(settings: &'a CargoTest) -> Self {
-        Self {
-            settings,
-            docs: DocPolicy::Automatic,
         }
     }
 }
@@ -95,7 +65,6 @@ enum Action<'a> {
 struct Observation {
     trace: Trace,
     ended: Ended,
-    no_library: bool,
 }
 
 impl CargoTestRunner<'_> {
@@ -106,18 +75,13 @@ impl CargoTestRunner<'_> {
         sink: &mut dyn ResultSink,
     ) -> fastgate_diag::Result<Executed> {
         let listed = self.observe(ctx, Action::Discover, &mut |_| {})?;
-        if self.verified_empty_doctests(ctx, &listed) {
-            return Ok(listed.empty(ctx));
-        }
         if listed.trace.built_failed() && !listed.ended.killed {
             let unbuilt =
                 Listing::Unbuilt(issue(ctx, &code::TARGET_FAILED, "Cargo's build failed"));
             return Ok(listed.executed(ctx, unbuilt, None));
         }
         listed.check_discovery(ctx)?;
-        if (self.docs == DocPolicy::Automatic && listed.trace.docs_with_cases().is_empty())
-            || filter.is_some_and(|f| !listed.trace.listed.keys().any(|id| f.matches(id)))
-        {
+        if filter.is_some_and(|f| !listed.trace.listed.keys().any(|id| f.matches(id))) {
             return Ok(listed.miss(ctx));
         }
         let pick = match filter {
@@ -126,8 +90,6 @@ impl CargoTestRunner<'_> {
         };
         let programs = Programs {
             pick: pick.cloned(),
-            doc_packages: (self.docs == DocPolicy::Automatic)
-                .then(|| listed.trace.docs_with_cases().clone()),
         };
         let primary = self.observe(
             ctx,
@@ -143,21 +105,6 @@ impl CargoTestRunner<'_> {
             Listing::Cases(listed.trace.listed.keys().cloned().collect())
         };
         Ok(primary.executed(ctx, inventory, Some(&listed.trace)))
-    }
-
-    pub(crate) fn inventory(&self, ctx: &RunCtx<'_>) -> fastgate_diag::Result<Vec<crate::CaseId>> {
-        let listed = self.observe(ctx, Action::Discover, &mut |_| {})?;
-        if self.verified_empty_doctests(ctx, &listed) {
-            return Ok(Vec::new());
-        }
-        listed.check_discovery(ctx)?;
-        Ok(listed.trace.listed.into_keys().collect())
-    }
-
-    fn verified_empty_doctests(&self, ctx: &RunCtx<'_>, listed: &Observation) -> bool {
-        self.docs == DocPolicy::Automatic
-            && listed.no_library()
-            && selection::has_no_library(ctx, &self.settings.build)
     }
 
     fn observe(
@@ -188,11 +135,9 @@ impl CargoTestRunner<'_> {
             ctx.cargo_command(args::build_command(self.settings)),
             harness,
             programs,
-            self.docs,
         )?;
-        let mut trace = Trace::new(mode, self.docs);
-        let mut no_library = false;
-        let ended = ctx.launcher.run_observed(
+        let mut trace = Trace::new(mode);
+        let ended = ctx.launcher.run(
             &argv,
             &crate::rust_runner_env(),
             ctx.target_cap(),
@@ -207,42 +152,13 @@ impl CargoTestRunner<'_> {
                     false
                 }
             },
-            &mut |line| no_library |= cargo_has_no_doctest_library(line),
         )?;
         ctx.launcher.freeze()?;
-        Ok(Observation {
-            trace,
-            ended,
-            no_library,
-        })
+        Ok(Observation { trace, ended })
     }
-}
-
-// Cargo's `--doc` reports no library during selection, before its build starts. Any other
-// exit, failure inside the build or result from a harness is still evidence to judge.
-fn cargo_has_no_doctest_library(line: &str) -> bool {
-    line.strip_prefix("error: no library targets found in package `")
-        .and_then(|name| name.strip_suffix('`'))
-        .is_some_and(|name| !name.is_empty() && !name.contains('`'))
-        || line
-            .strip_prefix("error: no library targets found in packages: ")
-            .is_some_and(|names| !names.is_empty())
 }
 
 impl Observation {
-    fn no_library(&self) -> bool {
-        self.no_library
-            && self.ended.exit == Some(101)
-            && !self.ended.killed
-            && self.trace.selecting()
-    }
-
-    fn empty(self, ctx: &RunCtx<'_>) -> Executed {
-        let mut empty = self.miss(ctx);
-        empty.end.as_mut().expect("an empty result has an end").exit = Some(0);
-        empty
-    }
-
     fn check_discovery(&self, ctx: &RunCtx<'_>) -> fastgate_diag::Result<()> {
         if self.ended.exit == Some(0) && !self.ended.killed && self.trace.complete() {
             return Ok(());
@@ -280,7 +196,6 @@ impl Observation {
             }),
             faults: Vec::new(),
             warnings: Vec::new(),
-            prior_attempts: Vec::new(),
         }
     }
 
@@ -313,7 +228,6 @@ impl Observation {
             }),
             faults,
             warnings: Vec::new(),
-            prior_attempts: Vec::new(),
         }
     }
 }

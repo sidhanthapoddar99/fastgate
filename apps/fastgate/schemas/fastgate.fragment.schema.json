@@ -162,7 +162,6 @@
     "RustRunner": {
       "type": "string",
       "enum": [
-        "nextest",
         "fastgate",
         "cargo-test"
       ],

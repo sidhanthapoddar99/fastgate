@@ -1,10 +1,10 @@
 //! The failures part of a run's output, sized for an agent: per failing case its place, the first
-//! lines of its cause and the command that reruns it alone; repeated causes collapsed; the whole
-//! part capped at a number of lines, with the log named for the rest.
+//! lines of its cause and a command to rerun it. Repeated causes are collapsed. The output is
+//! capped at a number of lines and names the log for the rest.
 
 use crate::frame::usage_error::quote;
-use fastgate_run::session::TargetReport;
 use fastgate_run::verdict::{CaseStatus, Judged, Why};
+use fastgate_run::{CaseId, rust::is_doc, session::TargetReport};
 use serde::Serialize;
 
 /// The lines of a cause shown per case.
@@ -73,10 +73,11 @@ pub fn collect(targets: &[TargetReport], run: &str) -> Vec<Failure> {
 }
 
 fn failure(t: &TargetReport, c: &Judged, run: &str) -> Failure {
-    let (filterable, log) = case_location(t, &c.result.id.0);
+    let (filterable, log, doctest) = case_location(t, &c.result.id);
     let display = CaseDisplay {
         target: &t.name,
         filterable,
+        doctest,
         log,
         run,
         part: None,
@@ -88,6 +89,7 @@ struct CaseDisplay<'a> {
     target: &'a str,
     part: Option<&'a str>,
     filterable: bool,
+    doctest: bool,
     log: &'a std::path::Path,
     run: &'a str,
 }
@@ -124,7 +126,10 @@ impl CaseDisplay<'_> {
 
     fn rerun(&self, case: &str) -> String {
         let target = quote(self.target);
-        if self.filterable && !case.contains(fastgate_config::secret::MASK) {
+        if self.doctest {
+            // Stable rustdoc's argument transport cannot pass the exact label to the harness.
+            format!("{} --no-fail-fast {target}", self.run)
+        } else if self.filterable && !case.contains(fastgate_config::secret::MASK) {
             format!(
                 "{} --no-fail-fast {target} --case {}",
                 self.run,
@@ -172,6 +177,7 @@ pub fn observed(event: &fastgate_run::driver::CaseEvent<'_>, run: &str) -> Optio
         target: event.target,
         part: event.part,
         filterable: event.filterable,
+        doctest: is_doc(&event.result.id),
         log: event.log,
         run,
     };
@@ -199,9 +205,9 @@ pub fn first_reported(doc: &serde_json::Value) -> Option<Failure> {
         .find_map(|row| serde_json::from_value(row.clone()).ok())
 }
 
-fn case_location<'a>(t: &'a TargetReport, id: &str) -> (bool, &'a std::path::Path) {
+fn case_location<'a>(t: &'a TargetReport, id: &CaseId) -> (bool, &'a std::path::Path, bool) {
     use fastgate_run::session::PartReport;
-    let part = id.split_once("::").map(|(part, _)| part);
+    let part = id.0.split_once("::");
     for item in &t.parts {
         if let PartReport::Result {
             name,
@@ -209,12 +215,13 @@ fn case_location<'a>(t: &'a TargetReport, id: &str) -> (bool, &'a std::path::Pat
             log,
             ..
         } = item
-            && part == Some(name.as_str())
+            && let Some((prefix, case)) = part
+            && prefix == name.as_str()
         {
-            return (*filterable, log);
+            return (*filterable, log, is_doc(&CaseId(case.to_owned())));
         }
     }
-    (t.filterable, &t.log)
+    (t.filterable, &t.log, is_doc(id))
 }
 
 /// The place and the first lines of the cause. A Rust panic is `panicked at <place>:` and the
@@ -286,15 +293,13 @@ fn ends_panic(line: &str) -> bool {
     l.starts_with("note: run with `RUST_BACKTRACE") || l.starts_with("stack backtrace:")
 }
 
-/// Lines the Rust test harness and nextest's report print around every test, which say nothing
-/// about the cause.
+/// Routine framing around a Rust test's output.
 fn is_harness_noise(line: &str) -> bool {
     let l = line.trim();
     l.starts_with("running ")
         || l.starts_with("test result:")
         || l.starts_with("test ") && (l.ends_with("... FAILED") || l.ends_with("... ok"))
         || l == "failures:"
-        || l == "(stdout and stderr are combined)"
         || l.starts_with("---- ")
         || l.starts_with("thread '") && l.contains("panicked at")
 }

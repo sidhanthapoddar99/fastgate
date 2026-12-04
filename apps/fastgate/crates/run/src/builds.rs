@@ -3,6 +3,7 @@
 mod cargo_config;
 pub(crate) mod seed;
 pub(crate) mod studio;
+mod workspace;
 
 pub use seed::ENABLE as SEED_ENV;
 
@@ -108,14 +109,13 @@ fn native_settings(run: &Run) -> Option<(&str, Option<&str>)> {
 fn rust_build(run: &Run) -> Option<&fastgate_config::RustBuild> {
     match &run.kind {
         RunKind::Rust(test) => Some(&test.build),
-        RunKind::Nextest(n) => Some(&n.build),
         RunKind::CargoTest(c) => Some(&c.build),
         _ => None,
     }
 }
 
 fn workspace(root: &Path, manifest: &str) -> Result<PathBuf, String> {
-    crate::nextest::workspace::root_of(root, manifest)
+    workspace::root_of(root, manifest)
         .map_err(|error| format!("the Cargo workspace could not be found: {error:?}"))?
         .canonicalize()
         .map_err(|error| error.to_string())

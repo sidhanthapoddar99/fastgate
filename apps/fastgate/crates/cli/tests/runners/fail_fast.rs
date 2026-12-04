@@ -7,7 +7,7 @@ use serde_json::Value;
 use std::fs;
 use std::path::Path;
 
-const NEXT: &str = r#"
+const NATIVE: &str = r#"
 [share]
 cpu = "2"
 
@@ -68,41 +68,27 @@ mod unrelated {
 
 fn write_fixture(dir: &Path, lanes: u32) {
     fs::create_dir(dir.join("src")).expect("source directory");
-    fs::create_dir(dir.join(".config")).expect("nextest config directory");
     fs::write(dir.join("src/lib.rs"), CASES).expect("tests");
-    fs::write(dir.join("fastgate.toml"), NEXT).expect("targets");
+    fs::write(dir.join("fastgate.toml"), settings(lanes)).expect("targets");
     fs::write(
         dir.join("Cargo.toml"),
         "[package]\nname = 'fail-fast-fixture'\nversion = '0.1.0'\nedition = '2024'\n",
     )
     .expect("manifest");
     fixture::lock(dir, "fail-fast-fixture");
-    fs::write(
-        dir.join(".config/nextest.toml"),
-        format!(
-            r#"
-[test-groups.fixture]
-max-threads = {lanes}
+}
 
-[[profile.default.overrides]]
-filter = 'all()'
-test-group = 'fixture'
-
-[[profile.default.overrides]]
-filter = 'test(=section::a_selected_failure)'
-priority = 100
-
-[[profile.default.overrides]]
-filter = 'test(=unrelated::b_selected_peer)'
-priority = 90
-"#
-        ),
-    )
-    .expect("deterministic admission order");
+fn settings(threads: u32) -> String {
+    NATIVE
+        .replace("cpu = \"2\"", &format!("cpu = \"{threads}\""))
+        .replace(
+            "manifest = \"Cargo.toml\"",
+            &format!("manifest = \"Cargo.toml\"\nthreads = {threads}"),
+        )
 }
 
 #[test]
-fn nextest_drains_admitted_cases_and_runs_only_the_exact_neighbourhood() {
+fn native_runner_drains_admitted_cases_and_runs_only_the_exact_neighbourhood() {
     let sample = Sample::new();
     let dir = sample.dir.path();
     let parallel = std::thread::available_parallelism().is_ok_and(|n| n.get() >= 2);
@@ -202,7 +188,7 @@ fn an_unfiltered_stop_keeps_full_target_history_and_verified_case_results() {
     write_fixture(dir, 1);
     fs::write(
         dir.join("fastgate.toml"),
-        format!("[project]\nid = 'fail-fast-history'\n{NEXT}"),
+        format!("[project]\nid = 'fail-fast-history'\n{}", settings(1)),
     )
     .expect("known project ID");
     let home = Home::open(&Located {
@@ -332,7 +318,7 @@ command = ["touch", "later-ran"]
 }
 
 #[test]
-fn both_opt_outs_run_every_case_and_the_later_target_with_real_nextest() {
+fn both_opt_outs_run_every_case_and_the_later_target_with_native_rust() {
     for flag in [Some("--no-fail-fast"), None] {
         let sample = Sample::new();
         let dir = sample.dir.path();
@@ -340,14 +326,14 @@ fn both_opt_outs_run_every_case_and_the_later_target_with_real_nextest() {
         if flag.is_none() {
             fs::write(
                 dir.join("fastgate.toml"),
-                format!("[defaults]\nfail_fast = false\n{NEXT}"),
+                format!("[defaults]\nfail_fast = false\n{}", settings(1)),
             )
             .expect("config opt-out");
         }
         let mut args = vec!["run", "rust", "zz-selected", "--json"];
         args.extend(flag);
         let out = fixture::run(dir, &sample.home.path().join("fastgate"), &args, &[]);
-        let full: Value = serde_json::from_slice(&out.stdout).expect("full nextest report");
+        let full: Value = serde_json::from_slice(&out.stdout).expect("full Rust run report");
         assert_eq!(code(&out), 1, "{flag:?}: {full}");
         assert!(full["stopped"].is_null(), "{flag:?}: {full}");
         for marker in [
@@ -367,18 +353,15 @@ fn an_unrunnable_neighbour_stays_unrun_and_keeps_the_first_failure() {
     let sample = Sample::new();
     let dir = sample.dir.path();
     write_fixture(dir, 1);
-    fs::write(
-        dir.join("fastgate.toml"),
-        format!("[defaults]\nrust-runner = 'nextest'\n{NEXT}"),
-    )
-    .expect("external nextest configuration");
     let tools = tempfile::tempdir().expect("tool fixture");
     let path = fixture::cargo_shim(
         tools.path(),
-        r#"if [ "$1 $2" = 'nextest run' ]; then
-    for arg in "$@"; do
-        [ "$arg" != --no-fail-fast ] || exit 101
-    done
+        r#"if [ "$1 $2" = 'test --no-run' ]; then
+    if [ -e fixture-first-build ]; then
+        printf '%s\n' '{"reason":"build-finished","success":false}'
+        exit 101
+    fi
+    : > fixture-first-build
 fi"#,
     );
     let out = fixture::run(

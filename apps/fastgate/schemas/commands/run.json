@@ -432,7 +432,7 @@
             "string",
             "null"
           ],
-          "description": "The runner's tool and version, such as `cargo-nextest 0.9.152`."
+          "description": "The runner's tool and version, such as `fastgate rust`."
         },
         "wall_ms": {
           "type": "number",

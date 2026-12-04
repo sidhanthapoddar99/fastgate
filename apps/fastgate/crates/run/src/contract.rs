@@ -9,7 +9,7 @@ use serde::Serialize;
 use std::path::Path;
 use std::time::Duration;
 
-/// What a runner's list step names, because tools list at different grains: nextest lists every
+/// What a runner's list step names, because tools list at different grains: libtest lists every
 /// case, bun lists files, Go lists top-level tests, and a plain command is one case.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "kebab-case")]
@@ -26,7 +26,7 @@ pub enum Grain {
 pub enum DatabaseMode {
     /// The runner cannot give a case a database.
     None,
-    /// Each case runs through a wrapper, such as nextest's wrapper scripts and `wrap-db`.
+    /// Each case runs through a wrapper, such as `wrap-db`.
     Wrapper,
 }
 
@@ -50,13 +50,6 @@ pub(crate) enum Schedule<'a> {
     Around(&'a [CaseId]),
 }
 
-/// The target's history snapshot for either nextest engine.
-#[derive(Default)]
-pub struct CasePriorities {
-    pub external: Vec<(CaseId, i32)>,
-    pub bundled: Vec<CasePriority>,
-}
-
 #[derive(serde::Deserialize, Serialize)]
 pub struct CasePriority {
     pub case: CaseId,
@@ -75,9 +68,7 @@ pub struct RunCtx<'a> {
     pub scratch: &'a crate::folder::Scratch,
     /// How many test processes may run at once, from the run's share of the machine.
     pub width: u32,
-    /// Cases to start first, highest priority first, from the timing history.
-    pub priorities: &'a [(CaseId, i32)],
-    /// The bundled runner's history, in this test program's case IDs.
+    /// The histories of cases in their runner's case IDs.
     pub case_order: &'a [CasePriority],
     /// Starts every child under the target's guard, scope, variables and log.
     pub launcher: &'a Launcher,
@@ -211,11 +202,11 @@ pub struct RunEnd {
     /// The runner ended in a way that is no test result, such as a setup error, or a signal it
     /// did not get from fastgate, so a failed case beside it does not explain it.
     pub crashed: bool,
-    /// The runner ended with its own exit for a run that ran no case, such as nextest's 4.
+    /// The runner ended with its own exit for a run that ran no case, or otherwise proved an empty run.
     pub no_cases: bool,
 }
 
-/// The version check is required on every nextest attempt, and never run for a command.
+/// Tool identity evidence when the runner supplies it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ToolObservation {
     NotApplicable,
@@ -232,14 +223,6 @@ impl ToolObservation {
     }
 }
 
-/// A priority attempt kept when nextest refused the setup before starting any work.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct PriorityRefusal {
-    pub end: RunEnd,
-    pub tool: ToolObservation,
-    pub faults: Vec<fastgate_diag::Diagnostic>,
-}
-
 /// What a runner's one call left. Every fault is kept in `faults`, in the order it happened, and
 /// a later one never stands in place of an earlier one.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -252,7 +235,6 @@ pub struct Executed {
     pub faults: Vec<fastgate_diag::Diagnostic>,
     /// The runner's tool and version, when it has one.
     pub tool: ToolObservation,
-    pub prior_attempts: Vec<PriorityRefusal>,
     /// Things the target's output should say that do not change its verdict.
     pub warnings: Vec<fastgate_diag::Diagnostic>,
 }
@@ -265,7 +247,6 @@ impl Executed {
             end: None,
             faults: Vec::new(),
             tool: ToolObservation::NotApplicable,
-            prior_attempts: Vec::new(),
             warnings: Vec::new(),
         }
     }

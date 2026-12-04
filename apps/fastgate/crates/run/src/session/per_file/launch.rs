@@ -71,7 +71,7 @@ impl<'a, 'r> Group<'a, 'r> {
             .req
             .priorities
             .get(self.t.name)
-            .map_or(&[][..], |priorities| priorities.bundled.as_slice());
+            .map_or(&[][..], Vec::as_slice);
         let mut jobs = schedule(files, history).into_iter();
         if self.slice.is_some() {
             self.parallel(&mut jobs, &mut batch, log, progress);

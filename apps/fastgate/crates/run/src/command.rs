@@ -96,7 +96,6 @@ impl Runner for CommandRunner<'_> {
             end: Some(ended),
             faults: Vec::new(),
             tool: ToolObservation::NotApplicable,
-            prior_attempts: Vec::new(),
 
             warnings: Vec::new(),
         }
@@ -152,14 +151,9 @@ fn read_report(
 ) -> Report {
     let frozen = launcher.freeze();
     let kept = frozen.map_err(|d| d.cause).and_then(|_| {
-        junit::read_copy(
-            &producer.folder,
-            REPORT,
-            folder,
-            "report.json",
-            junit::CaseNames::NumberDuplicates,
-            &|xml| launcher.redact(xml),
-        )
+        junit::read_copy(&producer.folder, REPORT, folder, "report.json", &|xml| {
+            launcher.redact(xml)
+        })
     });
     match kept {
         Ok(Some(rows)) => Report::Read(rows),

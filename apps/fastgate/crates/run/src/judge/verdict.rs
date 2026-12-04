@@ -235,25 +235,6 @@ fn attempt_faults(e: &Evidence, diags: &mut Vec<Diagnostic>) {
         }
         _ => {}
     }
-    for attempt in &e.prior_attempts {
-        diags.extend(attempt.faults.iter().cloned());
-        if let ToolObservation::Failed(why) = &attempt.tool {
-            diags.push(why.clone());
-        }
-        if attempt.end.exit != Some(96)
-            || attempt.end.killed
-            || !matches!(attempt.end.report, Report::Missing)
-            || !matches!(attempt.tool, ToolObservation::Read(_))
-        {
-            diags.push(Diagnostic::error(
-                &code::EXIT_DISAGREES,
-                format!(
-                    "target `{}`: an earlier attempt was not a clean priority refusal",
-                    e.target
-                ),
-            ));
-        }
-    }
 }
 
 /// Report observation errors apply even when a later producer did not select any case.
