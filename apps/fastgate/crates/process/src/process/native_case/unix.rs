@@ -177,27 +177,15 @@ fn finish(pid: Pid, force: bool) -> io::Result<(i32, bool)> {
 }
 
 fn wait_leader(pid: Pid, deadline: Instant) -> io::Result<i32> {
-    let mut status = 0;
+    use rustix::process::{WaitOptions, waitpid};
+    let pid = RustPid::from_raw(pid.as_raw()).expect("child PID");
     loop {
-        // wait4 writes only to the stack status and reaps this supervisor's direct child.
-        let result = unsafe {
-            libc::wait4(
-                pid.as_raw(),
-                &mut status,
-                libc::WNOHANG,
-                std::ptr::null_mut(),
-            )
-        };
-        match result {
-            result if result == pid.as_raw() => return Ok(status),
-            0 if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(1)),
-            0 => return Err(io::Error::other("the case leader did not retire")),
-            _ => {
-                let error = io::Error::last_os_error();
-                if error.kind() != io::ErrorKind::Interrupted {
-                    return Err(error);
-                }
-            }
+        match waitpid(Some(pid), WaitOptions::NOHANG) {
+            Ok(Some((_, status))) => return Ok(status.as_raw()),
+            Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(1)),
+            Ok(None) => return Err(io::Error::other("the case leader did not retire")),
+            Err(rustix::io::Errno::INTR) => continue,
+            Err(error) => return Err(error.into()),
         }
     }
 }
