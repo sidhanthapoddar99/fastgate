@@ -329,8 +329,13 @@ impl Report {
         Ok(())
     }
 
-    pub(super) fn stops(&self) -> bool {
-        self.failure.is_some() || self.rungs.iter().any(|rung| rung.status.stops())
+    pub(super) fn stops_after_lane(&self, lane: Lane, landing: bool) -> bool {
+        // The suite is independently required on a landing, even after a red edit lane.
+        self.failure.is_some()
+            || self.rungs[lane.rungs()].iter().any(|row| {
+                row.status.stops()
+                    && !(landing && lane == Lane::Edit && row.status == Status::Failed)
+            })
     }
 
     fn valid_order(&self, lane: Lane) -> bool {

@@ -332,7 +332,7 @@ fn start(
             report,
             &mut warnings,
         )?;
-        if report.stops() {
+        if report.stops_after_lane(lane, coordinator.ctx.landing) {
             break;
         }
     }

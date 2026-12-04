@@ -38,6 +38,21 @@ fn a_later_refusal_cannot_turn_a_verified_red_rung_into_a_replay() {
     report.rungs[0] = Row::new(Status::Failed, Duration::ZERO, None, String::new());
     let report = report.refused(fault("the suite could not run"));
     assert_eq!(report.exit(), 1);
+    assert!(report.stops_after_lane(Lane::Edit, true));
+}
+
+#[test]
+fn only_a_landing_continues_after_a_failed_edit_lane() {
+    for (lane, landing, status, stops) in [
+        (Lane::Edit, true, Status::Failed, false),
+        (Lane::Edit, false, Status::Failed, true),
+        (Lane::Suite, true, Status::Failed, true),
+        (Lane::Edit, true, Status::Interrupted, true),
+    ] {
+        let mut report = Report::new(&Mode::All);
+        report.rungs[lane.rungs().start] = Row::new(status, Duration::ZERO, None, String::new());
+        assert_eq!(report.stops_after_lane(lane, landing), stops);
+    }
 }
 
 fn passed(details: Value) -> Row {
