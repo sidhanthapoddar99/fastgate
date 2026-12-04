@@ -416,15 +416,9 @@ impl Details {
 
     fn read_file(&mut self, root: &Root, path: &Path, ask: Ask, stamp: &Stamp, memo: &Memo) {
         let exec = ask.contains(Ask::EXEC);
-        if root.file_system().operational_reason().is_none()
-            && let Some(saved) = memo.get(stamp)
-            && root.inspect(path, *stamp, exec, |_| ()).is_ok()
-        {
-            self.file = Some(Ok(FileData {
-                digest: Digest(*saved.digest()),
-                lease_reason: saved.lease().operational_reason(),
-            }));
-            self.exec = exec.then_some(Ok((stamp.mode() & 0o111) as u16));
+        if let Some(read) = root.read_from_memo(path, *stamp, exec, memo) {
+            self.file = Some(Ok(file_data(&read)));
+            self.exec = read.exec_bits().map(|bits| Ok(bits as u16));
             return;
         }
         if exec {

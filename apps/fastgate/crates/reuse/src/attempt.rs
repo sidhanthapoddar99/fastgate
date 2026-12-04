@@ -12,7 +12,9 @@ use fastgate_diag::{
 };
 use fastgate_passes::{Attempt as Pending, Batch, Checkout, Published, Store};
 use fastgate_tree::{Counts, Coverage, Digest, Facts, PassRecord, Shape};
-use fastgate_walk::{Enrolment, HostBefore, Refusal, Roots, RunStart, Walked, enrol_reads};
+use fastgate_walk::{
+    Enrolment, HostBefore, Refusal, Roots, RunStart, Walked, enrol_reads, enrol_reads_with_memo,
+};
 use std::fmt::Display;
 use std::path::PathBuf;
 
@@ -143,12 +145,42 @@ impl<'s> Writer<'s> {
         memo: &mut Memo,
         lease: &dyn Lease,
     ) -> fastgate_diag::Result<Attempt<'s>> {
+        self.begin_attempt(weak, roots, enrolment, memo, lease, false)
+    }
+
+    /// Enrols an operational run, verifying live names before accepting dated digest evidence.
+    pub fn begin_dated(
+        &self,
+        weak: &Digest,
+        roots: &Roots,
+        enrolment: Enrolment<'_>,
+        memo: &mut Memo,
+    ) -> fastgate_diag::Result<Attempt<'s>> {
+        self.begin_attempt(
+            weak,
+            roots,
+            enrolment,
+            memo,
+            &fastgate_answer::NoLease,
+            true,
+        )
+    }
+
+    fn begin_attempt(
+        &self,
+        weak: &Digest,
+        roots: &Roots,
+        enrolment: Enrolment<'_>,
+        memo: &mut Memo,
+        lease: &dyn Lease,
+        dated: bool,
+    ) -> fastgate_diag::Result<Attempt<'s>> {
         if roots.checkout() != self.checkout.path()
             || !self.checkout.exists().map_err(not_stored)?
         {
             return Err(not_stored("the attempt's roots name another checkout"));
         }
-        let host_before = self.enrol(weak, roots, enrolment, memo, lease)?;
+        let host_before = self.enrol(weak, roots, enrolment, memo, lease, dated)?;
         let pending = self
             .deferred
             .is_none()
@@ -177,6 +209,7 @@ impl<'s> Writer<'s> {
         enrolment: Enrolment<'_>,
         memo: &mut Memo,
         lease: &dyn Lease,
+        dated: bool,
     ) -> fastgate_diag::Result<HostBefore> {
         let seal = SealState::read(self.store, self.checkout)?;
         let sealed = seal.get(weak).map(|unit| unit.shape);
@@ -194,6 +227,10 @@ impl<'s> Writer<'s> {
             candidates: &candidates,
             ..enrolment
         };
+        if dated && self.deferred.is_none() {
+            let saved = seal.memo(&[*weak]);
+            return enrol_reads_with_memo(roots, inputs, memo, &saved).map_err(not_stored);
+        }
         enrol_reads(roots, inputs, memo, lease).map_err(not_stored)
     }
 

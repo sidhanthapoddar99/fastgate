@@ -66,11 +66,12 @@ pub(super) fn schedule(
         }));
     };
     let active = lookup.is_some();
+    let dated = lookup.as_ref().is_some_and(|plan| !plan.has_sample());
     let state = credit::Resources::open(&scope, &shadow.recording);
     let mut writer = state
         .as_ref()
         .ok()
-        .map(|resources| resources.writer(&scope, active));
+        .map(|resources| resources.writer(&scope, active, dated));
     let unavailable = state.as_ref().err().and_then(|why| why.as_deref());
     let speculative_origins = lookup
         .as_ref()

@@ -26,7 +26,7 @@ mod witness;
 
 pub use cargo_generated::CargoGeneratedOpens;
 pub use credit::{Credit, RunCredit, RunStart};
-pub use enrol::{Enrolment, HostBefore, enrol, enrol_reads};
+pub use enrol::{Enrolment, HostBefore, enrol, enrol_reads, enrol_reads_with_memo};
 pub use questions::proves_terminal_open;
 pub use refusal::Refusal;
 pub use roots::{Certified, Roots};
