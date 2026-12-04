@@ -26,9 +26,11 @@ pub struct ProjectStats {
     pub run_ms: Vec<u64>,
     /// The median of `run_ms`.
     pub median_run_ms: Option<u64>,
-    /// Results the cache reused. Misses are not stored, so there is no hit rate.
+    /// Results credited in historical cache records.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub cache_hits: Option<u64>,
-    /// The time those hits saved: each reused target's recorded wall time.
+    /// The recorded wall time of those historical hits.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub saved_ms: Option<u64>,
     /// Its runs' CPU and memory now, from the share.
     pub cpu_threads: Option<f64>,

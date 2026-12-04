@@ -22,7 +22,6 @@ pub use migrate::{MIGRATIONS, Migration, OLDEST_KEY, Schema, check_usable, schem
 
 use crate::home::Home;
 use crate::layout::Area;
-use crate::project::ProjectId;
 use crate::regular::{self, Refused};
 use fastgate_diag::{Diagnostic, Location, codes::home as code};
 use rusqlite::{Connection, ErrorCode, OpenFlags, Transaction, TransactionBehavior};
@@ -92,28 +91,6 @@ impl Store {
     /// The store's two numbers now.
     pub fn schema(&self) -> fastgate_diag::Result<Schema> {
         migrate::schema(&self.conn, &self.path)
-    }
-
-    /// Record the measured wall time represented by one credited target hit.
-    pub fn record_cache_hit(
-        &mut self,
-        project: &ProjectId,
-        run_id: &str,
-        target: &str,
-        lane: &str,
-        wall_ms: u64,
-    ) -> fastgate_diag::Result<()> {
-        self.batch(|tx| {
-            let wall_ms = i64::try_from(wall_ms)
-                .map_err(|why| rusqlite::Error::ToSqlConversionFailure(Box::new(why)))?;
-            tx.execute(
-                "INSERT INTO cache_hit (project, run_id, target, lane, wall_ms)
-                 VALUES (?1, ?2, ?3, ?4, ?5)
-                 ON CONFLICT (project, run_id, target, lane) DO NOTHING",
-                rusqlite::params![project.as_str(), run_id, target, lane, wall_ms],
-            )?;
-            Ok(())
-        })
     }
 
     /// Runs `write` in one write transaction: all of it commits, or none of it. The schema is
@@ -256,8 +233,8 @@ impl Reader {
         out
     }
 
-    /// Each project's credited cache hits and the wall time they stand for, in milliseconds.
-    /// `None` for a store set up before hits were kept, so no hits is never read as zero.
+    /// Each project's historical cache hits and the wall time they credited, in milliseconds.
+    /// `None` for stores set up before the cache hit table.
     pub fn cache_hits(
         &self,
     ) -> fastgate_diag::Result<Option<std::collections::BTreeMap<String, (u64, u64)>>> {

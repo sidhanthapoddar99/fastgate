@@ -114,7 +114,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_legacy_fixture_reads_and_writes_without_the_retired_lanes() {
+    fn the_legacy_fixture_reads_and_writes_without_the_retired_fields() {
         let text = include_str!("../../tests/fixtures/status.json");
         let doc: Status = serde_json::from_str(text).expect("the fixture is a status document");
         let back = serde_json::to_value(&doc).expect("serialise");
@@ -131,6 +131,11 @@ mod tests {
             budget.remove("lane_memory"),
             Some(serde_json::json!(queue.budget.lane_memory))
         );
+        let project = original["analytics"]["projects"][1]
+            .as_object_mut()
+            .expect("project without hit history");
+        assert_eq!(project.remove("cache_hits"), Some(serde_json::Value::Null));
+        assert_eq!(project.remove("saved_ms"), Some(serde_json::Value::Null));
         assert_eq!(back, original);
         assert_eq!(doc.format, FORMAT);
     }

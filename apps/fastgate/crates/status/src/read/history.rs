@@ -177,7 +177,7 @@ fn project_stats(
                 .rev()
                 .map(|r| r.targets.iter().map(|t| millis(t.wall)).sum())
                 .collect();
-            let hit = hits.map(|h| h.get(project).copied().unwrap_or((0, 0)));
+            let hit = hits.and_then(|h| h.get(project).copied());
             ProjectStats {
                 project: project.to_owned(),
                 runs: count(runs.len()),
