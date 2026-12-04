@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# All postsubmit suites share one CTL grant and write evidence separately.
+# Collect parity case and doctest evidence inside the shared postsubmit grant.
 
 fg_postsubmit_select() {
   local requested=$1 inventory=$2 selected=$3
@@ -59,27 +59,4 @@ fg_postsubmit_doctests() {
   fg_postsubmit_aggregate "$name" 101 '^test result: FAILED\. [0-9]+ passed; [1-9][0-9]* failed;' \
     cargo test --locked --offline --color never --doc --no-fail-fast "$@" \
     -- --nocapture --test-threads "$RUST_TEST_THREADS"
-}
-
-fg_postsubmit_main() {
-  [[ -n ${FG_CTL_QUEUE_SESSION:-} && -n ${RUST_TEST_THREADS:-} ]] || return 3
-  command -v cargo-nextest >/dev/null && command -v jq >/dev/null || return 3
-  local mode=$1 dir=$FG_LANDING_POSTSUBMIT_DIR cli=0 docs=0 wrappers=0 parity=0
-  if [[ $mode == full || -f $dir/cli.request.json ]]; then
-    (cd apps/fastgate && fg_postsubmit_nextest cli --workspace) || cli=$?
-    printf '%s\n' "$cli" > "$dir/cli.exit" || return 3
-  fi
-  if [[ $mode == full ]]; then
-    (cd apps/fastgate && fg_postsubmit_doctests workspace-docs --workspace) || docs=$?
-    fg_postsubmit_aggregate wrappers 1 '^[[:space:]]*[1-9][0-9]* fail[[:space:]]*$' \
-      bash scripts/test/gate-queue.sh || wrappers=$?
-  fi
-  if [[ $mode == full || -f $dir/parity.request.json ]]; then
-    bash "$dir/parity.sh" || parity=$?
-    if [[ ! -f $dir/parity.exit ]]; then
-      printf '%s\n' "$parity" > "$dir/parity.exit" || return 3
-    fi
-  fi
-  if (( cli > 1 || docs > 1 || wrappers > 1 || parity > 1 )); then return 3; fi
-  if (( cli == 1 || docs == 1 || wrappers == 1 || parity == 1 )); then return 1; fi
 }

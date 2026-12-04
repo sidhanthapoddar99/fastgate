@@ -19,10 +19,15 @@ impl Log {
     }
 
     pub(super) fn run(&mut self, cmd: &mut Command) -> io::Result<ExitStatus> {
+        let (stdout, stderr) = self.streams()?;
         cmd.stdin(Stdio::null())
-            .stdout(self.0.try_clone()?)
-            .stderr(self.0.try_clone()?)
+            .stdout(stdout)
+            .stderr(stderr)
             .status()
+    }
+
+    pub(super) fn streams(&self) -> io::Result<(Stdio, Stdio)> {
+        Ok((self.0.try_clone()?.into(), self.0.try_clone()?.into()))
     }
 
     pub(super) fn line(&mut self, line: &str) -> io::Result<()> {

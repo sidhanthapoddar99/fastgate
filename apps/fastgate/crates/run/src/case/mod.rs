@@ -32,6 +32,13 @@ impl CaseId {
             .map_or(self.0.as_str(), |(_, name)| name)
     }
 
+    /// Automatic rustdoc cases and cases from a doctest binary.
+    pub fn is_doctest(&self) -> bool {
+        self.0
+            .starts_with(crate::cargo_test::AUTOMATIC_DOCTEST_PREFIX)
+            || self.0.contains("::doctest ")
+    }
+
     /// The group, such as the test program, when the ID has one.
     pub fn group(&self) -> Option<&str> {
         self.0.split_once(' ').map(|(group, _)| group)

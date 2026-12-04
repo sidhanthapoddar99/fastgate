@@ -2,6 +2,7 @@
 
 mod attribution;
 mod checks;
+pub(super) use checks::{CONFIGURED_WORKER, dispatch_configured};
 mod snapshot;
 
 use super::{capture, fault, io_fault, preflight, worker};

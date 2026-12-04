@@ -1,9 +1,13 @@
 //! Reports from one queued postsubmit worker, or an exact replay of its failed cases.
 
+mod configured;
+pub(in crate::commands::land) use configured::{
+    WORKER as CONFIGURED_WORKER, dispatch as dispatch_configured,
+};
 mod evidence;
 
 use super::super::{capture, fault, io_fault, launch};
-use evidence::{RequestCase, fixture_report, full_rust, replay_rust};
+use evidence::{RequestCase, fixture_report};
 use fastgate_diag::Result;
 use fastgate_queue::landing::PostsubmitVerdict;
 use serde::{Deserialize, Serialize};
@@ -15,18 +19,18 @@ use std::process::Command;
 const DRIVER: &str = include_str!("../../../../../../../../scripts/test/_landing-postsubmit.sh");
 const PARITY: &str = include_str!("../../../../../../../../scripts/test/parity.sh");
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub(super) enum Suite {
-    Cli,
     Parity,
+    Target(String),
 }
 
 impl Suite {
-    fn name(self) -> &'static str {
+    fn name(&self) -> &str {
         match self {
-            Self::Cli => "cli",
             Self::Parity => "parity",
+            Self::Target(name) => name,
         }
     }
 }
@@ -44,7 +48,7 @@ pub(super) struct CheckResult {
     pub failures: BTreeSet<FailureId>,
     pub passed: BTreeSet<FailureId>,
     pub absent: BTreeSet<FailureId>,
-    pub aggregate_failures: Vec<&'static str>,
+    pub aggregate_failures: Vec<String>,
 }
 
 pub(super) fn run(
@@ -65,86 +69,25 @@ pub(super) fn run(
         .map_err(io_fault)?;
     let reports = reports.path();
     std::fs::set_permissions(reports, std::fs::Permissions::from_mode(0o700)).map_err(io_fault)?;
-    if checkout.join("apps/fastgate/Cargo.toml").is_file() {
-        rust(checkout, home, reports, case_report_parent, only, log)
-    } else if !checkout.join("Cargo.toml").exists()
+    if checkout.join(fastgate_config::PROJECT_FILE).is_file() {
+        configured::run(checkout, home, reports, case_report_parent, only, log)
+    } else if fastgate_queue::Store::uses_private_fixture()
+        && !checkout.join("Cargo.toml").exists()
         && !checkout.join("tools/parity/Cargo.toml").exists()
     {
         fixture(checkout, home, reports, only, log)
     } else {
-        Err(fault(
-            "the checkout does not contain the fastgate CLI and parity workspaces",
-        ))
+        Err(fault("postsubmit requires a project fastgate.toml"))
     }
 }
 
-fn rust(
-    checkout: &Path,
-    home: &Path,
-    reports: &Path,
-    context: &Path,
-    only: Option<&BTreeSet<FailureId>>,
-    log: &mut capture::Log,
-) -> Result<CheckResult> {
-    std::fs::write(reports.join("driver.sh"), DRIVER).map_err(io_fault)?;
-    std::fs::write(reports.join("parity.sh"), PARITY).map_err(io_fault)?;
-    for suite in [Suite::Cli, Suite::Parity] {
-        prepare_suite(reports, suite, only)?;
-    }
-    let mode = if only.is_some() { "replay" } else { "full" };
-    let mut command = ctl(checkout, home);
-    if let Some(oracle) = evidence::oracle(context)? {
-        command.env("FASTGATE_PARITY_STUDIO", oracle);
-    }
-    let status = log.run(command
-        .env("FG_LANDING_POSTSUBMIT_DIR", reports)
-        .env("FG_LANDING_POSTSUBMIT", "1")
-        .args(["gate-queue", "run", "--", "/usr/bin/bash", "-c"])
-        .arg("set -euo pipefail; source \"$FG_LANDING_POSTSUBMIT_DIR/driver.sh\"; fg_postsubmit_main \"$1\"")
-        .args(["postsubmit", mode]))
-        .map_err(io_fault)?.code();
-    if status.is_some_and(|status| matches!(status, 3 | 130))
+fn preempted(reports: &Path, status: Option<i32>) -> bool {
+    status.is_some_and(|status| matches!(status, 3 | 130))
         && fastgate_home::regular::read(&reports.join("queue-preempted"), 64)
             .ok()
             .flatten()
             .as_deref()
             == Some(b"cancelled\n")
-    {
-        return Err(fastgate_diag::Diagnostic::error(
-            &fastgate_diag::codes::queue::CANCELLED,
-            "foreground work preempted this postsubmit attempt",
-        )
-        .into());
-    }
-    keep_oracle(reports, context)?;
-    rust_verdict(reports, only, status, log)
-}
-
-fn rust_verdict(
-    reports: &Path,
-    only: Option<&BTreeSet<FailureId>>,
-    status: Option<i32>,
-    log: &mut capture::Log,
-) -> Result<CheckResult> {
-    if status == Some(3) {
-        return interrupted_rust(reports, only, log);
-    }
-    evidence::check_status(status)?;
-    let result = match only {
-        Some(ids) => replay_rust(reports, ids),
-        None => full_rust(reports),
-    }
-    .and_then(|result| {
-        evidence::reconcile_exit(status, &result)?;
-        Ok(result)
-    });
-    match result {
-        Ok(result) => Ok(result),
-        Err(why) => {
-            log.line(&why.to_string()).map_err(io_fault)?;
-            interrupted_rust(reports, only, log)
-        }
-    }
 }
 
 fn keep_oracle(reports: &Path, context: &Path) -> Result<()> {
@@ -158,30 +101,6 @@ fn keep_oracle(reports: &Path, context: &Path) -> Result<()> {
             "the Studio parity oracle changed during the postsubmit batch",
         )),
     }
-}
-
-fn interrupted_rust(
-    reports: &Path,
-    only: Option<&BTreeSet<FailureId>>,
-    log: &mut capture::Log,
-) -> Result<CheckResult> {
-    let result = evidence::partial_rust(reports, only);
-    log.line("postsubmit could not run every selected suite")
-        .map_err(io_fault)?;
-    for suite in &result.aggregate_failures {
-        log.line(&format!("recorded red suite: {suite}"))
-            .map_err(io_fault)?;
-    }
-    for id in &result.failures {
-        log.line(&format!(
-            "recorded red case: {} {} {}",
-            id.suite.name(),
-            id.binary,
-            id.case
-        ))
-        .map_err(io_fault)?;
-    }
-    Ok(result)
 }
 
 fn prepare_suite(reports: &Path, suite: Suite, only: Option<&BTreeSet<FailureId>>) -> Result<()> {

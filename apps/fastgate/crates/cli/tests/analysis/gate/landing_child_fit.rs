@@ -137,7 +137,12 @@ commit=$(git rev-parse HEAD)
 key="$version-$commit"
 pin="$state/pins/$key"
 mkdir -p "$pin"
-ln "$binary" "$pin/binary"
+# A hard link changes the shared executable's ctime, invalidating other tests' receipts.
+cp --reflink=auto -- "$binary" "$pin/binary"
+if [[ "$binary" -ef "$pin/binary" ]]; then
+    printf '%s\n' 'fixture pin shares the test executable inode' >&2
+    exit 1
+fi
 digest=$(sha256sum "$pin/binary")
 printf '%s %s %s\n' "$version" "$commit" "${digest%% *}" >"$pin/source"
 printf '%s 4 4096\n' "$key" >"$state/active"
