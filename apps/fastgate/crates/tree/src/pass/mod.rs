@@ -47,6 +47,9 @@ pub struct PassRecord {
     pub version: Option<String>,
     /// The digest of the producing checkout's identity. Legacy records have no producer.
     pub producer_checkout: Option<Digest>,
+    /// The full script exec environment measured by the producer. The script recipe binds its
+    /// verified Cargo launch inputs and output tuple, so readers can recover this attestation.
+    pub script_environment: Option<Digest>,
 }
 
 impl PassRecord {
@@ -70,6 +73,9 @@ impl PassRecord {
         w.field(self.version.as_deref().unwrap_or_default().as_bytes());
         if let Some(producer) = &self.producer_checkout {
             w.digest(producer);
+        }
+        if let Some(environment) = &self.script_environment {
+            w.field(b"cargo-script-environment").digest(environment);
         }
         Ok(w.bytes())
     }
@@ -98,6 +104,7 @@ impl PassRecord {
             finished_ms: r.u64("finish")?,
             version: version(r.field()?)?,
             producer_checkout: producer_checkout(&mut r)?,
+            script_environment: script_environment(&mut r)?,
         };
         r.finish()?;
         record.check()?;
@@ -112,8 +119,23 @@ impl PassRecord {
         if self.finished_ms < self.started_ms {
             return Err(Error::BadField("finish before start"));
         }
+        if self.script_environment.is_some() && self.producer_checkout.is_none() {
+            return Err(Error::BadField(
+                "script execution without a producer checkout",
+            ));
+        }
         Ok(())
     }
+}
+
+fn script_environment(reader: &mut Reader<'_>) -> Result<Option<Digest>> {
+    if reader.is_empty() {
+        return Ok(None);
+    }
+    reader
+        .tag(b"cargo-script-environment")
+        .map_err(|_| Error::TrailingBytes)?;
+    reader.digest("script environment").map(Some)
 }
 
 fn producer_checkout(reader: &mut Reader<'_>) -> Result<Option<Digest>> {

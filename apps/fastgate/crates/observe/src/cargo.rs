@@ -17,6 +17,7 @@ mod fingerprint;
 mod home_witness;
 mod lifecycle;
 mod programs;
+mod script;
 
 pub(crate) use build_locks::BuildLocks;
 pub(crate) use build_locks::{can_move_directory, can_replace_entry};
@@ -35,6 +36,10 @@ pub(crate) use lifecycle::Effect;
 pub(crate) use programs::Program;
 use programs::Programs;
 pub use programs::{CargoProgram, CargoProgramCall};
+pub use script::{
+    CargoScriptCall, CargoScriptEnvironment, CargoScriptEpoch, CargoScriptExec,
+    CargoScriptFileWrite, CargoScriptRole, CargoScripts,
+};
 
 pub(crate) const NAMES: [&str; 6] = [
     ".package-cache",
@@ -106,6 +111,7 @@ pub struct CargoBookkeeping {
     pub(crate) programs: Programs,
     pub(crate) helper: PathBuf,
     pub(crate) streaming_producer: bool,
+    pub(crate) script_target: Option<PathBuf>,
     directory: CargoHomeIdentity,
     files: [bool; NAMES.len()],
 }
@@ -142,6 +148,7 @@ impl CargoBookkeeping {
             programs,
             helper: std::env::current_exe()?,
             streaming_producer: false,
+            script_target: None,
         };
         Ok(state)
     }
@@ -150,6 +157,14 @@ impl CargoBookkeeping {
     /// Any Cargo projection through that transition requires a verified helper sample.
     pub fn with_streaming_producer(mut self) -> Self {
         self.streaming_producer = true;
+        self
+    }
+
+    /// Retains build-script evidence for this exact declared Cargo build root.
+    pub fn with_script_target(mut self, target: &Path) -> Self {
+        self.script_target = direct(target.to_owned())
+            .ok()
+            .filter(|target| self.scratch.contains(target));
         self
     }
 

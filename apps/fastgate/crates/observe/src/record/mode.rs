@@ -67,6 +67,8 @@ pub(crate) enum Mode {
     CargoNarrow,
     /// The closed Cargo check has a pre-launch snapshot of candidate fingerprints.
     CargoFingerprints { outputs: bool },
+    /// The private stream also measures the full build-script exec environment.
+    CargoScripts,
     /// A sandboxed payload behind its helper, with the sandbox's own calls.
     Protected,
     /// A prepare audit's mutations, with the raw stream kept.
@@ -77,7 +79,7 @@ impl Mode {
     pub(super) fn narrow(self) -> bool {
         matches!(
             self,
-            Self::Narrow | Self::CargoNarrow | Self::CargoFingerprints { .. }
+            Self::Narrow | Self::CargoNarrow | Self::CargoFingerprints { .. } | Self::CargoScripts
         )
     }
 
@@ -86,7 +88,7 @@ impl Mode {
             Self::Audit | Self::Ordinary => format!("trace={SYSCALLS}"),
             Self::Narrow => format!("trace={NARROW_SYSCALLS}"),
             Self::CargoNarrow => format!("trace={NARROW_SYSCALLS},{CARGO_DESCRIPTOR_SYSCALLS}"),
-            Self::CargoFingerprints { .. } => format!(
+            Self::CargoFingerprints { .. } | Self::CargoScripts => format!(
                 "trace={NARROW_SYSCALLS},{CARGO_DESCRIPTOR_SYSCALLS},{FINGERPRINT_DESCRIPTOR_SYSCALLS}"
             ),
             Self::Protected => format!("trace={SYSCALLS},{PROTECTED_SYSCALLS},exit,exit_group"),
@@ -110,16 +112,19 @@ impl Mode {
         }
         // pipe and pipe2 are printed unabbreviated, so each end of a pair is named.
         if self == Self::Ordinary || self.narrow() {
-            let abbreviate = if matches!(self, Self::CargoFingerprints { outputs: true }) {
-                "abbrev=!pipe,pipe2,statx"
-            } else {
-                "abbrev=!pipe,pipe2"
+            let abbreviate = match self {
+                Self::CargoScripts => "abbrev=!pipe,pipe2,statx,execve,execveat",
+                Self::CargoFingerprints { outputs: true } => "abbrev=!pipe,pipe2,statx",
+                _ => "abbrev=!pipe,pipe2",
             };
             argv.extend(["-e", abbreviate]);
         }
-        // Only this mode needs the exact compiler output flags. Its private pipe retains
-        // neither argv arrays nor descriptor buffers and still abbreviates the exec environment.
-        let strings = if matches!(self, Self::CargoFingerprints { outputs: true }) {
+        // For Cargo outputs, decode the exact compiler arguments. The script mode additionally
+        // decodes the environment in this private pipe. Only its digest can leave the decoder.
+        let strings = if matches!(
+            self,
+            Self::CargoFingerprints { outputs: true } | Self::CargoScripts
+        ) {
             "1024"
         } else {
             "0"
@@ -171,6 +176,9 @@ impl Setup {
         match self {
             Self::Audit => Mode::Audit,
             Self::Ordinary(_) => Mode::Ordinary,
+            Self::Narrow {
+                cargo: Some(cargo), ..
+            } if cargo.script_target.is_some() => Mode::CargoScripts,
             Self::Narrow {
                 cargo: Some(cargo), ..
             } if !cargo.fingerprints.is_empty() => Mode::CargoFingerprints {

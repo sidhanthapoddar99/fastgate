@@ -210,6 +210,7 @@ impl Attempt<'_> {
             finished_ms: details.finished_ms,
             version: details.version.map(str::to_owned),
             producer_checkout: Some(checkout_digest(self.checkout)),
+            script_environment: None,
         };
         record.encode().map_err(not_stored)?;
         Ok(record)

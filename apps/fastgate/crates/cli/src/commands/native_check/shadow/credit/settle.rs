@@ -323,7 +323,7 @@ fn outcome<'a>(
             walk,
             witness: &observed.witness,
             facts,
-            allow_old_external: true,
+            allow_old_external: !observed.cargo.ran_build_script,
             verdict,
         }),
         ("not-stored", String::new()),

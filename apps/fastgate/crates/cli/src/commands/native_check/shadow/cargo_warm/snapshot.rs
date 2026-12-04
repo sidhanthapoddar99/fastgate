@@ -1,7 +1,7 @@
 //! Capture the existing build namespace before Cargo can consume or change it.
 
 use super::layout::{cargo_name, valid_hash};
-use fastgate_answer::{ArtifactSnapshot, Kind, Root, Stamp};
+use fastgate_answer::{ArtifactSnapshot, GuardedRead, Kind, Root, Stamp};
 use fastgate_home::{CargoRootIdentity, Home, ProjectId};
 use fastgate_lint::Recording;
 use fastgate_observe::{CargoFingerprintIdentity, CargoTargetIdentity};
@@ -11,6 +11,7 @@ use std::path::{Path, PathBuf};
 pub(in super::super) struct Before {
     pub(super) root: PathBuf,
     pub snapshot: ArtifactSnapshot,
+    pub(super) script_inputs: BTreeMap<PathBuf, GuardedRead>,
     identity: CargoTargetIdentity,
 }
 
@@ -19,6 +20,7 @@ impl Before {
         root: PathBuf,
         home: &Home,
         project: &ProjectId,
+        scripts: bool,
     ) -> Option<Self> {
         let snapshot = ArtifactSnapshot::capture(&root).ok().flatten()?;
         let (_, stamp) = snapshot.directories().next()?;
@@ -34,9 +36,15 @@ impl Before {
             mode: stamp.mode,
         };
         snapshot.verify_namespace().ok()?;
+        let script_inputs = if scripts {
+            super::script_outputs::snapshot_inputs(&snapshot)
+        } else {
+            BTreeMap::new()
+        };
         Some(Self {
             root,
             snapshot,
+            script_inputs,
             identity,
         })
     }

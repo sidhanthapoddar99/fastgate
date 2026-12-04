@@ -124,6 +124,7 @@ fn record(lane: Lane) -> PassRecord {
         finished_ms: 1_764_780_000_450,
         version: Some("oxlint 1.2.0".into()),
         producer_checkout: None,
+        script_environment: None,
     }
 }
 
@@ -191,4 +192,15 @@ fn a_damaged_pass_record_is_refused() {
     let mut retagged = bytes;
     retagged[8] = b'P';
     assert_eq!(PassRecord::decode(&retagged), Err(Error::UnknownTag));
+}
+
+#[test]
+fn a_script_environment_is_attached_to_the_authenticated_producer() {
+    let mut pass = record(Lane::StrictCertified);
+    pass.script_environment = Some(Digest::of(b"complete script environment"));
+    assert!(pass.encode().is_err());
+    pass.producer_checkout = Some(Digest::of(b"producer"));
+    let encoded = pass.encode().unwrap();
+    assert_eq!(PassRecord::decode(&encoded), Ok(pass));
+    assert!(PassRecord::decode(&encoded[..encoded.len() - 1]).is_err());
 }

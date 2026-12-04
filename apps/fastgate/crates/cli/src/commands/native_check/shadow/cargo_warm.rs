@@ -6,6 +6,7 @@ mod derived;
 mod fingerprints;
 mod layout;
 mod outputs;
+mod script_outputs;
 mod snapshot;
 mod units;
 

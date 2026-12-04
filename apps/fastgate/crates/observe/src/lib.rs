@@ -17,8 +17,9 @@ mod trace;
 pub use cargo::{
     CargoArtifactVersion, CargoBookkeeping, CargoCompilerOverwrite, CargoFingerprintIdentity,
     CargoFingerprintReplacement, CargoFingerprintRewrite, CargoHomeIdentity, CargoHomeWitness,
-    CargoMountView, CargoOutputReplacement, CargoProgram, CargoProgramCall, CargoTargetIdentity,
-    ColdCargoMount,
+    CargoMountView, CargoOutputReplacement, CargoProgram, CargoProgramCall, CargoScriptCall,
+    CargoScriptEnvironment, CargoScriptEpoch, CargoScriptExec, CargoScriptFileWrite,
+    CargoScriptRole, CargoScripts, CargoTargetIdentity, ColdCargoMount,
 };
 pub use classify::{External, Policy, forbidden};
 pub use dep_info::{RustcDepInfo, rustc_dep_info_file, rustc_dep_info_paths};

@@ -20,6 +20,8 @@ use std::path::{Path, PathBuf};
 /// crates that Cargo skipped. Every rebuilt key uses its own recipe domain.
 pub struct CargoProofs<'a> {
     pub rebuilt: &'a BTreeMap<Digest, BTreeSet<Label>>,
+    /// Measured execution environments for the subset of rebuilt keys that ran build scripts.
+    pub script_environments: &'a BTreeMap<Digest, Digest>,
     pub reused: &'a [CheckedInputs],
     /// Sampled after the current producer retired and before validating any reused proof.
     pub retired: Option<&'a Moment>,
@@ -124,7 +126,14 @@ impl Attempt<'_> {
                 // Even a rebuilt crate can use the admitted imports transitively.
                 let included = combined_cargo_shape(group, proofs.reused).map_err(not_stored)?;
                 let group = subset(whole, &included).map_err(not_stored)?;
-                self.cargo_companion(*weak, labels, group, passed, facts)
+                self.cargo_companion(
+                    *weak,
+                    labels,
+                    group,
+                    passed,
+                    facts,
+                    proofs.script_environments.get(weak).copied(),
+                )
             })
             .collect()
     }
@@ -136,17 +145,19 @@ impl Attempt<'_> {
         group: Answers,
         passed: &PassDetails<'_>,
         facts: &Facts,
+        script_environment: Option<Digest>,
     ) -> fastgate_diag::Result<Companion> {
         let coverage = companion_coverage(passed.coverage, labels, &group.shape)?;
         let mut fold = group.fold_portable().map_err(not_stored)?;
         let root = fold.root(facts).map_err(not_stored)?;
-        let record = self.pass_record(
+        let mut record = self.pass_record(
             weak,
             (group.shape.digest(), root),
             group.lane,
             passed,
             &coverage,
         )?;
+        record.script_environment = script_environment;
         Ok(Companion {
             shape: group.shape,
             record,

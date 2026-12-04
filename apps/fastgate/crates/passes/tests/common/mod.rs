@@ -104,6 +104,7 @@ impl Unit {
             finished_ms: 2_000,
             version: Some("tool 1.0".into()),
             producer_checkout: None,
+            script_environment: None,
         };
         Unit {
             weak,
