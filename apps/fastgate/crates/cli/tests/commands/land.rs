@@ -222,28 +222,12 @@ fn a_new_commit_with_the_same_tree_cannot_borrow_the_old_receipt() {
 }
 
 #[test]
-fn ctl_merge_delegates_and_rechecks_a_version_change_without_a_proof() {
+fn land_rechecks_a_version_change_without_a_proof() {
     let repo = Repo::new("[ \"$1\" != gate ] || cat version >> ../gates");
     install_merge_fixture(&repo);
     repo.branch("topic", "topic\n");
-    let bin = repo.main.with_file_name("bin");
-    fs::create_dir(&bin).unwrap();
-    std::os::unix::fs::symlink(env!("CARGO_BIN_EXE_fastgate"), bin.join("fastgate")).unwrap();
-    let mut paths = vec![bin];
-    paths.extend(std::env::split_paths(&std::env::var_os("PATH").unwrap()));
-    let runtime = repo.home.join("run");
-    fs::create_dir(&runtime).unwrap();
-    let output = Command::new("bash")
-        .current_dir(&repo.main)
-        .env_clear()
-        .env("PATH", std::env::join_paths(paths).unwrap())
-        .env("HOME", &repo.home)
-        .env("FASTGATE_PRIVATE_QUEUE", &runtime)
-        .env("CTL_ROOT", &repo.main)
-        .args(["scripts/release/merge.sh", "topic", "--minor=cli", "--wait"])
-        .output()
-        .unwrap();
-    assert_success(&output);
+    let (landed, code) = repo.land(&["topic", "--minor=cli", "--wait"]);
+    assert_eq!(code, 0, "{landed}");
     assert_eq!(
         fs::read_to_string(repo.main.join("version")).unwrap(),
         "1.1.0\n"
@@ -256,21 +240,7 @@ fn ctl_merge_delegates_and_rechecks_a_version_change_without_a_proof() {
 }
 
 fn install_merge_fixture(repo: &Repo) {
-    let project = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .ancestors()
-        .nth(4)
-        .unwrap();
-    for group in ["common", "worktree", "release"] {
-        fs::create_dir_all(repo.main.join("scripts").join(group)).unwrap();
-    }
-    fs::copy(
-        project.join("scripts/release/merge.sh"),
-        repo.main.join("scripts/release/merge.sh"),
-    )
-    .unwrap();
-    fs::write(repo.main.join("scripts/common/_lib.sh"), "").unwrap();
-    fs::write(repo.main.join("scripts/worktree/_git.sh"), "").unwrap();
-    fs::write(repo.main.join("scripts/release/_landing.sh"), "").unwrap();
+    fs::create_dir_all(repo.main.join("scripts/release")).unwrap();
     fs::write(
         repo.main.join("scripts/release/versions.sh"),
         r#"set -eu
