@@ -379,7 +379,7 @@ fn execute(
     (guard, loaded): &Prepared,
 ) -> Result<Outcome, Failure> {
     let guard = *guard;
-    let mut picked = runview::pick(loaded, m)?;
+    let mut picked = super::land::presubmit::filter_targets(loaded, runview::pick(loaded, m)?);
     let prepare_audit = audit && m.get_flag("prepare");
     let cache_args = (!audit).then_some(m);
     let bypass = cache_args.and_then(|args| cache::bypass(args, ctx.landing));

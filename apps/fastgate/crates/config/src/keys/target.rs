@@ -26,6 +26,7 @@ pub enum CacheInputs {
             "anyOf": [{"required": ["command"]}, {"required": ["per-file"]}]
         }},
         {"if": {"required": ["per-file"]}, "then": {"properties": {"runner": {"const": "command"}}}},
+        {"if": {"required": ["presubmit"]}, "then": {"properties": {"runner": {"const": "rust"}, "rung": {"const": "test"}}}},
         {"if": {"properties": {"runner": {"const": "parts"}}}, "then": {"required": ["parts"]}},
         {"if": {"properties": {"runner": {"enum": ["ruff", "oxlint", "oxfmt", "mypy", "ty", "tsc", "clippy", "rustfmt"]}}}, "then": {"required": ["version"]}},
     ]
@@ -126,6 +127,9 @@ pub struct TargetDef {
     /// For a Rust runner: whether cases marked `#[ignore]` run.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub run_ignored: Option<RunIgnored>,
+    /// Exact cases required whenever this native Rust target runs in presubmit.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub presubmit: Option<Sourced<PresubmitDef>>,
     /// For a Rust runner: Cargo's build folder, relative to the project root. Defaults to
     /// what Cargo picks.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -353,6 +357,26 @@ impl<'de> Deserialize<'de> for Runner {
         }
         de.deserialize_enum("Runner", NAMES, Choice)
     }
+}
+
+/// A checked-in smoke list and the other cases, if any, included in presubmit.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields, rename_all = "kebab-case")]
+pub struct PresubmitDef {
+    /// A project-relative file with one exact `binary-id case-name` per line.
+    #[schemars(length(min = 1))]
+    pub smoke: Sourced<String>,
+    pub mode: PresubmitMode,
+}
+
+/// How a native Rust presubmit adds cases to its smoke list.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+pub enum PresubmitMode {
+    /// Run the smoke cases and the tests of changed Cargo workspace members.
+    ChangedMembers,
+    /// Run only the smoke cases, when changes reach the target.
+    SmokeOnly,
 }
 
 /// Which cases marked `#[ignore]` a Rust target runs.

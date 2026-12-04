@@ -17,7 +17,7 @@ show-insights = true
 tier = "fast"
 budget = "30s"
 fail_fast = false
-rust-runner = "nextest"
+rust-runner = "fastgate"
 [selection]
 ignore-untracked = ["Binary/**", "ISSetupFile/**"]
 
@@ -117,6 +117,13 @@ profile = "verification-native"
 reader-build-cache = ["target"]
 threads = 4
 selection = "opt-in"
+
+[target.rust-smoke]
+runner = "rust"
+
+[target.rust-smoke.presubmit]
+smoke = "tests/smoke.cases"
+mode = "changed-members"
 
 [target.go-tests]
 runner = "go"

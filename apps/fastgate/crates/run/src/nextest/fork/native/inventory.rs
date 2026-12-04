@@ -218,10 +218,10 @@ fn test_filter(
         .as_ref()
         .map(|policy| super::presubmit::expression(graph, policy))
         .transpose()?;
-    let pattern = args::expression(
-        selected.as_deref().or(request.config_filter.as_deref()),
-        None,
-    );
+    let pattern = match (selected.as_deref(), request.config_filter.as_deref()) {
+        (Some(presubmit), Some(configured)) => format!("({presubmit}) & ({configured})"),
+        (policy, configured) => args::expression(policy.or(configured), None),
+    };
     let expression = Filterset::parse(pattern, parse, FiltersetKind::Test, groups)
         .map_err(|why| format!("invalid nextest filterset: {why:?}"))?;
     let ignored = match request.run_ignored {
