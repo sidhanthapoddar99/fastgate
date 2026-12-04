@@ -183,6 +183,21 @@ impl Namespace {
         (changed.mkdirs == 1 && changed.writers.is_empty()).then_some(changed.mkdir?)
     }
 
+    pub(in super::super) fn made_then_removed(
+        &self,
+        path: &Path,
+        made: (u64, u32),
+        removed: (u64, u32),
+    ) -> bool {
+        self.changes.get(path).is_some_and(|change| {
+            !change.can_replace_with_alias
+                && change.mkdirs == 1
+                && change.mkdir == Some(made)
+                && change.removals == 1
+                && change.removal == Some(removed)
+        })
+    }
+
     pub(in super::super) fn directory_lifetime(
         &self,
         log: &QuestionLog,
@@ -345,7 +360,7 @@ fn mkdir(call: &Question) -> bool {
     call.act == Act::Change && matches!(call.call, "mkdir" | "mkdirat")
 }
 
-pub(super) fn removes_directory(call: &Question) -> bool {
+pub(in super::super) fn removes_directory(call: &Question) -> bool {
     call.call == "rmdir" || call.call == "unlinkat" && call.flag("AT_REMOVEDIR")
 }
 

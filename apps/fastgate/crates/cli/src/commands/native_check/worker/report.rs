@@ -23,6 +23,7 @@ pub(super) const LIMIT: usize = MAX_OUTPUT;
 
 /// The private receipt cannot be mistaken for a public exit or report.
 const EXIT_BASE: u8 = 64;
+pub(super) const PROVISIONAL_PASS: i32 = EXIT_BASE as i32;
 const PREFIX: &str = "fastgate provisional native check\n";
 
 pub(in super::super) enum Publication<'a> {
@@ -36,6 +37,7 @@ pub(in super::super) struct Evidence {
     pub cache: Vec<Pending>,
     pub fifo: FifoProof,
     pub defer_warm: bool,
+    pub fresh_work: bool,
 }
 
 #[derive(serde::Serialize)]
@@ -45,6 +47,7 @@ struct Encoded<'a> {
     stamps: Vec<&'a InputStamp>,
     fifo: FifoProof,
     defer_warm: bool,
+    fresh_work: bool,
 }
 
 #[derive(serde::Deserialize)]
@@ -54,6 +57,8 @@ struct Decoded {
     stamps: Vec<InputStamp>,
     fifo: FifoProof,
     defer_warm: bool,
+    #[serde(default)]
+    fresh_work: bool,
 }
 
 pub(super) fn open_provisional(
@@ -80,6 +85,7 @@ pub(super) fn open_provisional(
         cache: wire::decode(decoded.cache, &decoded.stamps).map_err(fault)?,
         fifo: decoded.fifo,
         defer_warm: decoded.defer_warm,
+        fresh_work: decoded.fresh_work,
     };
     Ok((
         Printed {
@@ -148,6 +154,7 @@ fn fit_evidence(evidence: &Evidence, limit: usize) -> Option<(String, bool)> {
             stamps,
             fifo: evidence.fifo,
             defer_warm: evidence.defer_warm,
+            fresh_work: evidence.fresh_work,
         };
         let mut writer = emit::Bounded::new(limit);
         if serde_json::to_writer(&mut writer, &frame).is_ok()

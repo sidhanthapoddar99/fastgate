@@ -142,7 +142,7 @@ fn unproved(path: &Path) -> Refusal {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Certified, Roots, walk_questions};
+    use crate::{Certified, NativeEvidence, Roots, walk_questions};
     use fastgate_observe::{Follow, Outcome};
     use fastgate_tree::{Ask, Label, Root};
     use std::fs;
@@ -194,11 +194,14 @@ mod tests {
                 Certified::default(),
                 None,
                 &[],
-                Some(BoundExecs::Case(BoundExec {
-                    image: &image,
-                    question: &log.questions()[0],
-                })),
-                1,
+                NativeEvidence::default(),
+                (
+                    Some(BoundExecs::Case(BoundExec {
+                        image: &image,
+                        question: &log.questions()[0],
+                    })),
+                    1,
+                ),
             )
         };
         let walked = walk().unwrap();

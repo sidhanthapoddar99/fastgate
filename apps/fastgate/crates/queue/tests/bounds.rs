@@ -57,6 +57,7 @@ fn request(run: &str, threads: u32, memory: u64) -> Request {
             alone: false,
         },
         cap: Cap::default(),
+        expected_ms: None,
         checkout_cap: Cap::default(),
     }
 }

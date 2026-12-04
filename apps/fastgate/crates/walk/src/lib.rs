@@ -25,7 +25,7 @@ mod scratch;
 mod walked;
 mod witness;
 
-pub use cargo_generated::CargoGeneratedOpens;
+pub use cargo_generated::{CargoGeneratedOpens, CargoOverwriteEvidence, CargoReplacementEvidence};
 pub use credit::{Credit, RunCredit, RunStart};
 pub use enrol::{Enrolment, HostBefore, enrol, enrol_reads, enrol_reads_with_memo};
 pub use producer_exec::ProducedImage;
@@ -37,8 +37,18 @@ pub use walked::{Present, ScratchOutput, ScratchOutputKind, Seen, Walked};
 
 use fastgate_answer::Moment;
 use fastgate_observe::QuestionLog;
+use fastgate_tree::Digest;
 use live::Live;
+use std::collections::BTreeMap;
 use walked::Collect;
+
+/// Exact check-log evidence supplied by a native adapter.
+#[derive(Clone, Copy, Default)]
+pub struct NativeEvidence<'a> {
+    pub groups: Option<&'a BTreeMap<(u64, u32), Vec<Digest>>>,
+    pub replacements: &'a [CargoReplacementEvidence],
+    pub overwrites: &'a [CargoOverwriteEvidence],
+}
 
 /// The lane reason for a call whose object no kernel name proves: it returned no descriptor, so
 /// the path the recorder read from the tool's memory may not be the one the kernel resolved.
@@ -58,7 +68,15 @@ pub fn walk_with_scratch(
     certified: Certified,
     cargo: Option<CargoScratch<'_>>,
 ) -> Result<Walked, Refusal> {
-    walk_questions(logs, roots, certified, cargo, &[], None, 1)
+    walk_questions(
+        logs,
+        roots,
+        certified,
+        cargo,
+        &[],
+        NativeEvidence::default(),
+        (None, 1),
+    )
 }
 
 /// Walk a retired native check using at most its verified grant's threads.
@@ -69,11 +87,62 @@ pub fn walk_native(
     cargo: Option<CargoScratch<'_>>,
     threads: usize,
 ) -> Result<Walked, Refusal> {
+    walk_native_with_evidence(
+        logs,
+        roots,
+        certified,
+        cargo,
+        threads,
+        NativeEvidence::default(),
+    )
+}
+
+/// Walks a native check and attributes the labels asked by calls and output events in its last
+/// log. The adapter supplies each event's groups by order and process ID.
+pub fn walk_native_with_groups(
+    logs: &[QuestionLog],
+    roots: &Roots,
+    certified: Certified,
+    cargo: Option<CargoScratch<'_>>,
+    threads: usize,
+    groups: &BTreeMap<(u64, u32), Vec<Digest>>,
+) -> Result<Walked, Refusal> {
+    walk_native_with_evidence(
+        logs,
+        roots,
+        certified,
+        cargo,
+        threads,
+        NativeEvidence {
+            groups: (!groups.is_empty()).then_some(groups),
+            ..NativeEvidence::default()
+        },
+    )
+}
+
+/// Walks a native check with authenticated output replacements and optional group attribution.
+/// These exact events belong to the final log of the check.
+pub fn walk_native_with_evidence(
+    logs: &[QuestionLog],
+    roots: &Roots,
+    certified: Certified,
+    cargo: Option<CargoScratch<'_>>,
+    threads: usize,
+    evidence: NativeEvidence<'_>,
+) -> Result<Walked, Refusal> {
     let threads = threads.clamp(
         1,
         std::thread::available_parallelism().map_or(1, usize::from),
     );
-    walk_questions(logs, roots, certified, cargo, &[], None, threads)
+    walk_questions(
+        logs,
+        roots,
+        certified,
+        cargo,
+        &[],
+        evidence,
+        (None, threads),
+    )
 }
 
 /// Include declared file operands as ordinary read questions alongside the recorded calls.
@@ -83,7 +152,15 @@ pub fn walk_with_inputs(
     certified: Certified,
     inputs: &[std::path::PathBuf],
 ) -> Result<Walked, Refusal> {
-    walk_questions(logs, roots, certified, None, inputs, None, 1)
+    walk_questions(
+        logs,
+        roots,
+        certified,
+        None,
+        inputs,
+        NativeEvidence::default(),
+        (None, 1),
+    )
 }
 
 /// Walk a case whose authenticated payload exec belongs to this run's exact producer.
@@ -105,8 +182,11 @@ pub fn walk_rust_case(
         Certified::default(),
         None,
         &[],
-        Some(producer_exec::BoundExecs::Case(image.binding(log)?)),
-        1,
+        NativeEvidence::default(),
+        (
+            Some(producer_exec::BoundExecs::Case(image.binding(log)?)),
+            1,
+        ),
     )
 }
 
@@ -135,8 +215,8 @@ pub fn walk_rust_producer<'a>(
         Certified::default(),
         Some(cargo),
         &[],
-        Some(producer_exec::BoundExecs::Discovery(&payload)),
-        1,
+        NativeEvidence::default(),
+        (Some(producer_exec::BoundExecs::Discovery(&payload)), 1),
     )
 }
 
@@ -146,8 +226,8 @@ fn walk_questions(
     certified: Certified,
     cargo: Option<CargoScratch<'_>>,
     inputs: &[std::path::PathBuf],
-    payload: Option<producer_exec::BoundExecs<'_>>,
-    threads: usize,
+    evidence: NativeEvidence<'_>,
+    (payload, threads): (Option<producer_exec::BoundExecs<'_>>, usize),
 ) -> Result<Walked, Refusal> {
     let walk_entry = Moment::now().map_err(Refusal::WalkClock)?;
     let mut live = Live::new()?;
@@ -162,17 +242,27 @@ fn walk_questions(
     for path in logs.iter().flat_map(questions::directory_anchor::paths) {
         collect.directory_anchor(path);
     }
-    for log in logs {
+    for (index, log) in logs.iter().enumerate() {
+        let check = index + 1 == logs.len();
+        if check && let Some(groups) = evidence.groups {
+            collect.attribute(groups);
+        }
+        let options = if check {
+            evidence
+        } else {
+            NativeEvidence::default()
+        };
         questions::walk(
             log,
             &mut live,
             &mut collect,
             certified,
-            cargo.is_some(),
+            cargo.as_ref().map(|_| options),
             logs.len() == 1,
             (payload, threads),
         )?;
     }
+    collect.group_call(None);
     scratch::expand(&mut live, &mut collect, cargo)?;
     for path in inputs {
         questions::input(&mut live, &mut collect, path)?;

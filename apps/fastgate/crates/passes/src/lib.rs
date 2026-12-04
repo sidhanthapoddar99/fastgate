@@ -15,7 +15,7 @@
 //!     pending/<W>/<id>.end   written once the attempt's outcome is durable
 //! ```
 //!
-//! The rules that let many processes publish and look up at once with no lock:
+//! The rules that keep lookups and ordinary publication lock-free:
 //! - A write is a new file: written whole under a temporary name, flushed, renamed in and its folder
 //!   flushed, so a reader sees all of a segment or none of it, and two writers never share a file.
 //! - A segment is self-contained: every question tree and coverage relation its passes name is in
@@ -23,6 +23,9 @@
 //! - Every mark is made once by an exclusive create and kept for the life of its generation, so a
 //!   refusal written before or after a pass always wins, and two cuts of the marks that agree prove
 //!   that nothing changed between them.
+//! - Mark creation takes an advisory lock on the generation's refused directory. A publication
+//!   that imports crate proofs holds the same lock from its final mark cut through installation.
+//!   File contents and folder flushes run outside the lock. A killed writer releases it.
 //! - A reset makes a new generation and then raises the pointer. A writer paused across it
 //!   publishes into the old generation, where no new reader looks.
 //! - A hit only reads.

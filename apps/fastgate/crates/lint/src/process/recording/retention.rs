@@ -38,12 +38,20 @@ impl Retention {
 
     pub(super) fn reserve(&mut self, log: &QuestionLog) -> Option<usize> {
         let bytes = measured(log)?;
-        let used = self
-            .used
-            .checked_add(bytes)
-            .filter(|used| *used <= self.limit)?;
-        self.used = used;
+        self.reserve_bytes(bytes)?;
         Some(bytes)
+    }
+
+    pub(super) fn available(&self) -> usize {
+        self.limit - self.used
+    }
+
+    pub(super) fn reserve_bytes(&mut self, bytes: usize) -> Option<()> {
+        if bytes > self.available() {
+            return None;
+        }
+        self.used += bytes;
+        Some(())
     }
 
     pub(super) fn release(&mut self, bytes: usize) {

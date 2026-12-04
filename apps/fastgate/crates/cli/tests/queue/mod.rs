@@ -9,6 +9,7 @@ mod exec;
 mod held;
 mod homes;
 mod orphans;
+mod sizing;
 mod steer;
 
 use crate::common::{EXEC_FIXTURE_MEMORY, Sample, code, stderr};

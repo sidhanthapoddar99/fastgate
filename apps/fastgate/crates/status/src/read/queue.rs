@@ -215,6 +215,9 @@ fn waiting(w: &fastgate_queue::view::Waiting) -> Waiting {
         place: w.place,
         kind: w.reason.as_ref().and_then(reason_kind),
         why: w.why.clone(),
+        expected_ms: w.expected_ms,
+        ahead: w.ahead.iter().map(ToString::to_string).collect(),
+        holding: w.holding.iter().map(ToString::to_string).collect(),
         estimate_ms: w.estimate_ms,
     }
 }

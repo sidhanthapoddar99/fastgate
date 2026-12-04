@@ -8,6 +8,7 @@ use crate::store::{CpuWindow, Damaged, Holds};
 use serde::Serialize;
 use std::path::PathBuf;
 
+mod holds;
 mod reason;
 pub use reason::reason_text;
 
@@ -102,6 +103,14 @@ pub struct Waiting {
     /// Why it waits; `None` when the plan would start it at its next check.
     pub reason: Option<Reason>,
     pub why: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub expected_ms: Option<u64>,
+    /// Earlier waiting or offered runs in the plan.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub ahead: Vec<RunId>,
+    /// Live grants relevant to the resource being reported.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub holding: Vec<RunId>,
     /// How long until it may start, from the recent wall times of what runs; `None` when unknown.
     pub estimate_ms: Option<u64>,
 }
@@ -215,7 +224,11 @@ impl Queue {
         let mut waiting: Vec<Waiting> = Vec::new();
         for (run, verdict) in &plan.entries {
             if let Some(t) = tickets.iter().find(|t| &t.run == run) {
-                waiting.push(waiting_row(t, verdict, now));
+                let mut row = waiting_row(t, verdict, now);
+                if let Some(reason) = &row.reason {
+                    row.holding = holds::holding(t, reason, &scan.leases);
+                }
+                waiting.push(row);
             }
         }
         let stalled = Verdict::Waits {
@@ -223,6 +236,7 @@ impl Queue {
             place: 0,
         };
         waiting.extend(scan.stalled.iter().map(|t| waiting_row(t, &stalled, now)));
+        add_ahead(&mut waiting);
         let ends = self.ends(&scan.leases);
         estimate_waits(&mut waiting, &ends);
         Ok(Snapshot {
@@ -245,13 +259,14 @@ impl Queue {
             .filter(|live| crate::schedule::machine_charge(&live.lease.ticket, leases))
             .map(|l| {
                 let who = &l.lease.ticket.who;
-                let left = self
-                    .store
-                    .estimate(&who.project, &who.target, who.class)
-                    .ok()
-                    .flatten()
-                    // A history that cannot be read leaves the time left unknown.
-                    .map(|e| e.wall_ms.saturating_sub(l.age_ms));
+                let expected = l.lease.ticket.expected_ms.or_else(|| {
+                    self.store
+                        .estimate(&who.project, &who.target, who.class)
+                        .ok()
+                        .flatten()
+                        .map(|e| e.wall_ms)
+                });
+                let left = expected.map(|wall_ms| wall_ms.saturating_sub(l.age_ms));
                 (left, l.lease.grant.threads, l.charged())
             })
             .collect()
@@ -347,7 +362,22 @@ fn waiting_row(t: &crate::model::Ticket, verdict: &Verdict, now: u64) -> Waiting
             .as_ref()
             .map_or_else(|| "it starts at its next check".to_owned(), reason_text),
         reason,
+        expected_ms: t.expected_ms,
+        ahead: Vec::new(),
+        holding: Vec::new(),
         estimate_ms: None,
+    }
+}
+
+fn add_ahead(waiting: &mut [Waiting]) {
+    let mut earlier = Vec::new();
+    for row in waiting {
+        if row.place > 0 {
+            row.ahead.clone_from(&earlier);
+        }
+        if row.place > 0 || row.reason.is_none() {
+            earlier.push(row.run.clone());
+        }
     }
 }
 
@@ -413,6 +443,9 @@ mod tests {
             held: None,
             why: String::new(),
             reason: Some(reason),
+            expected_ms: None,
+            ahead: Vec::new(),
+            holding: Vec::new(),
             estimate_ms: None,
         }
     }
@@ -430,5 +463,15 @@ mod tests {
             rows[1].estimate_ms, None,
             "another project's end frees no share of this one"
         );
+    }
+
+    #[test]
+    fn an_offered_grant_is_still_ahead_until_its_lease_is_live() {
+        let mut offered = row("offered", Reason::Threads { need: 1, free: 0 });
+        offered.place = 0;
+        offered.reason = None;
+        let mut rows = [offered, row("next", Reason::Threads { need: 1, free: 0 })];
+        add_ahead(&mut rows);
+        assert_eq!(rows[1].ahead, vec![RunId::new("offered").unwrap()]);
     }
 }

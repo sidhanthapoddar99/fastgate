@@ -2,11 +2,12 @@
 
 mod namespace;
 
-use super::{file_open, plain, spelled};
-use fastgate_answer::Root;
+use super::{CargoReplacementEvidence, file_open, plain, replacement::Candidates, spelled};
+use fastgate_answer::{Root, Stamp};
 use fastgate_observe::{Act, Kernel, Question, QuestionLog};
 pub(super) use namespace::Namespace;
-use std::collections::BTreeMap;
+pub(super) use namespace::removes_directory;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 pub(super) type OpenOrder = (u64, u32);
@@ -31,6 +32,7 @@ pub(super) struct Generation {
     pub(super) exclusive: bool,
     pub(super) opens: Vec<OpenOrder>,
     pub(super) earlier: Vec<Moved>,
+    pub(super) replacement: Option<Box<Stamp>>,
 }
 
 impl Generation {
@@ -43,14 +45,20 @@ impl Generation {
 pub(super) struct Replay(pub(super) BTreeMap<PathBuf, Entry>);
 
 impl Replay {
-    pub(super) fn read(log: &QuestionLog, root: &Root) -> Option<(Self, Namespace)> {
+    pub(super) fn read<'a>(
+        log: &QuestionLog,
+        root: &Root,
+        replacements: &'a [CargoReplacementEvidence],
+        ambiguous: &BTreeSet<&Path>,
+    ) -> Option<(Self, Namespace, Candidates<'a>)> {
         let mut trace: Vec<_> = log.questions().iter().chain(log.outputs()).collect();
         trace.sort_by_key(|call| call.order);
         let namespace = Namespace::read(log, root, &trace)?;
+        let candidates = Candidates::read(log, root, &trace, replacements, ambiguous);
         let mut replay = Self::default();
         for calls in trace.chunk_by(|a, b| a.order == b.order) {
             if let [from, to] = calls
-                && replay.rename(log, root.path(), from, to, &namespace)
+                && replay.rename(log, root.path(), from, to, &namespace, &candidates)
             {
                 continue;
             }
@@ -59,7 +67,7 @@ impl Replay {
             }
         }
         replay.0.retain(|path, _| !namespace.may_alias(path));
-        Some((replay, namespace))
+        Some((replay, namespace, candidates))
     }
 
     fn observe(&mut self, log: &QuestionLog, root: &Path, call: &Question, namespace: &Namespace) {
@@ -112,6 +120,7 @@ impl Replay {
                 exclusive: call.flag("O_EXCL"),
                 opens: vec![(call.order, call.pid)],
                 earlier: Vec::new(),
+                replacement: None,
             })
         } else {
             Entry::Occupied
@@ -148,20 +157,35 @@ impl Replay {
         from: &Question,
         to: &Question,
         namespace: &Namespace,
+        candidates: &Candidates<'_>,
     ) -> bool {
         let source = spelled(from);
         let destination = spelled(to);
         if !namespace::simple_rename(from, to)
             || !inside(root, &source)
             || !inside(root, &destination)
-            || !self.vacant_destination(&destination, to, namespace)
             || !self.owns_rename_source(log, namespace, &source, from)
         {
+            return false;
+        }
+        let Some(Entry::File(file)) = self.0.get(&source) else {
+            return false;
+        };
+        let replacement = candidates.rename_stamp(
+            log,
+            namespace,
+            &source,
+            &destination,
+            (to.order, to.pid),
+            file,
+        );
+        if replacement.is_none() && !self.vacant_destination(&destination, to, namespace) {
             return false;
         }
         let Some(Entry::File(mut file)) = self.0.remove(&source) else {
             return false;
         };
+        file.replacement = replacement.map(Box::new).or(file.replacement);
         file.earlier.push(Moved {
             path: source.clone(),
             opens: std::mem::take(&mut file.opens),

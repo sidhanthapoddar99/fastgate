@@ -33,30 +33,47 @@ const MARK: OFlags = OFlags::WRONLY
 /// folder. Returns whether this call made it. When another writer made it first, its entry stands
 /// and both the existing file and its folder are flushed, so the mark is durable either way.
 pub(crate) fn create_mark(folder: &Folder, name: &str, bytes: &[u8]) -> io::Result<bool> {
-    let made = match fs::openat2(folder.fd(), name, MARK, Mode::RUSR | Mode::WUSR, no_links()) {
-        Ok(fd) => {
-            let mut file = File::from(fd);
+    finish_mark(folder, name, bytes, open_mark(folder, name)?)
+}
+
+/// Makes the name visible. The store's generation lock covers this step for pass marks.
+pub(crate) fn open_mark(folder: &Folder, name: &str) -> io::Result<Option<File>> {
+    match fs::openat2(folder.fd(), name, MARK, Mode::RUSR | Mode::WUSR, no_links()) {
+        Ok(fd) => Ok(Some(File::from(fd))),
+        Err(Errno::EXIST) => Ok(None),
+        Err(why) => Err(why.into()),
+    }
+}
+
+pub(crate) fn finish_mark(
+    folder: &Folder,
+    name: &str,
+    bytes: &[u8],
+    opened: Option<File>,
+) -> io::Result<bool> {
+    let made = match opened {
+        Some(mut file) => {
             file.write_all(bytes)?;
             file.sync_all()?;
             true
         }
-        Err(Errno::EXIST) => {
+        None => {
             let existing = folder.open_file(name)?.ok_or(io::ErrorKind::NotFound)?;
             existing.sync_all()?;
             false
         }
-        Err(e) => return Err(e.into()),
     };
     folder.sync()?;
     Ok(made)
 }
 
-/// Publishes under a new name after a final admission check. A skipped write removes its temp file.
-pub(crate) fn publish_new_if(
+/// Publishes under a new name after a final admission check. The admission guard lives through
+/// the rename only. A skipped write removes its temp file.
+pub(crate) fn publish_new_if<Guard>(
     folder: &Folder,
     name: impl FnOnce() -> String,
     fill: impl FnOnce(&mut File) -> io::Result<()>,
-    admit: impl FnOnce() -> io::Result<bool>,
+    admit: impl FnOnce() -> io::Result<Option<Guard>>,
     step: &mut dyn FnMut(Step),
 ) -> io::Result<Option<String>> {
     put(folder, name, fill, RenameFlags::NOREPLACE, admit, step)
@@ -90,18 +107,18 @@ pub(crate) fn replace_from_checked(
         || name,
         fill,
         RenameFlags::empty(),
-        || check().map(|()| true),
+        || check().map(Some),
         step,
     )?;
     Ok(())
 }
 
-fn put<Name: AsRef<str>>(
+fn put<Name: AsRef<str>, Guard>(
     folder: &Folder,
     name: impl FnOnce() -> Name,
     fill: impl FnOnce(&mut File) -> io::Result<()>,
     rename: RenameFlags,
-    admit: impl FnOnce() -> io::Result<bool>,
+    admit: impl FnOnce() -> io::Result<Option<Guard>>,
     step: &mut dyn FnMut(Step),
 ) -> io::Result<Option<Name>> {
     // The pinned folder's descriptor names it, so the temporary file lands in the same folder
@@ -116,15 +133,17 @@ fn put<Name: AsRef<str>>(
     step(Step::Written);
     file.sync_all()?;
     step(Step::Flushed);
-    if !admit()? {
-        return Ok(None);
-    }
     let from = temp
         .file_name()
         .ok_or_else(|| io::Error::other("a temporary file with no name"))?
         .to_owned();
     let name = name();
-    fs::renameat_with(folder.fd(), &from, folder.fd(), name.as_ref(), rename)?;
+    let Some(guard) = admit()? else {
+        return Ok(None);
+    };
+    let installed = fs::renameat_with(folder.fd(), &from, folder.fd(), name.as_ref(), rename);
+    drop(guard);
+    installed?;
     temp.disable_cleanup(true);
     step(Step::Renamed);
     folder.sync()?;

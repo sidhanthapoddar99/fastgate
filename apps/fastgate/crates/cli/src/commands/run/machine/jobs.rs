@@ -680,11 +680,16 @@ impl Driver<'_, '_, '_> {
         if let Some(width) = width {
             request.ask.threads_min = width;
             request.ask.threads_max = width;
-            if let Some(estimate) = history.as_ref().and_then(WorkloadHistory::estimate) {
-                self.queue
-                    .raise_memory_from_history(&mut request, estimate.memory)
-                    .map_err(queue_fault)?;
-            }
+        }
+        if !produces
+            && let Some(estimate) = history.as_ref().and_then(WorkloadHistory::estimate)
+        {
+            let preferred = estimate.memory.max(256 << 20);
+            request.expected_ms = Some(estimate.wall_ms);
+            request.ask.memory = request.ask.memory.min(preferred);
+            self.queue
+                .raise_memory_from_history(&mut request, preferred)
+                .map_err(queue_fault)?;
         }
         if let Some(warning) = self
             .queue
@@ -858,10 +863,13 @@ impl Driver<'_, '_, '_> {
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .insert(prepared.run.clone(), wait);
         }
-        if matches!(receipt.ended, Ended::Retired(_)) {
-            if let Some(history) = &prepared.history {
-                history.invalidate()?;
-            }
+        let stopped = matches!(receipt.ended, Ended::Retired(_));
+        if (stopped || receipt.cap_at_peak.is_some())
+            && let Some(history) = &prepared.history
+        {
+            history.invalidate()?;
+        }
+        if stopped {
             fastgate_run::folder::Scratch::sweep_only(self.home.root(), &mut prepared.warnings);
         }
         let name = prepared.plan.part.as_ref().unwrap_or(&prepared.plan.target);

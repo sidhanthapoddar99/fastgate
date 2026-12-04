@@ -130,6 +130,7 @@ fn request(
         class: Class::Speculative,
         priority: Priority::Normal,
         cap,
+        expected_ms: None,
         checkout_cap,
         ask: Ask {
             threads_min,

@@ -114,6 +114,7 @@ impl Fixture {
                         alone: false,
                     },
                     cap: Cap::default(),
+                    expected_ms: None,
                     checkout_cap: Cap::default(),
                 },
                 &ready,
@@ -531,6 +532,7 @@ fn a_funded_writer_proves_only_its_own_output_role() {
             alone: false,
         },
         cap: Cap::default(),
+        expected_ms: None,
         checkout_cap: Cap::default(),
     };
     let mut granted = granted(

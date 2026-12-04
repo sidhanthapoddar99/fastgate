@@ -7,7 +7,7 @@ use super::super::{
         proof::{Roots, Witness},
     },
 };
-use super::{Build, Setup};
+use super::{Build, PreparedRun, Setup};
 
 pub(in crate::nextest::fork) mod budget;
 mod run;
@@ -28,8 +28,7 @@ use std::time::{Duration, Instant, SystemTime};
 pub(super) fn list<'a>(
     build: Build<'a>,
     setup: &Setup<'a>,
-    managed: &Managed,
-    width: usize,
+    run: &PreparedRun<'_>,
     proof: Option<Arc<Discovery>>,
     cutoff: Instant,
     listing_deadline: Instant,
@@ -38,15 +37,15 @@ pub(super) fn list<'a>(
     let cases = match &proof {
         Some(proof) => build.list(
             setup,
-            width,
+            run.listing_width,
             &proof.observe(
-                managed.clone(),
+                run.managed.clone(),
                 cutoff,
                 listing_deadline,
                 Arc::clone(budget),
             ),
         )?,
-        None => build.list(setup, width, managed)?,
+        None => build.list(setup, run.listing_width, &run.managed)?,
     };
     let finalizing = Instant::now();
     let product = proof

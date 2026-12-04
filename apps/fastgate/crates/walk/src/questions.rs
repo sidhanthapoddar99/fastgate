@@ -28,7 +28,7 @@ pub use terminal::proves_terminal_open;
 use crate::live::{Ending, Live, Spot, Step, Trail, errno_name};
 use crate::producer_exec::{BoundExec, BoundExecs};
 use crate::walked::{Collect, Present, Seen};
-use crate::{CargoGeneratedOpens, Certified, NO_KERNEL_NAME, Refusal};
+use crate::{CargoGeneratedOpens, Certified, NO_KERNEL_NAME, NativeEvidence, Refusal};
 use cargo::DirectoryEvidence;
 use changes::{Changes, Role};
 use fastgate_answer::{Kind, LastLink, Stamp, shared_temp_path};
@@ -58,7 +58,7 @@ pub(crate) fn walk(
     live: &mut Live,
     collect: &mut Collect,
     certified: Certified,
-    cargo: bool,
+    evidence: Option<NativeEvidence<'_>>,
     capture_scratch_outputs: bool,
     (payload, threads): (Option<BoundExecs<'_>>, usize),
 ) -> Result<(), Refusal> {
@@ -73,11 +73,10 @@ pub(crate) fn walk(
             collect.made(name);
         }
     }
-    let generated = if cargo {
-        cargo::generated(log, collect.roots())
-    } else {
-        Vec::new()
-    };
+    let cargo = evidence.is_some();
+    let generated = evidence.map_or_else(Vec::new, |evidence| {
+        cargo::generated(log, collect.roots(), evidence)
+    });
     let mut walker = Walker {
         live,
         collect,
@@ -152,7 +151,9 @@ impl Walker<'_, '_> {
         direct: bool,
         prefetched: Option<Trail>,
     ) -> Result<(), Refusal> {
-        if direct && self.generated(question) {
+        self.collect
+            .group_call(Some((question.order, question.pid)));
+        if direct && self.generated(question)? {
             return Ok(());
         }
         let names = changes::names(question);
@@ -235,7 +236,9 @@ impl Walker<'_, '_> {
     }
 
     fn recorded_output(&mut self, question: &Question) -> Result<(), Refusal> {
-        if self.generated(question) {
+        self.collect
+            .group_call(Some((question.order, question.pid)));
+        if self.generated(question)? {
             return Ok(());
         }
         self.folder_of(question)
@@ -282,6 +285,7 @@ impl Walker<'_, '_> {
                 .live
                 .resolve(&changes::spelled(question), last_link(question.follow))?,
         };
+        self.refuse_replacement_alias(question, &trail)?;
         if self.terminal_open(question, &trail)? {
             return Ok(());
         }

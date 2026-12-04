@@ -153,25 +153,27 @@ fn a_run_without_reuse_misses_and_says_why() {
 #[test]
 fn runtime_case_recipe_changes_when_the_inherited_file_limit_changes() {
     use fastgate_run::contract::RustCaseMode;
-    use std::process::Command;
+    use std::{io::Write, process::Command};
 
     const CHILD: &str = "FG_TEST_RUNTIME_RECIPE_CHILD";
     const OUTPUT: &str = "runtime Rust recipe ";
-    if std::env::var_os(CHILD).is_some() {
-        let fixture = Fixture::new(
-            "[target.rust]
-runner = 'rust'
-owns = ['Cargo.toml']
-",
-            GRANTED_FILES,
-        );
+    let fixture = Fixture::new(
+        "[target.rust]\nrunner = 'rust'\nowns = ['Cargo.toml']\n",
+        GRANTED_FILES,
+    );
+    if let Some(config) = std::env::var_os(CHILD) {
+        let loaded = fastgate_config::load(&fastgate_config::LoadOptions::files_only(
+            fastgate_config::Find::File(config.into()),
+        ))
+        .unwrap();
         let work = Work {
+            loaded: &loaded,
             rust_case_mode: RustCaseMode::RetiredExecutables,
             ..fixture.work()
         };
         let source = fixture.source(&work, Caller::Worker);
         let recipe = super::super::tree::prepare_rust_fixture(&source, "rust").unwrap();
-        eprintln!("{OUTPUT}{}", recipe.recipe.weak());
+        writeln!(std::io::stderr().lock(), "{OUTPUT}{}", recipe.recipe.weak()).unwrap();
         return;
     }
 
@@ -189,7 +191,7 @@ owns = ['Cargo.toml']
             ])
             .arg(&binary)
             .args(["--exact", &name, "--nocapture"])
-            .env(CHILD, "1")
+            .env(CHILD, fixture.loaded.root.join("fastgate.toml"))
             .output()
             .unwrap();
         let stderr = String::from_utf8(result.stderr).unwrap();
@@ -200,5 +202,7 @@ owns = ['Cargo.toml']
             .unwrap()
             .to_owned()
     };
-    assert_ne!(probe("16384"), probe("32768"));
+    let low = probe("16384");
+    assert_eq!(low, probe("16384"));
+    assert_ne!(low, probe("32768"));
 }

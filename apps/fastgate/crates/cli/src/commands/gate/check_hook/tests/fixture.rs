@@ -135,6 +135,7 @@ impl Fixture {
                 alone: false,
             },
             cap: Cap::default(),
+            expected_ms: None,
             checkout_cap: Cap::default(),
         };
         self.queue

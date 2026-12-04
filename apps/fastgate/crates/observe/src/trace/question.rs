@@ -21,7 +21,10 @@ pub(super) use decode::record;
 pub(crate) use transport::path as wire_path;
 
 use super::Parsed;
-use crate::{CargoHomeWitness, ColdCargoMount, Unkeyable};
+use crate::{
+    CargoCompilerOverwrite, CargoFingerprintRewrite, CargoHomeWitness, CargoOutputReplacement,
+    CargoProgramCall, ColdCargoMount, Unkeyable,
+};
 use std::{
     collections::BTreeSet,
     ops::Bound,
@@ -79,6 +82,14 @@ struct CargoCalls {
     home: Option<CargoHomeWitness>,
     #[serde(skip)]
     mount: Option<ColdCargoMount>,
+    #[serde(skip)]
+    fingerprints: Vec<CargoFingerprintRewrite>,
+    #[serde(skip)]
+    programs: Vec<CargoProgramCall>,
+    #[serde(skip)]
+    output_replacements: Vec<CargoOutputReplacement>,
+    #[serde(skip)]
+    compiler_overwrites: Vec<CargoCompilerOverwrite>,
 }
 
 impl CargoCalls {
@@ -90,11 +101,33 @@ impl CargoCalls {
                 calls: calls.into_boxed_slice(),
                 home,
                 mount: None,
+                fingerprints: Vec::new(),
+                programs: Vec::new(),
+                output_replacements: Vec::new(),
+                compiler_overwrites: Vec::new(),
             })
         })
     }
 
     fn bytes(&self) -> Option<usize> {
+        let fingerprints = self.fingerprints.iter().try_fold(
+            self.fingerprints
+                .capacity()
+                .checked_mul(size_of::<CargoFingerprintRewrite>())?,
+            |total, proof| total.checked_add(proof.retained_bytes()?),
+        )?;
+        let replacements = self.output_replacements.iter().try_fold(
+            self.output_replacements
+                .capacity()
+                .checked_mul(size_of::<CargoOutputReplacement>())?,
+            |total, proof| total.checked_add(proof.retained_bytes()?),
+        )?;
+        let overwrites = self.compiler_overwrites.iter().try_fold(
+            self.compiler_overwrites
+                .capacity()
+                .checked_mul(size_of::<CargoCompilerOverwrite>())?,
+            |total, proof| total.checked_add(proof.retained_bytes()?),
+        )?;
         self.calls
             .len()
             .checked_mul(size_of::<(u64, u32)>())?
@@ -108,6 +141,14 @@ impl CargoCalls {
                 self.mount
                     .as_ref()
                     .map_or(0, ColdCargoMount::retained_bytes),
+            )?
+            .checked_add(fingerprints)?
+            .checked_add(replacements)?
+            .checked_add(overwrites)?
+            .checked_add(
+                self.programs
+                    .capacity()
+                    .checked_mul(size_of::<CargoProgramCall>())?,
             )
     }
 }
@@ -269,6 +310,78 @@ impl QuestionLog {
     pub fn with_cold_cargo_mount(mut self, mount: Option<ColdCargoMount>) -> Self {
         if let Some(proof) = &mut self.verified_cargo_calls {
             proof.mount = mount;
+        }
+        self
+    }
+
+    /// Exact old fingerprints whose replacement was witnessed by the closed recorder.
+    pub fn cargo_fingerprints(&self) -> &[CargoFingerprintRewrite] {
+        self.verified_cargo_calls
+            .as_deref()
+            .map_or(&[], |proof| &proof.fingerprints)
+    }
+
+    /// Preserves closed recorder evidence when joining child logs.
+    #[must_use]
+    pub fn with_cargo_fingerprints(mut self, fingerprints: Vec<CargoFingerprintRewrite>) -> Self {
+        if let Some(proof) = &mut self.verified_cargo_calls {
+            proof.fingerprints = fingerprints;
+        }
+        self
+    }
+
+    /// Exact compiler outputs whose new file and temporary namespace were proved by the trace.
+    pub fn cargo_output_replacements(&self) -> &[CargoOutputReplacement] {
+        self.verified_cargo_calls
+            .as_deref()
+            .map_or(&[], |proof| &proof.output_replacements)
+    }
+
+    /// Preserves compiler output evidence when joining closed child logs.
+    #[must_use]
+    pub fn with_cargo_output_replacements(
+        mut self,
+        replacements: Vec<CargoOutputReplacement>,
+    ) -> Self {
+        if let Some(proof) = &mut self.verified_cargo_calls {
+            proof.output_replacements = replacements;
+        }
+        self
+    }
+
+    /// Compiler dep-info outputs overwritten by the exact compiler declaring their paths.
+    pub fn cargo_compiler_overwrites(&self) -> &[CargoCompilerOverwrite] {
+        self.verified_cargo_calls
+            .as_deref()
+            .map_or(&[], |proof| &proof.compiler_overwrites)
+    }
+
+    /// Preserves compiler dep-info evidence when joining closed child logs.
+    #[must_use]
+    pub fn with_cargo_compiler_overwrites(
+        mut self,
+        overwrites: Vec<CargoCompilerOverwrite>,
+    ) -> Self {
+        if let Some(proof) = &mut self.verified_cargo_calls {
+            proof.compiler_overwrites = overwrites;
+        }
+        self
+    }
+
+    /// Exact program identities and executable epochs of the closed trace's Cargo calls.
+    pub fn cargo_program_calls(&self) -> &[CargoProgramCall] {
+        self.verified_cargo_calls
+            .as_deref()
+            .map_or(&[], |proof| &proof.programs)
+    }
+
+    /// Preserves the executable epochs when joining closed child logs.
+    #[must_use]
+    pub fn with_cargo_program_calls(mut self, mut calls: Vec<CargoProgramCall>) -> Self {
+        if let Some(proof) = &mut self.verified_cargo_calls {
+            calls.sort_unstable_by_key(|call| (call.order, call.pid));
+            calls.dedup();
+            proof.programs = calls;
         }
         self
     }
@@ -569,6 +682,7 @@ pub(super) struct Asked {
     cargo: Option<cargo::Bookkeeping>,
     launch_payload: Option<u64>,
     cargo_calls: Vec<(u64, u32)>,
+    cargo_programs: Vec<CargoProgramCall>,
     launch_events: Vec<launch::Event>,
     scratch_evidence: scratch::Evidence,
     directories: directory::Uses,
@@ -596,6 +710,7 @@ impl Asked {
             cargo: cargo.map(cargo::Bookkeeping::new),
             launch_payload: None,
             cargo_calls: Vec::new(),
+            cargo_programs: Vec::new(),
             launch_events: Vec::new(),
             scratch_evidence: scratch::Evidence::default(),
             directories: directory::Uses::default(),
@@ -616,9 +731,15 @@ impl Asked {
         Some(())
     }
 
-    pub(super) fn cargo_inherit(&mut self, parent: u32, child: u32) {
+    pub(super) fn cargo_inherit(&mut self, parent: u32, child: u32, share_files: bool) {
         if let Some(cargo) = self.cargo.as_mut() {
-            cargo.inherit(parent, child);
+            cargo.inherit(parent, child, share_files);
+        }
+    }
+
+    pub(super) fn cargo_exit(&mut self, pid: u32) {
+        if let Some(cargo) = &mut self.cargo {
+            cargo.exit(pid);
         }
     }
 
@@ -637,12 +758,13 @@ impl Asked {
     }
 
     fn remember_cargo(&mut self, question: &Question) {
-        if self
+        if let Some(call) = self
             .cargo
             .as_ref()
-            .is_some_and(|cargo| cargo.producer(question.pid))
+            .and_then(|cargo| cargo.program_call(question))
         {
-            self.cargo_calls.push((question.order, question.pid));
+            self.cargo_calls.push((call.order, call.pid));
+            self.cargo_programs.push(call);
         }
     }
 
@@ -660,6 +782,13 @@ impl Asked {
     fn finish(mut self, verified: bool) -> QuestionLog {
         self.questions.sort_by_key(|question| question.order);
         self.outputs.sort_by_key(|question| question.order);
+        let (mut replacements, mut overwrites) = if verified {
+            self.cargo
+                .as_mut()
+                .map_or_else(Default::default, cargo::Bookkeeping::compiler_artifacts)
+        } else {
+            Default::default()
+        };
         let mut lines: Vec<u64> = self
             .questions
             .iter()
@@ -667,11 +796,21 @@ impl Asked {
             .map(|question| question.order)
             .chain(self.launch_events.iter().map(|event| event.order))
             .chain(self.scratch_evidence.starts.values().copied())
+            .chain(
+                replacements
+                    .iter()
+                    .filter_map(|proof| proof.write().map(|(order, _)| order)),
+            )
             .collect();
         lines.sort_unstable();
         lines.dedup();
         if !verified {
             self.cargo_calls = Vec::new();
+            self.cargo_programs = Vec::new();
+        }
+        for call in &mut self.cargo_programs {
+            call.order = lines.partition_point(|&line| line < call.order) as u64;
+            call.exec_order = lines.partition_point(|&line| line < call.exec_order) as u64;
         }
         for order in self
             .questions
@@ -700,6 +839,25 @@ impl Asked {
                 proof.renumber(&lines);
                 proof
             });
+        let mut fingerprints = Vec::new();
+        if verified && let Some(cargo) = &mut self.cargo {
+            fingerprints = cargo.fingerprint_rewrites();
+            fingerprints.retain_mut(|proof| {
+                proof
+                    .map_orders(|order| lines.binary_search(&order).ok().map(|index| index as u64))
+                    .is_some()
+            });
+        }
+        replacements.retain_mut(|proof| {
+            proof
+                .map_orders(|order| lines.binary_search(&order).ok().map(|index| index as u64))
+                .is_some()
+        });
+        overwrites.retain_mut(|proof| {
+            proof
+                .map_orders(|order| lines.binary_search(&order).ok().map(|index| index as u64))
+                .is_some()
+        });
         QuestionLog {
             root: self.root,
             cwd: self.cwd,
@@ -716,6 +874,10 @@ impl Asked {
             directory_anchors,
         }
         .with_cold_cargo_mount(mount)
+        .with_cargo_program_calls(self.cargo_programs)
+        .with_cargo_fingerprints(fingerprints)
+        .with_cargo_output_replacements(replacements)
+        .with_cargo_compiler_overwrites(overwrites)
     }
 }
 

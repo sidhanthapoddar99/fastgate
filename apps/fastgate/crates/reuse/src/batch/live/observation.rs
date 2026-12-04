@@ -340,11 +340,22 @@ impl Observation {
         self.revision
     }
 
-    pub(in crate::batch) fn file_stamp(&self) -> Option<Stamp> {
+    /// The entire stamp is available only when confirmation compared it in full. Device and
+    /// directory anchors may carry a stamp from the first pass while confirming fewer fields.
+    pub fn confirmed_stamp(&self) -> Option<Stamp> {
         match self.presence {
-            Presence::Present(stamp) if stamp.kind() == Kind::File => Some(stamp),
+            Presence::Present(stamp)
+                if self.details.anchor.is_none() && stamp.kind() != Kind::CharDevice =>
+            {
+                Some(stamp)
+            }
             _ => None,
         }
+    }
+
+    pub(in crate::batch) fn file_stamp(&self) -> Option<Stamp> {
+        self.confirmed_stamp()
+            .filter(|stamp| stamp.kind() == Kind::File)
     }
 
     pub fn operational_mount(&self) -> bool {

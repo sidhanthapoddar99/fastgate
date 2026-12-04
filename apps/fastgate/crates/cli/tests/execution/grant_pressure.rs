@@ -71,6 +71,11 @@ with Path("allocated").open("a") as receipt:
     )
     .unwrap();
     fs::write(root.join("asked"), "64").unwrap();
+    sample
+}
+
+fn warm_sample() -> Sample {
+    let sample = sample();
     let (doc, out) = sample.json(&["run", "work"]);
     assert_eq!(code(&out), 0, "{doc}");
     assert_eq!(grants(&sample), [(COLD, "max".into())]);
@@ -261,25 +266,33 @@ fn granted_memory(sample: &Sample) -> u64 {
 }
 
 #[test]
-fn a_warm_job_can_exceed_its_forecast_and_still_uses_its_cold_caps() {
+fn a_job_that_outgrows_its_learned_cap_can_use_the_cold_cap_next_time() {
     if crate::common::guard_off() {
         return;
     }
-    let sample = sample();
+    let sample = warm_sample();
     let seed = measured_work_peaks(&sample);
     assert_eq!(seed.len(), 1);
     fs::write(sample.dir.path().join("asked"), "320").unwrap();
+    let (overrun, out) = sample.json(&["run", "work", "peer"]);
+    assert_eq!(code(&out), 3, "{overrun}");
+    assert!(sample.dir.path().join("quiet-kill").is_file(), "{overrun}");
+    assert!(measured_work_peaks(&sample).is_empty());
+
     let (doc, out) = sample.json(&["run", "work", "peer"]);
     assert_eq!(code(&out), 0, "{doc}");
     assert_eq!(doc["cases"]["passed"], 2, "{doc}");
     assert_eq!(
         grants(&sample),
-        [(COLD, "max".into()), (COLD, "max".into())]
+        [
+            (COLD, "max".into()),
+            (256 * MIB, "max".into()),
+            (COLD, "max".into())
+        ]
     );
 
     let peaks = measured_work_peaks(&sample);
-    assert_eq!(peaks.len(), 2, "{peaks:?}");
-    assert_eq!(&peaks[..1], seed);
+    assert_eq!(peaks.len(), 1, "{peaks:?}");
     // A short allocation can finish between supervisor samples, so use the kernel
     // reading captured by the payload while it still holds the allocation.
     let allocated = fs::read_to_string(sample.dir.path().join("allocated")).unwrap();
@@ -311,8 +324,5 @@ fn a_job_that_exceeds_its_cold_cap_is_unjudged_without_another_execution() {
         "{doc}"
     );
     assert!(doc["cases"].is_null(), "{doc}");
-    assert_eq!(
-        grants(&sample),
-        [(COLD, "max".into()), (COLD, "max".into())]
-    );
+    assert_eq!(grants(&sample), [(COLD, "max".into())]);
 }

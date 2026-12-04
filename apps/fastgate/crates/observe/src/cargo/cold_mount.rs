@@ -3,7 +3,9 @@
 mod receiving;
 #[cfg(test)]
 mod tests;
+mod trusted;
 pub use receiving::CargoMountView;
+pub(crate) use trusted::TrustedCargoTarget;
 
 use super::{LINKS, PATH, can_move_directory, directory, invalid};
 use crate::{Act, Base, Follow, Question};
@@ -14,7 +16,13 @@ use std::io;
 use std::path::{Component, Path, PathBuf};
 
 const UNIQUE_MOUNT: StatxFlags = StatxFlags::from_bits_retain(nix::libc::STATX_MNT_ID_UNIQUE);
-const FIELDS: StatxFlags = UNIQUE_MOUNT.union(StatxFlags::BTIME);
+const FIELDS: StatxFlags = UNIQUE_MOUNT
+    .union(StatxFlags::BTIME)
+    .union(StatxFlags::TYPE)
+    .union(StatxFlags::INO)
+    .union(StatxFlags::MODE)
+    .union(StatxFlags::UID)
+    .union(StatxFlags::GID);
 const BELOW: ResolveFlags = LINKS
     .union(ResolveFlags::BENEATH)
     .union(ResolveFlags::NO_XDEV);
@@ -24,40 +32,49 @@ const BELOW: ResolveFlags = LINKS
 pub struct ColdCargoMount {
     target: PathBuf,
     profile: String,
-    parent: Identity,
-    directory: Identity,
+    parent: CargoTargetIdentity,
+    directory: CargoTargetIdentity,
     filesystem: FileSystemKind,
     calls: Vec<(u64, u32)>,
     setup_stat: Option<(u64, u32)>,
     disrupted: bool,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-struct Identity {
-    dev: u64,
-    inode: u64,
-    mount: u64,
-    born: (i64, u32),
-    uid: u32,
-    gid: u32,
-    mode: u32,
+/// The identity of a protected Cargo target made by Fastgate.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct CargoTargetIdentity {
+    pub device: (u32, u32),
+    pub inode: u64,
+    pub mount: u64,
+    pub born: i64,
+    pub uid: u32,
+    pub gid: u32,
+    pub mode: u32,
 }
 
-impl Identity {
+impl CargoTargetIdentity {
     fn of(fd: impl AsFd) -> io::Result<Self> {
-        let stat = fs::fstat(&fd)?;
-        let mount = fs::statx(fd, "", AtFlags::EMPTY_PATH, FIELDS)?;
-        if mount.stx_mask & FIELDS.bits() != FIELDS.bits() || mount.stx_mnt_id == 0 {
+        let stat = fs::statx(fd, "", AtFlags::EMPTY_PATH, FIELDS)?;
+        if stat.stx_mask & FIELDS.bits() != FIELDS.bits()
+            || stat.stx_mnt_id == 0
+            || stat.stx_ino == 0
+        {
             return Err(invalid());
         }
+        let born = stat
+            .stx_btime
+            .tv_sec
+            .checked_mul(1_000_000_000)
+            .and_then(|sec| sec.checked_add(i64::from(stat.stx_btime.tv_nsec)))
+            .ok_or_else(invalid)?;
         Ok(Self {
-            dev: stat.st_dev,
-            inode: stat.st_ino,
-            mount: mount.stx_mnt_id,
-            born: (mount.stx_btime.tv_sec, mount.stx_btime.tv_nsec),
-            uid: stat.st_uid,
-            gid: stat.st_gid,
-            mode: stat.st_mode,
+            device: (stat.stx_dev_major, stat.stx_dev_minor),
+            inode: stat.stx_ino,
+            mount: stat.stx_mnt_id,
+            born,
+            uid: stat.stx_uid,
+            gid: stat.stx_gid,
+            mode: u32::from(stat.stx_mode) & 0o7777,
         })
     }
 
@@ -73,13 +90,13 @@ impl ColdCargoMount {
         let parent = parent(target)?;
         let root = directory(parent)?;
         let name = target.file_name().ok_or_else(invalid)?;
-        let owner = Identity::of(&root)?;
+        let owner = CargoTargetIdentity::of(&root)?;
         if !one_name(Path::new(profile)) || !owner.protected() {
             return Err(invalid());
         }
         fs::mkdirat(&root, name, Mode::from_raw_mode(0o700))?;
         let opened = below(&root, Path::new(name), OFlags::RDONLY | OFlags::DIRECTORY)?;
-        let identity = Identity::of(&opened)?;
+        let identity = CargoTargetIdentity::of(&opened)?;
         if !identity.protected() || !empty(opened)? {
             return Err(invalid());
         }
@@ -112,24 +129,13 @@ impl ColdCargoMount {
         self.filesystem
     }
 
+    /// The creation identity for a launcher-authenticated record of this exact target.
+    pub fn creation_identity(&self) -> CargoTargetIdentity {
+        self.directory
+    }
+
     pub(crate) fn observe_topology(&mut self, call: &Question, path: &Path) {
-        if call.act != Act::Change || !call.outcome.is_ok() || call.is_advisory_lock() {
-            return;
-        }
-        let direct = self.target.starts_with(path)
-            || call
-                .kernel
-                .as_ref()
-                .and_then(crate::Kernel::path)
-                .is_some_and(|actual| self.target.starts_with(actual));
-        let alias = can_move_directory(call)
-            && (path.components().any(|part| part == Component::ParentDir)
-                || path.file_name().is_some_and(|name| {
-                    self.target
-                        .ancestors()
-                        .any(|ancestor| ancestor.file_name() == Some(name))
-                }));
-        self.disrupted |= direct || alias;
+        self.disrupted |= changes_target(&self.target, call, path);
     }
 
     pub(crate) fn observe_setup(&mut self, call: &Question, path: &Path, cargo: bool) {
@@ -201,8 +207,8 @@ impl ColdCargoMount {
         let root = directory(parent(&self.target)?)?;
         let name = self.target.file_name().ok_or_else(invalid)?;
         let target = below(&root, Path::new(name), flags | OFlags::DIRECTORY)?;
-        if Identity::of(&root)? != self.parent
-            || Identity::of(&target)? != self.directory
+        if CargoTargetIdentity::of(&root)? != self.parent
+            || CargoTargetIdentity::of(&target)? != self.directory
             || filesystem(&root)? != self.filesystem
         {
             return Err(invalid());
@@ -247,6 +253,25 @@ impl ColdCargoMount {
                     .saturating_mul(size_of::<(u64, u32)>()),
             )
     }
+}
+
+fn changes_target(target: &Path, call: &Question, path: &Path) -> bool {
+    if call.act != Act::Change || !call.outcome.is_ok() || call.is_advisory_lock() {
+        return false;
+    }
+    target.starts_with(path)
+        || call
+            .kernel
+            .as_ref()
+            .and_then(crate::Kernel::path)
+            .is_some_and(|actual| target.starts_with(actual))
+        || can_move_directory(call)
+            && (path.components().any(|part| part == Component::ParentDir)
+                || path.file_name().is_some_and(|name| {
+                    target
+                        .ancestors()
+                        .any(|ancestor| ancestor.file_name() == Some(name))
+                }))
 }
 
 fn filesystem(fd: impl AsFd) -> io::Result<FileSystemKind> {

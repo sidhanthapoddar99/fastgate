@@ -24,13 +24,12 @@ fn ordinary_units_and_multiple_artifact_directories_share_the_cut() {
     let same = check("same", Tool::Clippy, "a");
     let other = check("other", Tool::Clippy, "b");
     let ordinary = check("ordinary", Tool::Rustfmt, "");
-    for unit in [&first, &other] {
-        std::fs::create_dir_all(fastgate_lint::run::clippy_target_dir(
-            &home,
-            &project,
-            &unit.cwd(&checkout),
-        ))
+    let _ = home
+        .cache_dir(fastgate_home::CacheShare::Lint, &project)
         .unwrap();
+    for unit in [&first, &other] {
+        let target = fastgate_lint::run::clippy_target_dir(&home, &project, &unit.cwd(&checkout));
+        attest(&home, &project, &target);
     }
     let roots = Roots::new(&checkout).unwrap();
     let jobs = [&ordinary, &first, &other, &same].map(|unit| Job {
@@ -73,6 +72,51 @@ fn ordinary_units_and_multiple_artifact_directories_share_the_cut() {
         ["ordinary", "first", "other", "same"]
     );
     assert!(plan.entries.is_empty());
+}
+
+#[test]
+fn a_private_cargo_directory_requires_a_creation_record_for_warm_lookup() {
+    let case = CacheFixture::new();
+    let _ = fastgate_home::entry_dir(&case.target).unwrap();
+    let cut = || {
+        record::cargo_lookup_roots(&case.roots, &case.home, &case.project, &case.unit, false)
+            .unwrap()
+    };
+    let kind = record::cargo_class(&case.target);
+    let (without, guard) = cut();
+    assert!(without.place(&kind).is_none());
+    assert!(guard.is_none());
+
+    fs::rename(&case.target, case.target.with_extension("prior")).unwrap();
+    attest(&case.home, &case.project, &case.target);
+    let (with, guard) = cut();
+    assert_eq!(with.place(&kind), Some(case.target.as_path()));
+    let guard = guard.expect("the authenticated warm lookup has a guard");
+    guard.recheck().unwrap();
+    fs::set_permissions(&case.target, fs::Permissions::from_mode(0o750)).unwrap();
+    assert!(guard.recheck().is_err());
+    assert!(cut().0.place(&kind).is_none());
+}
+
+fn attest(home: &Home, project: &ProjectId, target: &std::path::Path) {
+    let guard = fastgate_observe::ColdCargoMount::create(target, "debug").unwrap();
+    let stamp = guard.creation_identity();
+    let _ = home
+        .record_cargo_root_creation(
+            project,
+            target,
+            fastgate_home::CargoRootIdentity {
+                mount: stamp.mount,
+                device: stamp.device,
+                inode: stamp.inode,
+                born: stamp.born,
+                uid: stamp.uid,
+                gid: stamp.gid,
+                mode: stamp.mode,
+            },
+            "fixture-creation",
+        )
+        .unwrap();
 }
 
 #[test]
@@ -300,5 +344,6 @@ fn passing_native_lookup(candidate: &Candidate<'_>, store: &Store) -> Lookup {
         lane,
         validate_time: Duration::ZERO,
         rehashed_nodes: 0,
+        inputs: None,
     }))
 }

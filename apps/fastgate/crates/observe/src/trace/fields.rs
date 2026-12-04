@@ -1,6 +1,6 @@
 //! Delimiters in quoted filenames, fd annotations and decoded structs are data.
 
-pub(super) fn split(args: &str) -> Option<Vec<&str>> {
+pub(crate) fn split(args: &str) -> Option<Vec<&str>> {
     let mut fields = Vec::new();
     let mut start = 0;
     let mut stack = Vec::new();

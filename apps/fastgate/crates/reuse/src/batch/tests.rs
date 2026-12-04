@@ -1,3 +1,4 @@
+mod cargo_inputs;
 mod cut;
 mod marks;
 
@@ -198,7 +199,8 @@ impl Fixture {
             &self.checkout,
             &self.roots,
             &units,
-            (8, false),
+            8,
+            Purpose::Ordinary,
             step,
         )
         .expect("batch")

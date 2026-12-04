@@ -3,6 +3,7 @@
 mod calls;
 mod early;
 mod fields;
+pub(crate) use fields::split as split_fields;
 mod launch;
 mod question;
 mod start;
@@ -284,6 +285,9 @@ impl Parsed {
             return None;
         };
         self.live.remove(&pid);
+        if let Some(asked) = &mut self.questions {
+            asked.cargo_exit(pid);
+        }
         self.exited.insert(pid);
         self.cwd.remove(&pid);
         self.shared_cwd.retire(pid);
@@ -331,7 +335,7 @@ impl Parsed {
             self.thread_groups.join(parent, child);
         }
         if let Some(asked) = self.questions.as_mut() {
-            asked.cargo_inherit(parent, child);
+            asked.cargo_inherit(parent, child, sharing.files);
         }
         if self.writes.is_some() && sharing.files {
             self.shared_files.join(parent, child);

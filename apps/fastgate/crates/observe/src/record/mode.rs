@@ -29,6 +29,8 @@ const CARGO_DESCRIPTOR_SYSCALLS: &str = concat!(
     "?fcntl,?fcntl64,write,writev,pwrite64,pwritev,pwritev2,",
     "sendfile,?sendfile64,splice,copy_file_range,mmap,mmap2"
 );
+const FINGERPRINT_DESCRIPTOR_SYSCALLS: &str =
+    "read,readv,pread64,preadv,preadv2,close,close_range,dup,dup2,dup3,?lseek,?_llseek";
 /// Every path call and its outcome, process birth and exit, the calls that move the working
 /// directory or list a directory, the write-class calls on a descriptor, and every call that
 /// makes a run unkeyable. It leaves out `read`, the `pread` and `readv` families, `mmap`,
@@ -63,6 +65,8 @@ pub(crate) enum Mode {
     Narrow,
     /// A narrow Cargo launch also records advisory locks and descriptor writes.
     CargoNarrow,
+    /// The closed Cargo check has a pre-launch snapshot of candidate fingerprints.
+    CargoFingerprints { outputs: bool },
     /// A sandboxed payload behind its helper, with the sandbox's own calls.
     Protected,
     /// A prepare audit's mutations, with the raw stream kept.
@@ -71,7 +75,10 @@ pub(crate) enum Mode {
 
 impl Mode {
     pub(super) fn narrow(self) -> bool {
-        matches!(self, Self::Narrow | Self::CargoNarrow)
+        matches!(
+            self,
+            Self::Narrow | Self::CargoNarrow | Self::CargoFingerprints { .. }
+        )
     }
 
     fn filter(self) -> String {
@@ -79,6 +86,9 @@ impl Mode {
             Self::Audit | Self::Ordinary => format!("trace={SYSCALLS}"),
             Self::Narrow => format!("trace={NARROW_SYSCALLS}"),
             Self::CargoNarrow => format!("trace={NARROW_SYSCALLS},{CARGO_DESCRIPTOR_SYSCALLS}"),
+            Self::CargoFingerprints { .. } => format!(
+                "trace={NARROW_SYSCALLS},{CARGO_DESCRIPTOR_SYSCALLS},{FINGERPRINT_DESCRIPTOR_SYSCALLS}"
+            ),
             Self::Protected => format!("trace={SYSCALLS},{PROTECTED_SYSCALLS},exit,exit_group"),
             Self::Writes => format!("trace={SYSCALLS},{WRITE_SYSCALLS}"),
         }
@@ -111,13 +121,25 @@ impl Mode {
         }
         // pipe and pipe2 are printed unabbreviated, so each end of a pair is named.
         if self == Self::Ordinary || self.narrow() {
-            argv.extend(["-e", "abbrev=!pipe,pipe2"]);
+            let abbreviate = if matches!(self, Self::CargoFingerprints { outputs: true }) {
+                "abbrev=!pipe,pipe2,statx"
+            } else {
+                "abbrev=!pipe,pipe2"
+            };
+            argv.extend(["-e", abbreviate]);
         }
+        // Only this mode needs the exact compiler output flags. Its private pipe retains
+        // neither argv arrays nor descriptor buffers and still abbreviates the exec environment.
+        let strings = if matches!(self, Self::CargoFingerprints { outputs: true }) {
+            "1024"
+        } else {
+            "0"
+        };
         argv.extend([
             "--kill-on-exit",
             "-q",
             "-s",
-            "0",
+            strings,
             "-yy",
             "-e",
             &filter,
@@ -155,6 +177,14 @@ impl Setup {
         match self {
             Self::Audit => Mode::Audit,
             Self::Ordinary(_) => Mode::Ordinary,
+            Self::Narrow {
+                cargo: Some(cargo), ..
+            } if !cargo.fingerprints.is_empty() => Mode::CargoFingerprints {
+                outputs: cargo
+                    .fingerprints
+                    .keys()
+                    .any(|path| crate::cargo::is_compiler_output(path)),
+            },
             Self::Narrow { cargo: Some(_), .. } => Mode::CargoNarrow,
             Self::Narrow { .. } => Mode::Narrow,
             Self::Protected { .. } => Mode::Protected,

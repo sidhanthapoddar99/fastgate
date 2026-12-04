@@ -56,10 +56,15 @@ pub struct MeasuredRun(Sample);
 
 impl MeasuredRun {
     pub fn exited(finished: &Finished) -> Option<Self> {
+        Self::exited_with(finished, 0)
+    }
+
+    /// Sample a retired worker that used a verified result protocol with its own success exit.
+    pub fn exited_with(finished: &Finished, code: i32) -> Option<Self> {
         let Ended::Exited(status) = finished.ended else {
             return None;
         };
-        if !status.success() || finished.left != 0 {
+        if status.code() != Some(code) || finished.left != 0 {
             return None;
         }
         Some(Self(Sample {
@@ -165,6 +170,13 @@ pub struct Estimate {
     pub wall_ms: u64,
     /// How many runs it is drawn from.
     pub runs: usize,
+}
+
+impl Estimate {
+    /// Apply headroom without exceeding the declared cap or dropping below the small-job floor.
+    pub fn bounded_memory(self, declared: u64) -> u64 {
+        self.memory.max(256 << 20).min(declared)
+    }
 }
 
 impl Store {

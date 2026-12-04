@@ -2,6 +2,7 @@
 
 mod credit;
 mod filesystem;
+mod groups;
 mod parallel_native;
 mod walk;
 mod walk_narrow;

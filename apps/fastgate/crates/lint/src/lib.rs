@@ -17,6 +17,9 @@ pub mod unit;
 pub use engine::{Job, run_all, run_jobs};
 pub use fastgate_findings::{Finding, Fix, Level, Status, Summary, UnitResult};
 pub use fastgate_findings::{finding, report, result, sarif};
+pub use parse::{
+    CargoArtifact, CargoBuildScript, CargoDebuginfo, CargoInventory, CargoProfile, CargoTarget,
+};
 pub use process::{Cost, Log, Record, Recording, UnitRecord};
 pub use run::{Control, Ctx, ReportBudget, Scope};
 pub use tool::{Mode, Tool};

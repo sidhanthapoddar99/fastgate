@@ -68,6 +68,7 @@ fn lease() -> Lease {
             output_bindings: Default::default(),
             registered_tick: None,
             deadline_tick: None,
+            expected_ms: None,
             policy: None,
             parent: None,
             needs: Vec::new(),

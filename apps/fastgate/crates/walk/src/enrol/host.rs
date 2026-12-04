@@ -3,7 +3,7 @@
 use super::rebase;
 use crate::{Roots, live::Live};
 use fastgate_answer::{
-    DirectoryAnchor, HostPseudo, LeaseAncestor, SharedTemp, Stamp, host_pseudo,
+    ArtifactSnapshot, DirectoryAnchor, HostPseudo, LeaseAncestor, SharedTemp, Stamp, host_pseudo,
     host_pseudo_question, shared_temp_path,
 };
 use fastgate_tree::{Ask, Label, Root, Shape};
@@ -69,6 +69,17 @@ impl HostBefore {
             }
         }
         before
+    }
+
+    /// Adds the known Cargo directories even if no earlier shape reached them.
+    pub fn add_cargo_directories(&mut self, roots: &Roots, snapshot: &ArtifactSnapshot) {
+        for (path, stamp) in snapshot.directories() {
+            if let Ok(label) = roots.label(&path)
+                && matches!(label.root(), Root::Artifact(_))
+            {
+                self.directories.entry(label).or_insert(Some(stamp));
+            }
+        }
     }
 
     pub(crate) fn value(&self, label: &Label, ask: Ask) -> Option<HostPseudo> {

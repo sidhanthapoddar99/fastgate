@@ -7,11 +7,19 @@ use fastgate_lint::{Job, UnitResult};
 use std::cmp::Reverse;
 use std::time::Duration;
 
+pub(in super::super) struct Scheduled {
+    pub results: Vec<UnitResult>,
+    pub skipped: Vec<String>,
+    pub warnings: Vec<Diagnostic>,
+    pub fifo: FifoProof,
+    pub fresh_work: bool,
+}
+
 pub(in super::super) fn run(
     jobs: &[Job<'_>],
     timings_home: Option<(&Home, &ProjectId)>,
     mut check: impl FnMut(&Job<'_>) -> (Option<UnitResult>, bool, FifoProof),
-) -> (Vec<UnitResult>, Vec<String>, Vec<Diagnostic>, FifoProof) {
+) -> Scheduled {
     let mut warnings = Vec::new();
     let history = timings_home
         .map(|(home, project)| durations(home, project.as_str(), jobs))
@@ -27,6 +35,7 @@ pub(in super::super) fn run(
     let mut outcomes = vec![None; jobs.len()];
     let mut timings = Vec::new();
     let mut fifo = FifoProof::Clear;
+    let mut fresh_units = 0;
     for index in order(&history) {
         let job = &jobs[index];
         let (result, fresh, proof) = check(job);
@@ -35,6 +44,7 @@ pub(in super::super) fn run(
             && let Some(unit) = &result
             && unit.status() != fastgate_lint::Status::NotRun
         {
+            fresh_units += 1;
             timings.push((jobs[index].unit.name.as_str(), unit.millis));
         }
         outcomes[index] = result;
@@ -55,7 +65,13 @@ pub(in super::super) fn run(
             None => skipped.push(job.unit.name.clone()),
         }
     }
-    (results, skipped, warnings, fifo)
+    Scheduled {
+        results,
+        skipped,
+        warnings,
+        fifo,
+        fresh_work: !jobs.is_empty() && fresh_units == jobs.len(),
+    }
 }
 
 fn durations(

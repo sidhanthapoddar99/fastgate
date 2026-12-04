@@ -47,6 +47,7 @@ fn request(run: &str, project: &str) -> Request {
             alone: false,
         },
         cap: Cap::default(),
+        expected_ms: None,
         checkout_cap: Cap::default(),
     }
 }

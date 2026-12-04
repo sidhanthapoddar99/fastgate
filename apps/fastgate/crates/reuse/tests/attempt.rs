@@ -14,6 +14,8 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 #[path = "attempt/capacity.rs"]
 mod capacity;
+#[path = "attempt/cargo.rs"]
+mod cargo;
 #[path = "attempt/cross_clean.rs"]
 mod cross_clean;
 #[path = "attempt/evidence.rs"]

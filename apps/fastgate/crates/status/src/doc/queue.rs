@@ -108,8 +108,29 @@ pub struct Waiting {
     pub kind: Option<String>,
     /// Why it waits, in one line.
     pub why: String,
+    /// Expected duration of this workload once started.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expected_ms: Option<u64>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ahead: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub holding: Vec<String>,
     /// How long until it may start, when the times of what runs are known.
     pub estimate_ms: Option<u64>,
+}
+
+impl Waiting {
+    /// Queue order and live grants relevant to this reason.
+    pub fn queue_context(&self) -> String {
+        let mut parts = Vec::new();
+        if !self.ahead.is_empty() {
+            parts.push(format!("ahead in plan {}", self.ahead.join(", ")));
+        }
+        if !self.holding.is_empty() {
+            parts.push(format!("related grants {}", self.holding.join(", ")));
+        }
+        parts.join(" · ")
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

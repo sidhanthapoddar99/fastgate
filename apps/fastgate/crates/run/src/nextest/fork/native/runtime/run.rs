@@ -84,8 +84,7 @@ fn complete(
         let (cases, product, listing_finish) = list(
             build,
             &setup,
-            &run.managed,
-            run.listing_width,
+            &run,
             proof,
             cutoff,
             listing_deadline,

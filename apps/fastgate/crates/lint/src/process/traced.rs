@@ -48,7 +48,12 @@ pub(super) fn run(
     {
         return attempt.unrecorded(why);
     }
-    match Places::of(capture.command, target.root, capture.cargo) {
+    let before = if capture.cargo.is_some_and(|cargo| cargo.workspace.is_some()) {
+        recording.take_cargo_before(target.unit)
+    } else {
+        super::recording::CargoBefore::default()
+    };
+    match Places::of(capture.command, target.root, capture.cargo, before) {
         Ok(places) => attempt.traced(&places),
         Err(why) => attempt.unrecorded(why),
     }
@@ -234,6 +239,7 @@ impl Places {
         command: &Command,
         root: &Path,
         cargo: Option<super::CargoLaunch<'_>>,
+        before: super::recording::CargoBefore,
     ) -> Result<Self, String> {
         let real = |path: &Path, what: &str| {
             path.canonicalize()
@@ -263,9 +269,16 @@ impl Places {
                     let proof = proof.with_filesystem_paths(launch.workspace, &scratch);
                     if launch.workspace.is_some() {
                         // Native Clippy uses Cargo's default profile and disallows overrides.
-                        proof
+                        let proof = proof
                             .with_build_lock_profile(Some("debug"))
                             .with_cold_build_mount(launch.cold_mount)
+                            .with_fingerprint_before(before.files);
+                        match before.target {
+                            Some((path, identity)) => {
+                                proof.with_trusted_cargo_target(path, identity)
+                            }
+                            None => proof,
+                        }
                     } else {
                         proof
                     }

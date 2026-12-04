@@ -1,6 +1,6 @@
 //! Publishing: one writer's batch becomes one new segment in the generation the store opened. The
 //! segment is written under a temporary name, flushed, renamed in without replacing anything, and
-//! its folder flushed. No lock is taken, and two writers never write the same file.
+//! its folder flushed. A batch that imports evidence can serialize its final cut with mark writes.
 
 use super::batch::{Batch, Entry};
 use crate::disk::file::{self, Step};
@@ -48,6 +48,18 @@ impl Store {
         attempts: &[&Attempt<'_>],
         step: &mut dyn FnMut(Step),
     ) -> fastgate_diag::Result<Option<Published>> {
+        self.publish_checked(batch, attempts, step, None)
+    }
+
+    /// When supplied, checks imported evidence after flushing the segment and under
+    /// the same mark lock that covers installing its final name.
+    pub fn publish_checked(
+        &self,
+        batch: &Batch,
+        attempts: &[&Attempt<'_>],
+        step: &mut dyn FnMut(Step),
+        check: Option<&mut dyn FnMut() -> fastgate_diag::Result<()>>,
+    ) -> fastgate_diag::Result<Option<Published>> {
         if batch.is_empty() {
             return Ok(None);
         }
@@ -55,13 +67,18 @@ impl Store {
         if !self.segment_fits(1)? {
             return Ok(None);
         }
-        self.publish_entries(&batch.entries(self.signer(), self.generation())?, step)
+        self.publish_entries(
+            &batch.entries(self.signer(), self.generation())?,
+            step,
+            check,
+        )
     }
 
     fn publish_entries(
         &self,
         entries: &[Entry],
         step: &mut dyn FnMut(Step),
+        check: Option<&mut dyn FnMut() -> fastgate_diag::Result<()>>,
     ) -> fastgate_diag::Result<Option<Published>> {
         let folder = &self.live.segments;
         let random = ids::random_id().at(folder.path(), "given a segment ID")?;
@@ -73,8 +90,17 @@ impl Store {
             Ok(())
         };
         let admit = || {
-            self.segment_fits(bytes.get())
-                .map_err(|error| io::Error::other(error.cause))
+            if !storage_io(self.segment_fits(bytes.get()))? {
+                return Ok(None);
+            }
+            let guard = if let Some(check) = check {
+                let guard = storage_io(self.lock_marks())?;
+                storage_io(check())?;
+                Some(guard)
+            } else {
+                None
+            };
+            Ok(Some(guard))
         };
         let name = file::publish_new_if(folder, name, fill, admit, step)
             .at(folder.path(), "published to")?;
@@ -119,6 +145,10 @@ impl Store {
         }
         Ok(())
     }
+}
+
+fn storage_io<T>(result: fastgate_diag::Result<T>) -> io::Result<T> {
+    result.map_err(|error| io::Error::other(error.cause))
 }
 
 fn write_segment(

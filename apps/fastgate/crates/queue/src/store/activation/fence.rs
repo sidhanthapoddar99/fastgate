@@ -120,6 +120,7 @@ fn sentinel(run: RunId, binding: &Binding) -> Lease {
             output_bindings: Default::default(),
             registered_tick: None,
             deadline_tick: None,
+            expected_ms: None,
             policy: None,
             parent: None,
             needs: vec![NEED.into()],

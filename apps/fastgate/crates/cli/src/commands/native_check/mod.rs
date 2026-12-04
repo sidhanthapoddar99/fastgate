@@ -4,6 +4,7 @@ mod cache;
 mod execution;
 mod fifo;
 mod gate;
+mod history;
 pub(super) mod pick;
 mod probe;
 mod shadow;

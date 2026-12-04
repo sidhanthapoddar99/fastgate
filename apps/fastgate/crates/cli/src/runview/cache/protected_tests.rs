@@ -193,6 +193,7 @@ fn request(run: &RunIdentity, worktree: &Path) -> Request {
             alone: false,
         },
         cap: Cap::default(),
+        expected_ms: None,
         checkout_cap: Cap::default(),
     }
 }

@@ -1,13 +1,13 @@
 //! Compare the observed verdict and give only eligible, retired records to the shared writer.
 
-use super::{Begun, Prediction, Writer, now_ms};
+use super::{Begun, Prediction, Writer, cargo_warm, now_ms};
 use crate::commands::native_check::{cache, shadow, tree};
 use fastgate_answer::{Memo, NoLease};
 use fastgate_config::Loaded;
 use fastgate_lint::{Job, Status, UnitResult};
 use fastgate_reuse::{Attempt, Completed, Disposition, Outcome, PassDetails, Verdict};
 use fastgate_run::process::redact::Redactor;
-use fastgate_tree::{Counts, Coverage, Digest};
+use fastgate_tree::{Ask, Counts, Coverage, Digest, Label, Root};
 use std::path::PathBuf;
 
 pub(super) struct Staged<'s> {
@@ -21,6 +21,7 @@ struct Observed {
     verdict: Fresh,
     witness: Vec<PathBuf>,
     finished_ms: u64,
+    cargo: cargo_warm::Derived,
 }
 
 enum Fresh {
@@ -50,13 +51,14 @@ impl<'s> Staged<'s> {
         result: Option<&UnitResult>,
         mut walk: shadow::Walk,
         launch: Option<Result<(), String>>,
+        cargo: cargo_warm::Derived,
     ) -> Self {
         if walk.is_ok()
             && let Some(Err(why)) = launch
         {
             walk = Err(why);
         }
-        let verdict = Fresh::of(loaded, job, result, &walk);
+        let verdict = Fresh::of(loaded, job, result, &walk, &cargo);
         let witness = result
             .into_iter()
             .flat_map(|unit| {
@@ -73,6 +75,7 @@ impl<'s> Staged<'s> {
                 verdict,
                 witness,
                 finished_ms: now_ms(),
+                cargo,
             },
         }
     }
@@ -105,6 +108,7 @@ impl Fresh {
         job: &Job<'_>,
         result: Option<&UnitResult>,
         walk: &shadow::Walk,
+        cargo: &cargo_warm::Derived,
     ) -> Self {
         let Some(result) = result else {
             return Self::Incomplete;
@@ -116,7 +120,7 @@ impl Fresh {
             Status::Passed => {
                 let paths = result.covered_paths();
                 let coverage = match walk {
-                    Ok(Ok(walk)) => tree::coverage(loaded, job, paths, walk.shape()),
+                    Ok(Ok(walk)) => cargo_coverage(loaded, job, paths, walk.shape(), cargo),
                     Ok(Err(why)) => Err(why.to_string()),
                     Err(why) => Err(why.clone()),
                 };
@@ -186,7 +190,7 @@ fn settle_one<'s>(
                 ),
             );
             let mut prepared = attempt
-                .prepare(outcome, memo, &NoLease)
+                .prepare_cargo(outcome, &observed.cargo.proofs(), memo, &NoLease)
                 .map_err(|why| why.cause)?;
             if let Some(key) = foreign_key {
                 prepared.mark_cross_clean(key);
@@ -208,6 +212,31 @@ fn settle_one<'s>(
         validate_ms: begun.validate.as_millis().try_into().unwrap_or(u64::MAX),
         why: format!("shadow {comparison} ({prediction}). {credit}"),
     }
+}
+
+fn cargo_coverage(
+    loaded: &Loaded,
+    job: &Job<'_>,
+    paths: &std::collections::BTreeSet<String>,
+    fresh: &fastgate_tree::Shape,
+    cargo: &cargo_warm::Derived,
+) -> Result<Coverage, String> {
+    if cargo.reused.is_empty() {
+        return tree::coverage(loaded, job, paths, fresh);
+    }
+    for path in paths {
+        let label = Label::new(Root::Checkout, path.as_bytes()).map_err(|why| why.to_string())?;
+        if !fresh
+            .find(&label)
+            .is_some_and(|id| fresh.ask(id).contains(Ask::READ))
+            && !cargo.reused_coverage.contains(&label)
+        {
+            return Err(format!("the reused Cargo proof did not cover {label}"));
+        }
+    }
+    let combined = fastgate_reuse::combined_cargo_shape(fresh, &cargo.reused)
+        .map_err(|why| why.to_string())?;
+    tree::coverage(loaded, job, paths, &combined)
 }
 
 fn quarantine_sample<'s>(

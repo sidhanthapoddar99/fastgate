@@ -15,7 +15,10 @@ mod record;
 mod trace;
 
 pub use cargo::{
-    CargoBookkeeping, CargoHomeIdentity, CargoHomeWitness, CargoMountView, ColdCargoMount,
+    CargoArtifactVersion, CargoBookkeeping, CargoCompilerOverwrite, CargoFingerprintIdentity,
+    CargoFingerprintReplacement, CargoFingerprintRewrite, CargoHomeIdentity, CargoHomeWitness,
+    CargoMountView, CargoOutputReplacement, CargoProgram, CargoProgramCall, CargoTargetIdentity,
+    ColdCargoMount,
 };
 pub use classify::{External, Policy, forbidden};
 pub use dep_info::{RustcDepInfo, rustc_dep_info_file, rustc_dep_info_paths};

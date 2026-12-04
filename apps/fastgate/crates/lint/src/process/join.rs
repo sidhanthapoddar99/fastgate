@@ -1,6 +1,9 @@
 //! One question log from the logs of a unit's children, which run one after another.
 
-use fastgate_observe::{ColdCargoMount, Question, QuestionLog};
+use fastgate_observe::{
+    CargoCompilerOverwrite, CargoFingerprintRewrite, CargoOutputReplacement, CargoProgramCall,
+    ColdCargoMount, Question, QuestionLog,
+};
 use std::collections::BTreeSet;
 
 /// Joins the complete logs of children that ran in this order into one log. Each child's orders
@@ -36,6 +39,10 @@ pub(super) fn logs(logs: impl IntoIterator<Item = QuestionLog>) -> Result<Questi
             .with_verified_cargo_calls(joined.cargo_calls)
             .with_cargo_home(cargo_home)
             .with_cold_cargo_mount(joined.cold_mount)
+            .with_cargo_program_calls(joined.cargo_programs)
+            .with_cargo_fingerprints(joined.fingerprints)
+            .with_cargo_output_replacements(joined.replacements)
+            .with_cargo_compiler_overwrites(joined.overwrites)
             .with_no_controlling_terminal(!joined.terminal_unverified),
     )
 }
@@ -47,6 +54,10 @@ struct Joined {
     projected_openings: Vec<Question>,
     go_startup_probes: Vec<(u64, u64)>,
     cargo_calls: Vec<(u64, u32)>,
+    cargo_programs: Vec<CargoProgramCall>,
+    fingerprints: Vec<CargoFingerprintRewrite>,
+    replacements: Vec<CargoOutputReplacement>,
+    overwrites: Vec<CargoCompilerOverwrite>,
     cold_mount: Option<ColdCargoMount>,
     groups: usize,
     launches: Vec<[u8; 32]>,
@@ -71,6 +82,11 @@ impl Joined {
             .chain(log.projected_openings())
             .map(|question| question.pid)
             .chain(log.verified_cargo_calls().iter().map(|&(_, pid)| pid))
+            .chain(
+                log.cargo_program_calls()
+                    .iter()
+                    .flat_map(|call| [call.pid, call.exec_pid]),
+            )
             .collect();
         if let Some(pid) = pids.intersection(&self.pids).next() {
             return Err(format!("separate child launches reused PID {pid}"));
@@ -84,6 +100,7 @@ impl Joined {
             proof.shift_orders(self.offset).ok_or_else(overflow)?;
             self.cold_mount = Some(proof);
         }
+        self.add_cargo_evidence(log).ok_or_else(overflow)?;
         let mut next = self.offset;
         for (from, to) in [
             (log.questions(), &mut self.questions),
@@ -117,6 +134,26 @@ impl Joined {
             .checked_add(log.unmarked_groups())
             .ok_or_else(overflow)?;
         Ok(())
+    }
+
+    fn add_cargo_evidence(&mut self, log: &QuestionLog) -> Option<()> {
+        for mut call in log.cargo_program_calls().iter().copied() {
+            call.shift_orders(self.offset)?;
+            self.cargo_programs.push(call);
+        }
+        for mut rewrite in log.cargo_fingerprints().iter().cloned() {
+            rewrite.shift_orders(self.offset)?;
+            self.fingerprints.push(rewrite);
+        }
+        for mut replacement in log.cargo_output_replacements().iter().cloned() {
+            replacement.shift_orders(self.offset)?;
+            self.replacements.push(replacement);
+        }
+        for mut overwrite in log.cargo_compiler_overwrites().iter().cloned() {
+            overwrite.shift_orders(self.offset)?;
+            self.overwrites.push(overwrite);
+        }
+        Some(())
     }
 }
 

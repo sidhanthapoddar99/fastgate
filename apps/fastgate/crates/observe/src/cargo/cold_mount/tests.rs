@@ -7,7 +7,7 @@ use std::os::unix::fs::DirBuilderExt;
 fn a_private_mode_on_another_owners_directory_is_not_a_cargo_mount() {
     let fixture = tempfile::tempdir().unwrap();
     let fd = directory(fixture.path()).unwrap();
-    let mut identity = Identity::of(fd).unwrap();
+    let mut identity = CargoTargetIdentity::of(fd).unwrap();
     assert!(identity.protected());
     identity.uid ^= 1;
     assert!(!identity.protected());
@@ -89,4 +89,44 @@ fn a_rename_away_and_back_cannot_establish_the_root_for_an_earlier_probe() {
     std::fs::rename(&moved, &target).unwrap();
     proof.observe_topology(&rename, &target);
     assert!(proof.checked_anchor(0, 1, &target).is_err());
+}
+
+#[test]
+fn a_replacement_directory_in_the_same_private_path_loses_authenticated_trust() {
+    let fixture = tempfile::tempdir().unwrap();
+    let target = fixture.path().join("target");
+    let created = ColdCargoMount::create(&target, "debug")
+        .unwrap()
+        .creation_identity();
+    let trusted = TrustedCargoTarget::capture(target.clone(), created).unwrap();
+    assert_eq!(trusted.verified(), Some(target.as_path()));
+
+    std::fs::rename(&target, fixture.path().join("previous-target")).unwrap();
+    DirBuilder::new().mode(0o700).create(&target).unwrap();
+    assert!(trusted.verified().is_none());
+    assert!(TrustedCargoTarget::capture(target, created).is_err());
+}
+
+#[test]
+fn a_traced_rename_away_and_back_invalidates_authenticated_trust() {
+    let fixture = tempfile::tempdir().unwrap();
+    let target = fixture.path().join("target");
+    let created = ColdCargoMount::create(&target, "debug")
+        .unwrap()
+        .creation_identity();
+    let mut trusted = TrustedCargoTarget::capture(target.clone(), created).unwrap();
+    let rename = Question {
+        order: 1,
+        pid: 2,
+        call: "rename",
+        act: Act::Change,
+        base: Base::Root,
+        path: target.clone(),
+        follow: Follow::NoFollow,
+        flags: String::new(),
+        outcome: Outcome::Ok,
+        kernel: None,
+    };
+    trusted.observe_topology(&rename, &target);
+    assert!(trusted.verified().is_none());
 }

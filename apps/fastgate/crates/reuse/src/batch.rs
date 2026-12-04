@@ -14,10 +14,12 @@ pub use cut::{
 pub(crate) use cut::{CutKind, validate_own_cut};
 
 use crate::{checkout_digest, seal::SealState};
+use fastgate_answer::{Moment, Stamp};
 use fastgate_passes::{Checkout, MarkCut, Store};
-use fastgate_tree::{Coverage, Digest, Facts, Lane, PassRecord};
+use fastgate_tree::{Answer, Coverage, Digest, Facts, Lane, PassRecord, Shape};
 use fastgate_walk::Roots;
 use std::fmt;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 /// The caller's recipe key and current non-file inputs for one unit.
@@ -47,6 +49,59 @@ pub struct Hit {
     pub validate_time: Duration,
     /// Nodes folded after restoring any matching seal.
     pub rehashed_nodes: usize,
+    /// The live inputs retained only by `validate_cargo_inputs`.
+    pub inputs: Option<Box<CheckedInputs>>,
+}
+
+#[derive(Debug)]
+pub struct CheckedInputs {
+    pub(crate) shape: Shape,
+    pub(crate) answers: Vec<Answer>,
+    pub(crate) stamps: Vec<Option<Stamp>>,
+    pub(crate) checkout_bound: bool,
+    pub(crate) lane: Lane,
+    pub(crate) checkout: Digest,
+    pub(crate) proof: Option<ImportedProof>,
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct ImportedProof {
+    pub weak: Digest,
+    pub keys: Arc<[Digest]>,
+    pub cut: Arc<MarkCut>,
+    pub started: Moment,
+}
+
+impl CheckedInputs {
+    pub fn shape(&self) -> &Shape {
+        &self.shape
+    }
+
+    /// Exact answers in the shape's label order.
+    pub fn answers(&self) -> &[Answer] {
+        &self.answers
+    }
+
+    /// Full stamps confirmed in both passes, in the shape's label order. Projected and
+    /// absent answers carry no full stamp.
+    pub fn stamps(&self) -> &[Option<Stamp>] {
+        &self.stamps
+    }
+
+    /// Whether the admitted key used the validator's extra checkout binding.
+    pub fn checkout_bound(&self) -> bool {
+        self.checkout_bound
+    }
+
+    pub fn lane(&self) -> &Lane {
+        &self.lane
+    }
+
+    pub(crate) fn publication_proof(&self) -> fastgate_diag::Result<ImportedProof> {
+        self.proof
+            .clone()
+            .ok_or_else(|| crate::attempt::not_stored("Cargo input proof was not admitted"))
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -113,7 +168,15 @@ pub fn validate_batch(
     units: &[Unit<'_>],
     workers: usize,
 ) -> fastgate_diag::Result<Batch> {
-    validate(store, checkout, roots, units, (workers, false), |_| {})
+    validate(
+        store,
+        checkout,
+        roots,
+        units,
+        workers,
+        Purpose::Ordinary,
+        |_| {},
+    )
 }
 
 /// Landing validation always reads external content and enforces the landing pass policy.
@@ -124,7 +187,42 @@ pub fn validate_landing_batch(
     units: &[Unit<'_>],
     workers: usize,
 ) -> fastgate_diag::Result<Batch> {
-    validate(store, checkout, roots, units, (workers, true), |_| {})
+    validate(
+        store,
+        checkout,
+        roots,
+        units,
+        workers,
+        Purpose::Landing,
+        |_| {},
+    )
+}
+
+/// Validates Cargo proof members in the same read-only cut as a verdict lookup and retains the
+/// exact shape and answers of each admitted hit. The caller holds the checkout lock.
+pub fn validate_cargo_inputs(
+    store: &Store,
+    checkout: &Checkout,
+    roots: &Roots,
+    units: &[Unit<'_>],
+    workers: usize,
+) -> fastgate_diag::Result<Batch> {
+    validate(
+        store,
+        checkout,
+        roots,
+        units,
+        workers,
+        Purpose::CargoInputs,
+        |_| {},
+    )
+}
+
+#[derive(Clone, Copy)]
+enum Purpose {
+    Ordinary,
+    Landing,
+    CargoInputs,
 }
 
 #[derive(Clone, Copy)]
@@ -138,7 +236,8 @@ fn validate(
     checkout: &Checkout,
     roots: &Roots,
     units: &[Unit<'_>],
-    (workers, landing): (usize, bool),
+    workers: usize,
+    purpose: Purpose,
     mut step: impl FnMut(Step),
 ) -> fastgate_diag::Result<Batch> {
     if units.is_empty() {
@@ -161,6 +260,12 @@ fn validate(
     let memo = seal.memo(&recipes);
     timing.seal_and_candidates = candidates_start.elapsed();
     step(Step::CandidatesLoaded);
+    let landing = matches!(purpose, Purpose::Landing);
+    let capture_inputs = matches!(purpose, Purpose::CargoInputs);
+    let read_start = capture_inputs
+        .then(Moment::now)
+        .transpose()
+        .map_err(crate::attempt::not_stored)?;
     let inputs = live::validate(
         checkout,
         roots,
@@ -183,19 +288,15 @@ fn validate(
         inputs: &inputs,
         checkout_digest: checkout_digest(checkout),
         landing,
+        capture_inputs,
     };
     let pending = validation.lookup(units)?;
     timing.lookups = lookup_start.elapsed();
     step(Step::LookupsDone);
-    let units = admit(
-        store,
-        &recipes,
-        units,
-        &before,
-        pending,
-        started,
-        &mut timing,
+    let (units, mark_time) = admit(
+        store, &recipes, units, &before, pending, started, read_start,
     )?;
+    timing.marks += mark_time;
     Ok(Batch { units, timing })
 }
 
@@ -206,8 +307,8 @@ fn admit(
     before: &MarkCut,
     pending: Vec<verify::Pending>,
     started: Instant,
-    timing: &mut BatchTiming,
-) -> fastgate_diag::Result<Vec<Lookup>> {
+    read_start: Option<Moment>,
+) -> fastgate_diag::Result<(Vec<Lookup>, Duration)> {
     let mark_start = Instant::now();
     let mut keys = pending
         .iter()
@@ -217,15 +318,17 @@ fn admit(
     keys.sort_unstable();
     keys.dedup();
     let after = store.cut(recipes, &keys)?;
-    timing.marks += mark_start.elapsed();
-    Ok(pending
+    let imported = read_start.map(|start| (Arc::new(after.clone()), start));
+    let mark_time = mark_start.elapsed();
+    let units = pending
         .into_iter()
         .zip(requested)
         .map(
             |(item, unit)| match before.admits_recipe(&after, &unit.weak) {
-                Ok(()) => item.admit(before, &after, started),
+                Ok(()) => item.admit(before, &after, started, imported.as_ref()),
                 Err(why) => Lookup::Miss(Miss::Store(why)),
             },
         )
-        .collect())
+        .collect();
+    Ok((units, mark_time))
 }

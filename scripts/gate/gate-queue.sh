@@ -7,18 +7,30 @@ source "$CTL_ROOT/scripts/gate/_queue.sh"
 source "$CTL_ROOT/scripts/gate/_queue-pin.sh"
 source "$CTL_ROOT/scripts/gate/_queue-mode.sh"
 
+valid_estimate_key() {
+  local LC_ALL=C
+  [[ $1 =~ ^[A-Za-z0-9._-]{1,64}$ ]]
+}
+
 usage() { print_help "gate-queue" "run heavy work under the local pin or the legacy lid" \
-  'gate-queue run|legacy [--in CHECKOUT] -- COMMAND [ARG…]
-  gate-queue trial PIN THREADS MEMORY_MIB [--in CHECKOUT] -- COMMAND [ARG…]
+  'gate-queue run [--in CHECKOUT] [--threads N] [--memory SIZE] [--short] [--estimate KEY] -- COMMAND [ARG…]
+  gate-queue legacy [--in CHECKOUT] -- COMMAND [ARG…]
+  gate-queue trial PIN THREADS MEMORY_MIB [--in CHECKOUT] [--threads N] [--memory SIZE] [--short] [--estimate KEY] -- COMMAND [ARG…]
   gate-queue pin LANDED_COMMIT
   gate-queue activate PIN THREADS MEMORY_MIB
   gate-queue deactivate
   gate-queue settle [--not-launched|--retired] RUN
   gate-queue status' \
   "run     use the active installed pin. With no activation, use the legacy lock and lid.
+        --threads N requests an exact width within the active profile and available cores.
+        --memory SIZE sets the hard cap for this run, such as 512M or 8G.
+        --short uses the edit lane and defaults to 1 thread and 512M.
+        --estimate KEY uses a compatible pin's recorded peaks for this workload, with memory as a ceiling.
+        Resource options require an active pin and a new queue lease.
 legacy  explicitly run once under the old lock and lid after checking other heavy work is retired.
-trial   use an explicit staged pin and resource profile for a proof. Leaves activation unchanged.
-        GATE_NATIVE=1 with ./ctl gate or ./ctl test fastgate takes the native route when supported.
+trial   use an explicit staged pin and resource profile for a proof. Accepts the same resource options as run.
+        Leaves activation unchanged. With no resource options, GATE_NATIVE=1 can select the native route
+        for ./ctl gate, ./ctl test fastgate or ./ctl merge when the staged pin supports it.
 pin     build and stage the tracked tree of an exact landed main commit.
         Historical commits need a local main reflog entry for their time as its tip.
 activate    the lead enables a staged pin after the guards and pending-run check pass.
@@ -74,16 +86,46 @@ case "$command" in
   *) usage; exit 2 ;;
 esac
 worktree="$CTL_ROOT"
-if [[ ${1:-} == --in ]]; then
-  [[ -n ${2:-} ]] || die "--in needs a checkout"
-  worktree=$(cd -- "$2" && pwd -P) || die "cannot open checkout $2"
-  shift 2
-fi
+selected_checkout= threads= memory= short=0 estimate=
+while [[ -n ${1:-} && $1 != -- ]]; do
+  if [[ $1 == --in ]]; then
+    [[ -z $selected_checkout && -n ${2:-} && $2 != -- ]] || die "give one checkout after --in"
+    worktree=$(cd -- "$2" && pwd -P) || die "cannot open checkout $2"
+    selected_checkout=1
+    shift 2
+    continue
+  fi
+  [[ $command != legacy ]] || die "unknown gate-queue legacy option: $1"
+  case "$1" in
+    --threads)
+      [[ -z $threads && ${2:-} =~ ^[1-9][0-9]{0,3}$ ]] || die "give one thread count from 1 to 9999 after --threads"
+      threads=$2; shift 2 ;;
+    --memory)
+      [[ -z $memory && -n ${2:-} && $2 != -- ]] || die "give one size after --memory, such as 512M or 8G"
+      test_size_mib "$2" --memory >/dev/null
+      memory=$2; shift 2 ;;
+    --short)
+      [[ $short == 0 ]] || die "give --short once"
+      short=1; shift ;;
+    --estimate)
+      [[ -z $estimate && ${2:-} != -- ]] && valid_estimate_key "${2:-}" ||
+        die "--estimate needs a workload name of up to 64 letters, digits, dots, hyphens or underscores"
+      estimate=$2; shift 2 ;;
+    *) die "unknown gate-queue $command option: $1" ;;
+  esac
+done
 [[ ${1:-} == -- && $# -ge 2 ]] || die "give -- followed by a command"
 shift
+resources=()
+if [[ $short == 1 ]]; then
+  threads=${threads:-1}
+  memory=${memory:-512M}
+fi
+if [[ -n $threads$memory$estimate ]]; then resources=(--resources "$threads" "$memory" "$short" "$estimate"); fi
 if [[ -n ${FG_CTL_QUEUE_SESSION:-} || -n ${GATE_LID:-} ]]; then
   [[ $command == run && $worktree == "$CTL_ROOT" ]] ||
     fg_queue_unavailable "a trial, fallback or cross-checkout run cannot enter from an enclosing job"
+  (( ${#resources[@]} == 0 )) || fg_queue_unavailable "resource options require a new queue lease outside the enclosing job"
   if [[ -n ${FG_CTL_QUEUE_SESSION:-} ]]; then
     test_settings_prepare
     fg_queue_verify_inner
@@ -94,7 +136,7 @@ if [[ -n ${FG_CTL_QUEUE_SESSION:-} || -n ${GATE_LID:-} ]]; then
 fi
 wrapper="$CTL_ROOT/scripts/gate/queue-run.sh"
 case "$command" in
-  trial) exec bash "$wrapper" trial worker "$worktree" "${pin_args[@]}" -- "$@" ;;
+  trial) exec bash "$wrapper" trial worker "$worktree" "${pin_args[@]}" "${resources[@]}" -- "$@" ;;
   legacy) exec bash "$wrapper" legacy "$worktree" -- "$@" ;;
-  run) exec bash "$wrapper" auto worker "$worktree" -- "$@" ;;
+  run) exec bash "$wrapper" auto worker "$worktree" "${resources[@]}" -- "$@" ;;
 esac
