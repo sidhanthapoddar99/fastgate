@@ -93,7 +93,17 @@ pub(in super::super) fn run(
         &report.artifacts,
     )
     .map_err(|why| invoke::unreadable(unit, &why))?;
-    record(unit, ctx, watch, result, inputs, report.findings)
+    let clean = report.findings.is_empty();
+    let evidence = record(unit, ctx, watch, result, inputs, report.findings)?;
+    if clean && let Some(recording) = ctx.control.recording {
+        recording.cargo(
+            &unit.name,
+            &out.stdout,
+            &workspace.workspace_root,
+            Path::new(&target_dir),
+        );
+    }
+    Ok(evidence)
 }
 
 fn failed_build(
@@ -152,6 +162,27 @@ fn build_dir(unit: &Unit, ctx: &Ctx<'_>) -> invoke::Result<(String, Option<ColdC
             None
         };
     let _ = fastgate_home::entry_dir(&dir)?;
+    if let Some((witness, run)) = cold.as_ref().zip(
+        ctx.control
+            .recording
+            .and_then(|recording| recording.cargo_creation_run()),
+    ) {
+        let created = witness.creation_identity();
+        let _ = home.record_cargo_root_creation(
+            id,
+            &dir,
+            fastgate_home::CargoRootIdentity {
+                mount: created.mount,
+                device: created.device,
+                inode: created.inode,
+                born: created.born,
+                uid: created.uid,
+                gid: created.gid,
+                mode: created.mode,
+            },
+            run,
+        );
+    }
     let dir = dir
         .canonicalize()
         .map_err(|_| invoke::unreadable(unit, "could not resolve its Cargo build directory"))?;

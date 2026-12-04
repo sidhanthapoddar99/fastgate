@@ -1,7 +1,9 @@
 mod aliases;
 mod kind_probes;
 mod lifetime;
+mod overwrite;
 mod parent_walk;
+mod replacement;
 mod written;
 
 use super::*;

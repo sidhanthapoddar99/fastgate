@@ -2,10 +2,12 @@
 
 use super::{Act, Kernel, Question, target};
 use crate::cargo::{Effect, NAMES, Program, can_move_directory, can_replace_entry};
-use crate::{CargoBookkeeping, CargoHomeWitness, ColdCargoMount};
+use crate::{CargoBookkeeping, CargoHomeWitness, CargoProgramCall, ColdCargoMount};
 use std::collections::BTreeMap;
 use std::path::Path;
 
+pub(super) mod compiler_outputs;
+pub(super) mod fingerprints;
 pub(super) mod writable;
 
 pub(super) struct Bookkeeping {
@@ -14,30 +16,106 @@ pub(super) struct Bookkeeping {
     active: BTreeMap<u32, Active>,
     effects: [Effect; NAMES.len()],
     writable: writable::Writable,
+    fingerprints: Option<fingerprints::Fingerprints>,
+    compiler_outputs: Option<compiler_outputs::CompilerOutputs>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Active {
     Launcher,
-    Producer(Program),
+    Producer(Actor),
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) struct Actor {
+    program: Program,
+    exec_order: u64,
+    exec_pid: u32,
+}
+
+impl Actor {
+    fn call(self, order: u64, pid: u32) -> CargoProgramCall {
+        CargoProgramCall {
+            order,
+            pid,
+            program: self.program,
+            exec_order: self.exec_order,
+            exec_pid: self.exec_pid,
+        }
+    }
 }
 
 impl Bookkeeping {
-    pub(super) fn new(paths: CargoBookkeeping) -> Self {
+    pub(super) fn new(mut paths: CargoBookkeeping) -> Self {
         let effects = paths.effects();
+        let (outputs, fingerprints) = std::mem::take(&mut paths.fingerprints)
+            .into_iter()
+            .partition(|(path, _)| crate::cargo::is_compiler_output(path));
+        let fingerprints = fingerprints::Fingerprints::new(paths.scratch.clone(), fingerprints);
+        let compiler_outputs =
+            compiler_outputs::CompilerOutputs::new(paths.scratch.clone(), outputs);
         Self {
             paths,
             started: false,
             active: BTreeMap::new(),
             effects,
             writable: writable::Writable::default(),
+            fingerprints,
+            compiler_outputs,
         }
     }
 
-    pub(super) fn inherit(&mut self, parent: u32, child: u32) {
+    pub(super) fn inherit(&mut self, parent: u32, child: u32, share_files: bool) {
+        if let Some(fingerprints) = &mut self.fingerprints {
+            fingerprints.born(parent, child, share_files);
+        }
+        if let Some(outputs) = &mut self.compiler_outputs {
+            outputs.born(parent, child, share_files);
+        }
         if let Some(&program) = self.active.get(&parent) {
             self.active.insert(child, program);
         }
+    }
+
+    pub(super) fn exit(&mut self, pid: u32) {
+        self.active.remove(&pid);
+        self.leave_descriptors(pid);
+    }
+
+    fn leave_descriptors(&mut self, pid: u32) {
+        if let Some(fingerprints) = &mut self.fingerprints {
+            fingerprints.leave(pid);
+        }
+        if let Some(outputs) = &mut self.compiler_outputs {
+            outputs.leave(pid);
+        }
+    }
+
+    pub(super) fn compiler_artifacts(
+        &mut self,
+    ) -> (
+        Vec<crate::CargoOutputReplacement>,
+        Vec<crate::CargoCompilerOverwrite>,
+    ) {
+        let trusted = self
+            .paths
+            .trusted_cargo_target
+            .as_ref()
+            .and_then(|target| target.verified());
+        self.compiler_outputs
+            .take()
+            .map_or_else(Default::default, |outputs| outputs.finish(trusted))
+    }
+
+    pub(super) fn fingerprint_rewrites(&mut self) -> Vec<crate::CargoFingerprintRewrite> {
+        let trusted = self
+            .paths
+            .trusted_cargo_target
+            .as_ref()
+            .and_then(|target| target.verified());
+        self.fingerprints
+            .take()
+            .map_or_else(Vec::new, |fingerprints| fingerprints.finish(trusted))
     }
 
     pub(super) fn accept_filesystem_query(&mut self, call: &Question, path: &Path) -> bool {
@@ -57,11 +135,23 @@ impl Bookkeeping {
     }
 
     fn is_cargo(&self, pid: u32) -> bool {
-        self.active.get(&pid) == Some(&Active::Producer(Program::Cargo))
+        self.actor(pid)
+            .is_some_and(|actor| actor.program == Program::Cargo)
     }
 
     pub(super) fn producer(&self, pid: u32) -> bool {
-        matches!(self.active.get(&pid), Some(Active::Producer(_)))
+        self.actor(pid).is_some()
+    }
+
+    pub(super) fn program_call(&self, call: &Question) -> Option<CargoProgramCall> {
+        Some(self.actor(call.pid)?.call(call.order, call.pid))
+    }
+
+    fn actor(&self, pid: u32) -> Option<Actor> {
+        match self.active.get(&pid) {
+            Some(Active::Producer(actor)) => Some(*actor),
+            _ => None,
+        }
     }
 
     pub(super) fn writable_input(&mut self, call: &Question, path: &Path) -> bool {
@@ -72,14 +162,22 @@ impl Bookkeeping {
         self.writable.mark(questions)
     }
 
-    fn exec(&mut self, pid: u32, path: &Path) {
+    fn exec(&mut self, pid: u32, order: u64, path: &Path) {
+        self.leave_descriptors(pid);
         let first = !std::mem::replace(&mut self.started, true);
         let prior = self.active.remove(&pid);
         let program = self.paths.programs.matching(path);
+        let image = |program| {
+            Active::Producer(Actor {
+                program,
+                exec_order: order,
+                exec_pid: pid,
+            })
+        };
         let active = match prior {
-            Some(Active::Producer(_)) => program.map(Active::Producer),
+            Some(Active::Producer(_)) => program.map(image),
             _ if program == Some(Program::Cargo) && (first || prior == Some(Active::Launcher)) => {
-                Some(Active::Producer(Program::Cargo))
+                Some(image(Program::Cargo))
             }
             None if first && path == self.paths.helper => Some(Active::Launcher),
             _ => None,
@@ -91,8 +189,11 @@ impl Bookkeeping {
 
     pub(super) fn project(&mut self, call: &Question) -> bool {
         let path = target(call);
+        if let Some(trusted) = &mut self.paths.trusted_cargo_target {
+            trusted.observe_topology(call, &path);
+        }
         if call.act == Act::Exec && call.outcome.is_ok() {
-            self.exec(call.pid, &path);
+            self.exec(call.pid, call.order, &path);
             return false;
         }
         let cargo = self.is_cargo(call.pid);

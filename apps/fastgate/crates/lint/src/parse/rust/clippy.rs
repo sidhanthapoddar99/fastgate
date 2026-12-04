@@ -1,5 +1,7 @@
 //! Read Cargo's compiler messages and completed artifacts from a Clippy invocation.
 
+pub(crate) mod inventory;
+
 use crate::finding::{Finding, Fix, Level, Place, lexical, slashed};
 use serde::Deserialize;
 use std::collections::BTreeSet;

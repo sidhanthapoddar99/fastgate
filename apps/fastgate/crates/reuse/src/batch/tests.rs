@@ -1,3 +1,4 @@
+mod cargo_inputs;
 mod marks;
 
 use super::*;
@@ -174,7 +175,16 @@ impl Fixture {
                 facts: &facts,
             })
             .collect::<Vec<_>>();
-        validate(&self.store, &self.checkout, &self.roots, &units, 8, step).expect("batch")
+        validate(
+            &self.store,
+            &self.checkout,
+            &self.roots,
+            &units,
+            8,
+            false,
+            step,
+        )
+        .expect("batch")
     }
 }
 

@@ -47,7 +47,7 @@ pub fn run(role: &str, root: &Path, arg: &str) {
         "paused-writer" => paused_writer(root, &dir, numbers[0]),
         "writer" => writer(&open(&dir), numbers[0]),
         "reader" => reader(root, &open(&dir)),
-        "every-operation" => every_operation(&dir),
+        "ordinary-while-mark-locked" => ordinary_while_mark_locked(root, &dir),
         other => panic!("unknown role {other}"),
     }
 }
@@ -189,12 +189,16 @@ fn reader(root: &Path, store: &Store) {
 }
 
 /// Every operation of a look-up and a publish, for a tracer to watch.
-fn every_operation(dir: &Path) {
+fn ordinary_while_mark_locked(root: &Path, dir: &Path) {
     let store = open(dir);
+    let pending = Unit::new(2, 0);
+    let attempt = store.begin(&pending.weak).expect("begin");
+    barrier(root);
+    println!("lockfree-start");
+    store
+        .publish(&pending.batch(), &[&attempt])
+        .expect("publish");
     let unit = Unit::new(1, 0);
-    let attempt = store.begin(&unit.weak).expect("begin");
-    store.publish(&unit.batch(), &[&attempt]).expect("publish");
-    attempt.end().expect("end");
     let first = store.cut(&[unit.weak], &[]).expect("cut");
     let view = store.segments().expect("view");
     super::hit(view.pass_at(&unit.key(), 3_000).expect("look-up"));
@@ -205,8 +209,9 @@ fn every_operation(dir: &Path) {
     first
         .admits(&second, &unit.weak, &unit.key())
         .expect("admitted");
-    store.refuse(&Unit::new(2, 0).key()).expect("refuse");
-    println!("done");
+    println!("lockfree-done");
+    wait_for(&root.join(RESUME));
+    attempt.end().expect("end");
 }
 
 /// Holds the process until it is killed, or fails once the deadline passes.

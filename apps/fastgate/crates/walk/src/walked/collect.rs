@@ -1,12 +1,13 @@
 //! Collects observations by portable label before the shape assigns their indices.
 
+use super::groups::GroupLabels;
 use super::{ScratchOutputs, Seen, Walked};
 use crate::live::{Live, Spot};
 use crate::{Certified, Refusal, Roots};
 use fastgate_answer::{
     DirectoryAnchor, HostPseudo, Moment, Stamp, same_shared_temp, shared_temp_path,
 };
-use fastgate_tree::{Ask, Label, Lane, Root, ShapeBuilder};
+use fastgate_tree::{Ask, Digest, Label, Lane, Root, ShapeBuilder};
 use std::collections::{BTreeMap, BTreeSet};
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
@@ -55,6 +56,7 @@ pub(crate) struct Collect<'r> {
     roots: &'r Roots,
     seen: BTreeMap<Label, Observed>,
     shape: ShapeBuilder,
+    groups: Option<Box<GroupLabels<'r>>>,
     reasons: BTreeSet<&'static str>,
     made: BTreeSet<PathBuf>,
     deferred: BTreeSet<PathBuf>,
@@ -65,6 +67,7 @@ pub(crate) struct Collect<'r> {
     lease_ancestors: BTreeSet<PathBuf>,
     directory_anchors: BTreeSet<PathBuf>,
     cargo_mounts: BTreeSet<Label>,
+    proved_cargo_artifacts: BTreeSet<Label>,
     stable_scratch_outputs: Option<Box<ScratchOutputs>>,
 }
 
@@ -74,6 +77,7 @@ impl<'r> Collect<'r> {
             roots,
             seen: BTreeMap::new(),
             shape: ShapeBuilder::new(),
+            groups: None,
             reasons: BTreeSet::new(),
             made: BTreeSet::new(),
             deferred: BTreeSet::new(),
@@ -84,6 +88,7 @@ impl<'r> Collect<'r> {
             lease_ancestors: BTreeSet::new(),
             directory_anchors: BTreeSet::new(),
             cargo_mounts: BTreeSet::new(),
+            proved_cargo_artifacts: BTreeSet::new(),
             stable_scratch_outputs: None,
         }
     }
@@ -106,6 +111,10 @@ impl<'r> Collect<'r> {
 
     pub fn cold_cargo_mount(&mut self, label: &Label) {
         self.cargo_mounts.insert(label.clone());
+    }
+
+    pub fn proved_cargo_artifact(&mut self, label: Label) {
+        self.proved_cargo_artifacts.insert(label);
     }
 
     pub fn roots(&self) -> &Roots {
@@ -172,7 +181,29 @@ impl<'r> Collect<'r> {
     }
 
     pub fn ask(&mut self, label: &Label, ask: Ask) -> Result<(), Refusal> {
-        Ok(self.shape.ask(label, ask)?)
+        self.shape.ask(label, ask)?;
+        if self
+            .groups
+            .as_mut()
+            .is_some_and(|groups| !groups.ask(label, ask))
+        {
+            self.groups = None;
+        }
+        Ok(())
+    }
+
+    pub fn attribute(&mut self, groups: &'r BTreeMap<(u64, u32), Vec<Digest>>) {
+        self.groups = Some(Box::new(GroupLabels::new(groups)));
+    }
+
+    pub fn group_call(&mut self, call: Option<(u64, u32)>) {
+        if self
+            .groups
+            .as_mut()
+            .is_some_and(|groups| !groups.select(call))
+        {
+            self.groups = None;
+        }
     }
 
     pub fn reason(&mut self, reason: &'static str) {
@@ -283,8 +314,13 @@ impl<'r> Collect<'r> {
                 Ok((root.clone(), base.to_owned()))
             })
             .collect::<Result<_, Refusal>>()?;
+        let group_shapes = self
+            .groups
+            .and_then(|groups| groups.shapes(&shape))
+            .unwrap_or_default();
         Ok(Walked {
             shape,
+            group_shapes,
             seen,
             lane,
             places,
@@ -293,6 +329,8 @@ impl<'r> Collect<'r> {
             checkout: self.roots.checkout().to_owned(),
             checkout_bound: self.checkout_bound,
             cargo_mounts: self.cargo_mounts,
+            proved_cargo_artifacts: self.proved_cargo_artifacts,
+            proved_cargo_absences: BTreeSet::new(),
             uncredited_scratch: self.uncredited_scratch.into_iter().collect(),
             generated: self.generated,
             walk_entry,

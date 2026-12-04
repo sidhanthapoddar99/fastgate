@@ -64,6 +64,11 @@ impl CaseKeys {
         self.digest(b"fastgate tree seal\0", digest)
     }
 
+    #[cfg(any(unix, test))]
+    pub(crate) fn for_cargo_root_record(&self, bytes: &[u8]) -> [u8; 32] {
+        self.digest(b"fastgate cargo root creation\0", bytes)
+    }
+
     fn digest(&self, domain: &[u8], message: &[u8]) -> [u8; 32] {
         let mut inner_pad = [0x36; 64];
         let mut outer_pad = [0x5c; 64];
@@ -84,7 +89,7 @@ impl CaseKeys {
     }
 }
 
-fn hex(bytes: [u8; 32]) -> String {
+pub(crate) fn hex(bytes: [u8; 32]) -> String {
     let mut hex = String::with_capacity(64);
     for byte in bytes {
         write!(hex, "{byte:02x}").expect("writing to a string");
@@ -138,6 +143,7 @@ mod tests {
             keys.for_tree_pass(&digest),
             keys.for_tree_record(&digest),
             keys.for_tree_seal(&digest),
+            keys.for_cargo_root_record(&digest),
         ];
         assert_eq!(
             hex(values[1]),

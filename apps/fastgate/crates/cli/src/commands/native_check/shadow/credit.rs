@@ -2,7 +2,7 @@
 
 mod settle;
 
-use super::{Scope, Walk, record};
+use super::{Scope, Walk, cargo_warm, record};
 use crate::commands::native_check::{cache, tree};
 use fastgate_answer::{Memo, NoLease};
 use fastgate_home::{Home, ProjectId};
@@ -116,6 +116,31 @@ impl<'s> Writer<'s> {
             .map_err(|why| why.to_string())
     }
 
+    pub(super) fn derived(
+        &self,
+        before: Option<&cargo_warm::Before>,
+        recorded: Option<&UnitRecord>,
+        begun: Option<&Begun<'_>>,
+        roots: Option<&Roots>,
+        threads: usize,
+    ) -> cargo_warm::Derived {
+        let Some((begun, roots)) = begun.zip(roots) else {
+            return cargo_warm::Derived::default();
+        };
+        cargo_warm::Derived::of(
+            recorded,
+            before,
+            begun.recipe.weak,
+            cargo_warm::Check {
+                store: &self.resources.store,
+                checkout: &self.resources.checkout,
+                roots,
+                facts: &begun.facts,
+                threads,
+            },
+        )
+    }
+
     pub(super) fn begin(
         &mut self,
         job: &Job<'_>,
@@ -205,6 +230,7 @@ impl<'s> Writer<'s> {
         result: Option<&UnitResult>,
         walk: Walk,
         launch: Option<Result<(), String>>,
+        cargo: cargo_warm::Derived,
     ) {
         self.staged.push(settle::Staged::new(
             self.loaded,
@@ -213,6 +239,7 @@ impl<'s> Writer<'s> {
             result,
             walk,
             launch,
+            cargo,
         ));
     }
 
@@ -229,6 +256,12 @@ impl<'s> Writer<'s> {
 }
 
 impl Begun<'_> {
+    pub(super) fn enrol_cargo_directories(&mut self, roots: &Roots, before: &cargo_warm::Before) {
+        if let Ok(attempt) = &mut self.attempt {
+            attempt.add_cargo_directories(roots, &before.snapshot);
+        }
+    }
+
     pub(super) fn portable_cargo(&self) -> bool {
         self.recipe.portable_cargo
     }

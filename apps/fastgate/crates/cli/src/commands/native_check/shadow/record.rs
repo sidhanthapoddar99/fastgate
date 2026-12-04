@@ -1,15 +1,16 @@
 //! A shape observation and its cost. A complete shape does not establish a reusable verdict.
 
 use super::super::fifo::{self, FifoProof};
+use super::cargo_warm::CreatedCargoRoot;
 use fastgate_home::{Home, ProjectId};
 use fastgate_lint::{Ctx, Log, Tool, Unit, UnitRecord, run::clippy_target_dir};
 use fastgate_observe::CargoMountView;
 use fastgate_run::process::redact::Redactor;
 use fastgate_tree::{Label, Recipe, Root};
-use fastgate_walk::{CargoScratch, Certified, Refusal, Roots, Walked};
+use fastgate_walk::{CargoScratch, Certified, NativeEvidence, Refusal, Roots, Walked};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -23,6 +24,8 @@ pub(super) struct Record<'a> {
     label_count: Option<usize>,
     label_digests: Vec<String>,
     launch_facts_digest: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    cargo: Option<CargoEvidence>,
     /// The unit and its completed shadow analysis, before publication.
     elapsed_ms: f64,
     /// Known observation overhead. Additional time inside traced children requires a plain baseline.
@@ -64,6 +67,7 @@ impl<'a> Record<'a> {
             label_count,
             label_digests,
             launch_facts_digest: evidence.launch_facts_digest,
+            cargo: evidence.cargo,
             elapsed_ms: millis(started.elapsed()),
             added_ms: millis(finalize + analysis.elapsed()),
         }
@@ -74,6 +78,20 @@ pub(super) struct Proof {
     pub(super) fifo: FifoProof,
     fifo_why: Option<String>,
     launch_facts_digest: Option<String>,
+    pub(super) cargo: Option<CargoEvidence>,
+}
+
+#[derive(Serialize)]
+pub(super) struct CargoEvidence {
+    pub(super) inventory_units: usize,
+    pub(super) verified_program_calls: usize,
+    pub(super) import_misses: BTreeMap<&'static str, usize>,
+    pub(super) unverified_units: BTreeMap<&'static str, usize>,
+    pub(super) compiled_units: usize,
+    pub(super) reused_units: usize,
+    pub(super) observed_replacements: usize,
+    pub(super) verified_replacements: usize,
+    pub(super) replaced_outputs: usize,
 }
 
 impl Proof {
@@ -81,13 +99,27 @@ impl Proof {
         captured: Option<&UnitRecord>,
         ctx: Ctx<'_>,
         cargo_target: Option<&Path>,
+        rewritten_opens: Option<&BTreeSet<(u64, u32)>>,
+        outputs: &super::cargo_warm::OutputProofs,
     ) -> Self {
-        let (fifo, why) = fifo::verify(captured, ctx.control.receipts, ctx.root, cargo_target);
+        let (fifo, why) = fifo::verify(
+            captured,
+            ctx.control.receipts,
+            ctx.root,
+            cargo_target,
+            rewritten_opens,
+            NativeEvidence {
+                groups: None,
+                replacements: &outputs.replacements,
+                overwrites: &outputs.overwrites,
+            },
+        );
         Self {
             fifo,
             fifo_why: why
                 .map(|why| format!("the recorded opens could not exclude a FIFO at {why}")),
             launch_facts_digest: captured.and_then(launch_digest),
+            cargo: None,
         }
     }
 
@@ -127,6 +159,7 @@ pub(super) fn walk(
     roots: &Roots,
     threads: usize,
     portable_cargo: bool,
+    evidence: NativeEvidence<'_>,
 ) -> Result<Result<Walked, Refusal>, String> {
     let mut logs = Vec::new();
     for (part, record) in [("version probe", captured.probe), ("check", captured.check)] {
@@ -146,16 +179,20 @@ pub(super) fn walk(
         workspace: roots.checkout(),
         artifacts: &artifacts,
     });
-    Ok(
-        fastgate_walk::walk_native(&logs, roots, Certified::default(), cargo, threads).map(
-            |mut walked| {
-                if portable_cargo && !walked.cold_cargo_root() {
-                    walked.require_checkout();
-                }
-                walked
-            },
-        ),
-    )
+    let walked = fastgate_walk::walk_native_with_evidence(
+        &logs,
+        roots,
+        Certified::default(),
+        cargo,
+        threads,
+        evidence,
+    );
+    Ok(walked.map(|mut walked| {
+        if portable_cargo && !walked.cold_cargo_root() {
+            walked.require_checkout();
+        }
+        walked
+    }))
 }
 
 pub(in crate::commands::native_check) fn roots(checkout: &Path) -> Result<Roots, Refusal> {
@@ -196,34 +233,50 @@ pub(in crate::commands::native_check) fn cargo_lookup_roots(
         return Ok((roots.clone(), None));
     }
     let target = clippy_target_dir(home, project, &unit.cwd(roots.checkout()));
-    let cut = portable.then(|| CargoCut::read(&target)).transpose()?;
-    let roots = if cut.as_ref().is_some_and(|cut| cut.view.is_vacant()) {
-        roots.clone()
-    } else {
+    let view = portable
+        .then(|| CargoCut::read_mount(&target))
+        .transpose()?;
+    let created = CreatedCargoRoot::read(home, project, &target);
+    let roots = if created.is_some() {
         place_cargo(roots, &target)?
+    } else {
+        roots.clone()
     };
+    let cut = (view.is_some() || created.is_some()).then(|| CargoCut {
+        target,
+        view,
+        created,
+        home: home.clone(),
+        project: project.clone(),
+    });
     Ok((roots, cut))
 }
 
 pub(in crate::commands::native_check) struct CargoCut {
     target: PathBuf,
-    view: CargoMountView,
+    view: Option<CargoMountView>,
+    created: Option<CreatedCargoRoot>,
+    home: Home,
+    project: ProjectId,
 }
 
 impl CargoCut {
-    fn read(target: &Path) -> Result<Self, Refusal> {
-        let view = CargoMountView::read(target).map_err(|why| Refusal::Root {
+    fn read_mount(target: &Path) -> Result<CargoMountView, Refusal> {
+        CargoMountView::read(target).map_err(|why| Refusal::Root {
             path: target.to_owned(),
             why: format!("the cold Cargo recipient could not be verified: {why}"),
-        })?;
-        Ok(Self {
-            target: target.to_owned(),
-            view,
         })
     }
 
     pub(in crate::commands::native_check) fn recheck(&self) -> Result<(), Refusal> {
-        if Self::read(&self.target)?.view != self.view {
+        let mount_changed = match &self.view {
+            Some(view) => Self::read_mount(&self.target)? != *view,
+            None => false,
+        };
+        let creation_changed = self.created.as_ref().is_some_and(|before| {
+            CreatedCargoRoot::read(&self.home, &self.project, &self.target).as_ref() != Some(before)
+        });
+        if mount_changed || creation_changed {
             return Err(Refusal::Moved {
                 path: self.target.clone(),
             });

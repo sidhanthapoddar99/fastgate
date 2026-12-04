@@ -26,6 +26,10 @@ pub(in crate::trace) fn record(
     result: &str,
     shared_files: bool,
 ) -> Option<()> {
+    super::cargo::compiler_outputs::descriptor(trace, pid, name, args, result);
+    if super::cargo::fingerprints::descriptor(trace, pid, name, args, result)? {
+        return Some(());
+    }
     if super::cargo::writable::observe(trace, name, args, result, shared_files)?.is_some() {
         return Some(());
     }
@@ -58,7 +62,14 @@ pub(in crate::trace) fn record(
         Act::Exec if target.as_deref().and_then(Path::file_name) == Some("docker".as_ref()) => {
             trace.faults.insert(Unkeyable::Docker);
         }
-        Act::Change if call.outcome.is_ok() => output::renamed(trace, name, args, &names),
+        Act::Exec if call.outcome.is_ok() => {
+            super::cargo::compiler_outputs::exec(trace, pid, name, args);
+        }
+        Act::Change if call.outcome.is_ok() => {
+            super::cargo::compiler_outputs::rename(trace, pid, name, args, &names);
+            super::cargo::fingerprints::rename(trace, pid, name, args, &names);
+            output::renamed(trace, name, args, &names);
+        }
         _ => {}
     }
     Some(())
@@ -210,6 +221,8 @@ impl Call<'_> {
             kernel: self.returned(asks),
             flags,
         };
+        super::cargo::compiler_outputs::path(trace, &question, self.args, self.result);
+        super::cargo::fingerprints::path(trace, &question, self.result, self.args.first().copied());
         admit(trace, question)
     }
 

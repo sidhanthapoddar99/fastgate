@@ -5,11 +5,12 @@ use fastgate_lint::{
     inputs::receipt::{FifoProbe, FileReceipts},
 };
 use fastgate_observe::{Act, Kernel, Question, QuestionLog};
-use fastgate_walk::{CargoGeneratedOpens, proves_terminal_open};
+use fastgate_walk::{CargoGeneratedOpens, NativeEvidence, proves_terminal_open};
 use rustix::fs::{
     CWD, FileType, Mode, OFlags, PROC_SUPER_MAGIC, ResolveFlags, fstat, fstatfs, openat2,
 };
 use rustix::io::Errno;
+use std::collections::BTreeSet;
 use std::path::Path;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -35,6 +36,8 @@ pub(super) fn verify(
     receipts: Option<&FileReceipts>,
     root: &Path,
     cargo_target: Option<&Path>,
+    rewritten_opens: Option<&BTreeSet<(u64, u32)>>,
+    outputs: NativeEvidence<'_>,
 ) -> (FifoProof, Option<String>) {
     let (Some(capture), Some(mut probe)) = (capture, receipts.and_then(FileReceipts::fifo_probe))
     else {
@@ -42,9 +45,20 @@ pub(super) fn verify(
     };
     let mut proof = FifoProof::Clear;
     let mut why = None;
-    for record in [&capture.probe, &capture.check] {
+    for (record, rewritten, outputs) in [
+        (&capture.probe, None, None),
+        (&capture.check, rewritten_opens, Some(&outputs)),
+    ] {
         if let Some(log) = record.log.recorded() {
-            proof = proof.and(logged(log, &mut probe, root, cargo_target, &mut why));
+            proof = proof.and(logged(
+                log,
+                &mut probe,
+                root,
+                cargo_target,
+                rewritten,
+                outputs,
+                &mut why,
+            ));
         } else if record.cost.children != 0 {
             proof = proof.and(FifoProof::Unproven);
         }
@@ -60,18 +74,29 @@ fn logged(
     probe: &mut FifoProbe,
     root: &Path,
     cargo_target: Option<&Path>,
+    rewritten_opens: Option<&BTreeSet<(u64, u32)>>,
+    outputs: Option<&NativeEvidence<'_>>,
     why: &mut Option<String>,
 ) -> FifoProof {
-    let generated = cargo_target.map(|root| CargoGeneratedOpens::read(log, root));
+    let generated = cargo_target.map(|root| match outputs {
+        Some(outputs) => CargoGeneratedOpens::read_with_evidence(
+            log,
+            root,
+            outputs.replacements,
+            outputs.overwrites,
+        ),
+        None => CargoGeneratedOpens::read(log, root),
+    });
     let regular = log
         .questions()
         .iter()
         .chain(log.outputs())
         .filter(|question| question.act == Act::Open)
         .filter(|question| {
-            !generated
-                .as_ref()
-                .is_some_and(|proof| proof.proves(question))
+            !rewritten_opens.is_some_and(|opens| opens.contains(&(question.order, question.pid)))
+                && !generated
+                    .as_ref()
+                    .is_some_and(|proof| proof.proves(question))
         })
         .map(|question| open(log, probe, root, question, why));
     let verdict = regular.fold(FifoProof::Clear, FifoProof::and);

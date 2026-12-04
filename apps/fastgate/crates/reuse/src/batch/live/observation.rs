@@ -321,6 +321,19 @@ impl Observation {
         }
     }
 
+    /// The entire stamp is available only when confirmation compared it in full. Device and
+    /// directory anchors may carry a stamp from the first pass while confirming fewer fields.
+    pub fn confirmed_stamp(&self) -> Option<Stamp> {
+        match self.presence {
+            Presence::Present(stamp)
+                if self.details.anchor.is_none() && stamp.kind() != Kind::CharDevice =>
+            {
+                Some(stamp)
+            }
+            _ => None,
+        }
+    }
+
     pub fn operational_mount(&self) -> bool {
         !self.mount_strict
     }

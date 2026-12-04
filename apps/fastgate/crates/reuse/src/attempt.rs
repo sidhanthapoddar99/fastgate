@@ -1,8 +1,11 @@
 //! A writer settles its runs in one segment. An attempt's pending mark stays open until the
 //! durable decision that the next reader should see: a pass, a refusal, or a run with no record.
 
+mod cargo;
 mod complete;
 
+use self::cargo::{Companion, validate_imports};
+use crate::batch::ImportedProof;
 use crate::candidates;
 use crate::seal::{self, SealState, SealedUnit};
 use fastgate_answer::{Lease, Memo};
@@ -13,8 +16,11 @@ use fastgate_diag::{
 use fastgate_passes::{Attempt as Pending, Batch, Checkout, Published, Store};
 use fastgate_tree::{Counts, Coverage, Digest, Facts, PassRecord, Shape};
 use fastgate_walk::{Enrolment, HostBefore, Refusal, Roots, RunStart, Walked, enrol_reads};
+use std::collections::BTreeSet;
 use std::fmt::Display;
 use std::path::PathBuf;
+
+pub use cargo::{CargoProofs, combined_cargo_shape};
 
 pub struct Writer<'s> {
     store: &'s Store,
@@ -24,6 +30,8 @@ pub struct Writer<'s> {
     seals: Vec<SealedUnit>,
     refused: Vec<Digest>,
     deferred: Option<Vec<Deferred>>,
+    companions: BTreeSet<Digest>,
+    imports: Vec<ImportedProof>,
 }
 
 /// A speculative run keeps its attempts and marks private until admission authorizes publication.
@@ -103,6 +111,8 @@ struct Settlement {
     shape: Option<Shape>,
     pass: Option<Box<CreditedPass>>,
     cross_clean: bool,
+    companions: Vec<Companion>,
+    imports: Vec<ImportedProof>,
 }
 
 struct CreditedPass {
@@ -122,6 +132,8 @@ impl<'s> Writer<'s> {
             seals: Vec::new(),
             refused: Vec::new(),
             deferred: None,
+            companions: BTreeSet::new(),
+            imports: Vec::new(),
         }
     }
 
@@ -231,6 +243,12 @@ impl<'s> Writer<'s> {
         if matches!(settlement.disposition, Disposition::Refused(_)) {
             self.refused.push(attempt.weak);
         }
+        for companion in settlement.companions {
+            self.companions.insert(companion.record.weak);
+            self.batch
+                .pass(companion.record, &companion.shape, &companion.coverage)?;
+        }
+        self.imports.extend(settlement.imports);
         if let Some(pending) = attempt.pending {
             self.ends.push(pending);
         } else if let Some(deferred) = &mut self.deferred {
@@ -250,12 +268,39 @@ impl<'s> Writer<'s> {
     }
 
     /// Makes one segment durable, ends the attempts, then updates the checkout's seal.
-    pub fn publish(mut self) -> fastgate_diag::Result<Option<Published>> {
+    pub fn publish(self) -> fastgate_diag::Result<Option<Published>> {
+        self.publish_stepped(&mut |_| {})
+    }
+
+    /// Publishes with test checkpoints before and after installation of the segment.
+    #[doc(hidden)]
+    pub fn publish_stepped(
+        mut self,
+        step: &mut dyn FnMut(fastgate_passes::Step),
+    ) -> fastgate_diag::Result<Option<Published>> {
         if let Some(deferred) = self.deferred.take() {
             self.activate(deferred)?;
         }
+        self.begin_companions()?;
         let borrowed = self.ends.iter().collect::<Vec<_>>();
-        let written = self.store.publish(&self.batch, &borrowed)?;
+        let mut rejected = false;
+        let mut check = || {
+            let result = validate_imports(self.store, &self.imports);
+            rejected = result.is_err();
+            result
+        };
+        let checked = (!self.imports.is_empty())
+            .then_some(&mut check as &mut dyn FnMut() -> fastgate_diag::Result<()>);
+        let result = self
+            .store
+            .publish_checked(&self.batch, &borrowed, step, checked);
+        if rejected {
+            for pending in self.ends {
+                pending.end()?;
+            }
+            return result;
+        }
+        let written = result?;
         if written.is_none() {
             for weak in self.refused {
                 // An older shape may not derive the refused key on its own.
@@ -270,6 +315,14 @@ impl<'s> Writer<'s> {
             seal::write(self.store, self.checkout, self.seals)?;
         }
         Ok(written)
+    }
+
+    fn begin_companions(&mut self) -> fastgate_diag::Result<()> {
+        let held: BTreeSet<_> = self.ends.iter().map(|pending| *pending.weak()).collect();
+        for weak in self.companions.difference(&held) {
+            self.ends.push(self.store.begin(weak)?);
+        }
+        Ok(())
     }
 
     fn activate(&mut self, attempts: Vec<Deferred>) -> fastgate_diag::Result<()> {
@@ -303,6 +356,15 @@ fn end(pending: Option<Pending<'_>>) -> fastgate_diag::Result<()> {
 }
 
 impl<'s> Attempt<'s> {
+    /// Enrols artifact directory metadata from a capture made before launching Cargo.
+    pub fn add_cargo_directories(
+        &mut self,
+        roots: &Roots,
+        snapshot: &fastgate_answer::ArtifactSnapshot,
+    ) {
+        self.host_before.add_cargo_directories(roots, snapshot);
+    }
+
     /// Ends a retired attempt without storing evidence. Use this when returning an error
     /// that prevents the caller from reaching its normal batch publication.
     pub fn end_retired_without_record(self) -> fastgate_diag::Result<()> {
@@ -327,8 +389,18 @@ impl<'s> Attempt<'s> {
         memo: &mut Memo,
         lease: &dyn Lease,
     ) -> fastgate_diag::Result<Finished<'s>> {
+        self.prepare_with(outcome, None, memo, lease)
+    }
+
+    fn prepare_with(
+        self,
+        outcome: Outcome<'_>,
+        cargo: Option<&CargoProofs<'_>>,
+        memo: &mut Memo,
+        lease: &dyn Lease,
+    ) -> fastgate_diag::Result<Finished<'s>> {
         let settlement = match outcome {
-            Outcome::Completed(run) => return self.prepare_completed(run, memo, lease),
+            Outcome::Completed(run) => return self.prepare_completed(run, cargo, memo, lease),
             Outcome::Cancelled => Settlement::without_record(Disposition::Cancelled),
             Outcome::Partial => Settlement::without_record(Disposition::Partial),
             Outcome::Unretired => Settlement::without_record(Disposition::Unretired),
@@ -339,13 +411,24 @@ impl<'s> Attempt<'s> {
         })
     }
 
-    fn prepare_completed(
+    pub fn prepare_cargo(
         self,
-        run: Completed<'_>,
+        outcome: Outcome<'_>,
+        proofs: &CargoProofs<'_>,
         memo: &mut Memo,
         lease: &dyn Lease,
     ) -> fastgate_diag::Result<Finished<'s>> {
-        match self.completed(&run, memo, lease) {
+        self.prepare_with(outcome, Some(proofs), memo, lease)
+    }
+
+    fn prepare_completed(
+        self,
+        run: Completed<'_>,
+        cargo: Option<&CargoProofs<'_>>,
+        memo: &mut Memo,
+        lease: &dyn Lease,
+    ) -> fastgate_diag::Result<Finished<'s>> {
+        match self.completed(&run, cargo, memo, lease) {
             Ok(settlement) => Ok(Finished {
                 attempt: self,
                 settlement,
@@ -391,6 +474,8 @@ impl Settlement {
             shape: None,
             pass: None,
             cross_clean: false,
+            companions: Vec::new(),
+            imports: Vec::new(),
         }
     }
 
@@ -400,7 +485,7 @@ impl Settlement {
     }
 }
 
-fn not_stored(why: impl Display) -> Box<Diagnostic> {
+pub(crate) fn not_stored(why: impl Display) -> Box<Diagnostic> {
     Box::new(Diagnostic::error(
         &PASS_NOT_STORED,
         format!("the pass was not stored: {why}"),

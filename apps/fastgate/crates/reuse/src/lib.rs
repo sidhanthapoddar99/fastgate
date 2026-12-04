@@ -14,9 +14,13 @@ mod seal;
 mod signer;
 
 pub use attempt::{
-    Attempt, Completed, Disposition, Finished, Outcome, PassDetails, Verdict, Writer,
+    Attempt, CargoProofs, Completed, Disposition, Finished, Outcome, PassDetails, Verdict, Writer,
+    combined_cargo_shape,
 };
-pub use batch::{Batch, BatchTiming, Hit, Lookup, Miss, ProducerCheckout, Unit, validate_batch};
+pub use batch::{
+    Batch, BatchTiming, CheckedInputs, Hit, Lookup, Miss, ProducerCheckout, Unit, validate_batch,
+    validate_cargo_inputs,
+};
 pub use signer::{TreeSigner, open_existing_store, open_store};
 
 use fastgate_passes::Checkout;
