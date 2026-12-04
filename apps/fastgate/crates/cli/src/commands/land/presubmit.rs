@@ -1,6 +1,5 @@
 //! Bind per-target presubmit selections to the landing or worktree comparison.
 
-mod migration;
 mod smoke;
 
 use super::{fault, io_fault, preflight::git_command};
@@ -55,8 +54,8 @@ fn first_fault(
         .map_or_else(|| fault(message), Box::new)
 }
 
-fn specs(loaded: &Loaded) -> Result<Vec<(String, PresubmitDef)>> {
-    let mut specs: Vec<_> = loaded
+fn specs(loaded: &Loaded) -> Vec<(String, PresubmitDef)> {
+    loaded
         .project
         .target
         .iter()
@@ -64,15 +63,11 @@ fn specs(loaded: &Loaded) -> Result<Vec<(String, PresubmitDef)>> {
             let spec = target.value.presubmit.as_ref()?;
             Some((name.clone(), spec.value.clone()))
         })
-        .collect();
-    if let Some(spec) = migration::fastgate_migration_fallback(loaded)? {
-        specs.push((migration::TARGET.to_owned(), spec));
-    }
-    Ok(specs)
+        .collect()
 }
 
 fn tracked_smoke_lists(loaded: &Loaded) -> Result<bool> {
-    let specs = specs(loaded)?;
+    let specs = specs(loaded);
     if specs.is_empty() {
         return Ok(false);
     }
@@ -246,7 +241,7 @@ pub(in crate::commands) fn gate_base(args: &clap::ArgMatches) -> Result<Option<S
 }
 
 fn configure_run(loaded: &mut Loaded, changed: Vec<PathBuf>) -> Result<()> {
-    let specs = specs(loaded)?;
+    let specs = specs(loaded);
     if specs.is_empty() {
         return Err(fault("presubmit requires a configured native test target"));
     }

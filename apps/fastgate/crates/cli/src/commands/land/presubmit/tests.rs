@@ -22,67 +22,29 @@ fn presubmit_parity_reaches_the_shared_toolchain_and_parity_inputs() {
         assert_eq!(requires_parity(&loaded).unwrap(), expected, "{path}");
     }
 }
-use sha2::{Digest, Sha256};
 
 #[test]
-fn the_migration_keeps_the_repos_approved_smoke_list() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .ancestors()
-        .nth(4)
-        .unwrap();
-    let mut loaded = fastgate_config::load(&LoadOptions::files_only(Find::File(
-        root.join(PROJECT_FILE),
-    )))
-    .unwrap();
-    assert!(loaded.project.target["fastgate"].value.presubmit.is_none());
-    assert!(policies(&loaded).is_empty());
-    configure_run(&mut loaded, Vec::new()).unwrap();
-    let policy = policy_for(&loaded, "fastgate").unwrap();
-    assert!(policy.selected);
-    assert_eq!(policy.mode, PresubmitMode::ChangedMembers);
-    assert_eq!(policy.smoke.len(), 327);
-    assert_eq!(
-        policy.heavy_binaries,
-        ["fastgate::bin/fastgate", "fastgate::integration"]
-    );
-    let file = root.join(migration::CASES);
-    assert!(matches!(
-        loaded.consulted_files.get(&file),
-        Some(fastgate_config::ConfigFile::Required)
-    ));
-    let bytes = std::fs::read(file).unwrap();
-    let hash = fastgate_tree::Digest(Sha256::digest(bytes).into()).to_string();
-    assert_eq!(
-        hash,
-        "490a0ac529e9dfac28ce22234f42aec5a6e97f51b418e267cc06c0ab05f05e97"
-    );
-}
-
-#[test]
-fn a_migration_landing_requires_the_shared_smoke_list_to_be_tracked() {
+fn a_landing_requires_its_declared_smoke_list_to_be_tracked() {
     let scratch = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target");
     let dir = tempfile::tempdir_in(scratch).unwrap();
     let root = dir.path().canonicalize().unwrap();
-    std::fs::create_dir_all(root.join("apps/fastgate/crates/cli")).unwrap();
-    std::fs::write(root.join("apps/fastgate/crates/cli/Cargo.toml"), "").unwrap();
-    std::fs::write(root.join("apps/fastgate/Cargo.toml"), "").unwrap();
+    std::fs::write(root.join("Cargo.toml"), "[workspace]\nmembers = []").unwrap();
     std::fs::write(
         root.join(PROJECT_FILE),
-        r#"[target.fastgate]
+        r#"[target.rust]
 runner = "rust"
-cwd = "apps/fastgate"
-manifest = "apps/fastgate/Cargo.toml"
+manifest = "Cargo.toml"
+
+[target.rust.presubmit]
+smoke = "smoke.cases"
+mode = "changed-members"
 "#,
     )
     .unwrap();
     git(&root, &["init", "-qb", "main"]);
     git(&root, &["add", "."]);
     git(&root, &["commit", "-qm", "base"]);
-    std::fs::write(
-        root.join(migration::CASES),
-        "fastgate::integration worker_case\n",
-    )
-    .unwrap();
+    std::fs::write(root.join("smoke.cases"), "sample::integration smoke_case\n").unwrap();
     let base = Repo::open(&root).unwrap().head().unwrap().unwrap();
     let mut command = Command::new("ctl");
     assert!(
@@ -92,7 +54,7 @@ manifest = "apps/fastgate/Cargo.toml"
             .contains("tracked smoke list")
     );
 
-    git(&root, &["add", migration::CASES]);
+    git(&root, &["add", "smoke.cases"]);
     git(&root, &["commit", "-qm", "track the list"]);
     assert!(configure(&mut command, &root, &base).unwrap());
 }
@@ -132,7 +94,6 @@ fn worker_presubmit_includes_committed_and_local_edits_since_the_merge_base() {
 
     let repo = Repo::open_with(&worker, &fastgate_git::Inherited::default()).unwrap();
     let base = repo.merge_base("refs/heads/main").unwrap();
-    // This looks like the old workspace, and only its declared list exists.
     assert!(configure(&mut Command::new("ctl"), &worker, &base).unwrap());
     let mut loaded = load(&LoadOptions::files_only(Find::File(
         worker.join("fastgate.toml"),
@@ -169,8 +130,7 @@ fn worker_presubmit_includes_committed_and_local_edits_since_the_merge_base() {
 }
 
 fn fixture_main(main: &Path, worker: &Path) {
-    std::fs::create_dir_all(main.join("apps/fastgate/crates/cli")).unwrap();
-    std::fs::write(main.join("apps/fastgate/crates/cli/Cargo.toml"), "").unwrap();
+    std::fs::create_dir_all(main.join("apps/fastgate/crates")).unwrap();
     std::fs::write(
         main.join("apps/fastgate/Cargo.toml"),
         "[workspace]\nmembers = []",

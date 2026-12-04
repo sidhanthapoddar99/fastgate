@@ -12,6 +12,11 @@ budget = "2m"
 timeout = "15m"
 owns = ["apps/fastgate/**", "skills/fastgate/templates/**"]
 
+[target.fastgate.presubmit]
+smoke = "apps/fastgate/presubmit-smoke.cases"
+mode = "changed-members"
+heavy-binaries = ["fastgate::bin/fastgate", "fastgate::integration"]
+
 [target.parity]
 runner = "command"
 command = ["bash", "scripts/test/parity.sh", "--gate-payload"]

@@ -95,7 +95,9 @@ The file path is relative to the checkout root. Write one exact `binary-id case-
 - `changed-members` runs the smoke list plus the cases of changed Cargo workspace members.
 - `smoke-only` runs the smoke list when the project's path rules reach the target.
 
-In `changed-members` mode, list slow test binaries in `heavy-binaries` to keep presubmit short. Use exact nextest binary IDs, in the same form as the first field in the smoke file. For a listed binary in a changed member, fastgate runs its smoke cases and any cases defined in test files the change adds or edits. It maps each case's module path to its source file and runs the case if it cannot determine that file. With an empty or omitted list, every binary in each changed member runs in full. Fastgate's own presubmit lists `fastgate::bin/fastgate` and `fastgate::integration`.
+In `changed-members` mode, list slow test binaries in `heavy-binaries` to keep presubmit short. Use exact nextest binary IDs, in the same form as the first field in the smoke file. For a listed binary in a changed member, fastgate runs its smoke cases and any cases defined in test files the change adds or edits. It maps each case's module path to its source file and runs the case if it cannot determine that file. With an empty or omitted list, every binary in each changed member runs in full.
+
+Fastgate's own `[target.fastgate.presubmit]` in `fastgate.toml` uses `apps/fastgate/presubmit-smoke.cases` and lists `fastgate::bin/fastgate` and `fastgate::integration` as heavy binaries.
 
 The target's `filter` and `run-ignored` settings still apply. Use `run-ignored = "only"` for a target made of ignored database tests. A smoke entry excluded by these settings fails presubmit. Landing presubmit and the default worker `ctl test` use the same policy. Full runs such as `ctl test --all` and postsubmit use ordinary target selection and require their own results.
 
