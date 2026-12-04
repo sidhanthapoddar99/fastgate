@@ -693,7 +693,7 @@ dependencies = [
 
 [[package]]
 name = "fastgate"
-version = "0.1.166"
+version = "0.1.167"
 dependencies = [
  "clap",
  "fastgate-answer",
