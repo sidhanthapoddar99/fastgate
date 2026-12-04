@@ -18,6 +18,16 @@ impl Log {
             .map(Self)
     }
 
+    pub(super) fn replace_probe(path: &Path) -> io::Result<Self> {
+        let dir = path
+            .parent()
+            .ok_or_else(|| io::Error::other("the postsubmit log has no folder"))?;
+        tempfile::NamedTempFile::new_in(dir)?
+            .persist(path)
+            .map(Self)
+            .map_err(|why| why.error)
+    }
+
     pub(super) fn run(&mut self, cmd: &mut Command) -> io::Result<ExitStatus> {
         let (stdout, stderr) = self.streams()?;
         cmd.stdin(Stdio::null())

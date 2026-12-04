@@ -7,12 +7,16 @@ mod tests;
 
 use super::{Queue, Request};
 use crate::machine;
-use crate::model::{Class, Registration, RunId};
+use crate::model::{Cap, Class, Registration, RunId};
 use crate::store::{Scan, Stage, Store};
 use fastgate_diag::{Diagnostic, Result, codes::queue as code};
 use fastgate_home::{Area, flock::FileLock};
 use std::path::Path;
 use std::time::Instant;
+
+const MIN_THREADS: u32 = 8;
+const MIN_MEMORY: u64 = 16 << 30;
+const FLOOR: &str = "the speculative lane needs at least 8 threads and 16 GiB";
 
 /// Keeps an optional workload that is not yet admitted behind this foreground request.
 #[must_use]
@@ -30,16 +34,99 @@ impl Queue {
 
     /// Check the effective machine floor and availability of an independently owned scope.
     pub fn speculative_supported(&self) -> Result<bool> {
+        Ok(self.speculative_blocker()?.is_none())
+    }
+
+    /// Check whether this caller can ever use the speculative lane under the current limits.
+    /// Admission rechecks this before publishing the ticket.
+    pub fn check_speculative_capacity(&self, run: &RunId) -> Result<()> {
+        match self.speculative_blocker()? {
+            Some(why) => Err(capability_refusal(run, &why)),
+            None => Ok(()),
+        }
+    }
+
+    /// Check the project and checkout cap for a full postsubmit run.
+    /// Small individual requests can still run on an eligible postsubmit lane.
+    pub fn check_postsubmit_capacity(&self, req: &Request) -> Result<()> {
         let machine = self.machine()?;
-        if !self.scopes || !machine.supports_speculation() || self.own_threads(&machine)? < 8 {
-            return Ok(false);
+        if let Some(why) = self.speculative_budget_blocker(&machine)? {
+            return Err(capability_refusal(&req.run, &why));
+        }
+        let cap = req.cap.strictest(req.checkout_cap);
+        if cap.is_empty() {
+            return Ok(());
+        }
+        let budget = self.limits.budget(&machine)?;
+        let cap = cap.resolved(&budget);
+        if let Some(threads) = cap.threads.filter(|&threads| threads < MIN_THREADS) {
+            return Err(capability_refusal(
+                &req.run,
+                &format!(
+                    "the configured postsubmit profile allows at most {threads} threads; {FLOOR}"
+                ),
+            ));
+        }
+        if let Some(memory) = cap.memory.filter(|&memory| memory < MIN_MEMORY) {
+            return Err(capability_refusal(
+                &req.run,
+                &format!(
+                    "the configured postsubmit profile allows at most {} of memory; {FLOOR}",
+                    crate::bytes(memory)
+                ),
+            ));
+        }
+        Ok(())
+    }
+
+    fn speculative_blocker(&self) -> Result<Option<String>> {
+        let machine = self.machine()?;
+        if !machine.supports_speculation() {
+            let threads = machine.threads;
+            let memory = crate::bytes(machine.memory_total);
+            return Ok(Some(format!(
+                "the host has {threads} threads and {memory} of memory; {FLOOR}"
+            )));
+        }
+        let threads = self.own_threads(&machine)?;
+        if threads < MIN_THREADS {
+            return Ok(Some(format!(
+                "this process can use {threads} threads under its CPU affinity and cgroup quota; {FLOOR}"
+            )));
         }
         for dir in self.bounds(None)? {
-            if machine::cgroup::memory_max(&dir)?.is_some_and(|max| max < 16 << 30) {
-                return Ok(false);
+            if let Some(max) = machine::cgroup::memory_max(&dir)?.filter(|&max| max < MIN_MEMORY) {
+                return Ok(Some(format!(
+                    "{} limits memory to {}; {FLOOR}",
+                    dir.join("memory.max").display(),
+                    crate::bytes(max)
+                )));
             }
         }
-        Ok(crate::scope::available())
+        if !self.scopes {
+            return Ok(Some(
+                "user systemd scopes are disabled for this queue".to_owned(),
+            ));
+        }
+        Ok((!crate::scope::available()).then(|| {
+            "the user systemd manager is unavailable (no private socket or systemd-run)".to_owned()
+        }))
+    }
+
+    fn speculative_budget_blocker(&self, machine: &machine::Machine) -> Result<Option<String>> {
+        let budget = match self.limits.budget(machine) {
+            Ok(budget) => budget,
+            Err(why) if why.code.id == code::NO_BUDGET.id => {
+                return Ok(Some(format!("{}; {FLOOR}", why.cause)));
+            }
+            Err(why) => return Err(why),
+        };
+        let (threads, memory) =
+            crate::schedule::most(&budget, machine, Class::Speculative, Cap::default());
+        Ok((threads < MIN_THREADS || memory < MIN_MEMORY).then(|| {
+            let memory = crate::bytes(memory);
+            format!("the configured queue budget leaves {threads} threads and {memory} of memory for speculation; {FLOOR}")
+        }))
     }
 
     /// Start foreground work before acquiring a checkout lock. A machine where the service was
@@ -105,12 +192,13 @@ impl Queue {
         if req.class != Class::Speculative {
             return enter(&self.store);
         }
-        if fence::open(&self.store, false)?.is_none() || !self.speculative_supported()? {
-            return Err(refuse(
+        if fence::open(&self.store, false)?.is_none() {
+            return Err(capability_refusal(
                 &req.run,
-                "speculation requires an enabled user service, 8 usable threads and 16 GiB",
+                "the speculative foreground interlock is not enabled",
             ));
         }
+        self.check_speculative_capacity(&req.run)?;
         Ok(Foreground { _lock: None })
     }
 }
@@ -182,9 +270,17 @@ fn enter(store: &Store) -> Result<Foreground> {
 }
 
 pub(super) fn refuse(run: &RunId, why: &str) -> Box<Diagnostic> {
-    Diagnostic::error(
-        &code::COMMAND_NOT_RUN,
-        format!("speculative run {run}: {why}"),
-    )
-    .into()
+    speculative_fault(&code::COMMAND_NOT_RUN, run, why)
+}
+
+fn capability_refusal(run: &RunId, why: &str) -> Box<Diagnostic> {
+    speculative_fault(&code::SPECULATION_UNAVAILABLE, run, why)
+}
+
+fn speculative_fault(
+    code: &'static fastgate_diag::Code,
+    run: &RunId,
+    why: &str,
+) -> Box<Diagnostic> {
+    Diagnostic::error(code, format!("speculative run {run}: {why}")).into()
 }

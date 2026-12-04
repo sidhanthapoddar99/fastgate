@@ -1,3 +1,5 @@
+mod capacity;
+
 use super::{Repo, assert_success, check_branch, git, land_and_check, postsubmit_log};
 use std::fs;
 
@@ -155,14 +157,16 @@ threading.Event().wait()
     repo.branch("topic", "topic\n");
     let (landed, code) = repo.land(&["topic", "--wait"]);
     assert_eq!(code, 0, "{landed}");
-    assert_eq!(socket.recv(&mut [0; 8]).unwrap(), 5);
+    let mut message = [0; 8];
+    let received = socket.recv(&mut message).unwrap_or_else(|why| {
+        panic!(
+            "the postsubmit target did not signal readiness: {why}\n{landed}\n{}",
+            postsubmit_log(&landed)
+        )
+    });
+    assert_eq!(&message[..received], b"ready");
 
-    let foreground = crate::common::fastgate(
-        &repo.main,
-        &repo.home,
-        &["queue", "exec", "--memory", "256MiB", "--", "/usr/bin/true"],
-        &[("FG_TEST_RUNTIME", scratch.to_str().unwrap())],
-    );
+    let foreground = repo.command(&["queue", "exec", "--memory", "256MiB", "--", "/usr/bin/true"]);
     assert_success(&foreground);
     let (final_report, code) =
         repo.land(&["--wait-for", landed["id"].as_str().unwrap(), "--postsubmit"]);

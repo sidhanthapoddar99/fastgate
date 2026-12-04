@@ -5,40 +5,94 @@ mod checks;
 pub(super) use checks::{CONFIGURED_WORKER, dispatch_configured};
 mod snapshot;
 
-use super::{capture, fault, io_fault, preflight, worker};
+use super::{
+    capture, fault, io_fault,
+    launch::{self, ScopeIssue},
+    preflight, worker,
+};
 use capture::Log;
-use fastgate_diag::Result;
+use fastgate_diag::{Diagnostic, Result, codes::queue as code};
 use fastgate_home::Home;
 use fastgate_queue::landing::{
-    BatchResult, LandingQueue, PostsubmitBatch, PostsubmitNext, PostsubmitVerdict, Receipt,
+    BatchResult, LandingQueue, PostsubmitBatch, PostsubmitNext, PostsubmitVerdict,
+    PostsubmitWorker, Receipt,
 };
 use std::collections::BTreeSet;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
+const CAPACITY_POLL: Duration = Duration::from_secs(1);
+
+enum End {
+    Finished,
+    Refused,
+    Preempted,
+    Deferred { spent_window: bool },
+}
+
 pub(super) fn drain() -> Result<()> {
     let home = Home::open(&fastgate_home::locate()?)?;
     let queue = LandingQueue::open(&home)?;
     let worker = queue.postsubmit_worker()?;
-    let window = window()?;
+    let mut issue = launch::scope_issue();
+    let window = if issue.is_some() {
+        Duration::ZERO
+    } else {
+        window()?
+    };
     loop {
         match worker.next_after(window, fastgate_queue::model::now_ms())? {
-            PostsubmitNext::Wait(delay) => std::thread::sleep(delay.min(Duration::from_secs(30))),
+            PostsubmitNext::Wait(delay) => {
+                std::thread::sleep(delay.min(Duration::from_secs(30)));
+                if matches!(issue, Some(ScopeIssue::Retry(_))) {
+                    match launch::retry_scope(home.root()) {
+                        Ok(()) => return Ok(()),
+                        Err(why) => issue = Some(why),
+                    }
+                }
+            }
             PostsubmitNext::Empty => return Ok(()),
             PostsubmitNext::Ready(batch) => {
-                let (result, preempted) = run(&queue, &batch);
-                if preempted {
-                    worker.preempted(
-                        &batch,
-                        result.elapsed_ms,
-                        result.reason.unwrap_or_default(),
-                    )?;
-                } else {
-                    worker.finish(&batch, result)?;
-                }
+                let (result, end) = run(&queue, &batch, issue.as_ref());
+                settle(&worker, &batch, result, end, window)?;
             }
         }
     }
+}
+
+fn settle(
+    worker: &PostsubmitWorker<'_>,
+    batch: &PostsubmitBatch,
+    result: BatchResult,
+    end: End,
+    window: Duration,
+) -> Result<()> {
+    match end {
+        End::Preempted => {
+            worker.preempted(batch, result.elapsed_ms, result.reason.unwrap_or_default())?;
+        }
+        End::Deferred { spent_window } => {
+            let recheck = if spent_window {
+                CAPACITY_POLL.max(window)
+            } else {
+                CAPACITY_POLL
+            };
+            worker.defer(
+                batch,
+                result.elapsed_ms,
+                result.reason.unwrap_or_default(),
+                recheck,
+                spent_window,
+            )?;
+        }
+        End::Refused => {
+            worker.refuse(batch, result.elapsed_ms, result.reason.unwrap_or_default())?;
+        }
+        End::Finished => {
+            worker.finish(batch, result)?;
+        }
+    }
+    Ok(())
 }
 
 pub(super) fn window() -> Result<Duration> {
@@ -52,7 +106,11 @@ pub(super) fn window() -> Result<Duration> {
         .map_err(|why| fault(format!("{}: {why}", super::WINDOW)))
 }
 
-fn run(queue: &LandingQueue, batch: &PostsubmitBatch) -> (BatchResult, bool) {
+fn run(
+    queue: &LandingQueue,
+    batch: &PostsubmitBatch,
+    issue: Option<&ScopeIssue>,
+) -> (BatchResult, End) {
     let start = Instant::now();
     let mut result = BatchResult {
         checked_main: batch.checked_main.clone(),
@@ -62,22 +120,71 @@ fn run(queue: &LandingQueue, batch: &PostsubmitBatch) -> (BatchResult, bool) {
         reverted_main: None,
         reason: None,
     };
-    let mut preempted = false;
-    if let Err(why) = Log::create(&batch.log)
-        .map_err(io_fault)
-        .and_then(|mut log| {
-            let checked = check_batch(queue, batch, &mut result, &mut log);
-            if let Err(why) = &checked {
-                let _ = log.line(&why.to_string());
+    let mut end = End::Finished;
+    let log = if batch.repeats_probe() {
+        Log::replace_probe(&batch.log)
+    } else {
+        Log::create(&batch.log)
+    };
+    if let Err(why) = log.map_err(io_fault).and_then(|mut log| {
+        let checked = match issue {
+            Some(ScopeIssue::Unavailable(reason)) => {
+                Err(Diagnostic::error(&code::SPECULATION_UNAVAILABLE, reason.clone()).into())
             }
-            checked
-        })
-    {
-        preempted = why.code.id == fastgate_diag::codes::queue::CANCELLED.id;
+            Some(ScopeIssue::Retry(reason)) => {
+                end = End::Deferred {
+                    spent_window: false,
+                };
+                Err(Diagnostic::error(&code::COMMAND_NOT_RUN, reason.clone()).into())
+            }
+            None => check_batch(queue, batch, &mut result, &mut log),
+        };
+        if let Err(why) = &checked {
+            let _ = log.line(&why.to_string());
+        }
+        checked
+    }) {
+        if matches!(end, End::Finished) {
+            end = classify(&why, result.verdict);
+        }
+        if !matches!(end, End::Finished) {
+            result.verdict = PostsubmitVerdict::CouldNotRun;
+            result.culprit = None;
+            result.reverted_main = None;
+        }
         result.reason = Some(why.cause);
     }
     result.elapsed_ms = capture::millis(start);
-    (result, preempted)
+    (result, end)
+}
+
+fn classify(why: &Diagnostic, verdict: PostsubmitVerdict) -> End {
+    match why.code.id {
+        id if id == code::CANCELLED.id => End::Preempted,
+        id if [
+            code::WOULD_WAIT.id,
+            code::ADMISSION_EXPIRED.id,
+            code::QUEUE_CUTOVER_BUSY.id,
+        ]
+        .contains(&id) =>
+        {
+            // A red replay can itself be delayed after the main test payload has run.
+            End::Deferred {
+                spent_window: verdict == PostsubmitVerdict::Red,
+            }
+        }
+        id if verdict == PostsubmitVerdict::CouldNotRun
+            && [
+                code::SPECULATION_UNAVAILABLE.id,
+                code::NEVER_FITS.id,
+                code::NO_BUDGET.id,
+            ]
+            .contains(&id) =>
+        {
+            End::Refused
+        }
+        _ => End::Finished,
+    }
 }
 
 fn check_batch(

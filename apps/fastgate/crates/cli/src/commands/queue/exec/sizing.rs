@@ -1,11 +1,27 @@
+use super::Attempt;
 use crate::frame::spec::Failure;
 use fastgate_diag::{Diagnostic, codes::queue as code};
 use fastgate_queue::history::{Measured, MeasuredRun, WorkloadHistory, retry_at_ceiling};
+use fastgate_queue::launch::Interrupt;
 use fastgate_queue::{Ended, Finished, Lease, Queue, Request, RunId};
 use sha2::{Digest, Sha256};
 use std::ffi::{OsStr, OsString};
 use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
+
+pub(super) fn settle_estimate(
+    attempt: &Attempt,
+    sizing: Option<&Sizing>,
+    warnings: &mut Vec<Diagnostic>,
+    interrupt: &Interrupt,
+) -> Option<u64> {
+    let (Some(sizing), Ok(Some(finished))) = (sizing, &attempt.finished) else {
+        return None;
+    };
+    let interrupted = interrupt.requested();
+    warnings.extend(sizing.finish(&attempt.lease, finished, interrupted));
+    sizing.cap_retry(finished).filter(|_| !interrupted)
+}
 
 /// Use the run's own cgroup high-water counter, which also sees peaks between polls.
 pub(super) fn use_kernel_peak(finished: &mut Finished) {

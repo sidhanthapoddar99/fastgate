@@ -82,7 +82,7 @@ impl Queue {
         let lease = self.take(
             request,
             Some(parent.clone()),
-            WaitFor::Run(wait, None),
+            WaitFor::Run(wait, None, crate::model::Class::Suite),
             waiting,
         )?;
         let (_, file) = lease
@@ -100,7 +100,8 @@ impl Queue {
         wait: Wait,
     ) -> fastgate_diag::Result<Vec<Ask>> {
         crate::bounded_io::within(wait.deadline(), || {
-            let _a = WaitFor::Run(wait, None).admission(&self.store, run)?;
+            let _a =
+                WaitFor::Run(wait, None, crate::model::Class::Suite).admission(&self.store, run)?;
             let scan = self.store.scan()?;
             enclosing(&scan, parent)?;
             self.store.verify_inherited(&scan, parent)?;

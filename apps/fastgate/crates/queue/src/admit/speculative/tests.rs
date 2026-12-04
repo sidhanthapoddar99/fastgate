@@ -50,11 +50,10 @@ fn a_foreground_coordinator_prevents_a_grant_before_it_queues() {
     let foreground = queue.enter_foreground().unwrap();
     assert!(!queue.speculative_idle().unwrap());
     let optional = request(root.path(), "optional", Class::Speculative);
-    assert!(
-        queue
-            .admit(optional.clone(), Wait::No, &mut |_| {})
-            .is_err()
-    );
+    let blocked = queue
+        .admit(optional.clone(), Wait::No, &mut |_| {})
+        .unwrap_err();
+    assert_eq!(blocked.code.id, code::WOULD_WAIT.id);
     drop(foreground);
     let lease = queue.admit(optional, Wait::No, &mut |_| {}).unwrap();
     assert!(lease.is_speculative());
@@ -67,7 +66,10 @@ fn the_service_cannot_admit_work_below_its_usable_machine_floor() {
     queue.prepare_speculative().unwrap();
     assert!(!queue.speculative_supported().unwrap());
     let optional = request(root.path(), "optional", Class::Speculative);
-    assert!(queue.admit(optional, Wait::No, &mut |_| {}).is_err());
+    let fault = queue.admit(optional, Wait::No, &mut |_| {}).unwrap_err();
+    assert_eq!(fault.code.id, code::SPECULATION_UNAVAILABLE.id);
+    assert_eq!(fault.exit_code(), 3);
+    assert!(fault.cause.contains("the host has 7 threads"), "{fault}");
     assert!(
         queue
             .store
@@ -78,6 +80,69 @@ fn the_service_cannot_admit_work_below_its_usable_machine_floor() {
             .unwrap()
             .tickets
             .is_empty()
+    );
+}
+
+#[test]
+fn the_service_explains_the_configured_budget_ceiling() {
+    let (root, mut queue) = fixture();
+    queue.limits.reserve_cpu = Amount::Count(9);
+    queue.prepare_speculative().unwrap();
+    let optional = request(root.path(), "optional", Class::Speculative);
+    let fault = queue.check_postsubmit_capacity(&optional).unwrap_err();
+    assert_eq!(fault.code.id, code::SPECULATION_UNAVAILABLE.id);
+    assert!(
+        fault
+            .cause
+            .contains("the configured queue budget leaves 7 threads"),
+        "{fault}"
+    );
+}
+
+#[test]
+fn postsubmit_checks_explicit_project_and_checkout_caps_instead_of_the_ask() {
+    let (root, queue) = fixture();
+    let mut request = request(root.path(), "optional", Class::Speculative);
+    queue.check_postsubmit_capacity(&request).unwrap();
+    request.cap.threads_percent = Some(25);
+    let fault = queue.check_postsubmit_capacity(&request).unwrap_err();
+    assert_eq!(fault.code.id, code::SPECULATION_UNAVAILABLE.id);
+    assert!(fault.cause.contains("allows at most 4 threads"), "{fault}");
+    request.cap.threads_percent = Some(50);
+    request.checkout_cap.memory = Some(15 << 30);
+    let fault = queue.check_postsubmit_capacity(&request).unwrap_err();
+    assert_eq!(fault.code.id, code::SPECULATION_UNAVAILABLE.id);
+    assert!(fault.cause.contains("allows at most 15.0 GiB"), "{fault}");
+    request.checkout_cap.memory = Some(16 << 30);
+    queue.check_postsubmit_capacity(&request).unwrap();
+}
+
+#[test]
+fn the_service_explains_when_user_scopes_are_disabled() {
+    let (root, mut queue) = fixture();
+    queue.scopes = false;
+    queue.prepare_speculative().unwrap();
+    let optional = request(root.path(), "optional", Class::Speculative);
+    let fault = queue.admit(optional, Wait::No, &mut |_| {}).unwrap_err();
+    assert_eq!(fault.code.id, code::SPECULATION_UNAVAILABLE.id);
+    assert!(
+        fault.cause.contains("user systemd scopes are disabled"),
+        "{fault}"
+    );
+}
+
+#[test]
+fn the_service_explains_an_enclosing_memory_ceiling() {
+    let (root, mut queue) = fixture();
+    std::fs::write(root.path().join("memory.max"), (15_u64 << 30).to_string()).unwrap();
+    queue.cgroups.push(root.path().to_owned());
+    queue.prepare_speculative().unwrap();
+    let optional = request(root.path(), "optional", Class::Speculative);
+    let fault = queue.admit(optional, Wait::No, &mut |_| {}).unwrap_err();
+    assert_eq!(fault.code.id, code::SPECULATION_UNAVAILABLE.id);
+    assert!(
+        fault.cause.contains("memory.max limits memory to 15.0 GiB"),
+        "{fault}"
     );
 }
 

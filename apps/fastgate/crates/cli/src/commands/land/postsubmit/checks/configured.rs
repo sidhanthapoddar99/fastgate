@@ -105,6 +105,7 @@ fn launch_run(
     let picked = crate::runview::named(loaded, &targets).map_err(run_fault)?;
     let home = fastgate_home::Home::open(&fastgate_home::locate_from(Some(home.into()), None)?)?;
     let (mut queue, mut warnings) = crate::commands::queue::open_for(&home).map_err(run_fault)?;
+    queue.check_speculative_capacity(run)?;
     let admission = Admission {
         lane: Lane::Test,
         cap: Cap::default(),
@@ -123,12 +124,13 @@ fn launch_run(
     .map_err(run_fault)?;
     request.class = Class::Speculative;
     request.target = "postsubmit".to_owned();
+    queue.check_postsubmit_capacity(&request)?;
     queue.prepare_speculative()?;
     for warning in warnings {
         log.line(&warning.to_string()).map_err(io_fault)?;
     }
     let budget = fastgate_run::session::start_budget(&loaded.config, &picked.targets);
-    let (wait, startup) = queue.prepare_exec(false, budget)?;
+    let (wait, startup) = queue.prepare_exec(false, budget.min(super::super::CAPACITY_POLL))?;
     let interrupt = Interrupt::catch().map_err(io_fault)?;
     let mut lease = queue.admit_observed(request, wait, &interrupt, &mut |_| {})?;
     if !lease.is_speculative() || lease.is_inherited() {

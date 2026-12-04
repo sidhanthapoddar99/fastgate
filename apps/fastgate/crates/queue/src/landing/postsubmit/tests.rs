@@ -192,6 +192,50 @@ fn ids(batch: &PostsubmitBatch) -> Vec<Id> {
         .collect()
 }
 
+#[test]
+fn capacity_deferral_keeps_the_exact_group_and_spends_no_start_window() {
+    let dir = fixture();
+    let queue = queue(dir.path());
+    let first = land(&queue, "first", "/a");
+    let second = land(&queue, "second", "/a");
+    let window = Duration::from_millis(20);
+    let worker = queue.postsubmit_worker().unwrap();
+    let batch = ready(&worker, window, 10);
+    let later = land(&queue, "later", "/a");
+    let deferred = worker
+        .defer_at(
+            &batch,
+            1,
+            "memory is busy".to_owned(),
+            Duration::from_millis(4),
+            false,
+            11,
+        )
+        .unwrap();
+    assert_eq!(queue.pushable(Path::new("/a")).unwrap(), None);
+    assert!(matches!(deferred[0].postsubmit, PostsubmitState::Retry(_)));
+    let report = deferred[0].batch.as_ref().unwrap();
+    assert_eq!(report.reason.as_deref(), Some("memory is busy"));
+    assert_eq!(report.deferral.as_ref().unwrap().since_ms, 11);
+    assert_eq!(report.deferral.as_ref().unwrap().next_probe_ms, 15);
+    assert_eq!(
+        worker.next_after(window, 14).unwrap(),
+        PostsubmitNext::Wait(Duration::from_millis(1))
+    );
+    let retry = ready(&worker, window, 15);
+    assert_eq!(retry.id, batch.id);
+    assert_eq!(retry.checked_main, batch.checked_main);
+    assert_eq!(ids(&retry), [first.id, second.id]);
+    worker
+        .finish_at(&retry, result("second", PostsubmitVerdict::Passed), 20)
+        .unwrap();
+    assert_eq!(
+        queue.pushable(Path::new("/a")).unwrap().as_deref(),
+        Some("second")
+    );
+    assert_eq!(ids(&ready(&worker, window, 40)), [later.id]);
+}
+
 fn ready(worker: &PostsubmitWorker<'_>, window: Duration, now_ms: u64) -> PostsubmitBatch {
     let PostsubmitNext::Ready(batch) = worker.next_after(window, now_ms).unwrap() else {
         panic!("postsubmit attempt should be eligible");

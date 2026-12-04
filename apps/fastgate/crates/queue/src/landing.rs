@@ -14,7 +14,9 @@ use ledger::{LIVE_LIMIT, Ledger};
 use record::Transition;
 use std::path::{Path, PathBuf};
 
-pub use postsubmit::{BatchReport, BatchResult, PostsubmitBatch, PostsubmitNext, PostsubmitWorker};
+pub use postsubmit::{
+    BatchReport, BatchResult, Deferral, PostsubmitBatch, PostsubmitNext, PostsubmitWorker,
+};
 pub use record::{
     Id, Job, Outcome, Postsubmit, PostsubmitState, PostsubmitVerdict, Receipt, Request, State,
     Verdict,
@@ -119,14 +121,16 @@ impl LandingQueue {
         Ok(self.read()?.pushable.get(repository).cloned())
     }
 
-    /// Recent and outstanding landings for status, in submission order.
-    pub fn recent(&self, repository: &Path) -> Result<Vec<State>> {
-        Ok(self
-            .read()?
+    /// Read the pushable commit and recent and outstanding landings from the same journal.
+    pub fn status(&self, repository: &Path) -> Result<(Option<String>, Vec<State>)> {
+        let ledger = self.read()?;
+        let pushable = ledger.pushable.get(repository).cloned();
+        let landings = ledger
             .states
             .into_iter()
             .filter(|state| state.job().request.repository == repository)
-            .collect())
+            .collect();
+        Ok((pushable, landings))
     }
 
     pub fn has_postsubmit(&self) -> Result<bool> {

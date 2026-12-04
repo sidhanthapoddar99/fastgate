@@ -22,6 +22,14 @@ fg_queue_postsubmit_preempted() {
   (set -o noclobber; umask 077; printf 'cancelled\n' > "$directory/queue-preempted") || true
 }
 
+fg_queue_postsubmit_admission() {
+  local directory=${FG_LANDING_POSTSUBMIT_DIR:-}
+  [[ ${FG_LANDING_POSTSUBMIT:-} == 1 && $directory == /* && -n $1 ]] || return 0
+  fg_queue_private_dir "$directory" || return 0
+  [[ ! -e $directory/queue-admission.json ]] || return 0
+  (set -o noclobber; umask 077; printf '%s\n' "$1" > "$directory/queue-admission.json") || true
+}
+
 # After the exact pin exits, or under the exclusive mode lock during recovery,
 # check the ledger and manager for any work still registered for this ID.
 # Returns 1 for an unreadable request, 2 for an unreadable or damaged queue,
@@ -83,6 +91,14 @@ fg_queue_never_launched() {
   printf '%s\n' "$rc" > "$session/never-launched"
   if jq -e 'any(.diagnostics[]?; .code == "FG8005")' "$receipt" >/dev/null 2>&1; then
     fg_queue_postsubmit_preempted
+  fi
+  if [[ ${FG_LANDING_POSTSUBMIT:-} == 1 ]]; then
+    local admission
+    if admission=$(jq -cer 'first(.diagnostics[]? |
+      select(.code as $code | ["FG8004", "FG8006", "FG8030", "FG8031", "FG8032"] | index($code))) |
+      {code, cause}' "$receipt" 2>/dev/null); then
+      fg_queue_postsubmit_admission "$admission"
+    fi
   fi
   fg_queue_archive "$session"
   say "· gate queue: run $id never launched its payload" >&2

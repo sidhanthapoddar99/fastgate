@@ -225,24 +225,22 @@ impl Queue {
     }
 
     pub(super) fn attempt(&self, pending: &mut Pending, waiting_for: WaitFor<'_>) -> Result<Step> {
-        self.attempt_once(pending, waiting_for).map_err(|fault| {
-            if fault.code.id != code::CANCELLED.id
-                && let Some(why) = &pending.last_wait
-                && waiting_for
-                    .mode()
-                    .deadline()
-                    .is_some_and(|end| Instant::now() >= end)
-            {
-                return Box::new(Diagnostic::error(
-                    &code::COMMAND_NOT_RUN,
-                    format!(
+        self.attempt_once(pending, waiting_for)
+            .map_err(|mut fault| {
+                if fault.code.id == waiting_for.deadline_code().id
+                    && let Some(why) = &pending.last_wait
+                    && waiting_for
+                        .mode()
+                        .deadline()
+                        .is_some_and(|end| Instant::now() >= end)
+                {
+                    fault.cause = format!(
                         "job {} last saw that {why} before the admission deadline expired",
                         pending.ticket.run
-                    ),
-                ));
-            }
-            fault
-        })
+                    );
+                }
+                fault
+            })
     }
 
     fn attempt_once(&self, pending: &mut Pending, waiting_for: WaitFor<'_>) -> Result<Step> {

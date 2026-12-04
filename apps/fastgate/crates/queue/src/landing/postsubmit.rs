@@ -17,6 +17,37 @@ pub struct BatchReport {
     pub culprit: Option<Id>,
     pub reverted_main: Option<String>,
     pub reason: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub deferral: Option<Deferral>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Deferral {
+    pub since_ms: u64,
+    pub next_probe_ms: u64,
+    #[serde(default)]
+    spent_window: bool,
+}
+
+#[derive(Clone, Copy)]
+enum Completion {
+    Finished,
+    Refused,
+    Preempted,
+    Deferred(Deferral),
+}
+
+impl Completion {
+    fn spends_window(self) -> bool {
+        !matches!(
+            self,
+            Self::Refused
+                | Self::Deferred(Deferral {
+                    spent_window: false,
+                    ..
+                })
+        )
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -27,6 +58,16 @@ pub struct PostsubmitBatch {
     pub checked_main: String,
     pub receipts: Vec<Receipt>,
     pub log: PathBuf,
+}
+
+impl PostsubmitBatch {
+    /// A pre-launch retry reuses the log for its unspent attempt number.
+    pub fn repeats_probe(&self) -> bool {
+        self.receipts
+            .first()
+            .and_then(|receipt| receipt.batch.as_ref())
+            .is_some_and(|report| report.attempt == self.attempt && report.deferral.is_some())
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -87,10 +128,14 @@ impl PostsubmitWorker<'_> {
                 .queue
                 .error("finish the current postsubmit batch before claiming another"));
         }
-        let Some(selection) = finished(&ledger).find_map(Selection::from_receipt) else {
+        let Some((first, selection)) = finished(&ledger)
+            .find_map(|receipt| Some((receipt, Selection::from_receipt(receipt)?)))
+        else {
             return Ok(PostsubmitNext::Empty);
         };
-        let wait = ledger.postsubmit_wait(now_ms, window);
+        let wait = ledger
+            .postsubmit_wait(now_ms, window)
+            .max(probe_wait(first, now_ms));
         if !wait.is_zero() {
             return Ok(PostsubmitNext::Wait(wait));
         }
@@ -104,7 +149,6 @@ impl PostsubmitWorker<'_> {
             }
         }
         let batch = claimed(self.queue, &ledger, selection.id())?;
-        ledger.mark_postsubmit(now_ms);
         self.queue.save(&ledger)?;
         Ok(PostsubmitNext::Ready(batch))
     }
@@ -121,7 +165,22 @@ impl PostsubmitWorker<'_> {
         result: BatchResult,
         now_ms: u64,
     ) -> Result<Vec<Receipt>> {
-        self.complete(batch, result, false, now_ms)
+        self.complete(batch, result, Completion::Finished, now_ms)
+    }
+
+    /// A permanent capability refusal before the batch could start spends no window.
+    pub fn refuse(
+        &self,
+        batch: &PostsubmitBatch,
+        elapsed_ms: u64,
+        reason: String,
+    ) -> Result<Vec<Receipt>> {
+        self.complete(
+            batch,
+            interrupted(batch, elapsed_ms, reason),
+            Completion::Refused,
+            now_ms(),
+        )
     }
 
     /// Keep the same batch pending after a confirmed scheduler preemption, with its last verdict visible.
@@ -141,14 +200,56 @@ impl PostsubmitWorker<'_> {
         reason: String,
         now_ms: u64,
     ) -> Result<Vec<Receipt>> {
-        self.complete(batch, interrupted(batch, elapsed_ms, reason), true, now_ms)
+        self.complete(
+            batch,
+            interrupted(batch, elapsed_ms, reason),
+            Completion::Preempted,
+            now_ms,
+        )
+    }
+
+    /// Persist a failed pre-launch admission without charging it as a payload start.
+    pub fn defer(
+        &self,
+        batch: &PostsubmitBatch,
+        elapsed_ms: u64,
+        reason: String,
+        recheck: Duration,
+        spent_window: bool,
+    ) -> Result<Vec<Receipt>> {
+        self.defer_at(batch, elapsed_ms, reason, recheck, spent_window, now_ms())
+    }
+
+    fn defer_at(
+        &self,
+        batch: &PostsubmitBatch,
+        elapsed_ms: u64,
+        reason: String,
+        recheck: Duration,
+        spent_window: bool,
+        now_ms: u64,
+    ) -> Result<Vec<Receipt>> {
+        let since_ms = batch
+            .receipts
+            .first()
+            .and_then(|receipt| receipt.batch.as_ref())
+            .and_then(|report| report.deferral)
+            .map_or(now_ms, |timing| timing.since_ms);
+        let delay_ms = u64::try_from(recheck.as_millis()).unwrap_or(u64::MAX);
+        let timing = Deferral {
+            since_ms,
+            next_probe_ms: now_ms.saturating_add(delay_ms),
+            spent_window,
+        };
+        let end = Completion::Deferred(timing);
+        self.complete(batch, interrupted(batch, elapsed_ms, reason), end, now_ms)
     }
 
     fn complete(
         &self,
         batch: &PostsubmitBatch,
         result: BatchResult,
-        retry: bool,
+        end: Completion,
         now_ms: u64,
     ) -> Result<Vec<Receipt>> {
         let _admission = self.queue.admission()?;
@@ -159,7 +260,7 @@ impl PostsubmitWorker<'_> {
                 .queue
                 .error("postsubmit evidence does not match the claimed batch"));
         }
-        self.finish_owned(&mut ledger, &actual, result, retry, now_ms)
+        self.finish_owned(&mut ledger, &actual, result, end, now_ms)
     }
 
     fn recover(&self) -> Result<()> {
@@ -174,7 +275,7 @@ impl PostsubmitWorker<'_> {
             0,
             "the postsubmit worker stopped before publishing a verdict".to_owned(),
         );
-        self.finish_owned(&mut ledger, &batch, result, false, now_ms())?;
+        self.finish_owned(&mut ledger, &batch, result, Completion::Finished, now_ms())?;
         Ok(())
     }
 
@@ -183,7 +284,7 @@ impl PostsubmitWorker<'_> {
         ledger: &mut Ledger,
         batch: &PostsubmitBatch,
         result: BatchResult,
-        retry: bool,
+        end: Completion,
         now_ms: u64,
     ) -> Result<Vec<Receipt>> {
         let report = BatchReport {
@@ -193,6 +294,10 @@ impl PostsubmitWorker<'_> {
             culprit: result.culprit,
             reverted_main: result.reverted_main,
             reason: result.reason,
+            deferral: match end {
+                Completion::Deferred(timing) => Some(timing),
+                _ => None,
+            },
         };
         let postsubmit = Postsubmit {
             name: "postsubmit".to_owned(),
@@ -200,14 +305,16 @@ impl PostsubmitWorker<'_> {
             elapsed_ms: result.elapsed_ms,
             log: batch.log.clone(),
         };
-        let receipts = self.apply_receipts(ledger, batch, postsubmit, report, retry)?;
+        let receipts = self.apply_receipts(ledger, batch, postsubmit, report, end)?;
         if result.verdict == PostsubmitVerdict::Passed {
             ledger
                 .pushable
                 .insert(batch.repository.clone(), batch.checked_main.clone());
         }
         // Admission may have waited beyond the window. Use retirement as the conservative fence.
-        ledger.mark_postsubmit(now_ms);
+        if end.spends_window() {
+            ledger.mark_postsubmit(now_ms);
+        }
         self.queue.save_and_trim(ledger)?;
         Ok(receipts)
     }
@@ -218,7 +325,7 @@ impl PostsubmitWorker<'_> {
         batch: &PostsubmitBatch,
         postsubmit: Postsubmit,
         report: BatchReport,
-        retry: bool,
+        end: Completion,
     ) -> Result<Vec<Receipt>> {
         let mut receipts = Vec::with_capacity(batch.receipts.len());
         for member in &batch.receipts {
@@ -226,10 +333,13 @@ impl PostsubmitWorker<'_> {
                 .position(member.job.id)
                 .map_err(|why| self.queue.error(why))?;
             let state = &mut ledger.states[position];
-            let transition = if retry {
-                Transition::PreemptPostsubmit(postsubmit.clone(), report.clone())
-            } else {
-                Transition::Postsubmit(postsubmit.clone(), Some(report.clone()))
+            let transition = match end {
+                Completion::Finished | Completion::Refused => {
+                    Transition::Postsubmit(postsubmit.clone(), Some(report.clone()))
+                }
+                Completion::Preempted | Completion::Deferred(_) => {
+                    Transition::RetryPostsubmit(postsubmit.clone(), report.clone())
+                }
             };
             state
                 .transition(transition)
@@ -282,6 +392,12 @@ fn finished(ledger: &Ledger) -> impl Iterator<Item = &Receipt> {
     ledger.states.iter().filter_map(|state| match state {
         State::Finished(receipt) => Some(receipt.as_ref()),
         _ => None,
+    })
+}
+
+fn probe_wait(receipt: &Receipt, now_ms: u64) -> Duration {
+    receipt.deferral().map_or(Duration::ZERO, |timing| {
+        Duration::from_millis(timing.next_probe_ms.saturating_sub(now_ms))
     })
 }
 
@@ -341,7 +457,14 @@ fn next_attempt(
         return Err(queue.error("the postsubmit retry differs from the interrupted batch"));
     }
     prior
-        .map_or(Some(1), |report| report.attempt.checked_add(1))
+        .map_or(Some(1), |report| {
+            // No payload ran. Reuse the probe log on the next capacity check.
+            if report.deferral.is_some_and(|timing| !timing.spent_window) {
+                Some(report.attempt)
+            } else {
+                report.attempt.checked_add(1)
+            }
+        })
         .ok_or_else(|| queue.error("the postsubmit attempt counter is exhausted"))
 }
 

@@ -50,10 +50,10 @@ impl Wait {
         }
     }
 
-    pub(super) fn check(self, run: &RunId) -> fastgate_diag::Result<()> {
+    fn check(self, run: &RunId, code: &'static fastgate_diag::Code) -> fastgate_diag::Result<()> {
         if self.deadline().is_some_and(|at| Instant::now() >= at) {
             return Err(Box::new(Diagnostic::error(
-                &code::COMMAND_NOT_RUN,
+                code,
                 format!("job {run}: the admission deadline expired"),
             )));
         }
@@ -85,7 +85,11 @@ pub(super) fn fixture_cutoff() -> fastgate_diag::Result<Option<Instant>> {
 /// The same planner handles ordinary runs and jobs. A job carries its frozen wait identity.
 #[derive(Clone, Copy)]
 pub(super) enum WaitFor<'a> {
-    Run(Wait, Option<&'a crate::launch::Interrupt>),
+    Run(
+        Wait,
+        Option<&'a crate::launch::Interrupt>,
+        crate::model::Class,
+    ),
     Job {
         job: &'a Job,
         deadline: Instant,
@@ -96,19 +100,27 @@ pub(super) enum WaitFor<'a> {
 impl<'a> WaitFor<'a> {
     pub(super) fn mode(self) -> Wait {
         match self {
-            Self::Run(wait, _) => wait,
+            Self::Run(wait, ..) => wait,
             Self::Job { deadline, .. } => Wait::Until(deadline),
         }
     }
 
     pub(super) fn check(self, run: &RunId) -> fastgate_diag::Result<()> {
         let interrupt = match self {
-            Self::Run(_, interrupt) | Self::Job { interrupt, .. } => interrupt,
+            Self::Run(_, interrupt, _) | Self::Job { interrupt, .. } => interrupt,
         };
         if interrupt.is_some_and(crate::launch::Interrupt::requested) {
             return Err(super::cancelled(run));
         }
-        self.mode().check(run)
+        self.mode().check(run, self.deadline_code())
+    }
+
+    pub(super) fn deadline_code(self) -> &'static fastgate_diag::Code {
+        if matches!(self, Self::Run(_, _, crate::model::Class::Speculative)) {
+            &code::ADMISSION_EXPIRED
+        } else {
+            &code::COMMAND_NOT_RUN
+        }
     }
 
     pub(super) fn admission(self, store: &Store, run: &RunId) -> fastgate_diag::Result<Admission> {
@@ -126,5 +138,24 @@ impl<'a> WaitFor<'a> {
             Self::Run(..) => None,
             Self::Job { job, .. } => Some(job),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_verified_admission_deadline_has_a_distinct_code() {
+        let run = RunId::new("expired").unwrap();
+        let waiting = WaitFor::Run(
+            Wait::Until(Instant::now()),
+            None,
+            crate::model::Class::Speculative,
+        );
+        let fault = waiting.check(&run).unwrap_err();
+        assert_eq!(fault.code.id, code::ADMISSION_EXPIRED.id);
+        assert_eq!(fault.exit_code(), 3);
+        assert!(fault.cause.contains("the admission deadline expired"));
     }
 }
