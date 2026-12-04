@@ -41,6 +41,10 @@ fn the_migration_keeps_the_repos_approved_smoke_list() {
     assert!(policy.selected);
     assert_eq!(policy.mode, PresubmitMode::ChangedMembers);
     assert_eq!(policy.smoke.len(), 327);
+    assert_eq!(
+        policy.heavy_binaries,
+        ["fastgate::bin/fastgate", "fastgate::integration"]
+    );
     let file = root.join(migration::CASES);
     assert!(matches!(
         loaded.consulted_files.get(&file),

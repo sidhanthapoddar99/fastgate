@@ -14,6 +14,7 @@ test-scratch = ["fastgate-process/test-scratch"]
 fastgate-config.workspace = true
 fastgate-diag.workspace = true
 fastgate-git.workspace = true
+fastgate-home.workspace = true
 fastgate-observe.workspace = true
 fastgate-process.workspace = true
 fastgate-queue.workspace = true
@@ -27,6 +28,7 @@ serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
 strsim.workspace = true
+syn.workspace = true
 toml.workspace = true
 
 tempfile.workspace = true
@@ -35,7 +37,6 @@ tempfile.workspace = true
 # A test build takes its scratch from the fixture runtime, never the account's.
 fastgate-process = { workspace = true, features = ["test-scratch"] }
 fastgate-cache.workspace = true
-fastgate-home.workspace = true
 
 [lints]
 workspace = true

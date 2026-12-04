@@ -970,6 +970,7 @@ dependencies = [
  "serde_json",
  "sha2",
  "strsim",
+ "syn 2.0.119",
  "tempfile",
  "toml",
 ]

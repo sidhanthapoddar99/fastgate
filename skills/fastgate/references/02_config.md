@@ -86,7 +86,8 @@ owns = ["crates/native/**"]
 
 [target.native.presubmit]
 smoke = "tests/native-smoke.cases"
-mode = "smoke-only"
+mode = "changed-members"
+heavy-binaries = ["native::integration"]
 ```
 
 The file path is relative to the checkout root. Write one exact `binary-id case-name` per line, for example `native::integration accepts_a_request`. Use the same ID as `fastgate run --case` and keep the file with the project. During presubmit every listed case must exist exactly once in the test inventory and be runnable.
@@ -94,7 +95,9 @@ The file path is relative to the checkout root. Write one exact `binary-id case-
 - `changed-members` runs the smoke list plus the cases of changed Cargo workspace members.
 - `smoke-only` runs the smoke list when the project's path rules reach the target.
 
-The target's `filter` and `run-ignored` settings still apply. Use `run-ignored = "only"` for a target made of ignored database tests. A smoke entry excluded by these settings fails presubmit. Worker presubmit uses the same policy as a landing. Full runs such as `ctl test --all` use the ordinary target selection and require their own results.
+In `changed-members` mode, list slow test binaries in `heavy-binaries` to keep presubmit short. Use exact nextest binary IDs, in the same form as the first field in the smoke file. For a listed binary in a changed member, fastgate runs its smoke cases and any cases defined in test files the change adds or edits. It maps each case's module path to its source file and runs the case if it cannot determine that file. With an empty or omitted list, every binary in each changed member runs in full. Fastgate's own presubmit lists `fastgate::bin/fastgate` and `fastgate::integration`.
+
+The target's `filter` and `run-ignored` settings still apply. Use `run-ignored = "only"` for a target made of ignored database tests. A smoke entry excluded by these settings fails presubmit. Landing presubmit and the default worker `ctl test` use the same policy. Full runs such as `ctl test --all` and postsubmit use ordinary target selection and require their own results.
 
 ## Selection: from changed paths to targets
 

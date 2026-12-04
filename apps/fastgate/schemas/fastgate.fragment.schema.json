@@ -983,6 +983,13 @@
         },
         "mode": {
           "$ref": "#/$defs/PresubmitMode"
+        },
+        "heavy-binaries": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Exact binary IDs whose changed members add only cases from changed test files."
         }
       },
       "description": "A checked-in smoke list and the other cases, if any, included in presubmit."

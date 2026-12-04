@@ -132,6 +132,8 @@ pub struct RustPresubmit {
     pub changed: Vec<PathBuf>,
     pub mode: target::PresubmitMode,
     pub smoke: Vec<String>,
+    #[serde(default)]
+    pub heavy_binaries: Vec<String>,
     pub selected: bool,
 }
 

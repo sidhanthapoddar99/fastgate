@@ -367,6 +367,9 @@ pub struct PresubmitDef {
     #[schemars(length(min = 1))]
     pub smoke: Sourced<String>,
     pub mode: PresubmitMode,
+    /// Exact binary IDs whose changed members add only cases from changed test files.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub heavy_binaries: Vec<String>,
 }
 
 /// How a native Rust presubmit adds cases to its smoke list.

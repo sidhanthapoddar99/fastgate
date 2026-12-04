@@ -264,6 +264,7 @@ fn execute<'a>(
         }
     }
     presubmit::verify(&cases, request.presubmit.as_ref())?;
+    presubmit::restrict(&mut cases, request.presubmit.as_ref());
     let mut selected: Vec<_> = cases
         .iter_tests()
         .filter(|test| test.test_info.filter_match.is_match())

@@ -270,6 +270,7 @@ fn configure_run(loaded: &mut Loaded, changed: Vec<PathBuf>) -> Result<()> {
             changed: changed.clone(),
             mode: spec.mode,
             smoke: cases,
+            heavy_binaries: spec.heavy_binaries,
             selected: spec.mode == PresubmitMode::ChangedMembers
                 || plan
                     .as_ref()

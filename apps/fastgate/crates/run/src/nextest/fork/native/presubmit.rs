@@ -1,9 +1,14 @@
 //! Select a changed workspace member's cases and the required smoke cases from the same list.
 
+mod source;
+
 use crate::CaseId;
 use crate::nextest::args::regex_escape;
 use fastgate_config::{RustPresubmit, keys::target::PresubmitMode};
-use nextest_runner::{PackageGraph, list::TestList};
+use nextest_runner::{
+    PackageGraph,
+    list::{RustTestSuite, TestList},
+};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
@@ -106,6 +111,71 @@ pub(super) fn verify(cases: &TestList<'_>, policy: Option<&RustPresubmit>) -> Re
         .filter(|instance| instance.test_info.filter_match.is_match())
         .map(|instance| super::super::results::case_id(instance.id()));
     require_smoke(live, &policy.smoke)
+}
+
+/// Narrow the discovered inventory after nextest has combined member and smoke selection.
+pub(super) fn restrict(cases: &mut TestList<'_>, policy: Option<&RustPresubmit>) {
+    let Some(policy) = policy.filter(|policy| {
+        policy.mode == PresubmitMode::ChangedMembers && !policy.heavy_binaries.is_empty()
+    }) else {
+        return;
+    };
+    let changed = policy.changed.iter().map(|path| path.as_path()).collect();
+    let smoke: BTreeSet<_> = policy
+        .smoke
+        .iter()
+        .filter_map(|id| id.split_once(' '))
+        .collect();
+    let skipped: BTreeMap<_, _> = cases
+        .iter()
+        .filter(|suite| {
+            policy
+                .heavy_binaries
+                .iter()
+                .any(|id| id == suite.binary_id.as_str())
+        })
+        .filter_map(|suite| {
+            let names = unchanged_cases(suite, &changed, &smoke)?;
+            Some((suite.binary_id.clone(), names))
+        })
+        .collect();
+    cases.restrict(|id| {
+        !skipped
+            .get(id.binary_id)
+            .is_some_and(|names| names.contains(id.test_name.as_str()))
+    });
+}
+
+fn unchanged_cases(
+    suite: &RustTestSuite<'_>,
+    changed: &BTreeSet<&Path>,
+    smoke: &BTreeSet<(&str, &str)>,
+) -> Option<BTreeSet<String>> {
+    let package = suite.package.manifest_path().parent()?.as_std_path();
+    let mut targets = suite
+        .package
+        .build_targets()
+        .filter(|target| target.name() == suite.binary_name);
+    let entry = targets.next()?.path().as_std_path();
+    if targets.next().is_some() {
+        return None;
+    }
+    let mut sources = source::Sources::new(package);
+    Some(
+        suite
+            .status
+            .test_cases()
+            .filter(|case| case.test_info.filter_match.is_match())
+            .map(|case| case.name.as_str())
+            .filter(|name| !smoke.contains(&(suite.binary_id.as_str(), name)))
+            .filter(|name| {
+                sources
+                    .locate(entry, name)
+                    .is_some_and(|path| !changed.contains(path.as_path()))
+            })
+            .map(str::to_owned)
+            .collect(),
+    )
 }
 
 fn require_smoke(
