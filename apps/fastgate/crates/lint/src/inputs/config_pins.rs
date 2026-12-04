@@ -130,7 +130,7 @@ impl Pin {
 fn open(path: &Path, flags: OFlags) -> rustix::io::Result<OwnedFd> {
     if !path.is_absolute()
         || path.components().any(|part| part == Component::ParentDir)
-        || fastgate_observe::forbidden(path)
+        || fastgate_process::forbidden(path)
     {
         return Err(Errno::INVAL);
     }

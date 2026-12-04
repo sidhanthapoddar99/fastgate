@@ -5,7 +5,7 @@ use super::{
     lookup::verified_receipt,
 };
 use crate::Unkeyable;
-use fastgate_observe::ordinary::compare_inputs;
+use crate::input::compare_inputs;
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 

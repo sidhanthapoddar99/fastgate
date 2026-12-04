@@ -1,18 +1,16 @@
 //! Account for reusable passes and advisory trace state without treating refusal markers as entries.
 
 use super::{Mode, ORDINARY, Policy, Pruned, digest, fs, fs::Folder};
-use crate::ordinary::legacy_trace_lock;
-use crate::store::disk;
-use fastgate_home::CacheShare;
+use fastgate_home::{CacheShare, flock::FileLock, regular};
 use rustix::fd::AsFd;
 use rustix::fs::{AtFlags, FlockOperation, Stat};
+use std::path::Path;
 use std::{ffi::CString, io};
 
 #[derive(PartialEq, Eq, PartialOrd, Ord)]
 enum Lane {
     Ordinary,
     Trace,
-    Protected { key: String, hint: bool },
 }
 
 struct Entry {
@@ -23,7 +21,7 @@ struct Entry {
 
 impl Entry {
     fn trace(&self) -> bool {
-        matches!(self.lane, Lane::Trace | Lane::Protected { hint: true, .. })
+        self.lane == Lane::Trace
     }
 
     fn remove(self, folder: &impl AsFd, apply: bool) -> io::Result<bool> {
@@ -39,7 +37,6 @@ pub(super) fn sizes(project: Option<&Folder>) -> io::Result<(u64, u64)> {
         return Ok((0, 0));
     };
     Ok(totals(&inventory(
-        &results,
         results.child(ORDINARY)?.as_ref(),
         Mode::Preview,
     )?))
@@ -76,11 +73,10 @@ pub(super) fn prune(
         return Ok(0);
     };
     let ordinary = results.child(ORDINARY)?;
-    let mut entries = inventory(&results, ordinary.as_ref(), mode)?;
+    let mut entries = inventory(ordinary.as_ref(), mode)?;
     entries.sort_unstable_by(|a, b| {
         (fs::modified(&a.stat), &a.lane, &a.name).cmp(&(fs::modified(&b.stat), &b.lane, &b.name))
     });
-    let protected = disk::Results::from_pinned(&results)?;
     let (mut passes, mut traces) = totals(&entries);
     for entry in entries {
         mode.checkpoint()?;
@@ -91,7 +87,7 @@ pub(super) fn prune(
         };
         if *used > limit || limit == 0 {
             let bytes = fs::bytes(&entry.stat);
-            match remove(entry, ordinary.as_ref(), &protected, mode.applies())? {
+            match remove(entry, ordinary.as_ref(), mode.applies())? {
                 true => {
                     *used -= bytes;
                     *count += 1;
@@ -104,37 +100,14 @@ pub(super) fn prune(
     Ok(passes)
 }
 
-fn remove(
-    entry: Entry,
-    ordinary: Option<&Folder>,
-    protected: &disk::Results,
-    apply: bool,
-) -> io::Result<bool> {
-    match &entry.lane {
-        Lane::Protected { key, .. } => match protected.lock_existing(key) {
-            Ok(lock) => entry.remove(&lock, apply),
-            Err(e)
-                if matches!(
-                    e.kind(),
-                    io::ErrorKind::WouldBlock | io::ErrorKind::NotFound
-                ) =>
-            {
-                Ok(false)
-            }
-            Err(e) => Err(e),
-        },
-        Lane::Ordinary | Lane::Trace => {
-            let Some(dir) = ordinary else {
-                return Ok(false);
-            };
-            if !dir.lock(FlockOperation::NonBlockingLockExclusive)? {
-                return Ok(false);
-            }
-            let outcome = remove_ordinary(dir, entry, apply);
-            rustix::fs::flock(dir, FlockOperation::Unlock)?;
-            outcome
-        }
-    }
+fn remove(entry: Entry, ordinary: Option<&Folder>, apply: bool) -> io::Result<bool> {
+    let Some(dir) = ordinary else {
+        return Ok(false);
+    };
+    let Some(_lock) = dir.lock_guard(FlockOperation::NonBlockingLockExclusive)? else {
+        return Ok(false);
+    };
+    remove_ordinary(dir, entry, apply)
 }
 
 fn remove_ordinary(dir: &Folder, entry: Entry, apply: bool) -> io::Result<bool> {
@@ -151,47 +124,22 @@ fn remove_ordinary(dir: &Folder, entry: Entry, apply: bool) -> io::Result<bool> 
     entry.remove(dir, apply)
 }
 
-fn inventory(results: &Folder, ordinary: Option<&Folder>, mode: Mode) -> io::Result<Vec<Entry>> {
+fn inventory(ordinary: Option<&Folder>, mode: Mode) -> io::Result<Vec<Entry>> {
     let mut entries = Vec::new();
-    if let Some(ordinary) = ordinary {
-        collect(&mut entries, ordinary, mode, ordinary_kind)?;
-    }
-    for key in fs::entries(results)? {
-        mode.checkpoint()?;
-        let key = key?;
-        if let Ok(key) = key.to_str()
-            && (digest(key) || key.strip_prefix("inputs-").is_some_and(digest))
-            && fs::stat(results, key)?.is_some_and(|stat| fs::directory(&stat))
-            && let Some(leaf) = results.child(key)?
-        {
-            collect(&mut entries, &leaf, mode, |name| {
-                disk::valid_name(name).then(|| Lane::Protected {
-                    key: key.into(),
-                    hint: key.starts_with("inputs-"),
-                })
-            })?;
-        }
-    }
-    Ok(entries)
-}
-
-fn collect(
-    entries: &mut Vec<Entry>,
-    dir: &Folder,
-    mode: Mode,
-    kind: impl Fn(&str) -> Option<Lane>,
-) -> io::Result<()> {
+    let Some(dir) = ordinary else {
+        return Ok(entries);
+    };
     for name in fs::entries(dir)? {
         mode.checkpoint()?;
         let name = name?;
-        if let Some(lane) = name.to_str().ok().and_then(&kind)
+        if let Some(lane) = name.to_str().ok().and_then(ordinary_kind)
             && let Some(stat) = fs::stat(dir, &name)?
             && fs::regular(&stat)
         {
             entries.push(Entry { stat, name, lane });
         }
     }
-    Ok(())
+    Ok(entries)
 }
 
 fn ordinary_kind(name: &str) -> Option<Lane> {
@@ -210,4 +158,19 @@ fn ordinary_kind(name: &str) -> Option<Lane> {
     } else {
         None
     }
+}
+
+/// Older versions still take a sidecar flock for this history entry.
+pub(crate) fn legacy_trace_lock(path: &Path) -> io::Result<Option<FileLock>> {
+    regular::open(&path.with_extension("lock"))
+        .map_err(|error| {
+            io::Error::other(format!("trace history lock could not be read: {error:?}"))
+        })?
+        .map(|file| {
+            FileLock::try_exclusive(file).map_err(|error| match error {
+                std::fs::TryLockError::WouldBlock => io::ErrorKind::WouldBlock.into(),
+                std::fs::TryLockError::Error(error) => error,
+            })
+        })
+        .transpose()
 }

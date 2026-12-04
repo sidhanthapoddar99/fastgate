@@ -79,7 +79,7 @@ fn assert_unanswered(doc: &Value, next: &str) {
     assert_eq!(statuses(doc), ["could-not-run"; 4], "{doc}");
     for rung in doc["rungs"].as_array().unwrap() {
         let why = rung["details"]["why"].as_str().unwrap_or_default();
-        assert!(why.contains("no stored answer"), "{doc}");
+        assert!(why.contains("no checked-out files"), "{doc}");
     }
     assert!(doc["root"].is_null(), "no checkout is gated: {doc}");
     assert_eq!(doc["diagnostics"][0]["code"], "FG3014", "{doc}");

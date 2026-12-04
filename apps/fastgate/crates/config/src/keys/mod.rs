@@ -1,7 +1,6 @@
 //! The keys each config file takes, as typed structs: the one definition the loader, the JSON
 //! Schemas and `config explain` all read.
 
-pub mod audit;
 pub mod database;
 pub mod global;
 pub mod options;

@@ -17,29 +17,22 @@ path = "src/main.rs"
 
 [dependencies]
 clap.workspace = true
-fastgate-answer.workspace = true
 fastgate-cache.workspace = true
-fastgate-cut.workspace = true
 fastgate-config.workspace = true
 fastgate-db.workspace = true
 fastgate-diag.workspace = true
 fastgate-git.workspace = true
 fastgate-home.workspace = true
 fastgate-lint.workspace = true
-fastgate-observe.workspace = true
-fastgate-passes.workspace = true
 fastgate-process.workspace = true
 fastgate-findings.workspace = true
 fastgate-testcode.workspace = true
 fastgate-queue.workspace = true
-fastgate-reuse.workspace = true
 fastgate-run.workspace = true
 fastgate-select.workspace = true
 fastgate-status.workspace = true
 fastgate-timings.workspace = true
-fastgate-tree.workspace = true
 fastgate-tui.workspace = true
-fastgate-walk.workspace = true
 rustix.workspace = true
 serde.workspace = true
 serde_json = { workspace = true, features = ["preserve_order"] }

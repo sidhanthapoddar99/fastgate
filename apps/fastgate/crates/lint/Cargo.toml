@@ -12,11 +12,9 @@ name = "integration"
 path = "tests/main.rs"
 
 [dependencies]
-fastgate-answer.workspace = true
 fastgate-diag.workspace = true
 fastgate-findings.workspace = true
 fastgate-home.workspace = true
-fastgate-observe.workspace = true
 fastgate-process.workspace = true
 globset.workspace = true
 jsonc-parser.workspace = true

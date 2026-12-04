@@ -178,34 +178,6 @@ fn delta_git_selects_as_delta_and_keeps_its_mode_name() {
 }
 
 #[test]
-fn a_gate_can_use_the_tree_store_without_changing_machine_defaults() {
-    use fastgate_config::{Find, LoadOptions, global::CacheTree, load};
-
-    let dir = fixture();
-    let options = LoadOptions::files_only(Find::File(dir.path().join("project/fastgate.toml")));
-    let loaded = load(&options).unwrap();
-    let plain = args(dir.path());
-    assert_eq!(
-        super::cache_policy(&plain, loaded.clone()).cache_tree(),
-        CacheTree::Off
-    );
-
-    let opted_in = super::super::command()
-        .try_get_matches_from(["gate", "--tree-cache"])
-        .unwrap();
-    assert_eq!(
-        super::cache_policy(&opted_in, loaded.clone()).cache_tree(),
-        CacheTree::On
-    );
-    assert_eq!(loaded.cache_tree(), CacheTree::Off);
-    assert!(
-        super::super::command()
-            .try_get_matches_from(["gate", "--tree-cache", "--no-cache"])
-            .is_err()
-    );
-}
-
-#[test]
 fn test_only_selection_keeps_all_exact_names_in_one_gate() {
     let command = super::super::command;
     let named = command()

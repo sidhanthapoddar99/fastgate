@@ -1,6 +1,5 @@
 //! Bind native inventory paths to the identity of the file and every link used to reach it.
 
-pub use super::recent::FifoProbe;
 use super::recent::{Ancestors, Roots, Window};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -85,31 +84,18 @@ impl FileReceipt {
         Ok(())
     }
 
-    pub fn verify_publication(&self) -> io::Result<()> {
-        if self.publication_has_fifo()? {
-            return Err(invalid(
-                "a native input root contains a FIFO without an open proof",
-            ));
-        }
-        Ok(())
+    pub fn has_window(&self) -> bool {
+        self.window.is_some()
     }
 
-    /// Verifies the publication window and identifies incidental FIFO leaves so the caller
-    /// can require an independent open proof.
-    pub fn publication_has_fifo(&self) -> io::Result<bool> {
-        self.verify()?;
+    /// Checks the scan window after a fresh check. Incidental FIFOs prevent Clippy from
+    /// sharing its invocation with another rung.
+    pub fn window_has_fifo(&self) -> io::Result<bool> {
         if let Some(window) = &self.window {
             self.ancestors.verify(window)?;
             return window.verify(&self.roots);
         }
         Ok(false)
-    }
-
-    /// Stable across checks of the same files. The observation window is verified separately.
-    pub fn input_identity(&self) -> io::Result<[u8; 32]> {
-        let files = serde_json::to_vec(&(&self.files, &self.roots, &self.ancestors))
-            .map_err(io::Error::other)?;
-        Ok(Sha256::digest(files).into())
     }
 
     pub fn is_empty(&self) -> bool {
@@ -122,22 +108,6 @@ impl FileReceipt {
 pub struct FileReceipts(Mutex<FileReceipt>);
 
 impl FileReceipts {
-    /// Check the accumulated receipt while the owning lane still holds its checkout lock.
-    pub fn verify_publication(&self) -> io::Result<()> {
-        self.0
-            .lock()
-            .map_err(|_| invalid("native input receipts were interrupted"))?
-            .verify_publication()
-    }
-
-    /// Checks the receipt window and reports incidental FIFOs separately from verification errors.
-    pub fn publication_has_fifo(&self) -> io::Result<bool> {
-        self.0
-            .lock()
-            .map_err(|_| invalid("native input receipts were interrupted"))?
-            .publication_has_fifo()
-    }
-
     pub fn start_scan(
         &self,
         root: &Path,
@@ -166,20 +136,6 @@ impl FileReceipts {
         all.ancestors.record(&roots)?;
         all.roots.add(roots);
         Ok(())
-    }
-
-    /// A legacy lookup must prove that its publication roots contain no FIFOs before it reads
-    /// the verdict store. The ordinary publication window is checked again at retirement.
-    pub fn legacy_can_reuse(&self) -> bool {
-        self.0.lock().ok().and_then(|receipt| {
-            receipt.window.as_ref()?;
-            receipt.publication_has_fifo().ok()
-        }) == Some(false)
-    }
-
-    /// A per-check view of the existing pre-launch scan cutoff.
-    pub fn fifo_probe(&self) -> Option<FifoProbe> {
-        self.0.lock().ok()?.window.as_ref().map(FifoProbe::new)
     }
 
     pub fn add(&self, receipt: FileReceipt) -> io::Result<()> {

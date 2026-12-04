@@ -2,7 +2,7 @@
 
 ## Read performance insights
 
-After work runs, `fastgate run --json` and `fastgate gate --json` may include an `insights` array. Each suggestion has a code, unit kind, target, optional subject, evidence with units in the key names, and a `next` argument vector. Use the Analytics page of `fastgate tui` or `fastgate status --machine --json` to read the project's saved suggestions, including after a cache hit. Insights are advisory and leave the selection and verdict alone.
+After work runs, `fastgate run --json` and `fastgate gate --json` may include an `insights` array. Each suggestion has a code, unit kind, target, optional subject, evidence with units in the key names, and a `next` argument vector. Use the Analytics page of `fastgate tui` or `fastgate status --machine --json` to read the project's saved suggestions. Insights are advisory and leave the selection and verdict alone.
 
 The terminal reports up to three new or worsening suggestions. Set `show-insights = false` under `[project]` in `fastgate.toml` to silence those lines. Structured suggestions remain available.
 
@@ -27,7 +27,7 @@ A case that failed once and then passed fails the run with FG6016 (exit 1), and 
 
 - fastgate's two nextest engines run Rust tests with retries off, so a Rust test gets one attempt.
 - For a command target with `junit = true`, fastgate reads retries from the JUnit report. A case counts as retried when it carries a `fastgate.retries` property above zero, or a `flakyFailure`, `flakyError`, `rerunFailure` or `rerunError` element.
-- fastgate stores a JUnit target's pass only when the report proves zero retries for every case (`04_cache.md` § What stops a pass from being reused).
+- A JUnit report can prove zero retries by recording `fastgate.retries = 0` for each passing case.
 
 fastgate's source ships two reporters that write `fastgate.retries` on every case, under `apps/fastgate/reporters/`. Ask the user for a fastgate checkout to copy them from:
 

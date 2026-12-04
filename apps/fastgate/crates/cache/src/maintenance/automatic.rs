@@ -2,7 +2,7 @@
 
 use super::{Dirs, Policy, projects, prune_project};
 use fastgate_home::{Area, Home, ProjectId, flock::FileLock};
-use fastgate_observe::probe;
+use fastgate_process::probe;
 use std::fs::{File, TryLockError};
 use std::io::{self, Write};
 use std::time::{Duration, Instant, SystemTime};

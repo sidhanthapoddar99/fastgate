@@ -5,13 +5,6 @@ use crate::{inputs, tool::Tool, unit::Unit};
 use std::collections::BTreeSet;
 use std::path::Path;
 
-/// Files the native checker can see beyond its declared Git inputs.
-#[derive(PartialEq, Eq)]
-pub struct CacheWatch {
-    pub paths: BTreeSet<String>,
-    pub configs: BTreeSet<String>,
-}
-
 /// One observation of the checkout. The TypeScript source walk is shared by its units.
 pub struct PublicationInputs<'a> {
     root: &'a Path,
@@ -28,11 +21,7 @@ impl<'a> PublicationInputs<'a> {
         }
     }
 
-    pub fn watch(
-        &mut self,
-        unit: &Unit,
-        declared: bool,
-    ) -> invoke::Result<(BTreeSet<String>, Option<CacheWatch>)> {
+    pub fn watch(&mut self, unit: &Unit) -> invoke::Result<BTreeSet<String>> {
         let root = self.root;
         let unit = normalized(unit, root).map_err(|why| invoke::unreadable(unit, &why))?;
         let paths = inputs::paths(&unit, root, self.files)
@@ -43,8 +32,7 @@ impl<'a> PublicationInputs<'a> {
         } else {
             WatchPaths::of(&unit, root, &paths, self.files)?
         };
-        let cache = declared.then(|| cache_watch(&unit, &watch));
-        Ok((watch.names, cache))
+        Ok(watch.names)
     }
 
     fn typescript(&mut self, unit: &Unit) -> invoke::Result<&BTreeSet<String>> {
@@ -61,28 +49,6 @@ impl<'a> PublicationInputs<'a> {
     }
 }
 
-fn cache_watch(unit: &Unit, watch: &WatchPaths) -> CacheWatch {
-    let paths = if unit.tool == Tool::Tsc {
-        watch
-            .configs
-            .iter()
-            .chain(
-                watch
-                    .candidates
-                    .iter()
-                    .filter(|name| unit.from_root(name).is_some()),
-            )
-            .cloned()
-            .collect()
-    } else {
-        watch.names.clone()
-    };
-    CacheWatch {
-        paths,
-        configs: watch.configs.clone(),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -96,21 +62,18 @@ mod tests {
             std::fs::write(root.join(folder).join("source.ts"), "export {}\n").unwrap();
         }
         let mut before = PublicationInputs::new(root, &[]);
-        let (watched, a) = before.watch(&typescript("a"), true).unwrap();
+        let watched = before.watch(&typescript("a")).unwrap();
         assert!(watched.contains("a/source.ts"));
         assert!(watched.contains("b/source.ts"));
-        assert!(a.unwrap().paths.contains("a/source.ts"));
 
         std::fs::write(root.join("b/extra.ts"), "export {}\n").unwrap();
-        let (_, b) = before.watch(&typescript("b"), true).unwrap();
-        let b = b.unwrap();
-        assert!(b.paths.contains("b/source.ts"));
-        assert!(!b.paths.contains("a/source.ts"));
-        assert!(!b.paths.contains("b/extra.ts"));
+        let stable = before.watch(&typescript("b")).unwrap();
+        assert!(stable.contains("b/source.ts"));
+        assert!(!stable.contains("b/extra.ts"));
 
         let mut after = PublicationInputs::new(root, &[]);
-        let (_, updated) = after.watch(&typescript("b"), true).unwrap();
-        assert!(updated.unwrap().paths.contains("b/extra.ts"));
+        let updated = after.watch(&typescript("b")).unwrap();
+        assert!(updated.contains("b/extra.ts"));
     }
 
     fn typescript(root: &str) -> Unit {

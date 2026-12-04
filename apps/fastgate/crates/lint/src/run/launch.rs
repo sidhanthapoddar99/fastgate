@@ -1,9 +1,8 @@
 //! Observe executable resolution for the fresh version probe and for each native invocation.
 
-mod cache;
+mod executable;
 mod package;
 mod python;
-pub use cache::{CacheLaunch, RuntimeCheck, cache_launch};
 
 use super::{Ctx, Watch, invoke};
 use crate::inputs::{Roots, config_pins::ConfigPins, receipt::FileReceipt};
@@ -196,7 +195,7 @@ impl InputPaths {
             roots.anchor(PathBuf::from(file));
         }
         if unit.tool == crate::Tool::Mypy {
-            python::observe(&mut roots, self, &entries.tool, cwd, false)?;
+            python::observe(&mut roots, self, &entries.tool, cwd)?;
         }
         Ok(roots)
     }
@@ -283,7 +282,7 @@ fn program_inputs(
             continue;
         }
         let physical = path.canonicalize()?;
-        if fastgate_observe::forbidden(&physical) {
+        if fastgate_process::forbidden(&physical) {
             return Err(invalid());
         }
         let file = fastgate_home::regular::open(&physical)
@@ -292,8 +291,7 @@ fn program_inputs(
         let mut head = Vec::new();
         file.take(256).read_to_end(&mut head)?;
         if head.starts_with(b"\x7fELF") || head.starts_with(b"#!") {
-            let interpreter =
-                fastgate_observe::executable_interpreter(&physical).map_err(|_| invalid())?;
+            let interpreter = executable::interpreter(&physical).map_err(|_| invalid())?;
             if let Some(interpreter) = interpreter {
                 if interpreter == Path::new("/usr/bin/env") {
                     let name = env_program(&head)?;

@@ -1,16 +1,12 @@
 //! Run the project's native checks and test suite in their queue lanes.
 
-mod all_hit;
 mod capture;
 mod git_target;
 pub(super) mod limits;
 mod plan;
-pub(super) mod pregate;
 mod report;
-mod reuse_switch;
 mod supervisor;
 
-pub(in crate::commands) use all_hit::Samples;
 pub(crate) use git_target::{handoff_args, replay_args};
 
 use super::load_args::load_args;
@@ -97,11 +93,11 @@ pub const SPEC: Spec = Spec {
                 does: "Check the uncommitted changes using the edit and suite lanes",
             },
             Example {
-                run: "fastgate gate --all --no-cache --config fastgate.toml --tier heavy --budget 1m --max-threads 4 --max-memory 8GiB",
-                does: "Run all configured default and affected targets without verdict reuse",
+                run: "fastgate gate --all --config fastgate.toml --tier heavy --budget 1m --max-threads 4 --max-memory 8GiB",
+                does: "Run all configured default and affected targets",
             },
             Example {
-                run: "fastgate gate --test-target app-tests --tree-cache",
+                run: "fastgate gate --test-target app-tests",
                 does: "Run just the named test suite in its own queue lane",
             },
         ],
@@ -120,7 +116,7 @@ pub const SPEC: Spec = Spec {
             },
             Example {
                 run: "fastgate gate --git main --all",
-                does: "Exit 3: a branch is answered from stored passes alone, and none is stored",
+                does: "Exit 3: a branch has no checked-out files",
             },
         ],
         related: &["lint", "typecheck", "run", "check"],
@@ -140,7 +136,6 @@ pub const SPEC: Spec = Spec {
 fn command() -> Command {
     Command::new("gate")
         .about("Run lint and typecheck in the edit lane, then test and check in the suite lane")
-        .after_help("With --json, the test rung's details.cache lists each selected target's cache decision and reason, including targets made of parts.")
         .arg(toggle(
             "changed",
             "Check uncommitted changes against HEAD [default]",
@@ -155,14 +150,14 @@ fn command() -> Command {
             Arg::new("delta-git")
                 .long("delta-git")
                 .value_name("REF")
-                .help("Check changes since the merge base of REF and HEAD with reuse off: --delta REF --no-cache"),
+                .help("Compatibility spelling for --delta REF"),
         )
         .arg(toggle("all", "Check every default and affected target"))
         .arg(
             Arg::new("git")
                 .long("git")
                 .value_name("NAME")
-                .help("Gate this repository's worktree NAME, by path or as `git worktree list` names it, as if run inside it; a branch or commit (branch:NAME, commit:ID) is answered from stored passes only"),
+                .help("Gate this repository's worktree NAME, by path or as `git worktree list` names it, as if run inside it; branches and commits need a checkout"),
         )
         .arg(
             Arg::new("test-target")
@@ -173,17 +168,7 @@ fn command() -> Command {
         )
         .arg(toggle("test-all", "Run every default and affected test target without other rungs"))
         .group(ArgGroup::new("selection").args(["changed", "delta", "delta-git", "all", "test-target", "test-all"]))
-        .arg(
-            toggle("tree-cache", "Use verified question-tree passes for this gate invocation")
-                .conflicts_with_all(["no-cache", "delta-git"]),
-        )
-        .arg(
-            toggle(
-                "no-cache",
-                "Run selected lint, format, typecheck and test units fresh: read and store no verdict",
-            )
-            .visible_alias("rerun"),
-        )
+        .arg(toggle("no-cache", "Run checks fresh").alias("rerun").hide(true))
         .args(limits::args())
         .args(load_args())
 }

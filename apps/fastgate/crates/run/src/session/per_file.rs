@@ -17,7 +17,6 @@ use crate::process::{Retire, busy};
 use crate::verdict::{self, CaseStatus, TargetStatus, Verdict};
 use fastgate_config::PerFile;
 use fastgate_diag::{Diagnostic, codes::run as code};
-use fastgate_observe::Evidence as Observation;
 use fastgate_process::process::writes::Usage;
 use launch::Group;
 use std::collections::BTreeSet;
@@ -51,12 +50,17 @@ pub(super) fn execute(
     let selection = selection(target, plan);
     watch.begin_window();
     let (mut batch, measured) = busy::watched(&|| busy::reading(group.slice.as_ref()), || {
-        group.collect(&selection, &plan.credited, &log, progress)
+        group.collect(&selection, &log, progress)
     });
     let peak = group
         .slice
         .as_ref()
         .and_then(crate::process::scope::Slice::peak_bytes);
+    if matches!(&selection, Listing::Cases(files) if !files.is_empty())
+        && let Err(why) = plan.recheck(req.root, settings)
+    {
+        batch.faults.push(Diagnostic::error(&code::NOT_RUN, why));
+    }
     let mut verdict = batch.verdict(target, selection, watch);
     stop(req, target, &mut verdict, &batch, phase);
     let outcome = match verdict.status {
@@ -83,7 +87,7 @@ fn verified_plan<'a>(
         .file_cases
         .and_then(|targets| targets.get(target.name))
         .ok_or_else(|| invalid("the per-file target has no verified file inventory"))?;
-    plan.verify(target.filter.is_some()).map_err(invalid)?;
+    plan.verify().map_err(invalid)?;
     Ok(plan)
 }
 
@@ -102,7 +106,6 @@ fn selection(target: &target::In<'_>, plan: &Plan) -> Listing {
 struct Batch {
     rows: Vec<CaseResult>,
     faults: Vec<Diagnostic>,
-    observations: Vec<Observation>,
     writes: Option<Result<Usage, &'static str>>,
     first_failure: Option<CaseId>,
     deferred: Vec<CaseId>,
@@ -112,7 +115,6 @@ impl Batch {
     fn case(&mut self, result: Completed) {
         self.rows.extend(result.row);
         self.faults.extend(result.faults);
-        self.observations.extend(result.observation);
         self.writes = Some(match self.writes.take() {
             None => result.writes,
             Some(prior) => prior.and_then(|prior| {
@@ -126,7 +128,6 @@ impl Batch {
     fn retire(&mut self) {
         let (retired, why) = crate::process::finish_case_group();
         if retired != Retire::Clean || why.is_some() {
-            self.observations.clear();
             self.writes = Some(Err("the file group did not retire cleanly"));
         }
         if let Some(why) = why {
@@ -287,9 +288,5 @@ fn report(
         busy: samples.busy,
         log,
         parts: Vec::new(),
-        observations: batch.observations,
-        artifacts: Vec::new(),
-        rust_cases: None,
-        subset: None,
     }
 }

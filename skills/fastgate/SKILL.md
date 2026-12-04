@@ -1,6 +1,6 @@
 ---
 name: fastgate
-description: Adopt, run and read fastgate, the command-line program that picks a repository's tests, lint, format and typecheck checks from its Git changes, runs them under one queue shared by every run on the machine, judges every test case, and reuses passes across the worktrees of one repository. Use this skill whenever a repository has a fastgate.toml or the user mentions fastgate, and whenever someone asks to add fastgate to a project, write or fix fastgate.toml, pick a starter config for a Rust workspace, a TypeScript, Python or Go project or a monorepo, run `fastgate run`, `gate`, `lint`, `typecheck`, `plan` or `check`, read an FG error code such as FG6021 or FG9014, understand exit 3 ("could not run"), parse fastgate's `--json` output, find out why a run waits in the queue, share or stop sharing results between git worktrees, deal with a flaky or over-budget test, or call fastgate from a project's own gate script or CI. Use it even when the user never says fastgate but asks to "only run the tests my change touches", "stop worktrees rebuilding and retesting the same thing", or "why did the test gate exit 3".
+description: Adopt, run and read fastgate, the command-line program that picks a repository's tests, lint, format and typecheck checks from its Git changes, runs them under one queue shared by every run on the machine and judges each test case. Use this skill whenever a repository has a fastgate.toml or the user mentions fastgate, and whenever someone asks to add fastgate to a project, write or fix fastgate.toml, pick a starter config for a Rust workspace, a TypeScript, Python or Go project or a monorepo, run `fastgate run`, `gate`, `lint`, `typecheck`, `plan` or `check`, read an FG error code such as FG6021 or FG9014, understand exit 3 ("could not run"), parse fastgate's `--json` output, find out why a run waits in the queue, deal with a flaky or over-budget test, or call fastgate from a project's own gate script or CI. Use it even when the user never says fastgate but asks to "only run the tests my change touches", "stop worktrees rebuilding and retesting the same thing", or "why did the test gate exit 3".
 ---
 
 # fastgate
@@ -23,7 +23,7 @@ The installed program is the authority on every flag, key and code, because it d
 - A **rung** is one step of `fastgate gate`. The four rungs run in order: lint, typecheck, test, check.
 - A **tier** is `fast`, the default, or `heavy`. A heavy target holds slow cases on purpose, so it sets its own `budget`.
 - A **lease** is the share of threads and memory a run holds from the machine's queue while it works.
-- A **lane** is the queue's class for a run. Short runs in the edit lane go ahead of whole suites in the suite lane. Optional idle pre-gating uses the speculative lane and yields to foreground work.
+- A **lane** is the queue's class for a run. Short runs in the edit lane go ahead of whole suites in the suite lane.
 
 ## Adopt fastgate in a repository
 
@@ -106,15 +106,13 @@ Decide these yourself, then name each one in your reply to the user:
 
 - a budget above the default, or a target in the heavy tier, because a slow case fails on purpose;
 - `cache-inputs = "declared"` on a target, because it promises that the rules name every input;
-- `path-independent = true` on a target, because it promises that moving the checkout or scratch path cannot affect the verdict when the recorded inputs match;
-- an explicit `[project] id`, because it decides which checkouts share passes;
+- an explicit `[project] id`, because it names the project's share of the home;
 - `selection = "opt-in"` on a target, because the target then never runs on a change.
 
 Stop and ask the user before:
 
 - installing or upgrading fastgate;
 - setting `FASTGATE_GUARD=off` on a machine that has user systemd, because it removes the memory guard;
-- `fastgate cache enable` after a sample disagreed, because the disagreement may be a real flaky test;
 - `fastgate queue hold` or `cancel` on a run you did not start, because the queue holds every project's runs on the machine.
 
 ## Hard limits
@@ -135,10 +133,9 @@ Stop and ask the user before:
 | How do I install fastgate and pin its version? | `references/01_install.md` |
 | How do I write and adapt `fastgate.toml`, and what does `fastgate check` verify? | `references/02_config.md` |
 | What do `run`, `gate`, `lint`, `typecheck` and `plan` do, and which changes do they see? | `references/03_commands.md` |
-| When is a pass reused, and what invalidates it? | `references/04_cache.md` |
+| How do I inspect retained artifacts and run logs? | `references/04_cache.md` |
 | What do the worktrees of one repository share, and what do they not? | `references/05_worktrees.md` |
 | Why does my run wait, and what does `fastgate status` show? | `references/06_queue-and-status.md` |
-| How do I enable and inspect idle pre-gating? | `references/06_queue-and-status.md` |
 | How do I read performance insights or fix a flaky or slow test? | `references/07_flaky-and-slow.md` |
 | How do I read `--json` output, the event stream and the exit codes? | `references/08_json-and-exit-codes.md` |
 | How do I call fastgate from a project's own gate script or CI? | `references/09_wiring.md` |

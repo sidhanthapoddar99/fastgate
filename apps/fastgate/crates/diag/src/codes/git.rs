@@ -131,11 +131,8 @@ pub const NEEDS_A_WORKTREE: Code = Code {
     id: "FG3013",
     exit: ExitClass::Usage,
     title: "the `--git` branch or commit has no files for this selection",
-    explain: "`--git` with a branch or a commit is answered from stored passes alone: fastgate creates no \
-checkout for it and reads none, so nothing runs. `--changed`, the gate's default, compares a working tree \
-with HEAD, and `--no-cache` and `--delta-git` run every selected unit on real files, so each needs a \
-worktree. Give `--all` or `--delta <base>` with the branch or commit, or name a worktree that has the code \
-checked out.",
+    explain: "This selection needs files in a worktree. Name an existing worktree with `--git` \
+or run the gate from inside it. The default `--changed` selection compares that worktree with HEAD.",
     next: Some("git worktree list"),
 };
 
@@ -143,11 +140,8 @@ pub const NO_STORED_ANSWER: Code = Code {
     id: "FG3014",
     exit: ExitClass::CouldNotRun,
     title: "the `--git` branch or commit has no stored answer",
-    explain: "A branch or a commit named by `--git` is answered from stored passes alone, and only when \
-every selected unit has a pass under its key. This version keeps no pass that can be read without a \
-checkout, so no unit has an answer and the gate could not run. Exit 1 is never given from the store \
-alone, because no check ran. Gate a worktree that has the code checked out; its units then run there or \
-reuse their passes.",
+    explain: "A fresh gate needs the files of a worktree. Give the path of a worktree that has \
+the branch or commit checked out. The gate uses the files there, including uncommitted changes.",
     next: Some("git worktree list"),
 };
 

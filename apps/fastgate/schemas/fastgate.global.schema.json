@@ -41,21 +41,12 @@
     },
     "cache": {
       "$ref": "#/$defs/CacheRetention",
-      "description": "Native question-tree recording and retention of completed runs and reusable cache entries.",
+      "description": "Retention of completed runs and reusable cache entries.",
       "default": {
         "keep-days": 30,
         "max-pass-bytes": 536870912,
-        "max-trace-bytes": 67108864,
-        "tree": "off"
+        "max-trace-bytes": 67108864
       }
-    },
-    "pregate": {
-      "$ref": "#/$defs/Pregate",
-      "default": {
-        "checkouts": [],
-        "enabled": false
-      },
-      "description": "Opt-in idle pre-gating for this user."
     },
     "log": {
       "$ref": "#/$defs/LogSection",
@@ -228,46 +219,11 @@
           "type": "integer",
           "format": "uint64",
           "minimum": 0,
-          "description": "Bytes of trace history and check memos to keep per project. Zero drops all history.",
+          "description": "Bytes of old history and check memos to keep per project. Zero drops all history.",
           "default": 67108864
-        },
-        "tree": {
-          "$ref": "#/$defs/CacheTree",
-          "description": "`off` disables recording and `shadow` records without using the tree to decide results.\n`on` is reserved for tree-based reuse.",
-          "default": "off"
         }
       },
-      "description": "`[cache]`: question-tree recording and retention in the fastgate home. Sizes are in bytes."
-    },
-    "CacheTree": {
-      "type": "string",
-      "enum": [
-        "off",
-        "shadow",
-        "on"
-      ],
-      "description": "The native question-tree mode."
-    },
-    "Pregate": {
-      "additionalProperties": false,
-      "description": "The local service's idle pre-gating settings.",
-      "properties": {
-        "checkouts": {
-          "default": [],
-          "description": "The absolute paths of the checkouts the service may watch.",
-          "items": {
-            "pattern": "^/[^\\x00]*$",
-            "type": "string"
-          },
-          "type": "array"
-        },
-        "enabled": {
-          "default": false,
-          "description": "Allow the service to run speculative checks when the queue is idle.",
-          "type": "boolean"
-        }
-      },
-      "type": "object"
+      "description": "`[cache]`: retention in the fastgate home. Sizes are in bytes."
     },
     "LogSection": {
       "type": "object",

@@ -1,8 +1,7 @@
 //! Schedule independent file launches within the existing target width and memory grant.
 
 use super::{Batch, Request, target};
-use crate::case::{CaseResult, Reported};
-use crate::command::per_file::{Completed, Launch, scratch_key};
+use crate::command::per_file::{Completed, Launch};
 use crate::contract::{CasePriority, Listing};
 use crate::driver::{CaseEvent, Event};
 use crate::folder::Folder;
@@ -61,7 +60,6 @@ impl<'a, 'r> Group<'a, 'r> {
     pub(super) fn collect(
         &self,
         selection: &Listing,
-        credited: &[String],
         log: &Path,
         progress: &mut dyn FnMut(Event<'_>),
     ) -> Batch {
@@ -69,18 +67,12 @@ impl<'a, 'r> Group<'a, 'r> {
             return Batch::default();
         };
         let mut batch = Batch::default();
-        for file in credited {
-            let mut row = CaseResult::new(crate::CaseId(file.clone()), Reported::Passed, None);
-            row.retries = Some(0);
-            row.reused = true;
-            batch.rows.push(row);
-        }
         let history = self
             .req
             .priorities
             .get(self.t.name)
             .map_or(&[][..], |priorities| priorities.bundled.as_slice());
-        let mut jobs = schedule(files, credited, history).into_iter();
+        let mut jobs = schedule(files, history).into_iter();
         if self.slice.is_some() {
             self.parallel(&mut jobs, &mut batch, log, progress);
         } else {
@@ -201,36 +193,15 @@ impl<'a, 'r> Group<'a, 'r> {
             .map(|slice| slice.case(index, self.deadline))
             .transpose()
             .map_err(bad)?;
-        let watched = crate::session::observation::file(self.req, self.t, file)?;
-        let env = watched
-            .as_ref()
-            .and_then(|value| value.environment.clone())
-            .unwrap_or_else(|| self.t.ordinary_environment(self.req));
+        let env = self.t.ordinary_environment(self.req);
         let cwd = self.t.run.cwd.as_deref().unwrap_or(self.req.root);
-        let mut launcher = self
+        let launcher = self
             .log
             .launch(cwd, &self.t.run.wrap, &env, &folder, slice)
             .with_redactor(self.redactor.clone())
             .with_work_check(self.t.share.work_check())
             .with_unit_evidence(self.t.share.hold_unit())
             .with_lease_slice(self.req.queue_job.then(|| self.t.share.slice()).flatten());
-        if let Some(watched) = watched {
-            launcher = launcher.with_recorder(
-                watched.recorder,
-                watched.environment.is_some(),
-                watched.narrow,
-            );
-        }
-        if let Some(home) = self
-            .req
-            .observation
-            .and_then(|plan| plan.stable_temp_home.as_deref())
-        {
-            launcher =
-                launcher.with_stable_temp(home, self.req.root, &scratch_key(self.t.name, file));
-        }
-        let launcher =
-            crate::session::staging::constrain_in(launcher, self.req, self.t.run, &folder)?;
         Ok(Launch {
             root: self.req.root,
             settings: self.settings,
@@ -254,11 +225,7 @@ fn panicked() -> Completed {
 
 // Start longer files first so they can overlap the short files. Stable sorting keeps
 // inventory order for equal or unknown estimates and preserves each scratch index.
-fn schedule<'f>(
-    files: &'f [crate::CaseId],
-    credited: &[String],
-    history: &[CasePriority],
-) -> Vec<(usize, &'f str)> {
+fn schedule<'f>(files: &'f [crate::CaseId], history: &[CasePriority]) -> Vec<(usize, &'f str)> {
     let durations: BTreeMap<_, _> = history
         .iter()
         .filter_map(|entry| entry.p95.map(|p95| (entry.case.0.as_str(), p95)))
@@ -266,7 +233,6 @@ fn schedule<'f>(
     let mut jobs: Vec<_> = files
         .iter()
         .enumerate()
-        .filter(|(_, id)| credited.binary_search(&id.0).is_err())
         .map(|(index, id)| (index, id.0.as_str()))
         .collect();
     jobs.sort_by_cached_key(|&(_, file)| Reverse(durations.get(file).copied()));
@@ -286,8 +252,8 @@ mod tests {
             p95: Some(Duration::from_secs(2)),
         }];
         assert_eq!(
-            schedule(&files, &["b".into()], &history),
-            [(3, "slow"), (0, "a"), (2, "c")],
+            schedule(&files, &history),
+            [(3, "slow"), (0, "a"), (1, "b"), (2, "c")],
         );
     }
 }

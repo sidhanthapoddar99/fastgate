@@ -1,18 +1,19 @@
-//! Passes from ordinary guarded execution. A recipe selects one prior observation set.
+//! Pass records with their declared input fingerprints.
 
+#[cfg(target_os = "linux")]
+use crate::engine::{engine_digest, engine_digest_read_only};
+use crate::input::InputStamp;
 use crate::maintenance::{
     ORDINARY, record_disable_locked, reset_generation, target_marker, with_ordinary, write_ordinary,
 };
-use crate::{Unkeyable, engine_digest, engine_digest_read_only, key::feed};
+use crate::{Unkeyable, key::feed};
 use fastgate_home::{Area, CacheShare, Home, ProjectId, atomic, entry_dir, regular};
-use fastgate_observe::ordinary::InputStamp;
 use rustix::fs::FlockOperation;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use sha2::{Digest, Sha256};
 use std::{
     ffi::{OsStr, OsString},
-    fs::File,
-    io::{self, Read},
+    io,
     path::{Path, PathBuf},
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
@@ -21,13 +22,21 @@ mod lookup;
 mod native;
 mod recipe;
 mod stat_memo;
-mod trace_history;
 
 pub use lookup::{BoundLookup, Lookup};
 use lookup::{Refusal, enabled_generation};
 pub use native::{NativeEvidence, NativePass, ResetToken};
-pub(crate) use trace_history::legacy_trace_lock;
-pub use trace_history::{TraceDecision, TraceHistory, TraceObservation};
+
+#[cfg(not(target_os = "linux"))]
+fn engine_digest(_: &Home) -> io::Result<[u8; 32]> {
+    Err(io::Error::new(
+        io::ErrorKind::Unsupported,
+        "the running executable cannot be pinned on this platform",
+    ))
+}
+
+#[cfg(not(target_os = "linux"))]
+use engine_digest as engine_digest_read_only;
 
 const MAX_ENTRY: usize = 16 << 20;
 const MAX_AGE: Duration = Duration::from_secs(30 * 24 * 60 * 60);
@@ -125,7 +134,7 @@ impl SampleRate {
     }
 
     fn choose(self) -> bool {
-        self.sample().unwrap_or(false)
+        self.sample().unwrap_or(true)
     }
 
     /// Draw an independent sample, or report failure to obtain random bytes.
@@ -136,7 +145,7 @@ impl SampleRate {
             rate => {
                 // u64 avoids meaningful modulo bias at the precision of this setting.
                 let mut seed = [0; 8];
-                File::open("/dev/urandom")?.read_exact(&mut seed)?;
+                getrandom::fill(&mut seed).map_err(io::Error::other)?;
                 Ok(u64::from_ne_bytes(seed) % 10_000 < u64::from(rate))
             }
         }
@@ -220,6 +229,11 @@ impl Results {
         environment: impl IntoIterator<Item = (OsString, OsString)>,
     ) -> String {
         let mut hash = Sha256::new();
+        feed(
+            &mut hash,
+            b"platform target",
+            env!("FASTGATE_CACHE_TARGET").as_bytes(),
+        );
         feed(&mut hash, b"engine", &self.engine);
         feed(&mut hash, b"project path", project_path.as_bytes());
         feed(&mut hash, b"target", target.as_bytes());
@@ -243,23 +257,6 @@ impl Results {
     #[cfg(test)]
     fn now(&self) -> SystemTime {
         (self.clock)()
-    }
-
-    pub fn trace_incomplete(&self, selector: &str) -> bool {
-        matches!(regular::open(&self.trace_gap(selector)), Ok(Some(_)))
-    }
-
-    pub fn remember_trace_gap(&self, selector: &str) -> Result<(), Unkeyable> {
-        write_ordinary(&self.trace_gap(selector), b"the trace was incomplete\n")
-            .map_err(unavailable)?;
-        Ok(())
-    }
-
-    fn trace_gap(&self, selector: &str) -> PathBuf {
-        self.folder.join(format!(
-            "trace-gap-{}",
-            hex(&Sha256::digest(selector.as_bytes()))
-        ))
     }
 
     fn receipt(&self, selector: &str) -> Option<Receipt> {
@@ -337,7 +334,7 @@ impl Results {
     ) -> Result<(), Unkeyable> {
         attempt.check_store(self)?;
         if inputs.is_empty() {
-            return Err(Unkeyable("the trace contained no inputs".into()));
+            return Err(Unkeyable("the declared input set was empty".into()));
         }
         let physical = root.canonicalize().map_err(unavailable)?;
         let relative = |inputs: Vec<InputStamp>| -> Vec<InputStamp> {
@@ -357,7 +354,7 @@ impl Results {
             .iter()
             .any(|stamp| {
                 let (path, kind) = stamp.key();
-                kind == fastgate_observe::InputKind::FileBytes && path.is_absolute()
+                kind == crate::input::InputKind::FileBytes && path.is_absolute()
             })
             .then(|| checkout_id(&physical));
         with_ordinary(&self.entry(selector), FlockOperation::LockShared, |path| {

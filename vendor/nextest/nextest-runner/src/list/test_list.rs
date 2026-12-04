@@ -554,55 +554,6 @@ impl<'g> TestList<'g> {
         })
     }
 
-    /// Restores a just-recorded discovery for execution using the same Cargo build metadata.
-    pub fn from_prepared(
-        graph: &'g PackageGraph,
-        summary: &TestListSummary,
-        mode: NextestRunMode,
-        artifacts: impl IntoIterator<Item = RustTestArtifact<'g>>,
-        rust_build_meta: RustBuildMeta<TestListState>,
-        env: EnvironmentMap,
-    ) -> Result<Self, String> {
-        let mut prepared =
-            Self::from_summary(graph, summary, mode).map_err(|why| why.to_string())?;
-        let mut originals = BTreeMap::new();
-        for artifact in artifacts {
-            if originals
-                .insert(artifact.binary_id.clone(), artifact)
-                .is_some()
-            {
-                return Err("duplicate executable in Cargo metadata".into());
-            }
-        }
-        let mut suites = IdOrdMap::new();
-        for suite in prepared.rust_suites.iter() {
-            let artifact = originals.remove(&suite.binary_id).ok_or_else(|| {
-                format!("discovery named an unknown executable: {}", suite.binary_id)
-            })?;
-            if artifact.binary_path != suite.binary_path
-                || artifact.package.id() != suite.package.id()
-                || artifact.binary_name != suite.binary_name
-                || artifact.kind != suite.kind
-                || artifact.cwd != suite.cwd
-                || artifact.build_platform != suite.build_platform
-            {
-                return Err(format!("discovery changed executable {}", suite.binary_id));
-            }
-            let mut suite = suite.clone();
-            suite.non_test_binaries = artifact.non_test_binaries;
-            let _ = suites.insert_unique(suite);
-        }
-        if !originals.is_empty() || prepared.test_count != summary.test_count {
-            return Err("discovery omitted part of the Cargo inventory".into());
-        }
-        prepared.updated_dylib_path =
-            Self::create_dylib_path(&rust_build_meta).map_err(|why| why.to_string())?;
-        prepared.rust_suites = suites;
-        prepared.env = env;
-        prepared.rust_build_meta = rust_build_meta;
-        Ok(prepared)
-    }
-
     /// Returns the total number of tests across all binaries.
     pub fn test_count(&self) -> usize {
         self.test_count
@@ -2033,52 +1984,6 @@ pub(crate) struct CaseLaunch {
 }
 
 impl TestInstance<'_> {
-    /// The bundled runner's named test command with one attempt and no stress.
-    /// Slot and thread values are representative; compare their runner provenance.
-    pub fn preview_named_command(
-        &self,
-        context: &TestExecuteContext<'_>,
-        list: &TestList<'_>,
-        profile: &EvaluatableProfile<'_>,
-    ) -> Option<Command> {
-        if list.mode() != NextestRunMode::Test
-            || !self.test_info.filter_match.is_match()
-            || context.profile_name != profile.name()
-            || context.double_spawn.spawn_context().is_some()
-            || !profile.setup_scripts(list).is_empty()
-            || context
-                .target_runner
-                .for_build_platform(self.suite_info.build_platform)
-                .is_some()
-        {
-            return None;
-        }
-        // The archive compatibility path can read an old build script's raw output.
-        if list.rust_build_meta.build_script_info.is_none()
-            && list
-                .rust_build_meta
-                .build_script_out_dirs
-                .contains_key(self.suite_info.package.id().repr())
-        {
-            return None;
-        }
-        let settings = profile.settings_for(list.mode(), &self.to_test_query());
-        if settings.run_wrapper().is_some() {
-            return None;
-        }
-        let launch = CaseLaunch {
-            retry: RetryData {
-                attempt: 1,
-                total_attempts: 1,
-            },
-            stress: None,
-            global_slot: 0,
-            group_slot: settings.test_group().custom_name().map(|_| 0),
-            threads: 1,
-        };
-        Some(self.make_run_command(context, list, &settings, &Interceptor::None, launch))
-    }
-
     pub(crate) fn make_run_command(
         &self,
         context: &TestExecuteContext<'_>,

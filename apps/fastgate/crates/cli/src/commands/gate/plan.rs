@@ -11,6 +11,7 @@ use fastgate_config::Loaded;
 use fastgate_git::{Changed, Inventory, Repo};
 use fastgate_lint::inputs::snapshot::Snapshot;
 use fastgate_select::Rung;
+use sha2::{Digest, Sha256};
 
 #[cfg(test)]
 mod tests;
@@ -23,8 +24,6 @@ pub(super) enum Mode<'a> {
 }
 
 impl<'a> Mode<'a> {
-    /// `--delta-git REF` selects exactly as `--delta REF`; only its reuse differs, and the reuse
-    /// switch decides that.
     pub(super) fn from(args: &'a ArgMatches) -> Self {
         if let Some(names) = args.get_many::<String>("test-target") {
             Self::Test(names.cloned().collect())
@@ -100,16 +99,9 @@ impl Selection {
     }
 }
 
-pub(super) fn cache_policy(args: &ArgMatches, mut loaded: Loaded) -> Loaded {
-    if args.get_flag("tree-cache") {
-        loaded.enable_tree_cache_for_invocation();
-    }
-    loaded
-}
-
 impl Inputs {
     pub(super) fn load(args: &ArgMatches, mode: &Mode<'_>) -> Result<Self, Failure> {
-        let loaded = cache_policy(args, crate::selection::load(args)?);
+        let loaded = crate::selection::load(args)?;
         let repo = Repo::open(&loaded.root)?;
         Self::select(loaded, repo, mode)
     }
@@ -209,13 +201,6 @@ impl Inputs {
         }
     }
 
-    pub(super) fn tracked(&self) -> &[String] {
-        match &self.scope {
-            Scope::Changed(_, inventory) => &inventory.tracked,
-            Scope::All { tracked } => tracked,
-        }
-    }
-
     /// The digest a lane worker must reproduce before it runs its lane: the checkout, its HEAD and
     /// index, the selection and the bytes of every changed and config file.
     pub(super) fn binding(&self, tests: Option<&Picked>) -> Result<String, Failure> {
@@ -229,12 +214,12 @@ impl Inputs {
             Scope::All { .. } => all_changes.as_ref(),
         };
         let snapshot = self.snapshot(changed)?;
-        let index = super::super::audit::digest(&self.repo.index_entries()?);
+        let index = Sha256::digest(self.repo.index_entries()?);
         let bytes = serde_json::to_vec(&(
             &self.loaded.root,
             &self.loaded.project,
             head,
-            index,
+            &index[..],
             self.base(),
             changed.map(|changed| ChangedPaths {
                 inside: &changed.paths,
@@ -246,7 +231,10 @@ impl Inputs {
             tests.map(|picked| &picked.targets),
         ))
         .map_err(|error| super::supervisor::fault(error.to_string()))?;
-        Ok(super::super::audit::digest(&bytes))
+        Ok(Sha256::digest(bytes)
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect())
     }
 
     fn snapshot(&self, changed: Option<&Changed>) -> Result<Snapshot, Failure> {

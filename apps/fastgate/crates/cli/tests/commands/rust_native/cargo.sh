@@ -13,7 +13,6 @@ package_metadata() {
 emit_artifact() {
   artifact_package=$1 artifact_kind=$2 artifact_source=$3 artifact_output=$4 artifact_sidecar=$5
   shift 5
-  # Every listed input must also be visible as a real read in the command trace.
   for input do
     cat -- "$input" >/dev/null
   done

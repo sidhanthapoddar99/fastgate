@@ -1,9 +1,7 @@
 //! The public changed-only check through Git, the queue and the native report parser.
 
 mod fifo;
-mod shadow;
 mod sizing;
-mod tree;
 
 use crate::common;
 use crate::common::{Sample, code, git};

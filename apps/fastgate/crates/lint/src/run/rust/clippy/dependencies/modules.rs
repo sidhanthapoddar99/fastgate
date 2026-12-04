@@ -84,7 +84,7 @@ struct Walk<'a> {
 impl Walk<'_> {
     /// Reads a module file by the path rustc used, then credits it and queues its children.
     fn file(&mut self, parser: &mut Parser, file: &Path, scope: &Scope) {
-        if !self.loaded.contains(&lexical(file)) || fastgate_observe::forbidden(file) {
+        if !self.loaded.contains(&lexical(file)) || fastgate_process::forbidden(file) {
             return;
         }
         let Ok(Some(text)) = fastgate_home::regular::read(file, MAX_SOURCE) else {
@@ -110,7 +110,7 @@ impl Walk<'_> {
         let real = file.canonicalize().ok()?;
         let same = named.canonicalize().ok()? == real
             && real.starts_with(&self.real_root)
-            && !fastgate_observe::forbidden(&real);
+            && !fastgate_process::forbidden(&real);
         (same && local.extension()? == "rs").then(|| local.to_owned())
     }
 

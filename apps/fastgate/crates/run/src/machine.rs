@@ -42,7 +42,6 @@ pub type HoldUnit =
 #[derive(Clone, Copy)]
 pub enum ScopeMemory {
     KillOnOom,
-    SeparateRecorder,
 }
 
 /// A held share. The run drops it only after its process trees retire.

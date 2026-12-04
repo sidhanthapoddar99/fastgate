@@ -1,10 +1,4 @@
-//! A `--git` branch or commit: the committed tree, answered from stored passes alone. fastgate
-//! creates no checkout for it and never touches the caller's.
-//!
-//! This version keeps no pass a gate can read without a checkout, so every rung has no stored answer
-//! and the gate exits 3. Exit 1 is never given from the store alone, because no check ran. A
-//! selection that needs real files, `--changed` (the default), `--no-cache` or `--delta-git`, is a
-//! usage error.
+//! Explain why a named branch or commit needs an existing checkout to run its gate.
 
 use crate::commands::load_args;
 use crate::frame::spec::Failure;
@@ -14,7 +8,7 @@ use fastgate_diag::{Diagnostic, codes::git as code};
 use fastgate_git::{Target, Worktree};
 use std::path::Path;
 
-/// Why every rung of a store-only gate could not run, and the gate's diagnostic.
+/// Why the gate could not run in the requested location.
 pub(in crate::commands::gate) struct Unanswered {
     pub(in crate::commands::gate) why: String,
     pub(in crate::commands::gate) diagnostic: Diagnostic,
@@ -32,11 +26,11 @@ impl Unanswered {
             let cause = format!("`--git {name}` names {what}, which has no files for {flag}");
             return Err(Diagnostic::error(&code::NEEDS_A_WORKTREE, cause).into());
         }
-        let cause = format!("`--git {name}` names {what}, and no unit has a stored answer for it");
+        let cause = format!("`--git {name}` names {what}, which has no checked-out files");
         let diagnostic = Diagnostic::error(&code::NO_STORED_ANSWER, cause)
-            .note("answers without a checkout are not built yet, so no unit could be answered");
+            .note("use a worktree path to run these checks");
         Ok(Self {
-            why: format!("no stored answer for {what}"),
+            why: format!("no checked-out files for {what}"),
             diagnostic: next(diagnostic, args, target, from),
         })
     }

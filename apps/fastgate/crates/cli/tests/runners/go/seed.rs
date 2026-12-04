@@ -1,6 +1,5 @@
 //! Reuse standard-library build artifacts without sharing a cache between tests of cache placement.
 
-use fastgate_tree::Digest;
 use std::{
     fs::{self, File},
     path::{Path, PathBuf},
@@ -43,7 +42,7 @@ fn stdlib_seed(runtime: &Path) -> PathBuf {
         .expect("identify the Go fixture toolchain");
     assert!(tool.status.success(), "{}", crate::common::stderr(&tool));
     let recipe = include_bytes!("seed.rs").as_slice();
-    let key = Digest::of(&[recipe, &tool.stdout].concat());
+    let key = crate::common::digest(&[recipe, &tool.stdout].concat());
     let root = Path::new(env!("CARGO_TARGET_TMPDIR"));
     let seed = root.join(format!("go-stdlib-{key}"));
     if !seed.is_dir() {

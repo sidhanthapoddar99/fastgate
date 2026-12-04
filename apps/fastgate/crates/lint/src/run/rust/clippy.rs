@@ -9,7 +9,6 @@ use crate::parse;
 use crate::result::{Evidence, Invocation, InvocationExit, UnitResult};
 use crate::{Tool, Unit};
 use fastgate_home::{Area, CacheShare, Home, ProjectId};
-use fastgate_observe::ColdCargoMount;
 use sha2::{Digest, Sha256};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -41,18 +40,11 @@ pub(in super::super) fn run(
             words.push(format!("--package={}", packages[0].name));
         }
     }
-    let (target_dir, cold_mount) = build_dir(unit, ctx)?;
+    let target_dir = build_dir(unit, ctx)?;
     let mut environment = argv.env;
     environment.push(("CARGO_TARGET_DIR".into(), target_dir.clone()));
     environment.push(("CARGO_BUILD_BUILD_DIR".into(), target_dir.clone()));
-    let out = invoke::cargo_check(
-        unit,
-        ctx,
-        &words,
-        &environment,
-        &workspace.workspace_root,
-        cold_mount.as_ref(),
-    )?;
+    let out = invoke::call(unit, ctx, &words, &environment)?;
     let mut report = parse::clippy_report(
         &out.stdout,
         Place {
@@ -93,17 +85,7 @@ pub(in super::super) fn run(
         &report.artifacts,
     )
     .map_err(|why| invoke::unreadable(unit, &why))?;
-    let clean = report.findings.is_empty();
-    let evidence = record(unit, ctx, watch, result, inputs, report.findings)?;
-    if clean && let Some(recording) = ctx.control.recording {
-        recording.cargo(
-            &unit.name,
-            &out.stdout,
-            &workspace.workspace_root,
-            Path::new(&target_dir),
-        );
-    }
-    Ok(evidence)
+    record(unit, ctx, watch, result, inputs, report.findings)
 }
 
 fn failed_build(
@@ -145,7 +127,7 @@ fn deny_warnings(findings: &mut Vec<Finding>) {
     }
 }
 
-fn build_dir(unit: &Unit, ctx: &Ctx<'_>) -> invoke::Result<(String, Option<ColdCargoMount>)> {
+fn build_dir(unit: &Unit, ctx: &Ctx<'_>) -> invoke::Result<String> {
     // Cargo is allowed to write its artifacts. The checkout scan must see only inputs.
     let home = Home::open(&fastgate_home::locate()?)?;
     let id = ctx
@@ -154,35 +136,7 @@ fn build_dir(unit: &Unit, ctx: &Ctx<'_>) -> invoke::Result<(String, Option<ColdC
         .ok_or_else(|| invoke::unreadable(unit, "has no project ID for its build directory"))?;
     let (_, _written) = home.cache_dir(CacheShare::Lint, id)?;
     let dir = target_dir(&home, id, &unit.cwd(ctx.root));
-    let cold =
-        if ctx.control.recording.is_some() && unit.launcher.is_empty() && unit.executable.is_none()
-        {
-            ColdCargoMount::create(&dir, "debug").ok()
-        } else {
-            None
-        };
     let _ = fastgate_home::entry_dir(&dir)?;
-    if let Some((witness, run)) = cold.as_ref().zip(
-        ctx.control
-            .recording
-            .and_then(|recording| recording.cargo_creation_run()),
-    ) {
-        let created = witness.creation_identity();
-        let _ = home.record_cargo_root_creation(
-            id,
-            &dir,
-            fastgate_home::CargoRootIdentity {
-                mount: created.mount,
-                device: created.device,
-                inode: created.inode,
-                born: created.born,
-                uid: created.uid,
-                gid: created.gid,
-                mode: created.mode,
-            },
-            run,
-        );
-    }
     let dir = dir
         .canonicalize()
         .map_err(|_| invoke::unreadable(unit, "could not resolve its Cargo build directory"))?;
@@ -193,7 +147,7 @@ fn build_dir(unit: &Unit, ctx: &Ctx<'_>) -> invoke::Result<(String, Option<ColdC
         ));
     }
     dir.to_str()
-        .map(|path| (path.to_owned(), cold))
+        .map(str::to_owned)
         .ok_or_else(|| invoke::unreadable(unit, "its Cargo build directory must be UTF-8"))
 }
 

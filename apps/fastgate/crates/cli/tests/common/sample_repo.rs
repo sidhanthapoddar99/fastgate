@@ -1,7 +1,6 @@
 //! Build the standard two-commit sample once. Each case gets a writable byte copy of the
 //! repository, index and worktree with independent inodes.
 
-use fastgate_tree::Digest;
 use std::{fs, io, path::Path, path::PathBuf, sync::OnceLock};
 
 pub(super) const CONFIG: &str = "[target.t]\nrunner = \"command\"\ncommand = [\"true\"]\n";
@@ -22,7 +21,7 @@ fn template(base: &Path) -> PathBuf {
         include_bytes!("sample_repo.rs").as_slice(),
         include_bytes!("mod.rs").as_slice(),
     ];
-    let key = Digest::of(&inputs.concat());
+    let key = crate::common::digest(&inputs.concat());
     let published = base.join(format!("sample-repo-{key}"));
     if !published.is_dir() {
         publish(base, &published);

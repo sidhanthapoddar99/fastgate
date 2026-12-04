@@ -10,9 +10,8 @@ test and check under one suite-lane grant. The default checks uncommitted change
 Pass `--delta <ref>` to
 check changes since a Git merge base, or `--all` for all default and affected
 targets. A failed rung stops the ladder. A rung that could not run leaves the
-ladder incomplete and allows later checks to run. Use `--no-cache` (alias
-`--rerun`) to bypass lint, typecheck and test verdict reuse, or `--json` for
-the result of each rung.
+ladder incomplete and allows later checks to run. Selected checks run fresh.
+Use `--json` for the result of each rung.
 
 Changed and delta gates require verified lint and typecheck coverage for
 changed source that still exists. The rung exits 3 and names any uncovered file.
@@ -27,8 +26,7 @@ changed source that still exists. The rung exits 3 and names any uncovered file.
 
 ## Features
 
-- Several targets can share a preparation step. Parallel jobs can share
-  declared prepare outputs after `fastgate audit --prepare` verifies the producer.
+- Several targets can share a preparation step.
 - Command targets can request a CPU width with `threads`. The grant sets
   the tool defaults.
 - Runs report a verdict and the next action when available.
@@ -115,8 +113,7 @@ run shares a wider lease. The queue supplies the same width to
 sets a value explicitly. Targets and prepare steps reserve environment names
 beginning with `FASTGATE_LEASE` for the queue. A nested run refuses a command
 that needs more CPUs than its enclosing lease holds. The command can size its own workers
-with `bun test --isolate --parallel="$FASTGATE_LEASE_THREADS"`. With a
-strict target environment, list the variable in `audit.environment`.
+with `bun test --isolate --parallel="$FASTGATE_LEASE_THREADS"`.
 A command with its own job starts with the standard cold memory request. Recent
 passing runs at the same width and tool-width settings can raise that request
 within the existing admission caps. Shared serial and enclosing leases keep
@@ -124,30 +121,15 @@ their own memory budgets.
 
 ### Cache and run retention
 
-When fastgate manages Cargo's placement, Rust results reuse keeps the build
-directory under the checkout's ignored `target/`. Inspect its disk use with
-`fastgate status --machine --disk`. The locked Cargo sweep includes its idle
-incremental state. Run `fastgate builds sweep --worktrees` for a preview, and
-add `--apply` to remove the identified state.
+Inspect build disk use with `fastgate status --machine --disk`. Run
+`fastgate builds sweep --worktrees` to preview idle Cargo incremental cleanup.
+Add `--apply` to remove the identified state.
 
-`fastgate cache status` lists pass bytes in `results/` and `tree/` against their
-shared 512 MiB project cap. It also lists trace and run bytes and gives the reason
-and time of each target or warm tool disable. Add `--json` for a structured
-report. After investigating a mismatch, run
-`fastgate cache enable NAME` from the project, or pass `--project ID`.
-Use `target:NAME`, `tool:NAME` or the exact selector from status when needed.
-Enabling a target in an existing tree store also gives its recipes new cache keys.
-An older target marker may show only its hash.
+`fastgate cache status` reports retained ordinary results, history and run
+artifacts. `fastgate cache prune` previews retention and `--apply` performs
+it. Pruning skips active runs and keeps refusal records.
 
-`fastgate cache prune` previews retention. Add `--apply` to merge tree segments,
-retire stale seals and remove expired artifacts. By default it covers every
-project in the home. A foreground gate with reuse enabled gives maintenance a
-75 ms budget for its project after running fresh work, at most once an hour.
-Run `cache prune --apply` for a full sweep. Pruning keeps refusal and disable
-markers and skips active run folders.
-The prune report shows how many bytes remain above the shared pass cap after retention.
-
-Set the run, results and trace retention limits in `fastgate.toml` in the
+Set the retention limits in `fastgate.toml` in the
 fastgate home. These are the defaults.
 
 ```toml
@@ -162,30 +144,11 @@ A zero-byte cap drops the entries in that category. Run retention covers
 the run folders and logs kept in the home. Logs placed at a custom path
 follow that path's own retention.
 
-### Command result cache configuration
+### Retry-aware JUnit reports
 
-Result reuse is on by default for a target with `cache-inputs = "declared"`;
-`fastgate run --no-cache` turns it off. A target without declared inputs is
-traced, and so reused, only with `--cache` or
-`project.deterministic-apart-from-traced-inputs = true`, because a program that
-uses ptrace, such as a leak checker, fails or hangs under the trace. A single
-command target with a statically linked x86-64 Linux executable in the checkout
-can also run with a strict environment. Enable it with
-`project.deterministic-apart-from-traced-inputs = true` and a positive
-`project.result-cache-clock-ttl`. Set `strict = true` and an explicit
-`environment` list under `[target.<name>.audit]`. The command then receives
-its `[target.<name>.env]` values plus only the named inherited variables.
-The same environment applies when running with `--no-cache`, when a saved
-pass cannot be reused, and during sealed recording. Generated values such
-as `FASTGATE_RUN_DIR` are supplied only when named. A command that requests
-a per-run value cannot reuse a saved pass.
-
-#### Retry-aware JUnit reports
-
-For a command target with `junit = true`, every passing case must report
-zero retries before fastgate can reuse the target's result. A report that
-omits retry counts still supplies the run verdict and the target runs again
-next time. A case that passes after a retry fails the run as flaky.
+For a command target with `junit = true`, fastgate fails the run as flaky
+if a case passes after a retry. A report that omits retry counts can still
+supply a verdict for the current run.
 
 Use a reporter that writes a `fastgate.retries` property on each testcase.
 Its value is the number of retries that ran, including zero for a
@@ -198,7 +161,7 @@ flaky and reports that the count is unknown.
   where Python can import it. Pass `-p fastgate_pytest_retries --junitxml={junit}`
   to `python -m pytest` in the target's command. The adapter supports
   pytest-rerunfailures 16.7. If another plugin or conftest controls retries,
-  the report omits retry counts and fastgate runs the target again.
+  the report omits retry counts.
 - For Vitest 5.1, copy [vitest-retries.mjs](apps/fastgate/reporters/vitest-retries.mjs)
   into the project. Pass `--reporter=./vitest-retries.mjs` to `vitest run`.
   It writes only when `FASTGATE_JUNIT` supplies a path.
@@ -214,83 +177,8 @@ Vitest 5.1.2 npm install with its lockfile and put Node on PATH.
 ```sh
 cd apps/fastgate
 ../../scripts/common/memory-scope.sh -- cargo test --locked \
-  -p fastgate --test integration results_cache::retries::native -- --ignored
+  -p fastgate --test integration runners::retry_reporters -- --ignored
 ```
-
-### Declared test inputs
-
-For targets with `cache-inputs = "declared"`, fastgate uses Git's ignore rules
-when walking `reads` and owner globs. Tracked files and literal inputs still
-count. List ignored fixture paths or globs in `[cache] include-ignored` to bring
-them back for the project. A target's `include-ignored` adds to that list.
-Use `git-ignore = false` under `[cache]` or on a target to turn off Git-wide
-pruning. The older `cache.default-excludes` list applies only with Git-wide
-pruning off. `cache.exclude` adds your own ignored directory names to skip.
-The inventory combines the inputs of covered targets using each target's own
-settings. If an ignored working directory cannot be verified, fastgate runs
-the test without reusing a pass.
-
-`fastgate check` lists skipped files and directory boundaries that reach a
-declared glob, including directories with only a partial include. Managed
-dependency stores use their lockfiles and verified
-links. A link to a workspace package adds that package's files under the
-same Git-ignore policy. `fastgate check` also lists skipped paths there.
-An unignored private entry in a linked workspace or a walk into a nested Git
-repository makes the proof incomplete. The cache records the raw text of a
-dependency link. A dangling link can count as an input when its whole chain
-stays in the store and the directories consulted for its missing destination
-stay stable during the run.
-Traced results record what a test actually read.
-
-### Typecheck results
-
-Set `cache-inputs = "declared"` on a native typecheck unit once
-its selection accounts for all of its checkout inputs. Use `reads` and `follows`
-to include shared source, config and lockfiles. Keep installed tools and
-dependencies in sync with those files. If the unit reads generated or external
-inputs that its rules and environment cannot identify, leave caching off.
-
-Passing units with zero findings can be reused in worktrees of the same project.
-For separate clones, set the same explicit `[project] id`. The command rechecks
-input content and the installed tool version. The JSON `cache` array explains
-the reuse decision. A sample runs the checker again and disables that unit's cache if its
-verdict disagrees. Use `--no-cache` to run every selected unit fresh.
-
-Lint and formatter units always run fresh.
-
-Units run one at a time. Fastgate dispatches units with recorded timing history
-in descending p95 order. Units without history keep their places in the
-selection order.
-
-### Warm tools
-
-`fastgate run --verify-warm-tools TARGET` compares a direct Gradle command or a
-single-file `python -I -m pytest` command with a warm execution.
-`fastgate typecheck --json --verify-warm-tools TARGET` compares one whole mypy
-unit with dmypy from the same Python installation.
-Pytest preloads itself. A target can also set `FASTGATE_PYTEST_PRELOAD` to a
-space-separated list of installed modules it uses.
-
-Comparison mode runs the ordinary check first and uses its verdict. The queue
-funds a separate systemd scope for each active tool and project. Idle scopes
-expire after 45 seconds and appear as `warm-gradle`, `warm-pytest` or
-`warm-dmypy` in machine status and the live view.
-
-Use `--use-warm-tools` in place of `--verify-warm-tools` to let a passing
-warm check supply the verdict. The target needs `cache-inputs = "declared"`
-with complete input selection rules. After three cold and warm passes on the
-same input evidence in one live scope, later runs can take the warm pass.
-Warm passes apply to whole commands without a case budget and to eligible
-mypy units outside an enclosing queue lease. For mypy, fastgate also verifies
-the native input receipt from the cold check and declines units with plugins
-it cannot track.
-
-One percent of qualified runs repeat the cold check and use its verdict.
-`FASTGATE_CACHE_SAMPLE_BPS` can raise that rate, including to `10000` to
-sample every run. Scope expiry, changed inputs, failed warm checks and missing
-evidence use the cold path. A completed disagreement disables the warm tool
-for that project. The JSON `warm_tool` field reports comparison counts and
-warm verdicts. Warm verdicts are excluded from the ordinary results cache.
 
 ## Lock files
 

@@ -48,7 +48,7 @@ Use the exit code for the verdict. Use `--json` when the script must say more, a
 
 ## In CI
 
-- A CI container usually has no user systemd manager, so the memory guard cannot start and every run exits 3 with FG6031. Set `FASTGATE_GUARD=off` there; fastgate then runs children with no guard and says so. Results are not reused with the guard off (`04_cache.md` § When reuse is on).
+- A CI container usually has no user systemd manager, so the memory guard cannot start and every run exits 3 with FG6031. Set `FASTGATE_GUARD=off` there; fastgate then runs children with no guard and says so.
 - `FASTGATE_HOME` must be an absolute path when you set it.
 - A fresh CI machine has an empty home, so nothing is reused and every selected target runs.
 - `--headless` prints nothing and leaves the verdict to the exit code; the log is still written.

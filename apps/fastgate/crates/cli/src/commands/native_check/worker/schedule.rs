@@ -1,26 +1,22 @@
 //! Dispatch one checker at a time while keeping the report in selection order.
 
-use super::super::fifo::FifoProof;
 use fastgate_diag::Diagnostic;
 use fastgate_home::{Home, ProjectId, Store};
 use fastgate_lint::{Job, UnitResult};
 use std::cmp::Reverse;
-use std::collections::BTreeSet;
 use std::time::Duration;
 
 pub(in super::super) struct Scheduled {
     pub results: Vec<UnitResult>,
     pub skipped: Vec<String>,
     pub warnings: Vec<Diagnostic>,
-    pub fifo: FifoProof,
     pub fresh_work: bool,
-    pub fresh: BTreeSet<String>,
 }
 
 pub(in super::super) fn run(
     jobs: &[Job<'_>],
     timings_home: Option<(&Home, &ProjectId)>,
-    mut check: impl FnMut(&Job<'_>) -> (Option<UnitResult>, bool, FifoProof),
+    mut check: impl FnMut(&Job<'_>) -> Option<UnitResult>,
 ) -> Scheduled {
     let mut warnings = Vec::new();
     let history = timings_home
@@ -36,21 +32,17 @@ pub(in super::super) fn run(
         .unwrap_or_else(|| vec![None; jobs.len()]);
     let mut outcomes = vec![None; jobs.len()];
     let mut timings = Vec::new();
-    let mut fifo = FifoProof::Clear;
-    let mut fresh_units = BTreeSet::new();
     for index in order(&history) {
         let job = &jobs[index];
-        let (result, fresh, proof) = check(job);
-        fifo = fifo.and(proof);
-        if fresh
-            && let Some(unit) = &result
+        let result = check(job);
+        if let Some(unit) = &result
             && unit.status() != fastgate_lint::Status::NotRun
         {
-            fresh_units.insert(job.unit.name.clone());
-            timings.push((jobs[index].unit.name.as_str(), unit.millis));
+            timings.push((job.unit.name.as_str(), unit.millis));
         }
         outcomes[index] = result;
     }
+    let fresh_work = !jobs.is_empty() && timings.len() == jobs.len();
     if let Some((home, project)) = timings_home
         && !timings.is_empty()
         && let Err(why) = record(home, project.as_str(), timings)
@@ -71,9 +63,7 @@ pub(in super::super) fn run(
         results,
         skipped,
         warnings,
-        fifo,
-        fresh_work: !jobs.is_empty() && fresh_units.len() == jobs.len(),
-        fresh: fresh_units,
+        fresh_work,
     }
 }
 

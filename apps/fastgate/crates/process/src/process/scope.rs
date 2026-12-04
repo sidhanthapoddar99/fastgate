@@ -221,9 +221,7 @@ const CGROUP_ROOT: &str = "/sys/fs/cgroup";
 /// slice with swap off.
 pub const REFUSED_EXIT: i32 = 125;
 
-mod closed;
 mod start;
-pub use closed::{ClosedLaunch, ClosedPrefix};
 pub(super) use start::{Descriptors, Environment};
 use start::{check_script, start_transient, wait_script};
 pub use start::{valid_name, workload_observed};
@@ -255,63 +253,23 @@ pub fn start_isolated_prefix(
     start_prefix_with(slice, marker, names, true)
 }
 
-/// Starts a recorded or sealed producer with a checked descriptor table and empty standard input,
-/// and gives the token a recorder needs to trust that table.
-pub fn start_recorded_prefix(
+/// Starts a sealed producer with a checked descriptor table and empty standard input.
+pub fn start_sealed_prefix(
     slice: Option<&Slice>,
     marker: &Path,
     names: &[&str],
     isolated: bool,
-) -> Result<ClosedPrefix, String> {
-    start_closed_prefix(slice, marker, names, isolated, Descriptors::NullInput)
-}
-
-/// Starts closed while retaining fastgate's stdin pipe to hold the measured helper at EOF.
-pub fn start_sampled_prefix(
-    slice: Option<&Slice>,
-    marker: &Path,
-    names: &[&str],
-    isolated: bool,
-    removed: &[&str],
-) -> Result<ClosedPrefix, String> {
-    let argv = startup_prefix(
+) -> Result<Vec<String>, String> {
+    startup_prefix(
         slice,
         marker,
         names,
         Environment {
             isolated,
-            removed,
-            descriptors: Descriptors::Pipes,
+            descriptors: Descriptors::NullInput,
             ..Environment::default()
         },
-    )?;
-    Ok(ClosedPrefix {
-        argv,
-        launch: ClosedLaunch::issue(),
-    })
-}
-
-fn start_closed_prefix(
-    slice: Option<&Slice>,
-    marker: &Path,
-    names: &[&str],
-    isolated: bool,
-    descriptors: Descriptors,
-) -> Result<ClosedPrefix, String> {
-    let argv = startup_prefix(
-        slice,
-        marker,
-        names,
-        Environment {
-            isolated,
-            descriptors,
-            ..Environment::default()
-        },
-    )?;
-    Ok(ClosedPrefix {
-        argv,
-        launch: ClosedLaunch::issue(),
-    })
+    )
 }
 
 /// Keep the ordinary three pipes and pass only the explicit environment through the guard.

@@ -15,12 +15,7 @@
             "required": [
               "project",
               "pass_bytes",
-              "tree_bytes",
-              "total_pass_bytes",
-              "max_pass_bytes",
-              "trace_bytes",
-              "run_bytes",
-              "disabled"
+              "run_bytes"
             ],
             "properties": {
               "project": {
@@ -30,61 +25,9 @@
                 "type": "integer",
                 "minimum": 0
               },
-              "tree_bytes": {
-                "type": "integer",
-                "minimum": 0
-              },
-              "total_pass_bytes": {
-                "type": "integer",
-                "minimum": 0
-              },
-              "max_pass_bytes": {
-                "type": "integer",
-                "minimum": 0
-              },
-              "trace_bytes": {
-                "type": "integer",
-                "minimum": 0
-              },
               "run_bytes": {
                 "type": "integer",
                 "minimum": 0
-              },
-              "disabled": {
-                "type": "array",
-                "items": {
-                  "type": "object",
-                  "required": [
-                    "kind",
-                    "name",
-                    "selector",
-                    "disabled_at_unix_ms",
-                    "reason"
-                  ],
-                  "properties": {
-                    "kind": {
-                      "enum": [
-                        "target",
-                        "tool"
-                      ]
-                    },
-                    "name": {
-                      "type": [
-                        "string",
-                        "null"
-                      ]
-                    },
-                    "selector": {
-                      "type": "string"
-                    },
-                    "disabled_at_unix_ms": {
-                      "type": "integer"
-                    },
-                    "reason": {
-                      "type": "string"
-                    }
-                  }
-                }
               }
             }
           }

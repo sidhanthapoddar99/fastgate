@@ -14,15 +14,11 @@ pub const SPEC: Spec = Spec {
         path: "typecheck",
         examples: &[
             Example {
-                run: "fastgate typecheck --use-warm-tools --json",
+                run: "fastgate typecheck --json",
                 does: "Typecheck the units reached by working tree changes since HEAD",
             },
             Example {
-                run: "fastgate typecheck --verify-warm-tools --json python-types",
-                does: "Compare one whole mypy unit with its scoped daemon",
-            },
-            Example {
-                run: "fastgate typecheck --no-cache --changed main python-types --config fastgate.toml --tier fast --budget 1m",
+                run: "fastgate typecheck --changed main python-types --config fastgate.toml --tier fast --budget 1m",
                 does: "Run one unit fresh for changes since the merge base with main",
             },
         ],

@@ -548,8 +548,8 @@ fn exercise_a(publication: &PublishedSource, pins: &LanePins, owner: &Registrati
         .set_times(FileTimes::new().set_modified(UNIX_EPOCH + STAMP))
         .unwrap();
     assert!(fs::write(&live, b"in-view edit").is_err());
-    for (traced, substituted) in [(false, false), (true, false), (false, true)] {
-        run_in_bwrap(&request, grant.provider_root(), traced, substituted);
+    for substituted in [false, true] {
+        run_in_bwrap(&request, grant.provider_root(), substituted);
     }
 }
 
@@ -585,7 +585,7 @@ fn exercise_b(publication: &PublishedSource, pins: &LanePins, owner: &Registrati
     assert!(!request.provider().join("old").exists());
 }
 
-fn run_in_bwrap(request: &SourceMount<'_>, root: RootIdentity, traced: bool, substituted: bool) {
+fn run_in_bwrap(request: &SourceMount<'_>, root: RootIdentity, substituted: bool) {
     let mut command = Command::new("/usr/bin/bwrap");
     command.args([
         "--unshare-user",
@@ -634,9 +634,6 @@ fn run_in_bwrap(request: &SourceMount<'_>, root: RootIdentity, traced: bool, sub
         .arg(std::env::current_exe().unwrap())
         .arg("/check");
     command.arg("--");
-    if traced {
-        command.args(["/usr/bin/strace", "-qq", "-f", "-e", "openat"]);
-    }
     let result = command
         .args([
             "/check",

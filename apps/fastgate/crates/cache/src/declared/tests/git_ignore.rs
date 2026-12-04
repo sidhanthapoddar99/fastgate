@@ -1,7 +1,6 @@
 use super::*;
 
 mod dangling;
-mod open_trace;
 mod round_one;
 mod workspace;
 

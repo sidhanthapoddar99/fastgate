@@ -2,7 +2,7 @@
 //! the nextest config each nextest target runs under, and reports every diagnostic. Exit 0 when there are no errors (warnings allowed), 2 on any config
 //! error, 3 when a check could not run.
 
-mod cache;
+mod declared;
 mod rust;
 
 use super::load_args::{CONFIG_VARS, load_args, load_options};
@@ -101,13 +101,9 @@ fn check_loaded(
         &loaded.root,
         &loaded.config.runs,
     ));
-    diagnostics.extend(match super::audit::check(loaded) {
-        Ok(found) => found,
-        Err(Failure(found)) => found,
-    });
     let mut hints = rust::hints(&loaded.root, tracked);
     hints.extend(retry_hints(&loaded.config.runs));
-    cache::inspect(loaded, git_ok, &mut diagnostics, &mut hints);
+    declared::inspect(loaded, git_ok, &mut diagnostics, &mut hints);
     report(&summary, diagnostics, &hints)
 }
 

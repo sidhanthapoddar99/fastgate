@@ -1,6 +1,6 @@
 //! Case trees below the scope that already holds the target's resource limits.
 
-use super::{ByteBudget, CaseTrace, Failed, RawOutput, case};
+use super::{ByteBudget, Failed, RawOutput, case};
 use rustix::event::{PollFd, PollFlags, Timespec, poll};
 use rustix::fd::OwnedFd;
 use rustix::fs::{self, AtFlags, Mode, OFlags};
@@ -14,8 +14,6 @@ use std::time::{Duration, Instant};
 
 mod pipes;
 pub(super) use pipes::Pipes;
-pub(super) mod recording;
-pub use recording::{PressureWatch, RecorderGroup, RecorderMemory};
 
 const FILE: OFlags = OFlags::CLOEXEC
     .union(OFlags::NOFOLLOW)
@@ -26,39 +24,21 @@ const CLASSIFY_TIMEOUT: Duration = Duration::from_secs(1);
 pub struct CaseGroups {
     scope: OwnedFd,
     next: AtomicU64,
-    recorder: Option<RecorderGroup>,
 }
 
 impl CaseGroups {
     /// The outer launcher has already witnessed this process inside its new target scope.
     pub fn open() -> io::Result<Self> {
-        Self::open_with(None)
-    }
-
-    /// Split the delegated scope before any workload starts.
-    pub fn recording(limit: u64) -> io::Result<Self> {
-        Self::open_with(Some(limit))
-    }
-
-    pub fn recorder(&self) -> Option<&RecorderGroup> {
-        self.recorder.as_ref()
-    }
-
-    fn open_with(limit: Option<u64>) -> io::Result<Self> {
         let membership = std::fs::read_to_string("/proc/self/cgroup")?;
-        let scope = scope_path(&membership, None)?;
+        let scope = scope_path(&membership)?;
         let path = Path::new("/sys/fs/cgroup").join(scope);
-        let scope = recording::open_root(&path)?;
-        let (scope, recorder) = if let Some(limit) = limit {
-            let (plain, recorder) = RecorderGroup::split(&scope, limit)?;
-            (plain, Some(recorder))
-        } else {
-            (scope, None)
-        };
+        let scope = fs::open(path, FILE | OFlags::PATH | OFlags::DIRECTORY, Mode::empty())?;
+        if fs::fstatfs(&scope)?.f_type != libc::CGROUP2_SUPER_MAGIC {
+            return Err(io::Error::other("the target scope is outside cgroup v2"));
+        }
         let groups = Self {
             scope,
             next: AtomicU64::new(0),
-            recorder,
         };
         // Check delegation before any test binary is called.
         let probe = groups.create()?;
@@ -75,39 +55,8 @@ impl CaseGroups {
         grace: Duration,
         bytes: ByteBudget,
     ) -> Result<RawOutput, Failed> {
-        self.capture_with(command, deadline, grace, bytes, None)
-    }
-
-    /// A recorder receives a token for a case that starts with a verified descriptor table.
-    /// Returning no tracer runs the case as usual.
-    pub fn capture_recorded(
-        &self,
-        command: Command,
-        deadline: Instant,
-        grace: Duration,
-        bytes: ByteBudget,
-        recorder: impl FnOnce(crate::ClosedLaunch) -> Option<CaseTrace>,
-    ) -> Result<RawOutput, Failed> {
-        let trace = self
-            .recorder
-            .as_ref()
-            .filter(|group| group.pressure_fault().is_none())
-            .and_then(|group| {
-                recorder(crate::ClosedLaunch::issue()).map(|trace| trace.with_group(group.clone()))
-            });
-        self.capture_with(command, deadline, grace, bytes, trace)
-    }
-
-    fn capture_with(
-        &self,
-        command: Command,
-        deadline: Instant,
-        grace: Duration,
-        bytes: ByteBudget,
-        trace: Option<CaseTrace>,
-    ) -> Result<RawOutput, Failed> {
         let group = self.create().map_err(incomplete)?;
-        let result = case::capture(command, deadline, grace, bytes, Some((&group, trace)));
+        let result = case::capture(command, deadline, grace, bytes, Some(&group));
         if result.as_ref().is_ok_and(|output| output.leaked) {
             group.verify_killed().map_err(incomplete)?;
             return result;
@@ -139,16 +88,11 @@ impl CaseGroups {
     }
 }
 
-fn scope_path<'a>(membership: &'a str, leaf: Option<&str>) -> io::Result<&'a Path> {
+fn scope_path(membership: &str) -> io::Result<&Path> {
     membership
         .lines()
         .find_map(|line| line.strip_prefix("0::/"))
         .map(Path::new)
-        .and_then(|path| match leaf {
-            None => Some(path),
-            Some(leaf) if path.file_name().is_some_and(|name| name == leaf) => path.parent(),
-            Some(_) => None,
-        })
         .filter(|path| {
             path.components()
                 .all(|part| matches!(part, Component::Normal(_)))

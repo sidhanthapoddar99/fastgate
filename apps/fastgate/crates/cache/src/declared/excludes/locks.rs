@@ -2,7 +2,7 @@
 
 use super::{Store, refusal};
 use crate::Unkeyable;
-use fastgate_observe::{forbidden, probe};
+use fastgate_process::{forbidden, probe};
 use std::{
     fs, io,
     path::{Path, PathBuf},

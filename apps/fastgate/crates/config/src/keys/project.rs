@@ -2,7 +2,6 @@
 //! the loader reads them, the JSON Schema is generated from them, and `config explain` prints
 //! their doc comments and defaults.
 
-use super::audit::Audit;
 use crate::de::Sourced;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -26,9 +25,6 @@ pub struct ProjectFile {
     /// How changed paths are found.
     #[serde(default)]
     pub selection: SelectionSection,
-    /// Settings for auditing a target's observed inputs.
-    #[serde(default)]
-    pub audit: Audit,
     /// Directory exclusions for the declared results cache walk.
     #[serde(default)]
     pub cache: CacheSection,
@@ -78,7 +74,6 @@ pub const PROJECT_KEYS: &[&str] = &[
     "project",
     "defaults",
     "selection",
-    "audit",
     "cache",
     "log",
     "external",
@@ -142,16 +137,6 @@ pub struct ProjectSection {
     /// lists join, this file's rules first.
     #[serde(default)]
     pub include: Vec<Sourced<String>>,
-    /// Declare that results do not depend on untraced native state such as entropy. `fastgate run`
-    /// then traces targets with no `cache-inputs`, as `--cache` does, so their passes can be
-    /// reused. With `result-cache-clock-ttl`, a `./` command target runs with only the environment
-    /// it declares, which keys its pass.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub deterministic_apart_from_traced_inputs: Option<Sourced<bool>>,
-    /// Maximum age of a result that may depend on the live clock. Omit to keep the clock unbound.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[schemars(regex(pattern = crate::build::duration::PATTERN), length(min = 1))]
-    pub result_cache_clock_ttl: Option<Sourced<String>>,
     /// Show new or worsening performance insights after a text run. Defaults to true.
     /// False silences the text suggestions while preserving the structured reports.
     #[serde(default, skip_serializing_if = "Option::is_none")]

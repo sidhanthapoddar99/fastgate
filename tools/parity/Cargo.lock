@@ -256,15 +256,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "fastgate-answer"
-version = "0.0.0"
-dependencies = [
- "fastgate-tree",
- "rustix",
- "sha2",
-]
-
-[[package]]
 name = "fastgate-config"
 version = "0.0.0"
 dependencies = [
@@ -322,11 +313,9 @@ dependencies = [
 name = "fastgate-lint"
 version = "0.0.0"
 dependencies = [
- "fastgate-answer",
  "fastgate-diag",
  "fastgate-findings",
  "fastgate-home",
- "fastgate-observe",
  "fastgate-process",
  "globset",
  "jsonc-parser",
@@ -337,19 +326,6 @@ dependencies = [
  "toml",
  "tree-sitter",
  "tree-sitter-rust",
-]
-
-[[package]]
-name = "fastgate-observe"
-version = "0.0.0"
-dependencies = [
- "fastgate-process",
- "fastgate-tree",
- "nix",
- "rustix",
- "serde",
- "sha1",
- "sha2",
 ]
 
 [[package]]
@@ -410,13 +386,6 @@ dependencies = [
  "tree-sitter-python",
  "tree-sitter-rust",
  "tree-sitter-typescript",
-]
-
-[[package]]
-name = "fastgate-tree"
-version = "0.0.0"
-dependencies = [
- "sha2",
 ]
 
 [[package]]
@@ -1153,17 +1122,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9c187e0a369471c550af028cba56d4f4fa2a489ad28151ae95a4d340a2a8b782"
 dependencies = [
  "serde_core",
-]
-
-[[package]]
-name = "sha1"
-version = "0.11.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "aacc4cc499359472b4abe1bf11d0b12e688af9a805fa5e3016f9a386dc2d0214"
-dependencies = [
- "cfg-if",
- "cpufeatures",
- "digest",
 ]
 
 [[package]]

@@ -1,14 +1,10 @@
-//! Tool-specific launch environment, the granted CPU lanes, and the recorder a context may ask
-//! for, which runs every child closed behind the narrow tracer and changes no verdict.
+//! Launch native checkers with the current capture budget and granted CPU lanes.
 
 mod affinity;
-mod join;
-mod recording;
-mod traced;
 
 use crate::run::Control;
 use fastgate_process::process::capture::{
-    ByteBudget, CompilerCpu, MAX_OUTPUT, Output, RecordedLaunchFacts, Recorder, Session, WorkCheck,
+    ByteBudget, CompilerCpu, MAX_OUTPUT, Output, Session, WorkCheck,
 };
 use std::path::Path;
 use std::process::Command;
@@ -16,16 +12,6 @@ use std::time::Duration;
 
 pub(crate) use affinity::set_lane;
 pub use fastgate_process::process::capture::Failed;
-pub use recording::{Cost, Log, Record, Recording, UnitRecord};
-pub(crate) use recording::{Role, Target};
-
-#[derive(Clone, Copy)]
-pub(crate) struct CargoLaunch<'a> {
-    pub workspace: Option<&'a Path>,
-    pub cold_mount: Option<&'a fastgate_observe::ColdCargoMount>,
-    pub script_temp: Option<&'a fastgate_process::stable_temp::StableTemp>,
-}
-
 /// One child of a unit: what to start, where, and under which grant.
 pub(crate) struct Launch<'a> {
     pub argv: &'a [String],
@@ -34,10 +20,6 @@ pub(crate) struct Launch<'a> {
     pub limit: Duration,
     /// The index of the compiler's width argument, counted from the program.
     pub checker_arg: Option<usize>,
-    /// The pinned Cargo binary is the child program, without a configured launcher.
-    pub cargo: Option<CargoLaunch<'a>>,
-    /// The recorded unit the child belongs to, when the context records.
-    pub target: Target<'a>,
 }
 
 pub(crate) fn run(
@@ -60,12 +42,8 @@ pub(crate) fn run(
         limit: launch.limit,
         control,
         checker_arg: launch.checker_arg,
-        cargo: launch.cargo,
     };
-    let run = || match control.recording {
-        Some(recording) => traced::run(&capture, recording, launch.target),
-        None => capture.plain(),
-    };
+    let run = || capture.run();
     if control.inherit_affinity {
         run()
     } else {
@@ -93,67 +71,35 @@ pub(crate) fn command(
     Ok(command)
 }
 
-/// One child's capture, started as it always was, or closed behind a recorder's words.
+/// One child's capture.
 struct Capture<'a> {
     command: &'a Command,
     session: &'a Session,
     limit: Duration,
     control: Control<'a>,
     checker_arg: Option<usize>,
-    cargo: Option<CargoLaunch<'a>>,
-}
-
-struct ClosedOutput {
-    output: Result<Output, Failed>,
-    facts: Option<RecordedLaunchFacts>,
 }
 
 impl<'a> Capture<'a> {
-    fn plain(&self) -> Result<Output, Failed> {
-        self.plain_with_limit(self.limit)
-    }
-
-    fn plain_with_limit(&self, limit: Duration) -> Result<Output, Failed> {
+    fn run(&self) -> Result<Output, Failed> {
         if let Some((check, cpu, index)) = self.compiler() {
-            return self
-                .session
-                .run_compiler(self.command, limit, self.bytes(), check, cpu, index);
+            return self.session.run_compiler(
+                self.command,
+                self.limit,
+                self.bytes(),
+                check,
+                cpu,
+                index,
+            );
         }
         self.session.run_checked(
             self.command,
             false,
             Vec::new(),
-            limit,
+            self.limit,
             self.bytes(),
             self.control.before_child,
         )
-    }
-
-    fn closed(
-        &self,
-        recorder: &mut Recorder<'_>,
-        bytes: ByteBudget,
-        measure: bool,
-    ) -> ClosedOutput {
-        let mut recorded = self.session.recorded_native(recorder);
-        if measure {
-            recorded = recorded.with_launch_facts();
-        }
-        let output = if let Some((check, cpu, index)) = self.compiler() {
-            recorded.run_compiler(self.command, self.limit, bytes, check, cpu, index)
-        } else {
-            recorded.run_checked(
-                self.command,
-                false,
-                self.limit,
-                bytes,
-                self.control.before_child,
-            )
-        };
-        ClosedOutput {
-            output,
-            facts: recorded.take_launch_facts().and_then(Result::ok),
-        }
     }
 
     /// The compiler's loan, when the child takes its width argument under one.
@@ -188,12 +134,6 @@ mod tests {
             cores: 1,
             limit,
             checker_arg: None,
-            cargo: None,
-            target: Target {
-                unit: "unit",
-                root: Path::new("."),
-                role: Role::Check,
-            },
         }
     }
 

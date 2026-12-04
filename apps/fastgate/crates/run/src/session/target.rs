@@ -2,10 +2,7 @@
 //! ended. A tree that had to be killed, or that could not be seen to end, is a fault in the
 //! target's evidence, so the target does not pass.
 
-use super::{
-    OwnedSlice, Phase, Request, RustCaseRecordings, SubsetVerdict, TargetReport, around, faulted,
-    parts::StopReason,
-};
+use super::{OwnedSlice, Phase, Request, TargetReport, around, faulted, parts::StopReason};
 use crate::CaseId;
 use crate::builds::{self, Placement, studio};
 use crate::cargo_test::CargoTestRunner;
@@ -179,7 +176,6 @@ pub(super) fn run(
         priorities: &priorities.external,
         case_order: part_order.as_deref().unwrap_or(&priorities.bundled),
         launcher: &launcher,
-        subset: req.subset,
         cargo_placement: route.cargo_placement(),
     };
     progress(in_part(
@@ -214,11 +210,6 @@ pub(super) fn run(
         None => (req.case_key)(raw),
     };
     let outcome = outcome(&pass);
-    let has_doctests = pass
-        .verdict
-        .cases
-        .iter()
-        .any(|case| case.result.id.is_doctest());
     let verdict = mask::shown(pass.verdict, &|s| launcher.redact(s), &key);
     let peak_bytes = pass.peak_bytes;
     let report = TargetReport {
@@ -243,23 +234,11 @@ pub(super) fn run(
         build_seed,
         log,
         parts: Vec::new(),
-        observations: launcher.observation().into_iter().collect(),
-        artifacts: if has_doctests {
-            Vec::new()
-        } else {
-            launcher.artifacts()
-        },
-        rust_cases: pass.rust_cases,
-        subset: pass.subset,
     };
     Leaf { report, outcome }
 }
 
 fn seed(req: &Request<'_>, target: &In<'_>, route: &Route, launcher: &Launcher) -> Option<String> {
-    // An observed run must keep its existing input and publication boundary.
-    if req.observation.is_some() || launcher.records_rust_cases() {
-        return None;
-    }
     let placement = route.cargo_placement()?;
     let note = builds::seed::prepare(
         req.root,
@@ -301,8 +280,6 @@ pub(super) struct Pass {
     filterable: bool,
     pub peak_bytes: Option<u64>,
     pub busy: Option<crate::process::busy::Busy>,
-    rust_cases: Option<RustCaseRecordings>,
-    subset: Option<SubsetVerdict>,
     build: Build,
 }
 
@@ -336,17 +313,6 @@ pub(super) fn judged(
         .extend(retire_fault(ctx.target, finished.retire));
     let verdict = verdict::decide(&evidence);
     let first_failed = around::first_failed(&evidence, &verdict);
-    let subset = driven.applied_subset.map(|applied| SubsetVerdict {
-        applied,
-        cases: verdict
-            .cases
-            .iter()
-            .map(|case| (case.result.id.clone(), case.status))
-            .collect(),
-    });
-    let rust_cases = driven.rust_producer.and_then(|producer| {
-        primary_case_evidence(&mut evidence, &verdict, schedule, subset.as_ref(), producer)
-    });
     Pass {
         verdict,
         first_failed,
@@ -354,8 +320,6 @@ pub(super) fn judged(
         filterable: driven.filterable,
         peak_bytes: finished.peak_bytes,
         busy,
-        rust_cases,
-        subset,
         build: match evidence.selection {
             Listing::Unbuilt(_) => Build::Failed,
             _ if evidence
@@ -368,39 +332,6 @@ pub(super) fn judged(
             _ => Build::Judged,
         },
     }
-}
-
-fn primary_case_evidence(
-    evidence: &mut Evidence,
-    verdict: &verdict::Verdict,
-    schedule: Schedule<'_>,
-    subset: Option<&SubsetVerdict>,
-    producer: crate::folder::RustProducerLease,
-) -> Option<RustCaseRecordings> {
-    if matches!(schedule, Schedule::Around(_))
-        || !evidence.faults.is_empty()
-        || verdict.status != TargetStatus::Passed
-    {
-        return None;
-    }
-    let Listing::Cases(selected) = &evidence.selection else {
-        return None;
-    };
-    let mut observed = evidence.rust_cases.take()?;
-    let passed: std::collections::BTreeSet<_> = verdict
-        .cases
-        .iter()
-        .filter(|case| case.status == verdict::CaseStatus::Passed && !case.result.retried())
-        .map(|case| &case.result.id)
-        .collect();
-    observed.cases.retain(|record| passed.contains(&record.id));
-    Some(RustCaseRecordings {
-        inventory: subset
-            .map_or(selected.as_slice(), |judged| judged.applied.inventory())
-            .to_vec(),
-        evidence: observed,
-        producer,
-    })
 }
 
 enum Route {
@@ -480,26 +411,7 @@ fn launcher(
         .map_err(|why| Box::new(Diagnostic::error(&code::CANNOT_START, why)))?;
     let slice = target_slice(t);
     let cwd = t.run.cwd.as_deref().unwrap_or(req.root);
-    let mut watched = super::observation::target(req, t)?;
-    let result_cache = req.observation.is_some_and(|plan| plan.result_cache);
-    let explicit = ((watched.is_none() || result_cache)
-        && t.part.is_none()
-        && req.staging.is_none())
-    .then(|| super::CommandEnvironment::for_target(req.config, t.name, req.root))
-    .flatten()
-    .map(|env| {
-        env.values(|name| match name {
-            "FASTGATE_RUN_DIR" => Some(req.scratch.staging().to_string_lossy().into_owned()),
-            "FASTGATE_SLICE" => slice.as_ref().map(|slice| slice.name.clone()),
-            _ => t.lease_value(name),
-        })
-    })
-    .transpose()
-    .map_err(|why| Box::new(Diagnostic::error(&code::CANNOT_START, why.to_string())))?;
-    let uses_explicit_environment = explicit.is_some();
-    let mut env = explicit
-        .or_else(|| watched.as_ref().and_then(|w| w.environment.clone()))
-        .unwrap_or_else(|| t.ordinary_environment(req));
+    let mut env = t.ordinary_environment(req);
     env.extend(route.environment());
     if matches!(t.run.kind, fastgate_config::RunKind::Go(_)) {
         Source::of(&t.run.env).apply(&mut env, req.go_cache)?;
@@ -516,37 +428,12 @@ fn launcher(
         });
         env.insert("CARGO_BUILD_JOBS".into(), jobs.to_string());
     }
-    if let Some(watched) = watched.as_mut().filter(|watched| watched.narrow) {
-        route.recording_roots(&mut watched.recorder, req, t.run, cwd, &env);
-    }
     let launcher = Launcher::new(cwd, &t.run.wrap, &env, t.dir, log_name, slice)?
         .with_redactor(super::run_redactor(req.config, req.filter))
         .with_work_check(t.share.work_check())
         .with_lease_slice(if req.queue_job { t.share.slice() } else { None })
-        .with_unit_evidence(t.share.hold_unit())
-        .with_artifact_capture(req.root, req.cache_artifacts)
-        .with_rust_case_recording(super::observation::rust_cases(req, t));
-    let launcher = match watched {
-        Some(watched) if uses_explicit_environment => launcher
-            .with_recorder(watched.recorder, true, watched.narrow)
-            .with_explicit_environment(),
-        Some(watched) => launcher.with_recorder(
-            watched.recorder,
-            watched.environment.is_some(),
-            watched.narrow,
-        ),
-        None if uses_explicit_environment => launcher.with_explicit_environment(),
-        None => launcher,
-    };
-    let launcher = if let Some(home) = req
-        .observation
-        .and_then(|watch| watch.stable_temp_home.as_deref())
-    {
-        launcher.with_stable_temp(home, req.root, t.name)
-    } else {
-        launcher
-    };
-    Ok((folder, super::staging::constrain(launcher, req, t.run)?))
+        .with_unit_evidence(t.share.hold_unit());
+    Ok((folder, launcher))
 }
 
 fn uses_cargo(run: &Run) -> bool {
@@ -554,45 +441,6 @@ fn uses_cargo(run: &Run) -> bool {
         run.kind,
         fastgate_config::RunKind::Nextest(_) | fastgate_config::RunKind::CargoTest(_)
     )
-}
-
-impl Route {
-    fn recording_roots(
-        &self,
-        recorder: &mut fastgate_observe::Recorder,
-        req: &Request<'_>,
-        run: &Run,
-        cwd: &std::path::Path,
-        env: &BTreeMap<String, String>,
-    ) {
-        let mut paths = match builds::recording_outputs(req.root, run) {
-            Ok(paths) => paths,
-            Err(why) => {
-                recorder.refuse(fastgate_observe::Unkeyable::UnsupportedOperation(why));
-                return;
-            }
-        };
-        match self {
-            Self::Studio(entry) => paths.push(entry.target.clone()),
-            Self::Native(
-                Placement::Ram(path)
-                | Placement::RamBuildDir(path)
-                | Placement::DiskBuildDir(path, _),
-            ) => paths.push(path.clone()),
-            Self::Native(Placement::Disk(_) | Placement::Mixed) => {}
-        }
-        if matches!(run.kind, fastgate_config::RunKind::Go(_)) {
-            paths.extend(Source::disk_path(cwd, env));
-        }
-        for path in paths
-            .into_iter()
-            .filter_map(|path| path.canonicalize().ok())
-        {
-            if path != req.root && path != cwd && path.parent().is_some() {
-                recorder.scratch(path);
-            }
-        }
-    }
 }
 
 fn drive(
@@ -618,8 +466,6 @@ fn drive(
         Driven {
             evidence: Evidence::stopped(ctx.target, d),
             tool: None,
-            applied_subset: None,
-            rust_producer: None,
             filterable: false,
         }
     }

@@ -41,7 +41,7 @@ fn machine_status_reports_saved_insights_without_changing_them() {
 }
 
 #[test]
-fn a_fresh_run_reports_current_output_and_keeps_it_available_on_a_hit() {
+fn a_fresh_run_reports_current_output_insights() {
     if crate::common::guard_off() {
         return;
     }
@@ -65,17 +65,11 @@ owns = ["noise.txt"]
         "output from the test\n".repeat(60_000),
     )
     .unwrap();
-    let env = [("FASTGATE_CACHE_SAMPLE_BPS", "0")];
-    let (doc, out) = sample.json_env(&["run", "t"], &env);
+    let (doc, out) = sample.json(&["run", "t"]);
     assert_eq!(code(&out), 0, "{doc}");
-    assert_eq!(doc["cache"][0]["decision"], "miss", "{doc}");
+    assert_eq!(doc["cache"], json!([]), "{doc}");
     assert_eq!(doc["insights"][0]["code"], "FG6916", "{doc}");
     check(&validator(&bundled("run.json")), &doc, "run with insights");
-
-    let (hit, out) = sample.json_env(&["run", "t"], &env);
-    assert_eq!(code(&out), 0, "{hit}");
-    assert_eq!(hit["cache"][0]["decision"], "hit", "{hit}");
-    assert!(hit.get("insights").is_none());
 
     let (status, out) = sample.json(&["status", "--machine"]);
     assert_eq!(code(&out), 0);

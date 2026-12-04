@@ -1,10 +1,9 @@
 //! Hold the checkout while one worker in each lane runs and retires.
 
 use super::{
-    Admission, Lane, all_hit, limits,
-    plan::{Inputs, Mode, Selection, cache_policy},
+    Admission, Lane, limits,
+    plan::{Inputs, Mode, Selection},
     report::Report,
-    reuse_switch::Reuse,
 };
 use crate::commands::{queue, run};
 use crate::frame::spec::{Ctx, Failure};
@@ -17,13 +16,8 @@ use fastgate_queue::{
     Cap, Launch, Lease, Queue, RunId, Wait,
     launch::{Interrupt, StartWait},
 };
-use std::{
-    fs::File,
-    time::{Duration, Instant},
-};
+use std::{fs::File, time::Duration};
 
-#[cfg(test)]
-mod sample_tests;
 mod settle;
 mod work;
 use work::Work;
@@ -34,8 +28,7 @@ pub(super) fn run(
     mode: &Mode<'_>,
     report: &mut Report,
 ) -> Result<Vec<Diagnostic>, Failure> {
-    let start = Instant::now();
-    let loaded = cache_policy(args, run::session_environment::load(args)?);
+    let loaded = run::session_environment::load(args)?;
     let repo = Repo::open(&loaded.root)?;
     if let Some(worker) = &ctx.run_worker {
         // The supervisor holds the checkout lock for its lane workers.
@@ -49,14 +42,10 @@ pub(super) fn run(
     // and the lanes run the selection made under this lock.
     let checkout = run::ordinary_cache::checkout_lock(&repo.git_dir, true)
         .map_err(|error| fault(format!("the gate could not lock the checkout ({error})")))?;
-    let start_and_lock = start.elapsed();
-    let selection_started = Instant::now();
     let selection = Selection::make(loaded, repo, mode)?;
     let locked = Locked {
         selection,
         _checkout: checkout,
-        start_and_lock,
-        selection_time: selection_started.elapsed(),
     };
     supervise(ctx, args, mode, &locked, report)
 }
@@ -66,8 +55,6 @@ pub(super) fn run(
 struct Locked {
     selection: Selection,
     _checkout: FileLock,
-    start_and_lock: Duration,
-    selection_time: Duration,
 }
 
 /// What both roles open after their selection: the home, the project, and the machine queue,
@@ -105,12 +92,10 @@ fn work(
     report: &mut Report,
 ) -> Result<Vec<Diagnostic>, Failure> {
     let Selection { inputs, tests } = selection;
-    let reuse = Reuse::decide(args);
     report.root = Some(inputs.loaded.root.clone());
     report.base = inputs.base().map(str::to_owned);
     let mut machine = Machine::open(&inputs)?;
     let lane = Lane::from_worker(worker, mode)?;
-    let samples = lane_samples(worker)?;
     report.lane = Some(lane);
     let lease = machine
         .queue
@@ -118,16 +103,8 @@ fn work(
         .ok_or_else(|| fault("the gate worker has no verified lease"))?;
     report.lease = Some(lease.run().to_string());
     let cap = limits::read(args);
-    let binding = limits::bind(reuse.bind(inputs.binding(tests.as_ref().ok())?), cap);
-    verify_worker(
-        &inputs,
-        &machine,
-        &lease,
-        lane,
-        worker,
-        (binding, samples.as_ref()),
-        cap,
-    )?;
+    let binding = limits::bind(inputs.binding(tests.as_ref().ok())?, cap);
+    verify_worker(&inputs, &machine, &lease, lane, worker, binding, cap)?;
     let work = Work {
         ctx,
         args,
@@ -137,8 +114,6 @@ fn work(
         project: &machine.project,
         queue: machine.queue,
         lease: &lease,
-        reuse,
-        samples: samples.as_ref(),
     };
     work.run_lane(lane, tests, report)?;
     Ok(machine.warnings)
@@ -150,7 +125,7 @@ fn verify_worker(
     lease: &Lease,
     lane: Lane,
     worker: &crate::frame::WorkerPlan,
-    (binding, samples): (String, Option<&all_hit::Samples>),
+    binding: String,
     ceiling: Cap,
 ) -> Result<(), Failure> {
     let (cap, checkout) = queue::project::caps(&machine.queue, &inputs.loaded, &mut Vec::new())?;
@@ -163,37 +138,15 @@ fn verify_worker(
     let who = &lease.record().ticket.who;
     if who.target != lane.target()
         || who.class != lane.class()
-        || !worker.matches(&lane_args(lane, binding, samples))
+        || !worker.matches(&lane_args(lane, binding))
     {
         return Err(fault("the gate plan changed while waiting for its lease"));
     }
     Ok(())
 }
 
-fn lane_samples(worker: &crate::frame::WorkerPlan) -> Result<Option<all_hit::Samples>, Failure> {
-    let crate::frame::WorkerPlan::Whole(args) = worker else {
-        return Err(fault("the gate worker has no sampling plan"));
-    };
-    match args.as_slice() {
-        [_, _] => Ok(None),
-        [_, _, samples] => serde_json::from_str(samples)
-            .map(Some)
-            .map_err(|_| fault("the gate worker's sample selection is invalid")),
-        _ => Err(fault("the gate worker's plan has an unexpected field")),
-    }
-}
-
-fn lane_args(lane: Lane, binding: String, samples: Option<&all_hit::Samples>) -> Vec<String> {
-    // The JSON plan is passed as one argument, with room below Linux's per-argument limit.
-    const PLAN_BYTES: usize = 96 * 1024;
-    let mut args = vec![lane.target().to_owned(), binding];
-    if let Some(encoded) = samples.and_then(|samples| samples.encode_for(lane).ok()) {
-        args.push(encoded);
-        if serde_json::to_vec(&args).map_or(true, |plan| plan.len() > PLAN_BYTES) {
-            args.pop();
-        }
-    }
-    args
+fn lane_args(lane: Lane, binding: String) -> Vec<String> {
+    vec![lane.target().to_owned(), binding]
 }
 
 fn supervise(
@@ -204,7 +157,6 @@ fn supervise(
     report: &mut Report,
 ) -> Result<Vec<Diagnostic>, Failure> {
     let inputs = &locked.selection.inputs;
-    let reuse = Reuse::decide(args);
     report.base = inputs.base().map(str::to_owned);
     let Machine {
         home,
@@ -222,58 +174,14 @@ fn supervise(
         project: &project,
         queue,
         cap: limits::read(args),
-        reuse,
     };
     let interrupt = Interrupt::catch().map_err(io_fault)?;
-    let mut samples = None;
-    if reuse == Reuse::On && !mode.test_only() && coordinator.queue.launcher.is_none() {
-        let probe = all_hit::Probe {
-            args,
-            mode,
-            selection: &locked.selection,
-            home: &home,
-            project: &project,
-            interrupt: &interrupt,
-        };
-        let mut phases = all_hit::Phases::default();
-        phases.start_and_lock_ms = all_hit::millis(locked.start_and_lock);
-        phases.git_selection_ms = all_hit::millis(locked.selection_time);
-        if let Some((outcomes, sampled)) = probe.lookup(&mut phases)
-            && !interrupt.requested()
-            && Lane::LADDER
-                .iter()
-                .all(|lane| lane_args(*lane, outcomes.binding.clone(), Some(&sampled)).len() == 3)
-        {
-            if sampled.is_empty() {
-                probe.finish(outcomes, report, phases);
-                return Ok(warnings);
-            }
-            samples = Some(sampled);
-        }
-    }
     if interrupt.requested() {
         report.interrupt_worker();
         return Ok(warnings);
     }
-    let warnings = start(
-        &coordinator,
-        locked,
-        mode,
-        report,
-        warnings,
-        &interrupt,
-        samples.as_ref(),
-    )?;
+    let warnings = start(&coordinator, locked, mode, report, warnings, &interrupt)?;
     report.refresh_insights(&home, &project, &inputs.loaded);
-    if reuse == Reuse::On && (report.ran_work() || report.segment_maintenance) {
-        let _ = ctx
-            .cache_activity
-            .set(crate::commands::cache::Activity::after_gate(
-                &home,
-                &project,
-                report.segment_maintenance,
-            ));
-    }
     Ok(warnings)
 }
 
@@ -285,14 +193,10 @@ fn start(
     report: &mut Report,
     mut warnings: Vec<Diagnostic>,
     interrupt: &Interrupt,
-    samples: Option<&all_hit::Samples>,
 ) -> Result<Vec<Diagnostic>, Failure> {
     let Selection { inputs, tests } = &locked.selection;
     let tests = tests.as_ref().ok();
-    let binding = limits::bind(
-        coordinator.reuse.bind(inputs.binding(tests)?),
-        coordinator.cap,
-    );
+    let binding = limits::bind(inputs.binding(tests)?, coordinator.cap);
     let empty = runview::named(&inputs.loaded, &[])?;
     for &lane in Lane::selected(mode) {
         if interrupt.requested() {
@@ -303,14 +207,7 @@ fn start(
             Lane::Edit => &empty,
             Lane::Suite | Lane::Test => tests.unwrap_or(&empty),
         };
-        coordinator.run_lane(
-            lane,
-            picked,
-            (&binding, samples),
-            interrupt,
-            report,
-            &mut warnings,
-        )?;
+        coordinator.run_lane(lane, picked, &binding, interrupt, report, &mut warnings)?;
         if report.stops_after_lane(lane) {
             break;
         }
@@ -324,7 +221,6 @@ struct Coordinator<'a, 'b> {
     project: &'a ProjectId,
     queue: Queue,
     cap: Cap,
-    reuse: Reuse,
 }
 
 impl Coordinator<'_, '_> {
@@ -332,7 +228,7 @@ impl Coordinator<'_, '_> {
         &self,
         lane: Lane,
         picked: &Picked,
-        recipe: (&str, Option<&all_hit::Samples>),
+        binding: &str,
         interrupt: &Interrupt,
         report: &mut Report,
         warnings: &mut Vec<Diagnostic>,
@@ -370,14 +266,14 @@ impl Coordinator<'_, '_> {
         }
         let mut lease = admitted?;
         report.lease = Some(id.to_string());
-        launch_lane(&mut lease, lane, recipe, timeout, interrupt, report)
+        launch_lane(&mut lease, lane, binding, timeout, interrupt, report)
     }
 }
 
 fn launch_lane(
     lease: &mut Lease,
     lane: Lane,
-    (binding, samples): (&str, Option<&all_hit::Samples>),
+    binding: &str,
     timeout: Duration,
     interrupt: &Interrupt,
     report: &mut Report,
@@ -386,8 +282,7 @@ fn launch_lane(
         .map(File::from)
         .map_err(io_fault)?;
     let writer = capture.try_clone().map_err(io_fault)?;
-    let mut argv =
-        crate::frame::worker_args(&lane_args(lane, binding.into(), samples)).map_err(io_fault)?;
+    let mut argv = crate::frame::worker_args(&lane_args(lane, binding.into())).map_err(io_fault)?;
     argv.splice(1..1, super::git_target::handoff_args());
     let launched = lease
         .launch_gate_observed(&argv, StartWait::For(timeout), interrupt, |command| {

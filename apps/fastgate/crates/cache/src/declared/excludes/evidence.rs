@@ -1,6 +1,6 @@
 use super::{StoreRevision, refusal};
 use crate::Unkeyable;
-use fastgate_observe::ordinary::InputStamp;
+use crate::input::InputStamp;
 use std::{
     collections::{BTreeMap, BTreeSet},
     path::PathBuf,

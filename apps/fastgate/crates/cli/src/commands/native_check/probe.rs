@@ -8,18 +8,16 @@ use fastgate_diag::{Diagnostic, codes::lint as code};
 use fastgate_git::Repo;
 use fastgate_lint::inputs::{receipt::FileReceipts, snapshot::Snapshot};
 use fastgate_lint::run::{CommandBaseline, PublicationInputs};
-use std::collections::BTreeMap;
+use std::{
+    cell::{Cell, RefCell},
+    collections::BTreeMap,
+};
 
 pub(super) struct Observation {
     before: CommandBaseline,
-    pub(super) cache_paths: BTreeMap<String, fastgate_lint::run::CacheWatch>,
-    pub(super) ignores: Option<String>,
     pub(super) receipts: FileReceipts,
-    pub(super) cache_records: std::cell::RefCell<Vec<super::cache::Pending>>,
-    pub(super) fifo: std::cell::Cell<super::fifo::FifoProof>,
-    pub(super) defer_warm: std::cell::Cell<bool>,
-    pub(super) fresh_work: std::cell::Cell<bool>,
-    pub(super) history: std::cell::RefCell<Option<super::history::Pending>>,
+    pub(super) fresh_work: Cell<bool>,
+    pub(super) history: RefCell<Option<super::history::Pending>>,
 }
 
 impl Observation {
@@ -31,7 +29,6 @@ impl Observation {
     ) -> Result<Self, Failure> {
         let mut names = pick.configuration.clone();
         let mut units = BTreeMap::new();
-        let mut cache_paths = BTreeMap::new();
         if has_jobs {
             names.extend(pick.files.iter().chain(&pick.tracked).cloned());
             names.extend(pick.outside_paths(repo));
@@ -39,32 +36,16 @@ impl Observation {
             names.insert(exclude.display().to_string());
             let mut publication = PublicationInputs::new(&loaded.root, &pick.files);
             for job in pick.jobs(loaded) {
-                let declared = super::cache::declared(loaded, &job.unit.name);
-                let (watch, cache) = publication.watch(job.unit, declared)?;
-                if let Some(cache) = cache {
-                    cache_paths.insert(job.unit.name.clone(), cache);
-                }
+                let watch = publication.watch(job.unit)?;
                 names.extend(watch.iter().cloned());
                 units.insert(job.unit.name.clone(), watch);
             }
         }
-        let ignores = (!cache_paths.is_empty())
-            .then(|| super::cache::ignore_key(repo))
-            .flatten()
-            .map(|(key, paths)| {
-                names.extend(paths.iter().map(|path| path.to_string_lossy().into_owned()));
-                key
-            });
         let identities = Snapshot::take(&loaded.root, &names).map_err(drift)?;
         let before = CommandBaseline { identities, units };
         Ok(Self {
             before,
-            cache_paths,
-            ignores,
-            receipts: FileReceipts::default(),
-            cache_records: Default::default(),
-            fifo: Default::default(),
-            defer_warm: Default::default(),
+            receipts: Default::default(),
             fresh_work: Default::default(),
             history: Default::default(),
         })
@@ -77,9 +58,6 @@ impl Observation {
             .map_err(|_| drift("native input receipts could not be completed"))?;
         Ok(super::worker::report::Evidence {
             live,
-            cache: self.cache_records.into_inner(),
-            fifo: self.fifo.into_inner(),
-            defer_warm: self.defer_warm.into_inner(),
             fresh_work: self.fresh_work.into_inner(),
         })
     }
@@ -94,11 +72,7 @@ impl Observation {
         pick: &Pick,
         reference: &str,
     ) -> Result<String, Failure> {
-        let mut binding = pick.binding(loaded, &self.before, reference)?;
-        if let Some(key) = &self.ignores {
-            binding.push_str(key);
-        }
-        Ok(binding)
+        pick.binding(loaded, &self.before, reference)
     }
 
     pub(super) fn confirm(
@@ -140,8 +114,6 @@ impl Observation {
             || current_config.root != loaded.root
             || current_config.project != loaded.project
             || after.before != self.before
-            || after.cache_paths != self.cache_paths
-            || after.ignores != self.ignores
         {
             return Err(drift(format!(
                 "the changed files, configuration or native input baseline changed while {} was running",

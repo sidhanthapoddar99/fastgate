@@ -93,20 +93,10 @@
             "$ref": "#/$defs/target"
           }
         },
-        "warm_tool": { "$ref": "envelope.json#/$defs/warm-tool" },
         "cache": {
-          "description": "Reuse decision for each selected target.",
+          "description": "Reserved compatibility field. Runs execute fresh.",
           "type": "array",
-          "items": {
-            "type": "object",
-            "required": ["target", "decision", "why"],
-            "additionalProperties": false,
-            "properties": {
-              "target": { "type": "string" },
-              "decision": { "enum": ["bypassed", "unkeyable", "hit", "miss"] },
-              "why": { "type": "string" }
-            }
-          }
+          "maxItems": 0
         },
         "steps": {
           "type": "array",
@@ -490,6 +480,7 @@
           "enum": ["disk", "ram", "ram-build-dir", "mixed", null],
           "description": "Where the target kept its native build outputs."
         },
+        "build_cache": { "type": "string", "description": "Build cache selection under --why." },
         "build_seed": {
           "type": "array",
           "items": { "type": "string" }

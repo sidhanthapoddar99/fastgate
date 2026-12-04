@@ -121,7 +121,7 @@ fn record(ignored: &GitIgnored, path: &Path, directory: bool, shown: &mut Hints)
 }
 
 fn showable(ignored: &GitIgnored, path: &Path, directory: bool) -> bool {
-    !fastgate_observe::forbidden(path)
+    !fastgate_process::forbidden(path)
         && !path.ancestors().any(|path| store_kind(path).is_some())
         && ignored.skips_boundary(path, directory)
 }

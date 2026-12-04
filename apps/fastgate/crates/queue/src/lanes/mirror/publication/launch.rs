@@ -3,7 +3,7 @@
 use super::{EnteredSource, SourceGrant, check_projection};
 use crate::{Launch, Lease, jobs::lifecycle::AdmittedJob, launch::StartWait};
 use fastgate_diag::{Diagnostic, codes::queue::COMMAND_NOT_RUN};
-use fastgate_observe::probe;
+use fastgate_process::probe;
 use fastgate_process::{
     deadline::MonotonicDeadline,
     sandbox::launch::{Authorized, Pending},

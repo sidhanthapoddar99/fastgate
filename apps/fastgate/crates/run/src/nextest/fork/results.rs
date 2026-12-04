@@ -1,7 +1,7 @@
 //! Translate the scheduler's case events and check its final JUnit evidence.
 
 use super::super::{NO_TESTS_RUN, Pass, TEST_RUN_FAILED, docs};
-use super::{collector::Collector, profile, wire};
+use super::{profile, wire};
 use crate::case::output::Output;
 use crate::case::{CaseId, Reported, junit};
 use crate::contract::{Filter, Report};
@@ -34,9 +34,7 @@ pub(super) fn run(
     profile: &EvaluatableProfile<'_>,
     managed: Managed,
     selected: Vec<CaseId>,
-    subset_applied: Option<&crate::contract::CaseSubset>,
     warning: Option<String>,
-    recording: Option<(&Collector, &Folder)>,
 ) -> wire::Reply {
     let mut evidence = Evidence::default();
     let mut junit = profile
@@ -45,9 +43,6 @@ pub(super) fn run(
     let outcome = running.try_execute(|event| -> Result<(), String> {
         if let ReporterEvent::Test(event) = event {
             if let Some(row) = evidence.event(&event.kind) {
-                if recording.is_some() && row.reported == Reported::Passed {
-                    evidence.passed.insert(row.id.clone());
-                }
                 let text = serde_json::to_string(&row).map_err(|why| why.to_string())?;
                 use std::io::Write;
                 writeln!(std::io::stdout().lock(), "{}{text}", wire::CASE_LINE)
@@ -74,28 +69,11 @@ pub(super) fn run(
         }
         Err(why) => return incomplete(format!("native execution did not settle: {why:?}")),
     };
-    let subset_applied = subset_applied.cloned().map(|mut applied| {
-        if exit == 0
-            && recording.is_none_or(|(collector, _)| !collector.no_shared_writes(&selected))
-        {
-            applied.refuse_omissions();
-        }
-        Box::new(applied)
-    });
-    let case_evidence = recording
-        .filter(|_| {
-            subset_applied
-                .as_deref()
-                .is_none_or(|plan| !plan.needs_whole_run())
-        })
-        .and_then(|(collector, folder)| collector.finish(folder, &selected, &evidence.passed));
     wire::Reply::Completed {
         exit,
         selected,
-        subset_applied,
         first_failure: evidence.first,
         warning,
-        case_evidence,
     }
 }
 
@@ -107,7 +85,6 @@ fn incomplete(reason: String) -> wire::Reply {
 struct Evidence {
     first: Option<CaseId>,
     missing: Option<CaseId>,
-    passed: BTreeSet<CaseId>,
 }
 
 impl Evidence {

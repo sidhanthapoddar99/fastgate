@@ -4,8 +4,6 @@ config-dir = "machine"
 [project]
 id = "sample"
 include = []
-deterministic-apart-from-traced-inputs = true
-result-cache-clock-ttl = "5m"
 show-insights = true
 
 [defaults]
@@ -109,7 +107,6 @@ tests = true
 test = ["integration"]
 doc = false
 profile = "verification-native"
-reader-build-cache = ["target"]
 threads = 4
 selection = "opt-in"
 
@@ -122,7 +119,6 @@ selection = "opt-in"
 runner = "parts"
 parts = ["cargo", "gateway-crates"]
 needs = ["stage-registry"]
-prepare-output = { root = "registry", bytes = 268435456, producer-private = ["logs/dev/test-build"], producer-private-files = ["logs/dev/test-build.lock"] }
 selection = "opt-in"
 
 [share]
@@ -143,22 +139,9 @@ project-file = "tsconfig.json"
 args = []
 follows = ["web-frontend"]
 
-[audit]
-max-age-seconds = 604800
-derived = { "logs/dev/test-build" = "stage-registry" }
-
 [log]
 enabled = true
 dir = "logs/fastgate"
-
-[audit.external.tools]
-root = "/usr"
-identity-file = "bin/sh"
-aliases = ["/bin", "/lib"]
-
-[target.platform-api.audit]
-strict = true
-environment = ["PATH"]
 
 [external.example]
 root = "."

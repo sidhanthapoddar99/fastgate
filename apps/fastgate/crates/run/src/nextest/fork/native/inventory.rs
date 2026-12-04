@@ -1,10 +1,9 @@
-//! Build and list the Rust inventory, or rehydrate one already listed by the producer.
+//! Build and list the Rust inventory, for the bundled runner.
 
 use super::super::{profile, wire};
 use crate::folder::Folder;
 use crate::nextest::args;
 use fastgate_config::project::RunIgnored;
-use fastgate_process::process::capture::MAX_OUTPUT;
 use nextest_runner::cargo_config::{CargoConfigs, EnvironmentMap, TargetTriple};
 use nextest_runner::config::core::EvaluatableProfile;
 use nextest_runner::double_spawn::DoubleSpawnInfo;
@@ -16,11 +15,9 @@ use nextest_runner::platform::BuildPlatforms;
 use nextest_runner::run_mode::NextestRunMode;
 use nextest_runner::target_runner::TargetRunner;
 use nextest_runner::test_filter::{FilterBound, TestFilter, TestFilterPatterns};
-use nextest_runner::{PackageGraph, ReportUuid, Utf8Path, metadata::TestListSummary};
+use nextest_runner::{PackageGraph, ReportUuid, Utf8Path};
 use std::io::Cursor;
-use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
-use std::time::Instant;
+use std::sync::Arc;
 
 pub(in crate::nextest::fork) struct Setup<'a> {
     cargo: &'a CargoConfigs,
@@ -68,61 +65,6 @@ pub(super) fn with_setup<T>(
         filter: &filter,
         platforms,
         warning,
-    })
-}
-
-pub(in crate::nextest::fork) struct Discovery<T> {
-    pub inventory: TestListSummary,
-    pub snapshots: T,
-    pub children: Vec<(u32, PathBuf)>,
-}
-
-pub(in crate::nextest::fork) fn discover<T>(
-    folder: &Folder,
-    request: &wire::Request,
-    metadata: &str,
-    messages: &str,
-    run_id: ReportUuid,
-    until: Instant,
-    before: impl FnOnce(Vec<PathBuf>) -> T,
-) -> Result<Discovery<T>, String> {
-    let children = Arc::new(Mutex::new(Vec::new()));
-    let observed = Arc::clone(&children);
-    let managed = Managed::for_discovery(
-        until,
-        request.case_cap,
-        MAX_OUTPUT,
-        std::env::var(fastgate_queue::LEASE_ENV).ok(),
-    )
-    .with_discovery_observer(move |pid, image| {
-        if let Ok(mut children) = observed.lock() {
-            children.push((pid, image));
-        }
-    });
-    let (inventory, snapshots) = with_setup(folder, request, metadata, run_id, |setup| {
-        let build = Build::from_messages(messages, &setup)?;
-        let paths = build
-            .artifacts
-            .iter()
-            .flat_map(|artifact| {
-                std::iter::once(&artifact.binary_path)
-                    .chain(artifact.non_test_binaries.iter().map(|(_, path)| path))
-            })
-            .map(|path| path.as_std_path().to_owned())
-            .collect::<std::collections::BTreeSet<_>>();
-        let snapshot = before(paths.into_iter().collect());
-        let cases = build.list(&setup, request.width, &managed)?;
-        Ok((cases.to_summary(), snapshot))
-    })?;
-    let children = std::mem::take(
-        &mut *children
-            .lock()
-            .map_err(|_| "Rust discovery lost its child list")?,
-    );
-    Ok(Discovery {
-        inventory,
-        snapshots,
-        children,
     })
 }
 
@@ -174,21 +116,6 @@ impl<'a> Build<'a> {
             Some(detail) => format!("could not list native test cases: {why} ({detail})"),
             None => format!("could not list native test cases: {why}"),
         })
-    }
-
-    pub(super) fn replay(
-        self,
-        setup: &Setup<'a>,
-        summary: &TestListSummary,
-    ) -> Result<TestList<'a>, String> {
-        TestList::from_prepared(
-            setup.graph,
-            summary,
-            NextestRunMode::Test,
-            self.artifacts,
-            self.meta,
-            EnvironmentMap::new(setup.cargo),
-        )
     }
 }
 

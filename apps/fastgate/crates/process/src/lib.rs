@@ -4,10 +4,10 @@ pub mod cargo;
 pub mod cgroup;
 pub mod client;
 pub mod deadline;
+mod forbidden;
+pub use forbidden::forbidden;
 pub mod io_pool;
+pub mod probe;
 pub mod process;
 pub mod sandbox;
 pub mod scratch;
-pub mod stable_temp;
-
-pub use process::scope::{ClosedLaunch, ClosedPrefix};

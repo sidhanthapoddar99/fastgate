@@ -1,34 +1,27 @@
 //! Invoke pinned tools and report structured failures without echoing their output.
 
-use super::{Ctx, RECORDED_CLIPPY_INCREMENTAL};
+use super::Ctx;
 use crate::finding::Place;
 use crate::parse::{self, Output, Report, Warnings};
-use crate::process::{self, Failed, Role};
+use crate::process::{self, Failed};
 use crate::result::InvocationExit;
 use crate::tool::{Argv, Exit, meaning, version_in};
 use crate::unit::Unit;
 use fastgate_diag::{Diagnostic, codes::lint as code};
-use std::path::Path;
 use std::process::Command;
-
-mod cargo_scripts;
 
 pub type Result<T> = std::result::Result<T, Box<Diagnostic>>;
 
-/// The tool's version, which must be the one the unit pins. A recording keeps the probe as its
-/// own unit, with its own log and the version it printed.
+/// The tool's version, which must be the one the unit pins.
 pub fn version(unit: &Unit, ctx: &Ctx<'_>) -> Result<String> {
     let words = version_words(unit);
-    let out = call_with(unit, ctx, &words, &[], Call::Probe)?;
+    let out = call_with(unit, ctx, &words, &[], Call::Check)?;
 
     let found = match out.code {
         Some(0) if out.stderr.is_empty() => version_in(unit.tool, &out.stdout),
         Some(0) => Err("unexpected version output on stderr".to_owned()),
         c => Err(format!("it exited {c:?}")),
     };
-    if let (Some(recording), Ok(version)) = (ctx.control.recording, &found) {
-        recording.version(&unit.name, version);
-    }
     let tool = unit.tool.name();
     match found {
         Ok(v) if v == unit.version => Ok(v),
@@ -65,34 +58,14 @@ pub fn call(
     call_with(unit, ctx, words, env, Call::Check)
 }
 
-/// The pinned Cargo check, with the workspace already determined by Cargo metadata.
-pub(super) fn cargo_check(
-    unit: &Unit,
-    ctx: &Ctx<'_>,
-    words: &[String],
-    env: &[(String, String)],
-    workspace: &Path,
-    cold_mount: Option<&fastgate_observe::ColdCargoMount>,
-) -> Result<Output> {
-    let script_temp = cargo_scripts::claim(unit, ctx);
-    let cargo = process::CargoLaunch {
-        workspace: Some(workspace),
-        cold_mount,
-        script_temp: script_temp.as_ref(),
-    };
-    call_with(unit, ctx, words, env, Call::CargoCheck(cargo))
-}
-
 /// Metadata uses Cargo from the same pinned toolchain as the check.
 pub(super) fn cargo_metadata(unit: &Unit, ctx: &Ctx<'_>, words: &[String]) -> Result<Output> {
     call_with(unit, ctx, words, &[], Call::CargoMetadata)
 }
 
-enum Call<'a> {
-    Probe,
+enum Call {
     Check,
     Compiler(usize),
-    CargoCheck(process::CargoLaunch<'a>),
     CargoMetadata,
 }
 
@@ -101,15 +74,12 @@ fn call_with(
     ctx: &Ctx<'_>,
     words: &[String],
     env: &[(String, String)],
-    call: Call<'_>,
+    call: Call,
 ) -> Result<Output> {
-    let recorded_clippy = matches!(call, Call::CargoCheck(_)) && ctx.control.recording.is_some();
-    let (role, program, checker_arg, cargo) = match call {
-        Call::Probe => (Role::Probe, None, None, None),
-        Call::Check => (Role::Check, None, None, None),
-        Call::Compiler(arg) => (Role::Check, None, Some(arg), None),
-        Call::CargoCheck(cargo) => (Role::Check, None, None, Some(cargo)),
-        Call::CargoMetadata => (Role::Check, Some(crate::Tool::Clippy), None, None),
+    let (program, checker_arg) = match call {
+        Call::Check => (None, None),
+        Call::Compiler(arg) => (None, Some(arg)),
+        Call::CargoMetadata => (Some(crate::Tool::Clippy), None),
     };
     let rust = unit
         .tool
@@ -124,31 +94,10 @@ fn call_with(
         cores: ctx.threads,
         limit: ctx.limit,
         checker_arg: checker_arg.map(|arg| arg + unit.launcher.len() + 1),
-        cargo: (unit.tool == crate::Tool::Clippy
-            && rust.is_some()
-            && unit.launcher.is_empty()
-            && unit.executable.is_none())
-        .then_some(cargo.unwrap_or(process::CargoLaunch {
-            workspace: None,
-            cold_mount: None,
-            script_temp: None,
-        })),
-        target: process::Target {
-            unit: &unit.name,
-            root: ctx.root,
-            role,
-        },
     };
-    let apply = environment(unit, ctx, env, rust.as_ref(), recorded_clippy);
-    let temp = launch.cargo.and_then(|cargo| cargo.script_temp);
     process::run(
         launch,
-        |command| {
-            apply(command);
-            if let Some(temp) = temp {
-                cargo_scripts::environment(command, temp.path());
-            }
-        },
+        environment(unit, ctx, env, rust.as_ref()),
         ctx.control,
     )
     .map_err(|f| failed(unit, f))
@@ -179,14 +128,9 @@ pub(super) fn environment<'a>(
     ctx: &'a Ctx<'a>,
     env: &'a [(String, String)],
     rust: Option<&'a super::rust::Launch>,
-    recorded_clippy: bool,
 ) -> impl FnOnce(&mut Command) + 'a {
     move |command| {
         configure_environment(command, unit.tool, ctx, env);
-        if recorded_clippy {
-            let (key, value) = RECORDED_CLIPPY_INCREMENTAL;
-            command.env(key, value);
-        }
         if let Some(rust) = rust {
             rust.apply(command);
         }

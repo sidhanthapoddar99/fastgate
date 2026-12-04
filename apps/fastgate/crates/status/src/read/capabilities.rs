@@ -5,14 +5,9 @@
 use crate::doc::{Capability, Switch};
 use fastgate_queue::machine;
 
-/// Every capability, read now. The tracer check starts a process, so callers read this rarely.
+/// Read the host capabilities shown in machine status.
 pub fn read() -> Vec<Capability> {
-    vec![
-        containment(),
-        io_accounting(),
-        pressure_accounting(),
-        tracer(),
-    ]
+    vec![containment(), io_accounting(), pressure_accounting()]
 }
 
 fn containment() -> Capability {
@@ -78,30 +73,5 @@ fn pressure_accounting() -> Capability {
         state,
         detail,
         enable: None,
-    }
-}
-
-fn tracer() -> Capability {
-    let (state, detail) = match fastgate_observe::tracer_supported() {
-        Ok(true) => (
-            Switch::On,
-            "inputs are recorded, so results can be reused".to_owned(),
-        ),
-        Ok(false) => (
-            Switch::Off,
-            format!(
-                "{} is missing or not version 7.0, so no result can be reused; install strace \
-                 7.0 there",
-                fastgate_observe::TRACER
-            ),
-        ),
-        Err(why) => (Switch::Unknown, format!("the tracer check failed: {why}")),
-    };
-    Capability {
-        name: "tracer".into(),
-        title: "Observed inputs (strace)".into(),
-        enable: None,
-        state,
-        detail,
     }
 }

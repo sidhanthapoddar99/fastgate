@@ -1,7 +1,7 @@
 //! Resolve the disks an individual job or a serial run can write to.
 
 use crate::frame::spec::Failure;
-use crate::frame::worker::{StagingJob, TargetJob};
+use crate::frame::worker::TargetJob;
 use fastgate_config::{Loaded, Run, RunKind};
 use fastgate_diag::{Diagnostic, codes::run as code};
 use std::path::PathBuf;
@@ -30,29 +30,16 @@ fn add_selection(
 
 pub(super) fn job(loaded: &Loaded, job: &TargetJob) -> Result<Vec<PathBuf>, Failure> {
     let mut paths = vec![loaded.root.clone()];
-    if let Some(StagingJob::Produce { steps, .. }) = job.staging.as_deref() {
-        add_steps(loaded, steps, &mut paths);
-        return Ok(paths);
-    }
     let name = job.part.as_ref().unwrap_or(&job.target);
     let run = loaded.config.runs.get(name).ok_or_else(|| {
         Diagnostic::error(&code::CANNOT_START, format!("unknown job target `{name}`"))
     })?;
     add_run(loaded, run, &mut paths)?;
-    if matches!(job.staging.as_deref(), Some(StagingJob::Read { .. })) {
-        paths.extend(
-            run.reader_build_cache
-                .iter()
-                .map(|path| loaded.root.join(path)),
-        );
-    } else {
-        add_steps(loaded, &run.needs, &mut paths);
-        // A part runs its parent's prepare steps in its own worker.
-        if job.part.is_some()
-            && let Some(parent) = loaded.config.runs.get(&job.target)
-        {
-            add_steps(loaded, &parent.needs, &mut paths);
-        }
+    add_steps(loaded, &run.needs, &mut paths);
+    if job.part.is_some()
+        && let Some(parent) = loaded.config.runs.get(&job.target)
+    {
+        add_steps(loaded, &parent.needs, &mut paths);
     }
     Ok(paths)
 }

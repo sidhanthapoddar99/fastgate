@@ -3,14 +3,11 @@ use serde_json::Value;
 use std::{fs, path::Path, process::Command};
 
 mod admission;
-mod all_hit;
 mod coverage;
 mod delta_git;
 mod follow_ups;
 mod git_target;
 mod lanes;
-mod prepared;
-mod reuse;
 mod review;
 mod shared_store;
 mod suite_budget;
@@ -59,7 +56,7 @@ pub(crate) fn fixture_for_linked_worktree() -> Sample {
     let root = sample.dir.path();
     for (file, from, to) in [
         ("app/ruff", "../.git/ruff.calls", "/dev/null"),
-        ("app/tsc", "\"$controls/tsc.$2\"", "/dev/null"),
+        ("app/tsc", "\"$top/.git/tsc.versions\"", "/dev/null"),
         ("app/tsc", "\"$top/.git/tsc.checks\"", "/dev/null"),
     ] {
         let text = fs::read_to_string(root.join(file)).unwrap();
@@ -77,7 +74,7 @@ fn configure(sample: Sample) -> Sample {
     for (path, value) in [
         ("fastgate.toml", CONFIG),
         ("app/ruff", &ruff),
-        ("app/tsc", super::native_cache::TSC),
+        ("app/tsc", super::native_inputs::TSC),
         ("app/lint.py", "value = 1\n"),
         ("app/a.ts", "export const value = 1;\n"),
         ("app/tsconfig.json", "{}\n"),
@@ -97,7 +94,7 @@ fn gate(sample: &Sample, args: &[&str], expected: i32) -> Value {
 fn gate_with_env(sample: &Sample, args: &[&str], expected: i32, env: &[(&str, &str)]) -> Value {
     let mut words = vec!["gate"];
     words.extend_from_slice(args);
-    let defaults = [LIGHT_JOBS, ("FASTGATE_CACHE_SAMPLE_BPS", "0")];
+    let defaults = [LIGHT_JOBS];
     let (doc, out) = sample.json_env(&words, &[&defaults, env].concat());
     assert_eq!(code(&out), expected, "{doc}");
     assert_eq!(doc["ok"], expected == 0, "{doc}");
@@ -120,55 +117,6 @@ fn fifo(path: &Path) {
 
 fn with_test_command(command: &str) -> String {
     CONFIG.replace("test \\\"$(cat verdict.txt)\\\" = pass", command)
-}
-
-#[test]
-fn the_full_ladder_reuses_both_caches_across_two_machine_grants() {
-    if guard_off() {
-        return;
-    }
-    let sample = fixture();
-    let root = sample.dir.path();
-    let first = gate(&sample, &["--all"], 0);
-    assert_eq!(statuses(&first), ["passed"; 4]);
-    let edit = &first["rungs"][0]["details"]["lease"];
-    assert_ne!(edit, &first["lease"]);
-    assert_eq!(edit, &first["rungs"][1]["details"]["lease"]);
-    let next = gate(&sample, &["--all"], 0);
-    for index in [1, 2] {
-        assert_eq!(
-            next["rungs"][index]["details"]["cache"][0]["decision"], "hit",
-            "{next}"
-        );
-    }
-    assert_eq!(
-        fs::read_to_string(root.join(".git/tsc.checks"))
-            .unwrap()
-            .lines()
-            .count(),
-        1
-    );
-    let ruff = fs::read_to_string(root.join(".git/ruff.calls")).unwrap();
-    assert_eq!(
-        ruff.lines()
-            .filter(|line| line.starts_with("argv: --version"))
-            .count(),
-        2
-    );
-    let rerun = gate(&sample, &["--all", "--rerun"], 0);
-    for index in [1, 2] {
-        assert_eq!(
-            rerun["rungs"][index]["details"]["cache"][0]["decision"], "bypassed",
-            "{rerun}"
-        );
-    }
-    assert_eq!(
-        fs::read_to_string(root.join(".git/tsc.checks"))
-            .unwrap()
-            .lines()
-            .count(),
-        2
-    );
 }
 
 #[test]

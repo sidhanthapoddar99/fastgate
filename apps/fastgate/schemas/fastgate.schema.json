@@ -30,15 +30,6 @@
         "ignore-untracked": []
       }
     },
-    "audit": {
-      "$ref": "#/$defs/Audit",
-      "description": "Settings for auditing a target's observed inputs.",
-      "default": {
-        "max-age-seconds": 604800,
-        "external": {},
-        "derived": {}
-      }
-    },
     "cache": {
       "$ref": "#/$defs/CacheSection",
       "description": "Directory exclusions for the declared results cache walk.",
@@ -146,16 +137,6 @@
           "description": "Globs of more TOML files merged in path order, such as `fastgate.d/*.toml`. A path\nstarts from the project root, /, or the user's home with ~/. Each key may be set in\none file only; `[[rule]]`\nlists join, this file's rules first.",
           "default": []
         },
-        "deterministic-apart-from-traced-inputs": {
-          "type": "boolean",
-          "description": "Declare that results do not depend on untraced native state such as entropy. `fastgate run`\nthen traces targets with no `cache-inputs`, as `--cache` does, so their passes can be\nreused. With `result-cache-clock-ttl`, a `./` command target runs with only the environment\nit declares, which keys its pass."
-        },
-        "result-cache-clock-ttl": {
-          "type": "string",
-          "description": "Maximum age of a result that may depend on the live clock. Omit to keep the clock unbound.",
-          "minLength": 1,
-          "pattern": "^([1-9][0-9]*h)?([1-9][0-9]*m)?([1-9][0-9]*s)?([1-9][0-9]*ms)?$"
-        },
         "show-insights": {
           "type": "boolean",
           "description": "Show new or worsening performance insights after a text run. Defaults to true.\nFalse silences the text suggestions while preserving the structured reports."
@@ -220,61 +201,6 @@
           "default": []
         }
       }
-    },
-    "Audit": {
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "max-age-seconds": {
-          "type": "integer",
-          "format": "uint32",
-          "minimum": 1,
-          "description": "How many seconds an audit can seed a candidate input inventory.",
-          "default": 604800
-        },
-        "external": {
-          "type": "object",
-          "additionalProperties": {
-            "$ref": "#/$defs/External"
-          },
-          "description": "External roots that a provider can identify and whose observed paths are keyed separately.",
-          "default": {}
-        },
-        "derived": {
-          "type": "object",
-          "additionalProperties": {
-            "type": "string"
-          },
-          "description": "Project-relative roots produced by one of the project's named steps.",
-          "default": {}
-        }
-      }
-    },
-    "External": {
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "root": {
-          "type": "string",
-          "description": "The absolute root containing the provider's files."
-        },
-        "identity-file": {
-          "type": "string",
-          "description": "A regular file under the root that identifies the installed provider."
-        },
-        "aliases": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          },
-          "description": "Absolute aliases, each resolving beneath the identified root.",
-          "default": []
-        }
-      },
-      "required": [
-        "root",
-        "identity-file"
-      ]
     },
     "CacheSection": {
       "type": "object",
@@ -472,20 +398,13 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "audit": {
-          "$ref": "#/$defs/TargetAudit",
-          "description": "Settings for capturing and checking this target's observed inputs.",
-          "default": {
-            "strict": false
-          }
-        },
         "cache-inputs": {
           "description": "Declare that changed-path selection accounts for the target's complete checkout inputs.",
           "$ref": "#/$defs/CacheInputs"
         },
         "path-independent": {
           "type": "boolean",
-          "description": "Allow the tree cache to share a pass across checkouts. The verdict must be independent\nof the spelling of checkout and scratch paths and of metadata the portable key omits."
+          "description": "Declare that the verdict is independent of checkout and scratch path spelling\nand the metadata omitted by a portable key."
         },
         "git-ignore": {
           "type": "boolean",
@@ -567,18 +486,6 @@
           },
           "description": "For `runner = \"parts\"`: names of opt-in leaf targets, in execution order.",
           "minItems": 1
-        },
-        "prepare-output": {
-          "description": "For a parts target: the generated directory shared by its preparation and readers.",
-          "$ref": "#/$defs/PrepareOutputDef"
-        },
-        "reader-build-cache": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          },
-          "description": "Checkout-relative build caches the reader's tool owns and coordinates.",
-          "default": []
         },
         "command": {
           "type": "array",
@@ -849,25 +756,6 @@
         }
       ]
     },
-    "TargetAudit": {
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "strict": {
-          "type": "boolean",
-          "description": "Fail check on an undeclared read or a missing, incomplete or stale audit for this target.",
-          "default": false
-        },
-        "environment": {
-          "type": "array",
-          "items": {
-            "type": "string",
-            "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
-          },
-          "description": "If set, inherit exactly these variables for a recorded command. An empty list inherits none."
-        }
-      }
-    },
     "CacheInputs": {
       "type": "string",
       "enum": [
@@ -922,44 +810,6 @@
         }
       ],
       "description": "How a target runs. Each runner arrives with the stage that builds it."
-    },
-    "PrepareOutputDef": {
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "root": {
-          "type": "string",
-          "description": "A directory relative to FASTGATE_RUN_DIR.",
-          "minLength": 1
-        },
-        "bytes": {
-          "type": "integer",
-          "format": "uint64",
-          "minimum": 1,
-          "description": "Bytes for the staged directory and its disk mirror."
-        },
-        "producer-private": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          },
-          "description": "Checkout-relative directories the producer may write besides its private output.",
-          "default": []
-        },
-        "producer-private-files": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          },
-          "description": "Exact checkout-relative lock files the producer may open for writing.",
-          "default": []
-        }
-      },
-      "required": [
-        "root",
-        "bytes"
-      ],
-      "description": "An explicit cold budget for a generated directory."
     },
     "PerFileDef": {
       "type": "object",

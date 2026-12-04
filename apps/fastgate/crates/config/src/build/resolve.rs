@@ -23,11 +23,7 @@ use std::time::Duration;
 pub struct Config {
     /// `project.id`, when the file sets one.
     pub project_id: Option<String>,
-    pub deterministic_apart_from_traced_inputs: bool,
-    pub result_cache_clock_ttl: Option<Duration>,
     pub strip_session_env: Vec<String>,
-    /// Explicit environment names on strict targets, used by command result caching.
-    pub strict_target_environments: BTreeMap<String, Vec<String>>,
     /// `defaults.tier`.
     pub tier: Tier,
     /// `defaults.budget`.
@@ -85,11 +81,6 @@ pub fn resolve(
     let mut faults = Vec::new();
     let paths = Paths::new(root, home, file, &mut faults);
     let budget = budget_of(&file.defaults.budget, &mut faults);
-    let result_cache_clock_ttl = file
-        .project
-        .result_cache_clock_ttl
-        .as_ref()
-        .map(|ttl| budget_of(ttl, &mut faults));
     let tier = tier(file.defaults.tier.value);
     let log = log_of(&file.log, root, home, &mut faults);
     let mut model = Model {
@@ -118,7 +109,6 @@ pub fn resolve(
     for (name, target) in &file.target {
         check_name(name, target, "target", &mut faults);
         check_lease_env(&target.value.env, &mut faults);
-        check_audit_env(name, target, &strip_session_env, &mut faults);
         model.rules.extend(owns_rule(name, target, &mut faults));
         let t = target_of(target, tier, &mut faults);
         let heavy = t.tier == Tier::Heavy;
@@ -152,24 +142,7 @@ pub fn resolve(
     }
     Ok(Config {
         project_id: file.project.id.as_ref().map(|s| s.value.clone()),
-        deterministic_apart_from_traced_inputs: file
-            .project
-            .deterministic_apart_from_traced_inputs
-            .as_ref()
-            .is_some_and(|declared| declared.value),
-        result_cache_clock_ttl,
         strip_session_env,
-        strict_target_environments: file
-            .target
-            .iter()
-            .filter_map(|(name, target)| {
-                let audit = &target.value.audit;
-                audit
-                    .strict
-                    .then_some(audit.environment.as_ref()?)
-                    .map(|names| (name.clone(), names.clone()))
-            })
-            .collect(),
         tier,
         budget,
         fail_fast: file.defaults.fail_fast.value,
@@ -181,29 +154,6 @@ pub fn resolve(
         steps,
         external: paths.external,
     })
-}
-
-fn check_audit_env(
-    name: &str,
-    target: &Sourced<TargetDef>,
-    strip_session_env: &[String],
-    faults: &mut Vec<Diagnostic>,
-) {
-    for (index, variable) in target.value.audit.environment.iter().flatten().enumerate() {
-        if crate::session_environment::strips(variable.as_str().as_ref(), strip_session_env)
-            && !target.value.env.contains_key(variable)
-        {
-            let why = format!(
-                "`{variable}` is removed from the inherited environment. Supply it in the target's `env` or remove it from `audit.environment`."
-            );
-            let key = format!("target.{name}.audit.environment[{index}]");
-            faults.push(
-                target
-                    .source
-                    .place(Diagnostic::error(&codes::config::BAD_VALUE, why), &key),
-            );
-        }
-    }
 }
 
 /// The steps targets share, by name, with every `needs` checked against them.

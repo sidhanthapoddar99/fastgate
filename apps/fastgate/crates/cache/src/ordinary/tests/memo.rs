@@ -9,12 +9,8 @@ fn a_hit_opened_without_writes_keeps_no_stat_memo_even_once_the_inputs_are_quiet
     let input = root.join("input");
     fs::write(&input, "first data").unwrap();
     let selector = fixture.selector("tool", "environment");
-    let stamp = fastgate_observe::ordinary::declared_input(
-        root,
-        input,
-        fastgate_observe::InputKind::Content,
-    )
-    .unwrap();
+    let stamp =
+        crate::input::declared_input(root, input, crate::input::InputKind::Content).unwrap();
     fixture
         .results
         .remember(root, &fixture.attempt(), &selector, "first", vec![stamp])

@@ -47,9 +47,6 @@ const RUSTFMT: &str = include_str!("rust_native/rustfmt.sh");
 
 mod follow_ups;
 mod modules;
-mod pregate;
-mod reuse_review;
-mod worktrees;
 
 fn project() -> Sample {
     configure_project(Sample::new())
@@ -101,10 +98,7 @@ fn report(sample: &Sample, args: &[&str], expected: i32) -> Value {
 }
 
 fn report_with_env(sample: &Sample, args: &[&str], expected: i32, env: &[(&str, &str)]) -> Value {
-    let defaults = [
-        crate::common::LIGHT_JOBS,
-        ("FASTGATE_CACHE_SAMPLE_BPS", "0"),
-    ];
+    let defaults = [crate::common::LIGHT_JOBS];
     let output = sample.run_env(&[args, &["--json"]].concat(), &[&defaults, env].concat());
     let text = String::from_utf8_lossy(&output.stdout);
     assert_eq!(code(&output), expected, "{text}");
@@ -117,12 +111,8 @@ fn rust_native_gate_credits_the_lint_run_for_typecheck() {
     let doc = report(&sample, &["gate", "--all"], 0);
     let rows = doc["rungs"].as_array().unwrap();
     assert!(rows.iter().all(|row| row["status"] == "passed"), "{doc:#}");
-    let lint_run = rows[0]["details"]["lease"].as_str().unwrap();
     assert_eq!(rows[1]["details"]["outcome"], "checked");
-    assert_eq!(
-        rows[1]["details"]["cache"][0]["why"],
-        format!("reused Clippy pass from lint run {lint_run}")
-    );
+    assert_eq!(rows[1]["details"]["shared_clippy"]["rust-types"], "clippy");
 }
 
 #[test]
@@ -142,8 +132,8 @@ fn rust_native_fresh_full_gate_runs_identical_clippy_once() {
     assert_eq!(types[0]["status"], "passed");
     assert_eq!(types[0]["checked"], clippy["checked"]);
     assert_eq!(
-        doc["rungs"][1]["details"]["cache"][0]["decision"],
-        "bypassed"
+        doc["rungs"][1]["details"]["shared_clippy"]["rust-types"],
+        "clippy"
     );
 }
 
@@ -201,11 +191,10 @@ fn rust_native_rustfmt_checks_only_the_changed_file_and_binds_that_scope() {
     fs::write(root.join("src/child.rs"), "// formatter-fault\n").unwrap();
     git(root, &["commit", "-qam", "pre-existing format issue"]);
     fs::write(root.join("src/lib.rs"), format!("{LIB}// edit\n")).unwrap();
-    crate::common::warm::settle_inputs(&sample, &[]);
     let first = report(&sample, &["lint", "format"], 0);
     assert_eq!(first["units"][0]["checked"], 1);
     let second = report(&sample, &["lint", "format"], 0);
-    assert_eq!(second["cache"][0]["decision"], "hit", "{second:#}");
+    assert_eq!(second["units"][0]["checked"], 1, "{second:#}");
 
     let full = report(&sample, &["lint", "format", "--changed", "HEAD~1"], 1);
     assert_eq!(full["units"][0]["findings"][0]["file"], "src/child.rs");
@@ -247,33 +236,6 @@ fn rust_native_denies_json_warnings_even_when_cargo_exits_zero() {
         .expect("native warning");
     assert_eq!(warning["level"], "warning");
     assert_eq!(doc["units"][0]["checked"], 2);
-}
-
-#[test]
-fn rust_native_gate_bypasses_lint_cache_for_rerun() {
-    let sample = project();
-    crate::common::warm::settle_inputs(&sample, &[]);
-    report(&sample, &["gate", "--all"], 0);
-    let cached = report(&sample, &["gate", "--all"], 0);
-    let decisions = |doc: &Value| {
-        doc["rungs"][0]["details"]["cache"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|entry| entry["decision"].as_str().unwrap().to_owned())
-            .collect::<Vec<_>>()
-    };
-    assert_eq!(decisions(&cached), ["hit", "hit"]);
-
-    let (doc, output) = sample.json_env(
-        &["gate", "--all", "--rerun"],
-        &[
-            crate::common::LIGHT_JOBS,
-            ("FASTGATE_CACHE_SAMPLE_BPS", "0"),
-        ],
-    );
-    assert_eq!(code(&output), 0, "{doc:#}");
-    assert_eq!(decisions(&doc), ["bypassed", "bypassed"], "{doc:#}");
 }
 
 #[test]

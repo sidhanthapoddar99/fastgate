@@ -65,25 +65,6 @@ pub fn native(root: &Path, run: &Run) -> bool {
     matches!(run.kind, RunKind::CargoTest(_) | RunKind::Nextest(_)) || studio::applies(root, run)
 }
 
-/// The exact Cargo target/build directories. Cargo home and the workspace itself are inputs.
-pub(crate) fn recording_outputs(root: &Path, run: &Run) -> Result<Vec<PathBuf>, String> {
-    let Some((manifest, explicit)) = native_settings(run) else {
-        return Ok(Vec::new());
-    };
-    if !run.wrap.is_empty() {
-        return Err("the configured wrapper controls its own Cargo environment".into());
-    }
-    let cwd = run.cwd.as_deref().unwrap_or(root);
-    let workspace = workspace(cwd, manifest)?;
-    let config = Config::read(cwd, &run.env)?;
-    let home = config.home.clone();
-    let mut paths = config.paths(cwd, &workspace, explicit)?;
-    paths.retain(|path| {
-        Some(path) != home.as_ref() && path != &workspace && path != cwd && path != root
-    });
-    Ok(paths)
-}
-
 /// Known disk outputs of this run, even when admission may place them on tmpfs later.
 pub fn disk_paths(root: &Path, run: &Run) -> Result<Vec<PathBuf>, String> {
     let cwd = run.cwd.as_deref().unwrap_or(root);
@@ -273,8 +254,6 @@ mod tests {
 
     fn runner() -> Run {
         Run {
-            prepare_output: None,
-            reader_build_cache: Vec::new(),
             kind: RunKind::CargoTest(CargoTest {
                 build: RustBuild {
                     manifest: "Cargo.toml".into(),

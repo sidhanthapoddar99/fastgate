@@ -214,7 +214,6 @@ fn check_examples(command: &Value, path: &str, help: &jsonschema::Validator) {
     let sample = match path {
         "lint" | "typecheck" => native_check_sample(),
         "gate" => crate::analysis::gate::fixture(),
-        "audit" => audit_sample(),
         _ => Sample::new(),
     };
     let schema = command_schema(command, path, &sample);
@@ -272,7 +271,7 @@ fn command_schema(command: &Value, path: &str, sample: &Sample) -> Option<jsonsc
     if !command["has_schema"].as_bool().unwrap_or(false) {
         assert!(
             !command["subcommands"].as_array().expect("subs").is_empty()
-                || matches!(path, "lint-tests" | "pregate serve" | "pregate status"),
+                || matches!(path, "lint-tests"),
             "`{path}` runs alone but has no schema"
         );
         return None;
@@ -281,19 +280,6 @@ fn command_schema(command: &Value, path: &str, sample: &Sample) -> Option<jsonsc
     let (doc, out) = sample.json(&[&["schema"], words.as_slice()].concat());
     assert_eq!(code(&out), 0, "schema {path}");
     Some(validator(&doc["schema"]))
-}
-
-fn audit_sample() -> Sample {
-    let sample = Sample::new();
-    std::fs::write(
-        sample.dir.path().join("fastgate.toml"),
-        format!(
-            "{}\n[target.t]\nrunner = \"command\"\ncommand = [\"/bin/sh\",\"-c\",\":\"]\n",
-            common::audit_system_roots()
-        ),
-    )
-    .expect("write the documented audit fixture");
-    sample
 }
 
 fn init_sample() -> Sample {

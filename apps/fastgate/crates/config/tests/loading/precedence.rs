@@ -81,34 +81,6 @@ fn project_cache_exclusions_coexist_with_global_retention() {
 }
 
 #[test]
-fn tree_cache_mode_uses_only_the_selected_machine_settings() {
-    use fastgate_config::global::CacheTree;
-
-    let s = Setup::new(
-        &[
-            ("fastgate.toml", TARGET),
-            ("selected/fastgate.toml", "[cache]\ntree = 'on'\n"),
-            ("defaults/fastgate.toml", "[cache]\nkeep-days = 7\n"),
-        ],
-        &[("fastgate.toml", "[cache]\ntree = 'shadow'\n")],
-    );
-    let home = s.load(&[], &[]).expect("home settings");
-    assert_eq!(home.cache_tree(), CacheTree::Shadow);
-    assert!(home.tree.at(&["cache", "tree"]).is_none());
-    for (dir, expected) in [("selected", CacheTree::On), ("defaults", CacheTree::Off)] {
-        let loaded = s
-            .load(&[], &[("config-dir", dir)])
-            .expect("selected settings");
-        assert_eq!(loaded.cache_tree(), expected);
-    }
-
-    let project = format!("[cache]\ntree = 'off'\n{TARGET}");
-    std::fs::write(s.project.path().join("fastgate.toml"), project).expect("project config");
-    let faults = s.load(&[], &[]).expect_err("tree mode is global only");
-    assert_eq!(faults[0].code.id, "FG2010");
-}
-
-#[test]
 fn a_bad_value_from_a_variable_names_the_variable() {
     let s = Setup::new(&[("fastgate.toml", TARGET)], &[]);
     let err = s

@@ -239,7 +239,7 @@ impl PublishedSource {
         pins: &'a LanePins,
         registration: &Registration,
     ) -> io::Result<SourceGrant<'a>> {
-        self.claim_before(pins, registration, fastgate_observe::probe::deadline(None))
+        self.claim_before(pins, registration, fastgate_process::probe::deadline(None))
     }
 
     pub fn claim_before<'a>(
@@ -359,7 +359,7 @@ impl SourceGrant<'_> {
     /// Supply the source bind and private shared-memory parameters for one sandbox entry.
     /// The launcher mounts the source read-only and owns the shm setup and its verification.
     pub fn mount_request(&self, private_shm_bytes: NonZeroU64) -> io::Result<SourceMount<'_>> {
-        self.mount_request_before(private_shm_bytes, fastgate_observe::probe::deadline(None))
+        self.mount_request_before(private_shm_bytes, fastgate_process::probe::deadline(None))
     }
 
     pub fn mount_request_before(
@@ -379,7 +379,7 @@ impl SourceGrant<'_> {
     /// mount gets its own mount ID. Its backing device and inode must still be this provider.
     /// Disallow nested mounts that could replace any file or directory in the frozen view.
     pub fn verify_entered(&self, root: impl AsFd) -> io::Result<EnteredSource<'_>> {
-        self.verify_entered_before(root, fastgate_observe::probe::deadline(None))
+        self.verify_entered_before(root, fastgate_process::probe::deadline(None))
     }
 
     /// The launcher's in-namespace check. Verify mount topology instead of touching every
@@ -407,7 +407,7 @@ fn check_projection<'a>(
     }
     for path in paths {
         if let Some(deadline) = deadline {
-            fastgate_observe::probe::remaining(deadline)?;
+            fastgate_process::probe::remaining(deadline)?;
         }
         entry(&root, path.as_os_str())?;
     }

@@ -1,7 +1,7 @@
 //! Output lengths from project-owned logs and verified, bounded run reports.
 
 use fastgate_home::regular;
-use fastgate_observe::forbidden;
+use fastgate_process::forbidden;
 use fastgate_timings::insights::Run;
 use serde::Deserialize;
 use std::{

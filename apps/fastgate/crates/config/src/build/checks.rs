@@ -117,8 +117,6 @@ fn refuse_unread_settings(at: &Sourced<TargetDef>, tool: Tool, faults: &mut Vec<
         ("budget", def.budget.is_some()),
         ("needs", !def.needs.is_empty()),
         ("parts", def.parts.is_some()),
-        ("prepare-output", def.prepare_output.is_some()),
-        ("reader-build-cache", !def.reader_build_cache.is_empty()),
         ("threads", def.threads.is_some()),
         ("lib", def.lib.is_some()),
         ("bins", def.bins.is_some()),

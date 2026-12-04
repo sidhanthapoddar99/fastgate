@@ -11,7 +11,6 @@ mod report;
 pub use report::{StopReport, on_stop};
 
 use super::scope;
-use rustix::process::{Pid, WaitId, WaitIdOptions, waitid};
 use signal_hook::consts::{SIGHUP, SIGINT, SIGTERM};
 use signal_hook::iterator::Signals;
 use std::collections::BTreeSet;
@@ -150,18 +149,6 @@ pub fn launch(
     before_work: impl FnOnce(&mut dyn FnMut() -> fastgate_diag::Result<()>) -> fastgate_diag::Result<()>,
     fault: impl Fn(&io::Error) -> Box<fastgate_diag::Diagnostic>,
 ) -> fastgate_diag::Result<Child> {
-    launch_sampled(start, deadline, prepare, before_work, |_| {}, fault)
-}
-
-/// Measure a guarded helper after authorizing its startup shell but before sending EOF.
-pub fn launch_sampled(
-    start: impl FnOnce() -> io::Result<Child>,
-    deadline: Option<std::time::Instant>,
-    prepare: impl FnOnce(u32) -> fastgate_diag::Result<()>,
-    before_work: impl FnOnce(&mut dyn FnMut() -> fastgate_diag::Result<()>) -> fastgate_diag::Result<()>,
-    sample: impl FnOnce(u32),
-    fault: impl Fn(&io::Error) -> Box<fastgate_diag::Diagnostic>,
-) -> fastgate_diag::Result<Child> {
     let scratch = super::lock(&SCRATCH).clone();
     let mut child = launch_in(
         start,
@@ -171,7 +158,6 @@ pub fn launch_sampled(
         before_work,
         fault,
     )?;
-    sample(child.id());
     child.stdin.take();
     Ok(child)
 }
@@ -190,7 +176,6 @@ pub(super) fn launch_in(
         start,
         scratch,
         deadline,
-        false,
         prepare,
         |open| before_work(&mut || open(b"start\n")),
         fault,
@@ -201,15 +186,13 @@ pub(super) fn launch_gate(
     start: impl FnOnce() -> io::Result<Child>,
     scratch: Option<&std::path::Path>,
     deadline: Option<std::time::Instant>,
-    detached: bool,
     prepare: impl FnOnce(u32) -> fastgate_diag::Result<()>,
     before_work: impl FnOnce(
         &mut dyn FnMut(&[u8]) -> fastgate_diag::Result<()>,
     ) -> fastgate_diag::Result<()>,
     fault: impl Fn(&io::Error) -> Box<fastgate_diag::Diagnostic>,
 ) -> fastgate_diag::Result<Child> {
-    let mut child =
-        launching(|| stage(start, scratch, deadline, detached)).map_err(|e| fault(&e))?;
+    let mut child = launching(|| stage(start, scratch, deadline)).map_err(|e| fault(&e))?;
     let pid = child.id();
     let result = prepare(pid).and_then(|()| {
         let _held = super::lock(&LAUNCH);
@@ -261,7 +244,6 @@ fn stage(
     start: impl FnOnce() -> io::Result<Child>,
     scratch: Option<&std::path::Path>,
     deadline: Option<std::time::Instant>,
-    detached: bool,
 ) -> io::Result<Child> {
     if launches_blocked() {
         return Err(io::Error::other(
@@ -277,7 +259,7 @@ fn stage(
         c.insert(pid);
     });
     if child.stdin.is_some()
-        && let Err(why) = record_group(pid, scratch, deadline.filter(|_| detached))
+        && let Err(why) = record_group(pid, scratch)
     {
         return Err(refuse(child, why));
     }
@@ -293,12 +275,8 @@ pub(super) fn launching<T>(work: impl FnOnce() -> T) -> T {
     work()
 }
 
-fn record_group(
-    pid: i32,
-    scratch: Option<&std::path::Path>,
-    session_deadline: Option<std::time::Instant>,
-) -> io::Result<()> {
-    let start = group_start(pid, session_deadline)?;
+fn record_group(pid: i32, scratch: Option<&std::path::Path>) -> io::Result<()> {
+    let start = group_start(pid)?;
     let path = scratch.ok_or_else(|| io::Error::other("the run has no scratch folder"))?;
     crate::scratch::record(
         path,
@@ -307,28 +285,16 @@ fn record_group(
     )
 }
 
-// The detached launcher sets its session after exec, rather than in Command::spawn.
-fn group_start(pid: i32, deadline: Option<std::time::Instant>) -> io::Result<u64> {
-    let child = Pid::from_raw(pid).ok_or(io::ErrorKind::InvalidInput)?;
-    let flags = WaitIdOptions::EXITED | WaitIdOptions::NOHANG | WaitIdOptions::NOWAIT;
-    loop {
-        let (group, start) = super::tree::group_start(pid)
-            .map_err(io::Error::other)?
-            .ok_or_else(|| io::Error::other("the producer's PID could not be observed"))?;
-        if group == pid {
-            return Ok(start);
-        }
-        let error = || io::Error::other("the producer did not enter its own process group");
-        let deadline = deadline.ok_or_else(error)?;
-        can_authorize(Some(deadline))?;
-        match waitid(WaitId::Pid(child), flags) {
-            Ok(Some(_)) => return Err(error()),
-            Ok(None) | Err(rustix::io::Errno::INTR) => {}
-            Err(why) => return Err(why.into()),
-        }
-        let remaining = deadline.saturating_duration_since(std::time::Instant::now());
-        std::thread::sleep(remaining.min(std::time::Duration::from_millis(1)));
+fn group_start(pid: i32) -> io::Result<u64> {
+    let (group, start) = super::tree::group_start(pid)
+        .map_err(io::Error::other)?
+        .ok_or_else(|| io::Error::other("the producer's PID could not be observed"))?;
+    if group != pid {
+        return Err(io::Error::other(
+            "the producer did not enter its own process group",
+        ));
     }
+    Ok(start)
 }
 
 /// The children started and not yet reaped.

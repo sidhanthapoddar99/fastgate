@@ -234,33 +234,6 @@ nextest refuses experimental features from a tool config.",
     next: Some("fastgate check"),
 };
 
-pub const UNDECLARED_INPUT: Code = Code {
-    id: "FG6014",
-    exit: ExitClass::Failed,
-    title: "a target read an undeclared input",
-    explain: "The input recorder saw a path the target's selected inventory does not cover. Track the file and declare which targets read it, or declare the step that produced it.",
-    next: Some("fastgate check"),
-};
-
-pub const AUDIT_INCOMPLETE: Code = Code {
-    id: "FG6050",
-    exit: ExitClass::CouldNotRun,
-    title: "a target's observed-input audit could not be verified",
-    explain: "Only a complete, recent audit under the current rules can supply an input inventory. Run the target under the input recorder and correct the findings it reports.",
-    next: Some("fastgate audit --help"),
-};
-
-pub const RECORDER_WITNESS_MISSING: Code = Code {
-    id: "FG6051",
-    exit: ExitClass::CouldNotRun,
-    title: "the tool witness names an input the recorder did not account for",
-    explain: concat!(
-        "The tool independently reported an input that the recorded question tree could not verify. ",
-        "The run supplies no cache record because its input evidence is incomplete."
-    ),
-    next: Some("fastgate audit --help"),
-};
-
 pub const SERIAL_PARTS: Code = Code {
     id: "FG6015",
     exit: ExitClass::CouldNotRun,
@@ -303,5 +276,4 @@ pub const ALL: &[&Code] = &[
     &PRIORITIES_REJECTED,
     &NO_GUARD,
     &BAD_GUARD,
-    &RECORDER_WITNESS_MISSING,
 ];

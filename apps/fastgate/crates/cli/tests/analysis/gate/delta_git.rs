@@ -1,12 +1,11 @@
-//! `--delta-git REF`: `--delta REF` with reuse off, and its root shorthand `fastgate --delta-git`.
+//! The legacy delta spelling and its root shorthand select the same changes.
 
 use super::{Sample, code, fixture, gate, guard_off, statuses};
 use crate::common::{LIGHT_JOBS, git, git_command};
 use serde_json::Value;
-use std::{fs, path::Path};
+use std::fs;
 
-const REASON: &str = "reuse is off for --delta-git";
-const ENV: [(&str, &str); 2] = [LIGHT_JOBS, ("FASTGATE_CACHE_SAMPLE_BPS", "0")];
+const ENV: [(&str, &str); 1] = [LIGHT_JOBS];
 
 /// The fixture with one committed change that the test and typecheck units own.
 fn committed_change() -> Sample {
@@ -17,24 +16,7 @@ fn committed_change() -> Sample {
     sample
 }
 
-fn tsc_checks(root: &Path) -> usize {
-    fs::read_to_string(root.join(".git/tsc.checks")).map_or(0, |text| text.lines().count())
-}
-
 /// Every cache row of every rung, as (rung, decision, why).
-fn decisions(doc: &Value) -> Vec<(usize, String, String)> {
-    let rungs = doc["rungs"].as_array().unwrap();
-    let rows = rungs.iter().enumerate().flat_map(|(index, rung)| {
-        let rows = rung["details"]["cache"].as_array().cloned();
-        rows.into_iter().flatten().map(move |row| (index, row))
-    });
-    rows.map(|(index, row)| {
-        let text = |key: &str| row[key].as_str().unwrap_or_default().to_owned();
-        (index, text("decision"), text("why"))
-    })
-    .collect()
-}
-
 /// The document passes the schema `fastgate schema gate` prints, with the mode `delta`.
 fn assert_gate_schema(sample: &Sample, doc: &Value) {
     let (schema, out) = sample.json(&["schema", "gate"]);
@@ -44,124 +26,20 @@ fn assert_gate_schema(sample: &Sample, doc: &Value) {
     assert!(errors.is_empty(), "{errors:#?}\n{doc}");
 }
 
-fn assert_bypassed(doc: &Value, like: &Value) {
-    assert_eq!(doc["mode"], "delta", "{doc}");
-    assert_eq!(doc["base_ref"], "HEAD~1", "{doc}");
-    assert_eq!(doc["base"], like["base"], "{doc}");
-    assert_eq!(statuses(doc), statuses(like), "{doc}");
-    let rows = decisions(doc);
-    let rungs: Vec<usize> = rows.iter().map(|(rung, _, _)| *rung).collect();
-    assert!(rungs.contains(&1) && rungs.contains(&2), "{doc}");
-    for (rung, decision, why) in rows {
-        assert_eq!(
-            (decision.as_str(), why.as_str()),
-            ("bypassed", REASON),
-            "rung {rung}: {doc}"
-        );
-    }
-}
-
-#[test]
-fn delta_git_selects_the_committed_change_and_reuses_nothing() {
-    if guard_off() {
-        return;
-    }
-    let sample = committed_change();
-    let root = sample.dir.path();
-    gate(&sample, &["--delta", "HEAD~1"], 0);
-    let reused = gate(&sample, &["--delta", "HEAD~1"], 0);
-    assert_eq!(statuses(&reused), ["no-work", "passed", "passed", "passed"]);
-    assert_eq!(
-        reused["rungs"][2]["details"]["cache"][0]["decision"], "hit",
-        "{reused}"
-    );
-    let checks = tsc_checks(root);
-    let (fresh, out) = sample.json_env(&["--delta-git", "HEAD~1"], &ENV);
-    assert_eq!(code(&out), 0, "{fresh}");
-    assert_eq!(fresh["command"], "gate", "{fresh}");
-    assert_bypassed(&fresh, &reused);
-    assert_gate_schema(&sample, &fresh);
-    assert_eq!(tsc_checks(root), checks + 1, "the shorthand ran typecheck");
-}
-
 /// Every file under the home's project cache folders, relative to `cache/`.
-fn cached_files(sample: &Sample) -> Vec<String> {
-    fn walk(dir: &Path, top: &Path, out: &mut Vec<String>) {
-        for entry in fs::read_dir(dir).into_iter().flatten().flatten() {
-            let path = entry.path();
-            if entry.file_type().unwrap().is_dir() {
-                walk(&path, top, out);
-            } else {
-                out.push(path.strip_prefix(top).unwrap().display().to_string());
-            }
-        }
-    }
-    let top = sample.home.path().join("fastgate/cache");
-    let mut out = Vec::new();
-    walk(&top, &top, &mut out);
-    out
-}
-
-fn verdicts(files: &[String]) -> Vec<&String> {
-    let stores = ["results", "tree", "lint", "testcode"];
-    files
-        .iter()
-        .filter(|file| {
-            file.split('/')
-                .nth(1)
-                .is_some_and(|share| stores.contains(&share))
-        })
-        .collect()
-}
-
 #[test]
-fn delta_git_creates_no_verdict_store() {
+fn delta_git_and_delta_select_the_same_committed_change() {
     if guard_off() {
         return;
     }
     let sample = committed_change();
-    gate(&sample, &["--delta-git", "HEAD~1"], 0);
-    assert!(
-        !maintenance_scheduled(&sample),
-        "--delta-git scheduled store maintenance"
-    );
-    let files = cached_files(&sample);
-    assert!(verdicts(&files).is_empty(), "{files:#?}");
-    gate(&sample, &["--delta", "HEAD~1"], 0);
-    let files = cached_files(&sample);
-    assert!(
-        verdicts(&files)
-            .iter()
-            .any(|file| file.contains("/results/")),
-        "the same gate with reuse stores its passes here: {files:#?}"
-    );
-}
-
-pub(super) fn maintenance_scheduled(sample: &Sample) -> bool {
-    let runs = sample.home.path().join("fastgate/runs");
-    fs::read_dir(runs)
-        .unwrap()
-        .any(|entry| entry.unwrap().path().join(".automatic-prune").is_file())
-}
-
-#[test]
-fn fresh_gate_work_only_schedules_maintenance_when_reuse_is_enabled() {
-    if guard_off() {
-        return;
-    }
-    let sample = committed_change();
-    let (doc, out) = sample.json_env(&["gate", "--all", "--no-cache"], &ENV);
-    assert_eq!(code(&out), 0, "{doc}");
-    assert!(
-        !maintenance_scheduled(&sample),
-        "fresh gate scheduled store maintenance with reuse off"
-    );
-
-    gate(&sample, &["--all"], 0);
-    assert!(
-        maintenance_scheduled(&sample),
-        "a fresh gate with reuse should schedule maintenance"
-    );
+    let delta = gate(&sample, &["--delta", "HEAD~1"], 0);
+    let (shorthand, out) = sample.json_env(&["--delta-git", "HEAD~1"], &ENV);
+    assert_eq!(code(&out), 0, "{shorthand}");
+    assert_eq!(shorthand["command"], "gate");
+    assert_eq!(shorthand["base"], delta["base"]);
+    assert_eq!(statuses(&shorthand), statuses(&delta));
+    assert_gate_schema(&sample, &shorthand);
 }
 
 #[test]

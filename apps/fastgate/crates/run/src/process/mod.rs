@@ -3,25 +3,19 @@
 //! A child that runs past its cap has its whole process tree killed, and a tree that outlives its
 //! child is killed after a grace and reported, never taken as finished.
 
-mod artifacts;
 pub mod busy;
-pub(crate) use artifacts::executable_stamps;
 mod charges;
 mod file_launch;
 pub(crate) use file_launch::{FileLog, finish_case_group};
 mod launch;
-pub(crate) use launch::WriteProfile;
-mod recording;
+use launch::ChildArgs;
 pub mod redact;
-pub mod stable_temp;
 use charges::Charges;
 pub use fastgate_process::process::{Retire, guard, owned, scope, tree};
 use fastgate_process::process::{drain, retire, writes::Usage};
 
 use crate::folder::Folder;
 use fastgate_diag::{Diagnostic, codes::run as code};
-use fastgate_observe::Recorder;
-use recording::Delegation;
 use redact::Redactor;
 use scope::Slice;
 use std::collections::BTreeMap;
@@ -37,7 +31,7 @@ use std::time::{Duration, Instant};
 /// running in its slice, before they are killed.
 pub const GRACE: Duration = Duration::from_secs(10);
 
-#[cfg(any(test, feature = "test-retirement"))]
+#[cfg(feature = "test-retirement")]
 const FIXTURE_GRACE: Duration = Duration::from_millis(500);
 
 fn launcher_grace() -> Duration {
@@ -79,15 +73,6 @@ pub struct Launcher {
     /// The children that exited, not yet reaped.
     exited: Mutex<Vec<Child>>,
     charges: Mutex<Charges>,
-    recorder: Mutex<Option<Recorder>>,
-    narrow: bool,
-    stable_temp: Option<stable_temp::StableTemp>,
-    avoid_stable_temp: AtomicBool,
-    rust_case_recording: bool,
-    retain_rust_case_proof: bool,
-    artifacts: artifacts::Capture,
-    isolated: bool,
-    explicit: bool,
     writes: Option<launch::WriteBoundary>,
 }
 
@@ -159,20 +144,10 @@ impl Launcher {
         log: Arc<Mutex<File>>,
         slice: Option<Slice>,
     ) -> Self {
-        let mut environment = env.clone();
-        let case_plan = "FG_RUST_CASE_RECORDING";
-        let rust_case_recording = std::env::var_os(case_plan).is_some_and(|value| value == "1");
-        if env.contains_key(case_plan) || std::env::var_os(case_plan).is_some() {
-            environment.insert(case_plan.into(), String::new());
-        }
-        #[cfg(feature = "test-scratch")]
-        if std::env::var_os("FG_TEST_RUST_CASE_RECEIPT").is_some() {
-            environment.insert("FG_TEST_RUST_CASE_RECEIPT".into(), String::new());
-        }
         Self {
             root: root.to_owned(),
             wrap: wrap.to_vec(),
-            env: environment,
+            env: env.clone(),
             log,
             log_path,
             file_markers: None,
@@ -190,40 +165,8 @@ impl Launcher {
             log_failed: AtomicBool::new(false),
             exited: Mutex::new(Vec::new()),
             charges: Mutex::new(Charges::new()),
-            recorder: Mutex::new(None),
-            narrow: false,
-            stable_temp: None,
-            avoid_stable_temp: AtomicBool::new(false),
-            rust_case_recording,
-            retain_rust_case_proof: false,
-            artifacts: artifacts::Capture::default(),
-            isolated: false,
-            explicit: false,
             writes: None,
         }
-    }
-
-    pub(crate) fn records_rust_cases(&self) -> bool {
-        self.rust_case_recording
-            && self.wrap.is_empty()
-            && lock(&self.recorder).is_none()
-            && !self.has_sealed_writes()
-    }
-
-    pub(crate) fn with_rust_case_recording(mut self, enabled: bool) -> Self {
-        self.rust_case_recording |= enabled;
-        self.retain_rust_case_proof = enabled;
-        self
-    }
-
-    pub(crate) fn retains_rust_case_proof(&self) -> bool {
-        self.retain_rust_case_proof
-    }
-
-    #[cfg(test)]
-    pub(crate) fn with_short_fixture_grace(mut self) -> Self {
-        self.grace = FIXTURE_GRACE;
-        self
     }
 
     pub fn with_redactor(mut self, redactor: Redactor) -> Self {
@@ -247,7 +190,7 @@ impl Launcher {
     }
 
     pub(crate) fn seed_environment(&self) -> Option<&BTreeMap<String, String>> {
-        (!self.isolated && !self.explicit && self.writes.is_none()).then_some(&self.env)
+        self.writes.is_none().then_some(&self.env)
     }
 
     pub fn log_path(&self) -> &Path {
@@ -314,7 +257,7 @@ impl Launcher {
             cap,
             &mut |line| on_line(line_text(line)),
             &mut |line| on_err(line_text(line)),
-            Delegation::None,
+            false,
         )
     }
 
@@ -335,7 +278,7 @@ impl Launcher {
                 true
             },
             err,
-            Delegation::None,
+            false,
         )
     }
 
@@ -344,7 +287,6 @@ impl Launcher {
         argv: &[String],
         extra_env: &[(String, String)],
         cap: Duration,
-        recording: bool,
         on_line: &mut dyn FnMut(&str) -> bool,
     ) -> fastgate_diag::Result<Ended> {
         self.run_producer(
@@ -353,11 +295,7 @@ impl Launcher {
             Some(cap),
             &mut |line| on_line(line_text(line)),
             &mut |_| {},
-            if recording {
-                Delegation::Recorder
-            } else {
-                Delegation::Cases
-            },
+            true,
         )
     }
 
@@ -368,7 +306,7 @@ impl Launcher {
         cap: Option<Duration>,
         on_line: &mut dyn FnMut(&str) -> bool,
         on_err: &mut dyn FnMut(&str),
-        delegation: Delegation,
+        delegated: bool,
     ) -> fastgate_diag::Result<Ended> {
         let Some(program) = argv.first() else {
             return Err(Box::new(Diagnostic::error(
@@ -387,7 +325,7 @@ impl Launcher {
         let started = Instant::now();
         let deadline = cap.and_then(|cap| started.checked_add(cap));
         self.note(&format!("$ {program}"));
-        let (args, child) = self.start_producer(argv, extra_env, deadline, delegation)?;
+        let (args, child) = self.start_producer(argv, extra_env, deadline, delegated)?;
         self.launched.store(true, Ordering::Relaxed);
         let pid = child.id();
         let drained = drain::wait(
@@ -414,17 +352,7 @@ impl Launcher {
             Ok(drained) => drained,
             Err(failed) => {
                 lock(&self.exited).push(failed.child);
-                let retire = self.freeze();
-                let interrupted = Ended {
-                    exit: None,
-                    signal: None,
-                    killed: true,
-                    wall: started.elapsed(),
-                };
-                self.stop_trace(
-                    args.capture,
-                    (retire == Ok(Retire::Clean)).then_some(&interrupted),
-                );
+                let _ = self.freeze();
                 let _ = std::fs::remove_file(&args.marker);
                 return Err(Box::new(Diagnostic::error(&code::CANNOT_START, failed.why)));
             }
@@ -436,12 +364,7 @@ impl Launcher {
             lock(&self.charges).retired(None, false);
         }
         let ended = self.ended(&drained, started);
-        let natural = drained.termination == drain::Termination::Natural;
-        let never_executed = self.finish_producer_trace(args, exec, &ended, natural)?;
-        if never_executed {
-            // The guard execs the tracer, which then looks the program up itself.
-            return Err(self.not_executed(exec));
-        }
+        self.started(&args.marker, exec)?;
         if drained.termination == drain::Termination::StartupCap {
             return Err(Box::new(Diagnostic::error(
                 &code::CANNOT_START,
@@ -456,41 +379,17 @@ impl Launcher {
         argv: &[String],
         extra_env: &[(String, String)],
         deadline: Option<Instant>,
-        delegation: Delegation,
-    ) -> fastgate_diag::Result<(recording::ChildArgs, Child)> {
-        loop {
-            let env = self.child_env(extra_env);
-            let mut args = self.command_line(argv, env, deadline, delegation)?;
-            match self.spawn(&mut args, deadline, delegation) {
-                Ok(Some(child)) => return Ok((args, child)),
-                // The held command did not reach its payload. The next attempt uses lease TMPDIR.
-                Ok(None) => continue,
-                Err(error) => {
-                    lock(&self.charges).retired(None, false);
-                    self.stop_trace(args.capture, None);
-                    return Err(error);
-                }
+        delegated: bool,
+    ) -> fastgate_diag::Result<(ChildArgs, Child)> {
+        let env = self.child_env(extra_env);
+        let args = self.command_line(argv, env, deadline, delegated)?;
+        match self.spawn(&args, deadline) {
+            Ok(child) => Ok((args, child)),
+            Err(error) => {
+                lock(&self.charges).retired(None, false);
+                Err(error)
             }
         }
-    }
-
-    fn finish_producer_trace(
-        &self,
-        args: recording::ChildArgs,
-        exec: &str,
-        ended: &Ended,
-        natural: bool,
-    ) -> fastgate_diag::Result<bool> {
-        if args.capture.narrow {
-            let verified = self.started(&args.marker, exec);
-            let never_executed =
-                self.stop_trace(args.capture, (natural && verified.is_ok()).then_some(ended));
-            verified?;
-            return Ok(never_executed);
-        }
-        let never_executed = self.stop_trace(args.capture, Some(ended));
-        self.started(&args.marker, exec)?;
-        Ok(never_executed)
     }
 
     /// How a drained child ended, noted in the log. Leftovers that held its output mark the tree
@@ -566,8 +465,6 @@ impl Launcher {
         }
         if retired == Retire::Unknown {
             owned::block_launches();
-        } else {
-            self.retire_output_query();
         }
         retired
     }
@@ -644,17 +541,7 @@ impl Launcher {
             Retire::Clean if self.forced.load(Ordering::Relaxed) => Retire::Killed,
             r => r,
         };
-        self.verify_reader_mounts();
         let faults = std::mem::take(&mut *lock(&self.faults));
-        if self.narrow && (retire != Retire::Clean || !faults.is_empty()) {
-            self.refuse_observation(fastgate_observe::Unkeyable::IncompleteTrace);
-        }
-        if let Some(temp) = &self.stable_temp
-            && !self.avoid_stable_temp.load(Ordering::Relaxed)
-            && let Err(why) = temp.check_identity()
-        {
-            self.refuse_stable_temp(&why);
-        }
         Finished {
             peak_bytes,
             retire,

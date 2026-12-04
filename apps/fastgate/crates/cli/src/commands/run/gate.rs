@@ -1,10 +1,7 @@
 //! Use the ordinary test coordinator inside the ladder's machine grant.
 
-mod hits;
-pub(in crate::commands) use hits::{TestCredit, gate_test_hits};
-
-use super::{cache, machine};
-use crate::commands::gate::{Admission, Lane, Samples};
+use super::machine;
+use crate::commands::gate::{Admission, Lane};
 use crate::frame::spec::{Ctx, Failure, Outcome};
 use crate::runview::Picked;
 use clap::ArgMatches;
@@ -77,41 +74,14 @@ pub(in crate::commands) fn gate_tests(
     project: &ProjectId,
     mut queue: Queue,
     lease: &Lease,
-    bypass: Option<&'static str>,
-    gate_samples: Option<&Samples>,
 ) -> Result<Outcome, Failure> {
     queue.gate_jobs(lease)?;
-    let command = test_command(args, picked, bypass.is_none());
-    let m = ctx
-        .root
-        .clone()
-        .try_get_matches_from(
-            std::iter::once(OsString::from("fastgate")).chain(command.iter().cloned()),
-        )
-        .map_err(machine::output_fault)?;
-    let run_args = m
-        .subcommand_matches("run")
-        .expect("the test rung runs `run`");
+    let command = test_command(args, picked);
     let run = RunId::generate();
     let commit = super::head_of(&loaded.root);
-    let (cache_notes, result_reuse) = reuse(bypass, run_args, picked, loaded)?;
-    let tree_samples = gate_samples.map(|samples| {
-        samples
-            .test_tree
-            .iter()
-            .map(|(key, selected)| (fastgate_tree::Digest(*key), *selected))
-            .collect()
-    });
     let work = machine::Work {
         commit: commit.as_deref(),
-        matches: Some(run_args),
-        cache_notes: &cache_notes,
-        result_reuse,
-        tree_samples: tree_samples.as_ref(),
-        gate_samples: gate_samples.map(|samples| &samples.named),
         fail_fast: loaded.config.fail_fast,
-        // The gate's test rung has traced a target with no declared inputs from the start.
-        trace_undeclared: true,
         worker_command: Some(&command),
         ..work(loaded, project, picked, &run)
     };
@@ -124,29 +94,8 @@ pub(in crate::commands) fn gate_tests(
     machine::launch(&coordinator, home, &queue, Vec::new(), work)
 }
 
-/// The test rung's cache notes, and whether it may reuse a pass. The gate's own reason wins, because
-/// the inner run's `--no-cache` would only say that reuse was bypassed by request.
-fn reuse<'a>(
-    bypass: Option<&'static str>,
-    run_args: &ArgMatches,
-    picked: &'a Picked,
-    loaded: &Loaded,
-) -> Result<(Vec<cache::Note<'a>>, bool), Failure> {
-    let guard = fastgate_run::guard::Guard::from_env()?;
-    let off = cache::Off::first([(
-        !matches!(guard, fastgate_run::guard::Guard::Required),
-        cache::Off::Guard,
-    )]);
-    let bypass = bypass.or_else(|| cache::bypass(run_args));
-    let notes = cache::notes(bypass, run_args, picked, &loaded.config.runs, off);
-    Ok((notes, bypass.is_none() && off.is_none()))
-}
-
-fn test_command(args: &ArgMatches, picked: &Picked, reuse: bool) -> Vec<OsString> {
+fn test_command(args: &ArgMatches, picked: &Picked) -> Vec<OsString> {
     let mut words = vec![OsString::from("run"), OsString::from("--json")];
-    if !reuse {
-        words.push("--no-cache".into());
-    }
     let config = args.get_one::<std::path::PathBuf>("config");
     if let Some(config) = config {
         words.extend([OsString::from("--config"), config.as_os_str().to_owned()]);
@@ -176,17 +125,9 @@ pub(super) fn work<'a>(
         commit: None,
         started: SystemTime::now(),
         rerun: "fastgate gate",
-        result_reuse: false,
-        tree_samples: None,
-        gate_samples: None,
-        trace_undeclared: false,
         // The gate's supervisor holds the checkout for its lanes.
-        checkout: None,
-        matches: None,
         fail_fast: loaded.config.fail_fast,
         quiet: false,
-        prepare_audit: false,
-        cache_notes: &[],
         explain_cache: false,
         worker_command: None,
     }

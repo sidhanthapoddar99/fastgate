@@ -11,7 +11,6 @@ pub(super) fn observe(
     inputs: &InputPaths,
     executable: &Path,
     cwd: &Path,
-    declared_cache: bool,
 ) -> io::Result<()> {
     let mut sites = BTreeSet::new();
     if let Some(environment) = executable
@@ -35,7 +34,7 @@ pub(super) fn observe(
         }
     }
     for site in sites {
-        observe_site(roots, &site, declared_cache)?;
+        observe_site(roots, &site)?;
     }
     Ok(())
 }
@@ -94,7 +93,7 @@ fn virtualenv(roots: &mut Roots, sites: &mut BTreeSet<PathBuf>, prefix: &Path) -
     Ok(())
 }
 
-fn observe_site(roots: &mut Roots, site: &Path, declared_cache: bool) -> io::Result<()> {
+fn observe_site(roots: &mut Roots, site: &Path) -> io::Result<()> {
     let Some(entries) = read_dir(site)? else {
         // Remember the missing name so a site directory added during startup cannot go unseen.
         return roots.import_path(site.to_owned());
@@ -107,20 +106,15 @@ fn observe_site(roots: &mut Roots, site: &Path, declared_cache: bool) -> io::Res
                 .file_name()
                 .is_some_and(|name| name.as_encoded_bytes().starts_with(b"."))
         {
-            observe_pth(roots, site, &path, declared_cache)?;
+            observe_pth(roots, site, &path)?;
         }
     }
     Ok(())
 }
 
-fn observe_pth(
-    roots: &mut Roots,
-    site: &Path,
-    path: &Path,
-    declared_cache: bool,
-) -> io::Result<()> {
+fn observe_pth(roots: &mut Roots, site: &Path, path: &Path) -> io::Result<()> {
     let physical = path.canonicalize()?;
-    if fastgate_observe::forbidden(&physical) {
+    if fastgate_process::forbidden(&physical) {
         return Err(invalid());
     }
     let bytes = fastgate_home::regular::read(&physical, 4 * 1024 * 1024)
@@ -142,11 +136,6 @@ fn observe_pth(
             continue;
         }
         if line.starts_with("import ") || line.starts_with("import\t") {
-            if declared_cache {
-                return Err(io::Error::other(
-                    "an executable Python .pth entry has unbound inputs",
-                ));
-            }
             continue;
         }
         roots.import_path(site.join(line.trim_end()))?;
@@ -155,7 +144,7 @@ fn observe_pth(
 }
 
 fn read_dir(path: &Path) -> io::Result<Option<std::fs::ReadDir>> {
-    if fastgate_observe::forbidden(path) {
+    if fastgate_process::forbidden(path) {
         return Err(invalid());
     }
     match path.read_dir() {

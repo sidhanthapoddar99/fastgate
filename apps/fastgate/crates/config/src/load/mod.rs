@@ -125,7 +125,6 @@ pub struct Loaded {
     /// `config.model` validated and compiled, once: every glob built and every name checked.
     pub compiled: fastgate_select::Compiled,
     pub warnings: Vec<Diagnostic>,
-    pub(crate) use_tree_cache: bool,
     fresh_tests: BTreeSet<String>,
 }
 
@@ -217,7 +216,6 @@ pub fn load(options: &LoadOptions) -> Result<Loaded, Vec<Diagnostic>> {
         config,
         compiled,
         warnings,
-        use_tree_cache: false,
         fresh_tests: BTreeSet::new(),
     })
 }

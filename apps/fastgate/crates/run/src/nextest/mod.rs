@@ -10,28 +10,17 @@
 //! never reported is still known, and judged as not run. A build failure, exit 101 before any
 //! suite started, needs no list. Spending that list only off the happy path keeps each target to
 //! one Cargo call when it passes or fails normally.
-//!
-//! A retained laboratory run has no production entry until an exact immutable build and runtime
-//! grant can be consumed by the normal launcher.
-//!
-//! ```compile_fail
-//! use fastgate_run::nextest::BuiltNextest;
-//! ```
 
 pub mod args;
-mod artifacts;
 pub mod check;
 mod docs;
 pub(crate) use docs::is_doc;
 mod events;
 mod fault;
 mod fork;
-pub use fork::case_records::CaseRecord;
 mod list;
 mod logged;
 mod period;
-#[cfg(test)]
-mod retained;
 mod script;
 mod stop;
 pub(crate) mod workspace;
@@ -115,12 +104,7 @@ impl Runner for NextestRunner<'_> {
             Ok(p) => p,
             Err(d) => return Executed::stopped(*d),
         };
-        let pass = Pass {
-            ctx,
-            project,
-            #[cfg(test)]
-            retained: None,
-        };
+        let pass = Pass { ctx, project };
         let mut native = self.execute_cases(&pass, filter, phase, sink);
         if automatic && matches!(phase, Phase::Running) && docs::can_append(&native) {
             let docs = docs::run(self.settings, ctx, filter, phase, sink, docs_width);
@@ -140,14 +124,11 @@ impl NextestRunner<'_> {
     ) -> Executed {
         let ctx = pass.ctx;
         if !self.settings.embedded {
-            // The external runner can express exact IDs for retries. An internal case cut
-            // additionally requires the fresh producer proof held by the embedded runner.
             return self.judged(pass, filter, phase, sink);
         }
         match fork::execute(self, pass, filter, phase, sink) {
             fork::Attempt::Executed(result) => *result,
             fork::Attempt::Unavailable(why) => {
-                ctx.launcher.refuse_artifacts();
                 let mut external = self.judged(pass, filter, phase, sink);
                 external.warnings.push(Diagnostic::warning(
                     &code::CANNOT_START,
@@ -248,8 +229,6 @@ const BUILD_FAILED: i32 = 101;
 struct Pass<'a> {
     ctx: &'a RunCtx<'a>,
     project: Option<String>,
-    #[cfg(test)]
-    retained: Option<&'a retained::RetainedNextest<'a>>,
 }
 
 impl NextestRunner<'_> {
@@ -311,7 +290,6 @@ impl NextestRunner<'_> {
             faults,
             warnings,
             prior_attempts,
-            rust_cases: None,
         }
     }
 
@@ -367,10 +345,6 @@ impl NextestRunner<'_> {
     }
 
     fn cases(&self, p: &Pass<'_>, attempt: &Attempt) -> Listing {
-        #[cfg(test)]
-        if let Some(retained) = p.retained {
-            return Listing::Cases(retained.selected().to_vec());
-        }
         let ended = &attempt.ended;
         let ran_out = matches!(ended.exit, Some(0 | TEST_RUN_FAILED)) && !ended.killed;
         match attempt
@@ -406,41 +380,13 @@ impl NextestRunner<'_> {
         let producer = Producer::create(ctx.scratch, ctx.launcher)?;
         let files = Files::in_folder(&producer.folder).map_err(|why| fault::cannot(&why))?;
         let configs = prepare(p, &files, priorities, prefix)?;
-        let ordinary = || {
-            ctx.cargo_command(args::run_command(
-                self.settings,
-                &configs,
-                ctx.width,
-                filter,
-                self.schedule,
-            ))
-        };
-        #[cfg(test)]
-        let run = match p.retained {
-            Some(retained) => args::run_with_inputs(
-                self.settings,
-                &configs,
-                ctx.width,
-                filter,
-                self.schedule,
-                retained.reuse_args()?,
-            ),
-            None => ordinary(),
-        };
-        #[cfg(not(test))]
-        let run = ordinary();
-        let run = artifacts::prepare(ctx, self.settings, &configs, &files)?
-            .map(|inputs| {
-                args::run_with_inputs(
-                    self.settings,
-                    &configs,
-                    ctx.width,
-                    filter,
-                    self.schedule,
-                    inputs,
-                )
-            })
-            .unwrap_or(run);
+        let run = ctx.cargo_command(args::run_command(
+            self.settings,
+            &configs,
+            ctx.width,
+            filter,
+            self.schedule,
+        ));
         let text = script::run_script(&files, &run);
         fault::write(&files, &files.run_script, &text)?;
         ctx.launcher.note("nextest-run.sh");
@@ -496,10 +442,6 @@ impl NextestRunner<'_> {
     }
 
     fn listed(&self, p: &Pass<'_>) -> Listing {
-        #[cfg(test)]
-        if let Some(retained) = p.retained {
-            return Listing::Cases(retained.selected().to_vec());
-        }
         match self.list_once(p) {
             Ok(listing) => listing,
             Err(d) => Listing::Unknown(*d),
@@ -508,12 +450,7 @@ impl NextestRunner<'_> {
 
     pub(crate) fn inventory(&self, ctx: &RunCtx<'_>) -> Listing {
         match check::for_run(ctx.root, &self.settings.build.manifest, ctx.run) {
-            Ok(project) => self.listed(&Pass {
-                ctx,
-                project,
-                #[cfg(test)]
-                retained: None,
-            }),
+            Ok(project) => self.listed(&Pass { ctx, project }),
             Err(d) => Listing::Unknown(*d),
         }
     }

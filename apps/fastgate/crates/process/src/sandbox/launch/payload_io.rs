@@ -1,4 +1,4 @@
-//! Bind the three ordinary pipe roles independently of the tracer and control socket.
+//! Bind the three ordinary pipe roles independently of the control socket.
 
 use super::control::Control;
 use rustix::{

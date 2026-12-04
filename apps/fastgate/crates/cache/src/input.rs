@@ -1,0 +1,180 @@
+//! Fingerprints declared input paths for a passing result.
+
+use fastgate_process::forbidden;
+use rustix::fs::{CWD, Mode, OFlags, openat};
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use std::{
+    cmp::Ordering,
+    fs::{self, File, Metadata},
+    io::{self, Read},
+    os::unix::fs::MetadataExt,
+    path::{Path, PathBuf},
+    time::{SystemTime, UNIX_EPOCH},
+};
+
+mod fingerprint;
+use fingerprint::{Memo, capture_at};
+mod recheck;
+pub use recheck::{
+    compare_inputs, inputs_match, refresh_inputs, refresh_inputs_at, verify_inputs_at,
+};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum InputKind {
+    Content,
+    /// A declared native input whose bytes matter even when installed outside the checkout.
+    NativeContent,
+    Executable,
+    FileBytes,
+    Metadata,
+    DirectoryListing,
+    WorkingDirectory,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct InputStamp {
+    path: PathBuf,
+    kind: InputKind,
+    digest: [u8; 32],
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    memo: Option<Memo>,
+}
+
+impl InputStamp {
+    pub fn key(&self) -> (&Path, InputKind) {
+        (&self.path, self.kind)
+    }
+
+    /// The input fingerprint, independent of the optional stat memo used to compute it.
+    pub fn digest(&self) -> &[u8; 32] {
+        &self.digest
+    }
+
+    pub fn same_revision(&self, other: &Self) -> bool {
+        self.memo == other.memo
+    }
+
+    /// Keep checkout paths relative so a pass can be checked in the consuming worktree.
+    pub fn relative_to(mut self, root: &Path) -> Self {
+        if let Ok(relative) = self.path.strip_prefix(root) {
+            self.path = relative.to_owned();
+        }
+        self
+    }
+}
+
+impl PartialEq for InputStamp {
+    fn eq(&self, other: &Self) -> bool {
+        self.cmp(other) == Ordering::Equal
+    }
+}
+
+impl Eq for InputStamp {}
+
+impl PartialOrd for InputStamp {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Ord for InputStamp {
+    fn cmp(&self, other: &Self) -> Ordering {
+        (self.key(), self.digest).cmp(&(other.key(), other.digest))
+    }
+}
+
+/// Sample one input from a declared set using the ordinary content or metadata fingerprint.
+/// The inventory resolves the project root once before it samples its paths.
+pub fn declared_input(root: &Path, path: PathBuf, kind: InputKind) -> io::Result<InputStamp> {
+    recheck_input(root, path, kind, None)
+}
+
+/// Key a verified store link by both its raw text and its resolved metadata.
+pub fn declared_live_link(root: &Path, path: PathBuf, resolved: &Path) -> io::Result<InputStamp> {
+    if forbidden(&path) || forbidden(resolved) {
+        return Err(io::ErrorKind::PermissionDenied.into());
+    }
+    let text = fs::read_link(&path)?;
+    let digest = fingerprint::link_metadata(root, &path, resolved)?;
+    let mut hash = Sha256::new();
+    hash.update(b"declared live link\0");
+    hash.update(digest);
+    hash.update(text.as_os_str().as_encoded_bytes());
+    Ok(InputStamp {
+        path,
+        kind: InputKind::Metadata,
+        digest: hash.finalize().into(),
+        memo: None,
+    })
+}
+
+/// Retain the evidence from a declared store scan that pinned each link and proved absence.
+/// A declared lookup compares this stamp with the next scan's evidence.
+pub fn declared_dangling_link(
+    path: PathBuf,
+    links: &[(PathBuf, PathBuf)],
+    first_missing: &Path,
+    target: &Path,
+) -> io::Result<InputStamp> {
+    if !path.is_absolute() || forbidden(&path) || links.is_empty() {
+        return Err(io::ErrorKind::InvalidInput.into());
+    }
+    let mut hash = Sha256::new();
+    hash.update(b"declared dangling link\0");
+    hash.update(links.len().to_le_bytes());
+    for name in links
+        .iter()
+        .flat_map(|(link, text)| [link.as_path(), text.as_path()])
+        .chain([first_missing, target])
+    {
+        let bytes = name.as_os_str().as_encoded_bytes();
+        hash.update(bytes.len().to_le_bytes());
+        hash.update(bytes);
+    }
+    Ok(InputStamp {
+        path,
+        kind: InputKind::Metadata,
+        digest: hash.finalize().into(),
+        memo: None,
+    })
+}
+
+/// Fingerprint a directory whose name and metadata came from a verified directory handle.
+pub fn directory_input(path: PathBuf, metadata: &Metadata) -> io::Result<InputStamp> {
+    if !path.is_absolute() || forbidden(&path) || !metadata.is_dir() {
+        return Err(io::ErrorKind::InvalidInput.into());
+    }
+    let digest = fingerprint::directory_digest(&path, metadata);
+    Ok(InputStamp {
+        path,
+        kind: InputKind::Metadata,
+        digest,
+        memo: None,
+    })
+}
+
+/// Reuse a prior content digest only for the same input and matching kernel revision.
+pub fn recheck_input(
+    root: &Path,
+    path: PathBuf,
+    kind: InputKind,
+    prior: Option<&InputStamp>,
+) -> io::Result<InputStamp> {
+    recheck_input_at(root, path, kind, prior, SystemTime::now())
+}
+
+fn recheck_input_at(
+    root: &Path,
+    path: PathBuf,
+    kind: InputKind,
+    prior: Option<&InputStamp>,
+    now: SystemTime,
+) -> io::Result<InputStamp> {
+    let expected = path.strip_prefix(root).unwrap_or(&path);
+    let hint = prior
+        .filter(|input| input.kind == kind && (input.path == expected || input.path == path))
+        .and_then(|input| input.memo.as_ref().map(|memo| (memo, input.digest)));
+    capture_at(root, &path, kind, hint, now).map(|checked| checked.stamp(path, kind))
+}

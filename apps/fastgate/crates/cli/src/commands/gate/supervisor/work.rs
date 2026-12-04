@@ -1,10 +1,9 @@
 //! Execute the rows of a gate worker's verified lane.
 
 use super::super::{
-    Lane, Samples, capture,
+    Lane, capture,
     plan::{Inputs, Mode},
     report::{Report, Row, Status},
-    reuse_switch::Reuse,
 };
 use super::{fault, io_fault};
 use crate::commands::{
@@ -28,8 +27,6 @@ pub(super) struct Work<'a, 'b> {
     pub(super) project: &'a ProjectId,
     pub(super) queue: Queue,
     pub(super) lease: &'a Lease,
-    pub(super) reuse: Reuse,
-    pub(super) samples: Option<&'a Samples>,
 }
 
 impl Work<'_, '_> {
@@ -40,21 +37,12 @@ impl Work<'_, '_> {
         report: &mut Report,
     ) -> Result<(), Failure> {
         let interrupt = Interrupt::catch().map_err(io_fault)?;
-        let bypass = self.reuse.bypass();
         let picks = (lane == Lane::Edit)
             .then(|| self.inputs.native_pair().ok())
             .flatten();
-        let mut clippy = picks.as_ref().and_then(|picks| {
-            EditClippy::new(&self.inputs.loaded, picks, |name| {
-                self.samples.is_none_or(|samples| {
-                    samples
-                        .native_tree
-                        .get(name)
-                        .is_none_or(|draw| !draw.selected)
-                        || samples.native_shared_clippy.contains(name)
-                })
-            })
-        });
+        let mut clippy = picks
+            .as_ref()
+            .and_then(|picks| EditClippy::new(&self.inputs.loaded, picks, |_| true));
         let mut tests = Some(tests);
         for index in lane.rungs() {
             let start = Instant::now();
@@ -66,7 +54,6 @@ impl Work<'_, '_> {
                         "lint",
                         self.native(
                             Kind::Lint,
-                            bypass,
                             picks.as_ref().map(|picks| &picks[0]),
                             clippy.as_mut(),
                         ),
@@ -75,7 +62,6 @@ impl Work<'_, '_> {
                         "typecheck",
                         self.native(
                             Kind::Typecheck,
-                            bypass,
                             picks.as_ref().map(|picks| &picks[1]),
                             clippy.as_mut(),
                         ),
@@ -84,7 +70,6 @@ impl Work<'_, '_> {
                         "run",
                         self.test(
                             tests.take().expect("one test rung"),
-                            bypass,
                             &mut report.leaf_insight_memory,
                         ),
                     ),
@@ -94,7 +79,6 @@ impl Work<'_, '_> {
             };
             let stop = row.status.stops();
             report.rungs[index] = row;
-            report.segment_maintenance |= fastgate_passes::segment_maintenance_requested();
             capture::checkpoint(report, index)?;
             if stop {
                 return Ok(());
@@ -118,7 +102,6 @@ impl Work<'_, '_> {
     fn native(
         &self,
         kind: Kind,
-        bypass: Option<&'static str>,
         prepared: Option<&Pick>,
         clippy: Option<&mut EditClippy<'_>>,
     ) -> Result<Outcome, Failure> {
@@ -136,8 +119,6 @@ impl Work<'_, '_> {
             &self.inputs.repo,
             pick,
             (self.lease, self.home, self.project),
-            bypass,
-            self.samples.map(|samples| &samples.native_tree),
             clippy,
             || {
                 let current = Inputs::load(self.args, self.mode)?;
@@ -150,7 +131,6 @@ impl Work<'_, '_> {
     fn test(
         &self,
         picked: Result<Picked, Failure>,
-        bypass: Option<&'static str>,
         memory: &mut Vec<fastgate_status::insights::MemorySample>,
     ) -> Result<Outcome, Failure> {
         let picked = picked?;
@@ -176,8 +156,6 @@ impl Work<'_, '_> {
                     self.project,
                     self.queue.clone(),
                     self.lease,
-                    bypass,
-                    self.samples,
                 )?;
                 *memory = receipts
                     .into_inner()

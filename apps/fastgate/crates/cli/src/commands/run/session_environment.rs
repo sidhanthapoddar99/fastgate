@@ -20,7 +20,7 @@ fn enter(config: &Config) -> Result<(), Failure> {
         return Ok(());
     }
     // Restart the same executable with the same PID, arguments and descriptors. This runs before
-    // admission so tool probes, cache lookup, prepare steps and cold/bypass runs see the same env.
+    // admission so tool probes, prepare steps and runners share the same environment.
     let mut command = Command::new("/proc/self/exe");
     command.arg0(std::env::args_os().next().unwrap_or_default());
     // The gate restarts in the worktree it entered. Give it the resolved path before its args.

@@ -1,13 +1,9 @@
 //! Assemble the bundled runner's inputs and supervise the scheduler under the target launcher.
 
 pub(super) mod build;
-pub(crate) mod case_records;
-mod collector;
 pub(super) mod native;
-mod producer;
 mod profile;
 mod results;
-mod subset;
 mod supervise;
 mod wire;
 
@@ -59,8 +55,6 @@ struct Completed {
     selected: Vec<crate::CaseId>,
     first_failure: Option<crate::CaseId>,
     warning: Option<String>,
-    case_evidence: Option<[u8; 32]>,
-    record_cases: bool,
     /// The failures the target log already holds from the live case lines.
     logged: super::logged::Logged,
 }
@@ -101,19 +95,6 @@ impl Completed {
             .into_iter()
             .map(|why| Diagnostic::warning(&code::NEXTEST_CONFIG, pass.ctx.launcher.redact(&why)))
             .collect();
-        let rust_cases = if self.record_cases && faults.is_empty() {
-            let evidence = self
-                .case_evidence
-                .and_then(|digest| read_case_evidence(pass.ctx, folder, digest, &cases, &report));
-            if evidence.is_none() {
-                pass.ctx
-                    .launcher
-                    .note("Rust case recording withheld incomplete evidence");
-            }
-            evidence
-        } else {
-            None
-        };
         Executed {
             inventory: Listing::Cases(cases),
             tool: tool(),
@@ -127,75 +108,7 @@ impl Completed {
             faults,
             warnings,
             prior_attempts: Vec::new(),
-            rust_cases,
         }
-    }
-}
-
-fn read_case_evidence(
-    ctx: &RunCtx<'_>,
-    folder: &Folder,
-    digest: [u8; 32],
-    cases: &[crate::CaseId],
-    report: &crate::contract::Report,
-) -> Option<Box<crate::contract::RustCaseEvidence>> {
-    use crate::case::Reported;
-    let mut evidence = wire::read_cases(folder, digest)?;
-    let crate::contract::Report::Read(rows) = report else {
-        return None;
-    };
-    let selected: std::collections::BTreeSet<_> = cases.iter().collect();
-    if selected.len() != cases.len() || evidence.started_unix_ns <= 0 {
-        return None;
-    }
-    let passed: std::collections::BTreeSet<_> = rows
-        .iter()
-        .filter(|row| row.reported == Reported::Passed && !row.retried())
-        .map(|row| &row.id)
-        .collect();
-    let mut unique = std::collections::BTreeSet::new();
-    if !evidence
-        .cases
-        .iter()
-        .all(|record| unique.insert(&record.id))
-    {
-        return None;
-    }
-    let executables: std::collections::BTreeSet<_> = evidence
-        .executables
-        .iter()
-        .map(|stamp| stamp.key().0)
-        .collect();
-    evidence.cases.retain(|record| {
-        selected.contains(&record.id)
-            && passed.contains(&record.id)
-            && record.executable.is_absolute()
-            && executables.contains(record.executable.as_path())
-    });
-    ctx.launcher.note(&format!(
-        "Rust case recording retained {} of {} selected cases",
-        evidence.cases.len(),
-        cases.len()
-    ));
-    #[cfg(feature = "test-scratch")]
-    fixture_receipt(ctx, &evidence);
-    Some(Box::new(evidence))
-}
-
-#[cfg(feature = "test-scratch")]
-fn fixture_receipt(ctx: &RunCtx<'_>, evidence: &crate::contract::RustCaseEvidence) {
-    if !std::env::var_os("FG_TEST_RUST_CASE_RECEIPT").is_some_and(|value| value == "1") {
-        return;
-    }
-    let log = ctx.launcher.log_path();
-    if let Some((dir, name)) = log.parent().zip(log.file_stem().and_then(|s| s.to_str()))
-        && let Ok(folder) = Folder::open_private(dir)
-    {
-        let _ = wire::write(
-            &folder,
-            &format!("{name}.cases.json"),
-            &case_records::fixture(evidence),
-        );
     }
 }
 

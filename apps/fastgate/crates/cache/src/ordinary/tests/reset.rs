@@ -1,8 +1,9 @@
 use super::*;
+use std::process::Command;
 
 #[test]
 fn a_sample_of_a_post_reset_pass_disables_that_generation() {
-    use fastgate_observe::{InputKind, ordinary::declared_input};
+    use crate::input::{InputKind, declared_input};
 
     let fixture = Fixture::new();
     let root = fixture.root.path();
@@ -53,7 +54,7 @@ fn a_sample_of_a_post_reset_pass_disables_that_generation() {
 
 #[test]
 fn a_reset_refuses_an_in_flight_pass() {
-    use fastgate_observe::{InputKind, ordinary::declared_input};
+    use crate::input::{InputKind, declared_input};
 
     let fixture = Fixture::new();
     let root = fixture.root.path();
@@ -102,7 +103,7 @@ fn a_reset_refuses_an_in_flight_sample_disable() {
 
 #[test]
 fn native_evidence_cannot_publish_or_disable_after_its_generation_is_reset() {
-    use fastgate_observe::{InputKind, ordinary::declared_input};
+    use crate::input::{InputKind, declared_input};
 
     let f = Fixture::new();
     let root = f.root.path();
@@ -159,7 +160,7 @@ fn native_evidence_cannot_publish_or_disable_after_its_generation_is_reset() {
 
 #[test]
 fn native_typecheck_samples_the_generation_of_a_post_reset_pass() {
-    use fastgate_observe::{InputKind, ordinary::declared_input};
+    use crate::input::{InputKind, declared_input};
 
     let fixture = Fixture::new();
     let root = fixture.root.path();

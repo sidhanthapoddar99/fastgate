@@ -5,7 +5,6 @@ use crate::de::Sourced;
 use crate::keys::project::{Defaults, LogSection};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
-use std::path::PathBuf;
 
 /// `~/.fastgate/fastgate.toml`, or `$FASTGATE_HOME/fastgate.toml`. Every fastgate version on the
 /// machine reads it, so a section or key this version does not know is a warning, and is ignored.
@@ -27,29 +26,15 @@ pub struct GlobalFile {
     /// Retained native build output on tmpfs, across all checkouts on this machine.
     #[serde(default)]
     pub builds: Builds,
-    /// Native question-tree recording and retention of completed runs and reusable cache entries.
+    /// Retention of completed runs and reusable cache entries.
     #[serde(default)]
     pub cache: CacheRetention,
-    /// Opt-in idle pre-gating for this user.
-    #[serde(default)]
-    pub pregate: Pregate,
     /// This machine's log setting for every project. A project's own `[log]` wins over it.
     #[serde(default)]
     pub log: LogSection,
 }
 
-/// The local service's idle pre-gating settings.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
-#[serde(default, deny_unknown_fields, rename_all = "kebab-case")]
-pub struct Pregate {
-    /// Allow the service to run speculative checks when the queue is idle.
-    pub enabled: bool,
-    /// The absolute paths of the checkouts the service may watch.
-    #[schemars(extend("items" = {"type": "string", "pattern": r"^/[^\x00]*$"}))]
-    pub checkouts: Vec<PathBuf>,
-}
-
-/// `[cache]`: question-tree recording and retention in the fastgate home. Sizes are in bytes.
+/// `[cache]`: retention in the fastgate home. Sizes are in bytes.
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize, JsonSchema)]
 #[serde(default, deny_unknown_fields, rename_all = "kebab-case")]
 pub struct CacheRetention {
@@ -57,11 +42,8 @@ pub struct CacheRetention {
     pub keep_days: std::num::NonZeroU32,
     /// Bytes of stored passing results to keep per project. Zero drops all passes.
     pub max_pass_bytes: u64,
-    /// Bytes of trace history and check memos to keep per project. Zero drops all history.
+    /// Bytes of old history and check memos to keep per project. Zero drops all history.
     pub max_trace_bytes: u64,
-    /// `off` disables recording and `shadow` records without using the tree to decide results.
-    /// `on` is reserved for tree-based reuse.
-    pub tree: CacheTree,
 }
 
 impl Default for CacheRetention {
@@ -70,38 +52,7 @@ impl Default for CacheRetention {
             keep_days: std::num::NonZeroU32::new(30).unwrap(),
             max_pass_bytes: 512 << 20,
             max_trace_bytes: 64 << 20,
-            tree: CacheTree::default(),
         }
-    }
-}
-
-/// The native question-tree mode.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize, Serialize, JsonSchema)]
-#[serde(rename_all = "kebab-case")]
-pub enum CacheTree {
-    #[default]
-    Off,
-    Shadow,
-    On,
-}
-
-impl crate::Loaded {
-    /// Opt into the verified tree store for this invocation without changing machine settings.
-    pub fn enable_tree_cache_for_invocation(&mut self) {
-        self.use_tree_cache = true;
-    }
-
-    /// The verified invocation override or the question-tree mode from machine settings.
-    pub fn cache_tree(&self) -> CacheTree {
-        if self.use_tree_cache {
-            return CacheTree::On;
-        }
-        self.layers
-            .iter()
-            .filter(|layer| layer.kind == crate::LayerKind::Global)
-            .find_map(|layer| layer.tree.at(&["cache", "tree"]))
-            .and_then(|node| crate::de::read(node, "cache.tree", &crate::de::Sink::default()))
-            .unwrap_or_default()
     }
 }
 

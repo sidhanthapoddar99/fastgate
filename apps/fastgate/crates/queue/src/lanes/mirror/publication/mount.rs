@@ -81,7 +81,7 @@ impl Mount {
         let name = self.location.base.name.clone();
         let path = self.location.path.clone();
         let identity = self.identity;
-        fastgate_observe::probe::within(deadline, move || {
+        fastgate_process::probe::within(deadline, move || {
             let current = open_bound(parent, &name, &path)?;
             verify_root(current, root, identity)
         })?

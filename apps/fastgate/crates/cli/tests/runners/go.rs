@@ -121,7 +121,9 @@ fn discovers_go_and_selects_an_exact_case_in_one_package() {
 }
 
 fn cache_reason(doc: &Value) -> &str {
-    doc["cache"][0]["why"].as_str().expect("cache explanation")
+    doc["targets"][0]["build_cache"]
+        .as_str()
+        .expect("cache explanation")
 }
 
 fn project_cache(sample: &Sample) -> PathBuf {

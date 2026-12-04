@@ -6,7 +6,7 @@ use schemars::JsonSchema;
 use serde::de::{EnumAccess, Error, VariantAccess, Visitor};
 use serde::{Deserialize, Deserializer, Serialize};
 use std::collections::BTreeMap;
-use std::num::{NonZeroU32, NonZeroU64};
+use std::num::NonZeroU32;
 
 /// An explicit input contract for result reuse.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
@@ -31,14 +31,11 @@ pub enum CacheInputs {
     ]
 ))]
 pub struct TargetDef {
-    /// Settings for capturing and checking this target's observed inputs.
-    #[serde(default)]
-    pub audit: super::audit::TargetAudit,
     /// Declare that changed-path selection accounts for the target's complete checkout inputs.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cache_inputs: Option<CacheInputs>,
-    /// Allow the tree cache to share a pass across checkouts. The verdict must be independent
-    /// of the spelling of checkout and scratch paths and of metadata the portable key omits.
+    /// Declare that the verdict is independent of checkout and scratch path spelling
+    /// and the metadata omitted by a portable key.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub path_independent: Option<Sourced<bool>>,
     /// Override the project's Git-ignore policy for this target's declared inputs.
@@ -83,12 +80,6 @@ pub struct TargetDef {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(length(min = 1))]
     pub parts: Option<Sourced<Vec<Sourced<String>>>>,
-    /// For a parts target: the generated directory shared by its preparation and readers.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub prepare_output: Option<Sourced<PrepareOutputDef>>,
-    /// Checkout-relative build caches the reader's tool owns and coordinates.
-    #[serde(default)]
-    pub reader_build_cache: Vec<Sourced<String>>,
     /// For `runner = "command"`: the program and its arguments, run from the project root.
     /// Supply this or `per-file`.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -214,23 +205,6 @@ pub struct PerFileDef {
         "prefixItems" = [{"type": "string", "minLength": 1, "not": {"const": "{file}"}}]
     ))]
     pub command: Sourced<Vec<String>>,
-}
-
-/// An explicit cold budget for a generated directory.
-#[derive(Debug, Clone, PartialEq, Deserialize, Serialize, JsonSchema)]
-#[serde(rename_all = "kebab-case", deny_unknown_fields)]
-pub struct PrepareOutputDef {
-    /// A directory relative to FASTGATE_RUN_DIR.
-    #[schemars(length(min = 1))]
-    pub root: Sourced<String>,
-    /// Bytes for the staged directory and its disk mirror.
-    pub bytes: Sourced<NonZeroU64>,
-    /// Checkout-relative directories the producer may write besides its private output.
-    #[serde(default)]
-    pub producer_private: Vec<Sourced<String>>,
-    /// Exact checkout-relative lock files the producer may open for writing.
-    #[serde(default)]
-    pub producer_private_files: Vec<Sourced<String>>,
 }
 
 /// A step several targets share, such as staging a build their tests read. It runs from the

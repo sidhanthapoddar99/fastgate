@@ -1,0 +1,74 @@
+use crate::common::{LIGHT_JOBS, Sample, code, stdout};
+
+#[test]
+#[ignore = "requires the user systemd manager"]
+fn stripped_names_are_absent_in_prepare_and_run() {
+    let sample = fixture(
+        r#"[cache]
+strip-session-env = ["PROJECT_SESSION"]
+[step.verify]
+command = ["/bin/sh", "-c", 'test -z "${HC_TERMINAL_ID+x}${PROJECT_SESSION+x}" && test "$INVOCATION_ID" = step']
+env = { INVOCATION_ID = "step" }
+inputs = ["input.txt"]
+[target.t]
+runner = "command"
+needs = ["verify"]
+cache-inputs = "declared"
+owns = ["input.txt"]
+command = ["/bin/sh", "-c", 'test "$HC_TERMINAL_ID" = explicit && test "$INVOCATION_ID" = target && test -z "${OSC7577_TOKEN+x}${__MISE_SESSION+x}${PROJECT_SESSION+x}"']
+env = { HC_TERMINAL_ID = "explicit", INVOCATION_ID = "target" }
+"#,
+    );
+    let out = sample.run_env(
+        &["check"],
+        &[("HC_TERMINAL_ID", "hidden"), ("TEST_RESULT", "hidden")],
+    );
+    assert_eq!(code(&out), 0, "{}", stdout(&out));
+    assert!(stdout(&out).contains("TEST_RESULT"));
+    assert!(!stdout(&out).contains("hidden"));
+    let (doc, out) = sample.json_env(
+        &["run", "t"],
+        &[
+            LIGHT_JOBS,
+            ("PROJECT_SESSION", "parent"),
+            ("HC_TERMINAL_ID", "hidden"),
+            ("INVOCATION_ID", "parent"),
+        ],
+    );
+    assert_eq!(code(&out), 0, "{doc}");
+}
+
+#[test]
+fn inherited_shell_depth_and_unit_invocation_are_removed_from_the_workload() {
+    let sample = fixture(
+        r#"[target.t]
+runner = "command"
+command = ["/bin/sh", "-c", '''
+test "${SHLVL:-0}" -lt 8 || { echo inherited-shell-depth; exit 1; }
+test -z "${INVOCATION_ID+x}" || { echo inherited-or-generated-invocation; exit 1; }
+''']
+"#,
+    );
+    let (doc, out) = sample.json_env(
+        &["run", "--no-cache", "t"],
+        &[
+            LIGHT_JOBS,
+            ("SHLVL", "8"),
+            ("INVOCATION_ID", "fixture-unit"),
+        ],
+    );
+    let log = doc["targets"][0]["log"].as_str().unwrap();
+    assert_eq!(
+        code(&out),
+        0,
+        "{doc}\n{}",
+        std::fs::read_to_string(log).unwrap()
+    );
+}
+
+fn fixture(config: &str) -> Sample {
+    let sample = Sample::new();
+    std::fs::write(sample.dir.path().join("fastgate.toml"), config).unwrap();
+    std::fs::write(sample.dir.path().join("input.txt"), "test input").unwrap();
+    sample
+}

@@ -55,8 +55,7 @@ fn needs_check(kind: Kind, loaded: &Loaded, path: &str) -> Result<bool, Failure>
 }
 
 /// One unit's standing under the gate's coverage rule: the rung it ran on, its verdict, and the
-/// source paths its checker positively reported checking. A fresh run gives the paths from its
-/// evidence; a credited pass gives the covered set stored with it.
+/// source paths its checker positively reported checking.
 #[derive(Clone, Copy)]
 pub(in crate::commands) struct Claim<'a> {
     pub(in crate::commands) rung: Rung,

@@ -59,7 +59,7 @@ pub(super) fn inputs(entry: &Path, paths: &mut InputPaths) -> io::Result<()> {
 
 fn manifest(path: &Path) -> io::Result<Manifest> {
     let path = path.canonicalize()?;
-    if fastgate_observe::forbidden(&path) {
+    if fastgate_process::forbidden(&path) {
         return Err(invalid());
     }
     let bytes = fastgate_home::regular::read(&path, MAX_MANIFEST)

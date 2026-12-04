@@ -19,9 +19,6 @@ debug = false
 incremental = false
 
 # These path dependencies take the app's workspace-member settings.
-[profile.dev.package.fastgate-answer]
-debug = "line-tables-only"
-incremental = true
 [profile.dev.package.fastgate-config]
 debug = "line-tables-only"
 incremental = true
@@ -40,9 +37,6 @@ incremental = true
 [profile.dev.package.fastgate-lint]
 debug = "line-tables-only"
 incremental = true
-[profile.dev.package.fastgate-observe]
-debug = "line-tables-only"
-incremental = true
 [profile.dev.package.fastgate-process]
 debug = "line-tables-only"
 incremental = true
@@ -50,9 +44,6 @@ incremental = true
 debug = "line-tables-only"
 incremental = true
 [profile.dev.package.fastgate-testcode]
-debug = "line-tables-only"
-incremental = true
-[profile.dev.package.fastgate-tree]
 debug = "line-tables-only"
 incremental = true
 

@@ -180,27 +180,6 @@
         "strength": {"type": "integer", "minimum": 0, "description": "Magnitude for this detector, used to compare the same finding over time."}
       }
     },
-    "warm-tool": {
-      "type": "object",
-      "required": ["tool", "target", "cold_ms", "comparison"],
-      "properties": {
-        "tool": { "enum": ["gradle", "dmypy", "pytest"] },
-        "target": { "type": "string" },
-        "cold_ms": { "type": ["number", "null"], "minimum": 0 },
-        "comparison": {
-          "type": "object",
-          "required": ["state"],
-          "properties": {
-            "state": { "enum": ["agreed", "compared", "used", "disagreed", "disabled", "unavailable"] },
-            "warm_ms": { "type": "integer", "minimum": 0 },
-            "scope": { "type": "string" },
-            "agreements": { "type": "integer", "minimum": 1, "maximum": 3 },
-            "sampled": { "type": "boolean" },
-            "why": { "type": "string" }
-          }
-        }
-      }
-    },
     "admission_wait_sample": {
       "type": "object",
       "required": ["elapsed_ms", "place", "reason"],
@@ -290,16 +269,9 @@
         "units": { "type": "array", "items": { "$ref": "#/$defs/native-unit" } },
         "skipped_units": { "type": "array", "items": { "type": "string" } },
         "cache": {
+          "description": "Reserved compatibility field. Native units run fresh.",
           "type": "array",
-          "items": {
-            "type": "object",
-            "required": ["target", "decision", "why"],
-            "properties": {
-              "target": { "type": "string" },
-              "decision": { "enum": ["bypassed", "unkeyable", "hit", "miss"] },
-              "why": { "type": "string" }
-            }
-          }
+          "maxItems": 0
         },
         "lease": { "type": "string" },
         "threads": { "type": "integer", "minimum": 1 },

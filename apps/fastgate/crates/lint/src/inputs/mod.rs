@@ -15,6 +15,7 @@ pub mod receipt;
 mod recent;
 pub(crate) mod rust;
 pub mod snapshot;
+pub(crate) mod verified;
 pub mod writes;
 
 use crate::tool::Discovery;

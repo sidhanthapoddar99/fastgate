@@ -4,7 +4,7 @@ use super::{Request, boundary::verify_repo_prefix, refusal};
 use crate::Unkeyable;
 use fastgate_config::CacheSection;
 use fastgate_git::Repo;
-use fastgate_observe::forbidden;
+use fastgate_process::forbidden;
 use fastgate_select::{Pattern, matcher::PatternSet};
 use std::{
     collections::{BTreeMap, BTreeSet},

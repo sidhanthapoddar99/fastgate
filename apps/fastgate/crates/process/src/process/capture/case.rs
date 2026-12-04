@@ -1,8 +1,6 @@
 //! A command within a supervised target, with bounded capture and retirement.
 
-use super::{
-    ByteBudget, CaseTrace, Failed, case_exec, case_group::CaseGroup, case_group::Pipes, drain,
-};
+use super::{ByteBudget, Failed, case_exec, case_group::CaseGroup, case_group::Pipes, drain};
 use nix::sys::signal::{Signal, killpg};
 use nix::unistd::Pid;
 use std::io;
@@ -14,8 +12,6 @@ use std::time::{Duration, Instant};
 pub const CASE_LEASE_ENV: &str = "FASTGATE_LEASE_CASE";
 
 pub struct RawOutput {
-    /// PID of the child this capture started and reaped.
-    pub pid: u32,
     pub status: ExitStatus,
     pub stdout: Vec<u8>,
     pub stderr: Vec<u8>,
@@ -40,7 +36,7 @@ pub(super) fn capture(
     deadline: Instant,
     grace: Duration,
     bytes: ByteBudget,
-    placement: Option<(&CaseGroup<'_>, Option<CaseTrace>)>,
+    placement: Option<&CaseGroup<'_>>,
 ) -> Result<RawOutput, Failed> {
     let started = Instant::now();
     let cap = deadline.saturating_duration_since(started);
@@ -54,11 +50,7 @@ pub(super) fn capture(
         grace,
     };
     limits.check().map_err(Failed::Start)?;
-    let (placement, trace) = match placement {
-        Some((group, trace)) => (Some(group), trace),
-        None => (None, None),
-    };
-    let child = spawn(&mut command, deadline, placement, trace)?;
+    let child = spawn(&mut command, deadline, placement)?;
     let group = Pid::from_raw(child.id() as i32);
     let Some(placement) = placement else {
         // The wait keeps the group leader unreaped until after its last signal.
@@ -117,10 +109,9 @@ fn spawn(
     command: &mut Command,
     deadline: Instant,
     placement: Option<&CaseGroup<'_>>,
-    trace: Option<CaseTrace>,
 ) -> Result<Child, Failed> {
     if let Some(group) = placement {
-        return case_exec::spawn(command, group, deadline, trace).map_err(|why| {
+        return case_exec::spawn(command, group, deadline).map_err(|why| {
             Failed::Incomplete(format!("the case could not start in its cgroup: {why}"))
         });
     }
@@ -143,7 +134,6 @@ fn finish(mut observed: drain::Drained, cap: Duration) -> Result<RawOutput, Fail
             "the case exit could not be witnessed".into(),
         ));
     }
-    let pid = child.id();
     let status = child
         .wait()
         .map_err(|error| Failed::Incomplete(error.to_string()))?;
@@ -163,7 +153,6 @@ fn finish(mut observed: drain::Drained, cap: Duration) -> Result<RawOutput, Fail
     }
     let [stdout, stderr] = observed.captured;
     Ok(RawOutput {
-        pid,
         status,
         stdout: stdout.unwrap_or_default(),
         stderr: stderr.unwrap_or_default(),

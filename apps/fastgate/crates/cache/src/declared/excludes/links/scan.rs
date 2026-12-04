@@ -5,14 +5,12 @@ use super::{
     revision::{Revision, StoreRevision, verify_consulted},
     unreadable,
 };
+use crate::input::{InputStamp, declared_live_link};
 use crate::{
     Unkeyable,
     declared::excludes::{Store, merge_evidence},
 };
-use fastgate_observe::{
-    ordinary::{InputStamp, declared_live_link},
-    probe,
-};
+use fastgate_process::probe;
 use rustix::fs::{FileType, Mode, OFlags, RawDir, open};
 use std::{
     collections::{BTreeMap, BTreeSet},

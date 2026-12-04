@@ -1,7 +1,5 @@
 //! Run the Go tool under the target's guard, then reconcile its results against an independent list.
 
-mod artifacts;
-pub use artifacts::dispatch;
 pub mod cache;
 mod inventory;
 mod protocol;
@@ -160,10 +158,7 @@ impl GoRunner<'_> {
         sink: &mut dyn ResultSink,
     ) -> fastgate_diag::Result<(RunEnd, Vec<Diagnostic>)> {
         let (packages, pattern) = selection;
-        let capture = artifacts::Capture::start(ctx, expected.len());
-        let mut flags = vec![format!("-run={pattern}")];
-        flags.extend(capture.as_ref().map(|capture| capture.flag().to_owned()));
-        let argv = self.argv(options, &flags, packages);
+        let argv = self.argv(options, &[format!("-run={pattern}")], packages);
         let mut results = Results::default();
         let ended = ctx.launcher.run(
             &argv,
@@ -171,13 +166,6 @@ impl GoRunner<'_> {
             ctx.target_cap(),
             &mut |line| results.line(line, sink, &|text| ctx.launcher.redact(text)),
         )?;
-        if let Some(capture) = capture
-            && ended.exit == Some(0)
-            && ctx.launcher.freeze()? == crate::process::Retire::Clean
-            && let Some(paths) = capture.paths(results.packages.passed().count())
-        {
-            ctx.launcher.capture_executables(paths);
-        }
         Ok(report(ctx.target, ended, results, expected))
     }
 }
@@ -230,7 +218,7 @@ fn execution(inventory: Listing, end: Option<RunEnd>, faults: Vec<Diagnostic>) -
         faults,
         tool: ToolObservation::NotApplicable,
         prior_attempts: Vec::new(),
-        rust_cases: None,
+
         warnings: Vec::new(),
     }
 }

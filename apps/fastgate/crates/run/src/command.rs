@@ -97,7 +97,7 @@ impl Runner for CommandRunner<'_> {
             faults: Vec::new(),
             tool: ToolObservation::NotApplicable,
             prior_attempts: Vec::new(),
-            rust_cases: None,
+
             warnings: Vec::new(),
         }
     }
@@ -113,7 +113,6 @@ impl CommandRunner<'_> {
         // A fresh path in the target's own folder: no other run reads or writes it, and fastgate
         // never removes a file it did not name.
         let producer = Producer::create(ctx.scratch, ctx.launcher)?;
-        let traced_report = producer.trace_report(ctx.scratch, REPORT);
         let path = producer.folder.path().join(REPORT);
         let shown = path.to_string_lossy().into_owned();
         let argv: Vec<String> = argv
@@ -124,13 +123,7 @@ impl CommandRunner<'_> {
         let ended = ctx
             .launcher
             .run(&argv, &env, ctx.target_cap(), &mut |_| true)?;
-        let report = read_report(
-            &producer,
-            ctx.folder,
-            ctx.launcher,
-            &shown,
-            traced_report.as_deref(),
-        );
+        let report = read_report(&producer, ctx.folder, ctx.launcher, &shown);
         for c in report.rows().unwrap_or_default() {
             // A command's report is the only place its failures are told, so each goes to the
             // log the failure view points at.
@@ -156,10 +149,8 @@ fn read_report(
     folder: &crate::folder::Folder,
     launcher: &Launcher,
     shown: &str,
-    traced_path: Option<&std::path::Path>,
 ) -> Report {
     let frozen = launcher.freeze();
-    let retired = matches!(&frozen, Ok(crate::process::Retire::Clean));
     let kept = frozen.map_err(|d| d.cause).and_then(|_| {
         junit::read_copy(
             &producer.folder,
@@ -171,12 +162,7 @@ fn read_report(
         )
     });
     match kept {
-        Ok(Some(rows)) => {
-            if retired && let Some(path) = traced_path {
-                launcher.verified_report(path);
-            }
-            Report::Read(rows)
-        }
+        Ok(Some(rows)) => Report::Read(rows),
         Ok(None) => Report::Missing,
         Err(why) => Report::Unreadable(format!("the report {shown} is not a JUnit report: {why}")),
     }

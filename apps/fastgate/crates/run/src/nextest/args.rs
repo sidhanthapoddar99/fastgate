@@ -47,14 +47,10 @@ pub fn build_args(n: &Nextest) -> Vec<String> {
 /// `cargo nextest list`: builds the test programs and lists every case with whether the target
 /// selects it, in one Cargo call.
 pub fn list_command(n: &Nextest, configs: &Configs) -> Vec<String> {
-    list_with_inputs(n, configs, build_args(n))
-}
-
-pub(super) fn list_with_inputs(n: &Nextest, configs: &Configs, inputs: Vec<String>) -> Vec<String> {
     let mut a: Vec<String> = ["cargo", "nextest", "list", "--message-format", "json"]
         .map(String::from)
         .to_vec();
-    a.extend(inputs);
+    a.extend(build_args(n));
     a.extend(case_args(n));
     a.extend(profile_args(configs));
     a
@@ -69,19 +65,8 @@ pub(crate) fn run_command(
     text: Option<&Filter>,
     schedule: super::Schedule<'_>,
 ) -> Vec<String> {
-    run_with_inputs(n, configs, width, text, schedule, build_args(n))
-}
-
-pub(super) fn run_with_inputs(
-    n: &Nextest,
-    configs: &Configs,
-    width: u32,
-    text: Option<&Filter>,
-    schedule: super::Schedule<'_>,
-    inputs: Vec<String>,
-) -> Vec<String> {
     let mut a: Vec<String> = ["cargo", "nextest", "run"].map(String::from).to_vec();
-    a.extend(inputs);
+    a.extend(build_args(n));
     a.extend(
         [
             match schedule {

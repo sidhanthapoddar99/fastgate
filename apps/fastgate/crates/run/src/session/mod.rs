@@ -7,19 +7,11 @@
 //! fault in one target or step is that target's result: the targets that finished keep theirs.
 
 mod around;
-mod command_environment;
 mod fail_fast;
 pub mod graph;
-pub use command_environment::CommandEnvironment;
-mod observation;
-pub use observation::{
-    Observations, RustCaseRecordings, SubsetVerdict, has_persistent_environment,
-    scrubbed_environment,
-};
 mod parts;
 mod per_file;
 mod staging;
-pub use staging::{PrepareMode, Staging, prepare_cache_key};
 mod steps;
 mod target;
 mod watchers;
@@ -28,7 +20,7 @@ pub(crate) use fail_fast::Move;
 pub use fail_fast::{CaseOutcome, NativeStop, Phase, Stopped, TargetCompletion};
 pub use parts::{PartReport, StopReason};
 
-use crate::contract::{CasePriorities, CaseSubset, Filter};
+use crate::contract::{CasePriorities, Filter};
 use crate::driver::Event;
 use crate::folder::Folder;
 use crate::guard::{self, Guard};
@@ -50,22 +42,15 @@ pub struct Request<'a> {
     pub targets: &'a [String],
     /// A supervised worker can execute a single part of its assigned parent.
     pub part: Option<&'a String>,
-    /// A verified file inventory and the credited subset for each per-file command target.
+    /// The checked tracked inventory for each per-file command target.
     pub file_cases: Option<&'a BTreeMap<String, crate::command::per_file::Plan>>,
-    pub staging: Option<Staging<'a>>,
     /// The run's own folder: logs, reports and tool configs.
     pub dir: &'a Folder,
     pub run_id: &'a str,
-    pub observation: Option<&'a Observations>,
-    pub cache_artifacts: bool,
     /// Why this run keeps its native Cargo build directory in the checkout.
     pub checkout_builds: Option<&'static str>,
     /// Keep only the cases whose ID holds this text.
     pub filter: Option<&'a Filter>,
-    /// Internal selection from the coordinator's sealed Rust job.
-    pub subset: Option<&'a CaseSubset>,
-    /// A sealed Rust miss may capture cases without a target-level trace.
-    pub record_rust_cases: bool,
     /// Cases to start first, per target.
     pub priorities: &'a BTreeMap<String, CasePriorities>,
     pub machine: &'a dyn Machine,
@@ -73,8 +58,6 @@ pub struct Request<'a> {
     pub scratch: &'a crate::folder::Scratch,
     pub build_cache: Result<&'a Path, &'a str>,
     pub go_cache: &'a dyn Fn() -> fastgate_diag::Result<PathBuf>,
-    pub prepare_cache: &'a Path,
-    pub prepare_cache_leased: bool,
     /// Whether each target's children must run in a guarded slice.
     pub guard: Guard,
     /// Stop admitting work after the first failure the runner can verify.
@@ -112,11 +95,6 @@ pub struct TargetReport {
     pub busy: Option<crate::process::busy::Busy>,
     pub log: PathBuf,
     pub parts: Vec<PartReport>,
-    /// In-memory evidence from this exact workload, including failed executions.
-    pub observations: Vec<fastgate_observe::Evidence>,
-    pub artifacts: Vec<fastgate_observe::ordinary::InputStamp>,
-    pub rust_cases: Option<RustCaseRecordings>,
-    pub subset: Option<SubsetVerdict>,
 }
 
 impl TargetReport {
@@ -201,16 +179,13 @@ pub fn run(
     progress: &mut dyn FnMut(Event<'_>),
 ) -> fastgate_diag::Result<Report> {
     verify_assignment(req)?;
-    if req.staging.is_none() {
-        graph::verify_serial_recipe(
-            &req.config.graph,
-            req.targets,
-            req.part.map(String::as_str),
-            req.filter,
-        )?;
-    }
-    staging::verify_local_outputs(req)?;
-    let _shared_outputs = if req.staging.is_none() && uses_shared_paths(req) {
+    graph::verify_serial_recipe(
+        &req.config.graph,
+        req.targets,
+        req.part.map(String::as_str),
+        req.filter,
+    )?;
+    let _shared_outputs = if uses_shared_paths(req) {
         if matches!(req.guard, Guard::Off) {
             return Err(guard::unavailable(
                 "shared step paths need a recoverable run slice",
@@ -237,20 +212,14 @@ pub fn run(
         }
     };
     let mut done = steps::Done::default();
-    let (mut targets, stopped) = match req.staging {
-        Some(Staging::Produce { steps, .. }) => {
-            done.reports = staging::produce(req, steps, slice.as_ref(), share.as_ref());
-            (Vec::new(), None)
-        }
-        _ => each_target(
-            req,
-            share.as_ref(),
-            slice.as_ref(),
-            &watch,
-            &mut done,
-            progress,
-        ),
-    };
+    let (mut targets, stopped) = each_target(
+        req,
+        share.as_ref(),
+        slice.as_ref(),
+        &watch,
+        &mut done,
+        progress,
+    );
     owned::hold_if_stopping();
     if req.filter.is_some() {
         spare_filter_misses(&mut targets);
@@ -282,16 +251,6 @@ pub fn run(
 }
 
 fn verify_assignment(req: &Request<'_>) -> fastgate_diag::Result<()> {
-    if req.subset.is_some()
-        && (!req.queue_job || req.filter.is_some() || req.part.is_some() || req.targets.len() != 1)
-    {
-        return Err(guard::unavailable(
-            "a Rust subset needs an exact whole-target worker assignment",
-        ));
-    }
-    if let Some(staging) = req.staging {
-        return staging.verify(req);
-    }
     let Some(part) = req.part else {
         return Ok(());
     };
@@ -397,21 +356,8 @@ fn run_env(
     env.extend(configured.clone());
     env.insert(
         "FASTGATE_RUN_DIR".to_owned(),
-        req.staging
-            .map_or_else(
-                || req.scratch.staging(),
-                |staging| staging.path().to_path_buf(),
-            )
-            .to_string_lossy()
-            .into_owned(),
+        req.scratch.staging().to_string_lossy().into_owned(),
     );
-    if let Some(staging) = req.staging {
-        env.insert("FASTGATE_OUTPUT_GENERATION".into(), staging.lookup().into());
-        env.insert(
-            "FASTGATE_LOCAL_RUN_DIR".into(),
-            req.scratch.staging().to_string_lossy().into_owned(),
-        );
-    }
     env
 }
 
@@ -625,10 +571,6 @@ fn faulted(name: &str, log: PathBuf, d: Diagnostic) -> TargetReport {
         busy: None,
         log,
         parts: Vec::new(),
-        observations: Vec::new(),
-        artifacts: Vec::new(),
-        rust_cases: None,
-        subset: None,
     }
 }
 

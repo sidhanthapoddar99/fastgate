@@ -1,4 +1,4 @@
-use crate::common::{LIGHT_JOBS, Sample, code, git};
+use crate::common::{LIGHT_JOBS, Sample, code};
 use serde_json::Value;
 use std::{fmt::Write, fs};
 
@@ -85,19 +85,4 @@ fn assert_omitted(sample: &Sample, run: &Value, reason: &str, omitted: usize) {
             "missing timing history for {target} had no warning: {run}"
         );
     }
-}
-
-#[test]
-fn rejected_audit_timing_history_has_no_pass_without_a_head() {
-    let sample = crate::queue::sample();
-    git(sample.dir.path(), &["update-ref", "-d", "refs/heads/main"]);
-    let (audit, output) = sample.json_env(&["audit", "t"], &[LIGHT_JOBS]);
-    assert_eq!(code(&output), 3, "{audit}");
-    assert!(
-        audit.to_string().contains("HEAD was missing or changed"),
-        "{audit}"
-    );
-    let (status, output) = sample.json(&["status"]);
-    assert_eq!(code(&output), 0, "{status}");
-    assert!(status["worktree"]["targets"]["t"].is_null(), "{status}");
 }

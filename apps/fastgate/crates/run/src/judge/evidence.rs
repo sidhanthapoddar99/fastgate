@@ -4,7 +4,7 @@
 //! of it.
 
 use crate::case::CaseResult;
-use crate::contract::{Listing, PriorityRefusal, RunEnd, RustCaseEvidence, ToolObservation};
+use crate::contract::{Listing, PriorityRefusal, RunEnd, ToolObservation};
 use fastgate_diag::Diagnostic;
 use std::time::Duration;
 
@@ -19,7 +19,6 @@ pub struct Evidence {
     pub tool: ToolObservation,
     pub tool_required: bool,
     pub prior_attempts: Vec<PriorityRefusal>,
-    pub rust_cases: Option<Box<RustCaseEvidence>>,
     /// What the runner streamed as cases ended.
     pub streamed: Vec<CaseResult>,
     /// Every fault of every producer, step and observation, in the order met. A later fault is
@@ -60,7 +59,6 @@ impl Evidence {
             tool: ToolObservation::NotApplicable,
             tool_required: false,
             prior_attempts: Vec::new(),
-            rust_cases: None,
             streamed: Vec::new(),
             faults: Vec::new(),
             warnings: Vec::new(),

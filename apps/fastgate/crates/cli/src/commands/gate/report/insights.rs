@@ -7,21 +7,6 @@ use fastgate_status::insights::{self, GateSample, NativeUnit, Observation, UnitK
 use serde_json::Value;
 
 impl Report {
-    /// Whether any verified worker result describes work beyond cached credit and config checks.
-    pub(in crate::commands::gate) fn ran_work(&self) -> bool {
-        let [lint, typecheck, test, _] = &self.rungs;
-        [lint, typecheck].iter().any(|row| row.ran_fresh("units"))
-            || test.ran_fresh("targets")
-            || test.details.as_ref().is_some_and(|details| {
-                details["steps"].as_array().is_some_and(|steps| {
-                    steps.iter().any(|step| {
-                        step["passed"] == true
-                            || step["wall_ms"].as_f64().is_some_and(|ms| ms > 0.0)
-                    })
-                })
-            })
-    }
-
     pub(in crate::commands::gate) fn observe_insight_memory(
         &mut self,
         lane: Lane,
@@ -98,12 +83,6 @@ impl Report {
     }
 }
 
-impl Row {
-    fn ran_fresh(&self, group: &str) -> bool {
-        fresh(self, group).next().is_some()
-    }
-}
-
 fn native(row: &Row, kind: UnitKind) -> impl Iterator<Item = NativeUnit> + '_ {
     measured(row, "units", "millis").filter_map(move |unit| {
         Some(NativeUnit {
@@ -112,10 +91,6 @@ fn native(row: &Row, kind: UnitKind) -> impl Iterator<Item = NativeUnit> + '_ {
             wall_ms: unit["millis"].as_u64()?,
         })
     })
-}
-
-fn fresh<'a>(row: &'a Row, group: &str) -> impl Iterator<Item = &'a Value> {
-    rows(row, group, None)
 }
 
 fn measured<'a>(row: &'a Row, group: &str, duration: &str) -> impl Iterator<Item = &'a Value> {
@@ -131,15 +106,9 @@ fn rows<'a>(row: &'a Row, group: &str, duration: Option<&str>) -> impl Iterator<
             .filter(move |item| {
                 duration.is_none_or(|key| item[key].as_f64().is_some_and(|ms| ms > 0.0))
                     && matches!(item["status"].as_str(), Some("passed" | "failed"))
-                    && !details["cache"]
-                        .as_array()
-                        .into_iter()
-                        .flatten()
-                        .any(|note| {
-                            note["target"] == item["name"]
-                                && (note["decision"] == "hit"
-                                    || note["lane"] == "same gate invocation")
-                        })
+                    && item["name"]
+                        .as_str()
+                        .is_none_or(|name| details["shared_clippy"].get(name).is_none())
             })
     })
 }

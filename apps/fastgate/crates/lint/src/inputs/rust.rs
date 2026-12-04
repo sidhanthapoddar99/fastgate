@@ -63,7 +63,7 @@ fn regular(path: &Path) -> Result<bool, String> {
     let relative = path
         .strip_prefix("/")
         .map_err(|_| "Rust config path is not absolute")?;
-    if fastgate_observe::forbidden(path) {
+    if fastgate_process::forbidden(path) {
         return Err(format!("refused Rust config {}", path.display()));
     }
     match fastgate_findings::input::metadata(Path::new("/"), relative) {
@@ -76,7 +76,7 @@ fn regular(path: &Path) -> Result<bool, String> {
 pub(crate) fn document(path: &Path) -> Result<Option<toml::Value>, String> {
     use rustix::fs::{CWD, Mode, OFlags, ResolveFlags, openat2};
     use rustix::io::Errno;
-    if !path.is_absolute() || fastgate_observe::forbidden(path) {
+    if !path.is_absolute() || fastgate_process::forbidden(path) {
         return Err(format!("refused Rust config {}", path.display()));
     }
     let file = match openat2(

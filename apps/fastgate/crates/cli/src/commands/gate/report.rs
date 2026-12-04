@@ -9,7 +9,6 @@ use crate::runview::verdict;
 use fastgate_diag::{Diagnostic, render};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
-use std::time::Instant;
 use std::{path::PathBuf, time::Duration};
 
 mod insights;
@@ -60,15 +59,11 @@ pub(super) struct Report {
     failure: Option<u8>,
     diagnostics: Vec<Value>,
     #[serde(skip)]
-    pub(super) phases: Option<super::all_hit::Phases>,
-    #[serde(skip)]
     insights: Option<fastgate_status::insights::Snapshot>,
     #[serde(skip)]
     insight_memory: Vec<fastgate_status::insights::MemorySample>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(super) leaf_insight_memory: Vec<fastgate_status::insights::MemorySample>,
-    #[serde(default)]
-    pub(super) segment_maintenance: bool,
     #[serde(skip)]
     show_insights: bool,
     #[serde(skip)]
@@ -116,17 +111,6 @@ impl Row {
         };
         if matches!(status, Status::Passed | Status::NoWork) {
             text.clear();
-        }
-        if name == "typecheck" && status == Status::Passed {
-            for note in details["cache"].as_array().into_iter().flatten() {
-                if let Some(why) = note["why"]
-                    .as_str()
-                    .filter(|why| why.starts_with("reused Clippy pass from "))
-                {
-                    let target = note["target"].as_str().unwrap_or_default();
-                    text.push_str(&format!("  {target}: {why}\n"));
-                }
-            }
         }
         if name == "run" && status == Status::Failed {
             test_failure(&details, &mut text);
@@ -209,11 +193,9 @@ impl Report {
             lane: None,
             failure: None,
             diagnostics: Vec::new(),
-            phases: None,
             insights: None,
             insight_memory: Vec::new(),
             leaf_insight_memory: Vec::new(),
-            segment_maintenance: false,
             show_insights: false,
             measured_insight_work: false,
         }
@@ -316,7 +298,6 @@ impl Report {
             }
         }
         self.diagnostics.extend(worker.diagnostics);
-        self.segment_maintenance |= worker.segment_maintenance;
         if lane != Lane::Edit {
             self.insight_memory
                 .extend(worker.leaf_insight_memory.into_iter().take(128));
@@ -378,7 +359,6 @@ impl Report {
     }
 
     pub(super) fn publish(mut self, json: bool, warnings: Vec<Diagnostic>) -> Outcome {
-        let start = Instant::now();
         self.add(warnings);
         let exit = self.exit();
         if json {
@@ -401,7 +381,7 @@ impl Report {
             document["base"] = json!(self.base);
             document["root"] = json!(self.root);
             document["lease"] = json!(self.lease);
-            document["cross_checkout_credits"] = json!(self.cross_checkout_credits());
+            document["cross_checkout_credits"] = json!(0);
             document["rungs"] = json!(rungs);
             if let Some(suggestions) = self
                 .insights
@@ -412,7 +392,7 @@ impl Report {
             }
             return printed(
                 exit,
-                timing::document(&document, self.phases, start) + "\n",
+                serde_json::to_string_pretty(&document).expect("gate report serializes") + "\n",
                 String::new(),
             );
         }
@@ -421,13 +401,6 @@ impl Report {
         for (name, rung) in RUNGS.iter().zip(&self.rungs) {
             timing::rung(&mut text, name, rung);
             text.push_str(&rung.text);
-        }
-        let cross_checkout_credits = self.cross_checkout_credits();
-        if cross_checkout_credits != 0 {
-            let _ = writeln!(
-                text,
-                "{cross_checkout_credits} verified passes from other worktrees"
-            );
         }
         let verdict = match exit {
             0 => "passed",
@@ -447,16 +420,6 @@ impl Report {
             .filter_map(|diag| diag["rendered"].as_str())
             .collect();
         printed(exit, text, errors)
-    }
-
-    fn cross_checkout_credits(&self) -> u64 {
-        self.rungs
-            .iter()
-            .filter_map(|row| row.details.as_ref())
-            .filter_map(|details| details["cache"].as_array())
-            .flatten()
-            .filter_map(|note| note["cross_checkout_credits"].as_u64())
-            .sum()
     }
 }
 

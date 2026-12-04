@@ -7,7 +7,7 @@ use super::amount::{self, Unit};
 use super::duration;
 use super::values::{command_fault, file_command_fault, file_matcher, owns_fault};
 use crate::de::{Sink, Sourced, check_fields, read, unknown_key};
-use crate::keys::global::{Builds, CacheRetention, GLOBAL_KEYS, Pregate, Reserve};
+use crate::keys::global::{Builds, CacheRetention, GLOBAL_KEYS, Reserve};
 use crate::keys::project::{
     CacheSection, Defaults, ExternalDef, GroupDef, PROJECT_KEYS, ProjectSection, RuleDef,
     SelectionSection, ShareSection, StepDef, TargetDef,
@@ -33,7 +33,6 @@ pub fn project_layer(tree: &Node) -> Vec<Diagnostic> {
             "project" => check_fields::<ProjectSection>(node, name, &sink),
             "defaults" => defaults(node, &sink, &mut faults),
             "selection" => check_fields::<SelectionSection>(node, name, &sink),
-            "audit" => check_fields::<crate::keys::audit::Audit>(node, name, &sink),
             "cache" => {
                 check_fields::<CacheSection>(node, name, &sink);
                 session_environment(node, &mut faults);
@@ -112,9 +111,6 @@ pub fn global_layer(tree: &Node) -> Vec<Diagnostic> {
     if let Some(node) = tree.at(&["cache"]) {
         check_fields::<CacheRetention>(node, "cache", &sink);
     }
-    if let Some(node) = tree.at(&["pregate"]) {
-        pregate(node, &sink, &mut faults);
-    }
     if let Some(node) = tree.at(&["builds"]) {
         check_fields::<Builds>(node, "builds", &sink);
         amounts(node, "builds", &[("ram-budget", Unit::Memory)], &mut faults);
@@ -122,28 +118,6 @@ pub fn global_layer(tree: &Node) -> Vec<Diagnostic> {
     let mut all = sink.into_diagnostics();
     all.append(&mut faults);
     all
-}
-
-fn pregate(node: &Node, sink: &Sink, faults: &mut Vec<Diagnostic>) {
-    check_fields::<Pregate>(node, "pregate", sink);
-    let Some(Node {
-        value: Value::Array(checkouts),
-        ..
-    }) = node.at(&["checkouts"])
-    else {
-        return;
-    };
-    for (index, path) in checkouts.iter().enumerate() {
-        if let Value::String(value) = &path.value
-            && (!std::path::Path::new(value).is_absolute() || value.contains('\0'))
-        {
-            let key = join_index("pregate.checkouts", path.local_index.unwrap_or(index));
-            faults.push(path.source.place(
-                Diagnostic::error(&codes::config::BAD_VALUE, "use an absolute checkout path"),
-                &key,
-            ));
-        }
-    }
 }
 
 /// `[reserve]`: its keys, then the form of each value.

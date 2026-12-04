@@ -1,6 +1,5 @@
 //! `--git <name>`: gate one of this repository's worktrees from another checkout, as if from
-//! inside it. A branch or a commit is answered from the store alone, and no such answer is stored
-//! yet.
+//! inside it. A branch or commit needs a checkout to run its gate.
 
 use super::lanes::{git_calls, recording_git};
 use super::{
@@ -17,7 +16,7 @@ use std::{
 
 mod refused;
 
-const ENV: [(&str, &str); 2] = [LIGHT_JOBS, ("FASTGATE_CACHE_SAMPLE_BPS", "0")];
+const ENV: [(&str, &str); 1] = [LIGHT_JOBS];
 
 /// Variables for one command, as name and value.
 type Env<'a> = &'a [(&'a str, &'a str)];
@@ -88,30 +87,11 @@ impl Slotted {
     }
 }
 
-/// Each rung's cache rows, as (target, decision).
-fn decisions(doc: &Value) -> Vec<Vec<(String, String)>> {
-    let rungs = doc["rungs"].as_array().unwrap();
-    rungs
-        .iter()
-        .map(|rung| {
-            let rows = rung["details"]["cache"].as_array().cloned();
-            rows.into_iter()
-                .flatten()
-                .map(|row| {
-                    let text = |key: &str| row[key].as_str().unwrap_or_default().to_owned();
-                    (text("target"), text("decision"))
-                })
-                .collect()
-        })
-        .collect()
-}
-
 fn assert_same_rows(doc: &Value, inside: &Value, what: &str) {
     for key in ["root", "mode", "base_ref", "base"] {
         assert_eq!(doc[key], inside[key], "{what}: {key}\n{doc}\n{inside}");
     }
     assert_eq!(statuses(doc), statuses(inside), "{what}: {doc}");
-    assert_eq!(decisions(doc), decisions(inside), "{what}: {doc}\n{inside}");
 }
 
 #[test]
@@ -122,7 +102,7 @@ fn a_worktree_gated_from_the_main_tree_gives_the_rows_from_inside_it() {
     let s = Slotted::new(None);
     let slot = s.slot.to_str().unwrap();
     let calls = tempfile::tempdir().unwrap();
-    // `PATH` is part of every key, so the gates inside use the recording git too.
+    // Record Git invocations inside and outside the slot.
     let path = recording_git(calls.path());
     let plain = [("PATH", path.as_str())];
     // A gate restarts itself without `SHLVL`, so these forms cover the restart as well.
@@ -167,12 +147,8 @@ fn the_worktree_handoff_stays_out_of_the_targets_environment() {
     s.json_in(&s.slot, &["gate", "--all"], &[], 0);
 
     let args = ["gate", "--git", "slot-1", "--all"];
-    let cached = s.json_in(s.main(), &args, &[], 0);
-    assert_eq!(cached["rungs"][2]["details"]["cache"][0]["decision"], "hit");
-
-    let bypass = [args.as_slice(), &["--no-cache"]].concat();
-    let fresh = s.json_in(s.main(), &bypass, &[], 0);
-    assert_eq!(statuses(&fresh), statuses(&cached));
+    let doc = s.json_in(s.main(), &args, &[], 0);
+    assert_eq!(statuses(&doc), ["passed"; 4]);
 }
 
 /// `fastgate-checkout.lock` in a checkout's own Git folder, as the gate takes it: held by another process

@@ -280,8 +280,6 @@ slow-timeout = "10m"
 
     fn nextest(manifest: &str, secs: u64) -> Run {
         Run {
-            prepare_output: None,
-            reader_build_cache: Vec::new(),
             cwd: None,
             kind: RunKind::Nextest(fastgate_config::Nextest {
                 embedded: false,

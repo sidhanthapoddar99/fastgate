@@ -16,16 +16,14 @@ use fastgate_select::Pattern;
 use fastgate_select::matcher::PatternSet;
 pub use per_file::PerFile;
 use std::collections::{BTreeMap, BTreeSet};
-use std::num::{NonZeroU32, NonZeroU64};
-use std::path::{Component, Path, PathBuf};
+use std::num::NonZeroU32;
+use std::path::PathBuf;
 use std::time::Duration;
 
 /// What one target runs, and how.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Run {
     pub kind: RunKind,
-    pub prepare_output: Option<PrepareOutput>,
-    pub reader_build_cache: Vec<PathBuf>,
     pub cwd: Option<PathBuf>,
     /// A prefix every child runs under, such as a memory guard. Empty for none.
     pub wrap: Vec<String>,
@@ -38,15 +36,6 @@ pub struct Run {
     pub needs: Vec<String>,
     /// The outer time limit of each process the target starts.
     pub timeout: Duration,
-}
-
-/// The directory a parts target stages and the bound used before a peak is measured.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct PrepareOutput {
-    pub root: PathBuf,
-    pub bytes: NonZeroU64,
-    pub producer_private: Vec<PathBuf>,
-    pub producer_private_files: Vec<PathBuf>,
 }
 
 /// The time limit of a process when its target or step sets none.
@@ -200,8 +189,6 @@ pub(super) fn run_of(
     let wrap = wrap_of(def.wrap.as_ref(), faults);
     let run = Run {
         kind: kind?,
-        prepare_output: prepare_output_of(target, faults),
-        reader_build_cache: reader_caches(target, faults),
         cwd,
         wrap,
         env: values(&def.env),
@@ -210,72 +197,6 @@ pub(super) fn run_of(
         timeout: timeout_of(def.timeout.as_ref(), faults),
     };
     (faults.len() == before).then_some(run)
-}
-
-fn prepare_output_of(
-    target: &Sourced<TargetDef>,
-    faults: &mut Vec<Diagnostic>,
-) -> Option<PrepareOutput> {
-    let config = target.value.prepare_output.as_ref()?;
-    Some(PrepareOutput {
-        root: relative_write_path(
-            &config.value.root,
-            "the prepare-output root must be a relative directory below FASTGATE_RUN_DIR",
-            faults,
-        )?,
-        bytes: config.value.bytes.value,
-        producer_private: declared_write_paths(&config.value.producer_private, faults),
-        producer_private_files: declared_write_paths(&config.value.producer_private_files, faults),
-    })
-}
-
-fn reader_caches(target: &Sourced<TargetDef>, faults: &mut Vec<Diagnostic>) -> Vec<PathBuf> {
-    let cache = &target.value.reader_build_cache;
-    if !matches!(
-        target.value.runner,
-        Runner::Command | Runner::Rust | Runner::Go
-    ) && let Some(first) = cache.first()
-    {
-        faults.push(first.diagnostic(
-            &codes::config::BAD_VALUE,
-            "reader-build-cache belongs to a leaf runner",
-        ));
-    }
-    declared_write_paths(cache, faults)
-}
-
-fn declared_write_paths(paths: &[Sourced<String>], faults: &mut Vec<Diagnostic>) -> Vec<PathBuf> {
-    paths
-        .iter()
-        .filter_map(|raw| {
-            relative_write_path(
-                raw,
-                "a writable path must be relative to the project",
-                faults,
-            )
-        })
-        .collect()
-}
-
-fn relative_write_path(
-    raw: &Sourced<String>,
-    why: &str,
-    faults: &mut Vec<Diagnostic>,
-) -> Option<PathBuf> {
-    let path = Path::new(&raw.value);
-    if raw.value.is_empty()
-        || !path.components().all(|part| {
-            matches!(
-                part,
-                Component::Normal(name) if name != ".git" && name != ".cswap"
-                    && name != ".env" && !name.as_encoded_bytes().starts_with(b".env.")
-            )
-        })
-    {
-        faults.push(raw.diagnostic(&codes::config::BAD_VALUE, why));
-        return None;
-    }
-    Some(path.to_path_buf())
 }
 
 /// Every step, checked: a command with a program, and inputs and outputs that are valid globs.

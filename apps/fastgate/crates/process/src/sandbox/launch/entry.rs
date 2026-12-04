@@ -31,51 +31,16 @@ pub(super) struct Setup {
     pub shm: SharedMemoryBaseline,
     pub shm_limit: NonZeroU64,
     pub declare_machine: bool,
-    pub trace: Option<TraceSink>,
     pub pipes: Option<PipeProof>,
     pub mount: Option<super::ExecutableMount>,
     pub inherited: Option<super::Inherited>,
-}
-
-#[derive(Clone, Copy, Deserialize, Eq, PartialEq, Serialize)]
-pub(super) struct TraceSink {
-    device: u64,
-    inode: u64,
-}
-
-impl TraceSink {
-    pub fn identify(fd: impl AsFd) -> io::Result<Self> {
-        let stat = fs::fstat(&fd)?;
-        let flags = fs::fcntl_getfl(fd)?;
-        if FileType::from_raw_mode(stat.st_mode) != FileType::Fifo
-            || flags & OFlags::ACCMODE != OFlags::WRONLY
-        {
-            return Err(io::Error::other(
-                "the protected descriptor is not a write-only pipe",
-            ));
-        }
-        Ok(Self {
-            device: stat.st_dev,
-            inode: stat.st_ino,
-        })
-    }
-
-    fn verify_trace(self) -> io::Result<()> {
-        if self != Self::identify(std::io::stderr())? {
-            return Err(io::Error::other("the trace descriptor changed before exec"));
-        }
-        Ok(())
-    }
 }
 
 pub fn dispatch() -> Option<ExitCode> {
     let mut args = std::env::args_os().skip(1);
     let role = args.next()?;
     if role == environment::EXPLICIT {
-        return Some(environment::enter(args, true));
-    }
-    if role == environment::EXPLICIT_RECORDED {
-        return Some(environment::enter(args, false));
+        return Some(environment::enter(args));
     }
     if [
         super::writes::PREPARE,
@@ -128,15 +93,12 @@ fn execute(setup: &Setup, program: PathBuf, argv: Vec<std::ffi::OsString>) -> io
             return Err(io::Error::other("the protected working directory changed"));
         }
     }
-    if let Some(trace) = setup.trace {
-        trace.verify_trace()?;
-    }
     let payload_fds = setup
         .pipes
         .map(|proof| proof.receive(&control))
         .transpose()?;
     if setup.pipes.is_none() {
-        prepare_null_outputs(setup.trace.is_some())?;
+        verify_null_outputs()?;
     }
     let root = File::open(&setup.root)?;
     let shm = setup.shm.verify_private(setup.shm_limit)?;
@@ -292,15 +254,6 @@ fn clean_descriptors_except(directory: Dir, pinned: &[i32]) -> io::Result<()> {
         }
     }
     Ok(())
-}
-
-fn prepare_null_outputs(traced: bool) -> io::Result<()> {
-    if traced {
-        let null = File::options().write(true).open("/dev/null")?;
-        verify_null(&null, OFlags::WRONLY)?;
-        nix::unistd::dup2_stderr(null)?;
-    }
-    verify_null_outputs()
 }
 
 fn verify_null_outputs() -> io::Result<()> {

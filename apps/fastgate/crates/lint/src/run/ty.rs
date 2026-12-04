@@ -68,9 +68,6 @@ fn bind_roots(unit: &Unit, ctx: &Ctx<'_>, paths: &[String]) -> invoke::Result<()
     let mut roots = inputs::Roots::default();
     for path in paths {
         let path = Path::new(path);
-        if let Some(check) = ctx.control.cache_runtime {
-            check.bind_ty(ctx.root, path);
-        }
         if !path.starts_with(ctx.root) {
             roots.import_path(PathBuf::from(path)).map_err(invalid)?;
         }

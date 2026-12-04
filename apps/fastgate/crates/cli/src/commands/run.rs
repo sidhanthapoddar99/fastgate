@@ -9,7 +9,7 @@ use crate::frame::spec::{Ctx, Doc, Example, Exit, Failure, Group, Outcome, Spec}
 use crate::frame::usage_error::quote;
 use crate::runview::output::{self, Shown};
 use crate::runview::progress::Progress;
-use crate::runview::{self, Picked, cache, record};
+use crate::runview::{self, Picked, record};
 use clap::{Arg, ArgAction, ArgMatches, Command};
 use fastgate_config::Loaded;
 use fastgate_diag::{Diagnostic, codes::run as code};
@@ -21,14 +21,9 @@ mod disks;
 mod gate;
 mod machine;
 pub(crate) mod per_file;
-pub(in crate::commands) mod pregate;
-mod storage;
-pub(super) use gate::{TestCredit, gate_request, gate_test_hits, gate_tests};
+pub(super) use gate::{gate_request, gate_tests};
 pub(crate) mod ordinary_cache;
-#[cfg(test)]
-mod reuse_tests;
 pub(crate) mod session_environment;
-pub(crate) mod warm;
 use fastgate_run::session::{self, Report, Request};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -41,16 +36,16 @@ pub const SPEC: Spec = Spec {
         path: "run",
         examples: &[
             Example {
-                run: "fastgate run --events --cache",
-                does: "Stream JSON Lines, and trace targets with no declared inputs so their passes can be reused",
+                run: "fastgate run --events",
+                does: "Stream progress and the final report as JSON Lines",
             },
             Example {
-                run: "fastgate run --changed HEAD~1 --config fastgate.toml --tier heavy --budget 1m --filter t --verbose --headless --use-warm-tools --log logs/run.log",
+                run: "fastgate run --changed HEAD~1 --config fastgate.toml --tier heavy --budget 1m --filter t --verbose --headless --log logs/run.log",
                 does: "The cases whose name holds `t` in the targets the changes since the commit before HEAD reach, from a named project file with options set over it; `--headless`, the last mode given, prints nothing, and logs/run.log takes every line as the run goes",
             },
             Example {
-                run: "fastgate run t --no-fail-fast --case t --max-output 20 --quiet --agent --no-cache --why --verify-warm-tools",
-                does: "Run one case by its whole ID, bypass reuse and enable comparison for an eligible tool. `--agent` prints at most 20 lines",
+                run: "fastgate run t --no-fail-fast --case t --max-output 20 --quiet --agent --why",
+                does: "Run one case by its whole ID. `--agent` prints at most 20 lines",
             },
         ],
         failing: &[
@@ -111,11 +106,6 @@ pub(super) const RUN_VARS: &[EnvVar] = &[
         default: Some("1"),
     },
     EnvVar {
-        name: ordinary_cache::RATE,
-        meaning: "basis points of cache hits sampled, with a 100 basis-point minimum for warm verdicts",
-        default: Some("25"),
-    },
-    EnvVar {
         name: "FASTGATE_PYTEST_PRELOAD",
         meaning: "space-separated installed modules to import in the pytest parent",
         default: None,
@@ -132,10 +122,7 @@ fn command() -> Command {
              with no result is never a pass. Each case's time goes into the home's store for \
              `plan`, `times` and slowest-first order. By default a failure stops new work and \
              fastgate runs the unrun cases in its module. The full output of each target is in its log. \
-             --delta selects from the supplied base, like --changed. A stored pass is reused by default \
-             when the memory guard is required and the target declares cache-inputs; --cache also traces \
-             the other targets to key theirs; --no-cache runs every selected target fresh. Use --why to see \
-             cache decisions and Cargo build seeds.",
+             --delta selects from the supplied base, like --changed. Use --why to see Cargo and Go build-cache details.",
         )
         .arg(
             Arg::new("targets")
@@ -161,25 +148,14 @@ fn command() -> Command {
         )
         .args(mode_args())
         .args(case_args())
-        .args(cache_args())
+        .arg(Arg::new("no-cache").long("no-cache").alias("rerun").hide(true).action(ArgAction::SetTrue))
+        .arg(Arg::new("why").long("why").action(ArgAction::SetTrue)
+            .help("Show Cargo build seeds and Go build-cache details"))
         .arg(
             Arg::new("no-fail-fast")
                 .long("no-fail-fast")
                 .action(ArgAction::SetTrue)
                 .help("Run the whole selection even when a case fails"),
-        )
-        .arg(
-            Arg::new("verify-warm-tools")
-                .long("verify-warm-tools")
-                .action(ArgAction::SetTrue)
-                .help("Compare an eligible command with its warm tool in a separate queue scope"),
-        )
-        .arg(
-            Arg::new("use-warm-tools")
-                .long("use-warm-tools")
-                .action(ArgAction::SetTrue)
-                .conflicts_with_all(["verify-warm-tools", "events"])
-                .help("Use a passing warm verdict after three agreements on the same declared inputs"),
         )
         .args(load_args())
 }
@@ -222,26 +198,6 @@ fn mode_args() -> [Arg; 5] {
     ]
 }
 
-fn cache_args() -> [Arg; 3] {
-    [
-        // Reuse is on by default for declared inputs. A trace changes how a program that uses
-        // ptrace runs, so only this flag, or the project's setting, traces the other targets.
-        Arg::new("cache")
-            .long("cache")
-            .action(ArgAction::SetTrue)
-            .help("Also trace targets with no cache-inputs, so their passes can be reused"),
-        Arg::new("no-cache")
-            .long("no-cache")
-            .visible_alias("rerun")
-            .action(ArgAction::SetTrue)
-            .help("Run the selection fresh: read no stored pass, store none, and prune nothing"),
-        Arg::new("why")
-            .long("why")
-            .action(ArgAction::SetTrue)
-            .help("Show result-cache decisions, Cargo build seeds, and Go build-cache details"),
-    ]
-}
-
 /// The flags that pick cases and shape the output.
 fn case_args() -> Vec<Arg> {
     vec![
@@ -279,56 +235,18 @@ fn run(ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
         .expect("the frame prepared the run")
         .as_ref()
         .map_err(|failure| Failure(failure.0.clone()))?;
-    execute(ctx, m, false, prepared)
-}
-
-pub(super) fn audit(ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
-    if !m.get_flag("prepare")
-        && m.get_many::<String>("targets")
-            .is_some_and(|names| names.len() != 1)
-    {
-        return Err(Diagnostic::error(
-            &fastgate_diag::codes::cli::USAGE,
-            "an input audit needs one target; use --prepare to audit a shared producer",
-        )
-        .into());
-    }
-    execute(ctx, m, true, &prepare_session(m)?)
-}
-
-fn result_reuse(bypass: Option<&str>, audit: bool, guard: &Guard) -> bool {
-    !audit && matches!(guard, Guard::Required) && bypass.is_none()
-}
-
-/// Whether a run may trace a target that declares no inputs, to key its pass: only on request,
-/// with `--cache` or the project's `deterministic-apart-from-traced-inputs`, because a trace
-/// changes how a program that uses ptrace runs. Asked only of a run that is not an audit.
-fn trace_undeclared(m: &ArgMatches, loaded: &Loaded) -> bool {
-    m.get_flag("cache") || loaded.config.deterministic_apart_from_traced_inputs
+    execute(ctx, m, prepared)
 }
 
 fn verify_worker_selection(
     ctx: &Ctx,
     selected: &mut Vec<String>,
     target_job: Option<&crate::frame::worker::TargetJob>,
-    audit: bool,
-    prepare_audit: bool,
 ) -> Result<(), Failure> {
     if ctx
         .run_worker
         .as_ref()
         .is_some_and(|plan| !plan.matches(selected))
-        || (audit
-            && target_job.is_some_and(|job| {
-                !prepare_audit
-                    || !matches!(
-                        job.staging.as_deref(),
-                        Some(crate::frame::worker::StagingJob::Produce {
-                            mode: session::PrepareMode::Audit,
-                            ..
-                        })
-                    )
-            }))
     {
         return Err(Diagnostic::error(
             &code::CANNOT_START,
@@ -347,7 +265,7 @@ fn verify_worker_recipe(
     loaded: &Loaded,
     limits: &fastgate_queue::model::Limits,
     lease: &fastgate_queue::Lease,
-) -> Result<bool, Failure> {
+) -> Result<(), Failure> {
     if let Some(job) = job {
         let input = job.input().map_err(machine::output_fault)?;
         lease.verify_job_worker(&job.registration, &job.invocation, &input)?;
@@ -361,92 +279,50 @@ fn verify_worker_recipe(
             })
             .map_err(Into::into);
     }
-    Ok(false)
+    Ok(())
 }
 
-fn execute(
-    ctx: &Ctx,
-    m: &ArgMatches,
-    audit: bool,
-    (guard, loaded): &Prepared,
-) -> Result<Outcome, Failure> {
+fn execute(ctx: &Ctx, m: &ArgMatches, (guard, loaded): &Prepared) -> Result<Outcome, Failure> {
     let guard = *guard;
     let mut picked = runview::pick(loaded, m)?;
-    let prepare_audit = audit && m.get_flag("prepare");
-    let cache_args = (!audit).then_some(m);
-    let bypass = cache_args.and_then(cache::bypass);
     let target_job = ctx
         .run_worker
         .as_ref()
         .and_then(crate::frame::WorkerPlan::target);
-    verify_worker_selection(ctx, &mut picked.targets, target_job, audit, prepare_audit)?;
+    verify_worker_selection(ctx, &mut picked.targets, target_job)?;
     let rerun = rerun_of(m);
-    let filter = if prepare_audit {
-        m.get_one::<String>("case")
-            .map(|id| Filter::Case(fastgate_run::CaseId(id.clone())))
-    } else if audit {
-        None
-    } else {
-        filter_of(m)
-    };
-    let quiet = audit || m.get_flag("quiet");
-    let fail_fast = !audit && !m.get_flag("no-fail-fast") && loaded.config.fail_fast;
-    let max_output = if audit {
-        30
-    } else {
-        m.get_one::<usize>("max-output").copied().unwrap_or(30)
-    };
+    let filter = filter_of(m);
+    let quiet = m.get_flag("quiet");
+    let fail_fast = !m.get_flag("no-fail-fast") && loaded.config.fail_fast;
+    let max_output = m.get_one::<usize>("max-output").copied().unwrap_or(30);
     let nothing = runview::nothing_to_run(&picked);
-    let delay_activity = ctx.run_worker.is_none()
-        && result_reuse(bypass, audit, &guard)
-        && machine::tree::enabled(loaded);
     let project = runview::project_id(loaded)?;
-    let storage = storage::Open::for_run(delay_activity && nothing.is_none())?;
-    let home = storage.home();
-    // `--no-cache` touches no verdict store, so it also skips the prune on exit.
-    let automatic =
-        !audit && !m.get_flag("no-cache") && ctx.run_worker.is_none() && nothing.is_none();
-    let plan_stream = |run_id: &str, fresh| {
-        prepare_stream(
-            ctx,
-            Stream {
-                loaded,
-                home,
-                project: &project,
-                run_id,
-                picked: &picked,
-                filter: filter.as_ref(),
-                log: log_flag(m),
-            },
-            fresh,
-        );
-    };
-    let start_activity = |home: &Home, run_id: &str| -> Result<(), Failure> {
-        let activity = super::cache::Activity::start(home, &project, automatic)?;
-        let _ = ctx.cache_activity.set(activity);
-        plan_stream(run_id, true);
-        Ok(())
-    };
+    let home = &Home::open(&fastgate_home::locate()?)?;
     let started = SystemTime::now();
     let mut run_id = new_run_id(started);
-    if !delay_activity {
-        start_activity(home, &run_id)?;
-    }
-    let mut entered_staging = None;
-    let mut subset_authorized = false;
+    prepare_stream(
+        ctx,
+        Stream {
+            loaded,
+            home,
+            project: &project,
+            run_id: &run_id,
+            picked: &picked,
+            filter: filter.as_ref(),
+            log: log_flag(m),
+        },
+        true,
+    );
+    let _activity = nothing
+        .is_none()
+        .then(|| super::cache::run_activity(home, &project))
+        .transpose()?;
+    let commit = head_of(&loaded.root);
     let machine = if nothing.is_none() {
-        let (mut queue, warnings, enclosing) = storage.queue(ctx.run_worker.is_some())?;
-        match enclosing {
-            Some(_) if prepare_audit && target_job.is_none() => {
-                return Err(machine::fault("a prepare audit needs its own queue job"));
-            }
+        let (mut queue, warnings) = super::queue::open_for(home)?;
+        match queue.enclosing_for_run(ctx.run_worker.is_some())? {
             Some(lease) => {
-                subset_authorized =
-                    verify_worker_recipe(target_job, loaded, &queue.limits, &lease)?;
-                entered_staging = target_job
-                    .and_then(|job| job.staging.as_ref())
-                    .map(|staging| staging.enter(&lease))
-                    .transpose()?;
+                verify_worker_recipe(target_job, loaded, &queue.limits, &lease)?;
                 let checkout = machine::verify_scope(
                     &queue,
                     &lease,
@@ -470,18 +346,8 @@ fn execute(
                 )?)
             }
             None => {
-                let reuse = result_reuse(bypass, audit, &guard);
-                let trace = reuse && trace_undeclared(m, loaded);
-                let verify_warm = warm::requested(m, guard, audit);
-                // Only a run that may reuse a pass keeps every other run out of its checkout.
-                let eligible = reuse && machine::any_eligible(loaded, &picked.targets, trace);
-                let hold = ordinary_cache::hold(&loaded.root, eligible || verify_warm.is_some())?;
-                let off = reuse_off(guard, verify_warm, &hold, eligible);
-                let cache_notes = cache_args
-                    .map(|args| reuse_notes(bypass, args, &picked, loaded, off, (eligible, trace)))
-                    .unwrap_or_default();
-                let commit = head_of(&loaded.root);
-                let mut work = machine::Work {
+                let _hold = ordinary_cache::hold(&loaded.root)?;
+                let work = machine::Work {
                     loaded,
                     project: &project,
                     picked: &picked,
@@ -490,71 +356,27 @@ fn execute(
                     started,
                     commit: commit.as_deref(),
                     rerun: &rerun,
-                    result_reuse: eligible && off.is_none(),
-                    tree_samples: None,
-                    gate_samples: None,
-                    trace_undeclared: trace,
-                    // A warm comparison keeps the checkout exclusive through its fresh runs.
-                    checkout: verify_warm.is_none().then_some(&hold),
-                    matches: (!audit).then_some(m),
                     fail_fast,
                     quiet,
-                    prepare_audit,
-                    cache_notes: &cache_notes,
-                    explain_cache: !audit && m.get_flag("why"),
+                    explain_cache: m.get_flag("why"),
                     worker_command: None,
                 };
-                let mut samples = std::collections::BTreeMap::new();
-                if delay_activity
-                    && verify_warm.is_none()
-                    && let Some(outcome) = machine::tree::early(home, &work, &mut samples)
-                {
-                    plan_stream(&run_id, false);
-                    return Ok(outcome.diagnostics(warnings));
-                }
-                work.tree_samples = (!samples.is_empty()).then_some(&samples);
-                let (opened, queue, warnings) = storage.for_execution(queue, warnings)?;
-                let home = opened.as_ref().unwrap_or(home);
-                if delay_activity {
-                    start_activity(home, &run_id)?;
-                }
                 let _pressure = fastgate_queue::pressure::record(&queue, home);
-                return warm::launch(
-                    ctx,
-                    home,
-                    &queue,
-                    warnings,
-                    work,
-                    verify_warm.filter(|_| hold.exclusive()),
-                );
+                return machine::launch(ctx, home, &queue, warnings, work);
             }
         }
     } else {
         None
     };
-    if delay_activity {
-        start_activity(home, &run_id)?;
-    }
-    let staging = entered_staging.as_ref().map(|proof| proof.assignment());
-    let producer_started =
-        matches!(staging, Some(session::Staging::Produce { .. })).then(std::time::SystemTime::now);
-    if matches!(staging, Some(session::Staging::Produce { .. })) {
-        picked.targets.clear();
-    }
     let run_dir = report_directory(home, &project, &run_id, target_job)?;
-    let (commit, clean_at_start) = if audit && !prepare_audit {
-        super::audit::source_at_start(&loaded.root)?
-    } else {
-        (head_of(&loaded.root), false)
-    };
     let mut diags = loaded.warnings.clone();
     diags.extend(home.warnings().iter().cloned());
     let mut scratch_warnings = Vec::new();
     use fastgate_run::folder::Scratch;
-    let (mut report, timing, proof_scratch) = match (nothing, machine.as_ref()) {
+    let (report, timing) = match (nothing, machine.as_ref()) {
         (Some(why), _) => {
             Scratch::sweep_only(home.root(), &mut scratch_warnings);
-            (runview::early(&picked, why, &mut diags), None, None)
+            (runview::early(&picked, why, &mut diags), None)
         }
         (None, Some(machine)) => {
             let scratch = Scratch::start(home.root(), &run_id, &mut scratch_warnings)?;
@@ -569,10 +391,7 @@ fn execute(
                 scratch: &scratch,
                 machine,
                 job: target_job,
-                subset_authorized,
-                staging,
                 fail_fast,
-                audit: audit && !prepare_audit,
                 commit: commit.as_deref(),
             };
             let mut progress = Progress::new(ctx, &run_id, &rerun);
@@ -584,8 +403,7 @@ fn execute(
                 &mut progress,
                 &mut diags,
             )?;
-            let proof = handoff_case_scratch(scratch, target_job, &report);
-            (report, timing, proof)
+            (report, timing)
         }
         (None, None) => return Err(machine::unleased()),
     };
@@ -600,29 +418,9 @@ fn execute(
             .iter()
             .flat_map(|t| t.diagnostics.iter().cloned()),
     );
-    if audit && !prepare_audit {
-        return Ok(super::audit::finish(
-            loaded,
-            home,
-            &project,
-            commit,
-            clean_at_start,
-            report,
-            &rerun,
-        )?
-        .diagnostics(diags));
-    }
-    let off = leased_reuse(ctx, machine.is_some(), guard);
-    let cache_notes = cache_args
-        .filter(|_| target_job.is_none())
-        .map(|args| cache::notes(bypass, args, &picked, &loaded.config.runs, off))
-        .unwrap_or_default();
-    if !target_job.is_some_and(|job| !matches!(job.logs, crate::frame::LogDirectory::Private)) {
-        diags.extend(cache::retain(&run_dir, &cache_notes));
-    }
     let shown = Shown {
-        cache_notes: &cache_notes,
-        explain_cache: !audit && m.get_flag("why"),
+        explain_cache: m.get_flag("why"),
+        runs: &loaded.config.runs,
         picked: &picked,
         report: &report,
         run_id: &run_id,
@@ -635,14 +433,7 @@ fn execute(
         .field("root", &loaded.root)
         .diagnostics(diags)
         .exit(worst(&report));
-    let outcome = worker_evidence(
-        outcome,
-        target_job,
-        &mut report,
-        &run_id,
-        producer_started,
-        proof_scratch,
-    );
+    let outcome = worker_evidence(outcome, target_job, &report);
     Ok(with_timings(
         ctx,
         home,
@@ -651,59 +442,6 @@ fn execute(
         outcome,
         timing,
     ))
-}
-
-/// The first reason a run in its own grant reuses no pass, or `None` when it may reuse, or, when
-/// no target's settings allow reuse (`eligible` false), when each target gives its own reason.
-fn reuse_off(
-    guard: Guard,
-    warm: Option<warm::Mode>,
-    hold: &ordinary_cache::Hold,
-    eligible: bool,
-) -> Option<cache::Off> {
-    cache::Off::first([
-        (!matches!(guard, Guard::Required), cache::Off::Guard),
-        (warm == Some(warm::Mode::Verify), cache::Off::WarmVerify),
-        (warm == Some(warm::Mode::Credit), cache::Off::WarmCredit),
-    ])
-    .or_else(|| {
-        hold.off()
-            .filter(|off| eligible || *off != cache::Off::CheckoutBusy)
-    })
-}
-
-/// Each target's note before the run: the reason reuse is off for the whole run, or, when no
-/// target's settings allow reuse, each target's own reason. `trace` says whether the run may
-/// trace a target that declares no inputs.
-fn reuse_notes<'a>(
-    bypass: Option<&'static str>,
-    args: &ArgMatches,
-    picked: &'a Picked,
-    loaded: &Loaded,
-    off: Option<cache::Off>,
-    (eligible, trace): (bool, bool),
-) -> Vec<cache::Note<'a>> {
-    let runs = &loaded.config.runs;
-    match off {
-        None if !eligible => cache::notes_each(bypass, args, picked, runs, |target| {
-            machine::ineligible(loaded, target, trace)
-        }),
-        off => cache::notes(bypass, args, picked, runs, off),
-    }
-}
-
-/// Why a run that started inside a lease reuses no pass. A queue job gives no notes at all,
-/// because its coordinator decides reuse and settles the job with its own note.
-fn leased_reuse(ctx: &Ctx<'_>, ran: bool, guard: Guard) -> Option<cache::Off> {
-    let why = match &ctx.run_worker {
-        Some(crate::frame::WorkerPlan::Whole(_)) => cache::Off::Serial,
-        None if ran => cache::Off::Enclosed,
-        _ => return None,
-    };
-    Some(match guard {
-        Guard::Required => why,
-        Guard::Off => cache::Off::Guard,
-    })
 }
 
 fn with_timings(
@@ -723,7 +461,7 @@ fn with_timings(
     outcome
 }
 
-/// `--log`, which `audit` does not take.
+/// `--log`.
 fn log_flag(m: &ArgMatches) -> Option<&std::path::Path> {
     let named = m.try_get_one::<std::path::PathBuf>("log").ok().flatten();
     named.map(std::path::PathBuf::as_path)
@@ -809,138 +547,27 @@ fn stream_log(
     })
 }
 
-fn handoff_case_scratch(
-    scratch: fastgate_run::folder::Scratch,
+fn worker_evidence(
+    outcome: Outcome,
     job: Option<&crate::frame::TargetJob>,
     report: &Report,
-) -> Option<fastgate_run::folder::ScratchIdentity> {
-    if job.is_some_and(|job| job.record_rust_cases)
-        && report.exit() == 0
-        && matches!(report.targets.as_slice(), [target] if target.rust_cases.is_some())
-    {
-        scratch.handoff().ok()
-    } else {
-        None
-    }
-}
-
-fn worker_evidence(
-    mut outcome: Outcome,
-    target_job: Option<&crate::frame::TargetJob>,
-    report: &mut Report,
-    run_id: &str,
-    producer_started: Option<std::time::SystemTime>,
-    proof_scratch: Option<fastgate_run::folder::ScratchIdentity>,
 ) -> Outcome {
-    if let Some(started) = producer_started {
-        outcome = outcome.field("producer_started", started);
-        if let Some(why) = report.steps.iter().find_map(|step| step.why.as_deref()) {
-            outcome = outcome.field("prepare_failure", why);
-        }
-    }
-    let Some(job) = target_job else {
+    let (Some(job), [target]) = (job, report.targets.as_slice()) else {
         return outcome;
     };
-    let exit = report.exit();
-    let cases = if job.part.is_some() {
-        record::case_rows(report)
-    } else {
-        Vec::new()
+    let reason = match target.parts.as_slice() {
+        [session::PartReport::Result { reason, .. }] => *reason,
+        _ => None,
     };
-    if let [target] = report.targets.as_mut_slice() {
-        let reason = match target.parts.as_slice() {
-            [session::PartReport::Result { reason, .. }] => *reason,
-            _ => None,
-        };
-        outcome = worker_recordings(outcome, job, target, run_id, proof_scratch);
-        let (applied_subset, subset_cases) =
-            target.subset.take().map_or((None, Vec::new()), |subset| {
-                (Some(subset.applied), subset.cases)
-            });
-        outcome = outcome.job_evidence(crate::frame::worker::JobEvidence {
-            reason,
-            filter_missed: target.filter_missed,
-            cache: job.record_result.then(|| ordinary_evidence(target, exit)),
-            artifacts: target.artifacts.clone(),
-            file_failures: per_file::failures(job, target),
-            cases,
-            applied_subset,
-            subset_cases,
-        });
-    }
-    outcome
-}
-
-fn worker_recordings(
-    mut outcome: Outcome,
-    job: &crate::frame::TargetJob,
-    target: &mut session::TargetReport,
-    run_id: &str,
-    proof_scratch: Option<fastgate_run::folder::ScratchIdentity>,
-) -> Outcome {
-    use crate::frame::worker::{RustTreeEvidence, TreeEvidence};
-    if job.files.is_some() {
-        outcome = outcome.job_tree(per_file::evidence(job, target));
-    } else if job.record_tree
-        && let [recorded] = target.observations.as_slice()
-    {
-        outcome = outcome.job_tree(TreeEvidence {
-            identity: recorded.identity().clone(),
-            logs: recorded
-                .questions()
-                .map(<[_]>::to_vec)
-                .map_err(ordinary_cache::observation_fault),
-            files: Vec::new(),
-        });
-    }
-    if let Some(scratch) = proof_scratch
-        && let Some(recorded) = target.rust_cases.take()
-    {
-        outcome = outcome.job_rust_cases(RustTreeEvidence {
-            identity: fastgate_observe::RunIdentity {
-                run_id: run_id.to_owned(),
-                target: job.target.clone(),
-                lane: RustTreeEvidence::LANE.into(),
-            },
-            inventory: recorded.inventory,
-            evidence: recorded.evidence,
-            scratch,
-            retained: None,
-            retained_producer: Some(recorded.producer),
-        });
-    }
-    outcome
-}
-
-fn ordinary_evidence(
-    target: &session::TargetReport,
-    exit: u8,
-) -> Result<Vec<fastgate_observe::ordinary::InputStamp>, crate::frame::worker::CacheRefusal> {
-    use crate::frame::worker::CacheRefusal;
-    if exit != 0 {
-        return Err(CacheRefusal {
-            why: "the run did not pass".into(),
-            incomplete: false,
-        });
-    }
-    let [recorded] = target.observations.as_slice() else {
-        return Err(CacheRefusal {
-            why: "the target produced no trace".into(),
-            incomplete: true,
-        });
-    };
-    let inputs = recorded.ordinary_pass().map_err(|why| CacheRefusal {
-        why: ordinary_cache::observation_fault(why),
-        incomplete: recorded.ordinary_trace_incomplete(),
-    })?;
-    if serde_json::to_vec(inputs).is_ok_and(|bytes| bytes.len() <= 512 * 1024) {
-        Ok(inputs.to_vec())
-    } else {
-        Err(CacheRefusal {
-            why: "the observed inputs exceeded the report limit".into(),
-            incomplete: true,
-        })
-    }
+    outcome.job_evidence(crate::frame::worker::JobEvidence {
+        reason,
+        filter_missed: target.filter_missed,
+        cases: if job.part.is_some() {
+            record::case_rows(report)
+        } else {
+            Vec::new()
+        },
+    })
 }
 
 fn mask_scratch_warnings(diags: &mut [Diagnostic], loaded: &Loaded, filter: Option<&Filter>) {
@@ -977,25 +604,8 @@ struct Started<'a> {
     scratch: &'a fastgate_run::folder::Scratch,
     machine: &'a machine::Reserved,
     job: Option<&'a crate::frame::TargetJob>,
-    subset_authorized: bool,
-    staging: Option<session::Staging<'a>>,
     fail_fast: bool,
-    audit: bool,
     commit: Option<&'a str>,
-}
-
-impl Started<'_> {
-    fn checkout_builds(&self, cache_artifacts: bool) -> Option<&'static str> {
-        if self.staging.is_some() || self.audit {
-            None
-        } else if self.machine.borrows_enclosing_grant() {
-            Some("checkout builds preserve memory in the enclosing grant")
-        } else if cache_artifacts {
-            Some("the results cache retains the test executables on disk")
-        } else {
-            None
-        }
-    }
 }
 
 /// Runs the picked targets and keeps the run in the store. The slow-first order only saves time,
@@ -1020,46 +630,11 @@ fn targets(
                 diags.push(warn(d));
                 Default::default()
             });
-    let record_rust_cases = !run.audit
-        && filter.is_none()
-        && matches!(guard, Guard::Required)
-        && run.job.is_some_and(|job| job.record_rust_cases);
-    let observations = if record_rust_cases {
-        None
-    } else if run
-        .job
-        .is_some_and(|job| job.record_result || job.record_tree)
-    {
-        Some(session::Observations {
-            policy: fastgate_observe::Policy::project(run.loaded.root.clone()),
-            targets: picked
-                .targets
-                .iter()
-                .map(|target| (target.clone(), None))
-                .collect(),
-            audit: false,
-            result_cache: true,
-            narrow: run.job.is_some_and(|job| job.record_tree),
-            stable_temp_home: run
-                .job
-                .filter(|job| job.record_tree)
-                .map(|_| run.home.root().to_owned()),
-        })
-    } else {
-        match super::audit::observations(run.loaded, &picked.targets, run.audit) {
-            Ok(observations) => observations,
-            Err(d) if run.audit => return Err(d.into()),
-            Err(d) => {
-                diags.push(warn(d));
-                None
-            }
-        }
-    };
-    let cache_artifacts = run.job.is_some_and(|job| job.cache_artifacts);
-    let checkout_builds = run.checkout_builds(cache_artifacts);
-    let cache = if run.audit || run.staging.is_some() {
-        Err("this route uses the configured Cargo output paths".to_owned())
-    } else if let Some(reason) = checkout_builds {
+    let checkout_builds = run
+        .machine
+        .borrows_enclosing_grant()
+        .then_some("checkout builds preserve memory in the enclosing grant");
+    let cache = if let Some(reason) = checkout_builds {
         Err(reason.to_owned())
     } else if matches!(guard, Guard::Required)
         && targets_use_cargo(&run.loaded.root, &run.loaded.config, &picked.targets)
@@ -1078,25 +653,16 @@ fn targets(
     let part = run.job.and_then(|job| job.part.as_ref());
     let file_cases = per_file::for_run(run.loaded, &picked.targets, run.job)
         .map_err(|why| Diagnostic::error(&code::CANNOT_START, why))?;
-    let prepare_cache = run.home.path(Area::Cache);
     let req = Request {
         root: &run.loaded.root,
         config: &run.loaded.config,
         targets: &picked.targets,
         part,
         file_cases: Some(&file_cases),
-        staging: run.staging,
         dir: run.run_dir,
         run_id: run.run_id,
-        observation: observations.as_ref(),
-        cache_artifacts,
         checkout_builds,
         filter,
-        subset: run
-            .job
-            .filter(|_| run.subset_authorized)
-            .and_then(|job| job.subset.as_ref()),
-        record_rust_cases,
         priorities: &priorities,
         machine: run.machine,
         case_key: &|id| keys.as_ref().map(|keys| keys.for_case(id)),
@@ -1106,8 +672,6 @@ fn targets(
                 .cache_dir(fastgate_home::CacheShare::Go, run.project)
                 .map(|(path, _)| path)
         },
-        prepare_cache: &prepare_cache,
-        prepare_cache_leased: run.machine.prepare_cache_leased(&run.loaded.root),
         build_cache: cache
             .as_ref()
             .map(fastgate_queue::builds::Cache::directory)
@@ -1135,11 +699,7 @@ fn targets(
         ));
     }
 
-    let timing = if run.audit
-        || part.is_some()
-        || matches!(run.staging, Some(session::Staging::Produce { .. }))
-        || keys.is_none()
-    {
+    let timing = if part.is_some() || keys.is_none() {
         None
     } else {
         Some(record::Pending::from_report(

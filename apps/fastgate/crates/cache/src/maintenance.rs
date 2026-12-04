@@ -157,7 +157,7 @@ fn prune_project(
                 // Only the read-only queue scan can continue after the caller's deadline.
                 let queue = queue.to_owned();
                 let id = id.to_owned();
-                fastgate_observe::probe::within(until, move || runs::queue_idle(&queue, &id))
+                fastgate_process::probe::within(until, move || runs::queue_idle(&queue, &id))
             } else {
                 Ok(runs::queue_idle(queue, id))
             }

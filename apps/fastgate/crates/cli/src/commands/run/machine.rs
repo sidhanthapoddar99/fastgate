@@ -6,7 +6,6 @@ use crate::frame::emit::{self, Printed};
 use crate::frame::spec::{Ctx, Failure, Outcome};
 use crate::runview::Picked;
 mod jobs;
-pub(super) use jobs::{any_eligible, ineligible, ordinary_lookup, tree};
 
 use fastgate_config::{Loaded, RunKind};
 use fastgate_diag::{Diagnostic, codes::queue as code};
@@ -117,11 +116,6 @@ impl Reserved {
         Ok(self.lease.register_scratch(path)?)
     }
 
-    pub(super) fn prepare_cache_leased(&self, root: &Path) -> bool {
-        fastgate_run::session::prepare_cache_key(root)
-            .is_ok_and(|key| self.lease.holds_exclusive_lock(&key))
-    }
-
     pub(super) fn close_after_case_failure(
         &self,
         invocation: &fastgate_queue::model::Registration,
@@ -177,13 +171,9 @@ impl Share for ShareOf {
 
     fn hold_unit(&self) -> Option<fastgate_run::machine::HoldUnit> {
         self.slice.as_ref()?;
-        Some(|dir, deadline, memory| {
+        Some(|dir, deadline, _memory| {
             use fastgate_queue::scope::HeldUnit;
-            use fastgate_run::machine::ScopeMemory;
-            let unit = match memory {
-                ScopeMemory::KillOnOom => HeldUnit::hold_until(dir, deadline)?,
-                ScopeMemory::SeparateRecorder => HeldUnit::hold_recording_until(dir, deadline)?,
-            };
+            let unit = HeldUnit::hold_until(dir, deadline)?;
             let name = dir.display().to_string();
             Ok(Box::new(move || {
                 if unit.killed()? {
@@ -209,41 +199,13 @@ pub(super) struct Work<'a> {
     pub started: std::time::SystemTime,
     pub commit: Option<&'a str>,
     pub rerun: &'a str,
-    pub result_reuse: bool,
-    pub tree_samples: Option<
-        &'a std::collections::BTreeMap<
-            fastgate_tree::Digest,
-            crate::commands::worktree_cache::Draw,
-        >,
-    >,
-    pub gate_samples: Option<&'a std::collections::BTreeSet<String>>,
-    /// Whether a target that declares no inputs may be traced to key its pass. A trace changes how
-    /// a program runs, and one that uses ptrace, as a leak checker or a debugger test does, then
-    /// fails or hangs, so only a run that asks for it traces.
-    pub trace_undeclared: bool,
-    /// The checkout's hold, shared before the first command starts. `None` keeps the hold as it is.
-    pub checkout: Option<&'a super::ordinary_cache::Hold>,
-    pub matches: Option<&'a clap::ArgMatches>,
     pub fail_fast: bool,
     pub quiet: bool,
-    pub prepare_audit: bool,
-    pub cache_notes: &'a [crate::runview::cache::Note<'a>],
     pub explain_cache: bool,
     pub worker_command: Option<&'a [std::ffi::OsString]>,
 }
 
 impl Work<'_> {
-    /// Shares the checkout before a command starts, because the command may take its lock too.
-    fn share_checkout(&self) -> Result<(), Failure> {
-        self.checkout
-            .map_or(Ok(()), |hold| hold.share())
-            .map_err(|why| {
-                fault(format!(
-                    "the checkout's lock could not be shared before a command started ({why})"
-                ))
-            })
-    }
-
     fn worker_args(
         &self,
         plan: &(impl serde::Serialize + ?Sized),
@@ -266,51 +228,14 @@ pub(super) fn launch(
     if ctx.run_worker.is_some() {
         return Err(unleased());
     }
-    let mut retry = None;
-    if work.prepare_audit || (ctx.path.as_slice() == ["run"] && !work.picked.targets.is_empty()) {
-        match jobs::select(home, &work) {
-            Ok(selection) => match jobs::dispatch(
-                ctx,
-                home,
-                queue,
-                std::mem::take(&mut warnings),
-                &work,
-                selection,
-            )? {
-                jobs::Dispatch::Finished(outcome) => return Ok(*outcome),
-                jobs::Dispatch::RetryPrepare(reasons) => {
-                    retry = Some(RunId::generate());
-                    warnings = reasons;
-                }
-            },
-            Err(jobs::Refusal::Serial(why) | jobs::Refusal::Local(why)) if work.prepare_audit => {
-                return Err(fault(why));
-            }
-            Err(jobs::Refusal::Local(why)) => {
-                warnings.push(Diagnostic::warning(
-                    &fastgate_diag::codes::run::SERIAL_PARTS,
-                    format!("{why}. Each leaf will prepare separately"),
-                ));
-                retry = Some(RunId::new(work.run_id)?);
-            }
-            Err(jobs::Refusal::Serial(why)) => warnings.push(Diagnostic::warning(
+    if ctx.path.as_slice() == ["run"] && !work.picked.targets.is_empty() {
+        match jobs::select(&work) {
+            Ok(graph) => return jobs::dispatch(ctx, home, queue, warnings, &work, graph),
+            Err(why) => warnings.push(Diagnostic::warning(
                 &fastgate_diag::codes::run::SERIAL_PARTS,
                 why,
             )),
         }
-    }
-    if let Some(run) = retry {
-        let work = Work {
-            run_id: run.as_str(),
-            ..work
-        };
-        let selection = jobs::local_prepares(&work)?;
-        return match jobs::dispatch(ctx, home, queue, warnings, &work, selection)? {
-            jobs::Dispatch::Finished(outcome) => Ok(*outcome),
-            jobs::Dispatch::RetryPrepare(_) => {
-                Err(fault("local prepares cannot request shared preparation"))
-            }
-        };
     }
     serial(ctx, home, queue, warnings, &work)
 }
@@ -333,7 +258,6 @@ fn serial(
     let queue = &scoped;
     let (mut request, _) = request(queue, work, None, None, &mut warnings)?;
     fund_gate_worker(queue, work, &mut request)?;
-    reserve_prepare_cache(&mut request, work, &work.picked.targets)?;
     serial_width(work, &mut request.ask);
     warnings.extend(
         queue
@@ -437,35 +361,6 @@ fn keep_timings(
     } else {
         record::defer(ctx.live, home, work.project, &work.loaded.root, rows);
     }
-}
-
-fn reserve_prepare_cache(
-    request: &mut Request,
-    work: &Work<'_>,
-    targets: &[String],
-) -> Result<(), Failure> {
-    let config = &work.loaded.config;
-    let has_cache = targets.iter().any(|target| {
-        config.runs[target]
-            .prepare_output
-            .as_ref()
-            .is_some_and(|output| {
-                !output.producer_private.is_empty() || !output.producer_private_files.is_empty()
-            })
-            && config
-                .graph
-                .leaves(target)
-                .is_some_and(|leaves| leaves.iter().any(|leaf| !leaf.prepares.is_empty()))
-    });
-    if has_cache {
-        let key =
-            fastgate_run::session::prepare_cache_key(&work.loaded.root).map_err(output_fault)?;
-        request
-            .ask
-            .locks
-            .insert(key, fastgate_queue::model::LockMode::Exclusive);
-    }
-    Ok(())
 }
 
 pub(super) fn selected_leaves<'a>(
@@ -643,7 +538,6 @@ fn supervised(
     let out = output.try_clone().map_err(output_fault)?;
     let interrupt = fastgate_queue::launch::Interrupt::catch().map_err(output_fault)?;
     let timeout = fastgate_run::session::start_budget(&work.loaded.config, &work.picked.targets);
-    work.share_checkout()?;
     let finished = lease
         .launch_observed(&args, StartWait::For(timeout), &interrupt, |cmd| {
             cmd.stdout(out);

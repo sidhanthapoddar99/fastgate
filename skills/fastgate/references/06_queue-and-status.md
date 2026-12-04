@@ -21,29 +21,7 @@ A part of `status --machine` that could not be read says `unknown` and why, neve
 
 The edit lane reserves room for interactive work. Among measured jobs expected to finish within 30 seconds whose full ask fits the lane, the queue considers the shortest expected duration first. Once a foreground run reaches the wait bound, the oldest aged run goes first. When an aged run needs the machine to itself, the queue lets existing grants drain.
 
-These jobs use the edit lane: `fastgate run` with `--filter`, the lint and typecheck rungs of `fastgate gate`, `fastgate lint`, `fastgate typecheck`, and `fastgate queue exec --edit`. A `fastgate run` without a filter and the gate's test and check rungs enter the suite lane. The queue can move a measured short suite request into the edit lane when its full resource request fits there. Optional idle pre-gating uses the speculative lane.
-
-## Idle pre-gating
-
-Pre-gating is off by default. With the user's approval, add the absolute checkout paths to the global `fastgate.toml` in the fastgate home.
-
-```toml
-[pregate]
-enabled = true
-checkouts = ["/path/to/checkout"]
-```
-
-Start the service in a user scope from the same tool environment as your gates.
-
-```sh
-systemd-run --user --scope --unit=fastgate-pregate "$(command -v fastgate)" pregate serve
-```
-
-Use `fastgate pregate status` to read its state. Stop it with `systemctl --user stop fastgate-pregate.scope`. Set `enabled = false` to turn off pre-gating.
-
-The service needs at least 8 effective CPUs and 16 GiB of memory. It watches tracked files in the listed checkouts and waits 2.5 seconds after an edit. When the queue is idle, it can prepare passes for selected native lint, format and typecheck units and affected files of eligible per-file test targets with tree reuse enabled. Hooks, database work and whole test suites are outside this service.
-
-Another edit cancels that checkout's in-flight work. Foreground work retires the speculative scope before proceeding. Clippy uses the same Cargo target and pass recipe in both lanes. The foreground gate validates each pass through its normal lookup and remains responsible for the verdict. The queue and live view identify speculative work, and Insights show its CPU use and foreground hits.
+These jobs use the edit lane: `fastgate run` with `--filter`, the lint and typecheck rungs of `fastgate gate`, `fastgate lint`, `fastgate typecheck`, and `fastgate queue exec --edit`. A `fastgate run` without a filter and the gate's test and check rungs enter the suite lane. The queue can move a measured short suite request into the edit lane when its full resource request fits there.
 
 ## Controlling runs
 

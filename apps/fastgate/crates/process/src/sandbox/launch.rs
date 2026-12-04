@@ -17,9 +17,9 @@ pub use mount_policy::{MountPolicy, OrdinaryExecutable};
 
 use crate::{deadline::MonotonicDeadline, process::capture::OutputPipes};
 use control::Control;
-use entry::{DISPATCH, EXECUTE, READY, Setup, TraceSink};
+use entry::{DISPATCH, EXECUTE, READY, Setup};
 use environment::{Environment, Variables};
-pub use environment::{explicit_prefix, explicit_recorded_prefix, reserved_environment_name};
+pub use environment::{explicit_prefix, reserved_environment_name};
 use inherited::Inherited;
 use payload_io::PayloadPipes;
 use rustix::net::{RecvAncillaryBuffer, RecvAncillaryMessage, RecvFlags, ReturnFlags, recvmsg};
@@ -27,10 +27,7 @@ use std::{
     ffi::OsString,
     io::{self, IoSliceMut, Write},
     num::NonZeroU64,
-    os::{
-        fd::{BorrowedFd, OwnedFd},
-        unix::net::UnixStream,
-    },
+    os::{fd::OwnedFd, unix::net::UnixStream},
     path::{Path, PathBuf},
     process::Stdio,
 };
@@ -70,13 +67,11 @@ pub struct Command<'a> {
     pub args: &'a [OsString],
     pub environment: &'a Variables,
     pub machine: Option<&'a DeclaredFacts>,
-    pub trace_output: Option<BorrowedFd<'a>>,
 }
 
 pub struct Pending {
     argv: Vec<OsString>,
     child: Option<UnixStream>,
-    trace_output: Option<OwnedFd>,
     pipes: Option<PayloadPipes>,
     supervisor: UnixStream,
     environment: Environment,
@@ -102,19 +97,13 @@ impl Authorized {
 }
 
 impl Pending {
-    /// The tracer, if requested, runs inside the namespace and outside the restricted payload.
-    pub fn new(
-        command: &Command<'_>,
-        trace: &[String],
-        cutoff: MonotonicDeadline,
-    ) -> io::Result<Self> {
-        Self::prepare(command, trace, cutoff, None)
+    pub fn new(command: &Command<'_>, cutoff: MonotonicDeadline) -> io::Result<Self> {
+        Self::prepare(command, cutoff, None)
     }
 
-    /// Give the payload a bounded output pipe separate from the trace pipe.
+    /// Give the payload bounded output pipes.
     pub fn with_output(
         command: &Command<'_>,
-        trace: &[String],
         cutoff: MonotonicDeadline,
         bytes: usize,
         executable: &OrdinaryExecutable,
@@ -123,14 +112,13 @@ impl Pending {
         let root = rustix::io::fcntl_dupfd_cloexec(executable.namespace(), 0)?;
         let pipes = PayloadPipes::new(stdout, stderr, root)?;
         Ok((
-            Self::prepare(command, trace, cutoff, Some((pipes, executable.mount)))?,
+            Self::prepare(command, cutoff, Some((pipes, executable.mount)))?,
             capture,
         ))
     }
 
     fn prepare(
         command: &Command<'_>,
-        trace: &[String],
         cutoff: MonotonicDeadline,
         payload: Option<(PayloadPipes, ExecutableMount)>,
     ) -> io::Result<Self> {
@@ -139,10 +127,6 @@ impl Pending {
             machine.verify_env(command.environment)?;
         }
         let environment = Environment::encode(command.environment)?;
-        let trace_output = command
-            .trace_output
-            .map(|fd| rustix::io::fcntl_dupfd_cloexec(fd, 0))
-            .transpose()?;
         let (pipes, mount) = match payload {
             Some((pipes, mount)) => (Some(pipes), Some(mount)),
             None => (None, None),
@@ -153,7 +137,6 @@ impl Pending {
             shm: SharedMemoryBaseline::capture()?,
             shm_limit: command.private_shm_bytes,
             declare_machine: command.machine.is_some(),
-            trace: trace_output.as_ref().map(TraceSink::identify).transpose()?,
             mount,
             inherited: pipes.as_ref().map(|_| Inherited::capture()).transpose()?,
             pipes: pipes.as_ref().map(PayloadPipes::proof).transpose()?,
@@ -214,7 +197,6 @@ impl Pending {
             command.logical_root.as_os_str().into(),
             "--".into(),
         ]);
-        argv.extend(trace.iter().map(OsString::from));
         argv.extend([
             MOUNTED_HELPER.into(),
             DISPATCH.into(),
@@ -235,7 +217,6 @@ impl Pending {
         Ok(Self {
             argv,
             child: Some(child),
-            trace_output,
             pipes,
             supervisor,
             environment,
@@ -259,10 +240,8 @@ impl Pending {
             .ok_or_else(|| io::Error::other("the protected control socket was already attached"))
     }
 
-    pub fn take_stderr(&mut self) -> Stdio {
-        self.trace_output
-            .take()
-            .map_or_else(Stdio::null, Stdio::from)
+    pub fn take_stderr(&self) -> Stdio {
+        Stdio::null()
     }
 
     pub fn take_stdout(&mut self) -> Stdio {

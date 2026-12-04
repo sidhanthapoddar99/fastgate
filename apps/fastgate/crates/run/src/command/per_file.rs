@@ -8,30 +8,37 @@ use std::path::{Component, Path};
 mod execute;
 pub(crate) use execute::{Completed, Launch};
 
-/// The inventory a supervised job must judge, with already proved files supplied by its caller.
+/// The inventory a supervised job must judge.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Plan {
     pub files: Vec<String>,
-    pub credited: Vec<String>,
 }
 
 impl Plan {
-    pub(crate) fn verify(&self, filter: bool) -> Result<(), &'static str> {
+    pub(crate) fn verify(&self) -> Result<(), &'static str> {
         if !ordered(&self.files) || self.files.iter().any(|file| !label(file)) {
             return Err("the per-file inventory is not a unique ordered list of checkout paths");
         }
-        if (filter && !self.credited.is_empty())
-            || !ordered(&self.credited)
-            || self
-                .credited
-                .iter()
-                .any(|file| self.files.binary_search(file).is_err())
-        {
-            return Err("the credited files do not form a subset of the requested inventory");
+        Ok(())
+    }
+
+    pub(crate) fn recheck(&self, root: &Path, settings: &PerFile) -> Result<(), String> {
+        let current = tracked_paths(root)
+            .and_then(|tracked| inventory(root, &tracked, settings))
+            .map_err(|why| format!("the tracked test inventory could not be rechecked: {why}"))?;
+        if current != self.files {
+            return Err("the tracked test inventory changed while the target ran".into());
         }
         Ok(())
     }
+}
+
+/// The checkout-relative paths in the Git index, before the per-file selection.
+pub fn tracked_paths(root: &Path) -> Result<Vec<String>, String> {
+    fastgate_git::Repo::open(root)
+        .and_then(|repo| repo.tracked())
+        .map_err(|why| why.cause)
 }
 
 fn ordered(files: &[String]) -> bool {
@@ -120,15 +127,4 @@ pub(crate) fn argv_with_report(
             }
         })
         .collect())
-}
-
-/// A separate scratch directory in the existing checkout namespace, with an identity that
-/// cannot collide with a whole target or another file.
-pub fn scratch_key(target: &str, file: &str) -> String {
-    format!("{target}\0{file}")
-}
-
-/// The observation lane is separate from whole-target and part lanes.
-pub fn lane(file: &str) -> String {
-    format!("file:{file}")
 }

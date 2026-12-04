@@ -1,58 +1,6 @@
-use super::{
-    CONFIG, Sample, code, fifo, fixture, gate, git, guard_off, statuses, with_test_command,
-};
-use crate::common::{LIGHT_JOBS, interrupt, stderr, stdout};
-use serde_json::Value;
+use super::{CONFIG, code, fifo, fixture, gate, git, guard_off, statuses, with_test_command};
+use crate::common::{interrupt, stderr, stdout};
 use std::fs;
-
-fn prime(sample: &Sample, args: &[&str]) -> Value {
-    let (doc, out) = sample.json_env(args, &[LIGHT_JOBS, ("FASTGATE_CACHE_SAMPLE_BPS", "0")]);
-    assert_eq!(code(&out), 0, "{doc}");
-    doc
-}
-
-fn assert_hit(report: &Value) {
-    assert_eq!(report["cache"][0]["decision"], "hit", "{report}");
-}
-
-#[test]
-fn standalone_run_and_gate_share_a_declared_pass_both_ways() {
-    if guard_off() {
-        return;
-    }
-    let sample = fixture();
-    prime(&sample, &["run", "app-tests"]);
-    assert_hit(&gate(&sample, &["--all"], 0)["rungs"][2]["details"]);
-
-    let sample = fixture();
-    gate(&sample, &["--all"], 0);
-    assert_hit(&prime(&sample, &["run", "app-tests"]));
-}
-
-#[test]
-fn standalone_typecheck_and_gate_share_a_pass_across_different_grants() {
-    if guard_off() {
-        return;
-    }
-    let sample = fixture();
-    let types = prime(&sample, &["typecheck", "--changed", "HEAD~1"]);
-    let ladder = gate(&sample, &["--all"], 0);
-    let after = &ladder["rungs"][1]["details"];
-    assert_ne!(types["memory_bytes"], after["memory_bytes"]);
-    assert_hit(after);
-
-    let sample = fixture();
-    gate(&sample, &["--all"], 0);
-    let (doc, out) = sample.json_env(
-        &["typecheck", "--changed", "HEAD~1"],
-        &[
-            ("HC_TERMINAL_ID", "new-terminal"),
-            ("FASTGATE_CACHE_SAMPLE_BPS", "0"),
-        ],
-    );
-    assert_eq!(code(&out), 0, "{doc}");
-    assert_hit(&doc);
-}
 
 #[test]
 fn a_clean_project_without_automatic_tests_cannot_report_green() {

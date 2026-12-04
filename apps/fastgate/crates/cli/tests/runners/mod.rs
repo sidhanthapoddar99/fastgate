@@ -8,4 +8,5 @@ mod nextest;
 mod nextest_fork;
 mod nextest_order;
 mod per_file;
+mod retry_reporters;
 mod runner_start;

@@ -129,10 +129,6 @@ impl CargoTestRunner<'_> {
             doc_packages: (self.docs == DocPolicy::Automatic)
                 .then(|| listed.trace.docs_with_cases().clone()),
         };
-        if ctx.launcher.captures_artifacts() && self.settings.scope == CargoTestScope::Default {
-            ctx.launcher
-                .capture_executables(listed.trace.executable_paths());
-        }
         let primary = self.observe(
             ctx,
             Action::Run {
@@ -146,11 +142,6 @@ impl CargoTestRunner<'_> {
         } else {
             Listing::Cases(listed.trace.listed.keys().cloned().collect())
         };
-        if self.settings.scope == CargoTestScope::Default
-            && primary.trace.executable_paths() != listed.trace.executable_paths()
-        {
-            ctx.launcher.capture_executables(Default::default());
-        }
         Ok(primary.executed(ctx, inventory, Some(&listed.trace)))
     }
 
@@ -290,7 +281,6 @@ impl Observation {
             faults: Vec::new(),
             warnings: Vec::new(),
             prior_attempts: Vec::new(),
-            rust_cases: None,
         }
     }
 
@@ -324,7 +314,6 @@ impl Observation {
             faults,
             warnings: Vec::new(),
             prior_attempts: Vec::new(),
-            rust_cases: None,
         }
     }
 }

@@ -11,10 +11,6 @@ fn an_unrelated_broken_output_does_not_block_the_next_gate_target() {
     let output = external.path().join("first-target");
     configure(&sample, &output, None);
     let report = gate(&sample, &["--all", "--no-cache"], 0);
-    assert!(
-        !super::delta_git::maintenance_scheduled(&sample),
-        "--no-cache scheduled store maintenance"
-    );
     let targets = &report["rungs"][2]["details"]["targets"];
     assert_eq!(targets[0]["name"], "first", "{report}");
     assert_eq!(targets[1]["name"], "second", "{report}");

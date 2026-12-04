@@ -696,29 +696,22 @@ name = "fastgate"
 version = "0.0.0"
 dependencies = [
  "clap",
- "fastgate-answer",
  "fastgate-cache",
  "fastgate-config",
- "fastgate-cut",
  "fastgate-db",
  "fastgate-diag",
  "fastgate-findings",
  "fastgate-git",
  "fastgate-home",
  "fastgate-lint",
- "fastgate-observe",
- "fastgate-passes",
  "fastgate-process",
  "fastgate-queue",
- "fastgate-reuse",
  "fastgate-run",
  "fastgate-select",
  "fastgate-status",
  "fastgate-testcode",
  "fastgate-timings",
- "fastgate-tree",
  "fastgate-tui",
- "fastgate-walk",
  "jsonschema",
  "rustix",
  "serde",
@@ -730,16 +723,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "fastgate-answer"
-version = "0.0.0"
-dependencies = [
- "fastgate-tree",
- "rustix",
- "sha2",
- "tempfile",
-]
-
-[[package]]
 name = "fastgate-cache"
 version = "0.0.0"
 dependencies = [
@@ -747,13 +730,14 @@ dependencies = [
  "fastgate-diag",
  "fastgate-git",
  "fastgate-home",
- "fastgate-observe",
  "fastgate-process",
  "fastgate-queue",
  "fastgate-select",
+ "getrandom 0.4.3",
  "rustix",
  "serde",
  "serde_json",
+ "sha1",
  "sha2",
  "tempfile",
 ]
@@ -775,13 +759,6 @@ dependencies = [
  "serde_json",
  "tempfile",
  "toml",
-]
-
-[[package]]
-name = "fastgate-cut"
-version = "0.0.0"
-dependencies = [
- "fastgate-segment",
 ]
 
 [[package]]
@@ -845,11 +822,9 @@ dependencies = [
 name = "fastgate-lint"
 version = "0.0.0"
 dependencies = [
- "fastgate-answer",
  "fastgate-diag",
  "fastgate-findings",
  "fastgate-home",
- "fastgate-observe",
  "fastgate-process",
  "globset",
  "jsonc-parser",
@@ -861,34 +836,6 @@ dependencies = [
  "toml",
  "tree-sitter",
  "tree-sitter-rust",
-]
-
-[[package]]
-name = "fastgate-observe"
-version = "0.0.0"
-dependencies = [
- "fastgate-process",
- "fastgate-tree",
- "nix 0.32.0",
- "rustix",
- "serde",
- "serde_json",
- "sha1",
- "sha2",
- "tempfile",
-]
-
-[[package]]
-name = "fastgate-passes"
-version = "0.0.0"
-dependencies = [
- "fastgate-diag",
- "fastgate-home",
- "fastgate-segment",
- "fastgate-tree",
- "rustix",
- "sha2",
- "tempfile",
 ]
 
 [[package]]
@@ -919,7 +866,6 @@ dependencies = [
  "fastgate-config",
  "fastgate-diag",
  "fastgate-home",
- "fastgate-observe",
  "fastgate-process",
  "fastgate-queue",
  "fuser",
@@ -932,23 +878,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "fastgate-reuse"
-version = "0.0.0"
-dependencies = [
- "fastgate-answer",
- "fastgate-cut",
- "fastgate-diag",
- "fastgate-home",
- "fastgate-observe",
- "fastgate-passes",
- "fastgate-segment",
- "fastgate-tree",
- "fastgate-walk",
- "rustix",
- "tempfile",
-]
-
-[[package]]
 name = "fastgate-run"
 version = "0.0.0"
 dependencies = [
@@ -957,7 +886,6 @@ dependencies = [
  "fastgate-diag",
  "fastgate-git",
  "fastgate-home",
- "fastgate-observe",
  "fastgate-process",
  "fastgate-queue",
  "libc",
@@ -972,14 +900,6 @@ dependencies = [
  "strsim",
  "tempfile",
  "toml",
-]
-
-[[package]]
-name = "fastgate-segment"
-version = "0.0.0"
-dependencies = [
- "sha2",
- "tempfile",
 ]
 
 [[package]]
@@ -998,7 +918,6 @@ dependencies = [
  "fastgate-diag",
  "fastgate-git",
  "fastgate-home",
- "fastgate-observe",
  "fastgate-process",
  "fastgate-queue",
  "fastgate-timings",
@@ -1039,32 +958,12 @@ dependencies = [
 ]
 
 [[package]]
-name = "fastgate-tree"
-version = "0.0.0"
-dependencies = [
- "sha2",
-]
-
-[[package]]
 name = "fastgate-tui"
 version = "0.0.0"
 dependencies = [
  "fastgate-status",
  "ratatui",
  "serde_json",
-]
-
-[[package]]
-name = "fastgate-walk"
-version = "0.0.0"
-dependencies = [
- "fastgate-answer",
- "fastgate-diag",
- "fastgate-observe",
- "fastgate-process",
- "fastgate-tree",
- "rustix",
- "tempfile",
 ]
 
 [[package]]

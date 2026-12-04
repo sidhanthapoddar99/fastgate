@@ -46,7 +46,7 @@ impl Roots {
     }
 
     pub(crate) fn import_path(&mut self, path: PathBuf) -> io::Result<()> {
-        if !path.is_absolute() || fastgate_observe::forbidden(&path) {
+        if !path.is_absolute() || fastgate_process::forbidden(&path) {
             return Err(invalid());
         }
         let path = if path.components().any(|part| part == Component::ParentDir) {
@@ -97,10 +97,6 @@ impl Roots {
         self.trees.extend(other.trees);
         self.entries.extend(other.entries);
         self.cargo_scratch.extend(other.cargo_scratch);
-    }
-
-    pub(crate) fn cache_paths(&self) -> (&BTreeSet<PathBuf>, impl Iterator<Item = &PathBuf>) {
-        (&self.trees, self.entries.iter().chain(&self.candidates))
     }
 }
 

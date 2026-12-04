@@ -10,7 +10,6 @@ use crate::process::{Launcher, Retire};
 use crate::verdict::{self, TargetStatus};
 use fastgate_config::PerFile;
 use fastgate_diag::{Diagnostic, codes::run as code};
-use fastgate_observe::Evidence as Observation;
 use fastgate_process::process::writes::Usage;
 use std::path::Path;
 use std::time::{Duration, Instant};
@@ -29,7 +28,6 @@ pub(crate) struct Launch<'a> {
 pub(crate) struct Completed {
     pub row: Option<CaseResult>,
     pub faults: Vec<Diagnostic>,
-    pub observation: Option<Observation>,
     pub writes: Result<Usage, &'static str>,
 }
 
@@ -38,7 +36,6 @@ impl Completed {
         Self {
             row: None,
             faults: vec![fault],
-            observation: None,
             writes: Err("a file did not start"),
         }
     }
@@ -61,7 +58,6 @@ impl Launch<'_> {
             Ok(row) => Completed {
                 row: Some(row),
                 faults: Vec::new(),
-                observation: None,
                 writes: Err("a file did not finish"),
             },
             Err(fault) => Completed::stopped(*fault),
@@ -76,14 +72,6 @@ impl Launch<'_> {
                     self.file
                 ),
             ));
-        }
-        if result.faults.is_empty()
-            && result
-                .row
-                .as_ref()
-                .is_some_and(|row| row.reported != Reported::Skipped)
-        {
-            result.observation = self.launcher.observation();
         }
         result.writes = self.launcher.writes();
         result
@@ -118,7 +106,6 @@ impl Launch<'_> {
 
     fn junit(&self, cap: Duration) -> fastgate_diag::Result<CaseResult> {
         let producer = Producer::create(self.scratch, &self.launcher)?;
-        let traced = producer.trace_report(self.scratch, REPORT);
         let path = producer.folder.path().join(REPORT);
         let shown = path.to_string_lossy();
         let argv = self.argv(Some(&shown))?;
@@ -133,13 +120,7 @@ impl Launch<'_> {
             row.message = Some("the command was stopped at its time cap".into());
             return Ok(row);
         }
-        let report = read_report(
-            &producer,
-            &self.folder,
-            &self.launcher,
-            &shown,
-            traced.as_deref(),
-        );
+        let report = read_report(&producer, &self.folder, &self.launcher, &shown);
         junit_result(self.file, &self.launcher, report, ended.exit, ended.wall)
     }
 }
@@ -225,9 +206,7 @@ fn junit_result(
 }
 
 fn retry_proof(rows: &[CaseResult]) -> Option<usize> {
-    let mut ran = rows
-        .iter()
-        .filter(|row| row.reported != Reported::Skipped)
-        .peekable();
-    (ran.peek().is_some() && ran.all(|row| row.retries == Some(0) && !row.retried())).then_some(0)
+    (rows.iter().any(|row| row.reported != Reported::Skipped)
+        && rows.iter().all(CaseResult::retry_free))
+    .then_some(0)
 }

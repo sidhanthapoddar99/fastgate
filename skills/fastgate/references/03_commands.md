@@ -29,7 +29,7 @@ Runs targets through their runners and judges each case against its budget. Case
 - By default a failure stops new work, then fastgate runs the unrun cases in the failing case's module. `--no-fail-fast` runs the whole selection.
 - Output: a terminal gets a live view. Through a pipe the default is `--agent`, a short summary with the verdict, each failure in a few lines, the next command and the log path. `--headless` prints nothing and leaves the verdict to the exit code. `--verbose` prints every line. `--quiet` prints the summary. `--json` prints one document. `--events` streams JSON Lines (`08_json-and-exit-codes.md`).
 - Every run writes a log. `--log <path>` puts it somewhere else. `fastgate last` shows the latest run and its log path, and `fastgate last --failed` shows the latest failed one.
-- `--why --verbose` prints each target's result-cache decision. Reuse is on by default for a target with `cache-inputs = "declared"`. `--cache` also traces the other targets, so their passes can be reused; a program that uses ptrace, such as a leak checker or a test that starts a debugger, fails or hangs under the trace. `--no-cache` (alias `--rerun`) runs the selection fresh, stores no pass and skips the prune on exit (`04_cache.md`).
+- `--why` shows run decisions, including build placement and Go build-cache configuration.
 
 | Exit | Meaning |
 |---|---|
@@ -48,17 +48,16 @@ Runs four rungs in two queue lanes: lint and typecheck in the edit lane, then te
 |---|---|
 | lint | selected lint and format units (`ruff`, `oxlint`, `oxfmt`, `clippy`, `rustfmt`) |
 | typecheck | selected typecheck units (`mypy`, `ty`, `tsc`, `clippy`) over their full scope |
-| test | the selected test targets, as `fastgate run` would, with result reuse on |
+| test | the selected test targets, as `fastgate run` would |
 | check | the full `fastgate check` |
 
 Each rung ends `passed`, `failed`, `could-not-run`, `interrupted` or `no-work`, and a rung after a failure or an interrupt shows `not-run`. A failed rung stops the ladder with exit 1. An interrupt stops it with exit 130. A rung that could not run leaves the ladder incomplete, the later rungs still run, and the gate exits 3. `no-work` means the changes reached no unit or target of that rung, and it passes. What a bare `fastgate gate` checks on a clean tree is in `SKILL.md` § Which command proves a change.
 
-The lint and typecheck rungs each need a unit in the config, or the rung is `could-not-run` with FG9014 (`SKILL.md` § Which command proves a change). `--no-cache` (alias `--rerun`) runs all selected checks fresh. `--tree-cache` selects the question-tree store for this gate. `--test-target <name>` runs only that suite under the native gate’s queue and checkout lock. `--test-all` runs the default and affected test suites.
+The lint and typecheck rungs each need a unit in the config, or the rung is `could-not-run` with FG9014 (`SKILL.md` § Which command proves a change). Selected checks run fresh. `--test-target <name>` runs only that suite under the native gate’s queue and checkout lock. `--test-all` runs the default and affected test suites.
 
-`--delta-git <ref>` is exactly `--delta <ref> --no-cache`, for a server or a deployment with no store. `fastgate --delta-git <ref>` is short for `fastgate gate --delta-git <ref>`; bare `fastgate` still opens the live view or prints the help.
+`--delta-git <ref>` selects by the same Git delta as `--delta <ref>`. `fastgate --delta-git <ref>` is short for `fastgate gate --delta-git <ref>`; bare `fastgate` still opens the live view or prints the help.
 
 - It selects by Git's diff from the merge base of `<ref>` and `HEAD`, with staged, unstaged, untracked and deleted paths, as `--delta` does. It trusts Git for which paths changed and for no verdict: every selected unit runs.
-- It reads no stored verdict and stores none. Every cache row says `bypassed`, "reuse is off for --delta-git". The selected checks still run under a memory-limited queue lease.
 - The JSON `mode` is `delta`.
 - With `--changed`, `--delta` or `--all` it exits 2.
 - A ref that names no commit exits 3 with FG3002; in a shallow clone the error says the ref may not be fetched. A shallow clone whose fetched history holds no merge base exits 3 with FG3012 and the next command `git fetch --unshallow`; `git fetch --deepen=<n>` fetches less.
@@ -67,15 +66,14 @@ The lint and typecheck rungs each need a unit in the config, or the rung is `cou
 
 | You name | What happens | Exit |
 |---|---|---|
-| a worktree: its path, or the last parts of its path as `git worktree list` shows it, such as `slot-3` | The gate runs there: that worktree's config, its lock and its changes, with reuse as usual. The rows are the ones a gate run inside it gives. | as any gate |
-| a branch or a commit | fastgate answers from stored passes alone, never from a checkout, and never touches the caller's. With `--all` or `--delta <base>`, every rung is `could-not-run` with "no stored answer", FG3014, because no pass that can be read without a checkout is stored yet. The next command gates a worktree that has the branch or commit checked out, uncommitted changes included, or lists the worktrees. Exit 1 never comes from the store alone. | 3 |
+| a worktree: its path, or the last parts of its path as `git worktree list` shows it, such as `slot-3` | The gate runs there: that worktree's config, its lock and its changes. The rows are the ones a gate run inside it gives. | as any gate |
+| a branch or a commit | With `--all` or `--delta <base>`, every rung reports `could-not-run` with FG3014. Use the suggested command to run the gate in a worktree that has the code checked out. | 3 |
 | a branch or a commit with `--changed` (the default), `--no-cache` or `--delta-git` | Refused with FG3013: each needs a worktree's files. | 2 |
 | a name that is both a worktree and a branch, or two worktrees | Refused with FG3009. Write `worktree:<name>`, `branch:<name>` or `commit:<id>`. | 2 |
 | a name that matches nothing, or a folder that is not a worktree top of this repository | Refused with FG3010 or FG3011. | 2 |
 
 - A name that is absolute or starts with `.` is a path, read from the folder you run in. Any other name is tried as a worktree, a branch and a commit at once, and must be exactly one.
 - The name is resolved once. The gate then enters the worktree, so other relative paths, such as `--config`, are read from inside it.
-- `--git` with `--delta-git` or `--no-cache` on a worktree works as it does inside it.
 
 A gate locks its checkout before it reads the changes and holds the lock until it ends. While another gate or a `fastgate run` in the same checkout holds it, a gate does not wait: it exits 3 at once with FG8011, "the gate could not lock the checkout", before it selects anything. Wait for the other one to finish, or gate another worktree.
 
@@ -92,8 +90,7 @@ A gate locks its checkout before it reads the changes and holds the lock until i
 Each runs one rung of the gate on its own, under its own machine lease. Neither edits a file.
 
 - `fastgate lint [unit]` runs the lint and format units over the files changed since the merge base of `--changed <ref>` (default `HEAD`). A change to `fastgate.toml` checks the unit’s whole scope. Tool config changes check the unit’s whole scope. rustfmt scopes config changes to the affected files. Clippy checks the selected packages in full.
-- `fastgate typecheck [unit]` runs each selected typecheck unit over its whole scope. For Rust this runs Clippy or reuses an eligible Clippy verdict. The gate names the run that supplied a reused Rust pass.
-- `--no-cache` on either command runs the selected units without verdict reuse.
+- `fastgate typecheck [unit]` runs each selected typecheck unit over its whole scope. For Rust this runs Clippy. Within one gate, a verified lint invocation can also satisfy typecheck when the invocation and inputs match.
 
 Both exit 0 when every selected check passed or no change needed one, 1 for findings, 2 for a config or usage error, 3 when a selected check could not run, and 130 when the user interrupted it.
 

@@ -2,13 +2,10 @@
 
 mod access;
 mod ancestors;
-mod fifo;
-mod memory;
 mod roots;
 
 use access::Reader;
 pub(crate) use ancestors::Ancestors;
-pub use fifo::FifoProbe;
 pub(crate) use roots::{Roots, nearest_package};
 use rustix::fd::{AsFd, OwnedFd};
 use rustix::fs::{
@@ -106,7 +103,7 @@ impl Scanner<'_> {
     }
 
     fn children(&self, path: &Path, todo: &mut Vec<PathBuf>) -> io::Result<()> {
-        let may_list = !fastgate_observe::forbidden(path);
+        let may_list = !fastgate_process::forbidden(path);
         if !may_list || !path.is_absolute() {
             return Err(invalid());
         }
@@ -189,7 +186,7 @@ impl Scanner<'_> {
     }
 
     fn resolve(&self, path: &Path, links: usize) -> io::Result<Option<PathBuf>> {
-        if !path.is_absolute() || links > 40 || fastgate_observe::forbidden(path) {
+        if !path.is_absolute() || links > 40 || fastgate_process::forbidden(path) {
             return Err(invalid());
         }
         let mut resolved = PathBuf::from("/");

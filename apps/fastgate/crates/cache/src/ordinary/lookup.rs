@@ -1,12 +1,10 @@
 //! Decide reuse and bind its reset generation under the same cache lock.
 
 use super::{Attempt, Receipt, Results, SampleRate, checkout_id};
+use crate::input::{InputStamp, compare_inputs, verify_inputs_at};
 use crate::maintenance::{reset_generation, with_ordinary};
 use fastgate_home::regular;
-use fastgate_observe::{
-    ordinary::{InputStamp, compare_inputs, verify_inputs_at},
-    probe,
-};
+use fastgate_process::probe;
 use rustix::fs::FlockOperation;
 use std::{
     path::Path,

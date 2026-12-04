@@ -16,19 +16,13 @@ mod budget;
 mod case;
 mod case_exec;
 mod case_group;
-mod facts;
-pub use facts::{
-    RecordedLaunchFacts, expected_recorded_launch_digest, expected_streaming_launch_digest,
-    with_recorded_timer_slack,
-};
 mod launch;
 mod pipe;
-pub use budget::{ByteBudget, DiagnosticBudget, MAX_OUTPUT};
+pub use budget::{ByteBudget, MAX_OUTPUT};
 pub use case::{CASE_LEASE_ENV, RawOutput, capture_case};
-pub use case_exec::{CaseTrace, dispatch_case, has_closed_case_descriptors};
-pub use case_group::{CaseGroups, PressureWatch, RecorderGroup, RecorderMemory};
+pub use case_exec::dispatch_case;
+pub use case_group::CaseGroups;
 use launch::Launch;
-pub use launch::{Recorded, Recorder};
 pub use pipe::OutputPipes;
 
 /// How long a capture gives the command's descendants to retire after it exits.
@@ -53,7 +47,6 @@ pub struct Output {
 pub struct Session {
     scratch: Scratch,
     slice: Option<scope::RunSlice>,
-    recorder_group: Option<RecorderGroup>,
     index: AtomicUsize,
 }
 
@@ -130,13 +123,6 @@ impl Session {
         Self::registered(Placement::LeaseTree, register)
     }
 
-    /// The startup helper is moved into the optional cgroup before it starts real work.
-    pub fn in_recorder(group: &RecorderGroup) -> Result<Self, Failed> {
-        let mut session = Self::in_lease_tree(|_| Ok(()))?;
-        session.recorder_group = Some(group.clone());
-        Ok(session)
-    }
-
     fn registered(
         placement: Placement<'_>,
         register: impl FnOnce(&Path) -> Result<(), String>,
@@ -164,7 +150,6 @@ impl Session {
         Ok(Self {
             scratch,
             slice,
-            recorder_group: None,
             index: AtomicUsize::new(0),
         })
     }
@@ -193,7 +178,7 @@ impl Session {
     ) -> Result<Output, Failed> {
         self.run_with_gate(
             command,
-            Launch::Inherited { isolated, input },
+            Launch { isolated, input },
             limit,
             CaptureOutput::Bounded(bytes.into()),
             Gate::Standard(check),
@@ -253,7 +238,6 @@ impl Session {
         output: CaptureOutput<'_>,
         gate: Gate<'_>,
     ) -> Result<Output, Failed> {
-        launch.admits(&output)?;
         let run = || self.run_owned(command, launch, limit, output, gate);
         if self.slice.is_some() {
             tree::with_parallel_children(run).map_err(Failed::Start)?
@@ -289,29 +273,14 @@ impl Session {
         };
         let started = Instant::now();
         let deadline = started + limit;
-        let (mut child, staged, spawned) = self.start(
-            &mut command,
-            slice.as_ref(),
-            gate,
-            deadline,
-            limit,
-            launch.detached(),
-        )?;
+        let (mut child, staged, spawned) =
+            self.start(&mut command, slice.as_ref(), gate, deadline, limit)?;
         let pid = child.id() as i32;
         let retired = || {
             if let (Some(compiler), Some(staged)) = (gate.compiler(), staged) {
                 compiler.retired(staged, Instant::now() + GRACE);
             }
         };
-        if let Err(timeout) = launch.measure(child.id(), deadline, limit) {
-            // Keep the helper gated until its tree has been retired.
-            let _input_gate = child.stdin.take();
-            let retirement = self.retire(child, slice, true);
-            let _ = std::fs::remove_file(&marker);
-            retirement?;
-            retired();
-            return Err(timeout);
-        }
         let writer = match write_input(&mut child, launch.into_input(), deadline) {
             Ok(writer) => writer,
             Err(why) => {
@@ -347,7 +316,6 @@ impl Session {
         gate: Gate<'_>,
         deadline: Instant,
         limit: Duration,
-        detached: bool,
     ) -> Result<(Child, Option<Staged>, Instant), Failed> {
         let fault = |error: &io::Error| {
             Box::new(Diagnostic::error(
@@ -381,11 +349,7 @@ impl Session {
                     },
                     Some(self.scratch.path()),
                     Some(deadline),
-                    detached,
                     |pid| {
-                        if let Some(group) = &self.recorder_group {
-                            group.place(pid).map_err(|why| fault(&why))?;
-                        }
                         if let Some(compiler) = gate.compiler() {
                             staged.set(Some(compiler.reserve(pid, deadline)?));
                         }
@@ -679,8 +643,6 @@ fn start(error: impl std::fmt::Display) -> Failed {
 fn incomplete(error: io::Error) -> Failed {
     Failed::Incomplete(error.to_string())
 }
-
-pub use launch::HeldLaunch;
 
 #[cfg(test)]
 mod tests;

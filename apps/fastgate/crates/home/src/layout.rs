@@ -126,23 +126,14 @@ pub enum CacheShare {
     /// Each test file's test-code findings, keyed by its content, the rules' version and the
     /// limits that apply to it.
     TestCode,
-    /// Passed full test units, keyed by the inputs the recorded run proved.
+    /// Passed full test units, keyed by a declared input inventory.
     Results,
     /// Path-trimmed Go build artifacts owned and keyed by Go.
     Go,
-    /// The shared pass store: what each passing run asked, its pass records found by the strong
-    /// key, refusals, quarantines, pending marks and one seal per checkout, under one generation.
-    Tree,
 }
 
 impl CacheShare {
-    pub const ALL: [CacheShare; 5] = [
-        Self::Lint,
-        Self::TestCode,
-        Self::Results,
-        Self::Go,
-        Self::Tree,
-    ];
+    pub const ALL: [CacheShare; 4] = [Self::Lint, Self::TestCode, Self::Results, Self::Go];
 
     /// The subfolder's name inside the project's cache folder.
     pub const fn name(self) -> &'static str {
@@ -151,7 +142,6 @@ impl CacheShare {
             Self::TestCode => "testcode",
             Self::Results => "results",
             Self::Go => "go",
-            Self::Tree => "tree",
         }
     }
 
@@ -162,7 +152,6 @@ impl CacheShare {
             Self::TestCode => "fastgate-testcode",
             Self::Results => "fastgate-cache",
             Self::Go => "fastgate-run",
-            Self::Tree => "fastgate-passes",
         }
     }
 }
@@ -203,12 +192,5 @@ mod tests {
             );
             assert!(share.owner().starts_with("fastgate-"));
         }
-    }
-
-    #[test]
-    fn the_pass_store_owns_the_tree_share() {
-        assert!(CacheShare::ALL.contains(&CacheShare::Tree));
-        assert_eq!(CacheShare::Tree.name(), "tree");
-        assert_eq!(CacheShare::Tree.owner(), "fastgate-passes");
     }
 }

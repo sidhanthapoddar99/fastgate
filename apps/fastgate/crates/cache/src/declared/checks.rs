@@ -1,11 +1,8 @@
 //! Shared declared checkout input selection and stamping for one native check command.
 
 use super::{Unkeyable, inventory, refusal, settings};
-use fastgate_observe::{
-    InputKind, forbidden,
-    ordinary::{InputStamp, recheck_input},
-    probe,
-};
+use crate::input::{InputKind, InputStamp, recheck_input};
+use fastgate_process::{forbidden, probe};
 use fastgate_select::{Changes, Compiled};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};

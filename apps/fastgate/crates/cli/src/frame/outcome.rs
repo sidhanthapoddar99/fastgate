@@ -52,8 +52,6 @@ pub struct Outcome {
     diagnostics: Vec<Diagnostic>,
     next: Vec<String>,
     pub(super) evidence: Option<super::worker::JobEvidence>,
-    pub(super) tree: Option<super::worker::TreeEvidence>,
-    pub(super) rust_cases: Option<super::worker::RustTreeEvidence>,
     pub(super) timings: Option<crate::runview::record::Pending>,
 }
 
@@ -121,16 +119,6 @@ impl Outcome {
         self
     }
 
-    pub(crate) fn job_tree(mut self, tree: super::worker::TreeEvidence) -> Self {
-        self.tree = Some(tree);
-        self
-    }
-
-    pub(crate) fn job_rust_cases(mut self, evidence: super::worker::RustTreeEvidence) -> Self {
-        self.rust_cases = Some(evidence);
-        self
-    }
-
     pub fn job_timings(mut self, timings: crate::runview::record::Pending) -> Self {
         self.timings = Some(timings);
         self
@@ -158,13 +146,6 @@ impl Outcome {
                 self
             }
         }
-    }
-
-    pub(crate) fn omit_fields(mut self, keys: &[&str]) -> Self {
-        for key in keys {
-            self.fields.remove(*key);
-        }
-        self
     }
 
     pub fn diagnostic(mut self, d: Diagnostic) -> Self {

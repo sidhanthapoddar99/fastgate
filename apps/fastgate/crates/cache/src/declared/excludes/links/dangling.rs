@@ -1,7 +1,8 @@
 //! Prove a missing destination without following a link outside its dependency store.
 
 use super::{private, revision::Revisions};
-use fastgate_observe::{ordinary, probe};
+use crate::input as ordinary;
+use fastgate_process::probe;
 use rustix::{
     fd::OwnedFd,
     fs::{FileType, Mode, OFlags, fstat, open, openat, readlinkat},

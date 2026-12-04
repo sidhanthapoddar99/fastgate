@@ -11,12 +11,7 @@ use std::os::unix::ffi::OsStrExt;
 use std::time::Instant;
 
 pub(super) fn eligible(work: &Work<'_>, plan: &TargetJob) -> bool {
-    if work.worker_command.is_none()
-        || work.filter.is_some()
-        || work.prepare_audit
-        || plan.staging.is_some()
-        || plan.subset.is_some()
-    {
+    if work.worker_command.is_none() || work.filter.is_some() {
         return false;
     }
     let name = plan.part.as_ref().unwrap_or(&plan.target);
@@ -42,7 +37,7 @@ impl Sizing {
     }
 
     pub(super) fn apply(
-        driver: &Driver<'_, '_, '_>,
+        driver: &Driver<'_, '_>,
         plan: &TargetJob,
         request: &mut Request,
         ceiling_only: bool,
@@ -119,7 +114,6 @@ impl Sizing {
         }
         let draft = Draft {
             plan,
-            rust_cut: None,
             run,
             deadline,
             history: None,

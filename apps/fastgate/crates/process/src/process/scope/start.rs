@@ -105,7 +105,7 @@ close_inherited() {
 }
 "#;
 
-fn recorded_descriptors(text: &mut String) {
+fn close_descriptors(text: &mut String) {
     text.push_str(CLOSE_INHERITED);
     text.push_str("close_inherited || exit 125\n");
     text.push_str("[[ -p /proc/$BASHPID/fd/1 && -p /proc/$BASHPID/fd/2 ]] || exit 125\n");
@@ -183,13 +183,6 @@ shopt -s execfail || exit 125
         text.push_str(&format!("check_name {name} || exit 125\n"));
     }
     if environment.isolated {
-        // A command substitution, because the shell waits for its child before the next
-        // command. A process substitution's child is reaped only when its exit is signalled, so
-        // it can outlive the exec and still be the workload's. A detached strace's start-up
-        // takes any child's exit for its attach helper's and execs the target untraced, where
-        // its seccomp filter fails the exec with ENOSYS. Bash always exports SHLVL, so an empty
-        // or failed listing means isolation could not run. `compgen -e` lists only identifiers,
-        // which hold no blank or glob character, so the unquoted expansion yields each exactly.
         text.push_str("names=$(compgen -e) || exit 125\n");
         text.push_str("for name in $names; do export -n \"$name\"; done\n");
     }
@@ -206,11 +199,11 @@ shopt -s execfail || exit 125
         Descriptors::Inherit => {}
         Descriptors::NullInput => {
             text.push_str("exec </dev/null || exit 125\n");
-            recorded_descriptors(&mut text);
+            close_descriptors(&mut text);
             text.push_str("[[ /proc/$BASHPID/fd/0 -ef /dev/null ]] || exit 125\n");
         }
         Descriptors::Pipes => {
-            recorded_descriptors(&mut text);
+            close_descriptors(&mut text);
             text.push_str("[[ -p /proc/$BASHPID/fd/0 ]] || exit 125\n");
         }
     }
@@ -255,16 +248,13 @@ pub fn workload_observed(pid: u32, marker: &std::path::Path) -> bool {
 }
 
 #[cfg(test)]
-mod joins;
-
-#[cfg(test)]
 mod tests {
     use super::*;
     use std::io::{BufRead, BufReader, Write};
     use std::process::{Command, Stdio};
 
     #[test]
-    fn a_recorded_start_closes_an_inherited_pipe_and_replaces_stdin() {
+    fn a_sealed_start_closes_an_inherited_pipe_and_replaces_stdin() {
         let folder = tempfile::tempdir().expect("temp");
         let marker = folder.path().join("start");
         let script = wait_script(
@@ -274,7 +264,7 @@ mod tests {
                 ..Environment::default()
             },
         )
-        .expect("recorded startup script");
+        .expect("sealed startup script");
         let mut child = Command::new("/bin/bash")
             .args([
                 "-p",
@@ -282,7 +272,7 @@ mod tests {
                 r#"exec 9< <(printf outside); exec /bin/bash -p -c "$@""#,
                 "fixture",
                 &script,
-                "recorded-start",
+                "sealed-start",
             ])
             .arg(&marker)
             .args([
@@ -312,12 +302,11 @@ printf err >&2"#,
     }
 
     #[test]
-    fn the_recorded_prefix_that_issues_a_token_closes_an_inherited_pipe() {
+    fn the_sealed_prefix_closes_an_inherited_pipe() {
         let folder = tempfile::tempdir().expect("temp");
         let marker = folder.path().join("start");
-        let closed = super::super::start_recorded_prefix(None, &marker, &[], false)
-            .expect("recorded startup prefix");
-        let super::super::ClosedPrefix { argv, launch: _ } = closed;
+        let argv = super::super::start_sealed_prefix(None, &marker, &[], false)
+            .expect("sealed startup prefix");
         let mut child = Command::new("/bin/bash")
             .args([
                 "-p",
@@ -338,7 +327,7 @@ printf closed"#,
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .spawn()
-            .expect("start the recorded prefix");
+            .expect("start the sealed prefix");
         child
             .stdin
             .take()

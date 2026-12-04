@@ -13,9 +13,8 @@
         "base_ref": { "type": ["string", "null"] },
         "base": { "type": ["string", "null"] },
         "root": { "type": ["string", "null"] },
-        "lease": { "type": ["string", "null"], "description": "The latest admitted lane or check-hook lease, or null when the gate needed no grant." },
-        "cross_checkout_credits": { "type": "integer", "minimum": 0, "description": "Verified tree passes this gate used from other checkouts, including individual per-file passes." },
-        "phases": { "$ref": "#/$defs/phases" },
+        "lease": { "type": ["string", "null"], "description": "The latest admitted lane lease, or null before a lane can start." },
+        "cross_checkout_credits": { "type": "integer", "minimum": 0, "description": "Reserved compatibility field. Always zero." },
         "rungs": {
           "type": "array",
           "minItems": 4,
@@ -33,47 +32,10 @@
     }
   ],
   "$defs": {
-    "phases": {
-      "type": "object",
-      "description": "Elapsed milliseconds when the supervisor credited the whole ladder. Hook phases are null when there was no hook.",
-      "properties": {
-        "start_and_lock_ms": { "type": "integer", "minimum": 0 },
-        "git_selection_ms": { "type": "integer", "minimum": 0 },
-        "seal_and_candidates_ms": { "type": "integer", "minimum": 0 },
-        "pass_a_ms": { "type": "integer", "minimum": 0 },
-        "pass_b_ms": { "type": "integer", "minimum": 0 },
-        "marks_ms": { "type": "integer", "minimum": 0 },
-        "lookups_ms": { "type": "integer", "minimum": 0 },
-        "coverage_ms": { "type": "integer", "minimum": 0 },
-        "built_in_check_ms": { "type": "integer", "minimum": 0 },
-        "report_ms": { "type": "integer", "minimum": 0 }
-      },
-      "required": [
-        "start_and_lock_ms", "git_selection_ms", "seal_and_candidates_ms", "pass_a_ms",
-        "pass_b_ms", "marks_ms", "lookups_ms", "coverage_ms",
-        "built_in_check_ms", "report_ms"
-      ],
-      "additionalProperties": false
-    },
     "testDetails": {
       "type": ["object", "null"],
       "properties": {
-        "cache": {
-          "type": "array",
-          "description": "One decision and reason per selected test target. A target with parts summarizes the parts' decisions.",
-          "items": {
-            "type": "object",
-            "properties": {
-              "target": { "type": "string" },
-              "decision": { "enum": ["hit", "miss", "unkeyable", "bypassed"] },
-              "why": { "type": "string" },
-              "lane": { "type": "string", "description": "The proof lane credited by this cache hit." },
-              "lane_detail": { "type": "string", "description": "The tree proof lane and representative operational reasons, when present." },
-              "validate_ms": { "type": "integer", "minimum": 0 }
-            },
-            "required": ["target", "decision", "why"]
-          }
-        }
+        "cache": { "type": "array", "maxItems": 0 }
       }
     },
     "rung": {

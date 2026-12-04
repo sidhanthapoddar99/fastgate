@@ -15,9 +15,7 @@ use super::{Interceptor, VersionEnvVars};
 use crate::{
     config::{
         core::EvaluatableProfile,
-        elements::{
-            FlakyResult, LeakTimeout, LeakTimeoutResult, RetryPolicy, SlowTimeoutResult,
-        },
+        elements::{FlakyResult, LeakTimeout, LeakTimeoutResult, RetryPolicy, SlowTimeoutResult},
         overrides::TestSettings,
         scripts::{
             ScriptId, SetupScriptCommand, SetupScriptConfig, SetupScriptExecuteData,
@@ -52,7 +50,7 @@ use std::{
     pin::Pin,
     process::{ExitStatus, Stdio},
     sync::Arc,
-    time::{Duration, Instant},
+    time::Duration,
 };
 use tokio::{
     process::Child,
@@ -318,12 +316,12 @@ impl<'a> ExecutorContext<'a> {
             .await
         {
             Ok(run_status) => run_status,
-            Err((error, completed_at)) => InternalExecuteStatus {
+            Err(error) => InternalExecuteStatus {
                 test,
                 slow_after: None,
                 output: ChildExecutionOutput::StartError(error),
                 result: ExecutionResult::ExecFail,
-                stopwatch_end: stopwatch.snapshot_at(completed_at.unwrap_or_else(Instant::now)),
+                stopwatch_end: stopwatch.snapshot(),
             },
         }
     }
@@ -334,7 +332,7 @@ impl<'a> ExecutorContext<'a> {
         stopwatch: &mut StopwatchStart,
         resp_tx: &UnboundedSender<ExecutorEvent<'a>>,
         req_rx: &mut UnboundedReceiver<RunUnitRequest<'a>>,
-    ) -> Result<InternalExecuteStatus<'a>, (ChildStartError, Option<Instant>)> {
+    ) -> Result<InternalExecuteStatus<'a>, ChildStartError> {
         let ctx = self.test_execute_context();
         let mut command = test.test_instance.make_run_command(
             &ctx,
@@ -361,17 +359,8 @@ impl<'a> ExecutorContext<'a> {
                 .saturating_mul(u32::try_from(count.get()).unwrap_or(u32::MAX))
         });
         let leak = test.settings.leak_timeout();
-        let captured = self
-            .managed
-            .run_case(
-                || test.test_instance.id().to_string(),
-                command,
-                cap,
-                leak.period,
-            )
-            .await;
-        let completed_at = captured.completed_at;
-        let (result, output) = match captured.outcome {
+        let captured = self.managed.run(command, cap, Some(leak.period)).await;
+        let (result, output) = match captured {
             Ok(output) => {
                 let leak_result = if output.survivors {
                     LeakTimeoutResult::Fail
@@ -402,7 +391,7 @@ impl<'a> ExecutorContext<'a> {
             Err(error) => {
                 let error =
                     ChildStartError::Spawn(Arc::new(std::io::Error::other(format!("{error:?}"))));
-                return Err((error, completed_at));
+                return Err(error);
             }
         };
         Ok(InternalExecuteStatus {
@@ -414,7 +403,7 @@ impl<'a> ExecutorContext<'a> {
                 errors: None,
             },
             result,
-            stopwatch_end: stopwatch.snapshot_at(completed_at.unwrap_or_else(Instant::now)),
+            stopwatch_end: stopwatch.snapshot(),
         })
     }
 }

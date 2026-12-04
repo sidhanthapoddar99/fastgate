@@ -165,11 +165,6 @@ until test -f whole.live; do sleep .02; done
     assert_eq!(doc["targets"][0]["name"], "whole", "{doc}");
     assert_eq!(doc["targets"][1]["name"], "bundle", "{doc}");
     assert_eq!(doc["targets"][1]["parts"][0]["name"], "one", "{doc}");
-    assert_eq!(doc["cache"][0]["target"], "whole", "{doc}");
-    assert_eq!(doc["cache"][1]["target"], "bundle", "{doc}");
-    let retained = Path::new(doc["run_dir"].as_str().unwrap()).join("cache.json");
-    let retained: Value = serde_json::from_slice(&std::fs::read(retained).unwrap()).unwrap();
-    assert_eq!(retained, doc["cache"]);
 }
 
 #[test]

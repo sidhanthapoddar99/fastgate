@@ -12,7 +12,7 @@ use super::{
 };
 use crate::Unkeyable;
 use fastgate_git::Repo;
-use fastgate_observe::{forbidden, probe};
+use fastgate_process::{forbidden, probe};
 use fastgate_select::{Compiled, Pattern, RuleAction, reach::reach};
 use std::{
     collections::BTreeSet,

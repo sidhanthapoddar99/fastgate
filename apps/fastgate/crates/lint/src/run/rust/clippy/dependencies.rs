@@ -1,6 +1,7 @@
 //! Bind Rust source coverage to the sidecars of the artifacts Cargo just reported.
 
 mod attributes;
+mod dep_info;
 mod modules;
 
 use crate::finding::{lexical, slashed};
@@ -67,7 +68,7 @@ fn artifact_inputs(
         let Some(sidecar) = sidecar else {
             continue;
         };
-        let paths = fastgate_observe::rustc_dep_info_paths(&sidecar, workspace)
+        let paths = dep_info::paths(&sidecar, workspace)
             .map_err(|_| format!("could not read dep-info for `{}`", artifact.source))?;
         let paths: BTreeSet<_> = paths.iter().map(|path| lexical(path)).collect();
         if !paths.contains(source) {

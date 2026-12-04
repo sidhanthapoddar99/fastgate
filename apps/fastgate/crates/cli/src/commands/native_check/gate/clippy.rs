@@ -1,7 +1,6 @@
 //! Carry the verdict of an exact Clippy invocation between two rows of one edit lane.
 
-use super::super::{cache, pick::Pick, probe::Observation, worker::SharedChecks};
-use crate::runview::cache::Decision;
+use super::super::{pick::Pick, probe::Observation, worker::SharedCheck};
 use fastgate_config::Loaded;
 use fastgate_git::Repo;
 use fastgate_lint::{Scope, Status, Tool, UnitResult, inputs::receipt::FileReceipt};
@@ -60,7 +59,8 @@ impl<'a> EditClippy<'a> {
         let current = Observation::take(loaded, repo, self.lint, true)
             .and_then(|observed| observed.binding(loaded, self.lint, reference));
         current.is_ok_and(|binding| binding == evidence.binding)
-            && evidence.live.publication_has_fifo().is_ok_and(|fifo| !fifo)
+            && evidence.live.verify().is_ok()
+            && evidence.live.window_has_fifo().is_ok_and(|fifo| !fifo)
     }
 
     pub(super) fn typecheck(
@@ -69,10 +69,8 @@ impl<'a> EditClippy<'a> {
         loaded: &Loaded,
         repo: &Repo,
         pick: &Pick,
-        run: &str,
-        bypassed: bool,
-    ) -> SharedChecks {
-        let mut shared = SharedChecks::default();
+    ) -> Vec<SharedCheck> {
+        let mut shared = Vec::new();
         let Some(evidence) = self
             .evidence
             .as_ref()
@@ -96,19 +94,9 @@ impl<'a> EditClippy<'a> {
             }) {
                 continue;
             }
-            shared.units.push(original.clone().reported_as(name));
-            shared.notes.push(cache::Note {
-                target: name.clone(),
-                decision: if bypassed {
-                    Decision::Bypassed
-                } else {
-                    Decision::Hit
-                },
-                why: format!("reused Clippy pass from lint run {run}"),
-                lane: "same gate invocation".into(),
-                validate_ms: 0,
-                cross_checkout_credits: 0,
-                shadow: None,
+            shared.push(SharedCheck {
+                result: original.clone().reported_as(name),
+                source: original.name().to_owned(),
             });
         }
         shared
@@ -139,8 +127,6 @@ pub(super) fn aliases<'a>(
                 matches!(source.scope, Scope::Full)
                     && source.limit == alias.limit
                     && source.unit.same_invocation(alias.unit)
-                    && cache::declared(loaded, &source.unit.name)
-                        == cache::declared(loaded, &alias.unit.name)
             })?;
             Some((alias.unit.name.as_str(), source.unit.name.as_str()))
         })

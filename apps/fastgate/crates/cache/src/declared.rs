@@ -9,12 +9,9 @@ pub use crate::inventory::SelectionMemo;
 pub use checks::{CheckInputs, CheckStamps};
 pub use excludes::{default_excludes, ignored_hints};
 
+use crate::input::{InputKind, InputStamp, recheck_input};
 use crate::{Unkeyable, inventory};
-use fastgate_observe::{
-    InputKind, forbidden,
-    ordinary::{InputStamp, recheck_input},
-    probe,
-};
+use fastgate_process::{forbidden, probe};
 use fastgate_select::Compiled;
 use std::{
     collections::{BTreeMap, BTreeSet},

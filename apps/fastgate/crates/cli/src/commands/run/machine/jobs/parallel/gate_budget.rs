@@ -11,7 +11,7 @@ pub(super) struct Threads {
 }
 
 pub(super) fn fund(
-    driver: &Driver<'_, '_, '_>,
+    driver: &Driver<'_, '_>,
     drafts: &mut BTreeMap<JobId, (Request, Draft)>,
 ) -> Result<Option<Threads>, Failure> {
     if driver.work.worker_command.is_none() {
@@ -25,7 +25,7 @@ pub(super) fn fund(
     for (request, draft) in drafts.values_mut() {
         let name = draft.plan.part.as_ref().unwrap_or(&draft.plan.target);
         committed_memory = committed_memory.saturating_add(request.ask.memory);
-        if draft.plan.staging.is_none() && is_rust(&runs[name].kind) {
+        if is_rust(&runs[name].kind) {
             rust_requests.push(request);
         } else {
             sibling_memory = sibling_memory.saturating_add(request.ask.memory);

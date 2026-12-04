@@ -14,8 +14,8 @@ use std::path::Path;
 
 /// What the output shows beside the report.
 pub struct Shown<'a> {
-    pub cache_notes: &'a [super::cache::Note<'a>],
     pub explain_cache: bool,
+    pub runs: &'a std::collections::BTreeMap<String, fastgate_config::Run>,
     pub picked: &'a Picked,
     pub report: &'a Report,
     pub run_id: &'a str,
@@ -76,36 +76,6 @@ impl Counts {
 }
 
 pub fn outcome(s: &Shown<'_>) -> Outcome {
-    render(s, &[])
-}
-
-pub(crate) fn cached_outcome(
-    s: &Shown<'_>,
-    summary: fastgate_cache::ordinary::PassCounts,
-) -> Outcome {
-    cached_group(s, [summary])
-}
-
-pub(crate) fn cached_group(
-    s: &Shown<'_>,
-    cases: impl IntoIterator<Item = fastgate_cache::ordinary::PassCounts>,
-) -> Outcome {
-    let counts = cases
-        .into_iter()
-        .map(|summary| {
-            let passed = summary.passed.get();
-            Counts {
-                selected: passed,
-                passed,
-                skipped: summary.skipped,
-                ..Counts::default()
-            }
-        })
-        .collect::<Vec<_>>();
-    render(s, &counts)
-}
-
-fn render(s: &Shown<'_>, cached: &[Counts]) -> Outcome {
     let mut fails = failures::collect(&s.report.targets, s.rerun);
     let stop = s.report.stopped.as_ref();
     if let Some((stop, case)) = stop.and_then(|stop| stop.first_case.as_ref().map(|id| (stop, id)))
@@ -122,13 +92,13 @@ fn render(s: &Shown<'_>, cached: &[Counts]) -> Outcome {
         body.push_str(&super::stopped::first(stop));
         body.push_str(&super::stopped::remainder(s, stop));
     }
-    for (index, t) in s.report.targets.iter().enumerate() {
-        let c = cached
-            .get(index)
-            .copied()
-            .unwrap_or_else(|| counts(s.report, t));
+    for t in &s.report.targets {
+        let c = counts(s.report, t);
         total.add(c);
         if s.explain_cache {
+            if let Some(detail) = super::cache::detail(&t.name, s.runs) {
+                let _ = writeln!(body, "  build cache {detail}");
+            }
             for seed in &t.build_seed {
                 let _ = writeln!(body, "  build seed {} — {seed}", t.name);
             }
@@ -140,14 +110,9 @@ fn render(s: &Shown<'_>, cached: &[Counts]) -> Outcome {
             }
         }
     }
-    if s.explain_cache || !s.quiet {
-        for note in s.cache_notes {
-            let _ = writeln!(body, "  cache {} — {}", note.target, note.why);
-        }
-    }
     body.push_str(&summary(s, total));
     let mut o = Outcome::new().text(body);
-    for (k, v) in fields(s, total, &fails, truncated, cached) {
+    for (k, v) in fields(s, total, &fails, truncated) {
         o = o.field(k, v);
     }
     if let Some(details) = super::failure_output::Details::of(&s.report.targets).field() {
@@ -247,14 +212,12 @@ fn fields(
     total: Counts,
     fails: &[Failure],
     truncated: bool,
-    cached: &[Counts],
 ) -> Vec<(&'static str, Value)> {
     let targets: Vec<Value> = s
         .report
         .targets
         .iter()
-        .enumerate()
-        .map(|(index, target)| target_json(s.report, target, cached.get(index).copied()))
+        .map(|target| target_json(s, target))
         .collect();
     let (steps, left_out) = steps_and_left_out(s);
     vec![
@@ -270,7 +233,7 @@ fn fields(
             json!({"load_max": s.report.seen.load_max, "over_full": s.report.seen.over_full}),
         ),
         ("targets", json!(targets)),
-        ("cache", json!(s.cache_notes)),
+        ("cache", json!([])),
         ("steps", json!(steps)),
         ("left_out", json!(left_out)),
         ("cases", json!(total)),
@@ -330,7 +293,8 @@ fn omitted<'a>(
         .filter(|id| !target.cases.iter().any(|row| row.result.id == **id))
 }
 
-fn target_json(report: &Report, t: &TargetReport, cached: Option<Counts>) -> Value {
+fn target_json(shown: &Shown<'_>, t: &TargetReport) -> Value {
+    let report = shown.report;
     let mut doc = json!({
         "name": t.name,
         "status": t.status.name(),
@@ -344,8 +308,13 @@ fn target_json(report: &Report, t: &TargetReport, cached: Option<Counts>) -> Val
         "build_placement": t.build_placement.name(),
         "build_placement_reason": t.build_placement.reason(),
         "log": t.log,
-        "cases": cached.unwrap_or_else(|| counts(report, t)),
+        "cases": counts(report, t),
     });
+    if shown.explain_cache
+        && let Some(detail) = super::cache::detail(&t.name, shown.runs)
+    {
+        doc["build_cache"] = json!(detail);
+    }
     if !t.build_seed.is_empty() {
         doc["build_seed"] = json!(t.build_seed);
     }
@@ -360,7 +329,7 @@ fn target_json(report: &Report, t: &TargetReport, cached: Option<Counts>) -> Val
         doc["parts"] = json!(
             t.parts
                 .iter()
-                .map(|p| part_json(report, t, p, cached))
+                .map(|p| part_json(report, t, p))
                 .collect::<Vec<_>>()
         );
     }
@@ -390,12 +359,7 @@ fn round_to(x: f64, per: f64) -> f64 {
     (x * per).round() / per
 }
 
-fn part_json(
-    report: &Report,
-    t: &TargetReport,
-    part: &PartReport,
-    cached: Option<Counts>,
-) -> Value {
+fn part_json(report: &Report, t: &TargetReport, part: &PartReport) -> Value {
     if let PartReport::NotRun { name, reason } = part {
         return json!({"name": name, "status": part.status_name(), "cases": null, "reason": reason});
     }
@@ -415,7 +379,7 @@ fn part_json(
         .cases
         .iter()
         .filter(|row| row.result.id.0.starts_with(&prefix));
-    let mut cases = cached.unwrap_or_else(|| Counts::of_rows(rows, *skipped));
+    let mut cases = Counts::of_rows(rows, *skipped);
     let unrun = omitted(report, t)
         .filter(|id| id.0.starts_with(&prefix))
         .count();
@@ -443,52 +407,4 @@ fn bytes(b: u64) -> String {
 
 fn ms(d: std::time::Duration) -> f64 {
     d.as_secs_f64() * 1000.0
-}
-
-pub(crate) fn whole_pass(
-    name: &str,
-    log: std::path::PathBuf,
-    wall: std::time::Duration,
-) -> TargetReport {
-    use fastgate_run::{CaseId, CaseResult, Reported, builds::Placement, verdict::Judged};
-    TargetReport {
-        name: name.to_owned(),
-        status: TargetStatus::Passed,
-        cases: vec![Judged {
-            case_key: None,
-            status: CaseStatus::Passed,
-            why: None,
-            result: CaseResult {
-                id: CaseId(name.into()),
-                reported: Reported::Passed,
-                duration: (!wall.is_zero()).then_some(wall),
-                output: String::new(),
-                output_bytes_dropped: 0,
-                message: None,
-                earlier: Vec::new(),
-                retries: None,
-                retry_count_unknown: false,
-                whole: true,
-                reused: false,
-            },
-        }],
-        skipped: 0,
-        diagnostics: Vec::new(),
-        filter_missed: false,
-        tool: None,
-        filterable: false,
-        wall,
-        peak_bytes: None,
-        peak_scope: "none",
-        busy: None,
-        build_placement: Placement::Disk("a command has no build placement".into()),
-        build_seed: Vec::new(),
-        writes: Err("not sampled"),
-        log,
-        parts: Vec::new(),
-        observations: Vec::new(),
-        artifacts: Vec::new(),
-        rust_cases: None,
-        subset: None,
-    }
 }

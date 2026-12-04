@@ -28,7 +28,6 @@
 
 `fastgate config show` prints every value set, with the file, line and column it came from. `fastgate config schema` prints the JSON Schema of `fastgate.toml`.
 
-The global `[pregate]` section opts the account into idle pre-gating for a list of absolute checkout paths. See [Idle pre-gating](06_queue-and-status.md#idle-pre-gating) for start, stop and eligibility.
 
 ## Targets
 
@@ -44,7 +43,7 @@ A target is `[target.<name>]`. Its `runner` says how it runs.
 
 With `junit = true`, fastgate names a fresh report for each launch. It passes the path in `FASTGATE_JUNIT` and in place of `{junit}` in the command's arguments.
 
-Use `per-file` for independently runnable test files. With the question tree enabled, this form records each file's pass. Supply either `command` or `per-file`.
+Use `per-file` for independently runnable test files. Supply either `command` or `per-file`.
 
 ```toml
 [target.frontend]
@@ -54,8 +53,6 @@ env = { BUN_RUNTIME_TRANSPILER_CACHE_PATH = "0" }
 ```
 
 Fastgate matches `files` against tracked paths relative to the project root. Each file's path relative to that root is its case ID. Put `{file}` in a separate argument after the program so fastgate can substitute the path directly. With JUnit enabled, fastgate merges the reports by file.
-
-For a recorded Bun command, set `env = { BUN_RUNTIME_TRANSPILER_CACHE_PATH = "0" }` so changes to Bun’s global transpiler cache do not invalidate otherwise reusable results.
 
 Keys every test target can take:
 
@@ -71,7 +68,7 @@ Keys every test target can take:
 | `needs` | steps that run before this target, once per run |
 | `env` | variables set for every child of the target |
 | `cache-inputs` | `"declared"`: a promise that the rules name every checkout input. See `04_cache.md` |
-| `path-independent` | `true` lets recorded command passes and eligible cold Clippy passes share across worktrees. It promises that path spelling and the metadata omitted by the portable key cannot affect the verdict. Default `false`. See `04_cache.md`. |
+| `path-independent` | Declares that checkout-local paths cannot affect the result. Default `false`. Reserved for declared-input pass records. |
 
 `fastgate check` refuses a key the target's runner does not read (FG6002).
 
@@ -112,7 +109,7 @@ A unit is a target whose `runner` is a tool:
 
 Rust units use the exact Rustup release in the nearest `rust-toolchain.toml`. Install the `clippy` and `rustfmt` components. Clippy requires Rust 1.97 or newer and a committed Cargo lockfile. Read its version with `cargo clippy --version` and rustfmt's with `rustfmt --version`. Set `version` to the version before the build hash.
 
-A Clippy unit at the Cargo workspace root checks every workspace package by default. A unit rooted at a member checks that member. Use `--package=<name>` in `args` to choose packages explicitly. Cargo dependency changes select their consumers in the test, lint and typecheck rungs. You can also pass `--features=<list>`, `--all-features` or `--no-default-features`. Configure the same tool, root, version and arguments on lint and typecheck. If both declare `cache-inputs = "declared"`, typecheck can reuse a verified lint pass for those exact inputs. Declare it only when the unit's Git inputs also cover everything its build scripts, Rust macros and local dependencies read. Cargo build artifacts are kept in a checkout-specific folder under the project’s lint cache. Clippy config discovery follows the selected package roots, local path dependencies, and `CLIPPY_CONF_DIR`. Cargo config imports count as inputs. Fastgate enforces warning denial from the report when Cargo exits successfully with warnings in JSON mode.
+A Clippy unit at the Cargo workspace root checks every workspace package by default. A unit rooted at a member checks that member. Use `--package=<name>` in `args` to choose packages explicitly. Cargo dependency changes select their consumers in the test, lint and typecheck rungs. You can also pass `--features=<list>`, `--all-features` or `--no-default-features`. Configure the same tool, root, version and arguments on lint and typecheck. When lint and typecheck run in the same gate, typecheck can reuse the fresh lint result for an identical invocation if its watched inputs still match. Cargo build artifacts are kept in a checkout-specific folder under the project’s lint cache. Clippy config discovery follows the selected package roots, local path dependencies, and `CLIPPY_CONF_DIR`. Cargo config imports count as inputs. Fastgate enforces warning denial from the report when Cargo exits successfully with warnings in JSON mode.
 
 rustfmt checks selected Git Rust files. The effective `rustfmt.toml` can set the edition. Otherwise fastgate uses the configured edition, the Cargo target edition, or the package edition for files that are outside a Cargo target. For a Rust file outside a package, set `args = ["--edition=2024"]` with its actual edition. An edit to a formatter config or package manifest checks the files that use it. Declared formatter verdicts also bind the selected file set.
 
@@ -173,4 +170,4 @@ Errors carry the file, line and column of the bad value. Fix every warning befor
 | `[database.<name>]` | a test PostgreSQL server with a fresh copy per test case | `fastgate db --help` |
 | `[external]` | named filesystem trees targets read outside Git | `fastgate config explain external` |
 
-`fastgate run`, `fastgate gate`, `fastgate audit`, `fastgate lint` and `fastgate typecheck` remove known inherited terminal and shell session variables before starting workloads or looking up cached passes. Add exact names with `[cache]` `strip-session-env = ["PROJECT_SESSION_ID"]`. The default list of additional names is empty. Values set in a target or prepare step's `env` still reach that workload and count toward its key. If an audit names a stripped variable in `target.<name>.audit.environment`, the target must set its value explicitly. `PATH`, `HOME` and names starting with `FASTGATE_`, `FG_`, `GIT_`, `LD_` or `XDG_` are reserved. `fastgate check` reports inherited names without values.
+`fastgate run`, `fastgate gate`, `fastgate lint` and `fastgate typecheck` remove known inherited terminal and shell session variables before starting workloads. Add exact names with `[cache]` `strip-session-env = ["PROJECT_SESSION_ID"]`. The default list of additional names is empty. Values set in a target or prepare step's `env` still reach that workload. `PATH`, `HOME` and names starting with `FASTGATE_`, `FG_`, `GIT_`, `LD_` or `XDG_` are reserved. `fastgate check` reports inherited names without values.

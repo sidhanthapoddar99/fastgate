@@ -66,7 +66,7 @@ fn validate(path: &Path) -> io::Result<()> {
         || !path
             .components()
             .all(|component| matches!(component, Component::Normal(_)))
-        || fastgate_observe::forbidden(path)
+        || fastgate_process::forbidden(path)
     {
         return Err(Errno::INVAL.into());
     }

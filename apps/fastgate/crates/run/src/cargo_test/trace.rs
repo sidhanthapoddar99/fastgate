@@ -80,7 +80,6 @@ pub(super) struct Trace {
     doc_policy: DocPolicy,
     phase: Phase,
     binaries: BTreeMap<String, String>,
-    helpers: BTreeSet<String>,
     marked: BTreeSet<Program>,
     pub rows: BTreeMap<CaseId, CaseResult>,
     pub listed: BTreeMap<CaseId, Program>,
@@ -94,7 +93,6 @@ impl Trace {
             doc_policy,
             phase: Phase::AwaitingVersion,
             binaries: BTreeMap::new(),
-            helpers: BTreeSet::new(),
             marked: BTreeSet::new(),
             rows: BTreeMap::new(),
             listed: BTreeMap::new(),
@@ -330,19 +328,8 @@ impl Trace {
         CaseId(format!("{group} {name}"))
     }
 
-    pub fn executable_paths(&self) -> std::collections::BTreeSet<std::path::PathBuf> {
-        self.binaries
-            .keys()
-            .chain(&self.helpers)
-            .map(std::path::PathBuf::from)
-            .collect()
-    }
-
     fn artifact(&mut self, v: &Value) -> Result<(), String> {
         if v.pointer("/profile/test").and_then(Value::as_bool) != Some(true) {
-            if let Some(path) = v["executable"].as_str() {
-                self.helpers.insert(path.to_owned());
-            }
             return Ok(());
         }
         let path = text(&v["executable"])?;

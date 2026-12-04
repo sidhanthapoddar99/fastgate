@@ -6,7 +6,7 @@ pub(super) mod schedule;
 
 use super::super::queue;
 use super::probe::Observation;
-use super::{Kind, cache, header, history, pick::Pick};
+use super::{Kind, header, history, pick::Pick};
 use crate::frame::emit::Printed;
 use crate::frame::spec::{Ctx, Exit, Failure, Outcome};
 use fastgate_config::Loaded;
@@ -17,7 +17,7 @@ use fastgate_queue::launch::{Interrupt, StartWait};
 use fastgate_queue::{Ask, Class, Ended, Finished, Launch, Priority, Queue, Request, RunId, Wait};
 pub(super) use report::publish;
 
-pub(super) use check::{Checked, SharedChecks, check, hit_report};
+pub(super) use check::{SharedCheck, check};
 
 #[allow(clippy::too_many_arguments)]
 pub(super) fn run(
@@ -28,8 +28,6 @@ pub(super) fn run(
     pick: &Pick,
     observed: &Observation,
     binding: &str,
-    access: cache::Access,
-    confirm: impl FnOnce() -> Result<(), Failure>,
 ) -> Result<Outcome, Failure> {
     let home = fastgate_home::Home::open(&fastgate_home::locate()?)?;
     let project = crate::runview::project_id_with(loaded, || Ok(repo.common_dir()?))?;
@@ -49,11 +47,7 @@ pub(super) fn run(
                 &lease,
                 &home,
                 &project,
-                (access == cache::Access::Ordinary).into(),
-                access,
-                None,
-                SharedChecks::default(),
-                confirm,
+                &[],
             )?
             .outcome
             .diagnostics(loaded.warnings.iter().cloned())
@@ -114,11 +108,8 @@ pub(super) fn run(
                 .map(|job| job.limit)
                 .min()
                 .unwrap_or(fastgate_config::DEFAULT_TIMEOUT);
-            let plan = [binding]
-                .into_iter()
-                .chain(access.binding())
-                .collect::<Vec<_>>();
-            let forecast = history::Forecast::load(&queue, &mut request, loaded, pick, access)?;
+            let plan = [binding];
+            let forecast = history::Forecast::load(&queue, &mut request, loaded, pick)?;
             let resources = Resources {
                 request,
                 forecast,
@@ -133,16 +124,7 @@ pub(super) fn run(
                 .receipts
                 .add(receipt.live)
                 .map_err(|_| super::probe::drift("native check receipts could not be combined"))?;
-            observed.cache_records.replace(receipt.cache);
-            observed.fifo.set(receipt.fifo);
-            if receipt.defer_warm
-                && (access != cache::Access::TreeProbe || report.exit_code(ctx.json) != 0)
-            {
-                return Err(fault(
-                    "a native worker deferred without a warm lookup request",
-                ));
-            }
-            observed.defer_warm.set(receipt.defer_warm);
+            observed.fresh_work.set(receipt.fresh_work);
             observed.history.replace(measured);
             Ok(report)
         }

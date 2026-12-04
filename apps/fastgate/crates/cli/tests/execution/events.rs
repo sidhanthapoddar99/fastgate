@@ -312,10 +312,7 @@ command = ["true"]
         current["explanation"]["selection"]["reasons"]
     );
     assert_eq!(record["explanation"]["execution"]["status"], "passed");
-    assert_eq!(
-        record["explanation"]["cache"]["decision"],
-        run["cache"][0]["decision"]
-    );
+    assert_eq!(record["explanation"]["cache"], Value::Null);
 }
 
 #[test]

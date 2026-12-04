@@ -1,11 +1,6 @@
 //! Bound the report at the worker handoff, including what its file descriptors can hold.
 
-use super::super::{
-    Kind,
-    cache::{Pending, wire},
-    comparison,
-    fifo::FifoProof,
-};
+use super::super::{Kind, comparison};
 use super::{fault, report_fault};
 use crate::frame::{
     emit::{self, Printed},
@@ -13,7 +8,6 @@ use crate::frame::{
 };
 use fastgate_diag::{Diagnostic, codes::lint as code};
 use fastgate_lint::inputs::receipt::FileReceipt;
-use fastgate_observe::ordinary::InputStamp;
 use fastgate_process::process::capture::MAX_OUTPUT;
 use rustix::fs::{MemfdFlags, SealFlags, fcntl_add_seals, memfd_create};
 use std::fs::File;
@@ -31,34 +25,10 @@ pub(in super::super) enum Publication<'a> {
     Provisional(&'a Evidence),
 }
 
-#[derive(Default)]
+#[derive(Default, serde::Serialize, serde::Deserialize)]
 pub(in super::super) struct Evidence {
     pub live: FileReceipt,
-    pub cache: Vec<Pending>,
-    pub fifo: FifoProof,
-    pub defer_warm: bool,
     pub fresh_work: bool,
-}
-
-#[derive(serde::Serialize)]
-struct Encoded<'a> {
-    live: &'a FileReceipt,
-    cache: Vec<Pending<usize>>,
-    stamps: Vec<&'a InputStamp>,
-    fifo: FifoProof,
-    defer_warm: bool,
-    fresh_work: bool,
-}
-
-#[derive(serde::Deserialize)]
-struct Decoded {
-    live: FileReceipt,
-    cache: Vec<Pending<usize>>,
-    stamps: Vec<InputStamp>,
-    fifo: FifoProof,
-    defer_warm: bool,
-    #[serde(default)]
-    fresh_work: bool,
 }
 
 pub(super) fn open_provisional(
@@ -78,15 +48,8 @@ pub(super) fn open_provisional(
         .strip_prefix(PREFIX)
         .and_then(|data| data.split_once('\n'))
         .ok_or_else(|| fault("the native check worker supplied no provisional frame"))?;
-    let decoded: Decoded = serde_json::from_str(receipt)
+    let receipt: Evidence = serde_json::from_str(receipt)
         .map_err(|_| fault("the native check worker supplied unreadable input evidence"))?;
-    let receipt = Evidence {
-        live: decoded.live,
-        cache: wire::decode(decoded.cache, &decoded.stamps).map_err(fault)?,
-        fifo: decoded.fifo,
-        defer_warm: decoded.defer_warm,
-        fresh_work: decoded.fresh_work,
-    };
     Ok((
         Printed {
             signal: None,
@@ -120,19 +83,10 @@ pub(in super::super) fn publish(
     let Publication::Provisional(receipt) = publication else {
         return Outcome::supervised(render(kind, json, reference, base, outcome, LIMIT));
     };
-    let (mut text, outcome) = match fit_evidence(receipt, LIMIT / 2) {
-        Some((text, false)) => (text, outcome),
-        Some((text, true)) => (
-            text,
-            outcome.diagnostic(Diagnostic::warning(
-                &code::REPORT_LIMIT,
-                "a new typecheck pass was too large to save",
-            )),
-        ),
+    let (mut text, outcome) = match encode_evidence(receipt) {
+        Some(text) => (text, outcome),
         None => (
-            fit_evidence(&Evidence::default(), LIMIT / 2)
-                .expect("empty native evidence fits")
-                .0,
+            encode_evidence(&Evidence::default()).expect("empty native evidence fits"),
             comparison(kind, reference, base, "").diagnostic(too_large()),
         ),
     };
@@ -144,33 +98,10 @@ pub(in super::super) fn publish(
     Outcome::supervised(printed)
 }
 
-fn fit_evidence(evidence: &Evidence, limit: usize) -> Option<(String, bool)> {
-    let mut records: Vec<_> = evidence.cache.iter().collect();
-    loop {
-        let (cache, stamps) = wire::encode(records.iter().copied());
-        let frame = Encoded {
-            live: &evidence.live,
-            cache,
-            stamps,
-            fifo: evidence.fifo,
-            defer_warm: evidence.defer_warm,
-            fresh_work: evidence.fresh_work,
-        };
-        let mut writer = emit::Bounded::new(limit);
-        if serde_json::to_writer(&mut writer, &frame).is_ok()
-            && let Ok(text) = writer.finish()
-        {
-            return Some((text, records.len() != evidence.cache.len()));
-        }
-        // A fresh pass is useful without saving a cache entry. Hits and dissent must still carry
-        // their proof through publication.
-        let (index, _) = records
-            .iter()
-            .enumerate()
-            .filter_map(|(index, record)| wire::optional_size(record).map(|size| (index, size)))
-            .max_by_key(|(_, size)| *size)?;
-        records.remove(index);
-    }
+fn encode_evidence(evidence: &Evidence) -> Option<String> {
+    let mut writer = emit::Bounded::new(LIMIT / 2);
+    serde_json::to_writer(&mut writer, evidence).ok()?;
+    writer.finish().ok()
 }
 
 fn render(
@@ -309,37 +240,6 @@ mod tests {
         assert!(receipt.live.is_empty());
         assert_eq!(decoded.exit, 0);
         assert!(serde_json::from_str::<serde_json::Value>(&decoded.stdout).is_ok());
-    }
-
-    #[test]
-    fn a_large_new_cache_pass_cannot_displace_hit_or_dissent_evidence() {
-        let proof = |unit: &str| {
-            serde_json::json!({
-                "unit": unit, "launch": { "paths": [], "trees": [] }, "inputs": [], "reset": null,
-            })
-        };
-        let mut evidence = Evidence {
-            cache: serde_json::from_value(serde_json::json!([
-                { "Hit": proof("hit") },
-                { "Disable": proof("dissent") },
-                { "Pass": {
-                    "proof": proof(&"a".repeat(4096)),
-                    "selector": "selector", "origin": "origin",
-                    "coverage": { "files": 1, "checked": 1 },
-                } },
-            ]))
-            .unwrap(),
-            ..Evidence::default()
-        };
-        let (frame, skipped) = fit_evidence(&evidence, 512).unwrap();
-        assert!(skipped);
-        let decoded: Decoded = serde_json::from_str(&frame).unwrap();
-        assert!(matches!(
-            decoded.cache.as_slice(),
-            [Pending::Hit(_), Pending::Disable(_)]
-        ));
-        evidence.cache.truncate(2);
-        assert!(fit_evidence(&evidence, frame.len()).is_none());
     }
 
     #[test]

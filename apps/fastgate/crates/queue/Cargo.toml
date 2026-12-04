@@ -19,7 +19,6 @@ test-machine = []
 fastgate-config.workspace = true
 fastgate-diag.workspace = true
 fastgate-home.workspace = true
-fastgate-observe.workspace = true
 fastgate-process.workspace = true
 fuser.workspace = true
 rustix = { workspace = true, features = ["param"] }

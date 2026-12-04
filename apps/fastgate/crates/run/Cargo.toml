@@ -15,7 +15,6 @@ fastgate-config.workspace = true
 fastgate-diag.workspace = true
 fastgate-git.workspace = true
 fastgate-home.workspace = true
-fastgate-observe.workspace = true
 fastgate-process.workspace = true
 fastgate-queue.workspace = true
 libc.workspace = true

@@ -26,7 +26,7 @@ The command's own fields sit beside the envelope. An error is the document itsel
 | Command | Fields |
 |---|---|
 | `run` | `verdict.state` (`green`, `red`, `could_not_run`, `no_work`), `verdict.targets` (counts: `selected`, `passed`, `failed`, `cached`, `not_run`, `no_tests`), `verdict.first_failure`, `next_action`, `failures`, `log` |
-| `gate` | `rungs` holds each rung's `name`, `status`, `exit_code`, `elapsed_ms` and `details`. The test rung's `details.cache` lists each target's reuse decision. A supervisor credit includes `phases` timings and has `lease: null` unless it admitted a live hook. |
+| `gate` | `rungs` holds each rung's `name`, `status`, `exit_code`, `elapsed_ms` and `details`. The gate runs selected checks fresh. Its `phases` and `lease` fields describe the work it admitted. |
 | `lint`, `typecheck` | `units`: each with `name`, `tool`, `status`, `version`, `findings` |
 | `--version` | `program` and `version` |
 

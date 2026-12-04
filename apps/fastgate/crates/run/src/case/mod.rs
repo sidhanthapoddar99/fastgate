@@ -94,9 +94,6 @@ pub struct CaseResult {
     /// target's history already holds, never a test case of its own.
     #[serde(skip)]
     pub whole: bool,
-    /// The caller validated this case's recorded pass for the current recipe.
-    #[serde(skip)]
-    pub reused: bool,
 }
 
 impl CaseResult {
@@ -106,6 +103,14 @@ impl CaseResult {
 
     pub(crate) fn retried(&self) -> bool {
         self.retry_count_unknown || !self.earlier.is_empty()
+    }
+
+    pub(crate) fn retry_free(&self) -> bool {
+        !self.retried()
+            && match self.reported {
+                Reported::Skipped => self.retries.unwrap_or(0) == 0,
+                _ => self.retries == Some(0),
+            }
     }
 
     /// The block a failing case gets in its target's log: its ID and outcome, the runner's
@@ -160,9 +165,19 @@ impl CaseResult {
             retries: None,
             retry_count_unknown: false,
             whole: false,
-            reused: false,
         }
     }
+}
+
+/// Checks the retry proof in verified report rows. At least one case must pass, each pass
+/// must report zero retries, and skipped cases may omit their retry counts.
+pub fn proves_zero_retry_pass(rows: &[CaseResult]) -> bool {
+    rows.iter().any(|row| row.reported == Reported::Passed)
+        && rows.iter().all(|row| {
+            !row.id.0.is_empty()
+                && matches!(row.reported, Reported::Passed | Reported::Skipped)
+                && row.retry_free()
+        })
 }
 
 /// Nextest writes a float to its stream and rounds the same duration to milliseconds in
@@ -191,6 +206,38 @@ fn ms<S: serde::Serializer>(d: &Option<Duration>, s: S) -> Result<S::Ok, S::Erro
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_report_needs_at_least_one_pass_with_explicit_zero_retries() {
+        let row = |id: &str, reported| CaseResult::new(CaseId(id.to_owned()), reported, None);
+        let mut pass = row("pass", Reported::Passed);
+        let mut skip = row("skip", Reported::Skipped);
+        assert!(!proves_zero_retry_pass(&[]));
+        assert!(!proves_zero_retry_pass(std::slice::from_ref(&skip)));
+        assert!(!proves_zero_retry_pass(std::slice::from_ref(&pass)));
+
+        pass.retries = Some(0);
+        assert!(proves_zero_retry_pass(&[pass.clone(), skip.clone()]));
+        assert!(!proves_zero_retry_pass(&[
+            pass.clone(),
+            row("other-pass", Reported::Passed),
+        ]));
+        assert!(!proves_zero_retry_pass(&[
+            pass.clone(),
+            row("failure", Reported::Failed),
+        ]));
+
+        skip.retry_count_unknown = true;
+        assert!(!proves_zero_retry_pass(&[pass.clone(), skip.clone()]));
+        skip.retry_count_unknown = false;
+        skip.retries = Some(1);
+        assert!(!proves_zero_retry_pass(&[pass.clone(), skip]));
+        pass.earlier.push(None);
+        assert!(!proves_zero_retry_pass(std::slice::from_ref(&pass)));
+        pass.earlier.clear();
+        pass.retries = Some(1);
+        assert!(!proves_zero_retry_pass(&[pass]));
+    }
 
     #[test]
     fn report_message_matching_a_heading_or_stream_output_is_still_shown() {
