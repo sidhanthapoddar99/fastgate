@@ -66,6 +66,9 @@ fn waiter(run: &str, place: usize, estimate_ms: Option<u64>) -> Waiting {
         place,
         kind: Some("threads".into()),
         why: "it needs 4 threads; 0 are free".into(),
+        expected_ms: None,
+        ahead: Vec::new(),
+        holding: Vec::new(),
         estimate_ms,
     }
 }

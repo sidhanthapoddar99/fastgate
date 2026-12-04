@@ -7,8 +7,10 @@
 //! through a name in it.
 
 mod producer;
-pub use fastgate_process::scratch::Scratch;
+mod rust_producer;
+pub use fastgate_process::scratch::{Scratch, ScratchIdentity};
 pub use producer::Producer;
+pub use rust_producer::{RustProducerDirectory, RustProducerLease};
 
 use nix::fcntl::{OFlag, openat, renameat};
 use nix::sys::stat::{FileStat, Mode, fstat, mkdirat};

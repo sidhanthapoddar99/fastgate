@@ -40,6 +40,10 @@ pub struct TargetJob {
     pub files: Option<crate::commands::run::per_file::Assignment>,
     #[serde(default)]
     pub cache_artifacts: bool,
+    #[serde(default)]
+    pub record_rust_cases: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub subset: Option<fastgate_run::contract::CaseSubset>,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize)]
@@ -82,6 +86,8 @@ impl TargetJob {
             self.tree_sample,
             &self.files,
             self.cache_artifacts,
+            self.record_rust_cases,
+            &self.subset,
         ))
     }
 }
@@ -96,6 +102,10 @@ pub struct JobEvidence {
     pub cache: Option<Result<Vec<fastgate_observe::ordinary::InputStamp>, CacheRefusal>>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub artifacts: Vec<fastgate_observe::ordinary::InputStamp>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub applied_subset: Option<fastgate_run::contract::CaseSubset>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub subset_cases: Vec<(fastgate_run::CaseId, fastgate_run::verdict::CaseStatus)>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub file_failures: Vec<String>,
 }
@@ -129,6 +139,50 @@ pub(crate) struct FileTreeEvidence<
     pub logs: Logs,
 }
 
+/// Closed Rust observations from the exact judged job, sent only on its anonymous descriptor.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct RustTreeEvidence {
+    pub identity: fastgate_observe::RunIdentity,
+    pub inventory: Vec<fastgate_run::CaseId>,
+    pub evidence: Box<fastgate_run::contract::RustCaseEvidence>,
+    pub scratch: fastgate_run::folder::ScratchIdentity,
+    #[serde(skip)]
+    pub retained: Option<fastgate_run::folder::Scratch>,
+    #[serde(skip)]
+    pub retained_producer: Option<fastgate_run::folder::RustProducerLease>,
+}
+
+impl RustTreeEvidence {
+    pub(crate) const LANE: &str = "rust_cases";
+
+    /// The parent already verified that this exact worker's scope retired.
+    pub(crate) fn bind_retired(
+        mut self,
+        root: &std::path::Path,
+        run: &str,
+        target: &str,
+    ) -> Option<Self> {
+        if self.identity.run_id != run
+            || self.identity.target != target
+            || self.identity.lane != Self::LANE
+        {
+            return None;
+        }
+        self.retained_producer = Some(
+            fastgate_run::folder::RustProducerLease::receive_retired(
+                root,
+                target,
+                self.evidence.producer_directory.as_ref()?,
+            )
+            .ok()?,
+        );
+        self.retained =
+            Some(fastgate_run::folder::Scratch::receive_retired(run, self.scratch).ok()?);
+        Some(self)
+    }
+}
+
 /// The effective recipe used for admission. It travels only in the worker's anonymous
 /// report file, before the worker clears that file to write the result. Nothing derived
 /// from credentials goes to argv, the environment or the durable job record.
@@ -154,20 +208,26 @@ impl Recipe {
     }
 
     pub fn prepare_report(&self, report: &File) -> io::Result<()> {
-        report.write_all_at(&self.0, 0)
+        report.write_all_at(&self.0, 0)?;
+        report.write_all_at(&[0], self.0.len() as u64)
     }
 
-    pub fn verify_report(&self) -> io::Result<()> {
+    /// Authorize omissions only after the coordinator begins their exact marked attempt.
+    pub fn approve_subset(&self, report: &File) -> io::Result<()> {
+        report.write_all_at(&[1], self.0.len() as u64)
+    }
+
+    pub fn verify_report(&self) -> io::Result<bool> {
         let stdout = io::stdout();
-        let mut expected = [0; 32];
+        let mut expected = [0; 33];
         let read = rustix::io::pread(&stdout, &mut expected, 0)?;
         rustix::fs::ftruncate(stdout, 0)?;
-        if read != expected.len() || self.0 != expected {
+        if read != expected.len() || self.0 != expected[..32] || expected[32] > 1 {
             return Err(io::Error::other(
                 "the execution recipe changed while the job waited",
             ));
         }
-        Ok(())
+        Ok(expected[32] == 1)
     }
 }
 
@@ -195,6 +255,8 @@ mod tests {
             logs: LogDirectory::Invocation((5, 8)),
             record_result: false,
             record_tree: false,
+            record_rust_cases: false,
+            subset: None,
             tree_sample: None,
             files: None,
             cache_artifacts: false,
@@ -219,6 +281,8 @@ mod tests {
             logs: LogDirectory::Invocation((5, 8)),
             record_result: false,
             record_tree: false,
+            record_rust_cases: false,
+            subset: None,
             tree_sample: None,
             files: None,
             cache_artifacts: false,

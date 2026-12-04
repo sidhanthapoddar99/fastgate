@@ -18,9 +18,11 @@ pub use attempt::{
     combined_cargo_shape,
 };
 pub use batch::{
-    Batch, BatchTiming, CheckedInputs, Hit, Lookup, Miss, ProducerCheckout, Unit, validate_batch,
-    validate_cargo_inputs,
+    Batch, BatchTiming, CheckedCut, CheckedInputs, Hit, Lookup, Miss, ProducerCheckout,
+    RebuildAnswer, RebuildSnapshot, Unit, validate_batch, validate_cargo_inputs, validate_cut,
+    validate_rust_cut,
 };
+pub use seal::{CutCaseDraft, CutLabel, CutSeal, CutTarget, CutTargetDraft, CutUnit};
 pub use signer::{TreeSigner, open_existing_store, open_store};
 
 use fastgate_passes::Checkout;

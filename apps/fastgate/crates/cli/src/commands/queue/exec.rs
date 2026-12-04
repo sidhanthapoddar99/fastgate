@@ -1,13 +1,15 @@
 //! `fastgate queue exec -- <command>`: run a command under a lease. It waits its turn, runs with
 //! the lease's width in the variables its tools read, in a systemd scope of its own, and its lease
-//! lasts until every process it started has exited. Its memory is shown, never used as a later
-//! ask: a command may move its work out of the scope, so only runs fastgate starts itself teach
-//! the queue their peaks.
+//! lasts until every process it started has exited. The caller can name a repeatable workload
+//! whose own scope supplies resource estimates for later admissions.
+
+mod request;
+mod sizing;
 
 use super::capture;
 
 use super::open;
-use super::project::{Project, project};
+use super::project::project;
 use super::show::duration;
 use crate::commands::load_args::config_file_arg;
 use crate::frame::spec::{Ctx, Exit, Failure, Outcome};
@@ -15,7 +17,7 @@ use clap::{Arg, ArgAction, ArgMatches, Command};
 use fastgate_diag::{Diagnostic, codes::queue as code};
 use fastgate_queue::history::Measured;
 use fastgate_queue::launch::{Interrupt, StartWait};
-use fastgate_queue::{Ask, Class, Ended, Finished, Launch, Priority, Request, RunId, bytes};
+use fastgate_queue::{Ask, Class, Ended, Finished, Launch, Priority, RunId, bytes};
 use serde::Serialize;
 use std::ffi::OsString;
 use std::os::unix::process::ExitStatusExt;
@@ -38,6 +40,8 @@ pub fn command() -> Command {
             .help("Threads to ask for: a count, or a range to take as many as fit"))
         .arg(Arg::new("memory").long("memory").value_name("SIZE")
             .help("Memory to ask for, such as 4GiB [default: 1GiB per thread]"))
+        .arg(Arg::new("estimate").long("estimate").value_name("KEY")
+            .help("Learn memory and duration for this workload. Memory is the ceiling."))
         .arg(Arg::new("target").long("target").value_name("NAME").default_value("exec")
             .help("What the command checks, as `queue` shows it"))
         .arg(Arg::new("edit").long("edit").action(ArgAction::SetTrue)
@@ -63,14 +67,17 @@ struct Report {
     priority: Priority,
     threads: u32,
     memory: u64,
+    requested: Requested,
     waited_ms: u64,
     wall_ms: u64,
     /// `exited`, `cancelled` or `not-run`.
     ended: &'static str,
     exit_code: Option<i32>,
     signal: Option<i32>,
-    /// What the run's scope measured, shown only; `None` when it was not measured.
+    /// What the run's own scope measured.
     measured: Option<Measured>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    expected_ms: Option<u64>,
     tmpfs: Option<fastgate_queue::launch::TempUsage>,
     #[serde(skip_serializing_if = "Option::is_none")]
     handoff_wait: Option<fastgate_queue::launch::HandoffWait>,
@@ -80,10 +87,32 @@ struct Report {
     output: Option<PathBuf>,
 }
 
+#[derive(Debug, Serialize)]
+struct Requested {
+    threads_min: u32,
+    threads_max: u32,
+    memory: u64,
+}
+
+impl From<&Ask> for Requested {
+    fn from(ask: &Ask) -> Self {
+        Self {
+            threads_min: ask.threads_min,
+            threads_max: ask.threads_max,
+            memory: ask.memory,
+        }
+    }
+}
+
 pub fn run(ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
     let (home, mut queue, mut warnings) = open()?;
     let project = project(&queue, m, &mut warnings)?;
-    let request = request(&project, m)?;
+    let mut request = request::request(&project, m)?;
+    let requested = Requested::from(&request.ask);
+    let sizing = m
+        .get_one::<String>("estimate")
+        .map(|key| sizing::Sizing::load(&queue, &mut request, key))
+        .transpose()?;
     let cwd = std::env::current_dir().map_err(|error| {
         Diagnostic::error(
             &code::COMMAND_NOT_RUN,
@@ -97,7 +126,7 @@ pub fn run(ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
     let (wait, memory_wait) =
         queue.prepare_exec(m.get_flag("no-wait"), fastgate_config::DEFAULT_TIMEOUT)?;
     let _pressure = fastgate_queue::pressure::record(&queue, &home);
-    let (target, class, priority) = (request.target.clone(), request.class, request.priority);
+    let (target, priority) = (request.target.clone(), request.priority);
     let run = request.run.clone();
     let mut lease = queue
         .admit(request, wait, &mut |verdict| {
@@ -111,6 +140,13 @@ pub fn run(ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
             }
             diagnostic
         })?;
+    if sizing.is_some() && !lease.has_owned_scope() {
+        return Err(Diagnostic::error(
+            &code::COMMAND_NOT_RUN,
+            "`--estimate` requires a grant with its own verified systemd scope",
+        )
+        .into());
+    }
     let argv: Vec<OsString> = m
         .get_many::<OsString>("command")
         .into_iter()
@@ -171,6 +207,9 @@ pub fn run(ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
         }
         result => result?,
     };
+    if let (Some(sizing), Some(finished)) = (&sizing, &finished) {
+        warnings.extend(sizing.finish(&lease, finished, interrupted));
+    }
     let ended = match finished.as_ref().map(|f| &f.ended) {
         None | Some(Ended::Cancelled(None)) if interrupted => {
             Ended::NotRun("interrupted before the command started".to_owned())
@@ -188,10 +227,11 @@ pub fn run(ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
         run: lease.run().clone(),
         project: project.id,
         target,
-        class,
+        class: lease.record().ticket.who.class,
         priority,
         threads: lease.threads(),
         memory: lease.memory(),
+        requested,
         waited_ms: lease.waited().as_millis() as u64,
         wall_ms: finished.as_ref().map_or(0, |f| f.wall_ms),
         ended: match ended {
@@ -204,6 +244,7 @@ pub fn run(ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
         signal: status.and_then(|s| s.signal()),
         left: finished.as_ref().map_or(0, |f| f.left),
         measured: finished.as_ref().and_then(|f| f.measured),
+        expected_ms: lease.record().ticket.expected_ms,
         handoff_wait: finished.as_ref().and_then(|f| f.handoff_wait.clone()),
         tmpfs: finished.and_then(|f| f.temp),
         output,
@@ -339,75 +380,6 @@ fn log_file(path: &std::path::Path) -> Result<std::fs::File, Failure> {
         })
 }
 
-/// The request the flags and the project make.
-fn request(project: &Project, m: &ArgMatches) -> Result<Request, Failure> {
-    let (min, max) = threads(m.get_one::<String>("threads").map_or("1", String::as_str))?;
-    let target = m
-        .get_one::<String>("target")
-        .cloned()
-        .unwrap_or_else(|| "exec".into());
-    let memory = match m.get_one::<String>("memory") {
-        Some(text) => memory(text)?,
-        None => u64::from(max) << 30,
-    };
-    let run = match m.get_one::<String>("run") {
-        Some(id) => RunId::new(id)?,
-        None => RunId::generate(),
-    };
-    Ok(Request {
-        run,
-        project: project.id.clone(),
-        worktree: project.root.clone(),
-        target,
-        class: if m.get_flag("edit") {
-            Class::Edit
-        } else {
-            Class::Suite
-        },
-        priority: if m.get_flag("landing") {
-            Priority::Landing
-        } else {
-            Priority::Normal
-        },
-        ask: Ask {
-            threads_min: min,
-            threads_max: max,
-            memory,
-            temp: None,
-            slots: Default::default(),
-            locks: Default::default(),
-            alone: false,
-        },
-        cap: project.cap,
-        checkout_cap: project.checkout_cap,
-    })
-}
-
-/// `N` or `MIN-MAX`, each at least 1.
-fn threads(text: &str) -> Result<(u32, u32), Failure> {
-    let (a, b) = text.split_once('-').unwrap_or((text, text));
-    match (a.parse::<u32>(), b.parse::<u32>()) {
-        (Ok(min), Ok(max)) if min >= 1 && max >= min => Ok((min, max)),
-        _ => Err(Diagnostic::error(
-            &fastgate_diag::codes::cli::USAGE,
-            format!("`--threads {text}`: write a count such as `4`, or a range such as `2-8`"),
-        )
-        .into()),
-    }
-}
-
-fn memory(text: &str) -> Result<u64, Failure> {
-    use fastgate_config::amount::{Amount, Unit, parse};
-    match parse(text, Unit::Memory) {
-        Ok(Amount::Count(n)) if n > 0 => Ok(n),
-        _ => Err(Diagnostic::error(
-            &code::BAD_AMOUNT,
-            format!("`--memory {text}`: write a size above zero, such as `4GiB` or `512MiB`"),
-        )
-        .into()),
-    }
-}
-
 fn outcome(
     r: Report,
     ended: &Ended,
@@ -487,72 +459,4 @@ fn outcome(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use fastgate_queue::{Limits, Probe, Queue, Store, Wait, machine::Machine, model::Amount};
-
-    #[test]
-    fn the_command_never_starts_when_json_log_duplication_fails() {
-        let dir = tempfile::tempdir().expect("working folder");
-        let mut queue = Queue::new(
-            Store::at(&dir.path().join("queue")).expect("queue"),
-            Limits {
-                reserve_cpu: Amount::Count(0),
-                reserve_memory: Some(Amount::Count(0)),
-                memory_floor: Amount::Count(1),
-                disk_floor: Amount::Count(0),
-                sweep_all_incremental: false,
-                edit_lane: 0,
-                starve_after: std::time::Duration::from_secs(600),
-            },
-        );
-        queue.scopes = false;
-        queue.probe = Probe::Fixed(Machine::fixed(4, 8 << 30, 8 << 30));
-        let mut lease = queue
-            .admit(
-                Request {
-                    run: RunId::new("io-error").expect("id"),
-                    project: "p".into(),
-                    worktree: dir.path().into(),
-                    target: "t".into(),
-                    class: Class::Suite,
-                    priority: Priority::Normal,
-                    ask: Ask {
-                        threads_min: 1,
-                        threads_max: 1,
-                        memory: 1 << 20,
-                        temp: None,
-                        slots: Default::default(),
-                        locks: Default::default(),
-                        alone: false,
-                    },
-                    cap: Default::default(),
-                    checkout_cap: Default::default(),
-                },
-                Wait::No,
-                &mut |_| {},
-            )
-            .expect("admitted");
-        let marker = dir.path().join("ran");
-        let argv = ["touch".into(), marker.clone().into_os_string()];
-        let path = dir.path().join("out");
-        let d = launch(
-            &mut lease,
-            &argv,
-            Some((&path, log_file(&path).expect("fixture log"))),
-            StartWait::No,
-            &Interrupt::catch().expect("foreground signal handler"),
-            |_| Err(std::io::Error::other("duplicate descriptor failed")),
-        )
-        .expect_err("log duplication must fail before spawn");
-        assert_eq!(d.0[0].code.id, code::QUEUE_IO.id);
-        assert!(d.0[0].cause.contains("duplicate descriptor failed"));
-        let record = queue
-            .store
-            .launch_record(lease.run())
-            .expect("record")
-            .expect("lease");
-        assert_eq!(record.stage, fastgate_queue::store::Stage::Admitted);
-        assert!(!marker.exists());
-    }
-}
+mod tests;

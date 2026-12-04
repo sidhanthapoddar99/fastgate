@@ -74,6 +74,7 @@ impl From<Stat> for CargoHomeIdentity {
 /// Evidence for the exact Cargo home as one ancestor of a recorded input path.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct CargoHomeWitness {
+    #[serde(with = "crate::trace::wire_path")]
     path: PathBuf,
     identity: CargoHomeIdentity,
 }
@@ -104,6 +105,7 @@ pub struct CargoBookkeeping {
     pub(crate) trusted_cargo_target: Option<TrustedCargoTarget>,
     pub(crate) programs: Programs,
     pub(crate) helper: PathBuf,
+    pub(crate) streaming_producer: bool,
     directory: CargoHomeIdentity,
     files: [bool; NAMES.len()],
 }
@@ -139,8 +141,16 @@ impl CargoBookkeeping {
             trusted_cargo_target: None,
             programs,
             helper: std::env::current_exe()?,
+            streaming_producer: false,
         };
         Ok(state)
+    }
+
+    /// The held streaming helper execs the fastgate producer in the same process.
+    /// Any Cargo projection through that transition requires a verified helper sample.
+    pub fn with_streaming_producer(mut self) -> Self {
+        self.streaming_producer = true;
+        self
     }
 
     /// Capture build lock identities for the declared Cargo target and selected profile.
@@ -353,4 +363,34 @@ fn regular_identity(file: impl AsFd) -> io::Result<Identity> {
 
 fn invalid() -> io::Error {
     io::Error::other("Cargo bookkeeping identity could not be verified")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::QuestionLog;
+    use std::{ffi::OsString, os::unix::ffi::OsStringExt};
+
+    #[test]
+    fn the_worker_wire_keeps_cargo_home_bytes_and_call_identities() {
+        let home = CargoHomeWitness {
+            path: OsString::from_vec(b"/cargo/\xff".to_vec()).into(),
+            identity: CargoHomeIdentity {
+                device: 11,
+                inode: 33,
+                mode: 0o40700,
+                uid: 1000,
+                gid: 1001,
+            },
+        };
+        let log =
+            QuestionLog::from_parts("/checkout".into(), "/checkout".into(), vec![], vec![], 0)
+                .with_verified_cargo_calls(vec![(7, 29), (2, 31)])
+                .with_cargo_home(Some(home));
+        let encoded = serde_json::to_vec(&log).unwrap();
+        let decoded: QuestionLog = serde_json::from_slice(&encoded).unwrap();
+        assert_eq!(decoded, log);
+        assert!(decoded.verified_cargo_call(7, 29));
+        assert!(!decoded.verified_cargo_call(7, 31));
+    }
 }

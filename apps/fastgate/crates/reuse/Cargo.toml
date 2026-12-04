@@ -13,6 +13,7 @@ path = "tests/main.rs"
 
 [dependencies]
 fastgate-answer.workspace = true
+fastgate-cut.workspace = true
 fastgate-diag.workspace = true
 fastgate-home.workspace = true
 fastgate-passes.workspace = true

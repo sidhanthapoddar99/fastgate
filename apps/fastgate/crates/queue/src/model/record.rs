@@ -299,6 +299,9 @@ pub struct Ticket {
     /// Filesystems this run can write to. Old tickets leave this unset.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub disk: Option<crate::disk::Policy>,
+    /// Expected wall time from completed runs of the same workload.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expected_ms: Option<u64>,
     pub asked_at_ms: u64,
     /// Where the run registered among all runs, counted under the admission lock, so two runs that
     /// asked in one millisecond go in the order they arrived. `0` from a writer that did not count.

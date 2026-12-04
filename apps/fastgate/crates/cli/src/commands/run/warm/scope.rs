@@ -291,6 +291,7 @@ impl Execution<'_> {
                 alone: false,
             },
             cap,
+            expected_ms: None,
             checkout_cap,
         };
         let mut lease = queue

@@ -1,7 +1,7 @@
 //! The guarded scheduler's inputs, live case messages and final receipt.
 
 use crate::case::{CaseId, CaseResult, Reported};
-use crate::contract::{Filter, RustCaseEvidence};
+use crate::contract::{CaseSubset, Filter, RustCaseEvidence};
 use crate::folder::Folder;
 use fastgate_config::project::RunIgnored;
 use fastgate_process::deadline::MonotonicDeadline;
@@ -92,17 +92,30 @@ pub(super) struct Request {
     pub case_cap: Duration,
     pub width: usize,
     pub capacity: Option<crate::nextest::capacity::Plan>,
-    pub case_recording: Option<std::path::PathBuf>,
+    pub case_recording: Option<RecordCases>,
     pub config_filter: Option<String>,
     pub filter: Option<Filter>,
+    pub subset: Option<CaseSubset>,
     pub run_ignored: RunIgnored,
     pub fail_fast: bool,
     pub around: Option<Vec<CaseId>>,
 }
 
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct RecordCases {
+    pub root: std::path::PathBuf,
+    pub directory: crate::folder::RustProducerDirectory,
+    pub deadline: MonotonicDeadline,
+    pub verdict_timeout: Duration,
+}
+
 #[derive(Debug, Deserialize, Serialize)]
 #[serde(tag = "status", rename_all = "snake_case")]
 pub(super) enum Reply {
+    RecordingUnavailable {
+        reason: String,
+    },
     Unavailable {
         reason: String,
     },
@@ -112,6 +125,7 @@ pub(super) enum Reply {
     Completed {
         exit: i32,
         selected: Vec<CaseId>,
+        subset_applied: Option<Box<CaseSubset>>,
         first_failure: Option<CaseId>,
         warning: Option<String>,
         case_evidence: Option<[u8; 32]>,
@@ -124,7 +138,9 @@ pub(super) enum Reply {
 impl Reply {
     pub fn exit(&self) -> i32 {
         match self {
-            Self::Unavailable { .. } => super::super::SETUP_ERROR,
+            Self::RecordingUnavailable { .. } | Self::Unavailable { .. } => {
+                super::super::SETUP_ERROR
+            }
             Self::Unbuilt { .. } => super::super::BUILD_FAILED,
             Self::Completed { exit, .. } => *exit,
             Self::Incomplete { .. } => 125,
@@ -180,7 +196,7 @@ pub(super) fn read_optional<T: serde::de::DeserializeOwned>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::nextest::Observation;
+    use fastgate_observe::QuestionLog;
 
     #[test]
     fn a_blocked_case_receipt_does_not_block_scheduler_completion() {
@@ -206,19 +222,18 @@ mod tests {
         let folder = Folder::claim(&root.path().join("receipt")).unwrap();
         let mut evidence = RustCaseEvidence {
             started_unix_ns: 1,
-            producer: Observation {
-                root: root.path().to_owned(),
-                cwd: root.path().to_owned(),
-                questions: Vec::new(),
-                outputs: Vec::new(),
-                projected_openings: Vec::new(),
-                go_startup_probes: Vec::new(),
-                unmarked_groups: 0,
-                recorded_launches: None,
-                payload_order: None,
-                access_without_identity: true,
-            },
+            producer_workspace: root.path().to_owned(),
+            discovery_execs: Vec::new(),
+            producer_directory: None,
+            producer: QuestionLog::from_parts(
+                root.path().to_owned(),
+                root.path().to_owned(),
+                Vec::new(),
+                Vec::new(),
+                0,
+            ),
             executables: Vec::new(),
+            cohort_digests: Default::default(),
             cases: Vec::new(),
         };
         let digest = write_cases(&folder, CASES, &evidence).unwrap();

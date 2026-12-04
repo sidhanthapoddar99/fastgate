@@ -160,8 +160,13 @@ impl Share for ShareOf {
 
     fn hold_unit(&self) -> Option<fastgate_run::machine::HoldUnit> {
         self.slice.as_ref()?;
-        Some(|dir, deadline| {
-            let unit = fastgate_queue::scope::HeldUnit::hold_until(dir, deadline)?;
+        Some(|dir, deadline, memory| {
+            use fastgate_queue::scope::HeldUnit;
+            use fastgate_run::machine::ScopeMemory;
+            let unit = match memory {
+                ScopeMemory::KillOnOom => HeldUnit::hold_until(dir, deadline)?,
+                ScopeMemory::SeparateRecorder => HeldUnit::hold_recording_until(dir, deadline)?,
+            };
             let name = dir.display().to_string();
             Ok(Box::new(move || {
                 if unit.killed()? {
@@ -548,6 +553,7 @@ pub(super) fn request(
             alone: false,
         },
         cap,
+        expected_ms: None,
         checkout_cap,
     };
     Ok((request, history))

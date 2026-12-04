@@ -20,6 +20,20 @@ impl Attempt<'_> {
         memo: &mut Memo,
         lease: &dyn Lease,
     ) -> fastgate_diag::Result<Settlement> {
+        self.completed_for(self.weak, run, cargo, memo, lease, false)
+    }
+
+    pub(super) fn completed_for(
+        &self,
+        weak: Digest,
+        run: &Completed<'_>,
+        cargo: Option<&CargoProofs<'_>>,
+        memo: &mut Memo,
+        lease: &dyn Lease,
+        checkout_only: bool,
+    ) -> fastgate_diag::Result<Settlement> {
+        // The checkout binding is reserved even for a pass that will use ordinary facts.
+        let bound = checkout_facts(run.facts, self.checkout).map_err(not_stored)?;
         let walked = match run.walk {
             Ok(walked) => walked,
             Err(why) => return self.unkeyable(&run.verdict, why.to_string()),
@@ -58,8 +72,17 @@ impl Attempt<'_> {
                 lane,
                 checkout,
             } => {
-                let bound = self.bound_facts(checkout.as_deref(), run.facts)?;
-                let facts = bound.as_ref().unwrap_or(run.facts);
+                if checkout
+                    .as_deref()
+                    .is_some_and(|path| path != self.checkout.path())
+                {
+                    return Err(not_stored("the credit requires another checkout"));
+                }
+                let facts = if checkout_only || checkout.is_some() {
+                    &bound
+                } else {
+                    run.facts
+                };
                 if let Some((proofs, imports)) = cargo {
                     let fresh = cargo::fresh_answers(walked, answers, lane);
                     let mut settlement =
@@ -67,7 +90,7 @@ impl Attempt<'_> {
                     settlement.imports = imports;
                     Ok(settlement)
                 } else {
-                    self.credited(walked, &run.verdict, &answers, lane, facts, memo)
+                    self.credited(walked, &run.verdict, &answers, lane, (weak, facts), memo)
                 }
             }
             Credit::ShapeOnly {
@@ -75,21 +98,6 @@ impl Attempt<'_> {
                 scratch,
             } => self.shape_only(walked, &run.verdict, &uncredited, &scratch),
         }
-    }
-
-    fn bound_facts(
-        &self,
-        checkout: Option<&std::path::Path>,
-        facts: &Facts,
-    ) -> fastgate_diag::Result<Option<Facts>> {
-        let bound = checkout_facts(facts, self.checkout).map_err(not_stored)?;
-        let Some(path) = checkout else {
-            return Ok(None);
-        };
-        if path != self.checkout.path() {
-            return Err(not_stored("the credit requires another checkout"));
-        }
-        Ok(Some(bound))
     }
 
     fn unkeyable(
@@ -134,27 +142,21 @@ impl Attempt<'_> {
         verdict: &Verdict<'_>,
         answers: &[Answer],
         lane: Lane,
-        facts: &Facts,
+        (weak, facts): (Digest, &Facts),
         memo: &Memo,
     ) -> fastgate_diag::Result<Settlement> {
         let shape = walked.shape();
         let mut fold = fold_walk(walked, shape, answers, &lane).map_err(not_stored)?;
+        let root = fold.root(facts).map_err(not_stored)?;
         let Verdict::Passed(passed) = verdict else {
-            let root = fold.root(facts).map_err(not_stored)?;
-            let key = self.store.strong_key(&pass_digest(&self.weak, &root));
+            let key = self.store.strong_key(&pass_digest(&weak, &root));
             if self.pending.is_some() {
                 self.store.refuse(&key)?;
             }
             return Ok(Settlement::without_record(Disposition::Refused(key)).with_shape(shape));
         };
-        let root = fold.root(facts).map_err(not_stored)?;
-        let record = self.pass_record(
-            self.weak,
-            (shape.digest(), root),
-            lane,
-            passed,
-            passed.coverage,
-        )?;
+        let record =
+            self.pass_record(weak, (shape.digest(), root), lane, passed, passed.coverage)?;
         passing(shape, stamps(walked, shape), &fold, record, passed, memo)
     }
 

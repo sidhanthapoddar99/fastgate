@@ -2,6 +2,28 @@ use super::*;
 use std::fs;
 
 #[test]
+fn selects_the_exact_cargo_profile_directory() {
+    for (profile, directory) in [
+        (None, "debug"),
+        (Some("dev"), "debug"),
+        (Some("test"), "debug"),
+        (Some("release"), "release"),
+        (Some("bench"), "release"),
+        (Some("profile-ci"), "profile-ci"),
+    ] {
+        let mut binaries = vec!["cargo".into(), "test".into()];
+        if let Some(profile) = profile {
+            binaries.extend(["--profile".into(), profile.into()]);
+        }
+        let cargo = Cargo {
+            metadata: Vec::new(),
+            binaries,
+        };
+        assert_eq!(cargo.profile_directory(), directory);
+    }
+}
+
+#[test]
 fn separate_cargo_directories_preserve_the_compilers_inherited_values() {
     let fixture = tempfile::tempdir().unwrap();
     let root = fixture.path();

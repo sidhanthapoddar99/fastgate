@@ -1,6 +1,7 @@
 //! One unit row points to a root row whose answer is the shape digest and whose spans select that
 //! shape's saved labels and node digests. The authenticated segment holds the question topology.
 
+use super::cut::{self, CutUnit, LabelOwner, Metadata, TargetRows};
 use super::{SealedLabel, SealedUnit};
 use fastgate_answer::{MEMO_ENTRY_LEN, Memo, Moment, STAMP_LEN, Stamp};
 use fastgate_passes::Checkout;
@@ -9,21 +10,63 @@ use fastgate_tree::{Digest, Projection};
 use std::collections::BTreeMap;
 use std::ops::Range;
 
-const META_V1: &[u8] = b"fastgate folded answers\0\x01";
-const META: &[u8] = b"fastgate folded answers\0\x02";
+const RAW: u32 = 1;
+const CASE_ONLY: u32 = 2;
 
 pub(super) fn encode(
     checkout: &Checkout,
     state: BTreeMap<Digest, SealedUnit>,
+    support: BTreeMap<CutUnit, SealedUnit>,
+    targets: &TargetRows,
 ) -> Result<Unsealed, Error> {
-    let mut seal = SealBuilder::new(&checkout.identity(), META);
-    let (mut labels, mut nodes) = (0, 0);
-    for (_, unit) in state {
-        let root = add_unit(&mut seal, &unit, labels, nodes)?;
-        labels += root.entries.count;
-        nodes += 1 + root.children.count;
+    let meta = Metadata::write(targets)?;
+    let mut seal = SealBuilder::new(&checkout.identity(), &meta);
+    let mut units = UnitLocations::default();
+    for unit in state.into_values() {
+        units.add(&mut seal, &unit, false)?;
     }
+    for (id, unit) in support {
+        if !units.addresses.contains_key(&id) {
+            units.add(&mut seal, &unit, true)?;
+        }
+    }
+    cut::write_targets(&mut seal, targets, &units.addresses)?;
     seal.finish()
+}
+
+#[derive(Default)]
+struct UnitLocations {
+    labels: u32,
+    nodes: u32,
+    row: u32,
+    addresses: BTreeMap<CutUnit, UnitAddress>,
+}
+
+pub(super) struct UnitAddress {
+    pub row: u32,
+    pub labels: Span,
+}
+
+impl UnitLocations {
+    fn add(
+        &mut self,
+        seal: &mut SealBuilder,
+        unit: &SealedUnit,
+        case_only: bool,
+    ) -> Result<(), Error> {
+        let root = add_unit(seal, unit, self.labels, self.nodes, case_only)?;
+        self.addresses.insert(
+            unit.identity(),
+            UnitAddress {
+                row: self.row,
+                labels: root.entries,
+            },
+        );
+        self.labels += root.entries.count;
+        self.nodes += 1 + root.children.count;
+        self.row += 1;
+        Ok(())
+    }
 }
 
 fn add_unit(
@@ -31,6 +74,7 @@ fn add_unit(
     unit: &SealedUnit,
     label: u32,
     node: u32,
+    case_only: bool,
 ) -> Result<Node, Error> {
     let root = Node {
         label,
@@ -55,7 +99,8 @@ fn add_unit(
         k: unit.key.0,
         root: id,
         pass: None,
-        flags: u32::from(unit.projection == Projection::Raw),
+        flags: (u32::from(unit.projection == Projection::Raw) * RAW)
+            | (u32::from(case_only) * CASE_ONLY),
     })?;
     Ok(root)
 }
@@ -90,20 +135,68 @@ fn span(first: u32, count: usize) -> Result<Span, Error> {
 }
 
 pub(super) fn index(seal: &Seal) -> Option<BTreeMap<Digest, Index>> {
-    if !matches!(seal.meta(), META | META_V1) || seal.targets() != 0 {
+    if !cut::supported(seal) {
         return None;
     }
     let mut state = BTreeMap::new();
     for index in 0..seal.units() {
         let unit = seal.unit(index)?;
-        if state
-            .insert(Digest(unit.w), Index::read(seal, unit)?)
-            .is_some()
-        {
+        let saved = Index::read(seal, unit)?;
+        if unit.flags & CASE_ONLY != 0 {
+            if seal.targets() == 0 {
+                return None;
+            }
+            continue;
+        }
+        if state.insert(Digest(unit.w), saved).is_some() {
             return None;
         }
     }
     Some(state)
+}
+
+pub(super) fn label_owners(seal: &Seal) -> Option<Vec<LabelOwner>> {
+    let mut labels = Vec::new();
+    for row in 0..seal.units() {
+        let saved = Index::read(seal, seal.unit(row)?)?;
+        labels.push((
+            saved.labels,
+            CutUnit::read(seal, row)?,
+            saved.projection,
+            row,
+        ));
+    }
+    labels.sort_unstable_by_key(|(span, _, _, _)| span.start);
+    if labels
+        .windows(2)
+        .any(|pair| pair[0].0.end > pair[1].0.start)
+    {
+        return None;
+    }
+    Some(labels)
+}
+
+pub(super) fn supporting(
+    seal: &Seal,
+    wanted: &mut std::collections::BTreeSet<CutUnit>,
+) -> BTreeMap<CutUnit, SealedUnit> {
+    let mut units = BTreeMap::new();
+    for row in 0..seal.units() {
+        if wanted.is_empty() {
+            break;
+        }
+        if let Some(id) = CutUnit::read(seal, row)
+            && wanted.contains(&id)
+            && let Some(unit) = seal
+                .unit(row)
+                .and_then(|unit| Index::read(seal, unit))
+                .and_then(|index| index.view(seal).to_owned(id.weak))
+        {
+            wanted.remove(&id);
+            units.insert(id, unit);
+        }
+    }
+    units
 }
 
 pub(super) struct Index {
@@ -116,7 +209,7 @@ pub(super) struct Index {
 }
 
 impl Index {
-    fn read(seal: &Seal, unit: Unit) -> Option<Self> {
+    pub(super) fn read(seal: &Seal, unit: Unit) -> Option<Self> {
         let root = seal.node(unit.root)?;
         let labels = range(root.entries)?;
         let nodes = range(root.children)?;
@@ -125,9 +218,9 @@ impl Index {
         }
         Some(Self {
             shape: Digest(*seal.node_answer(unit.root)?),
-            projection: match unit.flags {
+            projection: match unit.flags & !CASE_ONLY {
                 0 => Projection::Portable,
-                1 => Projection::Raw,
+                RAW => Projection::Raw,
                 _ => return None,
             },
             labels,
@@ -165,18 +258,11 @@ impl SealedView<'_> {
 
     pub(crate) fn label(&self, index: usize) -> Option<(Digest, bool)> {
         let id = self.row.labels.clone().nth(index)?;
-        let walks = match self.file.label(id)?.first()? {
-            1 => false,
-            2 => true,
-            3 if self.file.meta() == META => false,
-            4 if self.file.meta() == META => true,
-            _ => return None,
-        };
-        Some((Digest(*self.file.answer(id)?), walks))
+        label_answer(self.file, id)
     }
 
     pub(super) fn restore_memo(&self, memo: &mut Memo, before: &Moment) {
-        if self.file.meta() != META {
+        if !cut::stores_memos(self.file) {
             return;
         }
         for id in self.row.labels.clone() {
@@ -215,10 +301,20 @@ impl SealedView<'_> {
     }
 }
 
+pub(super) fn label_answer(seal: &Seal, id: u32) -> Option<(Digest, bool)> {
+    let (&kind, name) = seal.label(id)?.split_first()?;
+    let walks = match kind {
+        1 | 2 => kind == 2,
+        3 | 4 if cut::stores_memos(seal) && name.len() >= MEMO_ENTRY_LEN => kind == 4,
+        _ => return None,
+    };
+    Some((Digest(*seal.answer(id)?), walks))
+}
+
 fn read_label(seal: &Seal, id: u32) -> Option<(Option<SealedLabel>, Vec<u8>)> {
     let (kind, name) = seal.label(id)?.split_first()?;
     let (memo, name) = if matches!(kind, 3 | 4) {
-        if seal.meta() != META {
+        if !cut::stores_memos(seal) {
             return None;
         }
         let (memo, name) = name.split_first_chunk::<MEMO_ENTRY_LEN>()?;

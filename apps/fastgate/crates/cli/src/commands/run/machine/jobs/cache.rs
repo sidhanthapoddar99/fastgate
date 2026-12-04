@@ -61,10 +61,26 @@ pub(super) struct Pending {
     record: Option<Recording>,
     tree: Option<String>,
     tree_sample: Option<crate::commands::worktree_cache::Sampled>,
+    rust_cases: bool,
+    rust_cut: Option<tree::Authorization>,
     files: Option<crate::commands::run::per_file::Assignment>,
 }
 
 impl Pending {
+    pub(super) fn configure(&self, job: &mut TargetJob) {
+        job.record_result = self.traces();
+        job.record_tree = self.records_tree();
+        job.tree_sample = self.tree_sample();
+        job.cache_artifacts = self.collects_artifacts();
+        job.files = self.files();
+        job.record_rust_cases = self.rust_cases;
+        job.subset = self.rust_cut.as_ref().map(|plan| plan.subset.clone());
+    }
+
+    pub(super) fn take_cut(&mut self) -> Option<tree::Authorization> {
+        self.rust_cut.take()
+    }
+
     pub(super) fn tree_sample(&self) -> Option<crate::commands::worktree_cache::Sampled> {
         self.tree_sample
     }
@@ -74,7 +90,7 @@ impl Pending {
     }
 
     pub(super) fn records_tree(&self) -> bool {
-        self.tree.is_some()
+        self.tree.is_some() && !self.rust_cases
     }
 
     pub(super) fn traces(&self) -> bool {
@@ -125,7 +141,12 @@ impl Pending {
                 .tree
                 .settle_files(driver, target, packet, assignment, miss)?;
             apply_with_cross(
-                driver, target, packet, decision, detailed(why), cross_checkout_credits,
+                driver,
+                target,
+                packet,
+                decision,
+                detailed(why),
+                cross_checkout_credits,
             )?;
         } else if let Some(miss) = self.tree {
             let (decision, why) = driver.tree.settle(driver, target, packet, &miss);
@@ -170,7 +191,9 @@ pub(super) fn hit(
         fastgate_status::insights::speculation::notify_hit(driver.home, work.project, origin);
     }
     fastgate_status::insights::speculation::notify_cross_checkout(
-        driver.home, work.project, hit.credit.cross_checkout_credits(),
+        driver.home,
+        work.project,
+        hit.credit.cross_checkout_credits(),
     );
     Ok(outcome)
 }

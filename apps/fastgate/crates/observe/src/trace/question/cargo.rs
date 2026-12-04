@@ -3,6 +3,7 @@
 use super::{Act, Kernel, Question, target};
 use crate::cargo::{Effect, NAMES, Program, can_move_directory, can_replace_entry};
 use crate::{CargoBookkeeping, CargoHomeWitness, CargoProgramCall, ColdCargoMount};
+use fastgate_process::process::capture::RecordedLaunchFacts;
 use std::collections::BTreeMap;
 use std::path::Path;
 
@@ -13,6 +14,8 @@ pub(super) mod writable;
 pub(super) struct Bookkeeping {
     paths: CargoBookkeeping,
     started: bool,
+    streaming_helper: Option<u32>,
+    streaming_payload: Option<u32>,
     active: BTreeMap<u32, Active>,
     effects: [Effect; NAMES.len()],
     writable: writable::Writable,
@@ -57,6 +60,8 @@ impl Bookkeeping {
         Self {
             paths,
             started: false,
+            streaming_helper: None,
+            streaming_payload: None,
             active: BTreeMap::new(),
             effects,
             writable: writable::Writable::default(),
@@ -165,6 +170,10 @@ impl Bookkeeping {
     fn exec(&mut self, pid: u32, order: u64, path: &Path) {
         self.leave_descriptors(pid);
         let first = !std::mem::replace(&mut self.started, true);
+        let same_helper = self.streaming_helper == Some(pid);
+        if same_helper {
+            self.streaming_helper = None;
+        }
         let prior = self.active.remove(&pid);
         let program = self.paths.programs.matching(path);
         let image = |program| {
@@ -179,7 +188,16 @@ impl Bookkeeping {
             _ if program == Some(Program::Cargo) && (first || prior == Some(Active::Launcher)) => {
                 Some(image(Program::Cargo))
             }
-            None if first && path == self.paths.helper => Some(Active::Launcher),
+            None if first && path == self.paths.helper => {
+                if self.paths.streaming_producer {
+                    self.streaming_helper = Some(pid);
+                }
+                Some(Active::Launcher)
+            }
+            Some(Active::Launcher) if same_helper && path == self.paths.helper => {
+                self.streaming_payload = Some(pid);
+                Some(Active::Launcher)
+            }
             _ => None,
         };
         if let Some(active) = active {
@@ -249,7 +267,18 @@ impl Bookkeeping {
         }
     }
 
-    pub(super) fn verify(&self) -> Result<Option<CargoHomeWitness>, String> {
+    pub(super) fn verify(
+        &self,
+        launch: Option<&RecordedLaunchFacts>,
+    ) -> Result<Option<CargoHomeWitness>, String> {
+        if self.streaming_payload.is_some_and(|pid| {
+            launch.is_none_or(|facts| {
+                facts.helper_pid() != pid
+                    || facts.exact_streaming_payload() != Some(self.paths.helper.as_path())
+            })
+        }) {
+            return Err("the measured streaming Cargo producer exec could not be verified".into());
+        }
         let home = self.paths.verify(&self.effects)?;
         self.paths.build_locks.verify()?;
         Ok(home)

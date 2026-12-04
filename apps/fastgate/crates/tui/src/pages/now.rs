@@ -158,7 +158,8 @@ fn table(f: &mut Frame, area: Rect, app: &App) {
     }
     let mut rows: Vec<Row> = running.iter().map(|r| running_row(r, app)).collect();
     rows.extend(waiting.iter().map(|w| waiting_row(w, app)));
-    let (table, below) = super::queue::split(area);
+    let details = super::queue::detail(app);
+    let (table, below) = super::queue::split(area, &details);
     widgets::table(
         f,
         table,
@@ -182,7 +183,7 @@ fn table(f: &mut Frame, area: Rect, app: &App) {
         Some(app.selected()),
         t,
     );
-    widgets::text(f, below, super::queue::detail(app));
+    widgets::text(f, below, details);
 }
 
 /// A run against its usual time.

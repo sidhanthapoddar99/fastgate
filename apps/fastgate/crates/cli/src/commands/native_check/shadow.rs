@@ -8,7 +8,6 @@ mod sample;
 use super::{Kind, cache, fifo::FifoProof, pick::Pick, tree::lookup, worker::schedule};
 use crate::frame::spec::Failure;
 use fastgate_config::{Loaded, global::CacheTree};
-use fastgate_diag::Diagnostic;
 use fastgate_home::{Area, Home, ProjectId};
 use fastgate_lint::{
     Control, Ctx, Job, Recording, Tool, UnitRecord, UnitResult, run::clippy_target_dir,
@@ -42,7 +41,6 @@ pub(super) struct Note {
     comparison: &'static str,
 }
 
-type Scheduled = (Vec<UnitResult>, Vec<String>, Vec<Diagnostic>, FifoProof);
 type ActiveResult = (
     Option<UnitResult>,
     bool,
@@ -58,7 +56,7 @@ pub(super) fn schedule(
     scope: Scope<'_>,
     mut lookup: Option<lookup::Plan>,
     confirm: impl FnOnce(FifoProof) -> Result<Option<String>, Failure>,
-) -> Result<Scheduled, Failure> {
+) -> Result<schedule::Scheduled, Failure> {
     let timings_home = (!scope.lease.is_speculative()).then_some((scope.home, scope.project));
     let Some(shadow) = shadow else {
         return Ok(schedule::run(jobs, timings_home, |job| {
@@ -67,11 +65,12 @@ pub(super) fn schedule(
         }));
     };
     let active = lookup.is_some();
+    let dated = lookup.as_ref().is_some_and(|plan| !plan.has_sample());
     let state = credit::Resources::open(&scope, &shadow.recording);
     let mut writer = state
         .as_ref()
         .ok()
-        .map(|resources| resources.writer(&scope, active));
+        .map(|resources| resources.writer(&scope, active, dated));
     let unavailable = state.as_ref().err().and_then(|why| why.as_deref());
     let speculative_origins = lookup
         .as_ref()
@@ -100,7 +99,7 @@ pub(super) fn schedule(
         }
     });
     if let Some(writer) = writer {
-        let checked = confirm(results.3);
+        let checked = confirm(results.fifo);
         let refusal = match &checked {
             Ok(refusal) => refusal.as_deref(),
             Err(_) => Some("the native inputs changed during the check"),
@@ -110,7 +109,7 @@ pub(super) fn schedule(
         }
         checked?;
     } else if (!unrecorded.is_empty() || !speculative_origins.is_empty())
-        && confirm(results.3)?.is_none()
+        && confirm(results.fifo)?.is_none()
     {
         sample::finish(&scope, unrecorded, cache);
     }

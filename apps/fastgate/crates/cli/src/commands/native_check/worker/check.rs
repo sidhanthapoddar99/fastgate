@@ -138,7 +138,7 @@ pub(in crate::commands::native_check) fn check(
         lease.run().to_string(),
     );
     let shadow = shadow::Run::new(loaded, pick, home, project, lease, access.looks_up_tree());
-    let (results, skipped, warnings, fifo) = shadow::schedule(
+    let scheduled = shadow::schedule(
         shadow.as_ref(),
         &jobs,
         ctx,
@@ -158,17 +158,18 @@ pub(in crate::commands::native_check) fn check(
         },
     )?;
     observed.cache_records.replace(cache.batch.records);
-    observed.fifo.set(fifo);
+    observed.fifo.set(scheduled.fifo);
+    observed.fresh_work.set(scheduled.fresh_work);
     let report = outcome(
         json,
         reference,
         loaded,
         pick,
-        &results,
-        &skipped,
+        &scheduled.results,
+        &scheduled.skipped,
         &cache.batch.notes,
     )
-    .diagnostics(warnings)
+    .diagnostics(scheduled.warnings)
     .diagnostics(
         scan_start
             .iter()

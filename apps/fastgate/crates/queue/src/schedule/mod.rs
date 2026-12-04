@@ -4,6 +4,7 @@
 //! Every waiting process runs [`plan`] on the same files under the admission lock, and starts only
 //! when the plan grants its own ticket, so the queue keeps one order with no daemon to hold it.
 
+mod capacity;
 mod child;
 mod order;
 mod outputs;
@@ -11,6 +12,8 @@ mod room;
 mod speculative;
 mod walk;
 
+pub(crate) use capacity::short_ask;
+pub use capacity::{most, never_fits};
 pub use order::starved;
 pub use room::PRESSURE_STOP;
 
@@ -24,7 +27,7 @@ pub(crate) fn build_memory_room(
 
 use crate::machine::Machine;
 use crate::machine::cgroup::CgroupMemory;
-use crate::model::{Ask, Budget, Cap, Class, Lease, Registration, RunId, Ticket};
+use crate::model::{Ask, Budget, Class, Lease, Registration, RunId, Ticket};
 use room::Room;
 use serde::Serialize;
 use std::collections::BTreeMap;
@@ -207,12 +210,14 @@ pub enum Reason {
         run: RunId,
     },
     /// An earlier run has waited past the bound for room every run shares, and nothing passes it
-    /// outside the edit lane, nor takes a slot or lock it asks for.
+    /// outside the edit lane, nor takes a slot or lock it asks for. A run that needs the machine
+    /// to itself also stops other work in the edit lane.
     BehindStarved {
         run: RunId,
     },
     /// A landing gate waits for room every run shares, and nothing passes it outside the edit
-    /// lane, nor takes a slot or lock it asks for.
+    /// lane, nor takes a slot or lock it asks for. A run that needs the machine to itself also
+    /// stops other work in the edit lane.
     BehindLanding {
         run: RunId,
     },
@@ -358,12 +363,7 @@ pub(crate) fn plan_with_child_rooms(
     output_debits: &[crate::store::OutputDebit],
     child_rooms: &BTreeMap<Registration, Result<u64, String>>,
 ) -> Plan {
-    let mut order = order::order(
-        waiters,
-        &per_project(leases),
-        now_ms,
-        budget.starve_after_ms,
-    );
+    let mut order = order::order(waiters, &per_project(leases), now_ms, budget, machine);
     let mut speculation = speculative::Policy::new(machine, leases, waiters);
     let mut room = Room::new(budget, machine, leases);
     let mut outputs = outputs::OutputRoom::charge(&mut room, output_debits);
@@ -478,56 +478,6 @@ pub(crate) fn compiler_room(
     request.ask.threads_max = extra;
     request.ask.memory = 0;
     room.fit_child(&request, parent, u64::MAX).unwrap_or(0)
-}
-
-/// The most threads and memory a run of `class` under `cap` could ever be granted here, with
-/// nothing else running.
-pub fn most(budget: &Budget, machine: &Machine, class: Class, cap: Cap) -> (u32, u64) {
-    let (mut threads, mut memory) = (budget.threads, budget.memory);
-    if class != Class::Edit {
-        threads = threads.saturating_sub(budget.lane_threads);
-        memory = memory.saturating_sub(budget.lane_memory);
-    }
-    let cap = cap.resolved(budget);
-    threads = cap.threads.map_or(threads, |c| c.min(threads));
-    memory = cap.memory.map_or(memory, |c| c.min(memory));
-    let kept = budget.floor.max(budget.reserve_memory);
-    (
-        threads,
-        memory.min(machine.memory_total.saturating_sub(kept)),
-    )
-}
-
-/// Why `t` could never start on this machine, whatever else runs, or `None` when it can.
-pub fn never_fits(budget: &Budget, machine: &Machine, t: &Ticket) -> Option<String> {
-    let ask = &t.ask;
-    let (threads, memory) = most(
-        budget,
-        machine,
-        t.who.class,
-        t.cap.strictest(t.checkout_cap),
-    );
-    if ask.threads_min > threads {
-        return Some(format!(
-            "it needs at least {} threads, and fastgate may hold at most {threads} for it",
-            ask.threads_min
-        ));
-    }
-    if ask.memory > memory {
-        return Some(format!(
-            "it needs {}, and fastgate may hold at most {} for it",
-            crate::bytes(ask.memory),
-            crate::bytes(memory)
-        ));
-    }
-    let slot = ask
-        .slots
-        .iter()
-        .find(|(_, s)| s.taken(ask.threads_min) > s.capacity);
-    slot.map(|(name, s)| {
-        let need = s.taken(ask.threads_min);
-        format!("it needs {need} of `{name}`, which has {}", s.capacity)
-    })
 }
 
 #[cfg(test)]

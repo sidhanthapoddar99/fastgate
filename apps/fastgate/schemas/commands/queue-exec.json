@@ -61,6 +61,19 @@
               "type": "integer",
               "minimum": 0
             },
+            "requested": {
+              "type": "object",
+              "required": ["threads_min", "threads_max", "memory"],
+              "properties": {
+                "threads_min": {"type": "integer", "minimum": 1},
+                "threads_max": {"type": "integer", "minimum": 1},
+                "memory": {"type": "integer", "minimum": 1}
+              }
+            },
+            "expected_ms": {
+              "type": "integer",
+              "minimum": 0
+            },
             "waited_ms": {
               "type": "integer",
               "minimum": 0

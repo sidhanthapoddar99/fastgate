@@ -45,7 +45,7 @@ impl Resources {
         })
     }
 
-    pub(super) fn writer<'s>(&'s self, scope: &Scope<'s>, active: bool) -> Writer<'s> {
+    pub(super) fn writer<'s>(&'s self, scope: &Scope<'s>, active: bool, dated: bool) -> Writer<'s> {
         let (writer, run) = if scope.lease.is_speculative() {
             (
                 fastgate_reuse::Writer::speculative(&self.store, &self.checkout),
@@ -60,6 +60,7 @@ impl Resources {
         Writer {
             resources: self,
             active,
+            dated,
             loaded: scope.loaded,
             home: scope.home,
             project: scope.project,
@@ -77,6 +78,7 @@ impl Resources {
 pub(super) struct Writer<'s> {
     resources: &'s Resources,
     active: bool,
+    dated: bool,
     loaded: &'s fastgate_config::Loaded,
     home: &'s Home,
     project: &'s ProjectId,
@@ -197,21 +199,21 @@ impl<'s> Writer<'s> {
         };
         let validate = validation_started.elapsed();
         let launch = [&self.config[..], &recipe.launch].concat();
-        let attempt = self
-            .writer
-            .begin(
-                &recipe.weak,
-                roots,
-                Enrolment {
-                    changed: &self.changed,
-                    tracked: &self.tracked,
-                    launch: &launch,
-                    ..Enrolment::default()
-                },
-                &mut self.memo,
-                &NoLease,
-            )
-            .map_err(|why| why.cause);
+        let inputs = Enrolment {
+            changed: &self.changed,
+            tracked: &self.tracked,
+            launch: &launch,
+            ..Enrolment::default()
+        };
+        // Samples share this memo through settlement. An entire sampled batch hashes its inputs.
+        let attempt = if self.dated {
+            self.writer
+                .begin_dated(&recipe.weak, roots, inputs, &mut self.memo)
+        } else {
+            self.writer
+                .begin(&recipe.weak, roots, inputs, &mut self.memo, &NoLease)
+        }
+        .map_err(|why| why.cause);
         Ok(Begun {
             recipe,
             attempt,

@@ -1,6 +1,6 @@
 //! Check the retired verdict, its exact trace, and the privacy of resolved names.
 
-use super::{Prepared, recipe::stable_facts};
+use super::recipe::{Prepared, stable_facts};
 use crate::commands::run::machine::jobs::{Driver, Recipe, cache::report, reports::Packet};
 use fastgate_config::RunKind;
 use fastgate_home::Home;
@@ -57,12 +57,7 @@ pub(super) fn evidence_for(
     if !complete(packet) {
         return Err("the test did not complete the whole selection".into());
     }
-    if !driver
-        .work
-        .matches
-        .and_then(|args| crate::selection::load(args).ok())
-        .is_some_and(|loaded| Recipe::new(&loaded, &driver.queue.limits) == driver.recipe)
-    {
+    if !recipe_unchanged(driver) {
         return Err("the run settings changed during the command".into());
     }
     let evidence = evidence.ok_or("the target supplied no complete narrow recording")?;
@@ -114,6 +109,14 @@ pub(super) fn verified_walk_for(
         counts,
         facts: stable_facts(prepared.path_independent, Some(identity))?,
     })
+}
+
+pub(super) fn recipe_unchanged(driver: &Driver<'_, '_, '_>) -> bool {
+    driver
+        .work
+        .matches
+        .and_then(|args| crate::selection::load(args).ok())
+        .is_some_and(|loaded| Recipe::new(&loaded, &driver.queue.limits) == driver.recipe)
 }
 
 fn empty_scratch(
@@ -170,6 +173,18 @@ fn complete(packet: &Packet) -> bool {
         }
         _ => false,
     }
+}
+
+/// A retired green verdict can disprove a sample even when its optional trace was refused.
+pub(super) fn verified_green_counts(
+    driver: &Driver<'_, '_, '_>,
+    target: &str,
+    packet: &Packet,
+) -> Option<Counts> {
+    if packet.exit != 0 || !complete(packet) || !recipe_unchanged(driver) {
+        return None;
+    }
+    pass_counts(driver, target, packet).ok()
 }
 
 fn pass_counts(

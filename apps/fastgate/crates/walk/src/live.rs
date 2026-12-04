@@ -284,6 +284,16 @@ impl Live {
             .map_err(|why| refused(spot.path.clone(), why))
     }
 
+    pub(crate) fn read_from_memo(
+        &self,
+        spot: &Spot,
+        stamp: Stamp,
+        memo: &fastgate_answer::Memo,
+    ) -> Option<GuardedRead> {
+        let (root, label) = self.below(spot);
+        root.read_from_memo(label, stamp, false, memo)
+    }
+
     pub fn read(
         &self,
         spot: &Spot,

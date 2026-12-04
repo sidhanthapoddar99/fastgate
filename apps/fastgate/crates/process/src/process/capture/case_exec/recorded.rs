@@ -1,6 +1,6 @@
 //! The detached tracer must never own the case's output pipe writers.
 
-use super::remaining;
+use super::{ReleaseError, remaining};
 use nix::{fcntl::OFlag, unistd::pipe2};
 use rustix::{
     fd::{AsFd, AsRawFd, OwnedFd},
@@ -34,14 +34,16 @@ impl Pipes {
         gate: &UnixStream,
         child: &mut Child,
         deadline: Instant,
-    ) -> io::Result<()> {
+    ) -> Result<(), ReleaseError> {
         let fds = [self.stdout.1.as_fd(), self.stderr.1.as_fd()];
         loop {
             let mut storage = [std::mem::MaybeUninit::uninit(); rustix::cmsg_space!(ScmRights(2))];
             let mut control = SendAncillaryBuffer::new(&mut storage);
-            gate.set_write_timeout(Some(remaining(deadline)?))?;
+            let time = remaining(deadline).map_err(ReleaseError::Untouched)?;
+            gate.set_write_timeout(Some(time))
+                .map_err(ReleaseError::Untouched)?;
             if !control.push(SendAncillaryMessage::ScmRights(&fds)) {
-                return Err(io::ErrorKind::InvalidData.into());
+                return Err(ReleaseError::Untouched(io::ErrorKind::InvalidData.into()));
             }
             match sendmsg(
                 gate,
@@ -50,9 +52,13 @@ impl Pipes {
                 SendFlags::NOSIGNAL,
             ) {
                 Ok(1) => break,
-                Ok(_) => return Err(io::ErrorKind::InvalidData.into()),
+                Ok(_) => {
+                    return Err(ReleaseError::MaybeStarted(
+                        io::ErrorKind::InvalidData.into(),
+                    ));
+                }
                 Err(rustix::io::Errno::INTR) => continue,
-                Err(why) => return Err(why.into()),
+                Err(why) => return Err(ReleaseError::Untouched(why.into())),
             }
         }
         child.stdout = Some(ChildStdout::from(self.stdout.0));

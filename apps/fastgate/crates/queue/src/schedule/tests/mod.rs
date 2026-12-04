@@ -1,5 +1,6 @@
 mod children;
 mod memory;
+mod short;
 mod speculative;
 mod turns;
 
@@ -60,6 +61,7 @@ fn ticket(
         output_bindings: Default::default(),
         registered_tick: None,
         deadline_tick: None,
+        expected_ms: None,
         policy: None,
         parent: None,
         needs: Vec::new(),
@@ -136,29 +138,6 @@ fn names(p: &Plan) -> Vec<String> {
 fn an_empty_machine_grants_a_suite_its_most_threads() {
     let p = run(&machine(), &[], vec![suite("a", "p", 0)]);
     assert_eq!(granted(&p), vec![("a".into(), 8)]);
-}
-
-#[test]
-fn the_edit_loop_goes_ahead_of_a_suite_that_asked_first() {
-    let m = machine();
-    let full = [live(suite("x", "q", 0), 20)];
-    let p = run(&m, &full, vec![suite("a", "p", 0), edit("b", "p", 500)]);
-    assert_eq!(names(&p), vec!["b", "a"]);
-    assert_eq!(granted(&p), vec![("b".into(), 2)]);
-    assert_eq!(reason(&p, "a"), Reason::Threads { need: 4, free: 0 });
-}
-
-#[test]
-fn a_full_machine_still_starts_one_test_in_the_edit_lane() {
-    let m = machine();
-    let full = [
-        live(suite("x", "q", 0), 8),
-        live(suite("y", "q", 0), 8),
-        live(suite("z", "r", 0), 4),
-    ];
-    let p = run(&m, &full, vec![suite("a", "p", 0), edit("b", "p", 900)]);
-    assert_eq!(granted(&p), vec![("b".into(), 2)]);
-    assert!(matches!(reason(&p, "a"), Reason::Threads { .. }));
 }
 
 #[test]

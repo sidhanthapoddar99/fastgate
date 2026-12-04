@@ -17,6 +17,7 @@ mod cargo_generated;
 mod credit;
 mod enrol;
 mod live;
+mod producer_exec;
 mod questions;
 mod refusal;
 mod roots;
@@ -26,7 +27,8 @@ mod witness;
 
 pub use cargo_generated::{CargoGeneratedOpens, CargoOverwriteEvidence, CargoReplacementEvidence};
 pub use credit::{Credit, RunCredit, RunStart};
-pub use enrol::{Enrolment, HostBefore, enrol, enrol_reads};
+pub use enrol::{Enrolment, HostBefore, enrol, enrol_reads, enrol_reads_with_memo};
+pub use producer_exec::ProducedImage;
 pub use questions::proves_terminal_open;
 pub use refusal::Refusal;
 pub use roots::{Certified, Roots};
@@ -66,14 +68,14 @@ pub fn walk_with_scratch(
     certified: Certified,
     cargo: Option<CargoScratch<'_>>,
 ) -> Result<Walked, Refusal> {
-    walk_inner(
+    walk_questions(
         logs,
         roots,
         certified,
         cargo,
         &[],
-        1,
         NativeEvidence::default(),
+        (None, 1),
     )
 }
 
@@ -132,7 +134,15 @@ pub fn walk_native_with_evidence(
         1,
         std::thread::available_parallelism().map_or(1, usize::from),
     );
-    walk_inner(logs, roots, certified, cargo, &[], threads, evidence)
+    walk_questions(
+        logs,
+        roots,
+        certified,
+        cargo,
+        &[],
+        evidence,
+        (None, threads),
+    )
 }
 
 /// Include declared file operands as ordinary read questions alongside the recorded calls.
@@ -142,25 +152,82 @@ pub fn walk_with_inputs(
     certified: Certified,
     inputs: &[std::path::PathBuf],
 ) -> Result<Walked, Refusal> {
-    walk_inner(
+    walk_questions(
         logs,
         roots,
         certified,
         None,
         inputs,
-        1,
         NativeEvidence::default(),
+        (None, 1),
     )
 }
 
-fn walk_inner(
+/// Walk a case whose authenticated payload exec belongs to this run's exact producer.
+/// All subprocess events other than that exec, including opens of the same path, stay ordinary.
+pub fn walk_rust_case(
+    log: &QuestionLog,
+    roots: &Roots,
+    image: &ProducedImage,
+) -> Result<Walked, Refusal> {
+    if roots.has_artifacts() {
+        return Err(Refusal::Unanswerable {
+            label: roots.checkout().display().to_string(),
+            field: "artifact roots in a Rust case walk",
+        });
+    }
+    walk_questions(
+        std::slice::from_ref(log),
+        roots,
+        Certified::default(),
+        None,
+        &[],
+        NativeEvidence::default(),
+        (
+            Some(producer_exec::BoundExecs::Case(image.binding(log)?)),
+            1,
+        ),
+    )
+}
+
+/// Walk Cargo using its verified lineage and only the discovery execs independently witnessed
+/// by the retired producer. Discovery's other filesystem questions remain ordinary.
+pub fn walk_rust_producer<'a>(
+    log: &'a QuestionLog,
+    roots: &Roots,
+    cargo: CargoScratch<'_>,
+    discovery: impl IntoIterator<Item = (u64, u32, &'a ProducedImage)>,
+) -> Result<Walked, Refusal> {
+    let mut payload = std::collections::BTreeMap::new();
+    for (order, pid, image) in discovery {
+        let binding = image.discovery(log, order, pid)?;
+        if payload.insert(order, binding).is_some() {
+            return Err(Refusal::Unanswered {
+                order,
+                call: "execve",
+                path: log.cwd().to_owned(),
+            });
+        }
+    }
+    walk_questions(
+        std::slice::from_ref(log),
+        roots,
+        Certified::default(),
+        Some(cargo),
+        &[],
+        NativeEvidence::default(),
+        (Some(producer_exec::BoundExecs::Discovery(&payload)), 1),
+    )
+}
+
+fn walk_questions(
     logs: &[QuestionLog],
     roots: &Roots,
     certified: Certified,
     cargo: Option<CargoScratch<'_>>,
     inputs: &[std::path::PathBuf],
-    threads: usize,
     evidence: NativeEvidence<'_>,
+    (payload, threads): (Option<producer_exec::BoundExecs<'_>>, usize),
 ) -> Result<Walked, Refusal> {
     let walk_entry = Moment::now().map_err(Refusal::WalkClock)?;
     let mut live = Live::new()?;
@@ -192,7 +259,7 @@ fn walk_inner(
             certified,
             cargo.as_ref().map(|_| options),
             logs.len() == 1,
-            threads,
+            (payload, threads),
         )?;
     }
     collect.group_call(None);

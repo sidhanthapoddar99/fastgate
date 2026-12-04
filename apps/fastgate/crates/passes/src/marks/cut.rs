@@ -14,7 +14,7 @@
 //! that unit miss.
 
 use super::Attempts;
-use crate::{Miss, Store};
+use crate::{Attempt, Miss, Store};
 use fastgate_tree::Digest;
 use std::collections::BTreeMap;
 
@@ -78,6 +78,24 @@ impl MarkCut {
 
     /// Whether the two cuts leave this recipe clear, even when no strong key could be computed.
     pub fn admits_recipe(&self, later: &MarkCut, weak: &Digest) -> Result<(), Miss> {
+        self.compare_recipe(later, weak, None)
+    }
+
+    /// Whether an owner can reconfirm carried test credit while its exact attempt is still open.
+    /// Both cuts must see that attempt and no other open attempt. All other marks are checked.
+    pub fn admits_own_attempt(&self, later: &MarkCut, attempt: &Attempt<'_>) -> Result<(), Miss> {
+        if !attempt.belongs_to_generation(self.identity, self.opened) {
+            return Err(Miss::Unread);
+        }
+        self.compare_recipe(later, attempt.weak(), Some(attempt.id()))
+    }
+
+    fn compare_recipe(
+        &self,
+        later: &MarkCut,
+        weak: &Digest,
+        owned: Option<&str>,
+    ) -> Result<(), Miss> {
         if self.identity != later.identity {
             return Err(Miss::Unread);
         }
@@ -91,7 +109,11 @@ impl MarkCut {
         if first.attempts != second.attempts {
             return Err(Miss::Moved);
         }
-        if !second.attempts.is_resolved() {
+        let resolved = match owned {
+            Some(id) => second.attempts.resolved_except(id),
+            None => second.attempts.is_resolved(),
+        };
+        if !resolved {
             return Err(Miss::Unresolved);
         }
         if first.quarantined || second.quarantined {

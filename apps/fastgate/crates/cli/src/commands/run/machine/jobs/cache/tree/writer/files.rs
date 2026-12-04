@@ -1,7 +1,7 @@
 //! Credit only recorded launches from the selected file inventory of the retired worker.
 
-use super::{Begun, Driver, Outcome, Session, Source, State, proof, recipe};
 use super::super::files::Rechecked;
+use super::{Begun, Driver, Outcome, Prepared, Session, Source, State, proof, recipe};
 use crate::commands::run::{
     machine::jobs::{Failure, Recipe, reports::Packet},
     per_file::{Assignment, inventory},
@@ -37,7 +37,12 @@ impl<'s> Session<'s> {
                     return None;
                 }
                 let attempt = recipe::prepare_file(source, target, &file).and_then(|prepared| {
-                    self.start(driver, target, prepared, assignment.sampled(index))
+                    self.start(
+                        driver,
+                        target,
+                        Prepared::Command(prepared),
+                        assignment.sampled(index),
+                    )
                 });
                 Some((file, attempt))
             })
@@ -105,7 +110,9 @@ impl<'s> Session<'s> {
             0
         };
         fastgate_status::insights::speculation::notify_cross_checkout(
-            driver.home, driver.work.project, cross_checkout_credits,
+            driver.home,
+            driver.work.project,
+            cross_checkout_credits,
         );
         Ok((decision, why, cross_checkout_credits))
     }
@@ -117,7 +124,7 @@ impl BegunFiles<'_> {
             let Some(entry @ Ok(_)) = self.fresh.get_mut(file) else {
                 continue;
             };
-            if !entry.as_ref().is_ok_and(|attempt| attempt.sampled) {
+            if !entry.as_ref().is_ok_and(|attempt| attempt.sample.is_some()) {
                 continue;
             }
             let note = "a sampled file failed, so its cached pass was refused".to_owned();
@@ -151,10 +158,9 @@ fn completed_selection(
     }
     assignment.plan(inventory(driver.work.loaded, target)?)?;
     let source = Source::worker(driver.work, driver.home, driver.selection_memo);
-    let checked =
-        super::super::files::snapshot_for(&source, target, credited).map_err(|why| {
-            format!("the reused file inputs or passes changed during the file launches: {why}")
-        })?;
+    let checked = super::super::files::snapshot_for(&source, target, credited).map_err(|why| {
+        format!("the reused file inputs or passes changed during the file launches: {why}")
+    })?;
     if checked.snapshot != assignment.credit_snapshot {
         return Err("a reused file's inputs changed during the file launches".into());
     }
@@ -281,5 +287,8 @@ fn file_walk(
     };
     let logs = row.logs.as_ref().map_err(Clone::clone)?;
     let path = driver.work.loaded.root.join(file);
-    proof::verified_walk(driver, logs, &attempt.prepared, counts, &[path])
+    let Prepared::Command(prepared) = &attempt.prepared else {
+        return Err("the test file did not have a command recipe".into());
+    };
+    proof::verified_walk(driver, logs, prepared, counts, &[path])
 }

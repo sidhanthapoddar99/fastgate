@@ -17,7 +17,9 @@ A part of `status --machine` that could not be read says `unknown` and why, neve
 
 ## Lanes
 
-Runs in the edit lane go ahead of whole suites, so a quick check while you edit does not wait behind another project's full gate. These run in the edit lane: `fastgate run` with `--filter`, the lint and typecheck rungs of `fastgate gate`, `fastgate lint`, `fastgate typecheck`, and `fastgate queue exec --edit`. A `fastgate run` without a filter, and the gate's test and check rungs, run in the suite lane. Optional idle pre-gating uses the speculative lane.
+The edit lane reserves room for interactive work. Among measured jobs expected to finish within 30 seconds whose full ask fits the lane, the queue considers the shortest expected duration first. Once a foreground run reaches the wait bound, the oldest aged run goes first. When an aged run needs the machine to itself, the queue lets existing grants drain.
+
+These jobs use the edit lane: `fastgate run` with `--filter`, the lint and typecheck rungs of `fastgate gate`, `fastgate lint`, `fastgate typecheck`, and `fastgate queue exec --edit`. A `fastgate run` without a filter and the gate's test and check rungs enter the suite lane. The queue can move a measured short suite request into the edit lane when its full resource request fits there. Optional idle pre-gating uses the speculative lane.
 
 ## Idle pre-gating
 
@@ -54,6 +56,12 @@ Hold, release or cancel only the runs you started. Ask the user before you touch
 
 `fastgate queue exec` is how a project's own heavy steps, such as `cargo clippy`, join the same queue. `--threads <n>` or a range such as `1-4` asks for threads, `--memory <size>` for memory (default 1 GiB per thread), `--edit` puts a short run in the edit lane, and `--no-wait` exits 3 instead of waiting. The lease's width reaches the command in `CARGO_BUILD_JOBS`, `NEXTEST_TEST_THREADS`, `CMAKE_BUILD_PARALLEL_LEVEL` and `CTEST_PARALLEL_LEVEL`.
 
+In the fastgate repo, use `./ctl gate-queue run --short -- cargo fmt --check` for a quick guarded command. `--short` requests one thread and 512 MiB by default. `--threads N` and `--memory SIZE` override those defaults or set limits on an ordinary `run`. The queue records the request and enforces the memory limit with swap disabled.
+
+Add `--estimate KEY` to `fastgate queue exec` or use a compatible pin with `ctl gate-queue run`. The first run uses the requested ceiling. On later runs, the queue adds headroom to recent peaks and caps the result at the ceiling. The estimate uses measurements from the same checkout and requested width. Choose a stable key for comparable invocations, such as `fmt-check`. A run stopped at a reduced memory cap still fails. The next run can use the declared ceiling. `ctl gate-queue trial PIN THREADS MEMORY_MIB` takes the same options to exercise a staged pin.
+
+With a compatible active pin, CTL enrolls its test, parity, lint and typecheck workers when result reuse is off. A full gate enrolls when requested with `--all --rerun`. Each worker learns from admissions with matching arguments and worker limits.
+
 ## Sizing a project's runs
 
 | Key | Effect |
@@ -69,3 +77,5 @@ The machine reserve, the part of the machine fastgate never takes, lives in the 
 Without `--machine`, `fastgate status` shows each target's last recorded result in this worktree: passed or failed, when it started, its filter, and how many paths changed since the recorded commit. Use it to see what is already proved on this checkout before you run again. `fastgate last` shows the latest run in full, with its log path.
 
 `fastgate status --machine --disk` also measures each worktree's build folders, and `--pressure` adds the queue's recent memory-pressure samples.
+
+In `fastgate status --machine` and the live Queue page, a waiting row shows the reason, the runs ahead in the current plan, and live grants using the named resource. Its expected duration appears when the queue has a measurement for the workload.

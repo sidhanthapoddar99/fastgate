@@ -72,6 +72,7 @@ pub struct Recorded<'s, 'r> {
     session: &'s Session,
     recorder: &'r mut Recorder<'r>,
     detached: bool,
+    streaming: bool,
     sample: Option<Sample>,
 }
 
@@ -82,6 +83,7 @@ impl Session {
             session: self,
             recorder,
             detached: false,
+            streaming: false,
             sample: None,
         }
     }
@@ -99,6 +101,13 @@ impl Recorded<'_, '_> {
     /// Measure the recorded launch before releasing the tool. The tool still receives empty
     /// stdin, and unavailable evidence does not invalidate its own report.
     pub fn with_launch_facts(mut self) -> Self {
+        self.sample = Some(Sample::default());
+        self
+    }
+
+    /// Measure a held streaming launch, binding the helper to its full payload argv.
+    pub fn with_streaming_launch_facts(mut self) -> Self {
+        self.streaming = true;
         self.sample = Some(Sample::default());
         self
     }
@@ -157,13 +166,18 @@ impl Recorded<'_, '_> {
         }
         let mut words = (self.recorder)(ClosedLaunch::issue()).map_err(Failed::Start)?;
         let facts = self.sample.as_ref().and_then(|sample| {
-            if !self.detached {
+            if !self.detached && !self.streaming {
                 *super::lock(sample) = Some(Err(io::Error::other(
                     "launch facts require a detached native capture",
                 )));
                 return None;
             }
-            held_probe(&mut words, sample.clone(), command, isolated, self.detached)
+            let mut probe =
+                held_probe(&mut words, sample.clone(), command, isolated, self.detached)?;
+            if self.streaming && !self.detached {
+                probe.require_exact_streaming_payload(command);
+            }
+            Some(probe)
         });
         Ok(Launch::Closed {
             isolated,

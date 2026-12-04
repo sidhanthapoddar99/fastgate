@@ -64,6 +64,26 @@ pub fn enrol_reads(
     memo: &mut Memo,
     lease: &dyn Lease,
 ) -> Result<HostBefore, Refusal> {
+    read_inputs(roots, inputs, memo, lease, None)
+}
+
+/// Enrols reads for an operational attempt using authenticated, previously dated candidates.
+pub fn enrol_reads_with_memo(
+    roots: &Roots,
+    inputs: Enrolment<'_>,
+    memo: &mut Memo,
+    saved: &Memo,
+) -> Result<HostBefore, Refusal> {
+    read_inputs(roots, inputs, memo, &fastgate_answer::NoLease, Some(saved))
+}
+
+fn read_inputs(
+    roots: &Roots,
+    inputs: Enrolment<'_>,
+    memo: &mut Memo,
+    lease: &dyn Lease,
+    saved: Option<&Memo>,
+) -> Result<HostBefore, Refusal> {
     let candidates = inputs.candidates;
     let paths = enrol(roots, inputs)?;
     let mut live = Live::new()?;
@@ -76,7 +96,9 @@ pub fn enrol_reads(
         };
         if stamp.kind() == Kind::File
             && memo.get(&stamp).is_none()
-            && let Ok(read) = live.read(&spot, false, lease)
+            && let Some(read) = saved
+                .and_then(|saved| live.read_from_memo(&spot, stamp, saved))
+                .or_else(|| live.read(&spot, false, lease).ok())
             && read.stamp() == &stamp
         {
             let _ = memo.record(&read);

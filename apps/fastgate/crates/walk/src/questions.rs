@@ -26,6 +26,7 @@ pub(crate) mod terminal;
 pub use terminal::proves_terminal_open;
 
 use crate::live::{Ending, Live, Spot, Step, Trail, errno_name};
+use crate::producer_exec::{BoundExec, BoundExecs};
 use crate::walked::{Collect, Present, Seen};
 use crate::{CargoGeneratedOpens, Certified, NO_KERNEL_NAME, NativeEvidence, Refusal};
 use cargo::DirectoryEvidence;
@@ -47,6 +48,7 @@ pub(crate) struct Walker<'w, 'r> {
     cargo: bool,
     generated: &'w [CargoGeneratedOpens],
     private_scratch: Option<&'w Path>,
+    payload: Option<BoundExecs<'w>>,
     log: Option<&'w QuestionLog>,
 }
 
@@ -58,7 +60,7 @@ pub(crate) fn walk(
     certified: Certified,
     evidence: Option<NativeEvidence<'_>>,
     capture_scratch_outputs: bool,
-    threads: usize,
+    (payload, threads): (Option<BoundExecs<'_>>, usize),
 ) -> Result<(), Refusal> {
     if log.root() != collect.roots().checkout() {
         let log = log.root().to_owned();
@@ -84,6 +86,7 @@ pub(crate) fn walk(
         cargo,
         generated: &generated,
         private_scratch,
+        payload,
         log: Some(log),
     };
     if let Some(scratch) = Scratch::of(log) {
@@ -116,6 +119,7 @@ pub(crate) fn input(
         cargo: false,
         generated: &[],
         private_scratch: None,
+        payload: None,
         log: None,
     };
     let trail = walker.live.resolve(path, LastLink::Follow)?;
@@ -155,6 +159,9 @@ impl Walker<'_, '_> {
         let names = changes::names(question);
         check_names(&names)?;
         let path = changes::spelled(question);
+        if let Some(payload) = self.payload.and_then(|payload| payload.for_call(question)) {
+            return self.produced_exec(question, &path, payload);
+        }
         if direct && self.cold_cargo_setup(question, &path)? {
             return Ok(());
         }
@@ -200,6 +207,31 @@ impl Walker<'_, '_> {
             Role::Writes => self.ask(question, true, direct, None),
             Role::Makes => self.folder_of(question),
             Role::Changes => Err(refuse_change(question, &names[0])),
+        }
+    }
+
+    fn produced_exec(
+        &mut self,
+        question: &Question,
+        path: &Path,
+        payload: BoundExec<'_>,
+    ) -> Result<(), Refusal> {
+        let trail = self.live.resolve(path, LastLink::Stop)?;
+        self.require_ordinary_trail(&trail)?;
+        let plain = trail
+            .steps
+            .iter()
+            .all(|step| !matches!(step, Step::Link { .. }));
+        match trail.end {
+            Ending::Found { spot, stamp } if plain && spot.path == path => {
+                payload.verify(stamp)?;
+                exec::interpreters(self, &spot, stamp)
+            }
+            _ => Err(Refusal::Unanswered {
+                order: question.order,
+                call: question.call,
+                path: path.to_owned(),
+            }),
         }
     }
 

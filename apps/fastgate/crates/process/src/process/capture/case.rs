@@ -14,6 +14,8 @@ use std::time::{Duration, Instant};
 pub const CASE_LEASE_ENV: &str = "FASTGATE_LEASE_CASE";
 
 pub struct RawOutput {
+    /// PID of the child this capture started and reaped.
+    pub pid: u32,
     pub status: ExitStatus,
     pub stdout: Vec<u8>,
     pub stderr: Vec<u8>,
@@ -141,6 +143,7 @@ fn finish(mut observed: drain::Drained, cap: Duration) -> Result<RawOutput, Fail
             "the case exit could not be witnessed".into(),
         ));
     }
+    let pid = child.id();
     let status = child
         .wait()
         .map_err(|error| Failed::Incomplete(error.to_string()))?;
@@ -160,6 +163,7 @@ fn finish(mut observed: drain::Drained, cap: Duration) -> Result<RawOutput, Fail
     }
     let [stdout, stderr] = observed.captured;
     Ok(RawOutput {
+        pid,
         status,
         stdout: stdout.unwrap_or_default(),
         stderr: stderr.unwrap_or_default(),

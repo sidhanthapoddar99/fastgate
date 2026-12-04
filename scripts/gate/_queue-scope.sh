@@ -16,11 +16,19 @@ fg_queue_unit_claim() {
 }
 
 fg_queue_scope() {
-  local id=$1 expected_bytes=$2 expected_threads=$3 current slice claim memory threads
+  local id=$1 expected_bytes=$2 max_threads=$3 mode=${4:-exact} min_threads=${5:-1}
+  local current slice claim memory threads
   [[ ${FASTGATE_LEASE:-} == "$id" ]] || return 1
   memory="${FASTGATE_LEASE_MEMORY:-}" threads="${FASTGATE_LEASE_THREADS:-}"
-  [[ $memory == "$expected_bytes" && $threads =~ ^[1-9][0-9]{0,3}$ ]] &&
-    (( threads <= expected_threads )) || return 1
+  [[ $threads =~ ^[1-9][0-9]{0,3}$ && $min_threads =~ ^[1-9][0-9]{0,3}$ &&
+    $max_threads =~ ^[1-9][0-9]{0,3}$ ]] && (( threads >= min_threads && threads <= max_threads )) || return 1
+  case "$mode" in
+    exact) [[ $memory == "$expected_bytes" ]] || return 1 ;;
+    estimated)
+      [[ $memory =~ ^[1-9][0-9]{0,14}$ && $expected_bytes =~ ^[1-9][0-9]{0,15}$ ]] &&
+        (( memory <= expected_bytes )) || return 1 ;;
+    *) return 1 ;;
+  esac
   current=$(fg_queue_cgroup) || return 1
   slice=${current%/*}
   [[ $current == *.scope && $slice == *.slice ]] || return 1

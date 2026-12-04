@@ -74,6 +74,7 @@ pub(super) fn request(id: RunId, root: &Path) -> crate::Request {
             alone: false,
         },
         cap: Cap::default(),
+        expected_ms: None,
         checkout_cap: Cap::default(),
     }
 }

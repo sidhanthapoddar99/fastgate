@@ -61,6 +61,7 @@ fn nextest_builds_once_lists_once_and_runs_the_keyed_artifact() {
         width: 1,
         priorities: &[],
         case_order: &[],
+        subset: None,
         launcher: &launcher,
         cargo_placement: None,
     };

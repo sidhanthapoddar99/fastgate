@@ -70,10 +70,15 @@ async function createFixture(pinName: string) {
     fi
     [[ $1 == queue ]]
     if [[ $2 == --json ]]; then cat "$FG_FIXTURE/queue.json"; exit; fi
+    if [[ $2 == exec && $# == 3 && $3 == --help ]]; then
+      [[ $FG_PIN_SCENARIO == refuse-estimate ]] || exit 2
+      printf '      --estimate <KEY>\n'
+      exit
+    fi
     [[ $2 == exec && $4 == --run ]]
     printf '%s\\n' "$@" > "$FG_FIXTURE/pin-args"
     case "$FG_PIN_SCENARIO" in
-      refuse)
+      refuse|refuse-estimate)
         echo '{"exit_code":2,"diagnostics":[{"rendered":"the ask cannot fit"}]}'
         exit 2 ;;
       crash) exit 70 ;;

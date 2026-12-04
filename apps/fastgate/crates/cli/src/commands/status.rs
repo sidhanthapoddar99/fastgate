@@ -185,6 +185,19 @@ fn text(s: &Status) -> String {
     for (label, body) in rows {
         let _ = writeln!(out, "{label:<10}{body}");
     }
+    if let Some(queue) = s.queue.read() {
+        for waiting in &queue.waiting {
+            let context = waiting.queue_context();
+            let _ = write!(out, "waiting   {} {}", waiting.run, waiting.why);
+            if !context.is_empty() {
+                let _ = write!(out, " · {context}");
+            }
+            if let Some(expected) = waiting.expected_ms {
+                let _ = write!(out, " · expected work {}", super::queue::show::duration(expected));
+            }
+            out.push('\n');
+        }
+    }
     if let Some(sweep) = s
         .queue
         .read()

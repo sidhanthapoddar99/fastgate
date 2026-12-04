@@ -21,6 +21,7 @@ use fastgate_process::process::{drain, retire, writes::Usage};
 use crate::folder::Folder;
 use fastgate_diag::{Diagnostic, codes::run as code};
 use fastgate_observe::Recorder;
+use recording::Delegation;
 use redact::Redactor;
 use scope::Slice;
 use std::collections::BTreeMap;
@@ -83,6 +84,7 @@ pub struct Launcher {
     stable_temp: Option<stable_temp::StableTemp>,
     avoid_stable_temp: AtomicBool,
     rust_case_recording: bool,
+    retain_rust_case_proof: bool,
     artifacts: artifacts::Capture,
     isolated: bool,
     explicit: bool,
@@ -203,6 +205,7 @@ impl Launcher {
             stable_temp: None,
             avoid_stable_temp: AtomicBool::new(false),
             rust_case_recording,
+            retain_rust_case_proof: false,
             artifacts: artifacts::Capture::default(),
             isolated: false,
             explicit: false,
@@ -215,6 +218,16 @@ impl Launcher {
             && self.wrap.is_empty()
             && lock(&self.recorder).is_none()
             && !self.has_sealed_writes()
+    }
+
+    pub(crate) fn with_rust_case_recording(mut self, enabled: bool) -> Self {
+        self.rust_case_recording |= enabled;
+        self.retain_rust_case_proof = enabled;
+        self
+    }
+
+    pub(crate) fn retains_rust_case_proof(&self) -> bool {
+        self.retain_rust_case_proof
     }
 
     #[cfg(test)]
@@ -311,7 +324,7 @@ impl Launcher {
             cap,
             &mut |line| on_line(line_text(line)),
             &mut |line| on_err(line_text(line)),
-            false,
+            Delegation::None,
         )
     }
 
@@ -332,7 +345,7 @@ impl Launcher {
                 true
             },
             err,
-            false,
+            Delegation::None,
         )
     }
 
@@ -341,6 +354,7 @@ impl Launcher {
         argv: &[String],
         extra_env: &[(String, String)],
         cap: Duration,
+        recording: bool,
         on_line: &mut dyn FnMut(&str) -> bool,
     ) -> fastgate_diag::Result<Ended> {
         self.run_producer(
@@ -349,7 +363,11 @@ impl Launcher {
             Some(cap),
             &mut |line| on_line(line_text(line)),
             &mut |_| {},
-            true,
+            if recording {
+                Delegation::Recorder
+            } else {
+                Delegation::Cases
+            },
         )
     }
 
@@ -360,7 +378,7 @@ impl Launcher {
         cap: Option<Duration>,
         on_line: &mut dyn FnMut(&str) -> bool,
         on_err: &mut dyn FnMut(&str),
-        delegated: bool,
+        delegation: Delegation,
     ) -> fastgate_diag::Result<Ended> {
         let Some(program) = argv.first() else {
             return Err(Box::new(Diagnostic::error(
@@ -379,7 +397,7 @@ impl Launcher {
         let started = Instant::now();
         let deadline = cap.and_then(|cap| started.checked_add(cap));
         self.note(&format!("$ {program}"));
-        let (args, child) = self.start_producer(argv, extra_env, deadline, delegated)?;
+        let (args, child) = self.start_producer(argv, extra_env, deadline, delegation)?;
         self.launched.store(true, Ordering::Relaxed);
         let pid = child.id();
         let drained = drain::wait(
@@ -448,12 +466,12 @@ impl Launcher {
         argv: &[String],
         extra_env: &[(String, String)],
         deadline: Option<Instant>,
-        delegated: bool,
+        delegation: Delegation,
     ) -> fastgate_diag::Result<(recording::ChildArgs, Child)> {
         loop {
             let env = self.child_env(extra_env);
-            let mut args = self.command_line(argv, env, deadline, delegated)?;
-            match self.spawn(&mut args, deadline) {
+            let mut args = self.command_line(argv, env, deadline, delegation)?;
+            match self.spawn(&mut args, deadline, delegation) {
                 Ok(Some(child)) => return Ok((args, child)),
                 // The held command did not reach its payload. The next attempt uses lease TMPDIR.
                 Ok(None) => continue,

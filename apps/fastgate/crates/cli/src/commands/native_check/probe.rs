@@ -18,6 +18,8 @@ pub(super) struct Observation {
     pub(super) cache_records: std::cell::RefCell<Vec<super::cache::Pending>>,
     pub(super) fifo: std::cell::Cell<super::fifo::FifoProof>,
     pub(super) defer_warm: std::cell::Cell<bool>,
+    pub(super) fresh_work: std::cell::Cell<bool>,
+    pub(super) history: std::cell::RefCell<Option<super::history::Pending>>,
 }
 
 impl Observation {
@@ -63,6 +65,8 @@ impl Observation {
             cache_records: Default::default(),
             fifo: Default::default(),
             defer_warm: Default::default(),
+            fresh_work: Default::default(),
+            history: Default::default(),
         })
     }
 
@@ -76,6 +80,7 @@ impl Observation {
             cache: self.cache_records.into_inner(),
             fifo: self.fifo.into_inner(),
             defer_warm: self.defer_warm.into_inner(),
+            fresh_work: self.fresh_work.into_inner(),
         })
     }
 

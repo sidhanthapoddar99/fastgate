@@ -10,6 +10,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 mod claim;
 mod cleanup;
+mod handoff;
+pub use handoff::ScratchIdentity;
 mod kept;
 mod lock;
 mod place;
@@ -27,10 +29,12 @@ const LOCK: &str = ".lock";
 // The producer prefix puts shared inputs under the same secure cleanup and recovery walk.
 const STAGING: &str = "producer-stage";
 
+#[derive(Debug)]
 pub struct Scratch {
     path: PathBuf,
     _lock: Flock<File>,
     retain: AtomicBool,
+    transferred: bool,
 }
 
 impl Scratch {
@@ -118,6 +122,7 @@ impl Scratch {
             path,
             _lock: lock,
             retain: AtomicBool::new(false),
+            transferred: false,
         })
     }
 
@@ -161,7 +166,9 @@ impl Scratch {
 
 impl Drop for Scratch {
     fn drop(&mut self) {
-        if let Err(e) = clean_owned(&self.path, self.retain.load(Ordering::Relaxed)) {
+        if !self.transferred
+            && let Err(e) = clean_owned(&self.path, self.retain.load(Ordering::Relaxed))
+        {
             eprintln!("fastgate: private scratch could not be cleaned: {e}");
         }
     }

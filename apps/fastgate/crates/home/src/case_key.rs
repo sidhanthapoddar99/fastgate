@@ -41,7 +41,12 @@ impl Home {
 impl CaseKeys {
     /// HMAC-SHA256, with the private full ID as the message.
     pub fn for_case(&self, id: &str) -> String {
-        hex(self.digest(&[], id.as_bytes()))
+        hex(self.case_digest(id))
+    }
+
+    /// The same opaque case identity in its fixed-width storage form.
+    pub fn case_digest(&self, id: &str) -> [u8; 32] {
+        self.digest(&[], id.as_bytes())
     }
 
     /// An opaque results key. The cache digest can contain contributions from secrets.

@@ -1,4 +1,5 @@
 mod cargo_inputs;
+mod cut;
 mod marks;
 
 use super::*;
@@ -106,7 +107,24 @@ impl Fixture {
     }
 
     fn publish(&self, name: &str, save_seal: bool) -> Digest {
-        let shape = &self.shape;
+        self.publish_shape(name, save_seal, &self.shape).key
+    }
+
+    fn publish_shape(&self, name: &str, save_seal: bool, shape: &Shape) -> PassRecord {
+        self.publish_shape_bound(name, save_seal, shape, None)
+    }
+
+    fn publish_local_shape(&self, name: &str, shape: &Shape) -> PassRecord {
+        self.publish_shape_bound(name, true, shape, Some(&self.checkout))
+    }
+
+    fn publish_shape_bound(
+        &self,
+        name: &str,
+        save_seal: bool,
+        shape: &Shape,
+        checkout: Option<&Checkout>,
+    ) -> PassRecord {
         let path = self.checkout.path();
         let pinned = Pinned::pin(path).expect("pinned checkout");
         let labels = shape
@@ -128,19 +146,20 @@ impl Fixture {
                 .expect("fixture answer");
         }
         let coverage = Coverage::new();
-        let pass = record(&self.store, name, shape, &coverage, &mut fold);
-        let digest = pass.key;
+        let pass = record(&self.store, name, shape, &coverage, &mut fold, checkout);
         let sealed = save_seal.then(|| {
             SealedUnit::capture(&pass, shape, &fold, stamps.into_iter().map(Some), &memo)
                 .expect("seal state")
         });
         let mut batch = Records::new();
         let attempt = self.store.begin(&pass.weak).expect("pending begin");
-        batch.pass(pass, shape, &coverage).expect("stage pass");
+        batch
+            .pass(pass.clone(), shape, &coverage)
+            .expect("stage pass");
         self.store.publish(&batch, &[&attempt]).expect("publish");
         attempt.end().expect("record end");
-        write(&self.store, &self.checkout, sealed).expect("seal");
-        digest
+        write(&self.store, &self.checkout, sealed, Default::default()).expect("seal");
+        pass
     }
 
     fn seal_state(&self) -> (u64, i64, i64) {
@@ -221,9 +240,13 @@ fn record(
     shape: &Shape,
     coverage: &Coverage,
     fold: &mut Fold<'_>,
+    checkout: Option<&Checkout>,
 ) -> PassRecord {
     let weak = weak(name);
-    let answers = fold.root(&Facts::new()).expect("fixture answer root");
+    let facts = checkout.map_or_else(Facts::new, |checkout| {
+        crate::checkout_facts(&Facts::new(), checkout).expect("checkout facts")
+    });
+    let answers = fold.root(&facts).expect("fixture answer root");
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .expect("time")
@@ -234,13 +257,16 @@ fn record(
         shape: shape.digest(),
         answers,
         coverage: coverage.digest(),
-        counts: Counts::default(),
+        counts: Counts {
+            passed: 1,
+            ..Counts::default()
+        },
         lane: Lane::operational("fixture").expect("fixture lane"),
         run: name.to_owned(),
         started_ms: now,
         finished_ms: now,
         version: None,
-        producer_checkout: None,
+        producer_checkout: checkout.map(crate::checkout_digest),
     }
 }
 

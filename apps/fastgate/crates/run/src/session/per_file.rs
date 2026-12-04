@@ -289,5 +289,7 @@ fn report(
         parts: Vec::new(),
         observations: batch.observations,
         artifacts: Vec::new(),
+        rust_cases: None,
+        subset: None,
     }
 }
