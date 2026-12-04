@@ -179,7 +179,10 @@ impl Inputs {
         if let Mode::Test(names) = mode
             && !names.is_empty()
         {
-            return runview::named(loaded, names);
+            let picked = runview::named(loaded, names)?;
+            return Ok(super::super::land::presubmit::filter_targets(
+                loaded, picked,
+            ));
         }
         let parity = super::super::land::presubmit::requires_parity(loaded)?;
         let mut names = self
@@ -192,8 +195,8 @@ impl Inputs {
                 "the config declares no default or affected test target",
             ));
         }
-        // A landing keeps its comparison for native checks and the repository hook, but it
-        // must run every automatic test target, even one the changed paths do not reach.
+        // A landing keeps its comparison for native checks and the repository hook.
+        // Test targets start from the full automatic list and apply presubmit policies.
         if let Scope::Changed(changed, inventory) = &self.scope
             && !landing
         {
@@ -206,14 +209,15 @@ impl Inputs {
                 changed.clone(),
                 Some(&inventory.tracked),
             )?;
-            Ok(runview::from_plan(
-                loaded,
-                &made.plan,
-                made.header,
-                made.base,
+            let picked = runview::from_plan(loaded, &made.plan, made.header, made.base);
+            Ok(super::super::land::presubmit::filter_targets(
+                loaded, picked,
             ))
         } else {
-            runview::named(loaded, &names.collect::<Vec<_>>())
+            let picked = runview::named(loaded, &names.collect::<Vec<_>>())?;
+            Ok(super::super::land::presubmit::filter_targets(
+                loaded, picked,
+            ))
         }
     }
 
@@ -262,7 +266,7 @@ impl Inputs {
         let bytes = serde_json::to_vec(&(
             &self.loaded.root,
             &self.loaded.project,
-            super::super::land::presubmit::policy(&self.loaded),
+            super::super::land::presubmit::policies(&self.loaded),
             head,
             index,
             self.base(),

@@ -119,7 +119,7 @@ pub struct Nextest {
     pub embedded: bool,
     pub build: RustBuild,
     pub filter: Option<String>,
-    /// One queued landing's test selection, supplied by the coordinator.
+    /// This invocation's presubmit selection, supplied by the coordinator.
     pub presubmit: Option<RustPresubmit>,
     pub run_ignored: target::RunIgnored,
     pub threads: Option<NonZeroU32>,
@@ -128,8 +128,11 @@ pub struct Nextest {
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct RustPresubmit {
+    pub project_root: PathBuf,
     pub changed: Vec<PathBuf>,
+    pub mode: target::PresubmitMode,
     pub smoke: Vec<String>,
+    pub selected: bool,
 }
 
 /// A plain Cargo test target's settings.
@@ -623,6 +626,39 @@ fn budget_of(
         return None;
     }
     Some(fast_budget)
+}
+
+pub(super) fn check_presubmit(
+    target: &Sourced<TargetDef>,
+    runner: RustRunner,
+    faults: &mut Vec<Diagnostic>,
+) {
+    let def = &target.value;
+    let Some(presubmit) = &def.presubmit else {
+        return;
+    };
+    if def.runner != Runner::Rust
+        || def.rung != target::Rung::Test
+        || runner != RustRunner::FastGate
+        || def.doc.as_ref().is_some_and(|doc| doc.value)
+        || def.selection == target::Selection::OptIn
+    {
+        faults.push(presubmit.diagnostic(
+            &codes::config::BAD_VALUE,
+            "presubmit requires an automatic test target using the bundled Rust runner",
+        ));
+    }
+    let smoke = &presubmit.value.smoke;
+    if smoke.value.is_empty()
+        || !Path::new(&smoke.value)
+            .components()
+            .all(|part| matches!(part, Component::Normal(_)))
+    {
+        faults.push(smoke.diagnostic(
+            &codes::config::BAD_VALUE,
+            "a smoke list must be a file path relative to the project root",
+        ));
+    }
 }
 
 /// An error for each key set on a target whose runner does not read it.

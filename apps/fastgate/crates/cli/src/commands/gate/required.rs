@@ -86,7 +86,11 @@ pub(super) fn verify(
             verify_test(
                 selection,
                 contract,
-                full && (parity || contract.name != "parity"),
+                full && (parity || contract.name != "parity")
+                    && crate::commands::land::presubmit::includes_test(
+                        &selection.inputs.loaded,
+                        &contract.name,
+                    ),
             )?;
         }
     }

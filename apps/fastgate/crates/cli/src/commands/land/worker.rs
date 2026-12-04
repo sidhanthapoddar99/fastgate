@@ -111,7 +111,7 @@ impl Landing<'_> {
     fn gate(&self, base: &str, head: &str, log: &mut Log, result: &mut Outcome) -> Result<bool> {
         let tree = git::tree(&self.draft.slot, head)?;
         let mut cmd = ctl(&self.draft.slot, self.home);
-        let selected = presubmit::configure(&mut cmd, &self.draft.slot, base);
+        let selected = presubmit::configure(&mut cmd, &self.draft.slot, base)?;
         if selected {
             cmd.env("GATE_NATIVE", "1");
             if self.job.request.prepare {

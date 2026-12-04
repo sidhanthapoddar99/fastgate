@@ -75,6 +75,27 @@ Keys every test target can take:
 
 `fastgate check` refuses a key the target's runner does not read (FG6002).
 
+### Presubmit smoke cases
+
+For an automatic target using the bundled Rust runner, declare its checked-in smoke list with `presubmit`.
+
+```toml
+[target.native]
+runner = "rust"
+owns = ["crates/native/**"]
+
+[target.native.presubmit]
+smoke = "tests/native-smoke.cases"
+mode = "smoke-only"
+```
+
+The file path is relative to the checkout root. Write one exact `binary-id case-name` per line, for example `native::integration accepts_a_request`. Use the same ID as `fastgate run --case` and keep the file with the project. During presubmit every listed case must exist exactly once in the test inventory and be runnable.
+
+- `changed-members` runs the smoke list plus the cases of changed Cargo workspace members.
+- `smoke-only` runs the smoke list when the project's path rules reach the target.
+
+The target's `filter` and `run-ignored` settings still apply. Use `run-ignored = "only"` for a target made of ignored database tests. A smoke entry excluded by these settings fails presubmit. Worker presubmit uses the same policy as a landing. Full runs such as `ctl test --all` use the ordinary target selection and require their own results.
+
 ## Selection: from changed paths to targets
 
 fastgate takes every path changed since a base, committed, staged, unstaged and untracked, and picks the targets they reach. `fastgate help selection` is the full rule. In short:

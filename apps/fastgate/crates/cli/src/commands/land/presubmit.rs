@@ -1,10 +1,14 @@
-//! Bind the repository's presubmit selection to the exact landing base and checked-in smoke list.
+//! Bind per-target presubmit selections to the landing or worktree comparison.
+
+mod migration;
+mod smoke;
 
 use super::{fault, io_fault, preflight::git_command};
-use fastgate_config::{Loaded, RunKind, RustPresubmit};
+use fastgate_config::keys::target::{PresubmitDef, PresubmitMode};
+use fastgate_config::{Find, LoadOptions, Loaded, PROJECT_FILE, RunKind, RustPresubmit};
 use fastgate_diag::Result;
 use fastgate_git::Repo;
-use std::collections::BTreeSet;
+use std::collections::BTreeMap;
 use std::io::{self, BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -12,8 +16,6 @@ use std::process::Command;
 const BASE: &str = "FG_LANDING_PRESUBMIT_BASE";
 const ROOT: &str = "FG_LANDING_PRESUBMIT_ROOT";
 const VERIFIED: &str = "fastgate-presubmit-verified ";
-const SMOKE: &str = include_str!("presubmit/smoke.txt");
-const CLI_BINARIES: [&str; 2] = ["fastgate::bin/fastgate", "fastgate::integration"];
 pub(in crate::commands) const WORKER_BASE: &str = "test-presubmit";
 
 pub(in crate::commands) fn worker_arg() -> clap::Arg {
@@ -25,17 +27,70 @@ pub(in crate::commands) fn worker_arg() -> clap::Arg {
         .hide(true)
 }
 
-pub(super) fn configure(cmd: &mut Command, checkout: &Path, base: &str) -> bool {
-    if !checkout
-        .join("apps/fastgate/crates/cli/Cargo.toml")
-        .is_file()
-    {
-        return false;
+pub(super) fn configure(cmd: &mut Command, checkout: &Path, base: &str) -> Result<bool> {
+    let file = checkout.join(PROJECT_FILE);
+    if !file.is_file() {
+        return Ok(false);
+    }
+    let loaded =
+        fastgate_config::load(&LoadOptions::files_only(Find::File(file))).map_err(|faults| {
+            first_fault(faults, "cannot determine the landing's presubmit targets")
+        })?;
+    if !tracked_smoke_lists(&loaded)? {
+        return Ok(false);
     }
     cmd.env(BASE, base)
         .env(ROOT, checkout)
         .env(fastgate_run::builds::SEED_ENV, "0");
-    true
+    Ok(true)
+}
+
+fn first_fault(
+    faults: Vec<fastgate_diag::Diagnostic>,
+    message: &str,
+) -> Box<fastgate_diag::Diagnostic> {
+    faults
+        .into_iter()
+        .next()
+        .map_or_else(|| fault(message), Box::new)
+}
+
+fn specs(loaded: &Loaded) -> Result<Vec<(String, PresubmitDef)>> {
+    let mut specs: Vec<_> = loaded
+        .project
+        .target
+        .iter()
+        .filter_map(|(name, target)| {
+            let spec = target.value.presubmit.as_ref()?;
+            Some((name.clone(), spec.value.clone()))
+        })
+        .collect();
+    if let Some(spec) = migration::fastgate_migration_fallback(loaded)? {
+        specs.push((migration::TARGET.to_owned(), spec));
+    }
+    Ok(specs)
+}
+
+fn tracked_smoke_lists(loaded: &Loaded) -> Result<bool> {
+    let specs = specs(loaded)?;
+    if specs.is_empty() {
+        return Ok(false);
+    }
+    let tracked = Repo::open(&loaded.root)?.tracked()?;
+    for (_, spec) in specs {
+        let list = &spec.smoke;
+        let (file, _) = smoke::read(&loaded.root, list)?;
+        let relative = file.strip_prefix(&loaded.root).ok().and_then(Path::to_str);
+        if !tracked.contains(&list.value)
+            || relative.is_none_or(|path| !tracked.iter().any(|name| name == path))
+        {
+            return Err(fault(format!(
+                "the landing requires a tracked smoke list: {}",
+                list.value
+            )));
+        }
+    }
+    Ok(true)
 }
 
 fn base_for(root: &Path) -> Result<Option<String>> {
@@ -83,7 +138,7 @@ pub(in crate::commands) fn apply_worker(
             "worker presubmit requires a linked worktree and an exact merge base",
         ));
     }
-    if policy(loaded).is_some() {
+    if !policies(loaded).is_empty() {
         return Err(fault(
             "worker presubmit cannot replace a landing's selection",
         ));
@@ -97,22 +152,54 @@ pub(in crate::commands) fn apply_worker(
     configure_run(loaded, paths)
 }
 
-pub(in crate::commands) fn policy(loaded: &Loaded) -> Option<&RustPresubmit> {
-    match &loaded.config.runs.get("fastgate")?.kind {
+fn policy_for<'a>(loaded: &'a Loaded, name: &str) -> Option<&'a RustPresubmit> {
+    match &loaded.config.runs.get(name)?.kind {
         RunKind::Nextest(settings) => settings.presubmit.as_ref(),
         _ => None,
     }
 }
 
-/// Use the project's shared-input rules for parity on a queued landing.
-pub(in crate::commands) fn requires_parity(
+pub(in crate::commands) fn policies(loaded: &Loaded) -> BTreeMap<&str, &RustPresubmit> {
+    loaded
+        .config
+        .runs
+        .keys()
+        .filter_map(|name| Some((name.as_str(), policy_for(loaded, name)?)))
+        .collect()
+}
+
+pub(in crate::commands) fn includes_test(loaded: &Loaded, name: &str) -> bool {
+    policy_for(loaded, name).is_none_or(|policy| policy.selected)
+}
+
+pub(in crate::commands) fn filter_targets(
     loaded: &Loaded,
-) -> std::result::Result<bool, crate::frame::spec::Failure> {
-    let Some(policy) = policy(loaded) else {
-        return Ok(true);
-    };
-    let paths = policy
-        .changed
+    mut picked: crate::runview::Picked,
+) -> crate::runview::Picked {
+    let before = picked.targets.len();
+    let excluded = picked
+        .targets
+        .extract_if(.., |name| !includes_test(loaded, name));
+    picked.left_out.extend(excluded.map(|name| {
+        (
+            name,
+            "the changes do not reach its presubmit smoke cases".to_owned(),
+        )
+    }));
+    if picked.targets.len() < before {
+        picked.header = format!("{} reached presubmit target(s)", picked.targets.len());
+        if picked.targets.is_empty() {
+            picked.selection = Some(fastgate_select::Outcome::AllIgnored);
+        }
+    }
+    picked
+}
+
+fn selection(
+    loaded: &Loaded,
+    changed: &[PathBuf],
+) -> std::result::Result<Option<fastgate_select::Plan>, Vec<fastgate_diag::Diagnostic>> {
+    let paths = changed
         .iter()
         .map(|path| {
             path.strip_prefix(&loaded.root)
@@ -121,16 +208,29 @@ pub(in crate::commands) fn requires_parity(
                 .map(str::to_owned)
         })
         .collect::<Option<Vec<_>>>();
-    let Some(paths) = paths else { return Ok(true) };
-    let plan = fastgate_select::select(
-        &loaded.compiled,
-        &fastgate_select::Changes {
-            paths,
-            outside: Vec::new(),
-        },
-    )
-    .map_err(crate::frame::spec::Failure)?;
-    Ok(plan.reached.contains_key("parity"))
+    paths
+        .map(|paths| {
+            fastgate_select::select(
+                &loaded.compiled,
+                &fastgate_select::Changes {
+                    paths,
+                    outside: Vec::new(),
+                },
+            )
+        })
+        .transpose()
+}
+
+/// Use the project's shared-input rules for parity on a queued landing.
+pub(in crate::commands) fn requires_parity(
+    loaded: &Loaded,
+) -> std::result::Result<bool, crate::frame::spec::Failure> {
+    let policies = policies(loaded);
+    let Some(policy) = policies.values().next() else {
+        return Ok(true);
+    };
+    let plan = selection(loaded, &policy.changed).map_err(crate::frame::spec::Failure)?;
+    Ok(plan.is_none_or(|plan| plan.reached.contains_key("parity")))
 }
 
 pub(in crate::commands) fn gate_base(args: &clap::ArgMatches) -> Result<Option<String>> {
@@ -146,56 +246,37 @@ pub(in crate::commands) fn gate_base(args: &clap::ArgMatches) -> Result<Option<S
 }
 
 fn configure_run(loaded: &mut Loaded, changed: Vec<PathBuf>) -> Result<()> {
-    let root = &loaded.root;
-    let workspace = root.join("apps/fastgate");
-    let exists = loaded
-        .config
-        .model
-        .targets
-        .get("fastgate")
-        .is_some_and(|target| {
-            target.rung == fastgate_select::Rung::Test
-                && target.selection != fastgate_select::SelectionKind::OptIn
-        });
-    let Some(run) = loaded.config.runs.get_mut("fastgate").filter(|_| exists) else {
-        return Err(fault(
-            "presubmit requires the automatic fastgate Rust suite",
-        ));
-    };
-    let settings = settings(run, &workspace)?;
-    settings.presubmit = Some(RustPresubmit {
-        changed,
-        smoke: smoke(SMOKE)?,
-    });
-    Ok(())
-}
-
-fn settings<'a>(
-    run: &'a mut fastgate_config::Run,
-    workspace: &Path,
-) -> Result<&'a mut fastgate_config::Nextest> {
-    let RunKind::Nextest(settings) = &mut run.kind else {
-        return Err(fault("presubmit requires the bundled Rust runner"));
-    };
-    if !run.wrap.is_empty()
-        || !run.env.is_empty()
-        || !run.needs.is_empty()
-        || run.cwd.as_deref() != Some(workspace)
-        || !settings.embedded
-        || settings.filter.is_some()
-        || Path::new(&settings.build.manifest) != workspace.join("Cargo.toml")
-        || !settings.build.packages.is_empty()
-        || !settings.build.features.is_empty()
-        || settings.build.profile.is_some()
-        || settings.build.target_dir.is_some()
-        || !settings.build.targets.is_default()
-        || settings.run_ignored != Default::default()
-    {
-        return Err(fault(
-            "presubmit requires the unfiltered native fastgate workspace",
-        ));
+    let specs = specs(loaded)?;
+    if specs.is_empty() {
+        return Err(fault("presubmit requires a configured native test target"));
     }
-    Ok(settings)
+    let plan = selection(loaded, &changed)
+        .map_err(|faults| first_fault(faults, "cannot select presubmit targets"))?;
+    let root = &loaded.root;
+    for (name, spec) in specs {
+        let Some(RunKind::Nextest(settings)) =
+            loaded.config.runs.get_mut(&name).map(|run| &mut run.kind)
+        else {
+            return Err(fault(format!(
+                "presubmit requires the bundled Rust runner for `{name}`"
+            )));
+        };
+        let (file, cases) = smoke::read(root, &spec.smoke)?;
+        loaded
+            .consulted_files
+            .insert(file, fastgate_config::ConfigFile::Required);
+        settings.presubmit = Some(RustPresubmit {
+            project_root: root.clone(),
+            changed: changed.clone(),
+            mode: spec.mode,
+            smoke: cases,
+            selected: spec.mode == PresubmitMode::ChangedMembers
+                || plan
+                    .as_ref()
+                    .is_none_or(|plan| plan.reached.contains_key(&name)),
+        });
+    }
+    Ok(())
 }
 
 fn changed_paths(root: &Path, base: &str) -> Result<Vec<PathBuf>> {
@@ -228,33 +309,6 @@ fn changed_paths(root: &Path, base: &str) -> Result<Vec<PathBuf>> {
         .filter(|path| !path.is_empty())
         .map(|path| root.join(std::ffi::OsStr::from_bytes(path)))
         .collect())
-}
-
-fn smoke(text: &str) -> Result<Vec<String>> {
-    let mut rows = BTreeSet::new();
-    let mut binaries = BTreeSet::new();
-    for line in text.lines() {
-        let Some((binary, case)) = line.split_once(' ') else {
-            return Err(fault(
-                "the CLI smoke list must name a binary and one case per line",
-            ));
-        };
-        if !CLI_BINARIES.contains(&binary)
-            || case.is_empty()
-            || case.trim() != case
-            || case.chars().any(char::is_control)
-            || !rows.insert(line.to_owned())
-        {
-            return Err(fault(format!(
-                "invalid or repeated CLI smoke case `{line}`"
-            )));
-        }
-        binaries.insert(binary);
-    }
-    if binaries.len() != CLI_BINARIES.len() {
-        return Err(fault("the CLI smoke list must name both CLI binaries"));
-    }
-    Ok(rows.into_iter().collect())
 }
 
 pub(in crate::commands) fn attest(base: &str, root: &Path) -> Result<()> {

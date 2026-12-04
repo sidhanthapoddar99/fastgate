@@ -1,13 +1,24 @@
-//! Select a changed workspace member's cases and the required CLI smoke cases from the same list.
+//! Select a changed workspace member's cases and the required smoke cases from the same list.
 
 use crate::CaseId;
 use crate::nextest::args::regex_escape;
-use fastgate_config::RustPresubmit;
+use fastgate_config::{RustPresubmit, keys::target::PresubmitMode};
 use nextest_runner::{PackageGraph, list::TestList};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 pub(super) fn expression(graph: &PackageGraph, policy: &RustPresubmit) -> Result<String, String> {
+    if !policy.selected {
+        return Err("the changes do not reach this presubmit target".into());
+    }
+    let mut terms = smoke_terms(&policy.smoke)?;
+    if policy.mode == PresubmitMode::ChangedMembers {
+        terms.extend(changed_member_terms(graph, policy));
+    }
+    Ok(terms.join(" | "))
+}
+
+fn changed_member_terms(graph: &PackageGraph, policy: &RustPresubmit) -> Vec<String> {
     let workspace = graph.workspace();
     let members = workspace
         .iter()
@@ -16,21 +27,27 @@ pub(super) fn expression(graph: &PackageGraph, policy: &RustPresubmit) -> Result
             Some((path, package.name()))
         })
         .collect::<Vec<_>>();
-    let packages = selected_members(workspace.root().as_std_path(), &policy.changed, &members);
-    let mut terms = packages
-        .into_iter()
-        .map(|name| predicate("package", name))
-        .collect::<Vec<_>>();
-    terms.extend(smoke_terms(&policy.smoke)?);
-    Ok(terms.join(" | "))
+    selected_members(
+        workspace.root().as_std_path(),
+        &policy.project_root,
+        &policy.changed,
+        &members,
+    )
+    .into_iter()
+    .map(|name| predicate("package", name))
+    .collect()
 }
 
 fn selected_members<'a>(
     workspace: &Path,
+    project: &Path,
     changed: &[std::path::PathBuf],
     members: &[(&Path, &'a str)],
 ) -> BTreeSet<&'a str> {
-    if changed.iter().any(|path| shared_input(workspace, path)) {
+    if changed
+        .iter()
+        .any(|path| shared_input(workspace, project, path))
+    {
         return members.iter().map(|(_, package)| *package).collect();
     }
     changed
@@ -39,22 +56,17 @@ fn selected_members<'a>(
         .collect()
 }
 
-fn shared_input(workspace: &Path, path: &Path) -> bool {
-    if let Ok(relative) = path.strip_prefix(workspace) {
-        return ["Cargo.toml", "Cargo.lock", "rust-toolchain.toml"]
+fn shared_input(workspace: &Path, project: &Path, path: &Path) -> bool {
+    path.strip_prefix(workspace).is_ok_and(|relative| {
+        ["Cargo.toml", "Cargo.lock", "rust-toolchain.toml"]
             .iter()
             .any(|name| relative == Path::new(name))
-            || relative.starts_with(".cargo");
-    }
-    workspace
-        .ancestors()
-        .nth(2)
-        .and_then(|root| path.strip_prefix(root).ok())
-        .is_some_and(|relative| {
-            relative.starts_with(".cargo")
-                || relative.starts_with("vendor")
-                || relative == Path::new("rust-toolchain.toml")
-        })
+            || relative.starts_with(".cargo")
+    }) || path.strip_prefix(project).is_ok_and(|relative| {
+        relative.starts_with(".cargo")
+            || relative.starts_with("vendor")
+            || relative == Path::new("rust-toolchain.toml")
+    })
 }
 
 fn owning_member<'a>(path: &Path, members: &[(&Path, &'a str)]) -> Option<&'a str> {
@@ -91,9 +103,7 @@ pub(super) fn verify(cases: &TestList<'_>, policy: Option<&RustPresubmit>) -> Re
     let Some(policy) = policy else { return Ok(()) };
     let live = cases
         .iter_tests()
-        .filter(|instance| {
-            instance.test_info.filter_match.is_match() && !instance.test_info.ignored
-        })
+        .filter(|instance| instance.test_info.filter_match.is_match())
         .map(|instance| super::super::results::case_id(instance.id()));
     require_smoke(live, &policy.smoke)
 }
@@ -111,13 +121,13 @@ fn require_smoke(
             && std::mem::replace(seen, true)
         {
             return Err(format!(
-                "the CLI smoke case `{id}` appears twice in the live inventory"
+                "the smoke case `{id}` appears twice in the live inventory"
             ));
         }
     }
     if let Some((id, _)) = expected.into_iter().find(|(_, seen)| !seen) {
         return Err(format!(
-            "the CLI smoke case `{id}` is missing or ignored in the live inventory"
+            "the smoke case `{id}` is missing or not runnable in the live inventory"
         ));
     }
     Ok(())
@@ -163,17 +173,17 @@ mod tests {
         ];
         let direct = [root.join("crates/a/src/lib.rs")];
         assert_eq!(
-            selected_members(root, &direct, &members),
+            selected_members(root, Path::new("/repo"), &direct, &members),
             BTreeSet::from(["a"])
         );
         let shared = [root.join("Cargo.lock")];
         assert_eq!(
-            selected_members(root, &shared, &members),
+            selected_members(root, Path::new("/repo"), &shared, &members),
             BTreeSet::from(["a", "b"])
         );
         let toolchain = [Path::new("/repo/rust-toolchain.toml").to_path_buf()];
         assert_eq!(
-            selected_members(root, &toolchain, &members),
+            selected_members(root, Path::new("/repo"), &toolchain, &members),
             BTreeSet::from(["a", "b"])
         );
     }
