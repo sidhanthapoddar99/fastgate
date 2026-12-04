@@ -1,9 +1,9 @@
 //! Carry the verdict of an exact Clippy invocation between two rows of one gate run.
 
 use super::super::{pick::Pick, probe::Observation, worker::SharedCheck};
-use fastgate_config::Loaded;
-use fastgate_git::Repo;
 use fastgate_lint::{Scope, Status, Tool, UnitResult, inputs::receipt::FileReceipt};
+use fastgate_workspace::config::Loaded;
+use fastgate_workspace::git::Repo;
 use std::collections::BTreeMap;
 
 pub(in crate::commands) struct SharedClippy<'a> {

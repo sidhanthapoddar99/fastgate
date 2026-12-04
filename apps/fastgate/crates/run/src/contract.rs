@@ -4,7 +4,7 @@
 
 use crate::case::{CaseId, CaseResult};
 use crate::process::Launcher;
-use fastgate_config::Run;
+use fastgate_workspace::config::Run;
 use serde::Serialize;
 use std::path::Path;
 use std::time::Duration;
@@ -103,7 +103,7 @@ fn case_cap(budget: Option<Duration>, timeout: Duration) -> Duration {
 #[test]
 fn the_hard_case_cap_is_three_budgets_within_the_target_timeout() {
     let budget = Some(Duration::from_secs(1));
-    let timeout = fastgate_config::DEFAULT_TIMEOUT;
+    let timeout = fastgate_workspace::config::DEFAULT_TIMEOUT;
     assert_eq!(timeout, Duration::from_secs(3600));
     assert_eq!(case_cap(budget, timeout), Duration::from_secs(3));
     assert_eq!(

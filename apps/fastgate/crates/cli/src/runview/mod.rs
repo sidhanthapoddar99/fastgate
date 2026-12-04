@@ -20,12 +20,12 @@ pub mod verdict;
 use crate::frame::spec::Failure;
 use crate::selection::Times;
 use clap::ArgMatches;
-use fastgate_config::Loaded;
 use fastgate_diag::{Diagnostic, Severity, codes::run as code};
-use fastgate_home::{Home, ProjectId, Reader};
 use fastgate_run::machine::Seen;
 use fastgate_run::session::Report;
-use fastgate_select::{Plan, SelectionKind};
+use fastgate_store::{Home, ProjectId, Reader};
+use fastgate_workspace::config::Loaded;
+use fastgate_workspace::select::{Plan, SelectionKind};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
@@ -34,10 +34,10 @@ pub struct Picked {
     pub targets: Vec<String>,
     pub header: String,
     pub left_out: Vec<(String, String)>,
-    pub selection: Option<fastgate_select::Outcome>,
+    pub selection: Option<fastgate_workspace::select::Outcome>,
     pub base: Option<String>,
-    pub reasons: BTreeMap<String, Vec<fastgate_select::Reason>>,
-    pub(crate) rust_scopes: BTreeMap<String, fastgate_config::RustScope>,
+    pub reasons: BTreeMap<String, Vec<fastgate_workspace::select::Reason>>,
+    pub(crate) rust_scopes: BTreeMap<String, fastgate_workspace::config::RustScope>,
 }
 
 /// Every automatic test target in a whole test rung.
@@ -48,7 +48,7 @@ pub(crate) fn automatic_tests(loaded: &Loaded) -> impl Iterator<Item = &String> 
         .targets
         .iter()
         .filter_map(|(name, target)| {
-            (target.rung == fastgate_select::Rung::Test
+            (target.rung == fastgate_workspace::select::Rung::Test
                 && target.selection != SelectionKind::OptIn
                 && loaded.config.runs.contains_key(name))
             .then_some(name)
@@ -147,7 +147,7 @@ pub(crate) fn canonical_worktree(root: &Path) -> fastgate_diag::Result<PathBuf> 
 /// of a repository shares one history.
 pub fn project_id(loaded: &Loaded) -> Result<ProjectId, Failure> {
     project_id_with(loaded, || {
-        let repo = fastgate_git::Repo::open(&loaded.root)?;
+        let repo = fastgate_workspace::git::Repo::open(&loaded.root)?;
         Ok(repo.common_dir()?)
     })
 }
@@ -165,8 +165,8 @@ pub(crate) fn project_id_with(
 /// The project's ID and its history open for reading, without creating a home: `None` when there
 /// is no history yet.
 pub fn history(loaded: &Loaded) -> Result<(ProjectId, Option<Reader>), Failure> {
-    let located = fastgate_home::locate()?;
-    let reader = fastgate_timings::open_reader_at(&located.path)?;
+    let located = fastgate_store::locate()?;
+    let reader = fastgate_store::timings::open_reader_at(&located.path)?;
     Ok((project_id(loaded)?, reader))
 }
 
@@ -182,7 +182,8 @@ pub fn last_times<'a>(
             return Ok(());
         };
         for name in names {
-            if let Some(s) = fastgate_timings::target_stats(&reader, project.as_str(), name)? {
+            if let Some(s) = fastgate_store::timings::target_stats(&reader, project.as_str(), name)?
+            {
                 times.insert(name.to_owned(), s);
             }
         }
@@ -206,13 +207,14 @@ pub fn last_times<'a>(
 /// What the store expects of each target: its median time and its newest full run's case count.
 /// History is a help, never a need: what cannot be read is unknown.
 pub fn expected(home: &Home, project: &ProjectId, targets: &[String]) -> Vec<model::Planned> {
-    let reader = fastgate_timings::open_reader(home).ok().flatten();
+    let reader = fastgate_store::timings::open_reader(home).ok().flatten();
     targets
         .iter()
         .map(|name| {
             let read = |reader: &Reader| {
-                let stats = fastgate_timings::target_stats(reader, project.as_str(), name);
-                let cases = fastgate_timings::last_case_count(reader, project.as_str(), name);
+                let stats = fastgate_store::timings::target_stats(reader, project.as_str(), name);
+                let cases =
+                    fastgate_store::timings::last_case_count(reader, project.as_str(), name);
                 (stats.ok().flatten(), cases.ok().flatten())
             };
             let (stats, cases) = reader.as_ref().map(read).unwrap_or_default();
@@ -243,7 +245,7 @@ pub fn log_place(
     }
     Some((|| {
         let (runs, _) = home
-            .project_dir(fastgate_home::Area::Runs, project)
+            .project_dir(fastgate_store::Area::Runs, project)
             .map_err(|d| d.cause)?;
         let default = runs.join("logs");
         let mut index = None;
@@ -269,7 +271,7 @@ pub(crate) fn from_changed(loaded: &Loaded, made: crate::commands::plan::Made) -
     picked.rust_scopes.retain(|leaf, _| {
         let contains = |target: &String| {
             let run = &loaded.config.runs[target];
-            matches!(&run.kind, fastgate_config::RunKind::Parts(parts) if parts.contains(leaf))
+            matches!(&run.kind, fastgate_workspace::config::RunKind::Parts(parts) if parts.contains(leaf))
         };
         let runs = picked.targets.iter().filter(|target| contains(target));
         (picked.targets.contains(leaf) || runs.clone().next().is_some())
@@ -298,11 +300,11 @@ pub fn choose(loaded: &Loaded, changed: Option<&str>) -> Result<Picked, Failure>
             loaded,
             compiled,
             reference,
-            fastgate_select::Rung::Test,
+            fastgate_workspace::select::Rung::Test,
         )?;
         return Ok(from_changed(loaded, made));
     }
-    let plan = fastgate_select::full(compiled)?;
+    let plan = fastgate_workspace::select::full(compiled)?;
     Ok(from_plan(
         loaded,
         &plan,
@@ -323,8 +325,8 @@ pub fn nothing_to_run(picked: &Picked) -> Option<EmptyPlan> {
         return None;
     }
     Some(match picked.selection {
-        Some(fastgate_select::Outcome::AllIgnored) => EmptyPlan::IgnoredChanges,
-        Some(fastgate_select::Outcome::NothingChanged) => EmptyPlan::NothingChanged,
+        Some(fastgate_workspace::select::Outcome::AllIgnored) => EmptyPlan::IgnoredChanges,
+        Some(fastgate_workspace::select::Outcome::NothingChanged) => EmptyPlan::NothingChanged,
         _ => EmptyPlan::NoTargets,
     })
 }
@@ -370,7 +372,7 @@ mod tests {
 
     #[test]
     fn a_plan_with_no_target_never_passes_unless_every_path_was_ignored() {
-        use fastgate_select::Outcome;
+        use fastgate_workspace::select::Outcome;
         let picked = |targets: Vec<String>, selection| Picked {
             targets,
             header: "h".into(),

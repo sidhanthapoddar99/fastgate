@@ -123,7 +123,7 @@ impl RunFile {
 
     pub fn write(&self, path: &Path) -> fastgate_diag::Result<()> {
         let json = serde_json::to_vec_pretty(self).expect("a run file serialises");
-        let _ = fastgate_home::atomic::write(path, &json)?;
+        let _ = fastgate_store::atomic::write(path, &json)?;
         Ok(())
     }
 

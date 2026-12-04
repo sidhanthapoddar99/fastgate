@@ -2,9 +2,9 @@
 
 use super::{Report, Row};
 use crate::commands::gate::TARGET;
-use fastgate_config::Loaded;
-use fastgate_home::{Home, ProjectId};
 use fastgate_status::insights::{self, GateSample, NativeUnit, Observation, UnitKind};
+use fastgate_store::{Home, ProjectId};
+use fastgate_workspace::config::Loaded;
 use serde_json::Value;
 
 impl Report {

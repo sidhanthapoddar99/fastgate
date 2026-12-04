@@ -130,18 +130,9 @@ fetches all of it, and `git fetch --deepen=<n>` fetches n more commits behind ea
 pub const NEEDS_A_WORKTREE: Code = Code {
     id: "FG3013",
     exit: ExitClass::Usage,
-    title: "the `--git` branch or commit has no files for this selection",
-    explain: "This selection needs files in a worktree. Name an existing worktree with `--git` \
+    title: "the `--git` branch or commit has no checked-out files",
+    explain: "A gate needs files in a worktree. Name an existing worktree with `--git` \
 or run the gate from inside it. The default `--changed` selection compares that worktree with HEAD.",
-    next: Some("git worktree list"),
-};
-
-pub const NO_STORED_ANSWER: Code = Code {
-    id: "FG3014",
-    exit: ExitClass::CouldNotRun,
-    title: "the `--git` branch or commit has no stored answer",
-    explain: "A fresh gate needs the files of a worktree. Give the path of a worktree that has \
-the branch or commit checked out. The gate uses the files there, including uncommitted changes.",
     next: Some("git worktree list"),
 };
 
@@ -159,5 +150,4 @@ pub const ALL: &[&Code] = &[
     &FOREIGN_WORKTREE,
     &SHALLOW_HISTORY,
     &NEEDS_A_WORKTREE,
-    &NO_STORED_ANSWER,
 ];

@@ -8,9 +8,9 @@ use crate::case::{CaseId, CaseResult, Reported, output::Output};
 use crate::contract::{Filter, RunCtx};
 use crate::folder::Folder;
 use crate::process::Captured;
-use fastgate_config::project::RunIgnored;
 use fastgate_diag::Diagnostic;
-use fastgate_process::process::capture::MAX_OUTPUT;
+use fastgate_exec::process::capture::MAX_OUTPUT;
+use fastgate_workspace::config::project::RunIgnored;
 use std::collections::BTreeSet;
 use std::time::{Duration, Instant};
 
@@ -318,6 +318,9 @@ fn measured(
 }
 
 fn witness(name: &str, record: &[u8], exit: Option<i32>) -> Result<Reported, &'static str> {
+    if record.is_empty() {
+        return Err("libtest did not write the --logfile verdict witness");
+    }
     let text = std::str::from_utf8(record).map_err(|_| "libtest's outcome was not UTF-8")?;
     if !text.ends_with('\n') {
         return Err("libtest did not complete an outcome record");

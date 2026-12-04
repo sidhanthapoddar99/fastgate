@@ -453,7 +453,7 @@ fn connect_for_cleanup(
 pub(crate) fn cleanup_all(
     rf: &RunFile,
     available: &[usize],
-    store: &fastgate_queue::Store,
+    borrowers: crate::Borrowers<'_>,
 ) -> (Vec<String>, Vec<Diagnostic>) {
     let paths = match crate::lease::list(&rf.cases_dir) {
         Ok(p) => p,
@@ -465,7 +465,7 @@ pub(crate) fn cleanup_all(
         match Lease::read(&path).and_then(|mut lease| {
             if lease.hook_in_flight {
                 let retired = rf.worker_scope.as_ref().is_some_and(|scope| {
-                    matches!(store.tree(scope), Ok(fastgate_queue::TreeState::Exited))
+                    borrowers.proof(scope) == fastgate_queue::TreeState::Exited
                 });
                 if !retired {
                     return Err(hook_may_be_borrowing());

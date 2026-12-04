@@ -6,7 +6,7 @@ use crate::bounded_io::{self, MonotonicDeadline};
 use crate::model::Registration;
 use crate::scope::SliceMemory;
 use crate::store::Store;
-use fastgate_home::flock::FileLock;
+use fastgate_store::flock::FileLock;
 use serde::{Deserialize, Serialize};
 use std::io::Write;
 use std::os::unix::process::ExitStatusExt;
@@ -431,7 +431,7 @@ fn parse_started(rest: &str) -> Option<(Start, Option<String>)> {
     let pid = fields.next()?.parse().ok()?;
     let birth = fields.next()?.parse().ok()?;
     let invocation = match fields.next() {
-        Some(id) if fastgate_process::client::valid_invocation(id) => Some(id.to_owned()),
+        Some(id) if fastgate_exec::client::valid_invocation(id) => Some(id.to_owned()),
         Some(_) => return None,
         None => None,
     };

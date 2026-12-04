@@ -712,7 +712,7 @@ mod tests {
         let store = Store::at(&dir.path().join("queue")).unwrap();
         let (run, claim) = incomplete_submission(&store, 255);
         let file = std::fs::File::create(store.root().join("pruned")).unwrap();
-        let _cleaner = fastgate_home::flock::FileLock::exclusive(file).unwrap();
+        let _cleaner = fastgate_store::flock::FileLock::exclusive(file).unwrap();
         let limits = crate::Limits::from_config(&Default::default()).unwrap();
         let queue = crate::Queue::new(store.clone(), limits);
 

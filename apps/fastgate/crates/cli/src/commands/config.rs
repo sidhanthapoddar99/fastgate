@@ -6,10 +6,10 @@ mod cache;
 use super::load_args::{CONFIG_VARS, load_args, load_options};
 use crate::frame::spec::{Ctx, Doc, Example, Failure, Group, Outcome, Spec};
 use clap::{Arg, ArgAction, ArgMatches, Command};
-use fastgate_config::explain::{Explanation, explain};
-use fastgate_config::show::{Row, effective, set_values};
-use fastgate_config::{LayerKind, load};
 use fastgate_diag::{Diagnostic, codes};
+use fastgate_workspace::config::explain::{Explanation, explain};
+use fastgate_workspace::config::show::{Row, effective, set_values};
+use fastgate_workspace::config::{LayerKind, load};
 use serde::Serialize;
 use serde_json::Value;
 
@@ -196,11 +196,11 @@ fn run(_ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
 
 fn schema(m: &ArgMatches) -> Outcome {
     let schema = if m.get_flag("global") {
-        fastgate_config::schema::global()
+        fastgate_workspace::config::schema::global()
     } else if m.get_flag("fragment") {
-        fastgate_config::schema::fragment()
+        fastgate_workspace::config::schema::fragment()
     } else {
-        fastgate_config::schema::project()
+        fastgate_workspace::config::schema::project()
     };
     Outcome::new()
         .text(format!("{}\n", pretty(&schema)))
@@ -287,7 +287,7 @@ fn explain_key(m: &ArgMatches) -> Result<Outcome, Failure> {
                 .find(|row| row.key == key)
                 .map(|row| row.source)
         }
-        Err(faults) if matches!(&options.find, fastgate_config::Find::File(_)) => {
+        Err(faults) if matches!(&options.find, fastgate_workspace::config::Find::File(_)) => {
             return Err(Failure(faults));
         }
         // The schema remains available when there is no valid project to describe.

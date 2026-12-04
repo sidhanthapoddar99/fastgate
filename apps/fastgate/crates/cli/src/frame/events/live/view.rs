@@ -3,7 +3,6 @@
 //! agent cannot read in `--json`, and the texts are the agent mode's own words.
 
 use super::super::agent::{self, busy_text, cases, headline, place, targets};
-use super::super::observe::reused;
 use crate::runview::failures::{self, Failure};
 use crate::runview::model::human::{count, duration, millis};
 use crate::runview::model::{QueueSnapshot, Snapshot, State, TargetSnapshot};
@@ -162,7 +161,7 @@ pub fn summary(doc: &Value, log: Option<&str>) -> Summary {
         .as_array()
         .into_iter()
         .flatten()
-        .map(|t| target(doc, t, &fails))
+        .map(|t| target(t, &fails))
         .collect();
     for name in doc["stopped"]["untouched_targets"]
         .as_array()
@@ -197,23 +196,14 @@ fn not_run(name: &str, why: &str) -> Ended {
     }
 }
 
-fn target(doc: &Value, t: &Value, fails: &[Failure]) -> Ended {
+fn target(t: &Value, fails: &[Failure]) -> Ended {
     let name = t["name"].as_str().unwrap_or_default();
     let mark = match t["status"].as_str() {
-        Some("passed") if reused(doc, t) => Mark::Cached,
         Some("passed") => Mark::Passed,
         Some("failed") => Mark::Failed,
         Some("no_tests") => return not_run(name, "no tests"),
         _ => return not_run(name, "not run"),
     };
-    if mark == Mark::Cached {
-        return Ended {
-            mark,
-            name: name.to_owned(),
-            details: vec![Fact::dim("cached")],
-            failure: None,
-        };
-    }
     let mut details: Vec<Fact> = case_fact(&t["cases"]).into_iter().collect();
     if let Some(wall) = t["wall_ms"].as_f64().filter(|ms| *ms > 0.0) {
         details.push(Fact::dim(duration(Duration::from_millis(wall as u64))));
@@ -247,7 +237,7 @@ fn case_fact(tally: &Value) -> Option<Fact> {
     })
 }
 
-/// `Passed 14 targets in 1m42s · 1,203 cases · 9 cached · width 1.4 of 32 · waiting 35%`.
+/// `Passed 14 targets in 1m42s · 1,203 cases · width 1.4 of 32 · waiting 35%`.
 fn verdict(doc: &Value) -> Said {
     let v = &doc["verdict"];
     let n = |key: &str| v["targets"][key].as_u64().unwrap_or(0) as usize;
@@ -287,15 +277,13 @@ fn verdict(doc: &Value) -> Said {
     }
 }
 
-/// The verdict's counts: the cases, what was cached and not run, and how busy the run kept the
+/// The verdict's counts: the cases, what did not run, and how busy the run kept the
 /// CPU.
 fn counted(doc: &Value, details: &mut Vec<Fact>) {
     let n = |key: &str| doc["verdict"]["targets"][key].as_u64().unwrap_or(0) as usize;
     details.extend(case_fact(&doc["cases"]).filter(|_| n("selected") > 0));
-    for (key, word) in [("cached", "cached"), ("not_run", "not run")] {
-        if n(key) > 0 {
-            details.push(Fact::dim(format!("{} {word}", count(n(key)))));
-        }
+    if n("not_run") > 0 {
+        details.push(Fact::dim(format!("{} not run", count(n("not_run")))));
     }
     if doc["targets"].as_array().is_some_and(|t| !t.is_empty()) {
         details.push(Fact::dim(busy_text(doc, doc["width"].as_u64())));

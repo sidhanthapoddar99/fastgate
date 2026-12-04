@@ -10,7 +10,7 @@ fn an_unrelated_broken_output_does_not_block_the_next_gate_target() {
     let external = tempfile::tempdir().unwrap();
     let output = external.path().join("first-target");
     configure(&sample, &output, None);
-    let report = gate(&sample, &["--all", "--no-cache"], 0);
+    let report = gate(&sample, &["--all"], 0);
     let targets = &report["rungs"][2]["details"]["targets"];
     assert_eq!(targets[0]["name"], "first", "{report}");
     assert_eq!(targets[1]["name"], "second", "{report}");
@@ -28,7 +28,7 @@ fn an_unrelated_broken_output_does_not_block_a_sibling_part() {
     let external = tempfile::tempdir().unwrap();
     let output = external.path().join("first-part");
     configure(&sample, &output, Some("combined"));
-    let report = gate(&sample, &["--all", "--rerun"], 0);
+    let report = gate(&sample, &["--all"], 0);
     let target = &report["rungs"][2]["details"]["targets"][0];
     assert_eq!(target["name"], "combined", "{report}");
     let parts = &target["parts"];

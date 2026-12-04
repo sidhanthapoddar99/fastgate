@@ -2,8 +2,8 @@
 
 use super::{Unkeyable, inventory, refusal, settings};
 use crate::input::{InputKind, InputStamp, recheck_input};
-use fastgate_process::{forbidden, probe};
-use fastgate_select::{Changes, Compiled};
+use fastgate_exec::{forbidden, probe};
+use fastgate_workspace::select::{Changes, Compiled};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};

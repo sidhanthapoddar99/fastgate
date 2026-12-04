@@ -18,7 +18,7 @@ changed source that still exists. The rung exits 3 and names any uncovered file.
 
 ## Languages and tools
 
-- Rust targets use fastgate's runner by default and can also use `cargo test`.
+- Rust targets build with Cargo and run cases through fastgate's built-in runner.
 - A command target runs the project's test command and checks its exit code or JUnit report. Go and C/C++ use this route.
 - `fastgate lint` runs Oxlint and Ruff for lint and Oxfmt for format checks. `fastgate typecheck` runs tsc, mypy and ty. Python projects opt in to ty with `runner = "ty"` and an exact `version` (for example, `"1.0.0"`). Use `root` and `paths` for the Python sources, `reads` or `follows` for Git selection, and `ty.toml` or `[tool.ty]` in `pyproject.toml` for native options.
 - This repository's `ctl gate lint` runs rustfmt and Clippy. Its typecheck rung runs `cargo check`.
@@ -73,6 +73,12 @@ the group. The runner applies the case timeout and records the result after clea
 first, followed by cases with the longest recorded p95 passing times. Configure `case-wrap = ["fastgate", "wrap-db"]`
 on a Rust target to run its native cases inside a database session.
 
+For a completed native Rust case, fastgate reads a verdict from libtest's
+deprecated `--logfile` flag. This file carries the case outcome separately
+from subprocess output. A harness that rejects the flag or exits without a
+verdict leaves the case could-not-run. The flag can be replaced when libtest
+offers a separate stable verdict channel.
+
 Changed selections use Cargo metadata. A leaf edit can build one package, an
 integration-test edit can build one named harness, and a shared crate edit can
 build its dependent packages. Changes to manifests or an uncertain mapping keep
@@ -82,8 +88,6 @@ doctest package. Use a single-token `--filter` for a doctest name fragment.
 For compile-only WASM work, use a command target that passes
 `--target wasm32-unknown-unknown` to Cargo. Cargo writes that build below its
 target triple, so the native profile retains its own artifacts.
-
-Set `[defaults] rust-runner = "cargo-test"` for Cargo's separate test harness mode.
 
 Native Rust test runs using Cargo 1.100's host debug layout can seed missing dependency units from an idle Git worktree with the same Cargo lockfile and compiler. Cargo still checks each unit's profile, features and other build inputs. Run with `--why` to see the donor and file counts, or set `FASTGATE_SEED_BUILDS=0` to disable seeding.
 
@@ -124,7 +128,7 @@ threads = 3
 The queue supplies `FASTGATE_LEASE_THREADS` from the verified lease. Set
 `threads` to limit the value this command sees even when a serial or nested
 run shares a wider lease. The queue supplies the same width to
-`CARGO_BUILD_JOBS`, `NEXTEST_TEST_THREADS`, `RUST_TEST_THREADS`,
+`CARGO_BUILD_JOBS`, `RUST_TEST_THREADS`,
 `CMAKE_BUILD_PARALLEL_LEVEL` and `CTEST_PARALLEL_LEVEL` unless the target
 sets a value explicitly. Targets and prepare steps reserve environment names
 beginning with `FASTGATE_LEASE` for the queue. A nested run refuses a command

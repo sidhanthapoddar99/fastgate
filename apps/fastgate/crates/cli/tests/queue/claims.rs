@@ -29,9 +29,10 @@ fn claim_helper() {
         locks: Default::default(),
         alone: false,
     };
-    let repo = fastgate_git::Repo::open(&std::env::current_dir().expect("working directory"))
-        .expect("the enclosing checkout");
-    let project = fastgate_home::ProjectId::from_git_common_dir(
+    let repo =
+        fastgate_workspace::git::Repo::open(&std::env::current_dir().expect("working directory"))
+            .expect("the enclosing checkout");
+    let project = fastgate_store::ProjectId::from_git_common_dir(
         &repo.common_dir().expect("the repository's common folder"),
     );
     let request = Request {
@@ -280,8 +281,6 @@ fn an_inherited_run_checks_a_cargo_destination_missing_from_its_parent() {
         root.join("fastgate.toml"),
         format!(
             r#"
-[defaults]
-rust-runner = "cargo-test"
 [target.rust-fixture]
 runner = "rust"
 manifest = "Cargo.toml"
@@ -353,8 +352,6 @@ fn a_native_build_checks_cargos_forced_tmpdir_before_starting_cargo() {
         root.join("fastgate.toml"),
         format!(
             r#"
-[defaults]
-rust-runner = "cargo-test"
 [target.rust-fixture]
 runner = "rust"
 manifest = "Cargo.toml"

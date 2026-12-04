@@ -5,6 +5,7 @@
 //! so a code means the same thing everywhere and can be looked up.
 
 pub mod codes;
+pub mod findings;
 pub mod render;
 
 /// The result every crate returns. A diagnostic is large and errors are the cold path, so it travels

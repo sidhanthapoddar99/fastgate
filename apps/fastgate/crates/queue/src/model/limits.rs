@@ -2,9 +2,9 @@
 
 use super::record::Kept;
 use crate::machine::Machine;
-use fastgate_config::amount::{self, Amount, Unit};
-use fastgate_config::global::Reserve;
 use fastgate_diag::{Diagnostic, codes::queue as code};
+use fastgate_workspace::config::amount::{self, Amount, Unit};
+use fastgate_workspace::config::global::Reserve;
 use serde::{Deserialize, Serialize};
 use std::time::Duration;
 
@@ -36,7 +36,7 @@ impl Limits {
             memory_floor: parse(&r.memory_floor.value, Unit::Memory, "reserve.memory-floor")?,
             disk_floor: parse(&r.disk_floor.value, Unit::Memory, "reserve.disk-floor")?,
             sweep_all_incremental: r.sweep_all_incremental.value,
-            starve_after: fastgate_config::build::duration::parse(starve)
+            starve_after: fastgate_workspace::config::build::duration::parse(starve)
                 .map_err(|why| bad("reserve.starve-after", starve, &why))?,
         })
     }
@@ -107,9 +107,6 @@ fn bad(key: &str, text: &str, why: &str) -> Box<Diagnostic> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WaitingPolicy {
     pub kept: Kept,
-    /// Kept as zero in v4 tickets so older readers can still read the waiting policy.
-    #[serde(default, rename = "edit_lane", skip_deserializing)]
-    pub(crate) legacy_edit_lane: u8,
     pub starve_after_ms: u64,
 }
 
@@ -178,6 +175,21 @@ mod tests {
     use super::*;
 
     #[test]
+    fn waiting_policy_accepts_old_edit_lane_without_writing_it() {
+        let current = serde_json::json!({
+            "kept": { "threads": 2, "memory": 128, "floor": 64 },
+            "starve_after_ms": 12_000
+        });
+        let mut earlier = current.clone();
+        earlier["edit_lane"] = serde_json::json!(25);
+
+        let policy: WaitingPolicy = serde_json::from_value(earlier).expect("old v4 policy");
+        assert_eq!(policy.kept.threads, 2);
+        assert_eq!(policy.starve_after_ms, 12_000);
+        assert_eq!(serde_json::to_value(policy).unwrap(), current);
+    }
+
+    #[test]
     fn the_strictest_reserve_and_floor_win() {
         let limits = Limits::from_config(&Reserve::default()).expect("defaults parse");
         let own = limits.budget(&machine(32, 100)).expect("budget");
@@ -226,11 +238,15 @@ mod tests {
             .budget(&machine(8, 16))
             .expect("a percentage keeps one thread");
         assert_eq!(b.threads, 1);
-        r.memory = Some(fastgate_config::de::Sourced::default_value("100%".into()));
+        r.memory = Some(fastgate_workspace::config::de::Sourced::default_value(
+            "100%".into(),
+        ));
         let limits = Limits::from_config(&r).expect("parses");
         let d = limits.budget(&machine(8, 16)).expect_err("no memory left");
         assert_eq!(d.code.id, code::NO_BUDGET.id);
-        r.memory = Some(fastgate_config::de::Sourced::default_value("20%".into()));
+        r.memory = Some(fastgate_workspace::config::de::Sourced::default_value(
+            "20%".into(),
+        ));
         r.cpu.value = "64".into();
         let d = Limits::from_config(&r)
             .expect("parses")
@@ -269,7 +285,7 @@ mod tests {
                 format!("[reserve]\nmemory = \"{value}\"\n"),
             )
             .unwrap();
-            let loaded = fastgate_config::load_global(dir.path()).unwrap();
+            let loaded = fastgate_workspace::config::load_global(dir.path()).unwrap();
             let budget = Limits::from_config(&loaded.global.reserve)
                 .unwrap()
                 .budget(&machine(32, 128))

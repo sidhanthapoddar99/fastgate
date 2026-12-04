@@ -7,7 +7,6 @@ use super::{
     Delivery, Draft, Driver, Launching, Leaf, Prepared, fault, leaf_width, output_fault, reports,
 };
 use crate::frame::{LogDirectory, TargetJob};
-use fastgate_config::JobId;
 use fastgate_diag::{Diagnostic, codes::queue as code};
 use fastgate_queue::jobs::{
     invocation::Close,
@@ -20,6 +19,7 @@ use fastgate_run::session::{
     StopReason,
     graph::{Completion, Graph, Observation, State},
 };
+use fastgate_workspace::config::JobId;
 use serde_json::Value;
 use std::collections::BTreeMap;
 use std::sync::mpsc;

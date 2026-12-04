@@ -26,7 +26,7 @@ pub trait Machine {
 /// Checks whether the queue can still start work for a held share.
 pub type WorkCheck = Arc<
     dyn Fn(
-            fastgate_process::process::owned::WorkPhase,
+            fastgate_exec::process::owned::WorkPhase,
             Option<std::time::Instant>,
             &mut dyn FnMut() -> fastgate_diag::Result<()>,
         ) -> fastgate_diag::Result<()>

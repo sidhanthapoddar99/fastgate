@@ -59,10 +59,10 @@ pub(super) fn inputs(entry: &Path, paths: &mut InputPaths) -> io::Result<()> {
 
 fn manifest(path: &Path) -> io::Result<Manifest> {
     let path = path.canonicalize()?;
-    if fastgate_process::forbidden(&path) {
+    if fastgate_exec::forbidden(&path) {
         return Err(invalid());
     }
-    let bytes = fastgate_home::regular::read(&path, MAX_MANIFEST)
+    let bytes = fastgate_store::regular::read(&path, MAX_MANIFEST)
         .map_err(|_| invalid())?
         .ok_or_else(invalid)?;
     serde_json::from_slice(&bytes).map_err(|_| invalid())

@@ -9,7 +9,6 @@ pub(super) struct Counts {
     pub(super) selected: usize,
     pub(super) passed: usize,
     pub(super) failed: usize,
-    pub(super) cached: usize,
     pub(super) not_run: usize,
     pub(super) no_tests: usize,
 }
@@ -33,9 +32,8 @@ impl Counts {
             }
         }
         counts.selected = statuses.len();
-        for (name, status) in statuses {
+        for status in statuses.into_values() {
             match status {
-                "passed" if has_hit(doc, name) => counts.cached += 1,
                 "passed" => counts.passed += 1,
                 "failed" => counts.failed += 1,
                 "no_tests" => counts.no_tests += 1,
@@ -46,7 +44,7 @@ impl Counts {
     }
 
     pub(super) fn proved(&self, doc: &Value) -> bool {
-        self.passed + self.cached > 0
+        self.passed > 0
             && self.failed == 0
             && self.not_run == 0
             && doc["cases"]["not_run"] == 0
@@ -57,32 +55,23 @@ impl Counts {
     }
 }
 
-fn has_hit(doc: &Value, target: &str) -> bool {
-    doc["cache"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .any(|note| note["target"] == target && note["decision"] == "hit")
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::json;
 
     #[test]
-    fn green_counts_credit_verified_hits_and_refuse_required_unrun_work() {
+    fn green_counts_require_passed_targets_and_refuse_required_unrun_work() {
         let mut doc = json!({
             "targets": [
-                {"name": "fresh", "status": "passed"},
-                {"name": "reused", "status": "passed"}
+                {"name": "unit", "status": "passed"},
+                {"name": "suite", "status": "passed"}
             ],
             "cases": {"not_run": 0, "unjudged": 0},
-            "cache": [{"target": "reused", "decision": "hit"}],
         });
         let counts = Counts::of(&doc);
         assert!(counts.proved(&doc));
-        assert_eq!((counts.passed, counts.cached, counts.selected), (1, 1, 2));
+        assert_eq!((counts.passed, counts.selected), (2, 2));
 
         doc["stopped"] = json!({"untouched_targets": ["required"]});
         let counts = Counts::of(&doc);

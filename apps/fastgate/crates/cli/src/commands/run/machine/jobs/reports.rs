@@ -4,10 +4,10 @@ use super::{Ctx, Diagnostic, Failure, Outcome, RunId, Work, fault, output_fault}
 use crate::frame::TargetJob;
 use crate::frame::emit::{self, JOB_REPORT_LIMIT, JobPacket, JobTimings, Printed};
 use crate::frame::usage_error::quote;
-use fastgate_home::{Area, Home, ProjectId};
 use fastgate_queue::jobs::lifecycle::Verdict;
 use fastgate_queue::launch::TempUsage;
 use fastgate_run::session::StopReason;
+use fastgate_store::{Area, Home, ProjectId};
 use serde_json::{Value, json};
 use std::fs::File;
 use std::path::Path;
@@ -532,7 +532,6 @@ impl<'a> Reports<'a> {
             "targets": self.packets.iter().flat_map(|packet| {
                 packet.worker.document["targets"].as_array().into_iter().flatten().cloned()
             }).collect::<Vec<_>>(),
-            "cache": [],
             "failures": collect(&self.packets, "failures")?,
             "diagnostics": collect(&self.packets, "diagnostics")?,
             "cases": counts(&self.packets)?,

@@ -73,7 +73,7 @@ fn one_gib_share_allows_another_worktree_to_finish_while_the_gate_holds_its_gran
     .unwrap();
     fifo(&root.join(".git/gate.release"));
     let mut command = sample.command();
-    command.args(["gate", "--all", "--rerun", "--json"]);
+    command.args(["gate", "--all", "--json"]);
     let mut observed = None;
     let out = interrupt::interrupt_after_inspecting_barrier(
         &mut command,
@@ -91,7 +91,7 @@ fn one_gib_share_allows_another_worktree_to_finish_while_the_gate_holds_its_gran
                 sample
                     .command()
                     .current_dir(peer.dir.path())
-                    .args(["gate", "--all", "--rerun", "--json"])
+                    .args(["gate", "--all", "--json"])
                     .output()
             });
             observed = Some((alone, peer_output));
@@ -115,7 +115,7 @@ fn native_checks_can_use_more_threads_than_the_explicit_test_leaf() {
     let root = sample.dir.path();
     let config = CONFIG.replace("[target.app-tests]", "[target.app-tests]\nthreads = 1");
     fs::write(root.join("fastgate.toml"), config).unwrap();
-    let report = gate(&sample, &["--all", "--rerun"], 0);
+    let report = gate(&sample, &["--all"], 0);
     assert_eq!(report["rungs"][0]["details"]["threads"], 2, "{report}");
     assert_eq!(report["rungs"][1]["details"]["threads"], 2, "{report}");
     assert_eq!(report["rungs"][2]["details"]["width"], 1, "{report}");
@@ -130,7 +130,7 @@ fn the_check_rung_refuses_config_changed_by_a_test() {
     let config =
         with_test_command(r#"printf '\n[step.new]\ncommand = [\"true\"]\n' >> fastgate.toml"#);
     fs::write(sample.dir.path().join("fastgate.toml"), config).unwrap();
-    let report = gate(&sample, &["--all", "--rerun"], 3);
+    let report = gate(&sample, &["--all"], 3);
     assert_eq!(
         statuses(&report),
         ["passed", "passed", "passed", "could-not-run"]
@@ -153,7 +153,7 @@ fn two_tests_can_share_gate_memory_while_they_wait_for_each_other() {
         "{config}\n[target.peer-tests]\nthreads = 1\ntimeout = '5s'\nrunner = 'command'\ncommand = ['/bin/sh', '-c', 'printf x > .git/together']\n"
     );
     fs::write(root.join("fastgate.toml"), config).unwrap();
-    let doc = gate(&sample, &["--all", "--rerun"], 0);
+    let doc = gate(&sample, &["--all"], 0);
     assert_eq!(
         doc["rungs"][2]["details"]["targets"]
             .as_array()

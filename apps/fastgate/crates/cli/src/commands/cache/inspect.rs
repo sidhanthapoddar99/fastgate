@@ -3,7 +3,7 @@
 use super::{fault, policy};
 use crate::frame::spec::{Failure, Outcome};
 use fastgate_cache::maintenance;
-use fastgate_home::{Home, ProjectId};
+use fastgate_store::{Home, ProjectId};
 use std::{fmt::Write, path::Path, time::SystemTime};
 
 pub(super) fn status(home: Option<&Home>, project: Option<&ProjectId>) -> Result<Outcome, Failure> {
@@ -31,7 +31,8 @@ pub(super) fn prune(
     project: Option<&ProjectId>,
     apply: bool,
 ) -> Result<Outcome, Failure> {
-    let global = fastgate_config::load_global(home.map_or(path, Home::root)).map_err(Failure)?;
+    let global =
+        fastgate_workspace::config::load_global(home.map_or(path, Home::root)).map_err(Failure)?;
     let projects = home
         .map(|home| maintenance::prune(home, project, policy(&global), apply, SystemTime::now()))
         .transpose()

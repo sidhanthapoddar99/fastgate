@@ -12,7 +12,8 @@ use crate::server::{self, Server, sql_error};
 use crate::spec::Database;
 use crate::template;
 use crate::wire::literal;
-use fastgate_queue::{Lease, Queue, Request, Store, TreeState, Wait};
+use crate::{BorrowerMaintenance, Borrowers};
+use fastgate_queue::{Lease, Queue, Request, TreeState, Wait};
 use std::path::{Path, PathBuf};
 
 mod registration;
@@ -48,8 +49,15 @@ pub struct Opened {
 pub struct Session {
     server: Server,
     lease: Lease,
+    maintenance: BorrowerMaintenance,
     pub file: RunFile,
     pub opened: Opened,
+}
+
+struct Reservation {
+    lease: Lease,
+    grant: crate::capacity::Grant,
+    maintenance: BorrowerMaintenance,
 }
 
 /// Build results and the shared server lock for the managed command's lifetime.
@@ -75,8 +83,9 @@ impl Session {
         options: &SessionOptions,
         queue: &Queue,
         request: Request,
+        maintenance: BorrowerMaintenance,
     ) -> fastgate_diag::Result<Session> {
-        let mut session = Self::reserve(db_dir, db, options, queue, request)?;
+        let mut session = Self::reserve(db_dir, db, options, queue, request, maintenance)?;
         session.opened.built_ms =
             match prepare_templates(&session.server, db, &session.file.template) {
                 Ok(built) => built,
@@ -95,6 +104,7 @@ impl Session {
         options: &SessionOptions,
         queue: &Queue,
         mut request: Request,
+        maintenance: BorrowerMaintenance,
     ) -> fastgate_diag::Result<Session> {
         if options.pool_copies > 0
             && (options.pool_copies > crate::lifecycle::pool::MAX_DEPTH
@@ -133,11 +143,12 @@ impl Session {
                 "each CREATEDB case must be declared once",
             )));
         }
+        let borrowers = Borrowers::new(&queue.store, maintenance);
         let server =
-            server::ensure_with_isolation(db_dir, &db.server, isolated.len(), Some(&queue.store))?;
+            server::ensure_with_isolation(db_dir, &db.server, isolated.len(), Some(borrowers))?;
         #[cfg(feature = "test-fixtures")]
         crate::test_fixture::startup_stage("admitting the database session to its queue");
-        crate::gc::ended_runs(&server, &queue.store);
+        crate::gc::ended_runs(&server, borrowers);
         let (ask, grant) =
             crate::capacity::claim(&server, request.ask, options.capacity, !isolated.is_empty())?;
         request.ask = ask;
@@ -147,8 +158,11 @@ impl Session {
             db,
             options,
             server,
-            lease,
-            grant,
+            Reservation {
+                lease,
+                grant,
+                maintenance,
+            },
             (worker, worker_scope),
         )
     }
@@ -158,10 +172,14 @@ impl Session {
         db: &Database,
         options: &SessionOptions,
         server: Server,
-        lease: Lease,
-        grant: crate::capacity::Grant,
+        reservation: Reservation,
         worker: (Option<Worker>, Option<fastgate_queue::RunId>),
     ) -> fastgate_diag::Result<Session> {
+        let Reservation {
+            lease,
+            grant,
+            maintenance,
+        } = reservation;
         let name = ident::template_name(&template::key(db, &server.identity)?);
         crate::gc::idle_others(db_dir, &server.identity.to_string(), db.idle_stop);
         let run = crate::wire::random_hex(ident::RUN_LEN / 2)
@@ -191,6 +209,7 @@ impl Session {
         Ok(Session {
             server,
             lease,
+            maintenance,
             file,
             opened,
         })
@@ -286,10 +305,11 @@ impl Session {
         }
         let dir = &self.server.dir;
         let parent = dir.parent().expect("a server has a home");
+        let borrowers = Borrowers::new(&store, self.maintenance);
         let mut closed = match server::found(parent, dir, self.server.identity.as_str()) {
-            Ok(server::Found::Ready(..)) => finish_run(&self.file, &store),
+            Ok(server::Found::Ready(..)) => finish_run(&self.file, borrowers),
             Ok(server::Found::Degraded { available, .. }) => {
-                finish_available(&self.file, &store, &available)
+                finish_available(&self.file, borrowers, &available)
             }
             Ok(server::Found::Gone) => Closed {
                 cleaned: Vec::new(),
@@ -342,11 +362,15 @@ pub struct Closed {
 /// End the run of `rf`: clean up every copy it still leases, then end its record on every shard
 /// and remove its run file. A copy with the run's name but no lease is not the run's to drop: it
 /// is kept and reported.
-pub fn finish_run(rf: &RunFile, store: &Store) -> Closed {
-    finish_available(rf, store, &(0..rf.ports.len()).collect::<Vec<_>>())
+pub fn finish_run(rf: &RunFile, borrowers: Borrowers<'_>) -> Closed {
+    finish_available(rf, borrowers, &(0..rf.ports.len()).collect::<Vec<_>>())
 }
 
-pub(crate) fn finish_available(rf: &RunFile, store: &Store, available: &[usize]) -> Closed {
+pub(crate) fn finish_available(
+    rf: &RunFile,
+    borrowers: Borrowers<'_>,
+    available: &[usize],
+) -> Closed {
     // No copy is made from here on: a copy being made is waited for, and then cleaned up below.
     let path = crate::lifecycle::admissions(rf);
     let _closed = match crate::lock::acquire(&path, crate::lock::Mode::Exclusive) {
@@ -358,7 +382,7 @@ pub(crate) fn finish_available(rf: &RunFile, store: &Store, available: &[usize])
             };
         }
     };
-    if !matches!(store.tree(&rf.queue_run), Ok(TreeState::Exited)) {
+    if borrowers.proof(&rf.queue_run) != TreeState::Exited {
         return Closed {
             cleaned: Vec::new(),
             failures: vec![*crate::server::state_error(
@@ -374,7 +398,7 @@ pub(crate) fn finish_available(rf: &RunFile, store: &Store, available: &[usize])
             failures: vec![*e],
         };
     }
-    let (cleaned, mut failures) = crate::lifecycle::cleanup_all(rf, available, store);
+    let (cleaned, mut failures) = crate::lifecycle::cleanup_all(rf, available, borrowers);
     for &shard in available {
         match unleased(rf, shard) {
             Ok(names) => failures.extend(names.into_iter().map(|n| {
@@ -397,7 +421,7 @@ pub(crate) fn finish_available(rf: &RunFile, store: &Store, available: &[usize])
         }
     }
     if failures.is_empty()
-        && let Err(e) = remove_run_file(rf).and_then(|()| store.acknowledge_tree(&rf.queue_run))
+        && let Err(e) = remove_run_file(rf).and_then(|()| borrowers.cleaned(&rf.queue_run))
     {
         failures.push(*e);
     }

@@ -6,7 +6,6 @@
 //! is decided, turns that evidence into one status per case and per target.
 
 pub mod builds;
-pub mod cargo_test;
 pub mod case;
 pub mod command;
 pub mod contract;
@@ -25,8 +24,8 @@ pub use process::guard;
 pub use case::{CaseId, CaseResult, Reported};
 pub use verdict::{CaseStatus, TargetStatus, Why};
 
-/// The same Cargo build inputs for both Rust runners and the doctest pass.
-fn cargo_args(build: &fastgate_config::RustBuild, profile_flag: &str) -> Vec<String> {
+/// The same Cargo build inputs for the Rust targets and the doctest pass.
+fn cargo_args(build: &fastgate_workspace::config::RustBuild, profile_flag: &str) -> Vec<String> {
     let mut args = cargo_selection_args(build);
     if let Some(dir) = &build.target_dir {
         args.extend(["--target-dir".into(), dir.clone()]);
@@ -37,7 +36,7 @@ fn cargo_args(build: &fastgate_config::RustBuild, profile_flag: &str) -> Vec<Str
     args
 }
 
-fn cargo_selection_args(build: &fastgate_config::RustBuild) -> Vec<String> {
+fn cargo_selection_args(build: &fastgate_workspace::config::RustBuild) -> Vec<String> {
     let mut args = vec![
         "--locked".into(),
         "--manifest-path".into(),
@@ -52,7 +51,9 @@ fn cargo_selection_args(build: &fastgate_config::RustBuild) -> Vec<String> {
     args
 }
 
-fn cargo_target_args(targets: &fastgate_config::RustTargets) -> impl Iterator<Item = String> + '_ {
+fn cargo_target_args(
+    targets: &fastgate_workspace::config::RustTargets,
+) -> impl Iterator<Item = String> + '_ {
     [
         (targets.lib, "--lib"),
         (targets.bins, "--bins"),
@@ -72,8 +73,4 @@ fn cargo_target_args(targets: &fastgate_config::RustTargets) -> impl Iterator<It
 fn test_width(cap: Option<std::num::NonZeroU32>, granted: u32) -> u32 {
     cap.map_or(granted, |threads| granted.min(threads.get()))
         .max(1)
-}
-
-fn rust_runner_env() -> [(String, String); 1] {
-    [("NO_COLOR".to_owned(), "1".to_owned())]
 }

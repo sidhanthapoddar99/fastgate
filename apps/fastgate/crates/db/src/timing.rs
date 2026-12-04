@@ -60,5 +60,5 @@ pub(crate) fn write_handout(
         .join(HANDOUT_DIR)
         .join(format!("{copy}.{phase}.json"));
     let bytes = serde_json::to_vec(&timings).expect("handout timings serialise");
-    fastgate_home::atomic::write(&path, &bytes).map(|_| ())
+    fastgate_store::atomic::write(&path, &bytes).map(|_| ())
 }

@@ -4,11 +4,11 @@ use super::super::{Delivery, Driver, Failure, fault, reports};
 use super::{Batch, Publication, Settled};
 use crate::frame::emit::{self, JOB_REPORT_LIMIT, JobPacket};
 use crate::runview::record;
-use fastgate_config::JobId;
 use fastgate_diag::{Diagnostic, Severity, codes::run as code};
 use fastgate_run::folder::Folder;
 use fastgate_run::session::StopReason;
-use fastgate_timings::{CaseRow, Completion, TargetRow};
+use fastgate_store::timings::{CaseRow, Completion, TargetRow};
+use fastgate_workspace::config::JobId;
 use reports::Absence;
 use serde_json::{Value, json};
 use std::fmt::Write;
@@ -622,9 +622,11 @@ mod tests {
             "[target.t]\nrunner = 'command'\ncommand = ['true']\n",
         )
         .unwrap();
-        let config = fastgate_config::load(&fastgate_config::load::LoadOptions::files_only(
-            fastgate_config::load::Find::File(file),
-        ))
+        let config = fastgate_workspace::config::load(
+            &fastgate_workspace::config::load::LoadOptions::files_only(
+                fastgate_workspace::config::load::Find::File(file),
+            ),
+        )
         .unwrap()
         .config;
         Batch {

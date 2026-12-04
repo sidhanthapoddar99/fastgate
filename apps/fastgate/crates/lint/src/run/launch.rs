@@ -8,7 +8,7 @@ use super::{Ctx, Watch, invoke};
 use crate::inputs::{Roots, config_pins::ConfigPins, receipt::FileReceipt};
 use crate::unit::Unit;
 use fastgate_diag::{Diagnostic, codes::lint as code};
-use fastgate_process::process::owned::WorkPhase;
+use fastgate_exec::process::owned::WorkPhase;
 use rustix::fs::{Access, AtFlags, CWD, accessat};
 use std::collections::BTreeSet;
 use std::io::{self, Read};
@@ -282,10 +282,10 @@ fn program_inputs(
             continue;
         }
         let physical = path.canonicalize()?;
-        if fastgate_process::forbidden(&physical) {
+        if fastgate_exec::forbidden(&physical) {
             return Err(invalid());
         }
-        let file = fastgate_home::regular::open(&physical)
+        let file = fastgate_store::regular::open(&physical)
             .map_err(|_| invalid())?
             .ok_or_else(invalid)?;
         let mut head = Vec::new();

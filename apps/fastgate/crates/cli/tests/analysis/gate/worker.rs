@@ -13,7 +13,7 @@ use std::{
 fn gate_command(sample: &Sample) -> Command {
     let mut command = sample.command();
     command
-        .args(["gate", "--all", "--rerun", "--json"])
+        .args(["gate", "--all", "--json"])
         .env(LIGHT_JOBS.0, LIGHT_JOBS.1);
     command
 }

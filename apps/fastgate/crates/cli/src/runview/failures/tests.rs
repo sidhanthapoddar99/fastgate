@@ -155,7 +155,7 @@ fn failed_target(case: &str) -> TargetReport {
 
 #[test]
 fn a_case_whose_shown_id_is_masked_reruns_its_whole_target() {
-    let t = failed_target(&format!("foo {}", fastgate_config::secret::MASK));
+    let t = failed_target(&format!("foo {}", fastgate_workspace::config::secret::MASK));
     let f = failure(&t, &t.cases[0], "fastgate run");
     assert_eq!(f.rerun, "fastgate run all", "{}", f.rerun);
 }

@@ -164,7 +164,7 @@ PATH="$FG_REAL_PATH" exec busctl "$@"
 }
 
 fn await_empty_linked_slice(dir: &Path) {
-    use fastgate_process::{cgroup::retirement_file, deadline::MonotonicDeadline};
+    use fastgate_exec::{cgroup::retirement_file, deadline::MonotonicDeadline};
     use rustix::fs::{Mode, OFlags};
 
     let pin = rustix::fs::open(

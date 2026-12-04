@@ -153,9 +153,7 @@ fn native_runner_passes_hyphenated_sibling_binary_variables() {
     .expect("integration test");
     fs::write(
         dir.join("fastgate.toml"),
-        "[defaults]
-rust-runner = 'fastgate'
-[target.rust]
+        "[target.rust]
 runner = 'rust'
 tests = true
 budget = '30s'
@@ -227,6 +225,51 @@ fn an_early_exit_zero_does_not_supply_a_test_verdict() {
     let sample = project("#[test] fn no_result() { std::process::exit(0); }");
     let report = run(&sample, 3);
     assert_eq!(report["cases"]["passed"], 0, "{report}");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_missing_libtest_witness_is_could_not_run_even_when_the_harness_exits_zero() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let sample = project("#[test] fn passes() {}");
+    let root = sample.dir.path();
+    let wrapper = root.join("without-verdict-witness");
+    fs::write(
+        &wrapper,
+        r#"#!/bin/sh
+remaining=$#
+while [ "$remaining" -gt 0 ]; do
+    if [ "$1" = --logfile ]; then
+        shift 2
+        remaining=$((remaining - 2))
+    else
+        word=$1
+        shift
+        set -- "$@" "$word"
+        remaining=$((remaining - 1))
+    fi
+done
+exec "$@"
+"#,
+    )
+    .unwrap();
+    fs::set_permissions(&wrapper, fs::Permissions::from_mode(0o700)).unwrap();
+    fs::write(
+        root.join("fastgate.toml"),
+        format!("{TARGET}case-wrap = ['./without-verdict-witness']\n"),
+    )
+    .unwrap();
+
+    let report = run(&sample, 3);
+    assert_eq!(report["cases"]["passed"], 0, "{report}");
+    assert_eq!(report["cases"]["failed"], 0, "{report}");
+    let report = report.to_string();
+    assert!(
+        report.contains("did not write the --logfile verdict witness"),
+        "{report}"
+    );
+    assert!(report.contains("test result: ok"), "{report}");
 }
 
 #[cfg(target_os = "linux")]

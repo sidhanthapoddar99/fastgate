@@ -84,7 +84,8 @@ fn capture(
     secrets: &[&str],
 ) -> io::Result<std::process::ExitStatus> {
     let (reader, writer) = io::pipe()?;
-    let mut child = cmd.stdout(writer.try_clone()?).stderr(writer).spawn()?;
+    cmd.stdout(writer.try_clone()?).stderr(writer);
+    let mut child = fastgate_exec::launch::spawn(&mut cmd)?;
     drop(cmd);
     let captured = redact_output(reader, log, secrets);
     if captured.is_err() {

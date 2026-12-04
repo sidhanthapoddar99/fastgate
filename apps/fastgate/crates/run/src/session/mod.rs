@@ -26,9 +26,9 @@ use crate::guard::{self, Guard};
 use crate::machine::{LoadWatch, Machine, Need, Seen, Share};
 use crate::process::{owned, scope};
 use crate::verdict::{Judged, TargetStatus};
-use fastgate_config::Config;
 use fastgate_diag::{Diagnostic, codes::run as code};
-use fastgate_process::client;
+use fastgate_exec::client;
+use fastgate_workspace::config::Config;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -44,7 +44,7 @@ pub struct Request<'a> {
     /// The checked tracked inventory for each per-file command target.
     pub file_cases: Option<&'a BTreeMap<String, crate::command::per_file::Plan>>,
     /// Git-scoped Cargo selections for the affected Rust leaves.
-    pub rust_scopes: &'a BTreeMap<String, fastgate_config::RustScope>,
+    pub rust_scopes: &'a BTreeMap<String, fastgate_workspace::config::RustScope>,
     /// The run's own folder: logs, reports and tool configs.
     pub dir: &'a Folder,
     pub run_id: &'a str,
@@ -87,7 +87,7 @@ pub struct TargetReport {
     pub peak_bytes: Option<u64>,
     pub build_placement: crate::builds::Placement,
     pub build_seed: Vec<String>,
-    pub writes: Result<fastgate_process::process::writes::Usage, &'static str>,
+    pub writes: Result<fastgate_exec::process::writes::Usage, &'static str>,
     /// What the peak covers: `cgroup slice`, or `none` when no cgroup measured it.
     pub peak_scope: &'static str,
     /// The CPU its processes used and the time none of them ran, when a cgroup measured them.
@@ -194,7 +194,7 @@ pub fn run(
         None
     };
     // Targets and their prepare steps are serialized in this supervisor.
-    let _reaper = fastgate_process::process::reaper::Reaper::start()
+    let _reaper = fastgate_exec::process::reaper::Reaper::start()
         .map_err(|why| Diagnostic::error(&code::CANNOT_START, why))?;
     let share = req.machine.reserve(&Need {
         threads: req.threads,
@@ -255,7 +255,7 @@ fn verify_assignment(req: &Request<'_>) -> fastgate_diag::Result<()> {
     let [parent] = req.targets else {
         return Err(assignment_fault(part));
     };
-    let id = fastgate_config::JobId::Part {
+    let id = fastgate_workspace::config::JobId::Part {
         parent: parent.clone(),
         name: part.clone(),
     };
@@ -315,15 +315,14 @@ pub fn run_redactor(config: &Config, filter: Option<&Filter>) -> crate::process:
         .map(|(k, v)| (k.as_str(), v.as_str()));
     let target_args = config.runs.values().flat_map(|run| {
         let argv = match &run.kind {
-            fastgate_config::RunKind::Command { argv, .. } => argv.as_slice(),
-            fastgate_config::RunKind::PerFile(command) => command.argv.as_slice(),
-            fastgate_config::RunKind::Rust(rust) => rust.filter.as_slice(),
-            fastgate_config::RunKind::CargoTest(_)
-            | fastgate_config::RunKind::Go(_)
-            | fastgate_config::RunKind::Parts(_) => &[],
+            fastgate_workspace::config::RunKind::Command { argv, .. } => argv.as_slice(),
+            fastgate_workspace::config::RunKind::PerFile(command) => command.argv.as_slice(),
+            fastgate_workspace::config::RunKind::Rust(rust) => rust.filter.as_slice(),
+            fastgate_workspace::config::RunKind::Go(_)
+            | fastgate_workspace::config::RunKind::Parts(_) => &[],
         };
         let case_wrap = match &run.kind {
-            fastgate_config::RunKind::Rust(rust) => rust.case_wrap.as_slice(),
+            fastgate_workspace::config::RunKind::Rust(rust) => rust.case_wrap.as_slice(),
             _ => &[],
         };
         run.wrap.iter().chain(argv).chain(case_wrap)
@@ -439,7 +438,9 @@ pub fn start_budget(config: &Config, targets: &[String]) -> Duration {
     targets
         .first()
         .and_then(|name| config.runs.get(name))
-        .map_or(fastgate_config::DEFAULT_TIMEOUT, |run| run.timeout)
+        .map_or(fastgate_workspace::config::DEFAULT_TIMEOUT, |run| {
+            run.timeout
+        })
 }
 
 /// The run's slice, stopped when the run ends on any path.
@@ -503,7 +504,7 @@ fn each_target(
         targets.push(match steps::run_needed(req, run, done, slice, share) {
             Some((step, why)) => steps::blocked(req, name, &step, why.as_deref()),
             None => match &run.kind {
-                fastgate_config::RunKind::Parts(names) => {
+                fastgate_workspace::config::RunKind::Parts(names) => {
                     let names = req.part.map_or(names.as_slice(), std::slice::from_ref);
                     parts::run(req, &t, names, watch, done, progress, &mut phase)
                 }

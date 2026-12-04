@@ -123,22 +123,15 @@ fn the_settled_report_never_says_green_for_a_run_that_was_not() {
     }
 }
 
-/// A run document's targets, with its cache's notes.
-fn ran(targets: Value, cache: Value) -> Value {
-    json!({"targets": targets, "cache": cache})
-}
-
 #[test]
 fn a_split_target_gives_the_run_its_cpu_but_leaves_the_waiting_unknown() {
-    let doc = ran(
-        json!([
+    let doc = json!({"targets": [
             {"name": "unit", "status": "passed", "wall_ms": 10_000.0,
              "cpu_ms": 5_000, "waiting_ms": 2_000},
             {"name": "suite", "status": "passed", "wall_ms": 10_000.0,
              "cpu_ms": 30_000, "waiting_ms": null},
-        ]),
-        json!([]),
-    );
+        ]
+    });
     assert_eq!(observe::run_busy(&doc, 10_000), (Some(3.5), None));
 }
 
@@ -148,15 +141,12 @@ fn a_target_that_ran_unmeasured_makes_the_run_unknown_and_one_that_never_ran_doe
                           "cpu_ms": 2_000, "waiting_ms": 1_000});
     let never = json!({"name": "lint", "status": "not_run", "wall_ms": 0, "cpu_ms": null,
                        "waiting_ms": null});
-    let cached = json!({"name": "docs", "status": "passed", "wall_ms": 900.0, "cpu_ms": null,
-                        "waiting_ms": null});
-    let hit = json!([{"target": "docs", "decision": "hit"}]);
-    let doc = ran(json!([measured, never, cached]), hit.clone());
+    let doc = json!({"targets": [measured, never]});
     assert_eq!(observe::run_busy(&doc, 4_000), (Some(0.5), Some(0.25)));
     // Timed out after 1.5 s with no cgroup: its CPU is not in any sum.
     let timed_out = json!({"name": "e2e", "status": "not_run", "wall_ms": 1_500.0,
                            "cpu_ms": null, "waiting_ms": null});
-    let doc = ran(json!([measured, never, cached, timed_out]), hit);
+    let doc = json!({"targets": [measured, never, timed_out]});
     assert_eq!(observe::run_busy(&doc, 4_000), (None, None));
 }
 

@@ -379,7 +379,6 @@ fn percentages_use_the_effective_budget_after_a_live_reserve_tightens_it() {
             memory: 0,
             floor: 0,
         },
-        legacy_edit_lane: 0,
         starve_after_ms: 600_000,
     });
     let mut second = ticket("second", "q", Class::Edit, (1, 1), 20, 2);

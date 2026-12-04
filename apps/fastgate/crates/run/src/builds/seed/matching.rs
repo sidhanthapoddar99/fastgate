@@ -1,5 +1,5 @@
 use super::{cargo_config, compiler_override};
-use fastgate_process::process::capture::{ByteBudget, capture_case};
+use fastgate_exec::process::capture::{ByteBudget, capture_case};
 use fastgate_queue::builds::seed::Sources;
 use rustc_stable_hash::StableSipHasher128;
 use rustix::fs::{self, Mode, OFlags, ResolveFlags};

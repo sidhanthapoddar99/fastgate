@@ -16,7 +16,7 @@ pub(super) fn execute(
     let mut observed = probe::Observation::take(&loaded, &repo, &pick, !no_work)?;
     let binding = observed.binding(&loaded, &pick, reference)?;
     if let Some(expected) = &ctx.run_worker
-        && (!expected.matches(std::slice::from_ref(&binding)) || expected.target().is_some())
+        && !matches!(expected, crate::frame::WorkerPlan::Native { binding: selected } if *selected == binding)
     {
         return Err(probe::drift("the admitted native check inputs changed"));
     }

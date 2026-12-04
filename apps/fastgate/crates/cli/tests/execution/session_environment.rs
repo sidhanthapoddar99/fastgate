@@ -50,7 +50,7 @@ test -z "${INVOCATION_ID+x}" || { echo inherited-or-generated-invocation; exit 1
 "#,
     );
     let (doc, out) = sample.json_env(
-        &["run", "--no-cache", "t"],
+        &["run", "t"],
         &[
             LIGHT_JOBS,
             ("SHLVL", "8"),

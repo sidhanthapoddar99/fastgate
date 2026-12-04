@@ -256,10 +256,8 @@ fn verdict_line(doc: &Value) -> String {
         f => format!("{}, {} failed", cases(selected), count(f)),
     });
     parts.push(elapsed);
-    for (key, word) in [("cached", "cached"), ("not_run", "not run")] {
-        if n(key) > 0 {
-            parts.push(format!("{} {word}", count(n(key))));
-        }
+    if n("not_run") > 0 {
+        parts.push(format!("{} not run", count(n("not_run"))));
     }
     if doc["targets"].as_array().is_some_and(|t| !t.is_empty()) {
         parts.push(busy_text(doc, doc["width"].as_u64()));

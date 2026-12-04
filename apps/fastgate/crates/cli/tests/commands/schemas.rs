@@ -163,7 +163,7 @@ fn example_failures(
     workers: usize,
     check: impl Fn(&Value, &str) + Sync,
 ) -> Vec<String> {
-    fastgate_findings::pool::each(commands, workers, |command| {
+    fastgate_diag::findings::pool::each(commands, workers, |command| {
         let path = command["path"].as_str().expect("path");
         std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| check(command, path)))
             .err()

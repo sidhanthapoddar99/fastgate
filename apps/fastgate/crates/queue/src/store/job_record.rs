@@ -6,7 +6,7 @@ use super::{boot_id, io, read_small, staged};
 use crate::jobs::lifecycle::{Handoff, Job, Move, Phase, Recovery, Verdict};
 use crate::model::{self, Registration, RunId, boot_ms};
 use fastgate_diag::{Diagnostic, Result, codes::queue as code};
-use fastgate_home::atomic;
+use fastgate_store::atomic;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 

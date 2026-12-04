@@ -7,7 +7,7 @@
 //! through a name in it.
 
 mod producer;
-pub use fastgate_process::scratch::{Scratch, ScratchIdentity};
+pub use fastgate_exec::scratch::{Scratch, ScratchIdentity};
 pub use producer::Producer;
 
 use nix::fcntl::{OFlag, openat, renameat};
@@ -154,11 +154,6 @@ impl Folder {
     /// written through.
     pub fn replace(&self, name: &str, bytes: &[u8]) -> Result<(), String> {
         self.replace_mode(name, bytes, 0o600)
-    }
-
-    /// Writes an input script that a producer will execute.
-    pub(crate) fn replace_executable(&self, name: &str, bytes: &[u8]) -> Result<(), String> {
-        self.replace_mode(name, bytes, 0o700)
     }
 
     fn replace_mode(&self, name: &str, bytes: &[u8], mode: u32) -> Result<(), String> {

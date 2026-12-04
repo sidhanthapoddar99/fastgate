@@ -15,9 +15,9 @@ use crate::judge::{
 use crate::machine::LoadWatch;
 use crate::process::{Retire, busy};
 use crate::verdict::{self, CaseStatus, TargetStatus, Verdict};
-use fastgate_config::PerFile;
 use fastgate_diag::{Diagnostic, codes::run as code};
-use fastgate_process::process::writes::Usage;
+use fastgate_exec::process::writes::Usage;
+use fastgate_workspace::config::PerFile;
 use launch::Group;
 use std::collections::BTreeSet;
 use std::path::PathBuf;

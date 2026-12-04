@@ -10,8 +10,7 @@ use fastgate_status::wait::QueueWait;
 use serde::Serialize;
 use std::time::{Duration, Instant};
 
-/// A target's state as a view shows it. The judged report, not this, says whether it passed. A
-/// reused result is known only from the settled report, so no state here says cached.
+/// A target's display state. The final report determines whether the target passed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum State {

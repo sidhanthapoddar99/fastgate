@@ -66,7 +66,7 @@ fn account_home() -> Result<PathBuf> {
 fn account_home() -> Result<PathBuf> {
     let uid = rustix::process::geteuid().as_raw();
     crate::bounded_io::with_deadline(move || {
-        let output = fastgate_process::process::reaper::output(
+        let output = fastgate_exec::process::reaper::output(
             std::process::Command::new("/usr/bin/getent").args(["passwd", &uid.to_string()]),
         )?;
         let home = output.stdout.split(|&b| b == b':').nth(5);

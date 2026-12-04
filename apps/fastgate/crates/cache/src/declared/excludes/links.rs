@@ -2,7 +2,7 @@
 
 use super::refusal;
 use crate::Unkeyable;
-use fastgate_process::forbidden;
+use fastgate_exec::forbidden;
 use std::path::Path;
 
 mod dangling;

@@ -2,7 +2,7 @@
 //! It stays in the root until the directory is gone, including across retries.
 
 use super::*;
-use fastgate_home::flock::FileLock;
+use fastgate_store::flock::FileLock;
 use rustix::fs::AtFlags;
 use std::fs::TryLockError;
 const SIDECAR: &str = ".claim-";

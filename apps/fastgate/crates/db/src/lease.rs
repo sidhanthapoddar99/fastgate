@@ -119,13 +119,13 @@ impl Lease {
             ));
         }
         let json = serde_json::to_vec(self).expect("a lease serialises");
-        fastgate_home::atomic::write(&Self::path(cases_dir, &self.name), &json).map(|_| ())
+        fastgate_store::atomic::write(&Self::path(cases_dir, &self.name), &json).map(|_| ())
     }
 
     /// Reserve a name without replacing an earlier copy's intent.
     pub(crate) fn reserve(&self, cases_dir: &Path) -> fastgate_diag::Result<bool> {
         let json = serde_json::to_vec(self).expect("a lease serialises");
-        fastgate_home::atomic::create_new(&Self::path(cases_dir, &self.name), &json)
+        fastgate_store::atomic::create_new(&Self::path(cases_dir, &self.name), &json)
             .map(|(created, _)| created)
     }
 

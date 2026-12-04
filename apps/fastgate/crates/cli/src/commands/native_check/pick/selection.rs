@@ -2,9 +2,9 @@
 
 use super::{ConfigInputs, Kind, UnitPick, UnitScope, failure, on_rung};
 use crate::frame::spec::Failure;
-use fastgate_config::Loaded;
-use fastgate_git::Repo;
-use fastgate_select::{
+use fastgate_workspace::config::Loaded;
+use fastgate_workspace::git::Repo;
+use fastgate_workspace::select::{
     Changes, Plan, Planned, SelectionKind, UnverifiedInput, Why, for_changed_link,
     for_rung_with_inputs_and_configs, select_checks,
 };

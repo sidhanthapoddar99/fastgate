@@ -1,5 +1,5 @@
 use super::*;
-use fastgate_home::{Located, Source};
+use fastgate_store::{Located, Source};
 
 #[test]
 fn only_new_materially_worse_and_different_subjects_get_notices() {
@@ -55,9 +55,9 @@ fn history_without_rung_provenance_is_never_used_for_a_native_trend() {
     })
     .unwrap();
     let project = ProjectId::explicit("project").unwrap();
-    let mut store = fastgate_home::Store::open(&home).unwrap();
+    let mut store = fastgate_store::Store::open(&home).unwrap();
     let untyped = [1_000, 1_000, 1_000, 6_000, 6_000, 6_000].map(|wall| ("unit", wall));
-    fastgate_timings::record_native(&mut store, project.as_str(), untyped).unwrap();
+    fastgate_store::timings::record_native(&mut store, project.as_str(), untyped).unwrap();
     let deadline = || Instant::now() + std::time::Duration::from_secs(2);
     for _ in 0..3 {
         let observation = Observation {

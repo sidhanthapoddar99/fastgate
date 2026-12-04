@@ -23,7 +23,7 @@ fn the_queue_holds_the_real_lease_through_worker_retirement() {
         .launch_with_memory_wait(
             &["touch".into(), "payload-ran".into()],
             fastgate_queue::launch::StartWait::Until(
-                fastgate_process::deadline::MonotonicDeadline::from_instant(deadline).unwrap(),
+                fastgate_exec::deadline::MonotonicDeadline::from_instant(deadline).unwrap(),
             ),
             |proc| {
                 proc.current_dir(dir.path());

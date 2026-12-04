@@ -1,8 +1,8 @@
 //! Dispatch and verify retirement through the verified cgroup and its invocation.
 
 use crate::bounded_io;
-use fastgate_process::cgroup::unlink::{await_unlinked, read_unlinked, retry_before};
-use fastgate_process::process::scope::{
+use fastgate_exec::cgroup::unlink::{await_unlinked, read_unlinked, retry_before};
+use fastgate_exec::process::scope::{
     RetirementError, RetirementStage, StopSubmitted, retire_invocation_unless,
 };
 use rustix::fd::OwnedFd;
@@ -139,7 +139,7 @@ mod wiring_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
-    use fastgate_process::cgroup::unlink::retry_delay;
+    use fastgate_exec::cgroup::unlink::retry_delay;
     use std::fs::{self, File};
     use std::path::PathBuf;
 
@@ -294,7 +294,7 @@ mod tests {
             |_, _| {
                 let printed =
                     b"Failed to dump DBus message to JSON object: Cannot allocate memory\n";
-                fastgate_process::process::scope::stop_outcome(Ok((
+                fastgate_exec::process::scope::stop_outcome(Ok((
                     std::process::ExitStatus::from_raw(1 << 8),
                     printed.to_vec(),
                 )))

@@ -1,6 +1,6 @@
 use super::{Inputs, Mode, Scope, Selection};
 use clap::ArgMatches;
-use fastgate_git::Repo;
+use fastgate_workspace::git::Repo;
 use std::fs;
 use std::path::Path;
 use std::process::Command;
@@ -46,7 +46,7 @@ fn binding(root: &Path, mode: &Mode<'_>) -> String {
 }
 
 /// The repository opened first, as the supervisor does before it locks the checkout.
-fn opened(root: &Path) -> (fastgate_config::Loaded, Repo) {
+fn opened(root: &Path) -> (fastgate_workspace::config::Loaded, Repo) {
     let loaded = crate::selection::load(&args(root)).unwrap();
     let repo = Repo::open(&loaded.root).unwrap();
     (loaded, repo)

@@ -537,20 +537,16 @@ version = "0.0.0"
 dependencies = [
  "clap",
  "fastgate-cache",
- "fastgate-config",
  "fastgate-db",
  "fastgate-diag",
- "fastgate-findings",
- "fastgate-git",
- "fastgate-home",
+ "fastgate-exec",
  "fastgate-lint",
- "fastgate-process",
  "fastgate-queue",
  "fastgate-run",
- "fastgate-select",
  "fastgate-status",
- "fastgate-timings",
+ "fastgate-store",
  "fastgate-tui",
+ "fastgate-workspace",
  "jsonschema",
  "rustix",
  "serde",
@@ -565,13 +561,11 @@ dependencies = [
 name = "fastgate-cache"
 version = "0.0.0"
 dependencies = [
- "fastgate-config",
  "fastgate-diag",
- "fastgate-git",
- "fastgate-home",
- "fastgate-process",
+ "fastgate-exec",
  "fastgate-queue",
- "fastgate-select",
+ "fastgate-store",
+ "fastgate-workspace",
  "getrandom 0.4.3",
  "rustix",
  "serde",
@@ -582,32 +576,14 @@ dependencies = [
 ]
 
 [[package]]
-name = "fastgate-config"
-version = "0.0.0"
-dependencies = [
- "fastgate-diag",
- "fastgate-lint",
- "fastgate-select",
- "globset",
- "jsonc-parser",
- "jsonschema",
- "libc",
- "regex",
- "schemars",
- "serde",
- "serde_json",
- "tempfile",
- "toml",
-]
-
-[[package]]
 name = "fastgate-db"
 version = "0.0.0"
 dependencies = [
  "fastgate-db",
  "fastgate-diag",
- "fastgate-home",
+ "fastgate-exec",
  "fastgate-queue",
+ "fastgate-store",
  "globset",
  "libc",
  "rustix",
@@ -622,62 +598,13 @@ dependencies = [
 name = "fastgate-diag"
 version = "0.0.0"
 dependencies = [
- "serde",
-]
-
-[[package]]
-name = "fastgate-findings"
-version = "0.0.0"
-dependencies = [
- "fastgate-diag",
  "jsonschema",
  "serde",
  "serde_json",
 ]
 
 [[package]]
-name = "fastgate-git"
-version = "0.0.0"
-dependencies = [
- "fastgate-diag",
- "fastgate-process",
- "tempfile",
-]
-
-[[package]]
-name = "fastgate-home"
-version = "0.0.0"
-dependencies = [
- "fastgate-diag",
- "libc",
- "rusqlite",
- "serde",
- "sha2",
- "tempfile",
- "toml_edit",
-]
-
-[[package]]
-name = "fastgate-lint"
-version = "0.0.0"
-dependencies = [
- "fastgate-diag",
- "fastgate-findings",
- "fastgate-home",
- "fastgate-process",
- "globset",
- "jsonc-parser",
- "rustix",
- "serde",
- "serde_json",
- "sha2",
- "syn 2.0.119",
- "tempfile",
- "toml",
-]
-
-[[package]]
-name = "fastgate-process"
+name = "fastgate-exec"
 version = "0.0.0"
 dependencies = [
  "fastgate-diag",
@@ -695,14 +622,33 @@ dependencies = [
 ]
 
 [[package]]
+name = "fastgate-lint"
+version = "0.0.0"
+dependencies = [
+ "fastgate-diag",
+ "fastgate-exec",
+ "fastgate-store",
+ "fastgate-workspace",
+ "globset",
+ "jsonc-parser",
+ "rustix",
+ "serde",
+ "serde_json",
+ "sha2",
+ "syn 2.0.119",
+ "tempfile",
+ "toml",
+]
+
+[[package]]
 name = "fastgate-queue"
 version = "0.0.0"
 dependencies = [
- "fastgate-config",
  "fastgate-diag",
- "fastgate-home",
- "fastgate-process",
+ "fastgate-exec",
  "fastgate-queue",
+ "fastgate-store",
+ "fastgate-workspace",
  "rustix",
  "serde",
  "serde_json",
@@ -716,12 +662,11 @@ name = "fastgate-run"
 version = "0.0.0"
 dependencies = [
  "fastgate-cache",
- "fastgate-config",
  "fastgate-diag",
- "fastgate-git",
- "fastgate-home",
- "fastgate-process",
+ "fastgate-exec",
  "fastgate-queue",
+ "fastgate-store",
+ "fastgate-workspace",
  "libc",
  "nix",
  "quick-xml",
@@ -736,24 +681,14 @@ dependencies = [
 ]
 
 [[package]]
-name = "fastgate-select"
-version = "0.0.0"
-dependencies = [
- "fastgate-diag",
- "globset",
-]
-
-[[package]]
 name = "fastgate-status"
 version = "0.0.0"
 dependencies = [
- "fastgate-config",
  "fastgate-diag",
- "fastgate-git",
- "fastgate-home",
- "fastgate-process",
+ "fastgate-exec",
  "fastgate-queue",
- "fastgate-timings",
+ "fastgate-store",
+ "fastgate-workspace",
  "rustix",
  "serde",
  "serde_json",
@@ -761,14 +696,16 @@ dependencies = [
 ]
 
 [[package]]
-name = "fastgate-timings"
+name = "fastgate-store"
 version = "0.0.0"
 dependencies = [
  "fastgate-diag",
- "fastgate-home",
+ "libc",
  "rusqlite",
  "serde",
+ "sha2",
  "tempfile",
+ "toml_edit",
 ]
 
 [[package]]
@@ -778,6 +715,25 @@ dependencies = [
  "fastgate-status",
  "ratatui",
  "serde_json",
+]
+
+[[package]]
+name = "fastgate-workspace"
+version = "0.0.0"
+dependencies = [
+ "fastgate-diag",
+ "fastgate-exec",
+ "globset",
+ "jsonc-parser",
+ "jsonschema",
+ "libc",
+ "regex",
+ "rustix",
+ "schemars",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "toml",
 ]
 
 [[package]]

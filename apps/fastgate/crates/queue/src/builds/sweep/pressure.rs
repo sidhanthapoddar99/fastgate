@@ -3,7 +3,7 @@ use super::{
     INCREMENTAL, Options, Report, checkout_targets, files, incremental, profiles, sessions,
 };
 use crate::{RunId, Store, model::now_ms};
-use fastgate_home::flock::FileLock;
+use fastgate_store::flock::FileLock;
 use rustix::fd::OwnedFd;
 use rustix::fs::{self, Mode, OFlags};
 use serde::{Deserialize, Serialize};
@@ -76,7 +76,7 @@ pub(crate) fn run(store: &Store, id: &RunId, checkout: &Path, goals: &BTreeMap<u
         reclaimed_bytes: report.reclaimed_bytes,
     };
     if let Ok(data) = serde_json::to_vec(&record)
-        && let Err(fault) = fastgate_home::atomic::write(&store.root().join(FILE), &data)
+        && let Err(fault) = fastgate_store::atomic::write(&store.root().join(FILE), &data)
     {
         eprintln!("fastgate: run {id}: Cargo incremental sweep receipt: {fault}");
     }

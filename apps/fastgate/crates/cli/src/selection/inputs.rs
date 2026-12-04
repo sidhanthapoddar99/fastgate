@@ -1,7 +1,7 @@
 //! Inputs a changed-only plan cannot compare with Git or a prior recorded result.
 
-use fastgate_config::{EXTRA_FILE, LOCAL_FILE, LayerKind, Loaded};
-use fastgate_select::{Changes, SelectionKind, UnverifiedInput};
+use fastgate_workspace::config::{EXTRA_FILE, LOCAL_FILE, LayerKind, Loaded};
+use fastgate_workspace::select::{Changes, SelectionKind, UnverifiedInput};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -114,7 +114,7 @@ fn runners(loaded: &Loaded, tracked: Option<&[String]>, changes: &Changes, input
 
 fn runner(
     loaded: &Loaded,
-    run: &fastgate_config::Run,
+    run: &fastgate_workspace::config::Run,
     root: &Path,
     name: &str,
     tracked: Option<&[String]>,

@@ -7,6 +7,7 @@
 //! it for no reason of its own. A server is reached only once Docker shows its recorded container on
 //! its recorded port, and a container is removed only by its recorded ID, under the server's lock.
 
+use crate::Borrowers;
 use crate::docker;
 use crate::ident;
 use crate::lock::{self, Mode};
@@ -16,7 +17,7 @@ use crate::runfile::{CLOSING_EXTENSION, RunFile};
 use crate::server::{self, Found, Record, sql_error};
 use crate::wire::Conn;
 use fastgate_diag::Diagnostic;
-use fastgate_queue::{RunId, Store, TreeState};
+use fastgate_queue::{RunId, TreeState};
 use serde::Serialize;
 use std::path::Path;
 use std::time::Duration;
@@ -68,7 +69,11 @@ impl Report {
 
 /// Collect the home's `db/` folder at `db_dir`. A server that cannot be collected is reported in
 /// `not_collected` and the others are still collected.
-pub fn collect(db_dir: &Path, queue: Option<&Store>, stop: Stop) -> fastgate_diag::Result<Report> {
+pub fn collect(
+    db_dir: &Path,
+    queue: Option<Borrowers<'_>>,
+    stop: Stop,
+) -> fastgate_diag::Result<Report> {
     let servers = crate::status::server_folders(db_dir)?;
     let mut report = Report::default();
     // A server's folder is made before its first container starts, so a home with no server folder
@@ -98,7 +103,7 @@ fn collect_server(
     db_dir: &Path,
     dir: &Path,
     identity: &str,
-    queue: Option<&Store>,
+    queue: Option<Borrowers<'_>>,
     stop: Stop,
     report: &mut Report,
 ) -> fastgate_diag::Result<()> {
@@ -124,7 +129,7 @@ fn repair_if_unheld(
     db_dir: &Path,
     dir: &Path,
     identity: &str,
-    queue: Option<&Store>,
+    queue: Option<Borrowers<'_>>,
     report: &mut Report,
 ) -> fastgate_diag::Result<()> {
     let held = lock::try_acquire(&dir.join("lock"), Mode::Exclusive)
@@ -170,7 +175,7 @@ fn templates_gc(
 
 /// At a run's start: drop the copies of this server's ended runs, as `gc` does. Best effort, because
 /// `gc` collects whatever this leaves.
-pub(crate) fn ended_runs(server: &server::Server, queue: &Store) {
+pub(crate) fn ended_runs(server: &server::Server, queue: Borrowers<'_>) {
     let mut ignored = Report::default();
     let _ = closing_runs(&server.dir, Some(queue), &mut ignored);
     for shard in &server.record.shards {
@@ -187,7 +192,7 @@ pub(crate) fn ended_runs(server: &server::Server, queue: &Store) {
 /// Continue a revoked run even if all its SQL reservations have already been released.
 fn closing_runs(
     dir: &Path,
-    queue: Option<&Store>,
+    queue: Option<Borrowers<'_>>,
     report: &mut Report,
 ) -> fastgate_diag::Result<()> {
     let Some(queue) = queue else {
@@ -225,7 +230,7 @@ fn closing_runs(
                 continue;
             }
         };
-        if settle_tree(Some(queue), &run.queue_run) == TreeState::Exited {
+        if queue.prepare(&run.queue_run) == TreeState::Exited {
             record_close(&run, queue, report);
         } else {
             report.kept.push(format!(
@@ -255,7 +260,7 @@ fn shard_gc(
     dir: &Path,
     shard: &server::Shard,
     password: &str,
-    queue: Option<&Store>,
+    queue: Option<Borrowers<'_>>,
     report: &mut Report,
 ) -> fastgate_diag::Result<()> {
     let mut mgmt =
@@ -272,7 +277,7 @@ fn shard_gc(
         {
             continue;
         }
-        match settle_tree(queue, &run.queue_run) {
+        match prepared_tree(queue, &run.queue_run) {
             TreeState::Exited => {
                 let queue = queue.expect("a known tree state needs a queue");
                 retire_run(dir, shard.port, password, run, queue, report)?;
@@ -305,16 +310,8 @@ fn shard_gc(
     Ok(())
 }
 
-pub(crate) fn tree(queue: Option<&Store>, run: &RunId) -> TreeState {
-    queue
-        .and_then(|q| q.tree(run).ok())
-        .unwrap_or(TreeState::Unknown)
-}
-
-fn settle_tree(queue: Option<&Store>, run: &RunId) -> TreeState {
-    queue
-        .and_then(|queue| queue.settle_retained_tree(run).ok())
-        .unwrap_or(TreeState::Unknown)
+fn prepared_tree(queue: Option<Borrowers<'_>>, run: &RunId) -> TreeState {
+    queue.map_or(TreeState::Unknown, |queue| queue.prepare(run))
 }
 
 /// Finish a run whose processes are all gone, as its session's end would have: clean up every copy
@@ -325,7 +322,7 @@ fn retire_run(
     port: u16,
     password: &str,
     row: &records::RunRow,
-    queue: &Store,
+    queue: Borrowers<'_>,
     report: &mut Report,
 ) -> fastgate_diag::Result<()> {
     // A run on several shards is listed once per shard; it is finished at the first.
@@ -367,7 +364,7 @@ fn retire_run(
     Ok(())
 }
 
-fn record_close(run: &RunFile, queue: &Store, report: &mut Report) {
+fn record_close(run: &RunFile, queue: Borrowers<'_>, report: &mut Report) {
     let closed = crate::session::finish_run(run, queue);
     finish_report(run, closed, report);
 }

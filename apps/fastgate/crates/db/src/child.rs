@@ -72,7 +72,7 @@ impl Guard {
                 st.phase = Phase::Done;
                 return Ok(None);
             }
-            let child = cmd.spawn();
+            let child = fastgate_exec::launch::spawn(&mut cmd);
             st.phase = match &child {
                 Ok(c) => Phase::Child(c.id() as i32),
                 Err(_) => Phase::Done,
@@ -193,7 +193,8 @@ mod tests {
     /// The probes signal their own process, so each runs in a fresh copy of this test binary, where
     /// no other test's guard can see the signal.
     fn probe(name: &str) -> ExitStatus {
-        Command::new(std::env::current_exe().expect("exe"))
+        let mut command = Command::new(std::env::current_exe().expect("exe"));
+        command
             .args([
                 &format!("child::tests::{name}"),
                 "--exact",
@@ -201,9 +202,8 @@ mod tests {
                 "--nocapture",
             ])
             .env("FG_SIGNAL_PROBE", "1")
-            .stdout(std::process::Stdio::null())
-            .status()
-            .expect("the probe runs")
+            .stdout(std::process::Stdio::null());
+        fastgate_exec::launch::status(&mut command).expect("the probe runs")
     }
 
     fn probing() -> bool {

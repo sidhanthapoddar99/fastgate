@@ -35,7 +35,7 @@ A target is `[target.<name>]`. Its `runner` says how it runs.
 
 | `runner` | Runs | Keys you usually set |
 |---|---|---|
-| `rust` | Cargo tests with the built-in `fastgate` runner by default, or Cargo's test harness with `[defaults] rust-runner = "cargo-test"` | `packages` (as `cargo test -p` takes them), `manifest` (default `Cargo.toml`), `features`, `filter` (case name substring), `run-ignored`, `case-wrap` (native case command prefix) |
+| `rust` | Cargo tests with the built-in `fastgate` runner | `packages` (as `cargo test -p` takes them), `manifest` (default `Cargo.toml`), `features`, `filter` (case name substring), `run-ignored`, `case-wrap` (native case command prefix) |
 | `go` | `go test` over `packages` (default `["./..."]`), each top-level test, example and fuzz target judged on its own | `packages`, `cwd`, `trimpath` |
 | `command` | one command or one launch per tracked test file, with optional JUnit reports | `command` or `per-file`, `junit`, `cwd`, `env`, `threads` |
 | `parts` | named opt-in leaf targets in a fixed order, as one target | `parts` |
@@ -161,7 +161,7 @@ Errors carry the file, line and column of the bad value. Fix every warning befor
 | Section | What it does | Learn more |
 |---|---|---|
 | `[project]` | `id`, `include` | `fastgate config explain project.id` |
-| `[defaults]` | `rust-runner`, `tier`, `budget`, `fail_fast` | `fastgate config explain defaults.budget` |
+| `[defaults]` | `tier`, `budget`, `fail_fast` | `fastgate config explain defaults.budget` |
 | `[step.<name>]` | a preparation command several targets `needs`, run once per run | `fastgate config explain step` |
 | `[share]` | the most of the machine this project's runs may hold at once, across its worktrees | `06_queue-and-status.md` |
 | `[log]` | where each run writes `run.log` and `report.json` | `fastgate config explain log.dir` |

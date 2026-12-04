@@ -44,8 +44,7 @@ fn watch(pidfd: &OwnedFd, dir: &Path, cutoff: MonotonicDeadline) -> Observation 
     let signal = pidfd_send_signal(pidfd, Signal::KILL);
     let settled = observe_until(
         pidfd,
-        MonotonicDeadline::after(fastgate_process::process::capture::GRACE)
-            .expect("retirement clock"),
+        MonotonicDeadline::after(fastgate_exec::process::capture::GRACE).expect("retirement clock"),
     );
     signal_slice(dir, Signal::KILL)?;
     if let Err(error) = signal

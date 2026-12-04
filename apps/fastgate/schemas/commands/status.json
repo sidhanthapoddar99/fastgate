@@ -378,9 +378,7 @@
         "memory",
         "reserve_threads",
         "reserve_memory",
-        "floor",
-        "lane_threads",
-        "lane_memory"
+        "floor"
       ],
       "properties": {
         "threads": {

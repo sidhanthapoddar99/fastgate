@@ -4,8 +4,8 @@ use super::{Attempt, Receipt, Results, SampleRate, checkout_id};
 use crate::input::{InputStamp, compare_inputs, verify_inputs_at};
 use crate::maintenance::LockMode;
 use crate::maintenance::{reset_generation, with_ordinary};
-use fastgate_home::regular;
-use fastgate_process::probe;
+use fastgate_exec::probe;
+use fastgate_store::regular;
 use std::{
     path::Path,
     time::{Duration, Instant, SystemTime},

@@ -65,7 +65,7 @@ fn is_json(path: &Path) -> bool {
 }
 
 fn read(path: &Path) -> Result<Option<String>, String> {
-    match fastgate_home::regular::read(path, MAX_CONFIG) {
+    match fastgate_store::regular::read(path, MAX_CONFIG) {
         Ok(Some(bytes)) => String::from_utf8(bytes)
             .map(Some)
             .map_err(|_| "not UTF-8".to_owned()),
@@ -277,7 +277,7 @@ fn typescript_path(
     let absolute = path
         .strip_prefix("/")
         .map_err(|_| "TypeScript config path is not absolute")?;
-    match fastgate_findings::input::metadata(Path::new("/"), absolute) {
+    match fastgate_diag::findings::input::metadata(Path::new("/"), absolute) {
         Ok(Some(meta)) if meta.is_file() => Ok(path),
         Ok(None) if !path.as_os_str().as_encoded_bytes().ends_with(b".json") => {
             if !missing.contains(&path) {

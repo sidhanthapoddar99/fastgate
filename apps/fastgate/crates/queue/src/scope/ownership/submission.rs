@@ -1,6 +1,6 @@
 //! Classify the manager's reply to StartTransientUnit.
 
-use fastgate_process::client::{RunError, manager_refusal, manual_job_refusal};
+use fastgate_exec::client::{RunError, manager_refusal, manual_job_refusal};
 use std::{io, process::ExitStatus};
 
 const AUTH_REQUIRED: &str = "Access denied as the requested operation requires interactive authentication. However, interactive authentication has not been enabled by the calling program.";

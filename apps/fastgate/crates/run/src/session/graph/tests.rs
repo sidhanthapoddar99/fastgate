@@ -1,6 +1,6 @@
 use super::*;
 use crate::CaseId;
-use fastgate_config::{Find, LoadOptions};
+use fastgate_workspace::config::{Find, LoadOptions};
 
 const PROJECT: &str = r#"
 [step.prepare]
@@ -32,9 +32,10 @@ command = ['true']
 fn graph(filter: Option<&Filter>, fail_fast: bool) -> Graph<u32> {
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(dir.path().join("fastgate.toml"), PROJECT).unwrap();
-    let config = fastgate_config::load(&LoadOptions::files_only(Find::Upward(dir.path().into())))
-        .expect("the fixture config is valid")
-        .config;
+    let config =
+        fastgate_workspace::config::load(&LoadOptions::files_only(Find::Upward(dir.path().into())))
+            .expect("the fixture config is valid")
+            .config;
     let chosen = ["assemble", "consumer", "peer"].map(str::to_owned);
     Graph::select(&config.graph, &chosen, filter, fail_fast).unwrap()
 }

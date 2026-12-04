@@ -178,8 +178,6 @@ fn workspace() -> Sample {
 }
 
 const CONFIG: &str = r#"
-[defaults]
-rust-runner = "cargo-test"
 
 [target.declared]
 runner = "command"

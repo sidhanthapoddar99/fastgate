@@ -21,7 +21,7 @@
           "prefixItems": [
             { "allOf": [{ "$ref": "#/$defs/rung" }, { "properties": { "name": { "const": "lint" } } }] },
             { "allOf": [{ "$ref": "#/$defs/rung" }, { "properties": { "name": { "const": "typecheck" } } }] },
-            { "allOf": [{ "$ref": "#/$defs/rung" }, { "properties": { "name": { "const": "test" }, "details": { "$ref": "#/$defs/testDetails" } } }] },
+            { "allOf": [{ "$ref": "#/$defs/rung" }, { "properties": { "name": { "const": "test" } } }] },
             { "allOf": [{ "$ref": "#/$defs/rung" }, { "properties": { "name": { "const": "check" } } }] }
           ]
         }
@@ -31,12 +31,6 @@
     }
   ],
   "$defs": {
-    "testDetails": {
-      "type": ["object", "null"],
-      "properties": {
-        "cache": { "type": "array", "maxItems": 0 }
-      }
-    },
     "rung": {
       "type": "object",
       "properties": {

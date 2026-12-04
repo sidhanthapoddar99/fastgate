@@ -93,7 +93,7 @@ fn rerun(s: &Shown<'_>, stop: &Stopped) -> Option<String> {
     let mut cmd = format!("{} --no-fail-fast", s.rerun);
     if let Some((flag, text)) = s.report.filter.as_deref().and_then(|f| f.split_once(' '))
         && !missed_neighbour
-        && !text.contains(fastgate_config::secret::MASK)
+        && !text.contains(fastgate_workspace::config::secret::MASK)
     {
         let _ = write!(cmd, " {flag} {}", quote(text));
     }

@@ -3,6 +3,7 @@
 use super::{GRACE, Launcher, Retire, owned, redact::Redactor, retire, scope, tree};
 use crate::folder::Folder;
 use fastgate_diag::{Diagnostic, codes::run as code};
+use fastgate_exec::capabilities::{Allocation, RetirementProof, for_allocation};
 use std::collections::BTreeMap;
 use std::fs::File;
 use std::path::{Path, PathBuf};
@@ -60,8 +61,19 @@ impl Launcher {
             check(WorkPhase::Preflight, Some(deadline), &mut || Ok(()))?;
             check(WorkPhase::Handoff, Some(deadline), &mut || Ok(()))?;
         }
-        fastgate_process::process::native_case::verify_allocation(self.lease_slice.as_deref())
+        fastgate_exec::process::native_case::verify_allocation(self.lease_slice.as_deref())
             .map_err(|why| crate::guard::unavailable(&why.to_string()))?;
+        let allocation = if self.lease_slice.is_some() {
+            Allocation::Managed
+        } else {
+            Allocation::Local
+        };
+        let capabilities = for_allocation(allocation);
+        if !capabilities.kill_tree || capabilities.retirement_proof == RetirementProof::Unknown {
+            return Err(crate::guard::unavailable(
+                "the case backend cannot prove process-tree retirement",
+            ));
+        }
         Ok(())
     }
 
@@ -73,8 +85,8 @@ impl Launcher {
         extra_env: &[(String, String)],
         cap: std::time::Duration,
         bytes: usize,
-    ) -> fastgate_diag::Result<fastgate_process::process::native_case::Finished> {
-        use fastgate_process::process::{capture::CASE_LEASE_ENV, native_case};
+    ) -> fastgate_diag::Result<fastgate_exec::process::native_case::Finished> {
+        use fastgate_exec::process::{capture::CASE_LEASE_ENV, native_case};
         let args: Vec<_> = self.wrap.iter().chain(argv).cloned().collect();
         let mut env = self.child_env(extra_env);
         env.retain(|(key, _)| key != scope::SLICE_ENV);

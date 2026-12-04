@@ -1,5 +1,5 @@
 use crate::common::{Sample, code, stderr, stdout};
-use fastgate_config::{Find, LoadOptions, PROJECT_FILE, load};
+use fastgate_workspace::config::{Find, LoadOptions, PROJECT_FILE, load};
 use serde_json::json;
 use std::fs;
 use std::path::Path;

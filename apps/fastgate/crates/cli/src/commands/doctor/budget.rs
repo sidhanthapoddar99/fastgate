@@ -1,8 +1,8 @@
 use clap::ArgMatches;
-use fastgate_config::global::Builds;
-use fastgate_home::Area;
 use fastgate_queue::builds::{self, Budget, Holding, Inventory};
 use fastgate_queue::{Limits, Store, bytes, machine};
+use fastgate_store::Area;
+use fastgate_workspace::config::global::Builds;
 use serde::Serialize;
 use std::fmt::Write;
 
@@ -53,9 +53,9 @@ impl Report {
     }
 
     pub(super) fn observe(args: &ArgMatches) -> Result<Self, crate::frame::spec::Failure> {
-        let home = fastgate_home::locate()?;
-        let global =
-            fastgate_config::load_global(&home.path).map_err(crate::frame::spec::Failure)?;
+        let home = fastgate_store::locate()?;
+        let global = fastgate_workspace::config::load_global(&home.path)
+            .map_err(crate::frame::spec::Failure)?;
         let builds = &global.global.builds;
         let checkouts = args.get_one::<u32>("ram-checkouts").copied().unwrap_or(1);
         let mut result = Self::empty(builds, checkouts);
@@ -69,7 +69,7 @@ impl Report {
         &mut self,
         args: &ArgMatches,
         home: &std::path::Path,
-        global: &fastgate_config::global::GlobalFile,
+        global: &fastgate_workspace::config::global::GlobalFile,
     ) -> Result<(), String> {
         let seen = machine::probe().map_err(|d| d.cause)?;
         let limits = Limits::from_config(&global.reserve).map_err(|d| d.cause)?;

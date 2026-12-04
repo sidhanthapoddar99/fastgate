@@ -8,7 +8,7 @@
 use fastgate_db::gc::{self, Stop};
 use fastgate_db::test_fixture::wait_until;
 use fastgate_db::wire::{Conn, Endpoint, Target};
-use fastgate_db::{Database, Session, SessionOptions};
+use fastgate_db::{BorrowerAction, Borrowers, Database, Session, SessionOptions};
 use fastgate_queue::machine::Machine;
 use fastgate_queue::model::Amount;
 use fastgate_queue::{
@@ -78,8 +78,19 @@ pub fn queue_store(db_dir: &Path) -> Store {
     Store::at(&db_dir.parent().expect("home").join("queue")).expect("local fixture queue")
 }
 
+pub fn maintain_borrower(store: &Store, action: BorrowerAction<'_>) -> fastgate_diag::Result<()> {
+    match action {
+        BorrowerAction::Prepare(run) => store.settle_retained_tree(run).map(|_| ()),
+        BorrowerAction::Cleaned(run) => store.acknowledge_tree(run),
+    }
+}
+
+pub fn borrowers(store: &Store) -> Borrowers<'_> {
+    Borrowers::new(store, maintain_borrower)
+}
+
 pub fn collect(db_dir: &Path, stop: Stop) -> fastgate_diag::Result<gc::Report> {
-    gc::collect(db_dir, Some(&queue_store(db_dir)), stop)
+    gc::collect(db_dir, Some(borrowers(&queue_store(db_dir))), stop)
 }
 
 pub fn request(root: &Path) -> Request {
@@ -141,6 +152,7 @@ pub fn open_with(
         options,
         &queue(db_dir),
         request(&db.project_root),
+        maintain_borrower,
     )
 }
 

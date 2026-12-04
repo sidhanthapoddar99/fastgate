@@ -312,7 +312,18 @@ command = ["true"]
         current["explanation"]["selection"]["reasons"]
     );
     assert_eq!(record["explanation"]["execution"]["status"], "passed");
-    assert_eq!(record["explanation"]["cache"], Value::Null);
+    assert!(record["explanation"].get("cache").is_none(), "{record}");
+
+    let history = Path::new(run["run_dir"].as_str().unwrap()).join("why.json");
+    let mut old: Value = serde_json::from_slice(&fs::read(&history).unwrap()).unwrap();
+    old["targets"]["t"]["cache"] = serde_json::json!({"decision": "hit", "why": "historical pass"});
+    fs::write(history, serde_json::to_vec(&old).unwrap()).unwrap();
+    let (old, out) = sample.json(&["why", "t", "--run", run["run_id"].as_str().unwrap()]);
+    assert_eq!(code(&out), 0, "{old}");
+    assert_eq!(
+        old["explanation"]["cache"]["why"], "historical pass",
+        "{old}"
+    );
 }
 
 #[test]

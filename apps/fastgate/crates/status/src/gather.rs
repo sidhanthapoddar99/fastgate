@@ -12,8 +12,8 @@ mod insights;
 use crate::doc::{Builds, Capability, CaseLists, FORMAT, Part, Point, Remote, Status};
 use crate::read::{self, history, millis};
 use crate::stored::{Stored, stamp};
-use fastgate_config::LoadOptions;
 use fastgate_queue::{CpuWindow, Limits};
+use fastgate_workspace::config::LoadOptions;
 use std::collections::{BTreeMap, VecDeque};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -76,7 +76,7 @@ pub struct Gatherer {
     slow: Option<Slow>,
     store: Option<Stored<history::Read>>,
     /// The failed cases of runs already read, so a store read looks only at new runs' cases.
-    failures: fastgate_timings::KnownFailures,
+    failures: fastgate_store::timings::KnownFailures,
     cases: Option<Stored<CaseLists>>,
     cases_wanted: bool,
     insights: insights::Reader,
@@ -108,7 +108,7 @@ impl Gatherer {
             machine_window: CpuWindow::default(),
             slow: None,
             store: None,
-            failures: fastgate_timings::KnownFailures::default(),
+            failures: fastgate_store::timings::KnownFailures::default(),
             cases: None,
             insights: insights::Reader::default(),
             builds: Arc::new(Mutex::new(None)),
@@ -124,7 +124,7 @@ impl Gatherer {
         self.last_look = None;
         self.slow = None;
         self.store = None;
-        self.failures = fastgate_timings::KnownFailures::default();
+        self.failures = fastgate_store::timings::KnownFailures::default();
         self.cases = None;
         self.insights = insights::Reader::default();
         // A walk already running answers this ask too.
@@ -220,7 +220,7 @@ impl Gatherer {
         );
         match (self.setup.home.clone(), limits) {
             (Ok(home), Ok(limits)) => {
-                let dir = fastgate_home::Area::Queue.path(&home);
+                let dir = fastgate_store::Area::Queue.path(&home);
                 self.queue
                     .look(&dir, &limits, &mut self.window, &usual, at_ms)
             }
@@ -260,7 +260,7 @@ impl Gatherer {
             return;
         }
         let limits = self.setup.home.clone().and_then(|home| {
-            let global = fastgate_config::load_global(&home).map_err(|faults| {
+            let global = fastgate_workspace::config::load_global(&home).map_err(|faults| {
                 faults
                     .iter()
                     .map(|d| d.cause.clone())
@@ -433,7 +433,7 @@ fn roots(
             roots.insert(w.worktree.clone(), w.project.clone());
         }
     }
-    if let Ok(top) = fastgate_git::Repo::open(folder).map(|r| r.top) {
+    if let Ok(top) = fastgate_workspace::git::Repo::open(folder).map(|r| r.top) {
         roots.entry(top).or_insert_with(String::new);
     }
     roots.retain(|path, _| path.is_absolute());

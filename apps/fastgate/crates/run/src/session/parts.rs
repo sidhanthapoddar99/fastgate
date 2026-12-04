@@ -210,7 +210,7 @@ fn collect(
 fn one(
     req: &Request<'_>,
     part: &target::In<'_>,
-    parent: &fastgate_config::Run,
+    parent: &fastgate_workspace::config::Run,
     watch: &LoadWatch,
     done: &mut steps::Done,
     progress: &mut dyn FnMut(Event<'_>),

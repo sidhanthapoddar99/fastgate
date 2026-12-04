@@ -40,7 +40,7 @@ fn rust_discovery_and_cases_get_a_separate_memory_limit_from_cargo_jobs() {
     }
     let sample = project(
         "true",
-        r#"std::fs::write(".git/case-threads", std::env::var("NEXTEST_TEST_THREADS").unwrap()).unwrap();"#,
+        r#"std::fs::write(".git/case-threads", std::env::var("RUST_TEST_THREADS").unwrap()).unwrap();"#,
     );
     let root = sample.dir.path();
     let mut config = fs::read_to_string(root.join("fastgate.toml")).unwrap();
@@ -102,7 +102,6 @@ fn gate_output(sample: &Sample, selection: &[&str], memory: &str) -> Output {
     command
         .args([
             "gate",
-            "--no-cache",
             "--max-threads",
             "4",
             "--max-memory",

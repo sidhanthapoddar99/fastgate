@@ -249,7 +249,7 @@ fn a_cleanup_that_keeps_failing_remains_available_to_gc(root: &Path) {
         "the run file stays for gc to retry"
     );
     std::fs::remove_file(marks.join("fail-always")).expect("fixed");
-    let closed = fastgate_db::finish_run(&rf, &common::queue_store(&db_dir()));
+    let closed = fastgate_db::finish_run(&rf, common::borrowers(&common::queue_store(&db_dir())));
     assert!(closed.failures.is_empty(), "{:?}", closed.failures);
     assert_eq!(closed.cleaned, vec![ended.record.copy]);
     assert!(!rf.cases_dir.with_extension("closing").exists());

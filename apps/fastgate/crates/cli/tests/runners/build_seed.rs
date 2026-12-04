@@ -8,7 +8,7 @@ use std::os::unix::fs::{MetadataExt, symlink};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
-const ARGS: &[&str] = &["run", "rust", "--no-cache", "--why", "--json"];
+const ARGS: &[&str] = &["run", "rust", "--why", "--json"];
 
 struct Project {
     area: tempfile::TempDir,
@@ -143,8 +143,6 @@ fn formats() {
 }
 "#;
 const CONFIG: &str = r#"
-[defaults]
-rust-runner = "cargo-test"
 
 [target.rust]
 runner = "rust"
@@ -173,7 +171,7 @@ command = ["true"]
     let run = project.run(
         &project.receiver,
         "1",
-        &["run", "suite", "--no-cache", "--verbose", "--why"],
+        &["run", "suite", "--verbose", "--why"],
     );
     let text = stdout(&run);
     assert!(

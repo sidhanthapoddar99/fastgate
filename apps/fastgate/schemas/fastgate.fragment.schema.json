@@ -28,7 +28,6 @@
       "$ref": "#/$defs/Defaults",
       "description": "Settings every target takes unless it sets its own.",
       "default": {
-        "rust-runner": "fastgate",
         "tier": "fast",
         "budget": "30s",
         "fail_fast": true
@@ -135,11 +134,6 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "rust-runner": {
-          "$ref": "#/$defs/RustRunner",
-          "description": "Rust test engine. Defaults to the built-in per-case runner (`fastgate`).\nUse `cargo-test` to run Cargo's test harness as a suite.",
-          "default": "fastgate"
-        },
         "tier": {
           "$ref": "#/$defs/Tier",
           "description": "The tier a target runs in when it sets none.",
@@ -158,14 +152,6 @@
           "default": true
         }
       }
-    },
-    "RustRunner": {
-      "type": "string",
-      "enum": [
-        "fastgate",
-        "cargo-test"
-      ],
-      "description": "The engine for all Rust targets in a project."
     },
     "Tier": {
       "type": "string",
@@ -402,7 +388,7 @@
         },
         "runner": {
           "$ref": "#/$defs/Runner",
-          "description": "How the target runs. `rust` uses the project’s `defaults.rust-runner`."
+          "description": "How the target runs."
         },
         "root": {
           "type": "string",
@@ -708,7 +694,7 @@
         {
           "type": "string",
           "const": "rust",
-          "description": "Runs Rust tests with the project's `defaults.rust-runner`."
+          "description": "Runs Rust tests with the built-in per-case runner."
         },
         {
           "type": "string",

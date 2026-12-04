@@ -8,9 +8,9 @@ use crate::folder::{Folder, Producer, Scratch};
 use crate::judge::evidence::Evidence;
 use crate::process::{Launcher, Retire};
 use crate::verdict::{self, TargetStatus};
-use fastgate_config::PerFile;
 use fastgate_diag::{Diagnostic, codes::run as code};
-use fastgate_process::process::writes::Usage;
+use fastgate_exec::process::writes::Usage;
+use fastgate_workspace::config::PerFile;
 use std::path::Path;
 use std::time::{Duration, Instant};
 

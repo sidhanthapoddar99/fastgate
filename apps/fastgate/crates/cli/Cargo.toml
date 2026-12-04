@@ -17,24 +17,20 @@ path = "src/main.rs"
 
 [features]
 default = ["bundled-sqlite"]
-bundled-sqlite = ["fastgate-home/bundled-sqlite"]
+bundled-sqlite = ["fastgate-store/bundled-sqlite"]
 
 [dependencies]
 clap.workspace = true
 fastgate-cache.workspace = true
-fastgate-config.workspace = true
+fastgate-workspace.workspace = true
 fastgate-db.workspace = true
 fastgate-diag.workspace = true
-fastgate-git.workspace = true
-fastgate-home.workspace = true
+fastgate-store.workspace = true
 fastgate-lint.workspace = true
-fastgate-process.workspace = true
-fastgate-findings.workspace = true
+fastgate-exec.workspace = true
 fastgate-queue.workspace = true
 fastgate-run.workspace = true
-fastgate-select.workspace = true
 fastgate-status.workspace = true
-fastgate-timings.workspace = true
 fastgate-tui.workspace = true
 rustix.workspace = true
 serde.workspace = true
@@ -47,7 +43,7 @@ toml.workspace = true
 [dev-dependencies]
 fastgate-db = { workspace = true, features = ["test-fixtures"] }
 # A test build takes its scratch from the fixture runtime, never the account's.
-fastgate-process = { workspace = true, features = ["test-scratch"] }
+fastgate-exec = { workspace = true, features = ["test-scratch"] }
 fastgate-queue = { workspace = true, features = ["test-machine", "test-queue"] }
 fastgate-run = { workspace = true, features = ["test-retirement", "test-scratch"] }
 jsonschema.workspace = true

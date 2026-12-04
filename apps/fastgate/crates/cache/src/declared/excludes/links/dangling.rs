@@ -2,7 +2,7 @@
 
 use super::{private, revision::Revisions};
 use crate::input as ordinary;
-use fastgate_process::probe;
+use fastgate_exec::probe;
 use rustix::{
     fd::OwnedFd,
     fs::{FileType, Mode, OFlags, fstat, open, openat, readlinkat},

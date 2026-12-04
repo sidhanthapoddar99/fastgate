@@ -1,6 +1,6 @@
 use super::{Options, Report, files, removal};
 use crate::builds::tree::{identity, lock_owned};
-use fastgate_home::flock::FileLock;
+use fastgate_store::flock::FileLock;
 use rustix::fd::OwnedFd;
 use rustix::io::Errno;
 use std::collections::BTreeSet;

@@ -11,8 +11,8 @@ pub use excludes::{default_excludes, ignored_hints};
 
 use crate::input::{InputKind, InputStamp, recheck_input};
 use crate::{Unkeyable, inventory};
-use fastgate_process::{forbidden, probe};
-use fastgate_select::Compiled;
+use fastgate_exec::{forbidden, probe};
+use fastgate_workspace::select::Compiled;
 use std::{
     collections::{BTreeMap, BTreeSet},
     ffi::{OsStr, OsString},
@@ -31,7 +31,7 @@ pub struct Request<'a> {
     pub tools: &'a [String],
     pub configs: &'a [PathBuf],
     pub search: &'a OsStr,
-    pub project: &'a fastgate_config::project::ProjectFile,
+    pub project: &'a fastgate_workspace::config::project::ProjectFile,
 }
 
 pub fn covered_units<'a>(compiled: &'a Compiled, targets: &BTreeSet<&'a str>) -> BTreeSet<&'a str> {

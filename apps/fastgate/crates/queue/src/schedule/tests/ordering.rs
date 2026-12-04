@@ -34,7 +34,6 @@ fn a_waiters_own_floor_does_not_spend_the_other_waiters_only_thread() {
             memory: 0,
             floor: 60 * GIB,
         },
-        legacy_edit_lane: 0,
         starve_after_ms: 100,
     });
     let lax = ticket("lax", "q", Class::Suite, (1, 1), 3, 1_100);

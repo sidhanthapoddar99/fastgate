@@ -175,7 +175,7 @@ pub fn open(json: bool) -> Result<Outcome, Failure> {
         .into());
     }
     let (options, warnings) = process_options()?;
-    let located = fastgate_home::locate().map_err(|d| d.cause);
+    let located = fastgate_store::locate().map_err(|d| d.cause);
     let home = located
         .as_ref()
         .map(|l| l.path.clone())
@@ -210,11 +210,11 @@ pub fn open(json: bool) -> Result<Outcome, Failure> {
 
 /// The theme name saved in the home's `tui.toml`, if any.
 fn saved(home: &Path) -> fastgate_diag::Result<Option<String>> {
-    fastgate_home::tui_file::saved_theme(home)
+    fastgate_store::tui_file::saved_theme(home)
 }
 
 fn theme(name: Option<&str>) -> Result<Outcome, Failure> {
-    let located = fastgate_home::locate()?;
+    let located = fastgate_store::locate()?;
     let themes: Vec<&str> = Scheme::ALL.iter().map(|s| s.name()).collect();
     let Some(name) = name else {
         let saved = saved(&located.path)?;
@@ -244,9 +244,9 @@ fn theme(name: Option<&str>) -> Result<Outcome, Failure> {
 }
 
 /// Saves `name` as the theme in the home's `tui.toml`, creating the home on first use.
-fn save(located: &fastgate_home::Located, name: &str) -> fastgate_diag::Result<PathBuf> {
-    let home = fastgate_home::Home::open(located)?;
-    fastgate_home::tui_file::save_theme(&home, name)
+fn save(located: &fastgate_store::Located, name: &str) -> fastgate_diag::Result<PathBuf> {
+    let home = fastgate_store::Home::open(located)?;
+    fastgate_store::tui_file::save_theme(&home, name)
 }
 
 /// The gatherer, on the view's reader thread.
@@ -266,7 +266,7 @@ impl fastgate_tui::Source for Live {
 
 /// What the view may ask: a log's end, and the same theme save `tui theme` does.
 struct Local {
-    located: Result<fastgate_home::Located, String>,
+    located: Result<fastgate_store::Located, String>,
 }
 
 impl fastgate_tui::Actions for Local {

@@ -114,10 +114,10 @@ fn observe_site(roots: &mut Roots, site: &Path) -> io::Result<()> {
 
 fn observe_pth(roots: &mut Roots, site: &Path, path: &Path) -> io::Result<()> {
     let physical = path.canonicalize()?;
-    if fastgate_process::forbidden(&physical) {
+    if fastgate_exec::forbidden(&physical) {
         return Err(invalid());
     }
-    let bytes = fastgate_home::regular::read(&physical, 4 * 1024 * 1024)
+    let bytes = fastgate_store::regular::read(&physical, 4 * 1024 * 1024)
         .map_err(|_| invalid())?
         .ok_or_else(invalid)?;
     let text = std::str::from_utf8(&bytes).map_err(|_| invalid())?;
@@ -144,7 +144,7 @@ fn observe_pth(roots: &mut Roots, site: &Path, path: &Path) -> io::Result<()> {
 }
 
 fn read_dir(path: &Path) -> io::Result<Option<std::fs::ReadDir>> {
-    if fastgate_process::forbidden(path) {
+    if fastgate_exec::forbidden(path) {
         return Err(invalid());
     }
     match path.read_dir() {

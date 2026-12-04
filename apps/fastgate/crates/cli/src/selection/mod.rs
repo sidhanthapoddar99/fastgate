@@ -7,20 +7,20 @@ pub mod json;
 pub mod text;
 
 /// Each target's run times from the history, by name; a target with none is missing.
-pub type Times = std::collections::BTreeMap<String, fastgate_timings::Stats>;
+pub type Times = std::collections::BTreeMap<String, fastgate_store::timings::Stats>;
 
 use crate::commands::load_args::load_options;
 use crate::frame::spec::Failure;
 use clap::ArgMatches;
-use fastgate_config::{LOCAL_FILE, Loaded};
 use fastgate_diag::{Diagnostic, Location, codes};
-use fastgate_select::{Compiled, check_tree};
+use fastgate_workspace::config::{LOCAL_FILE, Loaded};
+use fastgate_workspace::select::{Compiled, check_tree};
 
 /// Loads the project's config with every warning, the environment's first, or the diagnostics that
 /// stop the command, warnings included.
 pub fn load(m: &ArgMatches) -> Result<Loaded, Failure> {
     let (options, mut warnings) = load_options(m)?;
-    match fastgate_config::load(&options) {
+    match fastgate_workspace::config::load(&options) {
         Ok(mut loaded) => {
             warnings.append(&mut loaded.warnings);
             loaded.warnings = warnings;
@@ -37,7 +37,7 @@ pub fn load(m: &ArgMatches) -> Result<Loaded, Failure> {
 /// tree the measure cannot run, which is an error, because a check that could not run never
 /// passes. The tracked inventory is also used for project advice.
 pub fn tree(loaded: &Loaded, compiled: &Compiled) -> (Vec<Diagnostic>, Vec<String>) {
-    let tracked = fastgate_git::Repo::open(&loaded.root).and_then(|r| r.tracked());
+    let tracked = fastgate_workspace::git::Repo::open(&loaded.root).and_then(|r| r.tracked());
     match tracked {
         Ok(files) => (tree_with_tracked(loaded, compiled, &files), files),
         Err(d) => (

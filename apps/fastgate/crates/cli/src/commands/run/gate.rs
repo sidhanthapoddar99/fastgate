@@ -5,9 +5,9 @@ use crate::commands::gate::{Admission, TARGET};
 use crate::frame::spec::{Ctx, Failure, Outcome};
 use crate::runview::Picked;
 use clap::ArgMatches;
-use fastgate_config::Loaded;
-use fastgate_home::{Home, ProjectId};
 use fastgate_queue::{Lease, Queue, Request, RunId};
+use fastgate_store::{Home, ProjectId};
+use fastgate_workspace::config::Loaded;
 use std::ffi::OsString;
 use std::time::SystemTime;
 
@@ -100,7 +100,7 @@ fn test_command(args: &ArgMatches, picked: &Picked) -> Vec<OsString> {
     if let Some(config) = config {
         words.extend([OsString::from("--config"), config.as_os_str().to_owned()]);
     }
-    for option in fastgate_config::OPTIONS {
+    for option in fastgate_workspace::config::OPTIONS {
         if let Some(value) = args.get_one::<String>(option.key) {
             words.extend([OsString::from(option.flag), OsString::from(value)]);
         }
@@ -145,8 +145,8 @@ pub(super) fn work<'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use fastgate_config::{Find, LoadOptions};
     use fastgate_queue::{Cap, Limits, Probe, Store, machine::Machine};
+    use fastgate_workspace::config::{Find, LoadOptions};
 
     fn fixture() -> (tempfile::TempDir, Loaded, Queue) {
         configured("[target.t]\nrunner = 'command'\ncommand = ['true']\n")
@@ -156,7 +156,8 @@ mod tests {
         let fixture = tempfile::tempdir().unwrap();
         let config = fixture.path().join("fastgate.toml");
         std::fs::write(&config, settings).unwrap();
-        let loaded = fastgate_config::load(&LoadOptions::files_only(Find::File(config))).unwrap();
+        let loaded =
+            fastgate_workspace::config::load(&LoadOptions::files_only(Find::File(config))).unwrap();
         let store = Store::at(&fixture.path().join("queue")).unwrap();
         let mut queue = Queue::new(store, Limits::from_config(&Default::default()).unwrap());
         queue.probe = Probe::Fixed(Machine::fixed(4, 16 << 30, 16 << 30));

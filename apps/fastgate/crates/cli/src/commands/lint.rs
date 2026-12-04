@@ -18,7 +18,7 @@ pub const SPEC: Spec = Spec {
                 does: "Lint and check formatting for the working tree changes since HEAD",
             },
             Example {
-                run: "fastgate lint --changed main python --config fastgate.toml --tier fast --budget 1m --no-cache",
+                run: "fastgate lint --changed main python --config fastgate.toml --tier fast --budget 1m",
                 does: "Check one unit fresh using changes since the merge base with main",
             },
         ],

@@ -1,7 +1,7 @@
 //! Follow the local files pip includes from the selected requirements entry point.
 
 use super::{canonical_file, probe};
-use fastgate_home::regular;
+use fastgate_store::regular;
 use std::{
     collections::BTreeSet,
     io,

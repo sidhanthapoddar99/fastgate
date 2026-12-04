@@ -2,7 +2,7 @@
 
 use crate::machine::{self, parse};
 use fastgate_diag::{Diagnostic, Result as GateResult, codes::queue as code};
-use fastgate_process::deadline::MonotonicDeadline;
+use fastgate_exec::deadline::MonotonicDeadline;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 

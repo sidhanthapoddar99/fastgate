@@ -83,7 +83,7 @@ fn lint_runs_again_even_with_a_declared_cache_setting() {
     let run = || {
         let (doc, output) = sample.json(&["lint", "python"]);
         assert_eq!(code(&output), 0, "{doc}");
-        assert_eq!(doc["cache"], serde_json::json!([]));
+        assert!(doc.get("cache").is_none(), "{doc}");
         fs::read_to_string(root.join(".git/calls.log"))
             .unwrap()
             .lines()
@@ -205,7 +205,7 @@ fi
         if let Some(stem) = name.strip_suffix(".slice") {
             let component = stem.rsplit('-').next().unwrap();
             assert!(
-                !fastgate_process::process::scope::name::is_component(component, 'r')
+                !fastgate_exec::process::scope::name::is_component(component, 'r')
                     && !component.starts_with("fastgate_tool_"),
                 "{scope:?} adds a capture slice beyond {caller:?}"
             );

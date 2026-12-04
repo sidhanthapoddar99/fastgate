@@ -155,7 +155,7 @@ fn fresh_gate_invocations(sample: &Sample) -> (Value, usize) {
     fs::write(&path, "").unwrap();
     let report = report_with_env(
         sample,
-        &["gate", "--all", "--no-cache"],
+        &["gate", "--all"],
         0,
         &[("FG_FIXTURE_CLIPPY_INVOCATIONS", path.to_str().unwrap())],
     );

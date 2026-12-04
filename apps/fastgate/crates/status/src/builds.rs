@@ -14,7 +14,7 @@ pub fn worktrees(roots: BTreeSet<PathBuf>) -> BTreeSet<PathBuf> {
     let mut visited = BTreeSet::new();
     let mut result = BTreeSet::new();
     for root in roots {
-        if let Ok(repo) = fastgate_git::Repo::open(&root)
+        if let Ok(repo) = fastgate_workspace::git::Repo::open(&root)
             && let Ok(common) = repo.common_dir()
         {
             if visited.insert(common) {
@@ -113,7 +113,7 @@ fn project_of(roots: &BTreeMap<PathBuf, String>, worktree: &Path) -> Option<Stri
         return Some(project.clone());
     }
     let common = |path: &Path| {
-        fastgate_git::Repo::open(path)
+        fastgate_workspace::git::Repo::open(path)
             .ok()
             .and_then(|r| r.common_dir().ok())
     };

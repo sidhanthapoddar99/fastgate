@@ -1,7 +1,7 @@
 //! The config in force for the folder in view, masked as `config show` masks it.
 
 use crate::doc::{ConfigRow, ConfigView, Part};
-use fastgate_config::{LoadOptions, show};
+use fastgate_workspace::config::{LoadOptions, show};
 
 pub(crate) struct Read {
     pub(crate) view: Part<ConfigView>,
@@ -20,7 +20,7 @@ impl Read {
 /// Every value in force, set or not, with its source. A folder with no project file is `none`;
 /// a config that does not load is unknown, with the loader's own messages.
 pub(crate) fn read(options: &LoadOptions, now_ms: u64) -> Read {
-    let loaded = match fastgate_config::load(options) {
+    let loaded = match fastgate_workspace::config::load(options) {
         Ok(loaded) => loaded,
         Err(faults) => {
             let why = faults
@@ -41,7 +41,7 @@ pub(crate) fn read(options: &LoadOptions, now_ms: u64) -> Read {
     config_view(&loaded, now_ms)
 }
 
-fn config_view(loaded: &fastgate_config::Loaded, now_ms: u64) -> Read {
+fn config_view(loaded: &fastgate_workspace::config::Loaded, now_ms: u64) -> Read {
     let rows = show::effective(loaded)
         .into_iter()
         .map(|row| ConfigRow {

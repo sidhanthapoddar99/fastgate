@@ -2,7 +2,7 @@
 
 use super::LockMode;
 use super::{Mode, ORDINARY, Policy, Pruned, digest, fs, fs::Folder};
-use fastgate_home::{CacheShare, flock::FileLock, regular};
+use fastgate_store::{CacheShare, flock::FileLock, regular};
 use rustix::fd::AsFd;
 use rustix::fs::{AtFlags, Stat};
 use std::path::Path;

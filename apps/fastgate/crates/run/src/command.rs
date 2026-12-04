@@ -14,8 +14,8 @@ use crate::contract::{
 use crate::folder::Producer;
 use crate::junit;
 use crate::process::{Ended, Launcher};
-use fastgate_config::RunKind;
 use fastgate_diag::{Diagnostic, codes::run as code};
+use fastgate_workspace::config::RunKind;
 
 /// The variable that tells a command where to write its JUnit report.
 pub const JUNIT_ENV: &str = "FASTGATE_JUNIT";

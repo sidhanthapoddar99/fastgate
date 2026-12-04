@@ -16,9 +16,9 @@ impl Fixture {
     fn new() -> Self {
         let root = tempfile::tempdir().unwrap();
         let temp = tempfile::tempdir().unwrap();
-        let located = fastgate_home::Located {
+        let located = fastgate_store::Located {
             path: temp.path().into(),
-            source: fastgate_home::Source::Default,
+            source: fastgate_store::Source::Default,
         };
         let home = Home::open(&located).unwrap();
         let project = ProjectId::explicit("ordinary-tests").unwrap();

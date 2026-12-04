@@ -32,7 +32,7 @@ Interactive work can go ahead of newer eligible requests. Once a request reaches
 
 Hold, release or cancel only the runs you started. Ask the user before you touch another run, because it may belong to another agent's work.
 
-`fastgate queue exec` is how a project's own heavy steps, such as `cargo clippy`, join the same queue. `--threads <n>` or a range such as `1-4` asks for threads, `--memory <size>` for memory (default 1 GiB per thread), `--edit` asks for interactive priority, and `--no-wait` exits 3 instead of waiting. The lease's width reaches the command in `CARGO_BUILD_JOBS`, `NEXTEST_TEST_THREADS`, `CMAKE_BUILD_PARALLEL_LEVEL` and `CTEST_PARALLEL_LEVEL`.
+`fastgate queue exec` is how a project's own heavy steps, such as `cargo clippy`, join the same queue. `--threads <n>` or a range such as `1-4` asks for threads, `--memory <size>` for memory (default 1 GiB per thread), `--edit` asks for interactive priority, and `--no-wait` exits 3 instead of waiting. The lease's width reaches the command in `CARGO_BUILD_JOBS`, `RUST_TEST_THREADS`, `CMAKE_BUILD_PARALLEL_LEVEL` and `CTEST_PARALLEL_LEVEL`.
 
 For repeated commands, `fastgate queue exec --estimate KEY` uses recorded peaks from the same checkout and width to estimate memory for admission. Choose a stable key for comparable invocations. Every run keeps its declared memory limit.
 

@@ -5,10 +5,10 @@ pub(in crate::commands) use clippy::SharedClippy;
 
 use super::{Kind, outcome, pick::Pick, probe, verify_receipt, worker};
 use crate::frame::spec::{Failure, Outcome};
-use fastgate_config::Loaded;
-use fastgate_git::Repo;
-use fastgate_home::{Home, ProjectId};
 use fastgate_queue::Lease;
+use fastgate_store::{Home, ProjectId};
+use fastgate_workspace::config::Loaded;
+use fastgate_workspace::git::Repo;
 
 pub(in crate::commands) fn borrowed_rung(
     reference: &str,

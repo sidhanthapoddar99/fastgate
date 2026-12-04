@@ -43,8 +43,8 @@ use crate::model::{Registration, RunId};
 use crate::scope::{self, MemoryHigh, Slice, SliceOwnership};
 use crate::store::{Stage, Store};
 use fastgate_diag::{Diagnostic, codes::queue as code};
-use fastgate_process::client::RunError;
-use fastgate_process::process::scope::RetirementError;
+use fastgate_exec::client::RunError;
+use fastgate_exec::process::scope::RetirementError;
 use std::ffi::OsString;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
@@ -504,7 +504,7 @@ impl Lease {
                 Ok(None)
             }
             Err(e) => {
-                fastgate_process::client::stop(child);
+                fastgate_exec::client::stop(child);
                 Err(crate::store::io(ack, "authorized", &e))
             }
         }

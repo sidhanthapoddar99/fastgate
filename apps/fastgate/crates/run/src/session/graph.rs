@@ -2,8 +2,8 @@
 
 use super::{StopReason, parts::Selection};
 use crate::contract::Filter;
-use fastgate_config::{JobId, RunGraph, build::graph::Leaf};
 use fastgate_diag::{Diagnostic, codes::queue::COMMAND_NOT_RUN};
+use fastgate_workspace::config::{JobId, RunGraph, build::graph::Leaf};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// The terminal evidence a queue adapter may give the graph.

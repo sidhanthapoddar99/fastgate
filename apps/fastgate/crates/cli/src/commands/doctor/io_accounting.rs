@@ -1,3 +1,4 @@
+use fastgate_exec::{launch, process::scope};
 use serde::Serialize;
 use std::collections::BTreeSet;
 use std::io;
@@ -27,7 +28,7 @@ impl Report {
     pub(super) fn inspect() -> Self {
         let uid = rustix::process::getuid().as_raw();
         let unit = format!("user@{uid}.service");
-        if fastgate_run::process::scope::io_available() {
+        if scope::io_available() {
             return Self {
                 source: "io.stat",
                 reason: None,
@@ -89,16 +90,14 @@ fn propose(unit: &str) -> Result<Option<Proposal>, String> {
     if !controllers(&path)?.contains("io") {
         return Err("the kernel's root cgroup does not provide io".into());
     }
-    let out = Command::new("systemctl")
-        .args([
-            "show",
-            "--property=DelegateControllers",
-            "--value",
-            "--",
-            unit,
-        ])
-        .output()
-        .map_err(|error| format!("systemctl: {error}"))?;
+    let out = launch::output(Command::new("systemctl").args([
+        "show",
+        "--property=DelegateControllers",
+        "--value",
+        "--",
+        unit,
+    ]))
+    .map_err(|error| format!("systemctl: {error}"))?;
     if !out.status.success() {
         return Err(format!(
             "systemctl could not read the controllers of {unit}"
@@ -112,8 +111,6 @@ fn propose(unit: &str) -> Result<Option<Proposal>, String> {
     }
     Ok(Proposal::from_controllers(unit, names))
 }
-
-const INSTALLER: &str = include_str!("io_install.py");
 
 impl Proposal {
     fn from_controllers(unit: &str, mut names: BTreeSet<String>) -> Option<Self> {
@@ -138,18 +135,7 @@ impl Proposal {
     }
 
     pub(super) fn install(&self) -> io::Result<()> {
-        let code = Command::new("/usr/bin/sudo")
-            .args([
-                "--",
-                "/usr/bin/python3",
-                "-I",
-                "-S",
-                "-c",
-                INSTALLER,
-                &self.path,
-                &self.content,
-            ])
-            .status()?;
+        let code = scope::io_accounting::install(&self.path, &self.content)?;
         if code.success() {
             Ok(())
         } else {
@@ -226,11 +212,12 @@ assert path.read_text() == content
 os.close(fd)
 "#;
         let base = tempfile::tempdir().expect("fixture");
-        let output = Command::new("/usr/bin/python3")
-            .args(["-I", "-S", "-c", EXERCISE, INSTALLER])
-            .arg(base.path())
-            .output()
-            .expect("unprivileged installer fixture");
+        let output = launch::output(
+            Command::new("/usr/bin/python3")
+                .args(["-I", "-S", "-c", EXERCISE, scope::io_accounting::INSTALLER])
+                .arg(base.path()),
+        )
+        .expect("unprivileged installer fixture");
         assert!(
             output.status.success(),
             "{}",

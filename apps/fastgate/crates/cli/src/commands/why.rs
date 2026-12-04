@@ -43,7 +43,7 @@ pub const SPEC: Spec = Spec {
 
 fn command() -> Command {
     Command::new("why")
-        .about("Explain a target's selection, cache result, or recorded wait")
+        .about("Explain a target's selection, execution, or recorded wait")
         .arg(
             Arg::new("target")
                 .value_name("TARGET")

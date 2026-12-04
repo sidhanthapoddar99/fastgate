@@ -3,11 +3,11 @@
 use super::pick::Pick;
 use crate::frame::spec::Failure;
 use clap::ArgMatches;
-use fastgate_config::Loaded;
 use fastgate_diag::{Diagnostic, codes::lint as code};
-use fastgate_git::Repo;
 use fastgate_lint::inputs::{receipt::FileReceipts, snapshot::Snapshot};
 use fastgate_lint::run::{CommandBaseline, PublicationInputs};
+use fastgate_workspace::config::Loaded;
+use fastgate_workspace::git::Repo;
 use std::{
     cell::{Cell, RefCell},
     collections::BTreeMap,

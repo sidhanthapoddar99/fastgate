@@ -3,7 +3,7 @@
 use super::invoke;
 use crate::unit::Unit;
 use fastgate_diag::codes::lint as code;
-use fastgate_process::process::capture::ByteBudget;
+use fastgate_exec::process::capture::ByteBudget;
 use std::sync::Mutex;
 
 /// Bounds native output before parsing and findings before collecting them across jobs.

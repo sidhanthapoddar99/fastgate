@@ -12,8 +12,8 @@ use crate::contract::{
     RunEnd, Runner, Schedule, ToolObservation,
 };
 use crate::session::{Move, NativeStop, Phase};
-use fastgate_config::RustTest;
 use fastgate_diag::{Diagnostic, codes::run as code};
+use fastgate_workspace::config::RustTest;
 use std::collections::BTreeSet;
 use std::time::{Duration, Instant};
 
@@ -114,10 +114,9 @@ impl RustRunner<'_> {
         };
         let case_width = width;
         for binary in &mut binaries {
-            binary.env.extend(
-                ["NEXTEST_TEST_THREADS", "RUST_TEST_THREADS"]
-                    .map(|name| (name.to_owned(), case_width.to_string())),
-            );
+            binary
+                .env
+                .push(("RUST_TEST_THREADS".into(), case_width.to_string()));
         }
         let config_filter = if filter.is_none() && !matches!(self.schedule, Schedule::Around(_)) {
             self.settings.filter.as_deref()

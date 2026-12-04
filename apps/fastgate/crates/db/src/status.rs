@@ -216,7 +216,7 @@ fn fill(
     report.runs = runs
         .into_iter()
         .map(|r| RunReport {
-            state: match crate::gc::tree(queue, &r.queue_run) {
+            state: match crate::borrower::tree(queue, &r.queue_run) {
                 TreeState::Running => "live",
                 TreeState::Exited => "retired",
                 TreeState::Unknown => "unknown",

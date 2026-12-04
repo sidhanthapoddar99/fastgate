@@ -8,7 +8,7 @@ use crate::maintenance::{
     write_ordinary,
 };
 use crate::{Unkeyable, key::feed};
-use fastgate_home::{Area, CacheShare, Home, ProjectId, atomic, entry_dir, regular};
+use fastgate_store::{Area, CacheShare, Home, ProjectId, atomic, entry_dir, regular};
 
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use sha2::{Digest, Sha256};
@@ -45,7 +45,7 @@ const MAX_AGE: Duration = Duration::from_secs(30 * 24 * 60 * 60);
 pub struct Results {
     folder: PathBuf,
     engine: [u8; 32],
-    keys: fastgate_home::CaseKeys,
+    keys: fastgate_store::CaseKeys,
     /// Whether a look-up keeps the stat memo it learned. A caller that credits without running
     /// opens the store with this off, so its hit writes nothing.
     memo_writes: bool,
@@ -175,7 +175,7 @@ impl Results {
             )));
         }
         let claim = format!("{project}\n");
-        let name = project_dir.join(fastgate_home::PROJECT_ID_FILE);
+        let name = project_dir.join(fastgate_store::PROJECT_ID_FILE);
         if regular::read(&name, claim.len())
             .map_err(unavailable)?
             .as_deref()

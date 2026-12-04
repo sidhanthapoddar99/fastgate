@@ -1,6 +1,6 @@
 use crate::Unkeyable;
-use fastgate_git::Repo;
-use fastgate_select::{Changes, Compiled, Fate, Plan, Rung};
+use fastgate_workspace::git::Repo;
+use fastgate_workspace::select::{Changes, Compiled, Fate, Plan, Rung};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
@@ -73,7 +73,8 @@ pub(crate) fn map_paths(
         Some(memo) => memo
             .select(compiled, changes)
             .map(|plan| paths_for(&plan, units)),
-        None => fastgate_select::select(compiled, &changes).map(|plan| paths_for(&plan, units)),
+        None => fastgate_workspace::select::select(compiled, &changes)
+            .map(|plan| paths_for(&plan, units)),
     }
     .map_err(|_| Unkeyable("the selection model could not map the unit's inputs".into()))
 }
@@ -84,9 +85,9 @@ pub(crate) type CheckPaths = (
 );
 
 pub(crate) fn check_paths(compiled: &Compiled, changes: &Changes) -> Result<CheckPaths, Unkeyable> {
-    let mut plan = fastgate_select::select_checks(compiled, changes)
+    let mut plan = fastgate_workspace::select::select_checks(compiled, changes)
         .map_err(|_| Unkeyable("the selection model could not map the unit's inputs".into()))?;
-    let inputs = fastgate_select::check_input_paths(compiled, &mut plan);
+    let inputs = fastgate_workspace::select::check_input_paths(compiled, &mut plan);
     let unowned = plan
         .paths
         .into_iter()
@@ -131,7 +132,7 @@ fn paths_for(plan: &Plan, units: &BTreeSet<&str>) -> BTreeSet<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use fastgate_config::{Find, LoadOptions, load};
+    use fastgate_workspace::config::{Find, LoadOptions, load};
     use std::fs;
     use std::process::Command;
 

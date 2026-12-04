@@ -1,6 +1,6 @@
 //! The tracked inventory and exact argument expansion of a file-grain command target.
 
-use fastgate_config::PerFile;
+use fastgate_workspace::config::PerFile;
 use rustix::fs::{self, CWD, FileType, Mode, OFlags, ResolveFlags};
 use rustix::io::Errno;
 use std::path::{Component, Path};
@@ -36,7 +36,7 @@ impl Plan {
 
 /// The checkout-relative paths in the Git index, before the per-file selection.
 pub fn tracked_paths(root: &Path) -> Result<Vec<String>, String> {
-    fastgate_git::Repo::open(root)
+    fastgate_workspace::git::Repo::open(root)
         .and_then(|repo| repo.tracked())
         .map_err(|why| why.cause)
 }

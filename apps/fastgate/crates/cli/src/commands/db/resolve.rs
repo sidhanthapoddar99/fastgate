@@ -1,11 +1,11 @@
 //! A `[database.<name>]` table and the global `[db]` section, resolved into what the broker runs.
 
 use crate::frame::spec::Failure;
-use fastgate_config::Loaded;
-use fastgate_config::database::{DatabaseDef, HookDef};
 use fastgate_db::server::Spec;
 use fastgate_db::{Database, Hook};
 use fastgate_diag::{Diagnostic, codes::db as code};
+use fastgate_workspace::config::Loaded;
+use fastgate_workspace::config::database::{DatabaseDef, HookDef};
 
 /// The database `name` of the loaded project.
 pub fn database(loaded: &Loaded, name: &str) -> Result<Database, Failure> {

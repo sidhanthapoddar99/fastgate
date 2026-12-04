@@ -157,7 +157,7 @@ fn settled(state: &str, failed: bool) -> Value {
         "verdict": {
             "state": state,
             "reason": "",
-            "targets": {"selected": 4, "passed": 1, "failed": usize::from(failed), "cached": 1, "not_run": 1, "no_tests": 0},
+            "targets": {"selected": 4, "passed": if failed { 2 } else { 3 }, "failed": usize::from(failed), "not_run": 1, "no_tests": 0},
             "elapsed_ms": 102_400,
             "first_failure": failures.first(),
         },
@@ -169,7 +169,6 @@ fn settled(state: &str, failed: bool) -> Value {
             {"name": "docs", "status": "passed", "wall_ms": 0.0, "cases": {"selected": 3, "failed": 0}},
         ],
         "stopped": {"untouched_targets": ["parity"]},
-        "cache": [{"target": "docs", "decision": "hit", "why": "reused"}],
         "cases": {"selected": 1003, "failed": usize::from(failed)},
         "failures": failures,
         "effective_width": 1.4,
@@ -186,16 +185,18 @@ fn the_summary_marks_each_target_and_ends_with_the_verdict_next_and_the_log() {
         " ✗ api    600 cases, 1 failed · 1m02s\n\
          \x20    grants::denies_expired src/grants.rs:88 left 3, right 4\n\
          \x20✓ web    400 cases · 41s\n\
-         \x20↺ docs   cached\n\
+         \x20✓ docs   3 cases\n\
          \x20– parity not run\n\
-         Failed 1 of 4 targets in 1m42s · 1,003 cases, 1 failed · 1 cached · 1 not run · width 1.4 of 32 · waiting 35%\n\
+         Failed 1 of 4 targets in 1m42s · 1,003 cases, 1 failed · 1 not run · width 1.4 of 32 · waiting 35%\n\
          next: fix src/grants.rs:88\n\
          log: /tmp/r/run.log\n"
     );
     let green = summary(&settled("green", false), None);
     let lines = text(&run::summary(&green, 120, &theme()));
     assert!(
-        lines.ends_with("Passed 4 targets in 1m42s · 1,003 cases · 1 cached · 1 not run · width 1.4 of 32 · waiting 35%\n"),
+        lines.ends_with(
+            "Passed 4 targets in 1m42s · 1,003 cases · 1 not run · width 1.4 of 32 · waiting 35%\n"
+        ),
         "{lines}"
     );
 }

@@ -16,10 +16,10 @@ test-queue = []
 test-machine = []
 
 [dependencies]
-fastgate-config.workspace = true
 fastgate-diag.workspace = true
-fastgate-home.workspace = true
-fastgate-process.workspace = true
+fastgate-exec.workspace = true
+fastgate-store.workspace = true
+fastgate-workspace.workspace = true
 rustix = { workspace = true, features = ["param"] }
 serde.workspace = true
 serde_json.workspace = true
@@ -29,7 +29,7 @@ tempfile.workspace = true
 
 [dev-dependencies]
 # A test build takes its scratch from the fixture runtime, never the account's.
-fastgate-process = { workspace = true, features = ["test-scratch"] }
+fastgate-exec = { workspace = true, features = ["test-scratch"] }
 # Keep the private probe and ledger guard when this crate is tested on its own.
 fastgate-queue = { workspace = true, features = ["test-machine", "test-queue"] }
 

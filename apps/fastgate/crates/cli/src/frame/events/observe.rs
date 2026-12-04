@@ -82,16 +82,15 @@ impl Progress {
 
 /// The run's effective width, its targets' CPU time over its wall time, and its waiting share,
 /// the time none of a target's processes ran over the targets' summed wall time. Each is unknown
-/// when a target that ran, one with wall time that the cache did not serve, lacks its part,
-/// because a sum without it would understate it; a split target's parts run at once, so it has
-/// CPU time but no waiting time.
+/// when a target that ran lacks its part, because a sum without it would understate it. A split
+/// target's parts run at once, so it has CPU time and no waiting time.
 pub(super) fn run_busy(doc: &Value, elapsed_ms: u64) -> (Option<f64>, Option<f64>) {
     let (mut cpu, mut waiting, mut wall) = (Some(0.0), Some(0.0), 0.0);
     for t in doc["targets"].as_array().into_iter().flatten() {
         let Some(ran_ms) = t["wall_ms"].as_f64() else {
             return (None, None);
         };
-        if ran_ms <= 0.0 || reused(doc, t) {
+        if ran_ms <= 0.0 {
             continue;
         }
         cpu = cpu.zip(t["cpu_ms"].as_f64()).map(|(sum, ms)| sum + ms);
@@ -107,15 +106,6 @@ pub(super) fn run_busy(doc: &Value, elapsed_ms: u64) -> (Option<f64>, Option<f64
         cpu.map(|ms| round(ms / elapsed_ms as f64)),
         waiting.map(|ms| ((ms / wall).min(1.0) * 100.0).round() / 100.0),
     )
-}
-
-/// A target whose result came from the cache ran nothing to measure.
-pub(super) fn reused(doc: &Value, target: &Value) -> bool {
-    doc["cache"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .any(|note| note["target"] == target["name"] && note["decision"] == "hit")
 }
 
 fn round(x: f64) -> f64 {

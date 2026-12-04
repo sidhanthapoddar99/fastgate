@@ -14,8 +14,8 @@ use crate::commands::{
 use crate::frame::spec::{Ctx, Failure, Outcome};
 use crate::runview::{self, EmptyPlan, Picked};
 use clap::ArgMatches;
-use fastgate_home::{Home, ProjectId};
 use fastgate_queue::{Lease, Queue, launch::Interrupt};
+use fastgate_store::{Home, ProjectId};
 use std::time::{Duration, Instant};
 
 pub(super) struct Work<'a, 'b> {

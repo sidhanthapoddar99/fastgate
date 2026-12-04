@@ -10,7 +10,7 @@ use crate::{
     Unkeyable,
     declared::excludes::{Store, merge_evidence},
 };
-use fastgate_process::probe;
+use fastgate_exec::probe;
 use rustix::fs::{FileType, Mode, OFlags, RawDir, open};
 use std::{
     collections::{BTreeMap, BTreeSet},

@@ -110,7 +110,7 @@ fn database_sample() -> (Sample, Fixture) {
         Fixture::new().unwrap_or_else(|e| panic!("could not run the database fixture: {e}"));
     let s = Sample::with_home(tempfile::tempdir_in(fixture.path()).expect("fixture home"));
     let home = s.home.path().join("fastgate");
-    let _ = fastgate_home::atomic::create_dir(&home).unwrap();
+    let _ = fastgate_store::atomic::create_dir(&home).unwrap();
     std::fs::write(
         home.join("fastgate.toml"),
         "[db]\nmemory = \"512m\"\ntmpfs = \"256m\"\n",

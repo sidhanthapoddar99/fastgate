@@ -174,7 +174,7 @@ pub struct IdleDonor {
 
 pub fn idle_donor(cache: &Path, checkout: &Path) -> io::Result<IdleDonor> {
     use super::{NAME, disk, tree};
-    use fastgate_home::ProjectId;
+    use fastgate_store::ProjectId;
 
     let catalogue = cache.parent().and_then(Path::parent).ok_or(Errno::INVAL)?;
     let uid = rustix::process::geteuid().as_raw();

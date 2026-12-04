@@ -5,7 +5,6 @@
 use super::{OwnedSlice, Phase, Request, TargetReport, around, faulted, parts::StopReason};
 use crate::CaseId;
 use crate::builds::{self, Placement};
-use crate::cargo_test::CargoTestRunner;
 use crate::command::CommandRunner;
 use crate::contract::{Filter, Listing, RunCtx, Schedule};
 use crate::driver::{self, Driven, Event};
@@ -18,9 +17,9 @@ use crate::process::{Launcher, Retire};
 use crate::rust::RustRunner;
 use crate::verdict;
 use crate::verdict::TargetStatus;
-use fastgate_config::{Run, RunKind};
 use fastgate_diag::{Diagnostic, codes::run as code};
 use fastgate_queue::{THREADS_ENV, TOOL_WIDTH_ENV_NAMES};
+use fastgate_workspace::config::{Run, RunKind};
 use std::{collections::BTreeMap, time::Instant};
 
 /// One target as the run hands it over.
@@ -148,7 +147,7 @@ pub(super) fn run(
     let t = &scoped_target;
     let log_name = format!("{}.log", t.name);
     let log = t.dir.path().join(&log_name);
-    if let fastgate_config::RunKind::PerFile(settings) = &t.run.kind {
+    if let fastgate_workspace::config::RunKind::PerFile(settings) = &t.run.kind {
         return super::per_file::execute(req, t, settings, watch, progress, phase);
     }
     let width = if uses_cargo(t.run) {
@@ -363,7 +362,7 @@ fn launcher(
     let slice = target_slice(t);
     let cwd = t.run.cwd.as_deref().unwrap_or(req.root);
     let mut env = t.ordinary_environment(req);
-    if matches!(t.run.kind, fastgate_config::RunKind::Go(_)) {
+    if matches!(t.run.kind, fastgate_workspace::config::RunKind::Go(_)) {
         Source::of(&t.run.env).apply(&mut env, req.go_cache)?;
     }
     if uses_cargo(t.run) && (req.queue_job || t.share.gate_memory().is_some()) {
@@ -397,7 +396,7 @@ fn scoped_run(req: &Request<'_>, target: &In<'_>) -> Option<Run> {
 }
 
 fn uses_cargo(run: &Run) -> bool {
-    matches!(run.kind, RunKind::Rust(_) | RunKind::CargoTest(_))
+    matches!(run.kind, RunKind::Rust(_))
 }
 
 fn drive(
@@ -415,8 +414,6 @@ fn drive(
             phase,
             progress,
         )
-    } else if let Some(r) = CargoTestRunner::of(&ctx.run.kind) {
-        driver::drive(&r, ctx, filter, phase, progress)
     } else if let Some(r) = GoRunner::of(&ctx.run.kind) {
         driver::drive(&r, ctx, filter, phase, progress)
     } else if let Some(r) = CommandRunner::of(&ctx.run.kind) {

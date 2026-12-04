@@ -7,9 +7,9 @@ use crate::{
     Unkeyable,
     declared::{covered_units, explicit, refusal},
 };
-use fastgate_config::Loaded;
-use fastgate_git::Repo;
-use fastgate_select::{Pattern, Rule};
+use fastgate_workspace::config::Loaded;
+use fastgate_workspace::git::Repo;
+use fastgate_workspace::select::{Pattern, Rule};
 use std::{
     collections::{BTreeMap, BTreeSet},
     path::{Path, PathBuf},
@@ -121,7 +121,7 @@ fn record(ignored: &GitIgnored, path: &Path, directory: bool, shown: &mut Hints)
 }
 
 fn showable(ignored: &GitIgnored, path: &Path, directory: bool) -> bool {
-    !fastgate_process::forbidden(path)
+    !fastgate_exec::forbidden(path)
         && !path.ancestors().any(|path| store_kind(path).is_some())
         && ignored.skips_boundary(path, directory)
 }

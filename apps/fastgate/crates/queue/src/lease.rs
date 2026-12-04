@@ -20,23 +20,21 @@ pub const THREADS_ENV: &str = "FASTGATE_LEASE_THREADS";
 pub const MEMORY_ENV: &str = "FASTGATE_LEASE_MEMORY";
 
 /// Build-tool variables supplied with the verified width unless a command config overrides one.
-pub const TOOL_WIDTH_ENV_NAMES: [&str; 5] = [
+pub const TOOL_WIDTH_ENV_NAMES: [&str; 4] = [
     "CARGO_BUILD_JOBS",
-    "NEXTEST_TEST_THREADS",
     "RUST_TEST_THREADS",
     "CMAKE_BUILD_PARALLEL_LEVEL",
     "CTEST_PARALLEL_LEVEL",
 ];
 
 /// Every variable supplied by a verified lease. The slots binding is optional.
-pub const LEASE_ENV_NAMES: [&str; 9] = {
-    let [cargo, nextest, rust, cmake, ctest] = TOOL_WIDTH_ENV_NAMES;
+pub const LEASE_ENV_NAMES: [&str; 8] = {
+    let [cargo, rust, cmake, ctest] = TOOL_WIDTH_ENV_NAMES;
     [
         LEASE_ENV,
         THREADS_ENV,
         MEMORY_ENV,
         cargo,
-        nextest,
         rust,
         cmake,
         ctest,
@@ -138,7 +136,7 @@ impl Lease {
     /// A native case can request the lease it already holds. The caller still has to
     /// verify the nearest scoped grant and check the nested request's limits.
     pub(crate) fn case_shares_grant(&self) -> bool {
-        use fastgate_process::process::capture::CASE_LEASE_ENV;
+        use fastgate_exec::process::capture::CASE_LEASE_ENV;
         std::env::var(CASE_LEASE_ENV).is_ok_and(|run| run == self.run().as_str())
     }
 

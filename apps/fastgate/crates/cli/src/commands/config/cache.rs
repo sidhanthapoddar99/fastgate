@@ -1,5 +1,5 @@
 use fastgate_cache::declared::default_excludes;
-use fastgate_config::CacheSection;
+use fastgate_workspace::config::CacheSection;
 use std::{collections::BTreeSet, fmt::Write};
 
 pub(super) fn write_exclusions(text: &mut String, cache: &CacheSection) {

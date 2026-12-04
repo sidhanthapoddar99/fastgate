@@ -16,7 +16,7 @@ group=$(cut -d: -f3 /proc/self/cgroup)
 stat="/sys/fs/cgroup${group%/*}/memory.stat"
 shmem() { awk '$1 == "shmem" { print $2; n++ } END { if (n != 1) exit 1 }' "$stat"; }
 before=$(shmem)
-"$1" run rust --no-cache --json > nested.json
+"$1" run rust --json > nested.json
 after=$(shmem)
 printf '%s %s\n' "$before" "$after" > shmem
 "#;
@@ -39,28 +39,20 @@ fn a_run_borrowing_a_lease_builds_on_disk_without_charging_build_shmem() {
 }
 
 #[test]
-fn an_explicit_share_worker_builds_on_disk() {
+fn an_explicit_shared_queue_command_builds_on_disk() {
     let sample = disk_project();
     let root = sample.dir.path();
     let home = sample.home.path().join("fastgate");
     let (mut cmd, _runtime) = fixture::command(root, &home);
     let output = queue_exec(&mut cmd)
-        .args([
-            env!("CARGO_BIN_EXE_fastgate"),
-            "__run",
-            r#"["rust"]"#,
-            "run",
-            "rust",
-            "--no-cache",
-            "--json",
-        ])
+        .args([env!("CARGO_BIN_EXE_fastgate"), "run", "rust", "--json"])
         .output()
-        .expect("explicit-share worker");
+        .expect("explicit shared queue command");
     let log = queue_output(&output);
     assert_eq!(code(&output), 0, "{}\n{log}", stdout(&output));
-    let packet: Value = serde_json::from_str(&log).expect("worker packet");
-    let target = &packet["document"]["targets"][0];
-    assert_tool(&packet["document"]);
+    let report: Value = serde_json::from_str(&log).expect("run report");
+    let target = &report["targets"][0];
+    assert_tool(&report);
     assert_eq!(
         target["build_placement_reason"], "checkout builds preserve memory in the enclosing grant",
         "{target}"

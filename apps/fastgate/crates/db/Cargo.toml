@@ -17,8 +17,9 @@ test-fixtures = []
 
 [dependencies]
 fastgate-diag.workspace = true
-fastgate-home.workspace = true
+fastgate-exec.workspace = true
 fastgate-queue.workspace = true
+fastgate-store.workspace = true
 globset.workspace = true
 libc.workspace = true
 rustix = { workspace = true, features = ["net"] }
@@ -29,6 +30,7 @@ signal-hook.workspace = true
 
 [dev-dependencies]
 fastgate-db = { workspace = true, features = ["test-fixtures"] }
+fastgate-exec = { workspace = true, features = ["test-scratch"] }
 fastgate-queue = { workspace = true, features = ["test-queue"] }
 tempfile.workspace = true
 

@@ -4,7 +4,7 @@ mod ids;
 mod limits;
 mod record;
 
-pub use fastgate_config::Amount;
+pub use fastgate_workspace::config::Amount;
 pub use ids::RunId;
 pub use limits::{Budget, Limits, WaitingPolicy};
 pub use record::{

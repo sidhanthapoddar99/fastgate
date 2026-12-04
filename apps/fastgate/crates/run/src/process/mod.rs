@@ -11,8 +11,8 @@ mod launch;
 use launch::ChildArgs;
 pub mod redact;
 use charges::Charges;
-pub use fastgate_process::process::{Retire, guard, owned, scope, tree};
-use fastgate_process::process::{capture::ByteBudget, drain, retire, writes::Usage};
+pub use fastgate_exec::process::{Retire, guard, owned, scope, tree};
+use fastgate_exec::process::{capture::ByteBudget, drain, retire, writes::Usage};
 
 use crate::folder::Folder;
 use fastgate_diag::{Diagnostic, codes::run as code};

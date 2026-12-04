@@ -4,9 +4,9 @@ mod matching;
 
 use super::{Placement, cargo_config, namespace_path, rust_build, workspace};
 use crate::process::Launcher;
-use fastgate_config::Run;
-use fastgate_git::Repo;
 use fastgate_queue::builds::seed::{self, Match, Placed};
+use fastgate_workspace::config::Run;
+use fastgate_workspace::git::Repo;
 use std::path::{Component, Path, PathBuf};
 use std::time::{Duration, Instant};
 

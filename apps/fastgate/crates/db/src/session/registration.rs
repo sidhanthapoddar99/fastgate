@@ -18,7 +18,7 @@ pub(super) fn write_run_file(
         .map_err(|e| server::state_error(&cases_dir, "created", &e))?;
     if options.handout_timings {
         let timings = cases_dir.join(crate::timing::HANDOUT_DIR);
-        let _ = fastgate_home::atomic::create_dir(&timings)?;
+        let _ = fastgate_store::atomic::create_dir(&timings)?;
     }
     let file = RunFile {
         format: FORMAT,

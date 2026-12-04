@@ -2,8 +2,8 @@
 
 use super::{Slice, SliceOwnership, client, user_command};
 use crate::machine;
-use fastgate_process::cgroup;
-use fastgate_process::client::{property, valid_invocation};
+use fastgate_exec::cgroup;
+use fastgate_exec::client::{property, valid_invocation};
 use rustix::fd::OwnedFd;
 use rustix::fs::{Mode, OFlags, fgetxattr, open};
 use rustix::io::Errno;
@@ -44,8 +44,7 @@ pub(crate) struct FailedScope(String);
 impl FailedScope {
     pub(crate) fn reset(self) {
         // Collection is best effort. The verdict and cgroup retirement have their own evidence.
-        let _ =
-            fastgate_process::process::scope::reset_failed_invocation(&self.0, client::deadline());
+        let _ = fastgate_exec::process::scope::reset_failed_invocation(&self.0, client::deadline());
     }
 }
 
@@ -503,7 +502,7 @@ fn scope_identity(
 }
 
 pub(super) fn properties(unit: &str, names: &[&str]) -> Result<String, String> {
-    fastgate_process::client::properties(
+    fastgate_exec::client::properties(
         &mut user_command("systemctl"),
         unit,
         names,

@@ -1,7 +1,7 @@
 //! Read settled run reports in publication order from the project's log directory.
 
 use fastgate_cache::maintenance::PRUNING_RUN_PREFIX;
-use fastgate_home::{Area, ProjectId};
+use fastgate_store::{Area, ProjectId};
 use rustix::fs::{Mode, OFlags};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;

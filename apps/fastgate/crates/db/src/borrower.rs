@@ -1,0 +1,47 @@
+//! The broker reads queue proof. Its caller owns queue maintenance.
+
+use fastgate_queue::{RunId, Store, TreeState};
+
+/// Maintenance requested by the broker for one borrower.
+pub enum BorrowerAction<'a> {
+    /// Settle the exact retained tree before the broker checks its proof.
+    Prepare(&'a RunId),
+    /// Release the witness after the broker durably removes the cleanup record.
+    Cleaned(&'a RunId),
+}
+
+pub type BorrowerMaintenance = fn(&Store, BorrowerAction<'_>) -> fastgate_diag::Result<()>;
+
+/// The queue to consult for borrower proof, with caller-owned maintenance.
+#[derive(Clone, Copy)]
+pub struct Borrowers<'a> {
+    store: &'a Store,
+    maintain: BorrowerMaintenance,
+}
+
+impl<'a> Borrowers<'a> {
+    pub fn new(store: &'a Store, maintain: BorrowerMaintenance) -> Self {
+        Self { store, maintain }
+    }
+
+    pub(crate) fn proof(self, run: &RunId) -> TreeState {
+        tree(Some(self.store), run)
+    }
+
+    pub(crate) fn prepare(self, run: &RunId) -> TreeState {
+        if (self.maintain)(self.store, BorrowerAction::Prepare(run)).is_err() {
+            return TreeState::Unknown;
+        }
+        self.proof(run)
+    }
+
+    pub(crate) fn cleaned(self, run: &RunId) -> fastgate_diag::Result<()> {
+        (self.maintain)(self.store, BorrowerAction::Cleaned(run))
+    }
+}
+
+pub(crate) fn tree(store: Option<&Store>, run: &RunId) -> TreeState {
+    store
+        .and_then(|store| store.tree(run).ok())
+        .unwrap_or(TreeState::Unknown)
+}

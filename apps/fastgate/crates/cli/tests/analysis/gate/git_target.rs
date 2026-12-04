@@ -202,7 +202,7 @@ fn gating_a_worktree_from_the_main_tree_holds_that_worktrees_lock() {
     fifo(&release);
     let command = format!("touch {}; cat {}", ready.display(), release.display());
     let s = Slotted::new(Some(&command));
-    let args = ["gate", "--git", "slot-1", "--all", "--no-cache", "--json"];
+    let args = ["gate", "--git", "slot-1", "--all", "--json"];
     let child = parked(&s, s.main(), &args, &ready);
     let inside = s.json_in(&s.slot, &["gate", "--all"], &[], 3);
     assert!(

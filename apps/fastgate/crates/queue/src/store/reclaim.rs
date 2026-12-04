@@ -9,7 +9,7 @@ use super::{Admission, LaunchRecord, Store, io};
 use crate::model::{Registration, RunId, now_ms};
 use crate::scope::{Slice, SliceOwnership};
 use fastgate_diag::{Diagnostic, codes::queue as code};
-use fastgate_process::process::scope::name;
+use fastgate_exec::process::scope::name;
 use rustix::fs::{AtFlags, Mode, OFlags};
 use serde::{Deserialize, Serialize};
 use std::os::unix::ffi::OsStrExt;
@@ -573,7 +573,7 @@ impl Store {
 
     /// The `pruned` stamp, locked by this process, or `None` when another process cleans now or
     /// the stamp cannot be opened.
-    fn cleaner(&self) -> Option<fastgate_home::flock::FileLock> {
+    fn cleaner(&self) -> Option<fastgate_store::flock::FileLock> {
         use std::os::unix::fs::OpenOptionsExt;
         let file = std::fs::File::options()
             .read(true)
@@ -586,7 +586,7 @@ impl Store {
         if !file.metadata().ok()?.is_file() {
             return None;
         }
-        fastgate_home::flock::FileLock::try_exclusive(file).ok()
+        fastgate_store::flock::FileLock::try_exclusive(file).ok()
     }
 
     /// Removes retired leases older than a week, the acknowledgements and logs of runs whose lease

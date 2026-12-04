@@ -2,11 +2,11 @@
 //! still be the one it created before fastgate reads it as evidence or acts on it.
 
 use super::{MemoryHigh, Slice, client, user_command};
-use fastgate_process::cgroup;
-use fastgate_process::client::{
+use fastgate_exec::cgroup;
+use fastgate_exec::client::{
     Capture, RunError, busctl_timeout, property, run_tracked_until, valid_invocation,
 };
-use fastgate_process::process::scope::{RetirementError, RetirementStage, inactive_without_job};
+use fastgate_exec::process::scope::{RetirementError, RetirementStage, inactive_without_job};
 use rustix::fd::OwnedFd;
 use serde::{Deserialize, Serialize};
 use std::io;
@@ -191,7 +191,7 @@ impl Slice {
             ["ManagedOOMMemoryPressureLimit", "u", &pressure],
         ];
         // Use the same manager runtime as systemd-run. The caller's bus belongs to the payload.
-        fastgate_process::client::plain_busctl_stderr(&mut cmd);
+        fastgate_exec::client::plain_busctl_stderr(&mut cmd);
         cmd.env_remove("DBUS_SESSION_BUS_ADDRESS")
             .args([
                 "--user",

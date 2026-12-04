@@ -2,8 +2,8 @@
 
 use super::rust::project;
 use crate::common::{self, Sample, fixture};
-use fastgate_home::{Home, Located, Source, Store};
-use fastgate_timings::{CaseRow, Completion, RunRow, TargetRow, record};
+use fastgate_store::timings::{CaseRow, Completion, RunRow, TargetRow, record};
+use fastgate_store::{Home, Located, Source, Store};
 use serde_json::Value;
 use std::{fs, time::Duration};
 
@@ -108,7 +108,14 @@ fn seed_run(store: &mut Store, target: &str, now: Duration, index: usize, rows: 
         peak_scope: None,
         log: None,
     };
-    record(store, &run, &[target], rows, fastgate_timings::KEEP_RUNS).unwrap();
+    record(
+        store,
+        &run,
+        &[target],
+        rows,
+        fastgate_store::timings::KEEP_RUNS,
+    )
+    .unwrap();
 }
 
 fn run(sample: &Sample, home: &Home, args: &[&str], planted: bool) -> (Value, String) {
@@ -133,7 +140,7 @@ fn run(sample: &Sample, home: &Home, args: &[&str], planted: bool) -> (Value, St
 fn history_orders_direct_cases_and_cases_inside_parts() {
     for part in [false, true] {
         let (sample, home, target) = sample(part);
-        let args = ["run", "--no-fail-fast", "--no-cache", target, "--json"];
+        let args = ["run", "--no-fail-fast", target, "--json"];
         let (report, trace) = run(&sample, &home, &args, false);
         assert_eq!(
             trace.lines().collect::<Vec<_>>(),
@@ -156,7 +163,7 @@ fn history_orders_direct_cases_and_cases_inside_parts() {
 #[test]
 fn the_prior_failure_stops_dispatch_and_keeps_the_neighbourhood() {
     let (sample, home, target) = sample(false);
-    let args = ["run", "--no-cache", target, "--json"];
+    let args = ["run", target, "--json"];
     let (report, trace) = run(&sample, &home, &args, true);
     assert_eq!(
         trace.lines().collect::<Vec<_>>(),

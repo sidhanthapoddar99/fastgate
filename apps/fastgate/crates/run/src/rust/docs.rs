@@ -8,9 +8,9 @@ use crate::contract::{
     Executed, Filter, Listing, Report, ResultSink, RunCtx, RunEnd, ToolObservation,
 };
 use crate::process::Retire;
-use fastgate_config::{RustBuild, RustTest, project::RunIgnored};
 use fastgate_diag::{Diagnostic, codes::run as code};
-use fastgate_process::process::capture::MAX_OUTPUT;
+use fastgate_exec::process::capture::MAX_OUTPUT;
+use fastgate_workspace::config::{RustBuild, RustTest, project::RunIgnored};
 use std::time::Instant;
 
 pub(super) fn is_doc(id: &CaseId) -> bool {

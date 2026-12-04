@@ -3,7 +3,7 @@
 use super::sample;
 use crate::common::{code, stderr};
 use fastgate_diag::{Diagnostic, codes::queue};
-use fastgate_process::{process::owned, scratch::Scratch};
+use fastgate_exec::{process::owned, scratch::Scratch};
 use std::os::unix::process::CommandExt;
 use std::path::Path;
 use std::process::{Command, Stdio};
@@ -83,7 +83,7 @@ fn leave_a_producer(home: &Path) -> ! {
         .process_group(0)
         .stdin(Stdio::piped());
     let _child = owned::launch(
-        || producer.spawn(),
+        &mut producer,
         None,
         |_| Ok(()),
         |authorize| authorize(),

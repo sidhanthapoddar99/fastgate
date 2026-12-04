@@ -33,7 +33,7 @@ struct Place {
     reader: fastgate_status::wait::WaitReader,
     last: Option<Instant>,
     /// The store, opened at the first read, for the usual times of what holds the machine.
-    timings: Option<Option<fastgate_home::Reader>>,
+    timings: Option<Option<fastgate_store::Reader>>,
 }
 
 const PLACE_INTERVAL: Duration = Duration::from_secs(1);
@@ -94,12 +94,14 @@ impl Waits {
             reader, timings, ..
         } = &mut *place;
         let timings = timings.get_or_insert_with(|| {
-            fastgate_home::locate()
-                .ok()
-                .and_then(|home| fastgate_timings::open_reader_at(&home.path).ok().flatten())
+            fastgate_store::locate().ok().and_then(|home| {
+                fastgate_store::timings::open_reader_at(&home.path)
+                    .ok()
+                    .flatten()
+            })
         });
         let usual = |project: &str, target: &str| {
-            let stats = fastgate_timings::target_stats(timings.as_ref()?, project, target);
+            let stats = fastgate_store::timings::target_stats(timings.as_ref()?, project, target);
             stats.ok().flatten().map(|s| s.p50_ms as u64)
         };
         if let Ok(Some(wait)) = reader.read(queue, run.as_str(), &usual, fastgate_status::now_ms())

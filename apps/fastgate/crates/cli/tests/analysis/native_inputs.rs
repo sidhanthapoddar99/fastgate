@@ -109,7 +109,7 @@ fn run(sample: &Sample, expected: i32, args: &[&str]) -> Value {
             .collect::<Vec<_>>(),
     );
     assert_eq!(code(&output), expected, "{report}");
-    assert_eq!(report["cache"], serde_json::json!([]), "{report}");
+    assert!(report.get("cache").is_none(), "{report}");
     report
 }
 

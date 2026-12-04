@@ -3,7 +3,7 @@
 mod affinity;
 
 use crate::run::Control;
-use fastgate_process::process::capture::{
+use fastgate_exec::process::capture::{
     ByteBudget, CompilerCpu, MAX_OUTPUT, Output, Session, WorkCheck,
 };
 use std::path::Path;
@@ -11,7 +11,7 @@ use std::process::Command;
 use std::time::Duration;
 
 pub(crate) use affinity::set_lane;
-pub use fastgate_process::process::capture::Failed;
+pub use fastgate_exec::process::capture::Failed;
 /// One child of a unit: what to start, where, and under which grant.
 pub(crate) struct Launch<'a> {
     pub argv: &'a [String],

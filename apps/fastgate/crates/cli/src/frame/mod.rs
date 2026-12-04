@@ -32,19 +32,19 @@ use spec::{Ctx, Failure};
 use std::{cell::OnceCell, ffi::OsString, panic::AssertUnwindSafe};
 
 /// Replay this invocation with the plan the queue admitted.
-pub fn worker_args(plan: &(impl serde::Serialize + ?Sized)) -> std::io::Result<Vec<OsString>> {
+pub fn worker_args(plan: &WorkerPlan) -> std::io::Result<Vec<OsString>> {
     worker_args_with(plan, None)
 }
 
 pub(crate) fn worker_args_with(
-    plan: &(impl serde::Serialize + ?Sized),
+    plan: &WorkerPlan,
     live: Option<&events::worker::Address>,
 ) -> std::io::Result<Vec<OsString>> {
     worker_args_for(plan, live, crate::commands::gate::replay_args())
 }
 
 pub(crate) fn worker_args_for(
-    plan: &(impl serde::Serialize + ?Sized),
+    plan: &WorkerPlan,
     live: Option<&events::worker::Address>,
     args: impl IntoIterator<Item = OsString>,
 ) -> std::io::Result<Vec<OsString>> {

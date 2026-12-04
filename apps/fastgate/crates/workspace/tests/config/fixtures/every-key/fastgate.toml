@@ -1,0 +1,169 @@
+# A project config that sets every key fastgate.toml takes. Tests read it; keep it complete.
+config-dir = "machine"
+
+[project]
+id = "sample"
+include = []
+show-insights = true
+
+[defaults]
+tier = "fast"
+budget = "30s"
+fail_fast = false
+[selection]
+ignore-untracked = ["Binary/**", "ISSetupFile/**"]
+
+[[rule]]
+paths = ["apps/packages/agent-protocol/README.md"]
+owner = "agent-protocol"
+
+[[rule]]
+paths = ["**/AGENTS.md", "**/CLAUDE.md", "**/README.md"]
+ignore = true
+
+[[rule]]
+paths = ["**/*.md"]
+except = ["apps/**"]
+ignore = true
+
+[[rule]]
+paths = ["Cargo.toml", "Cargo.lock"]
+owner = "rust-workspace"
+
+[group.rust-workspace]
+reaches = ["platform-api", "agent-protocol"]
+description = "the Cargo workspace files every Rust crate reads"
+
+[group.web-editor]
+selects = ["web-frontend"]
+
+[target.platform-api]
+cwd = "."
+rung = "test"
+runner = "command"
+cache-inputs = "declared"
+path-independent = true
+command = ["./ctl", "test", "platform-api"]
+selection = "default"
+tier = "heavy"
+owns = ["apps/platform-api/**"]
+reaches = ["agent-protocol"]
+reads = ["apps/packages/web-shared/api/fixtures/project-events.json"]
+covered-by = []
+description = "the API's integration suite"
+junit = true
+budget = "2m"
+timeout = "20m"
+wrap = ["scripts/common/memory-scope.sh", "--"]
+env = { API_TEST_JOBS = "4" }
+needs = ["stage-registry"]
+
+[target.agent-protocol]
+runner = "command"
+command = ["./ctl", "test", "agent-protocol"]
+owns = ["apps/packages/agent-protocol/**"]
+
+[target.web-frontend]
+runner = "command"
+command = ["./ctl", "test", "web-frontend"]
+selection = "affected"
+covered-by = ["web-browser"]
+
+[target.web-browser]
+runner = "command"
+command = ["./ctl", "test", "web-browser"]
+selection = "opt-in"
+
+[target.web-files]
+runner = "command"
+per-file = { files = ["apps/web/**/*.test.ts"], command = ["bun", "test", "{file}"] }
+selection = "opt-in"
+
+[target.gateway-crates]
+runner = "rust"
+manifest = "apps/agent-gateway/Cargo.toml"
+packages = ["agent-gateway"]
+features = ["portable"]
+filter = "measure"
+case-wrap = ["fastgate", "wrap-db"]
+run-ignored = "default"
+target-dir = "apps/agent-gateway/target"
+selection = "opt-in"
+
+[step.stage-registry]
+command = ["bun", "apps/build/build-registry.ts", "build"]
+inputs = ["apps/packages/documents/**"]
+outputs = ["logs/dev/test-build/**"]
+timeout = "5m"
+wrap = ["scripts/common/memory-scope.sh", "--"]
+env = { BUILD_JOBS = "8" }
+description = "stages the engine registry the service tests read"
+
+[target.cargo]
+runner = "rust"
+lib = true
+bins = true
+tests = true
+test = ["integration"]
+doc = false
+profile = "verification-native"
+threads = 4
+selection = "opt-in"
+
+[target.go-tests]
+runner = "go"
+trimpath = false
+selection = "opt-in"
+
+[target.mixed]
+runner = "parts"
+parts = ["cargo", "gateway-crates"]
+needs = ["stage-registry"]
+selection = "opt-in"
+
+[share]
+cpu = "50%"
+memory = "32GiB"
+
+[target.web-types]
+git-ignore = true
+include-ignored = ["fixtures/**"]
+rung = "typecheck"
+runner = "tsc"
+root = "apps/web"
+paths = []
+launcher = ["bun", "run"]
+executable = "./node_modules/.bin/tsc"
+version = "7.0.2"
+project-file = "tsconfig.json"
+args = []
+follows = ["web-frontend"]
+
+[log]
+enabled = true
+dir = "logs/fastgate"
+
+[external.example]
+root = "."
+targets = ["platform-api"]
+
+[database.document]
+image = "postgres:19.0-alpine"
+settings = ["default_toast_compression=pglz"]
+initdb-args = ["--no-data-checksums"]
+schemas = ["test_template"]
+inputs = ["apps/database/postgres/migrations/*.sql", "scripts/test/migrate.ts"]
+build-template = ["bun", "scripts/test/migrate.ts"]
+build-env = { TEST_DATABASE_URL = "{url}" }
+shards = 1
+env = { DOCUMENT_TEST_DATABASE_URL = "{url}" }
+after-copy = { command = ["scripts/test/db-hook.sh", "after-copy"], cases = ["canvas_http_ws::*"] }
+before-drop = { command = ["scripts/test/db-hook.sh", "before-drop"], cases = ["canvas_http_ws::*"] }
+description = "the document service's database suites"
+
+[cache]
+git-ignore = true
+include-ignored = ["fixtures/local"]
+default-excludes = true
+exclude = [".scratch"]
+strip-session-env = ["MY_TERMINAL_INSTANCE"]

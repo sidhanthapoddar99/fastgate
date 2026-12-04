@@ -1,8 +1,8 @@
 //! Output lengths from project-owned logs and verified, bounded run reports.
 
-use fastgate_home::regular;
-use fastgate_process::forbidden;
-use fastgate_timings::insights::Run;
+use fastgate_exec::forbidden;
+use fastgate_store::regular;
+use fastgate_store::timings::insights::Run;
 use serde::Deserialize;
 use std::{
     collections::{BTreeMap, BTreeSet},

@@ -6,7 +6,7 @@ use crate::jobs::lifecycle::{AdmittedJob, Job, Verdict};
 use crate::model::Registration;
 use crate::scope::{MemoryHigh, Slice};
 use fastgate_diag::{Diagnostic, Result, codes::queue as code};
-use fastgate_process::deadline::MonotonicDeadline;
+use fastgate_exec::deadline::MonotonicDeadline;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::Command;

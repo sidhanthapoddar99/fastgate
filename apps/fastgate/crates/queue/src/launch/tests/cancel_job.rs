@@ -103,7 +103,7 @@ fn cancel_job_after_the_manager_accepts_the_reserved_slice() {
 
 #[test]
 fn a_failed_unstarted_stop_keeps_the_slice_charged() {
-    use fastgate_process::process::scope::RetirementStage;
+    use fastgate_exec::process::scope::RetirementStage;
 
     let root = tempfile::tempdir().unwrap();
     let (store, ledger, invocation, grant, _) = admitted(root.path());

@@ -8,14 +8,13 @@ publish.workspace = true
 
 [features]
 test-retirement = []
-test-scratch = ["fastgate-process/test-scratch"]
+test-scratch = ["fastgate-exec/test-scratch"]
 
 [dependencies]
-fastgate-config.workspace = true
+fastgate-workspace.workspace = true
 fastgate-diag.workspace = true
-fastgate-git.workspace = true
-fastgate-home.workspace = true
-fastgate-process.workspace = true
+fastgate-store.workspace = true
+fastgate-exec.workspace = true
 fastgate-queue.workspace = true
 libc.workspace = true
 nix.workspace = true
@@ -32,7 +31,7 @@ tempfile.workspace = true
 
 [dev-dependencies]
 # A test build takes its scratch from the fixture runtime, never the account's.
-fastgate-process = { workspace = true, features = ["test-scratch"] }
+fastgate-exec = { workspace = true, features = ["test-scratch"] }
 fastgate-cache.workspace = true
 
 [lints]

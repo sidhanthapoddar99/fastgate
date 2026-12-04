@@ -79,7 +79,7 @@ impl Window {
                 break;
             }
         }
-        fastgate_findings::pool::each(&tasks, lanes, |path| scanner.walk(path))
+        fastgate_diag::findings::pool::each(&tasks, lanes, |path| scanner.walk(path))
             .into_iter()
             .collect::<io::Result<()>>()?;
         Ok(scanner.fifo.into_inner())
@@ -103,7 +103,7 @@ impl Scanner<'_> {
     }
 
     fn children(&self, path: &Path, todo: &mut Vec<PathBuf>) -> io::Result<()> {
-        let may_list = !fastgate_process::forbidden(path);
+        let may_list = !fastgate_exec::forbidden(path);
         if !may_list || !path.is_absolute() {
             return Err(invalid());
         }
@@ -186,7 +186,7 @@ impl Scanner<'_> {
     }
 
     fn resolve(&self, path: &Path, links: usize) -> io::Result<Option<PathBuf>> {
-        if !path.is_absolute() || links > 40 || fastgate_process::forbidden(path) {
+        if !path.is_absolute() || links > 40 || fastgate_exec::forbidden(path) {
             return Err(invalid());
         }
         let mut resolved = PathBuf::from("/");

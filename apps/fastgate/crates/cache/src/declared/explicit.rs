@@ -11,9 +11,9 @@ use super::{
     refusal,
 };
 use crate::Unkeyable;
-use fastgate_git::Repo;
-use fastgate_process::{forbidden, probe};
-use fastgate_select::{Compiled, Pattern, RuleAction, reach::reach};
+use fastgate_exec::{forbidden, probe};
+use fastgate_workspace::git::Repo;
+use fastgate_workspace::select::{Compiled, Pattern, RuleAction, reach::reach};
 use std::{
     collections::BTreeSet,
     fs,
@@ -73,9 +73,9 @@ pub(super) fn linked_roots<'a>(
 }
 
 pub(super) fn owner_rules<'a>(
-    model: &'a fastgate_select::Model,
+    model: &'a fastgate_workspace::select::Model,
     unit: &'a str,
-) -> impl Iterator<Item = (usize, &'a fastgate_select::Rule)> {
+) -> impl Iterator<Item = (usize, &'a fastgate_workspace::select::Rule)> {
     model.rules.iter().enumerate().filter(|(_, rule)| {
         let RuleAction::Owner(owner) = &rule.action else {
             return false;

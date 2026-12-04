@@ -2,7 +2,6 @@
 
 use crate::common;
 
-use fastgate_config::{Find, JobId, LoadOptions, amount::Amount};
 use fastgate_queue::jobs::lifecycle::{AdmittedJob, Verdict};
 use fastgate_queue::machine::Machine;
 use fastgate_queue::model::{Limits, Registration};
@@ -13,6 +12,7 @@ use fastgate_queue::{
     RunId, Started,
 };
 use fastgate_run::session::graph::{Completion, Graph, Observation, State};
+use fastgate_workspace::config::{Find, JobId, LoadOptions, amount::Amount};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -74,10 +74,11 @@ impl Fixture {
     }
 
     fn graph(&self) -> Graph<Registration> {
-        let config =
-            fastgate_config::load(&LoadOptions::files_only(Find::Upward(self.path().into())))
-                .unwrap()
-                .config;
+        let config = fastgate_workspace::config::load(&LoadOptions::files_only(Find::Upward(
+            self.path().into(),
+        )))
+        .unwrap()
+        .config;
         Graph::select(&config.graph, &["bundle".into()], None, true).unwrap()
     }
 

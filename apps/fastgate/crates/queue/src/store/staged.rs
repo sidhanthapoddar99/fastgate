@@ -2,7 +2,7 @@
 
 use crate::bounded_io::{self, MonotonicDeadline};
 use fastgate_diag::Result;
-use fastgate_home::flock::FileLock;
+use fastgate_store::flock::FileLock;
 use rustix::fs::{self, Mode, OFlags, ResolveFlags};
 use std::fs::File;
 use std::io::{self, Write};
@@ -69,7 +69,7 @@ impl Prepared {
                 ResolveFlags::NO_SYMLINKS | ResolveFlags::NO_MAGICLINKS,
             )?);
             let mut temp = tempfile::Builder::new()
-                .prefix(&fastgate_home::atomic::temp_prefix())
+                .prefix(&fastgate_store::atomic::temp_prefix())
                 .tempfile_in(format!("/proc/self/fd/{}", parent.as_raw_fd()))?;
             let lock = lock
                 .then(|| FileLock::exclusive(temp.as_file().try_clone()?))

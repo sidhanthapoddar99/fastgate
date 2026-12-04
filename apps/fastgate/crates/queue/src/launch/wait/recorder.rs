@@ -3,7 +3,7 @@
 use super::Ended;
 use crate::bounded_io::{self, MonotonicDeadline};
 use crate::machine::parse;
-use fastgate_process::process::scope::name;
+use fastgate_exec::process::scope::name;
 use rustix::fd::OwnedFd;
 use rustix::fs::{self, Dir, Mode, OFlags, ResolveFlags};
 use std::path::Path;

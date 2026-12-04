@@ -1,6 +1,6 @@
 //! Use the queue operation's remaining budget for each user-manager call.
 
-use fastgate_process::client;
+use fastgate_exec::client;
 use std::time::Instant;
 
 pub(super) fn deadline() -> Instant {

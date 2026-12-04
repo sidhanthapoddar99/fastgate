@@ -2,7 +2,7 @@
 
 mod stamp;
 
-use fastgate_home::{Home, store::engine as memo};
+use fastgate_store::{Home, store::engine as memo};
 use rustix::fs::{self, Mode, OFlags};
 use rustix::io::Errno;
 use rustix::time::{ClockId, clock_gettime};

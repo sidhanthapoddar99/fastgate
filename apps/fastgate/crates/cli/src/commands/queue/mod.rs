@@ -11,8 +11,8 @@ mod steer;
 use crate::frame::spec::{Ctx, Failure, Group, Outcome, Spec};
 use clap::{Arg, ArgAction, ArgMatches, Command};
 use fastgate_diag::{Diagnostic, codes::cli as cli_code};
-use fastgate_home::{Area, Home};
 use fastgate_queue::{Limits, Queue, Store};
+use fastgate_store::{Area, Home};
 
 pub const SPEC: Spec = Spec {
     name: "queue",
@@ -105,10 +105,10 @@ fn run(ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
 /// For a command that only reads: the user's queue with the home's global config's limits, or
 /// `None` with the limits alone when there is no queue yet, and the warnings. Nothing is created.
 fn observe() -> Result<(Option<Queue>, Limits, Vec<Diagnostic>), Failure> {
-    let located = fastgate_home::locate()?;
+    let located = fastgate_store::locate()?;
     let home = Home::existing(&located)?;
     let root = home.as_ref().map_or(located.path.as_path(), Home::root);
-    let global = fastgate_config::load_global(root).map_err(Failure)?;
+    let global = fastgate_workspace::config::load_global(root).map_err(Failure)?;
     let limits = Limits::from_config(&global.global.reserve)?;
     let queue = Store::existing(&Area::Queue.path(root))?.map(|s| Queue::new(s, limits));
     Ok((queue, limits, global.warnings))
@@ -117,7 +117,7 @@ fn observe() -> Result<(Option<Queue>, Limits, Vec<Diagnostic>), Failure> {
 /// The home, opened, and the queue in it with the global config's limits, and the warnings both
 /// raised.
 fn open() -> Result<(Home, Queue, Vec<Diagnostic>), Failure> {
-    let located = fastgate_home::locate()?;
+    let located = fastgate_store::locate()?;
     let home = Home::open(&located)?;
     let (queue, global) = open_for(&home)?;
     let mut warnings = home.warnings().to_vec();
@@ -127,7 +127,7 @@ fn open() -> Result<(Home, Queue, Vec<Diagnostic>), Failure> {
 
 /// Opens the queue for a caller that already opened its selected home.
 pub(super) fn open_for(home: &Home) -> Result<(Queue, Vec<Diagnostic>), Failure> {
-    let global = fastgate_config::load_global(home.root()).map_err(Failure)?;
+    let global = fastgate_workspace::config::load_global(home.root()).map_err(Failure)?;
     let limits = Limits::from_config(&global.global.reserve)?;
     let mut queue = Queue::new(Store::open(home)?, limits);
     queue.disk_paths.extend([

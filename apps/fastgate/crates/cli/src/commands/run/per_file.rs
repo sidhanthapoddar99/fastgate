@@ -1,7 +1,7 @@
 //! Resolve tracked files for per-file command targets.
 
-use fastgate_config::{Loaded, RunKind};
 use fastgate_run::command::per_file::{self, Plan};
+use fastgate_workspace::config::{Loaded, RunKind};
 use std::collections::{BTreeMap, BTreeSet};
 
 pub(super) fn for_run(

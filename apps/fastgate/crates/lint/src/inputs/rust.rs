@@ -63,10 +63,10 @@ fn regular(path: &Path) -> Result<bool, String> {
     let relative = path
         .strip_prefix("/")
         .map_err(|_| "Rust config path is not absolute")?;
-    if fastgate_process::forbidden(path) {
+    if fastgate_exec::forbidden(path) {
         return Err(format!("refused Rust config {}", path.display()));
     }
-    match fastgate_findings::input::metadata(Path::new("/"), relative) {
+    match fastgate_diag::findings::input::metadata(Path::new("/"), relative) {
         Ok(Some(meta)) if meta.is_file() => Ok(true),
         Ok(None) => Ok(false),
         _ => Err(format!("could not verify Rust config {}", path.display())),
@@ -76,7 +76,7 @@ fn regular(path: &Path) -> Result<bool, String> {
 pub(crate) fn document(path: &Path) -> Result<Option<toml::Value>, String> {
     use rustix::fs::{CWD, Mode, OFlags, ResolveFlags, openat2};
     use rustix::io::Errno;
-    if !path.is_absolute() || fastgate_process::forbidden(path) {
+    if !path.is_absolute() || fastgate_exec::forbidden(path) {
         return Err(format!("refused Rust config {}", path.display()));
     }
     let file = match openat2(
@@ -96,7 +96,7 @@ pub(crate) fn document(path: &Path) -> Result<Option<toml::Value>, String> {
             path.display()
         ));
     }
-    let bytes = fastgate_home::regular::read_from(file, 1024 * 1024)
+    let bytes = fastgate_store::regular::read_from(file, 1024 * 1024)
         .map_err(|_| format!("could not read Rust config {}", path.display()))?;
     let text = std::str::from_utf8(&bytes).map_err(|_| "Rust config is not UTF-8")?;
     toml::from_str(text)

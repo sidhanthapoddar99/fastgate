@@ -2,7 +2,7 @@
 
 use crate::case::{CaseId, CaseResult, Reported};
 use crate::rust::pretty::{self, Summary};
-use fastgate_config::project::RunIgnored;
+use fastgate_workspace::config::project::RunIgnored;
 use std::collections::BTreeSet;
 use std::time::Duration;
 

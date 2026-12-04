@@ -1,5 +1,5 @@
 use super::{Entry, Identity, NAME, Store, journal, tree};
-use fastgate_home::flock::FileLock;
+use fastgate_store::flock::FileLock;
 use rustix::fs::{self as rx, AtFlags, OFlags};
 use std::ffi::OsStr;
 use std::fs::{self, DirBuilder, File, OpenOptions};
@@ -142,7 +142,7 @@ pub(super) fn entry_at(bucket: &tree::Bucket, path: &Path, boot: &str) -> io::Re
 pub(super) fn record_at(bucket: &tree::Bucket, key: &str, boot: &str) -> io::Result<Entry> {
     let file = marker(bucket, MARK, OFlags::RDONLY)?;
     let record: Entry = serde_json::from_reader(file.take(64 * 1024))?;
-    let expected = fastgate_home::ProjectId::from_git_common_dir(&record.checkout).folder_name();
+    let expected = fastgate_store::ProjectId::from_git_common_dir(&record.checkout).folder_name();
     if record.boot != boot || !record.checkout.is_absolute() || expected != key {
         return Err(io::Error::other(
             "RAM build ownership could not be verified",

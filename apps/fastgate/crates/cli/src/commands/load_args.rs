@@ -3,14 +3,14 @@
 
 use crate::frame::spec::{EnvVar, Failure};
 use clap::{Arg, ArgMatches};
-use fastgate_config::{CONFIG_DIR, CONFIG_ENV, FlagValue, LoadOptions, OPTIONS};
 use fastgate_diag::{Diagnostic, codes};
+use fastgate_workspace::config::{CONFIG_DIR, CONFIG_ENV, FlagValue, LoadOptions, OPTIONS};
 use std::path::PathBuf;
 
 pub const HOME_VAR: EnvVar = EnvVar {
-    name: fastgate_home::HOME_ENV,
+    name: fastgate_store::HOME_ENV,
     meaning: "the home folder, which holds the global fastgate.toml",
-    default: Some(fastgate_home::DEFAULT_TEXT),
+    default: Some(fastgate_store::DEFAULT_TEXT),
 };
 
 pub const CONFIG_VAR: EnvVar = EnvVar {
@@ -132,7 +132,7 @@ fn options_from(
     config: Option<PathBuf>,
     flags: Vec<FlagValue>,
 ) -> Result<(LoadOptions, Vec<Diagnostic>), Failure> {
-    let home = fastgate_home::locate()?.path;
+    let home = fastgate_store::locate()?.path;
     let cwd = std::env::current_dir().map_err(|e| {
         Failure(vec![Diagnostic::error(
             &codes::cli::INTERNAL,
@@ -150,7 +150,7 @@ mod tests {
     #[test]
     fn the_declared_variables_are_the_ones_the_config_reads() {
         let declared: Vec<_> = CONFIG_VARS.iter().map(|e| e.name).collect();
-        for name in fastgate_config::env_vars() {
+        for name in fastgate_workspace::config::env_vars() {
             assert!(declared.contains(&name), "{name} is read but not declared");
         }
         for opt in OPTIONS {

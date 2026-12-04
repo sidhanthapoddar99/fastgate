@@ -5,8 +5,8 @@ mod worktree;
 use super::load_args::{CONFIG_VARS, load_args, load_options};
 use crate::frame::spec::{Ctx, Doc, Example, Failure, Group, Outcome, Spec};
 use clap::{Arg, ArgAction, ArgMatches, Command};
-use fastgate_config::Find;
 use fastgate_status::{Disk, Gatherer, Part, Setup, Status, bytes};
+use fastgate_workspace::config::Find;
 use std::fmt::Write;
 use std::path::{Path, PathBuf};
 
@@ -98,7 +98,7 @@ fn run(_ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
 
 fn machine_status(m: &ArgMatches) -> Result<Outcome, Failure> {
     let (options, warnings) = load_options(m)?;
-    let home = fastgate_home::locate()
+    let home = fastgate_store::locate()
         .map(|located| located.path)
         .map_err(|d| d.cause);
     let pressure = m.get_flag("pressure").then(|| pressure(&home));

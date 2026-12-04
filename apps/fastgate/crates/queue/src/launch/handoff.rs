@@ -1,14 +1,13 @@
 //! A little gate process waits for the final admission decision. Its close-on-exec socket
 //! tells the launcher when executable lookup and exec have finished.
 
-use fastgate_process::client;
-pub(super) use fastgate_process::client::stop;
-use fastgate_process::deadline::MonotonicDeadline;
+use fastgate_exec::client;
+pub(super) use fastgate_exec::client::stop;
+use fastgate_exec::deadline::MonotonicDeadline;
 use std::ffi::{OsStr, OsString};
 use std::io::{self, Read, Write};
 use std::os::linux::net::SocketAddrExt;
 use std::os::unix::net::{SocketAddr, UnixListener, UnixStream};
-use std::os::unix::process::CommandExt;
 use std::process::{Child, Command};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -251,7 +250,7 @@ pub(super) fn run(args: &[OsString]) -> i32 {
     if proof.read_exact(&mut grant).is_err() || grant != *b"y" {
         return 3;
     }
-    let _ = Command::new(executable).args(argv).exec();
+    let _ = fastgate_exec::launch::replace(Command::new(executable).args(argv));
     let _ = proof.write_all(b"f");
     3
 }

@@ -15,7 +15,7 @@ use std::path::Path;
 /// What the output shows beside the report.
 pub struct Shown<'a> {
     pub explain_cache: bool,
-    pub runs: &'a std::collections::BTreeMap<String, fastgate_config::Run>,
+    pub runs: &'a std::collections::BTreeMap<String, fastgate_workspace::config::Run>,
     pub picked: &'a Picked,
     pub report: &'a Report,
     pub run_id: &'a str,
@@ -233,7 +233,6 @@ fn fields(
             json!({"load_max": s.report.seen.load_max, "over_full": s.report.seen.over_full}),
         ),
         ("targets", json!(targets)),
-        ("cache", json!([])),
         ("steps", json!(steps)),
         ("left_out", json!(left_out)),
         ("cases", json!(total)),

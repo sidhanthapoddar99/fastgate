@@ -7,8 +7,8 @@ use crate::frame::{
     spec::{Failure, Outcome},
 };
 use fastgate_diag::{Diagnostic, codes::lint as code};
+use fastgate_exec::process::capture::MAX_OUTPUT;
 use fastgate_lint::inputs::receipt::FileReceipt;
-use fastgate_process::process::capture::MAX_OUTPUT;
 use rustix::fs::{MemfdFlags, SealFlags, fcntl_add_seals, memfd_create};
 use std::fs::File;
 use std::io::{Read, Seek};

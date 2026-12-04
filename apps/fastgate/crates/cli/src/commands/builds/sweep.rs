@@ -72,7 +72,7 @@ pub(super) fn command() -> Command {
 fn checkouts(args: &ArgMatches) -> Result<Vec<PathBuf>, Failure> {
     let cwd = std::env::current_dir()
         .map_err(|error| Diagnostic::error(&cli::BUILDS_SWEEP, error.to_string()))?;
-    let repo = fastgate_git::Repo::open(&cwd)?;
+    let repo = fastgate_workspace::git::Repo::open(&cwd)?;
     if args.get_flag("worktrees") {
         Ok(repo.worktrees()?)
     } else {
@@ -86,8 +86,8 @@ pub(super) fn run(args: &ArgMatches) -> Result<Outcome, Failure> {
         all_incremental: args.get_flag("all"),
     };
     let report = if args.get_flag("owned") {
-        let home = fastgate_home::locate()?;
-        let store = fastgate_queue::Store::existing(&fastgate_home::Area::Queue.path(&home.path))?;
+        let home = fastgate_store::locate()?;
+        let store = fastgate_queue::Store::existing(&fastgate_store::Area::Queue.path(&home.path))?;
         sweep::sweep_owned(store.as_ref(), options)
             .map_err(|error| Diagnostic::error(&cli::BUILDS_SWEEP, error.to_string()))?
     } else if let Some(paths) = args.get_many::<PathBuf>("target") {

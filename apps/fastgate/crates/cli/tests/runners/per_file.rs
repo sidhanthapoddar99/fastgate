@@ -83,7 +83,7 @@ fn assert_launches(doc: &Value, expected: &[&str]) {
 #[test]
 fn three_tracked_files_launch_once_each_and_filter_by_the_file_label() {
     let sample = fixture(TARGET, SCRIPT);
-    let full = run(&sample, &["--no-cache"], 0);
+    let full = run(&sample, &[], 0);
     assert_eq!(full["cases"]["selected"], 3, "{full}");
     assert_eq!(full["cases"]["passed"], 3, "{full}");
     assert_launches(&full, &["a.spec", "b spaced.spec", "c.spec"]);
@@ -126,7 +126,7 @@ esac
 fn a_deleted_file_leaves_the_inventory_even_before_staging_the_deletion() {
     let sample = fixture(TARGET, SCRIPT);
     fs::remove_file(sample.dir.path().join("specs/b spaced.spec")).unwrap();
-    let doc = run(&sample, &["--no-cache"], 0);
+    let doc = run(&sample, &[], 0);
     assert_eq!(doc["cases"]["selected"], 2, "{doc}");
     assert_eq!(doc["cases"]["passed"], 2, "{doc}");
     assert_launches(&doc, &["a.spec", "c.spec"]);
@@ -149,13 +149,13 @@ fn the_per_file_command_requires_the_file_placeholder() {
 #[test]
 fn per_file_junit_reports_preserve_file_grain_and_cannot_supply_a_peer_report() {
     let sample = fixture(&format!("{TARGET}junit = true\n"), JUNIT);
-    let full = run(&sample, &["--no-cache"], 0);
+    let full = run(&sample, &[], 0);
     assert_eq!(full["cases"]["selected"], 3, "{full}");
     assert_eq!(full["cases"]["passed"], 3, "{full}");
 
     let path = sample.dir.path().join("specs/b spaced.spec");
     fs::write(&path, "fail\n").unwrap();
-    let failure = run(&sample, &["--no-cache", "--no-fail-fast"], 1);
+    let failure = run(&sample, &["--no-fail-fast"], 1);
     assert_eq!(failure["cases"]["failed"], 1, "{failure}");
     assert_eq!(failure["cases"]["passed"], 2, "{failure}");
     assert_eq!(
@@ -164,7 +164,7 @@ fn per_file_junit_reports_preserve_file_grain_and_cannot_supply_a_peer_report() 
     );
 
     fs::write(&path, "missing\n").unwrap();
-    let missing = run(&sample, &["--no-cache", "--no-fail-fast"], 3);
+    let missing = run(&sample, &["--no-fail-fast"], 3);
     assert_ne!(missing["targets"][0]["status"], "passed", "{missing}");
 }
 
@@ -185,19 +185,19 @@ printf '<testsuite>%s</testsuite>\n' "$row" > "$FASTGATE_JUNIT"
     let root = sample.dir.path();
     let skipped = root.join("specs/a.spec");
     fs::write(&skipped, "skip\n").unwrap();
-    let mixed = run(&sample, &["--no-cache"], 0);
+    let mixed = run(&sample, &[], 0);
     assert_eq!(mixed["cases"]["passed"], 2, "{mixed}");
     assert_eq!(mixed["cases"]["skipped"], 1, "{mixed}");
 
     for file in ["specs/b spaced.spec", "specs/c.spec"] {
         fs::write(root.join(file), "skip\n").unwrap();
     }
-    let none = run(&sample, &["--no-cache"], 1);
+    let none = run(&sample, &[], 1);
     assert_eq!(none["targets"][0]["status"], "no_tests", "{none}");
     assert_eq!(none["cases"]["skipped"], 3, "{none}");
 
     fs::write(skipped, "empty\n").unwrap();
-    let empty = run(&sample, &["--no-cache"], 3);
+    let empty = run(&sample, &[], 3);
     assert_eq!(empty["cases"]["skipped"], 2, "{empty}");
 }
 
@@ -205,7 +205,7 @@ printf '<testsuite>%s</testsuite>\n' "$row" > "$FASTGATE_JUNIT"
 fn fail_fast_does_not_launch_the_files_after_a_verified_failure() {
     let sample = fixture(&TARGET.replace("threads = 2", "threads = 1"), SCRIPT);
     fs::write(sample.dir.path().join("specs/a.spec"), "fail\n").unwrap();
-    let stopped = run(&sample, &["--no-cache"], 1);
+    let stopped = run(&sample, &[], 1);
     assert_launches(&stopped, &["a.spec"]);
     assert_eq!(
         stopped["stopped"]["first_case"], "specs/a.spec",
@@ -216,7 +216,7 @@ fn fail_fast_does_not_launch_the_files_after_a_verified_failure() {
         serde_json::json!(["specs/b spaced.spec", "specs/c.spec"]),
         "{stopped}",
     );
-    let all = run(&sample, &["--no-cache", "--no-fail-fast"], 1);
+    let all = run(&sample, &["--no-fail-fast"], 1);
     assert_launches(&all, &["a.spec", "b spaced.spec", "c.spec"]);
     assert!(all["stopped"].is_null(), "{all}");
 }

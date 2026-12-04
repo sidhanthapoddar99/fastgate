@@ -6,7 +6,7 @@ mod workspace;
 
 pub use seed::ENABLE as SEED_ENV;
 
-use fastgate_config::{Run, RunKind};
+use fastgate_workspace::config::{Run, RunKind};
 use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
 
@@ -89,10 +89,9 @@ fn native_settings(run: &Run) -> Option<(&str, Option<&str>)> {
     Some((&build.manifest, build.target_dir.as_deref()))
 }
 
-fn rust_build(run: &Run) -> Option<&fastgate_config::RustBuild> {
+fn rust_build(run: &Run) -> Option<&fastgate_workspace::config::RustBuild> {
     match &run.kind {
         RunKind::Rust(test) => Some(&test.build),
-        RunKind::CargoTest(c) => Some(&c.build),
         _ => None,
     }
 }
@@ -163,7 +162,7 @@ fn namespace(root: &Path, workspace: &Path, output: &Path) -> Result<PathBuf, St
     if path.to_str().is_none() {
         return Err("the admitted Cargo target directory is not UTF-8".into());
     }
-    let _ = fastgate_home::entry_dir(&path).map_err(|error| error.cause)?;
+    let _ = fastgate_store::entry_dir(&path).map_err(|error| error.cause)?;
     if !path.symlink_metadata().is_ok_and(|info| info.is_dir()) {
         return Err("the admitted Cargo target directory could not be verified".into());
     }
@@ -189,13 +188,13 @@ fn namespace_key(workspace: &Path, output: &Path) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use fastgate_config::{CargoTest, CargoTestScope, RustBuild};
+    use fastgate_workspace::config::{RustBuild, RustTest};
     use std::collections::BTreeMap;
     use std::fs;
 
     fn runner() -> Run {
         Run {
-            kind: RunKind::CargoTest(CargoTest {
+            kind: RunKind::Rust(RustTest {
                 build: RustBuild {
                     manifest: "Cargo.toml".into(),
                     manifest_declared: "Cargo.toml".into(),
@@ -207,14 +206,16 @@ mod tests {
                 },
                 run_ignored: Default::default(),
                 threads: None,
-                scope: CargoTestScope::Doc,
+                doc_only: true,
+                filter: None,
+                case_wrap: Vec::new(),
             }),
             cwd: None,
             wrap: vec![],
             env: BTreeMap::new(),
             budget: None,
             needs: vec![],
-            timeout: fastgate_config::DEFAULT_TIMEOUT,
+            timeout: fastgate_workspace::config::DEFAULT_TIMEOUT,
         }
     }
 
@@ -329,7 +330,7 @@ build-dir = "{cargo-cache-home}/temporary/{workspace-path-hash}"
         ).expect("runner config");
         let mut run = runner();
         run.cwd = Some(cwd.clone());
-        let RunKind::CargoTest(cargo) = &mut run.kind else {
+        let RunKind::Rust(cargo) = &mut run.kind else {
             unreachable!()
         };
         cargo.build.manifest = manifest.to_str().expect("manifest path").to_owned();
@@ -367,7 +368,7 @@ build-dir = "{cargo-cache-home}/temporary/{workspace-path-hash}"
         assert!(Path::new(&command[3]).starts_with(&cache));
         assert_eq!(&command[4..], &["--", "--ignored"]);
         assert_eq!(placed, placement(root, &run, Ok(&cache)));
-        let RunKind::CargoTest(settings) = &mut run.kind else {
+        let RunKind::Rust(settings) = &mut run.kind else {
             unreachable!()
         };
         settings.build.target_dir = Some("final".into());
@@ -375,7 +376,7 @@ build-dir = "{cargo-cache-home}/temporary/{workspace-path-hash}"
             placement(root, &run, Ok(&cache)).cargo_command(args()),
             args()
         );
-        let RunKind::CargoTest(settings) = &mut run.kind else {
+        let RunKind::Rust(settings) = &mut run.kind else {
             unreachable!()
         };
         settings.build.target_dir = None;

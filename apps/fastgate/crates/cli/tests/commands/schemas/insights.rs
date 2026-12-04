@@ -1,6 +1,6 @@
 use super::{bundled, check, validator};
 use crate::common::{Sample, code};
-use fastgate_home::{Area, ProjectId};
+use fastgate_store::{Area, ProjectId};
 use serde_json::{Value, json};
 use std::fs;
 
@@ -67,7 +67,7 @@ owns = ["noise.txt"]
     .unwrap();
     let (doc, out) = sample.json(&["run", "t"]);
     assert_eq!(code(&out), 0, "{doc}");
-    assert_eq!(doc["cache"], json!([]), "{doc}");
+    assert!(doc.get("cache").is_none(), "{doc}");
     assert_eq!(doc["insights"][0]["code"], "FG6916", "{doc}");
     check(&validator(&bundled("run.json")), &doc, "run with insights");
 

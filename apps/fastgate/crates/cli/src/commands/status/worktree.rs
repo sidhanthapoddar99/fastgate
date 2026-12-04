@@ -2,10 +2,10 @@
 
 use crate::frame::spec::{Failure, Outcome};
 use clap::ArgMatches;
-use fastgate_config::Loaded;
-use fastgate_git::Repo;
 use fastgate_status::Part;
-use fastgate_timings::WorktreeResult;
+use fastgate_store::timings::WorktreeResult;
+use fastgate_workspace::config::Loaded;
+use fastgate_workspace::git::Repo;
 use serde::Serialize;
 use std::collections::BTreeMap;
 use std::fmt::Write;
@@ -31,9 +31,11 @@ pub(super) fn run(m: &ArgMatches) -> Result<Outcome, Failure> {
     let root = crate::runview::canonical_worktree(&loaded.root)?;
     let (project, reader) = crate::runview::history(&loaded)?;
     let mut latest: BTreeMap<_, _> = match reader {
-        Some(reader) => fastgate_timings::worktree_results(&reader, project.as_str(), &root)?
-            .into_iter()
-            .collect(),
+        Some(reader) => {
+            fastgate_store::timings::worktree_results(&reader, project.as_str(), &root)?
+                .into_iter()
+                .collect()
+        }
         None => BTreeMap::new(),
     };
     let targets = loaded

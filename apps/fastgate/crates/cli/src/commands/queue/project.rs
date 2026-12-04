@@ -4,13 +4,13 @@
 use crate::commands::load_args::load_options;
 use crate::frame::spec::Failure;
 use clap::ArgMatches;
-use fastgate_config::amount::{Amount, Unit, parse};
-use fastgate_config::de::Sourced;
-use fastgate_config::{Find, Loaded, load};
 use fastgate_diag::Diagnostic;
 use fastgate_diag::codes::{config as config_code, queue as code};
-use fastgate_home::ProjectId;
 use fastgate_queue::{Cap, Queue};
+use fastgate_store::ProjectId;
+use fastgate_workspace::config::amount::{Amount, Unit, parse};
+use fastgate_workspace::config::de::Sourced;
+use fastgate_workspace::config::{Find, Loaded, load};
 use std::path::PathBuf;
 
 pub struct Project {
@@ -51,7 +51,7 @@ pub fn project(
 }
 
 pub(crate) fn checkout_root(loaded: &Loaded) -> Result<PathBuf, Failure> {
-    Ok(match fastgate_git::Repo::open(&loaded.root) {
+    Ok(match fastgate_workspace::git::Repo::open(&loaded.root) {
         Ok(repo) => repo.top,
         Err(error) if error.code.id == fastgate_diag::codes::git::NOT_A_REPO.id => {
             loaded.root.canonicalize().map_err(|error| {
@@ -76,7 +76,7 @@ fn no_config(faults: &[Diagnostic]) -> bool {
 /// A git repository with no fastgate.toml: the queue serves any command, so its project is the
 /// repository, named by its git common folder, with no cap.
 fn bare(cwd: &std::path::Path) -> Result<Project, Failure> {
-    let repo = fastgate_git::Repo::open(cwd)?;
+    let repo = fastgate_workspace::git::Repo::open(cwd)?;
     Ok(Project {
         id: ProjectId::from_git_common_dir(&repo.common_dir()?)
             .as_str()
@@ -117,7 +117,7 @@ pub(crate) fn caps(
     Ok((project, checkout))
 }
 
-fn share(share: &fastgate_config::project::ShareSection) -> Result<Cap, Failure> {
+fn share(share: &fastgate_workspace::config::project::ShareSection) -> Result<Cap, Failure> {
     let mut cap = Cap::default();
     match limit(share.cpu.as_ref(), Unit::Threads)? {
         Some(Amount::Count(n)) => cap.threads = Some(u32::try_from(n).unwrap_or(u32::MAX)),

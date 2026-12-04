@@ -1,7 +1,7 @@
 //! The selected work a supervised worker may replay.
 
-use fastgate_config::Loaded;
 use fastgate_queue::model::{Limits, Registration};
+use fastgate_workspace::config::Loaded;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::fs::File;
@@ -9,17 +9,12 @@ use std::io;
 use std::os::unix::fs::FileExt;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(untagged)]
+#[serde(tag = "worker", content = "plan", rename_all = "snake_case")]
 pub enum WorkerPlan {
-    Whole(Vec<String>),
-    Scoped(ScopedRun),
+    Gate { binding: String },
+    Native { binding: String },
+    Run { targets: Vec<String> },
     Target(Box<TargetJob>),
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct ScopedRun {
-    pub targets: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -43,10 +38,10 @@ pub enum LogDirectory {
 }
 
 impl WorkerPlan {
-    pub fn matches(&self, selected: &[String]) -> bool {
+    pub fn matches_run_selection(&self, selected: &[String]) -> bool {
         match self {
-            Self::Whole(plan) => plan == selected,
-            Self::Scoped(plan) => plan.targets == selected,
+            Self::Gate { .. } | Self::Native { .. } => false,
+            Self::Run { targets } => targets == selected,
             Self::Target(job) => {
                 job.selection == selected && selected.iter().any(|name| name == &job.target)
             }
@@ -55,7 +50,7 @@ impl WorkerPlan {
 
     pub fn target(&self) -> Option<&TargetJob> {
         match self {
-            Self::Whole(_) | Self::Scoped(_) => None,
+            Self::Gate { .. } | Self::Native { .. } | Self::Run { .. } => None,
             Self::Target(job) => Some(job),
         }
     }
@@ -73,7 +68,7 @@ impl TargetJob {
 pub struct JobEvidence {
     pub reason: Option<fastgate_run::session::StopReason>,
     pub filter_missed: bool,
-    pub cases: Vec<fastgate_timings::CaseRow>,
+    pub cases: Vec<fastgate_store::timings::CaseRow>,
 }
 
 /// The effective recipe used for admission. It travels only in the worker's anonymous
@@ -86,7 +81,7 @@ impl Recipe {
     pub fn new(
         loaded: &Loaded,
         limits: &Limits,
-        rust_scopes: &std::collections::BTreeMap<String, fastgate_config::RustScope>,
+        rust_scopes: &std::collections::BTreeMap<String, fastgate_workspace::config::RustScope>,
     ) -> Self {
         // Both ends run the same binary. The tree and resolved config use ordered maps.
         // Include direct shares because a merged share cannot represent both admission caps.
@@ -146,7 +141,7 @@ mod tests {
             logs: LogDirectory::Invocation((5, 8)),
         };
         let current = job.selection.clone();
-        assert!(WorkerPlan::Target(Box::new(job)).matches(&current));
+        assert!(WorkerPlan::Target(Box::new(job)).matches_run_selection(&current));
         job = TargetJob {
             selection: current.clone(),
             target: "foreign".into(),
@@ -163,9 +158,14 @@ mod tests {
             },
             logs: LogDirectory::Invocation((5, 8)),
         };
-        assert!(!WorkerPlan::Target(Box::new(job)).matches(&current));
-        let legacy: WorkerPlan = serde_json::from_str(r#"["first","second"]"#).unwrap();
-        assert!(legacy.matches(&current));
-        assert!(!legacy.matches(&current[..1]));
+        assert!(!WorkerPlan::Target(Box::new(job)).matches_run_selection(&current));
+        let plan = WorkerPlan::Run {
+            targets: current.clone(),
+        };
+        let written = serde_json::to_string(&plan).unwrap();
+        let decoded: WorkerPlan = serde_json::from_str(&written).unwrap();
+        assert!(decoded.matches_run_selection(&current));
+        assert!(!decoded.matches_run_selection(&current[..1]));
+        assert!(serde_json::from_str::<WorkerPlan>(r#"["first","second"]"#).is_err());
     }
 }

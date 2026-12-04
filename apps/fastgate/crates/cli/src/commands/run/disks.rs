@@ -2,8 +2,8 @@
 
 use crate::frame::spec::Failure;
 use crate::frame::worker::TargetJob;
-use fastgate_config::{Loaded, Run, RunKind};
 use fastgate_diag::{Diagnostic, codes::run as code};
+use fastgate_workspace::config::{Loaded, Run, RunKind};
 use std::path::PathBuf;
 
 pub(super) fn selection(loaded: &Loaded, names: &[String]) -> Result<Vec<PathBuf>, Failure> {

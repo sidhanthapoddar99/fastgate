@@ -136,7 +136,7 @@ mod recovery {
 
         fn queue(&self, store: Store) -> Queue {
             let mut queue = Queue::new(store, Limits::from_config(&Default::default()).unwrap());
-            queue.limits.disk_floor = fastgate_config::amount::Amount::Count(0);
+            queue.limits.disk_floor = fastgate_workspace::config::amount::Amount::Count(0);
             queue.scopes = false;
             queue.probe = Probe::Fixed(Machine::fixed(8, 32 << 30, 32 << 30));
             queue
@@ -289,7 +289,7 @@ mod recovery {
             .truncate(false)
             .open(store.dir("pruned"))
             .unwrap();
-        let other_sweep = fastgate_home::flock::FileLock::try_exclusive(stamp).unwrap();
+        let other_sweep = fastgate_store::flock::FileLock::try_exclusive(stamp).unwrap();
         let grant = f.grant();
         f.crash_coordinator();
         grant.0.release().unwrap();

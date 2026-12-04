@@ -12,8 +12,8 @@ use crate::contract::{
 };
 use crate::process::Ended;
 use crate::session::Phase;
-use fastgate_config::{GoTest, RunKind};
 use fastgate_diag::{Diagnostic, codes::run as code};
+use fastgate_workspace::config::{GoTest, RunKind};
 
 use inventory::Inventory;
 use results::Results;

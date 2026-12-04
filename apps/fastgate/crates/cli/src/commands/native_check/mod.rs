@@ -12,11 +12,11 @@ pub(super) use gate::{SharedClippy, borrowed_rung};
 use super::load_args::load_args;
 use crate::frame::spec::{Ctx, Exit, Failure, Outcome};
 use clap::{Arg, ArgMatches, Command};
-use fastgate_config::Loaded;
 use fastgate_diag::{Diagnostic, ExitClass, codes::lint as code};
-use fastgate_git::Repo;
 use fastgate_lint::{Summary, UnitResult, report};
-use fastgate_select::Rung;
+use fastgate_workspace::config::Loaded;
+use fastgate_workspace::git::Repo;
+use fastgate_workspace::select::Rung;
 use serde::Serialize;
 
 pub(super) mod coverage;
@@ -89,12 +89,6 @@ pub(super) fn command(kind: Kind) -> Command {
             kind.label()
         )))
         .args(load_args())
-        .arg(
-            Arg::new("no-cache")
-                .long("no-cache")
-                .action(clap::ArgAction::SetTrue)
-                .hide(true),
-        )
 }
 
 pub(super) fn run(kind: Kind, ctx: &Ctx<'_>, m: &ArgMatches) -> Result<Outcome, Failure> {
@@ -227,7 +221,6 @@ fn outcome(
         .field("summary", summary)
         .field("units", results)
         .field("skipped_units", skipped)
-        .field("cache", Vec::<serde_json::Value>::new())
         .diagnostics(report::problems(results));
     let report = if summary.failed != 0 {
         report.diagnostic(Diagnostic::error(

@@ -311,7 +311,7 @@ fn encode(path: &Path, peaks: &mut Peaks) -> fastgate_diag::Result<Vec<u8>> {
 }
 
 /// Takes the lock at `path`, made if missing, waiting for it. Never through a link.
-fn lock(path: &Path) -> fastgate_diag::Result<fastgate_home::flock::FileLock> {
+fn lock(path: &Path) -> fastgate_diag::Result<fastgate_store::flock::FileLock> {
     use std::os::unix::fs::OpenOptionsExt;
     let file = std::fs::File::options()
         .read(true)
@@ -321,7 +321,7 @@ fn lock(path: &Path) -> fastgate_diag::Result<fastgate_home::flock::FileLock> {
         .custom_flags(rustix::fs::OFlags::NOFOLLOW.bits() as i32)
         .open(path)
         .map_err(|e| io(path, "opened", &e))?;
-    fastgate_home::flock::FileLock::exclusive(file).map_err(|e| io(path, "locked", &e))
+    fastgate_store::flock::FileLock::exclusive(file).map_err(|e| io(path, "locked", &e))
 }
 
 /// A temporary file beside `path` that no other write uses: this process's ID and a count of its

@@ -1,4 +1,4 @@
-use fastgate_process::process::writes::{Reading, Usage, Window};
+use fastgate_exec::process::writes::{Reading, Usage, Window};
 use std::path::Path;
 
 /// Reads a target while its cgroup is still held by the launcher. If it was replaced

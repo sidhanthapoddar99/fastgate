@@ -1,7 +1,7 @@
 //! The project folder is locked while any invocation may still publish run files.
 
 use super::{LockMode, Mode, Pruned, fs, fs::Folder};
-use fastgate_home::{Area, Home, ProjectId, flock::FileLock};
+use fastgate_store::{Area, Home, ProjectId, flock::FileLock};
 use rustix::fs::{AtFlags, RenameFlags, Stat, renameat_with};
 use rustix::io::Errno;
 use std::ffi::{CStr, CString};

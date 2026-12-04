@@ -40,16 +40,16 @@ pub struct Launch<'a> {
 }
 
 fn docker(args: &[&str]) -> fastgate_diag::Result<Output> {
-    Command::new("docker")
-        .args(args)
-        .stdin(Stdio::null())
-        .output()
-        .map_err(|e| {
-            Box::new(Diagnostic::error(
-                &code::NO_DOCKER,
-                format!("cannot run `docker`: {e}"),
-            ))
-        })
+    docker_output(Command::new("docker").args(args))
+}
+
+fn docker_output(command: &mut Command) -> fastgate_diag::Result<Output> {
+    fastgate_exec::launch::output(command.stdin(Stdio::null())).map_err(|e| {
+        Box::new(Diagnostic::error(
+            &code::NO_DOCKER,
+            format!("cannot run `docker`: {e}"),
+        ))
+    })
 }
 
 fn failed(what: &str, out: &Output) -> Box<Diagnostic> {
@@ -203,17 +203,11 @@ fn env_args(l: &Launch<'_>) -> [String; 5] {
 }
 
 fn docker_with_password(args: &[String], password: &str) -> fastgate_diag::Result<Output> {
-    Command::new("docker")
-        .args(args)
-        .env("POSTGRES_PASSWORD", password)
-        .stdin(Stdio::null())
-        .output()
-        .map_err(|e| {
-            Box::new(Diagnostic::error(
-                &code::NO_DOCKER,
-                format!("cannot run `docker`: {e}"),
-            ))
-        })
+    docker_output(
+        Command::new("docker")
+            .args(args)
+            .env("POSTGRES_PASSWORD", password),
+    )
 }
 
 /// Remove the container `id`, only when its labels name this home and `identity`, and prove it is

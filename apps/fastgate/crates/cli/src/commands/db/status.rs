@@ -4,13 +4,13 @@ use crate::frame::spec::{Failure, Outcome};
 use fastgate_db::gc::{self, Stop};
 use fastgate_db::status::{Report, ServerReport};
 use fastgate_diag::{Diagnostic, codes::db as code};
-use fastgate_home::{Area, Home};
 use fastgate_queue::Store;
+use fastgate_store::{Area, Home};
 use std::fmt::Write;
 use std::time::Duration;
 
 pub fn status() -> Result<Outcome, Failure> {
-    let home = Home::open(&fastgate_home::locate()?)?;
+    let home = Home::open(&fastgate_store::locate()?)?;
     let queue = Store::existing(&home.path(Area::Queue))?;
     let report = fastgate_db::status::report(&home.path(Area::Db), queue.as_ref())?;
     let mut out = Outcome::new().text(text(&report)).field("db", &report);
@@ -24,18 +24,21 @@ pub fn status() -> Result<Outcome, Failure> {
 }
 
 pub fn gc(stop_all: bool) -> Result<Outcome, Failure> {
-    let located = fastgate_home::locate()?;
+    let located = fastgate_store::locate()?;
     let home = Home::open(&located)?;
     let queue = Store::existing(&home.path(Area::Queue))?;
     let stop = if stop_all {
         Stop::Unheld
     } else {
-        let minutes = fastgate_config::database::read_global_db(&located.path)
+        let minutes = fastgate_workspace::config::database::read_global_db(&located.path)
             .map_err(Failure)?
             .idle_stop_minutes;
         Stop::IdleFor(Duration::from_secs(u64::from(minutes) * 60))
     };
-    let mut r = gc::collect(&home.path(Area::Db), queue.as_ref(), stop)?;
+    let borrowers = queue
+        .as_ref()
+        .map(|store| fastgate_db::Borrowers::new(store, super::maintain_borrower));
+    let mut r = gc::collect(&home.path(Area::Db), borrowers, stop)?;
     let text = format!(
         "dropped {} copies of {} ended runs; stopped {} servers; removed {} containers, strays included; pruned the case records of {} old runs; dropped {} unused templates, {} dead builds and {} roles of gone copies{}",
         r.dropped_copies.len(),

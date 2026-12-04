@@ -17,7 +17,7 @@ pub(super) fn watch(cwd: &Path, watched: &mut BTreeSet<PathBuf>) -> Result<(), S
             Ok(value)
         })
         .transpose()?;
-    let home = fastgate_process::cargo::home(cwd, cargo_home, std::env::var_os("HOME"));
+    let home = fastgate_exec::cargo::home(cwd, cargo_home, std::env::var_os("HOME"));
     for folder in cwd.ancestors().map(|path| path.join(".cargo")).chain(home) {
         for name in ["config", "config.toml"] {
             let config = folder.join(name);

@@ -29,7 +29,7 @@ mod ty;
 use crate::finding::{Finding, Level, Place};
 use crate::tool::{Exit, Mode, Tool, meaning};
 
-pub use fastgate_process::process::capture::Output;
+pub use fastgate_exec::process::capture::Output;
 pub(crate) use rust::clippy::Artifact as ClippyArtifact;
 
 pub(crate) fn clippy_report(

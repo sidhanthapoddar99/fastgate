@@ -1,7 +1,7 @@
 //! One bounded Cargo inventory per consulted workspace.
 
 use super::{ChangedPath, graph::Graph};
-use fastgate_process::process::capture::Session;
+use fastgate_exec::process::capture::Session;
 use serde::Deserialize;
 use std::cell::OnceCell;
 use std::collections::BTreeSet;

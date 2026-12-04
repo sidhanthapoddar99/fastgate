@@ -75,7 +75,7 @@ pub(crate) fn has_run_files(dir: &Path) -> fastgate_diag::Result<bool> {
 }
 
 pub(super) fn write_private(path: &Path, bytes: &[u8]) -> fastgate_diag::Result<()> {
-    let _ = fastgate_home::atomic::write(path, bytes)?;
+    let _ = fastgate_store::atomic::write(path, bytes)?;
     Ok(())
 }
 

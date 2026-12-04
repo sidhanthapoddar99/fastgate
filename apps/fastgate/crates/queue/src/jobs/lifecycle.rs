@@ -57,7 +57,7 @@ pub enum Verdict {
 pub struct AdmittedJob(pub(crate) Box<Lease>);
 
 impl AdmittedJob {
-    pub fn matches_target(&self, project: &fastgate_home::ProjectId, target: &str) -> bool {
+    pub fn matches_target(&self, project: &fastgate_store::ProjectId, target: &str) -> bool {
         let who = &self.0.record().ticket.who;
         who.project == project.as_str()
             && who.target.strip_prefix("run:target:").is_some_and(|label| {

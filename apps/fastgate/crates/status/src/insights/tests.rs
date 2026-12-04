@@ -6,7 +6,7 @@ fn a_missing_and_an_unreadable_checkpoint_give_different_results() {
     let project = ProjectId::explicit("project").unwrap();
     assert!(preview(dir.path(), &project).unwrap().is_none());
 
-    let path = fastgate_home::Area::Store.path(dir.path());
+    let path = fastgate_store::Area::Store.path(dir.path());
     std::fs::write(path, b"this is not a SQLite checkpoint").unwrap();
     assert!(preview(dir.path(), &project).is_err());
 }

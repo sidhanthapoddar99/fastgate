@@ -1,6 +1,6 @@
 //! Pin home directories so enumeration and deletion never traverse a link or a mount.
 
-use fastgate_home::flock::FileLock;
+use fastgate_store::flock::FileLock;
 use rustix::fd::{AsFd, AsRawFd};
 use rustix::fs::{self, AtFlags, CWD, Dir, FileType, Mode, OFlags, ResolveFlags, Stat};
 use rustix::io::Errno;

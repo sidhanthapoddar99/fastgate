@@ -1,5 +1,5 @@
 use super::*;
-use fastgate_process::process::scope::name::component;
+use fastgate_exec::process::scope::name::component;
 use std::time::Duration;
 
 fn fixture(root: &Path, path: &str, bytes: u64) {

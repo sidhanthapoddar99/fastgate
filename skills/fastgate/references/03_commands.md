@@ -67,8 +67,7 @@ The lint and typecheck rungs each need a unit in the config, or the rung is `cou
 | You name | What happens | Exit |
 |---|---|---|
 | a worktree: its path, or the last parts of its path as `git worktree list` shows it, such as `slot-3` | The gate runs there: that worktree's config, its lock and its changes. The rows are the ones a gate run inside it gives. | as any gate |
-| a branch or a commit | With `--all` or `--delta <base>`, every rung reports `could-not-run` with FG3014. Use the suggested command to run the gate in a worktree that has the code checked out. | 3 |
-| a branch or a commit with `--changed` (the default), `--no-cache` or `--delta-git` | Refused with FG3013: each needs a worktree's files. | 2 |
+| a branch or a commit | Refused with FG3013. Run the gate in a worktree where the code is checked out. | 2 |
 | a name that is both a worktree and a branch, or two worktrees | Refused with FG3009. Write `worktree:<name>`, `branch:<name>` or `commit:<id>`. | 2 |
 | a name that matches nothing, or a folder that is not a worktree top of this repository | Refused with FG3010 or FG3011. | 2 |
 

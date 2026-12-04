@@ -2,7 +2,9 @@
 
 use super::Times;
 use super::json::tier;
-use fastgate_select::{Compiled, Fate, Outcome, PathTrace, Plan, Planned, Reason, RuleRef, Why};
+use fastgate_workspace::select::{
+    Compiled, Fate, Outcome, PathTrace, Plan, Planned, Reason, RuleRef, Why,
+};
 use std::fmt::Write;
 
 /// Reasons shown per target; `--json` lists every one.

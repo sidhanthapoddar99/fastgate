@@ -347,7 +347,6 @@ impl Queue {
             memory_estimate: req.memory_estimate,
             policy: Some(model::WaitingPolicy {
                 kept: budget.kept(),
-                legacy_edit_lane: 0,
                 starve_after_ms: budget.starve_after_ms,
             }),
             parent: None,

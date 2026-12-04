@@ -1,7 +1,7 @@
 //! Real Go test inventory and results through the guarded CLI.
 
 use crate::common::{Sample, code, fixture, git, stdout};
-use fastgate_home::{CacheShare, Home, Located, ProjectId, Source};
+use fastgate_store::{CacheShare, Home, Located, ProjectId, Source};
 use serde_json::Value;
 use std::fs;
 use std::path::{Path, PathBuf};

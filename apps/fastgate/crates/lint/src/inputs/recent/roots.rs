@@ -46,7 +46,7 @@ impl Roots {
     }
 
     pub(crate) fn import_path(&mut self, path: PathBuf) -> io::Result<()> {
-        if !path.is_absolute() || fastgate_process::forbidden(&path) {
+        if !path.is_absolute() || fastgate_exec::forbidden(&path) {
             return Err(invalid());
         }
         let path = if path.components().any(|part| part == Component::ParentDir) {

@@ -266,11 +266,10 @@ fn headline(state: &State, reason: &str, c: &Counts, elapsed_ms: u64) -> String 
         format!(" {}", single_line(reason))
     };
     format!(
-        "{}{reason} · {} passed · {} failed · {} cached · {} not run · {} no tests · {:.2} s\n",
+        "{}{reason} · {} passed · {} failed · {} not run · {} no tests · {:.2} s\n",
         state.text(),
         c.passed,
         c.failed,
-        c.cached,
         c.not_run,
         c.no_tests,
         elapsed_ms as f64 / 1000.0,

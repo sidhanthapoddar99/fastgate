@@ -5,7 +5,7 @@ use crate::frame::spec::{Ctx, Doc, Example, Failure, Group, Outcome, Spec};
 use crate::runview;
 use crate::selection;
 use clap::{Arg, ArgMatches, Command};
-use fastgate_timings::CaseStats;
+use fastgate_store::timings::CaseStats;
 
 pub const SPEC: Spec = Spec {
     name: "times",
@@ -75,7 +75,7 @@ fn run(_ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
     let (project, reader) = runview::history(&loaded)?;
     let cases: Vec<CaseStats> = match reader {
         None => Vec::new(),
-        Some(r) => fastgate_timings::case_stats(&r, project.as_str(), target.as_deref())?,
+        Some(r) => fastgate_store::timings::case_stats(&r, project.as_str(), target.as_deref())?,
     };
     let shown: Vec<&CaseStats> = cases.iter().take(n).collect();
     let body = text(&shown);

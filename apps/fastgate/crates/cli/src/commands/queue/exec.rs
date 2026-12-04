@@ -32,7 +32,7 @@ pub fn command() -> Command {
         .long_about(
             "Wait in the machine queue until the threads and memory asked for fit beside every \
              other fastgate run and the reserve, then run the command with the lease's width in \
-             CARGO_BUILD_JOBS, NEXTEST_TEST_THREADS, CMAKE_BUILD_PARALLEL_LEVEL and \
+             CARGO_BUILD_JOBS, RUST_TEST_THREADS, CMAKE_BUILD_PARALLEL_LEVEL and \
              CTEST_PARALLEL_LEVEL. The lease lasts until every process the command started has \
              exited. Admission waits up to one hour. The command runs in a systemd user scope with swap off; processes it leaves \
              behind are stopped a few seconds after it exits. A foreground interrupt requests \
@@ -131,7 +131,8 @@ pub fn run(ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
         .extend(fastgate_run::builds::output_env(&cwd, |_| None));
     queue.disk_paths.push(cwd);
     let no_wait = m.get_flag("no-wait");
-    let (wait, memory_wait) = queue.prepare_exec(no_wait, fastgate_config::DEFAULT_TIMEOUT)?;
+    let (wait, memory_wait) =
+        queue.prepare_exec(no_wait, fastgate_workspace::config::DEFAULT_TIMEOUT)?;
     let _pressure = fastgate_queue::pressure::record(&queue, &home);
     let (target, priority) = (request.target.clone(), request.priority);
     let interrupt = Interrupt::catch().map_err(|error| {

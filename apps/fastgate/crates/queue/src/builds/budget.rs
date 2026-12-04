@@ -1,4 +1,4 @@
-use fastgate_config::global::Builds;
+use fastgate_workspace::config::global::Builds;
 
 /// The machine-wide ceiling for retained targets and reserved cache growth. Live admission,
 /// writer memory limits and verified tmpfs capacity still govern each claim.

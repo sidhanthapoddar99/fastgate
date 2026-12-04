@@ -7,14 +7,14 @@ use crate::frame::spec::{Ctx, Failure, Outcome};
 use crate::runview::Picked;
 mod jobs;
 
-use fastgate_config::{Loaded, RunKind};
 use fastgate_diag::{Diagnostic, codes::queue as code};
-use fastgate_home::{Home, ProjectId};
 use fastgate_queue::builds::Budget;
 use fastgate_queue::launch::StartWait;
 use fastgate_queue::{Ask, Class, Ended, Launch, Lease, Priority, Queue, Request, RunId, Wait};
 use fastgate_run::contract::Filter;
 use fastgate_run::machine::{Machine, Need, Share};
+use fastgate_store::{Home, ProjectId};
+use fastgate_workspace::config::{Loaded, RunKind};
 use std::fs::File;
 use std::io::{Read, Seek};
 use std::path::{Path, PathBuf};
@@ -87,9 +87,9 @@ impl Reserved {
     pub(super) fn build_cache(
         &self,
         home: &Path,
-        deadline: fastgate_process::deadline::MonotonicDeadline,
+        deadline: fastgate_exec::deadline::MonotonicDeadline,
     ) -> Result<fastgate_queue::builds::Cache, String> {
-        let global = fastgate_config::load_global(home).map_err(|faults| {
+        let global = fastgate_workspace::config::load_global(home).map_err(|faults| {
             faults.first().map_or_else(
                 || "machine configuration is unreadable".into(),
                 |fault| fault.cause.clone(),
@@ -127,7 +127,7 @@ struct ShareOf {
 
 impl Machine for Reserved {
     fn reserve(&self, need: &Need) -> fastgate_diag::Result<Box<dyn Share>> {
-        use fastgate_process::process::owned::WorkPhase;
+        use fastgate_exec::process::owned::WorkPhase;
         let check = self.lease.work_check();
         Ok(Box::new(ShareOf {
             width: self.lease.threads().min(need.threads),
@@ -201,7 +201,7 @@ pub(super) struct Work<'a> {
 impl Work<'_> {
     fn worker_args(
         &self,
-        plan: &(impl serde::Serialize + ?Sized),
+        plan: &crate::frame::WorkerPlan,
         channel: Option<&crate::frame::events::worker::Address>,
     ) -> std::io::Result<Vec<std::ffi::OsString>> {
         match self.worker_command {
@@ -277,15 +277,11 @@ fn serial(
     let output = rustix::fs::memfd_create(c"fastgate-report", rustix::fs::MemfdFlags::CLOEXEC)
         .map(File::from)
         .map_err(output_fault)?;
-    let targets = work.picked.targets.clone();
-    let plan = if work.picked.rust_scopes.is_empty() {
-        crate::frame::WorkerPlan::Whole(targets)
-    } else {
-        use crate::frame::worker::{Recipe, ScopedRun};
-        Recipe::new(work.loaded, &queue.limits, &work.picked.rust_scopes)
-            .prepare_report(&output)
-            .map_err(output_fault)?;
-        crate::frame::WorkerPlan::Scoped(ScopedRun { targets })
+    crate::frame::worker::Recipe::new(work.loaded, &queue.limits, &work.picked.rust_scopes)
+        .prepare_report(&output)
+        .map_err(output_fault)?;
+    let plan = crate::frame::WorkerPlan::Run {
+        targets: work.picked.targets.clone(),
     };
     let mut peaks = vec![None; work.picked.targets.len()];
     let finished = match supervised(ctx, &mut lease, &output, work, &plan, &mut peaks)? {
@@ -367,14 +363,14 @@ fn keep_timings(
 }
 
 pub(super) fn selected_leaves<'a>(
-    config: &'a fastgate_config::Config,
+    config: &'a fastgate_workspace::config::Config,
     names: &'a [String],
-) -> impl Iterator<Item = (&'a str, &'a fastgate_config::RunKind)> {
+) -> impl Iterator<Item = (&'a str, &'a fastgate_workspace::config::RunKind)> {
     let runs = &config.runs;
     names
         .iter()
         .flat_map(|name| match &runs[name].kind {
-            fastgate_config::RunKind::Parts(parts) => parts.as_slice(),
+            fastgate_workspace::config::RunKind::Parts(parts) => parts.as_slice(),
             _ => std::slice::from_ref(name),
         })
         .map(|name| (name.as_str(), &runs[name].kind))
@@ -395,11 +391,11 @@ pub(super) fn serial_width(work: &Work<'_>, ask: &mut Ask) {
 }
 
 pub(super) fn is_rust(kind: &RunKind) -> bool {
-    matches!(kind, RunKind::Rust(_) | RunKind::CargoTest(_))
+    matches!(kind, RunKind::Rust(_))
 }
 
 fn verify_command_widths(
-    config: &fastgate_config::Config,
+    config: &fastgate_workspace::config::Config,
     names: &[String],
     lease: &Lease,
 ) -> Result<(), Failure> {
@@ -442,9 +438,8 @@ pub(super) fn request(
     });
     if let [name] = work.picked.targets.as_slice() {
         match work.loaded.config.runs[name].kind {
-            fastgate_config::RunKind::Rust(_) => target.push_str(":rust"),
-            fastgate_config::RunKind::CargoTest(_) => target.push_str(":cargo-test"),
-            fastgate_config::RunKind::Go(_) => target.push_str(":go"),
+            fastgate_workspace::config::RunKind::Rust(_) => target.push_str(":rust"),
+            fastgate_workspace::config::RunKind::Go(_) => target.push_str(":go"),
             _ => {}
         }
     }
@@ -578,7 +573,7 @@ fn supervised(
 
 fn sample_peaks(slice: &Path, work: &Work<'_>, peaks: &mut [Option<u64>]) {
     for (index, (name, peak)) in work.picked.targets.iter().zip(peaks).enumerate() {
-        use fastgate_config::RunKind;
+        use fastgate_workspace::config::RunKind;
         let parts = match work.loaded.config.runs.get(name).map(|run| &run.kind) {
             Some(RunKind::Parts(parts)) => parts.len(),
             _ => 0,

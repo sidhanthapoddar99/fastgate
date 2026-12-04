@@ -37,7 +37,7 @@ fn doc(state: &str, failures: Vec<Value>) -> Value {
         "verdict": {
             "state": state,
             "reason": "",
-            "targets": {"selected": 14, "passed": 3, "failed": usize::from(failed > 0) * 2, "cached": 9, "not_run": 0, "no_tests": 0},
+            "targets": {"selected": 14, "passed": 12, "failed": usize::from(failed > 0) * 2, "not_run": 0, "no_tests": 0},
             "elapsed_ms": 102_400,
             "first_failure": first,
         },
@@ -62,7 +62,7 @@ fn a_green_run_prints_three_lines_with_the_start() {
     );
     assert_eq!(
         out.stdout,
-        "fastgate run: green · 14 targets · 1,203 cases · 1m42s · 9 cached · width 3.8 of 32 · waiting 35%\n\
+        "fastgate run: green · 14 targets · 1,203 cases · 1m42s · width 3.8 of 32 · waiting 35%\n\
          log: /tmp/fastgate/r/run.log\n"
     );
     assert!(out.stderr.is_empty(), "the log keeps the diagnostics");
@@ -89,7 +89,7 @@ fn a_red_run_shows_each_failure_in_at_most_six_lines_under_the_cap() {
     );
     assert_eq!(
         lines[0],
-        "fastgate run: red · 2 of 14 targets failed · 1,203 cases, 40 failed · 1m42s · 9 cached · width 3.8 of 32 · waiting 35%"
+        "fastgate run: red · 2 of 14 targets failed · 1,203 cases, 40 failed · 1m42s · width 3.8 of 32 · waiting 35%"
     );
     assert_eq!(
         lines[1],
@@ -119,7 +119,7 @@ fn an_unmeasured_run_says_its_width_is_unknown_never_zero() {
     end(&mut out, &unmeasured, 30, None);
     assert_eq!(
         out.stdout,
-        "fastgate run: green · 14 targets · 1,203 cases · 1m42s · 9 cached · width unknown\n"
+        "fastgate run: green · 14 targets · 1,203 cases · 1m42s · width unknown\n"
     );
     assert_eq!(
         busy_text(&json!({"effective_width": 0.0, "waiting_share": 1.0}), None),

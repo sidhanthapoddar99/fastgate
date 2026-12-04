@@ -13,9 +13,9 @@ path = "tests/main.rs"
 
 [dependencies]
 fastgate-diag.workspace = true
-fastgate-findings.workspace = true
-fastgate-home.workspace = true
-fastgate-process.workspace = true
+fastgate-store.workspace = true
+fastgate-exec.workspace = true
+fastgate-workspace.workspace = true
 globset.workspace = true
 jsonc-parser.workspace = true
 rustix.workspace = true
@@ -27,7 +27,7 @@ toml.workspace = true
 
 [dev-dependencies]
 # A test build takes its scratch from the fixture runtime, never the account's.
-fastgate-process = { workspace = true, features = ["test-scratch"] }
+fastgate-exec = { workspace = true, features = ["test-scratch"] }
 tempfile.workspace = true
 
 [lints]

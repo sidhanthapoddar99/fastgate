@@ -1,7 +1,7 @@
 use super::*;
 use crate::ordinary::{Lookup, Results, SampleRate};
-use fastgate_config::{Find, LoadOptions, load};
-use fastgate_home::{Home, Located, ProjectId, Source};
+use fastgate_store::{Home, Located, ProjectId, Source};
+use fastgate_workspace::config::{Find, LoadOptions, load};
 use std::{process::Command, time::Duration};
 
 mod exclusions;
@@ -9,7 +9,7 @@ mod exclusions;
 struct Fixture {
     _repo: tempfile::TempDir,
     _home: tempfile::TempDir,
-    project: fastgate_config::Loaded,
+    project: fastgate_workspace::config::Loaded,
     results: Results,
 }
 
@@ -118,7 +118,7 @@ command = ["/bin/sh", "test.sh"]
 }
 
 fn request_for_project<'a>(
-    project: &'a fastgate_config::Loaded,
+    project: &'a fastgate_workspace::config::Loaded,
     root: &'a Path,
     tools: &'a [String],
 ) -> Request<'a> {
@@ -135,7 +135,7 @@ fn request_for_project<'a>(
     }
 }
 
-fn snapshot_project(project: &fastgate_config::Loaded) -> Result<RunInputs, Unkeyable> {
+fn snapshot_project(project: &fastgate_workspace::config::Loaded) -> Result<RunInputs, Unkeyable> {
     let request = request_for_project(project, &project.root, &[]);
     collect_run(&request, &[], deadline(), &[], None)
 }

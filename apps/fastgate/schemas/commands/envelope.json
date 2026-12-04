@@ -268,11 +268,6 @@
         "summary": { "$ref": "#/$defs/check-summary" },
         "units": { "type": "array", "items": { "$ref": "#/$defs/native-unit" } },
         "skipped_units": { "type": "array", "items": { "type": "string" } },
-        "cache": {
-          "description": "Reserved compatibility field. Native units run fresh.",
-          "type": "array",
-          "maxItems": 0
-        },
         "lease": { "type": "string" },
         "threads": { "type": "integer", "minimum": 1 },
         "memory_bytes": { "type": "integer", "minimum": 0 }

@@ -67,7 +67,6 @@ fn run(sample: &Sample, queue: &Path) -> Value {
         .args([
             "gate",
             "--test-all",
-            "--no-cache",
             "--json",
             "--max-threads",
             "2",

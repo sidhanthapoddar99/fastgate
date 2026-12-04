@@ -549,7 +549,7 @@ fn claim(q: &Queue, req: Request, root: &Path, run: &str) {
     let result = root.join(format!("claim-{run}"));
     // The reader treats the first readable file as the complete result.
     let publish = |code: i32| {
-        let _written = fastgate_home::atomic::write(&result, code.to_string().as_bytes())
+        let _written = fastgate_store::atomic::write(&result, code.to_string().as_bytes())
             .expect("publish claim result");
     };
     let code = match q.admit(req, Wait::No, &mut |_| {}) {

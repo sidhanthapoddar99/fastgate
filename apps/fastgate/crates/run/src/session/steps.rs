@@ -9,8 +9,8 @@ use crate::contract::Listing;
 use crate::judge::evidence::Evidence;
 use crate::process::{Ended, Launcher};
 use crate::verdict::{self, TargetStatus};
-use fastgate_config::Run;
 use fastgate_diag::{Diagnostic, Severity, codes::run as code};
+use fastgate_workspace::config::Run;
 use std::path::PathBuf;
 use std::time::Duration;
 

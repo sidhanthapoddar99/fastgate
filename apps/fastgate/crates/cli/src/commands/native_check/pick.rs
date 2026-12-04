@@ -2,11 +2,11 @@
 
 use super::Kind;
 use crate::frame::spec::Failure;
-use fastgate_config::{EXTRA_FILE, Loaded};
 use fastgate_diag::{Diagnostic, codes::lint as code};
-use fastgate_git::{Changed, Inventory, Repo};
 use fastgate_lint::{Job, Scope, Tool};
-use fastgate_select::{Changes, Outcome, SelectionKind, UnverifiedInput, select_checks};
+use fastgate_workspace::config::{EXTRA_FILE, Loaded};
+use fastgate_workspace::git::{Changed, Inventory, Repo};
+use fastgate_workspace::select::{Changes, Outcome, SelectionKind, UnverifiedInput, select_checks};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
@@ -186,7 +186,7 @@ pub(in crate::commands) fn full(
         .iter()
         .filter(|(_, target)| {
             kind.rungs().contains(&target.rung)
-                && target.selection != fastgate_select::SelectionKind::OptIn
+                && target.selection != fastgate_workspace::select::SelectionKind::OptIn
         })
         .map(|(name, _)| {
             if loaded.config.checks.contains_key(name) {
@@ -221,7 +221,8 @@ pub(in crate::commands) fn full(
 pub(in crate::commands) fn require_automatic(kind: Kind, loaded: &Loaded) -> Result<(), Failure> {
     if loaded.config.checks.keys().any(|name| {
         on_rung(kind, loaded, name)
-            && loaded.config.model.targets[name].selection != fastgate_select::SelectionKind::OptIn
+            && loaded.config.model.targets[name].selection
+                != fastgate_workspace::select::SelectionKind::OptIn
     }) {
         Ok(())
     } else {

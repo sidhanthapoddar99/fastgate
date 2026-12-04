@@ -19,7 +19,7 @@ fn a_rust_edit_selecting_every_lint_unit_skips_cargo_graph_discovery() {
     .unwrap();
     let path = format!("{}:{}", helper.display(), std::env::var("PATH").unwrap());
     let (doc, out) = sample.json_env(
-        &["lint", "--no-cache"],
+        &["lint"],
         &[
             crate::common::LIGHT_JOBS,
             ("PATH", &path),
@@ -77,7 +77,7 @@ fn refuses_a_clippy_config_created_during_the_check() {
     )
     .unwrap();
     let (doc, out) = sample.json_env(
-        &["lint", "clippy", "--no-cache"],
+        &["lint", "clippy"],
         &[
             crate::common::LIGHT_JOBS,
             ("CLIPPY_CONF_DIR", shared.to_str().unwrap()),
@@ -105,7 +105,7 @@ fn rustfmt_reads_target_edition_and_defers_to_its_config() {
             fs::write(root.join("rustfmt.toml"), "edition = '2018'\n").unwrap();
         }
         let (doc, out) = sample.json_env(
-            &["lint", "format", "--no-cache"],
+            &["lint", "format"],
             &[
                 crate::common::LIGHT_JOBS,
                 ("FG_FIXTURE_CARGO_TARGET_EDITION", "2021"),

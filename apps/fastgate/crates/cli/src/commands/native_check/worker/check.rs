@@ -3,14 +3,14 @@
 use super::{fault, schedule};
 use crate::commands::native_check::{outcome, pick::Pick, probe::Observation};
 use crate::frame::spec::{Failure, Outcome};
-use fastgate_config::Loaded;
-use fastgate_git::Repo;
-use fastgate_lint::{Control, Job, Mode, ReportBudget, Tool, UnitResult, run_jobs};
-use fastgate_process::process::{
+use fastgate_exec::process::{
     capture::{CompilerCpu, Session},
     owned::WorkPhase,
 };
+use fastgate_lint::{Control, Job, Mode, ReportBudget, Tool, UnitResult, run_jobs};
 use fastgate_queue::Lease;
+use fastgate_workspace::config::Loaded;
+use fastgate_workspace::git::Repo;
 use std::{
     collections::BTreeSet,
     path::{Path, PathBuf},
@@ -38,8 +38,8 @@ pub(in crate::commands::native_check) fn check(
     pick: &Pick,
     observed: &Observation,
     lease: &Lease,
-    home: &fastgate_home::Home,
-    project: &fastgate_home::ProjectId,
+    home: &fastgate_store::Home,
+    project: &fastgate_store::ProjectId,
     shared: &[SharedCheck],
 ) -> Result<Checked, Failure> {
     let jobs: Vec<_> = pick
@@ -72,7 +72,7 @@ pub(in crate::commands::native_check) fn check(
         tracked_files: &pick.tracked,
         mode: Mode::Check,
         threads,
-        limit: fastgate_config::DEFAULT_TIMEOUT,
+        limit: fastgate_workspace::config::DEFAULT_TIMEOUT,
         control: Control {
             project: Some(project),
             inherit_affinity: lease.is_child_allocation(),

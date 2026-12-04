@@ -1,7 +1,6 @@
-//! The `--git` names and selections a gate refuses with exit 2, and the branch or commit it cannot
-//! answer yet, with exit 3. None of them runs a rung.
+//! `--git` names that do not identify a single worktree are usage errors.
 
-use super::super::{Sample, code, guard_off, statuses};
+use super::super::{Sample, code, guard_off};
 use super::Slotted;
 use crate::common::{git, git_command};
 use serde_json::Value;
@@ -12,24 +11,23 @@ fn cause(doc: &Value) -> &str {
 }
 
 #[test]
-fn a_branch_or_commit_with_a_mode_that_needs_files_is_a_usage_error() {
+fn a_branch_or_commit_is_a_usage_error_in_every_selection_mode() {
     let s = Slotted::new(None);
     for (words, flag) in [
         (&["gate", "--git", "main"][..], "--changed"),
         (&["gate", "--git", "main", "--changed"], "--changed"),
         (&["--git", "main"], "--changed"),
         (&["gate", "--git", "commit:HEAD"], "--changed"),
-        (
-            &["gate", "--git", "branch:work", "--all", "--no-cache"],
-            "--no-cache",
-        ),
-        (
-            &["gate", "--git", "main", "--rerun", "--delta", "HEAD~1"],
-            "--no-cache",
-        ),
+        (&["gate", "--git", "branch:work", "--all"], "--all"),
+        (&["gate", "--git", "main", "--delta", "HEAD~1"], "--delta"),
         (
             &["gate", "--git", "main", "--delta-git", "HEAD~1"],
             "--delta-git",
+        ),
+        (&["gate", "--git", "main", "--test-all"], "--test-all"),
+        (
+            &["gate", "--git", "main", "--test-target", "core-tests"],
+            "--test-target",
         ),
     ] {
         let doc = s.json_in(s.main(), words, &[], 2);
@@ -75,14 +73,10 @@ fn assert_gate_schema(sample: &Sample, doc: &Value) {
     assert!(errors.is_empty(), "{errors:#?}\n{doc}");
 }
 
-fn assert_unanswered(doc: &Value, next: &str) {
-    assert_eq!(statuses(doc), ["could-not-run"; 4], "{doc}");
-    for rung in doc["rungs"].as_array().unwrap() {
-        let why = rung["details"]["why"].as_str().unwrap_or_default();
-        assert!(why.contains("no checked-out files"), "{doc}");
-    }
-    assert!(doc["root"].is_null(), "no checkout is gated: {doc}");
-    assert_eq!(doc["diagnostics"][0]["code"], "FG3014", "{doc}");
+fn assert_worktree_required(doc: &Value, next: &str) {
+    assert!(doc.get("rungs").is_none(), "{doc}");
+    assert!(cause(doc).contains("no checked-out files"), "{doc}");
+    assert_eq!(doc["diagnostics"][0]["code"], "FG3013", "{doc}");
     assert_eq!(doc["diagnostics"][0]["next"], next, "{doc}");
 }
 
@@ -93,13 +87,12 @@ fn head_of(dir: &Path, revision: &str) -> String {
 }
 
 #[test]
-fn a_branch_or_commit_with_all_or_delta_exits_3_with_each_rungs_reason() {
+fn a_branch_or_commit_reports_how_to_gate_it_in_a_worktree() {
     let s = Slotted::new(None);
     let before = head_of(s.main(), "HEAD");
-    let doc = s.json_in(s.main(), &["gate", "--git", "work", "--all"], &[], 3);
-    assert_eq!(doc["mode"], "all", "{doc}");
+    let doc = s.json_in(s.main(), &["gate", "--git", "work", "--all"], &[], 2);
     let slot = s.slot.to_str().unwrap();
-    assert_unanswered(&doc, &format!("fastgate gate --git worktree:{slot} --all"));
+    assert_worktree_required(&doc, &format!("fastgate gate --git worktree:{slot} --all"));
     assert!(cause(&doc).contains("refs/heads/work"), "{doc}");
     assert_gate_schema(&s.sample, &doc);
     let commit = head_of(s.main(), "HEAD~1");
@@ -108,13 +101,9 @@ fn a_branch_or_commit_with_all_or_delta_exits_3_with_each_rungs_reason() {
         s.main(),
         &["gate", "--git", &name, "--delta", "HEAD~2"],
         &[],
-        3,
+        2,
     );
-    assert_eq!(
-        (&doc["mode"], &doc["base_ref"]),
-        (&"delta".into(), &"HEAD~2".into())
-    );
-    assert_unanswered(&doc, "git worktree list");
+    assert_worktree_required(&doc, "git worktree list");
     assert!(cause(&doc).contains(&commit), "{doc}");
     assert_gate_schema(&s.sample, &doc);
     let status = git_command(s.main(), &["status", "--porcelain"])

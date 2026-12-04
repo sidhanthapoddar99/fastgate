@@ -1,7 +1,7 @@
 //! The recorder's disposable files. Only the elected writer opens them for writing.
 
 use super::{Sample, Trace};
-use fastgate_home::regular;
+use fastgate_store::regular;
 use rustix::fs::{Mode, OFlags};
 use std::fs::{self, File};
 use std::io::{self, Seek, SeekFrom, Write};

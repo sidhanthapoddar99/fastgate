@@ -225,7 +225,7 @@ pub const FLAKY_CASE: Code = Code {
     exit: ExitClass::Failed,
     title: "a test case passed only after a retry",
     explain: "The runner reported a failed attempt before the pass. The case fails the run and cannot supply a cached pass.",
-    next: Some("fastgate run --rerun"),
+    next: Some("fastgate run"),
 };
 
 pub const ALL: &[&Code] = &[

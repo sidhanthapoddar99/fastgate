@@ -1,12 +1,13 @@
 //! Reconcile a shard loss before restarting or retiring the owned set.
 
-use super::{Report, copies_of, finish_report, settle_tree};
+use super::{Report, copies_of, finish_report, prepared_tree};
+use crate::Borrowers;
 use crate::ident;
 use crate::records::{self, RunRow};
 use crate::runfile::{CLOSING_EXTENSION, RunFile};
 use crate::server::{self, Record, sql_error};
 use fastgate_diag::{Diagnostic, codes::db as code};
-use fastgate_queue::{RunId, Store, TreeState};
+use fastgate_queue::{RunId, TreeState};
 use std::collections::BTreeMap;
 use std::path::Path;
 
@@ -16,7 +17,7 @@ pub(crate) fn recover_degraded(
     record: &Record,
     password: &str,
     available: &[usize],
-    queue: Option<&Store>,
+    queue: Option<Borrowers<'_>>,
     report: &mut Report,
 ) -> fastgate_diag::Result<()> {
     for (index, shard) in record.shards.iter().enumerate() {
@@ -62,8 +63,8 @@ pub(crate) fn recover_degraded(
     Ok(())
 }
 
-fn retired(queue: Option<&Store>, run: &RunId) -> fastgate_diag::Result<()> {
-    if settle_tree(queue, run) != TreeState::Exited {
+fn retired(queue: Option<Borrowers<'_>>, run: &RunId) -> fastgate_diag::Result<()> {
+    if prepared_tree(queue, run) != TreeState::Exited {
         return Err(problem(format!(
             "the queue has not proved borrower {run} retired"
         )));

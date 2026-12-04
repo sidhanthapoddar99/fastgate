@@ -41,7 +41,8 @@ pub fn run_jobs(jobs: &[Job<'_>], ctx: Ctx<'_>, cores: usize) -> Vec<Option<Unit
         next: Mutex::new(0),
         results: Mutex::new(vec![Publication::Pending; jobs.len()]),
     };
-    let _ = fastgate_findings::pool::workers(lanes, &|lane| work.lane(ctx, lane * share, share));
+    let _ =
+        fastgate_diag::findings::pool::workers(lanes, &|lane| work.lane(ctx, lane * share, share));
     work.results
         .into_inner()
         .unwrap_or_else(|p| p.into_inner())

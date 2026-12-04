@@ -4,8 +4,8 @@ use super::{
     ChangedPath, cargo_settings_dir,
     metadata::{Inventory, Package},
 };
-use fastgate_config::RustScope;
-use fastgate_select::{Reason, Why};
+use fastgate_workspace::config::RustScope;
+use fastgate_workspace::select::{Reason, Why};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::path::{Path, PathBuf};
 

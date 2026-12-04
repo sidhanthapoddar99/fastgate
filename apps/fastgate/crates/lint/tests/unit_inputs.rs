@@ -229,8 +229,8 @@ fn change_during_mypy_authorization(
     existing: bool,
     name: &str,
 ) -> (Project, fastgate_lint::UnitResult) {
+    use fastgate_exec::process::owned::WorkPhase;
     use fastgate_lint::{Control, Ctx, Mode, run::run};
-    use fastgate_process::process::owned::WorkPhase;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     let p = Project::new(Tool::Mypy, &[("app/pkg/a.py", "")]);

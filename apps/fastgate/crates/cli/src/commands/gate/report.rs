@@ -205,21 +205,6 @@ impl Report {
         self
     }
 
-    /// Every rung could not run, each for the same reason: the gate had no checkout to run in.
-    pub(super) fn unanswered(mut self, unanswered: super::git_target::Unanswered) -> Self {
-        let details = json!({ "why": unanswered.why });
-        for row in &mut self.rungs {
-            let text = format!("  {}\n", unanswered.why);
-            *row = Row::new(
-                Status::CouldNotRun,
-                Duration::ZERO,
-                Some(details.clone()),
-                text,
-            );
-        }
-        self.refused(unanswered.diagnostic.into())
-    }
-
     pub(super) fn interrupted(&mut self) {
         self.failure = Some(130);
         self.add([Diagnostic::error(

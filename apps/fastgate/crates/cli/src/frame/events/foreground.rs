@@ -3,7 +3,7 @@
 use super::{INTERRUPTED, Live, Mode, Stream};
 use crate::frame::emit::{self, Printed};
 use fastgate_diag::{Diagnostic, codes::run as code};
-use fastgate_process::process::owned::{self, StopReport};
+use fastgate_exec::process::owned::{self, StopReport};
 use std::{
     sync::{Arc, Mutex, PoisonError, mpsc},
     time::{Duration, Instant},

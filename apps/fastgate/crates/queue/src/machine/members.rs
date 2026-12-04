@@ -1,7 +1,7 @@
 //! Read-only process membership of a cgroup tree.
 
 use crate::bounded_io;
-use fastgate_process::cgroup::unlink::{self, read_unlinked};
+use fastgate_exec::cgroup::unlink::{self, read_unlinked};
 use rustix::fd::{AsFd, BorrowedFd, OwnedFd};
 use rustix::fs::{self, AtFlags, CWD, Dir, FileType, Mode, OFlags};
 use rustix::io::Errno;

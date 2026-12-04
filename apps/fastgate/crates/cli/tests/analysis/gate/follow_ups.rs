@@ -18,7 +18,7 @@ fn gate_followup_human_test_failure_names_the_case_and_log() {
     }
     let sample = fixture();
     fs::write(sample.dir.path().join("verdict.txt"), "fail\n").unwrap();
-    let out = sample.run_env(&["gate", "--all", "--rerun"], &[LIGHT_JOBS]);
+    let out = sample.run_env(&["gate", "--all"], &[LIGHT_JOBS]);
     let text = String::from_utf8(out.stdout.clone()).unwrap();
     assert_eq!(code(&out), 1, "{text}");
     assert!(text.contains("test: failed"), "{text}");
@@ -115,7 +115,7 @@ fn observe_second_offer(sample: &Sample, build: &Path) -> (Value, bool, Value) {
         .unwrap();
     let mut child = sample
         .command()
-        .args(["gate", "--all", "--rerun", "--json"])
+        .args(["gate", "--all", "--json"])
         .env(LIGHT_JOBS.0, LIGHT_JOBS.1)
         .stdout(Stdio::piped())
         .spawn()

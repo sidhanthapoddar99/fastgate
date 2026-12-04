@@ -2,7 +2,7 @@
 
 use super::io;
 use fastgate_diag::Result;
-use fastgate_home::atomic::{self, Written};
+use fastgate_store::atomic::{self, Written};
 use serde::Serialize;
 use std::path::Path;
 

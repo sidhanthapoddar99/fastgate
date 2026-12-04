@@ -41,12 +41,12 @@ impl Starter {
             .mode(0o600)
             .open(&stderr)
             .expect("open fixture stderr log");
-        let mut child = command
+        command
             .env(STARTUP_REPORT_ENV, "1")
             .process_group(0)
             .stdout(Stdio::null())
-            .stderr(log)
-            .spawn()
+            .stderr(log);
+        let mut child = fastgate_exec::launch::spawn(command)
             .expect("could not run the database fixture starter");
         let group = Pid::from_child(&child);
         let pidfd = pidfd_open(group, PidfdFlags::empty()).unwrap_or_else(|e| {

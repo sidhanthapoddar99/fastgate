@@ -444,7 +444,7 @@ fn explicit_exec_cutoff_child() {
     use fastgate_queue::launch::StartWait;
     use fastgate_queue::{Ask, Class, Limits, Priority, Queue, Request, Store, Wait};
 
-    let home = fastgate_home::Home::open(&fastgate_home::locate().unwrap()).unwrap();
+    let home = fastgate_store::Home::open(&fastgate_store::locate().unwrap()).unwrap();
     let store = Store::open(&home).unwrap();
     let mut queue = Queue::new(
         store.clone(),
@@ -510,8 +510,7 @@ fn explicit_exec_cutoff_child() {
 fn exec_passes_the_lease_width_down() {
     let s = sample();
     let width = waiter_width();
-    let line =
-        "echo $CARGO_BUILD_JOBS $NEXTEST_TEST_THREADS $FASTGATE_LEASE_THREADS $FASTGATE_LEASE";
+    let line = "echo $CARGO_BUILD_JOBS $RUST_TEST_THREADS $FASTGATE_LEASE_THREADS $FASTGATE_LEASE";
     let out = s.run_env(
         &[
             "queue",
@@ -529,7 +528,7 @@ fn exec_passes_the_lease_width_down() {
             "-c",
             line,
         ],
-        &[("CARGO_BUILD_JOBS", "99"), ("NEXTEST_TEST_THREADS", "99")],
+        &[("CARGO_BUILD_JOBS", "99"), ("RUST_TEST_THREADS", "99")],
     );
     let doc = assert_json_exit(&out, 0);
     let text = read_log(&doc, &doc["exec"]["output"]);

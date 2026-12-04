@@ -2,10 +2,10 @@
 
 use super::{Request, boundary::verify_repo_prefix, refusal};
 use crate::Unkeyable;
-use fastgate_config::CacheSection;
-use fastgate_git::Repo;
-use fastgate_process::forbidden;
-use fastgate_select::{Pattern, matcher::PatternSet};
+use fastgate_exec::forbidden;
+use fastgate_workspace::config::CacheSection;
+use fastgate_workspace::git::Repo;
+use fastgate_workspace::select::{Pattern, matcher::PatternSet};
 use std::{
     collections::{BTreeMap, BTreeSet},
     io,

@@ -22,13 +22,14 @@ use crate::tool::Discovery;
 use crate::unit::Unit;
 pub use baseline::typescript_source;
 pub use configs::javascript_typecheck;
-use fastgate_findings::input;
-use globset::{GlobBuilder, GlobSet, GlobSetBuilder};
+use fastgate_diag::findings::input;
+use fastgate_workspace::check::paths::{Entry, entries, glob};
+pub use fastgate_workspace::check::paths::{is_glob, normalize, within_operands, word};
 pub use listed::listed;
 pub(crate) use listed::{diagnostic_paths, listed_matching, listed_records, tsc_inventory};
 pub(crate) use recent::{Roots, nearest_package};
 use std::collections::BTreeSet;
-use std::path::{Component, Path};
+use std::path::Path;
 
 /// A unit's paths, resolved against the project's files.
 #[derive(Debug, Default)]
@@ -42,42 +43,12 @@ pub struct Paths {
     entries: Vec<Entry>,
 }
 
-#[derive(Debug)]
-struct Entry {
-    name: String,
-    normalized: String,
-    glob: Option<GlobSet>,
-}
-
-impl Entry {
-    fn new(name: &str) -> Result<Self, String> {
-        let normalized = normalize(name)?;
-        let glob = is_glob(&normalized)
-            .then(|| glob(&normalized))
-            .transpose()?;
-        Ok(Self {
-            name: name.to_owned(),
-            normalized,
-            glob,
-        })
-    }
-
-    fn matches(&self, unit: &Unit, project_path: &str) -> bool {
-        unit.from_root(project_path).is_some_and(|path| {
-            self.glob.as_ref().map_or_else(
-                || self.normalized.is_empty() || under(path, &self.normalized),
-                |glob| glob.is_match(path),
-            )
-        })
-    }
-}
-
 impl Paths {
     /// Each path entry must contribute at least one file in the tool's listing.
     pub fn ensure_covered(&self, unit: &Unit, files: &[String]) -> Result<(), String> {
         for entry in &self.entries {
             if !files.iter().any(|p| entry.matches(unit, p)) {
-                return Err(format!("`{}` holds no file the tool checks", entry.name));
+                return Err(format!("`{}` holds no file the tool checks", entry.name()));
             }
         }
         Ok(())
@@ -85,7 +56,7 @@ impl Paths {
 
     /// A native lister must walk before a glob can select from its eligible files.
     pub(crate) fn walks_for_globs(&self) -> bool {
-        self.entries.iter().any(|entry| entry.glob.is_some())
+        self.entries.iter().any(Entry::is_glob)
     }
 
     /// Native discovery receives explicit operands and the fixed directory before each glob.
@@ -97,10 +68,10 @@ impl Paths {
             .chain(
                 self.entries
                     .iter()
-                    .filter(|entry| entry.glob.is_some())
+                    .filter(|entry| entry.is_glob())
                     .map(|entry| {
                         let prefix = entry
-                            .normalized
+                            .normalized()
                             .split('/')
                             .take_while(|part| !is_glob(part))
                             .collect::<Vec<_>>()
@@ -117,10 +88,10 @@ impl Paths {
         self.entries
             .iter()
             .map(|entry| {
-                if entry.normalized.is_empty() {
+                if entry.normalized().is_empty() {
                     ".".to_owned()
                 } else {
-                    word(&entry.normalized)
+                    word(entry.normalized())
                 }
             })
             .collect()
@@ -130,23 +101,6 @@ impl Paths {
     pub fn includes(&self, unit: &Unit, file: &str) -> bool {
         self.entries.is_empty() || self.entries.iter().any(|entry| entry.matches(unit, file))
     }
-}
-
-/// The paths relative to the project's root, with ordinary dot components removed.
-pub fn normalize(path: &str) -> Result<String, String> {
-    let mut parts = Vec::new();
-    for part in Path::new(path).components() {
-        match part {
-            Component::CurDir => {}
-            Component::Normal(name) => parts.push(name.to_string_lossy()),
-            _ => {
-                return Err(format!(
-                    "`{path}` must be relative without parent components"
-                ));
-            }
-        }
-    }
-    Ok(parts.join("/"))
 }
 
 /// Check the configured working directory before starting the tool.
@@ -171,7 +125,7 @@ fn present(root: &Path, path: &str) -> Result<bool, String> {
 /// The configured paths against the project's files. Native listers check the eligible set later.
 pub fn paths(unit: &Unit, root: &Path, project_files: &[String]) -> Result<Paths, String> {
     let discovery = unit.tool.discovery();
-    let entries = entries(unit, discovery)?;
+    let entries = entries(unit)?;
     let mut out = Paths::default();
     for entry in &entries {
         let mut matched = Vec::new();
@@ -180,8 +134,8 @@ pub fn paths(unit: &Unit, root: &Path, project_files: &[String]) -> Result<Paths
                 matched.push(path.clone());
             }
         }
-        let explicit = entry.glob.is_some() || discovery == Discovery::GivenFiles;
-        if entry.glob.is_some() && matches!(discovery, Discovery::Lists(_)) {
+        let explicit = entry.is_glob() || discovery == Discovery::GivenFiles;
+        if entry.is_glob() && matches!(discovery, Discovery::Lists(_)) {
             out.tree.extend(matched);
             continue;
         }
@@ -208,30 +162,6 @@ pub fn paths(unit: &Unit, root: &Path, project_files: &[String]) -> Result<Paths
     Ok(out)
 }
 
-pub(crate) fn validate_paths(unit: &Unit) -> Result<(), String> {
-    entries(unit, unit.tool.discovery()).map(drop)
-}
-
-/// Whether a path is inside the unit's declared operands before tool discovery.
-pub fn within_operands(unit: &Unit, path: &str) -> Result<bool, String> {
-    Ok(entries(unit, unit.tool.discovery())?
-        .iter()
-        .any(|entry| entry.matches(unit, path)))
-}
-
-fn entries(unit: &Unit, discovery: Discovery) -> Result<Vec<Entry>, String> {
-    if discovery == Discovery::ProjectFile && !unit.paths.is_empty() {
-        return Err(format!(
-            "{} reads its own project file and takes no path",
-            unit.tool.name()
-        ));
-    }
-    if unit.paths.is_empty() {
-        return Ok(vec![Entry::new(".")?]);
-    }
-    unit.paths.iter().map(|p| Entry::new(p)).collect()
-}
-
 fn supply(
     unit: &Unit,
     discovery: Discovery,
@@ -246,10 +176,10 @@ fn supply(
     }
     if matched.is_empty() {
         let native = matches!(discovery, Discovery::Lists(_) | Discovery::Walks) && !explicit;
-        if !native || !native_path(unit, root, &entry.normalized, discovery)? {
+        if !native || !native_path(unit, root, entry.normalized(), discovery)? {
             return Err(format!(
                 "`{}` holds no file under `{}`",
-                entry.name,
+                entry.name(),
                 shown(&unit.root)
             ));
         }
@@ -257,10 +187,10 @@ fn supply(
     if explicit {
         out.extend(matched.iter().filter_map(|f| unit.from_root(f)).map(word));
     } else {
-        let path = if entry.normalized.is_empty() {
+        let path = if entry.normalized().is_empty() {
             "."
         } else {
-            &entry.normalized
+            entry.normalized()
         };
         out.push(word(path));
     }
@@ -290,38 +220,6 @@ fn shown(root: &str) -> &str {
     } else {
         root
     }
-}
-
-/// A path as a word no tool takes for an option.
-pub fn word(path: &str) -> String {
-    if path.starts_with('-') {
-        format!("./{path}")
-    } else {
-        path.to_owned()
-    }
-}
-
-pub fn is_glob(path: &str) -> bool {
-    path.contains(['*', '?', '[', '{'])
-}
-
-fn under(path: &str, folder: &str) -> bool {
-    path == folder
-        || path
-            .strip_prefix(folder)
-            .is_some_and(|rest| rest.starts_with('/'))
-}
-
-/// A glob matched with `/` as a separator: `*` stays in one folder.
-fn glob(pattern: &str) -> Result<GlobSet, String> {
-    let g = GlobBuilder::new(pattern)
-        .literal_separator(true)
-        .build()
-        .map_err(|e| format!("`{pattern}` is not a valid glob: {e}"))?;
-    GlobSetBuilder::new()
-        .add(g)
-        .build()
-        .map_err(|e| e.to_string())
 }
 
 #[cfg(test)]

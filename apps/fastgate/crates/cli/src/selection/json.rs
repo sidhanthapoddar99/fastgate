@@ -1,7 +1,7 @@
 //! A plan as the fields of `plan --json`. The shape is `schemas/commands/plan.json`.
 
 use super::Times;
-use fastgate_select::{
+use fastgate_workspace::select::{
     Compiled, Fate, Outcome, PathTrace, Pattern, Plan, Planned, Reason, RuleRef, Rung,
     SelectionKind, Tier, Why,
 };

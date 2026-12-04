@@ -1,8 +1,8 @@
 use super::{ConfigInputs, Job, Kind, Scope, Tool, UnitScope, named, selected, short_capture_jobs};
-use fastgate_config::{Find, LoadOptions, Loaded};
-use fastgate_git::Repo;
 use fastgate_lint::Unit;
-use fastgate_select::Changes;
+use fastgate_workspace::config::{Find, LoadOptions, Loaded};
+use fastgate_workspace::git::Repo;
+use fastgate_workspace::select::Changes;
 use std::collections::BTreeSet;
 use std::fs;
 use std::time::Duration;
@@ -107,7 +107,8 @@ reads = ["app/*.py"]
 "#,
     )
     .unwrap();
-    let loaded = fastgate_config::load(&LoadOptions::files_only(Find::File(path))).unwrap();
+    let loaded =
+        fastgate_workspace::config::load(&LoadOptions::files_only(Find::File(path))).unwrap();
     let repo = Repo {
         top: root.to_owned(),
         prefix: "package/".into(),

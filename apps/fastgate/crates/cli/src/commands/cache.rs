@@ -7,7 +7,7 @@ use crate::frame::spec::{Ctx, Doc, Example, Failure, Group, Outcome, Spec};
 use clap::{Arg, ArgAction, ArgMatches, Command};
 use fastgate_cache::maintenance::Policy;
 use fastgate_diag::{Diagnostic, codes};
-use fastgate_home::{Home, ProjectId};
+use fastgate_store::{Home, ProjectId};
 use std::io;
 
 pub const SPEC: Spec = Spec {
@@ -111,7 +111,7 @@ fn project(help: &'static str) -> Arg {
 
 fn run(_: &Ctx, args: &ArgMatches) -> Result<Outcome, Failure> {
     let (command, args) = args.subcommand().expect("cache needs a subcommand");
-    let located = fastgate_home::locate()?;
+    let located = fastgate_store::locate()?;
     let home = Home::existing(&located)?;
     let chosen = args
         .get_one::<String>("project")
@@ -129,7 +129,7 @@ fn run(_: &Ctx, args: &ArgMatches) -> Result<Outcome, Failure> {
     }
 }
 
-fn policy(global: &fastgate_config::load::LoadedGlobal) -> Policy {
+fn policy(global: &fastgate_workspace::config::load::LoadedGlobal) -> Policy {
     let retention = &global.global.cache;
     Policy {
         keep_days: retention.keep_days.get(),

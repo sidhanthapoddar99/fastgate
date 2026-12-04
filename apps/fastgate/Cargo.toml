@@ -4,16 +4,12 @@ members = [
   "crates/cli",
   "crates/cache",
   "crates/diag",
+  "crates/workspace",
+  "crates/store",
+  "crates/exec",
   "crates/db",
-  "crates/config",
-  "crates/git",
-  "crates/select",
-  "crates/home",
-  "crates/findings",
   "crates/lint",
-  "crates/timings",
   "crates/run",
-  "crates/process",
   "crates/queue",
   "crates/status",
   "crates/tui",
@@ -38,19 +34,15 @@ cognitive_complexity = "deny"
 firehazard = "=0.0.0-2022-09-10"
 clap = "4.6.10"
 fastgate-cache = { path = "crates/cache" }
-fastgate-config = { path = "crates/config" }
 fastgate-db = { path = "crates/db" }
 fastgate-diag = { path = "crates/diag" }
-fastgate-findings = { path = "crates/findings" }
-fastgate-git = { path = "crates/git" }
-fastgate-home = { path = "crates/home", default-features = false }
+fastgate-exec = { path = "crates/exec" }
+fastgate-store = { path = "crates/store", default-features = false }
+fastgate-workspace = { path = "crates/workspace" }
 fastgate-lint = { path = "crates/lint" }
-fastgate-process = { path = "crates/process" }
 fastgate-queue = { path = "crates/queue" }
 fastgate-run = { path = "crates/run" }
-fastgate-select = { path = "crates/select" }
 fastgate-status = { path = "crates/status" }
-fastgate-timings = { path = "crates/timings" }
 fastgate-tui = { path = "crates/tui" }
 getrandom = "0.4.3"
 globset = "0.4.22"

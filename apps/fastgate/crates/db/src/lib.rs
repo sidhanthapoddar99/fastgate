@@ -6,6 +6,7 @@
 
 mod access;
 pub mod bind;
+mod borrower;
 mod capacity;
 mod case_record;
 pub mod child;
@@ -39,6 +40,7 @@ mod unused;
 pub mod wire;
 pub mod wrap;
 
+pub use borrower::{BorrowerAction, BorrowerMaintenance, Borrowers};
 pub use capacity::Capacity;
 pub use runfile::{RUN_FILE_ENV, RunFile};
 pub use session::{Closed, Opened, Session, SessionOptions, finish_run};

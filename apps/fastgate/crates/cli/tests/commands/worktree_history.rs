@@ -1,8 +1,8 @@
 mod timing_history;
 
 use crate::common::{Sample, code, git, stderr, stdout};
-use fastgate_home::{Home, Located, ProjectId, Source, Store};
-use fastgate_timings::{Completion, RunRow, TargetRow};
+use fastgate_store::timings::{Completion, RunRow, TargetRow};
+use fastgate_store::{Home, Located, ProjectId, Source, Store};
 use serde_json::Value;
 use std::path::Path;
 use std::time::Duration;
@@ -14,7 +14,7 @@ fn status_finds_each_targets_latest_result_in_this_checkout() {
     let root = sample.dir.path().canonicalize().unwrap();
     let home = home(&sample);
     let project = ProjectId::from_git_common_dir(&root.join(".git"));
-    let commit = fastgate_git::Repo::open(&root)
+    let commit = fastgate_workspace::git::Repo::open(&root)
         .unwrap()
         .head()
         .unwrap()
@@ -105,7 +105,7 @@ command = ["true"]
     assert_eq!(code(&output), 0, "{status}");
     assert!(status["worktree"]["targets"]["t"].is_null(), "{status}");
 
-    let (_, output) = sample.json_env(&["run", "t", "--no-cache"], &settings);
+    let (_, output) = sample.json_env(&["run", "t"], &settings);
     assert_eq!(code(&output), 0, "{}", stderr(&output));
     let (status, output) = sample.json(&["status"]);
     assert_eq!(code(&output), 0, "{status}");
@@ -286,5 +286,12 @@ fn record(
         peak_scope: None,
         log: None,
     };
-    fastgate_timings::record(store, &run, &[target], &[], fastgate_timings::KEEP_RUNS).unwrap();
+    fastgate_store::timings::record(
+        store,
+        &run,
+        &[target],
+        &[],
+        fastgate_store::timings::KEEP_RUNS,
+    )
+    .unwrap();
 }

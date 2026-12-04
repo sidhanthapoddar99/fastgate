@@ -15,7 +15,7 @@ pub fn configure_home(home: &Path) {
         .expect("fixture home");
     let config = home.join("fastgate.toml");
     if !config.exists() {
-        let _ = fastgate_home::atomic::create_new(&config, DISK_RESERVE.as_bytes())
+        let _ = fastgate_store::atomic::create_new(&config, DISK_RESERVE.as_bytes())
             .expect("fixture disk reserve");
     }
 }

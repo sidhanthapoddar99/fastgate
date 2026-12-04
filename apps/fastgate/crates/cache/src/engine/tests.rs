@@ -1,5 +1,5 @@
 use super::*;
-use fastgate_home::{Located, Source, Store};
+use fastgate_store::{Located, Source, Store};
 use std::{
     cell::Cell,
     fs,
@@ -114,7 +114,7 @@ fn a_read_only_digest_keeps_no_memo_and_makes_no_store_file() {
     };
     let expected = hash(&mut File::open("/proc/self/exe").unwrap()).unwrap();
     drop(Store::open(&home).unwrap());
-    let store = home.path(fastgate_home::Area::Store);
+    let store = home.path(fastgate_store::Area::Store);
     let before = folder(store.parent().unwrap());
     let actual = digest(&mut running, &home, Some(observation), Memo::ReadOnly, hash).unwrap();
     assert_eq!(actual, expected);

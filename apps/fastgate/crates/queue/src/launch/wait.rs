@@ -10,7 +10,7 @@ use crate::model::now_ms;
 use crate::scope::{FailedScope, LauncherOom, Slice, SliceMemory, SliceOwnership};
 use crate::store::{Presence, io};
 use fastgate_diag::{Diagnostic, codes::queue as code};
-use fastgate_process::process::scope::{RetirementError, RetirementStage};
+use fastgate_exec::process::scope::{RetirementError, RetirementStage};
 use rustix::fd::OwnedFd;
 use std::path::Path;
 use std::time::{Duration, Instant};

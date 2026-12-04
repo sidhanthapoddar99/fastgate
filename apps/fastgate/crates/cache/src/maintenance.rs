@@ -12,7 +12,7 @@ pub use disabled::{Disable, Enable, record_disable, reset_generation};
 pub(crate) use disabled::{record_disable_locked, target_marker};
 pub use runs::{PRUNING_RUN_PREFIX, RunActivity};
 
-use fastgate_home::{Area, Home, MAX_PROJECT_ID_LEN, PROJECT_ID_FILE, ProjectId, atomic, regular};
+use fastgate_store::{Area, Home, MAX_PROJECT_ID_LEN, PROJECT_ID_FILE, ProjectId, atomic, regular};
 use fs::Folder;
 pub(crate) use fs::LockMode;
 use serde::Serialize;
@@ -54,6 +54,7 @@ pub struct Policy {
 pub struct Status {
     pub project: ProjectId,
     pub pass_bytes: u64,
+    #[serde(skip_serializing_if = "is_zero")]
     pub trace_bytes: u64,
     pub run_bytes: u64,
     pub disabled: Vec<Disable>,
@@ -62,12 +63,17 @@ pub struct Status {
 #[derive(Default, Debug, Serialize)]
 pub struct Pruned {
     pub passes: u64,
+    #[serde(skip_serializing_if = "is_zero")]
     pub traces: u64,
     pub runs: u64,
     pub bytes: u64,
     pub busy: bool,
     #[serde(skip)]
     pub remaining_pass_bytes: u64,
+}
+
+fn is_zero(value: &u64) -> bool {
+    *value == 0
 }
 
 #[derive(Default)]
@@ -158,7 +164,7 @@ fn prune_project(
                 // Only the read-only queue scan can continue after the caller's deadline.
                 let queue = queue.to_owned();
                 let id = id.to_owned();
-                fastgate_process::probe::within(until, move || runs::queue_idle(&queue, &id))
+                fastgate_exec::probe::within(until, move || runs::queue_idle(&queue, &id))
             } else {
                 Ok(runs::queue_idle(queue, id))
             }

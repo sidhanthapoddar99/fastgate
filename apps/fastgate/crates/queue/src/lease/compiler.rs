@@ -8,10 +8,10 @@ use fastgate_diag::{
     Diagnostic, Result,
     codes::queue::{COMMAND_NOT_RUN, COMPILER_LOAN_BOOKKEEPING},
 };
-use fastgate_process::process::capture::{
+use fastgate_exec::process::capture::{
     CompilerCpu, Producer, Reservation, RetiredProducer, WorkCheck,
 };
-use fastgate_process::process::owned::WorkPhase;
+use fastgate_exec::process::owned::WorkPhase;
 use std::sync::Mutex;
 use std::time::Instant;
 

@@ -7,9 +7,9 @@ use crate::frame::usage_error::quote;
 use crate::runview;
 use crate::selection::{self, Times, json, text};
 use clap::{Arg, ArgMatches, Command};
-use fastgate_config::Loaded;
 use fastgate_diag::{Diagnostic, codes::cli as cli_code, codes::lint as lint_code};
-use fastgate_select::{
+use fastgate_workspace::config::Loaded;
+use fastgate_workspace::select::{
     Changes, Compiled, Fate, PathTrace, Place, Plan, Rung, explain, for_rung, full, select,
 };
 use std::path::{Path, PathBuf};
@@ -126,7 +126,7 @@ fn rung(m: &ArgMatches) -> Rung {
 fn plannable(compiled: &Compiled, rung: Rung, word: &str) -> Result<(), Failure> {
     let selectable = compiled.model().targets.values().any(|t| {
         t.rung == rung
-            && t.selection != fastgate_select::SelectionKind::OptIn
+            && t.selection != fastgate_workspace::select::SelectionKind::OptIn
             && (!t.follows.is_empty() || !t.reads.is_empty())
     });
     if rung == Rung::Test || selectable {
@@ -151,7 +151,8 @@ fn run(_ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
         .flat_map(|root| &root.targets)
         .any(|name| {
             compiled.model().targets.get(name).is_some_and(|target| {
-                target.rung == rung(m) && target.selection != fastgate_select::SelectionKind::OptIn
+                target.rung == rung(m)
+                    && target.selection != fastgate_workspace::select::SelectionKind::OptIn
             })
         });
     if !declared {
@@ -273,7 +274,7 @@ pub(crate) fn changed(
     reference: &str,
     rung: Rung,
 ) -> Result<Made, Failure> {
-    let repo = fastgate_git::Repo::open(&loaded.root)?;
+    let repo = fastgate_workspace::git::Repo::open(&loaded.root)?;
     let changed = repo.changed(reference, |p| compiled.ignores_untracked(p))?;
     let tracked = changed
         .tracked_link
@@ -296,8 +297,8 @@ pub(super) fn changed_from(
     compiled: &Compiled,
     reference: &str,
     rung: Rung,
-    repo: &fastgate_git::Repo,
-    changed: fastgate_git::Changed,
+    repo: &fastgate_workspace::git::Repo,
+    changed: fastgate_workspace::git::Changed,
     tracked: Option<&[String]>,
 ) -> Result<Made, Failure> {
     let changes = Changes {
@@ -306,7 +307,7 @@ pub(super) fn changed_from(
     };
     let (plan, rust_scopes) = if let Some(link) = &changed.tracked_link {
         (
-            fastgate_select::for_changed_link(compiled, &changes, rung, link)?,
+            fastgate_workspace::select::for_changed_link(compiled, &changes, rung, link)?,
             Default::default(),
         )
     } else {
@@ -327,7 +328,7 @@ pub(super) fn changed_from(
             )
         };
         (
-            fastgate_select::for_rung_with_inputs(compiled, plan, rung, &inputs)?,
+            fastgate_workspace::select::for_rung_with_inputs(compiled, plan, rung, &inputs)?,
             scopes,
         )
     };
@@ -444,7 +445,7 @@ mod tests {
     #[test]
     fn an_opt_in_checker_does_not_make_a_changed_plan_runnable() {
         use fastgate_diag::Location;
-        use fastgate_select::{Model, Pattern, SelectionKind, Target};
+        use fastgate_workspace::select::{Model, Pattern, SelectionKind, Target};
 
         let source = Location::file("fastgate.toml");
         let unit = Target {

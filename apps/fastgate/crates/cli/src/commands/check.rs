@@ -59,7 +59,7 @@ fn command() -> Command {
 
 fn run(_ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
     let (options, mut diagnostics) = load_options(m)?;
-    let loaded = match fastgate_config::load(&options) {
+    let loaded = match fastgate_workspace::config::load(&options) {
         Ok(l) => l,
         Err(d) => {
             diagnostics.extend(d);
@@ -70,13 +70,13 @@ fn run(_ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
     Ok(check_loaded(&loaded, diagnostics, tree, &tracked))
 }
 
-pub(super) fn gate(loaded: &fastgate_config::Loaded, tracked: &[String]) -> Outcome {
+pub(super) fn gate(loaded: &fastgate_workspace::config::Loaded, tracked: &[String]) -> Outcome {
     let diagnostics = selection::tree_with_tracked(loaded, &loaded.compiled, tracked);
     check_loaded(loaded, Vec::new(), diagnostics, tracked)
 }
 
 fn check_loaded(
-    loaded: &fastgate_config::Loaded,
+    loaded: &fastgate_workspace::config::Loaded,
     mut diagnostics: Vec<Diagnostic>,
     tree: Vec<Diagnostic>,
     tracked: &[String],
@@ -99,10 +99,12 @@ fn check_loaded(
     report(&summary, diagnostics, &hints)
 }
 
-fn retry_hints(runs: &std::collections::BTreeMap<String, fastgate_config::Run>) -> Vec<String> {
+fn retry_hints(
+    runs: &std::collections::BTreeMap<String, fastgate_workspace::config::Run>,
+) -> Vec<String> {
     runs.iter()
         .filter_map(|(target, run)| {
-            let fastgate_config::RunKind::Command { argv, junit, .. } = &run.kind else {
+            let fastgate_workspace::config::RunKind::Command { argv, junit, .. } = &run.kind else {
                 return None;
             };
             let flag = enabled_retry_flag(argv)?;

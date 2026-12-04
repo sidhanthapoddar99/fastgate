@@ -1,6 +1,6 @@
 use crate::read::config::Read as Config;
 use crate::{InsightProject, Part, ProjectInsights, insights};
-use fastgate_home::ProjectId;
+use fastgate_store::ProjectId;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -81,7 +81,7 @@ fn current_project(config: &Config) -> Option<ProjectId> {
     if let Some(id) = &config.explicit_project {
         return ProjectId::explicit(id).ok();
     }
-    let repo = fastgate_git::Repo::open(&config.view.read()?.root).ok()?;
+    let repo = fastgate_workspace::git::Repo::open(&config.view.read()?.root).ok()?;
     Some(ProjectId::from_git_common_dir(&repo.common_dir().ok()?))
 }
 

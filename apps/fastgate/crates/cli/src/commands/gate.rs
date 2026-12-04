@@ -59,7 +59,7 @@ pub const SPEC: Spec = Spec {
             },
             Example {
                 run: "fastgate gate --git main --all",
-                does: "Exit 3: a branch has no checked-out files",
+                does: "Exit 2: a branch has no checked-out files",
             },
         ],
         related: &["lint", "typecheck", "run", "check"],
@@ -111,7 +111,6 @@ fn command() -> Command {
         )
         .arg(toggle("test-all", "Run every default and affected test target without other rungs"))
         .group(ArgGroup::new("selection").args(["changed", "delta", "delta-git", "all", "test-target", "test-all"]))
-        .arg(toggle("no-cache", "Run checks fresh").alias("rerun").hide(true))
         .args(limits::args())
         .args(load_args())
 }
@@ -128,13 +127,7 @@ fn run(ctx: &Ctx<'_>, args: &ArgMatches) -> Result<Outcome, Failure> {
     let mut report = Report::new(&mode);
     let worker = ctx.run_worker.is_some();
     let result = match git_target::enter(args, worker) {
-        Ok(git_target::Place::Here) => supervisor::run(ctx, args, &mode, &mut report),
-        Ok(git_target::Place::Stored(unanswered)) => {
-            report = report.unanswered(unanswered);
-            Ok(Vec::new())
-        }
-        // A `--git` name that is ambiguous, names nothing, or names a branch for a selection that
-        // needs files is the command line's fault, so it keeps its exit 2.
+        Ok(()) => supervisor::run(ctx, args, &mode, &mut report),
         Err(usage) if !worker && fastgate_diag::exit_code(&usage.0) == 2 => return Err(usage),
         Err(fault) => Err(fault),
     };

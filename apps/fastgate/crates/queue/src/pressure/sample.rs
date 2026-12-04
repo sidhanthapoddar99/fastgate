@@ -8,7 +8,7 @@ use crate::bounded_io::{self, MonotonicDeadline};
 use crate::machine::{MEMINFO, MEMORY_PSI, parse};
 use crate::model::{boot_ms, now_ms};
 use crate::store::Store;
-use fastgate_home::regular;
+use fastgate_store::regular;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 use std::path::Path;

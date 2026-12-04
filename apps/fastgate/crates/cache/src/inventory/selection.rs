@@ -1,5 +1,5 @@
 use fastgate_diag::Diagnostic;
-use fastgate_select::{Changes, Compiled, Plan};
+use fastgate_workspace::select::{Changes, Compiled, Plan};
 use std::{
     collections::VecDeque,
     sync::{Arc, Mutex, PoisonError},
@@ -35,7 +35,7 @@ impl SelectionMemo {
             entries.push_front(entry);
             return Ok(plan);
         }
-        let plan = Arc::new(fastgate_select::select(compiled, &changes)?);
+        let plan = Arc::new(fastgate_workspace::select::select(compiled, &changes)?);
         entries.push_front(Entry {
             compiled: compiled.clone(),
             changes,
@@ -49,7 +49,7 @@ impl SelectionMemo {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use fastgate_config::{Find, LoadOptions, load};
+    use fastgate_workspace::config::{Find, LoadOptions, load};
 
     #[test]
     fn an_equal_query_reuses_a_plan_equal_to_fresh_selection() {
@@ -58,7 +58,10 @@ mod tests {
         let memo = SelectionMemo::default();
         let first = memo.select(&model, changes.clone()).unwrap();
         let second = memo.select(&model.clone(), changes.clone()).unwrap();
-        assert_eq!(*second, fastgate_select::select(&model, &changes).unwrap());
+        assert_eq!(
+            *second,
+            fastgate_workspace::select::select(&model, &changes).unwrap()
+        );
         assert!(Arc::ptr_eq(&first, &second));
     }
 
@@ -73,7 +76,10 @@ mod tests {
             let changed = changes(&paths);
             let next = memo.select(&model, changed.clone()).unwrap();
             assert!(!Arc::ptr_eq(&original, &next));
-            assert_eq!(*next, fastgate_select::select(&model, &changed).unwrap());
+            assert_eq!(
+                *next,
+                fastgate_workspace::select::select(&model, &changed).unwrap()
+            );
         }
     }
 
@@ -87,7 +93,10 @@ mod tests {
         for model in [recompiled, compiled("other")] {
             let next = memo.select(&model, changes.clone()).unwrap();
             assert!(!Arc::ptr_eq(&original, &next));
-            assert_eq!(*next, fastgate_select::select(&model, &changes).unwrap());
+            assert_eq!(
+                *next,
+                fastgate_workspace::select::select(&model, &changes).unwrap()
+            );
         }
     }
 

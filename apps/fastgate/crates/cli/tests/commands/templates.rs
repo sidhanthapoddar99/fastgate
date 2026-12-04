@@ -3,7 +3,7 @@
 //! that drifts from the program, or a new template without a tree here, fails this test.
 
 use crate::common::{Sample, code, git};
-use fastgate_config::{Find, LoadOptions, PROJECT_FILE, load};
+use fastgate_workspace::config::{Find, LoadOptions, PROJECT_FILE, load};
 use std::fs;
 use std::path::{Path, PathBuf};
 

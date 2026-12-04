@@ -207,7 +207,7 @@ pub(crate) fn ensure_with_isolation(
     db_dir: &Path,
     shared_spec: &Spec,
     isolated: usize,
-    queue: Option<&fastgate_queue::Store>,
+    queue: Option<crate::Borrowers<'_>>,
 ) -> fastgate_diag::Result<Server> {
     let mut spec = shared_spec.clone();
     spec.shards = u16::try_from(isolated)
@@ -235,7 +235,7 @@ fn ensure_running(
     spec: &Spec,
     identity: Identity,
     image_id: &str,
-    queue: Option<&fastgate_queue::Store>,
+    queue: Option<crate::Borrowers<'_>>,
 ) -> fastgate_diag::Result<Server> {
     let dir = db_dir.join(identity.as_str());
     std::fs::create_dir_all(&dir).map_err(|e| state_error(&dir, "created", &e))?;
@@ -277,7 +277,7 @@ fn start_if_free(
     identity: &Identity,
     image_id: &str,
     spec: &Spec,
-    queue: Option<&fastgate_queue::Store>,
+    queue: Option<crate::Borrowers<'_>>,
 ) -> fastgate_diag::Result<Option<bool>> {
     let lock_path = dir.join("lock");
     let Some(exclusive) = lock::try_acquire(&lock_path, Mode::Exclusive)

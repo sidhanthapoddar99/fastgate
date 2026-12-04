@@ -16,7 +16,7 @@ use crate::result::UnitResult;
 use crate::tool::{Argv, Mode, Tool};
 use crate::unit::Unit;
 use fastgate_diag::{Diagnostic, codes::lint as code};
-use fastgate_process::process::capture::Session;
+use fastgate_exec::process::capture::Session;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::time::{Duration, Instant};
@@ -39,17 +39,17 @@ pub struct Ctx<'a> {
     pub control: Control<'a>,
 }
 
-pub use fastgate_process::process::capture::WorkCheck;
+pub use fastgate_exec::process::capture::WorkCheck;
 pub use report_budget::ReportBudget;
 pub use rust::clippy_target_dir;
 
 /// Containment and the live machine check from an enclosing lease.
 #[derive(Default, Clone, Copy)]
 pub struct Control<'a> {
-    pub project: Option<&'a fastgate_home::ProjectId>,
+    pub project: Option<&'a fastgate_store::ProjectId>,
     pub session: Option<&'a Session>,
     pub before_child: Option<WorkCheck<'a>>,
-    pub compiler_cpu: Option<&'a dyn fastgate_process::process::capture::CompilerCpu>,
+    pub compiler_cpu: Option<&'a dyn fastgate_exec::process::capture::CompilerCpu>,
     pub report_budget: Option<&'a ReportBudget>,
     /// Keep the inherited mask when siblings have no coordinated CPU placement.
     pub inherit_affinity: bool,

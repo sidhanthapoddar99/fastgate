@@ -4,8 +4,8 @@ mod output;
 
 use super::cache::{Memory as Receipt, Observations};
 use super::detect::{Case, Gate, Input, Memory, Target, UnitKind};
-use fastgate_home::{Area, ProjectId};
-use fastgate_timings::insights as records;
+use fastgate_store::timings::insights as records;
+use fastgate_store::{Area, ProjectId};
 use std::{path::Path, time::Instant};
 
 pub(super) fn history(

@@ -12,15 +12,25 @@ use crate::frame::spec::{Ctx, Doc, EnvVar, Example, Failure, Group, Outcome, Spe
 use clap::{Arg, ArgAction, ArgMatches, Command};
 use fastgate_diag::{Diagnostic, codes::cli as cli_code};
 
+fn maintain_borrower(
+    store: &fastgate_queue::Store,
+    action: fastgate_db::BorrowerAction<'_>,
+) -> fastgate_diag::Result<()> {
+    match action {
+        fastgate_db::BorrowerAction::Prepare(run) => store.settle_retained_tree(run).map(|_| ()),
+        fastgate_db::BorrowerAction::Cleaned(run) => store.acknowledge_tree(run),
+    }
+}
+
 const RUN_FILE_VAR: EnvVar = EnvVar {
     name: fastgate_db::RUN_FILE_ENV,
     meaning: "the run file `fastgate db session` wrote; set for every process of a database run",
     default: None,
 };
 const HOME_VARS: &[EnvVar] = &[EnvVar {
-    name: fastgate_home::HOME_ENV,
+    name: fastgate_store::HOME_ENV,
     meaning: "the home folder, which holds each server's record",
-    default: Some(fastgate_home::DEFAULT_TEXT),
+    default: Some(fastgate_store::DEFAULT_TEXT),
 }];
 pub(crate) const RUN_FILE_VARS: &[EnvVar] = &[RUN_FILE_VAR];
 

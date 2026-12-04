@@ -7,8 +7,8 @@ use clap::{Arg, ArgAction, ArgMatches, Command};
 use fastgate_db::control::{Control, SOCKET_ENV};
 use fastgate_db::{Capacity, Database, RunFile, Session, SessionOptions};
 use fastgate_diag::{Diagnostic, codes::db as code};
-use fastgate_home::{Area, Home};
 use fastgate_queue::{Ask, Class, Ended, Launch, Priority, Queue, Request, RunId};
+use fastgate_store::{Area, Home};
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
@@ -115,11 +115,11 @@ pub fn run(_ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
         .cloned()
         .collect();
     let (options, mut diagnostics) = load_options(m)?;
-    let loaded =
-        fastgate_config::load(&options).map_err(|d| Failure([diagnostics.clone(), d].concat()))?;
+    let loaded = fastgate_workspace::config::load(&options)
+        .map_err(|d| Failure([diagnostics.clone(), d].concat()))?;
     diagnostics.extend(loaded.warnings.iter().cloned());
     let db = resolve::database(&loaded, name)?;
-    let home = Home::open(&fastgate_home::locate()?)?;
+    let home = Home::open(&fastgate_store::locate()?)?;
     let (queue, warnings) = super::super::queue::open_for(&home)?;
     diagnostics.extend(warnings);
     if let Some(file) = std::env::var_os(SETUP_FILE) {
@@ -127,7 +127,14 @@ pub fn run(_ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
     }
     let options = session_options(m);
     let request = request(&queue, &loaded, name, &db.project_id, options.capacity)?;
-    let mut session = Session::reserve(&home.path(Area::Db), &db, &options, &queue, request)?;
+    let mut session = Session::reserve(
+        &home.path(Area::Db),
+        &db,
+        &options,
+        &queue,
+        request,
+        super::maintain_borrower,
+    )?;
     let status = supervised_child(&mut session);
     let mut opened = session.opened.clone();
     let cases_dir = session.file.cases_dir.clone();
@@ -149,7 +156,7 @@ pub fn run(_ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
 
 fn request(
     queue: &Queue,
-    loaded: &fastgate_config::Loaded,
+    loaded: &fastgate_workspace::config::Loaded,
     name: &str,
     project_id: &str,
     capacity: Option<Capacity>,
@@ -249,7 +256,7 @@ fn scoped_command(
     let file = RunFile::read(path)?;
     let prepared = Session::prepare_scoped(&file, db, queue)?;
     let receipt = serde_json::to_vec(&prepared.built_ms).expect("build timings serialize");
-    let _ = fastgate_home::atomic::write(&file.cases_dir.join(BUILD_TIMINGS), &receipt)?;
+    let _ = fastgate_store::atomic::write(&file.cases_dir.join(BUILD_TIMINGS), &receipt)?;
     let urls = m
         .get_flag("prepare-worker-slots")
         .then(|| Session::worker_slots(&file).map(|urls| urls.join(" ")))
@@ -300,7 +307,7 @@ fn child(
     if let Some(urls) = worker_urls {
         cmd.env(WORKER_URLS, urls);
     }
-    cmd.status()
+    fastgate_exec::launch::status(&mut cmd)
         .map_err(|e| launch_failed(format!("could not run the database command: {e}")))
 }
 

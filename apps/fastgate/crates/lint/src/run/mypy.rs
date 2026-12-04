@@ -10,7 +10,7 @@ use crate::result::{Evidence, UnitResult};
 use crate::tool::Argv;
 use crate::unit::Unit;
 use fastgate_diag::codes::lint as code;
-use fastgate_findings::input::{self, Identity};
+use fastgate_diag::findings::input::{self, Identity};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::Metadata;
 use std::io;

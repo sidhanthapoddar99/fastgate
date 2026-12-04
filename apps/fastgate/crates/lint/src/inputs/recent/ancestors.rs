@@ -113,7 +113,7 @@ fn agree<T: Eq>(existing: &mut BTreeMap<PathBuf, T>, next: BTreeMap<PathBuf, T>)
 fn safe(path: &Path) -> io::Result<()> {
     if !path.is_absolute()
         || path.components().any(|part| part == Component::ParentDir)
-        || fastgate_process::forbidden(path)
+        || fastgate_exec::forbidden(path)
     {
         return Err(invalid());
     }

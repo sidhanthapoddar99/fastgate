@@ -177,7 +177,7 @@ fn set_pool_state(run: &RunFile, name: &str, state: &str) {
     let mut document = read_lease(run, name);
     document["pool"] = state.into();
     let path = fastgate_db::lease::Lease::path(&run.cases_dir, name);
-    let _ = fastgate_home::atomic::write(&path, &serde_json::to_vec(&document).unwrap()).unwrap();
+    let _ = fastgate_store::atomic::write(&path, &serde_json::to_vec(&document).unwrap()).unwrap();
 }
 
 fn role_present(run: &RunFile, name: &str) -> bool {

@@ -9,12 +9,12 @@ use super::probe::Observation;
 use super::{Kind, header, history, pick::Pick};
 use crate::frame::emit::Printed;
 use crate::frame::spec::{Ctx, Exit, Failure, Outcome};
-use fastgate_config::Loaded;
 use fastgate_diag::{Diagnostic, codes::queue as code};
-use fastgate_git::Repo;
 use fastgate_lint::{Tool, Unit};
 use fastgate_queue::launch::{Interrupt, StartWait};
 use fastgate_queue::{Ask, Class, Ended, Finished, Launch, Priority, Queue, Request, RunId, Wait};
+use fastgate_workspace::config::Loaded;
+use fastgate_workspace::git::Repo;
 pub(super) use report::publish;
 
 pub(super) use check::{SharedCheck, check};
@@ -29,7 +29,7 @@ pub(super) fn run(
     observed: &Observation,
     binding: &str,
 ) -> Result<Outcome, Failure> {
-    let home = fastgate_home::Home::open(&fastgate_home::locate()?)?;
+    let home = fastgate_store::Home::open(&fastgate_store::locate()?)?;
     let project = crate::runview::project_id_with(loaded, || Ok(repo.common_dir()?))?;
     let (mut queue, mut warnings) = queue::open_for(&home)?;
     warnings.extend(home.warnings().iter().cloned());
@@ -108,8 +108,7 @@ pub(super) fn run(
                 .iter()
                 .map(|job| job.limit)
                 .min()
-                .unwrap_or(fastgate_config::DEFAULT_TIMEOUT);
-            let plan = [binding];
+                .unwrap_or(fastgate_workspace::config::DEFAULT_TIMEOUT);
             let forecast = history::Forecast::load(&queue, &mut request, loaded, pick)?;
             let resources = Resources {
                 request,
@@ -120,7 +119,7 @@ pub(super) fn run(
                 report,
                 receipt,
                 measured,
-            } = start(ctx, reference, pick, &queue, resources, &plan)?;
+            } = start(ctx, reference, pick, &queue, resources, binding)?;
             observed
                 .receipts
                 .add(receipt.live)
@@ -178,7 +177,7 @@ fn start(
     pick: &Pick,
     queue: &Queue,
     resources: Resources,
-    plan: &[&str],
+    binding: &str,
 ) -> Result<Settled, Failure> {
     let Resources {
         mut request,
@@ -204,7 +203,10 @@ fn start(
     let mut stderr = report::Capture::new(report::LIMIT)?;
     let out = stdout.writer()?;
     let err = stderr.writer()?;
-    let args = crate::frame::worker_args(plan).map_err(report_fault)?;
+    let plan = crate::frame::WorkerPlan::Native {
+        binding: binding.to_owned(),
+    };
+    let args = crate::frame::worker_args(&plan).map_err(report_fault)?;
     let interrupt = Interrupt::catch().map_err(report_fault)?;
     let finished = lease
         .launch_observed(&args, StartWait::For(wait), &interrupt, |cmd| {

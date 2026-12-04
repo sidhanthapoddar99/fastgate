@@ -1,7 +1,7 @@
 //! Go build-cache and trimpath explanations.
 
-use fastgate_config::{Run, RunKind};
 use fastgate_run::go_test::{cache::Source, trimpath::Trimpath};
+use fastgate_workspace::config::{Run, RunKind};
 use std::collections::BTreeMap;
 
 pub fn detail(target: &str, runs: &BTreeMap<String, Run>) -> Option<String> {

@@ -105,7 +105,7 @@ impl Supervisor<'_> {
     /// A live cutoff uses the capture's own descendant grace. Other launches use the queue's grace.
     fn grace(&self) -> Duration {
         if self.call.live_cutoff().is_some() {
-            fastgate_process::process::capture::GRACE
+            fastgate_exec::process::capture::GRACE
         } else {
             GRACE
         }
@@ -315,8 +315,9 @@ impl Supervisor<'_> {
             Tree::Group => group::signal(self.child.id(), sig),
             Tree::Child => match self.child.try_wait() {
                 Ok(Some(_)) => Ok(()),
-                Ok(None) => fastgate_process::client::signal_child(self.child, sig)
-                    .map_err(|e| e.to_string()),
+                Ok(None) => {
+                    fastgate_exec::client::signal_child(self.child, sig).map_err(|e| e.to_string())
+                }
                 Err(e) => Err(e.to_string()),
             },
         };

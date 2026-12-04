@@ -1,0 +1,218 @@
+//! Runs one git command and reads its output, with every failure as a diagnostic.
+
+use fastgate_diag::{Diagnostic, codes};
+use fastgate_exec::launch;
+use std::io::{ErrorKind, Write};
+use std::path::Path;
+use std::process::{Command, Output, Stdio};
+use std::sync::OnceLock;
+
+/// An error with this code and cause, boxed: a diagnostic is large, and it travels only on the cold
+/// path of a failed git call.
+pub fn fail(code: &'static fastgate_diag::Code, cause: impl Into<String>) -> Box<Diagnostic> {
+    Box::new(Diagnostic::error(code, cause))
+}
+
+/// What a git command printed, when it exited 0 or with a code the caller expects.
+pub struct Ran {
+    pub code: Option<i32>,
+    pub stdout: Vec<u8>,
+    /// git's own message, trimmed.
+    pub stderr: String,
+}
+
+/// The variables that point git at a repository, an index or objects other than the ones it finds
+/// from its folder, as the installed git lists them (`git rev-parse --local-env-vars`): `GIT_DIR`,
+/// `GIT_WORK_TREE`, `GIT_INDEX_FILE` and the rest. A git hook sets some of them for the repository
+/// that runs the hook.
+fn local_vars() -> fastgate_diag::Result<&'static [String]> {
+    static VARS: OnceLock<Result<Vec<String>, String>> = OnceLock::new();
+    let vars = VARS.get_or_init(|| {
+        let out = launch::output(
+            Command::new("git")
+                .args(["rev-parse", "--local-env-vars"])
+                .env_remove("GIT_DIR")
+                .env_remove("GIT_WORK_TREE"),
+        )
+        .map_err(|e| format!("`git rev-parse --local-env-vars` could not start: {e}"))?;
+        if !out.status.success() {
+            return Err(format!(
+                "`git rev-parse --local-env-vars` failed: {}",
+                String::from_utf8_lossy(&out.stderr).trim()
+            ));
+        }
+        Ok(String::from_utf8_lossy(&out.stdout)
+            .split_whitespace()
+            .map(String::from)
+            .collect())
+    });
+    vars.as_deref()
+        .map_err(|why| fail(&codes::git::GIT_FAILED, why.clone()))
+}
+
+/// Local variables that carry config, not a repository: a container passes `safe.directory` this
+/// way, and like the user's config files they are kept.
+const CONFIG_VARS: [&str; 2] = ["GIT_CONFIG_PARAMETERS", "GIT_CONFIG_COUNT"];
+
+/// `git -C <dir>` with every repository-local variable but the config ones removed. The project
+/// root is the one source of the repository: a `GIT_DIR` inherited from a hook in another checkout
+/// would otherwise make git read that repository and its index, and the changed paths would be
+/// another tree's.
+pub fn command(dir: &Path) -> fastgate_diag::Result<Command> {
+    let mut c = Command::new("git");
+    for var in local_vars()? {
+        if !CONFIG_VARS.contains(&var.as_str()) {
+            c.env_remove(var);
+        }
+    }
+    c.arg("-C").arg(dir);
+    Ok(c)
+}
+
+/// `git -C <dir> <args>`. An exit code outside `allowed` (0 is always allowed) is an error naming
+/// the command and git's own message.
+pub fn git(dir: &Path, args: &[&str], allowed: &[i32]) -> fastgate_diag::Result<Ran> {
+    git_with(dir, args, allowed, None)
+}
+
+/// As [`git`], reading `index` instead of the checkout's own index when one is given.
+pub fn git_with(
+    dir: &Path,
+    args: &[&str],
+    allowed: &[i32],
+    index: Option<&Path>,
+) -> fastgate_diag::Result<Ran> {
+    let mut c = command(dir)?;
+    if let Some(index) = index {
+        c.env("GIT_INDEX_FILE", index);
+    }
+    settle(args, allowed, launch::output(c.args(args)))
+}
+
+/// As [`git`], with `input` written to git's standard input, for a batch command that reads its
+/// questions there. git may stop reading early and exit with an error, which its status reports.
+pub fn git_input(
+    dir: &Path,
+    args: &[&str],
+    allowed: &[i32],
+    input: &[u8],
+) -> fastgate_diag::Result<Ran> {
+    let mut c = command(dir)?;
+    c.args(args)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let out = launch::spawn(&mut c).and_then(|mut child| {
+        let written = child.stdin.take().map(|mut stdin| stdin.write_all(input));
+        let out = child.wait_with_output()?;
+        match written {
+            Some(Err(e)) if e.kind() != ErrorKind::BrokenPipe => Err(e),
+            _ => Ok(out),
+        }
+    });
+    settle(args, allowed, out)
+}
+
+/// A finished git command as [`Ran`], or the error naming the command and git's own message.
+fn settle(
+    args: &[&str],
+    allowed: &[i32],
+    out: std::io::Result<Output>,
+) -> fastgate_diag::Result<Ran> {
+    let shown = format!("git {}", args.join(" "));
+    let out = out.map_err(|e| {
+        fail(
+            &codes::git::GIT_FAILED,
+            format!("`{shown}` could not start: {e}"),
+        )
+    })?;
+    let code = out.status.code();
+    let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
+    if out.status.success() || code.is_some_and(|c| allowed.contains(&c)) {
+        return Ok(Ran {
+            code,
+            stdout: out.stdout,
+            stderr,
+        });
+    }
+    let status = code.map_or("a signal".to_string(), |c| format!("exit {c}"));
+    Err(fail(
+        &codes::git::GIT_FAILED,
+        format!("`{shown}` failed ({status}): {stderr}"),
+    ))
+}
+
+/// One value git printed on its own line, such as a path, with only git's final newline removed,
+/// because a path may itself hold a newline.
+pub fn value(bytes: Vec<u8>, what: &str) -> fastgate_diag::Result<String> {
+    let mut bytes = bytes;
+    if bytes.last() == Some(&b'\n') {
+        bytes.pop();
+    }
+    String::from_utf8(bytes).map_err(|e| {
+        fail(
+            &codes::git::PATH_NOT_UTF8,
+            format!(
+                "{what} is not UTF-8: `{}`",
+                String::from_utf8_lossy(e.as_bytes())
+            ),
+        )
+    })
+}
+
+/// NUL-separated paths as UTF-8 strings. A path that is not UTF-8 is an error, because no rule can
+/// be matched against it with certainty.
+pub fn nul_paths(bytes: &[u8]) -> fastgate_diag::Result<Vec<String>> {
+    bytes
+        .split(|b| *b == 0)
+        .filter(|p| !p.is_empty())
+        .map(path_string)
+        .collect()
+}
+
+pub fn path_string(path: &[u8]) -> fastgate_diag::Result<String> {
+    String::from_utf8(path.to_vec()).map_err(|_| {
+        fail(
+            &codes::git::PATH_NOT_UTF8,
+            format!("`{}` is not UTF-8", String::from_utf8_lossy(path)),
+        )
+    })
+}
+
+/// The first line of a command's output, without its newline.
+pub fn line(bytes: &[u8]) -> String {
+    String::from_utf8_lossy(bytes)
+        .lines()
+        .next()
+        .unwrap_or_default()
+        .to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_repository_local_variable_is_removed() {
+        let c = command(Path::new(".")).expect("git lists its variables");
+        let removed: Vec<String> = c
+            .get_envs()
+            .filter(|(_, v)| v.is_none())
+            .map(|(k, _)| k.to_string_lossy().into_owned())
+            .collect();
+        for var in [
+            "GIT_DIR",
+            "GIT_WORK_TREE",
+            "GIT_INDEX_FILE",
+            "GIT_COMMON_DIR",
+        ] {
+            assert!(
+                removed.iter().any(|r| r == var),
+                "{var} is kept: {removed:?}"
+            );
+        }
+        for var in CONFIG_VARS {
+            assert!(!removed.iter().any(|r| r == var), "{var} is removed");
+        }
+    }
+}

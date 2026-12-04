@@ -3,8 +3,10 @@
 mod graph;
 mod metadata;
 
-use fastgate_config::{Loaded, Run, RunKind, RustBuild, RustScope};
-use fastgate_select::{Changes, Outcome, Plan, Planned, Reason, Rung, SelectionKind, Why};
+use fastgate_workspace::config::{Loaded, Run, RunKind, RustBuild, RustScope};
+use fastgate_workspace::select::{
+    Changes, Outcome, Plan, Planned, Reason, Rung, SelectionKind, Why,
+};
 use metadata::Catalog;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -184,7 +186,6 @@ fn rust_builds<'a>(loaded: &'a Loaded, kind: &'a RunKind) -> impl Iterator<Item 
 pub(super) fn rust_build(kind: &RunKind) -> Option<&RustBuild> {
     match kind {
         RunKind::Rust(test) => Some(&test.build),
-        RunKind::CargoTest(test) => Some(&test.build),
         RunKind::Command { .. } | RunKind::PerFile(_) | RunKind::Go(_) | RunKind::Parts(_) => None,
     }
 }

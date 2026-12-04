@@ -110,7 +110,7 @@ pub(crate) fn record_exit(status: &ExitStatus, rec: &mut CaseRecord) {
 /// read must not run, and one that ran must not read as passed.
 pub(crate) fn write_record(dir: &Path, rec: &CaseRecord) -> fastgate_diag::Result<()> {
     let json = serde_json::to_vec(rec).expect("a record serialises");
-    fastgate_home::atomic::write(&dir.join(format!("{}.json", rec.attempt)), &json)
+    fastgate_store::atomic::write(&dir.join(format!("{}.json", rec.attempt)), &json)
         .map(|_| ())
         .map_err(|d| {
             Box::new(Diagnostic::error(

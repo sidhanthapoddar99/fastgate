@@ -3,7 +3,7 @@
 use crate::frame::spec::{Ctx, Doc, EnvVar, Example, Failure, Group, Outcome, Spec};
 use clap::{ArgMatches, Command};
 use fastgate_diag::{Diagnostic, codes::cli as cli_code};
-use fastgate_home::{State, Status, StoreState, VersionState};
+use fastgate_store::{State, Status, StoreState, VersionState};
 use std::fmt::Write;
 
 pub const SPEC: Spec = Spec {
@@ -51,9 +51,9 @@ pub const SPEC: Spec = Spec {
         },
     ],
     env: &[EnvVar {
-        name: fastgate_home::HOME_ENV,
+        name: fastgate_store::HOME_ENV,
         meaning: "the home folder, an absolute path; an empty, relative or `~` value is an error",
-        default: Some(fastgate_home::DEFAULT_TEXT),
+        default: Some(fastgate_store::DEFAULT_TEXT),
     }],
 };
 
@@ -84,8 +84,8 @@ fn run(_ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
 }
 
 fn status() -> Result<Outcome, Failure> {
-    let located = fastgate_home::locate()?;
-    let mut s = fastgate_home::status(&located)?;
+    let located = fastgate_store::locate()?;
+    let mut s = fastgate_store::status(&located)?;
     let findings = std::mem::take(&mut s.findings);
     Ok(Outcome::new()
         .text(text(&s))
@@ -95,8 +95,8 @@ fn status() -> Result<Outcome, Failure> {
 
 fn text(s: &Status) -> String {
     let source = match s.source {
-        fastgate_home::Source::Variable => "FASTGATE_HOME",
-        fastgate_home::Source::Default => "the default, ~/.fastgate",
+        fastgate_store::Source::Variable => "FASTGATE_HOME",
+        fastgate_store::Source::Default => "the default, ~/.fastgate",
     };
     let state = match (s.exists, s.version_state, s.version) {
         (false, ..) => "not created yet; the first command that writes state creates it".to_owned(),

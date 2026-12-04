@@ -3,7 +3,7 @@
 use super::{LOCK, enclosing, open_lock};
 use crate::frame::spec::Failure;
 use fastgate_diag::{Diagnostic, codes::run as code};
-use fastgate_home::flock::FileLock;
+use fastgate_store::flock::FileLock;
 use std::io::{self, Write};
 use std::path::Path;
 
@@ -18,7 +18,7 @@ pub(in crate::commands::run) enum Hold {
 }
 
 pub(in crate::commands::run) fn take(root: &Path) -> Result<Hold, Failure> {
-    let Ok(repo) = fastgate_git::Repo::open(root) else {
+    let Ok(repo) = fastgate_workspace::git::Repo::open(root) else {
         return Ok(Hold::Outside);
     };
     let path = repo.git_dir.join(LOCK);

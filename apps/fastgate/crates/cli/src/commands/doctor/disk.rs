@@ -1,12 +1,12 @@
 //! Read-only inventory of the known sources of disk usage.
 
 use crate::frame::spec::Failure;
-use fastgate_config::amount::Amount;
-use fastgate_git::Repo;
-use fastgate_home::Area;
 use fastgate_queue::disk::Space;
 use fastgate_queue::{Limits, Store, bytes};
 use fastgate_status::builds::{allocated, build_folders, worktrees};
+use fastgate_store::Area;
+use fastgate_workspace::config::amount::Amount;
+use fastgate_workspace::git::Repo;
 use serde::Serialize;
 use std::collections::BTreeSet;
 use std::fmt::Write;
@@ -30,8 +30,8 @@ struct Holder {
 
 impl Report {
     pub(super) fn observe() -> Result<Self, Failure> {
-        let home = fastgate_home::locate()?.path;
-        let global = fastgate_config::load_global(&home).map_err(Failure)?;
+        let home = fastgate_store::locate()?.path;
+        let global = fastgate_workspace::config::load_global(&home).map_err(Failure)?;
         let floor = Limits::from_config(&global.global.reserve)?.disk_floor;
         let store = Store::existing(&Area::Queue.path(&home))?;
         let mut report = Self::default();

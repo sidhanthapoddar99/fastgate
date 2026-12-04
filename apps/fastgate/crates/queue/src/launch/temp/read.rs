@@ -1,7 +1,7 @@
 //! Prove which private temporary directories belong to the enclosing launch.
 
 use super::*;
-use fastgate_home::flock::FileLock;
+use fastgate_store::flock::FileLock;
 use std::{
     fs::{Metadata, TryLockError},
     os::unix::fs::MetadataExt,

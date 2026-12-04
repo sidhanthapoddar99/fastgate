@@ -9,7 +9,7 @@ use std::path::Path;
 use std::sync::{Arc, Condvar, Mutex, OnceLock, mpsc};
 use std::time::{Duration, Instant};
 
-pub(crate) use fastgate_process::deadline::MonotonicDeadline;
+pub(crate) use fastgate_exec::deadline::MonotonicDeadline;
 
 pub(crate) const READ_TIMEOUT: Duration = Duration::from_secs(2);
 pub(crate) const MAX_BYTES: usize = 1 << 20;
@@ -288,7 +288,7 @@ pub(crate) fn retirement_file(
     group: &rustix::fd::OwnedFd,
     name: &str,
 ) -> io::Result<Option<String>> {
-    fastgate_process::cgroup::retirement_file(group, name, call_cutoff().ok_or_else(read_timeout)?)
+    fastgate_exec::cgroup::retirement_file(group, name, call_cutoff().ok_or_else(read_timeout)?)
 }
 
 pub(crate) fn text_now(path: &Path) -> io::Result<String> {

@@ -1,6 +1,6 @@
 //! Fingerprints declared input paths for a passing result.
 
-use fastgate_process::forbidden;
+use fastgate_exec::forbidden;
 use rustix::fs::{CWD, Mode, OFlags, openat};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};

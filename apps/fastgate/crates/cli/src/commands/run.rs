@@ -11,12 +11,12 @@ use crate::runview::output::{self, Shown};
 use crate::runview::progress::Progress;
 use crate::runview::{self, Picked, record};
 use clap::{Arg, ArgAction, ArgMatches, Command};
-use fastgate_config::Loaded;
 use fastgate_diag::{Diagnostic, codes::run as code};
-use fastgate_home::{Area, Home, ProjectId};
 use fastgate_run::contract::Filter;
 use fastgate_run::folder::Folder;
 use fastgate_run::guard::{GUARD_ENV, Guard};
+use fastgate_store::{Area, Home, ProjectId};
+use fastgate_workspace::config::Loaded;
 mod disks;
 mod gate;
 mod machine;
@@ -148,7 +148,6 @@ fn command() -> Command {
         )
         .args(mode_args())
         .args(case_args())
-        .arg(Arg::new("no-cache").long("no-cache").alias("rerun").hide(true).action(ArgAction::SetTrue))
         .arg(Arg::new("why").long("why").action(ArgAction::SetTrue)
             .help("Show Cargo build seeds and Go build-cache details"))
         .arg(
@@ -246,7 +245,7 @@ fn verify_worker_selection(
     if ctx
         .run_worker
         .as_ref()
-        .is_some_and(|plan| !plan.matches(selected))
+        .is_some_and(|plan| !plan.matches_run_selection(selected))
     {
         return Err(Diagnostic::error(
             &code::CANNOT_START,
@@ -266,24 +265,13 @@ fn verify_worker_recipe(
     loaded: &Loaded,
     limits: &fastgate_queue::model::Limits,
     lease: &fastgate_queue::Lease,
-    rust_scopes: &std::collections::BTreeMap<String, fastgate_config::RustScope>,
+    rust_scopes: &std::collections::BTreeMap<String, fastgate_workspace::config::RustScope>,
 ) -> Result<(), Failure> {
     if let Some(job) = job {
         let input = job.input().map_err(machine::output_fault)?;
         lease.verify_job_worker(&job.registration, &job.invocation, &input)?;
     }
-    let sealed = matches!(
-        worker,
-        Some(crate::frame::WorkerPlan::Scoped(_) | crate::frame::WorkerPlan::Target(_))
-    );
-    if !sealed && worker.is_some() && !rust_scopes.is_empty() {
-        return Err(Diagnostic::error(
-            &code::CANNOT_START,
-            "the selected Cargo scope has no admitted recipe",
-        )
-        .into());
-    }
-    if sealed {
+    if worker.is_some() {
         crate::frame::worker::Recipe::new(loaded, limits, rust_scopes)
             .verify_report()
             .map_err(|_| {
@@ -316,7 +304,7 @@ fn execute(ctx: &Ctx, m: &ArgMatches, (guard, loaded): &Prepared) -> Result<Outc
     let max_output = m.get_one::<usize>("max-output").copied().unwrap_or(30);
     let nothing = runview::nothing_to_run(&picked);
     let project = runview::project_id(loaded)?;
-    let home = &Home::open(&fastgate_home::locate()?)?;
+    let home = &Home::open(&fastgate_store::locate()?)?;
     let started = SystemTime::now();
     let mut run_id = new_run_id(started);
     prepare_stream(
@@ -520,7 +508,7 @@ fn prepare_stream(ctx: &Ctx<'_>, s: Stream<'_>, fresh: bool) {
         // The live view draws in the theme `fastgate tui` saved; one it cannot read draws violet,
         // because a run's look never stops a run.
         let theme = live.draws().then(|| {
-            fastgate_home::tui_file::saved_theme(s.home.root())
+            fastgate_store::tui_file::saved_theme(s.home.root())
                 .ok()
                 .flatten()
                 .and_then(|name| fastgate_tui::Scheme::named(&name))
@@ -662,7 +650,7 @@ fn targets(
         && targets_use_cargo(&run.loaded.config, &picked.targets)
     {
         let budget = session::start_budget(&run.loaded.config, &picked.targets);
-        fastgate_process::deadline::MonotonicDeadline::after(budget)
+        fastgate_exec::deadline::MonotonicDeadline::after(budget)
             .ok_or_else(|| "the RAM placement deadline does not fit the clock".to_owned())
             .and_then(|deadline| run.machine.build_cache(run.home.root(), deadline))
     } else {
@@ -691,7 +679,7 @@ fn targets(
         scratch: run.scratch,
         go_cache: &|| {
             run.home
-                .cache_dir(fastgate_home::CacheShare::Go, run.project)
+                .cache_dir(fastgate_store::CacheShare::Go, run.project)
                 .map(|(path, _)| path)
         },
         build_cache: cache
@@ -733,12 +721,12 @@ fn targets(
     Ok((report, timing))
 }
 
-fn targets_use_cargo(config: &fastgate_config::Config, names: &[String]) -> bool {
+fn targets_use_cargo(config: &fastgate_workspace::config::Config, names: &[String]) -> bool {
     names
         .iter()
         .filter_map(|name| config.runs.get(name))
         .any(|run| {
-            if let fastgate_config::RunKind::Parts(parts) = &run.kind {
+            if let fastgate_workspace::config::RunKind::Parts(parts) = &run.kind {
                 return targets_use_cargo(config, parts);
             }
             fastgate_run::builds::native(run)
@@ -749,7 +737,7 @@ fn targets_use_cargo(config: &fastgate_config::Config, names: &[String]) -> bool
 /// process fastgate starts while a target runs is taken for part of that target's tree. `None`
 /// when it cannot be read: the history then names no commit, which is never a wrong one.
 fn head_of(root: &std::path::Path) -> Option<String> {
-    fastgate_git::Repo::open(root)
+    fastgate_workspace::git::Repo::open(root)
         .and_then(|r| r.head())
         .ok()
         .flatten()
@@ -849,12 +837,12 @@ mod run_dir_tests {
     #[test]
     fn a_run_folder_that_is_already_there_is_never_shared() {
         let dir = tempfile::tempdir().expect("temp");
-        let located = fastgate_home::Located {
+        let located = fastgate_store::Located {
             path: dir.path().join("h"),
-            source: fastgate_home::Source::Variable,
+            source: fastgate_store::Source::Variable,
         };
-        let home = fastgate_home::Home::open(&located).expect("home");
-        let project = fastgate_home::ProjectId::explicit("p").expect("id");
+        let home = fastgate_store::Home::open(&located).expect("home");
+        let project = fastgate_store::ProjectId::explicit("p").expect("id");
         assert!(
             super::run_dir(&home, &project, "1-2").is_ok(),
             "the first claim"
@@ -900,8 +888,10 @@ needs = ["prep"]
             ),
         )
         .expect("project input");
-        let opts = fastgate_config::LoadOptions::files_only(fastgate_config::Find::File(path));
-        let project = fastgate_config::load(&opts).expect("project loaded");
+        let opts = fastgate_workspace::config::LoadOptions::files_only(
+            fastgate_workspace::config::Find::File(path),
+        );
+        let project = fastgate_workspace::config::load(&opts).expect("project loaded");
         let output = disks::selection(&project, &["main".into()]).expect("disk paths");
         assert!(output.contains(&volume.path().to_path_buf()));
         assert!(output.contains(&declared));

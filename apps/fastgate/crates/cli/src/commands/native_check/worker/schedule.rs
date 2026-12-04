@@ -1,8 +1,8 @@
 //! Dispatch one checker at a time while keeping the report in selection order.
 
 use fastgate_diag::Diagnostic;
-use fastgate_home::{Home, ProjectId, Store};
 use fastgate_lint::{Job, UnitResult};
+use fastgate_store::{Home, ProjectId, Store};
 use std::cmp::Reverse;
 use std::time::Duration;
 
@@ -67,16 +67,16 @@ fn durations(
     project: &str,
     jobs: &[Job<'_>],
 ) -> fastgate_diag::Result<Vec<Option<Duration>>> {
-    let Some(reader) = fastgate_timings::open_reader(home)? else {
+    let Some(reader) = fastgate_store::timings::open_reader(home)? else {
         return Ok(vec![None; jobs.len()]);
     };
     jobs.iter()
-        .map(|job| fastgate_timings::native_p95(&reader, project, &job.unit.name))
+        .map(|job| fastgate_store::timings::native_p95(&reader, project, &job.unit.name))
         .collect()
 }
 
 fn record(home: &Home, project: &str, timings: Vec<(&str, u64)>) -> fastgate_diag::Result<()> {
-    fastgate_timings::record_native(&mut Store::open(home)?, project, timings)
+    fastgate_store::timings::record_native(&mut Store::open(home)?, project, timings)
 }
 
 fn order(history: &[Option<Duration>]) -> Vec<usize> {

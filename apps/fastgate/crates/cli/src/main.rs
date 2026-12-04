@@ -7,7 +7,5 @@ mod selection;
 mod version;
 
 fn main() -> std::process::ExitCode {
-    fastgate_process::process::native_case::dispatch()
-        .or_else(fastgate_run::cargo_test::dispatch)
-        .unwrap_or_else(frame::main)
+    fastgate_exec::process::native_case::dispatch().unwrap_or_else(frame::main)
 }

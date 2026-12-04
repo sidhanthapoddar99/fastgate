@@ -1,7 +1,7 @@
 //! Check declared input boundaries and describe the environment used by targets.
 
-use fastgate_config::{Loaded, Source};
 use fastgate_diag::{Diagnostic, codes};
+use fastgate_workspace::config::{Loaded, Source};
 
 pub(super) fn inspect(
     loaded: &Loaded,
@@ -31,7 +31,7 @@ pub(super) fn inspect(
 }
 
 fn environment_hints(loaded: &Loaded, hints: &mut Vec<String>) {
-    use fastgate_config::session_environment::{is_name, strips};
+    use fastgate_workspace::config::session_environment::{is_name, strips};
 
     let mut stripped = Vec::new();
     let mut unlisted = 0;

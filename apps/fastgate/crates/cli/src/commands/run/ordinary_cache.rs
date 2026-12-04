@@ -3,7 +3,7 @@
 mod enclosing;
 mod hold;
 
-use fastgate_home::flock::FileLock;
+use fastgate_store::flock::FileLock;
 use hold::Hold;
 
 pub(super) fn hold(root: &Path) -> Result<Hold, crate::frame::spec::Failure> {

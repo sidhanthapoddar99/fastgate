@@ -14,7 +14,7 @@ use crate::bounded_io::MonotonicDeadline;
 use crate::model::{Registration, boot_ms};
 use crate::schedule::Reason;
 use crate::store::{Store, boot_id};
-use fastgate_home::{Area, Home, flock::FileLock, regular};
+use fastgate_store::{Area, Home, flock::FileLock, regular};
 pub use freshness::{Freshness, WriteFailure};
 use serde::{Deserialize, Serialize};
 use std::io;
@@ -51,7 +51,7 @@ impl GrantProbe {
     fn sample(&self) -> GrantMemory {
         let memory_current = self.pin.as_ref().and_then(|pin| {
             let raw = crate::bounded_io::text_at(pin, Path::new("memory.current")).ok()?;
-            if fastgate_process::cgroup::unlink::read_unlinked(pin).ok()? {
+            if fastgate_exec::cgroup::unlink::read_unlinked(pin).ok()? {
                 return None;
             }
             crate::machine::parse::count(&raw)

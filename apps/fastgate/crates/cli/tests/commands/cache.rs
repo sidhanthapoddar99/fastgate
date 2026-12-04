@@ -1,6 +1,6 @@
 use crate::common::{Sample, code, stdout};
 use fastgate_cache::maintenance;
-use fastgate_home::{Area, CacheShare, Home, Located, ProjectId, Source};
+use fastgate_store::{Area, CacheShare, Home, Located, ProjectId, Source};
 use std::fs::{self, File};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};

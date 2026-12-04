@@ -2,8 +2,8 @@
 //! subgroups, but never an identified fastgate cgroup.
 
 use super::OutsideMemory;
-use fastgate_home::regular;
-use fastgate_process::process::scope::name::is_component;
+use fastgate_exec::process::scope::name::is_component;
+use fastgate_store::regular;
 use std::fs;
 use std::path::Path;
 use std::time::Instant;

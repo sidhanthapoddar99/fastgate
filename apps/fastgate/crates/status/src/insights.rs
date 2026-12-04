@@ -6,10 +6,10 @@ mod source;
 pub mod speculation;
 
 pub use detect::{Insight, UnitKind};
-pub use fastgate_timings::insights::CurrentRun;
+pub use fastgate_store::timings::insights::CurrentRun;
 
-use fastgate_home::{Home, ProjectId};
 use fastgate_queue::launch::Finished;
+use fastgate_store::{Home, ProjectId};
 use serde::{Deserialize, Serialize};
 use std::{
     io,

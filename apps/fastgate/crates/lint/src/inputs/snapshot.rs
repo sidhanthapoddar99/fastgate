@@ -1,6 +1,6 @@
 //! Records each project's input metadata before and after a check.
 
-use fastgate_findings::input::{self, Identity};
+use fastgate_diag::findings::input::{self, Identity};
 use rustix::fs::{Mode, OFlags, ResolveFlags, open, openat2};
 use rustix::io::Errno;
 use std::collections::BTreeMap;

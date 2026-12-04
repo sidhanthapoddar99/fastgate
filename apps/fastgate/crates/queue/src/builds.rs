@@ -17,7 +17,7 @@ use crate::Lease;
 use crate::bounded_io::{self, MonotonicDeadline};
 use crate::model::{Registration, boot_ms, now_ms};
 use crate::store::{Admission, Liveness, Store};
-use fastgate_home::ProjectId;
+use fastgate_store::ProjectId;
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::io;

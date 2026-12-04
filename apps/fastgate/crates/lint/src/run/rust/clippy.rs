@@ -8,7 +8,7 @@ use crate::finding::{Finding, Level, Place};
 use crate::parse;
 use crate::result::{Evidence, Invocation, InvocationExit, UnitResult};
 use crate::{Tool, Unit};
-use fastgate_home::{Area, CacheShare, Home, ProjectId};
+use fastgate_store::{Area, CacheShare, Home, ProjectId};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -129,14 +129,14 @@ fn deny_warnings(findings: &mut Vec<Finding>) {
 
 fn build_dir(unit: &Unit, ctx: &Ctx<'_>) -> invoke::Result<String> {
     // Cargo is allowed to write its artifacts. The checkout scan must see only inputs.
-    let home = Home::open(&fastgate_home::locate()?)?;
+    let home = Home::open(&fastgate_store::locate()?)?;
     let id = ctx
         .control
         .project
         .ok_or_else(|| invoke::unreadable(unit, "has no project ID for its build directory"))?;
     let (_, _written) = home.cache_dir(CacheShare::Lint, id)?;
     let dir = target_dir(&home, id, &unit.cwd(ctx.root));
-    let _ = fastgate_home::entry_dir(&dir)?;
+    let _ = fastgate_store::entry_dir(&dir)?;
     let dir = dir
         .canonicalize()
         .map_err(|_| invoke::unreadable(unit, "could not resolve its Cargo build directory"))?;

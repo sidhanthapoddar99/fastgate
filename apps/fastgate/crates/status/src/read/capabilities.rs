@@ -34,7 +34,7 @@ fn containment() -> Capability {
 }
 
 fn io_accounting() -> Capability {
-    let (state, detail) = match fastgate_process::process::scope::io_state() {
+    let (state, detail) = match fastgate_exec::process::scope::io_state() {
         Ok(true) => (
             Switch::On,
             "measured from the cgroup's `io.stat`".to_owned(),

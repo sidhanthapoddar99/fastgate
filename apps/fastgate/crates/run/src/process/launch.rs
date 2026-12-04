@@ -117,7 +117,7 @@ impl Launcher {
                 .map_err(|why| fault(&std::io::Error::other(why)))?;
         }
         owned::launch(
-            || cmd.spawn(),
+            &mut cmd,
             deadline,
             |pid| self.hold_producer(pid, deadline).map_err(|e| fault(&e)),
             |authorize| match &self.work_check {

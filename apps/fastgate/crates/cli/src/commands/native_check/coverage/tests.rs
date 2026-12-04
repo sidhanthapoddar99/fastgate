@@ -2,7 +2,7 @@ use super::{Claim, rule};
 use crate::commands::native_check::Kind;
 use fastgate_diag::codes::lint;
 use fastgate_lint::{Status, UnitResult};
-use fastgate_select::Rung;
+use fastgate_workspace::select::Rung;
 use std::collections::BTreeSet;
 
 fn paths(names: &[&str]) -> Vec<String> {

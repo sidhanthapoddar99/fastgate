@@ -1,0 +1,221 @@
+//! What a selection returns: the targets to run, the targets covered by them, what happened to each
+//! changed path, and the reason behind every choice.
+
+use crate::select::model::Pattern;
+use std::collections::{BTreeMap, BTreeSet};
+
+/// The changed paths selection reads.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Changes {
+    /// Paths relative to the project root, with `/` between folders.
+    pub paths: Vec<String>,
+    /// Changed paths outside the project root, relative to the git top level. No rule can place
+    /// them, so they count as unowned and run every default target.
+    pub outside: Vec<String>,
+}
+
+/// A path given on its own, such as to `--explain`, placed against the project root.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Place {
+    /// Under the project root, relative to it.
+    Inside(String),
+    /// Outside the project root: relative to it starting with `../`, or absolute.
+    Outside(String),
+}
+
+impl Place {
+    /// Places a path relative to the project root, by its text alone: `.` is dropped and `..` steps
+    /// up, so a path that climbs above the root is outside. `None` for an absolute path, which only
+    /// the caller can make relative, and for a path that names the root itself.
+    pub fn of(path: &str) -> Option<Self> {
+        if path.starts_with('/') {
+            return None;
+        }
+        let mut parts: Vec<&str> = Vec::new();
+        let mut above = 0;
+        for part in path.split('/') {
+            match part {
+                "" | "." => {}
+                ".." if parts.pop().is_none() => above += 1,
+                ".." => {}
+                name => parts.push(name),
+            }
+        }
+        if parts.is_empty() {
+            return None;
+        }
+        let rest = parts.join("/");
+        Some(if above == 0 {
+            Self::Inside(rest)
+        } else {
+            Self::Outside(format!("{}{rest}", "../".repeat(above)))
+        })
+    }
+}
+
+/// A rule as a reason names it: its place in the rule list and the glob that matched.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RuleRef {
+    /// The rule's index in the model's rule list, from 0.
+    pub index: usize,
+    /// The glob of the rule that matched, with its own place in the file.
+    pub pattern: Pattern,
+}
+
+/// Why one target is in a plan.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Why {
+    /// A native tool configuration file changed.
+    ToolConfig,
+    /// The target's `reads` matched the path, whatever the path's owner.
+    Reads { pattern: Pattern },
+    /// The path's owner is the target, or reaches it. `via` is each `reaches` step after the owner,
+    /// ending with the target, so it is empty when the owner is the target itself. `@default` is a
+    /// step of its own.
+    Owner {
+        rule: RuleRef,
+        owner: String,
+        via: Vec<String>,
+    },
+    /// The path's owner, or a group the owner reaches, selects the target directly. `via` is as for
+    /// [`Why::Owner`].
+    Selects {
+        rule: RuleRef,
+        owner: String,
+        via: Vec<String>,
+    },
+    /// The path matched no rule, so every default target runs.
+    Unowned,
+    /// The path is outside the project root, so every default target runs.
+    OutsideRoot,
+    /// The path changed, but the rules reach no selectable target from it, so the rules are wrong
+    /// and every default target runs. `rule` is the rule the path took, and `owner` its owner, or
+    /// `None` for an ignored path whose only readers are opt-in.
+    NoTargetReached {
+        rule: RuleRef,
+        owner: Option<String>,
+    },
+    /// An input cannot be compared with a previous run, so its consumers must run.
+    UnverifiedInput,
+    /// A tracked symbolic link changed, so every automatic target on the rung is selected.
+    TrackedLinkChanged,
+    /// Cargo's workspace graph reaches a package checked by this target.
+    CargoGraph {
+        from: Option<String>,
+        package: String,
+    },
+    /// Cargo's inventory could not be read, so include the automatic Rust target.
+    CargoGraphUnavailable,
+    /// No change set was given: the full run is every default target.
+    FullRun,
+    /// The target is a check unit that follows `name`, which the changes selected or reached.
+    Follows { name: String },
+}
+
+/// A path or input label with no earlier state and the targets that consume it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UnverifiedInput {
+    pub label: String,
+    pub targets: BTreeSet<String>,
+}
+
+/// One reason: a changed path, when there is one, and why it led here.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Reason {
+    pub path: Option<String>,
+    pub why: Why,
+}
+
+/// A target in a plan, with every reason that put it there.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Planned {
+    pub name: String,
+    pub reasons: Vec<Reason>,
+}
+
+/// A selected target that does not run, because a target it names in `covered-by` runs its work.
+/// It keeps its own reasons, so a later results cache can keep its inputs in the covering target's.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Covered {
+    pub target: Planned,
+    pub by: String,
+}
+
+/// What happened to one changed path.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Fate {
+    /// A rule gave the path an owner.
+    Owned { rule: RuleRef, owner: String },
+    /// A rule ignores the path. A target's `reads` may still select it.
+    Ignored { rule: RuleRef },
+    /// No rule matched the path.
+    Unowned,
+    /// The path is outside the project root.
+    OutsideRoot,
+}
+
+/// One changed path: its fate, the targets whose `reads` matched it, and the later rules that
+/// also matched it but lost to the first.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PathTrace {
+    pub path: String,
+    pub fate: Fate,
+    pub readers: Vec<(String, Pattern)>,
+    pub shadowed: Vec<RuleRef>,
+}
+
+/// Which case of the selection produced the plan.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Outcome {
+    /// No change set was given: every default target.
+    FullRun,
+    /// The changes selected these targets.
+    Selected,
+    /// A path matched no rule or sat outside the project root: every default target.
+    Unowned,
+    /// Paths changed but reached no target: every default target.
+    NoTargetReached,
+    /// Every changed path was ignored and no target reads one: nothing to run, and a run passes.
+    AllIgnored,
+    /// No path changed: nothing to run, and a run exits 3, because nothing was checked.
+    NothingChanged,
+}
+
+impl Outcome {
+    /// The exit code a run takes before any target runs: 0 when every path was ignored, because
+    /// the config says nothing reads them, and 3 when no path changed, because nothing was checked.
+    /// `None` when targets run, so their results decide.
+    pub const fn run_exit(self) -> Option<u8> {
+        match self {
+            Self::AllIgnored => Some(0),
+            Self::NothingChanged => Some(3),
+            Self::FullRun | Self::Selected | Self::Unowned | Self::NoTargetReached => None,
+        }
+    }
+}
+
+/// What a run would do, and why.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Plan {
+    pub outcome: Outcome,
+    /// The targets to run, in name order.
+    pub run: Vec<Planned>,
+    /// Selected targets that do not run, because a covering target runs.
+    pub covered: Vec<Covered>,
+    pub(in crate::select) fallback: Vec<Reason>,
+    /// Every changed path, in the order given, with its fate.
+    pub paths: Vec<PathTrace>,
+    /// Every target and group a changed path reached, with the paths that reached it: each owner,
+    /// every name its `reaches` lead to, opt-in ones included, each target a `selects` group picks,
+    /// and each target whose `reads` matched. A check rung's units follow these names.
+    pub reached: BTreeMap<String, BTreeSet<String>>,
+    /// Native checker packages reached through Cargo dependencies.
+    pub cargo_checks: BTreeMap<String, Vec<Reason>>,
+}
+
+impl Plan {
+    /// The names of the targets to run.
+    pub fn run_names(&self) -> impl Iterator<Item = &str> {
+        self.run.iter().map(|p| p.name.as_str())
+    }
+}

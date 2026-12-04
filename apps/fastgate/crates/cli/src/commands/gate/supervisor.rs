@@ -10,12 +10,12 @@ use crate::frame::spec::{Ctx, Failure};
 use crate::runview::{self, Picked};
 use clap::ArgMatches;
 use fastgate_diag::{Diagnostic, codes};
-use fastgate_git::Repo;
-use fastgate_home::{Home, ProjectId, flock::FileLock};
 use fastgate_queue::{
     Cap, Class, Launch, Lease, Queue, RunId, Wait,
     launch::{Interrupt, StartWait},
 };
+use fastgate_store::{Home, ProjectId, flock::FileLock};
+use fastgate_workspace::git::Repo;
 use std::time::Duration;
 
 mod settle;
@@ -66,7 +66,7 @@ struct Machine {
 
 impl Machine {
     fn open(inputs: &Inputs) -> Result<Self, Failure> {
-        let home = Home::open(&fastgate_home::locate()?)?;
+        let home = Home::open(&fastgate_store::locate()?)?;
         let project = runview::project_id_with(&inputs.loaded, || Ok(inputs.repo.common_dir()?))?;
         let (queue, warnings) = queue::open_for(&home)?;
         if !queue.scopes || !fastgate_queue::scope::available() {
@@ -138,14 +138,13 @@ fn verify_worker(
         checkout.strictest(ceiling),
     )?;
     let who = &lease.record().ticket.who;
-    if who.target != TARGET || who.class != Class::Suite || !worker.matches(&worker_plan(binding)) {
+    if who.target != TARGET
+        || who.class != Class::Suite
+        || !matches!(worker, crate::frame::WorkerPlan::Gate { binding: expected } if *expected == binding)
+    {
         return Err(fault("the gate plan changed while waiting for its lease"));
     }
     Ok(())
-}
-
-fn worker_plan(binding: String) -> Vec<String> {
-    vec![TARGET.to_owned(), binding]
 }
 
 fn supervise(
@@ -252,7 +251,8 @@ fn launch_worker(
     // Only the inherited stdout handle reaches the worker.
     let capture = tempfile::tempfile().map_err(io_fault)?;
     let writer = capture.try_clone().map_err(io_fault)?;
-    let mut argv = crate::frame::worker_args(&worker_plan(binding)).map_err(io_fault)?;
+    let mut argv =
+        crate::frame::worker_args(&crate::frame::WorkerPlan::Gate { binding }).map_err(io_fault)?;
     argv.splice(1..1, super::git_target::handoff_args());
     let launched = lease
         .launch_gate_observed(&argv, StartWait::For(timeout), interrupt, |command| {

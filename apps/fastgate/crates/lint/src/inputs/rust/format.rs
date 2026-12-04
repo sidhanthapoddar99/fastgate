@@ -9,7 +9,7 @@ pub(crate) fn format_sources<'a>(
     unit: &Unit,
     files: &'a [String],
 ) -> Result<impl Iterator<Item = &'a str>, String> {
-    let entries = crate::inputs::entries(unit, unit.tool.discovery())?;
+    let entries = crate::inputs::entries(unit)?;
     Ok(files.iter().map(String::as_str).filter(move |file| {
         file.ends_with(".rs") && entries.iter().any(|entry| entry.matches(unit, file))
     }))

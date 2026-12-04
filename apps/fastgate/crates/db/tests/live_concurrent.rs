@@ -460,9 +460,12 @@ fn a_partial_hook_cannot_block_control_close(root: &Path) {
     lease["hook_in_flight"] = serde_json::json!(false);
     std::fs::write(&leases[0], serde_json::to_vec(&lease).unwrap()).unwrap();
     assert!(
-        fastgate_db::finish_run(&run, &common::queue_store(&home().db_dir()))
-            .failures
-            .is_empty()
+        fastgate_db::finish_run(
+            &run,
+            common::borrowers(&common::queue_store(&home().db_dir()))
+        )
+        .failures
+        .is_empty()
     );
 }
 
@@ -976,6 +979,7 @@ fn session() {
         &SessionOptions::default(),
         &queue,
         common::request(&db.project_root),
+        common::maintain_borrower,
     )
     .expect("opens");
     std::fs::write(marks.join("run"), &s.opened.run).expect("run");

@@ -59,7 +59,7 @@ pub use marks::{Holds, Mark};
 
 use crate::model::{RunId, now_ms};
 use fastgate_diag::{Diagnostic, codes::queue as code};
-use fastgate_home::{Area, Home};
+use fastgate_store::{Area, Home};
 use std::fs::File;
 use std::io::{BufRead, BufReader};
 use std::os::unix::fs::{DirBuilderExt, MetadataExt};
@@ -315,7 +315,7 @@ fn make_format(live: &Path) -> fastgate_diag::Result<()> {
     let file = tmp.path().join(ID_FILE);
     records::durable(
         &file,
-        fastgate_home::atomic::write(&file, value.trim().as_bytes())?,
+        fastgate_store::atomic::write(&file, value.trim().as_bytes())?,
     )?;
     match rustix::fs::renameat_with(
         rustix::fs::CWD,

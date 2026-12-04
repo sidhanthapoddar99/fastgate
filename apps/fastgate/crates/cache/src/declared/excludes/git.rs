@@ -2,9 +2,9 @@
 
 use super::refusal;
 use crate::Unkeyable;
-use fastgate_config::project::ProjectFile;
-use fastgate_git::Repo;
-use fastgate_select::{Pattern, matcher::PatternSet};
+use fastgate_workspace::config::project::ProjectFile;
+use fastgate_workspace::git::Repo;
+use fastgate_workspace::select::{Pattern, matcher::PatternSet};
 use std::{
     collections::{BTreeMap, BTreeSet},
     path::{Path, PathBuf},

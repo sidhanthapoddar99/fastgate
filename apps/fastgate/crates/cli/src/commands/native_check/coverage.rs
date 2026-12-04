@@ -1,9 +1,9 @@
 use super::{Kind, pick::Pick};
 use crate::frame::spec::Failure;
-use fastgate_config::Loaded;
 use fastgate_diag::{Diagnostic, codes::lint};
 use fastgate_lint::{Status, Tool, UnitResult, inputs};
-use fastgate_select::Rung;
+use fastgate_workspace::config::Loaded;
+use fastgate_workspace::select::Rung;
 use std::collections::BTreeSet;
 use std::path::Path;
 
@@ -41,7 +41,7 @@ fn needs_check(kind: Kind, loaded: &Loaded, path: &str) -> Result<bool, Failure>
                 .iter()
                 .filter(|(name, _)| {
                     loaded.config.model.targets[*name].selection
-                        != fastgate_select::SelectionKind::OptIn
+                        != fastgate_workspace::select::SelectionKind::OptIn
                 })
                 .map(|(_, check)| &check.unit)
                 .filter(|unit| unit.tool == Tool::Tsc && unit.from_root(path).is_some());

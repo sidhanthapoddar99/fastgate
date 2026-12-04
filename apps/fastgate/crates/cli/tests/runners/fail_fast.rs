@@ -1,8 +1,8 @@
 //! Stopping a run, draining work already admitted, and testing the failing module.
 
 use crate::common::{Sample, code, fixture, stdout};
-use fastgate_home::{Home, Located, Source, Store};
-use fastgate_timings::{KEEP_RUNS, case_stats, open_reader, open_reader_at, target_stats};
+use fastgate_store::timings::{KEEP_RUNS, case_stats, open_reader, open_reader_at, target_stats};
+use fastgate_store::{Home, Located, Source, Store};
 use serde_json::Value;
 use std::fs;
 use std::path::Path;

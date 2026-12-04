@@ -307,19 +307,19 @@ fn serial_commands_see_their_own_width_when_they_share_a_wider_lease() {
     let s = command_width_sample();
     let config = r#"
 [step.build]
-command = ["sh", "-ec", 'echo "build-width:$FASTGATE_LEASE_THREADS $CARGO_BUILD_JOBS $NEXTEST_TEST_THREADS $RUST_TEST_THREADS $CMAKE_BUILD_PARALLEL_LEVEL $CTEST_PARALLEL_LEVEL"']
+command = ["sh", "-ec", 'echo "build-width:$FASTGATE_LEASE_THREADS $CARGO_BUILD_JOBS $RUST_TEST_THREADS $CMAKE_BUILD_PARALLEL_LEVEL $CTEST_PARALLEL_LEVEL"']
 
 [target.small]
 runner = "command"
 threads = 1
-command = ["sh", "-c", "echo $FASTGATE_LEASE_THREADS $CARGO_BUILD_JOBS $NEXTEST_TEST_THREADS $RUST_TEST_THREADS $CMAKE_BUILD_PARALLEL_LEVEL $CTEST_PARALLEL_LEVEL > small-width"]
+command = ["sh", "-c", "echo $FASTGATE_LEASE_THREADS $CARGO_BUILD_JOBS $RUST_TEST_THREADS $CMAKE_BUILD_PARALLEL_LEVEL $CTEST_PARALLEL_LEVEL > small-width"]
 env.CARGO_BUILD_JOBS = "7"
 needs = ["build"]
 
 [target.wide]
 runner = "command"
 threads = 3
-command = ["sh", "-c", "echo $FASTGATE_LEASE_THREADS $CARGO_BUILD_JOBS $NEXTEST_TEST_THREADS $RUST_TEST_THREADS $CMAKE_BUILD_PARALLEL_LEVEL $CTEST_PARALLEL_LEVEL > wide-width"]
+command = ["sh", "-c", "echo $FASTGATE_LEASE_THREADS $CARGO_BUILD_JOBS $RUST_TEST_THREADS $CMAKE_BUILD_PARALLEL_LEVEL $CTEST_PARALLEL_LEVEL > wide-width"]
 needs = ["build"]
 "#;
     std::fs::write(s.dir.path().join("fastgate.toml"), config).unwrap();
@@ -330,12 +330,12 @@ needs = ["build"]
     assert!(
         build_log
             .lines()
-            .any(|line| line == "build-width:3 3 3 3 3 3"),
+            .any(|line| line == "build-width:3 3 3 3 3"),
         "{build_log}"
     );
     for (file, expected) in [
-        ("small-width", "1 7 1 1 1 1\n"),
-        ("wide-width", "3 3 3 3 3 3\n"),
+        ("small-width", "1 7 1 1 1\n"),
+        ("wide-width", "3 3 3 3 3\n"),
     ] {
         assert_eq!(
             std::fs::read_to_string(s.dir.path().join(file)).unwrap(),
@@ -351,14 +351,14 @@ fn a_nested_command_checks_its_width_and_uses_the_verified_enclosing_environment
 [target.t]
 runner = "command"
 threads = 2
-command = ["sh", "-c", "echo $FASTGATE_LEASE_THREADS $CARGO_BUILD_JOBS $NEXTEST_TEST_THREADS $RUST_TEST_THREADS $CMAKE_BUILD_PARALLEL_LEVEL $CTEST_PARALLEL_LEVEL > width"]
+command = ["sh", "-c", "echo $FASTGATE_LEASE_THREADS $CARGO_BUILD_JOBS $RUST_TEST_THREADS $CMAKE_BUILD_PARALLEL_LEVEL $CTEST_PARALLEL_LEVEL > width"]
 "#;
     std::fs::write(s.dir.path().join("fastgate.toml"), config).unwrap();
     let inner = |held: &str| {
         let out = s.run(&[
             "queue", "exec", "--threads", held, "--memory", "256MiB", "--",
             "sh", "-c",
-            "FASTGATE_LEASE_THREADS=91 CARGO_BUILD_JOBS=92 NEXTEST_TEST_THREADS=93 RUST_TEST_THREADS=94 CMAKE_BUILD_PARALLEL_LEVEL=95 CTEST_PARALLEL_LEVEL=96 exec \"$1\" run t --json > \"inner-$2.json\"",
+            "FASTGATE_LEASE_THREADS=91 CARGO_BUILD_JOBS=92 RUST_TEST_THREADS=94 CMAKE_BUILD_PARALLEL_LEVEL=95 CTEST_PARALLEL_LEVEL=96 exec \"$1\" run t --json > \"inner-$2.json\"",
             "sh", env!("CARGO_BIN_EXE_fastgate"), held,
         ]);
         let receipt =
@@ -379,7 +379,7 @@ command = ["sh", "-c", "echo $FASTGATE_LEASE_THREADS $CARGO_BUILD_JOBS $NEXTEST_
     assert_eq!(passed["exit_code"], 0, "{passed}");
     assert_eq!(
         std::fs::read_to_string(s.dir.path().join("width")).unwrap(),
-        "2 2 2 2 2 2\n"
+        "2 2 2 2 2\n"
     );
 }
 
@@ -891,11 +891,14 @@ command = ["sh", "-c", 'dd if=/dev/zero of="$FASTGATE_JUNIT" bs=1M count=8 statu
 fn a_leaf_worker_requires_its_own_verified_job_grant() {
     let s = Sample::new();
     let plan = serde_json::json!({
-        "selection": ["t"],
-        "target": "t",
-        "registration": {"run": "not-a-grant", "seq": 1},
-        "invocation": {"run": "not-a-grant", "seq": 2},
-        "logs": "private"
+        "worker": "target",
+        "plan": {
+            "selection": ["t"],
+            "target": "t",
+            "registration": {"run": "not-a-grant", "seq": 1},
+            "invocation": {"run": "not-a-grant", "seq": 2},
+            "logs": "private"
+        }
     })
     .to_string();
     let out = s.run_env(&["__run", &plan, "run", "t", "--json"], &[]);

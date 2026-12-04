@@ -1,8 +1,8 @@
 //! A foreground run gives maintenance a small, shared budget after it publishes its result.
 
 use super::{Dirs, Policy, projects, prune_project};
-use fastgate_home::{Area, Home, ProjectId, flock::FileLock};
-use fastgate_process::probe;
+use fastgate_exec::probe;
+use fastgate_store::{Area, Home, ProjectId, flock::FileLock};
 use std::fs::{File, TryLockError};
 use std::io::{self, Write};
 use std::time::{Duration, Instant, SystemTime};

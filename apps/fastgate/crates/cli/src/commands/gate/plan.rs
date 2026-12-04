@@ -7,10 +7,10 @@ use crate::commands::{
 use crate::frame::spec::Failure;
 use crate::runview::{self, Picked};
 use clap::ArgMatches;
-use fastgate_config::Loaded;
-use fastgate_git::{Changed, Inventory, Repo};
 use fastgate_lint::inputs::snapshot::Snapshot;
-use fastgate_select::Rung;
+use fastgate_workspace::config::Loaded;
+use fastgate_workspace::git::{Changed, Inventory, Repo};
+use fastgate_workspace::select::Rung;
 use sha2::{Digest, Sha256};
 
 #[cfg(test)]

@@ -1,7 +1,7 @@
 //! The help topics: concepts that span commands. Each body is a text file beside this one.
 
 use crate::frame::exits;
-use fastgate_home::{Area, Kind, VERSION_FILE};
+use fastgate_store::{Area, Kind, VERSION_FILE};
 use std::fmt::Write;
 
 pub struct Topic {

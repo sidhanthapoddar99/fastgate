@@ -1,8 +1,8 @@
 //! The target explanation a run retains, with the selection and only the evidence it settled.
 
 use super::Picked;
-use fastgate_home::{Area, ProjectId};
 use fastgate_run::{folder::Folder, process::redact::Redactor};
+use fastgate_store::{Area, ProjectId};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
@@ -32,6 +32,7 @@ pub struct Selection {
 pub struct Target {
     pub selection: Selection,
     pub execution: Option<Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cache: Option<Value>,
     pub waits: Vec<Value>,
 }
@@ -136,7 +137,6 @@ fn observed(doc: &Value, name: &str, mut selection: Selection, redactor: &Redact
     {
         execution = Some(json!({"status": "not_run", "state": "untouched"}));
     }
-    let mut cache = find(doc, "cache", "target", name).cloned();
     let mut waits: Vec<_> = doc["admission_waits"]
         .as_object()
         .into_iter()
@@ -145,17 +145,13 @@ fn observed(doc: &Value, name: &str, mut selection: Selection, redactor: &Redact
         .take(8)
         .map(|(ticket, wait)| json!({"ticket": ticket, "last": wait["last"]}))
         .collect();
-    for value in execution
-        .iter_mut()
-        .chain(cache.iter_mut())
-        .chain(waits.iter_mut())
-    {
+    for value in execution.iter_mut().chain(waits.iter_mut()) {
         mask(value, redactor);
     }
     Target {
         selection,
         execution,
-        cache,
+        cache: None,
         waits,
     }
 }
@@ -189,7 +185,7 @@ pub fn recorded(root: &Path, project: &ProjectId, run: &str, target: &str) -> Op
 
 fn directory(project: &ProjectId, run: &str) -> Option<PathBuf> {
     let run = fastgate_queue::RunId::new(run).ok()?;
-    let home = fastgate_home::locate().ok()?;
+    let home = fastgate_store::locate().ok()?;
     Some(
         Area::Runs
             .path(&home.path)

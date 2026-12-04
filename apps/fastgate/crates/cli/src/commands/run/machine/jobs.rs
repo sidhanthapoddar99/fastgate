@@ -8,7 +8,6 @@ use super::{fault, finish, fund_gate_worker, output_fault, queue_fault, request,
 use crate::frame::{LogDirectory, TargetJob, WorkerPlan};
 use crate::frame::{emit, worker::Recipe};
 use crate::runview::record;
-use fastgate_config::{JobId, RunKind};
 use fastgate_diag::{Diagnostic, codes::queue as code};
 use fastgate_queue::history::{MeasuredRun, WorkloadHistory};
 use fastgate_queue::jobs::invocation::Close;
@@ -18,6 +17,7 @@ use fastgate_queue::model::Registration;
 use fastgate_queue::store::JobLedger;
 use fastgate_queue::{Request, TOOL_WIDTH_ENV_NAMES};
 use fastgate_run::session::graph::Graph;
+use fastgate_workspace::config::{JobId, RunKind};
 use sha2::{Digest, Sha256};
 use std::{collections::BTreeMap, fs::File, sync::Mutex};
 
@@ -60,7 +60,7 @@ fn workload(work: &Work<'_>, name: &str) -> Option<String> {
             return digest(work, &("command-width-v1", name, width, junit, overrides));
         }
         RunKind::Command { junit: false, .. } => name,
-        RunKind::Rust(_) | RunKind::CargoTest(_) | RunKind::Go(_) => match work.filter {
+        RunKind::Rust(_) | RunKind::Go(_) => match work.filter {
             Some(fastgate_run::contract::Filter::Case(case)) => &case.0,
             None => name,
             _ => return None,
@@ -123,7 +123,7 @@ pub(super) fn verify_serial_recipe(work: &Work<'_>) -> Result<(), Failure> {
 }
 
 fn has_external(
-    config: &fastgate_config::Config,
+    config: &fastgate_workspace::config::Config,
     selected: &[String],
     graph: &Graph<Registration>,
 ) -> bool {
@@ -603,18 +603,14 @@ fn gate_native_suite(work: &Work<'_>, plan: &TargetJob) -> bool {
     let name = plan.part.as_ref().unwrap_or(&plan.target);
     work.worker_command.is_some()
         && work.filter.is_none()
-        && matches!(
-            work.loaded.config.runs[name].kind,
-            RunKind::Rust(_) | RunKind::CargoTest(_)
-        )
+        && matches!(work.loaded.config.runs[name].kind, RunKind::Rust(_))
 }
 
-fn leaf_width(run: &fastgate_config::Run) -> u32 {
+fn leaf_width(run: &fastgate_workspace::config::Run) -> u32 {
     let max = match &run.kind {
         RunKind::Command { .. } => return 1,
         RunKind::PerFile(test) => test.threads,
         RunKind::Rust(test) => test.threads,
-        RunKind::CargoTest(test) => test.threads,
         RunKind::Go(test) => test.threads,
         RunKind::Parts(_) => unreachable!("a part is a leaf"),
     };

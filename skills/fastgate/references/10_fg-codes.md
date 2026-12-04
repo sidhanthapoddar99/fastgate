@@ -35,8 +35,7 @@ Every fastgate error and warning carries a stable code, such as `FG6021`, with i
 | FG3009 | 2 | a `--git` name is more than one of a worktree, a branch and a commit | write `worktree:<name>`, `branch:<name>` or `commit:<id>` |
 | FG3010, FG3011 | 2 | a `--git` name matches nothing, or its path is not a worktree top of this repository | `git worktree list`; run from inside that checkout instead |
 | FG3012 | 3 | a shallow clone holds no merge base of the ref and `HEAD` | `git fetch --unshallow`, or `git fetch --deepen=<n>` until the merge base is fetched |
-| FG3013 | 2 | a `--git` branch or commit with `--changed` (the default), `--no-cache` or `--delta-git`, which need a worktree's files | name a worktree with the code checked out |
-| FG3014 | 3 | a `--git` branch or commit has no stored answer: none is stored yet without a checkout | gate a worktree that has the code checked out, as the next command says |
+| FG3013 | 2 | a `--git` branch or commit has no checked-out files | name a worktree with the code checked out |
 | FG4005 | 2 | two targets' `owns` match one path | narrow one `owns`, or write a `[[rule]]` for the path |
 | FG4010 to FG4014 | 0 (warning) | a rule matches nothing or never wins, a tracked file matches no rule, an owner reaches nothing, a `reads` glob matches nothing | `02_config.md` § `fastgate check` |
 | FG4020 | 3 | a full run is needed and no target is a default | mark the targets a full run needs `selection = "default"` |

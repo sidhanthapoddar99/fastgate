@@ -111,7 +111,7 @@ impl LogFile {
         let _ = writeln!(text, "report: {}", self.place.report.display());
         self.line(&text)
             .map_err(|e| format!("{}: {e}", self.place.log.display()))?;
-        let _written = fastgate_home::atomic::write_with(&self.place.report, |file| {
+        let _written = fastgate_store::atomic::write_with(&self.place.report, |file| {
             serde_json::to_writer_pretty(file, doc).map_err(std::io::Error::other)
         })
         .map_err(|d| d.cause)?;
@@ -133,10 +133,10 @@ impl LogFile {
         };
         let bytes = serde_json::to_vec(&location).map_err(|e| e.to_string())?;
         let parent = folder.parent().ok_or("the history folder has no parent")?;
-        let _written = fastgate_home::entry_dir(parent).map_err(|d| d.cause)?;
+        let _written = fastgate_store::entry_dir(parent).map_err(|d| d.cause)?;
         fastgate_run::folder::Folder::claim(folder)?;
         let _written =
-            fastgate_home::atomic::write(&folder.join(LOCATION), &bytes).map_err(|d| d.cause)?;
+            fastgate_store::atomic::write(&folder.join(LOCATION), &bytes).map_err(|d| d.cause)?;
         Ok(())
     }
 }

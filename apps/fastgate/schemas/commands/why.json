@@ -12,7 +12,7 @@
         "explanation": {
           "type": ["object", "null"],
           "description": "Null when this checkout has no retained explanation for the requested run and target.",
-          "required": ["selection", "execution", "cache", "waits"],
+          "required": ["selection", "execution", "waits"],
           "properties": {
             "selection": {
               "type": "object",

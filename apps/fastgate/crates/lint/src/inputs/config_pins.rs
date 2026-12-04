@@ -1,8 +1,8 @@
 //! Pin native config candidates before admission and check them without reopening any path.
 
 use super::snapshot::Snapshot;
-use fastgate_findings::input::Identity;
-use fastgate_process::io_pool::IoPool;
+use fastgate_diag::findings::input::Identity;
+use fastgate_exec::io_pool::IoPool;
 use rustix::fd::OwnedFd;
 use rustix::fs::{AtFlags, CWD, Mode, OFlags, ResolveFlags, openat2, statat};
 use rustix::io::Errno;
@@ -130,7 +130,7 @@ impl Pin {
 fn open(path: &Path, flags: OFlags) -> rustix::io::Result<OwnedFd> {
     if !path.is_absolute()
         || path.components().any(|part| part == Component::ParentDir)
-        || fastgate_process::forbidden(path)
+        || fastgate_exec::forbidden(path)
     {
         return Err(Errno::INVAL);
     }

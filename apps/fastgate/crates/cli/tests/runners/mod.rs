@@ -1,5 +1,4 @@
 mod build_seed;
-mod cargo_test;
 mod fail_fast;
 mod fixtures;
 mod go;
@@ -10,3 +9,4 @@ mod runner_start;
 mod rust;
 mod rust_docs;
 mod rust_order;
+mod rust_workspace;

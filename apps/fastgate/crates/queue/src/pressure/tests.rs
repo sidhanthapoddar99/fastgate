@@ -43,7 +43,7 @@ fn normal_starts_have_no_pressure_hold_path_pending_calibration() {
 
 #[test]
 fn a_starter_inside_an_owned_slice_cannot_contend() {
-    let group = fastgate_process::process::scope::name::component('q', "fixture");
+    let group = fastgate_exec::process::scope::name::component('q', "fixture");
     let path = PathBuf::from(format!(
         "/sys/fs/cgroup/user.slice/app-{group}.slice/editor.scope"
     ));
@@ -61,7 +61,7 @@ fn a_new_admission_waits_for_pressure_and_can_grant_after_relief() {
         store.clone(),
         Limits::from_config(&Default::default()).unwrap(),
     );
-    queue.limits.disk_floor = fastgate_config::amount::Amount::Count(0);
+    queue.limits.disk_floor = fastgate_workspace::config::amount::Amount::Count(0);
     queue.scopes = false;
     let available = (8 << 30) + (128 << 20);
     queue.probe = Probe::Fixed(Machine::fixed(16, 128 << 30, available));

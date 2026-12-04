@@ -63,7 +63,7 @@ fn run(_ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
     let loaded = crate::selection::load(m)?;
     let root = canonical_worktree(&loaded.root)?;
     let project = project_id(&loaded)?;
-    let home = fastgate_home::locate()?;
+    let home = fastgate_store::locate()?;
     let failed = m.get_flag("failed");
     let directory = retained::directory(&home.path, &project);
     let latest = retained::last(&directory, loaded.config.log.dir.as_deref(), &root, failed)

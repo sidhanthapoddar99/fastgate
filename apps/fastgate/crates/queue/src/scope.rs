@@ -5,7 +5,7 @@
 
 use crate::machine::{self, Usage};
 use crate::model::RunId;
-use fastgate_process::process::scope::name as units;
+use fastgate_exec::process::scope::name as units;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -339,7 +339,7 @@ fn quiet(cmd: &mut Command) -> bool {
 
 #[cfg(test)]
 fn quiet_until(cmd: &mut Command, deadline: Instant) -> bool {
-    use fastgate_process::client::{Capture, run_until};
+    use fastgate_exec::client::{Capture, run_until};
 
     run_until(cmd, Capture::None, deadline).is_ok_and(|(status, _)| status.success())
 }

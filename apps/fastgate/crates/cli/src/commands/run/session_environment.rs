@@ -1,9 +1,8 @@
 //! Remove inherited session state before either the coordinator or a child can observe it.
 
 use crate::frame::spec::Failure;
-use fastgate_config::{Config, Loaded, session_environment};
 use fastgate_diag::{Diagnostic, codes::run::CANNOT_START};
-use std::{os::unix::process::CommandExt, process::Command};
+use fastgate_workspace::config::{Config, Loaded, session_environment};
 
 pub(crate) fn load(args: &clap::ArgMatches) -> Result<Loaded, Failure> {
     let loaded = crate::selection::load(args)?;
@@ -21,16 +20,15 @@ fn enter(config: &Config) -> Result<(), Failure> {
     }
     // Restart the same executable with the same PID, arguments and descriptors. This runs before
     // admission so tool probes, prepare steps and runners share the same environment.
-    let mut command = Command::new("/proc/self/exe");
-    command.arg0(std::env::args_os().next().unwrap_or_default());
-    // The gate restarts in the worktree it entered. Give it the resolved path before its args.
-    command
-        .args(crate::commands::gate::handoff_args())
-        .args(crate::commands::gate::replay_args());
-    for name in names {
-        command.env_remove(name);
-    }
-    let why = command.exec();
+    let why = fastgate_exec::launch::replace_current(|command| {
+        // Pass the resolved worktree before the arguments the gate will replay.
+        command
+            .args(crate::commands::gate::handoff_args())
+            .args(crate::commands::gate::replay_args());
+        for name in names {
+            command.env_remove(name);
+        }
+    });
     Err(Diagnostic::error(
         &CANNOT_START,
         format!("could not start with the test environment ({why})"),

@@ -8,7 +8,7 @@ use crate::jobs::lifecycle::Phase as JobPhase;
 use crate::machine::procs;
 use crate::model::{Registration, RunId};
 use fastgate_diag::Result;
-use fastgate_home::atomic;
+use fastgate_store::atomic;
 use std::path::{Path, PathBuf};
 
 mod recovery;
