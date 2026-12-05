@@ -112,7 +112,9 @@ fn a_capped_allocation_is_retired_with_an_observed_peak() {
 fn a_sampled_write_cap_stops_the_owned_live_tree() {
     use fastgate_queue::launch::{Interrupt, StartWait};
     let _one = serial();
-    let dir = tempfile::tempdir().expect("temp");
+    // The sampled cap counts storage I/O. The system temp directory can be tmpfs.
+    let dir = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR"))
+        .expect("create the write-cap fixture in Cargo's test output directory");
     let meminfo = dir.path().join("meminfo");
     std::fs::write(&meminfo, "MemAvailable: 33554432 kB\n").expect("stable reading");
     let mut q = helper::queue(dir.path());
