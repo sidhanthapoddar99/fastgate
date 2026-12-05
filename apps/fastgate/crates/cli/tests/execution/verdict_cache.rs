@@ -338,6 +338,41 @@ fn the_gate_test_receipt_credits_a_reused_pass() {
 }
 
 #[test]
+fn why_shows_the_reuse_origin_and_the_changed_key_part() {
+    let f = Fixture::new();
+    f.run("one");
+    let reused = f.assert_reused();
+    let run = reused["run_id"].as_str().unwrap();
+    let why = |options: &[&str]| {
+        let mut args = vec!["why", "t", "--json"];
+        args.extend(options);
+        let out = f.0.run_env(&args, &[("FG_VERDICT_FIXTURE", "one")]);
+        assert_eq!(code(&out), 0, "{}", stdout(&out));
+        serde_json::from_slice::<Value>(&out.stdout).unwrap()["explanation"]["cache"].clone()
+    };
+    for note in [why(&[]), why(&["--run", run])] {
+        assert_eq!(note["state"], "reused", "{note}");
+        assert_eq!(
+            note["origin"], reused["targets"][0]["reused"]["origin"],
+            "{note}"
+        );
+    }
+    f.write("shared.in", "dependency two");
+    let fresh = f.run("one");
+    assert_eq!(
+        fresh["targets"][0]["cache"]["changed"],
+        serde_json::json!(["declared inputs"])
+    );
+    let note = why(&[]);
+    assert_eq!(note["state"], "fresh", "{note}");
+    assert_eq!(
+        note["changed"],
+        serde_json::json!(["declared inputs"]),
+        "{note}"
+    );
+}
+
+#[test]
 fn this_programs_version_file_is_an_input_only_when_named() {
     let f = Fixture::new();
     f.write("apps/fastgate/VERSION", "0.1.0");

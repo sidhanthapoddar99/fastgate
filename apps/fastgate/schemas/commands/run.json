@@ -392,6 +392,17 @@
     "missing_state": {
       "enum": ["blocked", "not_started", "expired_before_exec", "fail_fast_before_exec", "fail_fast_after_exec", "stopped", "unjudged"]
     },
+    "verdict_cache": {
+      "type": "object",
+      "required": ["state", "why"],
+      "additionalProperties": false,
+      "properties": {
+        "state": { "enum": ["fresh", "reused", "sampled"] },
+        "why": { "type": "string" },
+        "origin": { "type": "string" },
+        "changed": { "type": "array", "items": { "type": "string" } }
+      }
+    },
     "target": {
       "type": "object",
       "required": [
@@ -479,6 +490,7 @@
           "description": "Where the target kept its native build outputs."
         },
         "build_cache": { "type": "string", "description": "Build cache selection under --why." },
+        "cache": { "$ref": "#/$defs/verdict_cache" },
         "reused": {
           "type": "object",
           "description": "The verified pass credited for this whole target.",
@@ -636,7 +648,7 @@
       ],
       "additionalProperties": false,
       "properties": {
-        "target": {
+    "target": {
           "type": "string"
         },
         "case": {

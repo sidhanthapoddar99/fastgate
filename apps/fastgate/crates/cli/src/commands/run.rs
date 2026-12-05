@@ -515,10 +515,14 @@ fn execute(ctx: &Ctx, m: &ArgMatches, (guard, loaded): &Prepared) -> Result<Outc
     diags.extend(home.warnings().iter().cloned());
     let mut scratch_warnings = Vec::new();
     use fastgate_run::folder::Scratch;
-    let (report, timing) = match (nothing, machine.as_ref()) {
+    let (report, timing, verdict_notes) = match (nothing, machine.as_ref()) {
         (Some(why), _) => {
             Scratch::sweep_only(home.root(), &mut scratch_warnings);
-            (runview::early(&picked, why, &mut diags), None)
+            (
+                runview::early(&picked, why, &mut diags),
+                None,
+                Default::default(),
+            )
         }
         (None, Some(machine)) => {
             #[cfg(target_os = "linux")]
@@ -542,15 +546,14 @@ fn execute(ctx: &Ctx, m: &ArgMatches, (guard, loaded): &Prepared) -> Result<Outc
                 verdict_args: m.get_flag("cache").then_some(m),
             };
             let mut progress = Progress::new(ctx, &run_id, &rerun);
-            let (report, timing) = targets(
+            targets(
                 &run,
                 &picked,
                 filter.as_ref(),
                 guard,
                 &mut progress,
                 &mut diags,
-            )?;
-            (report, timing)
+            )?
         }
         (None, None) => return Err(machine::unleased()),
     };
@@ -566,6 +569,7 @@ fn execute(ctx: &Ctx, m: &ArgMatches, (guard, loaded): &Prepared) -> Result<Outc
             .flat_map(|t| t.diagnostics.iter().cloned()),
     );
     let shown = Shown {
+        verdict_notes: &verdict_notes,
         explain_cache: m.get_flag("why"),
         runs: &loaded.config.runs,
         picked: &picked,
@@ -745,7 +749,7 @@ fn targets(
     guard: Guard,
     progress: &mut Progress,
     diags: &mut Vec<Diagnostic>,
-) -> Result<(Report, Option<record::Pending>), Failure> {
+) -> Result<(Report, Option<record::Pending>, verdict_cache::Notes), Failure> {
     let warn = |d: Box<Diagnostic>| Diagnostic {
         severity: fastgate_diag::Severity::Warning,
         ..*d
@@ -826,9 +830,7 @@ fn targets(
         session::run_with_verdict_cache(&req, &mut |e| progress.borrow_mut().event(e), observer)?;
     #[cfg(not(target_os = "linux"))]
     let report = session::run_with_verdict_cache(&req, &mut |e| progress.event(e), observer)?;
-    if let Some(verdicts) = verdicts {
-        verdicts.finish(&report);
-    }
+    let verdict_notes = verdicts.map_or_else(Default::default, |verdicts| verdicts.finish(&report));
     #[cfg(target_os = "linux")]
     if report.exit() == 0
         && report
@@ -853,7 +855,7 @@ fn targets(
         }
         Some(row)
     };
-    Ok((report, timing))
+    Ok((report, timing, verdict_notes))
 }
 
 #[cfg(target_os = "linux")]

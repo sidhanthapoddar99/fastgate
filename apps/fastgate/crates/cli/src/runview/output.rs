@@ -14,6 +14,8 @@ use std::path::Path;
 
 /// What the output shows beside the report.
 pub struct Shown<'a> {
+    pub verdict_notes:
+        &'a std::collections::BTreeMap<String, fastgate_cache::ordinary::VerdictNote>,
     pub explain_cache: bool,
     pub runs: &'a std::collections::BTreeMap<String, fastgate_workspace::config::Run>,
     pub picked: &'a Picked,
@@ -315,6 +317,9 @@ fn target_json(shown: &Shown<'_>, t: &TargetReport) -> Value {
     });
     if let Some(reused) = &t.reused {
         doc["reused"] = json!(reused);
+    }
+    if let Some(note) = shown.verdict_notes.get(&t.name) {
+        doc["cache"] = json!(note);
     }
     if shown.explain_cache
         && let Some(detail) = super::cache::detail(&t.name, shown.runs)

@@ -1,19 +1,22 @@
 //! The run's opt-in declared verdicts. No cache fault can replace the runner's judgment.
 
+mod proof;
+
 use super::Started;
 use clap::ArgMatches;
 use fastgate_cache::{
     Unkeyable,
     declared::{self, RunInputs},
-    input::{InputKind, InputStamp, declared_input},
-    ordinary::{Attempt, Lookup, PassCounts, Results, SampleRate, VerdictKey, VerdictPass},
+    input::InputStamp,
+    ordinary::{
+        Attempt, Lookup, Results, SampleRate, VerdictKey, VerdictNote, VerdictPass, VerdictState,
+    },
 };
 use fastgate_run::session::{Report, ReusedPass, TargetReport, VerdictCache};
 use fastgate_workspace::config::{Loaded, RunKind};
 use std::{
     collections::BTreeMap,
     ffi::OsString,
-    num::NonZeroUsize,
     path::PathBuf,
     time::{Duration, Instant},
 };
@@ -27,7 +30,10 @@ pub(super) struct Run<'a> {
     store: Results,
     tree: Option<String>,
     pending: BTreeMap<String, Pending>,
+    decisions: BTreeMap<String, (Option<VerdictKey>, VerdictNote)>,
 }
+
+pub(crate) type Notes = BTreeMap<String, VerdictNote>;
 
 struct Pending {
     attempt: Attempt,
@@ -53,6 +59,7 @@ impl<'a> Run<'a> {
                 .ok()
                 .and_then(|repo| repo.head_tree().ok().flatten()),
             pending: BTreeMap::new(),
+            decisions: BTreeMap::new(),
         })
     }
 
@@ -88,25 +95,50 @@ impl<'a> Run<'a> {
         declared::collect_verdict(&request, prior, Instant::now() + Duration::from_secs(4))
     }
 
-    pub(super) fn finish(mut self, report: &Report) {
-        if fastgate_diag::exit_code(&report.diagnostics) != 0 {
-            return;
-        }
+    pub(super) fn finish(mut self, report: &Report) -> Notes {
+        let retired = fastgate_diag::exit_code(&report.diagnostics) == 0;
         for target in &report.targets {
-            let Some(pending) = self.pending.remove(&target.name) else {
-                continue;
-            };
-            self.publish(target, pending);
+            let publication = self.pending.remove(&target.name).map(|pending| {
+                if retired {
+                    self.publish(target, pending)
+                } else {
+                    "the run did not retire cleanly"
+                }
+            });
+            let (_, note) = self
+                .decisions
+                .entry(target.name.clone())
+                .or_insert_with(|| {
+                    (
+                        None,
+                        fresh("no whole-target proof was available for this runner or selection"),
+                    )
+                });
+            if let Some(result) = publication {
+                note.why.push_str(". ");
+                note.why.push_str(result);
+            } else if note.state == VerdictState::Reused && target.reused.is_none() {
+                *note = fresh("the run could not retain the reuse evidence");
+            }
         }
+        self.decisions
+            .into_iter()
+            .map(|(name, (key, note))| {
+                let _ = self
+                    .store
+                    .keep_verdict_note(&self.loaded.root, &name, key, note.clone());
+                (name, note)
+            })
+            .collect()
     }
 
-    fn publish(&self, target: &TargetReport, pending: Pending) {
+    fn publish(&self, target: &TargetReport, pending: Pending) -> &'static str {
         let Ok(after) = self.snapshot(&target.name, &pending.environment, pending.before.stamps())
         else {
-            return;
+            return "the final inventory could not be verified";
         };
         if !self.config_matches() || pending.before.verify_verdict_unchanged(&after).is_err() {
-            return;
+            return "inputs changed during the run";
         }
         let pass = self.proved_pass(target);
         if let Some(sampled) = pending.sampled
@@ -116,10 +148,14 @@ impl<'a> Run<'a> {
                     || now.cases != sampled.cases
             })
         {
-            let _ = self
+            let disabled = self
                 .store
                 .disable_verdict(&pending.attempt, "a sampled run disagreed with its verdict");
-            return;
+            return if matches!(disabled, Ok(true)) {
+                "the sample disagreed and disabled reuse"
+            } else {
+                "the sample disagreed but its cache state could not be retired"
+            };
         }
         if let Some((pass, report)) = pass {
             let saved = self.store.remember_verdict(
@@ -136,64 +172,12 @@ impl<'a> Run<'a> {
                 self.store
                     .keep_tree_prior(&self.loaded.root, &target.name, tree, &pending.key);
             }
-        }
-    }
-
-    fn proved_pass(&self, target: &TargetReport) -> Option<(VerdictPass, InputStamp)> {
-        let counts = pass_counts(target)?;
-        let folder =
-            fastgate_run::folder::Folder::open_private(&self.dir.path().join(&target.name)).ok()?;
-        let path = folder.path().join("report.json");
-        let stamp =
-            declared_input(&self.loaded.root, path.clone(), InputKind::NativeContent).ok()?;
-        let bytes = folder.read_bounded("report.json", 16 << 20).ok()??;
-        let rows: Vec<ReportRow> = serde_json::from_slice(&bytes).ok()?;
-        if rows
-            .iter()
-            .filter(|row| row.reported == fastgate_run::Reported::Passed)
-            .count()
-            != counts.passed.get()
-            || rows.len().checked_sub(counts.passed.get())? != counts.skipped
-            || rows.iter().any(|row| !row.zero_retry())
-            || stamp != declared_input(&self.loaded.root, path, InputKind::NativeContent).ok()?
-        {
-            return None;
-        }
-        let names: Vec<_> = rows
-            .iter()
-            .map(|row| format!("{:?}:{}", row.reported, row.id.0))
-            .collect();
-        let cases = self.store.verdict_cases(names.iter().map(String::as_str));
-        Some((
-            VerdictPass {
-                origin: self.run_id.into(),
-                counts,
-                cases,
-            },
-            stamp,
-        ))
-    }
-}
-
-#[derive(serde::Deserialize)]
-struct ReportRow {
-    id: fastgate_run::CaseId,
-    reported: fastgate_run::Reported,
-    retries: Option<usize>,
-    #[serde(default)]
-    retry_count_unknown: bool,
-}
-
-impl ReportRow {
-    fn zero_retry(&self) -> bool {
-        use fastgate_run::Reported;
-        !self.id.0.is_empty()
-            && !self.retry_count_unknown
-            && match self.reported {
-                Reported::Passed => self.retries == Some(0),
-                Reported::Skipped => self.retries.unwrap_or(0) == 0,
-                _ => false,
+            if saved.is_ok() {
+                return "a verified pass was stored";
             }
+            return "the pass could not be stored";
+        }
+        "the report did not prove a complete zero-retry pass"
     }
 }
 
@@ -203,15 +187,37 @@ impl VerdictCache for Run<'_> {
         target: &str,
         environment: &BTreeMap<String, String>,
     ) -> Option<(ReusedPass, usize)> {
+        match self.decide(target, environment) {
+            Ok(reused) => reused,
+            Err(why) => {
+                self.decisions.insert(target.into(), (None, fresh(why)));
+                None
+            }
+        }
+    }
+}
+
+impl Run<'_> {
+    fn decide(
+        &mut self,
+        target: &str,
+        environment: &BTreeMap<String, String>,
+    ) -> Result<Option<(ReusedPass, usize)>, &'static str> {
         let run = &self.loaded.config.runs[target];
-        let definition = &self.loaded.project.target.get(target)?.value;
+        let definition = &self
+            .loaded
+            .project
+            .target
+            .get(target)
+            .ok_or("the target has no declared inputs")?
+            .value;
         if definition.cache_inputs.is_none()
             || !self.loaded.target_path_independent(target)
             || self.loaded.fresh_test_reason(target).is_some()
             || !run.wrap.is_empty()
             || !self.config_matches()
         {
-            return None;
+            return Err("the target lacks a portable declared-input execution contract");
         }
         let environment = effective_environment(environment);
         // A Merkle tree can locate previous stat hints. The live inventory still
@@ -219,9 +225,11 @@ impl VerdictCache for Run<'_> {
         let prior = self.tree.as_ref().map_or_else(Vec::new, |tree| {
             self.store.tree_prior(&self.loaded.root, target, tree)
         });
-        let before = self.snapshot(target, &environment, &prior).ok()?;
+        let before = self
+            .snapshot(target, &environment, &prior)
+            .map_err(|_| "the declared inputs or tools could not be verified")?;
         let RunKind::Command { argv, .. } = &run.kind else {
-            return None;
+            return Err("the runner has no whole-target proof");
         };
         let action = action(self.loaded, run, argv);
         let key = self.store.verdict_key(
@@ -242,25 +250,45 @@ impl VerdictCache for Run<'_> {
                 SampleRate::DEFAULT,
             )
             .into_attempt()
-            .ok()?;
+            .map_err(|_| "the cache is disabled or its generation could not be read")?;
+        let changed = self.store.verdict_changes(&self.loaded.root, target, &key);
+        let mut note = fresh("there is no matching verified pass");
+        note.changed = changed;
         let sampled = match decision {
             Lookup::Hit(pass) => {
-                let after = self.snapshot(target, &environment, before.stamps()).ok()?;
-                before.verify_verdict_unchanged(&after).ok()?;
+                let after = self
+                    .snapshot(target, &environment, before.stamps())
+                    .map_err(|_| "the declared inputs could not be rechecked")?;
+                before
+                    .verify_verdict_unchanged(&after)
+                    .map_err(|_| "the declared inputs changed during lookup")?;
                 if !self.config_matches() || !self.store.confirm_verdict(&attempt) {
-                    return None;
+                    return Err("the config or cache generation changed during lookup");
                 }
-                return Some((
+                note.state = VerdictState::Reused;
+                note.origin = Some(pass.origin.clone());
+                note.why =
+                    "the action, tools, environment and declared inputs match a verified pass"
+                        .into();
+                self.decisions.insert(target.into(), (Some(key), note));
+                return Ok(Some((
                     ReusedPass {
                         origin: pass.origin,
                         passed: pass.counts.passed.get(),
                     },
                     pass.counts.skipped,
-                ));
+                )));
             }
-            Lookup::Sample(pass) => Some(pass),
+            Lookup::Sample(pass) => {
+                note.state = VerdictState::Sampled;
+                note.why = "a fresh run was selected to verify a matching pass".into();
+                note.origin = Some(pass.origin.clone());
+                Some(pass)
+            }
             _ => None,
         };
+        self.decisions
+            .insert(target.into(), (Some(key.clone()), note));
         self.pending.insert(
             target.into(),
             Pending {
@@ -271,7 +299,16 @@ impl VerdictCache for Run<'_> {
                 sampled,
             },
         );
-        None
+        Ok(None)
+    }
+}
+
+fn fresh(why: &'static str) -> VerdictNote {
+    VerdictNote {
+        state: VerdictState::Fresh,
+        why: why.into(),
+        changed: Vec::new(),
+        origin: None,
     }
 }
 
@@ -317,19 +354,4 @@ fn effective_environment(environment: &BTreeMap<String, String>) -> Vec<(OsStrin
         inherited.remove(std::ffi::OsStr::new(name));
     }
     inherited.into_iter().collect()
-}
-
-fn pass_counts(target: &TargetReport) -> Option<PassCounts> {
-    if target.exit() != 0
-        || !target.parts.is_empty()
-        || target.cases.iter().any(|row| {
-            !fastgate_run::case::proves_zero_retry_pass(std::slice::from_ref(&row.result))
-        })
-    {
-        return None;
-    }
-    Some(PassCounts {
-        passed: NonZeroUsize::new(target.cases.len())?,
-        skipped: target.skipped,
-    })
 }

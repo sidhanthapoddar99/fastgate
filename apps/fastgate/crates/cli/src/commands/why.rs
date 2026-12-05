@@ -84,7 +84,7 @@ fn run(_ctx: &Ctx<'_>, m: &ArgMatches) -> Result<Outcome, Failure> {
             explain::Selection::from_pick(&pick, name).map(|selection| explain::Target {
                 selection,
                 execution: None,
-                cache: None,
+                cache: latest_cache(&loaded, name),
                 waits: Vec::new(),
             })
         }
@@ -100,6 +100,25 @@ fn run(_ctx: &Ctx<'_>, m: &ArgMatches) -> Result<Outcome, Failure> {
         .field("run_id", run)
         .field("explanation", target)
         .diagnostics(loaded.warnings))
+}
+
+fn latest_cache(
+    loaded: &fastgate_workspace::config::Loaded,
+    target: &str,
+) -> Option<serde_json::Value> {
+    let location = fastgate_store::locate().ok()?;
+    if !location.path.is_dir() {
+        return None;
+    }
+    let home = fastgate_store::Home::open(&location).ok()?;
+    let project = runview::project_id(loaded).ok()?;
+    let note = fastgate_cache::ordinary::Results::read_verdict_note(
+        &home,
+        &project,
+        &loaded.root,
+        target,
+    )?;
+    serde_json::to_value(note).ok()
 }
 
 fn describe(name: &str, target: &explain::Target) -> String {
@@ -125,6 +144,22 @@ fn describe(name: &str, target: &explain::Target) -> String {
             "cache: {}",
             cache["why"].as_str().unwrap_or("unknown")
         );
+        if let Some(origin) = cache["origin"].as_str() {
+            let _ = writeln!(text, "  origin run {origin}");
+        }
+        if let Some(changed) = cache["changed"].as_array() {
+            let names: Vec<_> = changed
+                .iter()
+                .filter_map(serde_json::Value::as_str)
+                .collect();
+            if !names.is_empty() {
+                let _ = writeln!(
+                    text,
+                    "  changed since the previous cache decision: {}",
+                    names.join(", ")
+                );
+            }
+        }
     }
     for wait in &target.waits {
         if let Some(detail) = wait["last"]["detail"].as_str() {

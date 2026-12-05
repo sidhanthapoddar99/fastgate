@@ -24,11 +24,13 @@ mod native;
 mod recipe;
 mod stat_memo;
 mod verdict;
+mod verdict_notes;
 
 pub use lookup::{BoundLookup, Lookup};
 use lookup::{Refusal, enabled_generation};
 pub use native::{NativeEvidence, NativePass, ResetToken};
 pub use verdict::{VerdictKey, VerdictPass};
+pub use verdict_notes::{VerdictNote, VerdictState};
 
 #[cfg(not(target_os = "linux"))]
 fn engine_digest(_: &Home) -> io::Result<[u8; 32]> {
@@ -173,6 +175,14 @@ impl Results {
     /// under the home: it keeps neither the digest of fastgate's own executable nor a stat memo. A
     /// look-up then hashes again what those memos would have spared.
     pub fn open_without_writes(home: &Home, project: &ProjectId) -> Result<Self, Unkeyable> {
+        Self::open_read_only(home, project, engine_digest_read_only)
+    }
+
+    fn open_read_only(
+        home: &Home,
+        project: &ProjectId,
+        engine: fn(&Home) -> io::Result<[u8; 32]>,
+    ) -> Result<Self, Unkeyable> {
         let cache = home.path(Area::Cache);
         let project_dir = cache.join(project.folder_name());
         let share = project_dir.join(CacheShare::Results.name());
@@ -202,7 +212,7 @@ impl Results {
             .ok_or_else(|| unavailable(io::Error::other("the results key is absent")))?;
         Ok(Self {
             folder,
-            engine: engine_digest_read_only(home).map_err(unavailable)?,
+            engine: engine(home).map_err(unavailable)?,
             keys,
             memo_writes: false,
             #[cfg(test)]

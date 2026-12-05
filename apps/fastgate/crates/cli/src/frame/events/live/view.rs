@@ -205,6 +205,9 @@ fn target(t: &Value, fails: &[Failure]) -> Ended {
         _ => return not_run(name, "not run"),
     };
     let mut details: Vec<Fact> = case_fact(&t["cases"]).into_iter().collect();
+    if let Some(origin) = t["reused"]["origin"].as_str() {
+        details.push(Fact::dim(format!("reused from {}", single_line(origin))));
+    }
     if let Some(wall) = t["wall_ms"].as_f64().filter(|ms| *ms > 0.0) {
         details.push(Fact::dim(duration(Duration::from_millis(wall as u64))));
     }

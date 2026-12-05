@@ -124,7 +124,8 @@ fn observed(doc: &Value, name: &str, mut selection: Selection, redactor: &Redact
     for reason in &mut selection.reasons {
         mask(reason, redactor);
     }
-    let mut execution = find(doc, "targets", "name", name).map(|row| {
+    let run_target = find(doc, "targets", "name", name);
+    let mut execution = run_target.map(|row| {
         json!({
             "status": row["status"],
             "state": row["state"],
@@ -152,10 +153,14 @@ fn observed(doc: &Value, name: &str, mut selection: Selection, redactor: &Redact
     for value in execution.iter_mut().chain(waits.iter_mut()) {
         mask(value, redactor);
     }
+    let mut cache = run_target.and_then(|row| row.get("cache")).cloned();
+    if let Some(note) = &mut cache {
+        mask(note, redactor);
+    }
     Target {
         selection,
         execution,
-        cache: None,
+        cache,
         waits,
     }
 }

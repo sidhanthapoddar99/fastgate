@@ -192,7 +192,7 @@ pub(in crate::commands) fn gate_tests(
     };
     let rerun = "fastgate gate";
     let mut progress = Progress::new(ctx, run_id, rerun);
-    let (report, timing) = targets(
+    let (report, timing, verdict_notes) = targets(
         &started,
         picked,
         None,
@@ -208,6 +208,7 @@ pub(in crate::commands) fn gate_tests(
             .flat_map(|target| target.diagnostics.iter().cloned()),
     );
     let output = output::outcome(&Shown {
+        verdict_notes: &verdict_notes,
         explain_cache: false,
         runs: &loaded.config.runs,
         picked,

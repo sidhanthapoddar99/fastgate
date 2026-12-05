@@ -14,7 +14,11 @@ use std::{collections::BTreeMap, ffi::OsString, fs, io, path::Path};
 
 const FORMAT: &str = "declared-verdict-v1";
 
-#[derive(Deserialize, Serialize)]
+pub(super) fn engine(_: &Home) -> io::Result<[u8; 32]> {
+    Ok(Sha256::digest(FORMAT).into())
+}
+
+#[derive(Clone, Deserialize, Serialize)]
 pub struct VerdictKey {
     pub selector: String,
     pub parts: BTreeMap<String, String>,
@@ -30,7 +34,7 @@ impl Results {
     pub fn open_verdict(home: &Home, project: &ProjectId) -> Result<Self, Unkeyable> {
         // Only this protocol uses this engine ID. Changing what a pass proves
         // requires a new format, regardless of the product version on disk.
-        Self::open_with(home, project, |_| Ok(Sha256::digest(FORMAT).into()), true)
+        Self::open_with(home, project, engine, true)
     }
 
     pub fn lookup_verdict(

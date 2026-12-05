@@ -24,7 +24,10 @@
               }
             },
             "execution": { "type": ["object", "null"] },
-            "cache": { "type": ["object", "null"] },
+            "cache": {
+              "type": ["object", "null"],
+              "description": "The retained cache decision, including an origin or changed key components when available."
+            },
             "waits": { "type": "array", "items": { "type": "object" } }
           }
         }
