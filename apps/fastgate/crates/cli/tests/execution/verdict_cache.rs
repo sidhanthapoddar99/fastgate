@@ -1,6 +1,6 @@
 //! Plant changes through the real run command and count actual producer executions.
 
-use crate::common::{LIGHT_JOBS, Sample, code, stdout};
+use crate::common::{Sample, code, stdout};
 use serde_json::Value;
 use std::{
     fs,
@@ -9,6 +9,8 @@ use std::{
     process::{Command, Output, Stdio},
     time::{Duration, Instant},
 };
+
+const FIXTURE_PATH: &str = "/usr/bin:/bin";
 
 struct Fixture(Sample);
 
@@ -38,6 +40,7 @@ impl Fixture {
 
     fn git(&self, args: &[&str]) {
         let out = Command::new("git")
+            .env("PATH", FIXTURE_PATH)
             .current_dir(self.root())
             .args(args)
             .output()
@@ -71,12 +74,21 @@ impl Fixture {
         .unwrap();
     }
 
+    fn command(&self, variant: &str) -> Command {
+        let mut command = self.0.command();
+        // Cache proof checks the entire search path. Use the fixture's system tools.
+        command
+            .env("PATH", FIXTURE_PATH)
+            .env("FG_VERDICT_FIXTURE", variant);
+        command
+    }
+
+    fn invoke(&self, args: &[&str], variant: &str) -> Output {
+        self.command(variant).args(args).output().unwrap()
+    }
+
     fn run(&self, variant: &str) -> Value {
-        let output = self.0.run_env(
-            &["run", "--cache", "--json", "t"],
-            &[LIGHT_JOBS, ("FG_VERDICT_FIXTURE", variant)],
-        );
-        passed(output)
+        passed(self.invoke(&["run", "--cache", "--json", "t"], variant))
     }
 
     fn count(&self) -> usize {
@@ -202,15 +214,13 @@ fn changing_and_restoring_bytes_during_a_run_cannot_store_a_pass() {
 fn amended_during_run(restore: bool) {
     let f = Fixture::new();
     f.write(".git/hold", "");
-    let mut child =
-        f.0.command()
-            .env(LIGHT_JOBS.0, LIGHT_JOBS.1)
-            .env("FG_VERDICT_FIXTURE", "one")
-            .args(["run", "--cache", "--json", "t"])
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .unwrap();
+    let mut child = f
+        .command("one")
+        .args(["run", "--cache", "--json", "t"])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
     let deadline = Instant::now() + Duration::from_secs(15);
     while !f.root().join(".git/ready").is_file() {
         assert!(child.try_wait().unwrap().is_none() && Instant::now() < deadline);
@@ -238,10 +248,7 @@ fn retries_and_an_unknown_retry_count_stay_fresh() {
             &REPORTER.replace("<property name=\"fastgate.retries\" value=\"0\"/>", proof),
         );
         for _ in 0..2 {
-            let out = f.0.run_env(
-                &["run", "--cache", "--json", "t"],
-                &[LIGHT_JOBS, ("FG_VERDICT_FIXTURE", "one")],
-            );
+            let out = f.invoke(&["run", "--cache", "--json", "t"], "one");
             assert_eq!(code(&out), exit, "{}", stdout(&out));
             let report: Value = serde_json::from_slice(&out.stdout).unwrap();
             assert!(report["targets"][0].get("reused").is_none(), "{report}");
@@ -286,11 +293,13 @@ fn same_tree_in_a_second_worktree_can_reuse() {
         "HEAD",
     ]);
     for _ in 0..5 {
-        let report = passed(f.0.run_in(
-            &tree,
-            &["run", "--cache", "--json", "t"],
-            &[LIGHT_JOBS, ("FG_VERDICT_FIXTURE", "one")],
-        ));
+        let report = passed(
+            f.command("one")
+                .current_dir(&tree)
+                .args(["run", "--cache", "--json", "t"])
+                .output()
+                .unwrap(),
+        );
         if report["targets"][0]["reused"]["origin"].is_string() {
             return;
         }
@@ -311,11 +320,13 @@ fn a_second_repository_cannot_use_a_pass_from_the_same_explicit_project_id() {
     let clone = other.path().join("clone");
     f.git(&["clone", "--quiet", ".", clone.to_str().unwrap()]);
     fs::set_permissions(clone.join("reporter"), fs::Permissions::from_mode(0o700)).unwrap();
-    let report = passed(f.0.run_in(
-        &clone,
-        &["run", "--cache", "--json", "t"],
-        &[LIGHT_JOBS, ("FG_VERDICT_FIXTURE", "one")],
-    ));
+    let report = passed(
+        f.command("one")
+            .current_dir(&clone)
+            .args(["run", "--cache", "--json", "t"])
+            .output()
+            .unwrap(),
+    );
     assert!(report["targets"][0].get("reused").is_none(), "{report}");
     assert_eq!(report["targets"][0]["cache"]["state"], "fresh", "{report}");
     assert!(clone.join(".git/executions").is_file());
@@ -326,10 +337,7 @@ fn cache_is_off_by_default_even_after_a_pass_is_known() {
     let f = Fixture::new();
     f.prime();
     let before = f.count();
-    let report = passed(f.0.run_env(
-        &["run", "--json", "t"],
-        &[LIGHT_JOBS, ("FG_VERDICT_FIXTURE", "one")],
-    ));
+    let report = passed(f.invoke(&["run", "--json", "t"], "one"));
     assert_eq!(f.count(), before + 1);
     assert!(report["targets"][0].get("reused").is_none(), "{report}");
 }
@@ -339,10 +347,7 @@ fn the_gate_test_receipt_credits_a_reused_pass() {
     let f = Fixture::new();
     f.commit_inputs();
     for _ in 0..6 {
-        let out = f.0.run_env(
-            &["gate", "--test-all", "--cache", "--json"],
-            &[LIGHT_JOBS, ("FG_VERDICT_FIXTURE", "one")],
-        );
+        let out = f.invoke(&["gate", "--test-all", "--cache", "--json"], "one");
         assert_eq!(
             code(&out),
             0,
@@ -369,7 +374,7 @@ fn why_shows_the_reuse_origin_and_the_changed_key_part() {
     let why = |options: &[&str]| {
         let mut args = vec!["why", "t", "--json"];
         args.extend(options);
-        let out = f.0.run_env(&args, &[("FG_VERDICT_FIXTURE", "one")]);
+        let out = f.invoke(&args, "one");
         assert_eq!(code(&out), 0, "{}", stdout(&out));
         serde_json::from_slice::<Value>(&out.stdout).unwrap()["explanation"]["cache"].clone()
     };
