@@ -100,7 +100,10 @@ fn one(
     if let Err(d) = req.config.verify_step_paths(req.root, step) {
         return failed(log, d.to_string());
     }
-    let mut env = super::run_env(req, &step.env, share);
+    let mut env = match super::environment::run(req, req.root, &step.env, share) {
+        Ok(env) => env,
+        Err(d) => return failed(log, d.cause.clone()),
+    };
     if std::env::var_os("FG_TEMP_CONTROL").is_none() {
         env.insert(
             "TMPDIR".into(),

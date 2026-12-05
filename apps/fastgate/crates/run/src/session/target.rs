@@ -49,8 +49,12 @@ impl In<'_> {
         leased.map(|(_, value)| value.clone())
     }
 
-    pub(super) fn ordinary_environment(&self, req: &Request<'_>) -> BTreeMap<String, String> {
-        let mut env = super::run_env(req, &self.run.env, self.share);
+    pub(super) fn environment(
+        &self,
+        req: &Request<'_>,
+    ) -> fastgate_diag::Result<BTreeMap<String, String>> {
+        let cwd = self.run.cwd.as_deref().unwrap_or(req.root);
+        let mut env = super::environment::run(req, cwd, &self.run.env, self.share)?;
         if self.run.kind.command_width().is_some() {
             let width_names = std::iter::once(THREADS_ENV).chain(TOOL_WIDTH_ENV_NAMES);
             env.extend(
@@ -59,7 +63,7 @@ impl In<'_> {
                 }),
             );
         }
-        env
+        Ok(env)
     }
 }
 
@@ -342,7 +346,7 @@ fn launcher(
         .map_err(|why| Box::new(Diagnostic::error(&code::CANNOT_START, why)))?;
     let slice = target_slice(t);
     let cwd = t.run.cwd.as_deref().unwrap_or(req.root);
-    let mut env = t.ordinary_environment(req);
+    let mut env = t.environment(req)?;
     if matches!(t.run.kind, fastgate_workspace::config::RunKind::Go(_)) {
         Source::of(&t.run.env).apply(&mut env, req.go_cache)?;
     }

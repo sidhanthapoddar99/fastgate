@@ -7,6 +7,7 @@
 //! fault in one target or step is that target's result: the targets that finished keep theirs.
 
 mod around;
+mod environment;
 mod fail_fast;
 pub mod graph;
 mod parts;
@@ -62,6 +63,8 @@ pub struct Request<'a> {
     pub guard: Guard,
     /// Stop admitting work after the first failure the runner can verify.
     pub fail_fast: bool,
+    /// Use the workload environment covered by the verdict cache.
+    pub cache: bool,
     /// Fence other jobs when this worker verifies the first failed case.
     pub close_on_failure: Option<&'a dyn Fn() -> fastgate_diag::Result<()>>,
     /// Build children must respect the grant of this individual queue job.
@@ -377,21 +380,6 @@ fn kept_filter(req: &Request<'_>, f: &Filter) -> String {
     )
 }
 
-/// A step and every part can exchange inputs through private scratch.
-fn run_env(
-    req: &Request<'_>,
-    configured: &BTreeMap<String, String>,
-    share: &dyn Share,
-) -> BTreeMap<String, String> {
-    let mut env: BTreeMap<_, _> = share.lease_env().iter().cloned().collect();
-    env.extend(configured.clone());
-    env.insert(
-        "FASTGATE_RUN_DIR".to_owned(),
-        req.scratch.staging().to_string_lossy().into_owned(),
-    );
-    env
-}
-
 /// The warning of a run with no machine queue, whose width comes from this machine alone.
 fn no_queue(share: &dyn Share) -> Option<Diagnostic> {
     (share.queue() == "none").then(|| {
@@ -633,7 +621,7 @@ fn reuse(
     {
         return None;
     }
-    let (reused, skipped) = cache.lookup(t.name, &t.ordinary_environment(req))?;
+    let (reused, skipped) = cache.lookup(t.name, &t.environment(req).ok()?)?;
     let log = format!("{}.log", t.name);
     req.dir
         .replace(

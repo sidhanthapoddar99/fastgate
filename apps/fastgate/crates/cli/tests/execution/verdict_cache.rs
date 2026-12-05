@@ -1,8 +1,11 @@
 //! Plant changes through the real run command and count actual producer executions.
 
+mod environment;
+
 use crate::common::{Sample, code, stdout};
 use serde_json::Value;
 use std::{
+    ffi::OsString,
     fs,
     os::unix::fs::PermissionsExt,
     path::Path,
@@ -12,11 +15,17 @@ use std::{
 
 const FIXTURE_PATH: &str = "/usr/bin:/bin";
 
-struct Fixture(Sample);
+struct Fixture {
+    sample: Sample,
+    search: OsString,
+}
 
 impl Fixture {
     fn new() -> Self {
-        let fixture = Self(Sample::new());
+        let fixture = Self {
+            sample: Sample::new(),
+            search: FIXTURE_PATH.into(),
+        };
         fixture.write("fastgate.toml", CONFIG);
         fixture.write(".gitignore", "/node_modules/\n");
         fixture.write("fixture.in", "stable");
@@ -29,7 +38,7 @@ impl Fixture {
     }
 
     fn root(&self) -> &Path {
-        self.0.dir.path()
+        self.sample.dir.path()
     }
 
     fn write(&self, name: &str, text: &str) {
@@ -75,10 +84,9 @@ impl Fixture {
     }
 
     fn command(&self, variant: &str) -> Command {
-        let mut command = self.0.command();
-        // Cache proof checks the entire search path. Use the fixture's system tools.
+        let mut command = self.sample.command();
         command
-            .env("PATH", FIXTURE_PATH)
+            .env("PATH", &self.search)
             .env("FG_VERDICT_FIXTURE", variant);
         command
     }

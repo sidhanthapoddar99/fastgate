@@ -6,11 +6,6 @@ use fastgate_exec::{forbidden, probe};
 use std::{collections::BTreeSet, path::PathBuf, time::Instant};
 
 pub(super) fn paths(request: &Request<'_>, until: Instant) -> Result<BTreeSet<PathBuf>, Unkeyable> {
-    if std::env::split_paths(request.search).any(|path| forbidden(&request.cwd.join(path))) {
-        return Err(refusal(
-            "the executable search path includes private inputs",
-        ));
-    }
     let mut exact = BTreeSet::new();
     for name in request.tools {
         let mut name = name.clone();
