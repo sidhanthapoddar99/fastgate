@@ -1,7 +1,7 @@
 //! Enumerate declared globs and literal inputs before fingerprinting.
 
 use super::{
-    Request, SelectionMemo,
+    Request,
     boundary::{children, verify_repo_prefix},
     covered_units,
     excludes::{
@@ -10,7 +10,10 @@ use super::{
     },
     refusal,
 };
-use crate::Unkeyable;
+use crate::{
+    Unkeyable,
+    inventory::{PathMapping, map_paths},
+};
 use fastgate_exec::{forbidden, probe};
 use fastgate_workspace::git::Repo;
 use fastgate_workspace::select::{Compiled, Pattern, RuleAction, reach::reach};
@@ -29,7 +32,7 @@ pub(super) fn paths<'a>(
     until: Instant,
     repo: &'a Repo,
     git: &'a [String],
-    memo: Option<&SelectionMemo>,
+    mapping: PathMapping<'_>,
 ) -> Result<(BTreeSet<PathBuf>, PrunedInputs), Unkeyable> {
     let units = covered_units(request.compiled, &request.targets);
     let entries = units
@@ -49,12 +52,12 @@ pub(super) fn paths<'a>(
         owned.extend(unit_owned);
         stores.merge(unit_stores)?;
     }
-    let mut found = crate::inventory::map_paths(
+    let mut found = map_paths(
         request.compiled,
         &units,
         owned.into_iter(),
         git.to_vec(),
-        memo,
+        mapping,
     )?;
     found.extend(reads);
     Ok((found, stores))

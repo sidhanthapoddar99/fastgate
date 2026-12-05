@@ -2,7 +2,7 @@ use super::*;
 use crate::ordinary::{Lookup, Results, SampleRate};
 use fastgate_store::{Home, Located, ProjectId, Source};
 use fastgate_workspace::config::{Find, LoadOptions, load};
-use std::{process::Command, time::Duration};
+use std::{fs, process::Command, time::Duration};
 
 mod exclusions;
 

@@ -11,7 +11,10 @@ pub use checks::{CheckInputs, CheckStamps};
 pub use excludes::{default_excludes, ignored_hints};
 
 use crate::input::{InputKind, InputStamp, recheck_input};
-use crate::{Unkeyable, inventory};
+use crate::{
+    Unkeyable,
+    inventory::{self, PathMapping},
+};
 use fastgate_exec::{
     executable::{candidates, is_executable},
     forbidden, probe,
@@ -20,7 +23,6 @@ use fastgate_workspace::select::Compiled;
 use std::{
     collections::{BTreeMap, BTreeSet},
     ffi::{OsStr, OsString},
-    fs,
     path::{Path, PathBuf},
     time::Instant,
 };
@@ -127,7 +129,8 @@ pub fn collect(
     prior: &[InputStamp],
     until: Instant,
 ) -> Result<Vec<InputStamp>, Unkeyable> {
-    collect_inputs(request, prior, until, None, None).map(RunInputs::into_stamps)
+    collect_inputs(request, prior, until, None, PathMapping::Conservative(None))
+        .map(RunInputs::into_stamps)
 }
 
 /// Test declarations can name specific files even when Git ignores them.
@@ -138,7 +141,13 @@ pub fn collect_run(
     prepare_tools: &[ToolSearch],
     memo: Option<&SelectionMemo>,
 ) -> Result<RunInputs, Unkeyable> {
-    collect_inputs(request, prior, until, Some(prepare_tools), memo)
+    collect_inputs(
+        request,
+        prior,
+        until,
+        Some(prepare_tools),
+        PathMapping::Conservative(memo),
+    )
 }
 
 /// Portable verdicts bind the bytes of their actual command and their consulted configs.
@@ -147,7 +156,7 @@ pub fn collect_verdict(
     prior: &[InputStamp],
     until: Instant,
 ) -> Result<RunInputs, Unkeyable> {
-    let mut inputs = collect_run(request, prior, until, &[], None)?;
+    let mut inputs = collect_inputs(request, prior, until, Some(&[]), PathMapping::Declared)?;
     if !inputs.stores.is_empty() {
         return Err(refusal(
             "an ignored dependency store has no installed-content proof",
@@ -163,26 +172,7 @@ pub fn collect_verdict(
         .chain(request.configs.iter().cloned())
         .map(|path| (path, InputKind::NativeContent));
     inputs.include(snapshot(exact, request.root, &root, prior, until)?);
-    let version = Path::new("apps/fastgate/VERSION");
-    if !version_declared(request) {
-        inputs
-            .stamps
-            .retain(|input| input.key() != (version, InputKind::Content));
-    }
     Ok(inputs)
-}
-
-fn version_declared(request: &Request<'_>) -> bool {
-    const VERSION: &str = "apps/fastgate/VERSION";
-    let units = covered_units(request.compiled, &request.targets);
-    units.into_iter().any(|unit| {
-        request.compiled.model().targets[unit]
-            .reads
-            .iter()
-            .any(|path| path.glob == VERSION)
-            || explicit::owner_rules(request.compiled.model(), unit)
-                .any(|(_, rule)| rule.paths.iter().any(|path| path.glob == VERSION))
-    })
 }
 
 fn collect_inputs(
@@ -190,7 +180,7 @@ fn collect_inputs(
     prior: &[InputStamp],
     until: Instant,
     prepare_tools: Option<&[ToolSearch]>,
-    memo: Option<&SelectionMemo>,
+    mapping: PathMapping<'_>,
 ) -> Result<RunInputs, Unkeyable> {
     let root = request
         .root
@@ -198,14 +188,14 @@ fn collect_inputs(
         .map_err(|_| refusal("the declared project root could not be resolved"))?;
     let (repo, inventory) = inventory::project_inventory(&root)?;
     let (mut paths, stores) = match prepare_tools {
-        Some(_) => explicit::paths(request, &root, until, &repo, &inventory, memo)?,
+        Some(_) => explicit::paths(request, &root, until, &repo, &inventory, mapping)?,
         None => (
             inventory::map_paths(
                 request.compiled,
                 &request.targets,
                 std::iter::empty(),
                 inventory.clone(),
-                None,
+                mapping,
             )?,
             excludes::PrunedInputs::default(),
         ),

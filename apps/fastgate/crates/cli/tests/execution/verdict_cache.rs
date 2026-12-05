@@ -399,23 +399,35 @@ fn why_shows_the_reuse_origin_and_the_changed_key_part() {
 }
 
 #[test]
-fn this_programs_version_file_is_an_input_only_when_named() {
+fn version_is_an_input_only_when_declared_like_other_files() {
     let f = Fixture::new();
     f.write("apps/fastgate/VERSION", "0.1.0");
+    f.write("unowned.txt", "one");
     f.commit_inputs();
     f.prime();
+    let known = f.assert_reused();
     f.write("apps/fastgate/VERSION", "0.1.1");
-    f.assert_reused();
+    f.write("unowned.txt", "two");
+    let unchanged = f.run("one");
+    assert_eq!(
+        unchanged["targets"][0]["cache"]["origin"], known["targets"][0]["reused"]["origin"],
+        "{unchanged}"
+    );
     f.write(
         "fastgate.toml",
-        &CONFIG.replace("reads = [", "reads = [\"apps/fastgate/VERSION\", "),
+        &CONFIG.replace("reads = [", "reads = [\"apps/*/VERSION\", "),
     );
     f.run("one");
     f.assert_reused();
     f.write("apps/fastgate/VERSION", "0.1.2");
     let before = f.count();
-    f.run("one");
+    let changed = f.run("one");
     assert_eq!(f.count(), before + 1);
+    assert_eq!(
+        changed["targets"][0]["cache"]["changed"],
+        serde_json::json!(["declared inputs"]),
+        "{changed}"
+    );
 }
 
 const CONFIG: &str = r#"
