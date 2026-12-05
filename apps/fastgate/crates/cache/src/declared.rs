@@ -12,7 +12,10 @@ pub use excludes::{default_excludes, ignored_hints};
 
 use crate::input::{InputKind, InputStamp, recheck_input};
 use crate::{Unkeyable, inventory};
-use fastgate_exec::{forbidden, probe};
+use fastgate_exec::{
+    executable::{candidates, is_executable},
+    forbidden, probe,
+};
 use fastgate_workspace::select::Compiled;
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -338,43 +341,13 @@ fn resolve(
     name: &str,
     inputs: &mut BTreeSet<(PathBuf, InputKind)>,
 ) -> Option<PathBuf> {
-    let paths = if name.contains('/') || (cfg!(windows) && name.contains('\\')) {
-        vec![cwd.join(name)]
-    } else {
-        std::env::split_paths(search)
-            .map(|dir| cwd.join(dir).join(name))
-            .collect()
-    };
-    for path in paths {
-        #[cfg(windows)]
-        let path = if path.extension().is_none() {
-            path.with_extension(std::env::consts::EXE_EXTENSION)
-        } else {
-            path
-        };
-        if forbidden(&path) {
-            continue;
+    candidates(cwd, search, name).find(|path| {
+        if forbidden(path) {
+            return false;
         }
         inputs.insert((path.clone(), InputKind::Metadata));
-        let exists = fs::metadata(&path).is_ok_and(|meta| native_executable(&path, &meta));
-        if exists {
-            return Some(path);
-        }
-    }
-    None
-}
-
-#[cfg(unix)]
-fn native_executable(_: &Path, meta: &fs::Metadata) -> bool {
-    meta.is_file() && fastgate_store::file::attributes(meta) & 0o111 != 0
-}
-
-#[cfg(windows)]
-fn native_executable(path: &Path, meta: &fs::Metadata) -> bool {
-    meta.is_file()
-        && path
-            .extension()
-            .is_some_and(|ext| ext.eq_ignore_ascii_case(std::env::consts::EXE_EXTENSION))
+        is_executable(path)
+    })
 }
 
 fn executable(inputs: &mut BTreeSet<(PathBuf, InputKind)>, path: PathBuf) -> Result<(), Unkeyable> {

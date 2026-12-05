@@ -43,6 +43,7 @@ pub struct Launcher {
     root: PathBuf,
     wrap: Vec<String>,
     env: BTreeMap<String, String>,
+    isolated_environment: bool,
     log: Arc<Mutex<fastgate_store::logs::TextLog>>,
     log_path: PathBuf,
     file_markers: Option<PathBuf>,
@@ -106,6 +107,7 @@ impl Launcher {
             root: root.to_owned(),
             wrap: wrap.to_vec(),
             env: env.clone(),
+            isolated_environment: false,
             log,
             log_path,
             file_markers: None,
@@ -124,6 +126,11 @@ impl Launcher {
 
     pub fn with_redactor(mut self, redactor: Redactor) -> Self {
         self.redactor = redactor;
+        self
+    }
+
+    pub(crate) fn with_isolated_environment(mut self, isolated: bool) -> Self {
+        self.isolated_environment = isolated;
         self
     }
 
@@ -296,8 +303,19 @@ impl Launcher {
         let mut words = self.wrap.iter().chain(argv);
         let executable = words.next().expect("one executable");
         let args: Vec<_> = words.map(OsString::from).collect();
-        let mut command = supervisor::command(OsStr::new(executable), &args)
-            .map_err(|why| fault(&why.to_string()))?;
+        let command = if self.isolated_environment {
+            let search = self
+                .env
+                .get("PATH")
+                .ok_or_else(|| fault("PATH is not set"))?;
+            supervisor::command_with_path(executable, &args, &self.root, OsStr::new(search))
+        } else {
+            supervisor::command(OsStr::new(executable), &args)
+        };
+        let mut command = command.map_err(|why| fault(&why.to_string()))?;
+        if self.isolated_environment {
+            command.env_clear();
+        }
         command.current_dir(&self.root).envs(self.child_env(extra));
         let deadline = Instant::now()
             .checked_add(cap.unwrap_or(fastgate_workspace::config::DEFAULT_TIMEOUT))

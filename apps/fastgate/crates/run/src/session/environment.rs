@@ -4,20 +4,52 @@ use super::{Request, Share};
 use fastgate_diag::{Diagnostic, codes::run as code};
 use std::{collections::BTreeMap, ffi::OsStr, path::Path};
 
+const INHERITED: &[&str] = &[
+    "CARGO_HOME",
+    "GOROOT",
+    "JAVA_HOME",
+    "LANG",
+    "LC_ALL",
+    "LC_CTYPE",
+    "RUSTUP_HOME",
+    "RUSTUP_TOOLCHAIN",
+    #[cfg(windows)]
+    "SYSTEMROOT",
+];
+
 pub(super) fn run(
     req: &Request<'_>,
     cwd: &Path,
     configured: &BTreeMap<String, String>,
     share: &dyn Share,
 ) -> fastgate_diag::Result<BTreeMap<String, String>> {
-    let mut env: BTreeMap<_, _> = share.lease_env().iter().cloned().collect();
-    env.extend(configured.clone());
+    let mut env = BTreeMap::new();
+    if req.cache {
+        for &name in INHERITED {
+            if let Some(value) = std::env::var_os(name) {
+                let value = value.into_string().map_err(|_| {
+                    Diagnostic::error(&code::CANNOT_START, format!("{name} is not valid UTF-8"))
+                })?;
+                env.insert(name.to_owned(), value);
+            }
+        }
+    }
+    env.extend(share.lease_env().iter().cloned());
+    env.extend(configured.iter().map(|(name, value)| {
+        let name = if req.cache && cfg!(windows) {
+            name.to_ascii_uppercase()
+        } else {
+            name.clone()
+        };
+        (name, value.clone())
+    }));
     if req.cache {
         let search = env
             .get("PATH")
             .map(std::ffi::OsString::from)
             .or_else(|| std::env::var_os("PATH"))
-            .unwrap_or_else(|| "/usr/local/bin:/usr/bin:/bin".into());
+            .or_else(default_path)
+            .ok_or_else(|| Diagnostic::error(&code::CANNOT_START, "PATH is not set"))?;
         env.insert("PATH".into(), public_path(cwd, &search)?);
     }
     env.insert(
@@ -25,6 +57,10 @@ pub(super) fn run(
         req.scratch.staging().to_string_lossy().into_owned(),
     );
     Ok(env)
+}
+
+fn default_path() -> Option<std::ffi::OsString> {
+    cfg!(unix).then(|| "/usr/local/bin:/usr/bin:/bin".into())
 }
 
 fn public_path(cwd: &Path, search: &OsStr) -> fastgate_diag::Result<String> {

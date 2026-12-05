@@ -85,9 +85,8 @@ impl Fixture {
 
     fn command(&self, variant: &str) -> Command {
         let mut command = self.sample.command();
-        command
-            .env("PATH", &self.search)
-            .env("FG_VERDICT_FIXTURE", variant);
+        let locale = if variant == "one" { "C" } else { "C.UTF-8" };
+        command.env("PATH", &self.search).env("LANG", locale);
         command
     }
 
@@ -168,15 +167,6 @@ fn a_changed_root_config_runs_fresh() {
 #[test]
 fn an_optional_input_appearing_runs_fresh() {
     Fixture::new().changed(|f| f.write("optional.in", "now present"));
-}
-
-#[test]
-fn a_changed_allowlisted_environment_value_runs_fresh() {
-    let f = Fixture::new();
-    f.prime();
-    let before = f.count();
-    f.run("two");
-    assert_eq!(f.count(), before + 1);
 }
 
 #[test]
@@ -441,7 +431,7 @@ threads = 1
 cache-inputs = "declared"
 path-independent = true
 reads = ["fixture.in", "optional.in", "node_modules/.package-lock.json", "db-image.lock", "migrations/**", "package-lock.json"]
-env = { VARIANT = '${FG_VERDICT_FIXTURE:-one}' }
+env = { VARIANT = 'fixture' }
 
 [target.library]
 runner = "command"

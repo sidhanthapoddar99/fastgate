@@ -112,6 +112,7 @@ fn one(
     }
     let launcher = match Launcher::new(req.root, &step.wrap, &env, req.dir, &log_name, slice) {
         Ok(l) => l
+            .with_isolated_environment(req.cache)
             .with_redactor(super::run_redactor(req.config, req.filter))
             .with_work_check(share.work_check()),
         Err(d) => return failed(log, d.cause.clone()),

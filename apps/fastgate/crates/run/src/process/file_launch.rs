@@ -126,7 +126,10 @@ impl Launcher {
         #[cfg(target_os = "linux")]
         env.retain(|(key, _)| key != scope::SLICE_ENV);
         #[cfg(target_os = "linux")]
-        if let Some(slice) = std::env::var_os(scope::SLICE_ENV).and_then(|s| s.into_string().ok()) {
+        if !self.isolated_environment
+            && let Some(slice) =
+                std::env::var_os(scope::SLICE_ENV).and_then(|s| s.into_string().ok())
+        {
             env.push((scope::SLICE_ENV.to_owned(), slice));
         }
         if let Some(lease) = self.env.get(fastgate_queue::LEASE_ENV) {
@@ -136,6 +139,7 @@ impl Launcher {
             native_case::run(native_case::Request {
                 argv: &args,
                 environment: &env,
+                isolated_environment: self.isolated_environment,
                 cwd,
                 evidence: folder.path(),
                 cap,

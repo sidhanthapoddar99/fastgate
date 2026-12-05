@@ -49,6 +49,7 @@ pub struct Launcher {
     root: PathBuf,
     wrap: Vec<String>,
     env: BTreeMap<String, String>,
+    isolated_environment: bool,
     log: Arc<Mutex<TextLog>>,
     log_path: PathBuf,
     file_markers: Option<PathBuf>,
@@ -168,6 +169,7 @@ impl Launcher {
             root: root.to_owned(),
             wrap: wrap.to_vec(),
             env: env.clone(),
+            isolated_environment: false,
             log,
             log_path,
             file_markers: None,
@@ -190,6 +192,11 @@ impl Launcher {
 
     pub fn with_redactor(mut self, redactor: Redactor) -> Self {
         self.redactor = redactor;
+        self
+    }
+
+    pub(crate) fn with_isolated_environment(mut self, isolated: bool) -> Self {
+        self.isolated_environment = isolated;
         self
     }
 

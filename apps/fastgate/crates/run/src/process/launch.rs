@@ -27,10 +27,15 @@ impl Launcher {
             .map(|(k, v)| (k.clone(), v.clone()))
             .chain(extra.iter().cloned())
             .collect();
-        if let Some(slice) = lock(&self.slice).as_ref() {
+        if !self.isolated_environment
+            && let Some(slice) = lock(&self.slice).as_ref()
+        {
             env.push((scope::SLICE_ENV.to_owned(), slice.name.clone()));
         }
-        if self.work_check.is_some() && std::env::var_os("FG_TEMP_CONTROL").is_some() {
+        if !self.isolated_environment
+            && self.work_check.is_some()
+            && std::env::var_os("FG_TEMP_CONTROL").is_some()
+        {
             env.retain(|(name, _)| !matches!(name.as_str(), "TMPDIR" | "FG_TEMP_CONTROL"));
         }
         env
@@ -71,7 +76,18 @@ impl Launcher {
             .into_iter()
             .partition(|(name, _)| slice.is_some() || scope::valid_name(name));
         let names: Vec<&str> = carried.iter().map(|(k, _)| k.as_str()).collect();
-        let mut words = scope::start_prefix(slice.as_deref(), &marker, &names).map_err(|why| {
+        let prefix = if self.isolated_environment {
+            if !env.is_empty() {
+                return Err(Box::new(Diagnostic::error(
+                    &code::CANNOT_START,
+                    "the isolated command environment has an invalid variable name",
+                )));
+            }
+            scope::start_isolated_prefix
+        } else {
+            scope::start_prefix
+        };
+        let mut words = prefix(slice.as_deref(), &marker, &names).map_err(|why| {
             if slice.is_some() {
                 crate::guard::unavailable(&why)
             } else {

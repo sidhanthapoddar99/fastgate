@@ -223,6 +223,7 @@ impl<'a, 'r> Group<'a, 'r> {
         let launcher = self
             .log
             .launch(cwd, &self.t.run.wrap, &env, &folder, slice)
+            .with_isolated_environment(self.req.cache)
             .with_redactor(self.redactor.clone())
             .with_work_check(self.t.share.work_check());
         #[cfg(target_os = "linux")]

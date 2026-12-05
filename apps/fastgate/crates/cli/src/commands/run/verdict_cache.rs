@@ -352,36 +352,15 @@ fn action(
 }
 
 fn effective_environment(environment: &BTreeMap<String, String>) -> Vec<(OsString, OsString)> {
-    let mut inherited: BTreeMap<_, _> = std::env::vars_os()
-        .map(|(key, value)| (env_key(key), value))
-        .collect();
-    // The queue replaces this inherited temp directory for each invocation.
-    if inherited
-        .remove(std::ffi::OsStr::new("FG_TEMP_CONTROL"))
-        .is_some()
-    {
-        inherited.remove(std::ffi::OsStr::new("TMPDIR"));
-    }
-    inherited.extend(
-        environment
-            .iter()
-            .map(|(name, value)| (env_key(name.into()), value.into())),
-    );
-    // Path-independent declarations also cover fastgate's private, per-invocation paths and IDs.
-    for name in [
-        "FASTGATE_RUN_DIR",
-        "FASTGATE_JUNIT",
-        fastgate_queue::LEASE_ENV,
-    ] {
-        inherited.remove(std::ffi::OsStr::new(name));
-    }
-    inherited.into_iter().collect()
-}
-
-fn env_key(key: OsString) -> OsString {
-    if cfg!(windows) {
-        key.to_ascii_uppercase()
-    } else {
-        key
-    }
+    // The runner supplies fresh output paths and a lease token even for identical invocations.
+    environment
+        .iter()
+        .filter(|(name, _)| {
+            !matches!(
+                name.as_str(),
+                "FASTGATE_RUN_DIR" | "FASTGATE_JUNIT" | fastgate_queue::LEASE_ENV
+            )
+        })
+        .map(|(name, value)| (name.into(), value.into()))
+        .collect()
 }

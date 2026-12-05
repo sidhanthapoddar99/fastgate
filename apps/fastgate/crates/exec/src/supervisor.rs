@@ -135,6 +135,31 @@ pub fn command(program: &OsStr, args: &[OsString]) -> io::Result<Command> {
     platform::command(program, args)
 }
 
+/// Bind the producer's executable to its explicit search path before the OS can add search roots.
+pub fn command_with_path(
+    program: &str,
+    args: &[OsString],
+    cwd: &std::path::Path,
+    search: &OsStr,
+) -> io::Result<Command> {
+    let path = crate::executable::candidates(cwd, search, program)
+        .find(|path| !crate::forbidden(path) && crate::executable::is_executable(path))
+        .ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::NotFound,
+                "executable absent from workload PATH",
+            )
+        })?;
+    let resolved = path.canonicalize()?;
+    if crate::forbidden(&resolved) {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "executable resolves through a private path",
+        ));
+    }
+    command(path.as_os_str(), args)
+}
+
 /// On Windows the launcher checks exact membership before interpreting its arguments.
 pub fn enter() -> io::Result<()> {
     platform::enter()
