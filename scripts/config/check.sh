@@ -6,6 +6,8 @@ source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)/../common/_lib.sh"; 
 source "$CTL_ROOT/scripts/config/_source-checks.sh"
 source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)/../worktree/_git.sh"
 
+rust_limit=212000
+
 usage() { print_help "check" "Conformance floor — layout, env contract, and source budgets." \
   'check [-h]' \
 "Options
@@ -43,7 +45,7 @@ Rules
             a linter run without its config reports only its defaults, and ruff's default has no complexity rule
   size      a warning, never a failure: each source file in ctl, apps/ or scripts/ over 500 lines
             (generated files and SQL left out), unless AGENTS.md records 'size-cap <path>'
-  budget    warns when Rust source in apps/, tools/ or vendor/ exceeds 432,000 lines
+  budget    fails when Rust source in apps/, tools/ or vendor/ exceeds $rust_limit lines
   pointers  no code, script or compose file names a skill page (references/NN_*.md) or a tracker issue
             (data/tasks/<date>-…), unless AGENTS.md records 'doc-pointer <path>' as an exception
   migrations every file in apps/database/postgres/migrations is named <version>_<description>.sql,
@@ -269,11 +271,10 @@ rust_line_count() {
     xargs -r0 cat -- |
     wc -l
 }
-rust_limit=432000
 if ! rust_lines=$(rust_line_count); then
   could_not_run "could not count Rust lines in apps/, tools/ and vendor/"
 elif (( rust_lines > rust_limit )); then
-  warn "Rust has $rust_lines lines — budget $rust_limit"
+  fail "Rust has $rust_lines lines — budget $rust_limit"
 else
   pass "Rust has $rust_lines lines (budget $rust_limit)"
 fi
