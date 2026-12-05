@@ -38,7 +38,7 @@ These bind every agent on every change.
 
 | Axis | Choice |
 |---|---|
-| Product | one CLI; no general backend service, frontend, desktop or mobile app, data engine or operator plane. The queue admits work across checkouts. Selected units run fresh. |
+| Product | one CLI; no general backend service, frontend, desktop or mobile app, data engine or operator plane. The queue admits work across checkouts. Selected units run fresh by default. |
 | App shape | the `<cli>` surface: a Cargo workspace at `apps/fastgate/`, crates under `apps/fastgate/crates/`, gate target `fastgate` |
 | Development sign-in | none, no user accounts |
 | Schema owner and migration style | none: the program's own SQLite store is owned by `fastgate-store` |
@@ -66,7 +66,7 @@ Keep dependencies acyclic in `apps/fastgate/crates/`. Start child processes in `
 | `diag` | `fastgate-diag` | stable diagnostics, tool findings, unit results and SARIF |
 | `workspace` | `fastgate-workspace` | project and global config, manifest discovery, Git facts, worktrees and selection |
 | `db` | `fastgate-db` | the test PostgreSQL broker. It gives a queue-funded run a copy per test case. Cleanup checks the borrower’s retirement and the database’s ownership marker. |
-| `cache` | `fastgate-cache` | builds declared input inventories and preserves ordinary pass records, input rechecks and sampling. The CLI runs selected checks fresh. Prune applies project retention. |
+| `cache` | `fastgate-cache` | builds declared input inventories and preserves pass records, input rechecks and sampling. With `--cache`, `run` and `gate` can reuse verified passes for whole declared JUnit command targets. Prune applies project retention. |
 | `store` | `fastgate-store` | the home layout, SQLite, atomic writes, case and target timings, and TUI settings |
 | `lint` | `fastgate-lint` | Runs pinned tools on their own file lists, rejects inputs that changed during a check and translates findings. Under a queue lease, `fastgate lint` checks lint and format over Git changes, and `fastgate typecheck` runs selected checkers in full. Python can opt into `ty`. Rust uses rustfmt and Clippy. An exact declared Clippy invocation can serve both rungs. Cargo uses a per-checkout lint cache outside the source tree. |
 | `run` | `fastgate-run` | the runner contract, the Rust, Go and command runners, judging each case against the inventory and its budget, a systemd slice per target, the machine seam a queue fills. Rust uses Cargo's normal output layout unless a positive RAM budget opts eligible runs into one target directory on an existing tmpfs. Go lists top-level cases and uses path-trimmed build artifacts at `cache/<project>/go` in the home unless `GOCACHE` is set. `trimpath = false` opts out, and a trimpath flag in `GOFLAGS` wins. |
