@@ -32,13 +32,14 @@ impl Launcher {
         {
             env.push((scope::SLICE_ENV.to_owned(), slice.name.clone()));
         }
-        if !self.isolated_environment
-            && self.work_check.is_some()
-            && std::env::var_os("FG_TEMP_CONTROL").is_some()
-        {
+        if self.queue_controls_tmpdir() {
             env.retain(|(name, _)| !matches!(name.as_str(), "TMPDIR" | "FG_TEMP_CONTROL"));
         }
         env
+    }
+
+    fn queue_controls_tmpdir(&self) -> bool {
+        self.work_check.is_some() && std::env::var_os("FG_TEMP_CONTROL").is_some()
     }
 
     /// The whole command line, the guard's marker, and the settings to start it with. Under a
@@ -49,6 +50,15 @@ impl Launcher {
         argv: &[String],
         mut env: Vec<(String, String)>,
     ) -> fastgate_diag::Result<ChildArgs> {
+        if self.isolated_environment && self.queue_controls_tmpdir() {
+            let tmpdir = std::env::var("TMPDIR").map_err(|_| {
+                Diagnostic::error(
+                    &code::CANNOT_START,
+                    "the queue's TMPDIR could not be carried",
+                )
+            })?;
+            env.push(("TMPDIR".to_owned(), tmpdir));
+        }
         let n = self.starts.fetch_add(1, Ordering::Relaxed);
         let marker = self
             .file_markers

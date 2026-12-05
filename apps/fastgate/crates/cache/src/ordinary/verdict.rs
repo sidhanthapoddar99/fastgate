@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{collections::BTreeMap, ffi::OsString, fs, io, path::Path};
 
-const FORMAT: &str = "declared-verdict-v2";
+const FORMAT: &str = "declared-verdict-v3";
 
 pub(super) fn engine(_: &Home) -> io::Result<[u8; 32]> {
     Ok(Sha256::digest(FORMAT).into())

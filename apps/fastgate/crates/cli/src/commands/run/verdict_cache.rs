@@ -353,13 +353,13 @@ fn action(
 
 fn effective_environment(environment: &BTreeMap<String, String>) -> Vec<(OsString, OsString)> {
     // The runner supplies fresh output paths and a lease token even for identical invocations.
+    let metered_tmpdir = std::env::var_os("FG_TEMP_CONTROL").is_some();
     environment
         .iter()
-        .filter(|(name, _)| {
-            !matches!(
-                name.as_str(),
-                "FASTGATE_RUN_DIR" | "FASTGATE_JUNIT" | fastgate_queue::LEASE_ENV
-            )
+        .filter(|(name, _)| match name.as_str() {
+            "TMPDIR" | "FG_TEMP_CONTROL" => !metered_tmpdir,
+            "FASTGATE_RUN_DIR" | "FASTGATE_JUNIT" | fastgate_queue::LEASE_ENV => false,
+            _ => true,
         })
         .map(|(name, value)| (name.into(), value.into()))
         .collect()

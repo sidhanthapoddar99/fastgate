@@ -1,6 +1,58 @@
 use super::*;
 
 #[test]
+fn queued_verdicts_keep_the_metered_tmpdir() {
+    let f = Fixture::new();
+    let ram = f.sample.runtime();
+    f.write(
+        "reporter",
+        &REPORTER.replace(
+            "printf '%s\\n' \"$VARIANT\"",
+            "test -d \"$TMPDIR\"\ntest -z \"${FG_TEMP_CONTROL+x}\"\nprintf '%s\\n' \"$TMPDIR\" > \"$git_dir/tmpdir\"\ntouch \"$TMPDIR/work\"\nprintf '%s\\n' \"$VARIANT\"",
+        ),
+    );
+    let invoke = || {
+        passed(
+            f.command("one")
+                .env("FASTGATE_TMPFS_DIR", &ram)
+                .args(["run", "--cache", "--json", "t"])
+                .output()
+                .unwrap(),
+        )
+    };
+    let metered = || {
+        let path = fs::read_to_string(f.root().join(".git/tmpdir")).unwrap();
+        let path = Path::new(path.trim());
+        assert!(path.starts_with(&ram) && path.ends_with("data"), "{path:?}");
+        assert!(!path.exists(), "{path:?} survived lease retirement");
+        path.to_owned()
+    };
+    invoke();
+    let first = metered();
+
+    f.write(
+        "fastgate.toml",
+        &CONFIG.replace(
+            "VARIANT = 'fixture'",
+            "VARIANT = 'fixture', TMPDIR = '/tmp', FG_TEMP_CONTROL = 'override'",
+        ),
+    );
+    let mut origin = invoke()["run_id"].clone();
+    assert_ne!(metered(), first);
+    for _ in 0..5 {
+        let run = invoke();
+        let cache = &run["targets"][0]["cache"];
+        assert_eq!(cache["origin"], origin, "{run}");
+        if cache["state"] == "reused" {
+            return;
+        }
+        metered();
+        origin = run["run_id"].clone();
+    }
+    panic!("the queued target never reused its pass");
+}
+
+#[test]
 fn a_private_search_directory_is_hidden_and_keeps_a_verified_pass() {
     let mut f = Fixture::new();
     f.write(
