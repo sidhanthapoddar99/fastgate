@@ -13,7 +13,7 @@ use std::{
 };
 
 mod fingerprint;
-use fingerprint::{Memo, capture_at};
+use fingerprint::{Memo, Revision, capture_at};
 mod recheck;
 pub use recheck::{
     compare_inputs, inputs_match, refresh_inputs, refresh_inputs_at, verify_inputs_at,
@@ -39,6 +39,8 @@ pub struct InputStamp {
     digest: [u8; 32],
     #[serde(default, skip_serializing_if = "Option::is_none")]
     memo: Option<Memo>,
+    #[serde(skip)]
+    observation: Option<Revision>,
 }
 
 impl InputStamp {
@@ -53,6 +55,10 @@ impl InputStamp {
 
     pub fn same_revision(&self, other: &Self) -> bool {
         self.memo == other.memo
+    }
+
+    pub(crate) fn same_observation(&self, other: &Self) -> bool {
+        self.observation == other.observation
     }
 
     /// Keep checkout paths relative so a pass can be checked in the consuming worktree.
@@ -106,6 +112,7 @@ pub fn declared_live_link(root: &Path, path: PathBuf, resolved: &Path) -> io::Re
         kind: InputKind::Metadata,
         digest: hash.finalize().into(),
         memo: None,
+        observation: None,
     })
 }
 
@@ -137,6 +144,7 @@ pub fn declared_dangling_link(
         kind: InputKind::Metadata,
         digest: hash.finalize().into(),
         memo: None,
+        observation: None,
     })
 }
 
@@ -151,6 +159,7 @@ pub fn directory_input(path: PathBuf, metadata: &Metadata) -> io::Result<InputSt
         kind: InputKind::Metadata,
         digest,
         memo: None,
+        observation: None,
     })
 }
 

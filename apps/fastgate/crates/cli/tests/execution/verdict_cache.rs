@@ -191,6 +191,15 @@ fn changed_database_image_and_migration_inputs_run_fresh() {
 
 #[test]
 fn a_change_during_the_run_cannot_supply_the_next_pass() {
+    amended_during_run(false);
+}
+
+#[test]
+fn changing_and_restoring_bytes_during_a_run_cannot_store_a_pass() {
+    amended_during_run(true);
+}
+
+fn amended_during_run(restore: bool) {
     let f = Fixture::new();
     f.write(".git/hold", "");
     let mut child =
@@ -208,8 +217,45 @@ fn a_change_during_the_run_cannot_supply_the_next_pass() {
         std::thread::sleep(Duration::from_millis(10));
     }
     f.write("fixture.in", "changed during run");
+    if restore {
+        f.write("fixture.in", "stable");
+    }
     f.write(".git/release", "");
     passed(child.wait_with_output().unwrap());
+    f.run("one");
+    assert_eq!(f.count(), 2);
+}
+
+#[test]
+fn retries_and_an_unknown_retry_count_stay_fresh() {
+    for (proof, exit) in [
+        ("", 0),
+        ("<property name=\"fastgate.retries\" value=\"1\"/>", 1),
+    ] {
+        let f = Fixture::new();
+        f.write(
+            "reporter",
+            &REPORTER.replace("<property name=\"fastgate.retries\" value=\"0\"/>", proof),
+        );
+        for _ in 0..2 {
+            let out = f.0.run_env(
+                &["run", "--cache", "--json", "t"],
+                &[LIGHT_JOBS, ("FG_VERDICT_FIXTURE", "one")],
+            );
+            assert_eq!(code(&out), exit, "{}", stdout(&out));
+            let report: Value = serde_json::from_slice(&out.stdout).unwrap();
+            assert!(report["targets"][0].get("reused").is_none(), "{report}");
+        }
+        assert_eq!(f.count(), 2);
+    }
+}
+
+#[test]
+fn missing_retained_junit_evidence_runs_fresh() {
+    let f = Fixture::new();
+    let report = f.run("one");
+    let dir = Path::new(report["run_dir"].as_str().unwrap());
+    fs::remove_file(dir.join("t/report.json")).unwrap();
     f.run("one");
     assert_eq!(f.count(), 2);
 }

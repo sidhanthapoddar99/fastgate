@@ -28,7 +28,7 @@ mod verdict;
 pub use lookup::{BoundLookup, Lookup};
 use lookup::{Refusal, enabled_generation};
 pub use native::{NativeEvidence, NativePass, ResetToken};
-pub use verdict::VerdictKey;
+pub use verdict::{VerdictKey, VerdictPass};
 
 #[cfg(not(target_os = "linux"))]
 fn engine_digest(_: &Home) -> io::Result<[u8; 32]> {
@@ -93,6 +93,8 @@ struct Receipt {
     artifact_checkout: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     coverage: Option<Coverage>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    verdict: Option<VerdictEvidence>,
 }
 
 #[derive(Default)]
@@ -100,6 +102,13 @@ struct PassEvidence {
     artifacts: Vec<InputStamp>,
     counts: Option<PassCounts>,
     coverage: Option<Coverage>,
+    verdict: Option<VerdictEvidence>,
+}
+
+#[derive(Deserialize, Serialize)]
+struct VerdictEvidence {
+    target: String,
+    cases: String,
 }
 
 #[derive(Clone, Copy, Deserialize, Serialize)]
@@ -350,6 +359,7 @@ impl Results {
             artifacts,
             counts,
             coverage,
+            verdict,
         } = evidence;
         let inputs = relative(inputs);
         let artifacts = relative(artifacts);
@@ -380,6 +390,7 @@ impl Results {
                     counts,
                     artifact_checkout,
                     coverage,
+                    verdict,
                 },
             )
         })

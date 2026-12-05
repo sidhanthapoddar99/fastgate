@@ -128,6 +128,7 @@ impl Pending {
             targets: report
                 .targets
                 .iter()
+                .filter(|target| target.reused.is_none())
                 .map(|target| target_row(target, report.stopped.as_ref()))
                 .collect(),
             cases: case_rows(report),
@@ -138,10 +139,14 @@ impl Pending {
     pub fn matches(&self, doc: &serde_json::Value) -> bool {
         doc["run_id"] == self.id
             && doc["targets"].as_array().is_some_and(|targets| {
-                targets.len() == self.targets.len()
-                    && targets.iter().zip(&self.targets).all(|(reported, row)| {
-                        reported["name"] == row.target && reported["status"] == row.status
-                    })
+                targets
+                    .iter()
+                    .filter(|target| !target["reused"]["origin"].is_string())
+                    .map(|reported| (reported["name"].as_str(), reported["status"].as_str()))
+                    .eq(self
+                        .targets
+                        .iter()
+                        .map(|row| (Some(row.target.as_str()), Some(row.status.as_str()))))
             })
     }
 

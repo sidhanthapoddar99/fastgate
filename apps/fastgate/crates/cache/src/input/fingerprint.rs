@@ -12,7 +12,6 @@ const QUIET_WINDOW: Duration = Duration::from_secs(2);
 #[derive(Debug, Eq, PartialEq)]
 pub(super) struct Snapshot {
     pub(super) digest: [u8; 32],
-    #[cfg(test)]
     revision: Option<Revision>,
     memo: Option<Memo>,
 }
@@ -25,7 +24,7 @@ pub(super) struct Memo {
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-struct Revision {
+pub(super) struct Revision {
     dev: u64,
     ino: u64,
     size: u64,
@@ -91,6 +90,7 @@ impl Snapshot {
             kind,
             digest: self.digest,
             memo: self.memo,
+            observation: self.revision,
         }
     }
 
@@ -141,8 +141,7 @@ pub(super) fn capture_at(
         Err(why) if why.kind() == io::ErrorKind::NotFound => {
             return Ok(Snapshot {
                 digest: missing_digest(),
-                #[cfg(test)]
-                revision: None,
+                revision: missing_parent(path)?,
                 memo: None,
             });
         }
@@ -159,10 +158,21 @@ pub(super) fn capture_at(
     };
     Ok(Snapshot {
         digest,
-        #[cfg(test)]
         revision: (!meta.is_dir() || kind == InputKind::DirectoryListing).then_some(revision),
         memo,
     })
+}
+
+fn missing_parent(path: &Path) -> io::Result<Option<Revision>> {
+    for parent in path.ancestors().skip(1) {
+        match fs::symlink_metadata(parent) {
+            Ok(meta) if meta.is_dir() => return Revision::from_path(parent, &meta).map(Some),
+            Ok(_) => return Ok(None),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
+            Err(error) => return Err(error),
+        }
+    }
+    Ok(None)
 }
 
 pub(super) fn missing_digest() -> [u8; 32] {

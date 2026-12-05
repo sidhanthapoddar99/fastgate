@@ -77,6 +77,71 @@ fn sampled_disagreement_disables_the_target_across_recipes() {
 }
 
 #[test]
+fn sampled_verdict_agreement_is_bound_to_its_generation_and_target() {
+    use crate::input::{InputKind, declared_input};
+    let fixture = Fixture::new();
+    let store = Results::open_verdict(&fixture.home, &fixture.project).unwrap();
+    let root = fixture.root.path();
+    let input = root.join("one");
+    fs::write(&input, "evidence").unwrap();
+    let stamp = declared_input(root, input, InputKind::NativeContent).unwrap();
+    let mut selectors = Vec::new();
+    for (target, action) in [("t", "one"), ("t", "two"), ("other", "one")] {
+        let attempt = store.begin(target).unwrap();
+        let key = store.verdict_key(
+            root,
+            target,
+            &[action.into()],
+            &[],
+            &[],
+            &[stamp.clone().relative_to(root)],
+        );
+        store
+            .remember_verdict(
+                root,
+                &attempt,
+                &key,
+                VerdictPass {
+                    origin: "first".into(),
+                    counts: PassCounts {
+                        passed: 1.try_into().unwrap(),
+                        skipped: 0,
+                    },
+                    cases: store.verdict_cases(["case"]),
+                },
+                vec![stamp.clone()],
+                stamp.clone(),
+            )
+            .unwrap();
+        selectors.push(key);
+    }
+    let (attempt, Lookup::Sample(pass)) = store
+        .lookup_verdict(
+            root,
+            "t",
+            &selectors[0],
+            &[stamp.relative_to(root)],
+            SampleRate(10_000),
+        )
+        .into_attempt()
+        .unwrap()
+    else {
+        panic!("a verified pass must be sampled")
+    };
+    assert_eq!(pass.origin, "first");
+    assert!(store.confirm_verdict(&attempt));
+    assert!(
+        store
+            .disable_verdict(&attempt, "the sampled run disagreed")
+            .unwrap()
+    );
+    assert!(!store.confirm_verdict(&attempt));
+    assert!(!store.entry(&selectors[0].selector).exists());
+    assert!(!store.entry(&selectors[1].selector).exists());
+    assert!(store.entry(&selectors[2].selector).exists());
+}
+
+#[test]
 fn sibling_project_namespaces_and_external_path_operands_are_distinct() {
     let fixture = Fixture::new();
     let root = fixture.root.path();
@@ -221,6 +286,7 @@ fn lookup_during_prune_uses_the_whole_open_receipt_or_misses() {
         counts: None,
         artifact_checkout: None,
         coverage: None,
+        verdict: None,
     };
     fs::write(entry, serde_json::to_vec(&receipt).unwrap()).unwrap();
 

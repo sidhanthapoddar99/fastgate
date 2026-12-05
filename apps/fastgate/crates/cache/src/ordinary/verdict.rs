@@ -1,12 +1,16 @@
 //! A portable verdict uses one immutable selector per input state.
 
-use super::{BoundLookup, Lookup, PassCounts, Results, SampleRate, feed, hex, lookup, recipe};
+use super::{
+    Attempt, BoundLookup, Lookup, PassCounts, PassEvidence, Receipt, Results, SampleRate,
+    VerdictEvidence, feed, hex, lookup, recipe,
+};
 use crate::Unkeyable;
 use crate::input::{InputKind, InputStamp};
+use crate::maintenance::{LockMode, record_disable_locked, reset_generation, with_ordinary};
 use fastgate_store::{Home, ProjectId};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use std::{collections::BTreeMap, ffi::OsString, path::Path};
+use std::{collections::BTreeMap, ffi::OsString, fs, io, path::Path};
 
 const FORMAT: &str = "declared-verdict-v1";
 
@@ -14,6 +18,12 @@ const FORMAT: &str = "declared-verdict-v1";
 pub struct VerdictKey {
     pub selector: String,
     pub parts: BTreeMap<String, String>,
+}
+
+pub struct VerdictPass {
+    pub origin: String,
+    pub counts: PassCounts,
+    pub cases: String,
 }
 
 impl Results {
@@ -30,21 +40,87 @@ impl Results {
         key: &VerdictKey,
         inputs: &[InputStamp],
         sample: SampleRate,
-    ) -> BoundLookup<(String, PassCounts)> {
-        let saved = self
-            .receipt(&key.selector)
-            .filter(|row| row.counts.is_some());
+    ) -> BoundLookup<VerdictPass> {
+        let saved = self.receipt(&key.selector).filter(|row| {
+            row.counts.is_some() && row.verdict.as_ref().is_some_and(|v| v.target == target)
+        });
         let candidate = lookup::verified_receipt(saved, root, |prior| {
             crate::input::compare_inputs(&prior, inputs)
         });
         self.bind_lookup(target, candidate, |row| {
-            let evidence = (row.run_id, row.counts.expect("a verdict has counts"));
+            let evidence = VerdictPass {
+                origin: row.run_id,
+                counts: row.counts.expect("a verdict has counts"),
+                cases: row.verdict.expect("a verdict has proof").cases,
+            };
             if sample.for_declared().choose() {
                 Lookup::Sample(evidence)
             } else {
                 Lookup::Hit(evidence)
             }
         })
+    }
+
+    pub fn remember_verdict(
+        &self,
+        root: &Path,
+        attempt: &Attempt,
+        key: &VerdictKey,
+        pass: VerdictPass,
+        inputs: Vec<InputStamp>,
+        report: InputStamp,
+    ) -> Result<(), Unkeyable> {
+        self.write_pass(
+            root,
+            attempt,
+            &key.selector,
+            &pass.origin,
+            inputs,
+            PassEvidence {
+                artifacts: vec![report],
+                counts: Some(pass.counts),
+                verdict: Some(VerdictEvidence {
+                    target: attempt.target.clone(),
+                    cases: pass.cases,
+                }),
+                ..PassEvidence::default()
+            },
+        )
+    }
+
+    pub fn verdict_cases<'a>(&self, cases: impl IntoIterator<Item = &'a str>) -> String {
+        let mut cases: Vec<_> = cases.into_iter().collect();
+        cases.sort_unstable();
+        let mut hash = Sha256::new();
+        for case in cases {
+            feed(&mut hash, b"case", case.as_bytes());
+        }
+        hex(&self.keys.for_result(&hash.finalize().into()))
+    }
+
+    pub fn disable_verdict(&self, attempt: &Attempt, reason: &str) -> Result<bool, Unkeyable> {
+        attempt.check_store(self)?;
+        with_ordinary(&attempt.marker, LockMode::Exclusive, |marker| {
+            if reset_generation(marker)? != attempt.reset {
+                return Ok(false);
+            }
+            record_disable_locked(marker, Some(&attempt.target), reason)?;
+            purge(
+                marker.parent().ok_or(io::ErrorKind::InvalidInput)?,
+                &attempt.target,
+            )?;
+            Ok(true)
+        })
+        .and_then(|result| result)
+        .map_err(super::unavailable)
+    }
+
+    pub fn confirm_verdict(&self, attempt: &Attempt) -> bool {
+        attempt.check_store(self).is_ok()
+            && with_ordinary(&attempt.marker, LockMode::TryShared, |marker| {
+                lookup::enabled_generation(marker).is_ok_and(|reset| reset == attempt.reset)
+            })
+            .unwrap_or(false)
     }
 
     pub fn tree_prior(&self, root: &Path, target: &str, tree: &str) -> Vec<InputStamp> {
@@ -127,6 +203,29 @@ impl Results {
             parts,
         }
     }
+}
+
+fn purge(folder: &Path, target: &str) -> io::Result<()> {
+    for entry in fs::read_dir(folder)? {
+        let entry = entry?;
+        let name = entry.file_name();
+        let Some(hash) = name
+            .to_str()
+            .and_then(|name| name.strip_prefix("pass-"))
+            .and_then(|name| name.strip_suffix(".json"))
+        else {
+            continue;
+        };
+        if hash.len() == 64
+            && hash.bytes().all(|byte| byte.is_ascii_hexdigit())
+            && super::read::<Receipt>(&entry.path())
+                .and_then(|row| row.verdict)
+                .is_some_and(|proof| proof.target == target)
+        {
+            fs::remove_file(entry.path())?;
+        }
+    }
+    Ok(())
 }
 
 fn category(

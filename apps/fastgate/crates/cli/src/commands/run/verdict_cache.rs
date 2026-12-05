@@ -5,8 +5,8 @@ use clap::ArgMatches;
 use fastgate_cache::{
     Unkeyable,
     declared::{self, RunInputs},
-    input::InputStamp,
-    ordinary::{Attempt, Lookup, PassCounts, Results, SampleRate, VerdictKey},
+    input::{InputKind, InputStamp, declared_input},
+    ordinary::{Attempt, Lookup, PassCounts, Results, SampleRate, VerdictKey, VerdictPass},
 };
 use fastgate_run::session::{Report, ReusedPass, TargetReport, VerdictCache};
 use fastgate_workspace::config::{Loaded, RunKind};
@@ -22,6 +22,7 @@ pub(super) struct Run<'a> {
     loaded: &'a Loaded,
     args: &'a ArgMatches,
     run_id: &'a str,
+    dir: &'a fastgate_run::folder::Folder,
     configs: Vec<PathBuf>,
     store: Results,
     tree: Option<String>,
@@ -33,7 +34,7 @@ struct Pending {
     key: VerdictKey,
     before: RunInputs,
     environment: Vec<(OsString, OsString)>,
-    sampled: Option<PassCounts>,
+    sampled: Option<VerdictPass>,
 }
 
 impl<'a> Run<'a> {
@@ -45,6 +46,7 @@ impl<'a> Run<'a> {
             loaded: run.loaded,
             args,
             run_id: run.run_id,
+            dir: run.run_dir,
             configs: run.loaded.consulted_files.keys().cloned().collect(),
             store: Results::open_verdict(run.home, run.project).ok()?,
             tree: fastgate_workspace::git::Repo::open(&run.loaded.root)
@@ -103,27 +105,30 @@ impl<'a> Run<'a> {
         else {
             return;
         };
-        if !self.config_matches() || pending.before.verify_unchanged(&after).is_err() {
+        if !self.config_matches() || pending.before.verify_verdict_unchanged(&after).is_err() {
             return;
         }
-        let counts = pass_counts(target);
+        let pass = self.proved_pass(target);
         if let Some(sampled) = pending.sampled
-            && counts
-                .is_none_or(|now| now.passed != sampled.passed || now.skipped != sampled.skipped)
+            && pass.as_ref().is_none_or(|(now, _)| {
+                now.counts.passed != sampled.counts.passed
+                    || now.counts.skipped != sampled.counts.skipped
+                    || now.cases != sampled.cases
+            })
         {
             let _ = self
                 .store
-                .disable(&pending.attempt, "a sampled run disagreed with its verdict");
+                .disable_verdict(&pending.attempt, "a sampled run disagreed with its verdict");
             return;
         }
-        if let Some(counts) = counts {
-            let saved = self.store.remember_run(
+        if let Some((pass, report)) = pass {
+            let saved = self.store.remember_verdict(
                 &self.loaded.root,
                 &pending.attempt,
-                &pending.key.selector,
-                self.run_id,
+                &pending.key,
+                pass,
                 after.into_stamps(),
-                (Vec::new(), counts),
+                report,
             );
             if saved.is_ok()
                 && let Some(tree) = &self.tree
@@ -132,6 +137,63 @@ impl<'a> Run<'a> {
                     .keep_tree_prior(&self.loaded.root, &target.name, tree, &pending.key);
             }
         }
+    }
+
+    fn proved_pass(&self, target: &TargetReport) -> Option<(VerdictPass, InputStamp)> {
+        let counts = pass_counts(target)?;
+        let folder =
+            fastgate_run::folder::Folder::open_private(&self.dir.path().join(&target.name)).ok()?;
+        let path = folder.path().join("report.json");
+        let stamp =
+            declared_input(&self.loaded.root, path.clone(), InputKind::NativeContent).ok()?;
+        let bytes = folder.read_bounded("report.json", 16 << 20).ok()??;
+        let rows: Vec<ReportRow> = serde_json::from_slice(&bytes).ok()?;
+        if rows
+            .iter()
+            .filter(|row| row.reported == fastgate_run::Reported::Passed)
+            .count()
+            != counts.passed.get()
+            || rows.len().checked_sub(counts.passed.get())? != counts.skipped
+            || rows.iter().any(|row| !row.zero_retry())
+            || stamp != declared_input(&self.loaded.root, path, InputKind::NativeContent).ok()?
+        {
+            return None;
+        }
+        let names: Vec<_> = rows
+            .iter()
+            .map(|row| format!("{:?}:{}", row.reported, row.id.0))
+            .collect();
+        let cases = self.store.verdict_cases(names.iter().map(String::as_str));
+        Some((
+            VerdictPass {
+                origin: self.run_id.into(),
+                counts,
+                cases,
+            },
+            stamp,
+        ))
+    }
+}
+
+#[derive(serde::Deserialize)]
+struct ReportRow {
+    id: fastgate_run::CaseId,
+    reported: fastgate_run::Reported,
+    retries: Option<usize>,
+    #[serde(default)]
+    retry_count_unknown: bool,
+}
+
+impl ReportRow {
+    fn zero_retry(&self) -> bool {
+        use fastgate_run::Reported;
+        !self.id.0.is_empty()
+            && !self.retry_count_unknown
+            && match self.reported {
+                Reported::Passed => self.retries == Some(0),
+                Reported::Skipped => self.retries.unwrap_or(0) == 0,
+                _ => false,
+            }
     }
 }
 
@@ -182,21 +244,21 @@ impl VerdictCache for Run<'_> {
             .into_attempt()
             .ok()?;
         let sampled = match decision {
-            Lookup::Hit((origin, counts)) => {
+            Lookup::Hit(pass) => {
                 let after = self.snapshot(target, &environment, before.stamps()).ok()?;
-                before.verify_unchanged(&after).ok()?;
-                if !self.config_matches() {
+                before.verify_verdict_unchanged(&after).ok()?;
+                if !self.config_matches() || !self.store.confirm_verdict(&attempt) {
                     return None;
                 }
                 return Some((
                     ReusedPass {
-                        origin,
-                        passed: counts.passed.get(),
+                        origin: pass.origin,
+                        passed: pass.counts.passed.get(),
                     },
-                    counts.skipped,
+                    pass.counts.skipped,
                 ));
             }
-            Lookup::Sample((_, counts)) => Some(counts),
+            Lookup::Sample(pass) => Some(pass),
             _ => None,
         };
         self.pending.insert(

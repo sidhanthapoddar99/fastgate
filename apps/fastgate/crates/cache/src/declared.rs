@@ -101,6 +101,21 @@ impl RunInputs {
         }
         Ok(())
     }
+
+    pub fn verify_verdict_unchanged(&self, after: &Self) -> Result<(), Unkeyable> {
+        self.verify_unchanged(after)?;
+        if self
+            .stamps
+            .iter()
+            .zip(&after.stamps)
+            .any(|(left, right)| !left.same_observation(right))
+        {
+            return Err(refusal(
+                "a declared input was replaced or edited during the command",
+            ));
+        }
+        Ok(())
+    }
 }
 
 pub fn collect(
