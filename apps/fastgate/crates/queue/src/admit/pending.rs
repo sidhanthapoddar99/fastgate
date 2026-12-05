@@ -4,15 +4,10 @@ use super::above_bound;
 use super::{Queue, Request, WaitFor, cache_shortfall, cancelled, internal, within, would_wait};
 use crate::lease::Lease;
 use crate::model::{self, Grant, Registration, Ticket, now_ms};
-use crate::schedule::{Reason, Verdict};
+use crate::schedule::Verdict;
 use crate::store::{Admission, TicketFile};
 use fastgate_diag::{Diagnostic, Result, codes::queue as code};
-use std::{
-    cell::Cell,
-    time::{Duration, Instant},
-};
-
-mod reclaim;
+use std::time::{Duration, Instant};
 
 pub(super) struct Pending {
     pub(super) ticket: Ticket,
@@ -21,8 +16,6 @@ pub(super) struct Pending {
     disk_reader: crate::disk::ProbeReader,
     started: Instant,
     last_wait: Option<String>,
-    reclaims: reclaim::Attempts,
-    last_disk_sweep: Cell<Option<Instant>>,
 }
 
 pub(super) enum Step {
@@ -33,26 +26,6 @@ pub(super) enum Step {
 enum Planned {
     Grant(Box<Offer>),
     Wait(Verdict),
-}
-
-/// Each reclaim path gets at most one replan before the caller must wait or refuse.
-#[derive(Default)]
-struct ReclaimPass {
-    replanned_cgroup: bool,
-    tried_ram_cache: bool,
-}
-
-impl Pending {
-    fn cgroup_wait(&mut self, cause: &Reason, pass: &mut ReclaimPass) -> Result<(String, bool)> {
-        let may_reclaim = !pass.replanned_cgroup;
-        if may_reclaim && matches!(cause, Reason::Cgroup { .. }) {
-            self.file.touch()?;
-        }
-        let (why, replan) = self.reclaims.describe(cause, may_reclaim);
-        self.last_wait = Some(why.clone());
-        pass.replanned_cgroup |= replan;
-        Ok((why, replan))
-    }
 }
 
 #[derive(PartialEq, Eq)]
@@ -166,8 +139,6 @@ impl Queue {
             disk_reader,
             started,
             last_wait: None,
-            reclaims: reclaim::Attempts::default(),
-            last_disk_sweep: Cell::new(None),
         })
     }
 
@@ -211,54 +182,16 @@ impl Queue {
     fn probe_waiter(&self, pending: &Pending) -> Result<(crate::disk::ProbeSet, bool)> {
         let outside = self.store.scan()?;
         let returned: Vec<_> = outside.returned_tickets().collect();
-        let observe = || {
-            crate::disk::ProbeSet::for_waiter(
-                &pending.disk_reader,
-                pending.ticket.disk.as_ref(),
-                outside
-                    .tickets
-                    .iter()
-                    .chain(&returned)
-                    .filter_map(|peer| peer.disk.as_ref()),
-            )
-        };
-        let mut disk = observe();
-        if let Some(policy) = pending.ticket.disk.as_ref()
-            && pending
-                .last_disk_sweep
-                .get()
-                .is_none_or(|time| time.elapsed() >= Duration::from_secs(30))
-        {
-            let goals = disk.incremental_goals(policy, self.limits.sweep_all_incremental);
-            if !goals.is_empty() {
-                pending.last_disk_sweep.set(Some(Instant::now()));
-                self.sweep_for_disk(pending, goals);
-                disk = observe();
-            }
-        }
+        let disk = crate::disk::ProbeSet::for_waiter(
+            &pending.disk_reader,
+            pending.ticket.disk.as_ref(),
+            outside
+                .tickets
+                .iter()
+                .chain(&returned)
+                .filter_map(|peer| peer.disk.as_ref()),
+        );
         Ok((disk, !outside.retiring.is_empty()))
-    }
-
-    fn sweep_for_disk(
-        &self,
-        pending: &Pending,
-        goals: std::collections::BTreeMap<u64, crate::builds::sweep::Goal>,
-    ) {
-        let store = self.store.clone();
-        let run = pending.ticket.run.clone();
-        let checkout = pending.ticket.who.worktree.clone();
-        let cap = crate::bounded_io::MonotonicDeadline::after(Duration::from_secs(10))
-            .expect("bounded Cargo sweep window");
-        let result = crate::bounded_io::cache_before(cap, move || {
-            crate::builds::sweep::pressure(&store, &run, &checkout, &goals);
-            Ok(())
-        });
-        if let Err(error) = result {
-            eprintln!(
-                "fastgate: run {}: Cargo incremental sweep: {error}",
-                pending.ticket.run
-            );
-        }
     }
 
     fn commit_offer(
@@ -268,14 +201,14 @@ impl Queue {
         disk: &crate::disk::ProbeSet,
     ) -> Result<Step> {
         let run = pending.ticket.run.clone();
-        let mut reclaims = ReclaimPass::default();
+        let mut tried_ram_cache = false;
         loop {
             let a = waiting_for.admission(&self.store, &run)?;
             let offer = match self.plan_step(&a, pending, waiting_for, disk)? {
                 Planned::Grant(offer) => offer,
                 Planned::Wait(reason) => {
                     if let Some(step) =
-                        self.after_wait(a, pending, waiting_for, reason, &mut reclaims)?
+                        self.after_wait(a, pending, waiting_for, reason, &mut tried_ram_cache)?
                     {
                         return Ok(step);
                     }
@@ -297,7 +230,7 @@ impl Queue {
         pending: &mut Pending,
         waiting_for: WaitFor<'_>,
         reason: Verdict,
-        reclaims: &mut ReclaimPass,
+        tried_ram_cache: &mut bool,
     ) -> Result<Option<Step>> {
         admission
             .release()
@@ -309,20 +242,17 @@ impl Queue {
         else {
             return Err(internal("the waiting plan has no refusal"));
         };
-        pending.last_wait = Some(crate::view::reason_text(cause));
+        let why = crate::view::reason_text(cause);
+        pending.last_wait = Some(why.clone());
         waiting_for.check(&pending.ticket.run)?;
-        let (why, replan) = pending.cgroup_wait(cause, reclaims)?;
-        if replan {
-            return Ok(None);
-        }
         let short = if pending.ticket.allocation_parent().is_none() {
             cache_shortfall(&reason)
         } else {
             0
         };
-        if short > 0 && !reclaims.tried_ram_cache {
+        if short > 0 && !*tried_ram_cache {
             pending.file.touch()?;
-            reclaims.tried_ram_cache = true;
+            *tried_ram_cache = true;
             if crate::builds::idle_for_admission(&self.store, short) {
                 return Ok(None);
             }

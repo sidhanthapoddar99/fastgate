@@ -8,8 +8,8 @@ mod usage;
 
 use claim::Claim;
 pub use read::{FreshTemp, TempDirectories};
+use usage::Root;
 pub use usage::TempUsage;
-use usage::{ChargeSource, Root};
 
 use crate::machine::{self, procs};
 use crate::model::{FORMAT, Registration, TempLimits};
@@ -55,26 +55,15 @@ impl Owner {
     }
 }
 
-pub(super) struct TempBudget {
-    limits: TempLimits,
-    charged_bytes: u64,
-    charge_source: ChargeSource,
-}
+pub(super) struct TempBudget(TempLimits);
 
 impl TempBudget {
     pub(super) fn new(limits: TempLimits, grant: u64, memory_max: Option<u64>) -> Self {
-        let (charged_bytes, charge_source) = memory_max
-            .map_or((grant, ChargeSource::Lease), |max| {
-                (max, ChargeSource::MemoryMax)
-            });
-        Self {
-            limits: TempLimits {
-                tmpdir: limits.tmpdir.min(charged_bytes),
-                scratch: limits.scratch.min(charged_bytes),
-            },
-            charged_bytes,
-            charge_source,
-        }
+        let ceiling = memory_max.unwrap_or(grant);
+        Self(TempLimits {
+            tmpdir: limits.tmpdir.min(ceiling),
+            scratch: limits.scratch.min(ceiling),
+        })
     }
 }
 
@@ -85,7 +74,6 @@ pub(super) struct TempRun {
     _lock: fastgate_store::flock::FileLock,
     claim: Claim,
     usage: TempUsage,
-    budget: TempBudget,
 }
 
 impl TempRun {
@@ -119,7 +107,7 @@ impl TempRun {
         let data = tree::subdir(&directory, OsStr::new(DATA))?;
         let current = claim.bind_data(root, &data)?;
         drop(lock);
-        let usage = TempUsage::new(budget.limits.tmpdir, budget.limits.scratch);
+        let usage = TempUsage::new(budget.0.tmpdir, budget.0.scratch);
         Ok(Self {
             path: root.join(claim.name()),
             root: handle,
@@ -127,7 +115,6 @@ impl TempRun {
             _lock: current,
             claim,
             usage,
-            budget,
         })
     }
 
@@ -139,26 +126,19 @@ impl TempRun {
 
     pub(super) fn sample(&mut self) -> io::Result<Option<String>> {
         let tmpdir = self.sample_tmpdir();
-        let scratch =
-            registered_usage(&self.directory, &self.path, self.usage.scratch_limit_bytes)?;
+        let scratch = registered_usage(&self.directory, self.usage.scratch_limit_bytes)?;
         self.usage.shmem_peak_bytes = self.usage.shmem_peak_bytes.max(self.claim.owner.shmem());
-        let charge = self.budget.charged_bytes;
-        let source = self.budget.charge_source;
-        // The existing reservation covers either root. A charge is not a measured cap breach.
-        let tmp_over = self.usage.record(Root::Tmpdir, tmpdir, charge, source);
-        let scratch_over = self
-            .usage
-            .record(Root::RunnerScratch, scratch, charge, source);
+        let tmp_over = self.usage.record(Root::Tmpdir, tmpdir);
+        let scratch_over = self.usage.record(Root::RunnerScratch, scratch);
         Ok(tmp_over.or(scratch_over))
     }
 
     fn sample_tmpdir(&self) -> tree::Sample {
-        let root = self.path.join(DATA);
         let mut sample = tree::Sample::default();
         match tree::subdir(&self.directory, OsStr::new(DATA)) {
-            Ok(data) => sample.walk(&data, &root, self.usage.tmpdir_limit_bytes),
+            Ok(data) => sample.walk(&data, self.usage.tmpdir_limit_bytes),
             Err(rustix::io::Errno::NOENT) => {}
-            Err(_) => sample.unreadable(&root, &root),
+            Err(_) => sample.incomplete = true,
         }
         sample
     }
@@ -295,30 +275,28 @@ pub(crate) fn register_scratch(registration: &Registration, path: &Path) -> io::
     file.write_all(path.as_os_str().as_encoded_bytes())
 }
 
-fn registered_usage(parent: &OwnedFd, control: &Path, limit: u64) -> io::Result<tree::Sample> {
+fn registered_usage(parent: &OwnedFd, limit: u64) -> io::Result<tree::Sample> {
     let mut sample = tree::Sample::default();
     if std::env::var_os(TMPFS_DIR_ENV).is_some() {
-        let path = control.join(LOGS);
         match tree::subdir(parent, OsStr::new(LOGS)) {
-            Ok(logs) => sample.walk(&logs, &path, limit),
-            Err(_) => sample.unreadable(&path, &path),
+            Ok(logs) => sample.walk(&logs, limit),
+            Err(_) => sample.incomplete = true,
         }
         if sample.bytes > limit {
             return Ok(sample);
         }
     }
-    let registry = control.join(SCRATCH);
     let Ok(scratch) = tree::subdir(parent, OsStr::new(SCRATCH)) else {
-        sample.unreadable(&registry, &registry);
+        sample.incomplete = true;
         return Ok(sample);
     };
     let Ok(records) = Dir::read_from(&scratch) else {
-        sample.unreadable(&registry, &registry);
+        sample.incomplete = true;
         return Ok(sample);
     };
     for record in records {
         let Ok(record) = record else {
-            sample.unreadable(&registry, &registry);
+            sample.incomplete = true;
             break;
         };
         if !matches!(
@@ -331,7 +309,7 @@ fn registered_usage(parent: &OwnedFd, control: &Path, limit: u64) -> io::Result<
         match measure_registered(&mut sample, &scratch, name, limit) {
             Ok(()) => {}
             Err(error) if error.kind() == io::ErrorKind::PermissionDenied => {
-                sample.unreadable(&registry, &registry.join(name));
+                sample.incomplete = true;
             }
             Err(error) => return Err(error),
         }
@@ -360,7 +338,7 @@ fn measure_registered(
         Ok(dir) => dir,
         Err(rustix::io::Errno::NOENT) => return Ok(()),
         Err(_) => {
-            sample.unreadable(path, path);
+            sample.incomplete = true;
             return Ok(());
         }
     };
@@ -368,10 +346,10 @@ fn measure_registered(
         return Ok(());
     }
     match open_small(&dir, OsStr::new(CLAIM)) {
-        Ok(Some(_)) => sample.walk(&dir, path, limit),
+        Ok(Some(_)) => sample.walk(&dir, limit),
         Ok(None) => {}
         Err(error) if error.kind() == io::ErrorKind::PermissionDenied => {
-            sample.unreadable(path, path);
+            sample.incomplete = true;
         }
         Err(error) => return Err(error),
     }

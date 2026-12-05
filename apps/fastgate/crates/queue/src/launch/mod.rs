@@ -258,7 +258,6 @@ impl Lease {
                 interrupt: Some(interrupt),
                 memory_high,
                 write_cap,
-                ..LaunchBinding::default()
             },
         )
     }

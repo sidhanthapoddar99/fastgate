@@ -1,5 +1,5 @@
 //! `fastgate queue`: what runs and what waits on the machine, across every project; why a run
-//! waits; holds, releases and cancels; and `exec`, which runs a command under a lease.
+//! waits. Cancel a run or use `exec` to run a command under a lease.
 
 #[cfg(target_os = "linux")]
 pub(super) mod capture;
@@ -33,20 +33,13 @@ pub const SPEC: Spec = Spec {
     group: Group::Results,
     command,
     run,
-    docs: &[
-        docs::QUEUE,
-        docs::WHY,
-        docs::HOLD,
-        docs::RELEASE,
-        docs::CANCEL,
-        docs::EXEC,
-    ],
+    docs: &[docs::QUEUE, docs::WHY, docs::CANCEL, docs::EXEC],
     env: docs::ENV,
 };
 
 fn command() -> Command {
     Command::new("queue")
-        .about("What runs and waits on this machine, across projects; why; hold, release, cancel")
+        .about("Show what runs or waits on this machine, and cancel runs")
         .long_about(
             "Every fastgate run on the machine, from every project and worktree, takes a lease \
              on threads and memory before it builds or tests, and waits its turn while the \
@@ -63,18 +56,7 @@ fn command() -> Command {
                     "The run to explain [default: every waiting run]",
                 )),
         )
-        .subcommand(steer_command(
-            "hold",
-            "Keep a waiting run, or every run of a project, from starting",
-        ))
-        .subcommand(steer_command(
-            "release",
-            "Let a held run, or a held project's runs, start again",
-        ))
-        .subcommand(steer_command(
-            "cancel",
-            "End a waiting or running run, or every run of a project",
-        ))
+        .subcommand(cancel_command())
         .subcommand(exec::command())
 }
 
@@ -85,9 +67,9 @@ fn run_arg(required: bool, help: &'static str) -> Arg {
         .help(help)
 }
 
-fn steer_command(name: &'static str, about: &'static str) -> Command {
-    Command::new(name)
-        .about(about)
+fn cancel_command() -> Command {
+    Command::new("cancel")
+        .about("End a waiting or running run, or every run of a project")
         .arg(run_arg(false, "The run's ID, as `fastgate queue` lists it"))
         .arg(
             Arg::new("project")
@@ -104,8 +86,6 @@ fn run(ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
     match m.subcommand() {
         None => show::list(),
         Some(("why", sub)) => show::why(sub),
-        Some(("hold", sub)) => steer::hold(sub),
-        Some(("release", sub)) => steer::release(sub),
         Some(("cancel", sub)) => steer::cancel(sub),
         Some(("exec", sub)) => exec::run(ctx, sub),
         Some((other, _)) => Err(Diagnostic::error(

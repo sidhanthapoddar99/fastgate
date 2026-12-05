@@ -179,7 +179,6 @@ impl Gatherer {
             history: parts.history,
             timings: parts.timings,
             machine,
-            pressure: None,
             queue: look.queue,
             share: look.share,
         };

@@ -1,8 +1,6 @@
 //! A caller under a cgroup limit: its run's slice is capped at the run's own grant, and a limit
 //! lowered below a waiting run's ask ends the wait.
 
-mod reclaim;
-
 use super::*;
 use crate::common::{Sample, stderr};
 use std::os::unix::fs::PermissionsExt;

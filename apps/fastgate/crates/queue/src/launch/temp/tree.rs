@@ -6,7 +6,7 @@ use rustix::fs::{self, AtFlags, Dir, FileType, Mode, OFlags, ResolveFlags};
 use rustix::io::{Errno, Result};
 use std::ffi::OsStr;
 use std::os::unix::ffi::OsStrExt;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 const DIRECTORY: OFlags = OFlags::RDONLY
     .union(OFlags::DIRECTORY)
@@ -27,28 +27,18 @@ pub(super) fn subdir(parent: &OwnedFd, name: &OsStr) -> Result<OwnedFd> {
 #[derive(Default)]
 pub(super) struct Sample {
     pub bytes: u64,
-    pub unreadable: Option<(PathBuf, PathBuf)>,
+    pub incomplete: bool,
 }
 
 impl Sample {
-    pub fn unreadable(&mut self, root: &Path, path: &Path) {
-        if self.unreadable.is_none() {
-            self.unreadable = Some((root.to_owned(), path.to_owned()));
-        }
-    }
-
-    pub fn walk(&mut self, directory: &OwnedFd, root: &Path, limit: u64) {
-        self.visit(directory, root, &mut root.to_owned(), limit);
-    }
-
-    fn visit(&mut self, directory: &OwnedFd, root: &Path, path: &mut PathBuf, limit: u64) {
+    pub fn walk(&mut self, directory: &OwnedFd, limit: u64) {
         let Ok(entries) = Dir::read_from(directory) else {
-            self.unreadable(root, path);
+            self.incomplete = true;
             return;
         };
         for item in entries {
             let Ok(item) = item else {
-                self.unreadable(root, path);
+                self.incomplete = true;
                 break;
             };
             let name = item.file_name();
@@ -56,28 +46,19 @@ impl Sample {
                 continue;
             }
             let name = OsStr::from_bytes(name.to_bytes());
-            path.push(name);
-            self.account(directory, name, root, path, limit);
-            path.pop();
+            self.account(directory, name, limit);
             if self.bytes > limit {
                 break;
             }
         }
     }
 
-    fn account(
-        &mut self,
-        directory: &OwnedFd,
-        name: &OsStr,
-        root: &Path,
-        path: &mut PathBuf,
-        limit: u64,
-    ) {
+    fn account(&mut self, directory: &OwnedFd, name: &OsStr, limit: u64) {
         let stat = match fs::statat(directory, name, AtFlags::SYMLINK_NOFOLLOW) {
             Ok(stat) => stat,
             Err(Errno::NOENT) => return,
             Err(_) => {
-                self.unreadable(root, path);
+                self.incomplete = true;
                 return;
             }
         };
@@ -85,9 +66,9 @@ impl Sample {
         self.bytes = self.bytes.saturating_add(blocks.saturating_mul(512));
         if self.bytes <= limit && FileType::from_raw_mode(stat.st_mode) == FileType::Directory {
             match subdir(directory, name) {
-                Ok(sub) => self.visit(&sub, root, path, limit),
+                Ok(sub) => self.walk(&sub, limit),
                 Err(Errno::NOENT | Errno::NOTDIR | Errno::LOOP) => {}
-                Err(_) => self.unreadable(root, path),
+                Err(_) => self.incomplete = true,
             }
         }
     }

@@ -136,11 +136,6 @@ fn open<'q>(
 fn view(s: &Snapshot, running: Vec<Running>, clock: Clock) -> QueueView {
     let b = &s.budget;
     QueueView {
-        incremental_sweep: match &s.incremental_sweep {
-            Ok(Some(receipt)) => Some(Part::Read(receipt.clone())),
-            Ok(None) => None,
-            Err(why) => Some(Part::Unknown { why: why.clone() }),
-        },
         clock,
         containment: match s.containment {
             Containment::Systemd => "systemd",
@@ -160,8 +155,8 @@ fn view(s: &Snapshot, running: Vec<Running>, clock: Clock) -> QueueView {
         },
         running,
         waiting: s.waiting.iter().map(waiting).collect(),
-        held_projects: s.holds.projects.iter().cloned().collect(),
-        held_runs: s.holds.runs.iter().map(ToString::to_string).collect(),
+        held_projects: Vec::new(),
+        held_runs: Vec::new(),
         damaged: s
             .damaged
             .iter()

@@ -16,7 +16,6 @@
             "budget",
             "running",
             "waiting",
-            "holds",
             "damaged"
           ],
           "properties": {
@@ -114,27 +113,6 @@
                 "$ref": "#/$defs/waiting"
               }
             },
-            "holds": {
-              "type": "object",
-              "required": [
-                "runs",
-                "projects"
-              ],
-              "properties": {
-                "runs": {
-                  "type": "array",
-                  "items": {
-                    "type": "string"
-                  }
-                },
-                "projects": {
-                  "type": "array",
-                  "items": {
-                    "type": "string"
-                  }
-                }
-              }
-            },
             "damaged": {
               "type": "array",
               "items": {
@@ -171,9 +149,7 @@
       "properties": {
         "kind": {
           "enum": [
-            "held",
             "pressure",
-            "memory-trend",
             "threads",
             "memory",
             "floor",
@@ -302,7 +278,6 @@
         "memory",
         "waited_ms",
         "place",
-        "held",
         "reason",
         "why",
         "estimate_ms"
@@ -350,19 +325,6 @@
         "place": {
           "type": "integer",
           "minimum": 0
-        },
-        "held": {
-          "oneOf": [
-            {
-              "type": "null"
-            },
-            {
-              "enum": [
-                "run",
-                "project"
-              ]
-            }
-          ]
         },
         "reason": {
           "oneOf": [

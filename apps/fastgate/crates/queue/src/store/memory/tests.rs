@@ -143,32 +143,6 @@ fn an_optional_cache_declines_a_new_startup_block_without_waiting() {
 }
 
 #[test]
-fn a_new_trend_blocks_a_granted_run_at_start_without_electing_it_for_retirement() {
-    use crate::pressure::{Phase, test_signal};
-
-    let dir = tempfile::tempdir().expect("fixture");
-    let (queue, watch) = queue(dir.path());
-    let (_lease, reg, _) = running(&queue, dir.path(), "run");
-    let store = &queue.store;
-    let kib = (8 << 20) + (128 << 10);
-    memory(&watch, kib);
-    let disk = store.disk_observation(&reg).unwrap();
-    store
-        .resources_allow_start(&reg, &watch, &disk, false)
-        .unwrap();
-    test_signal(store, kib << 10, Phase::Holding);
-    let fault = store
-        .resources_allow_start(&reg, &watch, &disk, false)
-        .unwrap_err();
-    assert_eq!(fault.code.id, code::WOULD_WAIT.id);
-    assert_eq!(store.memory_stop(&reg, &watch).unwrap(), None);
-    test_signal(store, kib << 10, Phase::Clear);
-    store
-        .resources_allow_start(&reg, &watch, &disk, false)
-        .unwrap();
-}
-
-#[test]
 fn takes_over_the_same_elected_group_after_its_supervisor_dies() {
     use std::io::{BufRead, BufReader};
     use std::os::unix::process::CommandExt;

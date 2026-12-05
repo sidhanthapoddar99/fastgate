@@ -6,7 +6,6 @@
 use crate::model::{self, Registration, RunId, Ticket};
 use crate::records::encode;
 pub(crate) use crate::records::read;
-pub use crate::records::{Holds, Mark};
 use crate::{schedule::Live, tree::TreeState};
 use fastgate_diag::{Diagnostic, Result, codes::queue as code};
 use fastgate_store::{Area, Home, atomic, file, flock::FileLock, regular};
@@ -76,7 +75,6 @@ pub(crate) struct Scan {
     pub(crate) leases: Vec<Live>,
     pub(crate) tickets: Vec<Ticket>,
     pub(crate) damaged: Vec<Damaged>,
-    pub(crate) holds: Holds,
 }
 
 impl Store {
@@ -323,38 +321,6 @@ impl Store {
         )
     }
 
-    pub(crate) fn holds(&self) -> Result<Holds> {
-        let mut holds = Holds::default();
-        for path in records(&self.dir("holds"))? {
-            match read::<Held>(&path)? {
-                Some(Held::Run(run)) => {
-                    holds.runs.insert(run);
-                }
-                Some(Held::Project(project)) => {
-                    holds.projects.insert(project);
-                }
-                None => {}
-            }
-        }
-        Ok(holds)
-    }
-
-    pub(crate) fn mark(&self, mark: &Mark, value: bool) -> Result<bool> {
-        let (prefix, name, recorded) = match mark {
-            Mark::Run(id) => ("run", id.as_str(), Held::Run(id.clone())),
-            Mark::Project(id) => ("project", id.as_str(), Held::Project(id.clone())),
-        };
-        let path = self
-            .dir("holds")
-            .join(format!("{prefix}-{}.json", key(name)));
-        if value {
-            write(&path, &recorded)?;
-            Ok(true)
-        } else {
-            remove(&path)
-        }
-    }
-
     pub(crate) fn mark_cancel(&self, registration: &Registration) -> Result<()> {
         write(&self.record_path("cancel", &registration.run), registration)
     }
@@ -377,10 +343,7 @@ impl Store {
 
     pub(crate) fn scan(&self, clean: bool) -> Result<Scan> {
         self.check_pinned()?;
-        let mut scan = Scan {
-            holds: self.holds()?,
-            ..Scan::default()
-        };
+        let mut scan = Scan::default();
         for path in records(&self.dir("leases"))? {
             match self.live_at(&path, clean) {
                 Ok(Some(live)) => scan.leases.push(live),
@@ -564,12 +527,6 @@ fn records(dir: &Path) -> Result<Vec<PathBuf>> {
             Err(error) => Some(Err(io(dir, "listed", &error))),
         })
         .collect()
-}
-
-#[derive(Serialize, Deserialize)]
-enum Held {
-    Run(RunId),
-    Project(String),
 }
 
 pub(crate) fn io(path: &Path, verb: &str, error: &io::Error) -> Box<Diagnostic> {

@@ -166,7 +166,6 @@ impl Queue {
         }
         store::remove(&self.store.record_path("retired", &req.run))?;
         store::remove(&self.store.record_path("cancel", &req.run))?;
-        self.store.mark(&store::Mark::Run(req.run.clone()), false)?;
         let mut ticket = req.into_ticket((ident.pid, ident.birth), None, disk, &budget);
         ticket.seq = self.store.next_seq()?;
         store::write(&self.store.ticket_path(&ticket.run), &ticket)?;
@@ -266,10 +265,7 @@ impl Queue {
         let mut blocked = Vec::new();
         let damage = scan.damaged.first();
         for ticket in &scan.tickets {
-            let held = scan.holds.for_ticket(ticket);
-            let cannot_start = if held.is_some() {
-                None
-            } else if let Some(entry) = damage {
+            let cannot_start = if let Some(entry) = damage {
                 Some(Reason::Unprobed {
                     why: format!("queue record {}: {}", entry.run, entry.why),
                 })
@@ -281,7 +277,6 @@ impl Queue {
             } else {
                 waiting.push(Waiter {
                     ticket: ticket.clone(),
-                    held,
                     bounds: Vec::new(),
                 });
             }

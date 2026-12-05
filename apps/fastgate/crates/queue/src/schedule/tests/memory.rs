@@ -11,7 +11,6 @@ fn under(t: Ticket, max: u64, used: u64) -> Waiter {
     ticket.bounds = vec![PathBuf::from(CG)];
     Waiter {
         ticket,
-        held: None,
         bounds: vec![Bound {
             dir: PathBuf::from(CG),
             read: Ok(CgroupMemory {
@@ -149,7 +148,6 @@ fn a_cgroup_that_cannot_be_read_holds_only_its_own_waiter() {
     a.bounds[0].read = Err("permission denied".into());
     let b = Waiter {
         ticket: ticket("b", "q", Class::Edit, (1, 1), 1, 1),
-        held: None,
         bounds: Vec::new(),
     };
     let p = plan_at(&[], &[a, b], 1_000);
@@ -163,7 +161,6 @@ fn a_starved_run_held_back_by_its_own_limits_holds_back_no_one_else() {
     let starve = 600_001;
     let small = || Waiter {
         ticket: ticket("small", "r", Class::Suite, (2, 2), 1, 999),
-        held: None,
         bounds: Vec::new(),
     };
     let own_cgroup = under(ticket("big", "p", Class::Suite, (2, 2), 6, 0), 8, 7);
@@ -174,7 +171,6 @@ fn a_starved_run_held_back_by_its_own_limits_holds_back_no_one_else() {
     capped.cap.threads = Some(4);
     let capped = Waiter {
         ticket: capped,
-        held: None,
         bounds: Vec::new(),
     };
     let p = plan_at(&[], &[capped, small()], starve);

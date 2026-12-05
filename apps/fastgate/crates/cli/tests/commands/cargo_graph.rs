@@ -7,7 +7,7 @@ mod scope;
 #[test]
 fn cargo_graph_widens_a_missed_dependent_and_explains_the_failed_run() {
     let sample = workspace();
-    let (run, exit) = json(&sample, &["run", "--changed", "HEAD"]);
+    let (run, exit) = json(&sample, &["run", "--changed", "HEAD", "--no-fail-fast"]);
     assert_eq!(exit, 1, "{run}");
     assert!(
         run["targets"]

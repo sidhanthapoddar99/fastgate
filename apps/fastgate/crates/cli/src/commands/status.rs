@@ -27,8 +27,8 @@ pub const SPEC: Spec = Spec {
                 does: "What runs, what waits, the machine and fastgate's share, read once",
             },
             Example {
-                run: "fastgate status --machine --disk --pressure --config fastgate.toml --tier fast --budget 1m",
-                does: "Include build folder sizes and memory-pressure samples, and read a named config",
+                run: "fastgate status --machine --disk --config fastgate.toml --tier fast --budget 1m",
+                does: "Include build folder sizes and read a named config",
             },
         ],
         failing: &[Example {
@@ -78,13 +78,6 @@ fn command() -> Command {
                 .action(ArgAction::SetTrue)
                 .help("Also measure each worktree's build folders, which can take seconds [default: not measured]"),
         )
-        .arg(
-            Arg::new("pressure")
-                .long("pressure")
-                .requires("machine")
-                .action(ArgAction::SetTrue)
-                .help("Read the recent memory-pressure samples kept by the queue"),
-        )
         .args(load_args())
 }
 
@@ -101,7 +94,6 @@ fn machine_status(m: &ArgMatches) -> Result<Outcome, Failure> {
     let home = fastgate_store::locate()
         .map(|located| located.path)
         .map_err(|d| d.cause);
-    let pressure = m.get_flag("pressure").then(|| pressure(&home));
     let setup = Setup {
         home,
         folder: folder(&options.find),
@@ -115,26 +107,11 @@ fn machine_status(m: &ArgMatches) -> Result<Outcome, Failure> {
         // One document, read once: the case lists' cost is paid once.
         cases: true,
     };
-    let mut status = Gatherer::new(setup).gather();
-    status.pressure = pressure;
+    let status = Gatherer::new(setup).gather();
     Ok(Outcome::new()
         .text(text(&status))
         .diagnostics(warnings)
         .field("status", &status))
-}
-
-fn pressure(home: &Result<PathBuf, String>) -> Part<fastgate_queue::pressure::Trace> {
-    match home
-        .as_ref()
-        .map_err(Clone::clone)
-        .and_then(|home| fastgate_queue::pressure::read(home).map_err(|error| error.to_string()))
-    {
-        Ok(Some(trace)) => Part::Read(trace),
-        Ok(None) => Part::None {
-            why: "no recorded pressure samples".into(),
-        },
-        Err(why) => Part::Unknown { why },
-    }
 }
 
 /// The folder the config is found from.
@@ -202,50 +179,10 @@ fn text(s: &Status) -> String {
             out.push('\n');
         }
     }
-    if let Some(sweep) = s
-        .queue
-        .read()
-        .and_then(|queue| queue.incremental_sweep.as_ref())
-    {
-        let summary = part(sweep, |r| {
-            format!(
-                "{} estimated reclaimed by run {}",
-                bytes(r.reclaimed_bytes),
-                r.run
-            )
-        });
-        let _ = writeln!(out, "disk sweep  {summary}");
-    }
-    if let Some(trace) = &s.pressure {
-        let summary = part(trace, pressure_summary);
-        let _ = writeln!(out, "pressure  {summary}");
-    }
     for c in &s.capabilities {
         let _ = writeln!(out, "{:<10}{}", "can use", capability(c));
     }
     out
-}
-
-fn pressure_summary(trace: &fastgate_queue::pressure::Trace) -> String {
-    let mut summary = format!("{} samples", trace.samples.len());
-    let Some(freshness) = &trace.freshness else {
-        summary.push_str(", freshness unknown");
-        return summary;
-    };
-    if freshness.stale {
-        summary.push_str(", stale");
-    }
-    if let Some(age) = freshness.newest_sample_age_ms {
-        let _ = write!(summary, ", newest {age} ms ago");
-    }
-    if let Some(error) = &freshness.last_write_error {
-        let _ = write!(
-            summary,
-            ", last write error ({}): {}",
-            error.file, error.cause
-        );
-    }
-    summary
 }
 
 fn machine(m: &fastgate_status::Machine) -> String {

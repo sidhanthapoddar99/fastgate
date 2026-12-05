@@ -62,92 +62,6 @@
       "else": {"required": ["why"], "properties": {"why": {"type": "string"}}}
     },
     "count": {"type": "integer", "minimum": 0},
-    "pressure_trace": {
-      "oneOf": [
-        {
-          "type": "object",
-          "required": ["state", "why"],
-          "properties": {
-            "state": {"enum": ["none", "unknown"]},
-            "why": {"type": "string"}
-          }
-        },
-        {
-          "type": "object",
-          "required": ["state", "samples", "incomplete_tail"],
-          "properties": {
-            "state": {"const": "read"},
-            "samples": {"type": "array", "items": {"$ref": "#/$defs/pressure_sample"}},
-            "incomplete_tail": {"type": "boolean"},
-            "skipped_rows": {"$ref": "#/$defs/count"},
-            "freshness": {
-              "type": "object",
-              "required": ["stale", "newest_sample_age_ms", "recorder_age_ms"],
-              "properties": {
-                "stale": {"type": "boolean"},
-                "newest_sample_age_ms": {"type": ["integer", "null"], "minimum": 0},
-                "recorder_age_ms": {"type": ["integer", "null"], "minimum": 0},
-                "last_write_error": {
-                  "type": "object",
-                  "required": ["file", "tick_ms", "cause"],
-                  "properties": {
-                    "file": {"type": "string"},
-                    "tick_ms": {"$ref": "#/$defs/count"},
-                    "cause": {"type": "string"}
-                  }
-                }
-              }
-            }
-          }
-        }
-      ]
-    },
-    "pressure_sample": {
-      "type": "object",
-      "required": ["boot", "at_ms", "tick_ms", "memory_available", "stall", "trend", "grants", "grants_complete", "outside", "outside_complete"],
-      "properties": {
-        "boot": {"type": "string"},
-        "at_ms": {"$ref": "#/$defs/count"},
-        "tick_ms": {"$ref": "#/$defs/count"},
-        "memory_available": {"type": ["integer", "null"], "minimum": 0},
-        "stall": {
-          "type": ["object", "null"],
-          "required": ["span_ms", "some_usec", "full_usec"],
-          "properties": {
-            "span_ms": {"$ref": "#/$defs/count"},
-            "some_usec": {"$ref": "#/$defs/count"},
-            "full_usec": {"$ref": "#/$defs/count"}
-          }
-        },
-        "trend": {"enum": ["clear", "warning", "holding", "recovering"]},
-        "grants": {
-          "type": "array",
-          "items": {
-            "type": "object",
-            "required": ["run", "registration", "memory_current"],
-            "properties": {
-              "run": {"type": "string"},
-              "registration": {"$ref": "#/$defs/count"},
-              "memory_current": {"type": ["integer", "null"], "minimum": 0}
-            }
-          }
-        },
-        "grants_complete": {"type": "boolean"},
-        "outside": {
-          "type": "array",
-          "items": {
-            "type": "object",
-            "required": ["cgroup", "memory_current"],
-            "properties": {
-              "cgroup": {"type": "string"},
-              "memory_current": {"$ref": "#/$defs/count"}
-            }
-          }
-        },
-        "outside_complete": {"type": "boolean"},
-        "outside_tick_ms": {"$ref": "#/$defs/count"}
-      }
-    },
     "status": {
       "type": "object",
       "required": [
@@ -193,9 +107,6 @@
         },
         "machine": {
           "$ref": "#/$defs/part_machine"
-        },
-        "pressure": {
-          "$ref": "#/$defs/pressure_trace"
         },
         "queue": {
           "$ref": "#/$defs/part_queue"
@@ -709,7 +620,6 @@
             "$ref": "#/$defs/damaged"
           }
         },
-        "incremental_sweep": { "$ref": "#/$defs/incremental_sweep" },
         "memory_start_block": {
           "oneOf": [
             {
@@ -722,23 +632,6 @@
         }
       },
       "description": "The queue as a view shows it. read_at_ms is when it was read, and every_ms how often a live view reads it now: a second for each 6 entries running, waiting and damaged, at least 1 s and at most 5 s, because each entry costs a little at every read."
-    },
-    "incremental_sweep": {
-      "oneOf": [
-        {
-          "type": "object",
-          "required": ["state", "run", "at_ms", "all_incremental", "removed", "reclaimed_bytes"],
-          "properties": {
-            "state": { "const": "read" },
-            "run": { "type": "string" },
-            "at_ms": { "type": "integer", "minimum": 0 },
-            "all_incremental": { "type": "boolean" },
-            "removed": { "type": "integer", "minimum": 1 },
-            "reclaimed_bytes": { "type": "integer", "minimum": 0 }
-          }
-        },
-        { "$ref": "#/$defs/not_read" }
-      ]
     },
     "share_row": {
       "type": "object",
@@ -1781,7 +1674,6 @@
                 "$ref": "#/$defs/damaged"
               }
             },
-            "incremental_sweep": { "$ref": "#/$defs/incremental_sweep" },
             "memory_start_block": {
               "oneOf": [
                 {

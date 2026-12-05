@@ -1144,7 +1144,7 @@ fn assert_checkout_boundary(inner_project: &str) {
 }
 
 #[test]
-fn a_run_gets_a_private_tmpdir_that_is_measured_and_removed() {
+fn a_run_gets_a_private_tmpdir_that_is_removed() {
     let s = super::sample();
     let out = s.run(&[
         "queue", "exec", "--edit", "--memory", "64MiB", "--json", "--", "sh", "-c",
@@ -1153,11 +1153,7 @@ fn a_run_gets_a_private_tmpdir_that_is_measured_and_removed() {
     let text = String::from_utf8_lossy(&out.stdout);
     assert!(out.status.success(), "{text}");
     let result: serde_json::Value = serde_json::from_str(&text).expect("report");
-    assert_eq!(
-        result["exec"]["tmpfs"]["tmpdir_peak_bytes"],
-        2 << 20,
-        "{result}"
-    );
+    assert!(result["exec"].get("tmpfs").is_none(), "{result}");
     let path = std::fs::read_to_string(s.dir.path().join("temp-location")).expect("directory used");
     let path = std::path::Path::new(path.trim());
     assert!(path.starts_with("/tmp"));
@@ -1246,22 +1242,9 @@ fn an_unreadable_tmpdir_subtree_preserves_the_command_verdict() {
     assert!(out.status.success(), "{text}");
     let result: Value = serde_json::from_str(&text).expect("report");
     assert_eq!(result["exec"]["exit_code"], 0, "{result}");
-    let tmpfs = &result["exec"]["tmpfs"];
     let path = std::fs::read_to_string(s.dir.path().join("temp-location")).expect("directory used");
     let root = path.trim();
-    let note = &tmpfs["unmeasured"][0];
-    assert_eq!(note["kind"], "tmpdir", "{result}");
-    assert_eq!(note["root"], root, "{result}");
-    assert_eq!(
-        note["first_unreadable_path"],
-        format!("{root}/private"),
-        "{result}"
-    );
-    let charged = note["charged_bytes"].as_u64().expect("memory charge");
-    assert!(
-        charged >= tmpfs["tmpdir_limit_bytes"].as_u64().expect("cap"),
-        "{result}"
-    );
+    assert!(result["exec"].get("tmpfs").is_none(), "{result}");
     assert!(
         !std::path::Path::new(root).exists(),
         "{root} survived retirement"
@@ -1290,13 +1273,7 @@ fn a_tmpdir_over_its_cap_cannot_pass_even_if_the_command_exits_zero() {
         stdout(&out).contains("TMPDIR memory cap exceeded"),
         "{result}"
     );
-    let tmpfs = &result["exec"]["tmpfs"];
-    let peak = tmpfs["tmpdir_peak_bytes"].as_u64();
-    let limit = tmpfs["tmpdir_limit_bytes"].as_u64();
-    assert!(
-        peak.zip(limit).is_some_and(|(peak, limit)| peak > limit),
-        "{result}"
-    );
+    assert!(result["exec"].get("tmpfs").is_none(), "{result}");
 }
 
 #[test]

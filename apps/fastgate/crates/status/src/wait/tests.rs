@@ -4,7 +4,6 @@ use std::path::PathBuf;
 
 fn view(running: Vec<Running>, waiting: Vec<Waiting>) -> QueueView {
     QueueView {
-        incremental_sweep: None,
         clock: Clock {
             read_at_ms: 0,
             every_ms: 1_000,

@@ -38,13 +38,13 @@ fn wrapper_twice(unreadable: bool) {
 
     let cold_usage = tmpdir_usage(&cold_report, cold);
     assert!(cold_usage["unmeasured"].is_null(), "{cold_report:#}");
-    let warm_usage = tmpdir_usage(&warm_report, warm);
     if unreadable {
-        assert_eq!(
-            warm_usage["unmeasured"][0]["kind"], "tmpdir",
+        assert!(
+            warm_report["rungs"][2]["details"]["tmpfs"].is_null(),
             "{warm_report:#}"
         );
     } else {
+        let warm_usage = tmpdir_usage(&warm_report, warm);
         assert!(warm_usage["unmeasured"].is_null(), "{warm_report:#}");
     }
 }

@@ -109,7 +109,7 @@ pub struct Reserve {
     #[serde(default = "default_disk_floor")]
     #[schemars(regex(pattern = crate::config::build::amount::MEMORY_PATTERN))]
     pub disk_floor: Sourced<String>,
-    /// Clear incremental state in idle Cargo profiles when the disk floor would block admission.
+    /// Legacy Cargo incremental sweep setting, accepted for existing configurations.
     #[serde(default = "default_sweep_all_incremental")]
     pub sweep_all_incremental: Sourced<bool>,
     /// How long a run may wait before nothing new may pass it: whole numbers with units `h`, `m`,

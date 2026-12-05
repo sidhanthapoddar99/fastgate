@@ -1,4 +1,4 @@
-//! Hold, release and cancel, and the list and `why` that show them.
+//! Queue admission status and cancellation.
 
 use super::*;
 use crate::common::{assert_json_exit, code, stderr, stdout};
@@ -33,12 +33,25 @@ fn a_full_budget_makes_the_next_run_wait_and_why_says_so() {
 }
 
 #[test]
-fn a_held_run_waits_after_room_frees_and_starts_once_released() {
+fn cancelling_the_live_holder_frees_budget_for_a_waiter() {
     let s = sample();
     let mut full = fill(&s);
     let mut next = wait_one(&s, "next");
-    settles(&s, 1, 1);
-    assert_eq!(code(&s.run(&["queue", "hold", "next"])), 0);
+    let q = settles(&s, 1, 1);
+    let project = q["waiting"][0]["project"].as_str().expect("project ID");
+    let marker = s
+        .runtime()
+        .join("fastgate/queue/v4/holds")
+        .join(format!("project-{project}.json"));
+    let legacy = r#"{"format":4,"at_ms":0,"by_pid":1}"#;
+    std::fs::write(&marker, legacy).expect("a hold left by an older binary");
+    let (view, out) = s.json(&["status", "--machine"]);
+    assert_eq!(code(&out), 0);
+    assert_eq!(
+        view["status"]["queue"]["held_projects"],
+        serde_json::json!([])
+    );
+    assert_eq!(view["status"]["queue"]["held_runs"], serde_json::json!([]));
     launched(&s, "full");
     let (doc, out) = s.json(&["queue", "cancel", "full"]);
     assert_eq!(code(&out), 0, "{}", stderr(&out));
@@ -50,27 +63,16 @@ fn a_held_run_waits_after_room_frees_and_starts_once_released() {
         Some(3),
         "SIGTERM ends the command; its starter cleans up and exits 3"
     );
-    let q = settles(&s, 0, 1);
-    assert_eq!(q["waiting"][0]["reason"]["kind"], "held", "{q:#}");
-    let (doc, out) = s.json(&["queue", "release", "next"]);
-    assert_eq!(code(&out), 0);
-    assert_eq!(doc["release"]["was_held"], true);
     assert_eq!(next.ends(Duration::from_secs(10)), Some(0));
+    assert_eq!(std::fs::read_to_string(marker).unwrap(), legacy);
 }
 
 #[test]
-fn a_cancelled_waiter_exits_3_and_a_running_run_cannot_be_held() {
+fn a_cancelled_waiter_exits_3() {
     let s = sample();
     let _full = fill(&s);
     let mut next = wait_one(&s, "next");
     settles(&s, 1, 1);
-    let out = s.run(&["queue", "hold", "full"]);
-    assert_eq!(code(&out), 2);
-    assert!(
-        stderr(&out).starts_with("error[FG8009]"),
-        "{}",
-        stderr(&out)
-    );
     assert_eq!(code(&s.run(&["queue", "cancel", "next"])), 0);
     assert_eq!(next.ends(Duration::from_secs(10)), Some(3));
     settles(&s, 1, 0);
@@ -129,7 +131,7 @@ fn listing_the_queue_creates_nothing() {
         "a run makes the queue\n{doc}"
     );
     // A live folder that went missing is an error, never an empty queue, and is not made again.
-    std::fs::remove_dir(queue.join("v4/holds")).expect("an empty folder");
+    std::fs::remove_dir(queue.join("v4/cancel")).expect("an empty folder");
     for args in [
         &["queue", "--json"][..],
         &["queue", "exec", "--edit", "--", "true"],
@@ -137,7 +139,7 @@ fn listing_the_queue_creates_nothing() {
         let out = s.run(args);
         assert_eq!(code(&out), 3, "{args:?}: {}", stderr(&out));
         assert!(
-            !queue.join("v4/holds").exists(),
+            !queue.join("v4/cancel").exists(),
             "{args:?} made the folder again"
         );
     }

@@ -9,7 +9,6 @@
 use crate::frame::spec::Spec;
 
 // Rustfmt follows module declarations without expanding the macros that produce them.
-pub mod builds;
 pub mod cache;
 pub mod check;
 pub mod config;
@@ -59,7 +58,6 @@ pub const ALL: &[&Spec] = &[
     &init::SPEC,
     &config::SPEC,
     &doctor::SPEC,
-    &builds::SPEC,
     &home::SPEC,
     &cache::SPEC,
     &db::SPEC,

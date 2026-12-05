@@ -25,12 +25,10 @@ Interactive work can go ahead of newer eligible requests. Once a request reaches
 
 | Command | Does |
 |---|---|
-| `fastgate queue hold <run>` | keeps a waiting run, or every run of a project, from starting |
-| `fastgate queue release <run>` | lets a held run start again |
 | `fastgate queue cancel <run>` | ends a waiting or running run, or every run of a project |
 | `fastgate queue exec -- <command>` | runs any command under a lease: it waits for its share of the machine, then runs the command in a systemd user scope with swap off |
 
-Hold, release or cancel only the runs you started. Ask the user before you touch another run, because it may belong to another agent's work.
+Cancel only the runs you started. Ask the user before you touch another run, because it may belong to another agent's work.
 
 `fastgate queue exec` is how a project's own heavy steps, such as `cargo clippy`, join the same queue. `--threads <n>` or a range such as `1-4` asks for threads, `--memory <size>` for memory (default 1 GiB per thread), `--edit` asks for interactive priority, and `--no-wait` exits 3 instead of waiting. The lease's width reaches the command in `CARGO_BUILD_JOBS`, `RUST_TEST_THREADS`, `CMAKE_BUILD_PARALLEL_LEVEL` and `CTEST_PARALLEL_LEVEL`.
 
@@ -50,6 +48,6 @@ The machine reserve, the part of the machine fastgate never takes, lives in the 
 
 Without `--machine`, `fastgate status` shows each target's last recorded result in this worktree: passed or failed, when it started, its filter, and how many paths changed since the recorded commit. Use it to see what is already proved on this checkout before you run again. `fastgate last` shows the latest run in full, with its log path.
 
-`fastgate status --machine --disk` also measures each worktree's build folders, and `--pressure` adds the queue's recent memory-pressure samples.
+`fastgate status --machine --disk` also measures each worktree's build folders.
 
 In `fastgate status --machine` and the live Queue page, a waiting row shows the reason, the runs ahead in the current plan, and live grants using the named resource. Its expected duration appears when the queue has a measurement for the workload.

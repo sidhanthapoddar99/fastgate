@@ -236,7 +236,7 @@ impl Queue {
     }
 
     /// Registers `run` under the admission lock: refuses an ID already in the queue, and clears
-    /// marks an earlier run with the ID left, so a retry starts with its own state.
+    /// the previous cancellation mark for the same ID, so a retry starts with its own state.
     fn register(&self, _: &Admission, run: &RunId) -> fastgate_diag::Result<()> {
         if self.store.state(run)?.is_some() {
             return Err(Box::new(Diagnostic::error(
@@ -245,7 +245,7 @@ impl Queue {
             )));
         }
         self.store.require_run_id(run)?;
-        self.store.clear_stale(run)
+        self.store.clear_cancel(run)
     }
 
     /// The ticket for `req`, checked against the whole budget once: an ask that can never fit
@@ -321,7 +321,7 @@ impl Queue {
         self.store.reclaim(a, &scan.dead)?;
         self.store.schedule_retirement(a, &scan.retiring)?;
         // A stalled waiter, and an entry that cannot be read, are still in the queue: their
-        // holds and cancels stay for when they check again.
+        // Their cancels stay for when they check again.
         let mut present: std::collections::BTreeSet<RunId> = scan
             .tickets
             .iter()
@@ -331,7 +331,7 @@ impl Queue {
         present.extend(scan.leases.iter().map(|l| l.lease.run().clone()));
         present.extend(scan.damaged.iter().filter_map(|d| RunId::new(&d.run).ok()));
         present.insert(own.run.clone());
-        self.store.forget_marks(&present)?;
+        self.store.forget_cancels(&present)?;
         let mut tickets: Vec<Ticket> = scan
             .tickets
             .iter()
@@ -346,35 +346,8 @@ impl Queue {
             self.store.observe_pressure(machine.memory_full10)?;
         }
         scan.require_complete()?;
-        let mut plan =
-            plan::plan_for(&self.limits, &machine, &scan, tickets, Some(&own.run), disk)?;
-        self.hold_pressure_starts(&mut plan, &machine, &scan, Some(own));
+        let plan = plan::plan_for(&self.limits, &machine, &scan, tickets, Some(&own.run), disk)?;
         Ok((scan, plan))
-    }
-
-    pub(crate) fn hold_pressure_starts(
-        &self,
-        plan: &mut Plan,
-        machine: &Machine,
-        scan: &Scan,
-        own: Option<&Ticket>,
-    ) -> Option<crate::schedule::Reason> {
-        let budget = self
-            .limits
-            .budget(machine)
-            .ok()?
-            .strictest(scan.leases.iter().filter_map(|l| l.lease.kept.as_ref()));
-        let reason = self.store.pressure_hold(
-            machine.memory_available,
-            budget.floor.max(budget.reserve_memory),
-        )?;
-        plan.wait_for(&reason, |run| {
-            !own.into_iter()
-                .chain(&scan.tickets)
-                .find(|ticket| &ticket.run == run)
-                .is_some_and(|t| t.ask.claims_only())
-        });
-        Some(reason)
     }
 
     /// Grant the ordinary queue entry. Ready jobs use the staged transaction in pending.rs.

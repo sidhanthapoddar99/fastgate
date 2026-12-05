@@ -30,16 +30,16 @@ fn the_retired_cargo_seed_key_has_a_config_diagnostic() {
 }
 
 #[test]
-fn a_waiting_leaf_reports_its_hold_on_stderr_and_in_the_pass_receipt() {
-    let receipt = run_with_project_on_hold(&crate::queue::sample(), &["t"]);
+fn a_waiting_leaf_reports_its_admission_on_stderr_and_in_the_pass_receipt() {
+    let receipt = run_with_full_queue(&crate::queue::sample(), &["t"]);
     let waits = &receipt["admission_waits"][receipt["run_id"].as_str().expect("run ID")];
     assert_eq!(waits["target"], "t", "{receipt}");
-    assert_project_hold(waits);
+    assert_thread_wait(waits);
     assert_eq!(receipt["cases"]["passed"], 1);
 }
 
 #[test]
-fn a_held_graph_reports_its_shared_ticket() {
+fn a_waiting_graph_reports_its_shared_ticket() {
     let sample = crate::queue::sample();
     std::fs::write(
         sample.dir.path().join("fastgate.toml"),
@@ -54,25 +54,20 @@ command = ["true"]
 "#,
     )
     .expect("two runnable targets");
-    let receipt = run_with_project_on_hold(&sample, &["first", "second"]);
+    let receipt = run_with_full_queue(&sample, &["first", "second"]);
     let waits = receipt["admission_waits"].as_object().expect("waits");
     assert_eq!(waits.len(), 1, "{receipt}");
     let wait = &waits[receipt["run_id"].as_str().expect("invocation ID")];
     assert_eq!(wait["target"], "run:targets", "{receipt}");
-    assert_project_hold(wait);
+    assert_thread_wait(wait);
     assert_eq!(receipt["cases"]["passed"], 2);
 }
 
-fn run_with_project_on_hold(sample: &Sample, names: &[&str]) -> Value {
+fn run_with_full_queue(sample: &Sample, names: &[&str]) -> Value {
     use std::process::Stdio;
     use std::time::{Duration, Instant};
 
-    let out = sample.run(&["queue", "exec", "--edit", "--json", "--", "true"]);
-    assert_eq!(code(&out), 0, "{}", stdout(&out));
-    let exec: Value = serde_json::from_slice(&out.stdout).expect("queue exec receipt");
-    let project = exec["exec"]["project"].as_str().expect("the checkout's ID");
-    let hold = sample.run(&["queue", "hold", "--project", project]);
-    assert_eq!(code(&hold), 0, "{}", stdout(&hold));
+    let mut full = crate::queue::fill(sample);
 
     let log = tempfile::NamedTempFile::new_in(sample.dir.path()).expect("progress capture");
     let child = sample
@@ -86,7 +81,7 @@ fn run_with_project_on_hold(sample: &Sample, names: &[&str]) -> Value {
     let end = Instant::now() + Duration::from_secs(15);
     let saw_wait = loop {
         let text = std::fs::read_to_string(log.path()).expect("progress");
-        if held_tickets(&text) == 1 {
+        if waiting_tickets(&text) == 1 {
             break true;
         }
         if Instant::now() >= end {
@@ -94,28 +89,25 @@ fn run_with_project_on_hold(sample: &Sample, names: &[&str]) -> Value {
         }
         std::thread::sleep(Duration::from_millis(10));
     };
-    let released = sample.run(&["queue", "release", "--project", project]);
+    let cancelled = sample.run(&["queue", "cancel", "full"]);
+    assert_eq!(code(&cancelled), 0, "{}", stdout(&cancelled));
+    assert_eq!(full.ends(Duration::from_secs(10)), Some(3));
     let out = child.wait_with_output().expect("the job completed");
-    assert_eq!(code(&released), 0, "{}", stdout(&released));
     assert!(saw_wait, "{}", std::fs::read_to_string(log.path()).unwrap());
     assert_eq!(code(&out), 0, "{}", stdout(&out));
     serde_json::from_slice(&out.stdout).expect("stdout contains one receipt")
 }
 
-fn held_tickets(text: &str) -> usize {
+fn waiting_tickets(text: &str) -> usize {
     text.lines()
-        .filter(|line| line.contains("its project is held"))
         .filter_map(|line| line.strip_prefix("fastgate: run ")?.split_once(" waiting"))
         .map(|(run, _)| run)
         .collect::<std::collections::BTreeSet<_>>()
         .len()
 }
 
-fn assert_project_hold(waits: &Value) {
-    assert_eq!(
-        waits["samples"][0]["reason"],
-        serde_json::json!({"kind":"held","by":"project"})
-    );
+fn assert_thread_wait(waits: &Value) {
+    assert_eq!(waits["samples"][0]["reason"]["kind"], "threads");
 }
 
 /// A project file beside the sample's own, with a passing and a failing command target.

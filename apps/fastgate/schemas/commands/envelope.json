@@ -217,16 +217,12 @@
         "scratch_limit_bytes": {"type": "integer", "minimum": 1},
         "unmeasured": {
           "type": "array",
-          "description": "First unreadable path for each affected temporary-space category. The charge is already covered by the run's memory reservation.",
+          "description": "Temporary-space categories whose historical samples are incomplete.",
           "items": {
             "type": "object",
-            "required": ["kind", "root", "first_unreadable_path", "charged_bytes", "charge_source"],
+            "required": ["kind"],
             "properties": {
-              "kind": {"enum": ["tmpdir", "runner_scratch"]},
-              "root": {"type": "string"},
-              "first_unreadable_path": {"type": "string"},
-              "charged_bytes": {"type": "integer", "minimum": 1},
-              "charge_source": {"enum": ["memory_max", "lease"]}
+              "kind": {"enum": ["tmpdir", "runner_scratch"]}
             }
           }
         }

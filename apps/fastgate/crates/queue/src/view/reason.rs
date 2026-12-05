@@ -1,6 +1,6 @@
 //! Why a run waits, in words: the one line every command and view shows for a reason.
 
-use crate::schedule::{HoldBy, Reason};
+use crate::schedule::Reason;
 
 /// The text of a reason that names a run ahead.
 fn behind_text(r: &Reason) -> String {
@@ -56,20 +56,9 @@ pub fn reason_text(r: &Reason) -> String {
         Reason::ShareThreads { need, free } => {
             format!("it needs {need} threads and its project's share leaves {free}")
         }
-        Reason::Held { by: HoldBy::Run } => {
-            "it is held; `fastgate queue release` lets it start".into()
-        }
-        Reason::Held {
-            by: HoldBy::Project,
-        } => "its project is held; `fastgate queue release --project` lets it start".into(),
         Reason::Pressure { full10 } => format!(
             "memory pressure is {full10:.1}%, and nothing starts at {:.0}% or more",
             crate::schedule::PRESSURE_STOP
-        ),
-        Reason::MemoryTrend { available, reserve } => format!(
-            "new starts held after falling memory and stall pressure near the reserve ({} available, {} reserve)",
-            crate::bytes(*available),
-            crate::bytes(*reserve)
         ),
         Reason::Threads { need, free } => format!("it needs {need} threads and {free} are free"),
         Reason::Slot { name, need, free } => {

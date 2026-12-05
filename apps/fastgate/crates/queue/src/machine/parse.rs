@@ -68,18 +68,6 @@ pub fn pressure_avg10(text: &str, line: &str) -> Option<f64> {
     })
 }
 
-/// The cumulative stall microseconds on one memory PSI line.
-pub(crate) fn pressure_total(text: &str, line: &str) -> Option<u64> {
-    text.lines().find_map(|row| {
-        row.strip_prefix(line)?
-            .strip_prefix(' ')?
-            .split_whitespace()
-            .find_map(|field| field.strip_prefix("total="))?
-            .parse()
-            .ok()
-    })
-}
-
 /// The cgroup v2 path in `/proc/<pid>/cgroup`: the `0::` line.
 pub fn cgroup_path(text: &str) -> Option<&str> {
     text.lines().find_map(|l| l.strip_prefix("0::"))

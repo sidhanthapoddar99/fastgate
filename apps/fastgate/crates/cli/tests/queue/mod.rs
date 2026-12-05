@@ -1,5 +1,5 @@
-//! `fastgate queue`: a run that fills the budget makes the next wait; the list, `why`, hold,
-//! release and cancel steer them; `exec` passes the lease's width down, measures the run, and a
+//! `fastgate queue` lists, explains and cancels runs. A full budget leaves the next run waiting.
+//! `exec` passes the lease's width down, measures the run, and a
 //! run inside another run takes no second share but may claim connections.
 
 mod cgroups;

@@ -9,7 +9,7 @@
 //! v4/launch/<run>.ack    what the run's launcher did: started, failed to start, or cancelled
 //! v4/retired/<run>.json  a lease whose run has ended, kept a week for `tree`
 //! v4/cleanup/<slice>.json  a slice a dead run left, to stop
-//! v4/holds/<name>.json   `run-<run>` or `project-<id>`: a hold `fastgate queue hold` placed
+//! v4/holds/             legacy directory retained for older queue versions
 //! v4/cancel/<run>.json   a run `fastgate queue cancel` named
 //! v4/.identity          the ID used to bind a registration to its queue
 //! v4/cpu.json            the CPU sampler's recent readings
@@ -42,7 +42,6 @@ pub(crate) use open::read_small;
 mod reclaim;
 mod retention;
 
-pub use crate::records::{Holds, Mark};
 pub use cpu::CpuWindow;
 pub use entries::{Damaged, Liveness, STALL_MS, Scan, liveness};
 pub use files::{LeaseFile, TicketFile};

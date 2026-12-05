@@ -16,7 +16,6 @@ pub struct Limits {
     pub reserve_memory: Option<Amount>,
     pub memory_floor: Amount,
     pub disk_floor: Amount,
-    pub sweep_all_incremental: bool,
     pub starve_after: Duration,
 }
 
@@ -35,7 +34,6 @@ impl Limits {
                 .transpose()?,
             memory_floor: parse(&r.memory_floor.value, Unit::Memory, "reserve.memory-floor")?,
             disk_floor: parse(&r.disk_floor.value, Unit::Memory, "reserve.disk-floor")?,
-            sweep_all_incremental: r.sweep_all_incremental.value,
             starve_after: fastgate_workspace::config::build::duration::parse(starve)
                 .map_err(|why| bad("reserve.starve-after", starve, &why))?,
         })

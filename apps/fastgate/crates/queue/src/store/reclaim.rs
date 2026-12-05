@@ -619,7 +619,6 @@ impl Store {
             ("retired", false),
             ("leases", true),
             ("tickets", true),
-            ("holds", true),
             ("cancel", true),
             ("cleanup", true),
         ] {

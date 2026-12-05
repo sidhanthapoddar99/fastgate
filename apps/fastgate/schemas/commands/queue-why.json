@@ -73,7 +73,6 @@
       "properties": {
         "kind": {
           "enum": [
-            "held",
             "pressure",
             "threads",
             "memory",
@@ -203,7 +202,6 @@
         "memory",
         "waited_ms",
         "place",
-        "held",
         "reason",
         "why",
         "estimate_ms"
@@ -251,19 +249,6 @@
         "place": {
           "type": "integer",
           "minimum": 0
-        },
-        "held": {
-          "oneOf": [
-            {
-              "type": "null"
-            },
-            {
-              "enum": [
-                "run",
-                "project"
-              ]
-            }
-          ]
         },
         "reason": {
           "oneOf": [

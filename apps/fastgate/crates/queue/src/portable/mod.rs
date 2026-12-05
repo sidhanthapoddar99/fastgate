@@ -6,7 +6,6 @@ pub mod disk;
 pub mod launch;
 pub mod lease;
 pub mod machine;
-pub mod pressure;
 pub mod scope;
 pub mod steer;
 pub mod store;

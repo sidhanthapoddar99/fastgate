@@ -357,11 +357,9 @@ impl Supervisor<'_> {
             self.trouble(&why);
         }
         if let Some(temp) = self.resources.temp.take() {
-            match temp
-                .finish()
-                .and_then(|usage| usage.line().map_err(Into::into))
-            {
-                Ok(line) => self.note(&line),
+            match temp.finish().map(|usage| usage.line()) {
+                Ok(Some(line)) => self.note(&line),
+                Ok(None) => {}
                 Err(e) => self.trouble(&format!(
                     "private RAM temporary space could not be cleaned: {e}"
                 )),

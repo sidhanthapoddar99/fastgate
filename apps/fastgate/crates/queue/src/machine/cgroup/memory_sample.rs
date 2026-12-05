@@ -8,7 +8,6 @@ use std::io;
 use std::path::Path;
 
 mod cache;
-pub(crate) mod reclaim;
 
 pub(super) fn read(path: &Path) -> io::Result<Option<CgroupMemory>> {
     let dir = match open(path) {

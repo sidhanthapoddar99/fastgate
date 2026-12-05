@@ -78,11 +78,10 @@ pub(crate) fn holding_parent<'a>(ticket: &Ticket, live: &'a [Live]) -> Option<&'
     })
 }
 
-/// A waiting ticket, any hold on it, and the limits of its bounds as read now.
+/// A waiting ticket and its measured cgroup bounds.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Waiter {
     pub ticket: Ticket,
-    pub held: Option<HoldBy>,
     pub bounds: Vec<Bound>,
 }
 
@@ -94,30 +93,13 @@ pub struct Bound {
     pub read: Result<CgroupMemory, String>,
 }
 
-/// What a hold names.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum HoldBy {
-    Run,
-    Project,
-}
-
 /// Why a run waits.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(tag = "kind", rename_all = "kebab-case")]
 pub enum Reason {
-    /// `fastgate queue hold` holds it, or its project.
-    Held {
-        by: HoldBy,
-    },
     /// Memory pressure is at or above [`PRESSURE_STOP`].
     Pressure {
         full10: f64,
-    },
-    /// Recent stall and falling memory near the reserve hold a new start.
-    MemoryTrend {
-        available: u64,
-        reserve: u64,
     },
     Threads {
         need: u32,
@@ -230,14 +212,14 @@ pub enum Verdict {
         threads: u32,
         memory: u64,
     },
-    /// `place` counts from 1 among the runs that are not held; a held run's place is 0.
+    /// `place` counts from 1 among the waiting runs.
     Waits {
         reason: Reason,
         place: usize,
     },
 }
 
-/// The plan: each waiter's verdict, in the order they were considered, held runs last.
+/// Each waiter's verdict in planning order.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Plan {
     pub entries: Vec<(RunId, Verdict)>,
@@ -250,14 +232,10 @@ impl Plan {
 
     /// Makes every run that would start wait for `reason` instead, keeping its place.
     pub fn wait_all(&mut self, reason: &Reason) {
-        self.wait_for(reason, |_| true);
-    }
-
-    pub(crate) fn wait_for(&mut self, reason: &Reason, selected: impl Fn(&RunId) -> bool) {
         let mut place = 0;
-        for (run, v) in &mut self.entries {
+        for (_, v) in &mut self.entries {
             match v {
-                Verdict::Granted { .. } if selected(run) => {
+                Verdict::Granted { .. } => {
                     place += 1;
                     *v = Verdict::Waits {
                         reason: reason.clone(),
@@ -278,8 +256,8 @@ fn nested_claim(ticket: &Ticket) -> bool {
     ticket.parent.is_some()
 }
 
-/// A conflict that would remain after every live grant drains. Held or stalled tickets do not
-/// publish a cap into the runnable plan.
+/// A conflict that would remain after every live grant drains. Stalled tickets are kept
+/// outside the runnable plan.
 #[cfg(target_os = "linux")]
 pub(crate) fn pending_share_conflict(
     ticket: &Ticket,
@@ -288,7 +266,7 @@ pub(crate) fn pending_share_conflict(
     waiters: &[Waiter],
 ) -> Option<Reason> {
     let mut room = Room::new(budget, machine, &[]);
-    for waiter in waiters.iter().filter(|waiter| waiter.held.is_none()) {
+    for waiter in waiters {
         room.note_share(&waiter.ticket);
     }
     room.share_fits(ticket).err()
@@ -315,7 +293,7 @@ pub(crate) fn plan_with_child_rooms(
 ) -> Plan {
     let order = order::order(waiters, now_ms, budget);
     let mut room = Room::new(budget, machine, leases);
-    for waiter in waiters.iter().filter(|w| w.held.is_none()) {
+    for waiter in waiters {
         room.note_share(&waiter.ticket);
     }
     let mut kept: Vec<_> = leases.iter().filter_map(|l| l.lease.kept).collect();
@@ -328,15 +306,10 @@ pub(crate) fn plan_with_child_rooms(
         claims: walk::claims(waiters),
         child_rooms,
     };
-    let (mut entries, mut held) = (Vec::new(), Vec::new());
+    let mut entries = Vec::new();
     let mut place = 0;
     for i in order {
         let w = &waiters[i];
-        if let Some(by) = w.held {
-            let reason = Reason::Held { by };
-            held.push((w.ticket.run.clone(), Verdict::Waits { reason, place: 0 }));
-            continue;
-        }
         place += 1;
         let policy = w.ticket.policy;
         let candidate = policy
@@ -384,7 +357,6 @@ pub(crate) fn plan_with_child_rooms(
         }
         entries.push((w.ticket.run.clone(), verdict));
     }
-    entries.append(&mut held);
     Plan { entries }
 }
 

@@ -1,5 +1,4 @@
-//! The plan as one process reads the queue: the waiters with their holds, and the limits of the
-//! cgroups above each read now.
+//! The queue plan from each reader's view of the waiters and their cgroup limits.
 
 use super::{Bound, Limits, Machine, Plan, RunId, Scan, Ticket, Waiter, now_ms};
 use crate::machine;
@@ -57,7 +56,7 @@ pub(crate) fn budget(
     Ok(own.strictest(leases.iter().filter_map(|l| l.lease.kept.as_ref())))
 }
 
-/// The plan for the queue as `scan` read it, with `tickets` waiting and the holds applied.
+/// The plan for the queue as `scan` read it, with `tickets` waiting.
 pub fn plan(
     limits: &Limits,
     machine: &Machine,
@@ -79,7 +78,7 @@ pub(crate) fn plan_observed(
     plan_for(limits, machine, scan, tickets, None, disk)
 }
 
-/// As above, but the caller must know its own bounds even if its ticket is held.
+/// Check the caller's cgroup bounds before it plans.
 pub(super) fn plan_for(
     limits: &Limits,
     machine: &Machine,
@@ -121,31 +120,23 @@ pub(crate) fn plan_budget(
                 continue;
             }
         };
-        let held = scan.holds.for_ticket(&ticket);
-        if (held.is_none() || own)
-            && let Some(reason) = ticket
-                .disk
-                .as_ref()
-                .and_then(|policy| disk.blockages(std::iter::once(policy)))
+        if let Some(reason) = ticket
+            .disk
+            .as_ref()
+            .and_then(|policy| disk.blockages(std::iter::once(policy)))
         {
             if own && let Some(error) = crate::disk::unusable(&reason) {
                 return Err(error);
             }
-            if held.is_none() {
-                refused.push((run, super::Verdict::Waits { reason, place: 0 }));
-                continue;
-            }
+            refused.push((run, super::Verdict::Waits { reason, place: 0 }));
+            continue;
         }
         let bounds = ticket
             .bounds
             .iter()
             .filter_map(|d| bounds.get(d).cloned().flatten())
             .collect();
-        waiters.push(Waiter {
-            ticket,
-            held,
-            bounds,
-        });
+        waiters.push(Waiter { ticket, bounds });
     }
     reject_crossed_shares(budget, machine, &waiters, caller)?;
     let charged: Vec<_> = scan.charged_leases().cloned().collect();
@@ -167,10 +158,7 @@ fn reject_crossed_shares(
     waiters: &[Waiter],
     caller: Option<&RunId>,
 ) -> fastgate_diag::Result<()> {
-    let Some(own) = waiters
-        .iter()
-        .find(|w| Some(&w.ticket.run) == caller && w.held.is_none())
-    else {
+    let Some(own) = waiters.iter().find(|w| Some(&w.ticket.run) == caller) else {
         return Ok(());
     };
     if let Some(conflict) = schedule::pending_share_conflict(&own.ticket, budget, machine, waiters)
@@ -232,7 +220,6 @@ mod tests {
             reserve_memory: Some(Amount::Count(0)),
             memory_floor: Amount::Count(1),
             disk_floor: Amount::Count(0),
-            sweep_all_incremental: false,
             starve_after: Duration::from_secs(600),
         };
         let mut q = Queue::new(Store::at(&dir.join("queue")).expect("store"), limits);
@@ -571,7 +558,7 @@ mod tests {
     }
 
     #[test]
-    fn a_failed_planning_read_of_the_callers_bound_is_an_error_even_when_held() {
+    fn a_failed_planning_read_of_the_callers_bound_is_an_error() {
         use crate::model::Ticket;
         let dir = tempfile::tempdir().expect("temp");
         let q = queue(dir.path(), 0);
@@ -587,8 +574,7 @@ mod tests {
         ticket.bounds.push(bound);
         assert!(super::above_bound(&ticket).expect("first read").is_none());
         std::fs::remove_file(stat).expect("the second read fails");
-        let mut scan = super::Scan::default();
-        scan.holds.runs.insert(ticket.run.clone());
+        let scan = super::Scan::default();
         let run = ticket.run.clone();
         let diagnostic = super::plan_for(
             &q.limits,

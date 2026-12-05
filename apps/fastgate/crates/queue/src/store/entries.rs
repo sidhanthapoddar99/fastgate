@@ -6,7 +6,7 @@
 //! A lease with a verified slice also keeps its grant until the slice is gone.
 
 use super::open::{Opened, locked, open, read};
-use super::{Holds, Presence, Store, io};
+use super::{Presence, Store, io};
 use crate::model::{FORMAT, Lease, RunId, Ticket, now_ms};
 use crate::schedule::Live;
 use fastgate_diag::{Diagnostic, codes::queue as code};
@@ -75,7 +75,6 @@ pub struct Scan {
     /// Waiting runs that did not.
     pub stalled: Vec<Ticket>,
     pub damaged: Vec<Damaged>,
-    pub holds: Holds,
     pub cancels: BTreeSet<RunId>,
     /// Entries whose holders have exited, to set aside.
     pub dead: Vec<PathBuf>,
@@ -286,41 +285,8 @@ impl Store {
                 scan.tickets.push(ticket);
             }
         }
-        scan.holds = self.holds()?;
         scan.cancels = self.cancels()?;
         Ok(scan)
-    }
-
-    /// Find the current grants' exact slice pins. The recorder reuses them between discoveries.
-    pub(crate) fn pressure_grant_pins(
-        &self,
-    ) -> fastgate_diag::Result<(Vec<crate::pressure::GrantProbe>, bool)> {
-        const MAX_GRANTS: usize = 128;
-        self.check_pinned()?;
-        let mut scan = Scan::default();
-        let leases = self.entries::<Lease>("leases", &mut scan)?;
-        let complete = scan.damaged.is_empty() && leases.len() <= MAX_GRANTS;
-        let mut grants: Vec<_> = leases
-            .into_iter()
-            .filter(|(_, lease, _)| !lease.ticket.ask.claims_only())
-            .take(MAX_GRANTS)
-            .map(|(_, lease, _)| crate::pressure::GrantProbe {
-                registration: lease.ticket.registration(),
-                parent: lease.ticket.earlier_allocation_parent().cloned(),
-                pin: self.pressure_grant_pin(&lease),
-            })
-            .collect();
-        grants.sort_by_key(|grant| grant.registration.seq);
-        self.check_pinned()?;
-        Ok((grants, complete))
-    }
-
-    fn pressure_grant_pin(&self, lease: &Lease) -> Option<rustix::fd::OwnedFd> {
-        let launch = self.registered_launch(&lease.ticket.registration()).ok()?;
-        let dir = launch.slice_dir.as_deref()?;
-        let pin = launch.slice_ownership.pin(dir).ok()?;
-        let same = self.registered_launch(&lease.ticket.registration()).ok()? == launch;
-        same.then_some(pin)
     }
 
     /// The live entries in `dir`, read, with when each was last touched. Dead ones go into

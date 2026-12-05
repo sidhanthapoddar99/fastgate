@@ -112,7 +112,7 @@ Stop and ask the user before:
 
 - installing or upgrading fastgate;
 - setting `FASTGATE_GUARD=off` on a machine that has user systemd, because it removes the memory guard;
-- `fastgate queue hold` or `cancel` on a run you did not start, because the queue holds every project's runs on the machine.
+- `fastgate queue cancel` on a run you did not start, because the queue holds every project's runs on the machine.
 
 ## Hard limits
 

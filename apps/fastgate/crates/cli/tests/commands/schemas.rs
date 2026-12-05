@@ -500,34 +500,14 @@ fn the_status_fixture_the_views_draw_passes_the_status_schema() {
 }
 
 #[test]
-fn status_pressure_reads_and_validates_the_home_trace_without_creating_it() {
+fn status_machine_keeps_live_pressure_without_the_archive_option() {
     let s = Sample::new();
-    let path = s.home.path().join("fastgate/queue/pressure-v1.jsonl");
-    let (doc, out) = s.json(&["status", "--machine", "--pressure"]);
+    let (doc, out) = s.json(&["status", "--machine"]);
     assert_eq!(code(&out), 0);
-    assert_eq!(doc["status"]["pressure"]["state"], "none");
-    assert!(!path.exists());
-
-    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-    let sample = serde_json::json!({
-        "boot":"fixture", "at_ms":250, "tick_ms":250, "memory_available":4096,
-        "stall":{"span_ms":250, "some_usec":6000, "full_usec":5000}, "trend":"holding",
-        "grants":[{"run":"run", "registration":1, "memory_current":null}],
-        "grants_complete":true, "outside":[], "outside_complete":false
-    });
-    let data = format!("{sample}\n");
-    std::fs::write(&path, &data).unwrap();
-    let (doc, out) = s.json(&["status", "--machine", "--pressure"]);
-    assert_eq!(code(&out), 0);
-    assert_eq!(doc["status"]["pressure"]["samples"][0], sample);
-    assert_eq!(doc["status"]["pressure"]["freshness"]["stale"], true);
-    assert!(doc["status"]["pressure"]["freshness"]["newest_sample_age_ms"].is_null());
-    assert_eq!(std::fs::read_to_string(path).unwrap(), data);
-    check(
-        &validator(&bundled("status.json")),
-        &doc,
-        "status with pressure history",
-    );
+    assert!(doc["status"].get("pressure").is_none());
+    let (invalid, out) = s.json(&["status", "--machine", "--pressure"]);
+    assert_eq!(code(&out), 2);
+    assert_eq!(invalid["ok"], false);
 }
 
 #[test]

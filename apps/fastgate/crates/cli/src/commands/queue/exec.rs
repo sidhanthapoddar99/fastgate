@@ -92,7 +92,6 @@ struct Report {
     measured: Option<Measured>,
     #[serde(skip_serializing_if = "Option::is_none")]
     expected_ms: Option<u64>,
-    tmpfs: Option<fastgate_queue::launch::TempUsage>,
     #[serde(skip_serializing_if = "Option::is_none")]
     handoff_wait: Option<fastgate_queue::launch::HandoffWait>,
     /// Processes left in the run's slice after the command exited, which were stopped.
@@ -153,7 +152,6 @@ pub fn run(ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
     let no_wait = m.get_flag("no-wait");
     let (wait, memory_wait) =
         queue.prepare_exec(no_wait, fastgate_workspace::config::DEFAULT_TIMEOUT)?;
-    let _pressure = fastgate_queue::pressure::record(&queue, &home);
     let (target, priority) = (request.target.clone(), request.priority);
     let interrupt = Interrupt::catch().map_err(|error| {
         Diagnostic::error(
@@ -223,7 +221,6 @@ pub fn run(ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
         measured: finished.as_ref().and_then(|f| f.measured),
         expected_ms: lease.record().ticket.expected_ms,
         handoff_wait: finished.as_ref().and_then(|f| f.handoff_wait.clone()),
-        tmpfs: finished.and_then(|f| f.temp),
         output,
     };
     let outcome = outcome(report, &ended, &argv, warnings)?;
@@ -415,10 +412,6 @@ fn outcome(
         duration(r.waited_ms),
         duration(r.wall_ms)
     );
-    if let Some(usage) = &r.tmpfs {
-        text.push_str(&usage.summary());
-        text.push('\n');
-    }
     if let Some(wait) = &r.handoff_wait {
         text.push_str(&format!(
             "handoff retried {} times over {} ms. Last reason: {}\n",
@@ -559,7 +552,6 @@ pub fn run(ctx: &Ctx, args: &ArgMatches) -> Result<Outcome, Failure> {
         measured: finished.measured,
         expected_ms: lease.record().ticket.expected_ms,
         handoff_wait: finished.handoff_wait,
-        tmpfs: finished.temp,
         left: finished.left,
         output,
     };

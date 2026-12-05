@@ -8,7 +8,6 @@ const STARVED: u64 = 600_001;
 fn waiter(t: Ticket) -> Waiter {
     Waiter {
         ticket: t,
-        held: None,
         bounds: Vec::new(),
     }
 }

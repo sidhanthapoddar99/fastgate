@@ -12,17 +12,13 @@ pub struct TempUsage {
     pub shmem_peak_bytes: Option<u64>,
     pub tmpdir_limit_bytes: u64,
     pub scratch_limit_bytes: u64,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     unmeasured: Vec<Unmeasured>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 struct Unmeasured {
     kind: Root,
-    root: String,
-    first_unreadable_path: String,
-    charged_bytes: u64,
-    charge_source: ChargeSource,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -41,22 +37,6 @@ impl Root {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub(super) enum ChargeSource {
-    MemoryMax,
-    Lease,
-}
-
-impl ChargeSource {
-    fn name(self) -> &'static str {
-        match self {
-            Self::MemoryMax => "cgroup MemoryMax",
-            Self::Lease => "memory lease",
-        }
-    }
-}
-
 impl TempUsage {
     #[cfg(target_os = "linux")]
     pub(super) fn new(tmpdir_limit_bytes: u64, scratch_limit_bytes: u64) -> Self {
@@ -71,28 +51,14 @@ impl TempUsage {
     }
 
     #[cfg(target_os = "linux")]
-    pub(super) fn record(
-        &mut self,
-        kind: Root,
-        sample: tree::Sample,
-        charged_bytes: u64,
-        charge_source: ChargeSource,
-    ) -> Option<String> {
+    pub(super) fn record(&mut self, kind: Root, sample: tree::Sample) -> Option<String> {
         let (peak, cap) = match kind {
             Root::Tmpdir => (&mut self.tmpdir_peak_bytes, self.tmpdir_limit_bytes),
             Root::RunnerScratch => (&mut self.scratch_peak_bytes, self.scratch_limit_bytes),
         };
         *peak = (*peak).max(sample.bytes);
-        if let Some((root, path)) = sample.unreadable
-            && !self.unmeasured.iter().any(|note| note.kind == kind)
-        {
-            self.unmeasured.push(Unmeasured {
-                kind,
-                root: root.to_string_lossy().into_owned(),
-                first_unreadable_path: path.to_string_lossy().into_owned(),
-                charged_bytes,
-                charge_source,
-            });
+        if sample.incomplete && !self.unmeasured.iter().any(|note| note.kind == kind) {
+            self.unmeasured.push(Unmeasured { kind });
         }
         (sample.bytes > cap).then(|| {
             format!(
@@ -142,22 +108,22 @@ impl TempUsage {
     }
 
     #[cfg(target_os = "linux")]
-    pub(in crate::launch) fn line(&self) -> serde_json::Result<String> {
+    pub(in crate::launch) fn line(&self) -> Option<String> {
+        // An optional absent sample is understood by older same-generation readers. A partial
+        // sample without the historical trace fields would either misstate usage or break replay.
+        if self.has_unmeasured_root() {
+            return None;
+        }
         let shmem = self
             .shmem_peak_bytes
             .map_or_else(|| "-".to_owned(), |n| n.to_string());
-        let mut line = format!(
+        Some(format!(
             "tmpfs {} {} {shmem} {} {}",
             self.tmpdir_peak_bytes,
             self.scratch_peak_bytes,
             self.tmpdir_limit_bytes,
-            self.scratch_limit_bytes
-        );
-        if !self.unmeasured.is_empty() {
-            line.push(' ');
-            line.push_str(&serde_json::to_string(&self.unmeasured)?);
-        }
-        Ok(line)
+            self.scratch_limit_bytes,
+        ))
     }
 
     pub fn summary(&self) -> String {
@@ -174,15 +140,7 @@ impl TempUsage {
             bytes(self.scratch_limit_bytes),
         );
         for note in &self.unmeasured {
-            let _ = write!(
-                text,
-                "\n{} unmeasured at {:?}: could not read {:?}. Existing {} bounds the charge at {}",
-                note.kind.name(),
-                note.root,
-                note.first_unreadable_path,
-                note.charge_source.name(),
-                bytes(note.charged_bytes),
-            );
+            let _ = write!(text, "\n{} has an incomplete sample", note.kind.name());
         }
         text
     }

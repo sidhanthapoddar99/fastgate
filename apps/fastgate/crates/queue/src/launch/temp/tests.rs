@@ -166,6 +166,9 @@ fn tmpdir_and_registered_scratch_have_separate_caps() {
     let usage = temp.finish().expect("retire");
     assert_eq!(usage.tmpdir_peak_bytes, 3 * MIB);
     assert_eq!(usage.scratch_peak_bytes, MIB);
+    let line = usage.line().expect("complete measurement");
+    let receipt = TempUsage::from_line(line.strip_prefix("tmpfs ").expect("event"));
+    assert_eq!(receipt, Some(usage));
     assert!(
         scratch.exists(),
         "scratch is removed by its own claim owner"
@@ -248,7 +251,7 @@ fn a_valid_claim_does_not_authorize_removing_a_replacement_directory() {
 }
 
 #[test]
-fn an_unmeasured_scratch_root_keeps_its_first_path_and_cgroup_charge() {
+fn an_incomplete_scratch_sample_still_enforces_the_cap() {
     let fixture = fixture();
     let root = fixture.path();
     let slice = root.join("slice");
@@ -293,22 +296,14 @@ fn an_unmeasured_scratch_root_keeps_its_first_path_and_cgroup_charge() {
     );
 
     let usage = temp.finish().expect("retire");
-    let line = usage.line().expect("format receipt");
-    assert_eq!(line.lines().count(), 1);
-    let decoded = TempUsage::from_line(line.strip_prefix("tmpfs ").expect("event"));
-    assert_eq!(decoded.as_ref(), Some(&usage));
+    assert!(usage.has_unmeasured_root());
+    assert_eq!(usage.line(), None);
     let receipt = serde_json::to_value(usage).expect("receipt");
     assert_eq!(receipt["shmem_peak_bytes"], 12345);
     assert_eq!(receipt["scratch_peak_bytes"], MIB);
     assert_eq!(receipt["scratch_limit_bytes"], MIB / 2);
     assert_eq!(
         receipt["unmeasured"],
-        serde_json::json!([{
-            "kind": "runner_scratch",
-            "root": scratch,
-            "first_unreadable_path": blocked,
-            "charged_bytes": 7 * MIB,
-            "charge_source": "memory_max",
-        }])
+        serde_json::json!([{"kind": "runner_scratch"}])
     );
 }

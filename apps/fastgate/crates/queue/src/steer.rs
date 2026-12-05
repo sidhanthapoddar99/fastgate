@@ -1,7 +1,5 @@
-//! Steering the queue: holds, releases and cancels. Each one looks at the run and leaves its mark
-//! in one admission transaction, so a waiter that starts in between is treated as running, never
-//! left a mark it no longer reads. A project's cancel picks its runs and marks them in the same
-//! transaction, so a run that registers meanwhile under a reused ID is never marked for another.
+//! Cancelling a queue run binds the mark to its registration. A project cancel picks and marks
+//! its runs in one admission transaction, guarding against a reused run ID.
 //!
 //! A cancel never signals a process found by scanning for its name. A waiting run reads its cancel
 //! at its next check and leaves. A running run's launcher reads the mark too, and ends the run's
@@ -13,7 +11,7 @@ use crate::admit::Queue;
 use crate::machine::procs;
 use crate::model::{Registration, RunId};
 use crate::scope::Slice;
-use crate::store::{Admission, Liveness, Mark, Presence, RunState, Stage};
+use crate::store::{Admission, Liveness, Presence, RunState, Stage};
 use fastgate_diag::{Diagnostic, codes::queue as code};
 use serde::Serialize;
 
@@ -64,33 +62,6 @@ enum Target {
 }
 
 impl Queue {
-    /// Holds a waiting run, or every run of a project, now and later.
-    pub fn hold(&self, mark: &Mark) -> fastgate_diag::Result<()> {
-        let _a = self.store.admission()?;
-        if let Mark::Run(run) = mark {
-            match self.store.state(run)? {
-                None => return Err(no_such_run(run)),
-                Some(RunState::Running) => {
-                    let why = format!("run {run} already runs");
-                    return Err(Box::new(Diagnostic::error(&code::ALREADY_RUNNING, why)));
-                }
-                Some(RunState::Waiting) => {}
-            }
-        }
-        self.store.hold(mark)
-    }
-
-    /// Removes a hold, and says whether one was there. A run must be in the queue.
-    pub fn release(&self, mark: &Mark) -> fastgate_diag::Result<bool> {
-        let _a = self.store.admission()?;
-        if let Mark::Run(run) = mark
-            && self.store.state(run)?.is_none()
-        {
-            return Err(no_such_run(run));
-        }
-        self.store.release(mark)
-    }
-
     /// Cancels one run that waits or runs. A dead lease that could not be read is set aside.
     pub fn cancel(&self, run: &RunId) -> fastgate_diag::Result<Cancelled> {
         let a = self.store.admission()?;

@@ -4,8 +4,8 @@
 mod locks;
 
 use super::Identity;
+pub(super) use locks::CargoLocks;
 use locks::lock_profiles;
-pub(super) use locks::{CARGO_LOCKS, CargoLocks, lock_opened_owned, lock_owned};
 use rustix::fd::OwnedFd;
 use rustix::fs::{self, AtFlags, Dir, FileType, Mode, OFlags, ResolveFlags, Stat};
 use rustix::io::Errno;
@@ -155,14 +155,6 @@ pub(super) fn identity(stat: &Stat) -> Identity {
 pub(super) fn ensure_owner(stat: &Stat, path: &Path) -> io::Result<()> {
     let uid = rustix::process::geteuid().as_raw();
     let owner = stat.st_uid;
-    #[cfg(test)]
-    let owner = TEST_FOREIGN.with(|node| {
-        if node.get() == Some(identity(stat)) {
-            uid ^ 1
-        } else {
-            owner
-        }
-    });
     if owner != uid {
         return Err(io::Error::new(
             io::ErrorKind::PermissionDenied,
@@ -265,21 +257,6 @@ pub(super) fn unlink(
 #[cfg(test)]
 thread_local! {
     static TEST_MOUNT: std::cell::RefCell<Option<std::path::PathBuf>> = const { std::cell::RefCell::new(None) };
-    static TEST_FOREIGN: std::cell::Cell<Option<Identity>> = const { std::cell::Cell::new(None) };
-}
-
-#[cfg(test)]
-pub(super) fn with_foreign_owner(path: &Path, test: impl FnOnce()) {
-    struct Reset;
-    impl Drop for Reset {
-        fn drop(&mut self) {
-            TEST_FOREIGN.with(|node| node.set(None));
-        }
-    }
-    let id = Identity::of(&path.symlink_metadata().unwrap());
-    TEST_FOREIGN.with(|node| node.set(Some(id)));
-    let _reset = Reset;
-    test();
 }
 
 #[cfg(test)]

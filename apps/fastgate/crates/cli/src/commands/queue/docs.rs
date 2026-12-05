@@ -105,50 +105,6 @@ pub const WHY: Doc = Doc {
     ..Doc::EMPTY
 };
 
-pub const HOLD: Doc = Doc {
-    path: "queue hold",
-    examples: &[
-        Example {
-            run: "fastgate queue hold --project studio",
-            does: "Keep every run of the project studio from starting until it is released",
-        },
-        Example {
-            run: "fastgate queue hold --project studio --json",
-            does: "The same, as one JSON document",
-        },
-    ],
-    failing: &[Example {
-        run: "fastgate queue hold 19c8f0a2b31-3039-0",
-        does: "Exit 2: no run in the queue has this ID",
-    }],
-    related: &["queue", "queue why"],
-    schema: schema!("queue-hold.json"),
-    env: Some(HOME_ONLY),
-    ..Doc::EMPTY
-};
-
-pub const RELEASE: Doc = Doc {
-    path: "queue release",
-    examples: &[
-        Example {
-            run: "fastgate queue release --project studio",
-            does: "Let the project's held runs start again",
-        },
-        Example {
-            run: "fastgate queue release --project studio --json",
-            does: "The same, as one JSON document",
-        },
-    ],
-    failing: &[Example {
-        run: "fastgate queue release 19c8f0a2b31-3039-0",
-        does: "Exit 2: no run in the queue has this ID",
-    }],
-    related: &["queue", "queue why"],
-    schema: schema!("queue-release.json"),
-    env: Some(HOME_ONLY),
-    ..Doc::EMPTY
-};
-
 pub const CANCEL: Doc = Doc {
     path: "queue cancel",
     examples: &[

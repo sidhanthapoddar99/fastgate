@@ -482,10 +482,6 @@ impl Store {
             ),
         };
         crate::launch::start_block(available, reserve, pressure)
-            .or_else(|| {
-                self.pressure_hold(available, reserve)
-                    .map(|reason| crate::view::reason_text(&reason))
-            })
             .map_or(Ok(()), |why| Err(memory_wait(why)))
     }
 

@@ -194,9 +194,7 @@ without an available counter gives exit 3.
 
 ### Cache and run retention
 
-Inspect build disk use with `fastgate status --machine --disk`. Run
-`fastgate builds sweep --worktrees` to preview idle Cargo incremental cleanup.
-Add `--apply` to remove the identified state.
+Inspect build disk use with `fastgate status --machine --disk`.
 
 `fastgate cache status` reports retained ordinary results, history and run
 artifacts. `fastgate cache prune` previews retention and `--apply` performs

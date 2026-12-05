@@ -12,7 +12,6 @@ fn the_command_never_starts_when_json_log_duplication_fails() {
             reserve_memory: Some(Amount::Count(0)),
             memory_floor: Amount::Count(1),
             disk_floor: Amount::Count(0),
-            sweep_all_incremental: false,
             starve_after: std::time::Duration::from_secs(600),
         },
     );

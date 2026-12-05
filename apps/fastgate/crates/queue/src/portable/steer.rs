@@ -1,7 +1,7 @@
 //! Change queue marks under the same lock as admission.
 
 use crate::model::Ticket;
-use crate::store::{self, Mark, Phase, RunState};
+use crate::store::{self, Phase, RunState};
 use crate::{Queue, RunId};
 use fastgate_diag::{Diagnostic, Result, codes::queue as code};
 use serde::Serialize;
@@ -23,30 +23,6 @@ pub struct Cancelled {
 }
 
 impl Queue {
-    pub fn hold(&self, mark: &Mark) -> Result<()> {
-        let _locked = self.store.admission()?;
-        if let Mark::Run(run) = mark {
-            match self.store.state(run)? {
-                Some(RunState::Waiting) => {}
-                Some(RunState::Running) => {
-                    return Err(Diagnostic::error(
-                        &code::ALREADY_RUNNING,
-                        format!("run {run} already runs"),
-                    )
-                    .into());
-                }
-                None => return Err(missing(run)),
-            }
-        }
-        self.store.mark(mark, true)?;
-        Ok(())
-    }
-
-    pub fn release(&self, mark: &Mark) -> Result<bool> {
-        let _locked = self.store.admission()?;
-        self.store.mark(mark, false)
-    }
-
     pub fn cancel(&self, run: &RunId) -> Result<Cancelled> {
         let _locked = self.store.admission()?;
         self.cancel_locked(run)

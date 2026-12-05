@@ -67,9 +67,6 @@ fn text(s: &Snapshot) -> String {
             out.push_str(&waiting_line(w));
         }
     }
-    for p in &s.holds.projects {
-        let _ = writeln!(out, "\nheld: every run of project {p}");
-    }
     out
 }
 

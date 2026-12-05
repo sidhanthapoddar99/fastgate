@@ -37,9 +37,6 @@ pub struct Status {
     /// The folder it was gathered in, which the config part reads.
     pub folder: PathBuf,
     pub machine: Part<Machine>,
-    /// The queue's bounded recorder history, provided when the caller requested it.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub pressure: Option<Part<fastgate_queue::pressure::Trace>>,
     pub queue: Part<QueueView>,
     /// fastgate's own use, from its runs' slices.
     pub share: Part<Share>,

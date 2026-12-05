@@ -58,14 +58,10 @@ pub(super) struct Claim {
     mode: LockMode,
 }
 
-/// Each lock the unheld waiters ask for, with when each asked, its run and its mode.
+/// Each lock the waiters ask for, with when each asked, its run and its mode.
 pub(super) fn claims(waiters: &[Waiter]) -> BTreeMap<String, Vec<Claim>> {
     let mut out: BTreeMap<String, Vec<_>> = BTreeMap::new();
-    for t in waiters
-        .iter()
-        .filter(|w| w.held.is_none())
-        .map(|w| &w.ticket)
-    {
+    for t in waiters.iter().map(|w| &w.ticket) {
         for (name, mode) in &t.ask.locks {
             out.entry(name.clone()).or_default().push(Claim {
                 arrival: lock_arrival(t),

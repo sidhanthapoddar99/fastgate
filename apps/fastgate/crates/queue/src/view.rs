@@ -7,8 +7,8 @@ use crate::machine::Machine;
 #[cfg(target_os = "linux")]
 use crate::machine::procs;
 use crate::model::{Budget, Class, Priority, RunId, Ticket, now_ms};
-use crate::schedule::{HoldBy, Live, Plan, Reason, Verdict};
-use crate::store::{CpuWindow, Damaged, Holds};
+use crate::schedule::{Live, Plan, Reason, Verdict};
+use crate::store::{CpuWindow, Damaged};
 use serde::Serialize;
 use std::path::PathBuf;
 
@@ -24,13 +24,8 @@ pub struct Snapshot {
     pub budget: Budget,
     pub running: Vec<Running>,
     pub waiting: Vec<Waiting>,
-    pub holds: Holds,
     /// Live entries that cannot be read. A damaged lease holds every waiting run.
     pub damaged: Vec<Damaged>,
-    #[serde(skip)]
-    pressure_start_block: Option<Reason>,
-    #[serde(skip)]
-    pub incremental_sweep: Result<Option<crate::builds::sweep::Receipt>, String>,
 }
 
 /// The mode a new run would use on this host.
@@ -138,9 +133,8 @@ pub struct Waiting {
     pub threads_max: u32,
     pub memory: u64,
     pub waited_ms: u64,
-    /// From 1 among the runs not held; 0 for a held run, or one the plan would start now.
+    /// From 1 in the runnable plan. Zero means there is no place in that plan.
     pub place: usize,
-    pub held: Option<HoldBy>,
     /// Why it waits; `None` when the plan would start it at its next check.
     pub reason: Option<Reason>,
     pub why: String,
@@ -164,7 +158,6 @@ impl Snapshot {
             self.budget.floor.max(self.budget.reserve_memory),
             self.machine.memory_full10,
         )
-        .or_else(|| self.pressure_start_block.as_ref().map(reason_text))
     }
 
     /// The machine with no queue in it yet, for a reader that creates nothing.
@@ -181,10 +174,7 @@ impl Snapshot {
             machine,
             running: Vec::new(),
             waiting: Vec::new(),
-            holds: Holds::default(),
             damaged: Vec::new(),
-            pressure_start_block: None,
-            incremental_sweep: Ok(None),
         })
     }
 }
@@ -247,7 +237,6 @@ impl Queue {
         if let Some(d) = scan.damaged.iter().find(|d| d.blocks_plan()) {
             plan.wait_all(&Reason::Damaged { run: d.run.clone() });
         }
-        let pressure_start_block = self.hold_pressure_starts(&mut plan, &machine, &scan, None);
         let now = now_ms();
         let running: Vec<Running> = scan
             .charged_leases()
@@ -273,10 +262,7 @@ impl Queue {
             budget,
             running,
             waiting,
-            holds: scan.holds,
             damaged: scan.damaged,
-            pressure_start_block,
-            incremental_sweep: crate::builds::sweep::Receipt::read(&self.store),
         })
     }
 
@@ -379,10 +365,6 @@ fn waiting_row(t: &Ticket, verdict: &Verdict, now: u64) -> Waiting {
         Verdict::Waits { reason, place } => (*place, Some(reason.clone())),
         Verdict::Granted { .. } => (0, None),
     };
-    let held = match &reason {
-        Some(Reason::Held { by }) => Some(*by),
-        _ => None,
-    };
     Waiting {
         run: t.run.clone(),
         project: t.who.project.clone(),
@@ -395,7 +377,6 @@ fn waiting_row(t: &Ticket, verdict: &Verdict, now: u64) -> Waiting {
         memory: t.ask.memory,
         waited_ms: now.saturating_sub(t.asked_at_ms),
         place,
-        held,
         why: reason
             .as_ref()
             .map_or_else(|| "it starts at its next check".to_owned(), reason_text),
@@ -480,7 +461,6 @@ mod tests {
             memory: 1,
             waited_ms: 0,
             place: 1,
-            held: None,
             why: String::new(),
             reason: Some(reason),
             expected_ms: None,
@@ -558,10 +538,7 @@ impl Queue {
             machine,
             running,
             waiting,
-            holds: scan.holds,
             damaged: scan.damaged,
-            pressure_start_block: None,
-            incremental_sweep: Ok(None),
         })
     }
 

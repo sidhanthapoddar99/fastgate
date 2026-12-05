@@ -101,7 +101,6 @@ fn waiting(ts: Vec<Ticket>) -> Vec<Waiter> {
     ts.into_iter()
         .map(|ticket| Waiter {
             ticket,
-            held: None,
             bounds: Vec::new(),
         })
         .collect()
@@ -251,18 +250,6 @@ fn slots_count_and_a_writer_is_not_passed_by_readers() {
             free: 40
         }
     );
-}
-
-#[test]
-fn a_held_run_waits_without_a_place_and_blocks_nothing() {
-    let mut ws = waiting(vec![suite("h", "p", 0), suite("a", "q", 5)]);
-    ws[0].held = Some(HoldBy::Project);
-    let m = machine();
-    let p = plan(&budget(&m), &m, &[], &ws, 1_000);
-    assert_eq!(names(&p), vec!["a", "h"]);
-    assert_eq!(granted(&p), vec![("a".into(), 8)]);
-    let held = p.verdict(&RunId::new("h").expect("id"));
-    assert!(matches!(held, Some(Verdict::Waits { place: 0, .. })));
 }
 
 #[test]

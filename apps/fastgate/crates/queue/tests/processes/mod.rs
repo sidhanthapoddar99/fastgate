@@ -12,7 +12,7 @@ mod nested;
 mod supervise;
 
 use fastgate_diag::codes::queue as code;
-use fastgate_queue::{Class, Mark, RunId, TreeState, Wait};
+use fastgate_queue::{Class, RunId, TreeState, Wait};
 use helper::{Mode, appears, await_file, kill9, queue, request, spawn, spawn_env};
 use std::sync::Mutex;
 use std::time::Duration;
@@ -207,33 +207,6 @@ fn a_cancelled_waiter_leaves_with_exit_3() {
     assert_eq!(waiter.code(), Some(3));
     assert!(!q.store.root().join("tickets/w.json").exists());
     kill9(&mut holder);
-}
-
-#[test]
-fn a_held_waiter_starts_only_once_released() {
-    let _one = serial();
-    let dir = tempfile::tempdir().expect("temp");
-    let root = dir.path();
-    let q = queue(root);
-    let mut holder = spawn(root, Mode::Hold, "h", "p", Class::Suite, 6);
-    await_file(root, "started-h");
-    let mut waiter = spawn(root, Mode::Wait, "w", "q", Class::Suite, 6);
-    while !q.store.root().join("tickets/w.json").exists() {
-        std::thread::sleep(Duration::from_millis(10));
-    }
-    q.store.hold(&Mark::Project("q".into())).expect("hold");
-    kill9(&mut holder);
-    assert!(
-        !appears(root, "started-w", Duration::from_millis(500)),
-        "held"
-    );
-    assert!(
-        q.store
-            .release(&Mark::Project("q".into()))
-            .expect("release")
-    );
-    assert!(appears(root, "started-w", Duration::from_secs(10)));
-    assert_eq!(waiter.code(), Some(0));
 }
 
 #[test]

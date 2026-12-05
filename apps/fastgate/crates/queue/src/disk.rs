@@ -134,29 +134,6 @@ impl ProbeSet {
         }
     }
 
-    pub(crate) fn incremental_goals(
-        &self,
-        policy: &Policy,
-        enabled: bool,
-    ) -> BTreeMap<u64, crate::builds::sweep::Goal> {
-        let mut goals = BTreeMap::new();
-        if !enabled
-            || self
-                .blockages(std::iter::once(policy))
-                .is_none_or(|reason| unusable(&reason).is_some())
-        {
-            return goals;
-        }
-        for path in &policy.paths {
-            if let Some(Ok(Some(space))) = self.paths.get(path)
-                && let Some(goal) = space.incremental_goal(policy.floor)
-            {
-                goals.insert(space.filesystem_device, goal);
-            }
-        }
-        goals
-    }
-
     pub(crate) fn check<'a>(
         &self,
         policies: impl IntoIterator<Item = &'a Policy>,
@@ -402,17 +379,6 @@ impl Space {
         })
     }
 
-    fn incremental_goal(&self, floor: Amount) -> Option<crate::builds::sweep::Goal> {
-        const MARGIN: u64 = 1 << 30;
-        let floor = floor.of(self.total);
-        (self.available < floor && floor <= self.user_capacity_ceiling).then_some(
-            crate::builds::sweep::Goal {
-                floor,
-                stop: floor.saturating_add(MARGIN).min(self.user_capacity_ceiling),
-            },
-        )
-    }
-
     fn blocked(self) -> Option<Reason> {
         if self.floor > self.user_capacity_ceiling {
             return Some(Reason::DiskImpossible {
@@ -503,38 +469,6 @@ pub(crate) mod test_probe {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn only_enabled_disk_floor_refusals_get_a_sweep_goal() {
-        let path = PathBuf::from("/output");
-        let policy = Policy::new(Amount::Count(30), [path.clone()])
-            .unwrap()
-            .unwrap();
-        let sample = |available, capacity| {
-            ProbeSet::fixture([(
-                path.clone(),
-                Ok(Some(Space {
-                    path: path.clone(),
-                    filesystem_device: 7,
-                    total: 100,
-                    user_capacity_ceiling: capacity,
-                    available,
-                    floor: 30,
-                })),
-            )])
-        };
-        assert!(sample(31, 100).incremental_goals(&policy, true).is_empty());
-        assert!(sample(20, 100).incremental_goals(&policy, false).is_empty());
-        assert!(sample(20, 25).incremental_goals(&policy, true).is_empty());
-        let goals = sample(20, 100).incremental_goals(&policy, true);
-        assert_eq!(
-            goals[&7],
-            crate::builds::sweep::Goal {
-                floor: 30,
-                stop: 100
-            }
-        );
-    }
 
     #[test]
     fn a_kept_reader_reuses_a_stalled_probe_instead_of_starting_another() {

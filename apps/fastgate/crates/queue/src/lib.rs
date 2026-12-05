@@ -47,10 +47,6 @@ pub use portable::machine;
 pub mod model;
 #[cfg(target_os = "linux")]
 mod mountinfo;
-#[cfg(target_os = "linux")]
-pub mod pressure;
-#[cfg(not(target_os = "linux"))]
-pub use portable::pressure;
 pub mod schedule;
 #[cfg(target_os = "linux")]
 pub mod scope;
@@ -77,7 +73,7 @@ pub use lease::{
 };
 pub use model::{Ask, Cap, Class, Limits, POOL_PREFIX, Priority, RunId, Slot, connection_pool};
 pub use steer::{Cancelled, Reached};
-pub use store::{CpuWindow, Mark, PRIVATE_QUEUE_ENV, RunState, Store};
+pub use store::{CpuWindow, PRIVATE_QUEUE_ENV, RunState, Store};
 pub use tree::TreeState;
 pub use view::Snapshot;
 

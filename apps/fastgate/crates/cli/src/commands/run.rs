@@ -486,7 +486,6 @@ fn execute(ctx: &Ctx, m: &ArgMatches, (guard, loaded): &Prepared) -> Result<Outc
                     worker_command: None,
                     write_cap,
                 };
-                let _pressure = fastgate_queue::pressure::record(&queue, home);
                 return machine::launch(ctx, home, &queue, warnings, work);
             }
         }
