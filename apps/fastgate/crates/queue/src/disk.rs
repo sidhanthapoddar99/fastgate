@@ -336,6 +336,7 @@ pub struct Space {
     pub path: PathBuf,
     pub filesystem_device: u64,
     pub total: u64,
+    #[serde(skip_serializing)]
     pub user_capacity_ceiling: u64,
     pub available: u64,
     pub floor: u64,

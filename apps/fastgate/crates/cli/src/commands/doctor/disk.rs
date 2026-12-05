@@ -145,3 +145,30 @@ impl Report {
         text
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn filesystem_json_contains_only_documented_fields() {
+        let report = Report {
+            filesystems: vec![Space {
+                path: PathBuf::from("checkout"),
+                filesystem_device: 1,
+                total: 100,
+                user_capacity_ceiling: 90,
+                available: 30,
+                floor: 20,
+            }],
+            ..Report::default()
+        };
+        let document = serde_json::to_value(report).expect("doctor disk report serializes");
+        assert_eq!(
+            document["filesystems"],
+            json!([{"path": "checkout", "filesystem_device": 1, "total": 100,
+                    "available": 30, "floor": 20}])
+        );
+    }
+}
