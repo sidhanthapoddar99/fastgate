@@ -19,7 +19,7 @@ The `fastgate` command-line program: one Cargo workspace, one crate per job.
 
 ## Run it on the host
 
-From this folder, with the toolchain that the repository's `rust-toolchain.toml` pins (Rust 1.100.1 with clippy and rustfmt):
+From this folder, with the toolchain that this folder's `rust-toolchain.toml` pins (Rust 1.100.1 with clippy and rustfmt):
 
 ```sh
 cargo run -p fastgate -- --version

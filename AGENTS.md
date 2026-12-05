@@ -102,13 +102,13 @@ No web frontend. The terminal view's palettes live in `apps/fastgate/crates/tui/
 - `scripts/config/check.sh` reports an informational line count for tracked and unignored Rust under `apps/`, `tools/` and `vendor/`, including tests and vendored Rust. There is no Rust line cap. Neon's bloat-auditor reviews milestones for redundancy and over-engineering.
 - `/docs/` is in `.gitignore`, because the tracker is not committed yet and its files would otherwise widen every changed-only gate run.
 - `skills/fastgate/` is the agent skill for fastgate, beside the program so a changed flag and its skill text ship together.
-- The root `.cargo/config.toml` sets `FG_TEST_RUNTIME` to `apps/fastgate/target/fixture-runtime` for every Cargo process in the checkout, and in a slot without its own copy, so every test build, a focused or hand-run one included, takes scratch from a fixture folder and never the account's. It is committed, not in `.env`, because it must hold for every Cargo process. A value already in the environment wins. Only test builds read it: the process crate's own tests, or the `test-scratch` feature, which every crate that uses `fastgate-exec` turns on for its tests with a dev-dependency, as a test checks. A change to it runs every rung, because no owner rule names it.
+- `apps/fastgate/.cargo/config.toml` sets `FG_TEST_RUNTIME` to `apps/fastgate/target/fixture-runtime` for every Cargo process in the workspace, so every test build, a focused or hand-run one included, takes scratch from a fixture folder and never the account's. It is committed, not in `.env`, because it must hold for every Cargo process. The same file sets the Wild linker, and `apps/fastgate/rust-toolchain.toml` beside it pins Rust, so the app owns its whole toolchain. A value already in the environment wins. Only test builds read it: the process crate's own tests, or the `test-scratch` feature, which every crate that uses `fastgate-exec` turns on for its tests with a dev-dependency, as a test checks.
 
 ## Stack
 
 | Area | Pick |
 |---|---|
-| Language | Rust 1.100.1 with clippy and rustfmt, pinned in `rust-toolchain.toml` and `.mise.toml`. Wild 0.11.0 links x86_64 Linux dev and test builds faster. The stripped release profile uses the toolchain driver. `ctl setup` installs the linker pin. |
+| Language | Rust 1.100.1 with clippy and rustfmt, pinned in `apps/fastgate/rust-toolchain.toml` and `.mise.toml`. Wild 0.11.0 links x86_64 Linux dev and test builds faster. The stripped release profile uses the toolchain driver. `ctl setup` installs the linker pin. |
 | Argument parser | clap 4.6.10 |
 | Config readers | toml 1.2.3 (with spans), jsonc-parser 0.34.0 in strict mode, serde 1.0.229, serde_json 1.0.154 |
 | Globs | globset 0.4.22, one engine for rules and includes |
