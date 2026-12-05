@@ -13,7 +13,7 @@ use fastgate_cache::{
         VerdictState,
     },
 };
-use fastgate_run::session::{Report, ReusedPass, TargetReport, VerdictCache};
+use fastgate_run::session::{Report, ReusedPass, TargetReport, VerdictCache, run_redactor};
 use fastgate_workspace::{
     config::{Loaded, RunKind},
     git::Repo,
@@ -115,7 +115,7 @@ impl<'a> Run<'a> {
                 if retired {
                     self.publish(target, pending)
                 } else {
-                    "the run did not retire cleanly"
+                    Ok("the run did not retire cleanly")
                 }
             });
             let (_, note) = self
@@ -129,14 +129,19 @@ impl<'a> Run<'a> {
                 });
             if let Some(result) = publication {
                 note.why.push_str(". ");
-                note.why.push_str(result);
+                match result {
+                    Ok(reason) => note.why.push_str(reason),
+                    Err(why) => note.why.push_str(&why.0),
+                }
             } else if note.state == VerdictState::Reused && target.reused.is_none() {
                 *note = fresh("the run could not retain the reuse evidence");
             }
         }
+        let redactor = run_redactor(&self.loaded.config, None);
         self.decisions
             .into_iter()
-            .map(|(name, (key, note))| {
+            .map(|(name, (key, mut note))| {
+                note.why = redactor.apply(&note.why);
                 let _ = self
                     .store
                     .keep_verdict_note(&self.loaded.root, &name, key, note.clone());
@@ -145,14 +150,12 @@ impl<'a> Run<'a> {
             .collect()
     }
 
-    fn publish(&self, target: &TargetReport, pending: Pending) -> &'static str {
-        let Ok(after) = self.snapshot(&target.name, &pending.environment, pending.before.stamps())
-        else {
-            return "the final inventory could not be verified";
-        };
-        if !self.config_matches() || pending.before.verify_verdict_unchanged(&after).is_err() {
-            return "inputs changed during the run";
+    fn publish(&self, target: &TargetReport, pending: Pending) -> Result<&'static str, Unkeyable> {
+        let after = self.snapshot(&target.name, &pending.environment, pending.before.stamps())?;
+        if !self.config_matches() {
+            return Ok("config changed during the run");
         }
+        pending.before.verify_verdict_unchanged(&after)?;
         let pass = self.proved_pass(target);
         if let Some(sampled) = pending.sampled
             && pass.as_ref().is_none_or(|(now, _)| {
@@ -164,11 +167,11 @@ impl<'a> Run<'a> {
             let disabled = self
                 .store
                 .disable_verdict(&pending.attempt, "a sampled run disagreed with its verdict");
-            return if matches!(disabled, Ok(true)) {
+            return Ok(if matches!(disabled, Ok(true)) {
                 "the sample disagreed and disabled reuse"
             } else {
                 "the sample disagreed but its cache state could not be retired"
-            };
+            });
         }
         if let Some((pass, report)) = pass {
             let saved = self.store.remember_verdict(
@@ -186,11 +189,11 @@ impl<'a> Run<'a> {
                     .keep_tree_prior(&self.loaded.root, &target.name, tree, &pending.key);
             }
             if saved.is_ok() {
-                return "a verified pass was stored";
+                return Ok("a verified pass was stored");
             }
-            return "the pass could not be stored";
+            return Ok("the pass could not be stored");
         }
-        "the report did not prove a complete zero-retry pass"
+        Ok("the report did not prove a complete zero-retry pass")
     }
 }
 
@@ -215,7 +218,7 @@ impl Run<'_> {
         &mut self,
         target: &str,
         environment: &BTreeMap<String, String>,
-    ) -> Result<Option<(ReusedPass, usize)>, &'static str> {
+    ) -> Result<Option<(ReusedPass, usize)>, String> {
         let run = &self.loaded.config.runs[target];
         let definition = &self
             .loaded
@@ -230,7 +233,7 @@ impl Run<'_> {
             || !run.wrap.is_empty()
             || !self.config_matches()
         {
-            return Err("the target lacks a portable declared-input execution contract");
+            return Err("the target lacks a portable declared-input execution contract".into());
         }
         let environment = effective_environment(environment);
         // A Merkle tree can locate previous stat hints. The live inventory still
@@ -240,9 +243,9 @@ impl Run<'_> {
         });
         let before = self
             .snapshot(target, &environment, &prior)
-            .map_err(|_| "the declared inputs or tools could not be verified")?;
+            .map_err(|why| why.0)?;
         let RunKind::Command { argv, .. } = &run.kind else {
-            return Err("the runner has no whole-target proof");
+            return Err("the runner has no whole-target proof".into());
         };
         let action = action(self.loaded, run, argv);
         let key = self.store.verdict_key(
@@ -275,12 +278,12 @@ impl Run<'_> {
             Lookup::Hit(pass) => {
                 let after = self
                     .snapshot(target, &environment, before.stamps())
-                    .map_err(|_| "the declared inputs could not be rechecked")?;
+                    .map_err(|why| why.0)?;
                 before
                     .verify_verdict_unchanged(&after)
-                    .map_err(|_| "the declared inputs changed during lookup")?;
+                    .map_err(|why| why.0)?;
                 if !self.config_matches() || !self.store.confirm_verdict(&attempt) {
-                    return Err("the config or cache generation changed during lookup");
+                    return Err("the config or cache generation changed during lookup".into());
                 }
                 note.state = VerdictState::Reused;
                 note.origin = Some(pass.origin.clone());
@@ -320,7 +323,7 @@ impl Run<'_> {
     }
 }
 
-fn fresh(why: &'static str) -> VerdictNote {
+fn fresh(why: impl Into<String>) -> VerdictNote {
     VerdictNote {
         state: VerdictState::Fresh,
         why: why.into(),

@@ -51,3 +51,25 @@ fn an_executable_only_in_a_private_search_directory_cannot_pass() {
     let doc: Value = serde_json::from_slice(&out.stdout).unwrap();
     assert!(doc["targets"][0].get("reused").is_none(), "{doc}");
 }
+
+#[test]
+fn why_and_run_receipts_keep_the_executable_refusal() {
+    let f = Fixture::new();
+    f.write(
+        "reporter",
+        &REPORTER.replace("#!/bin/sh", "#!/usr/bin/env sh"),
+    );
+    let run = f.run("one");
+    let run_id = run["run_id"].as_str().unwrap();
+    let reason = "the script interpreter could not be verified";
+    assert_eq!(run["targets"][0]["cache"]["why"], reason, "{run}");
+    for args in [
+        &["why", "t", "--json"][..],
+        &["why", "t", "--json", "--run", run_id],
+    ] {
+        let out = f.invoke(args, "one");
+        assert_eq!(code(&out), 0, "{}", stdout(&out));
+        let why: Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(why["explanation"]["cache"]["why"], reason, "{why}");
+    }
+}
