@@ -9,5 +9,6 @@ mod plan;
 mod run;
 mod session_environment;
 mod steps;
+mod verdict_cache;
 
 mod db_live;
