@@ -4,12 +4,14 @@
 //! continues to charge the queue until the owner records positive retirement evidence.
 
 use crate::model::{self, Registration, RunId, Ticket};
+use crate::records::encode;
+pub(crate) use crate::records::read;
+pub use crate::records::{Holds, Mark};
 use crate::{schedule::Live, tree::TreeState};
 use fastgate_diag::{Diagnostic, Result, codes::queue as code};
 use fastgate_store::{Area, Home, atomic, file, flock::FileLock, regular};
-use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use serde::{Deserialize, Serialize};
 use std::{
-    collections::BTreeSet,
     fs::{self, File, OpenOptions, TryLockError},
     io,
     path::{Path, PathBuf},
@@ -60,18 +62,6 @@ pub(crate) enum Phase {
 pub(crate) struct Active {
     pub(crate) lease: model::Lease,
     pub(crate) phase: Phase,
-}
-
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
-pub struct Holds {
-    pub runs: BTreeSet<RunId>,
-    pub projects: BTreeSet<String>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Mark {
-    Run(RunId),
-    Project(String),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -605,16 +595,8 @@ pub(crate) fn read_small(path: &Path) -> Result<Option<Vec<u8>>> {
         .map_err(|why| io(path, "read", &io::Error::other(format!("{why:?}"))))
 }
 
-pub(crate) fn read<T: DeserializeOwned>(path: &Path) -> Result<Option<T>> {
-    read_small(path)?
-        .map(|bytes| {
-            serde_json::from_slice(&bytes).map_err(|error| io(path, "read", &error.into()))
-        })
-        .transpose()
-}
-
 pub(crate) fn write(path: &Path, value: &impl Serialize) -> Result<()> {
-    let data = serde_json::to_vec(value).map_err(|error| io(path, "written", &error.into()))?;
+    let data = encode(path, value, "written")?;
     if data.len() > MAX_BYTES {
         return Err(io(
             path,

@@ -28,7 +28,7 @@ mod entries;
 mod files;
 mod identity;
 mod invocation;
-mod records;
+use crate::records;
 pub(crate) mod staged;
 #[cfg(test)]
 pub(crate) use invocation::checkout_test;
@@ -45,6 +45,7 @@ pub(crate) use open::read_small;
 mod reclaim;
 mod retention;
 
+pub use crate::records::{Holds, Mark};
 pub use cpu::CpuWindow;
 pub use entries::{Damaged, Liveness, STALL_MS, Scan, liveness};
 pub use files::{LeaseFile, TicketFile};
@@ -55,7 +56,6 @@ use identity::{private_runtime, queue_path};
 pub(crate) use launch::owned_presence;
 pub(crate) use launch::populated_owned;
 pub use launch::{LaunchRecord, Presence, Stage, populated};
-pub use marks::{Holds, Mark};
 
 use crate::model::{RunId, now_ms};
 use fastgate_diag::{Diagnostic, codes::queue as code};

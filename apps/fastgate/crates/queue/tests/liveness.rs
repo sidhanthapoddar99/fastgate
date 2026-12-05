@@ -97,7 +97,8 @@ fn a_missing_or_replaced_leases_folder_is_an_error_never_an_empty_queue() {
     let dir = tempfile::tempdir().expect("temp");
     let q = queue(dir.path());
     let leases = q.store.root().join("leases");
-    std::fs::remove_dir(&leases).expect("an empty folder");
+    // Keep the original inode allocated when creating the replacement.
+    std::fs::rename(&leases, dir.path().join("original-leases")).expect("move leases aside");
     assert!(
         q.store.scan().is_err(),
         "a missing folder is no empty queue"

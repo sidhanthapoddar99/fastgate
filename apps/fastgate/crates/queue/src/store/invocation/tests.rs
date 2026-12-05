@@ -58,7 +58,7 @@ fn coordinator_death_persists_a_fence_on_the_same_invocation() {
     let path = ledger.invocation_path(&registration.run);
     durable(
         &path,
-        atomic::write(&path, &encode(&path, &coordinator).unwrap()).unwrap(),
+        atomic::write(&path, &encode(&path, &coordinator, "encoded").unwrap()).unwrap(),
     )
     .unwrap();
     assert!(ledger.require_open(&a, &registration).is_ok());
@@ -109,7 +109,7 @@ mod recovery {
     use crate::jobs::lifecycle::Verdict;
     use crate::machine::Machine;
     use crate::model::Limits;
-    use crate::{Ask, Cap, Class, Priority, Probe, Queue, Request, Wait};
+    use crate::{Probe, Queue, Request, Wait};
     use std::time::{Duration, Instant};
 
     struct Fixture {
@@ -143,27 +143,7 @@ mod recovery {
         }
 
         fn request(&self, id: RunId) -> Request {
-            Request {
-                run: id,
-                project: "project".into(),
-                target: "job".into(),
-                worktree: self.dir.path().into(),
-                class: Class::Suite,
-                priority: Priority::Normal,
-                ask: Ask {
-                    threads_min: 1,
-                    threads_max: 1,
-                    memory: 1 << 30,
-                    temp: None,
-                    slots: Default::default(),
-                    locks: Default::default(),
-                    alone: false,
-                },
-                cap: Cap::default(),
-                expected_ms: None,
-                memory_estimate: None,
-                checkout_cap: Cap::default(),
-            }
+            Request::fixture(id, self.dir.path(), "project", "job", 1, 1 << 30)
         }
 
         fn ready(&self) -> crate::jobs::lifecycle::Job {

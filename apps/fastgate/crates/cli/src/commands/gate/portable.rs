@@ -4,9 +4,9 @@ use super::{
     TARGET, capture, limits,
     plan::{Inputs, Mode, Selection},
     report::{Report, Row},
+    run_selected_tests,
 };
 use crate::commands::{
-    check,
     native_check::{self, Kind},
     portable, queue, run,
 };
@@ -14,7 +14,7 @@ use crate::frame::{
     WorkerPlan,
     spec::{Ctx, Failure, Outcome},
 };
-use crate::runview::{self, EmptyPlan, record};
+use crate::runview::{self, record};
 use clap::ArgMatches;
 use fastgate_diag::Diagnostic;
 use fastgate_queue::Lease;
@@ -130,7 +130,7 @@ impl Work<'_, '_> {
                         &mut report.pending_timings,
                     ),
                 ),
-                _ => ("check", self.check(&inputs)),
+                _ => ("check", inputs.check_current(self.args)),
             };
             let row = Row::outcome(name, outcome, started.elapsed());
             let stop = row.status.stops();
@@ -167,37 +167,17 @@ impl Work<'_, '_> {
         if limits::bind(&current.binding(Some(&current_tests))?, self.mode, cap) != self.binding {
             return Err(fault("the gate plan changed before its test rung"));
         }
-        match runview::nothing_to_run(&picked) {
-            Some(EmptyPlan::IgnoredChanges | EmptyPlan::NothingChanged) => {
-                Ok(Outcome::new().field("outcome", "no-work"))
-            }
-            Some(EmptyPlan::NoTargets) => {
-                Err(fault("the changes selected no runnable test target"))
-            }
-            None => {
-                let (outcome, pending) = run::gate_tests(
-                    self.ctx,
-                    &inputs.loaded,
-                    &picked,
-                    self.home,
-                    self.project,
-                    self.lease,
-                )?;
-                *timings = pending;
-                Ok(outcome)
-            }
-        }
-    }
-
-    fn check(&self, inputs: &Inputs) -> Result<Outcome, Failure> {
-        let current = crate::selection::load(self.args)?;
-        let initial = &inputs.loaded;
-        if current.root != initial.root
-            || current.project != initial.project
-            || current.consulted_files != initial.consulted_files
-        {
-            return Err(fault("the gate config changed while the ladder ran"));
-        }
-        Ok(check::gate(&current, &inputs.repo.tracked()?))
+        run_selected_tests(&picked, || {
+            let (outcome, pending) = run::gate_tests(
+                self.ctx,
+                &inputs.loaded,
+                &picked,
+                self.home,
+                self.project,
+                self.lease,
+            )?;
+            *timings = pending;
+            Ok(outcome)
+        })
     }
 }

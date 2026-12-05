@@ -70,28 +70,14 @@ impl Lease {
     }
 
     pub fn env(&self) -> Vec<(String, String)> {
-        let width = self.threads().to_string();
+        let threads = self.threads();
         let slots = self
             .record
             .ticket
             .ask
             .slots
             .iter()
-            .map(|(name, slot)| format!("{name}={}", slot.taken(self.threads())))
-            .collect::<Vec<_>>()
-            .join(",");
-        LEASE_ENV_NAMES
-            .into_iter()
-            .filter_map(|name| {
-                let value = match name {
-                    LEASE_ENV => self.run().to_string(),
-                    MEMORY_ENV => self.memory().to_string(),
-                    SLOTS_ENV if slots.is_empty() => return None,
-                    SLOTS_ENV => slots.clone(),
-                    _ => width.clone(),
-                };
-                Some((name.to_owned(), value))
-            })
-            .collect()
+            .map(|(name, slot)| (name.as_str(), slot.taken(threads)));
+        crate::lease_env::bindings(self.run(), threads, self.memory(), slots)
     }
 }

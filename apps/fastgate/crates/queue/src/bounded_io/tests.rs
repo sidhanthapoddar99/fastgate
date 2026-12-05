@@ -1,4 +1,6 @@
 use super::*;
+use fastgate_exec::io_pool::{WORKER_BACKLOG, WORKER_THREADS};
+use std::sync::Arc;
 
 #[test]
 fn a_full_reader_queue_preserves_concurrent_peak_samples() {
@@ -26,9 +28,9 @@ fn a_full_reader_queue_preserves_concurrent_peak_samples() {
     let store = crate::Store::at(dir.path()).expect("store");
     use crate::model::Class;
     let readers = readers().expect("pool");
-    let release = Arc::new(std::sync::Barrier::new(POOL_THREADS + 1));
-    let (ready, started) = mpsc::sync_channel(POOL_THREADS);
-    for _ in 0..POOL_THREADS {
+    let release = Arc::new(std::sync::Barrier::new(WORKER_THREADS + 1));
+    let (ready, started) = mpsc::sync_channel(WORKER_THREADS);
+    for _ in 0..WORKER_THREADS {
         let (blocked, ready) = (Arc::clone(&release), ready.clone());
         readers
             .try_send(Box::new(move || {
@@ -37,10 +39,10 @@ fn a_full_reader_queue_preserves_concurrent_peak_samples() {
             }))
             .expect("occupy a reader");
     }
-    for _ in 0..POOL_THREADS {
+    for _ in 0..WORKER_THREADS {
         started.recv_timeout(READ_TIMEOUT).expect("reader occupied");
     }
-    for _ in 0..BACKLOG {
+    for _ in 0..WORKER_BACKLOG {
         readers.try_send(Box::new(|| {})).expect("fill the queue");
     }
     let ready = std::sync::Barrier::new(5);
@@ -103,7 +105,7 @@ fn blocked_writers_keep_owned_cgroup_probes_available() {
     };
     let mut held = Vec::new();
     let mut callers = Vec::new();
-    for _ in 0..POOL_THREADS {
+    for _ in 0..WORKER_THREADS {
         let (seen, caller, release) = withheld_write();
         seen.recv_timeout(READ_TIMEOUT).expect("writer occupied");
         callers.push(caller);
@@ -155,7 +157,7 @@ fn stalled_recorder_reads_leave_the_admission_pool_available() {
     let _serial = stalls::serial();
     let (entered, ready) = mpsc::channel();
     let mut stalled = Vec::new();
-    for _ in 0..POOL_THREADS {
+    for _ in 0..WORKER_THREADS {
         let entered = entered.clone();
         let (release, hold) = mpsc::channel();
         let caller = std::thread::spawn(move || {

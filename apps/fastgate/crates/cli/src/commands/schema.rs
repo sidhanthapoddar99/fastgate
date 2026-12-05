@@ -175,6 +175,35 @@ fn unknown(root: &Command, path: &str) -> Diagnostic {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::collections::BTreeSet;
+    use std::path::Path;
+
+    #[test]
+    fn schema_inventory_matches_the_registry_and_uses_the_common_envelope() {
+        let root = tree::tree();
+        let mut names: BTreeSet<_> = with_schema(&root)
+            .into_iter()
+            .map(|path| format!("{}.json", path.replace(' ', "-")))
+            .collect();
+        names.insert("envelope.json".to_owned());
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../schemas/commands");
+        let mut found = BTreeSet::new();
+        for file in std::fs::read_dir(dir).expect("command schema directory") {
+            let file = file.expect("command schema entry");
+            let name = file.file_name().into_string().expect("UTF-8 schema name");
+            if !matches!(name.as_str(), "envelope.json" | "run-events.json") {
+                let input = std::fs::read_to_string(file.path()).expect("read command schema");
+                let schema = parse(&input).expect("schema is JSON");
+                let refs = schema["allOf"].as_array().expect("allOf array");
+                assert!(
+                    refs.iter().any(|item| item["$ref"] == "envelope.json"),
+                    "{name}"
+                );
+            }
+            found.insert(name);
+        }
+        assert_eq!(found, names);
+    }
 
     #[test]
     fn no_command_takes_a_frame_documents_name() {

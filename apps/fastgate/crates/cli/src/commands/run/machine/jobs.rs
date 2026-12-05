@@ -347,6 +347,18 @@ impl Driver<'_, '_> {
         self.retire(active)?.packet(self, target)
     }
 
+    fn leaf_pick(&self, target: String) -> Picked {
+        Picked {
+            targets: vec![target],
+            header: self.work.picked.header.clone(),
+            left_out: self.work.picked.left_out.clone(),
+            selection: None,
+            base: self.work.picked.base.clone(),
+            reasons: Default::default(),
+            rust_scopes: Default::default(),
+        }
+    }
+
     fn draft(
         &self,
         plan: TargetJob,
@@ -355,15 +367,7 @@ impl Driver<'_, '_> {
         mut warnings: Vec<Diagnostic>,
     ) -> Result<(Request, Draft), Failure> {
         let name = plan.part.as_ref().unwrap_or(&plan.target);
-        let picked = Picked {
-            targets: vec![name.clone()],
-            header: self.work.picked.header.clone(),
-            left_out: self.work.picked.left_out.clone(),
-            selection: None,
-            base: self.work.picked.base.clone(),
-            reasons: Default::default(),
-            rust_scopes: Default::default(),
-        };
+        let picked = self.leaf_pick(name.clone());
         let work = Work {
             picked: &picked,
             run_id: run.as_str(),
@@ -522,15 +526,7 @@ impl Driver<'_, '_> {
             job,
             started,
         } = *active;
-        let picked = Picked {
-            targets: vec![prepared.plan.target.clone()],
-            header: self.work.picked.header.clone(),
-            left_out: self.work.picked.left_out.clone(),
-            selection: None,
-            base: self.work.picked.base.clone(),
-            reasons: Default::default(),
-            rust_scopes: Default::default(),
-        };
+        let picked = self.leaf_pick(prepared.plan.target.clone());
         let work = Work {
             picked: &picked,
             run_id: prepared.run.as_str(),

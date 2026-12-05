@@ -7,7 +7,7 @@ use crate::frame::{
 };
 use fastgate_diag::{Diagnostic, codes::run::CANNOT_START};
 use fastgate_queue::{
-    Ask, Cap, Class, Ended, Lease, Priority, Queue, Request, RunId, Wait, launch::Interrupt,
+    Cap, Class, Ended, Lease, Priority, Queue, Request, RunId, Wait, launch::Interrupt,
 };
 use fastgate_store::ProjectId;
 use fastgate_workspace::config::{Loaded, session_environment};
@@ -46,15 +46,10 @@ pub(super) fn request(
         target: target.into(),
         class: Class::Suite,
         priority: Priority::Normal,
-        ask: Ask {
-            threads_min: 1,
-            threads_max: ceiling.threads.unwrap_or(available.threads).max(1),
-            memory: ceiling.memory.unwrap_or(guessed).min(available.memory),
-            temp: None,
-            slots: Default::default(),
-            locks: Default::default(),
-            alone: false,
-        },
+        ask: super::queue::resource_ask(
+            ceiling.threads.unwrap_or(available.threads).max(1),
+            ceiling.memory.unwrap_or(guessed).min(available.memory),
+        ),
         cap: project_cap,
         expected_ms: None,
         memory_estimate: None,

@@ -1,7 +1,7 @@
 //! Start the runner inside the same owned tree as the lease. Only the starter can publish its
 //! final output, once the queue has confirmed the runner and all of its children have ended.
 
-use super::super::queue::{fixture_memory, project};
+use super::super::queue::{fixture_memory, project, resource_ask};
 use crate::frame::emit::{self, Printed};
 use crate::frame::spec::{Ctx, Failure, Outcome};
 use crate::runview::Picked;
@@ -460,15 +460,7 @@ pub(super) fn request(
         worktree: project::checkout_root(work.loaded)?,
         class,
         priority: Priority::Normal,
-        ask: Ask {
-            threads_min: 1,
-            threads_max: u32::MAX,
-            memory,
-            temp: None,
-            slots: Default::default(),
-            locks: Default::default(),
-            alone: false,
-        },
+        ask: resource_ask(u32::MAX, memory),
         cap,
         expected_ms: None,
         memory_estimate: None,
@@ -699,25 +691,36 @@ fn settled_run(
         packet.text.push_str(&usage.summary());
         packet.text.push('\n');
     }
-    let printed = if ctx.json {
-        Printed {
-            signal: None,
-            run_document: None,
-            stdout: emit::bounded_run_json(&mut packet.document, emit::JOB_REPORT_LIMIT)
-                .map_err(output_fault)?,
-            stderr: String::new(),
-            exit,
-        }
-    } else {
-        Printed {
-            signal: None,
-            run_document: Some(packet.document),
-            stdout: packet.text,
-            stderr: packet.diagnostics,
-            exit,
-        }
-    };
+    let printed = render_report(ctx.json, exit, packet.document, |_| {
+        (packet.text, packet.diagnostics)
+    })?;
     Ok((Outcome::supervised(printed), timings))
+}
+
+/// Render a settled run document within the shared worker output limit.
+fn render_report(
+    json: bool,
+    exit: u8,
+    mut document: serde_json::Value,
+    human: impl FnOnce(&serde_json::Value) -> (String, String),
+) -> Result<Printed, Failure> {
+    let (stdout, stderr, run_document) = if json {
+        (
+            emit::bounded_run_json(&mut document, emit::JOB_REPORT_LIMIT).map_err(output_fault)?,
+            String::new(),
+            None,
+        )
+    } else {
+        let (stdout, stderr) = human(&document);
+        (stdout, stderr, Some(document))
+    };
+    Ok(Printed {
+        stdout,
+        stderr,
+        run_document,
+        exit,
+        signal: None,
+    })
 }
 
 fn relay(

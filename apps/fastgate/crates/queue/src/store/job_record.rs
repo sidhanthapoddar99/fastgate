@@ -1,10 +1,10 @@
 //! Every job transition reads and writes its record under the queue's admission lock.
 
-use super::records::{durable, encode, publish_new};
 use super::{Admission, JobLedger, Liveness, Stage, Store};
 use super::{boot_id, io, read_small, staged};
 use crate::jobs::lifecycle::{Handoff, Job, Move, Phase, Recovery, Verdict};
 use crate::model::{self, Registration, RunId, boot_ms};
+use crate::records::{durable, encode, publish_new, read};
 use fastgate_diag::{Diagnostic, Result, codes::queue as code};
 use fastgate_store::atomic;
 use std::path::{Path, PathBuf};
@@ -52,7 +52,7 @@ impl JobLedger {
         }
         self.register_member(&a, &mut owner, &id)?;
         let job = Job::new(id, invocation, input, boot_id()?.into(), deadline_ms);
-        let bytes = encode(&path, &job)?;
+        let bytes = encode(&path, &job, "encoded")?;
         publish_new(&path, &bytes)?;
         Ok(job)
     }
@@ -84,7 +84,7 @@ impl JobLedger {
             ));
         }
         let path = self.job_path(&id);
-        let bytes = encode(&path, &job)?;
+        let bytes = encode(&path, &job, "encoded")?;
         durable(&path, atomic::write(&path, &bytes)?)?;
         Ok(job)
     }
@@ -128,7 +128,7 @@ impl JobLedger {
             ));
         }
         let path = self.job_path(previous.id());
-        let bytes = encode(&path, &next)?;
+        let bytes = encode(&path, &next, "encoded")?;
         #[cfg(test)]
         let stall = matches!(next.phase(), Phase::Publishing(_))
             .then(|| crate::bounded_io::stalls::take(crate::bounded_io::stalls::Point::GrantFlush))
@@ -191,10 +191,9 @@ impl JobLedger {
 
     pub(super) fn stored_job(&self, id: &RunId) -> Result<Option<Job>> {
         let path = self.job_path(id);
-        let Some(bytes) = read_small(&path)? else {
+        let Some(job) = read::<Job>(&path)? else {
             return Ok(None);
         };
-        let job: Job = serde_json::from_slice(&bytes).map_err(|e| io(&path, "read", &e.into()))?;
         if job.id() != id {
             return Err(refused(id, "its job ID changed"));
         }
@@ -605,7 +604,7 @@ mod tests {
             boot_ms() + 20_000,
         );
         let path = ledger.job_path(&id);
-        publish_new(&path, &encode(&path, &job).unwrap()).expect("previous-boot record");
+        publish_new(&path, &encode(&path, &job, "encoded").unwrap()).expect("previous-boot record");
         let fault = ledger.ready_job(&id, &invocation).unwrap_err();
         assert!(fault.cause.contains("previous boot"), "{fault}");
     }

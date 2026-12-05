@@ -4,15 +4,15 @@ use super::super::{
     capture,
     plan::{Inputs, Mode},
     report::{Report, Row, Status},
+    run_selected_tests,
 };
 use super::{fault, io_fault};
 use crate::commands::{
-    check,
     native_check::{self, Kind, SharedClippy, pick::Pick},
     run,
 };
 use crate::frame::spec::{Ctx, Failure, Outcome};
-use crate::runview::{self, EmptyPlan, Picked};
+use crate::runview::Picked;
 use clap::ArgMatches;
 use fastgate_queue::{Lease, Queue, launch::Interrupt};
 use fastgate_store::{Home, ProjectId};
@@ -78,7 +78,7 @@ impl Work<'_, '_> {
                             ),
                         )
                     }
-                    _ => ("check", self.check()),
+                    _ => ("check", self.inputs.check_current(self.args)),
                 };
                 Row::outcome(name, outcome, start.elapsed())
             };
@@ -100,18 +100,6 @@ impl Work<'_, '_> {
             return Err(fault("the gate plan changed before its test rung"));
         }
         Ok(())
-    }
-
-    fn check(&self) -> Result<Outcome, Failure> {
-        let current = crate::selection::load(self.args)?;
-        let initial = &self.inputs.loaded;
-        if current.root != initial.root
-            || current.project != initial.project
-            || current.consulted_files != initial.consulted_files
-        {
-            return Err(fault("the gate config changed while the ladder ran"));
-        }
-        Ok(check::gate(&current, &self.inputs.repo.tracked()?))
     }
 
     fn native(
@@ -149,34 +137,26 @@ impl Work<'_, '_> {
         memory: &mut Vec<fastgate_status::insights::MemorySample>,
     ) -> Result<Outcome, Failure> {
         let picked = picked?;
-        match runview::nothing_to_run(&picked) {
-            Some(EmptyPlan::IgnoredChanges | EmptyPlan::NothingChanged) => {
-                Ok(Outcome::new().field("outcome", "no-work"))
-            }
-            Some(EmptyPlan::NoTargets) => {
-                Err(fault("the changes selected no runnable test target"))
-            }
-            None => {
-                let receipts = std::sync::Mutex::new(Vec::new());
-                let ctx = Ctx {
-                    insight_receipts: Some(&receipts),
-                    ..self.ctx.clone()
-                };
-                let outcome = run::gate_tests(
-                    &ctx,
-                    self.args,
-                    &self.inputs.loaded,
-                    &picked,
-                    self.home,
-                    self.project,
-                    self.queue.clone(),
-                    self.lease,
-                )?;
-                *memory = receipts
-                    .into_inner()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner);
-                Ok(outcome)
-            }
-        }
+        run_selected_tests(&picked, || {
+            let receipts = std::sync::Mutex::new(Vec::new());
+            let ctx = Ctx {
+                insight_receipts: Some(&receipts),
+                ..self.ctx.clone()
+            };
+            let outcome = run::gate_tests(
+                &ctx,
+                self.args,
+                &self.inputs.loaded,
+                &picked,
+                self.home,
+                self.project,
+                self.queue.clone(),
+                self.lease,
+            )?;
+            *memory = receipts
+                .into_inner()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            Ok(outcome)
+        })
     }
 }

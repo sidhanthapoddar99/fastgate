@@ -797,7 +797,11 @@ fn filter_of(m: &ArgMatches) -> Option<Filter> {
 /// same config.
 fn rerun_of(m: &ArgMatches) -> String {
     std::iter::once("fastgate run".to_owned())
-        .chain(load_args::given(m).iter().map(|a| quote(a)))
+        .chain(
+            load_args::given(m)
+                .iter()
+                .map(|a| quote(&a.to_string_lossy())),
+        )
         .collect::<Vec<_>>()
         .join(" ")
 }

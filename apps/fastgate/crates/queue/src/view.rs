@@ -6,8 +6,8 @@ use crate::admit::plan_observed;
 use crate::machine::Machine;
 #[cfg(target_os = "linux")]
 use crate::machine::procs;
-use crate::model::{Budget, Class, Priority, RunId, now_ms};
-use crate::schedule::{HoldBy, Live, Reason, Verdict};
+use crate::model::{Budget, Class, Priority, RunId, Ticket, now_ms};
+use crate::schedule::{HoldBy, Live, Plan, Reason, Verdict};
 use crate::store::{CpuWindow, Damaged, Holds};
 use serde::Serialize;
 use std::path::PathBuf;
@@ -97,6 +97,32 @@ pub struct Running {
     pub group_uncertainty: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub disk_start_block: Option<String>,
+}
+
+impl Running {
+    fn from_live(live: &Live, now: u64, holder_alive: bool) -> Self {
+        let ticket = &live.lease.ticket;
+        Self {
+            run: ticket.run.clone(),
+            project: ticket.who.project.clone(),
+            worktree: ticket.who.worktree.clone(),
+            target: ticket.who.target.clone(),
+            class: ticket.who.class,
+            priority: ticket.who.priority,
+            threads: live.lease.grant.threads,
+            memory: live.lease.grant.memory,
+            memory_now: live.memory_now,
+            cpu_threads: live.cpu_threads,
+            running_ms: now.saturating_sub(live.lease.grant.at_ms),
+            pid: ticket.who.pid,
+            holder_alive,
+            machine_charge: true,
+            parent_project: None,
+            claim: false,
+            disk_start_block: None,
+            group_uncertainty: None,
+        }
+    }
 }
 
 /// A run that waits.
@@ -227,16 +253,12 @@ impl Queue {
             .charged_leases()
             .map(|l| running(&self.store, l, now, &disk, &scan.leases))
             .collect();
-        let mut waiting: Vec<Waiting> = Vec::new();
-        for (run, verdict) in &plan.entries {
-            if let Some(t) = tickets.iter().find(|t| &t.run == run) {
-                let mut row = waiting_row(t, verdict, now);
-                if let Some(reason) = &row.reason {
-                    row.holding = holds::holding(t, reason, &scan.leases);
-                }
-                waiting.push(row);
-            }
-        }
+        let mut waiting = planned_waiting(
+            &plan,
+            |run| tickets.iter().find(|ticket| &ticket.run == run),
+            &scan.leases,
+            now,
+        );
         let stalled = Verdict::Waits {
             reason: Reason::Stalled,
             place: 0,
@@ -289,20 +311,8 @@ fn running(
 ) -> Running {
     let t = &l.lease.ticket;
     let parent = crate::schedule::holding_parent(t, leases);
+    let holder_alive = procs::same_process(t.who.pid, t.who.pid_start);
     Running {
-        run: t.run.clone(),
-        project: t.who.project.clone(),
-        worktree: t.who.worktree.clone(),
-        target: t.who.target.clone(),
-        class: t.who.class,
-        priority: t.who.priority,
-        threads: l.lease.grant.threads,
-        memory: l.lease.grant.memory,
-        memory_now: l.memory_now,
-        cpu_threads: l.cpu_threads,
-        running_ms: now.saturating_sub(l.lease.grant.at_ms),
-        pid: t.who.pid,
-        holder_alive: procs::same_process(t.who.pid, t.who.pid_start),
         machine_charge: parent.is_none(),
         parent_project: parent.map(|p| p.lease.ticket.who.project.clone()),
         claim: t.ask.claims_only(),
@@ -312,6 +322,7 @@ fn running(
             .map(reason_text),
         group_uncertainty: group_uncertainty(store, t)
             .unwrap_or_else(|why| Some(format!("its process group cannot be verified: {why}"))),
+        ..Running::from_live(l, now, holder_alive)
     }
 }
 
@@ -344,7 +355,26 @@ fn group_uncertainty(
     ))
 }
 
-fn waiting_row(t: &crate::model::Ticket, verdict: &Verdict, now: u64) -> Waiting {
+fn planned_waiting<'a>(
+    plan: &Plan,
+    ticket_for: impl Fn(&RunId) -> Option<&'a Ticket>,
+    live: &[Live],
+    now: u64,
+) -> Vec<Waiting> {
+    plan.entries
+        .iter()
+        .filter_map(|(run, verdict)| {
+            let ticket = ticket_for(run)?;
+            let mut row = waiting_row(ticket, verdict, now);
+            if let Some(reason) = &row.reason {
+                row.holding = holds::holding(ticket, reason, live);
+            }
+            Some(row)
+        })
+        .collect()
+}
+
+fn waiting_row(t: &Ticket, verdict: &Verdict, now: u64) -> Waiting {
     let (place, reason) = match verdict {
         Verdict::Waits { reason, place } => (*place, Some(reason.clone())),
         Verdict::Granted { .. } => (0, None),
@@ -520,18 +550,7 @@ impl Queue {
             .iter()
             .map(|ticket| (&ticket.run, ticket))
             .collect();
-        let mut waiting: Vec<_> = plan
-            .entries
-            .iter()
-            .filter_map(|(run, verdict)| {
-                let ticket = tickets.get(run)?;
-                let mut row = waiting_row(ticket, verdict, at);
-                if let Some(reason) = &row.reason {
-                    row.holding = holds::holding(ticket, reason, &scan.leases);
-                }
-                Some(row)
-            })
-            .collect();
+        let mut waiting = planned_waiting(&plan, |run| tickets.get(run).copied(), &scan.leases, at);
         add_ahead(&mut waiting);
         Ok(Snapshot {
             containment: Containment::selected(false),
@@ -550,22 +569,6 @@ impl Queue {
         let ticket = &live.lease.ticket;
         let holder_alive = self.store.owner_alive(&ticket.run)?;
         Ok(Running {
-            run: ticket.run.clone(),
-            project: ticket.who.project.clone(),
-            worktree: ticket.who.worktree.clone(),
-            target: ticket.who.target.clone(),
-            class: ticket.who.class,
-            priority: ticket.who.priority,
-            threads: live.lease.grant.threads,
-            memory: live.lease.grant.memory,
-            memory_now: live.memory_now,
-            cpu_threads: live.cpu_threads,
-            running_ms: now.saturating_sub(live.lease.grant.at_ms),
-            pid: ticket.who.pid,
-            holder_alive,
-            machine_charge: true,
-            parent_project: None,
-            claim: false,
             group_uncertainty: (!holder_alive)
                 .then(|| "the supervisor ended without a retirement proof".to_owned()),
             disk_start_block: ticket
@@ -574,6 +577,7 @@ impl Queue {
                 .and_then(crate::disk::Policy::blocked)
                 .as_ref()
                 .map(reason_text),
+            ..Running::from_live(live, now, holder_alive)
         })
     }
 }

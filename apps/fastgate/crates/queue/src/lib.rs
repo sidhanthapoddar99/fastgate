@@ -32,6 +32,7 @@ pub mod jobs;
 #[cfg(target_os = "linux")]
 pub mod launch;
 mod lease_env;
+mod records;
 mod request;
 #[cfg(not(target_os = "linux"))]
 pub use portable::launch;

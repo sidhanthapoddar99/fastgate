@@ -70,7 +70,7 @@ mod tests {
 
     #[test]
     fn only_exact_systemd_pre_job_refusals_prove_non_submission() {
-        for reply in [
+        let refusals = [
             "Invalid unit name or type.",
             "Invalid unit name or type: app-fixture.slice",
             "Unit app-fixture.slice is masked.",
@@ -80,21 +80,44 @@ mod tests {
             "Operation refused, unit app-fixture.slice may be requested by dependency only (it is configured to refuse manual start/stop).",
             "Interactive authentication required.",
             AUTH_REQUIRED,
-        ] {
-            let stderr = format!("Call failed: {reply}\n");
+        ]
+        .map(|reply| (format!("Call failed: {reply}\n"), true));
+        let ambiguous = [
+            "",
+            "Call failed: Unit app-fixture.slice already exists.\n",
+            "Call failed: Unit app-fixture.slice was already loaded or has a fragment file.\n",
+            "Call failed: Unit app-other.slice is masked.\n",
+            "Call failed: Unit ap.slice is masked.\n",
+            "Call failed: Invalid unit name or type: app-other.slice\n",
+            "Call failed: Cannot set property OtherSetting, or unknown property.\n",
+            "Call failed: Connection timed out\n",
+            "Call failed: An unrecognized failure.\n",
+            "Call failed: Access denied\n",
+            "Call failed: Unit app-fixture.slice is masked.\nMore output\n",
+            "Unit app-fixture.slice is masked.\n",
+        ]
+        .map(|stderr| (stderr.to_owned(), false));
+        for (stderr, expected_refusal) in refusals.into_iter().chain(ambiguous) {
+            let outcome = outcome(
+                ExitStatus::from_raw(256),
+                stderr.as_bytes(),
+                SLICE,
+                &PROPERTIES,
+            );
             assert!(
                 matches!(
-                    outcome(
-                        ExitStatus::from_raw(256),
-                        stderr.as_bytes(),
-                        SLICE,
-                        &PROPERTIES
-                    ),
-                    Err(RunError::Refused(_))
+                    (expected_refusal, outcome),
+                    (true, Err(RunError::Refused(_))) | (false, Err(RunError::Unconfirmed(_)))
                 ),
-                "{reply}"
+                "{stderr:?}"
             );
         }
+        let exact = b"Call failed: Unit app-fixture.slice is masked.\n";
+        assert!(outcome(ExitStatus::from_raw(0), exact, SLICE, &PROPERTIES).is_ok());
+        assert!(matches!(
+            outcome(ExitStatus::from_raw(512), exact, SLICE, &PROPERTIES),
+            Err(RunError::Unconfirmed(_))
+        ));
     }
 
     #[test]
@@ -108,42 +131,5 @@ mod tests {
             error.to_string(),
             "StartTransientUnit exited with exit status: 1: Call failed: An unrecognized failure."
         );
-    }
-
-    #[test]
-    fn an_ambiguous_create_reply_cannot_prove_non_submission() {
-        for stderr in [
-            "",
-            "Call failed: Unit app-fixture.slice already exists.\n",
-            "Call failed: Unit app-fixture.slice was already loaded or has a fragment file.\n",
-            "Call failed: Unit app-other.slice is masked.\n",
-            "Call failed: Unit ap.slice is masked.\n",
-            "Call failed: Invalid unit name or type: app-other.slice\n",
-            "Call failed: Cannot set property OtherSetting, or unknown property.\n",
-            "Call failed: Connection timed out\n",
-            "Call failed: An unrecognized failure.\n",
-            "Call failed: Access denied\n",
-            "Call failed: Unit app-fixture.slice is masked.\nMore output\n",
-            "Unit app-fixture.slice is masked.\n",
-        ] {
-            assert!(
-                matches!(
-                    outcome(
-                        ExitStatus::from_raw(256),
-                        stderr.as_bytes(),
-                        SLICE,
-                        &PROPERTIES
-                    ),
-                    Err(RunError::Unconfirmed(_))
-                ),
-                "{stderr:?}"
-            );
-        }
-        let exact = b"Call failed: Unit app-fixture.slice is masked.\n";
-        assert!(outcome(ExitStatus::from_raw(0), exact, SLICE, &PROPERTIES).is_ok());
-        assert!(matches!(
-            outcome(ExitStatus::from_raw(512), exact, SLICE, &PROPERTIES),
-            Err(RunError::Unconfirmed(_))
-        ));
     }
 }

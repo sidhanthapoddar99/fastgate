@@ -502,11 +502,9 @@ impl Store {
 
     fn memory_state(&self) -> Result<Retirement> {
         let path = self.root.join(FILE);
-        let Some(raw) = read_small(&path)? else {
+        let Some(value) = crate::records::read::<Retirement>(&path)? else {
             return Ok(Retirement::Watching);
         };
-        let value: Retirement =
-            serde_json::from_slice(&raw).map_err(|e| io(&path, "read", &e.into()))?;
         if let Some((boot, _, _)) = value.victim()
             && boot != super::boot_id()?
         {
@@ -517,7 +515,7 @@ impl Store {
 
     fn write_memory_state(&self, state: &Retirement) -> Result<()> {
         let path = self.root.join(FILE);
-        let text = serde_json::to_vec(state).map_err(|e| io(&path, "written", &e.into()))?;
+        let text = crate::records::encode(&path, state, "written")?;
         let _ = fastgate_store::atomic::write(&path, &text)?;
         Ok(())
     }

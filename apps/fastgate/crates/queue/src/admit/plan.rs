@@ -1,7 +1,7 @@
 //! The plan as one process reads the queue: the waiters with their holds, and the limits of the
 //! cgroups above each read now.
 
-use super::{Bound, HoldBy, Limits, Machine, Plan, RunId, Scan, Ticket, Waiter, now_ms};
+use super::{Bound, Limits, Machine, Plan, RunId, Scan, Ticket, Waiter, now_ms};
 use crate::machine;
 use crate::schedule;
 use std::collections::BTreeMap;
@@ -121,13 +121,7 @@ pub(crate) fn plan_budget(
                 continue;
             }
         };
-        let held = if scan.holds.runs.contains(&ticket.run) {
-            Some(HoldBy::Run)
-        } else if scan.holds.projects.contains(&ticket.who.project) {
-            Some(HoldBy::Project)
-        } else {
-            None
-        };
+        let held = scan.holds.for_ticket(&ticket);
         if (held.is_none() || own)
             && let Some(reason) = ticket
                 .disk
@@ -224,7 +218,7 @@ fn check_planning_bounds(
 mod tests {
     use super::super::{Probe, Queue, Request};
     use crate::machine::Machine;
-    use crate::model::{Amount, Ask, Cap, Class, Priority, RunId};
+    use crate::model::{Amount, RunId};
     use crate::{Store, Wait};
     use fastgate_diag::codes::queue as code;
     use std::path::Path;
@@ -248,27 +242,7 @@ mod tests {
     }
 
     fn request(run: &str, threads: u32, dir: &Path) -> Request {
-        Request {
-            run: RunId::new(run).expect("id"),
-            project: "p".into(),
-            worktree: dir.to_path_buf(),
-            target: "t".into(),
-            class: Class::Suite,
-            priority: Priority::Normal,
-            ask: Ask {
-                threads_min: threads,
-                threads_max: threads,
-                memory: GIB,
-                temp: None,
-                slots: Default::default(),
-                locks: Default::default(),
-                alone: false,
-            },
-            cap: Cap::default(),
-            expected_ms: None,
-            memory_estimate: None,
-            checkout_cap: Cap::default(),
-        }
+        Request::fixture(RunId::new(run).expect("id"), dir, "p", "t", threads, GIB)
     }
 
     #[test]

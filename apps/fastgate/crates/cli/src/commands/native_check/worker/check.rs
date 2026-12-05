@@ -1,13 +1,15 @@
 //! Run every selected checker under its verified resource grant and report its evidence.
 
 use super::{fault, schedule};
-use crate::commands::native_check::{outcome, pick::Pick, probe::Observation};
+use crate::commands::native_check::{
+    check_context, outcome, pick::Pick, probe::Observation, report_budget,
+};
 use crate::frame::spec::{Failure, Outcome};
 use fastgate_exec::process::{
     capture::{CompilerCpu, Session},
     owned::WorkPhase,
 };
-use fastgate_lint::{Control, Job, Mode, ReportBudget, Tool, UnitResult, run_jobs};
+use fastgate_lint::{Control, Job, Tool, UnitResult, run_jobs};
 use fastgate_queue::Lease;
 use fastgate_workspace::config::Loaded;
 use fastgate_workspace::git::Repo;
@@ -15,9 +17,6 @@ use std::{
     collections::BTreeSet,
     path::{Path, PathBuf},
 };
-
-const NATIVE_BYTES: usize = 8 * 1024 * 1024;
-const NATIVE_FINDINGS: usize = 20_000;
 
 pub(in crate::commands::native_check) struct SharedCheck {
     pub result: UnitResult,
@@ -66,19 +65,6 @@ pub(in crate::commands::native_check) fn check(
         lease.verify_capture_scope()?;
     }
     let threads = lease.threads() as usize;
-    let base_ctx = fastgate_lint::Ctx {
-        root: &loaded.root,
-        project_files: &pick.files,
-        tracked_files: &pick.tracked,
-        mode: Mode::Check,
-        threads,
-        limit: fastgate_workspace::config::DEFAULT_TIMEOUT,
-        control: Control {
-            project: Some(project),
-            inherit_affinity: lease.is_child_allocation(),
-            ..Control::default()
-        },
-    };
     let register = |path: &std::path::Path| lease.register_scratch(path).map_err(|d| d.cause);
     let session = if serial {
         Session::in_lease_tree(register)
@@ -97,19 +83,22 @@ pub(in crate::commands::native_check) fn check(
         check(phase == WorkPhase::Preflight, deadline, allow)
     };
     let compiler = lease.compiler_cpu();
-    let report_budget = ReportBudget::new(NATIVE_BYTES, NATIVE_FINDINGS);
-    let ctx = fastgate_lint::Ctx {
-        control: Control {
+    let report_budget = report_budget();
+    let ctx = check_context(
+        loaded,
+        pick,
+        observed,
+        threads,
+        &report_budget,
+        Control {
+            project: Some(project),
+            inherit_affinity: lease.is_child_allocation(),
             session: Some(&session),
             before_child: Some(&work_check),
             compiler_cpu: compiler.as_ref().map(|cpu| cpu as &dyn CompilerCpu),
-            report_budget: Some(&report_budget),
-            publication_baseline: Some(observed.baseline()),
-            receipts: Some(&observed.receipts),
-            ..base_ctx.control
+            ..Control::default()
         },
-        ..base_ctx
-    };
+    );
     let scan_start = observed
         .receipts
         .start_scan(&loaded.root, threads, || {

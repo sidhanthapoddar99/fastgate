@@ -172,11 +172,9 @@ impl Store {
             Err(e) => return Err(io(&dir, "read", &e)),
         }
         let path = dir.join(format!("{run}.json"));
-        let Some(bytes) = super::read_small(&path)? else {
+        let Some(witness) = crate::records::read::<Witness>(&path)? else {
             return Ok(None);
         };
-        let witness: Witness =
-            serde_json::from_slice(&bytes).map_err(|error| io(&path, "read", &error.into()))?;
         if witness.registration.run != *run {
             return Err(unknown(
                 run,
@@ -188,7 +186,7 @@ impl Store {
 }
 
 fn save(path: &Path, witness: &Witness) -> Result<()> {
-    let bytes = serde_json::to_vec(witness).map_err(|error| io(path, "written", &error.into()))?;
+    let bytes = crate::records::encode(path, witness, "written")?;
     match atomic::write(path, &bytes)? {
         Written::Durable => Ok(()),
         Written::DurabilityUnknown(error) => Err(io(path, "flushed", &error)),

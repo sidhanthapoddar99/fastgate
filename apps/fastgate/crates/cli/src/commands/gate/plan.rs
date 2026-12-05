@@ -100,6 +100,25 @@ impl Selection {
 }
 
 impl Inputs {
+    pub(super) fn check_current(
+        &self,
+        args: &ArgMatches,
+    ) -> Result<crate::frame::spec::Outcome, Failure> {
+        let current = crate::selection::load(args)?;
+        if current.root != self.loaded.root
+            || current.project != self.loaded.project
+            || current.consulted_files != self.loaded.consulted_files
+        {
+            return Err(super::supervisor::fault(
+                "the gate config changed while the ladder ran",
+            ));
+        }
+        Ok(crate::commands::check::gate(
+            &current,
+            &self.repo.tracked()?,
+        ))
+    }
+
     pub(super) fn load(args: &ArgMatches, mode: &Mode<'_>) -> Result<Self, Failure> {
         let loaded = crate::selection::load(args)?;
         let repo = Repo::open(&loaded.root)?;

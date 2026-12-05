@@ -418,7 +418,7 @@ impl Store {
         let path = self.launch_path(run);
         let mut record = record.clone();
         record.boot_id = Some(super::boot_id()?.to_owned());
-        let bytes = serde_json::to_vec(&record).map_err(|e| io(&path, "written", &e.into()))?;
+        let bytes = crate::records::encode(&path, &record, "written")?;
         Ok((path, bytes))
     }
 

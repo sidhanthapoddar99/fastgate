@@ -96,15 +96,7 @@ pub(in crate::commands) fn gate_tests(
 
 fn test_command(args: &ArgMatches, picked: &Picked) -> Vec<OsString> {
     let mut words = vec![OsString::from("run"), OsString::from("--json")];
-    let config = args.get_one::<std::path::PathBuf>("config");
-    if let Some(config) = config {
-        words.extend([OsString::from("--config"), config.as_os_str().to_owned()]);
-    }
-    for option in fastgate_workspace::config::OPTIONS {
-        if let Some(value) = args.get_one::<String>(option.key) {
-            words.extend([OsString::from(option.flag), OsString::from(value)]);
-        }
-    }
+    words.extend(crate::commands::load_args::given(args));
     if let Some(base) = picked
         .base
         .as_ref()

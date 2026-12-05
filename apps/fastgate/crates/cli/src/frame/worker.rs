@@ -164,7 +164,7 @@ mod tests {
 
     #[test]
     fn a_leaf_rechecks_the_full_seal_and_must_belong_to_it() {
-        let mut job = TargetJob {
+        let job = TargetJob {
             selection: vec!["first".into(), "second".into()],
             target: "second".into(),
             part: None,
@@ -181,24 +181,13 @@ mod tests {
             logs: LogDirectory::Invocation((5, 8)),
         };
         let current = job.selection.clone();
-        assert!(WorkerPlan::Target(Box::new(job)).matches_run_selection(&current));
-        job = TargetJob {
-            selection: current.clone(),
-            target: "foreign".into(),
-            part: None,
-            registration: Registration {
-                run: fastgate_queue::RunId::new("test").unwrap(),
-                seq: 1,
-                ledger_root: None,
-            },
-            invocation: Registration {
-                run: fastgate_queue::RunId::new("test").unwrap(),
-                seq: 2,
-                ledger_root: None,
-            },
-            logs: LogDirectory::Invocation((5, 8)),
-        };
-        assert!(!WorkerPlan::Target(Box::new(job)).matches_run_selection(&current));
+        for (target, expected) in [("second", true), ("foreign", false)] {
+            let plan = WorkerPlan::Target(Box::new(TargetJob {
+                target: target.into(),
+                ..job.clone()
+            }));
+            assert_eq!(plan.matches_run_selection(&current), expected, "{target}");
+        }
         let plan = WorkerPlan::Run {
             targets: current.clone(),
         };

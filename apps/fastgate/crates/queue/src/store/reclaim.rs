@@ -230,7 +230,7 @@ impl Store {
                 ownership,
             },
         };
-        let bytes = serde_json::to_vec(&claim).map_err(|e| io(&path, "written", &e.into()))?;
+        let bytes = crate::records::encode(&path, &claim, "written")?;
         Ok((path, bytes))
     }
 
@@ -278,7 +278,7 @@ impl Store {
 
     /// Publish the cleanup record by rename so a reader sees it whole.
     fn write_cleanup(&self, path: &Path, record: &impl Serialize) -> fastgate_diag::Result<()> {
-        let bytes = serde_json::to_vec(record).map_err(|e| io(path, "written", &e.into()))?;
+        let bytes = crate::records::encode(path, record, "written")?;
         Self::write_cleanup_bytes(path, &bytes)
     }
 
@@ -643,9 +643,7 @@ impl Store {
 }
 
 fn read_monitor(path: &Path) -> fastgate_diag::Result<Option<MonitorClaim>> {
-    super::open::read_small(path)?
-        .map(|bytes| serde_json::from_slice(&bytes).map_err(|e| io(path, "read", &e.into())))
-        .transpose()
+    crate::records::read(path)
 }
 
 fn valid_monitor_ack(run: &RunId, ack: &str) -> bool {

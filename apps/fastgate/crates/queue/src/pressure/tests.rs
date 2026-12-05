@@ -1,6 +1,6 @@
 use super::*;
 use crate::machine::Machine;
-use crate::{Ask, Cap, Class, Limits, Priority, Probe, Queue, Request, RunId, Wait};
+use crate::{Class, Limits, Probe, Queue, Request, RunId, Wait};
 use fastgate_diag::codes::queue as code;
 
 #[test]
@@ -65,27 +65,15 @@ fn a_new_admission_waits_for_pressure_and_can_grant_after_relief() {
     queue.scopes = false;
     let available = (8 << 30) + (128 << 20);
     queue.probe = Probe::Fixed(Machine::fixed(16, 128 << 30, available));
-    let request = Request {
-        run: RunId::new("pressure-waiter").unwrap(),
-        project: "fixture".into(),
-        worktree: dir.path().to_owned(),
-        target: "check".into(),
-        class: Class::Edit,
-        priority: Priority::Normal,
-        ask: Ask {
-            threads_min: 1,
-            threads_max: 1,
-            memory: 1 << 20,
-            temp: None,
-            slots: Default::default(),
-            locks: Default::default(),
-            alone: false,
-        },
-        cap: Cap::default(),
-        expected_ms: None,
-        memory_estimate: None,
-        checkout_cap: Cap::default(),
-    };
+    let mut request = Request::fixture(
+        RunId::new("pressure-waiter").unwrap(),
+        dir.path(),
+        "fixture",
+        "check",
+        1,
+        1 << 20,
+    );
+    request.class = Class::Edit;
     test_signal(&store, available, Phase::Holding);
     let error = queue
         .admit(request.clone(), Wait::No, &mut |_| {})

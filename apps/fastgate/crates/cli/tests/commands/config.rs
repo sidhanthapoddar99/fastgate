@@ -222,22 +222,6 @@ fn config_show_names_the_source_of_every_value_in_every_layer() {
 }
 
 #[test]
-fn config_show_effective_includes_defaults() {
-    let p = Project::new(&[("fastgate.toml", TARGET)]);
-    let out = p.run(&["config", "show", "--effective"], &[]);
-    assert_eq!(out.status.code(), Some(0));
-    let text = String::from_utf8_lossy(&out.stdout);
-    assert!(
-        text.contains("defaults.budget = \"30s\"  built-in default"),
-        "{text}"
-    );
-    assert!(
-        text.contains("target.t.tier = \"fast\"  from defaults.tier, built-in default"),
-        "{text}"
-    );
-}
-
-#[test]
 fn config_explain_prints_the_key_and_fails_on_an_unknown_one() {
     let p = Project::new(&[]);
     let (doc, out) = p.json(&["config", "explain", "defaults.budget", "--json"], &[]);
@@ -247,19 +231,6 @@ fn config_explain_prints_the_key_and_fails_on_an_unknown_one() {
     let out = p.run(&["config", "explain", "target.x.ownz"], &[]);
     assert_eq!(out.status.code(), Some(2));
     assert!(stderr(&out).contains("FG2030"));
-}
-
-#[test]
-fn config_schema_prints_the_committed_schema() {
-    let p = Project::new(&[]);
-    let (doc, out) = p.json(&["config", "schema"], &[]);
-    assert_eq!(out.status.code(), Some(0));
-    let committed: Value = serde_json::from_str(include_str!(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../../schemas/fastgate.schema.json"
-    )))
-    .expect("committed schema");
-    assert_eq!(doc, committed);
 }
 
 #[cfg(unix)]

@@ -1,12 +1,12 @@
 //! Invocation ownership and close are checked under the same lock as job admission.
 
 use super::job_record::refused;
-use super::records::{durable, encode, publish_new};
 use super::{Admission, JobLedger, boot_id, check_dir, identity, identity_now, io, read_small};
 use crate::jobs::invocation::{Close, Invocation, Move, Phase};
 use crate::jobs::lifecycle::Phase as JobPhase;
 use crate::machine::procs;
 use crate::model::{Registration, RunId};
+use crate::records::{durable, encode, publish_new, read};
 use fastgate_diag::Result;
 use fastgate_store::atomic;
 use std::path::{Path, PathBuf};
@@ -36,7 +36,7 @@ impl JobLedger {
             checkout,
             inode,
         );
-        publish_new(&path, &encode(&path, &invocation)?)?;
+        publish_new(&path, &encode(&path, &invocation, "encoded")?)?;
         Ok(registration)
     }
 
@@ -216,7 +216,7 @@ impl JobLedger {
 
     fn write_invocation(&self, invocation: &Invocation) -> Result<()> {
         let path = self.invocation_path(&invocation.registration.run);
-        let bytes = encode(&path, invocation)?;
+        let bytes = encode(&path, invocation, "encoded")?;
         durable(&path, atomic::write(&path, &bytes)?)
     }
 
@@ -230,14 +230,12 @@ impl JobLedger {
 
     pub(super) fn stored_invocation(&self, registration: &Registration) -> Result<Invocation> {
         let path = self.invocation_path(&registration.run);
-        let Some(bytes) = read_small(&path)? else {
+        let Some(record) = read::<Invocation>(&path)? else {
             return Err(refused(
                 &registration.run,
                 "its invocation record is missing",
             ));
         };
-        let record: Invocation =
-            serde_json::from_slice(&bytes).map_err(|e| io(&path, "read", &e.into()))?;
         if record.registration != *registration {
             return Err(refused(
                 &registration.run,

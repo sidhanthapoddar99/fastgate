@@ -1,6 +1,6 @@
 use super::*;
 use crate::machine::Machine;
-use crate::{Ask, Cap, Class, Limits, Priority, Probe, Queue, Request, RunId, Wait};
+use crate::{Limits, Probe, Queue, Request, RunId, Wait};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -23,27 +23,7 @@ fn queue(dir: &Path) -> (Queue, Watch) {
 fn running(queue: &Queue, dir: &Path, run: &str) -> (crate::Lease, Registration, PathBuf) {
     let lease = queue
         .admit(
-            Request {
-                run: RunId::new(run).expect("ID"),
-                project: "fixture".into(),
-                worktree: dir.to_owned(),
-                target: "test".into(),
-                class: Class::Suite,
-                priority: Priority::Normal,
-                ask: Ask {
-                    threads_min: 1,
-                    threads_max: 1,
-                    memory: GIB,
-                    temp: None,
-                    slots: Default::default(),
-                    locks: Default::default(),
-                    alone: false,
-                },
-                cap: Cap::default(),
-                expected_ms: None,
-                memory_estimate: None,
-                checkout_cap: Cap::default(),
-            },
+            Request::fixture(RunId::new(run).expect("ID"), dir, "fixture", "test", 1, GIB),
             Wait::No,
             &mut |_| {},
         )

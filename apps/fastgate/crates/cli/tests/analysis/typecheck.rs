@@ -469,6 +469,28 @@ fn a_plugin_added_by_the_version_probe_is_refused_before_the_checker_loads_it() 
     assert!(!root.join(".git/plugin.loaded").exists());
 }
 
+/// A tool touches an input after discovery. The marker proves that the checker
+/// reached the mutation before the supervisor rejected its result.
+fn tsc_input_change(sample: &Sample, inventory_tail: &str, action: &str, marker: &str) {
+    let root = sample.dir.path();
+    let inventory = r#""$PWD/a.ts" "$PWD/b.ts""#;
+    let tool = TSC
+        .replace(inventory, &format!("{inventory}{inventory_tail}"))
+        .replace(
+            "if grep -q drift",
+            &format!("{action}\ntouch ../.git/{marker}\nif grep -q drift"),
+        );
+    fs::write(root.join("web/tsc"), tool).unwrap();
+    fs::write(root.join("web/a.ts"), "// changed\n").unwrap();
+    let (doc, out) = sample.json(&["typecheck", "web-types"]);
+    assert_eq!(code(&out), 3, "{doc}");
+    assert!(doc.to_string().contains("FG9013"), "{doc}");
+    assert!(
+        root.join(".git").join(marker).exists(),
+        "{marker} was not reached"
+    );
+}
+
 #[test]
 fn a_temporarily_present_preferred_config_invalidates_the_typecheck() {
     let sample = fixture();
@@ -478,28 +500,20 @@ fn a_temporarily_present_preferred_config_invalidates_the_typecheck() {
         r#"{"extends":"./tsconfig.base"}"#,
     )
     .unwrap();
-    let tool = TSC.replace(
-        "if grep -q drift",
+    tsc_input_change(
+        &sample,
+        "",
         r#"printf '{}\n' > tsconfig.base
 grep -q '{}' tsconfig.base || exit 9
-rm tsconfig.base
-touch ../.git/preferred.used
-if grep -q drift"#,
+rm tsconfig.base"#,
+        "preferred.used",
     );
-    fs::write(root.join("web/tsc"), tool).unwrap();
-    fs::write(root.join("web/a.ts"), "// changed\n").unwrap();
-
-    let (doc, out) = sample.json(&["typecheck", "web-types"]);
-    assert_eq!(code(&out), 3, "{doc}");
-    assert!(doc.to_string().contains("FG9013"), "{doc}");
-    assert!(root.join(".git/preferred.used").exists());
     assert!(!root.join("web/tsconfig.base").exists());
 }
 
 #[test]
 fn a_restored_external_declaration_directory_invalidates_the_typecheck() {
     let sample = fixture();
-    let root = sample.dir.path();
     let outside = tempfile::tempdir().unwrap();
     let home = outside.path();
     for (dir, ty) in [("types", "number"), ("alternate", "string")] {
@@ -511,32 +525,20 @@ fn a_restored_external_declaration_directory_invalidates_the_typecheck() {
         .unwrap();
     }
     let file = home.join("types/index.d.ts");
-    let tool = TSC
-        .replace(
-            r#""$PWD/a.ts" "$PWD/b.ts""#,
-            &format!(r#""$PWD/a.ts" "$PWD/b.ts" '{}'"#, file.display()),
-        )
-        .replace(
-            "if grep -q drift",
-            &format!(
-                r#"mv '{home}/types' '{home}/saved'
+    tsc_input_change(
+        &sample,
+        &format!(" '{}'", file.display()),
+        &format!(
+            r#"mv '{home}/types' '{home}/saved'
 mv '{home}/alternate' '{home}/types'
 grep -q string '{file}' || exit 9
 mv '{home}/types' '{home}/alternate'
-mv '{home}/saved' '{home}/types'
-touch ../.git/external.used
-if grep -q drift"#,
-                home = home.display(),
-                file = file.display(),
-            ),
-        );
-    fs::write(root.join("web/tsc"), tool).unwrap();
-    fs::write(root.join("web/a.ts"), "// changed\n").unwrap();
-
-    let (doc, out) = sample.json(&["typecheck", "web-types"]);
-    assert_eq!(code(&out), 3, "{doc}");
-    assert!(doc.to_string().contains("FG9013"), "{doc}");
-    assert!(root.join(".git/external.used").exists());
+mv '{home}/saved' '{home}/types'"#,
+            home = home.display(),
+            file = file.display(),
+        ),
+        "external.used",
+    );
     assert!(fs::read_to_string(file).unwrap().contains("number"));
 }
 
@@ -555,24 +557,12 @@ fn a_dependency_manifest_change_invalidates_an_unchanged_inventory() {
         ".fastgate-settings/\nnode_modules/\n",
     )
     .unwrap();
-    let tool = TSC
-        .replace(
-            r#""$PWD/a.ts" "$PWD/b.ts""#,
-            r#""$PWD/a.ts" "$PWD/b.ts" "$PWD/node_modules/dep/a.d.ts" "$PWD/node_modules/dep/b.d.ts""#,
-        )
-        .replace(
-            "if grep -q drift",
-            r#"printf '{"types":"b.d.ts"}' > node_modules/dep/package.json
-touch ../.git/mapping.changed
-if grep -q drift"#,
-        );
-    fs::write(root.join("web/tsc"), tool).unwrap();
-    fs::write(root.join("web/a.ts"), "// changed\n").unwrap();
-
-    let (doc, out) = sample.json(&["typecheck", "web-types"]);
-    assert_eq!(code(&out), 3, "{doc}");
-    assert!(doc.to_string().contains("FG9013"), "{doc}");
-    assert!(root.join(".git/mapping.changed").exists());
+    tsc_input_change(
+        &sample,
+        r#" "$PWD/node_modules/dep/a.d.ts" "$PWD/node_modules/dep/b.d.ts""#,
+        r#"printf '{"types":"b.d.ts"}' > node_modules/dep/package.json"#,
+        "mapping.changed",
+    );
 }
 
 #[test]
@@ -629,7 +619,6 @@ fn an_external_virtualenv_payload_changed_after_the_probe_invalidates_mypy() {
 #[test]
 fn an_external_package_manifest_above_its_declarations_is_checked() {
     let sample = fixture();
-    let root = sample.dir.path();
     let outside = tempfile::tempdir().unwrap();
     let package = outside.path().join("custom-types");
     let declarations = package.join("lib");
@@ -644,30 +633,18 @@ fn an_external_package_manifest_above_its_declarations_is_checked() {
     fs::write(declarations.join("package.json"), r#"{"name":"inner"}"#).unwrap();
     let manifest = package.join("package.json");
     fs::write(&manifest, r#"{"types":"lib/a.d.ts"}"#).unwrap();
-    let tool = TSC
-        .replace(
-            r#""$PWD/a.ts" "$PWD/b.ts""#,
-            &format!(
-                r#""$PWD/a.ts" "$PWD/b.ts" '{lib}/a.d.ts' '{lib}/b.d.ts'"#,
-                lib = declarations.display(),
-            ),
-        )
-        .replace(
-            "if grep -q drift",
-            &format!(
-                r#"printf '{{"types":"lib/b.d.ts"}}' > '{}'
-touch ../.git/mapping.changed
-if grep -q drift"#,
-                manifest.display(),
-            ),
-        );
-    fs::write(root.join("web/tsc"), tool).unwrap();
-    fs::write(root.join("web/a.ts"), "// changed\n").unwrap();
-
-    let (doc, out) = sample.json(&["typecheck", "web-types"]);
-    assert_eq!(code(&out), 3, "{doc}");
-    assert!(doc.to_string().contains("FG9013"), "{doc}");
-    assert!(root.join(".git/mapping.changed").exists());
+    tsc_input_change(
+        &sample,
+        &format!(
+            " '{lib}/a.d.ts' '{lib}/b.d.ts'",
+            lib = declarations.display()
+        ),
+        &format!(
+            r#"printf '{{"types":"lib/b.d.ts"}}' > '{}'"#,
+            manifest.display()
+        ),
+        "mapping.changed",
+    );
 }
 
 #[test]
@@ -690,24 +667,17 @@ fn a_replaced_external_config_ancestor_cannot_supply_a_preferred_extends_file() 
         serde_json::json!({"extends":home.join("active/config/base")}).to_string(),
     )
     .unwrap();
-    let tool = TSC.replace(
-        "if grep -q drift",
+    tsc_input_change(
+        &sample,
+        "",
         &format!(
             r#"mv '{home}/active' '{home}/retired'
 mv '{home}/alternate' '{home}/active'
-grep -q strict '{home}/active/config/base' || exit 9
-touch ../.git/preferred.used
-if grep -q drift"#,
+grep -q strict '{home}/active/config/base' || exit 9"#,
             home = home.display()
         ),
+        "preferred.used",
     );
-    fs::write(root.join("web/tsc"), tool).unwrap();
-    fs::write(root.join("web/a.ts"), "// changed\n").unwrap();
-
-    let (doc, out) = sample.json(&["typecheck", "web-types"]);
-    assert_eq!(code(&out), 3, "{doc}");
-    assert!(doc.to_string().contains("FG9013"), "{doc}");
-    assert!(root.join(".git/preferred.used").exists());
 }
 
 #[test]

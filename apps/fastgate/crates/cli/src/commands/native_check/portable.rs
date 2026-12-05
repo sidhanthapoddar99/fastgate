@@ -1,13 +1,15 @@
 //! Select the native checks before admission and run them in the portable worker.
 
-use super::{Kind, load_pick, outcome, pick::Pick, probe::Observation};
+use super::{
+    Kind, check_context, load_pick, outcome, pick::Pick, probe::Observation, report_budget,
+};
 use crate::commands::{portable, queue};
 use crate::frame::{
     WorkerPlan,
     spec::{Ctx, Failure, Outcome},
 };
 use fastgate_diag::{Diagnostic, codes::lint as code};
-use fastgate_lint::{Control, Mode, ReportBudget, run_jobs};
+use fastgate_lint::{Control, run_jobs};
 use fastgate_queue::{Cap, Lease};
 use fastgate_store::{Home, ProjectId};
 use fastgate_workspace::{config::Loaded, git::Repo};
@@ -78,23 +80,19 @@ fn drive(
     project: &ProjectId,
     observed: &Observation,
 ) -> Result<Outcome, Failure> {
-    let report_budget = ReportBudget::new(8 << 20, 20_000);
+    let report_budget = report_budget();
     let threads = lease.threads() as usize;
-    let context = fastgate_lint::Ctx {
-        root: &loaded.root,
-        project_files: &pick.files,
-        tracked_files: &pick.tracked,
-        mode: Mode::Check,
+    let context = check_context(
+        loaded,
+        pick,
+        observed,
         threads,
-        limit: fastgate_workspace::config::DEFAULT_TIMEOUT,
-        control: Control {
+        &report_budget,
+        Control {
             project: Some(project),
-            report_budget: Some(&report_budget),
-            publication_baseline: Some(observed.baseline()),
-            receipts: Some(&observed.receipts),
             ..Control::default()
         },
-    };
+    );
     let results = run_jobs(&pick.jobs(loaded), context, threads)
         .into_iter()
         .flatten()

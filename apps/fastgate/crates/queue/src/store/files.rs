@@ -100,7 +100,7 @@ impl Store {
         deadline: std::time::Instant,
     ) -> fastgate_diag::Result<super::staged::Prepared> {
         let path = self.ticket_path(&ticket.run);
-        let bytes = super::records::encode(&path, ticket)?;
+        let bytes = crate::records::encode(&path, ticket, "encoded")?;
         super::staged::Prepared::new(path, bytes, deadline, true)
     }
 
@@ -176,7 +176,7 @@ impl Store {
         let entry = format!("{run}.json");
         let tmp = folder.join(&tmp_name);
         let path = folder.join(&entry);
-        let text = serde_json::to_vec(value).map_err(|e| io(&path, "written", &e.into()))?;
+        let text = crate::records::encode(&path, value, "written")?;
         if text.len() > crate::bounded_io::MAX_BYTES {
             return Err(io(
                 &path,

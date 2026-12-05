@@ -4,7 +4,6 @@
 use super::{Queue, Request};
 use crate::machine;
 use crate::model::Class;
-use crate::schedule;
 use fastgate_diag::{Diagnostic, codes::queue as code};
 
 /// A finite ancestor also holds the gate's coordinator and resident peers. Leave an eighth
@@ -26,14 +25,8 @@ impl Queue {
         req: &Request,
     ) -> fastgate_diag::Result<(u32, u64, Option<std::path::PathBuf>)> {
         let machine = self.machine()?;
-        let budget = self.limits.budget(&machine)?;
-        let (threads, mut maximum) = schedule::most(
-            &budget,
-            &machine,
-            req.class,
-            req.cap.strictest(req.checkout_cap),
-        );
-        let mut threads = threads.min(self.own_threads(&machine)?);
+        let (threads, mut maximum) = req.stable_budget(&self.limits, &machine)?;
+        let mut threads = threads.min(self.probe.own_threads(&machine)?);
         let slice = self.choose_slice(&req.run)?;
         let mut tightest = None;
         for dir in self.bounds(slice.as_ref())? {
@@ -129,7 +122,7 @@ mod tests {
     use super::super::Probe;
     use super::*;
     use crate::machine::Machine;
-    use crate::model::{Ask, Cap, Limits, Priority, RunId};
+    use crate::model::{Limits, RunId};
     use crate::{Store, Wait};
 
     const GIB: u64 = 1 << 30;
@@ -146,27 +139,7 @@ mod tests {
         std::fs::write(bound.join("memory.current"), GIB.to_string()).expect("usage");
         std::fs::write(bound.join("memory.stat"), "inactive_file 0").expect("stats");
         q.cgroups = vec![bound];
-        let req = Request {
-            run: RunId::new("big").expect("id"),
-            project: "p".into(),
-            worktree: dir.to_path_buf(),
-            target: "t".into(),
-            class: Class::Suite,
-            priority: Priority::Normal,
-            ask: Ask {
-                threads_min: 1,
-                threads_max: 1,
-                memory: ask,
-                temp: None,
-                slots: Default::default(),
-                locks: Default::default(),
-                alone: false,
-            },
-            cap: Cap::default(),
-            expected_ms: None,
-            memory_estimate: None,
-            checkout_cap: Cap::default(),
-        };
+        let req = Request::fixture(RunId::new("big").expect("id"), dir, "p", "t", 1, ask);
         (q, req)
     }
 

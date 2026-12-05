@@ -265,3 +265,6 @@ mod tests {
         assert_eq!(lift_default("Plain"), ("Plain".to_owned(), None));
     }
 }
+
+#[cfg(test)]
+mod tests;

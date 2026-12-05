@@ -16,7 +16,6 @@ pub(crate) use plan::budget;
 pub use plan::plan;
 pub(crate) use plan::{plan_budget, plan_observed};
 use validate::{check_ask, never_starts};
-pub use wait::Wait;
 use wait::WaitFor;
 
 use crate::jobs::lifecycle::Job;
@@ -24,14 +23,14 @@ use crate::lease::{self, Lease};
 use crate::machine::{self, Machine};
 #[cfg(test)]
 use crate::model::Ask;
-use crate::model::{self, Limits, RunId, Ticket, Who, now_ms};
-use crate::schedule::{Bound, HoldBy, Plan, Verdict, Waiter};
+use crate::model::{self, Limits, RunId, Ticket, now_ms};
+use crate::schedule::{Bound, Plan, Verdict, Waiter};
 use crate::store::{Admission, Scan, Store};
 use fastgate_diag::{Diagnostic, codes::queue as code};
 use std::path::PathBuf;
 use std::time::Instant;
 
-pub use crate::request::Request;
+pub use crate::request::{FIXED_QUEUE_CAPACITY_ENV, Probe, Request, Wait};
 
 /// An idle tmpfs cache still lowers MemAvailable after its writer's lease disappears.
 fn cache_shortfall(verdict: &Verdict) -> u64 {
@@ -48,18 +47,6 @@ fn cache_shortfall(verdict: &Verdict) -> u64 {
         } => floor.saturating_add(*need).saturating_sub(*available),
         _ => 0,
     }
-}
-
-/// Opt in to fixed capacity and fixture-only scheduler bounds for a private test queue.
-pub const FIXED_QUEUE_CAPACITY_ENV: &str = "FG_TEST_FIXED_QUEUE_CAPACITY";
-
-/// Where the queue reads the machine's state.
-#[derive(Debug, Clone, PartialEq)]
-pub enum Probe {
-    /// `/proc` and the cgroup files, read at each check.
-    Live,
-    /// These numbers, for tests that must not depend on the load of the machine they run on.
-    Fixed(Machine),
 }
 
 impl Probe {
@@ -84,13 +71,6 @@ impl Probe {
         cfg!(feature = "test-machine")
             && Store::uses_private_fixture()
             && std::env::var_os(FIXED_QUEUE_CAPACITY_ENV).is_some_and(|value| value == "1")
-    }
-
-    pub(crate) fn read(&self) -> fastgate_diag::Result<Machine> {
-        match self {
-            Self::Live => machine::probe(),
-            Self::Fixed(machine) => Ok(machine.clone()),
-        }
     }
 }
 
@@ -151,11 +131,6 @@ impl Queue {
         }
     }
 
-    /// The machine's state now.
-    pub fn machine(&self) -> fastgate_diag::Result<Machine> {
-        self.probe.read()
-    }
-
     /// The machine now, with the CPU it kept busy over the last window, and each lease's own CPU
     /// set in `scan`. A fixed machine keeps its numbers.
     pub(crate) fn measured(
@@ -168,14 +143,6 @@ impl Queue {
             machine.busy_threads = self.store.sample_cpu(a, &mut scan.leases)?;
         }
         Ok(machine)
-    }
-
-    /// The threads this process may run on; the whole machine on a fixed one.
-    fn own_threads(&self, machine: &Machine) -> fastgate_diag::Result<u32> {
-        match &self.probe {
-            Probe::Live => machine::own_threads(),
-            Probe::Fixed(_) => Ok(machine.threads),
-        }
     }
 
     /// The cgroups above this process, every one; a test's own on a fixed machine.
@@ -288,7 +255,7 @@ impl Queue {
     /// fails now rather than wait forever.
     fn ticket(
         &self,
-        req: Request,
+        mut req: Request,
         slice: Option<&crate::scope::Slice>,
     ) -> fastgate_diag::Result<Ticket> {
         let machine = self.machine()?;
@@ -297,53 +264,25 @@ impl Queue {
         }
         let budget = self.limits.budget(&machine)?;
         let (pid, pid_start) = machine::procs::this_process()?;
-        let own = self.own_threads(&machine)?;
-        let mut ask = req.ask;
-        let too_wide = (ask.threads_min > own).then(|| {
-            let need = ask.threads_min;
+        let own = self.probe.own_threads(&machine)?;
+        let too_wide = (req.ask.threads_min > own).then(|| {
+            let need = req.ask.threads_min;
             format!("it needs at least {need} threads, and this process may run on {own}")
         });
-        ask.threads_max = ask.threads_max.min(own).max(ask.threads_min);
+        req.ask.threads_max = req.ask.threads_max.min(own).max(req.ask.threads_min);
         let disk = self.disk_policy(&req.worktree)?;
-        let ticket = Ticket {
-            format: model::FORMAT,
-            run: req.run,
-            who: Who {
-                project: req.project,
-                worktree: req.worktree,
-                target: req.target,
-                class: req.class,
-                priority: req.priority,
-                pid,
-                pid_start,
-                boot_id: Some(crate::store::boot_id()?.to_owned()),
-            },
-            ask,
-            cap: req.cap,
-            checkout_cap: req.checkout_cap,
-            bounds: self.bounds(slice)?,
-            disk,
-            asked_at_ms: now_ms(),
-            seq: 0,
-            ledger_root: None,
-            registered_tick: None,
-            deadline_tick: None,
-            expected_ms: req.expected_ms,
-            memory_estimate: req.memory_estimate,
-            policy: Some(model::WaitingPolicy {
-                kept: budget.kept(),
-                starve_after_ms: budget.starve_after_ms,
-            }),
-            parent: None,
-            needs: (!req.checkout_cap.is_empty())
-                .then(|| model::CHECKOUT_CAP.to_owned())
-                .into_iter()
-                .chain(
-                    (req.cap.needs_percentage() || req.checkout_cap.needs_percentage())
-                        .then(|| model::SHARE_PERCENT.to_owned()),
-                )
-                .collect(),
-        };
+        let boot_id = Some(crate::store::boot_id()?.to_owned());
+        let bounds = self.bounds(slice)?;
+        let mut ticket = req.into_ticket((pid, pid_start), boot_id, disk, &budget);
+        ticket.bounds = bounds;
+        ticket.needs = (!ticket.checkout_cap.is_empty())
+            .then(|| model::CHECKOUT_CAP.to_owned())
+            .into_iter()
+            .chain(
+                (ticket.cap.needs_percentage() || ticket.checkout_cap.needs_percentage())
+                    .then(|| model::SHARE_PERCENT.to_owned()),
+            )
+            .collect();
         match never_starts(too_wide, &budget, &machine, &ticket)? {
             Some(why) => Err(Box::new(
                 Diagnostic::error(

@@ -1,5 +1,6 @@
 //! Validate the per-leaf documents and assemble one report for the original selection.
 
+use super::super::render_report;
 use super::{Ctx, Diagnostic, Failure, Outcome, RunId, Work, fault, output_fault};
 use crate::frame::TargetJob;
 use crate::frame::emit::{self, JOB_REPORT_LIMIT, JobPacket, JobTimings, Printed};
@@ -197,28 +198,16 @@ impl Packet {
         self
     }
 
-    pub(super) fn render(mut self, json: bool) -> Result<Outcome, Failure> {
-        if json {
-            return Ok(Outcome::supervised(Printed {
-                signal: None,
-                run_document: None,
-                stdout: emit::bounded_run_json(&mut self.worker.document, JOB_REPORT_LIMIT)
-                    .map_err(output_fault)?,
-                stderr: String::new(),
-                exit: self.exit,
-            }));
-        }
-        if let Some(usage) = self.temp {
-            self.worker.text.push_str(&usage.summary());
-            self.worker.text.push('\n');
-        }
-        Ok(Outcome::supervised(Printed {
-            signal: None,
-            run_document: Some(self.worker.document),
-            stdout: self.worker.text,
-            stderr: self.worker.diagnostics,
-            exit: self.exit,
-        }))
+    pub(super) fn render(self, json: bool) -> Result<Outcome, Failure> {
+        let printed = render_report(json, self.exit, self.worker.document, |_| {
+            let mut text = self.worker.text;
+            if let Some(usage) = self.temp {
+                text.push_str(&usage.summary());
+                text.push('\n');
+            }
+            (text, self.worker.diagnostics)
+        })?;
+        Ok(Outcome::supervised(printed))
     }
 }
 
@@ -479,26 +468,12 @@ impl<'a> Reports<'a> {
         bound_failures(&mut doc, &self.packets)?;
         let mut diagnostics = String::new();
         append_warnings(&mut doc, &mut diagnostics, warnings)?;
-        let printed = if ctx.json {
-            Printed {
-                signal: None,
-                run_document: None,
-                exit,
-                stderr: String::new(),
-                stdout: emit::bounded_run_json(&mut doc, JOB_REPORT_LIMIT).map_err(output_fault)?,
-            }
-        } else {
+        let printed = render_report(ctx.json, exit, doc, |doc| {
             for packet in &self.packets {
                 diagnostics.push_str(&packet.worker.diagnostics);
             }
-            Printed {
-                exit,
-                stderr: diagnostics,
-                stdout: self.text(&doc, dir),
-                signal: None,
-                run_document: Some(doc),
-            }
-        };
+            (self.text(doc, dir), diagnostics)
+        })?;
         Ok(Outcome::supervised(printed))
     }
 

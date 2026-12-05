@@ -265,3 +265,31 @@ fn results_text(kind: Kind, results: &[UnitResult]) -> fastgate_diag::Result<Str
 
 #[cfg(target_os = "linux")]
 use worker::report::text as results_text;
+
+fn report_budget() -> fastgate_lint::ReportBudget {
+    fastgate_lint::ReportBudget::new(8 << 20, 20_000)
+}
+
+fn check_context<'a>(
+    loaded: &'a fastgate_workspace::config::Loaded,
+    pick: &'a pick::Pick,
+    observed: &'a probe::Observation,
+    threads: usize,
+    report_budget: &'a fastgate_lint::ReportBudget,
+    control: fastgate_lint::Control<'a>,
+) -> fastgate_lint::Ctx<'a> {
+    fastgate_lint::Ctx {
+        root: &loaded.root,
+        project_files: &pick.files,
+        tracked_files: &pick.tracked,
+        mode: fastgate_lint::Mode::Check,
+        threads,
+        limit: fastgate_workspace::config::DEFAULT_TIMEOUT,
+        control: fastgate_lint::Control {
+            report_budget: Some(report_budget),
+            publication_baseline: Some(observed.baseline()),
+            receipts: Some(&observed.receipts),
+            ..control
+        },
+    }
+}

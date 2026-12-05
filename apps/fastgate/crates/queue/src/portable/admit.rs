@@ -4,9 +4,9 @@ use crate::RunId;
 use crate::disk::Policy;
 use crate::launch::Interrupt;
 use crate::lease::Lease;
-use crate::machine::{self, Machine};
-use crate::model::{self, Grant, Limits, Ticket, WaitingPolicy, Who, now_ms};
-use crate::schedule::{self, HoldBy, Plan, Reason, Verdict, Waiter};
+use crate::machine::Machine;
+use crate::model::{self, Grant, Limits, Ticket, now_ms};
+use crate::schedule::{self, Plan, Reason, Verdict, Waiter};
 use crate::store::{self, Active, Phase, Scan, Store};
 use fastgate_diag::{Diagnostic, Result, codes::queue as code};
 use std::{
@@ -14,15 +14,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-pub use crate::request::Request;
-pub const FIXED_QUEUE_CAPACITY_ENV: &str = "FG_TEST_FIXED_QUEUE_CAPACITY";
-
-#[derive(Debug, Clone, PartialEq)]
-pub enum Probe {
-    Live,
-    Fixed(Machine),
-}
-
+pub use crate::request::{FIXED_QUEUE_CAPACITY_ENV, Probe, Request, Wait};
 impl Probe {
     pub(crate) fn configured() -> Self {
         if cfg!(feature = "test-machine")
@@ -32,45 +24,6 @@ impl Probe {
             Self::Fixed(Machine::fixed(16, 128 << 30, 128 << 30))
         } else {
             Self::Live
-        }
-    }
-
-    pub(crate) fn read(&self) -> Result<Machine> {
-        match self {
-            Self::Live => machine::probe(),
-            Self::Fixed(machine) => Ok(machine.clone()),
-        }
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Wait {
-    Yes { poll: Duration },
-    Until(Instant),
-    No,
-}
-
-impl Wait {
-    pub const POLL: Duration = Duration::from_millis(100);
-    pub fn yes() -> Self {
-        Self::Yes { poll: Self::POLL }
-    }
-
-    fn pause(self) -> Option<Duration> {
-        match self {
-            Self::No => None,
-            Self::Yes { poll } => Some(poll),
-            Self::Until(end) => Some(
-                end.saturating_duration_since(Instant::now())
-                    .min(Self::POLL),
-            ),
-        }
-    }
-
-    fn end(self) -> Option<Instant> {
-        match self {
-            Self::Until(end) => Some(end),
-            _ => None,
         }
     }
 }
@@ -93,26 +46,13 @@ impl Queue {
         }
     }
 
-    pub fn machine(&self) -> Result<Machine> {
-        self.probe.read()
-    }
-
     pub fn own_threads(&self, machine: &Machine) -> Result<u32> {
-        match self.probe {
-            Probe::Fixed(_) => Ok(machine.threads),
-            Probe::Live => machine::own_threads(),
-        }
+        self.probe.own_threads(machine)
     }
 
     pub fn stable_capacity(&self, req: &Request) -> Result<(u32, u64)> {
         let machine = self.machine()?;
-        let budget = self.limits.budget(&machine)?;
-        let (threads, memory) = schedule::most(
-            &budget,
-            &machine,
-            req.class,
-            req.cap.strictest(req.checkout_cap),
-        );
+        let (threads, memory) = req.stable_budget(&self.limits, &machine)?;
         Ok((threads.min(self.own_threads(&machine)?), memory))
     }
 
@@ -221,38 +161,8 @@ impl Queue {
         store::remove(&self.store.record_path("retired", &req.run))?;
         store::remove(&self.store.record_path("cancel", &req.run))?;
         self.store.mark(&store::Mark::Run(req.run.clone()), false)?;
-        let ticket = Ticket {
-            format: model::FORMAT,
-            run: req.run,
-            who: Who {
-                project: req.project,
-                worktree: req.worktree,
-                target: req.target,
-                class: req.class,
-                priority: req.priority,
-                pid: ident.pid,
-                pid_start: ident.birth,
-                boot_id: None,
-            },
-            ask: req.ask,
-            cap: req.cap,
-            checkout_cap: req.checkout_cap,
-            bounds: Vec::new(),
-            disk,
-            expected_ms: req.expected_ms,
-            memory_estimate: req.memory_estimate,
-            asked_at_ms: now_ms(),
-            seq: self.store.next_seq()?,
-            ledger_root: None,
-            registered_tick: None,
-            deadline_tick: None,
-            policy: Some(WaitingPolicy {
-                kept: budget.kept(),
-                starve_after_ms: budget.starve_after_ms,
-            }),
-            parent: None,
-            needs: Vec::new(),
-        };
+        let mut ticket = req.into_ticket((ident.pid, ident.birth), None, disk, &budget);
+        ticket.seq = self.store.next_seq()?;
         store::write(&self.store.ticket_path(&ticket.run), &ticket)?;
         Ok((ticket, owner))
     }
@@ -268,7 +178,7 @@ impl Queue {
             if interrupt.requested() {
                 return Err(cancelled(&ticket.run));
             }
-            if wait.end().is_some_and(|end| Instant::now() >= end) {
+            if wait.deadline().is_some_and(|end| Instant::now() >= end) {
                 return Err(Diagnostic::error(
                     &code::ADMISSION_EXPIRED,
                     format!("run {}: the queue deadline expired", ticket.run),
@@ -280,7 +190,7 @@ impl Queue {
             let (verdict, granted) = {
                 let _locked = self
                     .store
-                    .admission_until(wait.end().map_or(lock_end, |end| end.min(lock_end)))?;
+                    .admission_until(wait.deadline().map_or(lock_end, |end| end.min(lock_end)))?;
                 if self.store.cancelled(&ticket.registration())? {
                     return Err(cancelled(&ticket.run));
                 }
@@ -321,7 +231,7 @@ impl Queue {
             if let Some(lease) = granted {
                 return Ok(lease);
             }
-            match wait.pause() {
+            match wait.poll() {
                 Some(duration) => std::thread::sleep(duration),
                 None => {
                     return Err(Diagnostic::error(
@@ -340,13 +250,7 @@ impl Queue {
         let mut blocked = Vec::new();
         let damage = scan.damaged.first();
         for ticket in &scan.tickets {
-            let held = if scan.holds.runs.contains(&ticket.run) {
-                Some(HoldBy::Run)
-            } else if scan.holds.projects.contains(&ticket.who.project) {
-                Some(HoldBy::Project)
-            } else {
-                None
-            };
+            let held = scan.holds.for_ticket(ticket);
             let cannot_start = if held.is_some() {
                 None
             } else if let Some(entry) = damage {
@@ -436,8 +340,8 @@ fn wait_text(verdict: &Verdict) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::TreeState;
     use crate::model::Amount;
-    use crate::{Ask, Cap, Class, Priority, TreeState};
 
     #[test]
     fn an_unverified_launch_keeps_its_grant_after_its_owner_unlocks() {
@@ -448,26 +352,15 @@ mod tests {
         limits.disk_floor = Amount::Count(0);
         let mut queue = Queue::new(store.clone(), limits);
         queue.probe = Probe::Fixed(Machine::fixed(2, 64 << 30, 64 << 30));
-        let request = |run| Request {
-            run: RunId::new(run).unwrap(),
-            project: "fixture".into(),
-            worktree: fixture.path().to_owned(),
-            target: run.into(),
-            class: Class::Suite,
-            priority: Priority::Normal,
-            cap: Cap::default(),
-            checkout_cap: Cap::default(),
-            expected_ms: None,
-            memory_estimate: None,
-            ask: Ask {
-                threads_min: 2,
-                threads_max: 2,
-                memory: 1 << 30,
-                temp: None,
-                slots: Default::default(),
-                locks: Default::default(),
-                alone: false,
-            },
+        let request = |run: &str| {
+            Request::fixture(
+                RunId::new(run).unwrap(),
+                fixture.path(),
+                "fixture",
+                run,
+                2,
+                1 << 30,
+            )
         };
         let lease = queue
             .admit(request("started"), Wait::No, &mut |_| {})

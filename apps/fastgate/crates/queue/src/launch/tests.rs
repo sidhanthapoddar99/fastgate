@@ -6,7 +6,7 @@ mod startup_ack;
 use super::*;
 use crate::machine::Machine;
 use crate::store::{Liveness, liveness};
-use crate::{Ask, Cap, Class, Limits, Priority, Probe, Queue, Request, Wait};
+use crate::{Limits, Probe, Queue, Request, Wait};
 
 pub(crate) fn planned(root: &Path) -> (Store, Lease, Slice) {
     assert!(scope::available(), "the monitor proof needs a user manager");
@@ -48,27 +48,7 @@ fn fixture_queue(store: &Store) -> Queue {
 }
 
 fn fixture_request(root: &Path, run: RunId, threads: u32) -> Request {
-    Request {
-        run,
-        project: "fixture".into(),
-        worktree: root.to_owned(),
-        target: "fixture".into(),
-        class: Class::Suite,
-        priority: Priority::Normal,
-        ask: Ask {
-            threads_min: threads,
-            threads_max: threads,
-            memory: 256 << 20,
-            temp: None,
-            slots: Default::default(),
-            locks: Default::default(),
-            alone: false,
-        },
-        cap: Cap::default(),
-        expected_ms: None,
-        memory_estimate: None,
-        checkout_cap: Cap::default(),
-    }
+    Request::fixture(run, root, "fixture", "fixture", threads, 256 << 20)
 }
 
 fn full_width(store: &Store, root: &Path) -> fastgate_diag::Result<Lease> {

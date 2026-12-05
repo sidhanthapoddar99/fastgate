@@ -5,17 +5,10 @@
 use super::entries::{list, remove};
 use super::{Store, io};
 use crate::model::{Registration, RunId, now_ms};
+use crate::records::{Holds, Mark, encode, read};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 use std::path::PathBuf;
-
-/// What a hold or a cancel names.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Mark {
-    Run(RunId),
-    /// A project ID, already checked to be a safe file name.
-    Project(String),
-}
 
 impl Mark {
     fn file_name(&self) -> String {
@@ -24,13 +17,6 @@ impl Mark {
             Self::Project(p) => format!("project-{p}.json"),
         }
     }
-}
-
-/// The holds in place.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
-pub struct Holds {
-    pub runs: BTreeSet<RunId>,
-    pub projects: BTreeSet<String>,
 }
 
 /// What a mark file holds: when it was placed, and by which process.
@@ -57,12 +43,12 @@ impl Placed {
 impl Store {
     /// Places a hold. Placing one twice is the same as once.
     pub fn hold(&self, mark: &Mark) -> fastgate_diag::Result<()> {
-        self.place_mark(&self.hold_dir(mark), &mark.file_name(), None)
+        self.place_mark(&self.dir("holds"), &mark.file_name(), None)
     }
 
     /// Removes a hold. Whether one was there is returned.
     pub fn release(&self, mark: &Mark) -> fastgate_diag::Result<bool> {
-        let path = self.hold_dir(mark).join(mark.file_name());
+        let path = self.dir("holds").join(mark.file_name());
         let was = path.exists();
         remove(&path)?;
         Ok(was)
@@ -102,11 +88,9 @@ impl Store {
     fn cancel_mark(&self, run: &RunId) -> fastgate_diag::Result<Option<Placed>> {
         self.check_pinned()?;
         let path = self.cancel_path(run);
-        let Some(bytes) = super::open::read_small(&path)? else {
+        let Some(placed) = read::<Placed>(&path)? else {
             return Ok(None);
         };
-        let placed: Placed =
-            serde_json::from_slice(&bytes).map_err(|e| io(&path, "read", &e.into()))?;
         if placed.format != crate::model::FORMAT {
             return Err(io(
                 &path,
@@ -128,13 +112,6 @@ impl Store {
     /// Removes the cancel for `run`, once it has left.
     pub fn clear_cancel(&self, run: &RunId) -> fastgate_diag::Result<()> {
         remove(&self.dir("cancel").join(format!("{run}.json")))
-    }
-
-    fn hold_dir(&self, mark: &Mark) -> PathBuf {
-        match mark {
-            Mark::Run(_) => self.dir("holds"),
-            Mark::Project(_) => self.root().join("holds"),
-        }
     }
 
     pub(crate) fn holds(&self) -> fastgate_diag::Result<Holds> {
@@ -198,7 +175,7 @@ impl Store {
             boot_id: Some(super::boot_id()?.to_owned()),
             registered,
         };
-        let text = serde_json::to_vec(&placed).map_err(|e| io(&path, "written", &e.into()))?;
+        let text = encode(&path, &placed, "written")?;
         std::fs::write(&tmp, text).map_err(|e| io(&tmp, "written", &e))?;
         std::fs::rename(&tmp, &path).map_err(|e| io(&path, "written", &e))
     }
@@ -212,9 +189,8 @@ fn hold_name<'a>(path: &'a std::path::Path, prefix: &str) -> Option<&'a str> {
 }
 
 fn current_mark(path: &std::path::Path) -> fastgate_diag::Result<bool> {
-    let Some(bytes) = super::open::read_small(path)? else {
+    let Some(placed) = read::<Placed>(path)? else {
         return Ok(false);
     };
-    let placed: Placed = serde_json::from_slice(&bytes).map_err(|e| io(path, "read", &e.into()))?;
     placed.on_this_boot()
 }

@@ -5,9 +5,8 @@
 //! process tree, whatever descriptors its programs close, and the lock covers a run with no slice.
 //! A lease with a verified slice also keeps its grant until the slice is gone.
 
-use super::marks::Holds;
 use super::open::{Opened, locked, open, read};
-use super::{Presence, Store, io};
+use super::{Holds, Presence, Store, io};
 use crate::model::{FORMAT, Lease, RunId, Ticket, now_ms};
 use crate::schedule::Live;
 use fastgate_diag::{Diagnostic, codes::queue as code};
@@ -186,11 +185,9 @@ impl Store {
                     .file_name()
                     .is_some_and(|name| name.as_encoded_bytes().starts_with(b"output-"))
         })? {
-            let Some(bytes) = super::open::read_small(&path)? else {
+            let Some(record) = crate::records::read::<Funding>(&path)? else {
                 continue;
             };
-            let record: Funding =
-                serde_json::from_slice(&bytes).map_err(|error| io(&path, "read", &error.into()))?;
             if record.boot == super::boot_id()?
                 && !matches!(record.phase.phase.as_str(), "declared" | "released")
             {

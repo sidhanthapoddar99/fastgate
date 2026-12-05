@@ -9,7 +9,7 @@ use clap::{Arg, ArgAction, ArgMatches, Command};
 use fastgate_diag::{Diagnostic, codes};
 use fastgate_workspace::config::explain::{Explanation, explain};
 use fastgate_workspace::config::show::{Row, effective, set_values};
-use fastgate_workspace::config::{LayerKind, load};
+use fastgate_workspace::config::{LayerKind, LoadOptions, load};
 use serde::Serialize;
 use serde_json::Value;
 
@@ -208,8 +208,16 @@ fn schema(m: &ArgMatches) -> Outcome {
 }
 
 fn show(m: &ArgMatches) -> Result<Outcome, Failure> {
-    let (options, mut diagnostics) = load_options(m)?;
-    let loaded = match load(&options) {
+    let (options, diagnostics) = load_options(m)?;
+    show_config(&options, m.get_flag("effective"), diagnostics)
+}
+
+fn show_config(
+    options: &LoadOptions,
+    is_effective: bool,
+    mut diagnostics: Vec<Diagnostic>,
+) -> Result<Outcome, Failure> {
+    let loaded = match load(options) {
         Ok(l) => l,
         Err(d) => {
             diagnostics.extend(d);
@@ -217,7 +225,6 @@ fn show(m: &ArgMatches) -> Result<Outcome, Failure> {
         }
     };
     diagnostics.extend(loaded.warnings.iter().cloned());
-    let is_effective = m.get_flag("effective");
     let rows = if is_effective {
         effective(&loaded)
     } else {
@@ -363,3 +370,6 @@ fn explanation_text(e: &Explanation) -> String {
 fn pretty(v: &Value) -> String {
     serde_json::to_string_pretty(v).unwrap_or_default()
 }
+
+#[cfg(test)]
+mod tests;

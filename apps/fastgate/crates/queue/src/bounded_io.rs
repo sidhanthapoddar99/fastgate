@@ -6,18 +6,15 @@ use std::cell::Cell;
 use std::fs::File;
 use std::io::{self, Read};
 use std::path::Path;
-use std::sync::{Arc, Condvar, Mutex, OnceLock, mpsc};
+use std::sync::{Condvar, Mutex, OnceLock, mpsc};
 use std::time::{Duration, Instant};
 
 pub(crate) use fastgate_exec::deadline::MonotonicDeadline;
+use fastgate_exec::io_pool::{Work, start_workers};
 
 pub(crate) const READ_TIMEOUT: Duration = Duration::from_secs(2);
 pub(crate) const MAX_BYTES: usize = 1 << 20;
-const POOL_THREADS: usize = 2;
-const BACKLOG: usize = 32;
-
-type Job = Box<dyn FnOnce() + Send>;
-type Workers = mpsc::SyncSender<Job>;
+type Workers = mpsc::SyncSender<Work>;
 type Space = (Mutex<()>, Condvar);
 static QUEUE_SPACE: Space = (Mutex::new(()), Condvar::new());
 
@@ -28,28 +25,15 @@ fn pool<'a>(
 ) -> io::Result<&'a Workers> {
     storage
         .get_or_init(|| {
-            let (send, receive) = mpsc::sync_channel::<Job>(BACKLOG);
-            let receive = Arc::new(Mutex::new(receive));
-            for _ in 0..POOL_THREADS {
-                let receive = Arc::clone(&receive);
-                std::thread::Builder::new()
-                    .name(name.into())
-                    .spawn(move || {
-                        loop {
-                            let next = receive.lock().ok().and_then(|rx| rx.recv().ok());
-                            let Some(job) = next else { return };
-                            if let Some((lock, available)) = space {
-                                // Coordinate the notification with the predicate check in submit.
-                                let _space = lock
-                                    .lock()
-                                    .unwrap_or_else(std::sync::PoisonError::into_inner);
-                                available.notify_all();
-                            }
-                            job();
-                        }
-                    })?;
-            }
-            Ok(send)
+            start_workers(name, move || {
+                if let Some((lock, available)) = space {
+                    // Coordinate the notification with the predicate check in submit.
+                    let _space = lock
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner);
+                    available.notify_all();
+                }
+            })
         })
         .as_ref()
         .map_err(|e| io::Error::other(format!("{name} workers could not be started: {e}")))
@@ -230,7 +214,7 @@ fn run<T: Send + 'static>(
 fn submit(
     workers: &Workers,
     space: &Space,
-    mut job: Job,
+    mut job: Work,
     deadline: MonotonicDeadline,
 ) -> io::Result<()> {
     let (lock, available) = space;

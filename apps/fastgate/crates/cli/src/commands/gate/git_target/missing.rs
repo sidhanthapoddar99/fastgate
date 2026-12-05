@@ -51,7 +51,11 @@ fn next(
         quote(&format!("worktree:{path}")),
     ];
     words.extend(selection.iter().map(|word| quote(word)));
-    words.extend(load_args::given(args).iter().map(|word| quote(word)));
+    words.extend(
+        load_args::given(args)
+            .iter()
+            .map(|word| quote(&word.to_string_lossy())),
+    );
     diagnostic
         .next(words.join(" "))
         .note("that worktree is gated with its files as they are now, uncommitted changes included")

@@ -146,3 +146,20 @@ fn run(ctx: &Ctx<'_>, args: &ArgMatches) -> Result<Outcome, Failure> {
         Err(fault) => report.refused(fault).publish(ctx.json, Vec::new()),
     })
 }
+
+/// Apply the same empty-selection verdict in either worker.
+fn run_selected_tests(
+    picked: &crate::runview::Picked,
+    run: impl FnOnce() -> Result<Outcome, Failure>,
+) -> Result<Outcome, Failure> {
+    use crate::runview::{EmptyPlan, nothing_to_run};
+    match nothing_to_run(picked) {
+        Some(EmptyPlan::IgnoredChanges | EmptyPlan::NothingChanged) => {
+            Ok(Outcome::new().field("outcome", "no-work"))
+        }
+        Some(EmptyPlan::NoTargets) => Err(supervisor::fault(
+            "the changes selected no runnable test target",
+        )),
+        None => run(),
+    }
+}

@@ -371,3 +371,6 @@ fn parse_error(
         }
     }
 }
+
+#[cfg(test)]
+mod tests;

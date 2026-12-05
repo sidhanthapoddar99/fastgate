@@ -4,8 +4,10 @@ use std::io;
 use std::sync::{Arc, Mutex, OnceLock, mpsc};
 use std::time::Instant;
 
-type Work = Box<dyn FnOnce() + Send>;
+pub type Work = Box<dyn FnOnce() + Send>;
 type Workers = mpsc::SyncSender<Work>;
+pub const WORKER_THREADS: usize = 2;
+pub const WORKER_BACKLOG: usize = 32;
 
 /// Each pool limits the work and blocked threads it can leave outstanding. A call already in
 /// the kernel may finish after its caller leaves. Expired queued work is discarded.
@@ -46,7 +48,7 @@ impl IoPool {
 
     fn workers(&self) -> io::Result<&Workers> {
         self.workers
-            .get_or_init(|| start(self.name))
+            .get_or_init(|| start_workers(self.name, || {}))
             .as_ref()
             .map_err(|e| io::Error::other(format!("{} workers could not start: {e}", self.name)))
     }
@@ -64,17 +66,24 @@ fn elapsed() -> io::Error {
     io::Error::new(io::ErrorKind::TimedOut, "filesystem deadline elapsed")
 }
 
-fn start(name: &str) -> io::Result<Workers> {
-    let (send, receive) = mpsc::sync_channel::<Work>(32);
+/// Start a bounded worker channel. Notify the submitter when a worker frees a slot.
+pub fn start_workers(
+    name: &str,
+    on_dequeue: impl Fn() + Send + Sync + 'static,
+) -> io::Result<mpsc::SyncSender<Work>> {
+    let (send, receive) = mpsc::sync_channel::<Work>(WORKER_BACKLOG);
     let receive = Arc::new(Mutex::new(receive));
-    for _ in 0..2 {
+    let on_dequeue = Arc::new(on_dequeue);
+    for _ in 0..WORKER_THREADS {
         let receive = Arc::clone(&receive);
+        let on_dequeue = Arc::clone(&on_dequeue);
         std::thread::Builder::new()
             .name(name.into())
             .spawn(move || {
                 loop {
                     let next = receive.lock().ok().and_then(|rx| rx.recv().ok());
                     let Some(job) = next else { return };
+                    on_dequeue();
                     job();
                 }
             })?;

@@ -12,7 +12,7 @@ use crate::frame::spec::{Ctx, Exit, Failure, Outcome};
 use fastgate_diag::{Diagnostic, codes::queue as code};
 use fastgate_lint::{Tool, Unit};
 use fastgate_queue::launch::{Interrupt, StartWait};
-use fastgate_queue::{Ask, Class, Ended, Finished, Launch, Priority, Queue, Request, RunId, Wait};
+use fastgate_queue::{Class, Ended, Finished, Launch, Priority, Queue, Request, RunId, Wait};
 use fastgate_workspace::config::Loaded;
 use fastgate_workspace::git::Repo;
 pub(super) use report::publish;
@@ -94,15 +94,7 @@ pub(super) fn run(
                 expected_ms: None,
                 memory_estimate: None,
                 checkout_cap,
-                ask: Ask {
-                    threads_min: 1,
-                    threads_max,
-                    memory,
-                    temp: None,
-                    slots: Default::default(),
-                    locks: Default::default(),
-                    alone: false,
-                },
+                ask: queue::resource_ask(threads_max, memory),
             };
             let wait = jobs
                 .iter()

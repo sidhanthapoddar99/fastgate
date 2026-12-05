@@ -144,6 +144,6 @@ impl JobLedger {
 }
 
 fn publish_missing(path: &std::path::Path, job: &Job) -> Result<bool> {
-    super::publish_new(path, &super::encode(path, job)?)?;
+    super::publish_new(path, &super::encode(path, job, "encoded")?)?;
     Ok(true)
 }

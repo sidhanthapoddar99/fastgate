@@ -48,65 +48,46 @@ fn two_runs_never_spend_the_same_room_in_one_cgroup() {
 }
 
 #[test]
-fn a_running_lease_under_a_cgroup_counts_against_its_limit() {
-    let mut inside = live(ticket("x", "p", Class::Edit, (1, 1), 6, 0), 1);
-    inside.lease.ticket.bounds = vec![PathBuf::from(CG)];
-    inside.memory_now = Some(GIB);
-    inside.slice = Some(PathBuf::from(CG).join("app-fastgate_x.slice"));
-    // The two measurements are independent. Keep the whole grant charged even when use is
-    // visible in both readings.
-    let w = || under(ticket("a", "q", Class::Edit, (1, 1), 3, 0), 8, 1);
-    let p = plan_at(&[inside.clone()], &[w()], 1_000);
-    assert_eq!(
-        reason(&p, "a"),
-        Reason::Cgroup {
-            dir: PathBuf::from(CG),
-            need: 3 * GIB,
-            room: GIB,
-            limit: 8 * GIB,
-            reserved: 6 * GIB,
-            committed: 6 * GIB,
-        }
-    );
-    // A lease whose slice sits outside the cgroup counts whole: the cgroup sees none of it.
-    inside.slice = Some(PathBuf::from(
-        "/sys/fs/cgroup/user.slice/app-fastgate_x.slice",
-    ));
-    let w = || under(ticket("a", "q", Class::Edit, (1, 1), 3, 0), 8, 0);
-    let p = plan_at(&[inside], &[w()], 1_000);
-    assert_eq!(
-        reason(&p, "a"),
-        Reason::Cgroup {
-            dir: PathBuf::from(CG),
-            need: 3 * GIB,
-            room: 2 * GIB,
-            limit: 8 * GIB,
-            reserved: 6 * GIB,
-            committed: 6 * GIB,
-        }
-    );
-}
-
-#[test]
-fn old_run_usage_cannot_credit_new_ancestor_room() {
-    let mut inside = live(ticket("x", "p", Class::Edit, (1, 1), 6, 0), 1);
-    inside.lease.ticket.bounds = vec![PathBuf::from(CG)];
-    inside.memory_now = Some(6 * GIB);
-    inside.slice = Some(PathBuf::from(CG).join("app-fastgate_x.slice"));
-    // Six GiB were seen in the run, then it freed all of them before the ancestor read.
-    let w = under(ticket("a", "q", Class::Edit, (1, 1), 6, 1), 8, 0);
-    let p = plan_at(&[inside], &[w], 1_000);
-    assert_eq!(
-        reason(&p, "a"),
-        Reason::Cgroup {
-            dir: PathBuf::from(CG),
-            need: 6 * GIB,
-            room: 2 * GIB,
-            limit: 8 * GIB,
-            reserved: 6 * GIB,
-            committed: 6 * GIB,
-        }
-    );
+fn running_leases_commit_their_full_grant_under_an_ancestor() {
+    let mut running = live(ticket("x", "p", Class::Edit, (1, 1), 6, 0), 1);
+    running.lease.ticket.bounds = vec![PathBuf::from(CG)];
+    let inside = PathBuf::from(CG).join("app-fastgate_x.slice");
+    let outside = PathBuf::from("/sys/fs/cgroup/user.slice/app-fastgate_x.slice");
+    // (Case, slice, live GiB, ancestor GiB, requested GiB, arrival, expected room GiB).
+    for (case, slice, live_use, ancestor_use, ask, arrival, room) in [
+        ("both reads see the same use", &inside, 1, 1, 3, 0, 1),
+        (
+            "the ancestor cannot see the outside slice",
+            &outside,
+            1,
+            0,
+            3,
+            0,
+            2,
+        ),
+        ("the live reading predates reclaim", &inside, 6, 0, 6, 1, 2),
+    ] {
+        running.memory_now = Some(live_use * GIB);
+        running.slice = Some(slice.to_path_buf());
+        let waiter = under(
+            ticket("a", "q", Class::Edit, (1, 1), ask, arrival),
+            8,
+            ancestor_use,
+        );
+        let plan = plan_at(std::slice::from_ref(&running), &[waiter], 1_000);
+        assert_eq!(
+            reason(&plan, "a"),
+            Reason::Cgroup {
+                dir: PathBuf::from(CG),
+                need: ask * GIB,
+                room: room * GIB,
+                limit: 8 * GIB,
+                reserved: 6 * GIB,
+                committed: 6 * GIB,
+            },
+            "{case}"
+        );
+    }
 }
 
 #[test]

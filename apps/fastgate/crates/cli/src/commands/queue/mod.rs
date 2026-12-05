@@ -15,6 +15,19 @@ use fastgate_diag::{Diagnostic, codes::cli as cli_code};
 use fastgate_queue::{Limits, Queue, Store};
 use fastgate_store::{Area, Home};
 
+/// Start with a resource-only request before a caller adds tool-specific claims.
+pub(crate) fn resource_ask(threads_max: u32, memory: u64) -> fastgate_queue::Ask {
+    fastgate_queue::Ask {
+        threads_min: 1,
+        threads_max,
+        memory,
+        temp: None,
+        slots: Default::default(),
+        locks: Default::default(),
+        alone: false,
+    }
+}
+
 pub const SPEC: Spec = Spec {
     name: "queue",
     group: Group::Results,

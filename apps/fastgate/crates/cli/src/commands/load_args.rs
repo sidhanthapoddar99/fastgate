@@ -5,7 +5,7 @@ use crate::frame::spec::{EnvVar, Failure};
 use clap::{Arg, ArgMatches};
 use fastgate_diag::{Diagnostic, codes};
 use fastgate_workspace::config::{CONFIG_DIR, CONFIG_ENV, FlagValue, LoadOptions, OPTIONS};
-use std::path::PathBuf;
+use std::{ffi::OsString, path::PathBuf};
 
 pub const HOME_VAR: EnvVar = EnvVar {
     name: fastgate_store::HOME_ENV,
@@ -43,19 +43,19 @@ pub const CONFIG_VARS: &[EnvVar] = &[HOME_VAR, CONFIG_VAR, CONFIG_DIR_VAR, TIER_
 
 /// The load arguments given on the command line, as they were given, so a command printed for the
 /// user to run next reads the same config.
-pub fn given(m: &clap::ArgMatches) -> Vec<String> {
+pub fn given(m: &ArgMatches) -> Vec<OsString> {
     let typed = |id: &str| m.value_source(id) == Some(clap::parser::ValueSource::CommandLine);
     let mut out = Vec::new();
     if typed("config")
         && let Some(p) = m.get_one::<PathBuf>("config")
     {
-        out.extend(["--config".to_owned(), p.to_string_lossy().into_owned()]);
+        out.extend(["--config".into(), p.as_os_str().to_owned()]);
     }
     for opt in OPTIONS {
         if typed(opt.key)
             && let Some(v) = m.get_one::<String>(opt.key)
         {
-            out.extend([opt.flag.to_owned(), v.clone()]);
+            out.extend([opt.flag.into(), v.into()]);
         }
     }
     out

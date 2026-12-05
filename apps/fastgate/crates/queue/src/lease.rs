@@ -254,24 +254,7 @@ impl Lease {
             let count = slots.entry(name).or_default();
             *count = count.saturating_add(slot.taken(threads));
         }
-        let slots: Vec<_> = slots
-            .into_iter()
-            .map(|(name, n)| format!("{name}={n}"))
-            .collect();
-        let width = threads.to_string();
-        LEASE_ENV_NAMES
-            .into_iter()
-            .filter_map(|name| {
-                let value = match name {
-                    LEASE_ENV => self.run().to_string(),
-                    MEMORY_ENV => self.memory().to_string(),
-                    SLOTS_ENV if slots.is_empty() => return None,
-                    SLOTS_ENV => slots.join(","),
-                    _ => width.clone(),
-                };
-                Some((name.to_owned(), value))
-            })
-            .collect()
+        crate::lease_env::bindings(self.run(), threads, self.memory(), slots)
     }
 }
 

@@ -20,19 +20,9 @@ fn a_panic_gives_its_place_and_message() {
 #[test]
 fn the_text_is_capped() {
     let f = Failure {
-        target: "t".into(),
-        case: "b x".into(),
-        status: CaseStatus::Failed,
-        why: Some(Why::Failed),
-        duration_ms: Some(10.0),
-        retries: None,
-        location: Some("a.rs:1:1".into()),
-        cause: vec!["boom".into()],
-        cause_cut: false,
         same_cause: vec!["b y".into()],
         same_cause_count: 1,
-        rerun: "fastgate run t --case 'b x'".into(),
-        log: "/l".into(),
+        ..sample()
     };
     let (all, cut) = text(std::slice::from_ref(&f), 30);
     assert!(!cut);

@@ -1,11 +1,11 @@
 //! Flush the immutable grant records while no admission lock is held.
 
 use super::job_record::{PreparedJob, refused};
-use super::records::encode;
 use super::staged::{Installed, Prepared};
 use super::{Admission, LaunchRecord, LeaseFile, Liveness, Presence, Store, entries, io};
 use crate::jobs::lifecycle::{Job, Move, OwnedGrant, Phase, Recovery};
 use crate::model::{Lease, RunId};
+use crate::records::encode;
 use fastgate_diag::Result;
 use std::path::Path;
 use std::time::Instant;
@@ -47,7 +47,7 @@ impl Store {
             grant: record.grant,
         };
         let path = self.lease_path(record.run());
-        let lease = Prepared::new(path.clone(), encode(&path, record)?, end, true)?;
+        let lease = Prepared::new(path.clone(), encode(&path, record, "encoded")?, end, true)?;
         let launch = LaunchRecord::for_ticket(&record.ticket);
         let launch = self.stage_launch(record.run(), &launch, end)?;
         let intent = self.stage_job(job.clone(), Move::PrepareGrant(grant.clone()), end)?;

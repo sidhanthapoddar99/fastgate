@@ -387,7 +387,7 @@ pub fn code(out: &Output) -> i32 {
 
 /// The catalog `fastgate help --json` prints.
 pub fn catalog() -> Value {
-    let (doc, out) = Sample::new().json(&["help"]);
+    let (doc, out) = Sample::without_repo("").json(&["help"]);
     assert_eq!(code(&out), 0);
     doc["catalog"].clone()
 }

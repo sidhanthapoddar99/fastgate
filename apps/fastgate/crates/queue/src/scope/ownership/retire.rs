@@ -179,60 +179,40 @@ mod tests {
         assert!(path.is_dir(), "the new inode remains linked");
     }
 
-    #[test]
-    fn a_failed_stop_keeps_the_error_when_the_original_pin_remains_linked() {
-        let (_root, path, pin) = fixture();
-        let deadline = Instant::now() + Duration::from_millis(80);
-        let error = pinned_with(
-            pin,
-            INVOCATION,
-            deadline,
-            true,
-            &|| false,
-            |_, _| {
-                Err(RetirementError::new(
-                    RetirementStage::Stop,
-                    "manager refused Stop",
-                ))
-            },
-            unlinked,
-        )
-        .expect_err("a linked original inode is not retired");
-        assert_eq!(error.stage, RetirementStage::Stop);
-        assert!(error.detail.starts_with("manager refused Stop"));
-        assert!(path.is_dir());
+    fn refused_stop() -> RetirementError {
+        RetirementError::new(RetirementStage::Stop, "manager refused Stop")
     }
 
     #[test]
-    fn a_refused_stop_returns_within_the_collection_grace() {
-        let (_root, path, pin) = fixture();
-        let began = Instant::now();
-        let error = pinned_with(
-            pin,
-            INVOCATION,
-            began + Duration::from_secs(60),
-            true,
-            &|| false,
-            |_, _| {
-                Err(RetirementError::new(
-                    RetirementStage::Stop,
-                    "manager refused Stop",
-                ))
-            },
-            unlinked,
-        )
-        .expect_err("a refused Stop with a linked pin stays unproved");
-        assert_eq!(error.stage, RetirementStage::Stop);
-        assert!(
-            began.elapsed() < COLLECTION_GRACE * 2,
-            "{:?}",
-            began.elapsed()
-        );
-        assert!(path.is_dir());
+    fn a_refused_stop_keeps_a_linked_pin_and_returns_within_the_grace() {
+        for given in [Duration::from_millis(80), Duration::from_secs(60)] {
+            let (_root, path, pin) = fixture();
+            let began = Instant::now();
+            let error = pinned_with(
+                pin,
+                INVOCATION,
+                began + given,
+                true,
+                &|| false,
+                |_, _| Err(refused_stop()),
+                unlinked,
+            )
+            .expect_err("a refused Stop with a linked pin stays unproved");
+            assert_eq!(error.stage, RetirementStage::Stop);
+            assert!(error.detail.starts_with("manager refused Stop"));
+            assert!(
+                began.elapsed() < COLLECTION_GRACE * 2,
+                "{:?}",
+                began.elapsed()
+            );
+            assert!(path.is_dir());
+        }
     }
 
-    #[test]
-    fn an_accepted_stop_is_followed_past_the_grace_even_when_interrupted() {
+    fn followed_to_late_unlink(
+        interrupted: bool,
+        request: impl FnOnce(&str, Instant) -> Result<StopSubmitted, RetirementError>,
+    ) {
         let (_root, path, pin) = fixture();
         let began = Instant::now();
         pinned_with(
@@ -240,8 +220,8 @@ mod tests {
             INVOCATION,
             began + Duration::from_secs(10),
             true,
-            &|| true,
-            |_, _| Ok(StopSubmitted { kill_error: None }),
+            &|| interrupted,
+            request,
             |group| {
                 if began.elapsed() > COLLECTION_GRACE + POLL {
                     let _ = fs::remove_dir(&path);
@@ -249,8 +229,13 @@ mod tests {
                 unlinked(group)
             },
         )
-        .expect("an accepted Stop is followed until the cutoff");
+        .expect("a Stop that reached the manager is followed until the cutoff");
         assert!(began.elapsed() > COLLECTION_GRACE);
+    }
+
+    #[test]
+    fn an_accepted_stop_is_followed_past_the_grace_even_when_interrupted() {
+        followed_to_late_unlink(true, |_, _| Ok(StopSubmitted { kill_error: None }));
     }
 
     fn unconfirmed() -> RetirementError {
@@ -259,64 +244,28 @@ mod tests {
 
     #[test]
     fn a_lost_stop_reply_is_followed_until_a_late_unlink() {
-        let (_root, path, pin) = fixture();
-        let began = Instant::now();
-        pinned_with(
-            pin,
-            INVOCATION,
-            began + Duration::from_secs(10),
-            true,
-            &|| false,
-            |_, _| Err(unconfirmed()),
-            |group| {
-                if began.elapsed() > COLLECTION_GRACE + POLL {
-                    let _ = fs::remove_dir(&path);
-                }
-                unlinked(group)
-            },
-        )
-        .expect("a Stop that may be queued is followed until the cutoff");
-        assert!(began.elapsed() > COLLECTION_GRACE);
+        followed_to_late_unlink(false, |_, _| Err(unconfirmed()));
     }
 
     #[test]
     fn a_stop_whose_accepted_reply_failed_to_print_is_followed_past_the_grace() {
         use std::os::unix::process::ExitStatusExt;
 
-        let (_root, path, pin) = fixture();
-        let began = Instant::now();
-        pinned_with(
-            pin,
-            INVOCATION,
-            began + Duration::from_secs(10),
-            true,
-            &|| false,
-            |_, _| {
-                let printed =
-                    b"Failed to dump DBus message to JSON object: Cannot allocate memory\n";
-                fastgate_exec::process::scope::stop_outcome(Ok((
-                    std::process::ExitStatus::from_raw(1 << 8),
-                    printed.to_vec(),
-                )))
-                .map(|()| StopSubmitted { kill_error: None })
-            },
-            |group| {
-                if began.elapsed() > COLLECTION_GRACE + POLL {
-                    let _ = fs::remove_dir(&path);
-                }
-                unlinked(group)
-            },
-        )
-        .expect("an uninterrupted caller sees the original pin unlink after the grace");
-        assert!(began.elapsed() > COLLECTION_GRACE);
+        followed_to_late_unlink(false, |_, _| {
+            let printed = b"Failed to dump DBus message to JSON object: Cannot allocate memory\n";
+            fastgate_exec::process::scope::stop_outcome(Ok((
+                std::process::ExitStatus::from_raw(1 << 8),
+                printed.to_vec(),
+            )))
+            .map(|()| StopSubmitted { kill_error: None })
+        });
     }
 
     #[test]
     fn an_interrupt_or_cancel_ends_the_wait_after_any_failed_stop() {
-        let refused = || RetirementError::new(RetirementStage::Stop, "manager refused Stop");
         let late = Duration::from_millis(100);
         for (failure, stop_after) in [
-            (refused as fn() -> RetirementError, Duration::ZERO),
+            (refused_stop as fn() -> RetirementError, Duration::ZERO),
             (unconfirmed, Duration::ZERO),
             (unconfirmed, late),
         ] {
@@ -356,12 +305,7 @@ mod tests {
             began + Duration::from_secs(10),
             true,
             &|| false,
-            |_, _| {
-                Err(RetirementError::new(
-                    RetirementStage::Stop,
-                    "manager refused Stop",
-                ))
-            },
+            |_, _| Err(refused_stop()),
             |_| {
                 probes += 1;
                 if probes == 1 {

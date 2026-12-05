@@ -10,7 +10,6 @@ mod insights;
 use crate::common;
 use crate::common::{Sample, code, split};
 use serde_json::Value;
-use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::process::Output;
 
@@ -449,49 +448,6 @@ fn version_is_a_document_in_every_spelling() {
         let doc: Value = serde_json::from_slice(&out.stdout).expect("one document");
         check(&v, &doc, &format!("{args:?}"));
         assert_eq!(doc["version"], crate::common::product_version());
-    }
-}
-
-#[test]
-fn every_schema_file_belongs_to_a_command_or_the_frame() {
-    let files: BTreeSet<String> = std::fs::read_dir(schemas_dir())
-        .expect("schemas/commands")
-        .map(|e| e.expect("entry").file_name().to_string_lossy().into_owned())
-        .collect();
-    let (doc, _) = Sample::new().json(&["schema"]);
-    let mut expected: BTreeSet<String> = doc["commands"]
-        .as_array()
-        .expect("commands")
-        .iter()
-        .map(|p| format!("{}.json", p.as_str().expect("path").replace(' ', "-")))
-        .collect();
-    expected.insert("envelope.json".into());
-    assert_eq!(
-        files, expected,
-        "each schema file is a name `fastgate schema` lists, with dashes for spaces, or envelope.json"
-    );
-}
-
-#[test]
-fn every_command_schema_refers_to_the_envelope() {
-    for entry in std::fs::read_dir(schemas_dir()).expect("schemas/commands") {
-        let path = entry.expect("entry").path();
-        if path
-            .file_name()
-            .is_some_and(|n| n == "envelope.json" || n == "run-events.json")
-        {
-            continue;
-        }
-        let schema: Value =
-            serde_json::from_str(&std::fs::read_to_string(&path).expect("read")).expect("JSON");
-        let refs = schema["allOf"]
-            .as_array()
-            .is_some_and(|all| all.iter().any(|s| s["$ref"] == "envelope.json"));
-        assert!(
-            refs,
-            "{} is not allOf a $ref to envelope.json",
-            path.display()
-        );
     }
 }
 

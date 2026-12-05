@@ -56,24 +56,6 @@ fn parser_help_on_a_command_never_prints_a_topic() {
 }
 
 #[test]
-fn an_extra_argument_is_fg1001_as_its_long_form_says() {
-    let out = Sample::new().run(&["explain", "FG1001", "FG1002"]);
-    assert_eq!(code(&out), 2);
-    let err = stderr(&out);
-    assert!(err.starts_with("error[FG1001]: "), "{err}");
-    assert!(err.contains("`FG1002` is extra"), "{err}");
-    assert!(err.contains("= note: usage: fastgate explain"), "{err}");
-}
-
-#[test]
-fn a_bad_value_keeps_the_allowed_values() {
-    let (doc, out) = Sample::new().json(&["__crash", "nowhere"]);
-    assert_eq!(code(&out), 2);
-    let notes = doc["diagnostics"][0]["notes"].to_string();
-    assert!(notes.contains("main, thread, late"), "{notes}");
-}
-
-#[test]
 fn long_help_ends_with_the_agent_line_and_lists_exit_codes() {
     let text = stdout(&Sample::new().run(&["--help"]));
     assert!(text.contains("Exit codes:\n  0 "), "{text}");
@@ -85,37 +67,6 @@ fn long_help_ends_with_the_agent_line_and_lists_exit_codes() {
         .find(|l| !l.is_empty())
         .unwrap_or_default();
     assert!(last.starts_with("Agent? Run fastgate --skill"), "{last}");
-}
-
-#[test]
-fn the_start_group_names_at_most_three_commands() {
-    let catalog = common::catalog();
-    let start = catalog["commands"]
-        .as_array()
-        .expect("commands")
-        .iter()
-        .filter(|c| c["group"] == "start")
-        .count();
-    assert!((1..=3).contains(&start), "{start} commands in Start here");
-}
-
-#[test]
-fn a_command_typo_names_the_closest_command_and_exits_2() {
-    let out = Sample::new().run(&["explian", "FG1001"]);
-    assert_eq!(code(&out), 2);
-    let err = stderr(&out);
-    assert!(err.starts_with("error[FG1002]: "), "{err}");
-    assert!(err.contains("hint: run fastgate explain FG1001"), "{err}");
-    assert!(stdout(&out).is_empty());
-}
-
-#[test]
-fn a_flag_typo_names_the_closest_flag_and_exits_2() {
-    let out = Sample::new().run(&["help", "--jsn"]);
-    assert_eq!(code(&out), 2);
-    let err = stderr(&out);
-    assert!(err.starts_with("error[FG1003]: "), "{err}");
-    assert!(err.contains("hint: run fastgate help --json"), "{err}");
 }
 
 #[test]
@@ -153,17 +104,6 @@ fn an_unknown_topic_names_the_closest_and_exits_2() {
     let err = stderr(&out);
     assert!(err.starts_with("error[FG1004]: "), "{err}");
     assert!(err.contains("hint: run fastgate help exit-codes"), "{err}");
-}
-
-#[test]
-fn every_topic_prints() {
-    let s = Sample::new();
-    for topic in common::catalog()["topics"].as_array().expect("topics") {
-        let name = topic["name"].as_str().expect("name");
-        let out = s.run(&["help", name]);
-        assert_eq!(code(&out), 0, "help {name}");
-        assert!(!stdout(&out).contains("{EXIT_CODES}"), "help {name}");
-    }
 }
 
 #[test]
@@ -212,28 +152,6 @@ fn text_mode_with_backtraces_on_adds_rusts_own_report() {
     let err = stderr(&out);
     assert!(err.contains("panicked at"), "{err}");
     assert!(err.contains("error[FG1900]"), "{err}");
-}
-
-#[test]
-fn help_is_for_where_the_parser_stopped() {
-    let s = Sample::new();
-    let (doc, out) = s.json(&["--help", "explain"]);
-    assert_eq!(code(&out), 0);
-    assert!(doc.get("catalog").is_some(), "{doc:#}");
-    assert!(doc.get("entry").is_none(), "{doc:#}");
-    let text = stdout(&s.run(&["--help", "explain"]));
-    assert!(
-        text.contains("Start here:"),
-        "root help, as clap prints it: {text}"
-    );
-    let (doc, _) = s.json(&["home", "--help", "status"]);
-    assert_eq!(doc["entry"]["path"], "home");
-    let (doc, out) = s.json(&["-hV", "explain"]);
-    assert_eq!(code(&out), 0);
-    assert!(
-        doc.get("catalog").is_some(),
-        "clap acts on -h first: {doc:#}"
-    );
 }
 
 #[test]

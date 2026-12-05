@@ -2,29 +2,12 @@
 
 use crate::jobs::lifecycle::Job;
 use crate::model::RunId;
+use crate::request::Wait;
 use crate::store::{Admission, Store};
 use fastgate_diag::{Diagnostic, codes::queue as code};
 use std::time::{Duration, Instant};
 
-/// Whether a run that does not fit now waits for its turn.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Wait {
-    /// Wait, checking again every `poll`.
-    Yes { poll: Duration },
-    /// Wait for the job's turn until its absolute deadline.
-    Until(Instant),
-    /// Exit 3 with the run's place, for an agent that would rather do other work first.
-    No,
-}
-
 impl Wait {
-    /// How often a waiting run checks the queue again. A freed lease is seen within this.
-    pub const POLL: Duration = Duration::from_millis(100);
-
-    pub fn yes() -> Self {
-        Self::Yes { poll: Self::POLL }
-    }
-
     pub(super) fn for_fixture(self) -> fastgate_diag::Result<Self> {
         if self == Self::No {
             return Ok(self);
@@ -33,21 +16,6 @@ impl Wait {
             Some(cutoff) => Self::Until(self.deadline().map_or(cutoff, |at| at.min(cutoff))),
             None => self,
         })
-    }
-
-    pub(super) fn deadline(self) -> Option<Instant> {
-        match self {
-            Self::Until(at) => Some(at),
-            Self::No | Self::Yes { .. } => None,
-        }
-    }
-
-    pub(super) fn poll(self) -> Option<Duration> {
-        match self {
-            Self::No => None,
-            Self::Yes { poll } => Some(poll),
-            Self::Until(at) => Some(at.saturating_duration_since(Instant::now()).min(Self::POLL)),
-        }
     }
 
     fn check(self, run: &RunId, code: &'static fastgate_diag::Code) -> fastgate_diag::Result<()> {
