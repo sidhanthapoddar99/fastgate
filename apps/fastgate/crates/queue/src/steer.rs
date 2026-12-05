@@ -116,38 +116,6 @@ impl Queue {
         }
     }
 
-    /// Cancel the exact registration returned at submission, even if it has since granted.
-    /// Success for a waiting job means it can no longer acquire a grant.
-    pub fn cancel_job(&self, registration: &Registration) -> fastgate_diag::Result<Cancelled> {
-        if let Some(cancelled) = self.cancel_exact_grant(registration)? {
-            return Ok(cancelled);
-        }
-        if let Err(fault) = self
-            .store
-            .finish_waiting_job(registration, "cancelled while waiting")
-        {
-            // A grant may have won admission while the non-start record was staged.
-            return self.cancel_exact_grant(registration)?.ok_or(fault);
-        }
-        Ok(Cancelled {
-            run: registration.run.clone(),
-            state: RunState::Waiting,
-            reached: Reached::Waiter,
-        })
-    }
-
-    fn cancel_exact_grant(
-        &self,
-        registration: &Registration,
-    ) -> fastgate_diag::Result<Option<Cancelled>> {
-        let a = self.store.admission()?;
-        if self.store.has_exact_job_grant(&a, registration)? {
-            reach(self.mark(&a, &registration.run, RunState::Running)?).map(Some)
-        } else {
-            Ok(None)
-        }
-    }
-
     /// Cancels every run of `project` that waits or runs: chosen and marked in one transaction,
     /// and signalled before the lock is released. Every run is tried.
     pub fn cancel_project(&self, project: &str) -> fastgate_diag::Result<Vec<Cancelled>> {

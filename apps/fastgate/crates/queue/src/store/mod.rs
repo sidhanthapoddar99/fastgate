@@ -29,17 +29,14 @@ mod files;
 mod identity;
 mod invocation;
 use crate::records;
-pub(crate) mod staged;
-#[cfg(test)]
-pub(crate) use invocation::checkout_test;
 mod job_grant;
 mod job_record;
-mod job_ticket;
 mod launch;
 mod marks;
 mod memory;
 mod open;
 pub(crate) mod reservation;
+pub(crate) mod staged;
 
 pub(crate) use open::read_small;
 mod reclaim;

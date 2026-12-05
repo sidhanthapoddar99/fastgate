@@ -1,12 +1,13 @@
 //! Reconcile reservations and grants abandoned by a coordinator.
 
-use super::{Admission, Close, Invocation, JobLedger, Phase, boot_id, read_small, refused};
+use super::{Admission, Close, Invocation, Phase, Store, boot_id, read_small, refused};
 use crate::jobs::lifecycle::{Job, Move, Phase as JobPhase, Recovery};
 use crate::model::RunId;
+use crate::records::{encode, publish_new};
 use crate::store::{Liveness, entries};
 use fastgate_diag::Result;
 
-impl JobLedger {
+impl Store {
     /// A fresh maintainer closes dead coordinators. Each invocation is checked again under
     /// admission. A damaged record can only stall its own invocation.
     pub(in crate::store) fn recover_closed(&self) {
@@ -97,10 +98,9 @@ impl JobLedger {
                 invocation.boot.clone(),
                 0,
             );
-            missing.advance(
-                Move::Close("the coordinator stopped before publishing this job".into()),
-                0,
-            );
+            missing.advance(Move::Close(
+                "the coordinator stopped before publishing this job".into(),
+            ));
             return publish_missing(&path, &missing);
         };
         if job.invocation() != registration || !job.on_boot(&invocation.boot) {
@@ -144,6 +144,6 @@ impl JobLedger {
 }
 
 fn publish_missing(path: &std::path::Path, job: &Job) -> Result<bool> {
-    super::publish_new(path, &super::encode(path, job, "encoded")?)?;
+    publish_new(path, &encode(path, job, "encoded")?)?;
     Ok(true)
 }

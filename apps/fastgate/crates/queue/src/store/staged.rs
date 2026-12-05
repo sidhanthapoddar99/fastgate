@@ -2,7 +2,6 @@
 
 use crate::bounded_io::{self, MonotonicDeadline};
 use fastgate_diag::Result;
-use fastgate_store::flock::FileLock;
 use rustix::fs::{self, Mode, OFlags, ResolveFlags};
 use std::fs::File;
 use std::io::{self, Write};
@@ -14,36 +13,13 @@ use super::io as fault;
 
 pub(crate) struct Prepared {
     temp: tempfile::NamedTempFile,
-    lock: Option<FileLock>,
     parent: File,
     path: PathBuf,
     deadline: MonotonicDeadline,
 }
 
 impl Prepared {
-    pub(super) fn new(
-        path: PathBuf,
-        bytes: Vec<u8>,
-        deadline: Instant,
-        lock: bool,
-    ) -> Result<Self> {
-        Self::new_with(
-            path,
-            bytes,
-            deadline,
-            lock,
-            #[cfg(test)]
-            None,
-        )
-    }
-
-    pub(super) fn new_with(
-        path: PathBuf,
-        bytes: Vec<u8>,
-        deadline: Instant,
-        lock: bool,
-        #[cfg(test)] stall: Option<bounded_io::stalls::Stall>,
-    ) -> Result<Self> {
+    pub(super) fn new(path: PathBuf, bytes: Vec<u8>, deadline: Instant) -> Result<Self> {
         if bytes.len() > bounded_io::MAX_BYTES {
             return Err(fault(
                 &path,
@@ -55,8 +31,7 @@ impl Prepared {
             .map_err(|e| fault(&path, "staged durably before admission", &e))?;
         let name = path.clone();
         #[cfg(test)]
-        let stall =
-            stall.or_else(|| bounded_io::stalls::take(bounded_io::stalls::Point::StageFlush));
+        let stall = bounded_io::stalls::take(bounded_io::stalls::Point::StageFlush);
         bounded_io::write_before(deadline, move || {
             let folder = name
                 .parent()
@@ -71,16 +46,12 @@ impl Prepared {
             let mut temp = tempfile::Builder::new()
                 .prefix(&fastgate_store::atomic::temp_prefix())
                 .tempfile_in(format!("/proc/self/fd/{}", parent.as_raw_fd()))?;
-            let lock = lock
-                .then(|| FileLock::exclusive(temp.as_file().try_clone()?))
-                .transpose()?;
             temp.write_all(&bytes)?;
             #[cfg(test)]
             bounded_io::stalls::hold(stall);
             temp.as_file().sync_all()?;
             Ok(Self {
                 temp,
-                lock,
                 parent,
                 path: name,
                 deadline,
@@ -107,10 +78,9 @@ impl Prepared {
 
     /// Commit under the verified admission transaction. The caller rechecks its previous record
     /// or proves this is a new name. No durability waits run in this method.
-    pub(super) fn install(self, replace: bool) -> Result<Installed> {
+    pub(super) fn install(self) -> Result<Installed> {
         let Self {
             temp,
-            lock,
             parent,
             path,
             deadline,
@@ -120,14 +90,9 @@ impl Prepared {
         }
         let file_name = path.file_name().expect("a staged record has a name");
         let name = PathBuf::from(format!("/proc/self/fd/{}", parent.as_raw_fd())).join(file_name);
-        let result = if replace {
-            temp.persist(name)
-        } else {
-            temp.persist_noclobber(name)
-        };
-        result.map_err(|e| fault(&path, "committed", &e.error))?;
+        temp.persist(name)
+            .map_err(|e| fault(&path, "committed", &e.error))?;
         Ok(Installed {
-            lock,
             parent,
             path,
             deadline,
@@ -136,8 +101,7 @@ impl Prepared {
 }
 
 pub(crate) struct Installed {
-    pub(super) lock: Option<FileLock>,
-    pub(super) parent: File,
+    parent: File,
     path: PathBuf,
     deadline: MonotonicDeadline,
 }

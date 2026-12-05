@@ -47,21 +47,26 @@ pub struct JobPacket {
 
 pub(crate) fn job_result(command: &str, result: Result<Outcome, Failure>) -> Printed {
     let packed = match result {
-        Ok(outcome) => outcome.into_output(
-            |outcome| {
-                pack_job(
-                    render_outcome(false, command, outcome, JOB_REPORT_LIMIT)?,
-                    render_outcome(true, command, outcome, JOB_REPORT_LIMIT)?,
-                    outcome.evidence.as_ref(),
-                    outcome.timings.as_ref(),
-                )
-            },
-            |_| {
-                Err(io::Error::other(
-                    "the leaf delegated its result to another worker",
-                ))
-            },
-        ),
+        Ok(mut outcome) => {
+            let timings = outcome.timings.take();
+            let evidence = outcome.evidence.take();
+            outcome.into_output(
+                |outcome| {
+                    pack_job(
+                        render_outcome(false, command, outcome, JOB_REPORT_LIMIT)?,
+                        render_outcome(true, command, outcome, JOB_REPORT_LIMIT)?,
+                        evidence.as_ref(),
+                        timings.as_ref(),
+                    )
+                },
+                |mut printed| {
+                    let document = printed.run_document.take().ok_or_else(|| {
+                        io::Error::other("the delegated worker did not supply a combined report")
+                    })?;
+                    pack_document(printed, document, evidence.as_ref(), timings.as_ref())
+                },
+            )
+        }
         Err(failure) => {
             let diags = failure.diagnostics();
             let exit = failure.exit_code();
@@ -97,8 +102,18 @@ fn pack_job(
             "the text and structured leaf reports disagree",
         ));
     }
+    let document = serde_json::from_str(&json.stdout).map_err(io::Error::other)?;
+    pack_document(text, document, evidence, timings)
+}
+
+fn pack_document(
+    text: Printed,
+    document: Value,
+    evidence: Option<&super::worker::JobEvidence>,
+    timings: Option<&crate::runview::record::Pending>,
+) -> io::Result<Printed> {
     let mut packet = JobPacket {
-        document: serde_json::from_str(&json.stdout).map_err(io::Error::other)?,
+        document,
         text: text.stdout,
         diagnostics: text.stderr,
         evidence: evidence.cloned(),
@@ -112,7 +127,7 @@ fn pack_job(
         run_document: None,
         stdout,
         stderr: String::new(),
-        exit: json.exit,
+        exit: text.exit,
     })
 }
 

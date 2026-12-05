@@ -3,14 +3,12 @@
 
 mod child;
 mod estimate;
-mod job;
 mod pending;
 mod plan;
 mod validate;
 mod wait;
 mod within;
 
-pub use job::{JobAdmission, QueuedJob};
 use plan::above_bound;
 pub(crate) use plan::budget;
 pub use plan::plan;
@@ -18,7 +16,6 @@ pub(crate) use plan::{plan_budget, plan_observed};
 use validate::{check_ask, never_starts};
 use wait::WaitFor;
 
-use crate::jobs::lifecycle::Job;
 use crate::lease::{self, Lease};
 use crate::machine::{self, Machine};
 #[cfg(test)]
@@ -103,7 +100,6 @@ pub struct Queue {
 enum Application {
     Explicit,
     Run,
-    Compiler,
 }
 
 impl Queue {
@@ -217,7 +213,7 @@ impl Queue {
     ) -> fastgate_diag::Result<Lease> {
         check_ask(&req.ask)?;
         let wait = wait.for_fixture()?;
-        let waiting_for = WaitFor::Run(wait, interrupt, &code::COMMAND_NOT_RUN);
+        let waiting_for = WaitFor(wait, interrupt, &code::COMMAND_NOT_RUN);
         waiting_for.check(&req.run)?;
         if self.parent.is_none()
             && let Some(outer) = lease::inherited(self)?
@@ -248,6 +244,7 @@ impl Queue {
                 format!("run {run} already waits or runs"),
             )));
         }
+        self.store.require_run_id(run)?;
         self.store.clear_stale(run)
     }
 
@@ -414,14 +411,6 @@ fn would_wait(run: &RunId, place: usize, why: &str) -> Box<Diagnostic> {
         )
         .note(format!("place {place}")),
     )
-}
-
-fn job_admission(job: &Job, why: &str) -> Box<Diagnostic> {
-    Diagnostic::error(
-        &code::COMMAND_NOT_RUN,
-        format!("job {} cannot run because {why}", job.id()),
-    )
-    .into()
 }
 
 fn cancelled(run: &RunId) -> Box<Diagnostic> {

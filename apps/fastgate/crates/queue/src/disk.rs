@@ -205,10 +205,18 @@ pub(crate) fn registered_policies<'a>(
     leases: &'a [crate::schedule::Live],
     registration: &'a crate::model::Registration,
 ) -> impl Iterator<Item = &'a Policy> {
-    leases.iter().filter_map(|live| {
+    policies_for(leases, registration, |_| true)
+}
+
+pub(crate) fn policies_for<'a>(
+    leases: &'a [crate::schedule::Live],
+    registration: &'a crate::model::Registration,
+    includes_claim: impl Fn(&crate::model::RunId) -> bool + 'a,
+) -> impl Iterator<Item = &'a Policy> {
+    leases.iter().filter_map(move |live| {
         let ticket = &live.lease.ticket;
         (ticket.registration() == *registration
-            || ticket.supplemental_parent() == Some(registration))
+            || (ticket.supplemental_parent() == Some(registration) && includes_claim(&ticket.run)))
         .then_some(ticket.disk.as_ref())
         .flatten()
     })

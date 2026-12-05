@@ -15,7 +15,7 @@ pub type Result<T> = std::result::Result<T, Box<Diagnostic>>;
 /// The tool's version, which must be the one the unit pins.
 pub fn version(unit: &Unit, ctx: &Ctx<'_>) -> Result<String> {
     let words = version_words(unit);
-    let out = call_with(unit, ctx, &words, &[], Call::Check)?;
+    let out = call(unit, ctx, &words, &[])?;
 
     let found = match out.code {
         Some(0) if out.stderr.is_empty() => version_in(unit.tool, &out.stdout),
@@ -55,18 +55,12 @@ pub fn call(
     words: &[String],
     env: &[(String, String)],
 ) -> Result<Output> {
-    call_with(unit, ctx, words, env, Call::Check)
+    call_with(unit, ctx, words, env, None)
 }
 
 /// Metadata uses Cargo from the same pinned toolchain as the check.
 pub(super) fn cargo_metadata(unit: &Unit, ctx: &Ctx<'_>, words: &[String]) -> Result<Output> {
-    call_with(unit, ctx, words, &[], Call::CargoMetadata)
-}
-
-enum Call {
-    Check,
-    Compiler(usize),
-    CargoMetadata,
+    call_with(unit, ctx, words, &[], Some(crate::Tool::Clippy))
 }
 
 fn call_with(
@@ -74,13 +68,8 @@ fn call_with(
     ctx: &Ctx<'_>,
     words: &[String],
     env: &[(String, String)],
-    call: Call,
+    program: Option<crate::Tool>,
 ) -> Result<Output> {
-    let (program, checker_arg) = match call {
-        Call::Check => (None, None),
-        Call::Compiler(arg) => (None, Some(arg)),
-        Call::CargoMetadata => (Some(crate::Tool::Clippy), None),
-    };
     let rust = unit
         .tool
         .rust()
@@ -93,7 +82,6 @@ fn call_with(
         cwd: &cwd,
         cores: ctx.threads,
         limit: ctx.limit,
-        checker_arg: checker_arg.map(|arg| arg + unit.launcher.len() + 1),
     };
     process::run(
         launch,
@@ -173,24 +161,6 @@ pub(super) fn check(unit: &Unit, ctx: &Ctx<'_>, argv: &Argv, paths: &[String]) -
     check_with_policy(unit, ctx, argv, paths, |_| {
         Ok(Warnings::of(unit.tool, &unit.args))
     })
-}
-
-/// The selected TypeScript payload may borrow CPU until its own tree retires.
-pub(super) fn with_compiler_loan(
-    unit: &Unit,
-    ctx: &Ctx<'_>,
-    words: &[String],
-    env: &[(String, String)],
-) -> Result<Output> {
-    if ctx.control.compiler_cpu.is_none() {
-        return call(unit, ctx, words, env);
-    }
-    let checker_arg = words
-        .iter()
-        .rposition(|word| word == "--checkers")
-        .map(|option| option + 1)
-        .ok_or_else(|| unreadable(unit, "has no compiler width argument"))?;
-    call_with(unit, ctx, words, env, Call::Compiler(checker_arg))
 }
 
 pub(super) fn check_with_policy(

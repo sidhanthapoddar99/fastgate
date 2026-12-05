@@ -5,10 +5,7 @@ use crate::commands::native_check::{
     check_context, outcome, pick::Pick, probe::Observation, report_budget,
 };
 use crate::frame::spec::{Failure, Outcome};
-use fastgate_exec::process::{
-    capture::{CompilerCpu, Session},
-    owned::WorkPhase,
-};
+use fastgate_exec::process::{capture::Session, owned::WorkPhase};
 use fastgate_lint::{Control, Job, Tool, UnitResult, run_jobs};
 use fastgate_queue::Lease;
 use fastgate_workspace::config::Loaded;
@@ -82,7 +79,6 @@ pub(in crate::commands::native_check) fn check(
     let work_check = |phase, deadline, allow: &mut dyn FnMut() -> fastgate_diag::Result<()>| {
         check(phase == WorkPhase::Preflight, deadline, allow)
     };
-    let compiler = lease.compiler_cpu();
     let report_budget = report_budget();
     let ctx = check_context(
         loaded,
@@ -95,7 +91,6 @@ pub(in crate::commands::native_check) fn check(
             inherit_affinity: lease.is_child_allocation(),
             session: Some(&session),
             before_child: Some(&work_check),
-            compiler_cpu: compiler.as_ref().map(|cpu| cpu as &dyn CompilerCpu),
             ..Control::default()
         },
     );
@@ -138,8 +133,7 @@ pub(in crate::commands::native_check) fn check(
             &fastgate_diag::codes::home::HOME_IO,
             redactor.apply(&super::super::scan_refusal(&why)),
         )
-    }))
-    .diagnostics(compiler.iter().flat_map(|loan| loan.take_warnings()));
+    }));
     Ok(Checked { outcome, fresh })
 }
 

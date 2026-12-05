@@ -5,7 +5,7 @@ use super::open::read_small;
 use super::{LaunchRecord, Presence, Stage, Store};
 use crate::launch::Watch;
 use crate::machine::{group, procs};
-use crate::model::{Lease, Registration};
+use crate::model::{Lease, Registration, RunId};
 use fastgate_diag::{Diagnostic, Result, codes::queue as code};
 use rustix::process::Signal;
 use serde::{Deserialize, Serialize};
@@ -347,8 +347,17 @@ impl Store {
         &self,
         registration: &Registration,
     ) -> Result<crate::disk::ProbeSet> {
+        self.observe_start_disks(registration, &|_| true)
+    }
+
+    pub(crate) fn observe_start_disks(
+        &self,
+        registration: &Registration,
+        includes_claim: &dyn Fn(&RunId) -> bool,
+    ) -> Result<crate::disk::ProbeSet> {
         let scan = self.scan()?;
-        let own: Vec<_> = crate::disk::registered_policies(&scan.leases, registration).collect();
+        let own: Vec<_> =
+            crate::disk::policies_for(&scan.leases, registration, includes_claim).collect();
         if scan.leases.iter().any(|entry| {
             entry.lease.ticket.registration() == *registration
                 && entry.lease.ticket.allocation_parent().is_some()
@@ -376,9 +385,25 @@ impl Store {
         disk: &crate::disk::ProbeSet,
         inherited: bool,
     ) -> Result<()> {
+        self.allow_captured_start(registration, watch, disk, inherited, &|_| true)
+    }
+
+    pub(crate) fn allow_captured_start(
+        &self,
+        registration: &Registration,
+        watch: &Watch,
+        disk: &crate::disk::ProbeSet,
+        inherited: bool,
+        includes_claim: &dyn Fn(&RunId) -> bool,
+    ) -> Result<()> {
         let scan = self.start_inventory(registration, inherited)?;
         self.check_held_child_capacity(&scan, registration)?;
-        self.start_floors(registration, watch, disk, &scan)
+        disk.check(crate::disk::policies_for(
+            &scan.leases,
+            registration,
+            includes_claim,
+        ))?;
+        self.start_floors(watch, &scan)
     }
 
     pub(crate) fn assess_handoff(
@@ -394,7 +419,10 @@ impl Store {
         if selection.wait.is_some() {
             return Ok(selection);
         }
-        if let Err(d) = self.start_floors(registration, watch, disk, &scan) {
+        let floors = disk
+            .check(crate::disk::registered_policies(&scan.leases, registration))
+            .and_then(|()| self.start_floors(watch, &scan));
+        if let Err(d) = floors {
             if d.code.id != code::WOULD_WAIT.id {
                 return Err(d);
             }
@@ -436,14 +464,7 @@ impl Store {
         Ok(scan)
     }
 
-    fn start_floors(
-        &self,
-        registration: &Registration,
-        watch: &Watch,
-        disk: &crate::disk::ProbeSet,
-        scan: &super::Scan,
-    ) -> Result<()> {
-        disk.check(crate::disk::registered_policies(&scan.leases, registration))?;
+    fn start_floors(&self, watch: &Watch, scan: &super::Scan) -> Result<()> {
         let kept = scan.leases.iter().filter_map(|l| l.lease.kept);
         let reserve = kept
             .map(|k| k.floor.max(k.memory))

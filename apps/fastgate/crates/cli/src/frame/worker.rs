@@ -13,9 +13,16 @@ use std::os::unix::fs::FileExt;
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "worker", content = "plan", rename_all = "snake_case")]
 pub enum WorkerPlan {
-    Gate { binding: String },
-    Native { binding: String },
-    Run { targets: Vec<String> },
+    Gate {
+        binding: String,
+    },
+    Native {
+        binding: String,
+    },
+    Run {
+        targets: Vec<String>,
+        coordinator: Option<Coordinator>,
+    },
     Target(Box<TargetJob>),
 }
 
@@ -27,8 +34,33 @@ pub struct TargetJob {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub part: Option<String>,
     pub registration: Registration,
-    pub invocation: Registration,
+    pub coordinator: Coordinator,
+    pub run: fastgate_queue::RunId,
+    pub threads: u32,
     pub logs: LogDirectory,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Coordinator {
+    pub run: fastgate_queue::RunId,
+    pub supervisor: (u32, u64),
+}
+
+#[cfg(target_os = "linux")]
+impl Coordinator {
+    pub fn current(run: fastgate_queue::RunId) -> fastgate_diag::Result<Self> {
+        Ok(Self {
+            run,
+            supervisor: fastgate_queue::machine::procs::this_process()?,
+        })
+    }
+
+    pub fn is_parent(&self) -> bool {
+        let (pid, birth) = self.supervisor;
+        rustix::process::getppid().is_some_and(|parent| parent.as_raw_nonzero().get() as u32 == pid)
+            && fastgate_queue::machine::procs::same_process(pid, birth)
+    }
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize)]
@@ -43,7 +75,7 @@ impl WorkerPlan {
     pub fn matches_run_selection(&self, selected: &[String]) -> bool {
         match self {
             Self::Gate { .. } | Self::Native { .. } => false,
-            Self::Run { targets } => targets == selected,
+            Self::Run { targets, .. } => targets == selected,
             Self::Target(job) => {
                 job.selection == selected && selected.iter().any(|name| name == &job.target)
             }
@@ -55,13 +87,6 @@ impl WorkerPlan {
             Self::Gate { .. } | Self::Native { .. } | Self::Run { .. } => None,
             Self::Target(job) => Some(job),
         }
-    }
-}
-
-impl TargetJob {
-    /// The ordinary checkout's existing selection seal, restricted to this job.
-    pub fn input(&self) -> serde_json::Result<String> {
-        serde_json::to_string(&(&self.selection, &self.target, &self.part, &self.logs))
     }
 }
 
@@ -100,6 +125,14 @@ impl Recipe {
             )
         );
         Self(Sha256::digest(recipe.as_bytes()).into())
+    }
+
+    #[cfg(target_os = "linux")]
+    pub fn bind(self, assignment: &impl Serialize) -> io::Result<Self> {
+        let mut digest = Sha256::new();
+        digest.update(self.0);
+        digest.update(serde_json::to_vec(assignment)?);
+        Ok(Self(digest.finalize().into()))
     }
 
     #[cfg(target_os = "linux")]
@@ -173,11 +206,12 @@ mod tests {
                 seq: 1,
                 ledger_root: None,
             },
-            invocation: Registration {
-                run: fastgate_queue::RunId::new("test").unwrap(),
-                seq: 2,
-                ledger_root: None,
+            coordinator: Coordinator {
+                run: fastgate_queue::RunId::new("coordinator").unwrap(),
+                supervisor: (1, 2),
             },
+            run: fastgate_queue::RunId::new("leaf").unwrap(),
+            threads: 1,
             logs: LogDirectory::Invocation((5, 8)),
         };
         let current = job.selection.clone();
@@ -190,6 +224,7 @@ mod tests {
         }
         let plan = WorkerPlan::Run {
             targets: current.clone(),
+            coordinator: None,
         };
         let written = serde_json::to_string(&plan).unwrap();
         let decoded: WorkerPlan = serde_json::from_str(&written).unwrap();

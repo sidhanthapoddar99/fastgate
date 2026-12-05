@@ -73,7 +73,7 @@ fn pause_native_and_test(sample: &Sample) {
 }
 
 #[test]
-fn the_gate_keeps_one_machine_grant_and_funds_test_work_from_it() {
+fn the_gate_keeps_one_machine_grant_during_test_work() {
     if guard_off() {
         return;
     }
@@ -98,9 +98,13 @@ fn the_gate_keeps_one_machine_grant_and_funds_test_work_from_it() {
                 test_grant.ticket.registration(),
                 grant.ticket.registration()
             );
-            assert!(scan.leases.iter().any(|entry| {
-                entry.lease.ticket.parent.as_ref() == Some(&grant.ticket.registration())
-            }));
+            assert_eq!(
+                scan.leases
+                    .iter()
+                    .filter(|live| live.lease.grant.threads != 0)
+                    .count(),
+                1
+            );
             observed = Some(grant.ticket.run);
         },
     );

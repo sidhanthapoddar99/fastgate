@@ -76,7 +76,7 @@ with Path("allocated").open("a") as receipt:
 
 fn warm_sample() -> Sample {
     let sample = sample();
-    let (doc, out) = sample.json(&["run", "work"]);
+    let (doc, out) = sample.json(&["run", "work", "peer"]);
     assert_eq!(code(&out), 0, "{doc}");
     assert_eq!(grants(&sample), [(COLD, "max".into())]);
     sample
@@ -94,7 +94,11 @@ fn grants(sample: &Sample) -> Vec<(u64, String)> {
 }
 
 fn measured_work_peaks(sample: &Sample) -> Vec<u64> {
-    let doc: Value = serde_json::from_slice(&fs::read(work_history(sample)).unwrap()).unwrap();
+    measured_peaks(&work_history(sample))
+}
+
+fn measured_peaks(path: &std::path::Path) -> Vec<u64> {
+    let doc: Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
     doc["runs"]
         .as_array()
         .unwrap()
@@ -104,6 +108,10 @@ fn measured_work_peaks(sample: &Sample) -> Vec<u64> {
 }
 
 fn work_history(sample: &Sample) -> PathBuf {
+    workload_history(sample, "run_target_work_")
+}
+
+fn workload_history(sample: &Sample, prefix: &str) -> PathBuf {
     let peaks = sample.home.path().join("fastgate/queue/v1/peaks");
     let project = fs::read_dir(peaks)
         .unwrap()
@@ -116,7 +124,7 @@ fn work_history(sample: &Sample) -> PathBuf {
         .find(|entry| {
             let name = entry.file_name();
             let name = name.to_str().unwrap();
-            name.starts_with("run_target_work_") && name.ends_with(".json")
+            name.starts_with(prefix) && name.ends_with(".json")
         })
         .expect("workload history");
     history.path()
@@ -272,7 +280,8 @@ fn a_warm_job_can_exceed_its_admission_forecast_in_one_execution() {
         return;
     }
     let sample = warm_sample();
-    assert_eq!(measured_work_peaks(&sample).len(), 1);
+    let history = workload_history(&sample, "run_targets_");
+    assert_eq!(measured_peaks(&history).len(), 1);
     fs::write(sample.dir.path().join("asked"), "320").unwrap();
     let (doc, out) = sample.json(&["run", "work", "peer"]);
     assert_eq!(code(&out), 0, "{doc}");
@@ -282,7 +291,7 @@ fn a_warm_job_can_exceed_its_admission_forecast_in_one_execution() {
         grants(&sample),
         [(COLD, "max".into()), (COLD, "max".into())]
     );
-    assert_eq!(measured_work_peaks(&sample).len(), 2);
+    assert_eq!(measured_peaks(&history).len(), 2);
     let allocated = fs::read_to_string(sample.dir.path().join("allocated")).unwrap();
     let current: u64 = allocated.lines().last().unwrap().parse().unwrap();
     assert!(current > 256 * MIB, "{allocated}");

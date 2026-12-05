@@ -187,13 +187,6 @@ impl Queue {
         Ok((parent.grant.threads, memory))
     }
 
-    /// Fence the child from planners that cannot account for compiler CPU loans.
-    pub fn enable_compiler_loan(&mut self) {
-        if self.parent.is_some() {
-            self.application = super::Application::Compiler;
-        }
-    }
-
     /// The thread share for one child of a verified enclosing grant under the cold peer policy.
     pub fn child_thread_share(&self) -> Option<u32> {
         self.parent

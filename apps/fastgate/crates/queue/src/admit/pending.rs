@@ -1,4 +1,4 @@
-//! Ticket publication and one planning attempt, shared by both admission APIs.
+//! Ticket publication and one planning attempt.
 
 use super::above_bound;
 use super::{Queue, Request, WaitFor, cache_shortfall, cancelled, internal, within, would_wait};
@@ -120,9 +120,7 @@ impl Queue {
         let mut own = crate::bounded_io::within(deadline, || self.ticket(req, slice.as_ref()))?;
         own.parent = parent;
         if !own.ask.claims_only() {
-            let mode = if self.application != super::Application::Explicit
-                || waiting_for.job().is_some()
-                || self.parent.is_some()
+            let mode = if self.application != super::Application::Explicit || self.parent.is_some()
             {
                 model::APPLICATION_GRANT
             } else {
@@ -136,9 +134,6 @@ impl Queue {
             parent.place(slice.as_ref())?;
             own.parent = Some(parent.registration.clone());
             own.needs.push(model::CHILD_ALLOCATION.to_owned());
-            if self.application == super::Application::Compiler {
-                own.needs.push(model::COMPILER_CPU.to_owned());
-            }
             if !own.bounds.contains(&parent.dir) {
                 own.bounds.push(parent.dir.clone());
             }
@@ -149,8 +144,6 @@ impl Queue {
         }
         let run = own.run.clone();
         let admission = waiting_for.admission(&self.store, &run)?;
-        self.store
-            .check_job_wait(&admission, &run, &own.who.worktree, waiting_for.job())?;
         self.store.recover_memory(&admission)?;
         self.register(&admission, &run)?;
         if own.ask.alone {
@@ -160,35 +153,12 @@ impl Queue {
         own.seq = self.store.next_seq(&admission)?;
         own.ledger_root = Some(self.store.root_id().to_owned());
         own.registered_tick = Some(model::boot_ms());
-        own.deadline_tick = waiting_for
-            .job()
-            .map(crate::jobs::lifecycle::Job::deadline_tick);
         own.asked_at_ms = now_ms();
         waiting_for.check(&run)?;
-        let file = if let Some(job) = waiting_for.job() {
-            let end = deadline.expect("every job has a deadline");
-            admission
-                .release()
-                .map_err(|error| internal(&error.to_string()))?;
-            let prepared = self.store.stage_ticket(&own, end)?;
-            let admission = waiting_for.admission(&self.store, &run)?;
-            self.store
-                .check_job_wait(&admission, &run, &own.who.worktree, Some(job))?;
-            self.register(&admission, &run)?;
-            waiting_for.check(&run)?;
-            let file = self.store.commit_ticket(&admission, &own, prepared)?;
-            admission
-                .release()
-                .map_err(|error| internal(&error.to_string()))?;
-            file.sync(end)?;
-            file
-        } else {
-            let file = self.store.write_ticket(&admission, &own)?;
-            admission
-                .release()
-                .map_err(|error| internal(&error.to_string()))?;
-            file
-        };
+        let file = self.store.write_ticket(&admission, &own)?;
+        admission
+            .release()
+            .map_err(|error| internal(&error.to_string()))?;
         Ok(Pending {
             ticket: own,
             file,
@@ -314,41 +284,8 @@ impl Queue {
             };
             let order = self.store.next_seq(&a)?;
             let record = offer.record(order);
-            let mut lease = match waiting_for.job() {
-                None => {
-                    let lease = self.grant(&a, record, offer.floor, pending.started)?;
-                    pending.file.remove();
-                    lease
-                }
-                Some(job) => {
-                    a.release().map_err(|error| internal(&error.to_string()))?;
-                    let end = waiting_for
-                        .mode()
-                        .deadline()
-                        .expect("every job has a deadline");
-                    let prepared = self.store.stage_grant(&record, job, end)?;
-                    let disk = self.probe_waiter(pending)?.0;
-                    let a = waiting_for.admission(&self.store, &run)?;
-                    match self.plan_step(&a, pending, waiting_for, &disk)? {
-                        Planned::Wait(reason) => {
-                            if let Some(step) =
-                                self.after_wait(a, pending, waiting_for, reason, &mut reclaims)?
-                            {
-                                return Ok(step);
-                            }
-                            continue;
-                        }
-                        Planned::Grant(current) if current != offer => continue,
-                        Planned::Grant(_) => {}
-                    }
-                    waiting_for.check(&run)?;
-                    let committed = self.store.install_grant(&a, prepared)?;
-                    pending.file.remove();
-                    a.release().map_err(|error| internal(&error.to_string()))?;
-                    let held = self.store.finish_grant(&run, committed, end)?;
-                    Lease::held(self, record, held, pending.started.elapsed(), offer.floor)
-                }
-            };
+            let mut lease = self.grant(&a, record, offer.floor, pending.started)?;
+            pending.file.remove();
             lease.slice = pending.slice.clone();
             return Ok(Step::Granted(Box::new(lease)));
         }
@@ -408,11 +345,7 @@ impl Queue {
         disk: &crate::disk::ProbeSet,
     ) -> Result<Planned> {
         let t = &pending.ticket;
-        self.store
-            .check_job_wait(a, &t.run, &t.who.worktree, waiting_for.job())?;
-        if waiting_for.job().is_some() && self.store.read_ticket(&t.run)?.as_ref() != Some(t) {
-            return Err(internal("the job's ticket changed before admission"));
-        }
+        self.store.require_run_id(&t.run)?;
         self.verify_child_ticket(t)?;
         // An enclosing limit can change after a ticket is published.
         if let Some(why) = above_bound(t)? {
@@ -423,10 +356,8 @@ impl Queue {
         }
         let (scan, plan) = self.plan_with(a, t, disk)?;
         if scan.cancels.contains(&t.run) {
-            if waiting_for.job().is_none() {
-                pending.file.remove();
-                self.store.clear_cancel(&t.run)?;
-            }
+            pending.file.remove();
+            self.store.clear_cancel(&t.run)?;
             return Err(cancelled(&t.run));
         }
         waiting_for.check(&t.run)?;

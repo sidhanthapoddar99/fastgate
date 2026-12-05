@@ -39,7 +39,7 @@ fn a_waiting_leaf_reports_its_hold_on_stderr_and_in_the_pass_receipt() {
 }
 
 #[test]
-fn a_held_graph_reports_each_targets_own_ticket() {
+fn a_held_graph_reports_its_shared_ticket() {
     let sample = crate::queue::sample();
     std::fs::write(
         sample.dir.path().join("fastgate.toml"),
@@ -56,16 +56,10 @@ command = ["true"]
     .expect("two runnable targets");
     let receipt = run_with_project_on_hold(&sample, &["first", "second"]);
     let waits = receipt["admission_waits"].as_object().expect("waits");
-    let mut targets: Vec<_> = waits
-        .iter()
-        .map(|(run, wait)| {
-            assert_ne!(run, receipt["run_id"].as_str().expect("invocation ID"));
-            assert_project_hold(wait);
-            wait["target"].as_str().expect("waiting target")
-        })
-        .collect();
-    targets.sort_unstable();
-    assert_eq!(targets, ["first", "second"], "{receipt}");
+    assert_eq!(waits.len(), 1, "{receipt}");
+    let wait = &waits[receipt["run_id"].as_str().expect("invocation ID")];
+    assert_eq!(wait["target"], "run:targets", "{receipt}");
+    assert_project_hold(wait);
     assert_eq!(receipt["cases"]["passed"], 2);
 }
 
@@ -92,7 +86,7 @@ fn run_with_project_on_hold(sample: &Sample, names: &[&str]) -> Value {
     let end = Instant::now() + Duration::from_secs(15);
     let saw_wait = loop {
         let text = std::fs::read_to_string(log.path()).expect("progress");
-        if held_tickets(&text) >= names.len() {
+        if held_tickets(&text) == 1 {
             break true;
         }
         if Instant::now() >= end {
@@ -911,7 +905,7 @@ command = ["sh", "-c", 'dd if=/dev/zero of="$FASTGATE_JUNIT" bs=1M count=8 statu
 }
 
 #[test]
-fn a_leaf_worker_requires_its_own_verified_job_grant() {
+fn a_leaf_worker_requires_a_verified_enclosing_run_lease() {
     let s = Sample::new();
     let plan = serde_json::json!({
         "worker": "target",
@@ -919,7 +913,12 @@ fn a_leaf_worker_requires_its_own_verified_job_grant() {
             "selection": ["t"],
             "target": "t",
             "registration": {"run": "not-a-grant", "seq": 1},
-            "invocation": {"run": "not-a-grant", "seq": 2},
+            "coordinator": {
+                "run": "not-a-grant",
+                "supervisor": fastgate_queue::machine::procs::this_process().unwrap(),
+            },
+            "run": "leaf",
+            "threads": 1,
             "logs": "private"
         }
     })
@@ -931,7 +930,7 @@ fn a_leaf_worker_requires_its_own_verified_job_grant() {
 }
 
 #[test]
-fn a_direct_target_holds_one_registered_job_through_its_result() {
+fn a_direct_target_holds_one_lease_through_its_result() {
     let s = Sample::new();
     let root = s.runtime().join("fastgate/queue");
     let live = root.join("v4/leases");
@@ -951,42 +950,78 @@ command = ["sh", "-c", 'test -f "$LEDGER/$FASTGATE_LEASE.json"']
     assert_eq!(code(&out), 0, "{}", stdout(&out));
     let report: Value = serde_json::from_slice(&out.stdout).unwrap();
     let run = report["run_id"].as_str().unwrap();
-    let job: Value =
-        serde_json::from_slice(&std::fs::read(root.join(format!("v4/job-{run}.json"))).unwrap())
-            .unwrap();
-    let parent: Value = serde_json::from_slice(
-        &std::fs::read(root.join(format!("v4/invocation-{run}.json"))).unwrap(),
-    )
-    .unwrap();
-    assert_eq!(job["phase"]["phase"], "done");
-    assert_eq!(job["phase"]["detail"]["verdict"], "pass");
-    assert_eq!(parent["phase"]["phase"], "drained");
+    assert_eq!(report["targets"][0]["status"], "passed");
+    let ledger = crate::common::interrupt::active_store(&root);
+    assert_eq!(
+        ledger
+            .state(&fastgate_queue::RunId::new(run).unwrap())
+            .unwrap(),
+        None
+    );
+    assert!(!root.join(format!("v4/job-{run}.json")).exists());
 }
 
 #[test]
-fn independent_targets_retire_distinct_leases_and_combine_their_results() {
+fn independent_targets_share_one_charged_lease_and_combine_their_results() {
+    use std::process::Stdio;
+    use std::time::{Duration, Instant};
+
     let s = Sample::new();
+    let root = s.dir.path();
     std::fs::write(
-        s.dir.path().join("fastgate.toml"),
+        root.join("fastgate.toml"),
         r#"
+[share]
+cpu = "2"
+
 [target.first]
 runner = "command"
-command = ["sh", "-c", 'printf "%s" "$FASTGATE_LEASE" > first-lease']
+command = ["sh", "-c", 'printf "%s" "$FASTGATE_LEASE" > first-lease; until test -f release; do sleep .02; done']
 
 [target.second]
 runner = "command"
-command = ["sh", "-c", 'printf "%s" "$FASTGATE_LEASE" > second-lease']
+command = ["sh", "-c", 'printf "%s" "$FASTGATE_LEASE" > second-lease; until test -f release; do sleep .02; done']
 "#,
     )
     .unwrap();
-    let (doc, out) = s.json(&["run", "first", "second"]);
+    let mut child = s
+        .command()
+        .env(crate::common::LIGHT_JOBS.0, crate::common::LIGHT_JOBS.1)
+        .args(["run", "first", "second", "--json"])
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(15);
+    while !(root.join("first-lease").is_file() && root.join("second-lease").is_file()) {
+        assert!(
+            child.try_wait().unwrap().is_none(),
+            "a target ended before the overlap barrier"
+        );
+        assert!(Instant::now() < deadline, "the targets did not overlap");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let store = fastgate_queue::Store::at(&s.runtime().join("fastgate/queue")).unwrap();
+    let scan = store.scan().unwrap();
+    let charged: Vec<_> = scan
+        .leases
+        .iter()
+        .filter(|live| live.lease.grant.threads != 0)
+        .collect();
+    assert_eq!(charged.len(), 1);
+    let run = charged[0].lease.run().to_string();
+    std::fs::write(root.join("release"), "").unwrap();
+    let out = child.wait_with_output().unwrap();
+    let doc: Value = serde_json::from_slice(&out.stdout).unwrap();
+
     assert_eq!(code(&out), 0, "{}", stdout(&out));
     assert_eq!(doc["targets"][0]["name"], "first");
     assert_eq!(doc["targets"][1]["name"], "second");
     assert_eq!(doc["cases"]["passed"], 2);
     let first = std::fs::read_to_string(s.dir.path().join("first-lease")).unwrap();
     let second = std::fs::read_to_string(s.dir.path().join("second-lease")).unwrap();
-    assert_ne!(first, second);
+    assert_eq!(first, run);
+    assert_eq!(second, run);
+    assert_eq!(doc["run_id"], run);
     let run_dir = std::path::Path::new(doc["run_dir"].as_str().unwrap());
     for target in doc["targets"].as_array().unwrap() {
         let log = std::path::Path::new(target["log"].as_str().unwrap());
@@ -1207,14 +1242,7 @@ timeout = "30s"
     assert!(was_prompt, "interrupt was deferred until the holder left");
     assert_eq!(code(&out), 130, "{}", stdout(&out));
     assert!(!root.join("leaf-ran").exists());
-    let invocation: Value = serde_json::from_slice(
-        &std::fs::read(ledger.root().join(format!("invocation-{run}.json"))).unwrap(),
-    )
-    .unwrap();
-    let job: Value = serde_json::from_slice(
-        &std::fs::read(ledger.root().join(format!("job-{run}.json"))).unwrap(),
-    )
-    .unwrap();
-    assert_eq!(invocation["phase"]["phase"], "drained");
-    assert_eq!(job["phase"]["detail"]["verdict"], "not-run");
+    let run = fastgate_queue::RunId::new(&run).unwrap();
+    assert_eq!(ledger.state(&run).unwrap(), None);
+    assert!(!ledger.root().join(format!("job-{run}.json")).exists());
 }

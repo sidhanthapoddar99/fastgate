@@ -1,22 +1,23 @@
 use super::*;
+use crate::frame::emit::Printed;
 use std::io::Write;
 
 #[test]
 fn a_single_text_target_cannot_pass_with_another_jobs_receipt() {
     let mut doc = passing_document();
     doc["run_id"] = json!("another-job");
-    assert_refused(doc, false);
+    assert_refused(doc);
 }
 
 #[test]
 fn a_single_json_target_cannot_pass_with_a_mismatched_row_or_count() {
     let mut foreign = passing_document();
     foreign["targets"][0]["name"] = json!("another-target");
-    assert_refused(foreign, true);
+    assert_refused(foreign);
 
     let mut counts = passing_document();
     counts["targets"][0]["cases"]["selected"] = json!(2);
-    assert_refused(counts, true);
+    assert_refused(counts);
 }
 
 fn passing_document() -> Value {
@@ -32,7 +33,7 @@ fn passing_document() -> Value {
     })
 }
 
-fn assert_refused(document: Value, json: bool) {
+fn assert_refused(document: Value) {
     let mut file = tempfile::tempfile().unwrap();
     let worker = JobPacket {
         evidence: None,
@@ -52,9 +53,7 @@ fn assert_refused(document: Value, json: bool) {
         None,
         None,
     );
-    assert!(matches!(verdict(&checked), Verdict::Unjudged(_)));
-    let result = checked.and_then(|report| report.render(json));
-    assert!(matches!(result, Err(refusal) if refusal.exit_code() == 3));
+    assert!(matches!(checked, Err(refusal) if refusal.exit_code() == 3));
 }
 
 #[test]
@@ -123,7 +122,6 @@ fn cap_failure_packet(target: &str, part: Option<&str>, cause: &str, cap: Option
         None,
         cap,
     );
-    assert!(matches!(verdict(&result), Verdict::Fail));
     result.unwrap()
 }
 
@@ -335,30 +333,4 @@ fn a_repeat_that_is_the_start_of_a_longer_diagnostic_never_cuts_it() {
     let second = &packets[1].worker.diagnostics;
     assert_eq!(*second, fastgate_diag::render::text(&long), "{second}");
     assert_eq!(collect(&packets, "diagnostics").unwrap().len(), 2);
-}
-
-#[test]
-fn a_passed_run_that_ends_unsettled_says_so_in_its_document_in_every_mode() {
-    use fastgate_diag::codes::cli as code;
-    let why = || Diagnostic::error(&code::INTERNAL, "the queue could not verify retirement");
-    for json in [false, true] {
-        let mut printed = emit::result(json, "run", Ok(Outcome::new()));
-        not_green(&mut printed, json, 3, Some(why())).unwrap();
-        let doc = if json {
-            serde_json::from_str(&printed.stdout).unwrap()
-        } else {
-            printed
-                .run_document
-                .clone()
-                .expect("a text run keeps its document")
-        };
-        assert_eq!(printed.exit, 3);
-        assert_eq!(doc["ok"], false, "json {json}: {doc}");
-        assert_eq!(doc["exit_code"], 3, "json {json}: {doc}");
-        let kept = doc["diagnostics"].to_string();
-        assert!(
-            kept.contains("could not verify retirement"),
-            "json {json}: {doc}"
-        );
-    }
 }

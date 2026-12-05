@@ -28,7 +28,7 @@ pub use portable::disk;
 mod claim;
 pub mod history;
 #[cfg(target_os = "linux")]
-pub mod jobs;
+mod jobs;
 #[cfg(target_os = "linux")]
 pub mod launch;
 mod lease_env;
@@ -68,8 +68,6 @@ pub mod tree;
 pub mod view;
 
 pub use admit::{FIXED_QUEUE_CAPACITY_ENV, Probe, Queue, Request, Wait};
-#[cfg(target_os = "linux")]
-pub use admit::{JobAdmission, QueuedJob};
 pub use disk::DiskProbes;
 #[cfg(target_os = "linux")]
 pub use launch::LAUNCHER;

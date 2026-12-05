@@ -1,6 +1,5 @@
-//! Admission mode and the deadline shared by a job's wait and launch.
+//! Admission deadline and foreground interruption.
 
-use crate::jobs::lifecycle::Job;
 use crate::model::RunId;
 use crate::request::Wait;
 use crate::store::{Admission, Store};
@@ -50,44 +49,27 @@ pub(super) fn fixture_cutoff() -> fastgate_diag::Result<Option<Instant>> {
         })
 }
 
-/// The same planner handles ordinary runs and jobs. A job carries its frozen wait identity.
 #[derive(Clone, Copy)]
-pub(super) enum WaitFor<'a> {
-    Run(
-        Wait,
-        Option<&'a crate::launch::Interrupt>,
-        &'static fastgate_diag::Code,
-    ),
-    Job {
-        job: &'a Job,
-        deadline: Instant,
-        interrupt: Option<&'a crate::launch::Interrupt>,
-    },
-}
+pub(super) struct WaitFor<'a>(
+    pub(super) Wait,
+    pub(super) Option<&'a crate::launch::Interrupt>,
+    pub(super) &'static fastgate_diag::Code,
+);
 
-impl<'a> WaitFor<'a> {
+impl WaitFor<'_> {
     pub(super) fn mode(self) -> Wait {
-        match self {
-            Self::Run(wait, ..) => wait,
-            Self::Job { deadline, .. } => Wait::Until(deadline),
-        }
+        self.0
     }
 
     pub(super) fn check(self, run: &RunId) -> fastgate_diag::Result<()> {
-        let interrupt = match self {
-            Self::Run(_, interrupt, _) | Self::Job { interrupt, .. } => interrupt,
-        };
-        if interrupt.is_some_and(crate::launch::Interrupt::requested) {
+        if self.1.is_some_and(crate::launch::Interrupt::requested) {
             return Err(super::cancelled(run));
         }
         self.mode().check(run, self.deadline_code())
     }
 
     pub(super) fn deadline_code(self) -> &'static fastgate_diag::Code {
-        match self {
-            Self::Run(_, _, error) => error,
-            Self::Job { .. } => &code::COMMAND_NOT_RUN,
-        }
+        self.2
     }
 
     pub(super) fn admission(self, store: &Store, run: &RunId) -> fastgate_diag::Result<Admission> {
@@ -99,13 +81,6 @@ impl<'a> WaitFor<'a> {
         self.check(run)?;
         locked
     }
-
-    pub(super) fn job(self) -> Option<&'a Job> {
-        match self {
-            Self::Run(..) => None,
-            Self::Job { job, .. } => Some(job),
-        }
-    }
 }
 
 #[cfg(test)]
@@ -115,7 +90,7 @@ mod tests {
     #[test]
     fn a_verified_admission_deadline_has_a_distinct_code() {
         let run = RunId::new("expired").unwrap();
-        let waiting = WaitFor::Run(Wait::Until(Instant::now()), None, &code::ADMISSION_EXPIRED);
+        let waiting = WaitFor(Wait::Until(Instant::now()), None, &code::ADMISSION_EXPIRED);
         let fault = waiting.check(&run).unwrap_err();
         assert_eq!(fault.code.id, code::ADMISSION_EXPIRED.id);
         assert_eq!(fault.exit_code(), 3);

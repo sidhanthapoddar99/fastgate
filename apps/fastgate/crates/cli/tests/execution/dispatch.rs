@@ -140,7 +140,7 @@ cpu = "2"
 runner = "command"
 timeout = "15s"
 command = ["sh", "-ec", '''
-touch whole.live
+printf '%s\n' "$FASTGATE_LEASE" > whole.live
 until test -f part.live; do sleep .02; done
 ''']
 
@@ -153,7 +153,7 @@ runner = "command"
 selection = "opt-in"
 timeout = "15s"
 command = ["sh", "-ec", '''
-touch part.live
+printf '%s\n' "$FASTGATE_LEASE" > part.live
 until test -f whole.live; do sleep .02; done
 ''']
 "#,
@@ -165,6 +165,13 @@ until test -f whole.live; do sleep .02; done
     assert_eq!(doc["targets"][0]["name"], "whole", "{doc}");
     assert_eq!(doc["targets"][1]["name"], "bundle", "{doc}");
     assert_eq!(doc["targets"][1]["parts"][0]["name"], "one", "{doc}");
+    let grant = doc["run_id"].as_str().unwrap();
+    for marker in ["whole.live", "part.live"] {
+        assert_eq!(
+            std::fs::read_to_string(root.join(marker)).unwrap().trim(),
+            grant
+        );
+    }
 }
 
 #[test]
@@ -227,7 +234,7 @@ fn an_interrupt_preserves_the_passed_target_and_the_started_cancellation() {
         root.join("fastgate.toml"),
         r#"
 [share]
-cpu = "2"
+cpu = "1"
 
 [target.passed]
 runner = "command"
@@ -242,14 +249,14 @@ command = ["sh", "-c", 'touch held; sleep 12']
     .unwrap();
     let mut child = sample
         .command()
-        // Both leaves need room to start under a small caller limit.
+        // The second leaf can start only after the first capture retired.
         .env("FG_TEST_COLD_MEMORY_MIB", "512")
         .args(["run", "passed", "hold", "--json"])
         .stdout(Stdio::piped())
         .spawn()
         .unwrap();
     let deadline = Instant::now() + Duration::from_secs(10);
-    while !root.join("held").exists() || !has_verified_pass(&sample, "passed") {
+    while !root.join("held").exists() {
         assert!(
             child.try_wait().unwrap().is_none(),
             "the run left before interruption"
@@ -272,20 +279,4 @@ command = ["sh", "-c", 'touch held; sleep 12']
     assert_eq!(doc["targets"][1]["state"], "stopped", "{doc}");
     assert!(doc["targets"][1]["cases"].is_null());
     assert_eq!(doc["cases"]["passed"], 1, "{doc}");
-}
-
-fn has_verified_pass(sample: &Sample, target: &str) -> bool {
-    sample
-        .queue_entries("")
-        .filter(|entry| entry.file_name().to_string_lossy().starts_with("job-"))
-        .filter_map(|entry| {
-            serde_json::from_slice::<Value>(&std::fs::read(entry.path()).ok()?).ok()
-        })
-        .any(|record| {
-            record["phase"]["detail"]["verdict"] == "pass"
-                && record["input"]
-                    .as_str()
-                    .and_then(|input| serde_json::from_str::<Value>(input).ok())
-                    .is_some_and(|input| input[1] == target)
-        })
 }

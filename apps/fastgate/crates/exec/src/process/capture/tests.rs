@@ -17,6 +17,23 @@ fn a_capture_cap_before_or_after_exec_is_a_timeout() {
 }
 
 #[test]
+fn an_observed_capture_confirms_the_requested_stop() {
+    let session = Session::in_lease_tree(|_| Ok(())).unwrap();
+    let mut command = Command::new("sleep");
+    command.arg("30");
+    let check = |_, _, authorize: &mut dyn FnMut() -> fastgate_diag::Result<()>| authorize();
+    let (exit, elapsed) = session.run_redirected_observed(
+        &command,
+        Duration::from_secs(10),
+        [Stdio::null(), Stdio::null()],
+        &check,
+        &mut |pid| pid.is_some(),
+    );
+    assert_eq!(exit.unwrap(), ObservedExit::Stopped);
+    assert!(elapsed.is_some());
+}
+
+#[test]
 fn an_older_manager_leaves_no_runner_slice_or_claim() {
     const FIXTURE: &str = "FG_TEST_MANAGER_WITHOUT_CGROUP_ID";
     if let Some(root) = std::env::var_os(FIXTURE) {
@@ -190,103 +207,4 @@ fn wait_for_pid(path: &Path) -> i32 {
         path.display()
     );
     pid.unwrap()
-}
-
-#[test]
-fn a_compiler_is_retired_before_its_report_is_decoded() {
-    let proof = CompilerProof::new(Return::Confirmed);
-    let result = capture_compiler(&proof, r#"printf '\377'"#);
-    assert!(matches!(result, Err(Failed::Incomplete(_))), "{result:?}");
-    assert!(proof.retired.load(Ordering::Relaxed));
-}
-
-#[test]
-fn a_finished_compiler_keeps_its_report_if_returning_the_loan_fails() {
-    let proof = CompilerProof::new(Return::Refused);
-    let result = capture_compiler(&proof, "printf evidence").expect("complete report");
-    assert_eq!(result.code, Some(0));
-    assert_eq!(result.stdout, "evidence");
-    let warnings = lock(&proof.warnings);
-    assert_eq!(warnings.len(), 1);
-    assert!(
-        warnings[0].contains("may stay charged until the lease ends"),
-        "{warnings:?}"
-    );
-}
-
-enum Return {
-    Confirmed,
-    Refused,
-}
-
-struct CompilerProof {
-    return_result: Return,
-    retired: std::sync::atomic::AtomicBool,
-    warnings: Mutex<Vec<String>>,
-}
-
-impl CompilerProof {
-    fn new(return_result: Return) -> Self {
-        Self {
-            return_result,
-            retired: std::sync::atomic::AtomicBool::new(false),
-            warnings: Mutex::default(),
-        }
-    }
-}
-
-impl CompilerCpu for CompilerProof {
-    fn reserve(&self, _: Producer, _: Instant) -> fastgate_diag::Result<Reservation> {
-        Ok(Reservation::Funded)
-    }
-
-    fn handoff(
-        &self,
-        _: Producer,
-        _: Reservation,
-        deadline: Instant,
-        check: WorkCheck<'_>,
-        open: &mut dyn FnMut(u32) -> fastgate_diag::Result<()>,
-    ) -> fastgate_diag::Result<()> {
-        check(owned::WorkPhase::Handoff, Some(deadline), &mut || open(4))
-    }
-
-    fn retired(&self, proof: RetiredProducer, _: Instant) -> fastgate_diag::Result<()> {
-        let (pid, start) = proof.producer().identity();
-        assert_ne!(
-            tree::group_start(pid as i32).unwrap(),
-            Some((pid as i32, start))
-        );
-        self.retired.store(true, Ordering::Relaxed);
-        match self.return_result {
-            Return::Confirmed => Ok(()),
-            Return::Refused => {
-                Err(Diagnostic::error(&codes::queue::COMMAND_NOT_RUN, "admission is busy").into())
-            }
-        }
-    }
-
-    fn warn(&self, cause: String) {
-        lock(&self.warnings).push(cause);
-    }
-}
-
-fn capture_compiler(proof: &CompilerProof, script: &str) -> Result<Output, Failed> {
-    let session = Session::new().unwrap();
-    let script = format!(
-        "test \"$1\" = --checkers && test \"$2\" = 4 && test \"$GOMAXPROCS\" = 4 || exit 9\n{script}"
-    );
-    let mut command = Command::new("sh");
-    command
-        .args(["-c", &script, "compiler-fixture", "--checkers", "1"])
-        .env("GOMAXPROCS", "1");
-    let check = |_, _, open: &mut dyn FnMut() -> fastgate_diag::Result<()>| open();
-    session.run_compiler(
-        &command,
-        Duration::from_secs(15),
-        4096.into(),
-        &check,
-        proof,
-        5,
-    )
 }

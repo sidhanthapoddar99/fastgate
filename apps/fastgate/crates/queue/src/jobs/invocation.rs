@@ -26,7 +26,6 @@ pub(crate) enum Phase {
 }
 
 pub(crate) enum Move {
-    Register(RunId),
     Close(Close),
     Drained,
 }
@@ -41,24 +40,6 @@ pub enum Close {
 }
 
 impl Invocation {
-    pub fn open(
-        registration: Registration,
-        boot: String,
-        coordinator: (u32, u64),
-        checkout: PathBuf,
-        checkout_identity: (u64, u64),
-    ) -> Self {
-        Self {
-            registration,
-            boot,
-            coordinator,
-            checkout,
-            checkout_identity,
-            phase: Phase::Open,
-            jobs: BTreeSet::new(),
-        }
-    }
-
     pub fn phase(&self) -> &Phase {
         &self.phase
     }
@@ -78,7 +59,6 @@ impl Invocation {
     /// Returns whether the ledger changed.
     pub fn advance(&mut self, event: Move) -> bool {
         let next = match (&self.phase, event) {
-            (Phase::Open, Move::Register(job)) => return self.jobs.insert(job),
             (Phase::Open, Move::Close(cause)) => Phase::Closing(cause),
             (
                 Phase::Closing(Close::FailFast(_)),

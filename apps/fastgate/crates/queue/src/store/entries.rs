@@ -163,10 +163,6 @@ impl Store {
         read_named(path)
     }
 
-    pub(crate) fn read_ticket(&self, run: &RunId) -> fastgate_diag::Result<Option<Ticket>> {
-        read_named(&self.ticket_path(run))
-    }
-
     // Old v4 writers could keep a separate charge after the producer's lease retired.
     fn check_old_funding(&self) -> fastgate_diag::Result<()> {
         #[derive(serde::Deserialize)]

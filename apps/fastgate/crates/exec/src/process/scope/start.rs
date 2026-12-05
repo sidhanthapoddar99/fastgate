@@ -118,7 +118,6 @@ pub(in crate::process) struct Environment<'a> {
     pub isolated: bool,
     pub removed: &'a [&'a str],
     pub descriptors: Descriptors,
-    pub compiler_checker_arg: Option<usize>,
 }
 
 #[derive(Clone, Copy, Default)]
@@ -144,22 +143,7 @@ fn exec_script(
     environment: Environment<'_>,
 ) -> Result<String, String> {
     let mut text = check.to_owned();
-    if let Some(index) = environment.compiler_checker_arg {
-        text.push_str(&format!(
-            r#"
-IFS= read -r compiler_gate || exit 125
-case "$compiler_gate" in
-  'start 1'|'start 2'|'start 3'|'start 4') compiler_width=${{compiler_gate#start }} ;;
-  *) exit 125 ;;
-esac
-compiler_argv=("${{@:2}}")
-[[ "${{compiler_argv[{index}-1]}}" == --checkers ]] || exit 125
-compiler_argv[{index}]=$compiler_width
-"#
-        ));
-    } else {
-        text.push_str(WAIT);
-    }
+    text.push_str(WAIT);
     for i in 0..names.len() {
         text.push_str(&format!("export -n FASTGATE_GUARD_V_{i} || exit 125\n"));
     }
@@ -202,15 +186,9 @@ shopt -s execfail || exit 125
     }
     text.push_str("printf ready > \"$1\" || exit 125\n");
     for (i, name) in names.iter().enumerate() {
-        if name != &"GOMAXPROCS" || environment.compiler_checker_arg.is_none() {
-            text.push_str(&format!("{name}=${{FASTGATE_GUARD_V_{i}}} "));
-        }
+        text.push_str(&format!("{name}=${{FASTGATE_GUARD_V_{i}}} "));
     }
-    if environment.compiler_checker_arg.is_some() {
-        text.push_str("GOMAXPROCS=$compiler_width exec -- \"${compiler_argv[@]}\"\n");
-    } else {
-        text.push_str("exec -- \"${@:2}\"\n");
-    }
+    text.push_str("exec -- \"${@:2}\"\n");
     text.push_str(
         r#"# Only a failed exec returns. Truncating the existing marker needs no new space.
 : >| "$1" || kill -KILL "$$"

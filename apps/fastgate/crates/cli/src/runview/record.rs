@@ -145,6 +145,19 @@ impl Pending {
             })
     }
 
+    pub fn matches_subset(&self, doc: &serde_json::Value) -> bool {
+        doc["run_id"] == self.id
+            && doc["targets"].as_array().is_some_and(|reported| {
+                let mut seen = std::collections::BTreeSet::new();
+                self.targets.iter().all(|row| {
+                    seen.insert(&row.target)
+                        && reported.iter().any(|target| {
+                            target["name"] == row.target && target["status"] == row.status
+                        })
+                })
+            })
+    }
+
     fn save(self, home: &Home, project: &ProjectId, root: &Path) -> fastgate_diag::Result<()> {
         let Timing {
             commit,

@@ -390,7 +390,6 @@ pub fn launcher(args: &[OsString]) -> i32 {
         .ok_or_else(|| "the spawned command's identity could not be recorded".to_owned())
         .and_then(|birth| {
             call.record_reservation_started(&store)
-                .and_then(|()| store.record_job_exec(&call.registration, ack_name(&call.ack)))
                 .map(|()| started_line(pid, birth, resources.scope_invocation()))
                 .map_err(|d| d.cause)
         });
@@ -635,7 +634,6 @@ impl Call {
         };
         let end = super::start_write_deadline(deadline);
         let launch = self.stage_attachment(store, &previous, scope_owner, end)?;
-        let gate = store.stage_job_gate(&self.registration, ack_name(&self.ack), end)?;
         let a = store.admission_for_start(deadline)?;
         let Some(record) = self.start_registration(store, asked)? else {
             return Ok(None);
@@ -663,7 +661,7 @@ impl Call {
         };
         read(&a)?;
         notes.publish(StartNote::Authorizing)?;
-        if launch.is_none() && gate.is_none() {
+        if launch.is_none() {
             return Ok(Some(a));
         }
 
@@ -676,13 +674,10 @@ impl Call {
         let launch = launch
             .map(|file| store.commit_launch(&a, &self.registration, &current, file))
             .transpose()?;
-        let gate = gate
-            .map(|job| store.commit_open_handoff(&a, job))
-            .transpose()?;
         super::unlock_start(a, store)?;
         after_attachment(
             || {
-                for record in launch.iter().chain(&gate) {
+                if let Some(record) = &launch {
                     record.sync()?;
                 }
                 let a = store.admission_for_start(deadline)?;
@@ -730,6 +725,7 @@ impl Call {
         }
         self.tree.confirm().map_err(start_fault)?;
         if self.tree != Tree::Child {
+            store.require_run_id(run)?;
             self.check_starter(store, &record).map_err(start_fault)?;
         }
         Ok(Some(record))

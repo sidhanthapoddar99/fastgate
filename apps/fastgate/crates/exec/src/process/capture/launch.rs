@@ -32,7 +32,6 @@ impl Launch {
         command: &Command,
         slice: Option<&scope::Slice>,
         marker: &Path,
-        checker_arg: Option<usize>,
     ) -> Result<Command, Failed> {
         let (kept, removed) = carried(command)?;
         let names: Vec<_> = kept.iter().map(|(name, _)| *name).collect();
@@ -40,7 +39,6 @@ impl Launch {
             isolated: self.isolated,
             removed: &removed,
             descriptors: Descriptors::Inherit,
-            compiler_checker_arg: checker_arg,
         };
         let prefix =
             scope::startup_prefix(slice, marker, &names, environment).map_err(Failed::Start)?;

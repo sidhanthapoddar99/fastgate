@@ -388,27 +388,5 @@ pub(crate) fn plan_with_child_rooms(
     Plan { entries }
 }
 
-#[cfg(any(test, target_os = "linux"))]
-pub(crate) fn compiler_room(
-    budget: &Budget,
-    machine: &Machine,
-    live: &[Live],
-    child: &Ticket,
-    extra: u32,
-) -> u32 {
-    if extra == 0 || !child.ask.slots.is_empty() || !child.ask.locks.is_empty() {
-        return 0;
-    }
-    let Some(parent) = child.allocation_parent() else {
-        return 0;
-    };
-    let room = Room::new(budget, machine, live);
-    let mut request = child.clone();
-    request.ask.threads_min = 1;
-    request.ask.threads_max = extra;
-    request.ask.memory = 0;
-    room.fit_child(&request, parent, u64::MAX).unwrap_or(0)
-}
-
 #[cfg(test)]
 mod tests;

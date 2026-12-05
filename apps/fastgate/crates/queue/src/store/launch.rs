@@ -120,15 +120,6 @@ impl LaunchRecord {
         self.ack.is_none() && self.before_launch() && self.without_attachment(registration)
     }
 
-    /// The reserved launch retired without ever attaching or opening its exec gate.
-    pub(super) fn retired_unstarted_ack(&self, registration: &Registration) -> Option<&str> {
-        self.ack.as_deref().filter(|_| {
-            self.stage == Stage::Ended
-                && self.reservation.is_none_or(Reservation::is_initial)
-                && self.without_attachment(registration)
-        })
-    }
-
     fn without_attachment(&self, registration: &Registration) -> bool {
         let Self {
             format: FORMAT,
@@ -377,7 +368,7 @@ impl Store {
         end: std::time::Instant,
     ) -> fastgate_diag::Result<staged::Prepared> {
         let (path, bytes) = self.launch_update(run, record)?;
-        staged::Prepared::new(path, bytes, end, false)
+        staged::Prepared::new(path, bytes, end)
     }
 
     pub(crate) fn commit_launch(
@@ -394,7 +385,7 @@ impl Store {
             ));
         }
         prepared.check_parent(self.pinned("leases"))?;
-        prepared.install(true)
+        prepared.install()
     }
 
     /// Writes `run`'s launch record, under the admission lock.
@@ -474,18 +465,6 @@ impl Store {
         record.slice_ownership = Default::default();
         self.write_launch(a, &registration.run, &record)?;
         self.confirm_monitor(a, ack)
-    }
-
-    /// An exact retired-before-attachment record also needs the absence of a pending submission.
-    pub(crate) fn settled_unstarted_ack<'record>(
-        &self,
-        registration: &Registration,
-        record: &'record LaunchRecord,
-    ) -> fastgate_diag::Result<Option<&'record str>> {
-        let Some(ack) = record.retired_unstarted_ack(registration) else {
-            return Ok(None);
-        };
-        Ok((!self.has_pending_monitor(&registration.run, record)?).then_some(ack))
     }
 
     pub(super) fn launch_for_ack(

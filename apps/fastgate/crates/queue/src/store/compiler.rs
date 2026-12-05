@@ -1,4 +1,4 @@
-//! Extra CPU charged to a child only for its authorized compiler invocation.
+//! Decode CPU charges from older launch records until their child leases retire.
 
 use serde::{Deserialize, Serialize};
 
@@ -17,11 +17,6 @@ pub(crate) enum Phase {
     Charged(Loan),
 }
 
-pub(crate) enum Move {
-    Reserve(Loan),
-    Retire { pid: u32, start: u64 },
-}
-
 impl Phase {
     pub(crate) fn is_base(&self) -> bool {
         *self == Self::Base
@@ -37,45 +32,17 @@ impl Phase {
     pub(crate) fn threads(self) -> u32 {
         self.loan().map_or(0, |loan| loan.extra)
     }
-
-    pub(crate) fn advance(self, event: Move) -> Option<Self> {
-        match (self, event) {
-            (Self::Base, Move::Reserve(loan)) if (1..=3).contains(&loan.extra) => {
-                Some(Self::Charged(loan))
-            }
-            (Self::Charged(loan), Move::Retire { pid, start })
-                if (pid, start) == (loan.pid, loan.start) =>
-            {
-                Some(Self::Base)
-            }
-            _ => None,
-        }
-    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    const LOAN: Loan = Loan {
-        pid: 41,
-        start: 78,
-        extra: 3,
-    };
-
     #[test]
-    fn a_reserved_loan_is_charged_and_can_only_return_for_the_exact_compiler() {
-        let charged = Phase::Base.advance(Move::Reserve(LOAN)).unwrap();
+    fn a_legacy_charge_is_still_decoded() {
+        let raw = r#"{"charged":{"pid":41,"start":78,"extra":3}}"#;
+        let charged: Phase = serde_json::from_str(raw).unwrap();
         assert_eq!(charged.threads(), 3);
-        assert!(charged.advance(Move::Reserve(LOAN)).is_none());
-        assert!(
-            charged
-                .advance(Move::Retire { pid: 41, start: 79 })
-                .is_none()
-        );
-        assert_eq!(
-            charged.advance(Move::Retire { pid: 41, start: 78 }),
-            Some(Phase::Base)
-        );
+        assert_eq!(serde_json::to_string(&charged).unwrap(), raw);
     }
 }

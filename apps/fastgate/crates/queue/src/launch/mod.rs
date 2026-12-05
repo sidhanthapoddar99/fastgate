@@ -15,8 +15,6 @@
 
 mod ack;
 mod handoff;
-mod job;
-mod job_interrupt;
 mod launcher;
 mod result;
 mod supervise;
@@ -30,8 +28,6 @@ mod wait;
 mod watch;
 
 use ack::{Ack, AckFile, Start, read_ack, reserve_ack};
-pub use job::RetiredJob;
-pub use job_interrupt::InvocationInterrupt;
 pub use launcher::launcher;
 pub use result::{Ended, Finished};
 pub use timing::PayloadTiming;
@@ -83,6 +79,15 @@ impl Interrupt {
             let id = signal_hook::flag::register(signal, flag.asked.clone())?;
             flag.signals.push(id);
         }
+        Ok(flag)
+    }
+
+    /// Receive a request to settle the coordinator's own partial results. Ordinary signals
+    /// remain connected to the process tree's emergency retirement watcher.
+    pub fn catch_coordinator() -> std::io::Result<Self> {
+        let mut flag = Self::catch()?;
+        let id = signal_hook::flag::register(signal_hook::consts::SIGUSR1, flag.asked.clone())?;
+        flag.signals.push(id);
         Ok(flag)
     }
 
@@ -151,7 +156,6 @@ pub struct Started {
 
 #[derive(Default)]
 struct LaunchBinding<'a> {
-    job_input: Option<&'a str>,
     interrupt: Option<&'a Interrupt>,
     memory_high: MemoryHigh,
     write_cap: Option<u64>,
@@ -175,7 +179,7 @@ impl Lease {
         wait: StartWait,
         setup: impl FnOnce(&mut Command),
     ) -> fastgate_diag::Result<Launch> {
-        self.launch_with_creator(argv, wait, None, setup, Slice::create)
+        self.launch_with_creator(argv, wait, setup, Slice::create)
     }
 
     /// Keep the user's foreground interrupt connected to startup, through the payload gate.
@@ -263,20 +267,10 @@ impl Lease {
         &mut self,
         argv: &[OsString],
         wait: StartWait,
-        job_input: Option<&str>,
         setup: impl FnOnce(&mut Command),
         create: impl FnOnce(&Slice, &str, u64, u32) -> Result<SliceOwnership, RunError>,
     ) -> fastgate_diag::Result<Launch> {
-        self.launch_configured(
-            argv,
-            wait,
-            setup,
-            create,
-            LaunchBinding {
-                job_input,
-                ..LaunchBinding::default()
-            },
-        )
+        self.launch_configured(argv, wait, setup, create, LaunchBinding::default())
     }
 
     fn launch_configured(
@@ -312,7 +306,6 @@ impl Lease {
         binding: LaunchBinding<'_>,
     ) -> fastgate_diag::Result<Launch> {
         let LaunchBinding {
-            job_input,
             interrupt,
             memory_high,
             write_cap,
@@ -325,8 +318,7 @@ impl Lease {
         let cap = slice.as_ref().map(|_| self.slice_cap()).transpose()?;
         let ack = reserve_ack(&store, &registration)?;
         let ack_name = ack_name(&ack);
-        let marked =
-            self.mark_launching(slice.as_ref(), &registration, ack_name, deadline, job_input);
+        let marked = self.mark_launching(slice.as_ref(), &registration, ack_name, deadline);
         if !matches!(marked, Ok(true)) {
             let _ = std::fs::remove_file(&ack);
             check_time(deadline, None)?;
@@ -621,7 +613,6 @@ impl Lease {
         registration: &Registration,
         ack: &str,
         deadline: Option<Instant>,
-        job_input: Option<&str>,
     ) -> fastgate_diag::Result<bool> {
         let previous = self.store.registered_launch(registration)?;
         if self.is_inherited() {
@@ -632,31 +623,23 @@ impl Lease {
             return Err(launched_already(self.run(), previous.stage));
         }
         let end = start_write_deadline(deadline);
-        let job = self
-            .store
-            .stage_job_launch(registration, job_input, ack, end)?;
         let mut record = previous.clone();
         record.stage = Stage::Launching;
         record.ack = Some(ack.to_owned());
         let launch = self.store.stage_launch(self.run(), &record, end)?;
         let a = self.store.admission_for_start(deadline)?;
         check_time(deadline, None)?;
+        self.store.require_run_id(&registration.run)?;
         self.store
             .verify_child_launch(&self.record().ticket, slice)?;
         if self.store.cancelled(registration)? {
             return Ok(false);
         }
-        let job = job
-            .map(|job| self.store.commit_open_handoff(&a, job))
-            .transpose()?;
         let launch = self
             .store
             .commit_launch(&a, registration, &previous, launch)?;
         unlock_start(a, &self.store)?;
         launch.sync()?;
-        if let Some(job) = job {
-            job.sync()?;
-        }
         if let Some(slice) = slice {
             let a = self.store.admission_for_start(deadline)?;
             self.store

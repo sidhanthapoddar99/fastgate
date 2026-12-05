@@ -80,9 +80,6 @@ pub(super) fn run(
                 || standalone_threads_max(units()),
                 |share| nested_threads_max(units(), share),
             );
-            if threads_max < 4 && matches!(jobs.as_slice(), [job] if job.unit.tool == Tool::Tsc) {
-                queue.enable_compiler_loan();
-            }
             let mut request = Request {
                 run: RunId::generate(),
                 project: project.as_str().to_owned(),

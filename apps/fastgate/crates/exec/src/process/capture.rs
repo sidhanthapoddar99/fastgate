@@ -62,35 +62,24 @@ pub type WorkCheck<'a> = &'a (
             + Sync
     );
 
-mod compiler;
-use compiler::{Compiler, Staged};
-pub use compiler::{CompilerCpu, Producer, Reservation, RetiredProducer};
-
-#[derive(Clone, Copy)]
-enum Gate<'a> {
-    Standard(Option<WorkCheck<'a>>),
-    Compiler(Compiler<'a>),
-}
-
-enum CaptureOutput<'a> {
+enum CaptureOutput<'a, 'observer> {
     Bounded(ByteBudget),
-    Redirected([Stdio; 2], &'a std::cell::Cell<Option<Duration>>),
+    Redirected(Redirected<'a, 'observer>),
 }
 
-impl<'a> Gate<'a> {
-    fn check(self) -> Option<WorkCheck<'a>> {
-        match self {
-            Self::Standard(check) => check,
-            Self::Compiler(compiler) => Some(compiler.check),
-        }
-    }
+type Observer<'a> = &'a mut dyn FnMut(Option<u32>) -> bool;
 
-    fn compiler(self) -> Option<Compiler<'a>> {
-        match self {
-            Self::Standard(_) => None,
-            Self::Compiler(compiler) => Some(compiler),
-        }
-    }
+struct Redirected<'a, 'observer> {
+    streams: [Stdio; 2],
+    wall: &'a std::cell::Cell<Option<Duration>>,
+    stopped: &'a std::cell::Cell<bool>,
+    observe: Option<Observer<'observer>>,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum ObservedExit {
+    Exited(Option<i32>),
+    Stopped,
 }
 
 type InputWriter = JoinHandle<io::Result<()>>;
@@ -177,7 +166,7 @@ impl Session {
             Launch { isolated, input },
             limit,
             CaptureOutput::Bounded(bytes.into()),
-            Gate::Standard(check),
+            check,
         )
     }
 
@@ -191,39 +180,61 @@ impl Session {
         streams: [Stdio; 2],
         check: WorkCheck<'_>,
     ) -> (Result<Option<i32>, Failed>, Option<Duration>) {
+        let (result, wall) = self.redirect(command, limit, streams, check, None);
+        let result = result.and_then(|exit| match exit {
+            ObservedExit::Exited(code) => Ok(code),
+            ObservedExit::Stopped => {
+                Err(Failed::Incomplete("an unobserved capture stopped".into()))
+            }
+        });
+        (result, wall)
+    }
+
+    /// Observe a verified workload PID, or request retirement before one is available.
+    /// The observer must return promptly so the supervisor can enforce its deadlines.
+    /// The startup deadline covers authorization. The worker owns its workload deadlines.
+    pub fn run_redirected_observed(
+        &self,
+        command: &Command,
+        startup_limit: Duration,
+        streams: [Stdio; 2],
+        check: WorkCheck<'_>,
+        observe: &mut dyn FnMut(Option<u32>) -> bool,
+    ) -> (Result<ObservedExit, Failed>, Option<Duration>) {
+        self.redirect(command, startup_limit, streams, check, Some(observe))
+    }
+
+    fn redirect(
+        &self,
+        command: &Command,
+        limit: Duration,
+        streams: [Stdio; 2],
+        check: WorkCheck<'_>,
+        observe: Option<Observer<'_>>,
+    ) -> (Result<ObservedExit, Failed>, Option<Duration>) {
         let wall = std::cell::Cell::new(None);
+        let stopped = std::cell::Cell::new(false);
         let result = self
             .run_with_gate(
                 command,
                 Launch::inherited(),
                 limit,
-                CaptureOutput::Redirected(streams, &wall),
-                Gate::Standard(Some(check)),
+                CaptureOutput::Redirected(Redirected {
+                    streams,
+                    wall: &wall,
+                    stopped: &stopped,
+                    observe,
+                }),
+                Some(check),
             )
-            .map(|output| output.code);
+            .map(|output| {
+                if stopped.get() {
+                    ObservedExit::Stopped
+                } else {
+                    ObservedExit::Exited(output.code)
+                }
+            });
         (result, wall.into_inner())
-    }
-
-    pub fn run_compiler(
-        &self,
-        command: &Command,
-        limit: Duration,
-        bytes: ByteBudget,
-        check: WorkCheck<'_>,
-        cpu: &dyn CompilerCpu,
-        checker_arg: usize,
-    ) -> Result<Output, Failed> {
-        self.run_with_gate(
-            command,
-            Launch::inherited(),
-            limit,
-            CaptureOutput::Bounded(bytes),
-            Gate::Compiler(Compiler {
-                check,
-                cpu,
-                checker_arg,
-            }),
-        )
     }
 
     fn run_with_gate(
@@ -231,10 +242,10 @@ impl Session {
         command: &Command,
         launch: Launch,
         limit: Duration,
-        output: CaptureOutput<'_>,
-        gate: Gate<'_>,
+        output: CaptureOutput<'_, '_>,
+        check: Option<WorkCheck<'_>>,
     ) -> Result<Output, Failed> {
-        let run = || self.run_owned(command, launch, limit, output, gate);
+        let run = || self.run_owned(command, launch, limit, output, check);
         if self.slice.is_some() {
             tree::with_parallel_children(run).map_err(Failed::Start)?
         } else {
@@ -247,45 +258,67 @@ impl Session {
         command: &Command,
         launch: Launch,
         limit: Duration,
-        output: CaptureOutput<'_>,
-        gate: Gate<'_>,
+        output: CaptureOutput<'_, '_>,
+        check: Option<WorkCheck<'_>>,
     ) -> Result<Output, Failed> {
+        let index = self.index.fetch_add(1, Ordering::Relaxed);
+        let slice = self.slice.as_ref().map(|scope| scope.target(index));
+        let marker = self.scratch.path().join(format!("ready-{index}"));
+        let mut command = launch.command(command, slice.as_ref(), &marker)?;
+        let (bytes, redirect) = match output {
+            CaptureOutput::Bounded(bytes) => (bytes, None),
+            CaptureOutput::Redirected(Redirected {
+                streams: [out, err],
+                wall,
+                stopped,
+                observe,
+            }) => {
+                command.stdout(out).stderr(err);
+                (ByteBudget::new(0), Some((wall, stopped, observe)))
+            }
+        };
+        // Even when the worker owns its execution deadlines, the startup limit must fit.
         let limits = drain::Limits {
             cap: Some(limit),
             grace: GRACE,
         };
         limits.check().map_err(Failed::Start)?;
-        let index = self.index.fetch_add(1, Ordering::Relaxed);
-        let slice = self.slice.as_ref().map(|scope| scope.target(index));
-        let marker = self.scratch.path().join(format!("ready-{index}"));
-        let checker_arg = gate.compiler().map(|compiler| compiler.checker_arg);
-        let mut command = launch.command(command, slice.as_ref(), &marker, checker_arg)?;
-        let (bytes, redirected) = match output {
-            CaptureOutput::Bounded(bytes) => (bytes, None),
-            CaptureOutput::Redirected([out, err], wall) => {
-                command.stdout(out).stderr(err);
-                (ByteBudget::new(0), Some(wall))
-            }
+        let (delivered, observer) = match redirect {
+            Some((wall, stopped, observe)) => (Some((wall, stopped)), observe),
+            None => (None, None),
         };
         let started = Instant::now();
         let deadline = started + limit;
-        let (mut child, staged, spawned) =
-            self.start(&mut command, slice.as_ref(), gate, deadline, limit)?;
+        let (mut child, spawned) =
+            self.start(&mut command, slice.as_ref(), check, deadline, limit)?;
         let pid = child.id() as i32;
-        let retired = || {
-            if let (Some(compiler), Some(staged)) = (gate.compiler(), staged) {
-                compiler.retired(staged, Instant::now() + GRACE);
-            }
-        };
         let writer = match write_input(&mut child, launch.into_input(), deadline) {
             Ok(writer) => writer,
             Err(why) => {
                 self.retire(child, slice, true)?;
-                retired();
                 return Err(incomplete(why));
             }
         };
-        let captured = drain::capture(child, &limits, started, bytes, &mut || {
+        let mut poll = observer.map(|observe| {
+            let marker = &marker;
+            let mut ready = None;
+            move || {
+                if ready.is_none()
+                    && std::fs::read(marker).is_ok_and(|bytes| bytes == b"ready")
+                    && scope::workload_observed(pid as u32, marker)
+                {
+                    ready = Some(pid as u32);
+                }
+                if observe(ready) {
+                    drain::Observation::Stop
+                } else if ready.is_some() {
+                    drain::Observation::Running
+                } else {
+                    drain::Observation::Starting
+                }
+            }
+        });
+        let mut kill = || {
             let observed = scope::workload_observed(pid as u32, &marker);
             if let Some(slice) = &slice {
                 retire::kill_capture(pid, slice);
@@ -293,26 +326,31 @@ impl Session {
                 let _ = tree::kill_all();
             }
             observed
-        })
-        .map(|mut seen| {
-            if let Some(wall) = redirected {
-                wall.set(seen.wall.map(|wall| wall.saturating_sub(spawned - started)));
-                // The caller owns and settles the output streams.
-                seen.captured = [Some(Vec::new()), Some(Vec::new())];
-            }
-            seen
-        });
-        self.finish(captured, slice, &marker, writer, limit, retired)
+        };
+        let observed = poll
+            .as_mut()
+            .map(|poll| poll as &mut dyn FnMut() -> drain::Observation);
+        let captured = drain::capture_observed(child, &limits, started, bytes, &mut kill, observed)
+            .map(|mut seen| {
+                if let Some((wall, stopped)) = delivered {
+                    wall.set(seen.wall.map(|wall| wall.saturating_sub(spawned - started)));
+                    stopped.set(seen.termination == drain::Termination::Stopped);
+                    // The caller owns and settles the output streams.
+                    seen.captured = [Some(Vec::new()), Some(Vec::new())];
+                }
+                seen
+            });
+        self.finish(captured, slice, &marker, writer, limit)
     }
 
     fn start(
         &self,
         command: &mut Command,
         slice: Option<&scope::Slice>,
-        gate: Gate<'_>,
+        check: Option<WorkCheck<'_>>,
         deadline: Instant,
         limit: Duration,
-    ) -> Result<(Child, Option<Staged>, Instant), Failed> {
+    ) -> Result<(Child, Instant), Failed> {
         let fault = |error: &io::Error| {
             Box::new(Diagnostic::error(
                 &codes::run::CANNOT_START,
@@ -320,13 +358,12 @@ impl Session {
             ))
         };
         let authorize = |phase, allow: &mut dyn FnMut() -> fastgate_diag::Result<()>| {
-            if let Some(check) = gate.check() {
+            if let Some(check) = check {
                 check(phase, Some(deadline), allow)
             } else {
                 allow()
             }
         };
-        let staged = std::cell::Cell::new(None);
         let spawned = std::cell::Cell::new(Instant::now());
         authorize(owned::WorkPhase::Preflight, &mut || Ok(()))
             .and_then(|()| {
@@ -345,24 +382,11 @@ impl Session {
                     },
                     Some(self.scratch.path()),
                     Some(deadline),
-                    |pid| {
-                        if let Some(compiler) = gate.compiler() {
-                            staged.set(Some(compiler.reserve(pid, deadline)?));
-                        }
-                        Ok(())
-                    },
-                    |open| match (gate.compiler(), staged.get()) {
-                        (Some(compiler), Some(producer)) => {
-                            compiler.handoff(producer, deadline, open)
-                        }
-                        (Some(_), None) => {
-                            Err(fault(&io::Error::other("the compiler was not staged")))
-                        }
-                        (None, _) => authorize(owned::WorkPhase::Handoff, &mut || open(b"start\n")),
-                    },
+                    |_| Ok(()),
+                    |open| authorize(owned::WorkPhase::Handoff, &mut || open(b"start\n")),
                     fault,
                 )
-                .map(|child| (child, staged.get(), spawned.get()))
+                .map(|child| (child, spawned.get()))
             })
             .map_err(|error| {
                 if owned::launches_blocked() {
@@ -385,13 +409,11 @@ impl Session {
         marker: &Path,
         writer: Option<InputWriter>,
         limit: Duration,
-        retired: impl FnOnce(),
     ) -> Result<Output, Failed> {
         let mut seen = match monitored {
             Ok(seen) => seen,
             Err(failure) => {
                 self.retire(failure.child, slice, true)?;
-                retired();
                 return Err(Failed::Incomplete(failure.why));
             }
         };
@@ -407,18 +429,21 @@ impl Session {
                 "the child's exit could not be confirmed".into(),
             ));
         };
+        let requested = seen.termination == drain::Termination::Stopped;
         let stopped = seen.termination != drain::Termination::Natural || seen.unread.is_some();
         let retire = self.retire(child, slice, stopped);
         let ready = std::fs::read(marker);
         let _ = std::fs::remove_file(marker);
         let retire = retire?;
-        retired();
         if let Some(why) = seen.unread.or(seen.unseen) {
             return Err(Failed::Incomplete(why));
         }
         complete_within_limit(seen.termination, limit)?;
         if seen.abandoned || retire != Retire::Clean {
             return Err(leftovers());
+        }
+        if requested {
+            return Ok(Output::default());
         }
         if !ready.is_ok_and(|bytes| bytes == b"ready") {
             return Err(Failed::Start("could not start the launcher".into()));
@@ -624,7 +649,7 @@ fn complete_within_limit(termination: drain::Termination, limit: Duration) -> Re
             Err(Failed::Timeout(limit))
         }
         drain::Termination::PipeGrace => Err(leftovers()),
-        drain::Termination::Natural => Ok(()),
+        drain::Termination::Natural | drain::Termination::Stopped => Ok(()),
     }
 }
 

@@ -1,10 +1,10 @@
 //! Assemble a compound target from the verified outcome of each selected part.
 
-use super::super::{Delivery, Driver, Failure, fault, reports};
-use super::{Batch, Publication, Settled};
+use super::super::{Driver, Failure, Outcome, fault, reports};
+use super::{Batch, Settled};
 use crate::frame::emit::{self, JOB_REPORT_LIMIT, JobPacket};
 use crate::runview::record;
-use fastgate_diag::{Diagnostic, Severity, codes::run as code};
+use fastgate_diag::{Diagnostic, codes::run as code};
 use fastgate_run::folder::Folder;
 use fastgate_run::session::StopReason;
 use fastgate_store::timings::{CaseRow, Completion, TargetRow};
@@ -18,30 +18,13 @@ pub(super) fn render_selection(
     driver: &Driver<'_, '_>,
     dir: &Folder,
     mut batch: Batch,
-    mut warnings: Vec<Diagnostic>,
-) -> Result<Delivery, Failure> {
+) -> Result<Outcome, Failure> {
     let stop = batch
         .graph
         .stopped()
         .map(|(id, reason)| (id.clone(), reason));
     let steps = std::mem::take(&mut batch.steps);
-    let publication = match &mut batch.publication {
-        Publication::Complete => None,
-        Publication::Incomplete { id, failure, .. } => {
-            let (target, part) = label(id)?;
-            for diagnostic in &mut failure.0 {
-                if stop
-                    .as_ref()
-                    .is_some_and(|(_, reason)| *reason == StopReason::CaseFailure)
-                    || driver.interrupt.requested()
-                {
-                    diagnostic.severity = Severity::Warning;
-                }
-            }
-            warnings.append(&mut failure.0);
-            Some(json!({"status": "incomplete", "target": target, "part": part}))
-        }
-    };
+    let mut warnings = Vec::new();
     let mut reports = reports::Reports::new(driver.work);
     for target in &driver.work.picked.targets {
         if let Some(parts) = driver.parts(target) {
@@ -75,10 +58,38 @@ pub(super) fn render_selection(
     if !batch.results.is_empty() {
         return Err(fault("the receipts do not cover the exact selection"));
     }
-    driver.keep_timings(reports.take_timings());
-    reports
-        .finish(driver.ctx, dir.path(), warnings, steps, stop, publication)
-        .map(Delivery::Complete)
+    let timing = timings(driver, reports.take_timings());
+    let ctx = crate::frame::spec::Ctx {
+        json: false,
+        ..driver.ctx.clone()
+    };
+    let mut outcome = reports.finish(&ctx, dir.path(), warnings, steps, stop, None)?;
+    if batch.interrupted {
+        let printed = outcome.supervised_output().expect("the combined report");
+        printed.exit = 130;
+        if let Some(doc) = &mut printed.run_document {
+            doc["exit_code"] = json!(130);
+            doc["ok"] = json!(false);
+        }
+    }
+    if let Some(timing) = timing {
+        outcome = outcome.job_timings(timing);
+    }
+    Ok(outcome)
+}
+
+fn timings(
+    driver: &Driver<'_, '_>,
+    mut rows: impl Iterator<Item = record::Pending>,
+) -> Option<record::Pending> {
+    let mut combined = rows.next()?;
+    combined.id = driver.work.run_id.to_owned();
+    combined.timing.width = driver.width;
+    for row in rows {
+        combined.targets.extend(row.targets);
+        combined.cases.extend(row.cases);
+    }
+    Some(combined)
 }
 
 fn label(id: &JobId) -> Result<(&str, Option<&str>), Failure> {
@@ -261,12 +272,6 @@ fn render(
         peak_scope: Some("none".into()),
         log: Some(log.display().to_string()),
     };
-    let aggregate_id = fastgate_queue::RunId::generate();
-    let history_id = if driver.work.picked.targets.len() == 1 {
-        driver.work.run_id
-    } else {
-        aggregate_id.as_str()
-    };
     let timing = record::Timing {
         commit: driver.work.commit.map(str::to_owned),
         started: driver.work.started,
@@ -290,15 +295,18 @@ fn render(
                     .then(|| "Cargo selection scope".into())
             }),
     };
-    if !wall.is_zero() {
-        driver.keep_timings([record::Pending {
-            id: history_id.to_owned(),
-            timing,
-            targets: vec![target_row],
-            cases: std::mem::take(&mut merged.cases),
-            memory: None,
-        }]);
-    }
+    let timing = (!wall.is_zero()).then(|| {
+        (
+            record::Pending {
+                id: driver.work.run_id.to_owned(),
+                timing,
+                targets: vec![target_row],
+                cases: std::mem::take(&mut merged.cases),
+                memory: None,
+            },
+            0,
+        )
+    });
     if let Some(rerun) = document["stopped"]["rerun"].as_str().map(str::to_owned) {
         document["next"] = json!([rerun]);
     } else if let Some(rerun) = document["failures"][0]["rerun"].as_str().map(str::to_owned) {
@@ -327,7 +335,7 @@ fn render(
         exit: merged.exit,
         bytes: merged.bytes,
         temp: None,
-        timing: None,
+        timing,
     })
 }
 
@@ -612,17 +620,14 @@ mod tests {
         .config;
         Batch {
             graph: super::super::Graph::select(&config.graph, &["t".into()], None, true).unwrap(),
-            gate_threads: None,
-            frozen: Default::default(),
 
             steps: Vec::new(),
-            registrations: Default::default(),
-            waiting: Default::default(),
             results: Default::default(),
             report_bytes: 0,
             timing_bytes: 0,
-            publication: Publication::Complete,
             spans: BTreeMap::new(),
+            active: BTreeMap::new(),
+            interrupted: false,
         }
     }
 

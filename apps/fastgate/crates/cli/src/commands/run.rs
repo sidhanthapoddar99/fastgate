@@ -280,20 +280,55 @@ fn verify_worker_recipe(
     lease: &fastgate_queue::Lease,
     rust_scopes: &std::collections::BTreeMap<String, fastgate_workspace::config::RustScope>,
 ) -> Result<(), Failure> {
+    let mut recipe = crate::frame::worker::Recipe::new(loaded, limits, rust_scopes);
     if let Some(job) = job {
-        let input = job.input().map_err(machine::output_fault)?;
-        lease.verify_job_worker(&job.registration, &job.invocation, &input)?;
+        if !job.coordinator.is_parent()
+            || lease.registration() != job.registration
+            || !(1..=lease.threads()).contains(&job.threads)
+        {
+            return Err(machine::unleased());
+        }
+        let configured = loaded.config.runs.get(&job.target);
+        let leaf = job.part.as_ref().unwrap_or(&job.target);
+        let valid = match (configured.map(|run| &run.kind), &job.part) {
+            (Some(fastgate_workspace::config::RunKind::Parts(parts)), Some(part)) => {
+                parts.contains(part)
+            }
+            (Some(fastgate_workspace::config::RunKind::Parts(_)), None) | (_, Some(_)) => false,
+            (Some(_), None) => true,
+            (None, _) => false,
+        };
+        if !valid
+            || loaded
+                .config
+                .runs
+                .get(leaf)
+                .and_then(|run| run.kind.command_width())
+                .is_some_and(|width| width != job.threads)
+        {
+            return Err(machine::fault(
+                "the worker could not verify its assigned target and width",
+            ));
+        }
+        recipe = recipe.bind(job).map_err(machine::output_fault)?;
+    } else if let Some(plan) = worker {
+        if let crate::frame::WorkerPlan::Run {
+            coordinator: Some(coordinator),
+            ..
+        } = plan
+            && !coordinator.is_parent()
+        {
+            return Err(machine::unleased());
+        }
+        recipe = recipe.bind(plan).map_err(machine::output_fault)?;
     }
     if worker.is_some() {
-        crate::frame::worker::Recipe::new(loaded, limits, rust_scopes)
-            .verify_report()
-            .map_err(|_| {
-                Diagnostic::error(
-                    &code::CANNOT_START,
-                    "the job could not verify the coordinator's execution recipe",
-                )
-            })
-            .map_err(Failure::from)?;
+        recipe.verify_report().map_err(|_| {
+            Diagnostic::error(
+                &code::CANNOT_START,
+                "the job could not verify the coordinator's execution recipe",
+            )
+        })?;
     }
     Ok(())
 }
@@ -351,7 +386,20 @@ fn execute(ctx: &Ctx, m: &ArgMatches, (guard, loaded): &Prepared) -> Result<Outc
     let machine = if nothing.is_none() {
         let (mut queue, warnings) = super::queue::open_for(home)?;
         queue.disk_paths.extend(disks::logs(loaded, log_flag(m)));
-        match queue.enclosing_for_run(ctx.run_worker.is_some())? {
+        let delegated = target_job.is_some()
+            || matches!(
+                ctx.run_worker.as_ref(),
+                Some(crate::frame::WorkerPlan::Run {
+                    coordinator: Some(_),
+                    ..
+                }),
+            );
+        let lease = if delegated {
+            queue.enclosing()?
+        } else {
+            queue.enclosing_for_run(ctx.run_worker.is_some())?
+        };
+        match lease {
             Some(lease) => {
                 if write_cap.is_some() && ctx.run_worker.is_none() {
                     return Err(Diagnostic::error(
@@ -376,20 +424,52 @@ fn execute(ctx: &Ctx, m: &ArgMatches, (guard, loaded): &Prepared) -> Result<Outc
                     &picked.targets,
                     target_job.is_some(),
                 )?;
-                if ctx.run_worker.is_some() {
-                    run_id = lease.run().to_string();
+                if let Some(job) = target_job {
+                    run_id = job.run.to_string();
+                } else if let Some(crate::frame::WorkerPlan::Run { coordinator, .. }) =
+                    &ctx.run_worker
+                {
+                    run_id = coordinator
+                        .as_ref()
+                        .map_or_else(|| lease.run(), |coordinator| &coordinator.run)
+                        .to_string();
+                    let work = machine::Work {
+                        loaded,
+                        project: &project,
+                        picked: &picked,
+                        filter: filter.as_ref(),
+                        run_id: &run_id,
+                        started,
+                        commit: commit.as_deref(),
+                        rerun: &rerun,
+                        fail_fast,
+                        explain_cache: m.get_flag("why"),
+                        worker_command: None,
+                        write_cap,
+                    };
+                    if let Some(outcome) = machine::coordinate(ctx, home, &queue, &lease, &work)? {
+                        return Ok(outcome);
+                    }
                 }
                 let outputs = target_job.map_or_else(
                     || disks::selection(loaded, &picked.targets),
                     |job| disks::job(loaded, job),
                 )?;
                 queue.disk_paths.extend(outputs);
+                let width = target_job.map(|job| job.threads).or_else(|| {
+                    let [target] = picked.targets.as_slice() else {
+                        return None;
+                    };
+                    loaded.config.runs[target].kind.command_width()
+                });
                 Some(machine::Reserved::new(
                     queue.retain_outputs(lease, &checkout)?,
                     guard,
                     ctx.run_worker.is_some(),
+                    width,
                 )?)
             }
+            None if ctx.run_worker.is_some() => return Err(machine::unleased()),
             None => {
                 let _hold = ordinary_cache::hold(&loaded.root)?;
                 let work = machine::Work {
@@ -687,10 +767,10 @@ fn targets(
         Err("this run has no guarded native Cargo target".to_owned())
     };
     #[cfg(target_os = "linux")]
-    let close = || {
-        let job = run.job.expect("only an assigned job fences the invocation");
-        run.machine.close_after_case_failure(&job.invocation)
-    };
+    let progress = std::cell::RefCell::new(progress);
+    #[cfg(target_os = "linux")]
+    let close = || progress.borrow_mut().case_failed();
+
     let part = run.job.and_then(|job| job.part.as_ref());
     let file_cases = per_file::for_run(run.loaded, &picked.targets, run.job)
         .map_err(|why| Diagnostic::error(&code::CANNOT_START, why))?;
@@ -731,6 +811,9 @@ fn targets(
         #[cfg(not(target_os = "linux"))]
         close_on_failure: None,
     };
+    #[cfg(target_os = "linux")]
+    let report = session::run(&req, &mut |e| progress.borrow_mut().event(e))?;
+    #[cfg(not(target_os = "linux"))]
     let report = session::run(&req, &mut |e| progress.event(e))?;
     #[cfg(target_os = "linux")]
     if report.exit() == 0
@@ -846,7 +929,7 @@ fn worker_log_folder(
             Folder::open_private(&path)
         };
     };
-    let root = Folder::reopen_claim(&runs.join(worker.invocation.run.as_str()), identity)?;
+    let root = Folder::reopen_claim(&runs.join(worker.coordinator.run.as_str()), identity)?;
     let child = match (worker.logs, &worker.part) {
         (LogDirectory::GraphJob(_), _) => format!("job-{run_id}"),
         (_, Some(part)) => format!("part-{run_id}-{part}"),

@@ -117,6 +117,7 @@ pub(super) fn launch(
     let _checkout = crate::commands::run::ordinary_cache::hold(&loaded.root)?;
     let plan = WorkerPlan::Run {
         targets: picked.targets.clone(),
+        coordinator: None,
     };
     let capture = portable::supervise(
         ctx,

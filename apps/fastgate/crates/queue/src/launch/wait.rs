@@ -69,17 +69,17 @@ impl Startup {
 }
 
 #[derive(Clone, Copy)]
-enum ReceiptOwner<'a> {
+enum ReceiptOwner {
     Waiter(i32),
     Observed,
-    Job(Option<&'a dyn Fn() -> bool>),
+    Coordinator,
 }
 
-impl ReceiptOwner<'_> {
+impl ReceiptOwner {
     fn success_code(self) -> i32 {
         match self {
             Self::Waiter(code) => code,
-            Self::Observed | Self::Job(_) => 0,
+            Self::Observed | Self::Coordinator => 0,
         }
     }
 }
@@ -139,6 +139,20 @@ impl std::fmt::Debug for CommandObserver {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str("CommandObserver")
     }
+}
+
+fn delegate_interrupt(command: Option<(u32, u64)>, grace: &mut Option<Instant>) -> bool {
+    if let Some(end) = grace {
+        return Instant::now() < *end;
+    }
+    let Some((pid, birth)) = command else {
+        return false;
+    };
+    if machine::procs::signal_identity(pid, birth, rustix::process::Signal::USR1) == Ok(true) {
+        *grace = Some(Instant::now() + GRACE);
+        return true;
+    }
+    false
 }
 
 impl Started {
@@ -215,18 +229,18 @@ impl Started {
         )
     }
 
-    pub(super) fn wait_job(
+    /// Let a verified coordinator stop its workers and write a partial receipt.
+    /// The queue still stops the entire tree if that does not complete within its grace.
+    pub fn wait_for_coordinator(
         self,
-        cutoff: Option<MonotonicDeadline>,
-        interrupt: Option<&super::Interrupt>,
+        interrupt: &super::Interrupt,
         observe: impl FnMut(&Path),
-        complete: Option<&dyn Fn() -> bool>,
     ) -> fastgate_diag::Result<Finished> {
         self.wait_with(
-            || cutoff,
-            || interrupt.is_some_and(super::Interrupt::requested),
+            || None,
+            || interrupt.requested(),
             observe,
-            ReceiptOwner::Job(complete),
+            ReceiptOwner::Coordinator,
         )
     }
 
@@ -235,15 +249,17 @@ impl Started {
         cutoff: impl Fn() -> Option<MonotonicDeadline>,
         interrupted: impl Fn() -> bool,
         observe: impl FnMut(&std::path::Path),
-        receipt: ReceiptOwner<'_>,
+        receipt: ReceiptOwner,
     ) -> fastgate_diag::Result<Finished> {
-        let (status, sampled, startup_end) = match self.poll(&cutoff, &interrupted, observe) {
-            Ok(ended) => ended,
-            Err(d) => {
-                let _ = std::thread::Builder::new().spawn(move || self.child.wait());
-                return Err(d);
-            }
-        };
+        let coordinated = matches!(receipt, ReceiptOwner::Coordinator);
+        let (status, sampled, startup_end) =
+            match self.poll(&cutoff, &interrupted, observe, coordinated) {
+                Ok(ended) => ended,
+                Err(d) => {
+                    let _ = std::thread::Builder::new().spawn(move || self.child.wait());
+                    return Err(d);
+                }
+            };
         let cutoff = cutoff();
         let cutoff = if matches!(receipt, ReceiptOwner::Observed) {
             cutoff.map(cutoff::cap_retirement)
@@ -281,7 +297,7 @@ impl Started {
         sampled: Option<SampledSlice>,
         ack: Option<Ack>,
         deadline: Option<Instant>,
-        receipt: ReceiptOwner<'_>,
+        receipt: ReceiptOwner,
         asked: &dyn Fn() -> bool,
     ) -> fastgate_diag::Result<Finished> {
         let wall_ms = self.began.elapsed().as_millis() as u64;
@@ -328,9 +344,7 @@ impl Started {
             }
         }
         drop(a);
-        if !matches!(receipt, ReceiptOwner::Job(_)) {
-            remove_receipt(&self.ack, self.owns && self.slice.is_none());
-        }
+        remove_receipt(&self.ack, self.owns && self.slice.is_none());
         if let Some(failed_scope) = failed_scope {
             failed_scope.reset();
         }
@@ -357,7 +371,7 @@ impl Started {
         retired: Option<RetiredSlice>,
         ack: Option<&'a Ack>,
         status: std::process::ExitStatus,
-        receipt: ReceiptOwner<'_>,
+        receipt: ReceiptOwner,
     ) -> fastgate_diag::Result<(Ended, Option<&'a SliceMemory>)> {
         if let Some(oom) = retired.as_ref().and_then(|retired| retired.oom.as_ref()) {
             let ended = match oom {
@@ -373,22 +387,13 @@ impl Started {
             (memory.kills, memory.local_oom, memory.max)
         });
         let result = ended(ack, status, |why| self.unknown(why));
-        let complete = || {
-            self.owns
-                && ack.is_some_and(|ack| ack.left == 0)
-                && self
-                    .store
-                    .cancelled(&self.registration)
-                    .is_ok_and(|cancelled| !cancelled)
-                && matches!(receipt, ReceiptOwner::Job(Some(prove)) if prove())
-        };
         let ended = judge_memory(
             result,
             kills,
             local_oom,
             max,
             receipt.success_code(),
-            complete,
+            || false,
         )?;
         Ok((ended, memory))
     }
@@ -430,10 +435,11 @@ impl Started {
         cutoff: impl Fn() -> Option<MonotonicDeadline>,
         interrupted: impl Fn() -> bool,
         observe: impl FnMut(&Path),
+        coordinated: bool,
     ) -> fastgate_diag::Result<(std::process::ExitStatus, Option<SampledSlice>, Instant)> {
         let pidfd = machine::procs::pin(self.child.id()).map_err(|why| self.unknown(&why))?;
         let result = bounded_io::within_cutoff(cutoff(), || {
-            self.poll_launcher(&pidfd, cutoff, interrupted, observe)
+            self.poll_launcher(&pidfd, cutoff, interrupted, observe, coordinated)
         });
         result.map_err(|fault| {
             // A failed observation leaves the launch charged. Ask the exact supervisor
@@ -451,6 +457,7 @@ impl Started {
         cutoff: impl Fn() -> Option<MonotonicDeadline>,
         interrupted: impl Fn() -> bool,
         mut observe: impl FnMut(&Path),
+        coordinated: bool,
     ) -> fastgate_diag::Result<(std::process::ExitStatus, Option<SampledSlice>, Instant)> {
         let mut sampled = None;
         let opening = self.startup.opening_deadline()?;
@@ -458,12 +465,16 @@ impl Started {
         let memory = self.startup.memory.deadline()?;
         let mut asked = false;
         let mut command = None;
+        let mut coordinator_grace = None;
         loop {
             let end = cutoff();
             let polled = bounded_io::within_cutoff(end, || -> fastgate_diag::Result<_> {
                 self.check_poll_cutoff(end)?;
                 self.answer_foreground()?;
-                if !asked && interrupted() {
+                if !asked
+                    && interrupted()
+                    && !(coordinated && delegate_interrupt(command, &mut coordinator_grace))
+                {
                     asked = self.ask_retirement(pidfd, cutoff())?;
                 }
                 if self.foreground.is_none()

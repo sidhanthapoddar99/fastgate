@@ -35,10 +35,6 @@ impl TicketFile {
             .map_err(|e| io(&self.path, "touched", &e))
     }
 
-    pub(crate) fn sync(&self, deadline: std::time::Instant) -> fastgate_diag::Result<()> {
-        super::staged::sync(&self.dir, &self.path, deadline)
-    }
-
     pub(crate) fn remove(&self) {
         if let Some(name) = self.path.file_name()
             && statat(&self.dir, name, AtFlags::SYMLINK_NOFOLLOW)
@@ -92,39 +88,6 @@ impl Store {
         };
         held.touch()?;
         Ok(held)
-    }
-
-    pub(crate) fn stage_ticket(
-        &self,
-        ticket: &Ticket,
-        deadline: std::time::Instant,
-    ) -> fastgate_diag::Result<super::staged::Prepared> {
-        let path = self.ticket_path(&ticket.run);
-        let bytes = crate::records::encode(&path, ticket, "encoded")?;
-        super::staged::Prepared::new(path, bytes, deadline, true)
-    }
-
-    pub(crate) fn commit_ticket(
-        &self,
-        _: &Admission,
-        ticket: &Ticket,
-        prepared: super::staged::Prepared,
-    ) -> fastgate_diag::Result<TicketFile> {
-        let path = self.ticket_path(&ticket.run);
-        prepared.check_parent(self.pinned("tickets"))?;
-        let installed = prepared.install(false)?;
-        let dir = installed.parent;
-        let file = installed.lock.expect("a staged ticket is locked");
-        let info = file.file().metadata().map_err(|e| io(&path, "read", &e))?;
-        let ticket = TicketFile {
-            path,
-            file,
-            dir,
-            identity: (info.dev(), info.ino()),
-            monotonic: ticket.registered_tick.is_some(),
-        };
-        ticket.touch()?;
-        Ok(ticket)
     }
 
     /// Writes `lease` and its launch record, and locks the lease, under the admission lock.

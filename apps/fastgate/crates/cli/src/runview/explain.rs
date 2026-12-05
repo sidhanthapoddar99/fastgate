@@ -142,7 +142,10 @@ fn observed(doc: &Value, name: &str, mut selection: Selection, redactor: &Redact
         .as_object()
         .into_iter()
         .flatten()
-        .filter(|(_, wait)| wait["target"] == name)
+        .filter(|(ticket, wait)| {
+            wait["target"] == name
+                || (doc["run_id"] == ticket.as_str() && wait["target"] == "run:targets")
+        })
         .take(8)
         .map(|(ticket, wait)| json!({"ticket": ticket, "last": wait["last"]}))
         .collect();

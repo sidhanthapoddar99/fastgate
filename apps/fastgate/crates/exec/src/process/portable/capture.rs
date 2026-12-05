@@ -54,44 +54,6 @@ pub type WorkCheck<'a> = &'a (
             + Sync
     );
 
-#[derive(Clone, Copy)]
-pub struct Producer(supervisor::Identity);
-
-impl Producer {
-    pub fn identity(self) -> (u32, u64) {
-        (self.0.pid, self.0.birth)
-    }
-}
-
-pub struct RetiredProducer(Producer);
-
-impl RetiredProducer {
-    pub fn producer(self) -> Producer {
-        self.0
-    }
-}
-
-#[derive(Clone, Copy)]
-pub enum Reservation {
-    Base,
-    Funded,
-    Uncertain,
-}
-
-pub trait CompilerCpu: Sync {
-    fn reserve(&self, producer: Producer, deadline: Instant) -> fastgate_diag::Result<Reservation>;
-    fn handoff(
-        &self,
-        producer: Producer,
-        reservation: Reservation,
-        deadline: Instant,
-        check: WorkCheck<'_>,
-        open: &mut dyn FnMut(u32) -> fastgate_diag::Result<()>,
-    ) -> fastgate_diag::Result<()>;
-    fn retired(&self, producer: RetiredProducer, deadline: Instant) -> fastgate_diag::Result<()>;
-    fn warn(&self, cause: String);
-}
-
 pub struct Session {
     folder: tempfile::TempDir,
 }
@@ -182,19 +144,6 @@ impl Session {
             Ok(finished) => (Ok(finished.status.code()), Some(finished.wall)),
             Err(error) => (Err(error), None),
         }
-    }
-
-    pub fn run_compiler(
-        &self,
-        command: &Command,
-        limit: Duration,
-        bytes: ByteBudget,
-        check: WorkCheck<'_>,
-        cpu: &dyn CompilerCpu,
-        _checker_arg: usize,
-    ) -> Result<Output, Failed> {
-        cpu.warn("Compiler CPU loans require a verified Linux cgroup".into());
-        self.run_checked(command, false, Vec::new(), limit, bytes, Some(check))
     }
 }
 

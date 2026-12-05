@@ -127,6 +127,21 @@ impl Row {
         Self::new(status, elapsed, Some(details), text)
     }
 
+    #[cfg(target_os = "linux")]
+    pub(super) fn attach_temp(
+        &mut self,
+        usage: &fastgate_queue::launch::TempUsage,
+    ) -> Result<(), Failure> {
+        if let Some(details) = self
+            .details
+            .as_mut()
+            .filter(|doc| doc.get("targets").is_some())
+        {
+            details["tmpfs"] = serde_json::to_value(usage).map_err(|why| fault(why.to_string()))?;
+        }
+        Ok(())
+    }
+
     fn skipped() -> Self {
         Self {
             status: Status::NotRun,

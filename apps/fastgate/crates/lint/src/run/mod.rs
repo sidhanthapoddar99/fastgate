@@ -49,7 +49,6 @@ pub struct Control<'a> {
     pub project: Option<&'a fastgate_store::ProjectId>,
     pub session: Option<&'a Session>,
     pub before_child: Option<WorkCheck<'a>>,
-    pub compiler_cpu: Option<&'a dyn fastgate_exec::process::capture::CompilerCpu>,
     pub report_budget: Option<&'a ReportBudget>,
     /// Keep the inherited mask when siblings have no coordinated CPU placement.
     pub inherit_affinity: bool,

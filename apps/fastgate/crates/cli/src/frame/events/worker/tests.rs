@@ -38,7 +38,8 @@ fn notice(run: &str, seen: Seen) -> Observation {
         version: VERSION,
         run: run.into(),
         part: None,
-        seen,
+        seen: Some(seen),
+        case_failed: false,
     }
 }
 
@@ -201,7 +202,8 @@ fn from_job(part: Option<&str>, seen: Seen) -> Vec<u8> {
         version: VERSION,
         run: "run-1".into(),
         part: part.map(Into::into),
-        seen,
+        seen: Some(seen),
+        case_failed: false,
     })
     .unwrap();
     line.push(b'\n');

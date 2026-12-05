@@ -19,9 +19,7 @@ mod affinity {
 }
 
 use crate::run::Control;
-use fastgate_exec::process::capture::{
-    ByteBudget, CompilerCpu, MAX_OUTPUT, Output, Session, WorkCheck,
-};
+use fastgate_exec::process::capture::{ByteBudget, MAX_OUTPUT, Output, Session};
 use std::path::Path;
 use std::process::Command;
 use std::time::Duration;
@@ -34,8 +32,6 @@ pub(crate) struct Launch<'a> {
     pub cwd: &'a Path,
     pub cores: usize,
     pub limit: Duration,
-    /// The index of the compiler's width argument, counted from the program.
-    pub checker_arg: Option<usize>,
 }
 
 pub(crate) fn run(
@@ -57,7 +53,6 @@ pub(crate) fn run(
         session,
         limit: launch.limit,
         control,
-        checker_arg: launch.checker_arg,
     };
     let run = || capture.run();
     if control.inherit_affinity {
@@ -93,21 +88,10 @@ struct Capture<'a> {
     session: &'a Session,
     limit: Duration,
     control: Control<'a>,
-    checker_arg: Option<usize>,
 }
 
 impl<'a> Capture<'a> {
     fn run(&self) -> Result<Output, Failed> {
-        if let Some((check, cpu, index)) = self.compiler() {
-            return self.session.run_compiler(
-                self.command,
-                self.limit,
-                self.bytes(),
-                check,
-                cpu,
-                index,
-            );
-        }
         self.session.run_checked(
             self.command,
             false,
@@ -116,18 +100,6 @@ impl<'a> Capture<'a> {
             self.bytes(),
             self.control.before_child,
         )
-    }
-
-    /// The compiler's loan, when the child takes its width argument under one.
-    fn compiler(&self) -> Option<(WorkCheck<'a>, &'a dyn CompilerCpu, usize)> {
-        match (
-            self.checker_arg,
-            self.control.compiler_cpu,
-            self.control.before_child,
-        ) {
-            (Some(index), Some(cpu), Some(check)) => Some((check, cpu, index)),
-            _ => None,
-        }
     }
 
     fn bytes(&self) -> ByteBudget {
@@ -149,7 +121,6 @@ mod tests {
             cwd: Path::new("."),
             cores: 1,
             limit,
-            checker_arg: None,
         }
     }
 

@@ -1,4 +1,3 @@
-mod blocked_checkout;
 mod cancel_job;
 mod cutoff_wait;
 mod startup_ack;
@@ -177,7 +176,7 @@ fn the_deadline_after_claim_frees_the_grant_without_submitting() {
     let ack = ack_name(&ack_path);
     assert!(
         lease
-            .mark_launching(Some(&slice), &registration, ack, None, None)
+            .mark_launching(Some(&slice), &registration, ack, None)
             .expect("claim before submit")
     );
     let pending = check_monitor(&store, lease.run(), &slice, ack, SliceOwnership::claim(ack));
@@ -203,7 +202,6 @@ fn a_manager_client_spawn_failure_frees_the_grant() {
         .launch_with_creator(
             &["true".into()],
             StartWait::No,
-            None,
             |_| panic!("the launcher must not run after spawn failure"),
             |slice, ack, cap, weight| {
                 let pending = check_submission(&store, &id, slice, ack);
@@ -241,7 +239,6 @@ fn fake_create_reply(
         .launch_with_creator(
             &["true".into()],
             StartWait::No,
-            None,
             |_| panic!("a refused create cannot spawn its launcher"),
             |slice, ack, cap, weight| {
                 check_submission(store, &run, slice, ack);
@@ -298,7 +295,6 @@ fn a_lost_create_reply_leaves_a_recoverable_monitor_claim() {
     let result = lease.launch_with_creator(
         &["true".into()],
         StartWait::No,
-        None,
         |_| panic!("the launcher must not spawn after a lost reply"),
         |planned, ack, cap, weight| {
             pending = Some(check_submission(&store, &id, planned, ack));
@@ -499,7 +495,6 @@ fn a_launcher_that_uses_its_start_budget_defers_monitor_stop() {
         .launch_with_creator(
             &["true".into()],
             StartWait::For(timeout),
-            None,
             |_| std::thread::sleep(timeout),
             |planned, ack, cap, weight| {
                 pending = Some(check_submission(&store, &id, planned, ack));
@@ -588,7 +583,6 @@ fn a_dead_starters_claim_waits_for_delayed_manager_creation() {
         let _ = lease.launch_with_creator(
             &["true".into()],
             StartWait::No,
-            None,
             |_| panic!("the launcher must not be spawned"),
             |planned, ack, cap, weight| {
                 let pending = check_submission(&store, &id, planned, ack);

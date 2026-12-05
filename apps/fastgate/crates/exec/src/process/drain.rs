@@ -63,6 +63,13 @@ pub enum Termination {
     StartupCap,
     WorkloadCap,
     PipeGrace,
+    Stopped,
+}
+
+pub(super) enum Observation {
+    Starting,
+    Running,
+    Stop,
 }
 
 /// A monitor failed to start. The kill was requested, and the caller still owns the child.
@@ -141,6 +148,17 @@ pub fn capture(
     bytes: ByteBudget,
     kill: &mut dyn FnMut() -> bool,
 ) -> Result<Drained, MonitorFailed> {
+    capture_observed(child, limits, started, bytes, kill, None)
+}
+
+pub(super) fn capture_observed(
+    child: Child,
+    limits: &Limits,
+    started: Instant,
+    bytes: ByteBudget,
+    kill: &mut dyn FnMut() -> bool,
+    observe: Option<&mut dyn FnMut() -> Observation>,
+) -> Result<Drained, MonitorFailed> {
     monitor(
         child,
         limits,
@@ -150,6 +168,7 @@ pub fn capture(
         kill,
         &mut spawn,
         Some(bytes),
+        observe,
     )
 }
 
@@ -171,7 +190,7 @@ fn wait_with(
     kill: &mut dyn FnMut() -> bool,
     spawn: &mut Spawner<'_>,
 ) -> Result<Drained, MonitorFailed> {
-    monitor(child, limits, started, out, err, kill, spawn, None)
+    monitor(child, limits, started, out, err, kill, spawn, None, None)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -184,6 +203,7 @@ fn monitor(
     kill: &mut dyn FnMut() -> bool,
     spawn: &mut Spawner<'_>,
     bytes: Option<ByteBudget>,
+    observe: Option<&mut dyn FnMut() -> Observation>,
 ) -> Result<Drained, MonitorFailed> {
     let (tx, rx) = mpsc::channel();
     let open = usize::from(child.stdout.is_some()) + usize::from(child.stderr.is_some());
@@ -210,7 +230,7 @@ fn monitor(
         killed_at: None,
         d: Drained::default(),
     };
-    loop_.run(limits.grace, out, err, kill, Instant::now);
+    loop_.run(limits.grace, out, err, kill, Instant::now, observe);
     // An exit that came after the wait stopped watching still hands back its child, so the
     // launcher reaps it with the rest.
     if loop_.d.child.is_none() {
@@ -370,6 +390,7 @@ impl Loop {
         err: &mut dyn FnMut(&str),
         kill: &mut dyn FnMut() -> bool,
         now: impl Fn() -> Instant,
+        mut observe: Option<&mut dyn FnMut() -> Observation>,
     ) {
         loop {
             // A deadline is checked before each message, because a child that prints without a
@@ -395,7 +416,30 @@ impl Loop {
             if self.exited.is_some() && self.open == 0 {
                 return;
             }
-            let msg = match self.deadline {
+            let mut wake = self.deadline;
+            if self.exited.is_none()
+                && self.killed_at.is_none()
+                && let Some(observe) = observe.as_deref_mut()
+            {
+                match observe() {
+                    Observation::Starting => {}
+                    Observation::Running => self.deadline = None,
+                    Observation::Stop => {
+                        if !self.take_exit(grace, None) {
+                            kill();
+                            self.d.termination = Termination::Stopped;
+                            self.wait_after_kill(now());
+                        }
+                        continue;
+                    }
+                }
+                let poll_at = now() + Duration::from_millis(20);
+                wake = Some(
+                    self.deadline
+                        .map_or(poll_at, |deadline| deadline.min(poll_at)),
+                );
+            }
+            let msg = match wake {
                 Some(at) => self.rx.recv_timeout(at.saturating_duration_since(now())),
                 None => self.rx.recv().map_err(|_| RecvTimeoutError::Disconnected),
             };
@@ -463,7 +507,10 @@ impl Loop {
             (None, true) => Termination::WorkloadCap,
             (None, false) => Termination::StartupCap,
         };
-        let now = now();
+        self.wait_after_kill(now());
+    }
+
+    fn wait_after_kill(&mut self, now: Instant) {
         self.killed_at = Some(now);
         self.deadline = Some(later(now, AFTER_KILL));
     }

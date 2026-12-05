@@ -11,6 +11,7 @@ use std::{
     net::Shutdown,
     os::linux::net::SocketAddrExt,
     os::unix::net::{SocketAddr, UnixListener, UnixStream},
+    sync::Mutex,
     time::{Duration, Instant},
 };
 
@@ -38,21 +39,25 @@ struct Observation {
     version: u32,
     run: String,
     part: Option<String>,
-    seen: Seen,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    seen: Option<Seen>,
+    #[serde(default)]
+    case_failed: bool,
 }
 
-pub struct Channel {
+pub struct Channel<'a> {
     address: Address,
     listener: UnixListener,
     peer: Option<UnixStream>,
     bytes: Vec<u8>,
-    live: Live,
+    deliver_seen: Mutex<Box<dyn FnMut(Seen) + Send + 'a>>,
+    deliver_failure: Mutex<Box<dyn FnMut() + Send + 'a>>,
     run: String,
     targets: Vec<String>,
     part: Option<String>,
 }
 
-impl Channel {
+impl<'a> Channel<'a> {
     pub fn new(
         live: Option<&Live>,
         run: &str,
@@ -60,18 +65,37 @@ impl Channel {
         part: Option<String>,
     ) -> Option<Self> {
         let live = live.filter(|live| live.observes())?.clone();
+        let source = run.to_owned();
+        Self::local(
+            run,
+            targets,
+            part,
+            move |seen| live.observe(Some(&source), seen),
+            || {},
+        )
+        .ok()
+    }
+
+    pub fn local(
+        run: &str,
+        targets: Vec<String>,
+        part: Option<String>,
+        seen: impl FnMut(Seen) + Send + 'a,
+        failure: impl FnMut() + Send + 'a,
+    ) -> io::Result<Self> {
         let address = Address {
             name: format!("fastgate-event-{}", fastgate_queue::RunId::generate()),
             coordinator: std::process::id(),
         };
-        let listener = UnixListener::bind_addr(&address.socket().ok()?).ok()?;
-        listener.set_nonblocking(true).ok()?;
-        Some(Self {
+        let listener = UnixListener::bind_addr(&address.socket()?)?;
+        listener.set_nonblocking(true)?;
+        Ok(Self {
             address,
             listener,
             peer: None,
             bytes: Vec::new(),
-            live,
+            deliver_seen: Mutex::new(Box::new(seen)),
+            deliver_failure: Mutex::new(Box::new(failure)),
             run: run.into(),
             targets,
             part,
@@ -82,7 +106,10 @@ impl Channel {
         &self.address
     }
 
-    pub fn observe(mut self, started: &mut fastgate_queue::Started) {
+    pub fn observe(mut self, started: &mut fastgate_queue::Started)
+    where
+        Self: 'static,
+    {
         started.observe_command(move |pid, birth| self.read(pid, birth));
     }
 
@@ -101,7 +128,7 @@ impl Channel {
 
     /// Reads what the worker sent since the last poll and delivers each whole line. True once
     /// the channel is done: the worker closed it, or sent something it may not.
-    fn read(&mut self, pid: u32, birth: u64) -> bool {
+    pub fn read(&mut self, pid: u32, birth: u64) -> bool {
         if self.peer.is_none() {
             self.peer = self.accept(pid, birth);
         }
@@ -161,18 +188,27 @@ impl Channel {
         }
     }
 
-    fn accept_line(&self, line: &[u8]) -> bool {
+    fn accept_line(&mut self, line: &[u8]) -> bool {
         let Ok(event) = serde_json::from_slice::<Observation>(line) else {
             return false;
         };
-        let fits = event.version == VERSION
-            && event.run == self.run
-            && event.part == self.part
-            && self.owns(&event.seen);
-        if fits {
-            self.live.observe(Some(&event.run), event.seen);
+        if event.version != VERSION || event.run != self.run || event.part != self.part {
+            return false;
         }
-        fits
+        match (event.seen, event.case_failed) {
+            (Some(seen), false) if self.owns(&seen) => {
+                (self
+                    .deliver_seen
+                    .get_mut()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner))(seen)
+            }
+            (None, true) => (self
+                .deliver_failure
+                .get_mut()
+                .unwrap_or_else(std::sync::PoisonError::into_inner))(),
+            _ => return false,
+        }
+        true
     }
 }
 
@@ -212,7 +248,8 @@ impl Client {
             version: VERSION,
             run: self.run.clone(),
             part: self.part.clone(),
-            seen,
+            seen: Some(seen),
+            case_failed: false,
         };
         if let Ok(mut bytes) = serde_json::to_vec(&event)
             && bytes.len() < FRAME_LIMIT
@@ -222,6 +259,29 @@ impl Client {
             self.pending.extend_from_slice(&bytes);
         }
         self.flush(None);
+    }
+
+    /// A verified case failure fences later dispatch, so it must be delivered or reported.
+    pub fn case_failed(&mut self) -> io::Result<()> {
+        let event = Observation {
+            version: VERSION,
+            run: self.run.clone(),
+            part: self.part.clone(),
+            seen: None,
+            case_failed: true,
+        };
+        let mut bytes = serde_json::to_vec(&event)?;
+        bytes.push(b'\n');
+        self.pending.extend(bytes);
+        self.stream.set_nonblocking(false)?;
+        self.flush(Some(Instant::now() + FLUSH_WAIT));
+        self.stream.set_nonblocking(true)?;
+        if !self.pending.is_empty() {
+            return Err(io::Error::other(
+                "the worker could not report its case failure",
+            ));
+        }
+        Ok(())
     }
 
     /// Writes what the socket takes now, or waits up to the finishing worker's deadline.
@@ -234,13 +294,13 @@ impl Client {
                 }
             }
             match self.stream.write(&self.pending) {
-                Ok(0) => return self.pending.clear(),
+                Ok(0) => return,
                 Ok(n) => {
                     self.pending.drain(..n);
                 }
                 Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
                 Err(e) if e.kind() == io::ErrorKind::WouldBlock => return,
-                Err(_) => return self.pending.clear(),
+                Err(_) => return,
             }
         }
     }

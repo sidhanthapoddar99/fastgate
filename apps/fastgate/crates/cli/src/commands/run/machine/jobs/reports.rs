@@ -2,13 +2,10 @@
 
 use super::super::render_report;
 use super::{Ctx, Diagnostic, Failure, Outcome, RunId, Work, fault, output_fault};
-use crate::frame::TargetJob;
-use crate::frame::emit::{self, JOB_REPORT_LIMIT, JobPacket, JobTimings, Printed};
+use crate::frame::emit::{self, JOB_REPORT_LIMIT, JobPacket, JobTimings};
 use crate::frame::usage_error::quote;
-use fastgate_queue::jobs::lifecycle::Verdict;
 use fastgate_queue::launch::TempUsage;
 use fastgate_run::session::StopReason;
-use fastgate_store::{Area, Home, ProjectId};
 use serde_json::{Value, json};
 use std::fs::File;
 use std::path::Path;
@@ -114,15 +111,6 @@ impl Packet {
         freed
     }
 
-    pub(super) fn observe(&self, ctx: &Ctx<'_>) {
-        if let Some(live) = ctx.live
-            && live.accepts_failures()
-            && let Some(failure) = crate::runview::failures::first_reported(&self.worker.document)
-        {
-            live.failure(self.worker.document["run_id"].as_str(), None, failure);
-        }
-    }
-
     pub(super) fn has_target(&self) -> bool {
         self.worker.document["targets"].is_array()
     }
@@ -197,18 +185,6 @@ impl Packet {
         self.worker.document["targets"] = json!([row]);
         self
     }
-
-    pub(super) fn render(self, json: bool) -> Result<Outcome, Failure> {
-        let printed = render_report(json, self.exit, self.worker.document, |_| {
-            let mut text = self.worker.text;
-            if let Some(usage) = self.temp {
-                text.push_str(&usage.summary());
-                text.push('\n');
-            }
-            (text, self.worker.diagnostics)
-        })?;
-        Ok(Outcome::supervised(printed))
-    }
 }
 
 fn exact_job(doc: &Value, run: &RunId, target: &str) -> bool {
@@ -228,77 +204,6 @@ pub(super) fn exact_leaf(worker: &JobPacket, part: Option<&str>, exit: u8) -> bo
         && worker.evidence.as_ref().is_some_and(|evidence| {
             exit != 0 || (!evidence.filter_missed && evidence.reason.is_none())
         })
-}
-
-pub(super) fn proves_completion(
-    report: &File,
-    run: &RunId,
-    plan: &TargetJob,
-    home: &Home,
-    project: &ProjectId,
-) -> bool {
-    let Some((worker, _)) = report
-        .try_clone()
-        .ok()
-        .and_then(|file| emit::read_job_packet(file).ok())
-    else {
-        return false;
-    };
-    let doc = &worker.document;
-    doc["command"] == "run"
-        && doc["ok"] == true
-        && doc["exit_code"] == 0
-        && exact_job(doc, run, &plan.target)
-        && valid_pass(doc)
-        && exact_leaf(&worker, plan.part.as_deref(), 0)
-        && doc["diagnostics"]
-            .as_array()
-            .is_some_and(|rows| rows.iter().all(|row| row["severity"] != "error"))
-        && !reported_stop(&worker.diagnostics)
-        && clean_payload_log(
-            doc,
-            run,
-            plan,
-            &home.path(Area::Logs).join(project.folder_name()),
-        )
-}
-
-fn clean_payload_log(doc: &Value, run: &RunId, plan: &TargetJob, runs: &Path) -> bool {
-    const LIMIT: usize = 4 << 20;
-    let target = &doc["targets"][0];
-    let log = if plan.part.is_some() {
-        &target["parts"][0]["log"]
-    } else {
-        &target["log"]
-    };
-    let Ok(folder) = crate::commands::run::worker_log_folder(runs, run.as_str(), plan, false)
-    else {
-        return false;
-    };
-    let name = format!("{}.log", plan.part.as_deref().unwrap_or(&plan.target));
-    if log.as_str().map(Path::new) != Some(folder.path().join(&name).as_path()) {
-        return false;
-    }
-    folder
-        .read_bounded(&name, LIMIT)
-        .ok()
-        .flatten()
-        .is_some_and(|bytes| !reported_stop(&String::from_utf8_lossy(&bytes)))
-}
-
-fn reported_stop(text: &str) -> bool {
-    crate::runview::cap::allocation_failed(text)
-        || text.contains("signal: 9 (SIGKILL)")
-        || text.contains("was killed by signal 9")
-        || text.contains("was killed by a signal")
-}
-
-pub(super) fn verdict(packet: &Result<Packet, Failure>) -> Verdict {
-    match packet.as_ref().map(|report| report.exit) {
-        Ok(0) => Verdict::Pass,
-        Ok(1) => Verdict::Fail,
-        _ => Verdict::Unjudged("no matching judged worker report".into()),
-    }
 }
 
 fn valid_pass(doc: &Value) -> bool {
@@ -772,42 +677,6 @@ pub(super) fn collect(packets: &[Packet], key: &str) -> Result<Vec<Value>, Failu
         result.extend(array.iter().cloned());
     }
     Ok(result)
-}
-
-/// A run whose targets passed but that ended with `exit`, after an interrupt or a retirement the
-/// queue could not verify: its document says it failed, with the exit code the process returns,
-/// and keeps `diag` in every mode, because the document becomes the run's report and log, and a
-/// report must never say green when the run was not.
-pub(super) fn not_green(
-    printed: &mut Printed,
-    json: bool,
-    exit: u8,
-    diag: Option<Diagnostic>,
-) -> Result<(), Failure> {
-    printed.exit = exit;
-    let diags: Vec<Diagnostic> = diag.into_iter().collect();
-    if json {
-        let mut doc: Value = serde_json::from_str(&printed.stdout).map_err(output_fault)?;
-        doc["ok"] = false.into();
-        doc["exit_code"] = exit.into();
-        append_warnings(&mut doc, &mut printed.stderr, diags)?;
-        printed.stdout =
-            emit::bounded_run_json(&mut doc, JOB_REPORT_LIMIT).map_err(output_fault)?;
-        printed.stderr.clear();
-        return Ok(());
-    }
-    match &mut printed.run_document {
-        Some(doc) => {
-            doc["ok"] = false.into();
-            doc["exit_code"] = exit.into();
-            append_warnings(doc, &mut printed.stderr, diags)?;
-        }
-        None => {
-            let text: String = diags.iter().map(fastgate_diag::render::text).collect();
-            printed.stderr.push_str(&text);
-        }
-    }
-    Ok(())
 }
 
 pub(super) fn append_warnings(

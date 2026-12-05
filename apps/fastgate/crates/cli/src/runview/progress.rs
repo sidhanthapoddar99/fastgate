@@ -52,6 +52,19 @@ impl<'a> Progress<'a> {
         }
     }
 
+    #[cfg(target_os = "linux")]
+    pub fn case_failed(&mut self) -> fastgate_diag::Result<()> {
+        let fault = |cause| {
+            fastgate_diag::Diagnostic::error(&fastgate_diag::codes::run::CANNOT_START, cause)
+        };
+        match &mut self.to {
+            To::Worker(client) => client
+                .case_failed()
+                .map_err(|error| fault(error.to_string()).into()),
+            _ => Err(fault("the worker could not reach its local coordinator".into()).into()),
+        }
+    }
+
     pub fn event(&mut self, e: Event<'_>) {
         if matches!(self.to, To::Nobody) {
             return;

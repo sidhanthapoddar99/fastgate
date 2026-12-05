@@ -5,6 +5,7 @@ use super::super::queue::{fixture_memory, project, resource_ask};
 use crate::frame::emit::{self, Printed};
 use crate::frame::spec::{Ctx, Failure, Outcome};
 use crate::runview::Picked;
+mod forecast;
 mod jobs;
 
 use fastgate_diag::{Diagnostic, codes::queue as code};
@@ -47,6 +48,7 @@ pub(super) struct Reserved {
     lease: Lease,
     slice: Option<PathBuf>,
     borrowed: bool,
+    width: u32,
     gate_memory: Option<u64>,
 }
 
@@ -55,8 +57,9 @@ impl Reserved {
         lease: Lease,
         guard: fastgate_run::guard::Guard,
         worker: bool,
+        width: Option<u32>,
     ) -> Result<Self, Failure> {
-        let slice = lease.enclosing_slice()?;
+        let slice = worker_slice(&lease)?;
         if guard == fastgate_run::guard::Guard::Required && slice.is_none() {
             return Err(fastgate_run::guard::unavailable(
                 "the machine queue has no user systemd slice",
@@ -64,18 +67,19 @@ impl Reserved {
             .into());
         }
         // A supervisor can receive its own grant through the same inheritance handshake.
-        let borrowed = !worker || lease.is_child_allocation() || lease.is_explicit_share();
-        let gate_memory = if worker {
-            lease
-                .application_parent_target()?
-                .and_then(|name| (name == crate::commands::gate::TARGET).then(|| lease.memory()))
-        } else {
-            None
-        };
+        let borrowed = !worker
+            || lease.is_child_allocation()
+            || lease.is_explicit_share()
+            || lease.record().ticket.who.target == crate::commands::gate::TARGET;
+        let gate_memory = (worker
+            && lease.record().ticket.who.target == crate::commands::gate::TARGET)
+            .then(|| lease.memory());
+        let width = width.map_or_else(|| lease.threads(), |width| width.min(lease.threads()));
         Ok(Self {
             lease,
             slice,
             borrowed,
+            width,
             gate_memory,
         })
     }
@@ -108,13 +112,19 @@ impl Reserved {
     pub(super) fn register_scratch(&self, path: &Path) -> Result<(), Failure> {
         Ok(self.lease.register_scratch(path)?)
     }
+}
 
-    pub(super) fn close_after_case_failure(
-        &self,
-        invocation: &fastgate_queue::model::Registration,
-    ) -> fastgate_diag::Result<()> {
-        self.lease.close_after_case_failure(invocation)
-    }
+/// Keep a worker's tools inside its own capture subtree, which is nested in the verified lease.
+pub(super) fn worker_slice(lease: &Lease) -> Result<Option<PathBuf>, Failure> {
+    let Some(root) = lease.enclosing_slice()? else {
+        return Ok(None);
+    };
+    let own = fastgate_queue::machine::cgroup::own()?;
+    let parent = own
+        .parent()
+        .filter(|dir| dir.starts_with(&root))
+        .ok_or_else(|| fault("the worker is outside its verified run slice"))?;
+    Ok(Some(parent.to_owned()))
 }
 
 struct ShareOf {
@@ -129,10 +139,24 @@ impl Machine for Reserved {
     fn reserve(&self, need: &Need) -> fastgate_diag::Result<Box<dyn Share>> {
         use fastgate_exec::process::owned::WorkPhase;
         let check = self.lease.work_check();
+        let width = self.width.min(need.threads);
+        let env = self
+            .lease
+            .env()
+            .into_iter()
+            .map(|(name, mut value)| {
+                if name == fastgate_queue::THREADS_ENV
+                    || fastgate_queue::TOOL_WIDTH_ENV_NAMES.contains(&name.as_str())
+                {
+                    value = width.to_string();
+                }
+                (name, value)
+            })
+            .collect();
         Ok(Box::new(ShareOf {
-            width: self.lease.threads().min(need.threads),
+            width,
             gate_memory: self.gate_memory,
-            lease_env: self.lease.env(),
+            lease_env: env,
             slice: self.slice.clone(),
             work_check: std::sync::Arc::new(move |phase, deadline, allow| {
                 check(phase == WorkPhase::Preflight, deadline, allow)
@@ -206,30 +230,50 @@ impl Work<'_> {
     ) -> std::io::Result<Vec<std::ffi::OsString>> {
         match self.worker_command {
             Some(args) => crate::frame::worker_args_for(plan, channel, args.iter().cloned()),
-            None => crate::frame::worker_args_with(plan, channel),
+            None => {
+                let mut replay = crate::commands::gate::replay_args().peekable();
+                if replay.next_if(|word| word == "__run").is_some() {
+                    let _ = replay.next();
+                    if replay.next_if(|word| word == "__live").is_some() {
+                        let _ = replay.next();
+                    }
+                }
+                crate::frame::worker_args_for(plan, channel, replay)
+            }
         }
     }
+}
+
+pub(super) fn coordinate(
+    ctx: &Ctx<'_>,
+    home: &Home,
+    queue: &Queue,
+    lease: &Lease,
+    work: &Work<'_>,
+) -> Result<Option<Outcome>, Failure> {
+    if let Some(graph) = graph(work) {
+        return jobs::dispatch(ctx, home, lease, &queue.limits, work, graph).map(Some);
+    }
+    Ok(None)
+}
+
+fn graph(work: &Work<'_>) -> Option<fastgate_run::session::graph::Graph<RunId>> {
+    if work.write_cap.is_some() {
+        return None;
+    }
+    let graph = jobs::select(work).ok()?;
+    (graph.nodes().count() > 1 || jobs::verify_serial_recipe(work).is_err()).then_some(graph)
 }
 
 pub(super) fn launch(
     ctx: &Ctx<'_>,
     home: &Home,
     queue: &Queue,
-    mut warnings: Vec<Diagnostic>,
+    warnings: Vec<Diagnostic>,
     work: Work<'_>,
 ) -> Result<Outcome, Failure> {
     if ctx.run_worker.is_some() {
         return Err(unleased());
-    }
-    if ctx.path.as_slice() == ["run"] && !work.picked.targets.is_empty() && work.write_cap.is_none()
-    {
-        match jobs::select(&work) {
-            Ok(graph) => return jobs::dispatch(ctx, home, queue, warnings, &work, graph),
-            Err(why) => warnings.push(Diagnostic::warning(
-                &fastgate_diag::codes::run::SERIAL_PARTS,
-                why,
-            )),
-        }
     }
     serial(ctx, home, queue, warnings, &work)
 }
@@ -241,18 +285,49 @@ fn serial(
     mut warnings: Vec<Diagnostic>,
     work: &Work<'_>,
 ) -> Result<Outcome, Failure> {
-    jobs::verify_serial_recipe(work)?;
-    if let Some(live) = ctx.live {
-        live.serial();
-    }
+    let graph = graph(work);
     let mut scoped = queue.clone();
-    scoped
-        .disk_paths
-        .extend(super::disks::selection(work.loaded, &work.picked.targets)?);
+    if graph.is_none() {
+        jobs::verify_serial_recipe(work)?;
+        if let Err(why) = jobs::select(work) {
+            warnings.push(Diagnostic::warning(
+                &fastgate_diag::codes::run::SERIAL_PARTS,
+                why,
+            ));
+        }
+        if let Some(live) = ctx.live {
+            live.serial();
+        }
+        scoped
+            .disk_paths
+            .extend(super::disks::selection(work.loaded, &work.picked.targets)?);
+    } else {
+        scoped.disk_paths.push(work.loaded.root.clone());
+        let mut selected = scoped.clone();
+        selected
+            .disk_paths
+            .extend(super::disks::selection(work.loaded, &work.picked.targets)?);
+        let checkout = project::checkout_root(work.loaded)?;
+        if let Some(policy) = selected.disk_policy(&checkout)?
+            && let Some(reason) = policy.blocked()
+        {
+            return Err(fault(fastgate_queue::view::reason_text(&reason)));
+        }
+    }
     let queue = &scoped;
-    let (mut request, _) = request(queue, work, None, None, &mut warnings)?;
-    fund_gate_worker(queue, work, &mut request)?;
+    let mut request = request(queue, work, &mut warnings)?;
     serial_width(work, &mut request.ask);
+    if let Some(graph) = &graph {
+        request.ask.threads_max = jobs::max_width(work, graph).max(request.ask.threads_min);
+        let (threads, memory) = queue.stable_capacity(&request)?;
+        let jobs = graph.nodes().count() as u64;
+        request.ask.memory = request
+            .ask
+            .memory
+            .saturating_mul(jobs.min(u64::from(threads)).max(1))
+            .min(memory);
+    }
+    let history = forecast::load(queue, work, &mut request)?;
     warnings.extend(
         queue
             .fit_default_memory(&mut request)
@@ -264,28 +339,47 @@ fn serial(
     {
         fastgate_run::folder::Scratch::sweep_only(home.root(), &mut warnings);
     }
-    let (run, target) = (request.run.clone(), request.target.clone());
+    let run = request.run.clone();
+    let target = match work.picked.targets.as_slice() {
+        [target] => target.as_str(),
+        _ => "run:targets",
+    };
     let timeout = fastgate_run::session::start_budget(&work.loaded.config, &work.picked.targets);
-    let mut lease = queue
-        .admit(
-            request,
-            Wait::Until(StartWait::deadline_after(timeout)?),
-            &mut |verdict| {
-                ctx.admission.observe_in(queue, &run, &target, verdict);
-            },
-        )
-        .map_err(queue_fault)?;
+    let interrupt = fastgate_queue::launch::Interrupt::catch().map_err(output_fault)?;
+    let admitted = queue.admit_observed(
+        request,
+        Wait::Until(StartWait::deadline_after(timeout)?),
+        &interrupt,
+        &mut |verdict| ctx.admission.observe_in(queue, &run, target, verdict),
+    );
+    if interrupt.requested() {
+        warnings.push(Diagnostic::error(
+            &code::CANCELLED,
+            "the run was interrupted before it started",
+        ));
+        return Ok(Outcome::supervised(emit::failed(
+            ctx.json,
+            &ctx.path[0],
+            &warnings,
+            130,
+        )));
+    }
+    let mut lease = admitted.map_err(queue_fault)?;
     let output = rustix::fs::memfd_create(c"fastgate-report", rustix::fs::MemfdFlags::CLOEXEC)
         .map(File::from)
         .map_err(output_fault)?;
-    crate::frame::worker::Recipe::new(work.loaded, &queue.limits, &work.picked.rust_scopes)
-        .prepare_report(&output)
-        .map_err(output_fault)?;
     let plan = crate::frame::WorkerPlan::Run {
         targets: work.picked.targets.clone(),
+        coordinator: None,
     };
+    crate::frame::worker::Recipe::new(work.loaded, &queue.limits, &work.picked.rust_scopes)
+        .bind(&plan)
+        .and_then(|recipe| recipe.prepare_report(&output))
+        .map_err(output_fault)?;
     let mut peaks = vec![None; work.picked.targets.len()];
-    let finished = match supervised(ctx, &mut lease, &output, work, &plan, &mut peaks)? {
+    let finished = match supervised(
+        ctx, &mut lease, &output, work, &plan, &interrupt, &mut peaks,
+    )? {
         Supervised::Ended(finished, interrupted) => (finished, interrupted),
         Supervised::Interrupted(fault) => {
             warnings.push(*fault);
@@ -307,6 +401,7 @@ fn serial(
         warnings,
         work.picked.targets.iter().zip(peaks),
     )?;
+    forecast::record(history, &finished.0, outcome.exit_code(ctx.json));
     if let Some(timing) = &mut timings
         && let [target] = work.picked.targets.as_slice()
     {
@@ -329,6 +424,72 @@ fn serial(
         .collect();
     let outcome = with_handoff_waits(ctx, outcome, waits)?;
     keep_timings(ctx, home, work, &outcome, timings.into_iter().collect());
+    Ok(outcome)
+}
+
+pub(super) fn gate_launch(
+    ctx: &Ctx<'_>,
+    home: &Home,
+    queue: &Queue,
+    lease: &Lease,
+    work: &Work<'_>,
+) -> Result<Outcome, Failure> {
+    use fastgate_exec::process::{
+        capture::{ObservedExit, Session},
+        owned::WorkPhase,
+    };
+    use std::process::{Command, Stdio};
+
+    let parent = worker_slice(lease)?;
+    let capture = Session::under(parent.as_deref(), |path| {
+        lease.register_scratch(path).map_err(|fault| fault.cause)
+    })
+    .map_err(jobs::capture_fault)?;
+    let plan = crate::frame::WorkerPlan::Run {
+        targets: work.picked.targets.clone(),
+        coordinator: Some(crate::frame::worker::Coordinator::current(RunId::new(
+            work.run_id,
+        )?)?),
+    };
+    let report = rustix::fs::memfd_create(c"fastgate-gate-tests", rustix::fs::MemfdFlags::CLOEXEC)
+        .map(File::from)
+        .map_err(output_fault)?;
+    crate::frame::worker::Recipe::new(work.loaded, &queue.limits, &work.picked.rust_scopes)
+        .bind(&plan)
+        .and_then(|recipe| recipe.prepare_report(&report))
+        .map_err(output_fault)?;
+    let words = work.worker_args(&plan, None).map_err(output_fault)?;
+    let mut command = Command::new(&words[0]);
+    command.args(&words[1..]);
+    let check = lease.work_check();
+    let check = |phase, deadline, allow: &mut dyn FnMut() -> fastgate_diag::Result<()>| {
+        check(phase == WorkPhase::Preflight, deadline, allow)
+    };
+    let out = Stdio::from(report.try_clone().map_err(output_fault)?);
+    let timeout = fastgate_run::session::start_budget(&work.loaded.config, &work.picked.targets);
+    let interrupt = fastgate_queue::launch::Interrupt::catch().map_err(output_fault)?;
+    let (result, _) = capture.run_redirected_observed(
+        &command,
+        timeout,
+        [out, Stdio::null()],
+        &check,
+        &mut |_| interrupt.requested(),
+    );
+    let exit = match result.map_err(jobs::capture_fault)? {
+        ObservedExit::Exited(Some(exit)) => u8::try_from(exit).map_err(output_fault)?,
+        ObservedExit::Exited(None) if interrupt.requested() => 130,
+        ObservedExit::Exited(None) => return Err(fault("the gate's test worker supplied no exit")),
+        ObservedExit::Stopped => 130,
+    };
+    let (outcome, timing) = match settled_run(ctx, report, exit, Vec::new(), None) {
+        Ok(proved) => proved,
+        Err(_) if exit == 130 => (
+            Outcome::supervised(emit::failed(ctx.json, "run", &[], 130)),
+            None,
+        ),
+        Err(fault) => return Err(fault),
+    };
+    keep_timings(ctx, home, work, &outcome, timing.into_iter().collect());
     Ok(outcome)
 }
 
@@ -416,10 +577,8 @@ fn verify_command_widths(
 pub(super) fn request(
     queue: &Queue,
     work: &Work<'_>,
-    timing_key: Option<String>,
-    workload: Option<String>,
     warnings: &mut Vec<Diagnostic>,
-) -> Result<(Request, Option<fastgate_queue::history::WorkloadHistory>), Failure> {
+) -> Result<Request, Failure> {
     let project = work.project.as_str().to_owned();
     let (cap, checkout_cap) = project::caps(queue, work.loaded, warnings).map_err(|failure| {
         if let Some(diag) = failure.0.iter().find(|d| d.code.id == code::NO_BUDGET.id) {
@@ -433,10 +592,10 @@ pub(super) fn request(
     } else {
         Class::Suite
     };
-    let mut target = timing_key.unwrap_or_else(|| match work.picked.targets.as_slice() {
+    let mut target = match work.picked.targets.as_slice() {
         [one] => format!("run:target:{one}"),
         _ => "run:targets".to_owned(),
-    });
+    };
     if let [name] = work.picked.targets.as_slice() {
         match work.loaded.config.runs[name].kind {
             fastgate_workspace::config::RunKind::Rust(_) => target.push_str(":rust"),
@@ -444,17 +603,10 @@ pub(super) fn request(
             _ => {}
         }
     }
-    let history = workload
-        .map(|digest| {
-            target.push(':');
-            target.push_str(&digest);
-            queue.store.workload_history(&project, &target, class)
-        })
-        .transpose()?;
     let ceiling = memory_ceiling(queue, cap, checkout_cap)?;
     let memory = fixture_memory(queue, FIXTURE_MEMORY, FIRST_MEMORY).min(ceiling);
     let memory = queue.cold_memory_for_run(memory)?;
-    let request = Request {
+    Ok(Request {
         run: RunId::new(work.run_id)?,
         project,
         target,
@@ -466,8 +618,7 @@ pub(super) fn request(
         expected_ms: None,
         memory_estimate: None,
         checkout_cap,
-    };
-    Ok((request, history))
+    })
 }
 
 pub(super) fn memory_ceiling(
@@ -483,17 +634,6 @@ pub(super) fn memory_ceiling(
     Ok(limit.memory.filter(|room| *room != 0).unwrap_or(u64::MAX))
 }
 
-fn fund_gate_worker(queue: &Queue, work: &Work<'_>, request: &mut Request) -> Result<(), Failure> {
-    if work.worker_command.is_some()
-        && selected_leaves(&work.loaded.config, &work.picked.targets).any(|(_, kind)| is_rust(kind))
-    {
-        let (_, memory) = queue.gate_child_budget()?;
-        let ceiling = memory_ceiling(queue, request.cap, request.checkout_cap)?;
-        request.ask.memory = memory.min(ceiling);
-    }
-    Ok(())
-}
-
 enum Supervised {
     Ended(Box<fastgate_queue::Finished>, bool),
     Interrupted(Box<Diagnostic>),
@@ -505,6 +645,7 @@ fn supervised(
     output: &File,
     work: &Work<'_>,
     plan: &crate::frame::WorkerPlan,
+    interrupt: &fastgate_queue::launch::Interrupt,
     peaks: &mut [Option<u64>],
 ) -> Result<Supervised, Failure> {
     let channel = crate::frame::events::worker::Channel::new(
@@ -522,13 +663,12 @@ fn supervised(
         )
         .map_err(output_fault)?;
     let out = output.try_clone().map_err(output_fault)?;
-    let interrupt = fastgate_queue::launch::Interrupt::catch().map_err(output_fault)?;
     let timeout = fastgate_run::session::start_budget(&work.loaded.config, &work.picked.targets);
     let finished = lease
         .launch_observed_with_write_cap(
             &args,
             StartWait::For(timeout),
-            &interrupt,
+            interrupt,
             work.write_cap,
             |cmd| {
                 cmd.stdout(out);
@@ -542,9 +682,13 @@ fn supervised(
                 if let Some(channel) = channel {
                     channel.observe(&mut started);
                 }
-                started
-                    .wait_observed(&interrupt, |slice| sample_peaks(slice, work, peaks))
-                    .map(Some)
+                let observe = |slice: &Path| sample_peaks(slice, work, peaks);
+                if graph(work).is_some() {
+                    started.wait_for_coordinator(interrupt, observe)
+                } else {
+                    started.wait_observed(interrupt, observe)
+                }
+                .map(Some)
             }
             Launch::Cancelled => Ok(None),
         });
@@ -593,7 +737,7 @@ fn finish<'a>(
     ctx: &Ctx<'_>,
     mut file: File,
     (finished, interrupted): (&fastgate_queue::Finished, bool),
-    warnings: Vec<Diagnostic>,
+    mut warnings: Vec<Diagnostic>,
     peaks: impl Iterator<Item = (&'a String, Option<u64>)>,
 ) -> Result<(Outcome, Option<crate::runview::record::Pending>), Failure> {
     let exit = match &finished.ended {
@@ -632,13 +776,25 @@ fn finish<'a>(
         Ended::Exited(_) => return Err(fault("the runner left processes that had to be stopped")),
     };
     if exit == 130 || interrupted {
+        if ctx.path.as_slice() == ["run"] {
+            match settled_run(
+                ctx,
+                file.try_clone().map_err(output_fault)?,
+                130,
+                warnings.clone(),
+                Some(finished),
+            ) {
+                Ok(partial) => return Ok(partial),
+                Err(partial) => warnings.extend(partial.0),
+            }
+        }
         return Ok((
-            Outcome::supervised(emit::failed(ctx.json, &ctx.path[0], &[], 130)),
+            Outcome::supervised(emit::failed(ctx.json, &ctx.path[0], &warnings, 130)),
             None,
         ));
     }
     if ctx.path.as_slice() == ["run"] {
-        return settled_run(ctx, file, exit, warnings, finished);
+        return settled_run(ctx, file, exit, warnings, Some(finished));
     }
     let mut stdout = String::new();
     file.rewind()
@@ -669,7 +825,7 @@ fn settled_run(
     file: File,
     exit: u8,
     mut warnings: Vec<Diagnostic>,
-    finished: &fastgate_queue::Finished,
+    finished: Option<&fastgate_queue::Finished>,
 ) -> Result<(Outcome, Option<crate::runview::record::Pending>), Failure> {
     let (mut packet, _) = emit::read_job_packet(file).map_err(output_fault)?;
     if packet.document["exit_code"] != exit
@@ -679,7 +835,7 @@ fn settled_run(
         return Err(fault("the runner's final report contradicts its exit"));
     }
     let timings = match std::mem::take(&mut packet.timings) {
-        emit::JobTimings::Pending(rows) if rows.matches(&packet.document) => Some(*rows),
+        emit::JobTimings::Pending(rows) if rows.matches_subset(&packet.document) => Some(*rows),
         emit::JobTimings::Omitted => {
             warnings.extend(crate::runview::record::omission_warnings(
                 &packet.document,
@@ -692,7 +848,7 @@ fn settled_run(
     warnings.extend(crate::runview::cap::note(
         &packet.document,
         exit,
-        finished.cap_at_peak,
+        finished.and_then(|f| f.cap_at_peak),
     ));
     for warning in &warnings {
         let diagnostics = packet.document["diagnostics"]
@@ -705,12 +861,12 @@ fn settled_run(
             .diagnostics
             .push_str(&fastgate_diag::render::text(warning));
     }
-    if let Some(usage) = &finished.temp {
+    if let Some(usage) = finished.and_then(|f| f.temp.as_ref()) {
         packet.document["tmpfs"] = serde_json::to_value(usage).map_err(output_fault)?;
         packet.text.push_str(&usage.summary());
         packet.text.push('\n');
     }
-    if let Some(mode) = finished.write_cap {
+    if let Some(mode) = finished.and_then(|f| f.write_cap) {
         packet.document["write_cap"] = serde_json::Value::from(mode);
         packet.text.push_str(&format!("write cap: {mode}\n"));
     }

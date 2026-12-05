@@ -58,6 +58,9 @@ fn complete(
         return Err(fault(format!("the gate worker did not settle ({status})")));
     };
     report.complete_worker(captured.final_report()?, exit)?;
+    if let Some(usage) = &finished.temp {
+        report.rungs[2].attach_temp(usage)?;
+    }
     report.observe_insight_memory(grant, &finished);
     Ok(())
 }

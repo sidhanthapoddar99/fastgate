@@ -4,7 +4,7 @@ use std::fs;
 use std::process::Output;
 
 #[test]
-fn the_native_rust_leaf_uses_the_memory_left_by_its_siblings() {
+fn a_rust_leaf_uses_the_shared_run_memory_limit() {
     if guard_off() {
         return;
     }
@@ -12,7 +12,7 @@ fn the_native_rust_leaf_uses_the_memory_left_by_its_siblings() {
     let doc = suite(&sample);
     let held = fs::read_to_string(sample.dir.path().join(".git/wide-memory")).unwrap();
     let held = held.parse::<u64>().unwrap();
-    assert!(held > 2 << 30 && held <= 3 << 30, "{held} bytes: {doc}");
+    assert_eq!(held, 4 << 30, "{held} bytes: {doc}");
 }
 
 #[test]

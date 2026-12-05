@@ -11,12 +11,6 @@ use crate::tool::Argv;
 use crate::unit::Unit;
 use fastgate_diag::codes::lint as code;
 use std::collections::BTreeSet;
-use std::path::Path;
-
-// At this measured size, widening inventory paid for a separate durable loan.
-const WIDE_INVENTORY_FROM: usize = 256;
-// By the smallest measured compile, bookkeeping outweighed the CPU saving.
-const SHORT_COMPILE_THROUGH: usize = 16;
 
 enum Preflight {
     Program(Inventory),
@@ -61,12 +55,7 @@ fn preflight(
     let mut args = grant.words(&unit.args, &[]);
     args.retain(|arg| arg != "--listFiles");
     args.push("--listFilesOnly".into());
-    let call = if large_inventory(unit, ctx) {
-        invoke::with_compiler_loan
-    } else {
-        invoke::call
-    };
-    let out = call(unit, ctx, &args, &grant.env)?;
+    let out = invoke::call(unit, ctx, &args, &grant.env)?;
     if out.code == Some(0) && out.stderr.is_empty() {
         let files = inputs::tsc_inventory(out.stdout.lines(), place)
             .map_err(|why| invoke::unreadable(unit, why))?;
@@ -98,30 +87,6 @@ fn preflight(
             findings: report.findings,
         }))
     }
-}
-
-fn large_inventory(unit: &Unit, ctx: &Ctx<'_>) -> bool {
-    ctx.control.compiler_cpu.is_some()
-        && ctx
-            .project_files
-            .iter()
-            .filter_map(|file| unit.from_root(file))
-            .filter(|file| inputs::typescript_source(Path::new(file)))
-            .nth(WIDE_INVENTORY_FROM - 1)
-            .is_some()
-}
-
-fn compiler(
-    unit: &Unit,
-    ctx: &Ctx<'_>,
-    argv: &Argv,
-    files: usize,
-) -> invoke::Result<invoke::Checked> {
-    if files <= SHORT_COMPILE_THROUGH {
-        return invoke::check(unit, ctx, argv, &[]);
-    }
-    let output = invoke::with_compiler_loan(unit, ctx, &argv.words(&unit.args, &[]), &argv.env)?;
-    invoke::decode(unit, ctx, &output, Warnings::of(unit.tool, &unit.args))
 }
 
 fn checked_program(
@@ -167,7 +132,7 @@ fn checked_program(
             ),
         ));
     }
-    let report = compiler(unit, ctx, argv, files.len())?;
+    let report = invoke::check(unit, ctx, argv, &[])?;
     let after = inputs::tsc_inventory(report.report.sources.iter().map(String::as_str), place)
         .map_err(|why| invoke::unreadable(unit, why))?;
     if before.files != after {

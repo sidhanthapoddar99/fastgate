@@ -61,10 +61,6 @@ impl Mode {
     pub fn json(self) -> bool {
         matches!(self, Self::Json | Self::Events)
     }
-
-    fn streams(self) -> bool {
-        matches!(self, Self::Live | Self::Events)
-    }
 }
 
 #[derive(Debug)]
@@ -214,10 +210,6 @@ impl Stream {
 }
 
 impl Live {
-    pub fn accepts_failures(&self) -> bool {
-        self.mode.streams()
-    }
-
     pub fn event_waits(&self) -> bool {
         self.mode == Mode::Events
     }

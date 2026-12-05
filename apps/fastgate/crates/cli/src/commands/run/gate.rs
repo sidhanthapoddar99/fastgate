@@ -21,7 +21,7 @@ pub(in crate::commands) fn gate_request(
     warnings: &mut Vec<fastgate_diag::Diagnostic>,
 ) -> Result<Request, Failure> {
     let work = work(loaded, project, picked, run);
-    let (mut request, _) = machine::request(queue, &work, None, None, warnings)?;
+    let mut request = machine::request(queue, &work, warnings)?;
     let Admission { cap, test_only } = admission;
     request.target = TARGET.into();
     request.checkout_cap = request.checkout_cap.strictest(cap);
@@ -72,10 +72,9 @@ pub(in crate::commands) fn gate_tests(
     picked: &Picked,
     home: &Home,
     project: &ProjectId,
-    mut queue: Queue,
+    queue: Queue,
     lease: &Lease,
 ) -> Result<Outcome, Failure> {
-    queue.gate_jobs(lease)?;
     let command = test_command(args, picked);
     let run = RunId::generate();
     let commit = super::head_of(&loaded.root);
@@ -92,7 +91,7 @@ pub(in crate::commands) fn gate_tests(
         json: true,
         ..ctx.clone()
     };
-    machine::launch(&coordinator, home, &queue, Vec::new(), work)
+    machine::gate_launch(&coordinator, home, &queue, lease, &work)
 }
 
 fn test_command(args: &ArgMatches, picked: &Picked) -> Vec<OsString> {

@@ -4,8 +4,6 @@ use crate::model::{self, RunId};
 use crate::store::{LeaseFile, Liveness, Store};
 use std::time::Duration;
 
-mod compiler;
-
 pub use crate::lease_env::*;
 
 /// A share of the machine. Its starter holds it while this value lives; the run's command, launched
@@ -185,15 +183,29 @@ impl Lease {
         let watch = crate::launch::Watch::for_lease(&self.record);
         let memory = self.memory();
         let inherited = self.is_inherited();
+        let claims = self
+            .claim_files
+            .iter()
+            .map(|file| file.path().to_owned())
+            .collect::<Vec<_>>();
         move |wait_for_memory, deadline, authorize| {
+            // A worker's producer must recheck its own output claims. A sibling's paths
+            // remain charged for disk admission and cannot prevent unrelated producers.
+            let includes_claim = |run: &RunId| claims.contains(&store.lease_path(run));
             let admission = crate::launch::check_start(
                 deadline,
                 wait_for_memory,
                 |deadline| {
-                    let disk = store.disk_observation(&registration)?;
+                    let disk = store.observe_start_disks(&registration, &includes_claim)?;
                     let admission = store.admission_for_start(deadline)?;
                     let record = store.registered_launch(&registration)?;
-                    store.resources_allow_start(&registration, &watch, &disk, inherited)?;
+                    store.allow_captured_start(
+                        &registration,
+                        &watch,
+                        &disk,
+                        inherited,
+                        &includes_claim,
+                    )?;
                     if direct && !wait_for_memory {
                         verify_capture_scope(record, memory)?;
                     }

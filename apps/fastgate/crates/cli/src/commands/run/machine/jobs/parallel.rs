@@ -1,38 +1,27 @@
-//! Drive the selected graph's exact ready tickets through verified retirement.
+//! Dispatch the ready graph using the enclosing lease's CPU width.
 
-mod gate_budget;
 mod report;
 
 use super::{
-    Delivery, Draft, Driver, Launching, Leaf, Prepared, fault, leaf_width, output_fault, reports,
+    Channel, Command, Driver, Failed, Failure, File, ObservedExit, Recipe, Stdio, TargetJob,
+    WorkPhase, WorkerPlan, capture_fault, code, fault, output_fault, reports,
 };
-use crate::frame::{LogDirectory, TargetJob};
-use fastgate_diag::{Diagnostic, codes::queue as code};
-use fastgate_queue::jobs::{
-    invocation::Close,
-    lifecycle::{AdmittedJob, Verdict},
-};
-use fastgate_queue::model::Registration;
-use fastgate_queue::{Ended, JobAdmission, QueuedJob, Request, RunId};
-use fastgate_run::folder::Folder;
+use crate::frame::LogDirectory;
+use fastgate_diag::Diagnostic;
+use fastgate_queue::RunId;
 use fastgate_run::session::{
     StopReason,
     graph::{Completion, Graph, Observation, State},
 };
-use fastgate_workspace::config::JobId;
+use fastgate_workspace::config::{JobId, RunKind};
 use serde_json::Value;
 use std::collections::BTreeMap;
-use std::sync::mpsc;
+use std::sync::{
+    atomic::{AtomicBool, Ordering},
+    mpsc,
+};
 use std::thread;
 use std::time::{Duration, Instant};
-
-use super::Failure;
-
-struct Pending {
-    ticket: QueuedJob,
-    plan: Prepared,
-    check_at: Instant,
-}
 
 enum Settled {
     Judged(Box<reports::Packet>),
@@ -44,16 +33,6 @@ enum Settled {
 }
 
 impl Settled {
-    fn without_exec(reason: String) -> Self {
-        if reason.ends_with("the admission deadline expired")
-            || reason.starts_with("the start deadline expired")
-        {
-            Self::Expired(reason)
-        } else {
-            Self::NotRun(reason)
-        }
-    }
-
     fn completion(&self) -> Completion {
         match self {
             Self::Judged(packet) if packet.exit == 0 => Completion::Passed,
@@ -63,7 +42,7 @@ impl Settled {
                     Completion::Failed(evidence.reason.unwrap_or_else(|| {
                         if packet.worker.document["cases"]["failed"]
                             .as_u64()
-                            .is_some_and(|count| count > 0)
+                            .is_some_and(|n| n > 0)
                         {
                             StopReason::CaseFailure
                         } else {
@@ -81,359 +60,357 @@ impl Settled {
 }
 
 struct Batch {
-    graph: Graph<Registration>,
-    gate_threads: Option<gate_budget::Threads>,
-    frozen: BTreeMap<JobId, (Request, Prepared)>,
+    graph: Graph<RunId>,
     steps: Vec<Value>,
-    registrations: BTreeMap<JobId, Registration>,
-    waiting: BTreeMap<JobId, Pending>,
+    active: BTreeMap<JobId, (RunId, u32)>,
     results: BTreeMap<JobId, Settled>,
     report_bytes: usize,
     timing_bytes: usize,
-    publication: Publication,
-    /// When each job was granted and when it settled, for a split target's own wall time.
     spans: BTreeMap<JobId, (Instant, Option<Instant>)>,
+    interrupted: bool,
 }
 
-enum Publication {
-    Complete,
-    Incomplete {
-        id: JobId,
-        expired: bool,
-        failure: Failure,
-    },
+enum WorkerEvent {
+    CaseFailed(JobId, RunId),
+    Finished(JobId, RunId, Settled),
 }
 
 impl Driver<'_, '_> {
-    pub(super) fn parallel(
-        &self,
-        graph: Graph<Registration>,
-        warnings: Vec<Diagnostic>,
-    ) -> Result<Delivery, Failure> {
-        let ids = graph
-            .nodes()
-            .map(|id| (id.clone(), RunId::generate()))
-            .collect();
-        let dir = self.report_directory()?;
+    pub(super) fn parallel(&self, graph: Graph<RunId>) -> Result<super::Outcome, Failure> {
+        let dir = super::super::super::run_dir(self.home, self.work.project, self.work.run_id)?;
         let logs = LogDirectory::Invocation(dir.identity());
-        let mut drafts = self.draft_graph(&ids)?;
-        let gate_threads = gate_budget::fund(self, &mut drafts)?;
-        let frozen = self.freeze(drafts, logs)?;
         let mut batch = Batch {
             graph,
-            gate_threads,
-            frozen,
             steps: Vec::new(),
-            registrations: BTreeMap::new(),
-            waiting: BTreeMap::new(),
+            active: BTreeMap::new(),
             results: BTreeMap::new(),
             report_bytes: 0,
             timing_bytes: 0,
-            publication: Publication::Complete,
             spans: BTreeMap::new(),
+            interrupted: false,
         };
-        self.drive(&mut batch)?;
-        self.reconcile_publication(&mut batch)?;
-        report::render_selection(self, &dir, batch, warnings)
+        self.drive(&mut batch, logs)?;
+        report::render_selection(self, &dir, batch)
     }
 
-    fn report_directory(&self) -> Result<Folder, Failure> {
-        super::super::super::run_dir(self.home, self.work.project, self.work.run_id)
-    }
-
-    fn freeze(
-        &self,
-        drafts: BTreeMap<JobId, (Request, Draft)>,
-        logs: LogDirectory,
-    ) -> Result<BTreeMap<JobId, (Request, Prepared)>, Failure> {
-        drafts
-            .into_iter()
-            .map(|(id, (request, mut draft))| {
-                draft.plan.logs = match (&id, logs) {
-                    (JobId::Target(name), LogDirectory::Invocation(identity))
-                        if !self.work.loaded.config.runs[name].needs.is_empty() =>
-                    {
-                        LogDirectory::GraphJob(identity)
-                    }
-                    _ => logs,
-                };
-                Ok((id, (request, self.register(draft)?)))
-            })
-            .collect()
-    }
-
-    fn draft_graph(
-        &self,
-        ids: &BTreeMap<JobId, RunId>,
-    ) -> Result<BTreeMap<JobId, (Request, Draft)>, Failure> {
-        let mut plans = BTreeMap::new();
-        for (id, run) in ids {
-            let (target, part) = match id {
-                JobId::Target(name) => (name, None),
-                JobId::Part { parent, name } => (parent, Some(name.clone())),
-                JobId::Prepare(_) | JobId::Step(_) => {
-                    return Err(fault("the graph selected a grouped prepare step"));
-                }
-            };
-            let width = leaf_width(&self.work.loaded.config.runs[part.as_ref().unwrap_or(target)]);
-            let plan = TargetJob {
-                selection: self.work.picked.targets.clone(),
-                target: target.clone(),
-                part,
-                registration: self.invocation.clone(),
-                invocation: self.invocation.clone(),
-                logs: LogDirectory::Private,
-            };
-            let job = self.draft(plan, run.clone(), width, Vec::new())?;
-            plans.insert(id.clone(), job);
-        }
-        Ok(plans)
-    }
-
-    fn publish(&self, batch: &mut Batch) -> Result<(), Failure> {
-        let mut spare_threads = gate_budget::spare_threads(batch);
-        let result = batch.graph.submit_ready(|id| {
-            let (request, plan) = batch
-                .frozen
-                .get_mut(id)
-                .ok_or_else(|| fault("the ready node has no frozen job"))?;
-            if let Some(spare) = &mut spare_threads {
-                gate_budget::reserve_siblings(&mut request.ask, spare);
-            }
-            let ready = self.ledger.ready_job(&plan.run, self.invocation)?;
-            let queue = self.admission_queue(request, plan)?;
-            let ticket = queue.submit_job(request.clone(), &ready)?;
-            let registration = ticket.registration().clone();
-            if let Some(threads) = &mut batch.gate_threads {
-                threads.claims.insert(id.clone(), ticket.threads_max());
-            }
-            let (_, plan) = batch.frozen.remove(id).expect("a frozen job");
-            batch.registrations.insert(id.clone(), registration.clone());
-            batch.waiting.insert(
-                id.clone(),
-                Pending {
-                    ticket,
-                    plan,
-                    check_at: Instant::now(),
-                },
-            );
-            Ok(registration)
-        });
-        if let Err((id, failure)) = result {
-            if let Some(registration) = self.ledger.fence_refused_publication(self.invocation)? {
-                self.observe_failure(batch, registration)?;
-            }
-            let expired = batch.graph.stopped().is_none()
-                && !self.interrupt.requested()
-                && batch
-                    .frozen
-                    .get(&id)
-                    .is_some_and(|(_, plan)| Instant::now() >= plan.deadline);
-            batch
-                .graph
-                .reject_submission(&id)
-                .map_err(|_| fault("the refused publication was not pending"))?;
-            batch.publication = Publication::Incomplete {
-                id,
-                expired,
-                failure,
-            };
-        }
-        Ok(())
-    }
-
-    fn reconcile_publication(&self, batch: &mut Batch) -> Result<(), Failure> {
-        let Publication::Incomplete {
-            id,
-            expired,
-            failure,
-        } = &mut batch.publication
-        else {
-            return Ok(());
-        };
-        let _ = self.ledger.drain_invocation(self.invocation);
-        let plan = &batch.frozen[id].1;
-        let verdict = self.ledger.job(&plan.run, self.invocation);
-        let result = match verdict.as_ref().ok().and_then(|job| job.result()) {
-            Some(Verdict::NotRun(why)) if *expired => Settled::Expired(why.clone()),
-            Some(Verdict::NotRun(why)) => Settled::NotRun(why.clone()),
-            _ => Settled::Unjudged(Failure(std::mem::take(&mut failure.0))),
-        };
-        let id = id.clone();
-        batch.results.insert(id, result);
-        Ok(())
-    }
-
-    fn drive(&self, batch: &mut Batch) -> Result<(), Failure> {
+    fn drive(&self, batch: &mut Batch, logs: LogDirectory) -> Result<(), Failure> {
+        let abort = AtomicBool::new(false);
         thread::scope(|scope| {
             let (send, receive) = mpsc::channel();
-            self.drive_until_settled(batch, &receive, |id, prepared, job| {
-                let send = send.clone();
-                thread::Builder::new()
-                    .spawn_scoped(scope, move || {
-                        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                            self.run_leaf(prepared, job)
-                        }))
-                        .unwrap_or_else(|_| Err(fault("a job supervisor panicked")));
-                        let _ = send.send((id, result));
-                    })
-                    .map_err(output_fault)?;
-                Ok(())
-            })
-            .inspect_err(|_| {
-                // Commit the fence before the scope joins any running workers.
-                let _ = self.ledger.close_invocation(
-                    self.invocation,
-                    Close::Stop("a job could not be verified".into()),
-                );
-            })
+            let result = (|| {
+                loop {
+                    for event in receive.try_iter() {
+                        self.observe(batch, event)?;
+                    }
+                    let interrupted = self.interrupt.requested();
+                    if !interrupted
+                        && self
+                            .stop
+                            .lock()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner)
+                            .is_none()
+                    {
+                        self.start_ready(batch, logs, |id, job| {
+                            let send = send.clone();
+                            let abort = &abort;
+                            thread::Builder::new()
+                                .spawn_scoped(scope, move || {
+                                    let result = std::panic::catch_unwind(
+                                        std::panic::AssertUnwindSafe(|| {
+                                            self.run_leaf(&id, &job, &send, abort)
+                                        }),
+                                    )
+                                    .unwrap_or_else(|_| Err(fault("a local supervisor panicked")));
+                                    let result = result.unwrap_or_else(Settled::Unjudged);
+                                    let _ = send.send(WorkerEvent::Finished(id, job.run, result));
+                                })
+                                .map_err(output_fault)?;
+                            Ok(())
+                        })?;
+                    }
+                    if batch.active.is_empty() {
+                        batch.interrupted = interrupted;
+                        return Ok(());
+                    }
+                    if let Ok(event) = receive.recv_timeout(Duration::from_millis(50)) {
+                        self.observe(batch, event)?;
+                    }
+                }
+            })();
+            if result.is_err() {
+                abort.store(true, Ordering::Release);
+            }
+            result
         })
     }
 
-    fn drive_until_settled(
+    fn start_ready(
         &self,
         batch: &mut Batch,
-        receive: &mpsc::Receiver<(JobId, Result<Settled, Failure>)>,
-        mut launch: impl FnMut(JobId, Prepared, AdmittedJob) -> Result<(), Failure>,
+        logs: LogDirectory,
+        mut launch: impl FnMut(JobId, TargetJob) -> Result<(), Failure>,
     ) -> Result<(), Failure> {
-        loop {
-            self.observe_trigger(batch)?;
-            for (id, result) in receive.try_iter() {
-                self.settle(batch, id, result.unwrap_or_else(Settled::Unjudged))?;
-            }
-            self.publish(batch)?;
-            self.poll_tickets(batch, &mut launch)?;
-            if batch.active_jobs() == 0 {
-                return Ok(());
-            }
-            if let Ok((id, result)) = receive.recv_timeout(batch.next_poll()) {
-                self.settle(batch, id, result.unwrap_or_else(Settled::Unjudged))?;
-            }
+        let ready = self.widths(batch)?;
+        let result = batch.graph.submit_ready_where(
+            |id| ready.contains_key(id),
+            |id| {
+                let threads = ready[id];
+                let (target, part) = leaf(id)?;
+                let mut logs = logs;
+                if matches!(id, JobId::Target(_))
+                    && !self.work.loaded.config.runs[target].needs.is_empty()
+                    && let LogDirectory::Invocation(identity) = logs
+                {
+                    logs = LogDirectory::GraphJob(identity);
+                }
+                let job = TargetJob {
+                    selection: self.work.picked.targets.clone(),
+                    target: target.into(),
+                    part: part.map(str::to_owned),
+                    registration: self.lease.registration(),
+                    coordinator: crate::frame::worker::Coordinator::current(RunId::new(
+                        self.work.run_id,
+                    )?)?,
+                    run: RunId::generate(),
+                    threads,
+                    logs,
+                };
+                let run = job.run.clone();
+                launch(id.clone(), job)?;
+                batch.active.insert(id.clone(), (run.clone(), threads));
+                batch.spans.insert(id.clone(), (Instant::now(), None));
+                Ok::<_, Failure>(run)
+            },
+        );
+        if let Err((id, failure)) = result {
+            batch
+                .graph
+                .reject_submission(&id)
+                .map_err(|_| fault("the refused submission was not ready"))?;
+            batch.results.insert(id, Settled::Unjudged(failure));
+            return Err(fault("the local target queue could not start a supervisor"));
         }
+        Ok(())
     }
 
-    fn poll_tickets(
-        &self,
-        batch: &mut Batch,
-        launch: &mut impl FnMut(JobId, Prepared, AdmittedJob) -> Result<(), Failure>,
-    ) -> Result<(), Failure> {
-        let waiting = std::mem::take(&mut batch.waiting);
-        for (id, mut pending) in waiting {
-            if pending.check_at > Instant::now() {
-                batch.waiting.insert(id, pending);
-                continue;
-            }
-            let admission = match pending.ticket.poll_observed(self.interrupt) {
-                Ok(admission) => admission,
-                Err(error) => {
-                    self.settle(batch, id, Settled::Unjudged(error.into()))?;
-                    continue;
-                }
+    fn widths(&self, batch: &Batch) -> Result<BTreeMap<JobId, u32>, Failure> {
+        if !self.parallel && !batch.active.is_empty() {
+            return Ok(BTreeMap::new());
+        }
+        let mut spare = self
+            .width
+            .saturating_sub(batch.active.values().map(|(_, width)| *width).sum());
+        let mut widths = BTreeMap::new();
+        let mut limits = Vec::new();
+        for id in batch
+            .graph
+            .nodes()
+            .filter(|id| batch.graph.state(id) == Some(State::Ready))
+        {
+            let (target, part) = leaf(id)?;
+            let run = &self.work.loaded.config.runs[part.unwrap_or(target)];
+            let (min, max) = leaf_width(&run.kind);
+            let min = match &run.kind {
+                RunKind::Rust(test) if test.threads.is_some() => max.min(self.width),
+                _ => min,
             };
-            match admission {
-                JobAdmission::Waiting {
-                    job,
-                    retry_after,
-                    reason,
-                } => {
-                    let target = pending
-                        .plan
-                        .plan
-                        .part
-                        .as_deref()
-                        .unwrap_or(&pending.plan.plan.target);
-                    self.ctx
-                        .admission
-                        .observe(&job.registration().run, target, &reason);
-                    pending.ticket = job;
-                    pending.check_at = Instant::now() + retry_after;
-                    batch.waiting.insert(id, pending);
-                }
-                JobAdmission::Granted(job) => {
-                    let grant = job.grant();
-                    if grant.registration != batch.registrations[&id] {
-                        return Err(fault("the queue granted a different job registration"));
-                    }
-                    if let Some(threads) = &mut batch.gate_threads {
-                        threads.claims.insert(id.clone(), grant.grant.threads);
-                    }
+            if min > self.width {
+                return Err(fault(format!(
+                    "target `{}` needs {min} threads but the enclosing lease holds {}",
+                    part.unwrap_or(target),
+                    self.width
+                )));
+            }
+            if min > spare {
+                break;
+            }
+            spare -= min;
+            widths.insert(id.clone(), min);
+            limits.push((id, max));
+            if !self.parallel {
+                break;
+            }
+        }
+        for (id, max) in limits {
+            let width = widths.get_mut(id).expect("a selected width");
+            let extra = spare.min(max.saturating_sub(*width));
+            *width += extra;
+            spare -= extra;
+        }
+        Ok(widths)
+    }
+
+    fn observe(&self, batch: &mut Batch, event: WorkerEvent) -> Result<(), Failure> {
+        match event {
+            WorkerEvent::CaseFailed(id, run) => {
+                if batch.graph.stopped().is_none() {
                     batch
-                        .spans
-                        .entry(id.clone())
-                        .or_insert((Instant::now(), None));
-                    launch(id, pending.plan, job)?;
+                        .graph
+                        .observe(&id, run, Observation::CaseFailed)
+                        .map_err(|_| fault("the failure did not name an active worker"))?;
                 }
-                JobAdmission::NotRun(job) => {
-                    if job.invocation() != self.invocation
-                        || job.id() != &batch.registrations[&id].run
-                    {
-                        return Err(fault("the queue settled a different job registration"));
-                    }
-                    let Some(Verdict::NotRun(reason)) = job.result() else {
-                        return Err(fault("the closed ticket supplied no verdict"));
-                    };
-                    self.settle(batch, id, Settled::without_exec(reason.clone()))?;
+            }
+            WorkerEvent::Finished(id, run, result) => {
+                let result = batch.retain_report(result);
+                let active = batch.active.remove(&id);
+                if active.as_ref().map(|o| &o.0) != Some(&run) {
+                    return Err(fault("the report did not name an active worker"));
                 }
+                let completion = result.completion();
+                let stopped = batch
+                    .graph
+                    .observe(&id, run.clone(), Observation::Finished(completion))
+                    .map_err(|_| fault("the result did not name an active worker"))?;
+                if stopped.is_some() {
+                    self.trigger(&run);
+                }
+                if let Some((_, end)) = batch.spans.get_mut(&id) {
+                    *end = Some(Instant::now());
+                }
+                batch.results.insert(id, result);
             }
         }
         Ok(())
     }
 
-    fn run_leaf(&self, prepared: Prepared, job: AdmittedJob) -> Result<Settled, Failure> {
-        let Launching::Started(active) = self.start(prepared, job)? else {
-            return Ok(Settled::NotRun("cancelled before launch".into()));
-        };
-        self.retire(active)?.settled(self)
-    }
-
-    fn observe_trigger(&self, batch: &mut Batch) -> Result<(), Failure> {
-        if batch.graph.stopped().is_some() {
-            return Ok(());
-        }
-        if let Some(registration) = self.ledger.failure_trigger(self.invocation)? {
-            self.observe_failure(batch, registration)?;
-        }
-        Ok(())
-    }
-
-    fn observe_failure(
+    fn run_leaf(
         &self,
-        batch: &mut Batch,
-        registration: Registration,
-    ) -> Result<(), Failure> {
-        let id = batch
-            .registrations
-            .iter()
-            .find_map(|(id, handle)| (*handle == registration).then(|| id.clone()))
-            .ok_or_else(|| fault("the fail-fast fence names a different job registration"))?;
-        batch
-            .graph
-            .observe(&id, registration, Observation::CaseFailed)
-            .map_err(|_| fault("the failing job had already settled"))?;
-        Ok(())
+        id: &JobId,
+        job: &TargetJob,
+        send: &mpsc::Sender<WorkerEvent>,
+        abort: &AtomicBool,
+    ) -> Result<Settled, Failure> {
+        let report =
+            rustix::fs::memfd_create(c"fastgate-job-report", rustix::fs::MemfdFlags::CLOEXEC)
+                .map(File::from)
+                .map_err(output_fault)?;
+        Recipe::new(self.work.loaded, self.limits, &self.work.picked.rust_scopes)
+            .bind(job)
+            .map_err(output_fault)?
+            .prepare_report(&report)
+            .map_err(output_fault)?;
+        let publish = |seen| {
+            if let Some(live) = self.ctx.live {
+                live.observe(Some(job.run.as_str()), seen);
+            } else if let Some(client) = self
+                .forward
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .as_mut()
+            {
+                client.send(seen);
+            }
+        };
+        let fail = || {
+            if self.work.fail_fast && self.trigger(&job.run) {
+                let _ = send.send(WorkerEvent::CaseFailed(id.clone(), job.run.clone()));
+            }
+        };
+        let mut channel = Channel::local(
+            job.run.as_str(),
+            vec![job.target.clone()],
+            job.part.clone(),
+            publish,
+            fail,
+        )
+        .map_err(output_fault)?;
+        let words = self
+            .work
+            .worker_args(
+                &WorkerPlan::Target(Box::new(job.clone())),
+                Some(channel.address()),
+            )
+            .map_err(output_fault)?;
+        let mut command = Command::new(&words[0]);
+        command.args(&words[1..]);
+        let check = self.lease.work_check();
+        let check = |phase, deadline, authorize: &mut dyn FnMut() -> fastgate_diag::Result<()>| {
+            check(phase == WorkPhase::Preflight, deadline, &mut || {
+                let stop = self
+                    .stop
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                if self.interrupt.requested()
+                    || abort.load(Ordering::Acquire)
+                    || stop.as_ref().is_some_and(|trigger| trigger != &job.run)
+                {
+                    return Err(Diagnostic::error(
+                        &code::CANCELLED,
+                        "the worker was stopped before starting",
+                    )
+                    .into());
+                }
+                authorize()
+            })
+        };
+        let mut birth = None;
+        let mut verified_exec = false;
+        let mut observe = |pid| {
+            if let Some(pid) = pid {
+                verified_exec = true;
+                if birth.is_none() {
+                    birth = fastgate_queue::machine::procs::start_of(pid);
+                }
+                if let Some(tick) = birth {
+                    channel.read(pid, tick);
+                }
+            }
+            abort.load(Ordering::Acquire) || self.stop_for(&job.run)
+        };
+        let out = Stdio::from(report.try_clone().map_err(output_fault)?);
+        let limit = self.work.loaded.config.runs[job.part.as_ref().unwrap_or(&job.target)].timeout;
+        let (result, _) = self.capture.run_redirected_observed(
+            &command,
+            limit,
+            [out, Stdio::null()],
+            &check,
+            &mut observe,
+        );
+        match result {
+            Ok(ObservedExit::Exited(Some(exit))) => self
+                .packet(job, report, u8::try_from(exit).map_err(output_fault)?)
+                .map(|packet| Settled::Judged(Box::new(packet))),
+            Ok(ObservedExit::Exited(None)) if self.stop_for(&job.run) => {
+                Ok(Settled::Stopped("cancelled after payload exec".into()))
+            }
+            Ok(ObservedExit::Stopped) if verified_exec => {
+                Ok(Settled::Stopped("cancelled after payload exec".into()))
+            }
+            Ok(ObservedExit::Stopped) => {
+                Ok(Settled::NotRun("cancelled before verified exec".into()))
+            }
+            Err(Failed::Refused(diag)) if diag.code.id == code::CANCELLED.id => {
+                Ok(Settled::NotRun(diag.cause))
+            }
+            Err(Failed::Timeout(_)) => {
+                Ok(Settled::Expired("the worker start deadline expired".into()))
+            }
+            Err(error) => Err(capture_fault(error)),
+            Ok(ObservedExit::Exited(None)) => Err(fault("the worker supplied no observed exit")),
+        }
     }
+}
 
-    fn settle(&self, batch: &mut Batch, id: JobId, result: Settled) -> Result<(), Failure> {
-        self.observe_trigger(batch)?;
-        let result = batch.retain_report(result);
-        let completed = Observation::Finished(result.completion());
-        let close = batch
-            .graph
-            .observe(&id, batch.registrations[&id].clone(), completed)
-            .map_err(|_| fault("received a result for a job that was not active"))?;
-        if let Some(reason) = close {
-            self.ledger
-                .close_invocation(self.invocation, Close::Stop(format!("{id:?}: {reason:?}")))?;
-        }
-        if let Some((_, end)) = batch.spans.get_mut(&id) {
-            *end = Some(Instant::now());
-        }
-        if let Some(threads) = &mut batch.gate_threads {
-            threads.claims.remove(&id);
-        }
-        batch.results.insert(id, result);
-        Ok(())
+pub(super) fn leaf(id: &JobId) -> Result<(&str, Option<&str>), Failure> {
+    match id {
+        JobId::Target(name) => Ok((name, None)),
+        JobId::Part { parent, name } => Ok((parent, Some(name))),
+        _ => Err(fault("the graph selected an unsettled preparation")),
     }
+}
+
+pub(super) fn leaf_width(kind: &RunKind) -> (u32, u32) {
+    if let Some(width) = kind.command_width() {
+        return (width, width);
+    }
+    let max = match kind {
+        RunKind::Command { .. } => return (1, 1),
+        RunKind::PerFile(test) => test.threads,
+        RunKind::Rust(test) => test.threads,
+        RunKind::Go(test) => test.threads,
+        RunKind::Parts(_) => unreachable!("an assigned job is a leaf"),
+    };
+    (1, max.map_or(u32::MAX, std::num::NonZeroU32::get))
 }
 
 impl Batch {
@@ -481,13 +458,6 @@ impl Batch {
         }
     }
 
-    fn active_jobs(&self) -> usize {
-        self.registrations
-            .keys()
-            .filter(|id| !self.results.contains_key(*id))
-            .count()
-    }
-
     fn take(&mut self, id: &JobId) -> Result<Option<Settled>, Failure> {
         if let Some(result) = self.results.remove(id) {
             return Ok(Some(result));
@@ -498,76 +468,10 @@ impl Batch {
             Some(State::NotRun(_)) => Ok(Some(Settled::NotRun(
                 "the graph stopped before submission".into(),
             ))),
+            Some(State::Waiting | State::Ready) if self.interrupted => Ok(Some(Settled::NotRun(
+                "interrupted before submission".into(),
+            ))),
             Some(_) => Err(fault(format!("there is no receipt for {id:?}"))),
         }
-    }
-
-    fn next_poll(&self) -> Duration {
-        self.waiting
-            .values()
-            .map(|pending| pending.check_at.saturating_duration_since(Instant::now()))
-            .min()
-            .unwrap_or(Duration::from_millis(150))
-            .min(Duration::from_millis(150))
-    }
-}
-
-impl Leaf {
-    fn settled(self, driver: &Driver<'_, '_>) -> Result<Settled, Failure> {
-        let receipt = self.retired.finished();
-        let result = match &receipt.ended {
-            Ended::Exited(status) if receipt.left == 0 => {
-                let measured = self.measure();
-                let exit = status
-                    .code()
-                    .and_then(|code| u8::try_from(code).ok())
-                    .ok_or_else(|| fault("unreadable worker exit"));
-                let packet = exit.and_then(|exit| {
-                    let packet = reports::Packet::read(
-                        self.report,
-                        (&self.run, &self.target),
-                        exit,
-                        self.warnings,
-                        receipt.temp.clone(),
-                        receipt.cap_at_peak,
-                    )?;
-                    if !packet.has_target() {
-                        return Ok(packet);
-                    }
-                    if !reports::exact_leaf(&packet.worker, self.part.as_deref(), exit) {
-                        return Err(fault("the worker did not report its exact leaf"));
-                    }
-                    Ok(packet)
-                });
-                let sample = fastgate_status::insights::MemorySample::from_finished(
-                    self.part.as_deref().unwrap_or(&self.target),
-                    fastgate_status::insights::UnitKind::Test,
-                    self.grant_memory,
-                    receipt,
-                );
-                let job = self.retired.finish(reports::verdict(&packet))?;
-                let mut packet = packet?;
-                if let Some((timing, _)) = &mut packet.timing {
-                    timing.memory = sample;
-                }
-                packet.observe(driver.ctx);
-                super::record_verified(self.history, self.whole_workload, measured, &job, &packet);
-                return Ok(Settled::Judged(Box::new(packet)));
-            }
-            Ended::Cancelled(None) => Settled::NotRun("cancelled before payload exec".into()),
-            Ended::Cancelled(Some(_)) => Settled::Stopped("cancelled after payload exec".into()),
-            Ended::NotRun(reason) => Settled::without_exec(reason.clone()),
-            Ended::Retired(reason) => {
-                let mut fault = Diagnostic::error(&code::COMMAND_NOT_RUN, reason);
-                if let Some(usage) = &receipt.temp {
-                    fault.notes.push(usage.summary());
-                }
-                Settled::Unjudged(fault.into())
-            }
-            _ => Settled::Unjudged(fault("the job has no verified worker report")),
-        };
-        self.retired
-            .finish(Verdict::Unjudged("no judged worker report".into()))?;
-        Ok(result)
     }
 }

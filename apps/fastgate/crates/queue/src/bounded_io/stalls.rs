@@ -7,7 +7,6 @@ use std::time::Duration;
 pub(crate) enum Point {
     StartupAck,
     StageFlush,
-    GrantFlush,
     GrantDirFlush,
     StartupAckRead,
 }
@@ -36,7 +35,7 @@ pub(crate) fn hold(stall: Option<Stall>) {
     if let Some(stall) = stall {
         stall.entered.send(()).expect("report the blocked write");
         let fixture_limit = match stall.point {
-            Point::StageFlush | Point::GrantFlush | Point::GrantDirFlush => Duration::from_secs(10),
+            Point::StageFlush | Point::GrantDirFlush => Duration::from_secs(10),
             _ => Duration::from_secs(3),
         };
         stall

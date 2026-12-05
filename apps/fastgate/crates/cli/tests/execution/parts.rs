@@ -433,7 +433,7 @@ fn independent_parts_overlap_and_keep_a_single_parent_history() {
 }
 
 #[test]
-fn a_parallel_part_keeps_its_pass_and_its_unmeasured_tmpdir_receipt() {
+fn a_parallel_part_keeps_its_pass_with_an_unmeasured_run_tmpdir() {
     let sample = Sample::new();
     config(
         &sample,
@@ -448,19 +448,8 @@ fn a_parallel_part_keeps_its_pass_and_its_unmeasured_tmpdir_receipt() {
     assert!(parts[0]["tmpfs"].is_null(), "{doc}");
     assert_eq!(parts[1]["name"], "second", "{doc}");
     assert_eq!(parts[1]["status"], "passed", "{doc}");
-    let note = &parts[1]["tmpfs"]["unmeasured"][0];
-    let root = note["root"].as_str().expect("the affected root");
-    assert_eq!(
-        note["first_unreadable_path"],
-        format!("{root}/private"),
-        "{doc}"
-    );
-    assert!(
-        note["charged_bytes"]
-            .as_u64()
-            .is_some_and(|bytes| bytes > 0),
-        "{doc}"
-    );
+    assert!(parts[1]["tmpfs"].is_null(), "{doc}");
+    assert_eq!(doc["tmpfs"]["unmeasured"][0]["kind"], "tmpdir", "{doc}");
 }
 
 #[test]

@@ -135,6 +135,7 @@ fn assert_pipe_grace(close_after: Duration, late: bool) {
             true
         },
         Instant::now,
+        None,
     );
     assert_eq!(kept, "already buffered");
     assert_eq!(killed, late);
@@ -219,6 +220,7 @@ fn a_cap_distinguishes_startup_from_the_running_workload() {
             &mut |_| unreachable!(),
             &mut || exec,
             || clock.get(),
+            None,
         );
         assert_eq!(wait.killed_at, Some(cap));
         assert_eq!(wait.deadline, Some(later(cap, AFTER_KILL)));
