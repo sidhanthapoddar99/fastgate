@@ -254,17 +254,4 @@ fn take_marker(text: &mut String, open: &str) -> Option<String> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_default_marker_becomes_a_field() {
-        let (help, default) = lift_default("The project file [default: the first fastgate.toml]");
-        assert_eq!(help, "The project file");
-        assert_eq!(default.as_deref(), Some("the first fastgate.toml"));
-        assert_eq!(lift_default("Plain"), ("Plain".to_owned(), None));
-    }
-}
-
-#[cfg(test)]
 mod tests;

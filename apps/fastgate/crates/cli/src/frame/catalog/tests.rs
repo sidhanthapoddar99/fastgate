@@ -1,5 +1,13 @@
 use super::*;
 
+#[test]
+fn a_default_marker_becomes_a_field() {
+    let (help, default) = lift_default("The project file [default: the first fastgate.toml]");
+    assert_eq!(help, "The project file");
+    assert_eq!(default.as_deref(), Some("the first fastgate.toml"));
+    assert_eq!(lift_default("Plain"), ("Plain".to_owned(), None));
+}
+
 fn example_uses(example: &Example, flag: &Flag) -> bool {
     example.run.split_whitespace().any(|word| {
         let spelling = word.split('=').next().unwrap_or(word);
@@ -15,9 +23,6 @@ fn the_catalog_documents_each_command_and_flag() {
             path,
             summary,
             examples,
-            failing,
-            flags,
-            arguments,
             ..
         } = command;
         assert!(!summary.is_empty(), "`{path}` has no summary");
@@ -45,30 +50,7 @@ fn the_catalog_documents_each_command_and_flag() {
             );
             assert!(!example.does.is_empty(), "`{}` says nothing", example.run);
         }
-        for flag in flags.iter().chain(arguments).chain(&catalog.global_flags) {
-            assert!(
-                !flag.help.is_empty(),
-                "`{path}` has no help for {}",
-                flag.name
-            );
-        }
-        for flag in flags.iter().chain(arguments) {
-            assert!(
-                !flag.help.contains("[env:"),
-                "`{path}` must declare {}'s environment in its spec",
-                flag.name
-            );
-        }
-        for flag in flags {
-            assert!(
-                examples
-                    .iter()
-                    .chain(failing)
-                    .any(|example| example_uses(example, flag)),
-                "no example of `{path}` uses `{}`",
-                flag.name,
-            );
-        }
+        assert_documented_flags(command, &catalog.global_flags);
     }
     for flag in &catalog.global_flags {
         assert!(
@@ -78,6 +60,41 @@ fn the_catalog_documents_each_command_and_flag() {
                 .flat_map(|entry| entry.examples.iter().chain(&entry.failing))
                 .any(|example| example_uses(example, flag)),
             "no example uses the global flag `{}`",
+            flag.name,
+        );
+    }
+}
+
+fn assert_documented_flags(command: &Entry, global_flags: &[Flag]) {
+    let Entry {
+        path,
+        flags,
+        arguments,
+        examples,
+        failing,
+        ..
+    } = command;
+    for flag in flags.iter().chain(arguments).chain(global_flags) {
+        assert!(
+            !flag.help.is_empty(),
+            "`{path}` has no help for {}",
+            flag.name
+        );
+    }
+    for flag in flags.iter().chain(arguments) {
+        assert!(
+            !flag.help.contains("[env:"),
+            "`{path}` must declare {}'s environment in its spec",
+            flag.name
+        );
+    }
+    for flag in flags {
+        assert!(
+            examples
+                .iter()
+                .chain(failing)
+                .any(|example| example_uses(example, flag)),
+            "no example of `{path}` uses `{}`",
             flag.name,
         );
     }

@@ -2,7 +2,7 @@
 //! another decision after retirement finishes or loses ownership proof, and memory is sampled again.
 
 use super::open::read_small;
-use super::{LaunchRecord, Presence, Stage, Store, io};
+use super::{LaunchRecord, Presence, Stage, Store};
 use crate::launch::Watch;
 use crate::machine::{group, procs};
 use crate::model::{Lease, Registration};

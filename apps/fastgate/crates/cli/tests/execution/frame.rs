@@ -1,6 +1,5 @@
 //! The frame as a user meets it: help, typos, errors as text and as JSON, exit codes and panics.
 
-use crate::common;
 use crate::common::{Sample, code, stderr, stdout};
 
 #[test]
