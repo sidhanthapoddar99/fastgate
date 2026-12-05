@@ -122,6 +122,53 @@ pub fn collect_run(
     collect_inputs(request, prior, until, Some(prepare_tools), memo)
 }
 
+/// Portable verdicts bind the bytes of their actual command and their consulted configs.
+pub fn collect_verdict(
+    request: &Request<'_>,
+    prior: &[InputStamp],
+    until: Instant,
+) -> Result<RunInputs, Unkeyable> {
+    let mut inputs = collect_run(request, prior, until, &[], None)?;
+    let root = request
+        .root
+        .canonicalize()
+        .map_err(|_| refusal("the declared project root could not be resolved"))?;
+    let mut executable_paths = BTreeSet::new();
+    for name in request.tools {
+        let path = resolve(request.cwd, request.search, name, &mut BTreeSet::new())
+            .ok_or_else(|| refusal("the declared command executable was not found"))?;
+        executable_paths.insert((path, InputKind::NativeContent));
+    }
+    let exact = executable_paths.into_iter().chain(
+        request
+            .configs
+            .iter()
+            .cloned()
+            .map(|path| (path, InputKind::NativeContent)),
+    );
+    inputs.include(snapshot(exact, request.root, &root, prior, until)?);
+    let version = Path::new("apps/fastgate/VERSION");
+    if !version_declared(request) {
+        inputs
+            .stamps
+            .retain(|input| input.key() != (version, InputKind::Content));
+    }
+    Ok(inputs)
+}
+
+fn version_declared(request: &Request<'_>) -> bool {
+    const VERSION: &str = "apps/fastgate/VERSION";
+    let units = covered_units(request.compiled, &request.targets);
+    units.into_iter().any(|unit| {
+        request.compiled.model().targets[unit]
+            .reads
+            .iter()
+            .any(|path| path.glob == VERSION)
+            || explicit::owner_rules(request.compiled.model(), unit)
+                .any(|(_, rule)| rule.paths.iter().any(|path| path.glob == VERSION))
+    })
+}
+
 fn collect_inputs(
     request: &Request<'_>,
     prior: &[InputStamp],
@@ -215,7 +262,7 @@ fn snapshot(
     Ok(stamps.into_iter().collect())
 }
 
-fn settings(path: &Path) -> bool {
+pub(crate) fn settings(path: &Path) -> bool {
     path.ends_with(".cargo/config")
         || path.ends_with(".cargo/config.toml")
         || matches!(

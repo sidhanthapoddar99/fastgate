@@ -40,6 +40,14 @@ pub struct Counts {
 
 impl Counts {
     fn of(t: &TargetReport) -> Self {
+        if let Some(reused) = &t.reused {
+            return Self {
+                selected: reused.passed,
+                passed: reused.passed,
+                skipped: t.skipped,
+                ..Self::default()
+            };
+        }
         Self::of_rows(&t.cases, t.skipped)
     }
 
@@ -120,6 +128,12 @@ pub fn outcome(s: &Shown<'_>) -> Outcome {
 }
 
 fn target_line(t: &TargetReport, c: Counts) -> String {
+    if let Some(reused) = &t.reused {
+        return format!(
+            "  passed   {}  {} case(s)  reused from {}\n",
+            t.name, c.selected, reused.origin
+        );
+    }
     let mut extra = Vec::new();
     for (n, what) in [
         (c.failed, "failed"),
@@ -299,6 +313,9 @@ fn target_json(shown: &Shown<'_>, t: &TargetReport) -> Value {
         "log": t.log,
         "cases": counts(report, t),
     });
+    if let Some(reused) = &t.reused {
+        doc["reused"] = json!(reused);
+    }
     if shown.explain_cache
         && let Some(detail) = super::cache::detail(&t.name, shown.runs)
     {

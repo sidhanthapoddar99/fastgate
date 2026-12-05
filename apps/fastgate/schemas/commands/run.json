@@ -479,6 +479,16 @@
           "description": "Where the target kept its native build outputs."
         },
         "build_cache": { "type": "string", "description": "Build cache selection under --why." },
+        "reused": {
+          "type": "object",
+          "description": "The verified pass credited for this whole target.",
+          "required": ["origin", "passed"],
+          "additionalProperties": false,
+          "properties": {
+            "origin": { "type": "string" },
+            "passed": { "type": "integer", "minimum": 1 }
+          }
+        },
         "build_placement_reason": {
           "type": ["string", "null"],
           "description": "Why the outputs used disk or the split build directory."

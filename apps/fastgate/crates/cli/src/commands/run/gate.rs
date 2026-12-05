@@ -96,6 +96,9 @@ pub(in crate::commands) fn gate_tests(
 
 fn test_command(args: &ArgMatches, picked: &Picked) -> Vec<OsString> {
     let mut words = vec![OsString::from("run"), OsString::from("--json")];
+    if args.get_flag("cache") {
+        words.push("--cache".into());
+    }
     words.extend(crate::commands::load_args::given(args));
     if let Some(base) = picked
         .base

@@ -119,6 +119,16 @@ impl Repo {
         Ok(Some(value(ran.stdout, "HEAD's commit")?))
     }
 
+    /// The checked-out commit's project tree. This says nothing about local file bytes.
+    pub fn head_tree(&self) -> fastgate_diag::Result<Option<String>> {
+        let expression = self.prefix.strip_suffix('/').map_or_else(
+            || "HEAD^{tree}".to_owned(),
+            |prefix| format!("HEAD:{prefix}"),
+        );
+        let ran = self.git(&["rev-parse", "--verify", "--quiet", &expression], &[1])?;
+        Ok((ran.code == Some(0)).then(|| line(&ran.stdout)))
+    }
+
     /// The merge base of `reference` and HEAD.
     pub fn merge_base(&self, reference: &str) -> fastgate_diag::Result<String> {
         let commit = self.resolve_commit(reference)?;

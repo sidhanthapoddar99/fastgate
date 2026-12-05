@@ -6,7 +6,7 @@ use std::{
     fs,
     os::unix::fs::PermissionsExt,
     path::Path,
-    process::{Output, Stdio},
+    process::{Command, Output, Stdio},
     time::{Duration, Instant},
 };
 
@@ -36,6 +36,32 @@ impl Fixture {
         fs::write(path, text).unwrap();
     }
 
+    fn git(&self, args: &[&str]) {
+        let out = Command::new("git")
+            .current_dir(self.root())
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+
+    fn commit_inputs(&self) {
+        self.git(&["add", "."]);
+        self.git(&[
+            "-c",
+            "user.name=Fixture",
+            "-c",
+            "user.email=fixture@example.invalid",
+            "commit",
+            "-m",
+            "Record the declared inputs",
+        ]);
+    }
+
     fn tool(&self, version: &str) {
         self.write("reporter", &REPORTER.replace("FIXTURE_VERSION", version));
         fs::set_permissions(
@@ -47,7 +73,7 @@ impl Fixture {
 
     fn run(&self, variant: &str) -> Value {
         let output = self.0.run_env(
-            &["run", "--json", "t"],
+            &["run", "--cache", "--json", "t"],
             &[LIGHT_JOBS, ("FG_VERDICT_FIXTURE", variant)],
         );
         passed(output)
@@ -63,6 +89,23 @@ impl Fixture {
     fn prime(&self) {
         self.run("one");
         assert_eq!(self.count(), 1);
+        self.assert_reused();
+    }
+
+    fn assert_reused(&self) -> Value {
+        // A verification sample runs fresh. There must be a real hit as well.
+        for _ in 0..5 {
+            let before = self.count();
+            let report = self.run("one");
+            if self.count() == before {
+                assert!(
+                    report["targets"][0]["reused"]["origin"].is_string(),
+                    "{report}"
+                );
+                return report;
+            }
+        }
+        panic!("the eligible target never reused its pass");
     }
 
     fn changed(&self, change: impl FnOnce(&Self)) {
@@ -111,8 +154,9 @@ fn an_optional_input_appearing_runs_fresh() {
 fn a_changed_allowlisted_environment_value_runs_fresh() {
     let f = Fixture::new();
     f.prime();
+    let before = f.count();
     f.run("two");
-    assert_eq!(f.count(), 2);
+    assert_eq!(f.count(), before + 1);
 }
 
 #[test]
@@ -136,12 +180,13 @@ fn a_changed_tool_version_runs_fresh() {
 fn changed_database_image_and_migration_inputs_run_fresh() {
     let f = Fixture::new();
     f.prime();
+    let before = f.count();
     f.write("db-image.lock", "postgres@sha256:after");
     f.run("one");
-    assert_eq!(f.count(), 2);
+    assert_eq!(f.count(), before + 1);
     f.write("migrations/001.sql", "select 2;");
     f.run("one");
-    assert_eq!(f.count(), 3);
+    assert_eq!(f.count(), before + 2);
 }
 
 #[test]
@@ -152,7 +197,7 @@ fn a_change_during_the_run_cannot_supply_the_next_pass() {
         f.0.command()
             .env(LIGHT_JOBS.0, LIGHT_JOBS.1)
             .env("FG_VERDICT_FIXTURE", "one")
-            .args(["run", "--json", "t"])
+            .args(["run", "--cache", "--json", "t"])
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .spawn()
@@ -167,6 +212,103 @@ fn a_change_during_the_run_cannot_supply_the_next_pass() {
     passed(child.wait_with_output().unwrap());
     f.run("one");
     assert_eq!(f.count(), 2);
+}
+
+#[test]
+fn a_revert_can_reuse_the_first_pass() {
+    let f = Fixture::new();
+    f.commit_inputs();
+    f.prime();
+    f.write("shared.in", "dependency two");
+    f.run("one");
+    f.git(&["restore", "shared.in"]);
+    f.assert_reused();
+}
+
+#[test]
+fn same_tree_in_a_second_worktree_can_reuse() {
+    let f = Fixture::new();
+    f.commit_inputs();
+    f.prime();
+    let sibling = tempfile::tempdir().unwrap();
+    let tree = sibling.path().join("linked");
+    f.git(&[
+        "worktree",
+        "add",
+        "--detach",
+        tree.to_str().unwrap(),
+        "HEAD",
+    ]);
+    for _ in 0..5 {
+        let report = passed(f.0.run_in(
+            &tree,
+            &["run", "--cache", "--json", "t"],
+            &[LIGHT_JOBS, ("FG_VERDICT_FIXTURE", "one")],
+        ));
+        if report["targets"][0]["reused"]["origin"].is_string() {
+            return;
+        }
+    }
+    panic!("the second worktree never reused the first worktree's pass");
+}
+
+#[test]
+fn cache_is_off_by_default_even_after_a_pass_is_known() {
+    let f = Fixture::new();
+    f.prime();
+    let before = f.count();
+    let report = passed(f.0.run_env(
+        &["run", "--json", "t"],
+        &[LIGHT_JOBS, ("FG_VERDICT_FIXTURE", "one")],
+    ));
+    assert_eq!(f.count(), before + 1);
+    assert!(report["targets"][0].get("reused").is_none(), "{report}");
+}
+
+#[test]
+fn the_gate_test_receipt_credits_a_reused_pass() {
+    let f = Fixture::new();
+    f.commit_inputs();
+    for _ in 0..6 {
+        let out = f.0.run_env(
+            &["gate", "--test-all", "--cache", "--json"],
+            &[LIGHT_JOBS, ("FG_VERDICT_FIXTURE", "one")],
+        );
+        assert_eq!(
+            code(&out),
+            0,
+            "{}\n{}",
+            stdout(&out),
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let document: Value = serde_json::from_slice(&out.stdout).unwrap();
+        let target = &document["rungs"][2]["details"]["targets"][0];
+        assert_eq!(target["name"], "t", "{document}");
+        if target["reused"]["origin"].is_string() {
+            return;
+        }
+    }
+    panic!("the gate never reused a pass for the unchanged test action");
+}
+
+#[test]
+fn this_programs_version_file_is_an_input_only_when_named() {
+    let f = Fixture::new();
+    f.write("apps/fastgate/VERSION", "0.1.0");
+    f.commit_inputs();
+    f.prime();
+    f.write("apps/fastgate/VERSION", "0.1.1");
+    f.assert_reused();
+    f.write(
+        "fastgate.toml",
+        &CONFIG.replace("reads = [", "reads = [\"apps/fastgate/VERSION\", "),
+    );
+    f.run("one");
+    f.assert_reused();
+    f.write("apps/fastgate/VERSION", "0.1.2");
+    let before = f.count();
+    f.run("one");
+    assert_eq!(f.count(), before + 1);
 }
 
 const CONFIG: &str = r#"
@@ -198,13 +340,14 @@ if [ "${1:-}" = --version ]; then
     echo FIXTURE_VERSION
     exit 0
 fi
-printf '%s\n' "$VARIANT" >> .git/executions
+git_dir=$(git rev-parse --absolute-git-dir)
+printf '%s\n' "$VARIANT" >> "$git_dir/executions"
 cat fixture.in shared.in db-image.lock migrations/001.sql package-lock.json >/dev/null
 if [ -f optional.in ]; then cat optional.in >/dev/null; fi
 if [ -f node_modules/.package-lock.json ]; then cat node_modules/.package-lock.json >/dev/null; fi
-if [ -f .git/hold ]; then
-    touch .git/ready
-    until [ -f .git/release ]; do sleep 0.02; done
+if [ -f "$git_dir/hold" ]; then
+    touch "$git_dir/ready"
+    until [ -f "$git_dir/release" ]; do sleep 0.02; done
 fi
 printf '%s\n' '<testsuite name="fixture"><testcase name="fixture" time="0"><properties><property name="fastgate.retries" value="0"/></properties></testcase></testsuite>' > "$FASTGATE_JUNIT"
 "#;

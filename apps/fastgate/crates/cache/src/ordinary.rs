@@ -23,10 +23,12 @@ mod lookup;
 mod native;
 mod recipe;
 mod stat_memo;
+mod verdict;
 
 pub use lookup::{BoundLookup, Lookup};
 use lookup::{Refusal, enabled_generation};
 pub use native::{NativeEvidence, NativePass, ResetToken};
+pub use verdict::VerdictKey;
 
 #[cfg(not(target_os = "linux"))]
 fn engine_digest(_: &Home) -> io::Result<[u8; 32]> {

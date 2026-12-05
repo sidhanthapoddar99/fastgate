@@ -33,6 +33,7 @@ pub(crate) mod per_file;
 pub(super) use gate::{gate_request, gate_tests};
 pub(crate) mod ordinary_cache;
 pub(crate) mod session_environment;
+mod verdict_cache;
 use fastgate_run::session::{self, Report, Request};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -160,6 +161,8 @@ fn command() -> Command {
         )
         .args(mode_args())
         .args(case_args())
+        .arg(Arg::new("cache").long("cache").action(ArgAction::SetTrue)
+            .help("Reuse verified passes for whole declared-input targets"))
         .arg(Arg::new("why").long("why").action(ArgAction::SetTrue)
             .help("Show Go build-cache details"))
         .arg(
@@ -536,6 +539,7 @@ fn execute(ctx: &Ctx, m: &ArgMatches, (guard, loaded): &Prepared) -> Result<Outc
                 job: target_job,
                 fail_fast,
                 commit: commit.as_deref(),
+                verdict_args: m.get_flag("cache").then_some(m),
             };
             let mut progress = Progress::new(ctx, &run_id, &rerun);
             let (report, timing) = targets(
@@ -728,6 +732,7 @@ struct Started<'a> {
     job: Option<&'a crate::frame::TargetJob>,
     fail_fast: bool,
     commit: Option<&'a str>,
+    verdict_args: Option<&'a ArgMatches>,
 }
 
 /// Runs the picked targets and keeps the run in the store. The slow-first order only saves time,
@@ -810,10 +815,20 @@ fn targets(
         #[cfg(not(target_os = "linux"))]
         close_on_failure: None,
     };
+    let mut verdicts = run
+        .verdict_args
+        .and_then(|args| verdict_cache::Run::new(run, args));
+    let observer = verdicts
+        .as_mut()
+        .map(|store| store as &mut dyn session::VerdictCache);
     #[cfg(target_os = "linux")]
-    let report = session::run(&req, &mut |e| progress.borrow_mut().event(e))?;
+    let report =
+        session::run_with_verdict_cache(&req, &mut |e| progress.borrow_mut().event(e), observer)?;
     #[cfg(not(target_os = "linux"))]
-    let report = session::run(&req, &mut |e| progress.event(e))?;
+    let report = session::run_with_verdict_cache(&req, &mut |e| progress.event(e), observer)?;
+    if let Some(verdicts) = verdicts {
+        verdicts.finish(&report);
+    }
     #[cfg(target_os = "linux")]
     if report.exit() == 0
         && report

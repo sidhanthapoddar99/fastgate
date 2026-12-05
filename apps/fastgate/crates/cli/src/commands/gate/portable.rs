@@ -171,6 +171,7 @@ impl Work<'_, '_> {
         run_selected_tests(&picked, || {
             let (outcome, pending) = run::gate_tests(
                 self.ctx,
+                self.args,
                 &inputs.loaded,
                 &picked,
                 self.home,

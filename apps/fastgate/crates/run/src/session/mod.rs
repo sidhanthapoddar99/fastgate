@@ -75,6 +75,7 @@ pub struct TargetReport {
     pub name: String,
     pub status: TargetStatus,
     pub cases: Vec<Judged>,
+    pub reused: Option<ReusedPass>,
     /// Cases the runner reported as skipped.
     pub skipped: usize,
     pub diagnostics: Vec<Diagnostic>,
@@ -94,6 +95,20 @@ pub struct TargetReport {
     pub busy: Option<crate::process::busy::Busy>,
     pub log: PathBuf,
     pub parts: Vec<PartReport>,
+}
+
+#[derive(serde::Serialize)]
+pub struct ReusedPass {
+    pub origin: String,
+    pub passed: usize,
+}
+
+pub trait VerdictCache {
+    fn lookup(
+        &mut self,
+        target: &str,
+        environment: &BTreeMap<String, String>,
+    ) -> Option<(ReusedPass, usize)>;
 }
 
 impl TargetReport {
@@ -176,6 +191,14 @@ pub fn run(
     req: &Request<'_>,
     progress: &mut dyn FnMut(Event<'_>),
 ) -> fastgate_diag::Result<Report> {
+    run_with_verdict_cache(req, progress, None)
+}
+
+pub fn run_with_verdict_cache(
+    req: &Request<'_>,
+    progress: &mut dyn FnMut(Event<'_>),
+    cache: Option<&mut dyn VerdictCache>,
+) -> fastgate_diag::Result<Report> {
     verify_assignment(req)?;
     graph::verify_serial_recipe(
         &req.config.graph,
@@ -221,6 +244,7 @@ pub fn run(
         &watch,
         &mut done,
         progress,
+        cache,
     );
     #[cfg(target_os = "linux")]
     owned::hold_if_stopping();
@@ -546,6 +570,7 @@ fn each_target(
     watch: &LoadWatch,
     done: &mut steps::Done,
     progress: &mut dyn FnMut(Event<'_>),
+    mut cache: Option<&mut dyn VerdictCache>,
 ) -> (Vec<TargetReport>, Option<Stopped>) {
     let mut targets = Vec::new();
     let mut phase = Phase::Running;
@@ -571,7 +596,10 @@ fn each_target(
                     let names = req.part.map_or(names.as_slice(), std::slice::from_ref);
                     parts::run(req, &t, names, watch, done, progress, &mut phase)
                 }
-                _ => target::run(req, &t, watch, progress, &mut phase).report,
+                _ => match cache.as_deref_mut().and_then(|cache| reuse(req, &t, cache)) {
+                    Some(report) => report,
+                    None => target::run(req, &t, watch, progress, &mut phase).report,
+                },
             },
         });
         if let Some(ended) = targets.last() {
@@ -589,6 +617,49 @@ fn each_target(
         unreachable!("the run must finish")
     };
     (targets, stopped)
+}
+
+fn reuse(
+    req: &Request<'_>,
+    t: &target::In<'_>,
+    cache: &mut dyn VerdictCache,
+) -> Option<TargetReport> {
+    use fastgate_workspace::config::RunKind;
+    if req.filter.is_some()
+        || req.part.is_some()
+        || req.rust_scopes.contains_key(t.name)
+        || !t.run.needs.is_empty()
+        || !matches!(t.run.kind, RunKind::Command { junit: true, .. })
+    {
+        return None;
+    }
+    let (reused, skipped) = cache.lookup(t.name, &t.ordinary_environment(req))?;
+    let log = format!("{}.log", t.name);
+    req.dir
+        .replace(
+            &log,
+            format!("Reused pass from run {}\n", reused.origin).as_bytes(),
+        )
+        .ok()?;
+    Some(TargetReport {
+        name: t.name.into(),
+        status: TargetStatus::Passed,
+        cases: Vec::new(),
+        reused: Some(reused),
+        skipped,
+        diagnostics: Vec::new(),
+        filter_missed: false,
+        tool: None,
+        filterable: false,
+        wall: Duration::ZERO,
+        peak_bytes: None,
+        build_placement: crate::builds::Placement::Disk("reused verdict".into()),
+        writes: Err("reused verdict"),
+        peak_scope: "none",
+        busy: None,
+        log: req.dir.path().join(log),
+        parts: Vec::new(),
+    })
 }
 
 /// With a filter over several targets, the case may live in only some of them: a target the
@@ -623,6 +694,7 @@ fn faulted(name: &str, log: PathBuf, d: Diagnostic) -> TargetReport {
         name: name.to_owned(),
         status: v.status,
         cases: v.cases,
+        reused: None,
         skipped: v.skipped,
         diagnostics: v.diagnostics,
         filter_missed: v.filter_missed,

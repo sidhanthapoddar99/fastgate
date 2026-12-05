@@ -90,6 +90,7 @@ fn command() -> Command {
                 .help("Check changes since the merge base of REF and HEAD"),
         )
         .arg(toggle("all", "Check every default and affected target"))
+        .arg(toggle("cache", "Reuse verified passes for whole declared-input test targets"))
         .arg(
             Arg::new("git")
                 .long("git")

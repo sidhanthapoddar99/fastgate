@@ -272,6 +272,7 @@ fn report(
     let redactor = super::run_redactor(req.config, req.filter);
     let verdict = mask::shown(verdict, &|text| redactor.apply(text), &key);
     TargetReport {
+        reused: None,
         name: target.name.to_owned(),
         status: verdict.status,
         cases: verdict.cases,

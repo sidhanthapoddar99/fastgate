@@ -162,6 +162,7 @@ fn target(picked: &Picked) -> &str {
 
 pub(in crate::commands) fn gate_tests(
     ctx: &Ctx<'_>,
+    args: &clap::ArgMatches,
     loaded: &Loaded,
     picked: &Picked,
     home: &Home,
@@ -187,6 +188,7 @@ pub(in crate::commands) fn gate_tests(
         job: None,
         fail_fast: loaded.config.fail_fast,
         commit: commit.as_deref(),
+        verdict_args: args.get_flag("cache").then_some(args),
     };
     let rerun = "fastgate gate";
     let mut progress = Progress::new(ctx, run_id, rerun);

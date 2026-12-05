@@ -232,6 +232,7 @@ fn report(parent: &target::In<'_>, records: Vec<Part>) -> TargetReport {
         .iter()
         .any(|record| matches!(record, Part::Observed(leaf, _) if !leaf.filter_missed));
     let mut combined = TargetReport {
+        reused: None,
         name: target.to_owned(),
         status: TargetStatus::NoTests,
         cases: Vec::new(),

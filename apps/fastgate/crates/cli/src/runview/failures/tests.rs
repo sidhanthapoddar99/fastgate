@@ -123,6 +123,7 @@ fn failed_target(case: &str) -> TargetReport {
         why: Some(Why::Failed),
     };
     TargetReport {
+        reused: None,
         name: "all".into(),
         status: fastgate_run::verdict::TargetStatus::Failed,
         cases: vec![c],

@@ -113,6 +113,19 @@ impl Row {
         };
         if matches!(status, Status::Passed | Status::NoWork) {
             text.clear();
+            for target in details["targets"].as_array().into_iter().flatten() {
+                if let (Some(name), Some(origin)) =
+                    (target["name"].as_str(), target["reused"]["origin"].as_str())
+                {
+                    use std::fmt::Write as _;
+                    let _ = writeln!(
+                        text,
+                        "  {} reused from {}",
+                        verdict::single_line(name),
+                        verdict::single_line(origin)
+                    );
+                }
+            }
         }
         if name == "run" && status == Status::Failed {
             test_failure(&details, &mut text);

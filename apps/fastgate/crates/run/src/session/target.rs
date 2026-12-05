@@ -218,6 +218,7 @@ pub(super) fn run(
         name: t.name.to_owned(),
         status: verdict.status,
         cases: verdict.cases,
+        reused: None,
         skipped: verdict.skipped,
         diagnostics: verdict.diagnostics,
         filter_missed: verdict.filter_missed,
