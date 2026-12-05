@@ -276,4 +276,4 @@ The Rust workspace builds one command-line program. It keeps its state locally i
 
 ## License
 
-Licensed under either of [Apache License, Version 2.0](LICENSE-APACHE) or [MIT license](LICENSE-MIT), at your option.
+Licensed under the [MIT license](LICENSE).

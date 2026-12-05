@@ -1,6 +1,6 @@
 # fastgate — agent brief
 
-fastgate is one Rust command-line program that selects, builds, tests, lints and caches for every major language, for coding agents working across many worktrees and projects. Its first user is NeuraSutra Studio. The repo holds one app, the program at `apps/fastgate/`. It is open source under MIT OR Apache-2.0 and ships as prebuilt binaries on GitHub Releases.
+fastgate is one Rust command-line program that selects, builds, tests, lints and caches for every major language, for coding agents working across many worktrees and projects. Its first user is NeuraSutra Studio. The repo holds one app, the program at `apps/fastgate/`. It is open source under the MIT licence and ships as prebuilt binaries on GitHub Releases.
 
 This brief is a contract: audits compare the repo against the tables below, not against a general standard. Keep it matching reality. Update it in the same change that re-decides a choice, because a brief that lags the code is read as drift at the next audit.
 
@@ -49,7 +49,7 @@ These bind every agent on every change.
 | Package stage | published program: prebuilt binaries on GitHub Releases; `publish = false` for crates.io |
 | CI and releases | none yet; the `project-release` skill adds them |
 | Versioned parts | `fastgate` from `apps/fastgate/VERSION`. The CLI and libraries keep Cargo version `0.0.0`. Release builds embed the product version. Dev and test binaries look it up at runtime. A version raise keeps their bytes. |
-| Licence | MIT OR Apache-2.0: `LICENSE-MIT` and `LICENSE-APACHE` at the root, `license` in the workspace |
+| Licence | MIT: `LICENSE` at the root, `license` in the workspace |
 | Docs home | `docs/` in this repo, an agent-ks tracker, not committed yet |
 | Sibling repos | none; NeuraSutra Studio is a user, not a dependency |
 | Test runner | `ctl test` runs `cargo test --workspace --locked --no-fail-fast` under the template memory lid, including doctests. |
