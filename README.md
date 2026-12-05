@@ -123,6 +123,14 @@ The repository's `ctl` scripts run on Linux or WSL and use Bash, `/proc`, util-l
 
 ## Documentation
 
+`fastgate drift` checks tracked changes against `HEAD` by default. Use
+`--base main` to compare with a merge base. It flags added test exclusions
+and relaxed integer bounds with matching units. It also flags folders
+touched by five or more fix or revert commits in the last 24 hours when
+those commits did not reduce the net text line count. Use `--json` for
+structured diagnostics. `[beta.intelligence]` is a separate opt-in
+extension setting for future read-only analyzers.
+
 `fastgate help` describes the commands. `fastgate schema` lists the available JSON schemas. The maintainer's local `docs/` tracker holds the plans and reviews.
 
 ### Command CPU width

@@ -3,7 +3,7 @@
 
 use crate::common::every_key_position;
 use fastgate_diag::Diagnostic;
-use fastgate_workspace::config::{Find, LoadOptions, Loaded, RunKind};
+use fastgate_workspace::config::{Find, LoadOptions, Loaded, RunKind, show};
 use fastgate_workspace::select::{GroupEdges, Name, RuleAction, RuleOrigin, SelectionKind, Tier};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -77,6 +77,37 @@ fn sample() -> fastgate_workspace::config::Config {
     load(Find::Upward(fixture("every-key")))
         .expect("loads")
         .config
+}
+
+#[test]
+fn intelligence_config_is_opt_in_and_reported_in_effective_config() {
+    let legacy = project(&[("fastgate.toml", TARGET_ONLY)]);
+    let loaded = load(Find::Upward(legacy.path().into())).unwrap();
+    assert!(!loaded.project.beta.intelligence.enabled);
+    let loaded = load(Find::Upward(fixture("every-key"))).unwrap();
+    assert!(loaded.project.beta.intelligence.enabled);
+    assert!(show::effective(&loaded).iter().any(|row| {
+        row.key == "beta.intelligence.enabled" && row.value.as_bool() == Some(true)
+    }));
+}
+
+#[test]
+fn intelligence_config_validates_each_layer() {
+    let local = "[beta.intelligence]\nenabled = true\n";
+    for (key, value) in [("enabled", "'yes'"), ("unknown", "true")] {
+        let main = format!("{TARGET_ONLY}\n[beta.intelligence]\n{key} = {value}\n");
+        let faults = places(&errors(&[
+            ("fastgate.toml", &main),
+            ("fastgate.local.toml", local),
+        ]));
+        let expected = format!("beta.intelligence.{key}");
+        assert!(
+            faults.iter().any(|(_, file, _, found)| {
+                file.ends_with("fastgate.toml") && found == &expected
+            }),
+            "{faults:?}"
+        );
+    }
 }
 
 #[test]

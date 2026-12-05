@@ -3,6 +3,7 @@
 //! their doc comments and defaults.
 
 use crate::config::de::Sourced;
+use crate::config::keys::beta::BetaSection;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -31,6 +32,9 @@ pub struct ProjectFile {
     /// Where each run writes its log, `run.log`, and its report, `report.json`.
     #[serde(default)]
     pub log: LogSection,
+    /// Optional checks for this project.
+    #[serde(default)]
+    pub beta: BetaSection,
     /// Named filesystem trees that can be read by targets outside Git's change list.
     #[serde(default)]
     #[schemars(extend("propertyNames" = {"pattern": NAME_PATTERN}))]
@@ -76,6 +80,7 @@ pub const PROJECT_KEYS: &[&str] = &[
     "selection",
     "cache",
     "log",
+    "beta",
     "external",
     "share",
     "rule",

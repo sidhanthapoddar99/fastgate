@@ -583,6 +583,7 @@ dependencies = [
  "fastgate-cache",
  "fastgate-db",
  "fastgate-diag",
+ "fastgate-drift",
  "fastgate-exec",
  "fastgate-lint",
  "fastgate-queue",
@@ -646,6 +647,14 @@ dependencies = [
  "serde",
  "serde_json",
  "winapi-util",
+]
+
+[[package]]
+name = "fastgate-drift"
+version = "0.0.0"
+dependencies = [
+ "fastgate-diag",
+ "fastgate-workspace",
 ]
 
 [[package]]

@@ -26,6 +26,7 @@ pub fn read_project(root: &Node, sink: &Sink) -> ProjectFile {
         selection: section(top, "selection", sink),
         cache: section(top, "cache", sink),
         log: section(top, "log", sink),
+        beta: section(top, "beta", sink),
         external: each_in_table(top, "external", sink),
         share: section(top, "share", sink),
         rule: each_in_array(top, "rule", sink),

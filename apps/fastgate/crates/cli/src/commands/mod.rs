@@ -15,6 +15,7 @@ pub mod check;
 pub mod config;
 pub mod db;
 pub mod doctor;
+pub mod drift;
 pub mod explain;
 pub mod gate;
 pub mod help;
@@ -52,6 +53,7 @@ pub const ALL: &[&Spec] = &[
     &explain::SPEC,
     &schema::SPEC,
     &check::SPEC,
+    &drift::SPEC,
     &lint::SPEC,
     &typecheck::SPEC,
     &init::SPEC,

@@ -168,6 +168,22 @@ command again.",
     next: Some("fastgate --version"),
 };
 
+pub const WEAKENED_TEST: Code = Code {
+    id: "FG1017",
+    exit: ExitClass::Failed,
+    title: "the diff weakens a check",
+    explain: "The diff adds a test exclusion or relaxes a numeric bound. Inspect the reported line and restore the check or its bound.",
+    next: Some("git diff HEAD"),
+};
+
+pub const PATCH_CHURN: Code = Code {
+    id: "FG1018",
+    exit: ExitClass::Failed,
+    title: "repeated fixes without a line-count reduction",
+    explain: "Five or more fix or revert commits touched this folder in 24 hours and their tracked text lines did not decrease.",
+    next: Some("git log --since=yesterday --stat"),
+};
+
 pub const ALL: &[&Code] = &[
     &USAGE,
     &UNKNOWN_COMMAND,
@@ -183,6 +199,8 @@ pub const ALL: &[&Code] = &[
     &BUILDS_SWEEP,
     &NO_TERMINAL,
     &TERMINAL,
+    &WEAKENED_TEST,
+    &PATCH_CHURN,
     &PANIC,
     &INTERNAL,
 ];

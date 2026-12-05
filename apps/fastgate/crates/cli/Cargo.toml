@@ -25,6 +25,7 @@ fastgate-cache.workspace = true
 fastgate-workspace.workspace = true
 fastgate-db.workspace = true
 fastgate-diag.workspace = true
+fastgate-drift.workspace = true
 fastgate-store.workspace = true
 fastgate-lint.workspace = true
 fastgate-exec.workspace = true

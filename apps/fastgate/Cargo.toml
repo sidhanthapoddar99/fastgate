@@ -4,6 +4,7 @@ members = [
   "crates/cli",
   "crates/cache",
   "crates/diag",
+  "crates/drift",
   "crates/workspace",
   "crates/store",
   "crates/exec",
@@ -38,6 +39,7 @@ dirs-sys = "=0.5.0"
 fastgate-cache = { path = "crates/cache" }
 fastgate-db = { path = "crates/db" }
 fastgate-diag = { path = "crates/diag" }
+fastgate-drift = { path = "crates/drift" }
 fastgate-exec = { path = "crates/exec" }
 fastgate-store = { path = "crates/store", default-features = false }
 fastgate-workspace = { path = "crates/workspace" }

@@ -13,6 +13,9 @@ fail_fast = false
 [selection]
 ignore-untracked = ["Binary/**", "ISSetupFile/**"]
 
+[beta.intelligence]
+enabled = true
+
 [[rule]]
 paths = ["apps/packages/agent-protocol/README.md"]
 owner = "agent-protocol"

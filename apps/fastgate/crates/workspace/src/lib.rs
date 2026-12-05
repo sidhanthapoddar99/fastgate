@@ -3,5 +3,6 @@
 pub mod check;
 pub mod config;
 pub mod git;
+pub mod health;
 pub mod init;
 pub mod select;

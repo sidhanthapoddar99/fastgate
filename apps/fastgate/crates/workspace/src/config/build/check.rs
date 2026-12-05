@@ -7,6 +7,7 @@ use super::amount::{self, Unit};
 use super::duration;
 use super::values::{command_fault, file_command_fault, file_matcher, owns_fault};
 use crate::config::de::{Sink, Sourced, check_fields, read, unknown_key};
+use crate::config::keys::beta::BetaSection;
 use crate::config::keys::global::{Builds, CacheRetention, GLOBAL_KEYS, Reserve};
 use crate::config::keys::project::{
     CacheSection, Defaults, ExternalDef, GroupDef, PROJECT_KEYS, ProjectSection, RuleDef,
@@ -38,6 +39,7 @@ pub fn project_layer(tree: &Node) -> Vec<Diagnostic> {
                 session_environment(node, &mut faults);
             }
             "log" => check_fields::<crate::config::keys::project::LogSection>(node, name, &sink),
+            "beta" => check_fields::<BetaSection>(node, name, &sink),
             "external" => each_entry::<ExternalDef>(node, name, &sink),
             "share" => {
                 check_fields::<ShareSection>(node, name, &sink);
