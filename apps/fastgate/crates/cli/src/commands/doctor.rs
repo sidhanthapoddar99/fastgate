@@ -67,7 +67,7 @@ fn command() -> Command {
         .arg(
             Arg::new("ram-checkouts")
                 .long("ram-checkouts")
-                .value_parser(clap::value_parser!(u32).range(1..=64))
+                .value_parser(clap::value_parser!(u32).range(1..))
                 .help("How many cached checkouts to propose room for [default: 1]"),
         )
 }

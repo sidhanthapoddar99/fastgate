@@ -12,20 +12,28 @@ use std::path::{Path, PathBuf};
 /// Every worktree of the repositories that hold `roots`, each repository listed once. A root git
 /// cannot read stands for itself.
 pub fn worktrees(roots: BTreeSet<PathBuf>) -> BTreeSet<PathBuf> {
-    let mut visited = BTreeSet::new();
+    discover(roots.iter()).0
+}
+
+/// Associate each discovered checkout with the first observed root of its repository.
+fn discover<'a>(
+    roots: impl Iterator<Item = &'a PathBuf>,
+) -> (BTreeSet<PathBuf>, BTreeMap<PathBuf, &'a PathBuf>) {
+    let mut groups = BTreeMap::new();
     let mut result = BTreeSet::new();
     for root in roots {
         if let Ok(repo) = fastgate_workspace::git::Repo::open(&root)
             && let Ok(common) = repo.common_dir()
         {
-            if visited.insert(common) {
-                result.extend(repo.worktrees().unwrap_or_else(|_| vec![root]));
+            if let std::collections::btree_map::Entry::Vacant(entry) = groups.entry(common) {
+                entry.insert(root);
+                result.extend(repo.worktrees().unwrap_or_else(|_| vec![root.clone()]));
             }
         } else {
-            result.insert(root);
+            result.insert(root.clone());
         }
     }
-    result
+    (result, groups)
 }
 
 /// The build folders a checkout holds: `target` at its root and under each app.
@@ -86,7 +94,8 @@ pub fn measure(roots: &BTreeMap<PathBuf, String>, now_ms: u64) -> Builds {
         unknown: Vec::new(),
         measured_at_ms: now_ms,
     };
-    for worktree in worktrees(roots.keys().cloned().collect()) {
+    let (worktrees, groups) = discover(roots.keys());
+    for worktree in worktrees {
         if !worktree.symlink_metadata().is_ok_and(|m| m.is_dir()) {
             continue;
         }
@@ -103,8 +112,13 @@ pub fn measure(roots: &BTreeMap<PathBuf, String>, now_ms: u64) -> Builds {
             }
         }
         builds.bytes = builds.bytes.saturating_add(bytes.unwrap_or(0));
+        let project = roots.get(&worktree).or_else(|| {
+            let repo = fastgate_workspace::git::Repo::open(&worktree).ok()?;
+            let observed = groups.get(&repo.common_dir().ok()?)?;
+            roots.get(*observed)
+        });
         builds.worktrees.push(WorktreeBuild {
-            project: project_of(roots, &worktree),
+            project: project.cloned(),
             worktree,
             bytes,
         });
@@ -115,23 +129,6 @@ pub fn measure(roots: &BTreeMap<PathBuf, String>, now_ms: u64) -> Builds {
             .then_with(|| a.worktree.cmp(&b.worktree))
     });
     builds
-}
-
-/// The project of the worktree itself, or else of a worktree of the same repository.
-fn project_of(roots: &BTreeMap<PathBuf, String>, worktree: &Path) -> Option<String> {
-    if let Some(project) = roots.get(worktree) {
-        return Some(project.clone());
-    }
-    let common = |path: &Path| {
-        fastgate_workspace::git::Repo::open(path)
-            .ok()
-            .and_then(|r| r.common_dir().ok())
-    };
-    let mine = common(worktree)?;
-    roots
-        .iter()
-        .find(|(root, _)| common(root).as_ref() == Some(&mine))
-        .map(|(_, project)| project.clone())
 }
 
 #[cfg(all(test, unix))]

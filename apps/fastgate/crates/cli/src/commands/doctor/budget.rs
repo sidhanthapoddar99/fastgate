@@ -221,15 +221,16 @@ fn propose(
     inventory: &Inventory,
     room: u64,
 ) -> Option<(u32, u64)> {
-    let fits = |count| {
-        let held = retained.checked_mul(u64::from(count))?;
-        let desired = held.checked_add(grant)?;
-        // Current resident tmpfs pages already reduced MemAvailable. Only new bytes need room.
-        let new = held.saturating_sub(reused).checked_add(grant)?;
-        let bytes = desired.div_ceil(GIB).checked_mul(GIB)?;
-        (new <= inventory.tmpfs_free_bytes.min(room)).then_some((count, bytes))
-    };
-    (1..=requested).rev().find_map(fits)
+    // Current resident tmpfs pages already reduced MemAvailable. Only new bytes need room.
+    let new_room = inventory.tmpfs_free_bytes.min(room).checked_sub(grant)?;
+    let max_rounded = u64::MAX - u64::MAX % GIB;
+    let held_room = new_room
+        .saturating_add(reused)
+        .min(max_rounded.checked_sub(grant)?);
+    let limit = held_room.checked_div(retained).unwrap_or(u64::MAX);
+    let count = u32::try_from(u64::from(requested).min(limit)).ok()?;
+    let desired = retained * u64::from(count) + grant;
+    (count > 0).then_some((count, desired.div_ceil(GIB) * GIB))
 }
 
 #[cfg(all(test, target_os = "linux"))]
@@ -249,5 +250,10 @@ mod tests {
         );
         view.tmpfs_free_bytes = 4 * GIB;
         assert_eq!(propose(2, 2 * GIB, 4 * GIB, GIB, &view, 16 * GIB), None);
+        view.tmpfs_free_bytes = 100 * GIB;
+        assert_eq!(
+            propose(u32::MAX, GIB, GIB, 0, &view, 101 * GIB),
+            Some((99, 100 * GIB))
+        );
     }
 }

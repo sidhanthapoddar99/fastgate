@@ -19,6 +19,8 @@ pub(super) struct Report {
     filesystems: Vec<Space>,
     holders: Vec<Holder>,
     unknown: Vec<String>,
+    #[serde(skip)]
+    devices: BTreeSet<u64>,
 }
 
 #[derive(Debug, Serialize)]
@@ -89,12 +91,7 @@ impl Report {
 
     fn probe(&mut self, path: &Path, floor: Amount) {
         match Space::read(path, floor) {
-            Ok(Some(space))
-                if !self
-                    .filesystems
-                    .iter()
-                    .any(|known| known.filesystem_device == space.filesystem_device) =>
-            {
+            Ok(Some(space)) if self.devices.insert(space.filesystem_device) => {
                 self.filesystems.push(space);
             }
             Ok(Some(_)) => {}
