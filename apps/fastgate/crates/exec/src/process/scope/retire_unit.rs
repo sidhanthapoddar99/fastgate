@@ -24,7 +24,7 @@ pub enum RetirementStage {
     Kill,
     /// The manager refused Stop, or the request never left this process.
     Stop,
-    /// A pending child-slice start prevents the Stop transaction from being queued.
+    /// A pending child unit start prevents the Stop transaction from being queued.
     StopChildStarting,
     /// The request may have reached the manager, which may have queued the Stop job. Every failure
     /// that is not a known refusal is this one.
@@ -43,7 +43,7 @@ impl fmt::Display for RetirementStage {
             Self::Pin => "ownership pin",
             Self::Kill => "manager Kill",
             Self::Stop => "manager Stop",
-            Self::StopChildStarting => "manager Stop while a child slice is starting",
+            Self::StopChildStarting => "manager Stop while a child unit is starting",
             Self::StopUnconfirmed => "manager Stop without a confirmed reply",
             Self::PopulationRead => "cgroup population read",
             Self::UnlinkRead => "pinned cgroup unlink read",
@@ -350,9 +350,15 @@ fn child_start_conflict(message: &str) -> bool {
     let Some(parent) = unit.strip_suffix(".slice") else {
         return false;
     };
-    unit_name(unit)
-        && unit_name(child)
-        && child.ends_with(".slice")
+    if !unit_name(unit) || !unit_name(child) {
+        return false;
+    }
+    // Scope unit names are independent of the slice name. The manager's explicit
+    // start/stop conflict names the scope pulled into this exact transaction.
+    if let Some(name) = child.strip_suffix(".scope") {
+        return !name.is_empty();
+    }
+    child.ends_with(".slice")
         && child
             .strip_prefix(parent)
             .is_some_and(|tail| tail.starts_with('-'))

@@ -164,15 +164,20 @@ fn a_lost_reply_to_a_retry_can_still_have_queued_stop() {
 }
 
 #[test]
-fn only_a_confirmed_child_slice_start_conflict_is_retryable() {
+fn only_a_confirmed_child_unit_start_conflict_is_retryable() {
     assert_eq!(
         stop_stage(failed(1, START_CONFLICT)),
+        RetirementStage::StopChildStarting
+    );
+    let scope_conflict = START_CONFLICT.replace("app-parent-child.slice", "wcn8g53dtedt.scope");
+    assert_eq!(
+        stop_stage(failed(1, &scope_conflict)),
         RetirementStage::StopChildStarting
     );
     for message in [
         START_CONFLICT.replace("app-parent-child.slice", "app-peer.slice"),
         START_CONFLICT.replace("app-parent-child.slice", "app-parent.slice"),
-        START_CONFLICT.replace("app-parent-child.slice", "app-parent-child.scope"),
+        START_CONFLICT.replace("app-parent-child.slice", "not a unit.scope"),
         START_CONFLICT.replace("app-parent.slice/stop", "app-parent.scope/stop"),
         START_CONFLICT.replace("app-parent-child.slice", "app-parentx-child.slice"),
         START_CONFLICT.replace("'start' job queued", "'restart' job queued"),
