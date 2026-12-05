@@ -29,7 +29,7 @@ mod verdict_notes;
 pub use lookup::{BoundLookup, Lookup};
 use lookup::{Refusal, enabled_generation};
 pub use native::{NativeEvidence, NativePass, ResetToken};
-pub use verdict::{VerdictKey, VerdictPass};
+pub use verdict::{VerdictKey, VerdictPass, VerdictScope};
 pub use verdict_notes::{VerdictNote, VerdictState};
 
 #[cfg(not(target_os = "linux"))]

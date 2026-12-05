@@ -30,6 +30,13 @@ pub struct VerdictPass {
     pub cases: String,
 }
 
+#[derive(Clone, Copy)]
+pub struct VerdictScope<'a> {
+    pub root: &'a Path,
+    pub common_git_dir: &'a Path,
+    pub project_prefix: &'a str,
+}
+
 impl Results {
     pub fn open_verdict(home: &Home, project: &ProjectId) -> Result<Self, Unkeyable> {
         // Only this protocol uses this engine ID. Changing what a pass proves
@@ -155,15 +162,28 @@ impl Results {
 
     pub fn verdict_key(
         &self,
-        root: &Path,
+        scope: VerdictScope<'_>,
         target: &str,
         action: &[OsString],
         environment: &[(OsString, OsString)],
         configs: &[std::path::PathBuf],
         inputs: &[InputStamp],
     ) -> VerdictKey {
+        let root = scope.root;
         let hash = |h: Sha256| hex(&self.keys.for_result(&h.finalize().into()));
         let mut parts: BTreeMap<String, String> = BTreeMap::new();
+        let mut repository = Sha256::new();
+        feed(
+            &mut repository,
+            b"Git directory",
+            scope.common_git_dir.as_os_str().as_encoded_bytes(),
+        );
+        feed(
+            &mut repository,
+            b"project prefix",
+            scope.project_prefix.as_bytes(),
+        );
+        parts.insert("repository scope".into(), hash(repository));
         let mut arguments = Sha256::new();
         for word in action {
             recipe::value(&mut arguments, b"argument", word, root);

@@ -9,11 +9,15 @@ use fastgate_cache::{
     declared::{self, RunInputs},
     input::InputStamp,
     ordinary::{
-        Attempt, Lookup, Results, SampleRate, VerdictKey, VerdictNote, VerdictPass, VerdictState,
+        Attempt, Lookup, Results, SampleRate, VerdictKey, VerdictNote, VerdictPass, VerdictScope,
+        VerdictState,
     },
 };
 use fastgate_run::session::{Report, ReusedPass, TargetReport, VerdictCache};
-use fastgate_workspace::config::{Loaded, RunKind};
+use fastgate_workspace::{
+    config::{Loaded, RunKind},
+    git::Repo,
+};
 use std::{
     collections::BTreeMap,
     ffi::OsString,
@@ -29,6 +33,8 @@ pub(super) struct Run<'a> {
     configs: Vec<PathBuf>,
     store: Results,
     tree: Option<String>,
+    common_git_dir: PathBuf,
+    project_prefix: String,
     pending: BTreeMap<String, Pending>,
     decisions: BTreeMap<String, (Option<VerdictKey>, VerdictNote)>,
 }
@@ -48,6 +54,7 @@ impl<'a> Run<'a> {
         if !run.loaded.config.external.is_empty() || !run.loaded.project.database.is_empty() {
             return None;
         }
+        let repo = Repo::open(&run.loaded.root).ok()?;
         Some(Self {
             loaded: run.loaded,
             args,
@@ -55,9 +62,9 @@ impl<'a> Run<'a> {
             dir: run.run_dir,
             configs: run.loaded.consulted_files.keys().cloned().collect(),
             store: Results::open_verdict(run.home, run.project).ok()?,
-            tree: fastgate_workspace::git::Repo::open(&run.loaded.root)
-                .ok()
-                .and_then(|repo| repo.head_tree().ok().flatten()),
+            tree: repo.head_tree().ok().flatten(),
+            common_git_dir: repo.common_dir().ok()?,
+            project_prefix: repo.prefix,
             pending: BTreeMap::new(),
             decisions: BTreeMap::new(),
         })
@@ -68,6 +75,12 @@ impl<'a> Run<'a> {
             current.root == self.loaded.root
                 && current.project == self.loaded.project
                 && current.consulted_files == self.loaded.consulted_files
+                && Repo::open(&current.root).is_ok_and(|repo| {
+                    repo.prefix == self.project_prefix
+                        && repo
+                            .common_dir()
+                            .is_ok_and(|dir| dir == self.common_git_dir)
+                })
         })
     }
 
@@ -233,7 +246,11 @@ impl Run<'_> {
         };
         let action = action(self.loaded, run, argv);
         let key = self.store.verdict_key(
-            &self.loaded.root,
+            VerdictScope {
+                root: &self.loaded.root,
+                common_git_dir: &self.common_git_dir,
+                project_prefix: &self.project_prefix,
+            },
             target,
             &action,
             &environment,

@@ -299,6 +299,29 @@ fn same_tree_in_a_second_worktree_can_reuse() {
 }
 
 #[test]
+fn a_second_repository_cannot_use_a_pass_from_the_same_explicit_project_id() {
+    let f = Fixture::new();
+    f.write(
+        "fastgate.toml",
+        &format!("[project]\nid = 'shared-id'\n{CONFIG}"),
+    );
+    f.commit_inputs();
+    f.prime();
+    let other = tempfile::tempdir().unwrap();
+    let clone = other.path().join("clone");
+    f.git(&["clone", "--quiet", ".", clone.to_str().unwrap()]);
+    fs::set_permissions(clone.join("reporter"), fs::Permissions::from_mode(0o700)).unwrap();
+    let report = passed(f.0.run_in(
+        &clone,
+        &["run", "--cache", "--json", "t"],
+        &[LIGHT_JOBS, ("FG_VERDICT_FIXTURE", "one")],
+    ));
+    assert!(report["targets"][0].get("reused").is_none(), "{report}");
+    assert_eq!(report["targets"][0]["cache"]["state"], "fresh", "{report}");
+    assert!(clone.join(".git/executions").is_file());
+}
+
+#[test]
 fn cache_is_off_by_default_even_after_a_pass_is_known() {
     let f = Fixture::new();
     f.prime();

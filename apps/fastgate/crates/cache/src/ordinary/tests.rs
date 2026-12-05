@@ -82,6 +82,12 @@ fn sampled_verdict_agreement_is_bound_to_its_generation_and_target() {
     let fixture = Fixture::new();
     let store = Results::open_verdict(&fixture.home, &fixture.project).unwrap();
     let root = fixture.root.path();
+    let git = root.join(".git");
+    let scope = VerdictScope {
+        root,
+        common_git_dir: &git,
+        project_prefix: "",
+    };
     let input = root.join("one");
     fs::write(&input, "evidence").unwrap();
     let stamp = declared_input(root, input, InputKind::NativeContent).unwrap();
@@ -89,7 +95,7 @@ fn sampled_verdict_agreement_is_bound_to_its_generation_and_target() {
     for (target, action) in [("t", "one"), ("t", "two"), ("other", "one")] {
         let attempt = store.begin(target).unwrap();
         let key = store.verdict_key(
-            root,
+            scope,
             target,
             &[action.into()],
             &[],
@@ -139,6 +145,36 @@ fn sampled_verdict_agreement_is_bound_to_its_generation_and_target() {
     assert!(!store.entry(&selectors[0].selector).exists());
     assert!(!store.entry(&selectors[1].selector).exists());
     assert!(store.entry(&selectors[2].selector).exists());
+}
+
+#[test]
+fn verdict_keys_bind_the_shared_git_directory_and_the_projects_place_in_it() {
+    let fixture = Fixture::new();
+    let store = Results::open_verdict(&fixture.home, &fixture.project).unwrap();
+    let key = |root, common_git_dir, project_prefix| {
+        store
+            .verdict_key(
+                VerdictScope {
+                    root,
+                    common_git_dir,
+                    project_prefix,
+                },
+                "t",
+                &[],
+                &[],
+                &[],
+                &[],
+            )
+            .selector
+    };
+    let root = fixture.root.path();
+    let repo = root.join(".git");
+    let other = root.join("unrelated/.git");
+    let linked = root.join("linked");
+    let original = key(root, &repo, "app/");
+    assert_eq!(original, key(&linked, &repo, "app/"));
+    assert_ne!(original, key(root, &other, "app/"));
+    assert_ne!(original, key(root, &repo, "other/"));
 }
 
 #[test]
