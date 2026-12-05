@@ -84,43 +84,40 @@ fn bare_fastgate_without_a_terminal_prints_the_help_and_the_view_refuses() {
     assert!(stderr.contains("fastgate status --machine"), "{stderr}");
 }
 
-/// The long help documents the shorthand; `-h` stays within one screen.
-#[test]
-fn the_root_help_documents_the_delta_git_shorthand() {
-    let stdout = String::from_utf8(run("--help").stdout).expect("utf-8 output");
-    assert!(
-        stdout
-            .contains("Shorthands:\n  --delta-git <REF>  Same as fastgate gate --delta-git <REF>"),
-        "{stdout}"
-    );
-}
-
+/// The long help documents the worktree shorthand.
 #[test]
 fn the_root_help_documents_the_git_shorthand() {
     let stdout = String::from_utf8(run("--help").stdout).expect("utf-8 output");
     assert!(
-        stdout.contains("  --git <NAME>       Same as fastgate gate --git <NAME>\n"),
+        stdout.contains("  --git <NAME>  Same as fastgate gate --git <NAME>\n"),
         "{stdout}"
     );
 }
 
-/// `--delta-git` is one of the gate's selections, so clap refuses it beside another, in the gate
-/// form and in the root shorthand, before any Git runs.
 #[test]
-fn delta_git_with_another_selection_is_a_usage_error() {
+fn the_retired_delta_git_flag_is_a_usage_error() {
     let s = crate::common::Sample::new();
-    for other in [&["--all"][..], &["--changed"], &["--delta", "HEAD"]] {
-        for form in [
-            &["gate", "--delta-git", "HEAD~1"][..],
-            &["--delta-git", "HEAD~1"],
-        ] {
-            let words: Vec<&str> = form.iter().chain(other).copied().collect();
-            let (doc, out) = s.json(&words);
-            assert_eq!(crate::common::code(&out), 2, "{words:?}: {doc}");
-            assert_eq!(doc["command"], "gate", "{words:?}: {doc}");
-            let cause = doc["diagnostics"][0]["cause"].as_str().unwrap_or_default();
-            assert!(cause.contains("--delta-git"), "{words:?}: {doc}");
-        }
+    for words in [
+        &["gate", "--delta-git", "HEAD~1"][..],
+        &["--delta-git", "HEAD~1"],
+    ] {
+        let (doc, out) = s.json(words);
+        assert_eq!(crate::common::code(&out), 2, "{words:?}: {doc}");
+        let cause = doc["diagnostics"][0]["cause"].as_str().unwrap_or_default();
+        assert!(cause.contains("--delta-git"), "{words:?}: {doc}");
+    }
+}
+
+#[test]
+fn delta_with_another_selection_is_a_usage_error() {
+    let s = crate::common::Sample::new();
+    for other in ["--all", "--changed"] {
+        let words = ["gate", "--delta", "HEAD~1", other];
+        let (doc, out) = s.json(&words);
+        assert_eq!(crate::common::code(&out), 2, "{words:?}: {doc}");
+        assert_eq!(doc["command"], "gate", "{words:?}: {doc}");
+        let cause = doc["diagnostics"][0]["cause"].as_str().unwrap_or_default();
+        assert!(cause.contains("--delta"), "{words:?}: {doc}");
     }
 }
 

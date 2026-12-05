@@ -70,10 +70,8 @@ fn holds(worktree: &Worktree, target: &Target) -> bool {
 }
 
 fn selection(args: &ArgMatches) -> Vec<String> {
-    for flag in ["delta", "delta-git"] {
-        if let Some(base) = args.get_one::<String>(flag) {
-            return vec![format!("--{flag}"), base.clone()];
-        }
+    if let Some(base) = args.get_one::<String>("delta") {
+        return vec!["--delta".to_owned(), base.clone()];
     }
     if let Some(targets) = args.get_many::<String>("test-target") {
         return targets

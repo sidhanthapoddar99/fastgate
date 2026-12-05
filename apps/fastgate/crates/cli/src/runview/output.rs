@@ -22,8 +22,6 @@ pub struct Shown<'a> {
     pub run_dir: &'a Path,
     /// The most lines of failures shown.
     pub max_output: usize,
-    /// Only the summary.
-    pub quiet: bool,
     /// How the run was started, without its targets and filter, for each failure's rerun.
     pub rerun: &'a str,
 }
@@ -100,11 +98,9 @@ pub fn outcome(s: &Shown<'_>) -> Outcome {
         {
             let _ = writeln!(body, "  build cache {detail}");
         }
-        if !s.quiet {
-            body.push_str(&target_line(t, c));
-            for part in &t.parts {
-                let _ = writeln!(body, "  {}  {}", part.status_name(), part.name());
-            }
+        body.push_str(&target_line(t, c));
+        for part in &t.parts {
+            let _ = writeln!(body, "  {}  {}", part.status_name(), part.name());
         }
     }
     body.push_str(&summary(s, total));

@@ -20,10 +20,6 @@ fn a_branch_or_commit_is_a_usage_error_in_every_selection_mode() {
         (&["gate", "--git", "commit:HEAD"], "--changed"),
         (&["gate", "--git", "branch:work", "--all"], "--all"),
         (&["gate", "--git", "main", "--delta", "HEAD~1"], "--delta"),
-        (
-            &["gate", "--git", "main", "--delta-git", "HEAD~1"],
-            "--delta-git",
-        ),
         (&["gate", "--git", "main", "--test-all"], "--test-all"),
         (
             &["gate", "--git", "main", "--test-target", "core-tests"],

@@ -12,7 +12,7 @@ use fastgate_workspace::config::Loaded;
 use fastgate_workspace::select::{
     Changes, Compiled, Fate, PathTrace, Place, Plan, Rung, explain, for_rung, full, select,
 };
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 pub const SPEC: Spec = Spec {
     name: "plan",
@@ -82,23 +82,14 @@ fn command() -> Command {
             Arg::new("changed")
                 .long("changed")
                 .value_name("REF")
-                .conflicts_with_all(["explain", "paths-from"])
+                .conflicts_with("explain")
                 .help("Select from the changes since the merge base of REF and HEAD, committed or not [default: none, the full run]"),
         )
         .arg(
             Arg::new("explain")
                 .long("explain")
                 .value_name("PATH")
-                .conflicts_with("paths-from")
                 .help("Show what one path selects and why; a relative PATH is taken from the project root, and a path above it is outside the project"),
-        )
-        .arg(
-            Arg::new("paths-from")
-                .long("paths-from")
-                .value_name("FILE")
-                .value_parser(clap::value_parser!(PathBuf))
-                .hide(true)
-                .help("Select from the paths in FILE, one per line, relative to the project root"),
         )
         .arg(
             Arg::new("rung")
@@ -159,7 +150,7 @@ fn run(_ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
         plannable(compiled, rung(m), word)?;
     }
     if let Some(path) = m.get_one::<String>("explain") {
-        let place = place(&loaded.root, path, "--explain")?;
+        let place = place(&loaded.root, path)?;
         return Ok(explained(&loaded, path, &place, rung(m))?
             .field("root", &loaded.root)
             .field("rung", m.get_one::<String>("rung"))
@@ -197,26 +188,9 @@ fn made(loaded: &Loaded, compiled: &Compiled, m: &ArgMatches) -> Result<Made, Fa
     if let Some(reference) = m.get_one::<String>("changed") {
         return changed(loaded, compiled, reference, rung(m));
     }
-    let (plan, header) = if let Some(file) = m.get_one::<PathBuf>("paths-from") {
-        let changes = paths_from(&loaded.root, file)?;
-        let header = format!("for the paths in {}", file.display());
-        let plan = selection::cargo::widen(
-            loaded,
-            &changes,
-            None,
-            select(compiled, &changes)?,
-            rung(m) == Rung::Test,
-        );
-        (for_rung(compiled, plan, rung(m))?, header)
-    } else {
-        (
-            for_rung(compiled, full(compiled)?, rung(m))?,
-            "with no change set".to_owned(),
-        )
-    };
     Ok(Made {
-        plan,
-        header,
+        plan: for_rung(compiled, full(compiled)?, rung(m))?,
+        header: "with no change set".to_owned(),
         base: None,
         rust_scopes: Default::default(),
         skipped_untracked: None,
@@ -242,9 +216,8 @@ fn follow_up(first: &PathTrace, depth: usize, rung: &str) -> String {
     format!("fastgate plan --explain {}{on}", quote(&path))
 }
 
-/// A path given by `flag` placed against the project root. An absolute path is made relative to
-/// the root first; one that is not under it is outside.
-fn place(root: &Path, input: &str, flag: &str) -> Result<Place, Failure> {
+/// Place a path relative to the project root. An absolute path outside the root stays outside.
+fn place(root: &Path, input: &str) -> Result<Place, Failure> {
     let path = Path::new(input);
     let relative = if path.is_absolute() {
         let real = root.canonicalize().ok();
@@ -262,7 +235,7 @@ fn place(root: &Path, input: &str, flag: &str) -> Result<Place, Failure> {
     Place::of(&relative).ok_or_else(|| {
         Failure::from(Diagnostic::error(
             &cli_code::USAGE,
-            format!("{flag} `{input}` names the project root, not a path in it"),
+            format!("--explain `{input}` names the project root, not a path in it"),
         ))
     })
 }
@@ -340,28 +313,6 @@ pub(super) fn changed_from(
         skipped_untracked: Some(changed.skipped_untracked),
         depth: repo.prefix.matches('/').count(),
     })
-}
-
-/// The paths in `file`, one per line, each placed as `--explain` places one: a path above the
-/// root, or an absolute one outside it, is outside the project.
-fn paths_from(root: &Path, file: &PathBuf) -> Result<Changes, Failure> {
-    let text = std::fs::read_to_string(file).map_err(|e| {
-        Diagnostic::error(
-            &cli_code::USAGE,
-            format!("--paths-from {} could not be read: {e}", file.display()),
-        )
-    })?;
-    let mut changes = Changes {
-        paths: Vec::new(),
-        outside: Vec::new(),
-    };
-    for line in text.lines().filter(|l| !l.is_empty()) {
-        match place(root, line, "--paths-from")? {
-            Place::Inside(p) => changes.paths.push(p),
-            Place::Outside(p) => changes.outside.push(p),
-        }
-    }
-    Ok(changes)
 }
 
 fn explained(loaded: &Loaded, path: &str, place: &Place, rung: Rung) -> Result<Outcome, Failure> {

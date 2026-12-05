@@ -72,13 +72,7 @@ fn failure_output_can_be_omitted_to_fit_the_final_event() {
 /// keeps, and the printed document, say what the process returns.
 #[test]
 fn the_settled_report_never_says_green_for_a_run_that_was_not() {
-    for mode in [
-        Mode::Json,
-        Mode::Agent,
-        Mode::Headless,
-        Mode::Text,
-        Mode::Live,
-    ] {
+    for mode in [Mode::Json, Mode::Agent, Mode::Headless, Mode::Live] {
         let dir = tempfile::tempdir().expect("a log folder");
         let log = dir.path().join("run.log");
         let stream = Stream::start(mode, 30);

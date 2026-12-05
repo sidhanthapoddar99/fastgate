@@ -137,21 +137,6 @@ impl Screen {
         }
     }
 
-    /// A line some other part of the run printed: above the board, where it stays.
-    pub(super) fn text(&mut self, text: &str) {
-        let lines: Vec<Line<'static>> = text.lines().map(|l| Line::from(l.to_owned())).collect();
-        match self.painter.as_mut() {
-            Some(painter) => {
-                if painter.above(&lines, size().0).is_err() {
-                    self.painter = None;
-                }
-            }
-            None => {
-                let _ = io::stderr().lock().write_all(run::plain(&lines).as_bytes());
-            }
-        }
-    }
-
     /// The run ended: the phases not yet shown are printed and the board goes, so the summary
     /// follows the lines that stay.
     pub(super) fn end(&mut self, state: &Mutex<State>) {

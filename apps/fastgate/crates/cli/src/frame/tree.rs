@@ -94,7 +94,7 @@ fn groups(long: bool) -> String {
     }
     // `-h` stays within one screen, so the shorthands are in the long help only.
     if long {
-        out.push_str(&shorthand::help());
+        out.push_str(shorthand::HELP);
         out.push('\n');
         out.push_str("Topics (fastgate help <topic>):\n");
         for topic in commands::help::topics::ALL {

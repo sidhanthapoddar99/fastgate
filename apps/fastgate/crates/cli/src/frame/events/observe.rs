@@ -7,11 +7,7 @@ use super::{Line, Live, Mode, State, agent, log};
 use crate::runview::model::{Model, Planned, Snapshot};
 use fastgate_status::wait::QueueWait;
 use serde_json::{Value, json};
-use std::io::IsTerminal;
 use std::time::{Duration, Instant};
-
-/// A person's terminal gets a count line after this many cases, as before the model.
-const COUNT_EVERY: usize = 200;
 
 /// What a run plans before it starts: its targets with what the store expects of them, and where
 /// its log goes.
@@ -37,8 +33,6 @@ pub(super) struct Progress {
     pub(super) news: Option<Instant>,
     pub(super) logged: Option<Instant>,
     pub(super) printed: Option<Instant>,
-    cases: usize,
-    terminal_lines: bool,
     /// The live view's finished phases, in order: what was selected, and how long the run waited.
     pub(super) phases: Vec<fastgate_tui::run::Said>,
     theme: Option<fastgate_tui::Scheme>,
@@ -141,7 +135,6 @@ impl Live {
             p.theme = plan.theme;
         }
         p.model = Some(Model::new(self.started, plan.targets));
-        p.terminal_lines = self.mode == Mode::Text && std::io::stderr().is_terminal();
         match plan.log {
             None => {}
             Some(Err(why)) => p.log_fault = Some(why),
@@ -213,18 +206,13 @@ impl Live {
                 self.update(&mut state, |m| m.start(&target, now));
                 self.announce(&mut state, now);
                 self.log(now, format!("start {}", named(&target, part.as_deref())));
-                self.terminal(
-                    &state,
-                    format!("run  {}", part.as_deref().unwrap_or(&target)),
-                );
             }
             Seen::Around { target, part } => {
                 let text = format!(
                     "around the first failure in {}",
                     named(&target, part.as_deref())
                 );
-                self.log(now, text.clone());
-                self.terminal(&state, text);
+                self.log(now, text);
             }
             Seen::End { target, status } => {
                 self.update(&mut state, |m| m.end(&target, status.state(), now));
@@ -240,17 +228,6 @@ impl Live {
                         self.log(now, line);
                     }
                     self.first_failure(&mut state, run_id, case.part.as_deref(), failure);
-                }
-                state.progress.cases += 1;
-                if state.progress.cases.is_multiple_of(COUNT_EVERY) {
-                    let snap = self.snapshot(&state, now);
-                    self.terminal(
-                        &state,
-                        format!(
-                            "     {} cases ended, {} failed",
-                            snap.cases.done, snap.cases.failed
-                        ),
-                    );
                 }
             }
         }
@@ -307,12 +284,6 @@ impl Live {
             now.saturating_duration_since(self.started),
             &text,
         )));
-    }
-
-    fn terminal(&self, state: &State, text: String) {
-        if state.progress.terminal_lines {
-            self.enqueue(Line::Text(format!("{text}\n")));
-        }
     }
 }
 
@@ -371,6 +342,6 @@ impl Live {
     pub fn observes(&self) -> bool {
         let state = self.lock();
         state.progress.model.is_some()
-            && (!matches!(self.mode, Mode::Quiet | Mode::Json) || state.progress.log_open)
+            && (!matches!(self.mode, Mode::Usage | Mode::Json) || state.progress.log_open)
     }
 }

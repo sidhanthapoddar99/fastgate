@@ -129,7 +129,6 @@ pub(super) fn work<'a>(
         rerun: "fastgate gate",
         // The gate's supervisor holds the checkout for the worker.
         fail_fast: loaded.config.fail_fast,
-        quiet: false,
         explain_cache: false,
         worker_command: None,
         write_cap: None,

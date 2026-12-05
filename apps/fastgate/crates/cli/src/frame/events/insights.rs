@@ -47,7 +47,7 @@ pub(super) fn after_work(
     {
         doc["insights"] = json!(suggestions);
     }
-    if show && matches!(mode, Mode::Live | Mode::Text) {
+    if show && mode == Mode::Live {
         return insights::text(&snapshot);
     }
     String::new()

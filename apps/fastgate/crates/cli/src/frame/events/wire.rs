@@ -107,7 +107,7 @@ pub(super) fn write_live(receive: &mpsc::Receiver<Line>, ticker: &Ticker) -> Wri
             next_tick = now + every;
         }
         for line in lines {
-            write_one(line, &mut written, &mut writable, screen.as_mut());
+            write_one(line, &mut written, &mut writable);
         }
     }
     if let Some(screen) = screen.as_mut() {
@@ -116,12 +116,7 @@ pub(super) fn write_live(receive: &mpsc::Receiver<Line>, ticker: &Ticker) -> Wri
     written
 }
 
-fn write_one(
-    line: Line,
-    written: &mut Written,
-    writable: &mut bool,
-    screen: Option<&mut super::live::Screen>,
-) {
+fn write_one(line: Line, written: &mut Written, writable: &mut bool) {
     let result = match line {
         Line::End => return,
         Line::Event(mut event) => {
@@ -129,13 +124,6 @@ fn write_one(
             written.seq += 1;
             writable.then(|| write_line(io::stdout().lock(), &json_line(&event)))
         }
-        Line::Text(text) => match screen {
-            Some(screen) => {
-                screen.text(&text);
-                return;
-            }
-            None => writable.then(|| write_line(io::stderr().lock(), &text)),
-        },
         Line::Out(text) => writable.then(|| write_line(io::stdout().lock(), &format!("{text}\n"))),
         Line::OpenLog(log) => {
             written.log = Some(*log);

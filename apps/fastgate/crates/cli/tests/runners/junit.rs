@@ -1,7 +1,7 @@
 //! A command target that writes a JUnit report: fastgate names the report's path for each run,
 //! reads only that file, and takes nothing that is not a whole JUnit document as a report.
 
-use crate::common::{self, Sample, code, stdout};
+use crate::common::{Sample, code, stdout};
 use serde_json::Value;
 
 /// Runs one command target whose shell script is `script`, and returns the run's document.
@@ -270,35 +270,14 @@ fn the_failures_shown_keep_to_the_line_limit_with_their_notice() {
             "--config",
             path.to_str().expect("UTF-8"),
             "--max-output",
-            "4",
-            "--verbose",
+            "5",
         ],
         &[],
     );
     let text = stdout(&out);
     assert_eq!(code(&out), 1, "{text}");
-    assert!(text.contains("not run in j: 0 selected case(s)"), "{text}");
-    let early = common::stderr(&out);
-    let live = early
-        .lines()
-        .filter(|line| line.starts_with("REPORTED FAILURE "))
-        .count();
-    assert_eq!(live, 1, "{early}");
-    let details = text
-        .lines()
-        .skip_while(|line| !line.starts_with("FAIL ") && !line.contains("failure(s) not shown"))
-        .collect::<Vec<_>>();
-    assert!(live + details.len() <= 4, "{early}\n{text}");
-    assert!(
-        details
-            .last()
-            .is_some_and(|line| line.contains("not shown")),
-        "{text}"
-    );
-    assert!(
-        !text.contains("more in the logs"),
-        "one notice only: {text}"
-    );
+    assert!(text.lines().count() <= 5, "{text}");
+    assert_eq!(text.matches("failure(s) in the log").count(), 1, "{text}");
 }
 
 #[test]

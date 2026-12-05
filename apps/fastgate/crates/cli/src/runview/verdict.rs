@@ -68,7 +68,6 @@ pub fn add(
     doc: &mut Value,
     elapsed_ms: u64,
     observed: Option<&Failure>,
-    max_output: usize,
     mode: Mode,
 ) {
     let counts = Counts::of(doc);
@@ -98,12 +97,6 @@ pub fn add(
             summary.push_str(&format!("next: {}\n", single_line(&next_line)));
         }
         printed.stdout.insert_str(0, &summary);
-        if mode == Mode::Text {
-            let failures = super::failures::from_document(doc);
-            printed
-                .stdout
-                .push_str(&super::failures::text(&failures, max_output).0);
-        }
     }
 }
 
@@ -273,15 +266,6 @@ fn headline(state: &State, reason: &str, c: &Counts, elapsed_ms: u64) -> String 
         c.not_run,
         c.no_tests,
         elapsed_ms as f64 / 1000.0,
-    )
-}
-
-pub fn reported_line(failure: &Failure) -> String {
-    let reason = failure_reason(failure);
-    format!(
-        "REPORTED FAILURE {} · {}\n",
-        single_line(&reason),
-        single_line(&Action::failure(failure).text()),
     )
 }
 

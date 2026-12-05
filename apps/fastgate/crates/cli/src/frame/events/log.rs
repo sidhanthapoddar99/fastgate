@@ -304,21 +304,3 @@ fn warn(doc: &mut Value, printed: &mut Printed, json: bool, cause: String) {
         printed.stderr.push_str(&render::text(&warning));
     }
 }
-
-/// The text mode names the log under the summary's `machine:` line, which names the run's
-/// folder, so the failures after it keep their line cap; at the end when there is no such line.
-pub(super) fn name_in_text(printed: &mut Printed, doc: &Value) {
-    let Some(path) = doc["log"]["path"].as_str() else {
-        return;
-    };
-    let line = format!("log: {path}\n");
-    let out = &mut printed.stdout;
-    let after_machine = out.find("\nmachine: ").and_then(|at| {
-        let start = at + 1;
-        out[start..].find('\n').map(|end| start + end + 1)
-    });
-    match after_machine {
-        Some(at) => out.insert_str(at, &line),
-        None => out.push_str(&line),
-    }
-}

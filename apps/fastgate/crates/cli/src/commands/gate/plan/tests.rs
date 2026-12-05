@@ -161,20 +161,14 @@ fn an_all_gate_selects_every_tracked_file_and_no_base() {
 }
 
 #[test]
-fn delta_git_selects_as_delta_and_keeps_its_mode_name() {
-    for words in [["--delta", "HEAD~1"], ["--delta-git", "HEAD~1"]] {
-        let matches = super::super::command()
-            .try_get_matches_from(std::iter::once("gate").chain(words))
-            .unwrap();
-        let mode = Mode::from(&matches);
-        assert!(matches!(mode, Mode::Delta("HEAD~1")), "{words:?}");
-        assert_eq!(
-            mode.name(),
-            "delta",
-            "the JSON mode and the hook's mode stay `delta`"
-        );
-        assert_eq!(mode.reference(), Some("HEAD~1"));
-    }
+fn delta_keeps_its_mode_name_and_reference() {
+    let matches = super::super::command()
+        .try_get_matches_from(["gate", "--delta", "HEAD~1"])
+        .unwrap();
+    let mode = Mode::from(&matches);
+    assert!(matches!(mode, Mode::Delta("HEAD~1")));
+    assert_eq!(mode.name(), "delta");
+    assert_eq!(mode.reference(), Some("HEAD~1"));
 }
 
 #[test]

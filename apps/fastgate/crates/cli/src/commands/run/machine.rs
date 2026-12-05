@@ -193,7 +193,6 @@ pub(super) struct Work<'a> {
     pub commit: Option<&'a str>,
     pub rerun: &'a str,
     pub fail_fast: bool,
-    pub quiet: bool,
     pub explain_cache: bool,
     pub worker_command: Option<&'a [std::ffi::OsString]>,
     pub write_cap: Option<u64>,

@@ -49,14 +49,14 @@ pub const SPEC: Spec = Spec {
                 does: "Stream progress and the final report as JSON Lines",
             },
             Example {
-                run: "fastgate run --changed HEAD~1 --config fastgate.toml --tier heavy --budget 1m --filter t --verbose --headless --log ~/.fastgate/logs/run.log",
+                run: "fastgate run --changed HEAD~1 --config fastgate.toml --tier heavy --budget 1m --filter t --agent --headless --log ~/.fastgate/logs/run.log",
                 does: "The cases whose name holds `t` in the targets the changes since the commit before HEAD reach, from a named project file with options set over it; `--headless`, the last mode given, prints nothing, and the managed log takes every line as the run goes",
             },
             Example {
                 #[cfg(target_os = "linux")]
-                run: "fastgate run t --no-fail-fast --case t --max-output 20 --quiet --agent --why --write-cap 1073741824",
+                run: "fastgate run t --no-fail-fast --case t --max-output 20 --agent --why --write-cap 1073741824",
                 #[cfg(not(target_os = "linux"))]
-                run: "fastgate run t --no-fail-fast --case t --max-output 20 --quiet --agent --why",
+                run: "fastgate run t --no-fail-fast --case t --max-output 20 --agent --why",
                 does: "Run one case by its whole ID and print a compact report",
             },
         ],
@@ -179,11 +179,9 @@ fn command() -> Command {
 }
 
 /// The printed modes a person or an agent picks between. They override each other, the last one
-/// given winning, as `-q` and `-v` do in POSIX tools, so a mode added to the end of a command line
-/// always takes effect. `--json` wins over every one of them, because it is the one document every
-/// command prints, and `--events` refuses them. A flag is the only switch: with none, a terminal
-/// gets every line and a pipe, where agents read, gets the agent's compact lines.
-const PRINTED_MODES: [&str; 4] = ["quiet", "agent", "headless", "verbose"];
+/// given winning. `--json` wins over both, and `--events` refuses both. With no flag,
+/// a terminal gets the live view and a pipe gets the compact summary.
+const PRINTED_MODES: [&str; 2] = ["agent", "headless"];
 
 fn printed_mode(name: &'static str, help: &'static str) -> Arg {
     Arg::new(name)
@@ -193,9 +191,8 @@ fn printed_mode(name: &'static str, help: &'static str) -> Arg {
         .help(help)
 }
 
-fn mode_args() -> [Arg; 5] {
+fn mode_args() -> [Arg; 3] {
     [
-        printed_mode("quiet", "Print only the summary"),
         printed_mode(
             "agent",
             "Print a compact summary for an agent: a start line, the verdict, each failure in a few lines, next and the log [default: through a pipe]",
@@ -203,10 +200,6 @@ fn mode_args() -> [Arg; 5] {
         printed_mode(
             "headless",
             "Print nothing; the exit code carries the verdict, and the log, always written, holds everything as it happens",
-        ),
-        printed_mode(
-            "verbose",
-            "Print every line as plain text: each target's line, the summary and every failure. With no mode flag a terminal gets the live view: lines that redraw in place, then a coloured line per target and the verdict",
         ),
         Arg::new("log")
             .long("log")
@@ -328,7 +321,6 @@ fn execute(ctx: &Ctx, m: &ArgMatches, (guard, loaded): &Prepared) -> Result<Outc
         .and_then(crate::frame::WorkerPlan::target);
     verify_worker_selection(ctx, &mut picked.targets, target_job)?;
     let rerun = rerun_of(m);
-    let quiet = m.get_flag("quiet");
     let fail_fast = !m.get_flag("no-fail-fast") && loaded.config.fail_fast;
     let max_output = m.get_one::<usize>("max-output").copied().unwrap_or(30);
     let nothing = runview::nothing_to_run(&picked);
@@ -410,7 +402,6 @@ fn execute(ctx: &Ctx, m: &ArgMatches, (guard, loaded): &Prepared) -> Result<Outc
                     commit: commit.as_deref(),
                     rerun: &rerun,
                     fail_fast,
-                    quiet,
                     explain_cache: m.get_flag("why"),
                     worker_command: None,
                     write_cap,
@@ -499,7 +490,6 @@ fn execute(ctx: &Ctx, m: &ArgMatches, (guard, loaded): &Prepared) -> Result<Outc
         run_id: &run_id,
         run_dir: run_dir.path(),
         max_output,
-        quiet,
         rerun: &rerun,
     };
     let outcome = output::outcome(&shown)

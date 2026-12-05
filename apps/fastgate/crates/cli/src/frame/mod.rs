@@ -147,8 +147,7 @@ fn invoke(
     stream: &OnceCell<Foreground>,
 ) -> Printed {
     let root = tree::tree();
-    // A root shorthand such as `fastgate --delta-git REF` becomes its command here, before the
-    // parser, so a worker that runs this process's arguments again parses the same command.
+    // Expand the worktree shorthand before parsing, so a worker can replay the same arguments.
     let args = shorthand::expand(&root, args);
     let words: Vec<String> = args
         .iter()
@@ -191,14 +190,10 @@ fn run_mode(run: &ArgMatches, json: bool) -> Mode {
         Mode::Events
     } else if json {
         Mode::Json
-    } else if run.get_flag("quiet") {
-        Mode::Quiet
     } else if run.get_flag("agent") {
         Mode::Agent
     } else if run.get_flag("headless") {
         Mode::Headless
-    } else if run.get_flag("verbose") {
-        Mode::Text
     } else if std::io::stdout().is_terminal() {
         Mode::Live
     } else {
@@ -231,7 +226,7 @@ fn parse_mode(
     } else if json {
         Mode::Json
     } else {
-        Mode::Quiet
+        Mode::Usage
     };
     stream.get_or_init(|| Foreground::start(mode, 30));
     mode.json()

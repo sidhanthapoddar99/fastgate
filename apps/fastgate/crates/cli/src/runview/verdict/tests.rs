@@ -27,7 +27,7 @@ fn a_red_build_without_an_actionable_log_uses_the_diagnostic() {
         (Value::Null, "fastgate explain FG6024"),
     ] {
         doc["diagnostics"][0]["next"] = next;
-        add(&mut printed, &mut doc, 0, None, 0, Mode::Json);
+        add(&mut printed, &mut doc, 0, None, Mode::Json);
         assert_eq!(printed.exit, 1, "{doc}");
         assert_eq!(doc["verdict"]["state"], "red", "{doc}");
         assert!(doc["verdict"]["first_failure"].is_null(), "{doc}");

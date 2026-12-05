@@ -189,28 +189,14 @@ fn explain_shows_the_rule_the_lost_rules_and_the_targets() {
 }
 
 #[test]
-fn paths_from_a_file_select_without_git() {
-    let s = project_without_git();
-    fs::write(s.dir.path().join("paths.txt"), "api/b.py\n").expect("a list");
-    let (doc, _) = s.json(&["plan", "--paths-from", "paths.txt"]);
-    assert_eq!(names(&doc, "targets"), ["api"]);
-}
-
-#[test]
-fn paths_from_a_file_are_placed_against_the_root() {
+fn explaining_an_absolute_path_outside_the_project_uses_the_default_targets() {
     let s = project_without_git();
     let outside = s.dir.path().parent().expect("a parent").join("x.rs");
-    let list = format!("api/b.py\n../other.rs\n{}\n", outside.display());
-    fs::write(s.dir.path().join("paths.txt"), list).expect("a list");
-    let (doc, _) = s.json(&["plan", "--paths-from", "paths.txt"]);
-    assert_eq!(doc["outcome"], "unowned", "{doc:#}");
-    let fates: Vec<&str> = doc["paths"]
-        .as_array()
-        .expect("paths")
-        .iter()
-        .map(|p| p["fate"].as_str().expect("a fate"))
-        .collect();
-    assert_eq!(fates, ["owned", "outside-root", "outside-root"]);
+    let (doc, out) = s.json(&["plan", "--explain", outside.to_str().expect("UTF-8")]);
+    assert_eq!(code(&out), 0, "{doc:#}");
+    assert_eq!(doc["outcome"], "unowned");
+    assert_eq!(doc["paths"][0]["fate"], "outside-root");
+    assert_eq!(names(&doc, "targets"), ["api", "web"]);
 }
 
 #[test]

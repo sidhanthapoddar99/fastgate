@@ -54,10 +54,6 @@ pub const SPEC: Spec = Spec {
                 does: "Exit 3: the comparison base could not be resolved",
             },
             Example {
-                run: "fastgate gate --delta-git no-such-ref",
-                does: "Exit 3: the comparison base could not be resolved",
-            },
-            Example {
                 run: "fastgate gate --test-all --test-target app-tests",
                 does: "Exit 2: choose all test suites or name the suites to run",
             },
@@ -93,12 +89,6 @@ fn command() -> Command {
                 .value_name("REF")
                 .help("Check changes since the merge base of REF and HEAD"),
         )
-        .arg(
-            Arg::new("delta-git")
-                .long("delta-git")
-                .value_name("REF")
-                .help("Compatibility spelling for --delta REF"),
-        )
         .arg(toggle("all", "Check every default and affected target"))
         .arg(
             Arg::new("git")
@@ -114,7 +104,7 @@ fn command() -> Command {
                 .help("Run these named test targets under the native gate's own lease"),
         )
         .arg(toggle("test-all", "Run every default and affected test target without other rungs"))
-        .group(ArgGroup::new("selection").args(["changed", "delta", "delta-git", "all", "test-target", "test-all"]))
+        .group(ArgGroup::new("selection").args(["changed", "delta", "all", "test-target", "test-all"]))
         .args(limits::args())
         .args(load_args())
 }

@@ -137,14 +137,7 @@ fn cap_failure_document(cause: &str, cap: Option<u64>) -> (Value, Printed) {
         exit: packet.exit,
     };
     let doc = &mut packet.worker.document;
-    crate::runview::verdict::add(
-        &mut printed,
-        doc,
-        0,
-        None,
-        0,
-        crate::frame::events::Mode::Text,
-    );
+    crate::runview::verdict::add(&mut printed, doc, 0, None, crate::frame::events::Mode::Live);
     assert_eq!(printed.exit, 1);
     assert_eq!(doc["verdict"]["state"], "red");
     assert_eq!(doc["diagnostics"][0]["cause"], cause);
@@ -185,8 +178,7 @@ fn a_cap_note_follows_only_the_target_whose_job_hit_the_cap() {
             &mut doc,
             0,
             None,
-            0,
-            crate::frame::events::Mode::Text,
+            crate::frame::events::Mode::Live,
         );
         assert_eq!(printed.exit, 1);
         assert_eq!(doc["verdict"]["state"], "red");
@@ -234,7 +226,6 @@ fn a_cap_note_follows_the_reported_failing_part_in_its_target() {
             &mut doc,
             0,
             Some(failure),
-            0,
             crate::frame::events::Mode::Json,
         );
         assert_eq!(printed.exit, 1);

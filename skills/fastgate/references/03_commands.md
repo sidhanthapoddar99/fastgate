@@ -10,7 +10,7 @@ The commands do not share one default, so name the change set every time:
 |---|---|---|
 | `fastgate plan` | the full run: every default target | `--changed main` |
 | `fastgate run` | the full run: every default target | `--changed main` (alias `--delta`) |
-| `fastgate gate` | the uncommitted changes against `HEAD` (`--changed`) | `--delta main`, or `--delta-git main` with no reuse; `--git <worktree>` gates another worktree |
+| `fastgate gate` | the uncommitted changes against `HEAD` (`--changed`) | `--delta main`; `--git <worktree>` gates another worktree |
 | `fastgate lint` | the changes since `HEAD`, staged and unstaged | `--changed main` |
 | `fastgate typecheck` | the changes since `HEAD`, staged and unstaged | `--changed main` |
 
@@ -27,7 +27,7 @@ Runs targets through their runners and judges each case against its budget. Case
 - Pick targets by name (`fastgate run core cli`, opt-in targets included), by change (`--changed main`), or take every default target (no argument).
 - Narrow to cases with `--filter <text>` (a name that holds the text) or `--case <id>` (one whole case ID). A filter that matches nothing exits 2.
 - By default a failure stops new work, then fastgate runs the unrun cases in the failing case's module. `--no-fail-fast` runs the whole selection.
-- Output: a terminal gets a live view. Through a pipe the default is `--agent`, a short summary with the verdict, each failure in a few lines, the next command and the log path. `--headless` prints nothing and leaves the verdict to the exit code. `--verbose` prints every line. `--quiet` prints the summary. `--json` prints one document. `--events` streams JSON Lines (`08_json-and-exit-codes.md`).
+- Output: a terminal gets a live view. Through a pipe the default is `--agent`, a short summary with the verdict, each failure in a few lines, the next command and the log path. `--headless` leaves the verdict to the exit code and keeps the log. `--json` prints one document. `--events` streams JSON Lines (`08_json-and-exit-codes.md`).
 - Every run writes a log. `--log <path>` puts it somewhere else. `fastgate last` shows the latest run and its log path, and `fastgate last --failed` shows the latest failed one.
 - `--why` shows run decisions, including build placement and Go build-cache configuration.
 
@@ -55,7 +55,7 @@ Each rung ends `passed`, `failed`, `could-not-run`, `interrupted` or `no-work`, 
 
 The lint and typecheck rungs each need a unit in the config, or the rung is `could-not-run` with FG9014 (`SKILL.md` § Which command proves a change). Selected checks run fresh. `--test-target <name>` runs only that suite under the native gate’s queue and checkout lock. `--test-all` runs the default and affected test suites.
 
-`--delta-git <ref>` selects by the same Git delta as `--delta <ref>`. `fastgate --delta-git <ref>` is short for `fastgate gate --delta-git <ref>`; bare `fastgate` still opens the live view or prints the help.
+`fastgate --git <worktree>` is short for `fastgate gate --git <worktree>`. Bare `fastgate` opens the live view or prints the help.
 
 - It selects by Git's diff from the merge base of `<ref>` and `HEAD`, with staged, unstaged, untracked and deleted paths, as `--delta` does. It trusts Git for which paths changed and for no verdict: every selected unit runs.
 - The JSON `mode` is `delta`.

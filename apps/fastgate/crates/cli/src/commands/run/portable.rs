@@ -212,7 +212,6 @@ pub(in crate::commands) fn gate_tests(
         run_id,
         run_dir: folder.path(),
         max_output: 30,
-        quiet: false,
         rerun,
     })
     .field("root", &loaded.root)

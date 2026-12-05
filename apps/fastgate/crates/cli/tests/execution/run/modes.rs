@@ -59,10 +59,10 @@ fn a_pipe_gets_the_agent_lines_and_the_log_holds_the_whole_run() {
         stderr(&out)
     );
 
-    let out = s.run(&["run", "t", "--agent", "--verbose"]);
+    let out = s.run(&["run", "t", "--headless", "--agent"]);
     assert_eq!(code(&out), 0);
     assert!(
-        !stdout(&out).starts_with("fastgate run: "),
+        stdout(&out).starts_with("fastgate run: "),
         "the last mode given wins:\n{}",
         stdout(&out)
     );

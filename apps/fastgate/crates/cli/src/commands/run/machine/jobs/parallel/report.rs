@@ -534,10 +534,8 @@ impl Merge {
 
     fn text(&self, driver: &Driver<'_, '_>, status: &str, target: &str, doc: &Value) -> String {
         let mut text = format!("fastgate run: {}\n", driver.work.picked.header);
-        if !driver.work.quiet {
-            let _ = writeln!(text, "  {status:<8} {target}");
-            text.push_str(&self.lines);
-        }
+        let _ = writeln!(text, "  {status:<8} {target}");
+        text.push_str(&self.lines);
         if driver.work.explain_cache
             && let Some(detail) =
                 crate::runview::cache::detail(target, &driver.work.loaded.config.runs)

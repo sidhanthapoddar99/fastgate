@@ -31,10 +31,7 @@ impl<'a> Mode<'a> {
             Self::Test(Vec::new())
         } else if args.get_flag("all") {
             Self::All
-        } else if let Some(base) = ["delta", "delta-git"]
-            .into_iter()
-            .find_map(|id| args.get_one::<String>(id))
-        {
+        } else if let Some(base) = args.get_one::<String>("delta") {
             Self::Delta(base)
         } else {
             Self::Changed

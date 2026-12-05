@@ -4,7 +4,7 @@ use std::{fs, path::Path, process::Command};
 
 mod admission;
 mod coverage;
-mod delta_git;
+mod delta;
 mod follow_ups;
 mod git_target;
 mod review;

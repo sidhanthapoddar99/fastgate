@@ -43,7 +43,7 @@ fn notice(run: &str, seen: Seen) -> Observation {
 }
 
 fn planned() -> Stream {
-    let stream = Stream::start(Mode::Text, 0);
+    let stream = Stream::start(Mode::Agent, 0);
     let plan = |name: &str| Planned {
         name: name.into(),
         median: None,

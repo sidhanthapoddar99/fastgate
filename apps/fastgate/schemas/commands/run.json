@@ -157,7 +157,7 @@
         },
         "truncated": {
           "type": "boolean",
-          "description": "The text output cut failures at --max-output lines; the logs hold the rest."
+          "description": "Some failure details exceed the output limits. The logs hold the rest."
         },
         "failure_output": {
           "type": "object",

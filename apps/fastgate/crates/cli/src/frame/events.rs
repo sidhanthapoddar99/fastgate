@@ -47,9 +47,8 @@ pub enum Mode {
     /// The live view, the default on a terminal: lines that redraw in place, then a coloured
     /// result.
     Live,
-    /// Every line as plain text: `--verbose`.
-    Text,
-    Quiet,
+    /// Text diagnostics for a run whose arguments failed to parse.
+    Usage,
     Json,
     Events,
     /// A compact summary for an agent: the default through a pipe.
@@ -64,7 +63,7 @@ impl Mode {
     }
 
     fn streams(self) -> bool {
-        matches!(self, Self::Live | Self::Text | Self::Events)
+        matches!(self, Self::Live | Self::Events)
     }
 }
 
@@ -89,7 +88,6 @@ pub struct Live {
 struct State {
     run_id: Option<String>,
     first: Option<Failure>,
-    early_lines: usize,
     waits: usize,
     retention: Option<crate::runview::explain::Retention>,
     timings: Option<crate::runview::record::History>,
@@ -100,8 +98,6 @@ struct State {
 #[derive(Debug)]
 enum Line {
     Event(Value),
-    /// A line on stderr.
-    Text(String),
     /// A line on stdout, in the agent mode.
     Out(String),
     /// A line in the run's log.
@@ -177,7 +173,6 @@ impl Stream {
             doc,
             elapsed_ms,
             state.first.as_ref(),
-            self.live.max_output.saturating_sub(state.early_lines),
             self.live.mode,
         );
         if let Some(retention) = state.retention.take() {
@@ -198,8 +193,7 @@ impl Stream {
         match self.live.mode {
             Mode::Events => event_summary(printed, doc, written.seq, elapsed_ms),
             Mode::Json => printed.stdout = json_document(doc),
-            Mode::Quiet => {}
-            Mode::Text => log::name_in_text(printed, doc),
+            Mode::Usage => {}
             Mode::Live => live::end(printed, doc, scheme, log_path.as_deref()),
             Mode::Agent => agent::end(printed, doc, self.live.max_output, log_path.as_deref()),
             Mode::Headless => agent::silent(printed, log_path.as_deref()),
@@ -295,12 +289,8 @@ impl Live {
                 record["next_action"] = json!(Action::failure(&failure));
                 self.enqueue(Line::Event(record));
             }
-            Mode::Text if self.max_output > 0 => {
-                state.early_lines = 1;
-                self.enqueue(Line::Text(verdict::reported_line(&failure)));
-            }
-            Mode::Quiet | Mode::Json => return,
-            Mode::Live | Mode::Text | Mode::Agent | Mode::Headless => {}
+            Mode::Usage | Mode::Json => return,
+            Mode::Live | Mode::Agent | Mode::Headless => {}
         }
         state.first = Some(failure);
     }
@@ -396,7 +386,7 @@ fn event_summary(printed: &mut Printed, doc: &mut Value, seq: u64, elapsed_ms: u
             refuse(printed, doc, elapsed_ms, &fault);
             let fallback = emit::failed(true, "run", &[fault], printed.exit);
             let mut report = serde_json::from_str(&fallback.stdout).expect("a diagnostic envelope");
-            verdict::add(printed, &mut report, elapsed_ms, None, 0, Mode::Events);
+            verdict::add(printed, &mut report, elapsed_ms, None, Mode::Events);
             wire::summary(seq, elapsed_ms, doc["run_id"].as_str(), &report)
                 .expect("the refusal fits the event limit")
         }
@@ -412,7 +402,7 @@ fn refuse(printed: &mut Printed, doc: &mut Value, elapsed_ms: u64, fault: &Diagn
     if let Some(diagnostics) = doc["diagnostics"].as_array_mut() {
         diagnostics.push(json!(render::json(fault)));
     }
-    verdict::add(printed, doc, elapsed_ms, None, 0, Mode::Json);
+    verdict::add(printed, doc, elapsed_ms, None, Mode::Json);
     agree_with_exit(doc, printed.exit);
 }
 

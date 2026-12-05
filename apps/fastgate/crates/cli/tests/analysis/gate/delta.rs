@@ -1,4 +1,4 @@
-//! The legacy delta spelling and its root shorthand select the same changes.
+//! A gate over a Git delta selects the committed changes and requires a merge base.
 
 use super::{Sample, code, fixture, gate, guard_off, statuses};
 use crate::common::{LIGHT_JOBS, git, git_command};
@@ -16,7 +16,6 @@ fn committed_change() -> Sample {
     sample
 }
 
-/// Every cache row of every rung, as (rung, decision, why).
 /// The document passes the schema `fastgate schema gate` prints, with the mode `delta`.
 fn assert_gate_schema(sample: &Sample, doc: &Value) {
     let (schema, out) = sample.json(&["schema", "gate"]);
@@ -26,26 +25,23 @@ fn assert_gate_schema(sample: &Sample, doc: &Value) {
     assert!(errors.is_empty(), "{errors:#?}\n{doc}");
 }
 
-/// Every file under the home's project cache folders, relative to `cache/`.
 #[test]
-fn delta_git_and_delta_select_the_same_committed_change() {
+fn a_gate_delta_selects_the_committed_change_and_passes_its_schema() {
     if guard_off() {
         return;
     }
     let sample = committed_change();
     let delta = gate(&sample, &["--delta", "HEAD~1"], 0);
-    let (shorthand, out) = sample.json_env(&["--delta-git", "HEAD~1"], &ENV);
-    assert_eq!(code(&out), 0, "{shorthand}");
-    assert_eq!(shorthand["command"], "gate");
-    assert_eq!(shorthand["base"], delta["base"]);
-    assert_eq!(statuses(&shorthand), statuses(&delta));
-    assert_gate_schema(&sample, &shorthand);
+    assert_eq!(delta["command"], "gate");
+    assert_eq!(delta["mode"], "delta");
+    assert!(delta["base"].is_string(), "{delta}");
+    assert_gate_schema(&sample, &delta);
 }
 
 #[test]
 fn an_unresolved_ref_exits_3_before_any_rung() {
     let sample = committed_change();
-    let doc = gate(&sample, &["--delta-git", "no-such-ref"], 3);
+    let doc = gate(&sample, &["--delta", "no-such-ref"], 3);
     assert_eq!(statuses(&doc), ["not-run"; 4], "{doc}");
     assert_eq!(doc["diagnostics"][0]["code"], "FG3002", "{doc}");
 }
@@ -83,7 +79,7 @@ fn a_shallow_clone_without_the_merge_base_exits_3_with_the_command_that_deepens_
     let sample = committed_change();
     let parent = shallow_clone(&sample);
     let clone = parent.path().join("clone");
-    let words = ["gate", "--delta-git", "origin/side", "--json"];
+    let words = ["gate", "--delta", "origin/side", "--json"];
     let out = sample.run_in(&clone, &words, &ENV);
     let doc: Value = serde_json::from_slice(&out.stdout).unwrap();
     assert_eq!(code(&out), 3, "{doc}");
