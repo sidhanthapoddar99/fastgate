@@ -8,11 +8,26 @@ fn a_capture_cap_before_or_after_exec_is_a_timeout() {
         drain::Termination::StartupCap,
         drain::Termination::WorkloadCap,
     ] {
-        let result = complete_within_limit(termination, limit);
+        let result = verify_completion(termination, limit, Retire::Clean, false);
         assert!(
             matches!(result, Err(Failed::Timeout(actual)) if actual == limit),
             "{result:?}"
         );
+    }
+}
+
+#[test]
+fn a_requested_stop_accepts_verified_forced_retirement() {
+    let limit = Duration::from_secs(10);
+    let result = verify_completion(drain::Termination::Stopped, limit, Retire::Killed, false);
+    assert!(result.is_ok(), "{result:?}");
+    for (termination, retired, abandoned) in [
+        (drain::Termination::Natural, Retire::Killed, false),
+        (drain::Termination::Stopped, Retire::Unknown, false),
+        (drain::Termination::Stopped, Retire::Killed, true),
+    ] {
+        let result = verify_completion(termination, limit, retired, abandoned);
+        assert!(matches!(result, Err(Failed::Incomplete(_))), "{result:?}");
     }
 }
 

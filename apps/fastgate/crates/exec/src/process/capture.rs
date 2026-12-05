@@ -438,10 +438,7 @@ impl Session {
         if let Some(why) = seen.unread.or(seen.unseen) {
             return Err(Failed::Incomplete(why));
         }
-        complete_within_limit(seen.termination, limit)?;
-        if seen.abandoned || retire != Retire::Clean {
-            return Err(leftovers());
-        }
+        verify_completion(seen.termination, limit, retire, seen.abandoned)?;
         if requested {
             return Ok(Output::default());
         }
@@ -643,13 +640,24 @@ fn text(bytes: Option<Vec<u8>>) -> Result<String, Failed> {
     .map_err(|_| Failed::Incomplete("tool output was not UTF-8".into()))
 }
 
-fn complete_within_limit(termination: drain::Termination, limit: Duration) -> Result<(), Failed> {
-    match termination {
-        drain::Termination::StartupCap | drain::Termination::WorkloadCap => {
+fn verify_completion(
+    termination: drain::Termination,
+    limit: Duration,
+    retired: Retire,
+    abandoned: bool,
+) -> Result<(), Failed> {
+    match (termination, retired) {
+        (drain::Termination::StartupCap | drain::Termination::WorkloadCap, _) => {
             Err(Failed::Timeout(limit))
         }
-        drain::Termination::PipeGrace => Err(leftovers()),
-        drain::Termination::Natural | drain::Termination::Stopped => Ok(()),
+        // A requested stop may need forced cleanup to finish retiring its tree.
+        (drain::Termination::Natural | drain::Termination::Stopped, Retire::Clean)
+        | (drain::Termination::Stopped, Retire::Killed)
+            if !abandoned =>
+        {
+            Ok(())
+        }
+        _ => Err(leftovers()),
     }
 }
 

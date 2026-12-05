@@ -226,6 +226,12 @@ mod tests {
 
     #[test]
     fn a_ready_marker_does_not_prove_the_workload_has_started() {
+        // The fallback capture sweeps the process's descendants under the exclusive lease.
+        crate::process::tree::with_parallel_children(check_workload_observation)
+            .expect("hold child ownership until both fixture children are reaped");
+    }
+
+    fn check_workload_observation() {
         let folder = tempfile::tempdir().expect("temp");
         let marker = folder.path().join("start");
         let mut control = Command::new("sh")
