@@ -25,10 +25,13 @@ pub(super) fn value(hash: &mut Sha256, field: &[u8], value: &OsStr, root: &Path)
 // Covers absolute operands, PATH entries, option values and quoted paths in command settings.
 // A sibling path that merely starts with the same string retains its literal spelling.
 fn path_boundary(bytes: &[u8], start: usize, length: usize) -> bool {
-    let separator =
-        |byte: u8| byte.is_ascii_whitespace() || matches!(byte, b':' | b'=' | b'\'' | b'"' | b',');
+    let separator = |byte: u8| {
+        byte.is_ascii_whitespace()
+            || matches!(byte, b':' | b'=' | b'\'' | b'"' | b',')
+            || (cfg!(windows) && byte == b';')
+    };
     (start == 0 || separator(bytes[start - 1]))
-        && bytes
-            .get(start + length)
-            .is_none_or(|byte| *byte == b'/' || separator(*byte))
+        && bytes.get(start + length).is_none_or(|byte| {
+            *byte == b'/' || (cfg!(windows) && *byte == b'\\') || separator(*byte)
+        })
 }

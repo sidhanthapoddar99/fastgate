@@ -40,8 +40,8 @@ pub const SPEC: Spec = Spec {
                 does: "Check the uncommitted changes",
             },
             Example {
-                run: "fastgate gate --all --config fastgate.toml --tier heavy --budget 1m --max-threads 4 --max-memory 8GiB",
-                does: "Run all configured default and affected targets",
+                run: "fastgate gate --all --cache --config fastgate.toml --tier heavy --budget 1m --max-threads 4 --max-memory 8GiB",
+                does: "Check the full configuration with verdict reuse for eligible test targets",
             },
             Example {
                 run: "fastgate gate --test-target app-tests",

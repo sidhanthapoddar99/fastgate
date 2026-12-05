@@ -4,6 +4,7 @@ mod boundary;
 mod checks;
 mod excludes;
 mod explicit;
+mod verdict_tools;
 
 pub use crate::inventory::SelectionMemo;
 pub use checks::{CheckInputs, CheckStamps};
@@ -144,23 +145,20 @@ pub fn collect_verdict(
     until: Instant,
 ) -> Result<RunInputs, Unkeyable> {
     let mut inputs = collect_run(request, prior, until, &[], None)?;
+    if !inputs.stores.is_empty() {
+        return Err(refusal(
+            "an ignored dependency store has no installed-content proof",
+        ));
+    }
     let root = request
         .root
         .canonicalize()
         .map_err(|_| refusal("the declared project root could not be resolved"))?;
-    let mut executable_paths = BTreeSet::new();
-    for name in request.tools {
-        let path = resolve(request.cwd, request.search, name, &mut BTreeSet::new())
-            .ok_or_else(|| refusal("the declared command executable was not found"))?;
-        executable_paths.insert((path, InputKind::NativeContent));
-    }
-    let exact = executable_paths.into_iter().chain(
-        request
-            .configs
-            .iter()
-            .cloned()
-            .map(|path| (path, InputKind::NativeContent)),
-    );
+    let executable_paths = verdict_tools::paths(request, until)?;
+    let exact = executable_paths
+        .into_iter()
+        .chain(request.configs.iter().cloned())
+        .map(|path| (path, InputKind::NativeContent));
     inputs.include(snapshot(exact, request.root, &root, prior, until)?);
     let version = Path::new("apps/fastgate/VERSION");
     if !version_declared(request) {

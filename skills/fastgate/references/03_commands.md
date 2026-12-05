@@ -30,6 +30,7 @@ Runs targets through their runners and judges each case against its budget. Case
 - Output: a terminal gets a live view. Through a pipe the default is `--agent`, a short summary with the verdict, each failure in a few lines, the next command and the log path. `--headless` leaves the verdict to the exit code and keeps the log. `--json` prints one document. `--events` streams JSON Lines (`08_json-and-exit-codes.md`).
 - Every run writes a log. `--log <path>` puts it somewhere else. `fastgate last` shows the latest run and its log path, and `fastgate last --failed` shows the latest failed one.
 - `--why` shows run decisions, including build placement and Go build-cache configuration.
+- `--cache` can reuse a whole, unfiltered JUnit command target with `cache-inputs = "declared"` and `path-independent = true`. The declaration covers the command's full checkout inputs and independence from checkout and scratch paths. A hit gives its origin run. `fastgate why <target>` explains the latest cache decision in this checkout.
 
 | Exit | Meaning |
 |---|---|
@@ -53,7 +54,7 @@ Runs lint, typecheck, test and check in order under one machine grant.
 
 Each rung ends `passed`, `failed`, `could-not-run`, `interrupted` or `no-work`, and a rung after a failure or an interrupt shows `not-run`. A failed rung stops the ladder with exit 1. An interrupt stops it with exit 130. A rung that could not run leaves the ladder incomplete, the later rungs still run, and the gate exits 3. `no-work` means the changes reached no unit or target of that rung, and it passes. What a bare `fastgate gate` checks on a clean tree is in `SKILL.md` § Which command proves a change.
 
-The lint and typecheck rungs each need a unit in the config, or the rung is `could-not-run` with FG9014 (`SKILL.md` § Which command proves a change). Selected checks run fresh. `--test-target <name>` runs only that suite under the native gate’s queue and checkout lock. `--test-all` runs the default and affected test suites.
+The lint and typecheck rungs each need a unit in the config, or the rung is `could-not-run` with FG9014 (`SKILL.md` § Which command proves a change). Selected checks run fresh by default. `--cache` enables verified pass reuse for eligible test targets. `--test-target <name>` runs only that suite under the native gate’s queue and checkout lock. `--test-all` runs the default and affected test suites.
 
 `fastgate --git <worktree>` is short for `fastgate gate --git <worktree>`. Bare `fastgate` opens the live view or prints the help.
 

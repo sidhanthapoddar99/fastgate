@@ -46,8 +46,8 @@ pub const SPEC: Spec = Spec {
         path: "run",
         examples: &[
             Example {
-                run: "fastgate run --events",
-                does: "Stream progress and the final report as JSON Lines",
+                run: "fastgate run --events --cache",
+                does: "Stream JSON Lines and reuse eligible whole-target passes",
             },
             Example {
                 run: "fastgate run --changed HEAD~1 --config fastgate.toml --tier heavy --budget 1m --filter t --agent --headless --log ~/.fastgate/logs/run.log",
