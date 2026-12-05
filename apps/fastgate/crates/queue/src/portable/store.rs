@@ -162,10 +162,6 @@ impl Store {
         self.record_path("leases", run)
     }
 
-    pub fn output_path(&self, run: &RunId) -> PathBuf {
-        self.dir("output").join(format!("{run}.log"))
-    }
-
     pub(crate) fn record_path(&self, group: &str, run: &RunId) -> PathBuf {
         // The encoding is stable and preserves IDs whose raw names collide on case-insensitive filesystems.
         self.dir(group).join(format!("{}.json", key(run.as_str())))

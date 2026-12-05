@@ -10,7 +10,7 @@ pub enum Ended {
     Cancelled(Option<ExitStatus>),
     /// It could not be started: why.
     NotRun(String),
-    /// The floor stopped holding while it ran, so it was ended: why.
+    /// A runtime resource limit stopped the run: why.
     Retired(String),
 }
 
@@ -39,6 +39,8 @@ pub struct Finished {
     pub memory_max_events: u64,
     /// Sampled tmpfs use of the owned lease, when there was one.
     pub temp: Option<TempUsage>,
+    /// The acknowledged write cap source for an opt-in run.
+    pub write_cap: Option<&'static str>,
     /// The time and last reason for retries before confirmed exec.
     pub handoff_wait: Option<HandoffWait>,
     /// Why `measured` is `None`, when that is known.

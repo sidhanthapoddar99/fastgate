@@ -1,4 +1,3 @@
-mod build_seed;
 mod fail_fast;
 mod fixtures;
 mod go;

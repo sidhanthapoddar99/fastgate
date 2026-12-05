@@ -188,10 +188,10 @@ fn an_inherited_run_refuses_conflicting_prepare_recipes_before_any_step() {
         s.dir.path().join("fastgate.toml"),
         r#"
 [step.a]
-command = ["sh", "-ec", 'printf a > "$FASTGATE_RUN_DIR/value"']
+command = ["sh", "-ec", ': > prepare-a.started; printf a > "$FASTGATE_RUN_DIR/value"']
 
 [step.b]
-command = ["sh", "-ec", 'printf b > "$FASTGATE_RUN_DIR/value"']
+command = ["sh", "-ec", ': > prepare-b.started; printf b > "$FASTGATE_RUN_DIR/value"']
 
 [target.both]
 runner = "command"
@@ -233,20 +233,22 @@ command = ["sh", "-ec", 'test "$(cat "$FASTGATE_RUN_DIR/value")" = a']
         "{doc}"
     );
 
-    let runs = s.home.path().join("fastgate/runs");
-    let project = std::fs::read_dir(runs)
+    let runs = s.home.path().join("fastgate/logs");
+    let step_logged = std::fs::read_dir(runs)
         .unwrap()
-        .next()
-        .expect("run project")
-        .unwrap();
-    let run = std::fs::read_dir(project.path())
-        .unwrap()
-        .next()
-        .expect("nested run")
-        .unwrap()
-        .path();
-    assert!(!run.join("step.a.log").exists(), "{doc}");
-    assert!(!run.join("step.b.log").exists(), "{doc}");
+        .flatten()
+        .flat_map(|project| {
+            std::fs::read_dir(project.path())
+                .into_iter()
+                .flatten()
+                .flatten()
+        })
+        .map(|entry| entry.path())
+        .any(|run| run.join("step.a.log").exists() || run.join("step.b.log").exists());
+    assert!(!step_logged, "{doc}");
+    for marker in ["prepare-a.started", "prepare-b.started"] {
+        assert!(!s.dir.path().join(marker).exists(), "{marker}: {doc}");
+    }
 }
 
 #[test]

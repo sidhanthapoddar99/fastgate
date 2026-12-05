@@ -1,5 +1,11 @@
 use super::*;
+use std::fs::DirBuilder;
+use std::os::unix::fs::DirBuilderExt;
 use std::os::unix::fs::PermissionsExt;
+
+fn private_dir(path: &Path) -> io::Result<()> {
+    DirBuilder::new().mode(0o700).create(path)
+}
 
 fn fixture() -> tempfile::TempDir {
     tempfile::Builder::new()

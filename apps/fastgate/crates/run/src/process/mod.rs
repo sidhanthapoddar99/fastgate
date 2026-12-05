@@ -16,10 +16,10 @@ use fastgate_exec::process::{capture::ByteBudget, drain, retire, writes::Usage};
 
 use crate::folder::Folder;
 use fastgate_diag::{Diagnostic, codes::run as code};
+use fastgate_store::logs::TextLog;
 use redact::Redactor;
 use scope::Slice;
 use std::collections::BTreeMap;
-use std::fs::File;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::Child;
@@ -49,7 +49,7 @@ pub struct Launcher {
     root: PathBuf,
     wrap: Vec<String>,
     env: BTreeMap<String, String>,
-    log: Arc<Mutex<File>>,
+    log: Arc<Mutex<TextLog>>,
     log_path: PathBuf,
     file_markers: Option<PathBuf>,
     redactor: Redactor,
@@ -125,9 +125,7 @@ impl Launcher {
         name: &str,
         slice: Option<Slice>,
     ) -> fastgate_diag::Result<Self> {
-        let log = folder
-            .new_file(name)
-            .map_err(|why| Diagnostic::error(&code::CANNOT_START, why))?;
+        let log = file_launch::new_log(folder, name)?;
         Ok(Self::with_log(
             root,
             wrap,
@@ -143,7 +141,7 @@ impl Launcher {
         wrap: &[String],
         env: &BTreeMap<String, String>,
         log_path: PathBuf,
-        log: File,
+        log: TextLog,
         slice: Option<Slice>,
     ) -> Self {
         Self::with_shared_log(
@@ -162,7 +160,7 @@ impl Launcher {
         wrap: &[String],
         env: &BTreeMap<String, String>,
         log_path: PathBuf,
-        log: Arc<Mutex<File>>,
+        log: Arc<Mutex<TextLog>>,
         slice: Option<Slice>,
         redactor: Redactor,
     ) -> Self {
@@ -208,10 +206,6 @@ impl Launcher {
     pub fn with_unit_evidence(mut self, hold: Option<crate::machine::HoldUnit>) -> Self {
         self.hold_unit = hold;
         self
-    }
-
-    pub(crate) fn seed_environment(&self) -> &BTreeMap<String, String> {
-        &self.env
     }
 
     pub fn log_path(&self) -> &Path {
@@ -576,6 +570,14 @@ impl Launcher {
             Retire::Clean if self.forced.load(Ordering::Relaxed) => Retire::Killed,
             r => r,
         };
+        if Arc::strong_count(&self.log) == 1
+            && let Err(error) = lock(&self.log).publish()
+        {
+            self.fault(Diagnostic::error(
+                &code::CANNOT_START,
+                format!("could not publish {}: {error}", self.log_path.display()),
+            ));
+        }
         let faults = std::mem::take(&mut *lock(&self.faults));
         Finished {
             peak_bytes,
@@ -648,10 +650,12 @@ mod log_tests {
             &[],
             &BTreeMap::new(),
             PathBuf::from("/dev/full"),
-            File::options()
-                .write(true)
-                .open("/dev/full")
-                .expect("the device opens"),
+            TextLog::new(
+                std::fs::File::options()
+                    .write(true)
+                    .open("/dev/full")
+                    .expect("the device opens"),
+            ),
             None,
         );
         launcher.note("one");

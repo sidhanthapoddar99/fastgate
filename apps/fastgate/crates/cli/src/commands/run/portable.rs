@@ -98,8 +98,13 @@ pub(super) fn launch(
     loaded: &Loaded,
     picked: &Picked,
     run_id: &str,
+    log: Option<&std::path::Path>,
 ) -> Result<Outcome, Failure> {
-    let (queue, mut warnings) = queue::open_for(home)?;
+    let (mut queue, mut warnings) = queue::open_for(home)?;
+    queue
+        .disk_paths
+        .extend(super::disks::selection(loaded, &picked.targets)?);
+    queue.disk_paths.extend(super::disks::logs(loaded, log));
     let mut request = portable::request(
         &queue,
         loaded,

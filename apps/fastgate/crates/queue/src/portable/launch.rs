@@ -267,6 +267,7 @@ impl Started {
             hard_memory_limit: false,
             memory_max_events: 0,
             temp: None,
+            write_cap: None,
             handoff_wait: None,
             unmeasured: measured
                 .is_none()

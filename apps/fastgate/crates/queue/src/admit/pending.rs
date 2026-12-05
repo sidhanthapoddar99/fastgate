@@ -227,6 +227,7 @@ impl Queue {
         waiting_for.check(run)?;
         let (disk, recovery_due) =
             crate::bounded_io::within(deadline, || self.probe_waiter(pending))?;
+        disk.check(pending.ticket.disk.iter())?;
         waiting_for.check(run)?;
         let step =
             crate::bounded_io::within(deadline, || self.commit_offer(pending, waiting_for, &disk));

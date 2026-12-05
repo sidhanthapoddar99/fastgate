@@ -7,26 +7,52 @@ use crate::folder::Folder;
 use fastgate_diag::{Diagnostic, codes::run as code};
 #[cfg(target_os = "linux")]
 use fastgate_exec::capabilities::{Allocation, RetirementProof, for_allocation};
+use fastgate_store::logs::TextLog;
 use std::collections::BTreeMap;
-use std::fs::File;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, atomic::Ordering};
 use std::time::Instant;
 
 pub(crate) struct FileLog {
-    file: Arc<Mutex<File>>,
+    file: Arc<Mutex<TextLog>>,
     path: PathBuf,
+}
+
+pub(super) fn new_log(folder: &Folder, name: &str) -> fastgate_diag::Result<TextLog> {
+    let file = folder
+        .new_file(name)
+        .map_err(|why| Diagnostic::error(&code::CANNOT_START, why))?;
+    let log = TextLog::new(file);
+    #[cfg(target_os = "linux")]
+    let log = {
+        let mut log = log;
+        let prepare = || -> std::io::Result<_> {
+            if let Some(path) = fastgate_queue::launch::TempDirectories::staging_logs()? {
+                log.stage(&path)?;
+            }
+            Ok(log)
+        };
+        prepare().map_err(|error| {
+            Diagnostic::error(
+                &code::CANNOT_START,
+                format!("could not stage the run log: {error}"),
+            )
+        })?
+    };
+    Ok(log)
 }
 
 impl FileLog {
     pub(crate) fn create(folder: &Folder, name: &str) -> fastgate_diag::Result<Self> {
-        let file = folder
-            .new_file(name)
-            .map_err(|why| Diagnostic::error(&code::CANNOT_START, why))?;
         Ok(Self {
-            file: Arc::new(Mutex::new(file)),
+            file: Arc::new(Mutex::new(new_log(folder, name)?)),
             path: folder.path().join(name),
         })
+    }
+
+    #[cfg(target_os = "linux")]
+    pub(crate) fn publish(&self) -> std::io::Result<()> {
+        super::lock(&self.file).publish()
     }
 
     pub(crate) fn launch(

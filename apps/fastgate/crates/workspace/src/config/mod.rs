@@ -17,6 +17,9 @@ pub mod session_environment;
 pub mod tree;
 pub mod view;
 
+/// The removed Cargo seeder's environment key, for configuration diagnostics.
+pub const RETIRED_SEED_ENV: &str = "FASTGATE_SEED_BUILDS";
+
 pub use build::amount::{self, Amount};
 pub use build::checks::Check;
 pub use build::graph::{JobId, RunGraph};

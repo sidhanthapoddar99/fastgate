@@ -95,13 +95,10 @@ pub fn outcome(s: &Shown<'_>) -> Outcome {
     for t in &s.report.targets {
         let c = counts(s.report, t);
         total.add(c);
-        if s.explain_cache {
-            if let Some(detail) = super::cache::detail(&t.name, s.runs) {
-                let _ = writeln!(body, "  build cache {detail}");
-            }
-            for seed in &t.build_seed {
-                let _ = writeln!(body, "  build seed {} — {seed}", t.name);
-            }
+        if s.explain_cache
+            && let Some(detail) = super::cache::detail(&t.name, s.runs)
+        {
+            let _ = writeln!(body, "  build cache {detail}");
         }
         if !s.quiet {
             body.push_str(&target_line(t, c));
@@ -310,9 +307,6 @@ fn target_json(shown: &Shown<'_>, t: &TargetReport) -> Value {
         && let Some(detail) = super::cache::detail(&t.name, shown.runs)
     {
         doc["build_cache"] = json!(detail);
-    }
-    if !t.build_seed.is_empty() {
-        doc["build_seed"] = json!(t.build_seed);
     }
     let cpu = t.busy.map(|b| whole_ms(b.cpu));
     busy_fields(

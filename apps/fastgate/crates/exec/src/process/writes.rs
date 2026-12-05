@@ -107,6 +107,21 @@ pub(super) fn reaping<T, E>(wait: impl FnOnce() -> Result<Option<T>, E>) -> Resu
 
 pub use super::writes_usage::Usage;
 
+pub fn sampling_available() -> bool {
+    std::fs::read_to_string("/proc/self/io")
+        .ok()
+        .and_then(|rows| proc_bytes(&rows))
+        .is_some()
+}
+
+pub(super) fn proc_bytes(rows: &str) -> Option<u64> {
+    let mut writes = rows
+        .lines()
+        .filter_map(|line| line.strip_prefix("write_bytes:"));
+    let bytes = writes.next()?.trim().parse().ok()?;
+    writes.next().is_none().then_some(bytes)
+}
+
 #[derive(Debug, Clone, Copy)]
 pub struct Reading {
     dev: u64,
@@ -123,7 +138,7 @@ impl Reading {
         Some(Self {
             dev: info.dev(),
             inode: info.ino(),
-            bytes: parse(&data)?,
+            bytes: cgroup_bytes(&data)?,
         })
     }
 
@@ -135,7 +150,7 @@ impl Reading {
     }
 }
 
-fn parse(stats: &str) -> Option<u64> {
+pub fn cgroup_bytes(stats: &str) -> Option<u64> {
     let mut devices = BTreeSet::new();
     stats.lines().try_fold(0_u64, |total, line| {
         let mut columns = line.split_whitespace();
@@ -159,10 +174,21 @@ mod tests {
     use super::*;
 
     #[test]
-    fn io_stat_counts_each_device_and_refuses_incomplete_rows() {
-        assert_eq!(parse(""), Some(0));
+    fn process_io_counts_only_the_kernel_write_counter() {
         assert_eq!(
-            parse("259:1 rbytes=954 wbytes=1024 rios=1\n7:1 wbytes=4096\n"),
+            proc_bytes("wchar: 9\nwrite_bytes: 8\ncancelled_write_bytes: 2\n"),
+            Some(8)
+        );
+        assert_eq!(proc_bytes("cancelled_write_bytes: 8\n"), None);
+        assert_eq!(proc_bytes("write_bytes: 8\nwrite_bytes: 9\n"), None);
+        assert_eq!(proc_bytes("write_bytes: -8\n"), None);
+    }
+
+    #[test]
+    fn io_stat_counts_each_device_and_refuses_incomplete_rows() {
+        assert_eq!(cgroup_bytes(""), Some(0));
+        assert_eq!(
+            cgroup_bytes("259:1 rbytes=954 wbytes=1024 rios=1\n7:1 wbytes=4096\n"),
             Some(5120)
         );
         for incomplete in [
@@ -172,7 +198,7 @@ mod tests {
             "259:1 wbytes=18446744073709551615\n259:2 wbytes=1",
             "259:1 wbytes=4096 wbytes=4096",
         ] {
-            assert_eq!(parse(incomplete), None, "{incomplete}");
+            assert_eq!(cgroup_bytes(incomplete), None, "{incomplete}");
         }
     }
 }

@@ -6,14 +6,10 @@
 use crate::frame::emit::Printed;
 use crate::runview::retained::{LOCATION, LOG, Location, REPORT};
 use fastgate_diag::{Diagnostic, codes::home as code, render};
+use fastgate_store::logs::{Activity, TextLog, destination};
 use serde_json::{Value, json};
-use std::fs::{File, OpenOptions};
 use std::io::Write;
 
-#[cfg(unix)]
-use std::os::unix::fs::OpenOptionsExt;
-#[cfg(windows)]
-use std::os::windows::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -25,6 +21,7 @@ pub struct Place {
     /// A folder to make new for this run, when the place is the configured one.
     claim: Option<PathBuf>,
     history: Option<History>,
+    root: Option<PathBuf>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -43,6 +40,7 @@ impl Place {
             report: folder.join(REPORT),
             claim: Some(folder),
             history: None,
+            root: None,
         }
     }
 
@@ -54,6 +52,7 @@ impl Place {
             report: log.with_extension("report.json"),
             claim: None,
             history: None,
+            root: None,
         }
     }
 
@@ -65,49 +64,63 @@ impl Place {
         });
         self
     }
+
+    pub fn managed(mut self, root: PathBuf) -> Self {
+        self.root = Some(root);
+        self
+    }
 }
 
 /// The open log.
 #[derive(Debug)]
 pub struct LogFile {
-    file: File,
+    file: TextLog,
     place: Place,
+    _activity: Option<Activity>,
 }
 
 impl LogFile {
-    /// Makes the run's folder, or the named file's folder, and opens the log. A named file that
-    /// is already there is replaced, never followed through a link.
+    /// Create a progress log, replacing an old named log with a fresh inode when requested.
     pub fn open(place: Place) -> Result<Self, String> {
         let fault = |path: &Path, e: std::io::Error| format!("{}: {e}", path.display());
-        let mut options = OpenOptions::new();
-
-        options.write(true);
-        #[cfg(unix)]
-        options.mode(0o600).custom_flags(libc_nofollow());
-        #[cfg(windows)]
-        options.custom_flags(0x0020_0000); // FILE_FLAG_OPEN_REPARSE_POINT
-        match &place.claim {
-            Some(folder) => {
-                if let Some(parent) = folder.parent() {
-                    std::fs::create_dir_all(parent).map_err(|e| fault(parent, e))?;
-                }
-                fastgate_run::folder::Folder::claim(folder)?;
-                options.create_new(true);
-            }
-            None => {
-                if let Some(parent) = place.log.parent().filter(|p| !p.as_os_str().is_empty()) {
-                    std::fs::create_dir_all(parent).map_err(|e| fault(parent, e))?;
-                }
-                options.create(true).truncate(false);
-            }
+        let activity = place
+            .root
+            .as_deref()
+            .map(Activity::start)
+            .transpose()
+            .map_err(|e| fault(&place.log, e))?;
+        let parent = place
+            .claim
+            .as_ref()
+            .unwrap_or(&place.log)
+            .parent()
+            .filter(|dir| !dir.as_os_str().is_empty())
+            .unwrap_or(Path::new("."));
+        if let Some(root) = &place.root {
+            destination(root, parent, true).map_err(|e| fault(parent, e))?;
         }
-        let file = options.open(&place.log).map_err(|e| fault(&place.log, e))?;
-        let metadata = file.metadata().map_err(|e| fault(&place.log, e))?;
-        if !metadata.is_file() || fastgate_store::file::is_link(&metadata) {
-            return Err(format!("{} is not a plain log file", place.log.display()));
-        }
-        file.set_len(0).map_err(|e| fault(&place.log, e))?;
-        Ok(Self { file, place })
+        let _written = fastgate_store::entry_dir(parent).map_err(|d| d.cause)?;
+        let file = if let Some(folder) = &place.claim {
+            fastgate_run::folder::Folder::claim(folder)?;
+            fastgate_store::logs::new_file(&place.log).map_err(|e| fault(&place.log, e))?
+        } else {
+            if fastgate_store::regular::absent_or_regular(&place.log)
+                .map_err(|e| format!("{} is not a plain log file: {e:?}", place.log.display()))?
+            {
+                // Replacement uses a fresh inode, preserving the content of any other hardlink.
+                tempfile::NamedTempFile::new_in(parent)
+                    .map_err(|e| fault(parent, e))?
+                    .persist(&place.log)
+                    .map_err(|e| fault(&place.log, e.error))?
+            } else {
+                fastgate_store::logs::new_file(&place.log).map_err(|e| fault(&place.log, e))?
+            }
+        };
+        Ok(Self {
+            file: TextLog::new(file),
+            place,
+            _activity: activity,
+        })
     }
 
     pub fn line(&mut self, text: &str) -> std::io::Result<()> {
@@ -122,6 +135,9 @@ impl LogFile {
         let _ = writeln!(text, "report: {}", self.place.report.display());
         self.line(&text)
             .map_err(|e| format!("{}: {e}", self.place.log.display()))?;
+        if let Some(root) = &self.place.root {
+            destination(root, &self.place.report, false).map_err(|error| error.to_string())?;
+        }
         let _written = fastgate_store::atomic::write_with(&self.place.report, |file| {
             serde_json::to_writer_pretty(file, doc).map_err(std::io::Error::other)
         })
@@ -144,18 +160,15 @@ impl LogFile {
         };
         let bytes = serde_json::to_vec(&location).map_err(|e| e.to_string())?;
         let parent = folder.parent().ok_or("the history folder has no parent")?;
+        if let Some(root) = &self.place.root {
+            destination(root, parent, true).map_err(|error| error.to_string())?;
+        }
         let _written = fastgate_store::entry_dir(parent).map_err(|d| d.cause)?;
         fastgate_run::folder::Folder::claim(folder)?;
         let _written =
             fastgate_store::atomic::write(&folder.join(LOCATION), &bytes).map_err(|d| d.cause)?;
         Ok(())
     }
-}
-
-/// `O_NOFOLLOW`, so a link at the log's name is refused rather than written through.
-#[cfg(unix)]
-fn libc_nofollow() -> i32 {
-    i32::try_from((rustix::fs::OFlags::NOFOLLOW | rustix::fs::OFlags::NONBLOCK).bits()).unwrap_or(0)
 }
 
 /// One log line, stamped with the time since the run started: `+12.3s text`.

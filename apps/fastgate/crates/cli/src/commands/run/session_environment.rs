@@ -2,13 +2,20 @@
 
 use crate::frame::spec::Failure;
 #[cfg(target_os = "linux")]
-use fastgate_diag::{Diagnostic, codes::run::CANNOT_START};
-use fastgate_workspace::config::Loaded;
+use fastgate_diag::codes::run::CANNOT_START;
+use fastgate_diag::{Diagnostic, codes::config::BAD_VALUE};
 #[cfg(target_os = "linux")]
 use fastgate_workspace::config::{Config, session_environment};
+use fastgate_workspace::config::{Loaded, RETIRED_SEED_ENV};
 
 pub(crate) fn load(args: &clap::ArgMatches) -> Result<Loaded, Failure> {
     let loaded = crate::selection::load(args)?;
+    if std::env::var_os(RETIRED_SEED_ENV).is_some() {
+        return Err(Diagnostic::error(
+            &BAD_VALUE,
+            format!("{RETIRED_SEED_ENV} has been removed with cross-worktree Cargo dependency seeding. Unset it before running fastgate."),
+        ).into());
+    }
     #[cfg(target_os = "linux")]
     enter(&loaded.config)?;
     Ok(loaded)

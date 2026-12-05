@@ -1,0 +1,331 @@
+//! The managed log area and the retention lock shared by its writers.
+
+use crate::{PROJECT_ID_FILE, file, regular};
+use std::{
+    fs::{self, File, OpenOptions},
+    io::{self, Write},
+    path::{Component, Path, PathBuf},
+    time::{Duration, SystemTime},
+};
+
+const LOCK: &str = ".retention-lock";
+const MAX_AGE: Duration = Duration::from_secs(30 * 24 * 60 * 60);
+const MAX_RETAINED: u64 = 256 * 1024 * 1024;
+const MAX_TEXT: usize = 4 * 1024 * 1024;
+const TRUNCATED: &[u8] = b"\n[fastgate log truncated]\n";
+
+/// Resolve a caller-chosen destination and reject traversal and redirected ancestors.
+pub fn destination(root: &Path, path: &Path, directory: bool) -> io::Result<PathBuf> {
+    let refused = || {
+        io::Error::other(format!(
+            "log path {} must be a plain path beneath {}",
+            path.display(),
+            root.display(),
+        ))
+    };
+    let path = std::path::absolute(path)?;
+    if path
+        .components()
+        .any(|component| component == Component::ParentDir)
+    {
+        return Err(refused());
+    }
+    let relative = match path.strip_prefix(root) {
+        Ok(relative) => relative,
+        Err(_) => {
+            // Home canonicalizes its root. Accept alternate spellings of that same home, such
+            // as a Windows drive path without a verbatim prefix or macOS /var.
+            let original = path
+                .ancestors()
+                .skip(usize::from(!directory))
+                .find(|candidate| {
+                    regular::open_plain_dir(candidate).is_ok()
+                        && candidate
+                            .canonicalize()
+                            .is_ok_and(|resolved| resolved == root)
+                })
+                .ok_or_else(refused)?;
+            path.strip_prefix(original).map_err(|_| refused())?
+        }
+    };
+    let mut parent = root.to_owned();
+    private_dir(&parent).map_err(|_| refused())?;
+    let mut components = relative.components().peekable();
+    if components.peek().is_none() && !directory {
+        return Err(refused());
+    }
+    while let Some(component) = components.next() {
+        let Component::Normal(name) = component else {
+            return Err(refused());
+        };
+        if name == LOCK || name == PROJECT_ID_FILE {
+            return Err(refused());
+        }
+        parent.push(name);
+        let existing = if components.peek().is_some() || directory {
+            private_dir(&parent)
+        } else {
+            fs::symlink_metadata(&parent).and_then(|metadata| {
+                if metadata.is_file() && !file::is_link(&metadata) {
+                    Ok(())
+                } else {
+                    Err(refused())
+                }
+            })
+        };
+        if let Err(error) = existing
+            && error.kind() != io::ErrorKind::NotFound
+        {
+            return Err(refused());
+        }
+    }
+    Ok(root.join(relative))
+}
+
+fn private_dir(path: &Path) -> io::Result<()> {
+    let metadata = regular::open_plain_dir(path)?.metadata()?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let owner = path
+            .parent()
+            .ok_or_else(|| io::Error::other("missing log directory parent"))?;
+        if metadata.uid() != fs::metadata(owner)?.uid() || metadata.mode() & 0o022 != 0 {
+            return Err(io::Error::other(
+                "log directory is writable by another user",
+            ));
+        }
+    }
+    #[cfg(not(unix))]
+    let _ = metadata;
+    Ok(())
+}
+
+/// Hold while publishing a log or its report. A sweep starts only when all writers are idle.
+#[derive(Debug)]
+pub struct Activity {
+    root: PathBuf,
+    lock: File,
+}
+
+impl Activity {
+    pub fn start(root: &Path) -> io::Result<Self> {
+        private_dir(root)?;
+        let path = root.join(LOCK);
+        let mut options = OpenOptions::new();
+        options.read(true).write(true).create(true).truncate(false);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options
+                .mode(0o600)
+                .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+        }
+        #[cfg(windows)]
+        std::os::windows::fs::OpenOptionsExt::custom_flags(&mut options, 0x0020_0000);
+        let lock = options.open(path)?;
+        let metadata = lock.metadata()?;
+        if !metadata.is_file() || file::is_link(&metadata) {
+            return Err(io::Error::other("log retention lock is not a plain file"));
+        }
+        lock.lock_shared()?;
+        Ok(Self {
+            root: root.to_owned(),
+            lock,
+        })
+    }
+}
+
+impl Drop for Activity {
+    fn drop(&mut self) {
+        if self.lock.unlock().is_ok() && self.lock.try_lock().is_ok() {
+            let _ = prune(&self.root, SystemTime::now(), MAX_AGE, MAX_RETAINED);
+        }
+    }
+}
+
+/// Fresh files keep log creation from writing through an existing link or hardlink.
+pub fn new_file(path: &Path) -> io::Result<File> {
+    let mut options = OpenOptions::new();
+    options.read(true).write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    options.open(path)
+}
+
+fn prune(root: &Path, now: SystemTime, keep: Duration, max: u64) -> io::Result<()> {
+    let mut folders = vec![root.to_path_buf()];
+    let mut visited = Vec::new();
+    let mut files = Vec::new();
+    while let Some(folder) = folders.pop() {
+        if private_dir(&folder).is_err() {
+            continue;
+        }
+        for entry in fs::read_dir(&folder)? {
+            let entry = entry?;
+            if entry.file_name() == LOCK || entry.file_name() == PROJECT_ID_FILE {
+                continue;
+            }
+            let metadata = entry.metadata()?;
+            if file::is_link(&metadata) {
+                continue;
+            }
+            if metadata.is_dir() {
+                folders.push(entry.path());
+            } else if metadata.is_file() {
+                files.push((metadata.modified()?, entry.path(), metadata.len()));
+            }
+        }
+        if folder != root {
+            visited.push(folder);
+        }
+    }
+    files.sort_unstable();
+    let mut total = files
+        .iter()
+        .fold(0u64, |size, (_, _, len)| size.saturating_add(*len));
+    for (changed, path, len) in files {
+        if (now.duration_since(changed).is_ok_and(|age| age >= keep) || total > max)
+            && fs::remove_file(path).is_ok()
+        {
+            total -= len;
+        }
+    }
+    for folder in visited.into_iter().rev() {
+        let _ = fs::remove_dir(folder);
+    }
+    Ok(())
+}
+
+/// Bound retained text while continuing to drain the producer.
+#[derive(Debug)]
+pub struct TextLog {
+    file: File,
+    remaining: usize,
+    staging: Option<tempfile::NamedTempFile>,
+}
+
+impl TextLog {
+    pub fn new(file: File) -> Self {
+        Self {
+            file,
+            remaining: MAX_TEXT,
+            staging: None,
+        }
+    }
+
+    pub fn stage(&mut self, directory: &Path) -> io::Result<()> {
+        self.staging = Some(tempfile::NamedTempFile::new_in(directory)?);
+        Ok(())
+    }
+
+    pub fn publish(&mut self) -> io::Result<()> {
+        use std::io::Seek;
+        if let Some(staging) = self.staging.as_mut() {
+            self.file.set_len(0)?;
+            self.file.rewind()?;
+            staging.as_file_mut().rewind()?;
+            io::copy(staging.as_file_mut(), &mut self.file)?;
+            self.staging = None;
+        }
+        Ok(())
+    }
+
+    fn writer(&mut self) -> &mut File {
+        self.staging
+            .as_mut()
+            .map_or(&mut self.file, tempfile::NamedTempFile::as_file_mut)
+    }
+}
+
+impl Write for TextLog {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        if self.remaining > 0 {
+            let payload = self.remaining.saturating_sub(TRUNCATED.len());
+            let mut take = bytes.len().min(payload);
+            while take > 0 && bytes.get(take).is_some_and(|byte| byte & 0xc0 == 0x80) {
+                take -= 1;
+            }
+            self.writer().write_all(&bytes[..take])?;
+            self.remaining -= take;
+            if take < bytes.len() {
+                self.writer().write_all(TRUNCATED)?;
+                self.remaining = 0;
+            }
+        }
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.writer().flush()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn writer_drains_after_the_first_truncation_marker() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("run.log");
+        let mut log = TextLog::new(new_file(&path).unwrap());
+        log.remaining = TRUNCATED.len() + 6;
+        log.write_all("1234文x".as_bytes()).unwrap();
+        log.write_all(b"still drained").unwrap();
+        let bytes = fs::read(path).unwrap();
+        assert_eq!(bytes, [b"1234".as_slice(), TRUNCATED].concat());
+    }
+
+    #[test]
+    fn retention_checks_age_and_size_and_waits_for_live_writers() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = &dir.path().join("logs");
+        fs::create_dir(root).unwrap();
+        let now = SystemTime::now();
+        let keep = Duration::from_secs(24 * 60 * 60);
+        let old = root.join("old.log");
+        let earlier = root.join("earlier.log");
+        let current = root.join("current.log");
+        for (path, time) in [
+            (&old, now - MAX_AGE - keep),
+            (&earlier, now - keep / 2),
+            (&current, now),
+        ] {
+            let mut file = new_file(path).unwrap();
+            file.write_all(b"text").unwrap();
+            file.set_modified(time).unwrap();
+        }
+        let first = Activity::start(root).unwrap();
+        let last = Activity::start(root).unwrap();
+        drop(first);
+        assert!(old.exists());
+        drop(last);
+        assert!(!old.exists() && earlier.exists() && current.exists());
+        prune(root, now, keep, 4).unwrap();
+        assert!(!earlier.exists() && current.exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn redirected_and_parent_destinations_are_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let inside = dir.path().join("logs");
+        let outside = dir.path().join("outside");
+        fs::create_dir(&inside).unwrap();
+        fs::create_dir(&outside).unwrap();
+        std::os::unix::fs::symlink(&outside, inside.join("elsewhere")).unwrap();
+        let outer_file = outside.join("keep");
+        fs::write(&outer_file, "outside").unwrap();
+        assert!(destination(&inside, &inside.join("elsewhere/keep"), false).is_err());
+        assert!(destination(&inside, &inside.join("../outside/keep"), false).is_err());
+        prune(&inside, SystemTime::now(), Duration::ZERO, 0).unwrap();
+        assert!(outer_file.exists());
+        let alias = dir.path().join("home-alias");
+        std::os::unix::fs::symlink(dir.path(), &alias).unwrap();
+        assert_eq!(
+            destination(&inside, &alias.join("logs/new.log"), false).unwrap(),
+            inside.join("new.log")
+        );
+    }
+}

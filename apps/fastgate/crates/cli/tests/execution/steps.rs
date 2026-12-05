@@ -156,7 +156,7 @@ fn a_later_target_whose_log_cannot_be_made_leaves_the_earlier_result_standing() 
     // `a` puts a folder where `b`'s log goes, in the newest run folder, its own run's.
     std::fs::write(
         &path,
-        "[share]\ncpu = \"1\"\n\n[target.a]\nrunner = \"command\"\ncommand = [\"sh\", \"-c\", \"d=$(ls -td \\\"$FASTGATE_HOME\\\"/runs/*/*/ | head -1); mkdir \\\"${d}b.log\\\"\"]\n\n\
+        "[share]\ncpu = \"1\"\n\n[target.a]\nrunner = \"command\"\ncommand = [\"sh\", \"-c\", \"d=$(ls -td \\\"$FASTGATE_HOME\\\"/logs/*/*/ | head -1); mkdir \\\"${d}b.log\\\"\"]\n\n\
          [target.b]\nrunner = \"command\"\ncommand = [\"true\"]\n",
     )
     .expect("write");
@@ -174,7 +174,7 @@ fn a_step_whose_log_cannot_be_made_says_why_in_place_of_pointing_at_it() {
     std::fs::write(
         &path,
         "[step.build]\ncommand = [\"true\"]\n\n\
-         [target.a]\nrunner = \"command\"\ncommand = [\"sh\", \"-c\", \"d=$(ls -td \\\"$FASTGATE_HOME\\\"/runs/*/*/ | head -1); mkdir \\\"${d}step.build.log\\\"\"]\n\n\
+         [target.a]\nrunner = \"command\"\ncommand = [\"sh\", \"-c\", \"d=$(ls -td \\\"$FASTGATE_HOME\\\"/logs/*/*/ | head -1); mkdir \\\"${d}step.build.log\\\"\"]\n\n\
          [target.b]\nrunner = \"command\"\ncommand = [\"true\"]\nneeds = [\"build\"]\n",
     )
     .expect("write");
@@ -317,7 +317,7 @@ fn a_later_step_cannot_write_through_a_link_planted_during_an_earlier_step() {
         .stdout(std::process::Stdio::piped())
         .spawn()
         .unwrap();
-    let runs = s.home.path().join("fastgate/runs");
+    let runs = s.home.path().join("fastgate/logs");
     let started = super::graph_queue::await_prepare_log(&mut child, &runs, "link", "link-ready");
     let linked =
         started.map(|_| std::os::unix::fs::symlink(outside.path(), root.join("generated")));

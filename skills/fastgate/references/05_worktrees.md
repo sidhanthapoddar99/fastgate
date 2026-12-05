@@ -10,7 +10,6 @@ Two separate clones have two common directories, so they are two projects and sh
 |---|---|
 | The queue share | `[share]` caps what all of the project's worktrees hold at once (`06_queue-and-status.md`). |
 | Go builds | The go runner trims source paths by default and keeps its build cache at `cache/<project>/go` in the fastgate home, so worktrees reuse each other's compiled packages. `trimpath = false` turns it off, and a `GOCACHE` set in the target or the environment wins. |
-| Cargo dependency builds | Before a Rust target runs, fastgate can seed the missing dependency units from an idle worktree with the same `Cargo.lock` and compiler. Cargo still checks each unit. `--why` shows the donor, and `FASTGATE_SEED_BUILDS=0` turns seeding off. |
 
 ## Not shared
 

@@ -171,7 +171,7 @@ fn headless_prints_nothing_and_its_named_log_fills_as_the_run_goes() {
     let s = Sample::without_repo(
         "[target.t]\nrunner = \"command\"\ncommand = [\"true\"]\n\n[log]\nenabled = false\n",
     );
-    let log = s.dir.path().join("logs/now/run.log");
+    let log = s.home.path().join("fastgate/logs/now/run.log");
     let out = s.run(&[
         "run",
         "t",
@@ -204,9 +204,9 @@ fn headless_prints_nothing_and_its_named_log_fills_as_the_run_goes() {
     assert_eq!(code(&out), 0);
     assert!(out.stdout.is_empty(), "{}", stdout(&out));
     assert_eq!(
-        logs_in(&s.home.path().join("fastgate/runs")),
-        1,
-        "a headless run logs to the home's runs folder with [log] off"
+        logs_in(&s.home.path().join("fastgate/logs")),
+        2,
+        "both headless runs log under the home with [log] off"
     );
 }
 
@@ -231,18 +231,18 @@ fn logs_in(dir: &Path) -> usize {
 #[test]
 fn the_log_folder_comes_from_config_and_config_show_says_where() {
     let s = Sample::new();
-    let folder = tempfile::tempdir().expect("a log folder");
+    let folder = s.home.path().join("fastgate/logs/configured");
     // The first run makes the home; the global config sits in it.
     assert_eq!(code(&s.run(&["run", "t"])), 0);
     std::fs::write(
         s.home.path().join("fastgate/fastgate.toml"),
-        format!("[log]\ndir = \"{}\"\n", folder.path().display()),
+        format!("[log]\ndir = \"{}\"\n", folder.display()),
     )
     .expect("write");
     let (doc, out) = s.json(&["run", "t"]);
     assert_eq!(code(&out), 0, "{doc}");
     let run_id = doc["run_id"].as_str().expect("run ID");
-    let log = folder.path().join(run_id).join("run.log");
+    let log = folder.join(run_id).join("run.log");
     assert_eq!(doc["log"]["path"], log.to_str().expect("UTF-8"), "{doc}");
     assert!(log.is_file());
     // A cgroup measures the target's CPU when it has one; without one every share is unknown,
@@ -274,9 +274,32 @@ fn the_log_folder_comes_from_config_and_config_show_says_where() {
             .unwrap_or_else(|| panic!("no `{key}` in {shown}"))
     };
     assert_eq!(row("log.enabled")["value"], true);
-    assert_eq!(
-        row("log.dir")["value"],
-        folder.path().to_str().expect("UTF-8")
-    );
+    assert_eq!(row("log.dir")["value"], folder.to_str().expect("UTF-8"));
     assert_ne!(row("log.dir")["source"], row("log.enabled")["source"]);
+}
+
+#[test]
+fn out_of_area_log_settings_are_refused_before_work_starts() {
+    let target = "[target.t]\nrunner = \"command\"\ncommand = [\"sh\", \"-c\", \"touch ran\"]\n";
+    let s = Sample::new();
+    let config = s.dir.path().join("fastgate.toml");
+    std::fs::write(&config, target).unwrap();
+    let outside = s.dir.path().join("outside.log");
+    let result = s.run(&["run", "t", "--log", outside.to_str().unwrap()]);
+    assert_eq!(code(&result), 3, "{}", stderr(&result));
+    let allowed = s.home.path().join("fastgate/logs");
+    assert!(stderr(&result).contains(allowed.to_str().unwrap()));
+    assert!(stderr(&result).contains("must be a plain path beneath"));
+    assert!(!outside.exists() && !s.dir.path().join("ran").exists());
+
+    std::fs::write(
+        &config,
+        format!("{target}\n[log]\ndir = \"{}\"\n", s.dir.path().display()),
+    )
+    .unwrap();
+    let result = s.run(&["run", "t"]);
+    assert_eq!(code(&result), 3, "{}", stderr(&result));
+    assert!(stderr(&result).contains(allowed.to_str().unwrap()));
+    assert!(stderr(&result).contains("must be a plain path beneath"));
+    assert!(!s.dir.path().join("ran").exists());
 }

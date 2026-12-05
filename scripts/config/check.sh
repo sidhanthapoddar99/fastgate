@@ -6,7 +6,7 @@ source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)/../common/_lib.sh"; 
 source "$CTL_ROOT/scripts/config/_source-checks.sh"
 source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)/../worktree/_git.sh"
 
-rust_limit=212000
+rust_limit=211000
 
 usage() { print_help "check" "Conformance floor — layout, env contract, and source budgets." \
   'check [-h]' \

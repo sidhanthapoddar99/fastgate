@@ -48,6 +48,7 @@ pub(super) fn run(
     report.root = Some(inputs.loaded.root.clone());
     report.base = inputs.base().map(str::to_owned);
     let home = Home::open(&fastgate_store::locate()?)?;
+    let _logs = runview::managed_logs(&inputs.loaded, &home, None)?;
     let project = runview::project_id_with(&inputs.loaded, || Ok(inputs.repo.common_dir()?))?;
     let (queue, mut warnings) = queue::open_for(&home)?;
     let cap = limits::read(args);

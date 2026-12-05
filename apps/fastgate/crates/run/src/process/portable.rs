@@ -23,7 +23,6 @@ use scope::Slice;
 use std::{
     collections::BTreeMap,
     ffi::{OsStr, OsString},
-    fs::File,
     io::Write,
     path::{Path, PathBuf},
     sync::{
@@ -44,7 +43,7 @@ pub struct Launcher {
     root: PathBuf,
     wrap: Vec<String>,
     env: BTreeMap<String, String>,
-    log: Arc<Mutex<File>>,
+    log: Arc<Mutex<fastgate_store::logs::TextLog>>,
     log_path: PathBuf,
     file_markers: Option<PathBuf>,
     redactor: Redactor,
@@ -99,7 +98,7 @@ impl Launcher {
         wrap: &[String],
         env: &BTreeMap<String, String>,
         log_path: PathBuf,
-        log: Arc<Mutex<File>>,
+        log: Arc<Mutex<fastgate_store::logs::TextLog>>,
         _slice: Option<Slice>,
         redactor: Redactor,
     ) -> Self {

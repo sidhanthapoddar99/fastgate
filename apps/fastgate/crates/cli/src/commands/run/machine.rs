@@ -196,6 +196,7 @@ pub(super) struct Work<'a> {
     pub quiet: bool,
     pub explain_cache: bool,
     pub worker_command: Option<&'a [std::ffi::OsString]>,
+    pub write_cap: Option<u64>,
 }
 
 impl Work<'_> {
@@ -221,7 +222,8 @@ pub(super) fn launch(
     if ctx.run_worker.is_some() {
         return Err(unleased());
     }
-    if ctx.path.as_slice() == ["run"] && !work.picked.targets.is_empty() {
+    if ctx.path.as_slice() == ["run"] && !work.picked.targets.is_empty() && work.write_cap.is_none()
+    {
         match jobs::select(&work) {
             Ok(graph) => return jobs::dispatch(ctx, home, queue, warnings, &work, graph),
             Err(why) => warnings.push(Diagnostic::warning(
@@ -524,12 +526,18 @@ fn supervised(
     let interrupt = fastgate_queue::launch::Interrupt::catch().map_err(output_fault)?;
     let timeout = fastgate_run::session::start_budget(&work.loaded.config, &work.picked.targets);
     let finished = lease
-        .launch_observed(&args, StartWait::For(timeout), &interrupt, |cmd| {
-            cmd.stdout(out);
-            if ctx.json {
-                cmd.stderr(std::process::Stdio::null());
-            }
-        })
+        .launch_observed_with_write_cap(
+            &args,
+            StartWait::For(timeout),
+            &interrupt,
+            work.write_cap,
+            |cmd| {
+                cmd.stdout(out);
+                if ctx.json {
+                    cmd.stderr(std::process::Stdio::null());
+                }
+            },
+        )
         .and_then(|launch| match launch {
             Launch::Started(mut started) => {
                 if let Some(channel) = channel {
@@ -558,6 +566,12 @@ fn supervised(
             let finished = result?.ok_or_else(|| {
                 Diagnostic::error(&code::CANCELLED, "the run was cancelled before it started")
             })?;
+            if work.write_cap.is_some()
+                && finished.write_cap.is_none()
+                && matches!(finished.ended, Ended::Exited(_) | Ended::Retired(_))
+            {
+                return Err(fault("the launcher did not acknowledge its write cap"));
+            }
             Ok(Supervised::Ended(Box::new(finished), interrupted))
         }
     }
@@ -585,7 +599,15 @@ fn finish<'a>(
 ) -> Result<(Outcome, Option<crate::runview::record::Pending>), Failure> {
     let exit = match &finished.ended {
         Ended::Retired(why) => {
-            let mut d = Diagnostic::error(&code::FLOOR_BROKEN, why);
+            let kind = if why.starts_with(fastgate_queue::launch::WRITE_CAP_EXCEEDED) {
+                &code::COMMAND_NOT_RUN
+            } else {
+                &code::FLOOR_BROKEN
+            };
+            let mut d = Diagnostic::error(kind, why);
+            if let Some(mode) = finished.write_cap {
+                d.notes.push(format!("write cap: {mode}"));
+            }
             for (target, peak) in peaks {
                 let peak = peak.map_or_else(|| "unmeasured".to_owned(), fastgate_queue::bytes);
                 d.notes.push(format!("target {target} peak {peak}"));
@@ -593,13 +615,11 @@ fn finish<'a>(
             if let Some(usage) = &finished.temp {
                 d.notes.push(usage.summary());
             }
-            return Ok((
-                Outcome::new()
-                    .field("tmpfs", &finished.temp)
-                    .diagnostics(warnings)
-                    .diagnostic(d),
-                None,
-            ));
+            let mut outcome = Outcome::new().field("tmpfs", &finished.temp);
+            if let Some(mode) = finished.write_cap {
+                outcome = outcome.field("write_cap", mode);
+            }
+            return Ok((outcome.diagnostics(warnings).diagnostic(d), None));
         }
         Ended::NotRun(why) => return Err(fault(why.as_str())),
         Ended::Cancelled(_) if interrupted => 130,
@@ -690,6 +710,10 @@ fn settled_run(
         packet.document["tmpfs"] = serde_json::to_value(usage).map_err(output_fault)?;
         packet.text.push_str(&usage.summary());
         packet.text.push('\n');
+    }
+    if let Some(mode) = finished.write_cap {
+        packet.document["write_cap"] = serde_json::Value::from(mode);
+        packet.text.push_str(&format!("write cap: {mode}\n"));
     }
     let printed = render_report(ctx.json, exit, packet.document, |_| {
         (packet.text, packet.diagnostics)

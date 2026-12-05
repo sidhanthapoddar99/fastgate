@@ -306,6 +306,7 @@ impl Queue {
             std::env::temp_dir(),
         ]
         .into_iter()
+        .chain(std::env::var_os(crate::launch::TMPFS_DIR_ENV).map(PathBuf::from))
         .chain(self.disk_paths.iter().cloned());
         crate::disk::Policy::new(self.limits.disk_floor, paths)
             .map_err(|error| Diagnostic::error(&code::MACHINE_UNREADABLE, error.to_string()).into())

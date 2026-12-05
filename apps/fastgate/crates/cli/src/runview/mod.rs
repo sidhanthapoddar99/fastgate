@@ -227,9 +227,26 @@ pub fn expected(home: &Home, project: &ProjectId, targets: &[String]) -> Vec<mod
         .collect()
 }
 
-/// Where this run's log goes: `--log`'s file, or a new folder named by the run's ID in `[log]
-/// dir`, or else in `logs/` of the project's runs folder in the home. `None` when the log is off
-/// and the run is not headless, because a headless run's log is its only output.
+pub fn managed_logs(
+    loaded: &Loaded,
+    home: &Home,
+    named: Option<&Path>,
+) -> Result<fastgate_store::logs::Activity, Failure> {
+    let root = home.path(fastgate_store::Area::Logs);
+    let start = || {
+        if let Some(dir) = loaded.config.log.dir.as_deref() {
+            fastgate_store::logs::destination(&root, dir, true)?;
+        }
+        if let Some(named) = named {
+            fastgate_store::logs::destination(&root, named, false)?;
+            fastgate_store::logs::destination(&root, &named.with_extension("report.json"), false)?;
+        }
+        fastgate_store::logs::Activity::start(&root)
+    };
+    start().map_err(|error| Diagnostic::error(&code::CANNOT_START, error.to_string()).into())
+}
+
+/// A named log, a per-run folder in `[log].dir`, or the project's default log folder.
 pub fn log_place(
     loaded: &Loaded,
     home: &Home,
@@ -244,24 +261,28 @@ pub fn log_place(
         return None;
     }
     Some((|| {
-        let (runs, _) = home
-            .project_dir(fastgate_store::Area::Runs, project)
-            .map_err(|d| d.cause)?;
-        let default = runs.join("logs");
+        let area = fastgate_store::Area::Logs;
+        let logs = home.path(area);
+        let (project, _) = home.project_dir(area, project).map_err(|d| d.cause)?;
+        let default = project.join("logs");
         let mut index = None;
         let place = match (named, log.dir.as_deref()) {
             (Some(path), _) => {
                 index = Some(default.join(run_id));
-                LogPlace::named(path)
+                let path = fastgate_store::logs::destination(&logs, path, false)
+                    .map_err(|error| error.to_string())?;
+                LogPlace::named(&path)
             }
             (None, Some(dir)) if dir != default => {
                 index = Some(default.join(run_id));
-                LogPlace::in_folder(dir, run_id)
+                let dir = fastgate_store::logs::destination(&logs, dir, true)
+                    .map_err(|error| error.to_string())?;
+                LogPlace::in_folder(&dir, run_id)
             }
             (None, _) => LogPlace::in_folder(&default, run_id),
         };
         let root = canonical_worktree(&loaded.root).map_err(|d| d.cause)?;
-        Ok(place.history(&root, run_id, index))
+        Ok(place.history(&root, run_id, index).managed(logs))
     })())
 }
 

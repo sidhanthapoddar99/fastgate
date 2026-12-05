@@ -277,6 +277,18 @@ pub struct HeldUnit {
 }
 
 impl HeldUnit {
+    pub(crate) fn write_bytes(&self) -> Option<u64> {
+        read_cap_advice(&self.fd, |pin| {
+            let control =
+                crate::bounded_io::text_at(pin, Path::new("cgroup.subtree_control")).ok()?;
+            if !control.split_whitespace().any(|name| name == "io") {
+                return None;
+            }
+            let stats = crate::bounded_io::text_at(pin, Path::new("io.stat")).ok()?;
+            fastgate_exec::process::writes::cgroup_bytes(&stats)
+        })
+    }
+
     pub(crate) fn invocation(&self) -> Option<&str> {
         self.scope
             .as_ref()

@@ -18,17 +18,18 @@ use rustix::fd::OwnedFd;
 use rustix::fs::{self, Dir, FileType, Mode, OFlags};
 use serde::{Deserialize, Serialize};
 use std::ffi::OsStr;
-use std::fs::{DirBuilder, File};
+use std::fs::File;
 use std::io::{self, Write};
 use std::os::unix::ffi::OsStrExt;
-use std::os::unix::fs::DirBuilderExt;
 use std::path::{Path, PathBuf};
 
 const CLAIM: &str = ".fastgate-claim";
 const DATA: &str = "data";
 const SCRATCH: &str = "scratch";
+const LOGS: &str = "logs";
 const PREFIX: &str = "run-";
 pub(crate) const CONTROL_ENV: &str = "FG_TEMP_CONTROL";
+pub const TMPFS_DIR_ENV: &str = "FASTGATE_TMPFS_DIR";
 #[cfg(test)]
 const MIB: u64 = 1 << 20;
 
@@ -88,23 +89,8 @@ pub(super) struct TempRun {
 }
 
 impl TempRun {
-    pub(in crate::launch) fn root_path() -> PathBuf {
-        Path::new("/tmp").join(format!(".fastgate-{}", uid()))
-    }
-
     pub(super) fn root() -> io::Result<PathBuf> {
-        let path = Self::root_path();
-        let parent = tree::open_dir(Path::new("/tmp"))?;
-        if !is_tmpfs(&parent)? {
-            return Err(io::Error::other("/tmp is not RAM-backed tmpfs"));
-        }
-        private_dir(&path)?;
-        let root = tree::open_dir(&path)?;
-        check_private(&root)?;
-        if !is_tmpfs(&root)? {
-            return Err(io::Error::other("fastgate's /tmp directory is not tmpfs"));
-        }
-        Ok(path)
+        open_root(true).map(|(path, _)| path)
     }
 
     pub(super) fn start(
@@ -126,6 +112,9 @@ impl TempRun {
         drop(reservation);
         for name in [DATA, SCRATCH] {
             fs::mkdirat(&directory, name, Mode::RWXU)?;
+        }
+        if std::env::var_os(TMPFS_DIR_ENV).is_some() {
+            fs::mkdirat(&directory, LOGS, Mode::RWXU)?;
         }
         let data = tree::subdir(&directory, OsStr::new(DATA))?;
         let current = claim.bind_data(root, &data)?;
@@ -180,12 +169,39 @@ impl TempRun {
     }
 }
 
-fn private_dir(path: &Path) -> io::Result<()> {
-    match DirBuilder::new().mode(0o700).create(path) {
-        Ok(()) => Ok(()),
-        Err(e) if e.kind() == io::ErrorKind::AlreadyExists => Ok(()),
-        Err(e) => Err(e),
+fn open_root(create: bool) -> io::Result<(PathBuf, OwnedFd)> {
+    let base = std::env::var_os(TMPFS_DIR_ENV).map_or_else(|| PathBuf::from("/tmp"), PathBuf::from);
+    let invalid = || {
+        io::Error::other(format!(
+            "{} must be a private or sticky tmpfs directory",
+            base.display()
+        ))
+    };
+    if !base.is_absolute() || base.canonicalize()? != base {
+        return Err(invalid());
     }
+    let parent = fs::openat2(
+        fs::CWD,
+        &base,
+        OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC,
+        Mode::empty(),
+        fs::ResolveFlags::NO_SYMLINKS,
+    )?;
+    let info = fs::fstat(&parent)?;
+    let private = info.st_uid == uid() && info.st_mode & 0o022 == 0;
+    if !is_tmpfs(&parent)? || !(private || info.st_mode & 0o1000 != 0) {
+        return Err(invalid());
+    }
+    let name = format!(".fastgate-{}", uid());
+    if create {
+        match fs::mkdirat(&parent, name.as_str(), Mode::RWXU) {
+            Ok(()) | Err(rustix::io::Errno::EXIST) => {}
+            Err(error) => return Err(error.into()),
+        }
+    }
+    let root = tree::subdir(&parent, OsStr::new(&name))?;
+    check_private(&root)?;
+    Ok((base.join(name), root))
 }
 
 fn uid() -> u32 {
@@ -281,6 +297,16 @@ pub(crate) fn register_scratch(registration: &Registration, path: &Path) -> io::
 
 fn registered_usage(parent: &OwnedFd, control: &Path, limit: u64) -> io::Result<tree::Sample> {
     let mut sample = tree::Sample::default();
+    if std::env::var_os(TMPFS_DIR_ENV).is_some() {
+        let path = control.join(LOGS);
+        match tree::subdir(parent, OsStr::new(LOGS)) {
+            Ok(logs) => sample.walk(&logs, &path, limit),
+            Err(_) => sample.unreadable(&path, &path),
+        }
+        if sample.bytes > limit {
+            return Ok(sample);
+        }
+    }
     let registry = control.join(SCRATCH);
     let Ok(scratch) = tree::subdir(parent, OsStr::new(SCRATCH)) else {
         sample.unreadable(&registry, &registry);

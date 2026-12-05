@@ -31,6 +31,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 pub(super) const GATE_MEMORY_HIGH: &str = "--gate-memory-high";
+pub(super) const WRITE_CAP: &str = "--write-cap";
 
 /// Where the run's processes are, which decides what the launcher signals.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -139,8 +140,7 @@ pub(super) struct Call {
     pub(super) watch: Option<Watch>,
     pub(super) tree: Tree,
     startup: StartTimers,
-    foreground: Option<String>,
-    memory_high: MemoryHigh,
+    options: Options,
     executable: Vec<OsString>,
     command: Vec<OsString>,
 }
@@ -151,16 +151,7 @@ impl Call {
     }
 
     fn parse(args: &[OsString]) -> Option<Self> {
-        let (foreground, args) = match args {
-            [flag, name, rest @ ..] if flag == super::handoff::FOREGROUND => {
-                (Some(name.to_str()?.to_owned()), rest)
-            }
-            args => (None, args),
-        };
-        let (memory_high, args) = match args {
-            [flag, rest @ ..] if flag == GATE_MEMORY_HIGH => (MemoryHigh::Gate, rest),
-            _ => (MemoryHigh::Unlimited, args),
-        };
+        let (options, args) = Options::parse(args)?;
         let [
             ack,
             cancel,
@@ -197,8 +188,11 @@ impl Call {
             ledger_root: root,
         };
         let tree = Tree::parse(tree)?;
+        if options.write_cap.is_some() && tree == Tree::Child {
+            return None;
+        }
         let memory = start_wait(wait.to_str()?)?;
-        if (memory.live_cutoff().is_some() || memory_high == MemoryHigh::Gate)
+        if (memory.live_cutoff().is_some() || options.memory_high == MemoryHigh::Gate)
             && !matches!(tree, Tree::Slice(_))
         {
             return None;
@@ -216,11 +210,46 @@ impl Call {
                 opening: read_stamp(opening.to_str()?)?,
                 memory,
             },
-            foreground,
-            memory_high,
+            options,
             executable: executable.to_vec(),
             command: command.to_vec(),
         })
+    }
+}
+
+#[derive(Clone)]
+struct Options {
+    foreground: Option<String>,
+    memory_high: MemoryHigh,
+    write_cap: Option<u64>,
+}
+
+impl Options {
+    fn parse(args: &[OsString]) -> Option<(Self, &[OsString])> {
+        let (foreground, args) = match args {
+            [flag, name, rest @ ..] if flag == super::handoff::FOREGROUND => {
+                (Some(name.to_str()?.to_owned()), rest)
+            }
+            args => (None, args),
+        };
+        let (memory_high, args) = match args {
+            [flag, rest @ ..] if flag == GATE_MEMORY_HIGH => (MemoryHigh::Gate, rest),
+            _ => (MemoryHigh::Unlimited, args),
+        };
+        let (write_cap, args) = match args {
+            [flag, bytes, rest @ ..] if flag == WRITE_CAP => {
+                (Some(bytes.to_str()?.parse().ok()?), rest)
+            }
+            _ => (None, args),
+        };
+        Some((
+            Self {
+                foreground,
+                memory_high,
+                write_cap,
+            },
+            args,
+        ))
     }
 }
 
@@ -400,6 +429,7 @@ pub(super) struct Resources {
     pub(super) units: Option<[HeldUnit; 2]>,
     pub(super) cap_baseline: [Option<crate::scope::CapBaseline>; 2],
     pub(super) scope_owner: crate::scope::SliceOwnership,
+    pub(super) write_cap: Option<super::write_cap::Meter>,
 }
 
 impl Resources {
@@ -499,7 +529,7 @@ impl Call {
                 let slice = Slice::from_dir(dir).ok_or("invalid launch slice")?;
                 let Some((owner, units)) = slice.hold_launcher_units(
                     &record.slice_ownership,
-                    self.memory_high,
+                    self.options.memory_high,
                     opening,
                     || {
                         if asked.load(Ordering::Relaxed) {
@@ -518,7 +548,13 @@ impl Call {
         let cap_baseline = units.as_ref().map_or([None; 2], |units| {
             std::array::from_fn(|i| units[i].cap_baseline())
         });
+        let write_cap = self
+            .options
+            .write_cap
+            .map(|cap| super::write_cap::Meter::start(cap, units.as_ref().map(|[slice, _]| slice)))
+            .transpose()?;
         Ok(Some(Resources {
+            write_cap,
             temp,
             units,
             cap_baseline,
@@ -558,7 +594,7 @@ impl Call {
         if asked.load(Ordering::Relaxed) {
             return Ok(None);
         }
-        if let Some(foreground) = &self.foreground
+        if let Some(foreground) = &self.options.foreground
             && !super::handoff::foreground_permits(foreground, deadline)
                 .map_err(|err| err.to_string())?
         {

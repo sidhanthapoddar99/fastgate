@@ -6,7 +6,6 @@ mod disk;
 mod eviction_tests;
 mod journal;
 mod reclaim;
-pub mod seed;
 pub mod sweep;
 mod tree;
 

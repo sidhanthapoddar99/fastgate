@@ -38,6 +38,7 @@ fn the_private_receipt_transports_only_numeric_memory_evidence() {
         kernel_memory_peak: None,
         temp: None,
         handoff_wait: None,
+        write_cap: None,
         unmeasured: None,
     };
     let sample = MemorySample::from_finished("unit", UnitKind::Test, 1_000, &receipt).unwrap();

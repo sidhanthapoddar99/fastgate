@@ -8,8 +8,8 @@ mod per_file;
 use super::paths::Paths;
 use super::resolve::location;
 use super::values::command_fault;
-use crate::config::de::Sourced;
 use crate::config::keys::target::{self, Runner, StepDef, TargetDef};
+use crate::config::{RETIRED_SEED_ENV, de::Sourced};
 use crate::select::Pattern;
 use crate::select::matcher::PatternSet;
 use fastgate_diag::{Diagnostic, codes};
@@ -173,6 +173,12 @@ pub(super) fn run_of(
     let def = &target.value;
     let before = faults.len();
     foreign_keys(target, faults);
+    if let Some(setting) = def.env.get(RETIRED_SEED_ENV) {
+        faults.push(setting.diagnostic(
+            &codes::config::BAD_VALUE,
+            format!("{RETIRED_SEED_ENV} has been removed with cross-worktree Cargo dependency seeding. Remove this target environment setting."),
+        ));
+    }
     let cwd = def
         .cwd
         .as_ref()

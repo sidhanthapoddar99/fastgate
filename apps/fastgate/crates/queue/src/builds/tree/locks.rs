@@ -19,7 +19,6 @@ pub(in crate::builds) struct CargoLocks(Vec<(Identity, FileLock)>);
 #[derive(Clone, Copy)]
 enum LockAccess {
     Create,
-    Existing,
     Owned,
 }
 
@@ -51,23 +50,10 @@ pub(super) fn lock_profiles(dir: &OwnedFd, locks: &mut CargoLocks) -> io::Result
 }
 
 impl CargoLocks {
-    pub(in crate::builds) fn profile(dir: &OwnedFd, create: bool) -> io::Result<Self> {
-        let access = if create {
-            LockAccess::Create
-        } else {
-            LockAccess::Existing
-        };
-        Self::with_access(dir, access)
-    }
-
     pub(in crate::builds) fn owned_profile(dir: &OwnedFd) -> io::Result<Self> {
-        Self::with_access(dir, LockAccess::Owned)
-    }
-
-    fn with_access(dir: &OwnedFd, access: LockAccess) -> io::Result<Self> {
-        let mut locks = Self(Vec::new());
+        let mut locks = Self::default();
         for name in CARGO_LOCKS {
-            lock_cargo_file(dir, name, &mut locks, access)?;
+            lock_cargo_file(dir, name, &mut locks, LockAccess::Owned)?;
         }
         Ok(locks)
     }

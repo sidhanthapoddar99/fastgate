@@ -1,10 +1,24 @@
 //! Resolve the disks an individual job or a serial run can write to.
 
 use crate::frame::spec::Failure;
+#[cfg(target_os = "linux")]
 use crate::frame::worker::TargetJob;
 use fastgate_diag::{Diagnostic, codes::run as code};
 use fastgate_workspace::config::{Loaded, Run, RunKind};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+
+pub(super) fn logs<'a>(
+    loaded: &'a Loaded,
+    named: Option<&'a Path>,
+) -> impl Iterator<Item = PathBuf> + 'a {
+    loaded
+        .config
+        .log
+        .dir
+        .iter()
+        .cloned()
+        .chain(named.map(Path::to_path_buf))
+}
 
 pub(super) fn selection(loaded: &Loaded, names: &[String]) -> Result<Vec<PathBuf>, Failure> {
     // The project file can be below the checkout whose share the lease charges.
@@ -28,6 +42,7 @@ fn add_selection(
     Ok(())
 }
 
+#[cfg(target_os = "linux")]
 pub(super) fn job(loaded: &Loaded, job: &TargetJob) -> Result<Vec<PathBuf>, Failure> {
     let mut paths = vec![loaded.root.clone()];
     let name = job.part.as_ref().unwrap_or(&job.target);

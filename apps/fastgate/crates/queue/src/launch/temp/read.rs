@@ -13,6 +13,20 @@ pub struct TempDirectories {
 }
 
 impl TempDirectories {
+    /// Temporary logs count toward the enclosing grant's runner scratch limit.
+    pub fn staging_logs() -> io::Result<Option<PathBuf>> {
+        if std::env::var_os(TMPFS_DIR_ENV).is_none() {
+            return Ok(None);
+        }
+        let temp = Self::current()?;
+        let path = temp.paths[0].join(LOGS);
+        check_private(&tree::subdir(
+            &tree::open_dir(&temp.paths[0])?,
+            OsStr::new(LOGS),
+        )?)?;
+        Ok(Some(path))
+    }
+
     /// The CTL test runner drops its lease variables before spawning tests.
     /// Bind its temporary roots to the current kernel scope and live owner.
     pub fn current() -> io::Result<Self> {
@@ -131,23 +145,14 @@ pub(super) fn open_claimed_control() -> io::Result<(PathBuf, OwnedFd, File, Clai
     let control = std::env::var_os(CONTROL_ENV)
         .map(PathBuf::from)
         .ok_or_else(|| io::Error::other("the enclosing run has no RAM temporary claim"))?;
-    let root = TempRun::root_path();
+    let (root_path, root) = open_root(false)?;
     let name = control
         .file_name()
         .filter(|n| {
-            control.parent() == Some(root.as_path())
+            control.parent() == Some(root_path.as_path())
                 && n.as_encoded_bytes().starts_with(PREFIX.as_bytes())
         })
         .ok_or_else(|| io::Error::other("invalid temporary control directory"))?;
-    let parent = tree::open_dir(Path::new("/tmp"))?;
-    if !is_tmpfs(&parent)? {
-        return Err(io::Error::other("/tmp is not RAM-backed tmpfs"));
-    }
-    let root = tree::subdir(
-        &parent,
-        root.file_name().expect("temporary root has a name"),
-    )?;
-    check_private(&root)?;
     let directory = tree::subdir(&root, name)?;
     let Some((marker, claim)) = claim::read(&root, &claim::sidecar(name))? else {
         return Err(io::Error::other("the temporary directory has no claim"));

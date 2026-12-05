@@ -29,7 +29,11 @@ impl Capture {
     ) -> io::Result<(Self, Stdio, Stdio)> {
         let (reader, writer) = UnixStream::pair()?;
         let copy = duplicate(&writer)?;
-        let capture = Self::reader(reader, log, secrets(argv))?;
+        let capture = Self::reader(
+            reader,
+            fastgate_store::logs::TextLog::new(log),
+            secrets(argv),
+        )?;
         Ok((capture, fd(writer), fd(copy)))
     }
 

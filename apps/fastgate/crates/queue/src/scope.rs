@@ -102,7 +102,7 @@ impl Slice {
     /// scope's memory limit.
     #[cfg(test)]
     pub fn command(&self, launcher: &[OsString], memory_max: Option<u64>) -> Command {
-        self.command_with(launcher, memory_max, None)
+        self.command_with(launcher, memory_max, None, false)
     }
 
     pub(crate) fn command_owned(
@@ -110,8 +110,9 @@ impl Slice {
         launcher: &[OsString],
         memory_max: Option<u64>,
         ack: &str,
+        write_cap: bool,
     ) -> Command {
-        self.command_with(launcher, memory_max, Some(description(ack)))
+        self.command_with(launcher, memory_max, Some(description(ack)), write_cap)
     }
 
     fn command_with(
@@ -119,6 +120,7 @@ impl Slice {
         launcher: &[OsString],
         memory_max: Option<u64>,
         description: Option<String>,
+        write_cap: bool,
     ) -> Command {
         let mut cmd = user_command("systemd-run");
         cmd.args(["--user", "--scope", "--quiet"])
@@ -133,6 +135,9 @@ impl Slice {
                 "-p",
                 "OOMPolicy=kill",
             ]);
+        if write_cap && fastgate_exec::process::scope::io_available() {
+            cmd.args(["-p", "IOAccounting=yes"]);
+        }
         if let Some(bytes) = memory_max {
             cmd.arg("-p").arg(format!("MemoryMax={bytes}"));
         }

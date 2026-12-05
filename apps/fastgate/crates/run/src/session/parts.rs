@@ -243,7 +243,6 @@ fn report(parent: &target::In<'_>, records: Vec<Part>) -> TargetReport {
         wall: Duration::ZERO,
         peak_bytes: None,
         build_placement: crate::builds::Placement::Disk("no workload started".into()),
-        build_seed: Vec::new(),
         writes: Err("no workload started"),
         peak_scope: "none",
         busy: None,
@@ -272,7 +271,6 @@ fn merge_parts(combined: &mut TargetReport, records: Vec<Part>) -> Option<u8> {
     for record in records {
         let part = match record {
             Part::Observed(mut leaf, reason) => {
-                combined.build_seed.append(&mut leaf.build_seed);
                 if !combined.filter_missed {
                     spare_filter_miss(&mut leaf);
                 }

@@ -158,6 +158,15 @@ fn last_can_find_a_failure_behind_a_newer_pass_in_one_worktree() {
     assert_eq!(code(&out), 0, "{}", stdout(&out));
     assert_eq!(report(&failed)["exit_code"], 1);
     validate(&sample, "last", &failed);
+    let managed = sample.home.path().join("fastgate/logs");
+    let saved = std::path::Path::new(failed["last"]["report_path"].as_str().unwrap())
+        .parent()
+        .unwrap();
+    let historical = managed
+        .with_file_name("runs")
+        .join(saved.strip_prefix(&managed).unwrap());
+    fs::create_dir_all(historical.parent().unwrap()).unwrap();
+    fs::rename(saved, &historical).unwrap();
     let failure_text = sample.run(&["last", "--failed"]);
     assert!(
         stdout(&failure_text).contains("the command exited 1"),
@@ -171,7 +180,7 @@ fn last_can_find_a_failure_behind_a_newer_pass_in_one_worktree() {
         "[target.t]\nrunner = \"command\"\ncommand = [\"true\"]\n",
     )
     .unwrap();
-    let custom = root.join(".git/custom.log");
+    let custom = managed.join("custom.log");
     let result = sample.run(&["run", "t", "--headless", "--log", custom.to_str().unwrap()]);
     assert_eq!(code(&result), 0, "{}", stderr(&result));
     let (latest, out) = sample.json(&["last"]);

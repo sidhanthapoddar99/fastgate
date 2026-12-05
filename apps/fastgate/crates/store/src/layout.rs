@@ -29,18 +29,20 @@ pub enum Area {
     Cache,
     Queue,
     Runs,
+    Logs,
     Tools,
     Db,
     Tui,
 }
 
 impl Area {
-    pub const ALL: [Area; 8] = [
+    pub const ALL: [Area; 9] = [
         Self::Config,
         Self::Store,
         Self::Cache,
         Self::Queue,
         Self::Runs,
+        Self::Logs,
         Self::Tools,
         Self::Db,
         Self::Tui,
@@ -54,6 +56,7 @@ impl Area {
             Self::Cache => "cache",
             Self::Queue => "queue",
             Self::Runs => "runs",
+            Self::Logs => "logs",
             Self::Tools => "tools",
             Self::Db => "db",
             Self::Tui => "tui.toml",
@@ -63,7 +66,7 @@ impl Area {
     pub const fn kind(self) -> Kind {
         match self {
             Self::Config | Self::Store | Self::Tui => Kind::File,
-            Self::Cache | Self::Runs => Kind::PerProject,
+            Self::Cache | Self::Runs | Self::Logs => Kind::PerProject,
             Self::Queue | Self::Tools | Self::Db => Kind::Dir,
         }
     }
@@ -76,6 +79,7 @@ impl Area {
             Self::Cache => "fastgate-cache",
             Self::Queue => "fastgate-queue",
             Self::Runs => "fastgate-run",
+            Self::Logs => "fastgate-store",
             Self::Tools => "fastgate-run",
             Self::Db => "fastgate-db",
             Self::Tui => "fastgate-store",
@@ -92,8 +96,9 @@ impl Area {
             Self::Cache => {
                 "cached result records and logs, one folder per project, one subfolder per owner"
             }
-            Self::Queue => "measured peaks, run output and rolling memory-pressure samples",
-            Self::Runs => "run records and logs, one folder per project",
+            Self::Queue => "measured peaks and rolling memory-pressure samples",
+            Self::Runs => "historical run records and logs",
+            Self::Logs => "bounded run logs, reports and command captures",
             Self::Tools => "the runners and linters fastgate installs",
             Self::Db => "each test database server's state, one folder per server",
             Self::Tui => {

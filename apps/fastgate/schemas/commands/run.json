@@ -49,6 +49,10 @@
           "description": "Successful handoff retries by exact queue job ID. The time ends when the exec gate opens.",
           "additionalProperties": { "$ref": "envelope.json#/$defs/handoff_wait" }
         },
+        "write_cap": {
+          "enum": ["enforced", "sampled"],
+          "description": "The opt-in cap's verified write counter. Enforced uses the owned Linux cgroup. Sampled uses the Linux process tree."
+        },
         "tmpfs": { "$ref": "envelope.json#/$defs/tmpfs" },
         "width": {
           "type": "integer",
@@ -475,10 +479,6 @@
           "description": "Where the target kept its native build outputs."
         },
         "build_cache": { "type": "string", "description": "Build cache selection under --why." },
-        "build_seed": {
-          "type": "array",
-          "items": { "type": "string" }
-        },
         "build_placement_reason": {
           "type": ["string", "null"],
           "description": "Why the outputs used disk or the split build directory."

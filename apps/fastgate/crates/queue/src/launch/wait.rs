@@ -409,6 +409,7 @@ impl Started {
             kernel_memory_peak: memory.kernel_memory_peak,
             left: ack.as_ref().map_or(0, |a| a.left),
             handoff_wait: ack.as_ref().and_then(|a| a.handoff_wait.clone()),
+            write_cap: ack.as_ref().and_then(|a| a.write_cap),
             temp: ack.and_then(|a| a.temp),
             unmeasured: match &self.slice {
                 None => Some(super::FALLBACK_WARNING.to_owned()),
@@ -1180,6 +1181,7 @@ mod tests {
             start: Start::Started(7, 19),
             scope_invocation: None,
             retired: None,
+            write_cap: None,
             temp: None,
             handoff_wait: None,
             interrupted: false,

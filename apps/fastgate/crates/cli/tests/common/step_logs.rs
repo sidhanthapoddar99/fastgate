@@ -12,7 +12,7 @@ pub(super) fn captured(home: &Path) -> String {
     let mut output = String::new();
     let mut left = LIMIT;
     let mut dropped = 0u64;
-    for root in ["runs", "fastgate/runs", ".fastgate/runs"] {
+    for root in ["logs", "fastgate/logs", ".fastgate/logs"] {
         dropped = dropped.saturating_add(walk(&home.join(root), 4, &mut output, &mut left));
     }
     if dropped != 0 {
@@ -83,12 +83,12 @@ fn append(path: &Path, output: &mut String, left: &mut u64) -> std::io::Result<u
 #[test]
 fn failure_output_copies_fixture_step_logs_with_a_byte_limit() {
     let home = tempfile::tempdir().unwrap();
-    let default_runs = home.path().join(".fastgate/runs/project/run");
+    let default_runs = home.path().join(".fastgate/logs/project/run");
     fs::create_dir_all(&default_runs).unwrap();
     fs::write(default_runs.join("step.other.log"), "text").unwrap();
     assert!(captured(home.path()).contains("step.other.log"));
 
-    let run = home.path().join("fastgate/runs/project/run/part");
+    let run = home.path().join("fastgate/logs/project/run/part");
     fs::create_dir_all(&run).unwrap();
     fs::write(run.join("step.prepare.log"), "a".repeat(LIMIT as usize + 7)).unwrap();
     let output = captured(home.path());

@@ -83,6 +83,7 @@ pub(in crate::commands) fn gate_tests(
         commit: commit.as_deref(),
         fail_fast: loaded.config.fail_fast,
         worker_command: Some(&command),
+        write_cap: None,
         ..work(loaded, project, picked, &run)
     };
     let coordinator = Ctx {
@@ -131,6 +132,7 @@ pub(super) fn work<'a>(
         quiet: false,
         explain_cache: false,
         worker_command: None,
+        write_cap: None,
     }
 }
 

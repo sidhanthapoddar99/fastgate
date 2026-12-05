@@ -10,6 +10,26 @@ use crate::common::{Sample, code, stdout};
 use serde_json::Value;
 
 #[test]
+fn the_retired_cargo_seed_key_has_a_config_diagnostic() {
+    let setting = "FASTGATE_SEED_BUILDS";
+    let sample = Sample::command_without_repo();
+    let (env, env_exit) = sample.json_env(&["run", "t"], &[(setting, "0")]);
+    let config = Sample::without_repo(&format!(
+        "[target.t]\nrunner = 'command'\ncommand = ['true']\n[target.t.env]\n{setting} = '0'\n"
+    ));
+    let (file, file_exit) = config.json(&["run", "t"]);
+    for (doc, out) in [(env, env_exit), (file, file_exit)] {
+        assert_eq!(code(&out), 2, "{doc}");
+        assert_eq!(doc["diagnostics"][0]["code"], "FG2013", "{doc}");
+        let why = doc["diagnostics"][0]["cause"].as_str().expect("cause");
+        assert!(
+            why.contains(setting) && why.contains("has been removed"),
+            "{doc}"
+        );
+    }
+}
+
+#[test]
 fn a_waiting_leaf_reports_its_hold_on_stderr_and_in_the_pass_receipt() {
     let receipt = run_with_project_on_hold(&crate::queue::sample(), &["t"]);
     let waits = &receipt["admission_waits"][receipt["run_id"].as_str().expect("run ID")];
@@ -510,8 +530,11 @@ fn a_piped_run_shows_no_secret_and_no_colour() {
     );
     assert!(!all.contains(secret), "the secret was printed:\n{all}");
     assert!(!all.contains('\u{1b}'), "a colour code was printed");
-    let logs = walk(&s.home.path().join("fastgate/runs"));
-    assert!(!logs.is_empty());
+    let logs = walk(&s.home.path().join("fastgate/logs"));
+    assert!(
+        logs.iter()
+            .any(|path| path.extension().is_some_and(|ext| ext == "log"))
+    );
     // Every file the run keeps, its report included, and the history.
     for file in &logs {
         let bytes = std::fs::read(file).expect("read");

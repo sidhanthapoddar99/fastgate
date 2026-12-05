@@ -177,9 +177,8 @@ pub struct LogSection {
     /// Write `run.log` and `report.json` for every run, in every output mode.
     #[serde(default = "default_log_enabled")]
     pub enabled: Sourced<bool>,
-    /// The folder that keeps one folder per run, named by the run's ID: relative to the project,
-    /// absolute, such as `/tmp/fastgate`, or under the user's home with `~/`. Without it, the
-    /// project's runs folder in fastgate's home keeps them, in `logs/`.
+    /// The folder for per-run logs and reports. It must resolve beneath fastgate's home `logs/`
+    /// folder. Defaults to the project's managed log directory.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(length(min = 1))]
     pub dir: Option<Sourced<String>>,

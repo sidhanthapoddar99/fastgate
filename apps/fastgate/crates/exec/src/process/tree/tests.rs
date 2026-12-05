@@ -23,11 +23,10 @@ mod stat_tests {
     fn a_stat_line_with_spaces_and_parens_in_its_name_parses() {
         let p = parse_stat(stat("123 (a (b) c) S 7 99").as_bytes()).expect("parses");
         assert_eq!((p.parent, p.group, p.zombie), (7, 99, false));
-        assert!(
-            parse_stat(stat("123 (x) Z 1 5").as_bytes())
-                .expect("parses")
-                .zombie
-        );
+        let zombie = parse_stat(stat("123 (x) Z 1 5").as_bytes()).expect("parses");
+        let dead = parse_stat(stat("123 (x) X 1 5").as_bytes()).expect("parses");
+        assert!(zombie.zombie && !zombie.dead);
+        assert!(dead.dead && !dead.zombie);
     }
 
     #[test]
@@ -54,6 +53,7 @@ mod stat_tests {
             session: 0,
             started: 0,
             zombie: false,
+            dead: false,
         };
         let procs = BTreeMap::from([(2, p(1)), (3, p(2)), (4, p(3)), (9, p(8))]);
         assert_eq!(descendants(1, &procs), BTreeSet::from([2, 3, 4]));
@@ -121,6 +121,7 @@ mod kill_tests {
             session: 0,
             started: 0,
             zombie: false,
+            dead: false,
         }
     }
 

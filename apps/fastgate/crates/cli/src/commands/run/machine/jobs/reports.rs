@@ -259,7 +259,7 @@ pub(super) fn proves_completion(
             doc,
             run,
             plan,
-            &home.path(Area::Runs).join(project.folder_name()),
+            &home.path(Area::Logs).join(project.folder_name()),
         )
 }
 

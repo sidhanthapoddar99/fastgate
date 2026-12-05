@@ -445,6 +445,7 @@ mod tests {
             memory_max_events: 0,
             payload_status: None,
             kernel_memory_peak: None,
+            write_cap: None,
             handoff_wait: None,
             temp: TempUsage::from_line(concat!(
                 "0 1024 8192 1073741824 268435456 ",

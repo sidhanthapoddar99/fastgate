@@ -11,6 +11,7 @@ pub mod flock;
 mod home;
 mod layout;
 mod locate;
+pub mod logs;
 mod project;
 pub mod regular;
 mod status;

@@ -6,7 +6,7 @@ use fastgate_diag::codes::queue as code;
 use fastgate_queue::launch::{Interrupt, StartWait};
 use fastgate_queue::{Finished, Lease, Queue, Request, Wait};
 use std::ffi::OsString;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 pub(super) struct Runner<'a, 'ctx> {
     pub ctx: &'a Ctx<'ctx>,
@@ -15,6 +15,7 @@ pub(super) struct Runner<'a, 'ctx> {
     pub interrupt: &'a Interrupt,
     pub wait: Wait,
     pub memory_wait: StartWait,
+    pub logs: &'a Path,
 }
 
 pub(super) struct Attempt {
@@ -26,9 +27,15 @@ pub(super) struct Attempt {
 impl Runner<'_, '_> {
     pub(super) fn start(&self, req: Request, estimate: bool) -> Result<Attempt, Failure> {
         let mut lease = self.admit(req)?;
-        let path = self.queue.store.output_path(lease.run());
-        let log = self.ctx.json.then(|| log_file(&path)).transpose()?;
-        let destination = log.map_or(Destination::Inherit, |file| Destination::Log(&path, file));
+        let log = self
+            .ctx
+            .json
+            .then(|| log_file(self.logs, lease.run()))
+            .transpose()?;
+        let (destination, output) = match log {
+            Some((file, ref path)) => (Destination::Log(path, file), Some(path.clone())),
+            None => (Destination::Inherit, None),
+        };
         let mut finished = launch(
             &mut lease,
             self.argv,
@@ -40,7 +47,6 @@ impl Runner<'_, '_> {
         if estimate && let Ok(Some(finished)) = &mut finished {
             sizing::use_kernel_peak(finished);
         }
-        let output = self.ctx.json.then_some(path);
         retain_log(&output);
         Ok(Attempt {
             lease,

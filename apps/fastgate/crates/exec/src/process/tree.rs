@@ -94,6 +94,7 @@ struct Proc {
     started: u64,
     /// Its leader has ended and no thread of it still runs.
     zombie: bool,
+    dead: bool,
 }
 
 /// What one look at the process table found: every process it could read, and why any could not
@@ -127,6 +128,84 @@ impl Scan {
                 })
             })
             .collect()
+    }
+}
+
+/// Sample the calling subreaper and its descendants, parents first. A parent's counter includes
+/// children it has reaped. A child that exits during a sample may first appear in the next one.
+pub fn sample_writes() -> Result<u64, String> {
+    let Scan { own, procs, errors } = scan();
+    if let Some(why) = errors.into_iter().next() {
+        return Err(why);
+    }
+    let mut children = BTreeMap::<i32, Vec<i32>>::new();
+    for (&pid, proc) in &procs {
+        if procs
+            .get(&proc.parent)
+            .is_some_and(|parent| parent.started <= proc.started)
+        {
+            children.entry(proc.parent).or_default().push(pid);
+        }
+    }
+    let mut total = 0_u64;
+    let mut pending = vec![own];
+    while let Some(pid) = pending.pop() {
+        let expected = procs
+            .get(&pid)
+            .ok_or("the write meter's process is missing")?;
+        if let Some(bytes) = sample_process_writes(pid, expected)? {
+            total = total
+                .checked_add(bytes)
+                .ok_or("the write counter overflowed")?;
+            pending.extend(children.remove(&pid).into_iter().flatten());
+        } else if pid == own {
+            return Err("the write meter's process could not be verified".into());
+        }
+    }
+    Ok(total)
+}
+
+fn sample_process_writes(pid: i32, expected: &Proc) -> Result<Option<u64>, String> {
+    use rustix::fs::{Mode, OFlags, open, openat};
+    use std::fs::File;
+    use std::io::{self, Read};
+
+    let read = || -> io::Result<Option<u64>> {
+        let dir = open(
+            format!("/proc/{pid}"),
+            OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+            Mode::empty(),
+        )?;
+        let file = |name: &str| -> io::Result<Vec<u8>> {
+            let fd = openat(
+                &dir,
+                name,
+                OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+                Mode::empty(),
+            )?;
+            let mut data = Vec::new();
+            File::from(fd).take(4096).read_to_end(&mut data)?;
+            Ok(data)
+        };
+        let malformed = || io::Error::new(io::ErrorKind::InvalidData, "malformed process counter");
+        let still_owned = || -> io::Result<bool> {
+            let stat = parse_stat(&file("stat")?).ok_or_else(malformed)?;
+            // wait() can transfer a dead child's charge to the parent before proc unlinks it.
+            Ok(!stat.dead && (stat.started, stat.parent) == (expected.started, expected.parent))
+        };
+        if !still_owned()? {
+            return Ok(None);
+        }
+        let rows = file("io")?;
+        let bytes = std::str::from_utf8(&rows)
+            .ok()
+            .and_then(super::writes::proc_bytes)
+            .ok_or_else(malformed)?;
+        Ok(still_owned()?.then_some(bytes))
+    };
+    match read() {
+        Err(e) if gone(&e) => Ok(None),
+        other => other.map_err(|e| format!("process {pid} write counter could not be read: {e}")),
     }
 }
 
@@ -412,6 +491,7 @@ fn parse_stat(bytes: &[u8]) -> Option<Proc> {
         session: f.next()?.parse().ok()?,
         started: f.nth(15)?.parse().ok()?,
         zombie: state == "Z",
+        dead: state == "X",
     })
 }
 

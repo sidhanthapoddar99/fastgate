@@ -30,6 +30,9 @@ use fastgate_queue::launch::Interrupt;
 #[cfg(target_os = "linux")]
 use fastgate_queue::launch::StartWait;
 use fastgate_queue::{Ask, Class, Ended, Priority, RunId, bytes};
+#[cfg(not(target_os = "linux"))]
+use fastgate_store::logs::TextLog;
+use fastgate_store::{Area, logs::Activity};
 use serde::Serialize;
 use std::ffi::OsString;
 #[cfg(unix)]
@@ -118,6 +121,12 @@ impl From<&Ask> for Requested {
 #[cfg(target_os = "linux")]
 pub fn run(ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
     let (home, mut queue, mut warnings) = open()?;
+    let logs = home.path(Area::Logs);
+    let _activity = ctx
+        .json
+        .then(|| Activity::start(&logs))
+        .transpose()
+        .map_err(log_fault)?;
     let project = project(&queue, m, &mut warnings)?;
     let mut request = request::request(&project, m)?;
     let requested = Requested::from(&request.ask);
@@ -159,6 +168,7 @@ pub fn run(ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
         interrupt: &interrupt,
         wait,
         memory_wait,
+        logs: &logs,
     };
     let attempt = runner.start(request, sizing.is_some())?;
     let interrupted = interrupt.requested();
@@ -359,19 +369,18 @@ fn warn(
     out
 }
 
-/// The file a `--json` run's output goes to, new.
-fn log_file(path: &std::path::Path) -> Result<std::fs::File, Failure> {
-    std::fs::File::options()
-        .write(true)
-        .create_new(true)
-        .open(path)
-        .map_err(|e| {
-            Diagnostic::error(
-                &code::QUEUE_IO,
-                format!("{} could not be created: {e}", path.display()),
-            )
-            .into()
-        })
+fn log_fault(error: impl std::fmt::Display) -> Failure {
+    Diagnostic::error(&code::QUEUE_IO, format!("queue output log: {error}")).into()
+}
+
+fn log_file(root: &std::path::Path, run: &RunId) -> Result<(std::fs::File, PathBuf), Failure> {
+    tempfile::Builder::new()
+        .prefix(&format!("queue-{run}-"))
+        .suffix(".log")
+        .tempfile_in(root)
+        .map_err(log_fault)?
+        .keep()
+        .map_err(log_fault)
 }
 
 fn outcome(
@@ -459,7 +468,13 @@ mod tests;
 pub fn run(ctx: &Ctx, args: &ArgMatches) -> Result<Outcome, Failure> {
     use crate::commands::portable;
     use fastgate_queue::Wait;
-    let (_home, mut queue, mut warnings) = open()?;
+    let (home, mut queue, mut warnings) = open()?;
+    let logs = home.path(Area::Logs);
+    let activity = ctx
+        .json
+        .then(|| Activity::start(&logs))
+        .transpose()
+        .map_err(log_fault)?;
     let project = project(&queue, args, &mut warnings)?;
     let mut request = request::request(&project, args)?;
     let requested = Requested::from(&request.ask);
@@ -487,15 +502,31 @@ pub fn run(ctx: &Ctx, args: &ArgMatches) -> Result<Outcome, Failure> {
     let mut lease = queue.admit_observed(request, wait, &interrupt, &mut |verdict| {
         ctx.admission.observe(&run, &target, verdict);
     })?;
-    let output = ctx.json.then(|| queue.store.output_path(lease.run()));
-    if let Some(path) = &output {
-        let file = log_file(path)?;
+    let (output, capture) = if let Some(activity) = activity {
+        let (file, path) = log_file(&logs, lease.run())?;
+        let (mut read, write) = std::io::pipe().map_err(log_fault)?;
         command
-            .stdout(file.try_clone().map_err(portable::fault)?)
-            .stderr(file);
+            .stdout(write.try_clone().map_err(log_fault)?)
+            .stderr(write);
+        let capture = std::thread::Builder::new()
+            .spawn(move || {
+                let _activity = activity;
+                std::io::copy(&mut read, &mut TextLog::new(file))
+            })
+            .map_err(log_fault)?;
+        (Some(path), Some(capture))
+    } else {
+        (None, None)
+    };
+    let started = lease.launch_command(&mut command, &interrupt);
+    drop(command);
+    let finished = started?.wait_observed(&interrupt, None)?;
+    if let Some(capture) = capture {
+        capture
+            .join()
+            .map_err(|_| log_fault("output reader stopped"))?
+            .map_err(log_fault)?;
     }
-    let started = lease.launch_command(&mut command, &interrupt)?;
-    let finished = started.wait_observed(&interrupt, None)?;
     if let Some(sizing) = sizing {
         warnings.extend(sizing.record(&finished));
     }

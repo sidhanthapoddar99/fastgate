@@ -47,6 +47,26 @@ fn check(v: &jsonschema::Validator, doc: &Value, what: &str) {
     assert!(errors.is_empty(), "{what}: {errors:#?}\n{doc:#}");
 }
 
+fn example_output(sample: &Sample, run: &str, json: bool) -> Output {
+    let (env, mut args) = split(run);
+    let at = args.iter().position(|a| *a == "--").unwrap_or(args.len());
+    let managed = sample.home.path().join("fastgate/logs/run.log");
+    if let Some(flag) = args[..at]
+        .windows(2)
+        .position(|pair| pair == ["--log", "~/.fastgate/logs/run.log"])
+    {
+        args[flag + 1] = managed.to_str().expect("fixture log path");
+    }
+    if json
+        && !args[..at]
+            .iter()
+            .any(|arg| matches!(*arg, "--events" | "--json"))
+    {
+        args.insert(at, "--json");
+    }
+    sample.run_env(&args, &env)
+}
+
 /// The exit an example promises: 0, or the `N` of a failing example's `Exit N: …`.
 fn promised(does: &str, failing: bool) -> i32 {
     if !failing {
@@ -68,15 +88,10 @@ fn run_json(
     exit: i32,
     output: Option<Output>,
 ) {
-    let (env, mut args) = split(run);
+    let (_, args) = split(run);
     let at = args.iter().position(|a| *a == "--").unwrap_or(args.len());
     let streaming = args[..at].contains(&"--events");
-    let out = output.unwrap_or_else(|| {
-        if !streaming && !args[..at].contains(&"--json") {
-            args.insert(at, "--json");
-        }
-        sample.run_env(&args, &env)
-    });
+    let out = output.unwrap_or_else(|| example_output(sample, run, true));
     assert_eq!(
         code(&out),
         exit,
@@ -230,7 +245,7 @@ fn check_examples(command: &Value, path: &str, help: &jsonschema::Validator) {
         let exit = promised(&does, fails);
         let write_sample = (path == "init" && !fails).then(init_sample);
         let text_sample = write_sample.as_ref().unwrap_or(&sample);
-        let out = text_sample.run_line(&run);
+        let out = example_output(text_sample, &run, false);
         assert_eq!(
             code(&out),
             exit,

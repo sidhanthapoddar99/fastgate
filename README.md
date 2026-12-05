@@ -89,7 +89,8 @@ For compile-only WASM work, use a command target that passes
 `--target wasm32-unknown-unknown` to Cargo. Cargo writes that build below its
 target triple, so the native profile retains its own artifacts.
 
-Native Rust test runs using Cargo 1.100's host debug layout can seed missing dependency units from an idle Git worktree with the same Cargo lockfile and compiler. Cargo still checks each unit's profile, features and other build inputs. Run with `--why` to see the donor and file counts, or set `FASTGATE_SEED_BUILDS=0` to disable seeding.
+Cargo dependency units now build in the selected worktree. Remove any
+`FASTGATE_SEED_BUILDS` setting when upgrading.
 
 ## Platform capabilities
 
@@ -153,6 +154,36 @@ passing runs at the same width and tool-width settings can raise that request
 within the existing admission caps. Shared serial and enclosing leases keep
 their own memory budgets.
 
+### Disk reserve and temporary files
+
+Set `[reserve] disk-floor` in the fastgate home's `fastgate.toml` to a
+byte amount or percentage. The default is `5%`. Before starting work,
+fastgate checks the filesystems that hold the checkout, its known outputs,
+and fastgate's files. If free space is still below the floor after any
+configured reclamation, the run exits 3 and names the blocked filesystem.
+
+On Linux, set `FASTGATE_TMPFS_DIR` to an absolute path to an existing
+private or sticky directory on tmpfs. Fastgate uses it for the lease's
+`TMPDIR` and to stage target and preparation logs. It charges this space
+to the same run grant and publishes the bounded logs under
+`FASTGATE_HOME/logs` as work finishes. The coordinator's progress log
+continues to stream to the home. Fastgate makes no mounts.
+
+### Run write cap
+
+Use `fastgate run --write-cap 1073741824` to stop a Linux run after its
+observed writes exceed 1 GiB. The cap covers the selection under a single run
+lease. A cap of zero stops the run on the first observed write charge.
+A run reports `enforced` when it verifies delegated I/O accounting and a
+readable `io.stat` counter, or `sampled` when it uses `/proc` I/O counters from its
+verified process tree. Both counters are polled, so writes can exceed the cap
+between readings. Process sampling can miss short-lived descendants that
+leave no waited-child charge. The cgroup counter follows kernel block I/O
+accounting, so delayed writeback may appear after the last reading.
+
+Exceeding the cap, requesting a cap on a platform other than Linux, or running
+without an available counter gives exit 3.
+
 ### Cache and run retention
 
 Inspect build disk use with `fastgate status --machine --disk`. Run
@@ -173,10 +204,15 @@ max-pass-bytes = 536870912
 max-trace-bytes = 67108864
 ```
 
-The two byte caps apply per project and remove the oldest entries first.
-A zero-byte cap drops the entries in that category. Run retention covers
-the run folders and logs kept in the home. Logs placed at a custom path
-follow that path's own retention.
+The two cache byte caps apply per project and remove the oldest entries
+first. A zero-byte cap drops the entries in that category.
+
+New execution logs and reports live under `FASTGATE_HOME/logs`, which
+defaults to `~/.fastgate/logs`. `fastgate run --log` and `[log].dir` must
+point into that directory. Each text log is capped at 4 MiB. When all log
+writers are idle, fastgate removes logs older than 30 days and removes
+the oldest files until the directory has at most 256 MiB of logs and
+reports. Existing saved run history remains readable.
 
 ### Retry-aware JUnit reports
 

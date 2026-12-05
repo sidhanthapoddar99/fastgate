@@ -106,6 +106,11 @@ impl Space {
             match existing.canonicalize() {
                 Ok(path) => break path,
                 Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                    match existing.symlink_metadata() {
+                        Ok(_) => return Err(error),
+                        Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+                        Err(e) => return Err(e),
+                    }
                     existing = existing.parent().ok_or(error)?;
                 }
                 Err(error) => return Err(error),

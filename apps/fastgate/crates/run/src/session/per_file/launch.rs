@@ -97,6 +97,13 @@ impl<'a, 'r> Group<'a, 'r> {
             .deferred
             .extend(jobs.map(|(_, file)| crate::CaseId(file.to_owned())));
         batch.retire();
+        #[cfg(target_os = "linux")]
+        if let Err(error) = self.log.publish() {
+            batch.faults.push(Diagnostic::error(
+                &code::CANNOT_START,
+                format!("could not publish {}: {error}", log.display()),
+            ));
+        }
         batch
     }
 

@@ -52,6 +52,10 @@ pub(super) fn run(
     if let Some(why) = trouble {
         supervisor.trouble(&why);
         asked.store(true, Ordering::Relaxed);
+    } else if let Some(meter) = &supervisor.resources.write_cap
+        && !supervisor.record_note(&format!("write-cap {}", meter.mode()))
+    {
+        asked.store(true, Ordering::Relaxed);
     }
     supervisor.run()
 }
@@ -93,7 +97,7 @@ impl Supervisor<'_> {
             if let Some((at, stamp)) = exited
                 && self.descendants_gone(at, &mut ending, grace)
             {
-                return self.finish(stamp);
+                return self.finish(stamp, ending.is_none());
             }
             self.refresh_group_identity(&mut ending);
             if let Some(code) = self.escalate(&mut ending) {
@@ -285,6 +289,9 @@ impl Supervisor<'_> {
                 return Ok(Some(Signal::KILL));
             }
         }
+        if self.check_write_cap()? {
+            return Ok(Some(Signal::KILL));
+        }
         if self.asked.load(Ordering::Relaxed)
             || self
                 .store
@@ -294,6 +301,18 @@ impl Supervisor<'_> {
             return Ok(Some(Signal::TERM));
         }
         Ok(None)
+    }
+
+    fn check_write_cap(&mut self) -> Result<bool, String> {
+        let Some(meter) = &self.resources.write_cap else {
+            return Ok(false);
+        };
+        if let Some(why) = meter.exceeded(self.resources.units.as_ref().map(|[slice, _]| slice))? {
+            self.resources.write_cap = None;
+            self.note(&format!("retired {why}"));
+            return Ok(true);
+        }
+        Ok(false)
     }
 
     /// How many live processes of the run are left besides the launcher and its exited command.
@@ -326,7 +345,7 @@ impl Supervisor<'_> {
         }
     }
 
-    fn finish(mut self, exited: MonotonicDeadline) -> i32 {
+    fn finish(mut self, exited: MonotonicDeadline, natural_end: bool) -> i32 {
         let status = match self.child.wait() {
             Ok(status) => status,
             Err(e) => {
@@ -334,6 +353,9 @@ impl Supervisor<'_> {
                 return 3;
             }
         };
+        if natural_end && let Err(why) = self.check_write_cap() {
+            self.trouble(&why);
+        }
         if let Some(temp) = self.resources.temp.take() {
             match temp
                 .finish()

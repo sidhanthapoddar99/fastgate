@@ -22,7 +22,7 @@ fn discover<'a>(
     let mut groups = BTreeMap::new();
     let mut result = BTreeSet::new();
     for root in roots {
-        if let Ok(repo) = fastgate_workspace::git::Repo::open(&root)
+        if let Ok(repo) = fastgate_workspace::git::Repo::open(root)
             && let Ok(common) = repo.common_dir()
         {
             if let std::collections::btree_map::Entry::Vacant(entry) = groups.entry(common) {

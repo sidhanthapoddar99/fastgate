@@ -22,8 +22,9 @@ mod result;
 mod supervise;
 pub(crate) mod temp;
 mod worker;
+mod write_cap;
 pub use ack::HandoffWait;
-pub use temp::{FreshTemp, TempDirectories, TempUsage};
+pub use temp::{FreshTemp, TMPFS_DIR_ENV, TempDirectories, TempUsage};
 mod timing;
 mod wait;
 mod watch;
@@ -38,6 +39,7 @@ pub(crate) use watch::start_block;
 use watch::{StartTimers, StartWindow};
 pub use watch::{StartWait, Watch};
 pub(crate) use watch::{check_start, check_time};
+pub use write_cap::EXCEEDED as WRITE_CAP_EXCEEDED;
 
 use crate::lease::Lease;
 use crate::model::{Registration, RunId};
@@ -152,6 +154,7 @@ struct LaunchBinding<'a> {
     job_input: Option<&'a str>,
     interrupt: Option<&'a Interrupt>,
     memory_high: MemoryHigh,
+    write_cap: Option<u64>,
 }
 
 impl Lease {
@@ -183,7 +186,7 @@ impl Lease {
         interrupt: &Interrupt,
         setup: impl FnOnce(&mut Command),
     ) -> fastgate_diag::Result<Launch> {
-        self.launch_observed_with(argv, wait, interrupt, setup, MemoryHigh::Unlimited)
+        self.launch_observed_with(argv, wait, interrupt, setup, MemoryHigh::Unlimited, None)
     }
 
     /// Start a native gate command with a high watermark below its verified hard memory limit.
@@ -201,7 +204,33 @@ impl Lease {
             )
             .into());
         }
-        self.launch_observed_with(argv, wait, interrupt, setup, MemoryHigh::Gate)
+        self.launch_observed_with(argv, wait, interrupt, setup, MemoryHigh::Gate, None)
+    }
+
+    /// Start an observed command under a write cap if one was requested.
+    pub fn launch_observed_with_write_cap(
+        &mut self,
+        argv: &[OsString],
+        wait: StartWait,
+        interrupt: &Interrupt,
+        write_cap: Option<u64>,
+        setup: impl FnOnce(&mut Command),
+    ) -> fastgate_diag::Result<Launch> {
+        if write_cap.is_some() && self.is_inherited() {
+            return Err(Diagnostic::error(
+                &code::COMMAND_NOT_RUN,
+                "a write cap requires a new run lease",
+            )
+            .into());
+        }
+        self.launch_observed_with(
+            argv,
+            wait,
+            interrupt,
+            setup,
+            MemoryHigh::Unlimited,
+            write_cap,
+        )
     }
 
     fn launch_observed_with(
@@ -211,6 +240,7 @@ impl Lease {
         interrupt: &Interrupt,
         setup: impl FnOnce(&mut Command),
         memory_high: MemoryHigh,
+        write_cap: Option<u64>,
     ) -> fastgate_diag::Result<Launch> {
         self.launch_configured(
             argv,
@@ -223,6 +253,7 @@ impl Lease {
             LaunchBinding {
                 interrupt: Some(interrupt),
                 memory_high,
+                write_cap,
                 ..LaunchBinding::default()
             },
         )
@@ -284,6 +315,7 @@ impl Lease {
             job_input,
             interrupt,
             memory_high,
+            write_cap,
         } = binding;
         let interrupted = || interrupt.is_some_and(Interrupt::requested);
         let registration = self.record().ticket.registration();
@@ -347,7 +379,7 @@ impl Lease {
             cap,
             &ack,
             argv,
-            (startup, memory_high),
+            (startup, memory_high, write_cap),
             foreground.as_ref(),
         )?;
         setup(&mut cmd);
@@ -537,7 +569,7 @@ impl Lease {
         cap: Option<u64>,
         ack: &Path,
         argv: &[OsString],
-        (startup, memory_high): (StartTimers, MemoryHigh),
+        (startup, memory_high, write_cap): (StartTimers, MemoryHigh, Option<u64>),
         foreground: Option<&handoff::Foreground>,
     ) -> fastgate_diag::Result<Command> {
         let cancel = std::path::absolute(self.store.cancel_path(self.run()))
@@ -554,6 +586,9 @@ impl Lease {
             self.record().ticket.registration(),
             startup,
         );
+        if let Some(bytes) = write_cap {
+            tail.splice(..0, [launcher::WRITE_CAP.into(), bytes.to_string().into()]);
+        }
         if memory_high == MemoryHigh::Gate {
             tail.insert(0, launcher::GATE_MEMORY_HIGH.into());
         }
@@ -565,7 +600,7 @@ impl Lease {
         }
         let launcher = launcher_argv(self.launcher.as_deref(), tail, argv)?;
         let mut cmd = match slice {
-            Some(s) => s.command_owned(&launcher, cap, ack_name(ack)),
+            Some(s) => s.command_owned(&launcher, cap, ack_name(ack), write_cap.is_some()),
             None => plain(&launcher, owns),
         };
         cmd.envs(self.env());

@@ -1,25 +1,7 @@
 //! Placement of the native Cargo outputs of one run target.
 
 mod cargo_config;
-#[cfg(target_os = "linux")]
-pub(crate) mod seed;
 mod workspace;
-
-pub const SEED_ENV: &str = "FASTGATE_SEED_BUILDS";
-
-fn compiler_override(key: &str) -> bool {
-    matches!(
-        key,
-        "RUSTC"
-            | "RUSTC_WRAPPER"
-            | "RUSTC_WORKSPACE_WRAPPER"
-            | "CARGO_BUILD_RUSTC"
-            | "CARGO_BUILD_RUSTC_WRAPPER"
-            | "CARGO_BUILD_RUSTC_WORKSPACE_WRAPPER"
-            | "__CARGO_TEMPORARY_BUILD_DIR_NEW_LAYOUT_OPT_OUT"
-            | "RUSTC_BOOTSTRAP"
-    )
-}
 
 use fastgate_workspace::config::{Run, RunKind};
 use sha2::{Digest, Sha256};
@@ -173,7 +155,7 @@ fn select(
 
 /// Namespace by physical workspace and the output it had already selected.
 fn namespace(root: &Path, workspace: &Path, output: &Path) -> Result<PathBuf, String> {
-    let path = namespace_path(root, workspace, output);
+    let path = root.join(namespace_key(workspace, output));
     if path.to_str().is_none() {
         return Err("the admitted Cargo target directory is not UTF-8".into());
     }
@@ -182,10 +164,6 @@ fn namespace(root: &Path, workspace: &Path, output: &Path) -> Result<PathBuf, St
         return Err("the admitted Cargo target directory could not be verified".into());
     }
     Ok(path)
-}
-
-fn namespace_path(root: &Path, workspace: &Path, output: &Path) -> PathBuf {
-    root.join(namespace_key(workspace, output))
 }
 
 fn namespace_key(workspace: &Path, output: &Path) -> String {

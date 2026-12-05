@@ -4,7 +4,7 @@
 
 use super::{OwnedSlice, Phase, Request, TargetReport, around, faulted, parts::StopReason};
 use crate::CaseId;
-use crate::builds::{self, Placement};
+use crate::builds;
 use crate::command::CommandRunner;
 use crate::contract::{Filter, Listing, RunCtx, Schedule};
 use crate::driver::{self, Driven, Event};
@@ -189,7 +189,6 @@ pub(super) fn run(
         t.part,
     ));
     let started = Instant::now();
-    let build_seed = seed(req, t, &placement, &launcher).into_iter().collect();
     let schedule = if req.fail_fast {
         Schedule::FailFast
     } else {
@@ -234,37 +233,10 @@ pub(super) fn run(
         busy: pass.busy,
         writes: launcher.writes(),
         build_placement: placement,
-        build_seed,
         log,
         parts: Vec::new(),
     };
     Leaf { report, outcome }
-}
-
-fn seed(
-    req: &Request<'_>,
-    target: &In<'_>,
-    placement: &Placement,
-    launcher: &Launcher,
-) -> Option<String> {
-    #[cfg(not(target_os = "linux"))]
-    {
-        let _ = (req, target, placement, launcher);
-        None
-    }
-    #[cfg(target_os = "linux")]
-    {
-        let note = builds::seed::prepare(
-            req.root,
-            target.run,
-            placement,
-            req.build_cache.ok(),
-            launcher,
-        )?;
-        let note = launcher.redact(&note);
-        launcher.note(&note);
-        Some(note)
-    }
 }
 
 fn part_case_order(
@@ -527,7 +499,7 @@ fn nested_cargo() {
         let base = ["cargo", "test", "--offline", "--quiet"]
             .map(String::from)
             .to_vec();
-        let argv = Placement::Ram(ram.clone()).cargo_command(base);
+        let argv = builds::Placement::Ram(ram.clone()).cargo_command(base);
         let output = Command::new(env!("CARGO"))
             .args(&argv[1..])
             .current_dir(root)

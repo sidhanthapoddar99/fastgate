@@ -108,6 +108,49 @@ fn a_capped_allocation_is_retired_with_an_observed_peak() {
     }
 }
 
+#[test]
+fn a_sampled_write_cap_stops_the_owned_live_tree() {
+    use fastgate_queue::launch::{Interrupt, StartWait};
+    let _one = serial();
+    let dir = tempfile::tempdir().expect("temp");
+    let meminfo = dir.path().join("meminfo");
+    std::fs::write(&meminfo, "MemAvailable: 33554432 kB\n").expect("stable reading");
+    let mut q = helper::queue(dir.path());
+    q.scopes = false;
+    let mut lease = q
+        .admit(
+            helper::request("write-cap", "p", Class::Suite, 1),
+            Wait::No,
+            &mut |_| {},
+        )
+        .expect("lease");
+    let (_gate, input) = held::Gate::new();
+    let payload = [
+        "/bin/bash".into(),
+        "-c".into(),
+        "dd if=/dev/zero of=\"$1\" bs=1048576 count=16 conv=fsync status=none || exit 4; read -r -t 15".into(),
+        "write-fixture".into(),
+        dir.path().join("writes").into_os_string(),
+    ];
+    let interrupt = Interrupt::catch().expect("interrupt");
+    let Launch::Started(started) = lease
+        .launch_observed_with_write_cap(&payload, StartWait::No, &interrupt, Some(8 << 20), |cmd| {
+            cmd.stdin(input);
+        })
+        .expect("launch")
+    else {
+        panic!("not started");
+    };
+    // Waiting answers the launcher's foreground authorization. The payload holds after writing
+    // so its normal completion cannot be confused with a live write-cap stop.
+    let finished = started.wait_observed(&interrupt, |_| {}).expect("settled");
+    assert!(
+        matches!(finished.ended, Ended::Retired(ref why) if why.starts_with("write cap exceeded")),
+        "{finished:?}"
+    );
+    assert_eq!(finished.write_cap, Some("sampled"));
+}
+
 const OOM_CAP: u64 = 256 << 20;
 const OOM_RUN: &str = "oom-launcher";
 

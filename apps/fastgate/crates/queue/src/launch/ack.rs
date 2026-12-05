@@ -39,6 +39,7 @@ pub(super) struct Ack {
     pub scope_invocation: Option<String>,
     pub retired: Option<String>,
     pub temp: Option<super::TempUsage>,
+    pub write_cap: Option<&'static str>,
     pub handoff_wait: Option<HandoffWait>,
     pub interrupted: bool,
     pub trouble: Option<String>,
@@ -463,6 +464,7 @@ pub(super) fn read_ack(path: &Path, seq: u64) -> Result<Option<Ack>, String> {
         scope_invocation,
         retired: None,
         temp: None,
+        write_cap: None,
         handoff_wait: None,
         interrupted: false,
         trouble: None,
@@ -495,6 +497,15 @@ fn read_event(ack: &mut Ack, line: &str) -> Option<()> {
     match line.split_once(' ') {
         None if line == "interrupted" => ack.interrupted = true,
         Some(("retired", why)) => ack.retired = Some(why.to_owned()),
+        Some(("write-cap", mode))
+            if ack.write_cap.is_none() && matches!(ack.start, Start::Started(..)) =>
+        {
+            ack.write_cap = Some(match mode {
+                "enforced" => "enforced",
+                "sampled" => "sampled",
+                _ => return None,
+            });
+        }
         Some(("tmpfs", rest)) if ack.temp.is_none() => {
             ack.temp = Some(super::TempUsage::from_line(rest)?);
         }

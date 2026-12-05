@@ -44,22 +44,18 @@ impl Saved {
     }
 }
 
-pub fn directory(home: &Path, project: &ProjectId) -> PathBuf {
-    Area::Runs
-        .path(home)
-        .join(project.folder_name())
-        .join("logs")
+pub fn directory(home: &Path, project: &ProjectId, area: Area) -> PathBuf {
+    area.path(home).join(project.folder_name()).join("logs")
 }
 
 pub fn last(
-    directory: &Path,
-    configured: Option<&Path>,
+    directories: impl IntoIterator<Item = impl AsRef<Path>>,
     worktree: &Path,
     failed: bool,
 ) -> io::Result<Option<Saved>> {
-    let mut ready = candidates(directory)?;
-    if let Some(configured) = configured.filter(|path| *path != directory) {
-        ready.extend(candidates(configured)?);
+    let mut ready = Vec::new();
+    for directory in directories {
+        ready.extend(candidates(directory.as_ref())?);
     }
     ready.sort_unstable_by(|a, b| b.cmp(a));
     for (_, entry) in ready {

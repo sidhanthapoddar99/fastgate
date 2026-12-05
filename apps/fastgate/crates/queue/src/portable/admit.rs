@@ -83,7 +83,13 @@ impl Queue {
     pub fn disk_policy(&self, cwd: &Path) -> Result<Option<Policy>> {
         Policy::new(
             self.limits.disk_floor,
-            std::iter::once(cwd.to_path_buf()).chain(self.disk_paths.iter().cloned()),
+            [
+                cwd.to_path_buf(),
+                self.store.root().to_path_buf(),
+                std::env::temp_dir(),
+            ]
+            .into_iter()
+            .chain(self.disk_paths.iter().cloned()),
         )
         .map_err(|error| store::io(cwd, "checked for disk space", &error))
     }
@@ -230,6 +236,16 @@ impl Queue {
             waiting(&verdict);
             if let Some(lease) = granted {
                 return Ok(lease);
+            }
+            if let Verdict::Waits {
+                reason:
+                    Reason::DiskFloor { .. }
+                    | Reason::DiskImpossible { .. }
+                    | Reason::DiskUnknown { .. },
+                ..
+            } = &verdict
+            {
+                return Err(Diagnostic::error(&code::WOULD_WAIT, wait_text(&verdict)).into());
             }
             match wait.poll() {
                 Some(duration) => std::thread::sleep(duration),

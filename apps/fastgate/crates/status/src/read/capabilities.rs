@@ -9,7 +9,12 @@ use fastgate_queue::machine;
 /// Read the host capabilities shown in machine status.
 #[cfg(target_os = "linux")]
 pub fn read() -> Vec<Capability> {
-    vec![containment(), io_accounting(), pressure_accounting()]
+    vec![
+        containment(),
+        io_accounting(),
+        pressure_accounting(),
+        write_cap(),
+    ]
 }
 
 #[cfg(target_os = "linux")]
@@ -102,5 +107,36 @@ pub fn read() -> Vec<Capability> {
             detail: "This platform needs authenticated local peer identity, migration input watching, and borrower retirement proof before the broker can run.".into(),
             enable: None,
         },
+        write_cap(),
     ]
+}
+
+fn write_cap() -> Capability {
+    #[cfg(target_os = "linux")]
+    let (title, state, detail) = if fastgate_exec::process::writes::sampling_available() {
+        (
+            "write cap: sampled (may miss short-lived reaped children)",
+            Switch::On,
+            "A run reports enforced after verifying delegated I/O accounting in its own cgroup.",
+        )
+    } else {
+        (
+            "write cap: unknown",
+            Switch::Unknown,
+            "Process-tree write sampling is unavailable. A capped run requires a readable counter in its own cgroup.",
+        )
+    };
+    #[cfg(not(target_os = "linux"))]
+    let (title, state, detail) = (
+        "write cap: unsupported",
+        Switch::Off,
+        "The Linux write counters are unavailable on this platform.",
+    );
+    Capability {
+        name: "write-cap".into(),
+        title: title.into(),
+        state,
+        detail: detail.into(),
+        enable: None,
+    }
 }

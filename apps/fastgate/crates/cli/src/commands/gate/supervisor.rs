@@ -162,6 +162,7 @@ fn supervise(
         mut queue,
         mut warnings,
     } = Machine::open(inputs)?;
+    let _logs = runview::managed_logs(&inputs.loaded, &home, None)?;
     if queue.enclosing_for_run(false)?.is_some() || queue.child_memory_budget().is_some() {
         return Err(fault("a gate needs its own machine admission"));
     }

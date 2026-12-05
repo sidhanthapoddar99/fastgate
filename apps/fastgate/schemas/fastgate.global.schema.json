@@ -214,7 +214,7 @@
         },
         "dir": {
           "type": "string",
-          "description": "The folder that keeps one folder per run, named by the run's ID: relative to the project,\nabsolute, such as `/tmp/fastgate`, or under the user's home with `~/`. Without it, the\nproject's runs folder in fastgate's home keeps them, in `logs/`.",
+          "description": "The folder for per-run logs and reports. It must resolve beneath fastgate's home `logs/`\nfolder. Defaults to the project's managed log directory.",
           "minLength": 1
         }
       },

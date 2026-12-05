@@ -17,7 +17,6 @@ use fastgate_run::folder::Folder;
 use fastgate_run::guard::{GUARD_ENV, Guard};
 use fastgate_store::{Area, Home, ProjectId};
 use fastgate_workspace::config::Loaded;
-#[cfg(target_os = "linux")]
 mod disks;
 #[cfg(target_os = "linux")]
 mod gate;
@@ -50,12 +49,15 @@ pub const SPEC: Spec = Spec {
                 does: "Stream progress and the final report as JSON Lines",
             },
             Example {
-                run: "fastgate run --changed HEAD~1 --config fastgate.toml --tier heavy --budget 1m --filter t --verbose --headless --log logs/run.log",
-                does: "The cases whose name holds `t` in the targets the changes since the commit before HEAD reach, from a named project file with options set over it; `--headless`, the last mode given, prints nothing, and logs/run.log takes every line as the run goes",
+                run: "fastgate run --changed HEAD~1 --config fastgate.toml --tier heavy --budget 1m --filter t --verbose --headless --log ~/.fastgate/logs/run.log",
+                does: "The cases whose name holds `t` in the targets the changes since the commit before HEAD reach, from a named project file with options set over it; `--headless`, the last mode given, prints nothing, and the managed log takes every line as the run goes",
             },
             Example {
+                #[cfg(target_os = "linux")]
+                run: "fastgate run t --no-fail-fast --case t --max-output 20 --quiet --agent --why --write-cap 1073741824",
+                #[cfg(not(target_os = "linux"))]
                 run: "fastgate run t --no-fail-fast --case t --max-output 20 --quiet --agent --why",
-                does: "Run one case by its whole ID. `--agent` prints at most 20 lines",
+                does: "Run one case by its whole ID and print a compact report",
             },
         ],
         failing: &[
@@ -70,6 +72,11 @@ pub const SPEC: Spec = Spec {
             Example {
                 run: "fastgate run t --filter no-such-case",
                 does: "Exit 2: no case name holds that text; the closest names are listed",
+            },
+            #[cfg(not(target_os = "linux"))]
+            Example {
+                run: "fastgate run t --write-cap 1073741824",
+                does: "Exit 3: write caps are unsupported on this platform",
             },
         ],
         related: &["plan", "times", "why --help"],
@@ -109,11 +116,6 @@ pub(super) const RUN_VARS: &[EnvVar] = &[
         name: GUARD_ENV,
         meaning: "the memory guard: `required`, or `off` on a machine with no user systemd, such as CI",
         default: Some("required"),
-    },
-    EnvVar {
-        name: fastgate_run::builds::SEED_ENV,
-        meaning: "set to 0 to disable seeding missing Cargo dependency units from siblings",
-        default: Some("1"),
     },
     EnvVar {
         name: "FASTGATE_PYTEST_PRELOAD",
@@ -159,12 +161,19 @@ fn command() -> Command {
         .args(mode_args())
         .args(case_args())
         .arg(Arg::new("why").long("why").action(ArgAction::SetTrue)
-            .help("Show Cargo build seeds and Go build-cache details"))
+            .help("Show Go build-cache details"))
         .arg(
             Arg::new("no-fail-fast")
                 .long("no-fail-fast")
                 .action(ArgAction::SetTrue)
                 .help("Run the whole selection even when a case fails"),
+        )
+        .arg(
+            Arg::new("write-cap")
+                .long("write-cap")
+                .value_name("BYTES")
+                .value_parser(clap::value_parser!(u64))
+                .help("Stop this Linux run once measured writes exceed BYTES"),
         )
         .args(load_args())
 }
@@ -203,7 +212,7 @@ fn mode_args() -> [Arg; 5] {
             .long("log")
             .value_name("PATH")
             .value_parser(clap::value_parser!(std::path::PathBuf))
-            .help("Write the run's log to PATH, and its report beside it, whatever `[log]` says [default: `[log]`]"),
+            .help("Write the log and report at PATH under the fastgate home's logs directory"),
     ]
 }
 
@@ -298,6 +307,15 @@ fn verify_worker_recipe(
 
 fn execute(ctx: &Ctx, m: &ArgMatches, (guard, loaded): &Prepared) -> Result<Outcome, Failure> {
     let guard = *guard;
+    let write_cap = m.get_one::<u64>("write-cap").copied();
+    #[cfg(not(target_os = "linux"))]
+    if write_cap.is_some() {
+        return Err(Diagnostic::error(
+            &code::CANNOT_START,
+            "the write cap is unsupported on this platform",
+        )
+        .into());
+    }
     let mut picked = runview::pick(loaded, m)?;
     let filter = filter_of(m);
     if filter.is_some() {
@@ -316,6 +334,7 @@ fn execute(ctx: &Ctx, m: &ArgMatches, (guard, loaded): &Prepared) -> Result<Outc
     let nothing = runview::nothing_to_run(&picked);
     let project = runview::project_id(loaded)?;
     let home = &Home::open(&fastgate_store::locate()?)?;
+    let _logs = runview::managed_logs(loaded, home, log_flag(m))?;
     let started = SystemTime::now();
     let mut run_id = new_run_id(started);
     prepare_stream(
@@ -339,8 +358,16 @@ fn execute(ctx: &Ctx, m: &ArgMatches, (guard, loaded): &Prepared) -> Result<Outc
     #[cfg(target_os = "linux")]
     let machine = if nothing.is_none() {
         let (mut queue, warnings) = super::queue::open_for(home)?;
+        queue.disk_paths.extend(disks::logs(loaded, log_flag(m)));
         match queue.enclosing_for_run(ctx.run_worker.is_some())? {
             Some(lease) => {
+                if write_cap.is_some() && ctx.run_worker.is_none() {
+                    return Err(Diagnostic::error(
+                        &code::CANNOT_START,
+                        "a write cap requires a new run lease",
+                    )
+                    .into());
+                }
                 verify_worker_recipe(
                     ctx.run_worker.as_ref(),
                     target_job,
@@ -386,6 +413,7 @@ fn execute(ctx: &Ctx, m: &ArgMatches, (guard, loaded): &Prepared) -> Result<Outc
                     quiet,
                     explain_cache: m.get_flag("why"),
                     worker_command: None,
+                    write_cap,
                 };
                 let _pressure = fastgate_queue::pressure::record(&queue, home);
                 return machine::launch(ctx, home, &queue, warnings, work);
@@ -404,7 +432,7 @@ fn execute(ctx: &Ctx, m: &ArgMatches, (guard, loaded): &Prepared) -> Result<Outc
             run_id = lease.run().to_string();
             Some(machine::Reserved::new(&lease))
         } else {
-            return machine::launch(ctx, home, &project, loaded, &picked, &run_id);
+            return machine::launch(ctx, home, &project, loaded, &picked, &run_id, log_flag(m));
         }
     } else {
         None
@@ -535,7 +563,14 @@ fn prepare_stream(ctx: &Ctx<'_>, s: Stream<'_>, fresh: bool) {
                 session::run_redactor(&s.loaded.config, s.filter),
             ));
         }
-        let log = stream_log(&s, live.headless(), fresh);
+        let log = runview::log_place(
+            s.loaded,
+            s.home,
+            s.project,
+            s.run_id,
+            s.log,
+            live.headless(),
+        );
         // The live view draws in the theme `fastgate tui` saved; one it cannot read draws violet,
         // because a run's look never stops a run.
         let theme = live.draws().then(|| {
@@ -563,33 +598,6 @@ fn prepare_stream(ctx: &Ctx<'_>, s: Stream<'_>, fresh: bool) {
             theme: theme.flatten(),
         });
     }
-}
-
-fn stream_log(
-    s: &Stream<'_>,
-    headless: bool,
-    fresh: bool,
-) -> Option<Result<crate::frame::events::LogPlace, String>> {
-    use crate::frame::events::LogPlace;
-    if fresh {
-        return runview::log_place(s.loaded, s.home, s.project, s.run_id, s.log, headless);
-    }
-    // A hit already has an original log. Write only requested output and skip history.
-    if let Some(path) = s.log {
-        return Some(Ok(LogPlace::named(path)));
-    }
-    let log = &s.loaded.config.log;
-    if let Some(dir) = &log.dir
-        && (log.enabled || headless)
-    {
-        return Some(Ok(LogPlace::in_folder(dir, s.run_id)));
-    }
-    headless.then(|| {
-        s.home
-            .project_dir(Area::Runs, s.project)
-            .map(|(runs, _)| LogPlace::in_folder(&runs.join("logs"), s.run_id))
-            .map_err(|why| why.cause)
-    })
 }
 
 fn worker_evidence(
@@ -796,7 +804,11 @@ fn filter_of(m: &ArgMatches) -> Option<Filter> {
 /// How this run was started, without its targets and filter, so each failure's rerun reads the
 /// same config.
 fn rerun_of(m: &ArgMatches) -> String {
-    std::iter::once("fastgate run".to_owned())
+    let start = m.get_one::<u64>("write-cap").map_or_else(
+        || "fastgate run".to_owned(),
+        |bytes| format!("fastgate run --write-cap {bytes}"),
+    );
+    std::iter::once(start)
         .chain(
             load_args::given(m)
                 .iter()
@@ -809,7 +821,7 @@ fn rerun_of(m: &ArgMatches) -> String {
 /// The run's own folder in the home, made by this run alone: a folder already at its name is an
 /// error, because a run's files are evidence and no other run may have written any of them.
 fn run_dir(home: &Home, project: &ProjectId, run_id: &str) -> Result<Folder, Failure> {
-    let (runs, _) = home.project_dir(Area::Runs, project)?;
+    let (runs, _) = home.project_dir(Area::Logs, project)?;
     Folder::claim(&runs.join(run_id))
         .map_err(|why| Diagnostic::error(&code::CANNOT_START, why).into())
 }
@@ -821,7 +833,7 @@ fn report_directory(
     worker: Option<&crate::frame::TargetJob>,
 ) -> Result<Folder, Failure> {
     if let Some(worker) = worker {
-        let (runs, _) = home.project_dir(Area::Runs, project)?;
+        let (runs, _) = home.project_dir(Area::Logs, project)?;
         return worker_log_folder(&runs, run_id, worker, true)
             .map_err(|why| Diagnostic::error(&code::CANNOT_START, why).into());
     }

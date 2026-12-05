@@ -288,7 +288,6 @@ fn report(
             "none"
         },
         build_placement: crate::builds::Placement::Disk("no managed build directory".into()),
-        build_seed: Vec::new(),
         writes: batch.writes.unwrap_or(Err("no file started")),
         busy: samples.busy,
         log,

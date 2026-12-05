@@ -97,7 +97,7 @@ fn wait_until(child: &mut Child, ready: impl Fn() -> bool) {
 }
 
 fn settled_run(sample: &Sample) -> bool {
-    let runs = sample.home.path().join("fastgate/runs");
+    let runs = sample.home.path().join("fastgate/logs");
     fs::read_dir(runs)
         .into_iter()
         .flatten()

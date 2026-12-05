@@ -43,6 +43,7 @@ fn finished(ended: Ended, left: usize) -> Finished {
         memory_max_events: 0,
         payload_status: None,
         kernel_memory_peak: None,
+        write_cap: None,
         handoff_wait: None,
         temp: None,
         unmeasured: None,

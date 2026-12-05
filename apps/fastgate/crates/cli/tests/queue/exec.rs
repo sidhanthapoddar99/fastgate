@@ -586,6 +586,7 @@ fn json_output_stays_one_document_and_the_commands_output_goes_to_its_log() {
     conforms(&s, &["queue", "exec"], &doc);
     assert!(!stderr(&out).contains("to-err"), "{}", stderr(&out));
     let log = doc["exec"]["output"].as_str().expect("the log's path");
+    assert!(std::path::Path::new(log).starts_with(s.home.path().join("fastgate/logs")));
     let text = std::fs::read_to_string(log).expect("the log");
     assert!(text.contains("to-out") && text.contains("to-err"), "{text}");
 }
@@ -1161,6 +1162,68 @@ fn a_run_gets_a_private_tmpdir_that_is_measured_and_removed() {
     let path = std::path::Path::new(path.trim());
     assert!(path.starts_with("/tmp"));
     assert!(!path.exists(), "{path:?} survived retirement");
+}
+
+#[test]
+fn an_opt_in_tmpfs_stages_logs_and_publishes_them_to_the_home() {
+    let s = super::sample();
+    let ram = s.runtime();
+    std::fs::write(
+        s.dir.path().join("fastgate.toml"),
+        r#"
+[target.stage]
+runner = "command"
+command = ["sh", "-ec", 'test -n "$(ls -A "$FG_TEMP_CONTROL/logs")"; echo "$TMPDIR" > temp-location; echo staged-log']
+"#,
+    )
+    .expect("tmpfs fixture");
+    let out = s
+        .command()
+        .env("FASTGATE_TMPFS_DIR", &ram)
+        .args(["run", "--json", "stage"])
+        .output()
+        .expect("run");
+    let doc = assert_json_exit(&out, 0);
+    let live = std::fs::read_to_string(s.dir.path().join("temp-location")).expect("TMPDIR used");
+    let live = std::path::Path::new(live.trim());
+    assert!(live.starts_with(&ram) && !live.exists(), "{live:?}");
+    let log = std::path::Path::new(doc["targets"][0]["log"].as_str().expect("target log"));
+    assert!(
+        log.starts_with(s.home.path().join("fastgate/logs")),
+        "{log:?}"
+    );
+    assert!(
+        std::fs::read_to_string(log)
+            .expect("published log")
+            .contains("staged-log")
+    );
+}
+
+#[test]
+fn a_capped_run_reports_the_mode_and_retires_before_natural_exit() {
+    let s = crate::common::Sample::on_disk();
+    std::fs::write(
+        s.dir.path().join("fastgate.toml"),
+        r#"
+[target.write]
+runner = "command"
+command = ["sh", "-ec", "dd if=/dev/zero of=writes bs=1048576 count=16 conv=fsync status=none; sleep 10; touch natural-exit"]
+"#,
+    )
+    .expect("ext4 write fixture");
+    let out = s.run(&["run", "--json", "--write-cap", "8388608", "write"]);
+    let doc = assert_json_exit(&out, 3);
+    assert!(
+        matches!(doc["write_cap"].as_str(), Some("sampled" | "enforced")),
+        "{doc}"
+    );
+    assert!(
+        doc["diagnostics"]
+            .to_string()
+            .contains("write cap exceeded"),
+        "{doc}"
+    );
+    assert!(!s.dir.path().join("natural-exit").exists());
 }
 
 #[test]

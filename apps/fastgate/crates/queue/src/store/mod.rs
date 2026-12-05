@@ -57,7 +57,7 @@ pub(crate) use launch::owned_presence;
 pub(crate) use launch::populated_owned;
 pub use launch::{LaunchRecord, Presence, Stage, populated};
 
-use crate::model::{RunId, now_ms};
+use crate::model::RunId;
 use fastgate_diag::{Diagnostic, codes::queue as code};
 use fastgate_store::{Area, Home};
 use std::fs::File;
@@ -248,17 +248,6 @@ impl Store {
     /// Where `run`'s lease is, whether or not it exists.
     pub fn lease_path(&self, run: &RunId) -> PathBuf {
         self.dir("leases").join(format!("{run}.json"))
-    }
-
-    /// A new file for the output of one command started under `--json` in `run`. A run may start
-    /// more than one, and a run inside it has its ID, so the name also holds this process's ID, the
-    /// time and a count of the names this process made.
-    pub fn output_path(&self, run: &RunId) -> PathBuf {
-        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-        let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        // `+` is in no run ID, so the run's name is what comes before it.
-        let name = format!("{run}+{:x}-{:x}-{n:x}.log", std::process::id(), now_ms());
-        self.dir("output").join(name)
     }
 
     /// Where `run`'s ticket is, whether or not it exists.

@@ -63,7 +63,7 @@ fn a_stopped_run_keeps_each_ended_failure_and_never_passes() {
 
 /// The `run.log` of every run under the fixture home's runs.
 fn run_logs(home: &Path) -> Vec<PathBuf> {
-    let Ok(projects) = fs::read_dir(home.join("runs")) else {
+    let Ok(projects) = fs::read_dir(home.join("logs")) else {
         return Vec::new();
     };
     projects

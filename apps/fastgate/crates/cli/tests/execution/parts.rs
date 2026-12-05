@@ -233,7 +233,7 @@ command = ["sh", "-ec", 'echo log-link-ready; until test -f link-planted; do sle
         .stdout(std::process::Stdio::piped())
         .spawn()
         .unwrap();
-    let runs = sample.home.path().join("fastgate/runs");
+    let runs = sample.home.path().join("fastgate/logs");
     let log = super::graph_queue::await_prepare_log(&mut child, &runs, "plant", "log-link-ready");
     let linked = log.map(|log| std::os::unix::fs::symlink(&keep, log.with_file_name("mix.log")));
     fs::write(sample.dir.path().join("link-planted"), []).unwrap();
