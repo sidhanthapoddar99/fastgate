@@ -119,15 +119,14 @@ mod tests {
     use super::*;
 
     #[test]
-    fn native_workspace_resolves_the_checkout_rust_pin() {
-        let checkout = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .ancestors()
-            .nth(4)
-            .unwrap();
-        let expected = pin(checkout).expect("the checkout declares one exact Rust toolchain");
-        assert_eq!(
-            pin(&checkout.join("apps/fastgate")).as_deref(),
-            Some(expected.as_str()),
+    fn native_workspace_resolves_the_app_rust_pin() {
+        let package = Path::new(env!("CARGO_MANIFEST_DIR"));
+        let workspace = package.ancestors().nth(2).unwrap();
+        assert!(
+            workspace.join("rust-toolchain.toml").is_file(),
+            "the app workspace declares its own Rust pin"
         );
+        let expected = pin(workspace).expect("the workspace declares one exact Rust toolchain");
+        assert_eq!(pin(package).as_deref(), Some(expected.as_str()));
     }
 }
