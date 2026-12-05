@@ -170,14 +170,7 @@ impl Driver<'_, '_> {
     }
 
     fn packet(&self, job: &TargetJob, report: File, exit: u8) -> Result<reports::Packet, Failure> {
-        let packet = reports::Packet::read(
-            report,
-            (&job.run, &job.target),
-            exit,
-            Vec::new(),
-            None,
-            None,
-        )?;
+        let packet = reports::Packet::read(report, (&job.run, &job.target), exit)?;
         if packet.has_target() && !reports::exact_leaf(&packet.worker, job.part.as_deref(), exit) {
             return Err(fault("the worker did not report its exact leaf"));
         }

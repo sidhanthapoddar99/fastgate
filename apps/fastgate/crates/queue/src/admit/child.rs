@@ -38,39 +38,6 @@ impl Queue {
         self.route_nested(worker)
     }
 
-    /// A standalone caller can check saved results without opening an admission lock.
-    pub fn read_only_outer(&self) -> Result<bool> {
-        if self.enclosing()?.is_some() {
-            return Ok(false);
-        }
-        let own = crate::machine::cgroup::own()?;
-        if !own
-            .ancestors()
-            .any(|dir| crate::scope::Slice::from_dir(dir).is_some())
-        {
-            return Ok(true);
-        }
-        if Store::uses_private_fixture() {
-            return Ok(nearest(&self.store.scan()?, &own)?.is_none());
-        }
-        Ok(false)
-    }
-
-    /// Give the gate worker's test coordinator access to its own already charged budget.
-    pub fn gate_jobs(&mut self, lease: &crate::Lease) -> Result<()> {
-        let registration = lease.record().ticket.registration();
-        lease.verify_worker()?;
-        self.attach_child_budget_at(&crate::machine::cgroup::own()?)?;
-        if self.parent.as_ref().map(|parent| &parent.registration) != Some(&registration) {
-            return Err(refused(
-                &registration,
-                "the gate worker has no matching child budget",
-            ));
-        }
-        self.application = super::Application::Run;
-        Ok(())
-    }
-
     /// Resolve the enclosing grant and share one cutoff between admission and startup.
     pub fn prepare_exec(&mut self, no_wait: bool, budget: Duration) -> Result<(Wait, StartWait)> {
         let inherited = self.route_nested(false)?.is_some();
@@ -172,19 +139,6 @@ impl Queue {
     /// The hard memory ceiling for independently scheduled child jobs.
     pub fn child_memory_budget(&self) -> Option<u64> {
         self.parent.as_ref().map(|parent| parent.grant.memory)
-    }
-
-    /// Plan siblings within the gate's verified grant and leave room for its coordinator.
-    pub fn gate_child_budget(&self) -> Result<(u32, u64)> {
-        let parent = self.parent.as_ref().ok_or_else(|| {
-            Diagnostic::error(
-                &code::COMMAND_NOT_RUN,
-                "the gate has no verified child budget",
-            )
-        })?;
-        let room = self.child_memory_room(parent)?;
-        let memory = room.min(super::estimate::ancestor_job_budget(parent.grant.memory));
-        Ok((parent.grant.threads, memory))
     }
 
     /// The thread share for one child of a verified enclosing grant under the cold peer policy.

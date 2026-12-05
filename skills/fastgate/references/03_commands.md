@@ -57,11 +57,6 @@ The lint and typecheck rungs each need a unit in the config, or the rung is `cou
 
 `fastgate --git <worktree>` is short for `fastgate gate --git <worktree>`. Bare `fastgate` opens the live view or prints the help.
 
-- It selects by Git's diff from the merge base of `<ref>` and `HEAD`, with staged, unstaged, untracked and deleted paths, as `--delta` does. It trusts Git for which paths changed and for no verdict: every selected unit runs.
-- The JSON `mode` is `delta`.
-- With `--changed`, `--delta` or `--all` it exits 2.
-- A ref that names no commit exits 3 with FG3002; in a shallow clone the error says the ref may not be fetched. A shallow clone whose fetched history holds no merge base exits 3 with FG3012 and the next command `git fetch --unshallow`; `git fetch --deepen=<n>` fetches less.
-
 `--git <name>` gates one of this repository's worktrees from anywhere in the repository, as if fastgate ran inside it. `fastgate --git <name>` is short for `fastgate gate --git <name>`.
 
 | You name | What happens | Exit |

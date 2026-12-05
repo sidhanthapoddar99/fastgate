@@ -2,10 +2,7 @@
 
 use super::*;
 use fastgate_store::flock::FileLock;
-use std::{
-    fs::{Metadata, TryLockError},
-    os::unix::fs::MetadataExt,
-};
+use std::fs::{Metadata, TryLockError};
 
 pub struct TempDirectories {
     paths: [PathBuf; 2],
@@ -54,15 +51,6 @@ impl TempDirectories {
             (&self.paths[0], &self.metadata[0]),
             (&self.paths[1], &self.metadata[1]),
         ]
-    }
-
-    pub fn same_directories(&self, other: &Self) -> bool {
-        self.paths == other.paths
-            && self
-                .metadata
-                .iter()
-                .zip(&other.metadata)
-                .all(|(left, right)| (left.dev(), left.ino()) == (right.dev(), right.ino()))
     }
 }
 

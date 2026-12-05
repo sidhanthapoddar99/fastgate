@@ -320,8 +320,7 @@ impl Queue {
         let mut scan = self.store.scan()?;
         self.store.reclaim(a, &scan.dead)?;
         self.store.schedule_retirement(a, &scan.retiring)?;
-        // A stalled waiter, and an entry that cannot be read, are still in the queue: their
-        // Their cancels stay for when they check again.
+        // Keep cancels for stalled waiters and unreadable entries until they check again.
         let mut present: std::collections::BTreeSet<RunId> = scan
             .tickets
             .iter()
@@ -350,7 +349,7 @@ impl Queue {
         Ok((scan, plan))
     }
 
-    /// Grant the ordinary queue entry. Ready jobs use the staged transaction in pending.rs.
+    /// Grant the queue entry and register it with its parent when it borrows an allocation.
     fn grant(
         &self,
         admission: &Admission,

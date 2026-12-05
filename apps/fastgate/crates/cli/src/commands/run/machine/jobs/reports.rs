@@ -4,7 +4,6 @@ use super::super::render_report;
 use super::{Ctx, Diagnostic, Failure, Outcome, RunId, Work, fault, output_fault};
 use crate::frame::emit::{self, JOB_REPORT_LIMIT, JobPacket, JobTimings};
 use crate::frame::usage_error::quote;
-use fastgate_queue::launch::TempUsage;
 use fastgate_run::session::StopReason;
 use serde_json::{Value, json};
 use std::fs::File;
@@ -14,7 +13,6 @@ pub(super) struct Packet {
     pub(super) worker: JobPacket,
     pub(super) exit: u8,
     pub(super) bytes: usize,
-    pub(super) temp: Option<TempUsage>,
     pub(super) timing: Option<(crate::runview::record::Pending, usize)>,
 }
 
@@ -23,9 +21,6 @@ impl Packet {
         report: File,
         (run, target): (&RunId, &str),
         exit: u8,
-        mut warnings: Vec<Diagnostic>,
-        temp: Option<TempUsage>,
-        cap_at_peak: Option<u64>,
     ) -> Result<Self, Failure> {
         let (mut worker, packet_bytes) = emit::read_job_packet(report).map_err(output_fault)?;
         let doc = &mut worker.document;
@@ -52,7 +47,7 @@ impl Packet {
                 "the leaf cannot certify a pass for {target}"
             )));
         }
-        warnings.extend(crate::runview::cap::note(doc, exit, cap_at_peak));
+        let mut warnings = Vec::new();
         let timing = match std::mem::take(&mut worker.timings) {
             JobTimings::Pending(rows) => Some(*rows),
             JobTimings::Omitted => {
@@ -79,18 +74,10 @@ impl Packet {
             .map(|row| (row, packet_bytes.saturating_sub(report_bytes)));
         let doc = &mut worker.document;
         append_warnings(doc, &mut worker.diagnostics, warnings)?;
-        if let Some(temp) = &temp {
-            let usage = json!(temp);
-            if expected && temp.has_unmeasured_root() {
-                doc["targets"][0]["tmpfs"] = usage.clone();
-            }
-            doc["tmpfs"] = usage;
-        }
         Ok(Self {
             worker,
             exit,
             bytes: report_bytes,
-            temp,
             timing,
         })
     }
@@ -113,12 +100,6 @@ impl Packet {
 
     pub(super) fn has_target(&self) -> bool {
         self.worker.document["targets"].is_array()
-    }
-
-    pub(super) fn unmeasured_temp(&self) -> Option<&TempUsage> {
-        self.temp
-            .as_ref()
-            .filter(|usage| usage.has_unmeasured_root())
     }
 
     pub(super) fn filter_missed(&self) -> bool {
@@ -327,7 +308,6 @@ impl<'a> Reports<'a> {
                 },
                 exit: 0,
                 bytes: 0,
-                temp: None,
                 timing: None,
             }
             .with_absence(target, absence),
@@ -421,9 +401,6 @@ impl<'a> Reports<'a> {
             "stopped": null,
             "next": [],
         });
-        if let Some(usage) = self.packets.iter().find_map(|packet| packet.temp.as_ref()) {
-            doc["tmpfs"] = json!(usage);
-        }
         merge_measurements(&mut doc, &self.packets)?;
         Ok(doc)
     }
@@ -526,9 +503,6 @@ impl<'a> Reports<'a> {
                 {
                     let _ = writeln!(out, "{line}");
                 }
-            }
-            if let Some(usage) = packet.unmeasured_temp() {
-                let _ = writeln!(out, "{}", usage.summary());
             }
         }
         if let Some(target) = doc["publication"]["target"].as_str() {

@@ -109,29 +109,6 @@ impl Lease {
         self.record.ticket.allocation_parent().is_some()
     }
 
-    /// The target of the exact application grant that funds this child allocation.
-    pub fn application_parent_target(&self) -> fastgate_diag::Result<Option<String>> {
-        let Some(parent) = self.record.ticket.earlier_allocation_parent() else {
-            return Ok(None);
-        };
-        let lease = self
-            .store
-            .read_lease(&self.store.lease_path(&parent.run))?
-            .filter(|lease| lease.ticket.registration() == *parent)
-            .ok_or_else(|| {
-                Box::new(fastgate_diag::Diagnostic::error(
-                    &fastgate_diag::codes::queue::COMMAND_NOT_RUN,
-                    "the child's allocation parent grant is absent or changed",
-                ))
-            })?;
-        Ok(lease
-            .ticket
-            .needs
-            .iter()
-            .any(|need| need == model::APPLICATION_GRANT)
-            .then_some(lease.ticket.who.target))
-    }
-
     /// This grant was allocated for an explicit queue command and is available to its children.
     pub fn is_explicit_share(&self) -> bool {
         self.record.ticket.explicit_share()
@@ -251,11 +228,6 @@ impl Lease {
 
     fn held_asks(&self) -> impl Iterator<Item = &model::Ask> {
         std::iter::once(&self.record.ticket.ask).chain(&self.covered_claims)
-    }
-
-    pub fn holds_exclusive_lock(&self, name: &str) -> bool {
-        self.held_asks()
-            .any(|ask| ask.locks.get(name) == Some(&model::LockMode::Exclusive))
     }
 
     /// The variables a run's tools read their width from, and the lease's own name.

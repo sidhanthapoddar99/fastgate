@@ -387,14 +387,7 @@ impl Started {
             (memory.kills, memory.local_oom, memory.max)
         });
         let result = ended(ack, status, |why| self.unknown(why));
-        let ended = judge_memory(
-            result,
-            kills,
-            local_oom,
-            max,
-            receipt.success_code(),
-            || false,
-        )?;
+        let ended = judge_memory(result, kills, local_oom, max, receipt.success_code())?;
         Ok((ended, memory))
     }
 
@@ -872,7 +865,6 @@ fn judge_memory(
     local_oom: u64,
     max: u64,
     success_code: i32,
-    complete: impl FnOnce() -> bool,
 ) -> fastgate_diag::Result<Ended> {
     if local_oom > 0 {
         return Ok(hard_cap_oom(local_oom));
@@ -880,7 +872,7 @@ fn judge_memory(
     match result {
         Err(_) if kills > 0 => Ok(Ended::Retired(kernel_oom(kills))),
         Ok(Ended::Exited(status))
-            if max > 0 && kills == 0 && status.code() == Some(success_code) && !complete() =>
+            if max > 0 && kills == 0 && status.code() == Some(success_code) =>
         {
             // The kernel can deny an allocation at the cap without recording an OOM.
             // A passing exit code cannot distinguish that denial from successful reclaim.
@@ -1224,8 +1216,7 @@ mod tests {
         use std::os::unix::process::ExitStatusExt;
         for code in [0, 1] {
             let worker = std::process::ExitStatus::from_raw(code << 8);
-            let result =
-                judge_memory(Ok(Ended::Exited(worker)), 0, 1, 0, 0, || false).expect("settled");
+            let result = judge_memory(Ok(Ended::Exited(worker)), 0, 1, 0, 0).expect("settled");
             assert!(matches!(
                 result,
                 Ended::Retired(why) if why.contains("--memory") && why.contains("OOM count 1")
@@ -1236,9 +1227,9 @@ mod tests {
     #[test]
     fn an_ambiguous_hard_cap_event_cannot_authorize_provisional_success() {
         let encoded_pass = ExitStatus::from_raw(64 << 8);
-        let verdict = judge_memory(Ok(Ended::Exited(encoded_pass)), 0, 0, 1, 64, || false).unwrap();
+        let verdict = judge_memory(Ok(Ended::Exited(encoded_pass)), 0, 0, 1, 64).unwrap();
         assert!(matches!(verdict, Ended::Retired(_)), "{verdict:?}");
-        let ordinary = judge_memory(Ok(Ended::Exited(encoded_pass)), 0, 0, 1, 0, || false).unwrap();
+        let ordinary = judge_memory(Ok(Ended::Exited(encoded_pass)), 0, 0, 1, 0).unwrap();
         assert!(matches!(ordinary, Ended::Exited(exit) if exit == encoded_pass));
     }
 
@@ -1313,36 +1304,18 @@ mod tests {
     fn a_successful_wrapper_with_a_local_victim_is_unjudged_without_a_cap_hit() {
         let clean = Ended::Exited(ExitStatus::from_raw(0));
         assert_eq!(
-            judge_memory(Ok(clean.clone()), 0, 0, 0, 0, || false).expect("settled"),
+            judge_memory(Ok(clean.clone()), 0, 0, 0, 0).expect("settled"),
             clean
         );
-        let verdict = judge_memory(Ok(clean), 1, 0, 0, 0, || false).expect("settled");
+        let verdict = judge_memory(Ok(clean), 1, 0, 0, 0).expect("settled");
         assert!(matches!(verdict, Ended::Retired(why) if why.contains("OOM kill")));
     }
 
     #[test]
-    fn a_completion_proof_only_overrides_max_events_on_a_clean_zero_exit() {
-        let pass = Ended::Exited(ExitStatus::from_raw(0));
-        assert_eq!(
-            judge_memory(Ok(pass.clone()), 0, 0, 7, 0, || true).unwrap(),
-            pass
-        );
-        for (kills, oom, end) in [
-            (1, 0, pass.clone()),
-            (0, 1, pass.clone()),
-            (
-                0,
-                0,
-                Ended::Retired("pressure watchdog stopped the job".into()),
-            ),
-            (0, 0, Ended::Exited(ExitStatus::from_raw(9))),
-        ] {
-            let result = judge_memory(Ok(end), kills, oom, 7, 0, || {
-                panic!("a stopped job cannot use a completion proof")
-            })
-            .unwrap();
-            assert_ne!(result, pass);
-        }
+    fn max_events_prevent_a_zero_exit_from_proving_completion() {
+        let ended =
+            judge_memory(Ok(Ended::Exited(ExitStatus::from_raw(0))), 0, 0, 7, 0).expect("settled");
+        assert!(matches!(ended, Ended::Retired(why) if why.contains("7 max events")));
     }
 
     #[test]
