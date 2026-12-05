@@ -223,7 +223,7 @@ fn one(
     if let Some((step, why)) = steps::verify_needed(req, parent) {
         return target::Leaf::blocked(steps::blocked(req, part.name, &step, Some(&why)));
     }
-    target::run(req, part, watch, progress, phase)
+    target::run(req, part, watch, progress, phase, None)
 }
 
 fn report(parent: &target::In<'_>, records: Vec<Part>) -> TargetReport {

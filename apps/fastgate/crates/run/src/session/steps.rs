@@ -100,10 +100,7 @@ fn one(
     if let Err(d) = req.config.verify_step_paths(req.root, step) {
         return failed(log, d.to_string());
     }
-    let mut env = match super::environment::run(req, req.root, &step.env, share) {
-        Ok(env) => env,
-        Err(d) => return failed(log, d.cause.clone()),
-    };
+    let mut env = super::environment::run(req, &step.env, share);
     if std::env::var_os("FG_TEMP_CONTROL").is_none() {
         env.insert(
             "TMPDIR".into(),
@@ -112,7 +109,6 @@ fn one(
     }
     let launcher = match Launcher::new(req.root, &step.wrap, &env, req.dir, &log_name, slice) {
         Ok(l) => l
-            .with_isolated_environment(req.cache)
             .with_redactor(super::run_redactor(req.config, req.filter))
             .with_work_check(share.work_check()),
         Err(d) => return failed(log, d.cause.clone()),

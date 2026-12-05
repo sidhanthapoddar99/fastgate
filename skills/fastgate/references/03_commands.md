@@ -30,7 +30,7 @@ Runs targets through their runners and judges each case against its budget. Case
 - Output: a terminal gets a live view. Through a pipe the default is `--agent`, a short summary with the verdict, each failure in a few lines, the next command and the log path. `--headless` leaves the verdict to the exit code and keeps the log. `--json` prints one document. `--events` streams JSON Lines (`08_json-and-exit-codes.md`).
 - Every run writes a log. `--log <path>` puts it somewhere else. `fastgate last` shows the latest run and its log path, and `fastgate last --failed` shows the latest failed one.
 - `--why` shows run decisions, including build placement and Go build-cache configuration.
-- `--cache` can reuse a whole, unfiltered JUnit command target with `cache-inputs = "declared"` and `path-independent = true`. The declaration covers the command's full checkout inputs and independence from checkout and scratch paths. Cache-enabled workloads see their declared variables, selected toolchain and locale variables, and a `PATH` with private entries removed. A hit gives its origin run. `fastgate why <target>` explains the latest cache decision in this checkout.
+- `--cache` can reuse a whole, unfiltered JUnit command target with `cache-inputs = "declared"` and `path-independent = true`. The declaration covers the command's full checkout inputs and independence from checkout and scratch paths. Targets eligible for reuse see their declared variables, selected toolchain and locale variables, and a `PATH` with private entries removed. Other targets and prepare steps keep their ordinary environment. A hit gives its origin run. `fastgate why <target>` explains the latest cache decision in this checkout.
 
 | Exit | Meaning |
 |---|---|

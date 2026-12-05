@@ -812,7 +812,6 @@ fn targets(
         queue_job: run.job.is_some(),
         guard,
         fail_fast: run.fail_fast,
-        cache: run.verdict_args.is_some(),
         #[cfg(target_os = "linux")]
         close_on_failure: run
             .job

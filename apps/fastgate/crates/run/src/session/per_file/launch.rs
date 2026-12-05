@@ -218,12 +218,11 @@ impl<'a, 'r> Group<'a, 'r> {
             .map_err(bad)?;
         #[cfg(not(target_os = "linux"))]
         let slice = None;
-        let env = self.t.environment(self.req)?;
+        let env = self.t.environment(self.req);
         let cwd = self.t.run.cwd.as_deref().unwrap_or(self.req.root);
         let launcher = self
             .log
             .launch(cwd, &self.t.run.wrap, &env, &folder, slice)
-            .with_isolated_environment(self.req.cache)
             .with_redactor(self.redactor.clone())
             .with_work_check(self.t.share.work_check());
         #[cfg(target_os = "linux")]

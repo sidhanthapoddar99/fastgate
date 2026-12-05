@@ -53,6 +53,75 @@ fn queued_verdicts_keep_the_metered_tmpdir() {
 }
 
 #[test]
+fn a_mixed_run_isolates_only_the_verdict_eligible_target() {
+    let f = Fixture::new();
+    f.write(
+        "fastgate.toml",
+        &format!(
+            "{CONFIG}\n[target.ambient]\nrunner = 'command'\ncommand = ['./ambient']\njunit = true\n"
+        ),
+    );
+    let print_environment = r#"printf '%s\n' "${HOME-unset}" "${USER-unset}" "${GOPATH-unset}" "${XDG_CONFIG_HOME-unset}" "${XDG_CACHE_HOME-unset}" "${XDG_DATA_HOME-unset}""#;
+    let tally = "printf '%s\\n' \"$VARIANT\" >> \"$git_dir/executions\"";
+    f.write(
+        "reporter",
+        &REPORTER.replace(
+            tally,
+            &format!("{print_environment} > \"$git_dir/eligible-env\"\n{tally}"),
+        ),
+    );
+    f.write(
+        "ambient",
+        &REPORTER.replace(
+            tally,
+            &format!("{print_environment} > \"$git_dir/ambient-env\""),
+        ),
+    );
+    fs::set_permissions(f.root().join("ambient"), fs::Permissions::from_mode(0o700)).unwrap();
+    let invoke = |cached| {
+        let mut cmd = f.command("one");
+        cmd.envs([
+            ("USER", "fixture-user"),
+            ("GOPATH", "/fixture/go"),
+            ("XDG_CONFIG_HOME", "/fixture/config"),
+            ("XDG_CACHE_HOME", "/fixture/cache"),
+            ("XDG_DATA_HOME", "/fixture/data"),
+        ]);
+        cmd.args(["run", "--json", "t", "ambient"]);
+        if cached {
+            cmd.arg("--cache");
+        }
+        crate::common::assert_json_exit(&cmd.output().unwrap(), 0)
+    };
+    let read = |name| fs::read_to_string(f.root().join(".git").join(name)).unwrap();
+    invoke(false);
+    let ambient = format!(
+        "{}\nfixture-user\n/fixture/go\n/fixture/config\n/fixture/cache\n/fixture/data\n",
+        f.sample.home.path().display()
+    );
+    assert_eq!(read("ambient-env"), ambient);
+    assert_eq!(read("eligible-env"), ambient);
+
+    for _ in 0..6 {
+        f.write(".git/ambient-env", "awaiting the next launch");
+        let doc = invoke(true);
+        assert_eq!(read("ambient-env"), ambient);
+        assert_eq!(read("eligible-env"), "unset\n".repeat(6));
+        let mut reused = false;
+        for target in doc["targets"].as_array().unwrap() {
+            if target.get("reused").is_some() {
+                assert_eq!(target["name"], "t", "{doc}");
+                reused = true;
+            }
+        }
+        if reused {
+            return;
+        }
+    }
+    panic!("the eligible target never reused its pass");
+}
+
+#[test]
 fn a_private_search_directory_is_hidden_and_keeps_a_verified_pass() {
     let mut f = Fixture::new();
     f.write(

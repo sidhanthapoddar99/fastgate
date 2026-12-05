@@ -63,8 +63,6 @@ pub struct Request<'a> {
     pub guard: Guard,
     /// Stop admitting work after the first failure the runner can verify.
     pub fail_fast: bool,
-    /// Use the workload environment covered by the verdict cache.
-    pub cache: bool,
     /// Fence other jobs when this worker verifies the first failed case.
     pub close_on_failure: Option<&'a dyn Fn() -> fastgate_diag::Result<()>>,
     /// Build children must respect the grant of this individual queue job.
@@ -107,6 +105,9 @@ pub struct ReusedPass {
 }
 
 pub trait VerdictCache {
+    /// Whether the target's declaration permits verdict reuse for this invocation.
+    fn permits(&self, target: &str) -> bool;
+
     fn lookup(
         &mut self,
         target: &str,
@@ -584,10 +585,7 @@ fn each_target(
                     let names = req.part.map_or(names.as_slice(), std::slice::from_ref);
                     parts::run(req, &t, names, watch, done, progress, &mut phase)
                 }
-                _ => match cache.as_deref_mut().and_then(|cache| reuse(req, &t, cache)) {
-                    Some(report) => report,
-                    None => target::run(req, &t, watch, progress, &mut phase).report,
-                },
+                _ => run_target(req, &t, watch, progress, &mut phase, cache.as_deref_mut()),
             },
         });
         if let Some(ended) = targets.last() {
@@ -607,21 +605,46 @@ fn each_target(
     (targets, stopped)
 }
 
+fn run_target(
+    req: &Request<'_>,
+    t: &target::In<'_>,
+    watch: &LoadWatch,
+    progress: &mut dyn FnMut(Event<'_>),
+    phase: &mut Phase,
+    cache: Option<&mut (dyn VerdictCache + '_)>,
+) -> TargetReport {
+    let Some(cache) = cache.filter(|cache| verdict_eligible(req, t, &**cache)) else {
+        return target::run(req, t, watch, progress, phase, None).report;
+    };
+    let cwd = t.run.cwd.as_deref().unwrap_or(req.root);
+    let env = match environment::isolate(cwd, t.environment(req)) {
+        Ok(env) => env,
+        Err(d) => return faulted(t.name, t.dir.path().join(format!("{}.log", t.name)), *d),
+    };
+    reuse(req, t, cache, &env)
+        .unwrap_or_else(|| target::run(req, t, watch, progress, phase, Some(env)).report)
+}
+
+fn verdict_eligible(req: &Request<'_>, t: &target::In<'_>, cache: &dyn VerdictCache) -> bool {
+    req.filter.is_none()
+        && req.part.is_none()
+        && !req.rust_scopes.contains_key(t.name)
+        && t.run.needs.is_empty()
+        && t.run.wrap.is_empty()
+        && matches!(
+            t.run.kind,
+            fastgate_workspace::config::RunKind::Command { junit: true, .. }
+        )
+        && cache.permits(t.name)
+}
+
 fn reuse(
     req: &Request<'_>,
     t: &target::In<'_>,
     cache: &mut dyn VerdictCache,
+    env: &BTreeMap<String, String>,
 ) -> Option<TargetReport> {
-    use fastgate_workspace::config::RunKind;
-    if req.filter.is_some()
-        || req.part.is_some()
-        || req.rust_scopes.contains_key(t.name)
-        || !t.run.needs.is_empty()
-        || !matches!(t.run.kind, RunKind::Command { junit: true, .. })
-    {
-        return None;
-    }
-    let (reused, skipped) = cache.lookup(t.name, &t.environment(req).ok()?)?;
+    let (reused, skipped) = cache.lookup(t.name, env)?;
     let log = format!("{}.log", t.name);
     req.dir
         .replace(

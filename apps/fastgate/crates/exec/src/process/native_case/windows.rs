@@ -22,19 +22,7 @@ pub(super) fn run(request: Request<'_>) -> io::Result<Finished> {
         .split_first()
         .ok_or(io::ErrorKind::InvalidInput)?;
     let args: Vec<_> = args.iter().map(OsString::from).collect();
-    let mut command = if request.isolated_environment {
-        let search = request
-            .environment
-            .iter()
-            .find_map(|(name, value)| name.eq_ignore_ascii_case("PATH").then_some(value.as_str()))
-            .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "PATH is not set"))?;
-        let mut command =
-            supervisor::command_with_path(program, &args, request.cwd, OsStr::new(search))?;
-        command.env_clear();
-        command
-    } else {
-        supervisor::command(OsStr::new(program), &args)?
-    };
+    let mut command = supervisor::command(OsStr::new(program), &args)?;
     command
         .current_dir(request.cwd)
         .envs(request.environment.iter().map(|(key, value)| (key, value)))

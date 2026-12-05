@@ -49,12 +49,8 @@ impl In<'_> {
         leased.map(|(_, value)| value.clone())
     }
 
-    pub(super) fn environment(
-        &self,
-        req: &Request<'_>,
-    ) -> fastgate_diag::Result<BTreeMap<String, String>> {
-        let cwd = self.run.cwd.as_deref().unwrap_or(req.root);
-        let mut env = super::environment::run(req, cwd, &self.run.env, self.share)?;
+    pub(super) fn environment(&self, req: &Request<'_>) -> BTreeMap<String, String> {
+        let mut env = super::environment::run(req, &self.run.env, self.share);
         if self.run.kind.command_width().is_some() {
             let width_names = std::iter::once(THREADS_ENV).chain(TOOL_WIDTH_ENV_NAMES);
             env.extend(
@@ -63,7 +59,7 @@ impl In<'_> {
                 }),
             );
         }
-        Ok(env)
+        env
     }
 }
 
@@ -142,6 +138,7 @@ pub(super) fn run(
     watch: &LoadWatch,
     progress: &mut dyn FnMut(Event<'_>),
     phase: &mut Phase,
+    isolated_env: Option<BTreeMap<String, String>>,
 ) -> Leaf {
     let scoped = scoped_run(req, t);
     let scoped_target = In {
@@ -168,7 +165,7 @@ pub(super) fn run(
         return Leaf::blocked(faulted(t.name, log, Diagnostic::error(&code::NOT_RUN, why)));
     }
     let placement = builds::placement(req.root, t.run, req.build_cache);
-    let (folder, launcher) = match launcher(req, t, &log_name) {
+    let (folder, launcher) = match launcher(req, t, &log_name, isolated_env) {
         Ok(made) => made,
         Err(d) => return Leaf::blocked(faulted(t.name, log, *d)),
     };
@@ -339,6 +336,7 @@ fn launcher(
     req: &Request<'_>,
     t: &In<'_>,
     log_name: &str,
+    isolated_env: Option<BTreeMap<String, String>>,
 ) -> fastgate_diag::Result<(Folder, Launcher)> {
     let folder = t
         .dir
@@ -346,7 +344,8 @@ fn launcher(
         .map_err(|why| Box::new(Diagnostic::error(&code::CANNOT_START, why)))?;
     let slice = target_slice(t);
     let cwd = t.run.cwd.as_deref().unwrap_or(req.root);
-    let mut env = t.environment(req)?;
+    let isolated = isolated_env.is_some();
+    let mut env = isolated_env.unwrap_or_else(|| t.environment(req));
     if matches!(t.run.kind, fastgate_workspace::config::RunKind::Go(_)) {
         Source::of(&t.run.env).apply(&mut env, req.go_cache)?;
     }
@@ -363,7 +362,7 @@ fn launcher(
         env.insert("CARGO_BUILD_JOBS".into(), jobs.to_string());
     }
     let launcher = Launcher::new(cwd, &t.run.wrap, &env, t.dir, log_name, slice)?
-        .with_isolated_environment(req.cache)
+        .with_isolated_environment(isolated)
         .with_redactor(super::run_redactor(req.config, req.filter))
         .with_work_check(t.share.work_check());
     #[cfg(target_os = "linux")]

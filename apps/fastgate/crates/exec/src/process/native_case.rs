@@ -58,7 +58,6 @@ struct Outcome {
 pub struct Request<'a> {
     pub argv: &'a [String],
     pub environment: &'a [(String, String)],
-    pub isolated_environment: bool,
     pub cwd: &'a Path,
     pub evidence: &'a Path,
     pub cap: Duration,
@@ -149,11 +148,6 @@ fn supervisor_command(request: &Request<'_>, report: &Path) -> io::Result<Comman
         .arg(report)
         .arg(request.cap.as_nanos().to_string())
         .arg(request.grace.as_nanos().to_string())
-        .arg(if request.isolated_environment {
-            "isolated"
-        } else {
-            "inherit"
-        })
         .args(request.argv)
         .envs(
             request
@@ -241,12 +235,8 @@ fn supervise(mut args: impl Iterator<Item = std::ffi::OsString>) -> io::Result<(
     };
     let cap = duration()?;
     let grace = duration()?;
-    let isolated = args.next().ok_or(io::ErrorKind::InvalidInput)? == "isolated";
     let program = args.next().ok_or(io::ErrorKind::InvalidInput)?;
     let mut command = Command::new(program);
-    if isolated {
-        command.env_clear();
-    }
     command
         .args(args)
         .stdin(Stdio::null())

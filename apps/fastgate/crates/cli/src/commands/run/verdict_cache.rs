@@ -198,6 +198,16 @@ impl<'a> Run<'a> {
 }
 
 impl VerdictCache for Run<'_> {
+    fn permits(&self, target: &str) -> bool {
+        self.loaded
+            .project
+            .target
+            .get(target)
+            .is_some_and(|definition| definition.value.cache_inputs.is_some())
+            && self.loaded.target_path_independent(target)
+            && self.loaded.fresh_test_reason(target).is_none()
+    }
+
     fn lookup(
         &mut self,
         target: &str,
@@ -220,20 +230,8 @@ impl Run<'_> {
         environment: &BTreeMap<String, String>,
     ) -> Result<Option<(ReusedPass, usize)>, String> {
         let run = &self.loaded.config.runs[target];
-        let definition = &self
-            .loaded
-            .project
-            .target
-            .get(target)
-            .ok_or("the target has no declared inputs")?
-            .value;
-        if definition.cache_inputs.is_none()
-            || !self.loaded.target_path_independent(target)
-            || self.loaded.fresh_test_reason(target).is_some()
-            || !run.wrap.is_empty()
-            || !self.config_matches()
-        {
-            return Err("the target lacks a portable declared-input execution contract".into());
+        if !self.config_matches() {
+            return Err("the config changed before verdict lookup".into());
         }
         let environment = effective_environment(environment);
         // A Merkle tree can locate previous stat hints. The live inventory still
