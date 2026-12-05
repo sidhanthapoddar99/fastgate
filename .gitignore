@@ -24,7 +24,6 @@ target/
 /.worktrees/
 
 # the agent-ks tracker: lives in this checkout, not committed yet
-/docs/
 
 # logs and OS
 *.log

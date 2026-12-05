@@ -7,7 +7,7 @@ This brief is a contract: audits compare the repo against the tables below, not 
 ## Start here
 
 - The work is tracked in `docs/`, an agent-knowledge-system project. The umbrella issue is `docs/data/issues/<date>-fast-gate/`: read its `issue.md`, then `plans/01_build-fast-gate/overview.md`. Load the `agent-ks:agent-ks-issues` and `agent-ks:agent-ks-cli` skills before you edit the tracker, and run `agent-ks --config-dir docs/config check issues` after.
-- `docs/` is not committed yet, at Sid's request, and `.gitignore` keeps it out until he decides otherwise. Edit it only in this main checkout, because a copy in a worktree drifts and nobody sees it.
+- `docs/` is committed. Edit it only in this main checkout, because a copy in a worktree drifts and nobody sees it, and commit those edits on `main` directly, before the next `ctl merge`, because uncommitted files in the main checkout stop a merge. `docs/agent-knowledge-system/` is the viewer's own clone, which `agent-ks start` fetches, and `docs/.gitignore` keeps it out.
 - The testbed is Studio's worktree slot 2, `/home/sid/projects/06_04_NeuraSutra/neurasutra-studio/.worktrees/slot-2`, branch `fast-gate-testbed`. It never merges into Studio `main`. Read Studio's `AGENTS.md` and `scripts/AGENTS.md` before you work there.
 
 ## Hard limits
@@ -50,11 +50,11 @@ These bind every agent on every change.
 | CI and releases | none yet; the `project-release` skill adds them |
 | Versioned parts | `fastgate` from `apps/fastgate/VERSION`. The CLI and libraries keep Cargo version `0.0.0`. Release builds embed the product version. Dev and test binaries look it up at runtime. A version raise keeps their bytes. |
 | Licence | MIT: `LICENSE` at the root, `license` in the workspace |
-| Docs home | `docs/` in this repo, an agent-ks tracker, not committed yet |
+| Docs home | `docs/` in this repo, an agent-ks tracker, committed on `main` from the main checkout |
 | Sibling repos | none; NeuraSutra Studio is a user, not a dependency |
 | Test runner | `ctl test` runs `cargo test --workspace --locked --no-fail-fast` under the template memory lid, including doctests. |
 | State machines | the explicit form is an enum with one move function; every allowed move goes through it, with a test for each move (Sid, D8) |
-| Gate selection | The app owns its Cargo workspace and Rust suites. Licences, `apps/fastgate/VERSION` and skill prose reach only the check rung. Skill templates reach the app because its tests read them. Paths with no owner run the full ladder. |
+| Gate selection | The app owns its Cargo workspace and Rust suites. Licences, `apps/fastgate/VERSION`, skill prose and the `docs/` tracker reach only the check rung. Skill templates reach the app because its tests read them. Paths with no owner run the full ladder. |
 
 ## Skeletons
 
@@ -100,7 +100,6 @@ No web frontend. The terminal view's palettes live in `apps/fastgate/crates/tui/
 - `doc-pointer scripts/common/_container-logs.sh` keeps the copied helper's link to the template documentation, so the helper stays identical to the template.
 - `scripts/config/check.sh` batches source size and doc pointer checks through `scripts/config/_source-checks.sh`. Run the helper's fixtures with `bun --no-env-file test scripts/gate/tests/check-source.test.ts` when changing those checks.
 - `scripts/config/check.sh` reports an informational line count for tracked and unignored Rust under `apps/`, `tools/` and `vendor/`, including tests and vendored Rust. There is no Rust line cap. Neon's bloat-auditor reviews milestones for redundancy and over-engineering.
-- `/docs/` is in `.gitignore`, because the tracker is not committed yet and its files would otherwise widen every changed-only gate run.
 - `skills/fastgate/` is the agent skill for fastgate, beside the program so a changed flag and its skill text ship together.
 - `apps/fastgate/.cargo/config.toml` sets `FG_TEST_RUNTIME` to `apps/fastgate/target/fixture-runtime` for every Cargo process in the workspace, so every test build, a focused or hand-run one included, takes scratch from a fixture folder and never the account's. It is committed, not in `.env`, because it must hold for every Cargo process. The same file sets the Wild linker, and `apps/fastgate/rust-toolchain.toml` beside it pins Rust, so the app owns its whole toolchain. A value already in the environment wins. Only test builds read it: the process crate's own tests, or the `test-scratch` feature, which every crate that uses `fastgate-exec` turns on for its tests with a dev-dependency, as a test checks.
 

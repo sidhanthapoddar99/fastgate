@@ -44,6 +44,7 @@ changed_owner() {
     skills/fastgate/templates/*)
                              echo "fastgate|a skill template; the fastgate test loads every one"; return ;;
     skills/*)                echo "check|a skill's instructions; only the check rung reads them"; return ;;
+    docs/*)                  echo "check|the agent-ks tracker; only the check rung reads it"; return ;;
   esac
   target=$(gate_target_of "$1")
   [[ -z $target ]] || { echo "$target|"; return; }
