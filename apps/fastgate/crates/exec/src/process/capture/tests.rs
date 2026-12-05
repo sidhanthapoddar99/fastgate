@@ -33,6 +33,26 @@ fn a_requested_stop_accepts_verified_forced_retirement() {
 
 #[test]
 fn an_observed_capture_confirms_the_requested_stop() {
+    const FIXTURE: &str = "FG_TEST_OBSERVED_CAPTURE_STOP";
+    const TEST: &str = "process::capture::tests::an_observed_capture_confirms_the_requested_stop";
+    if std::env::var_os(FIXTURE).is_some() {
+        assert_observed_capture_stops();
+        return;
+    }
+
+    // The fallback takes an exclusive lease in the fixture process.
+    let mut worker = Command::new(std::env::current_exe().expect("current test executable"));
+    worker.args(["--exact", TEST]).env(FIXTURE, "1");
+    let output = leased_output(&mut worker).expect("run the capture fixture under a shared lease");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        output.status.success() && stdout.contains("1 passed;"),
+        "{stdout}\n{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+fn assert_observed_capture_stops() {
     let session = Session::in_lease_tree(|_| Ok(())).unwrap();
     let mut command = Command::new("sleep");
     command.arg("30");
