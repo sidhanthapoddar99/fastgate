@@ -23,8 +23,6 @@ target/
 # worktree slots and their named links (ctl worktree); never committed
 /.worktrees/
 
-# the agent-ks tracker: lives in this checkout, not committed yet
-
 # logs and OS
 *.log
 .DS_Store
