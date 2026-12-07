@@ -8,7 +8,7 @@ This brief is a contract: audits compare the repo against the tables below, not 
 
 - The work is tracked in `../fastgate-docs/`, a separate repo beside this one that is not published: an agent-knowledge-system project. The umbrella issue is `../fastgate-docs/data/issues/<date>-fast-gate/`: read its `issue.md`, then `plans/01_build-fast-gate/overview.md`. Load the `agent-ks:agent-ks-issues` and `agent-ks:agent-ks-cli` skills before you edit the tracker, and run `agent-ks --config-dir ../fastgate-docs/config check issues` after.
 - Edit the tracker only in `../fastgate-docs/`, never a copy, and commit there on its `main`, because every session reads it from that one checkout. It is its own repo, so a tracker edit never blocks a merge here, and nothing in it ships with fastgate.
-- The testbed is Studio's worktree slot 2, `~/projects/06_04_NeuraSutra/neurasutra-studio/.worktrees/slot-2`, branch `fast-gate-testbed`. It never merges into Studio `main`. Read Studio's `AGENTS.md` and `scripts/AGENTS.md` before you work there.
+- Test repos live in `../fg-test-repo/`: disposable copies of other projects, such as NeuraSutra Studio, for testing and benchmarking fastgate on code that is not its own. Read its `README.md` before you run anything there, because the Studio copy shares real Studio's Compose name and ports until its `.env` is isolated. Never push from a copy.
 
 ## Hard limits
 
