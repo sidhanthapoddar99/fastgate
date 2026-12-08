@@ -203,7 +203,10 @@ impl SliceClaim {
                 let removed = || {
                     let pin = Arc::clone(&pin);
                     match cgroup::within(deadline, move || cgroup::unlinked(&pin)) {
-                        Ok(gone) => gone,
+                        Ok(gone) => {
+                            read_error.replace(None);
+                            gone
+                        }
                         Err(error) => {
                             read_error.replace(Some(error.to_string()));
                             false

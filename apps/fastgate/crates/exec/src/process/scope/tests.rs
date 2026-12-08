@@ -699,6 +699,9 @@ fn the_second_unlink_proof_holds_on_real_slices() {
             .try_clone()
             .expect("pin"),
         path_pin(&owned.0.dir),
+        std::fs::File::open(&owned.0.dir)
+            .expect("O_RDONLY pin")
+            .into(),
     ];
     for pin in &pins {
         let live = observe_past_links(pin).expect("live facts");
@@ -748,4 +751,40 @@ fn the_cgroup2_root_is_never_proved_unlinked() {
     );
     assert!(!proves_unlinked(seen));
     assert!(!cgroup::unlinked(&root).expect("probe"));
+}
+
+#[test]
+fn a_child_is_proved_unlinked_after_its_parent_slice_goes_too() {
+    use crate::cgroup::unlink::{Events, InParent, observe_past_links, proves_unlinked};
+    use rustix::fs::{Mode, OFlags};
+    let root = tempfile::tempdir().expect("scratch root");
+    let run = LiveRunner::create(pending_runner(root.path(), &fixture_name(root.path())));
+    let target = run.0.target(0);
+    target
+        .prepare(Some(client::default_deadline()))
+        .expect("bind the target slice");
+    assert!(target.dir.is_dir(), "the child slice has a cgroup");
+    let pins: [OwnedFd; 2] = [
+        rustix::fs::open(
+            &target.dir,
+            OFlags::PATH | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+            Mode::empty(),
+        )
+        .expect("O_PATH pin"),
+        std::fs::File::open(&target.dir)
+            .expect("O_RDONLY pin")
+            .into(),
+    ];
+    run.0.stop().expect("retire the run and its child");
+    assert!(
+        !target.dir.exists() && !run.0.dir.exists(),
+        "both slices are gone"
+    );
+    for pin in &pins {
+        let seen = observe_past_links(pin).expect("facts");
+        let facts = (seen.cgroup2, seen.below_root, seen.events, seen.in_parent);
+        assert_eq!(facts, (true, true, Events::Gone, InParent::Absent));
+        assert!(proves_unlinked(seen));
+        assert!(cgroup::unlinked(pin).expect("probe"));
+    }
 }

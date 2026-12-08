@@ -76,6 +76,7 @@ enum Facts {
 }
 
 const CGROUP2_SUPER_MAGIC: i128 = 0x6367_7270;
+const PARENT: OFlags = OFlags::PATH.union(OFlags::DIRECTORY).union(OFlags::CLOEXEC);
 const DIRECTORY: OFlags = OFlags::RDONLY
     .union(OFlags::DIRECTORY)
     .union(OFlags::NOFOLLOW)
@@ -98,13 +99,6 @@ fn observe(group: &OwnedFd, facts: Facts) -> io::Result<Observed> {
     if !seen.cgroup2 {
         return Ok(seen);
     }
-    // `..` of a directory is its kernel parent, also after removal; it is never a path lookup.
-    let parent = openat(group, "..", DIRECTORY, Mode::empty())?;
-    let up = fstat(&parent)?;
-    seen.below_root = up.st_dev == stat.st_dev && up.st_ino != stat.st_ino;
-    if !seen.below_root && !all {
-        return Ok(seen);
-    }
     seen.events = match openat(
         group,
         "cgroup.events",
@@ -115,7 +109,17 @@ fn observe(group: &OwnedFd, facts: Facts) -> io::Result<Observed> {
         Err(Errno::NOENT | Errno::NODEV) => Events::Gone,
         Err(_) => Events::Unknown,
     };
-    if seen.events == Events::Gone || all {
+    // A live cgroup stops here, so its probe needs no permission above it.
+    if seen.events != Events::Gone && !all {
+        return Ok(seen);
+    }
+    // `..` of a directory is its kernel parent, also after removal; it is never a path lookup.
+    // `O_PATH` needs only search permission, which the root check is enough for.
+    let up = openat(group, "..", PARENT, Mode::empty())?;
+    let up_stat = fstat(&up)?;
+    seen.below_root = up_stat.st_dev == stat.st_dev && up_stat.st_ino != stat.st_ino;
+    if seen.below_root || all {
+        let parent = openat(&up, ".", DIRECTORY, Mode::empty())?;
         seen.in_parent = listed(&parent, &stat)?;
     }
     Ok(seen)
