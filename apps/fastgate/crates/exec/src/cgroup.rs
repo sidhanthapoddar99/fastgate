@@ -5,6 +5,7 @@ use rustix::fd::OwnedFd;
 use rustix::fs::{Mode, OFlags, fstat, openat};
 use rustix::io::Errno;
 use std::io::{self, Read};
+use std::path::Path;
 use std::time::Instant;
 
 pub mod unlink;
@@ -41,19 +42,28 @@ pub(crate) fn child(parent: &OwnedFd, name: &str) -> rustix::io::Result<OwnedFd>
     )
 }
 
-/// Whether this pinned directory is gone. Call from a bounded filesystem worker.
-pub fn unlinked(group: &OwnedFd) -> bool {
-    unlink::read_unlinked(group).unwrap_or(false)
+/// The directory a cgroup at `dir` was created in, which backs the second unlink proof. A path
+/// with no parent proves nothing, so it is an error.
+pub fn parent_of(dir: &Path) -> io::Result<&Path> {
+    dir.parent()
+        .ok_or_else(|| io::Error::other(format!("{} has no parent cgroup", dir.display())))
+}
+
+/// Whether this pinned directory, created in `parent`, is gone. Call from a bounded filesystem
+/// worker. An unreadable pin proves nothing.
+pub fn unlinked(group: &OwnedFd, parent: &Path) -> bool {
+    unlink::read_unlinked_in(group, parent).unwrap_or(false)
 }
 
 /// Read a retirement counter from a verified directory. `None` proves that exact cgroup was
 /// unlinked. An unreadable counter in a group that still exists cannot prove retirement.
 pub fn retirement_file(
     group: &OwnedFd,
+    parent: &Path,
     name: &str,
     cutoff: MonotonicDeadline,
 ) -> io::Result<Option<String>> {
-    retirement_read(group, cutoff, || {
+    retirement_read(group, parent, cutoff, || {
         let fd = openat(
             group,
             name,
@@ -70,10 +80,11 @@ pub fn retirement_file(
 
 pub(crate) fn retirement_read<T>(
     group: &OwnedFd,
+    parent: &Path,
     cutoff: MonotonicDeadline,
     read: impl FnOnce() -> io::Result<T>,
 ) -> io::Result<Option<T>> {
-    retirement_read_with(cutoff, read, || unlink::read_unlinked(group))
+    retirement_read_with(cutoff, read, || unlink::read_unlinked_in(group, parent))
 }
 
 fn retirement_read_with<T>(
@@ -131,7 +142,7 @@ mod tests {
                     Err::<String, _>(errno.into())
                 },
                 || {
-                    let removed = unlinked(&pin);
+                    let removed = unlinked(&pin, parent.path());
                     if std::mem::take(&mut first) {
                         assert!(group.is_dir() && !counter.exists() && !removed);
                         fs::remove_dir(&group).expect("finish unlink after the linked observation");

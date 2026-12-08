@@ -55,7 +55,7 @@ impl Slice {
         pin: &OwnedFd,
         baseline: Option<CapBaseline>,
     ) -> Result<SliceMemory, String> {
-        let cpu_usec = machine::usage_from_pin(pin).and_then(|usage| usage.cpu_usec);
+        let cpu_usec = machine::usage_from_pin(pin, &self.dir).and_then(|usage| usage.cpu_usec);
         let CapEvents {
             max,
             oom,
@@ -238,8 +238,9 @@ fn local_cap_events(
 ) -> Result<CapEvents, String> {
     const FILE: &str = "memory.events.local";
     let read_pin = pin.try_clone().map_err(|e| e.to_string())?;
+    let read_dir = dir.to_path_buf();
     let events = crate::bounded_io::with_deadline(move || {
-        crate::bounded_io::retirement_file(&read_pin, FILE)?
+        crate::bounded_io::retirement_file(&read_pin, &read_dir, FILE)?
             .ok_or_else(|| io::Error::other("the original cgroup was removed"))
     })
     .map_err(|e| {
@@ -424,9 +425,9 @@ fn await_scope_invocation(
     end: Instant,
     cancelled: impl Fn() -> Result<bool, String>,
 ) -> Result<Option<String>, String> {
-    let pin = Arc::clone(fd);
+    let (pin, scope_dir) = (Arc::clone(fd), dir.to_path_buf());
     let policy = crate::bounded_io::with_deadline(move || {
-        crate::bounded_io::retirement_file(&pin, "memory.oom.group")
+        crate::bounded_io::retirement_file(&pin, &scope_dir, "memory.oom.group")
     })
     .map_err(|e| format!("could not read OOMPolicy for {unit}: {e}"))?;
     if !policy.is_some_and(|policy| policy.trim() == "1") {

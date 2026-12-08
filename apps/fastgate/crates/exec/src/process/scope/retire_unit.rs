@@ -176,10 +176,19 @@ fn command(
     command
 }
 
-pub(super) fn stop_object(object: &str, group: &OwnedFd, deadline: Instant) -> Result<(), String> {
+/// `parent` is the directory the runner cgroup was created in.
+pub(super) fn stop_object(
+    object: &str,
+    group: &OwnedFd,
+    parent: &std::path::Path,
+    deadline: Instant,
+) -> Result<(), String> {
     let group = group.try_clone().map_err(|e| e.to_string())?;
-    let gone = crate::cgroup::within(deadline, move || Ok(crate::cgroup::unlinked(&group)))
-        .map_err(|e| format!("could not check the runner cgroup: {e}"))?;
+    let parent = parent.to_path_buf();
+    let gone = crate::cgroup::within(deadline, move || {
+        Ok(crate::cgroup::unlinked(&group, &parent))
+    })
+    .map_err(|e| format!("could not check the runner cgroup: {e}"))?;
     if gone {
         return Ok(());
     }

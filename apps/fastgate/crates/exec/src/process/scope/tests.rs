@@ -316,7 +316,8 @@ fn a_removed_owned_cgroup_retires_even_when_its_open_counter_returns_enodev() {
     let owned = LiveRunner::create(pending_runner(root.path(), &fixture_name(root.path())));
     let pin = owned.0.pin.as_ref().expect("verified group");
     let unavailable = || Err::<String, io::Error>(rustix::io::Errno::NODEV.into());
-    let error = cgroup::retirement_read(pin, counter_cutoff(), unavailable)
+    let parent = cgroup::parent_of(&owned.0.dir).expect("parent slice");
+    let error = cgroup::retirement_read(pin, parent, counter_cutoff(), unavailable)
         .expect_err("linked group is unknown");
     assert_eq!(
         error.raw_os_error(),
@@ -324,10 +325,10 @@ fn a_removed_owned_cgroup_retires_even_when_its_open_counter_returns_enodev() {
     );
     let mut count = std::fs::File::open(owned.0.dir.join("pids.current")).expect("live metric");
     owned.0.stop().expect("retire the verified group");
-    assert!(cgroup::unlinked(pin));
+    assert!(cgroup::unlinked(pin, parent));
     let mut number = String::new();
     {
-        let result = cgroup::retirement_read(pin, counter_cutoff(), || {
+        let result = cgroup::retirement_read(pin, parent, counter_cutoff(), || {
             let error = count
                 .read_to_string(&mut number)
                 .expect_err("retired counter");
@@ -356,8 +357,9 @@ fn a_failed_invocation_kill_still_collects_the_empty_invocation() {
         .manager_fields(deadline)
         .expect("manager fields");
     let id = client::property(&fields, "InvocationID").expect("bound invocation");
-    let events =
-        cgroup::retirement_file(pin, "cgroup.events", counter_cutoff()).expect("live cgroup");
+    let parent = cgroup::parent_of(&fixture.0.dir).expect("parent slice");
+    let events = cgroup::retirement_file(pin, parent, "cgroup.events", counter_cutoff())
+        .expect("live cgroup");
     assert!(events.is_some_and(|events| events.lines().any(|line| line == "populated 0")));
     let object = retire_unit::object(id, deadline).expect("invocation-addressed unit");
     assert_eq!(
@@ -375,7 +377,7 @@ fn a_failed_invocation_kill_still_collects_the_empty_invocation() {
                 retire_unit::retire_invocation("f123456789abcdef0123456789abcdef", deadline)
                     .is_err()
             );
-            assert!(!cgroup::unlinked(pin));
+            assert!(!cgroup::unlinked(pin, parent));
             assert_eq!(address, object);
             retire_unit::KillAttempt::Failed("fixture rejected the old activation".into())
         },
@@ -386,7 +388,9 @@ fn a_failed_invocation_kill_still_collects_the_empty_invocation() {
         submitted.kill_error.expect("recorded Kill failure").stage,
         RetirementStage::Kill
     );
-    assert!(wait(Duration::from_secs(5), || cgroup::unlinked(pin)));
+    assert!(wait(Duration::from_secs(5), || cgroup::unlinked(
+        pin, parent
+    )));
 }
 
 #[test]
@@ -531,10 +535,11 @@ fn replace_at_dispatch(
     original: &RunSlice,
     object: &str,
     group: &OwnedFd,
+    parent: &Path,
     replacement: &mut Option<RunningFixture>,
 ) -> Result<(), String> {
     *replacement = Some(RunningFixture::start(replace_runner(original)));
-    stop_object(object, group, client::default_deadline())
+    stop_object(object, group, parent, client::default_deadline())
 }
 
 #[test]
@@ -589,8 +594,8 @@ fn normal_runner_shutdown_leaves_a_replacement_at_the_same_name_intact() {
     let mut replacement = None;
     owned
         .0
-        .stop_with(client::default_deadline(), |object, group| {
-            replace_at_dispatch(&owned.0, object, group, &mut replacement)
+        .stop_with(client::default_deadline(), |object, group, parent| {
+            replace_at_dispatch(&owned.0, object, group, parent, &mut replacement)
         })
         .expect("the original cgroup retired");
     replacement
@@ -607,9 +612,14 @@ fn recovering_a_pending_runner_leaves_a_replacement_at_the_same_name_intact() {
     let record = std::fs::read_to_string(root.path().join(&id).join("scope")).expect("claim");
     let (_, claim) = record.split_once('\n').expect("boot-stamped claim");
     let mut replacement = None;
-    recover_with(&id, claim, client::default_deadline(), |object, group| {
-        replace_at_dispatch(&owned.0, object, group, &mut replacement)
-    })
+    recover_with(
+        &id,
+        claim,
+        client::default_deadline(),
+        |object, group, parent| {
+            replace_at_dispatch(&owned.0, object, group, parent, &mut replacement)
+        },
+    )
     .expect("the original cgroup retired");
     replacement
         .expect("replaced after observing ownership")

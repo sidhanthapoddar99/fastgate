@@ -38,7 +38,7 @@ fn deadline() -> Instant {
     Instant::now() + Duration::from_secs(2)
 }
 
-fn never_stopped(_: &str, _: &OwnedFd) -> Result<(), String> {
+fn never_stopped(_: &str, _: &OwnedFd, _: &std::path::Path) -> Result<(), String> {
     panic!("recovery tried to stop a slice it must only read")
 }
 

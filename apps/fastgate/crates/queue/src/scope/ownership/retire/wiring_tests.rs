@@ -73,6 +73,7 @@ fn child() {
     let pin = File::open("owned").expect("pin original cgroup").into();
     let error = pinned_unless(
         pin,
+        std::path::Path::new("."),
         INVOCATION,
         Instant::now() + Duration::from_secs(8),
         wait,

@@ -267,12 +267,17 @@ pub(crate) fn missing(path: &Path) -> io::Result<bool> {
     })
 }
 
-/// Read a counter while the worker is inside the queue's existing filesystem cutoff.
+/// Read a counter while the worker is inside the queue's existing filesystem cutoff. `dir` is the
+/// pinned cgroup's path; its parent backs the proof that a missing counter means the cgroup is
+/// gone.
 pub(crate) fn retirement_file(
     group: &rustix::fd::OwnedFd,
+    dir: &Path,
     name: &str,
 ) -> io::Result<Option<String>> {
-    fastgate_exec::cgroup::retirement_file(group, name, call_cutoff().ok_or_else(read_timeout)?)
+    let parent = fastgate_exec::cgroup::parent_of(dir)?;
+    let cutoff = call_cutoff().ok_or_else(read_timeout)?;
+    fastgate_exec::cgroup::retirement_file(group, parent, name, cutoff)
 }
 
 pub(crate) fn text_now(path: &Path) -> io::Result<String> {

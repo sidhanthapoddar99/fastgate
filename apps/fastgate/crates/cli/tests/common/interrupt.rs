@@ -177,7 +177,8 @@ fn await_empty_linked_slice(dir: &Path) {
     let deadline = Instant::now() + Duration::from_secs(60);
     let cutoff = MonotonicDeadline::from_instant(deadline).expect("counter cutoff");
     loop {
-        let events = retirement_file(&pin, "cgroup.events", cutoff)
+        let parent = dir.parent().expect("slice parent");
+        let events = retirement_file(&pin, parent, "cgroup.events", cutoff)
             .expect("read refused slice population")
             .expect("refused slice remains linked");
         if events.lines().any(|line| line == "populated 0") {

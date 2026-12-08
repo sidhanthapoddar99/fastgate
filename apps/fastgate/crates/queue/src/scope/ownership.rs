@@ -117,9 +117,11 @@ impl SliceOwnership {
 
     /// Dispose of the invocation using the same descriptor that this record pinned for settle.
     /// After a failed manager call, `stopped` ends the wait for collection.
+    /// `dir` is the slice's cgroup directory, whose parent backs the second unlink proof.
     pub(crate) fn stop_pinned(
         &self,
         group: OwnedFd,
+        dir: &Path,
         stopped: &dyn Fn() -> bool,
     ) -> Result<(), RetirementError> {
         let Self::Owned { invocation, .. } = self else {
@@ -128,8 +130,18 @@ impl SliceOwnership {
                 "the slice has no verified invocation",
             ));
         };
-        retire::pinned_unless(group, invocation, client::deadline(), true, stopped)
+        let parent = parent_of(dir)?;
+        retire::pinned_unless(group, parent, invocation, client::deadline(), true, stopped)
     }
+}
+
+fn parent_of(dir: &Path) -> Result<&Path, RetirementError> {
+    dir.parent().ok_or_else(|| {
+        RetirementError::new(
+            RetirementStage::Pin,
+            format!("{} has no parent cgroup", dir.display()),
+        )
+    })
 }
 
 pub(crate) fn description(ack: &str) -> String {
@@ -351,9 +363,9 @@ impl Slice {
         owned: &SliceOwnership,
         after_pin: impl FnOnce(),
     ) -> Result<(), RetirementError> {
-        self.stop_with(owned, true, |group, invocation, deadline, wait| {
+        self.stop_with(owned, true, |group, parent, invocation, deadline, wait| {
             after_pin();
-            retire::pinned(group, invocation, deadline, wait)
+            retire::pinned(group, parent, invocation, deadline, wait)
         })
     }
 
@@ -361,7 +373,7 @@ impl Slice {
         &self,
         owned: &SliceOwnership,
         now: bool,
-        retire: impl FnOnce(OwnedFd, &str, Instant, bool) -> Result<(), RetirementError>,
+        retire: impl FnOnce(OwnedFd, &Path, &str, Instant, bool) -> Result<(), RetirementError>,
     ) -> Result<(), RetirementError> {
         if matches!(owned, SliceOwnership::Claimed { .. }) {
             return Ok(());
@@ -387,7 +399,7 @@ impl Slice {
         output: &str,
         deadline: Instant,
         now: bool,
-        retire: impl FnOnce(OwnedFd, &str, Instant, bool) -> Result<(), RetirementError>,
+        retire: impl FnOnce(OwnedFd, &Path, &str, Instant, bool) -> Result<(), RetirementError>,
     ) -> Result<(), RetirementError> {
         let unsettled = matches!(owned, SliceOwnership::Submitting { .. });
         if inactive_without_job(output) {
@@ -420,7 +432,13 @@ impl Slice {
             ));
         };
         // A lost create reply needs positive evidence of retirement before dropping the claim.
-        retire(group, &invocation, deadline, !now || unsettled)
+        retire(
+            group,
+            parent_of(&self.dir)?,
+            &invocation,
+            deadline,
+            !now || unsettled,
+        )
     }
 
     fn cgroup_missing(&self) -> Result<bool, RetirementError> {

@@ -185,8 +185,11 @@ impl SliceClaim {
         &self,
         dir: &Path,
         deadline: Instant,
-        stop: impl FnOnce(&str, &OwnedFd) -> Result<(), String>,
+        stop: impl FnOnce(&str, &OwnedFd, &Path) -> Result<(), String>,
     ) -> Result<(), Fault> {
+        let parent = crate::cgroup::parent_of(dir)
+            .map_err(|e| Fault::new(Kind::Unchecked, e.to_string()))?
+            .to_path_buf();
         match self.observe_kept(dir, deadline)? {
             Observed::Absent if matches!(self.phase, Phase::Bound(_)) => Ok(()),
             Observed::Absent => {
@@ -199,15 +202,15 @@ impl SliceClaim {
             Observed::Bound(pin, identity) => {
                 let pin = Arc::new(pin);
                 let removed = || {
-                    let pin = Arc::clone(&pin);
-                    cgroup::within(deadline, move || Ok(cgroup::unlinked(&pin)))
+                    let (pin, parent) = (Arc::clone(&pin), parent.clone());
+                    cgroup::within(deadline, move || Ok(cgroup::unlinked(&pin, &parent)))
                         .is_ok_and(|gone| gone)
                 };
                 if removed() {
                     return Ok(());
                 }
                 invocation_path::for_invocation(&identity.invocation)
-                    .and_then(|object| stop(&object, &pin))
+                    .and_then(|object| stop(&object, &pin, &parent))
                     .map_err(|why| Fault::new(Kind::Running, why))?;
                 if wait_until(deadline, Duration::from_millis(20), removed) {
                     Ok(())

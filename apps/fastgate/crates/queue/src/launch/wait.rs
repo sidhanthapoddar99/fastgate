@@ -12,7 +12,7 @@ use crate::store::{Presence, io};
 use fastgate_diag::{Diagnostic, codes::queue as code};
 use fastgate_exec::process::scope::{RetirementError, RetirementStage};
 use rustix::fd::OwnedFd;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 mod cutoff;
@@ -87,13 +87,15 @@ impl ReceiptOwner {
 pub(super) struct SampledSlice {
     owner: SliceOwnership,
     pin: OwnedFd,
+    /// The pinned cgroup's path, whose parent backs the unlink proof.
+    dir: PathBuf,
     peak: Option<u64>,
     recorder: recorder::Activity,
 }
 
 impl SampledSlice {
     fn sample(&mut self) {
-        if let Some(used) = machine::usage_from_pin(&self.pin) {
+        if let Some(used) = machine::usage_from_pin(&self.pin, &self.dir) {
             self.peak = self.peak.max(Some(used.memory));
         }
     }
@@ -584,6 +586,7 @@ impl Started {
             *sampled = Some(SampledSlice {
                 owner,
                 pin,
+                dir: slice.dir(),
                 peak: None,
                 recorder: recorder::Activity::default(),
             });
@@ -660,12 +663,14 @@ impl Started {
         // The caller's interrupt or a cancel mark ends the wait after a failed manager call. An
         // unreadable mark keeps the wait going until its deadline.
         let stopped = || asked() || self.store.cancelled(&self.registration).unwrap_or(false);
-        owner.stop_pinned(pin, &stopped).map_err(|mut error| {
-            if let Some(observation_error) = observation_error {
-                error.detail = format!("{}. Earlier {observation_error}", error.detail);
-            }
-            self.unproved_retirement(error)
-        })?;
+        owner
+            .stop_pinned(pin, &dir, &stopped)
+            .map_err(|mut error| {
+                if let Some(observation_error) = observation_error {
+                    error.detail = format!("{}. Earlier {observation_error}", error.detail);
+                }
+                self.unproved_retirement(error)
+            })?;
         let (oom, failed_scope) = oom.map_err(|why| self.unknown(&why))?;
         Ok(Some(RetiredSlice {
             owner,
@@ -710,6 +715,7 @@ impl Started {
         Ok(SampledSlice {
             owner,
             pin,
+            dir: slice.dir(),
             peak: None,
             recorder: recorder::Activity::default(),
         })
@@ -985,7 +991,9 @@ mod tests {
         drop(admission);
 
         owner
-            .stop_pinned(pin.try_clone().expect("second pin"), &|| false)
+            .stop_pinned(pin.try_clone().expect("second pin"), &slice.dir(), &|| {
+                false
+            })
             .expect("systemd collects the slice");
         assert!(
             !slice.dir().exists(),
@@ -1002,6 +1010,7 @@ mod tests {
                 Some(SampledSlice {
                     owner,
                     pin,
+                    dir: slice.dir(),
                     peak: Some(4096),
                     recorder: recorder::Activity::default(),
                 }),
@@ -1039,6 +1048,7 @@ mod tests {
         let original = SampledSlice {
             owner,
             pin,
+            dir: dir.clone(),
             peak: Some(4096),
             recorder: recorder::Activity::default(),
         };

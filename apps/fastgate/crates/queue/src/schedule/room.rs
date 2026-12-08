@@ -367,13 +367,16 @@ impl Room {
 /// an idle one never hides outside load: its grant is held in the ledger anyway. It is a rate over
 /// seconds, never the one-minute load average, which lags and would let a reserve be
 /// overcommitted for a minute.
+/// Whole threads busy outside fastgate, rounded to the nearest: an idle host's background
+/// fraction (0.3 of a thread) must not hold back a run that asks for every thread, and a
+/// fraction past one half is charged, so the error stays under half a thread either way.
 fn others_threads(machine: &Machine, leases: &[Live]) -> i64 {
     let ours: f64 = leases
         .iter()
         .filter(|l| super::machine_charge(&l.lease.ticket, leases))
         .filter_map(|l| l.cpu_threads)
         .sum();
-    (machine.busy_threads - ours).max(0.0).ceil() as i64
+    (machine.busy_threads - ours).max(0.0).round() as i64
 }
 
 fn as_i64(n: u64) -> i64 {
