@@ -25,9 +25,11 @@ impl Slice {
     /// The slice's cgroup folder, once a child has made it.
     pub fn locate(&self) -> Option<&Path> {
         let deadline = Instant::now() + PROBE_LIMIT;
-        let parent = cgroup::parent_of(&self.dir).ok()?.to_path_buf();
-        self.with_group(deadline, move |group| {
-            Ok(group.is_some_and(|pin| !cgroup::unlinked(&pin, &parent)))
+        self.with_group(deadline, |group| {
+            Ok(match group {
+                Some(pin) => !cgroup::unlinked(&pin)?,
+                None => false,
+            })
         })
         .is_ok_and(|found| found)
         .then_some(self.dir.as_path())
@@ -103,12 +105,12 @@ impl Slice {
     }
 
     fn retire_target(&self, target: &RunSlice, deadline: Instant) -> Result<(), String> {
-        let parent = cgroup::parent_of(&self.dir)
-            .map_err(|e| e.to_string())?
-            .to_path_buf();
         let gone = self
-            .with_group(deadline, move |pin| {
-                Ok(pin.is_some_and(|pin| cgroup::unlinked(&pin, &parent)))
+            .with_group(deadline, |pin| {
+                Ok(match pin {
+                    Some(pin) => cgroup::unlinked(&pin)?,
+                    None => false,
+                })
             })
             .map_err(|e| e.to_string())?;
         if gone {
@@ -151,13 +153,12 @@ impl Slice {
     ) -> io::Result<Option<T>> {
         let cutoff = MonotonicDeadline::from_instant(deadline)
             .ok_or_else(|| io::Error::other("the counter deadline is too large"))?;
-        let parent = cgroup::parent_of(&self.dir)?.to_path_buf();
         self.with_group(deadline, move |group| {
             let Some(group) = group else { return Ok(None) };
-            if cgroup::unlinked(&group, &parent) {
+            if cgroup::unlinked(&group)? {
                 return Ok(None);
             }
-            cgroup::retirement_file(&group, &parent, key, cutoff)?
+            cgroup::retirement_file(&group, key, cutoff)?
                 .map(|text| parse(&text).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e)))
                 .transpose()
         })
@@ -179,17 +180,15 @@ impl Slice {
             .map(Arc::clone)
             .ok_or_else(|| io::Error::other("the run has no verified cgroup ownership"))?;
         let name = self.name.clone();
-        // The parent slice's own parent backs the proof that the parent slice is gone.
-        let above = cgroup::parent_of(cgroup::parent_of(&self.dir)?)?.to_path_buf();
-        cgroup::within(deadline, move || work(child(&parent, &above, &name)?))
+        cgroup::within(deadline, move || work(child(&parent, &name)?))
     }
 }
 
-fn child(parent: &OwnedFd, above: &Path, name: &str) -> io::Result<Option<OwnedFd>> {
+fn child(parent: &OwnedFd, name: &str) -> io::Result<Option<OwnedFd>> {
     match cgroup::child(parent, name) {
         Ok(group) => Ok(Some(group)),
         Err(Errno::NOENT) => Ok(None),
-        Err(Errno::NODEV) if cgroup::unlinked(parent, above) => Ok(None),
+        Err(Errno::NODEV) if cgroup::unlinked(parent)? => Ok(None),
         Err(e) => Err(e.into()),
     }
 }

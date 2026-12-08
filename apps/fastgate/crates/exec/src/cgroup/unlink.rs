@@ -2,12 +2,9 @@
 
 use crate::deadline::MonotonicDeadline;
 use rustix::fd::OwnedFd;
-use rustix::fs::{
-    AtFlags, Dir, FileType, Mode, OFlags, Stat, fstat, fstatfs, open, openat, statat,
-};
+use rustix::fs::{AtFlags, Dir, FileType, Mode, OFlags, Stat, fstat, fstatfs, openat, statat};
 use rustix::io::Errno;
 use std::io;
-use std::path::Path;
 use std::time::Duration;
 
 const UNLINK_GRACE: Duration = Duration::from_millis(200);
@@ -16,10 +13,17 @@ const MIN_PROBE_WINDOW: Duration = Duration::from_millis(1);
 
 /// Whether the pinned cgroup directory is gone. A zero link count proves it. Kernels whose kernfs
 /// can report a removed directory with a nonzero link count (fixed upstream by 507d8ce13f5b) get
-/// a second proof. `parent` is the directory the cgroup was created in. Cgroup v2 cannot rename
-/// a directory, so a cgroup that is still linked is listed in that parent.
-pub fn read_unlinked_in(group: &OwnedFd, parent: &Path) -> io::Result<bool> {
-    observe(group, parent).map(proves_unlinked)
+/// a second proof, which reads the parent through the pin's own `..`: a removed directory keeps
+/// its original parent there, so no pathname is resolved and no other directory can stand in.
+pub fn proved_unlinked(group: &OwnedFd) -> io::Result<bool> {
+    observe(group, Facts::UntilDecided).map(proves_unlinked)
+}
+
+/// Every fact, with the zero-link shortcut skipped, so a test on a fixed kernel can drive the
+/// second proof against a real cgroup.
+#[cfg(test)]
+pub(crate) fn observe_past_links(group: &OwnedFd) -> io::Result<Observed> {
+    observe(group, Facts::All)
 }
 
 /// What a probe saw of a pinned cgroup directory.
@@ -28,6 +32,10 @@ pub struct Observed {
     /// `st_nlink` read zero.
     pub zero_links: bool,
     pub cgroup2: bool,
+    /// The pin's `..` is another directory on the same cgroup v2 filesystem. The root, and the
+    /// root of any mount of the hierarchy, has no `cgroup.events`, so it must never reach the
+    /// second proof.
+    pub below_root: bool,
     pub events: Events,
     pub in_parent: InParent,
 }
@@ -42,29 +50,44 @@ pub enum Events {
     Unknown,
 }
 
-/// Whether the parent lists an entry with the pin's device and inode.
+/// Whether the pin's parent lists an entry with the pin's device and inode.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum InParent {
     Present,
     Absent,
-    /// Not read, or the parent is on another device.
+    /// Not read.
     Unknown,
 }
 
-/// The decision, over facts only. A zero link count proves removal. Otherwise all three
-/// cgroup v2 facts must agree; anything less leaves the cgroup unproved.
+/// The decision, over facts only. A zero link count proves removal. Otherwise all four cgroup v2
+/// facts must agree; anything less leaves the cgroup unproved.
 pub fn proves_unlinked(seen: Observed) -> bool {
     seen.zero_links
-        || (seen.cgroup2 && seen.events == Events::Gone && seen.in_parent == InParent::Absent)
+        || (seen.cgroup2
+            && seen.below_root
+            && seen.events == Events::Gone
+            && seen.in_parent == InParent::Absent)
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Facts {
+    UntilDecided,
+    All,
 }
 
 const CGROUP2_SUPER_MAGIC: i128 = 0x6367_7270;
+const DIRECTORY: OFlags = OFlags::RDONLY
+    .union(OFlags::DIRECTORY)
+    .union(OFlags::NOFOLLOW)
+    .union(OFlags::CLOEXEC);
 
-fn observe(group: &OwnedFd, parent: &Path) -> io::Result<Observed> {
+fn observe(group: &OwnedFd, facts: Facts) -> io::Result<Observed> {
+    let all = facts == Facts::All;
     let stat = fstat(group)?;
     let mut seen = Observed {
-        zero_links: stat.st_nlink == 0,
+        zero_links: !all && stat.st_nlink == 0,
         cgroup2: false,
+        below_root: false,
         events: Events::Unknown,
         in_parent: InParent::Unknown,
     };
@@ -73,6 +96,13 @@ fn observe(group: &OwnedFd, parent: &Path) -> io::Result<Observed> {
     }
     seen.cgroup2 = i128::from(fstatfs(group)?.f_type) == CGROUP2_SUPER_MAGIC;
     if !seen.cgroup2 {
+        return Ok(seen);
+    }
+    // `..` of a directory is its kernel parent, also after removal; it is never a path lookup.
+    let parent = openat(group, "..", DIRECTORY, Mode::empty())?;
+    let up = fstat(&parent)?;
+    seen.below_root = up.st_dev == stat.st_dev && up.st_ino != stat.st_ino;
+    if !seen.below_root && !all {
         return Ok(seen);
     }
     seen.events = match openat(
@@ -85,28 +115,15 @@ fn observe(group: &OwnedFd, parent: &Path) -> io::Result<Observed> {
         Err(Errno::NOENT | Errno::NODEV) => Events::Gone,
         Err(_) => Events::Unknown,
     };
-    if seen.events == Events::Gone {
-        seen.in_parent = listed(parent, &stat)?;
+    if seen.events == Events::Gone || all {
+        seen.in_parent = listed(&parent, &stat)?;
     }
     Ok(seen)
 }
 
-/// Scan `parent` for a directory entry with the pin's identity. A missing parent lists
-/// nothing: cgroup v2 removes only empty directories, so its children went first.
-fn listed(parent: &Path, pin: &Stat) -> io::Result<InParent> {
-    let dir = match open(
-        parent,
-        OFlags::DIRECTORY | OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
-        Mode::empty(),
-    ) {
-        Ok(dir) => dir,
-        Err(Errno::NOENT) => return Ok(InParent::Absent),
-        Err(error) => return Err(error.into()),
-    };
-    if fstat(&dir)?.st_dev != pin.st_dev {
-        return Ok(InParent::Unknown);
-    }
-    for entry in Dir::read_from(&dir)? {
+/// Scan the pinned parent for a directory entry with the pin's identity.
+fn listed(parent: &OwnedFd, pin: &Stat) -> io::Result<InParent> {
+    for entry in Dir::read_from(parent)? {
         let entry = entry?;
         let name = entry.file_name();
         let skip = name == c"."
@@ -115,7 +132,7 @@ fn listed(parent: &Path, pin: &Stat) -> io::Result<InParent> {
         if skip {
             continue;
         }
-        match statat(&dir, name, AtFlags::SYMLINK_NOFOLLOW) {
+        match statat(parent, name, AtFlags::SYMLINK_NOFOLLOW) {
             Ok(st) if (st.st_dev, st.st_ino) == (pin.st_dev, pin.st_ino) => {
                 return Ok(InParent::Present);
             }
@@ -183,10 +200,11 @@ mod tests {
     use super::*;
     use std::fs::{self, File};
 
-    fn seen(links: u64, cgroup2: bool, events: Events, in_parent: InParent) -> Observed {
+    fn seen(links: u64, below_root: bool, events: Events, in_parent: InParent) -> Observed {
         Observed {
             zero_links: links == 0,
-            cgroup2,
+            cgroup2: true,
+            below_root,
             events,
             in_parent,
         }
@@ -223,7 +241,7 @@ mod tests {
     }
 
     #[test]
-    fn present_events_leave_a_stale_link_count_unproved() {
+    fn present_or_unread_events_leave_a_stale_link_count_unproved() {
         assert!(!proves_unlinked(seen(
             2,
             true,
@@ -255,7 +273,7 @@ mod tests {
     }
 
     #[test]
-    fn another_filesystem_is_never_proved_by_the_fallback() {
+    fn the_root_is_never_proved_by_the_fallback() {
         assert!(!proves_unlinked(seen(
             2,
             false,
@@ -264,8 +282,11 @@ mod tests {
         )));
     }
 
-    fn pin(path: &Path) -> OwnedFd {
-        File::open(path).expect("pin the original directory").into()
+    #[test]
+    fn another_filesystem_is_never_proved_by_the_fallback() {
+        let mut other = seen(2, true, Events::Gone, InParent::Absent);
+        other.cgroup2 = false;
+        assert!(!proves_unlinked(other));
     }
 
     #[test]
@@ -273,42 +294,30 @@ mod tests {
         let root = tempfile::tempdir().expect("parent");
         let path = root.path().join("owned");
         fs::create_dir(&path).expect("original");
-        let original = pin(&path);
-        let first = fstat(&original).expect("stat");
-        assert_eq!(
-            listed(root.path(), &first).expect("scan"),
-            InParent::Present
-        );
+        let parent: OwnedFd = File::open(root.path()).expect("parent").into();
+        let first = fstat(File::open(&path).expect("pin")).expect("stat");
+        assert_eq!(listed(&parent, &first).expect("scan"), InParent::Present);
         fs::remove_dir(&path).expect("remove the original");
         fs::create_dir(&path).expect("a new directory takes the name");
-        let reused = fstat(pin(&path)).expect("stat");
+        let reused = fstat(File::open(&path).expect("pin")).expect("stat");
         assert_ne!(
             reused.st_ino, first.st_ino,
             "the new directory is a different inode"
         );
-        assert_eq!(listed(root.path(), &first).expect("scan"), InParent::Absent);
-        assert_eq!(
-            listed(root.path(), &reused).expect("scan"),
-            InParent::Present
-        );
+        assert_eq!(listed(&parent, &first).expect("scan"), InParent::Absent);
+        assert_eq!(listed(&parent, &reused).expect("scan"), InParent::Present);
     }
 
     #[test]
-    fn a_missing_parent_lists_nothing() {
-        let root = tempfile::tempdir().expect("root");
-        let gone = root.path().join("gone");
-        let any = fstat(pin(root.path())).expect("stat");
-        assert_eq!(listed(&gone, &any).expect("scan"), InParent::Absent);
-    }
-
-    #[test]
-    fn a_linked_directory_off_cgroup2_is_not_proved() {
+    fn a_linked_directory_off_cgroup2_is_not_proved_until_its_links_drop() {
         let root = tempfile::tempdir().expect("parent");
         let path = root.path().join("owned");
         fs::create_dir(&path).expect("original");
-        let group = pin(&path);
-        assert!(!read_unlinked_in(&group, root.path()).expect("probe"));
+        let group: OwnedFd = File::open(&path).expect("pin").into();
+        assert!(!proved_unlinked(&group).expect("probe"));
+        let all = observe_past_links(&group).expect("facts");
+        assert!(!all.cgroup2 && !proves_unlinked(all));
         fs::remove_dir(&path).expect("remove");
-        assert!(read_unlinked_in(&group, root.path()).expect("probe"));
+        assert!(proved_unlinked(&group).expect("probe"));
     }
 }

@@ -29,7 +29,7 @@ fn an_absent_unit_cannot_settle_an_unproved_submission() {
             "LoadState=not-found\nJob=\n",
             client::deadline(),
             true,
-            |_, _, _, _, _| panic!("no verified invocation to signal"),
+            |_, _, _, _| panic!("no verified invocation to signal"),
         )
         .expect_err("the absent unit does not prove the create never took effect");
     assert_eq!(error.stage, RetirementStage::Submission);
@@ -55,7 +55,7 @@ fn stale_slice_metadata_does_not_keep_an_unlinked_owned_cgroup() {
         stat.st_ino
     );
     let stop = |owner: &SliceOwnership, fields: &str| {
-        slice.stop_from(owner, fields, client::deadline(), true, |_, _, _, _, _| {
+        slice.stop_from(owner, fields, client::deadline(), true, |_, _, _, _| {
             panic!("an unlinked cgroup needs no manager call")
         })
     };
@@ -82,7 +82,7 @@ fn stale_slice_metadata_does_not_keep_a_confirmed_create_charged() {
          ControlGroup=\nControlGroupId=317\nInvocationID=0123456789abcdef0123456789abcdef\n"
     );
     let stop = |owner: &SliceOwnership, fields: &str| {
-        slice.stop_from(owner, fields, client::deadline(), true, |_, _, _, _, _| {
+        slice.stop_from(owner, fields, client::deadline(), true, |_, _, _, _| {
             panic!("no manager request is needed or authorized")
         })
     };
@@ -177,12 +177,12 @@ fn a_replacement_after_the_stop_pin_keeps_its_payload() {
         .expect("first unit");
     let old = bind_live(&slice, &old);
     slice
-        .stop_with(&old, false, |pin, parent, invocation, deadline, wait| {
+        .stop_with(&old, false, |pin, invocation, deadline, wait| {
             // Simulate an independent stop and name reuse after production has pinned the old tree.
             let (active, mut payload) = replace_for_stop_test(&slice);
             let old_invocation_absent =
                 fastgate_exec::process::scope::retire_invocation(invocation, deadline).is_err();
-            let retired = retire::pinned(pin, parent, invocation, deadline, wait);
+            let retired = retire::pinned(pin, invocation, deadline, wait);
             let alive = payload.try_wait().expect("payload status").is_none();
             let stopped = slice.stop_owned(&active, false);
             if stopped.is_err() {
@@ -219,7 +219,7 @@ fn a_restart_on_the_same_inode_refuses_stale_stop_and_memory_orphan_recovery() {
     record.slice_dir = Some(slice.dir());
     record.slice_ownership = old.clone();
     let keeper = CgroupKeeper::new(&slice.dir);
-    let retired = slice.stop_with(&old, true, |pin, parent, invocation, deadline, wait| {
+    let retired = slice.stop_with(&old, true, |pin, invocation, deadline, wait| {
         let mut replacement = None;
         let pending = store.orphan_retirement_pending(&victim, &record, || {
             // Both stop paths have verified and pinned the original activation.
@@ -244,7 +244,7 @@ fn a_restart_on_the_same_inode_refuses_stale_stop_and_memory_orphan_recovery() {
         });
         let (new, mut payload) = replacement.expect("orphan recovery pinned the original");
         let sampled = slice.final_memory(&old, &pin, None);
-        let retired = retire::pinned(pin, parent, invocation, deadline, wait);
+        let retired = retire::pinned(pin, invocation, deadline, wait);
         let alive = payload.try_wait().expect("payload status").is_none();
         drop(keeper);
         let stopped = slice.stop_owned(&new, false);

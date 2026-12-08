@@ -185,11 +185,8 @@ impl SliceClaim {
         &self,
         dir: &Path,
         deadline: Instant,
-        stop: impl FnOnce(&str, &OwnedFd, &Path) -> Result<(), String>,
+        stop: impl FnOnce(&str, &OwnedFd) -> Result<(), String>,
     ) -> Result<(), Fault> {
-        let parent = crate::cgroup::parent_of(dir)
-            .map_err(|e| Fault::new(Kind::Unchecked, e.to_string()))?
-            .to_path_buf();
         match self.observe_kept(dir, deadline)? {
             Observed::Absent if matches!(self.phase, Phase::Bound(_)) => Ok(()),
             Observed::Absent => {
@@ -201,21 +198,31 @@ impl SliceClaim {
             }
             Observed::Bound(pin, identity) => {
                 let pin = Arc::new(pin);
+                // Keep the last failed probe, so a slice that never proved retired says why.
+                let read_error = std::cell::RefCell::new(None);
                 let removed = || {
-                    let (pin, parent) = (Arc::clone(&pin), parent.clone());
-                    cgroup::within(deadline, move || Ok(cgroup::unlinked(&pin, &parent)))
-                        .is_ok_and(|gone| gone)
+                    let pin = Arc::clone(&pin);
+                    match cgroup::within(deadline, move || cgroup::unlinked(&pin)) {
+                        Ok(gone) => gone,
+                        Err(error) => {
+                            read_error.replace(Some(error.to_string()));
+                            false
+                        }
+                    }
                 };
                 if removed() {
                     return Ok(());
                 }
                 invocation_path::for_invocation(&identity.invocation)
-                    .and_then(|object| stop(&object, &pin, &parent))
+                    .and_then(|object| stop(&object, &pin))
                     .map_err(|why| Fault::new(Kind::Running, why))?;
                 if wait_until(deadline, Duration::from_millis(20), removed) {
                     Ok(())
                 } else {
-                    let why = format!("runner slice {} has not retired", self.name);
+                    let mut why = format!("runner slice {} has not retired", self.name);
+                    if let Some(error) = read_error.take() {
+                        why = format!("{why}: the last unlink probe failed: {error}");
+                    }
                     Err(Fault::new(Kind::Running, why))
                 }
             }

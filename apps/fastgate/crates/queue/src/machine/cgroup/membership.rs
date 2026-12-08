@@ -80,7 +80,7 @@ pub(super) fn under(mut current: OwnedFd, anchor: &OwnedFd, levels: usize) -> io
     let parent = fs::fstat(anchor)?;
     for _ in 0..levels {
         let here = fs::fstat(&current)?;
-        if here.st_dev != parent.st_dev || here.st_nlink == 0 {
+        if here.st_dev != parent.st_dev || fastgate_exec::cgroup::unlinked(&current)? {
             return Ok(false);
         }
         if here.st_ino == parent.st_ino {

@@ -1,12 +1,11 @@
 //! Dispatch and verify retirement through the verified cgroup and its invocation.
 
 use crate::bounded_io;
-use fastgate_exec::cgroup::unlink::{await_unlinked, read_unlinked_in, retry_before};
+use fastgate_exec::cgroup::unlink::{await_unlinked, proved_unlinked, retry_before};
 use fastgate_exec::process::scope::{
     RetirementError, RetirementStage, StopSubmitted, retire_invocation_unless,
 };
 use rustix::fd::OwnedFd;
-use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -16,22 +15,19 @@ const POLL: Duration = Duration::from_millis(20);
 /// caller.
 const COLLECTION_GRACE: Duration = Duration::from_secs(1);
 
-/// `parent` is the directory the cgroup was created in, for the second unlink proof.
 pub(super) fn pinned(
     group: OwnedFd,
-    parent: &Path,
     invocation: &str,
     deadline: Instant,
     wait: bool,
 ) -> Result<(), RetirementError> {
-    pinned_unless(group, parent, invocation, deadline, wait, &|| false)
+    pinned_unless(group, invocation, deadline, wait, &|| false)
 }
 
 /// After a failed manager call, `stopped` ends the wait for collection: an interrupted or
 /// cancelled caller returns the unproved result and leaves the charge for recovery.
 pub(super) fn pinned_unless(
     group: OwnedFd,
-    parent: &Path,
     invocation: &str,
     deadline: Instant,
     wait: bool,
@@ -44,7 +40,7 @@ pub(super) fn pinned_unless(
         wait,
         stopped,
         |invocation, cutoff| retire_invocation_unless(invocation, cutoff, &|| !wait || stopped()),
-        |group| unlinked_in(group, parent),
+        unlinked,
     )
 }
 
@@ -127,9 +123,9 @@ fn verify_unlink(
     })
 }
 
-fn unlinked_in(group: &Arc<OwnedFd>, parent: &Path) -> Result<bool, RetirementError> {
-    let (group, parent) = (Arc::clone(group), parent.to_path_buf());
-    bounded_io::with_deadline(move || read_unlinked_in(&group, &parent))
+fn unlinked(group: &Arc<OwnedFd>) -> Result<bool, RetirementError> {
+    let group = Arc::clone(group);
+    bounded_io::with_deadline(move || proved_unlinked(&group))
         .map_err(|error| RetirementError::new(RetirementStage::UnlinkRead, error.to_string()))
 }
 
@@ -148,11 +144,6 @@ mod tests {
     use std::path::PathBuf;
 
     const INVOCATION: &str = "123456789abcdef0123456789abcdef0";
-
-    /// The fixtures are not cgroup v2, so only a zero link count can prove removal here.
-    fn unlinked(group: &Arc<OwnedFd>) -> Result<bool, RetirementError> {
-        unlinked_in(group, Path::new("/nonexistent-parent"))
-    }
 
     fn fixture() -> (tempfile::TempDir, PathBuf, OwnedFd) {
         let root = tempfile::tempdir().expect("fixture root");

@@ -9,7 +9,7 @@ use super::claim::missing_until;
 use super::fault::{Fault, Kind};
 use super::{SliceClaim, clean, client, inactive_without_job, manager, name, stop_object};
 use rustix::fd::OwnedFd;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::time::Instant;
 
 /// What systemd is asked about a slice this build cannot address: enough to tell that the unit
@@ -25,8 +25,8 @@ const ENDED_FIELDS: &[&str] = &[
 /// Retires the slice a scratch `record` names, or says why not and what kind of reason it is.
 pub(crate) fn recover(run: &str, record: &str) -> Result<(), Fault> {
     let deadline = client::default_deadline();
-    recover_with(run, record, deadline, |object, pin, parent| {
-        stop_object(object, pin, parent, deadline)
+    recover_with(run, record, deadline, |object, pin| {
+        stop_object(object, pin, deadline)
     })
 }
 
@@ -34,7 +34,7 @@ pub(super) fn recover_with(
     run: &str,
     record: &str,
     deadline: Instant,
-    stop: impl FnOnce(&str, &OwnedFd, &Path) -> Result<(), String>,
+    stop: impl FnOnce(&str, &OwnedFd) -> Result<(), String>,
 ) -> Result<(), Fault> {
     let unchecked = |why: &str| Fault::new(Kind::Unchecked, why);
     let claim: SliceClaim = serde_json::from_str(record)

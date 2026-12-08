@@ -177,12 +177,12 @@ fn await_empty_linked_slice(dir: &Path) {
     let deadline = Instant::now() + Duration::from_secs(60);
     let cutoff = MonotonicDeadline::from_instant(deadline).expect("counter cutoff");
     loop {
-        let parent = dir.parent().expect("slice parent");
-        let events = retirement_file(&pin, parent, "cgroup.events", cutoff)
+        let events = retirement_file(&pin, "cgroup.events", cutoff)
             .expect("read refused slice population")
             .expect("refused slice remains linked");
         if events.lines().any(|line| line == "populated 0") {
-            assert!(rustix::fs::fstat(&pin).expect("cgroup stat").st_nlink > 0);
+            let gone = fastgate_exec::cgroup::unlinked(&pin).expect("unlink probe");
+            assert!(!gone, "the refused slice stays linked");
             return;
         }
         assert!(

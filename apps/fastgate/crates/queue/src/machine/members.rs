@@ -1,7 +1,7 @@
 //! Read-only process membership of a cgroup tree.
 
 use crate::bounded_io;
-use fastgate_exec::cgroup::{self, unlink};
+use fastgate_exec::cgroup::unlink::{self, proved_unlinked};
 use rustix::fd::{AsFd, BorrowedFd, OwnedFd};
 use rustix::fs::{self, AtFlags, CWD, Dir, FileType, Mode, OFlags};
 use rustix::io::Errno;
@@ -24,22 +24,17 @@ pub fn members(dir: &Path) -> Result<BTreeSet<u32>, String> {
         members_now(
             &owned,
             &|_, group| bounded_io::text_at(group, Path::new("cgroup.procs")),
-            &unlinked_in,
+            &proved_unlinked,
         )
         .map_err(io::Error::other)
     })
     .map_err(|e| format!("{} could not be scanned: {e}", dir.display()))
 }
 
-/// The shared unlink proof for a group created in `parent`.
-fn unlinked_in(group: &OwnedFd, parent: &Path) -> io::Result<bool> {
-    unlink::read_unlinked_in(group, parent)
-}
-
 fn members_now(
     dir: &Path,
     read: &impl Fn(&Path, &OwnedFd) -> io::Result<String>,
-    probe: &impl Fn(&OwnedFd, &Path) -> io::Result<bool>,
+    probe: &impl Fn(&OwnedFd) -> io::Result<bool>,
 ) -> Result<BTreeSet<u32>, String> {
     let mut out = BTreeSet::new();
     walk(CWD, dir, dir, &mut out, read, probe)?;
@@ -52,7 +47,7 @@ fn walk(
     dir: &Path,
     out: &mut BTreeSet<u32>,
     read: &impl Fn(&Path, &OwnedFd) -> io::Result<String>,
-    probe: &impl Fn(&OwnedFd, &Path) -> io::Result<bool>,
+    probe: &impl Fn(&OwnedFd) -> io::Result<bool>,
 ) -> Result<(), String> {
     let group = match fs::openat(parent, name, DIRECTORY, Mode::empty()) {
         Ok(group) => group,
@@ -63,9 +58,7 @@ fn walk(
     let procs = dir.join("cgroup.procs");
     let text = match read(&procs, &group) {
         Ok(text) => text,
-        Err(e) if collected(Errno::from_io_error(&e), &group, parent, name, dir, probe) => {
-            return Ok(());
-        }
+        Err(e) if collected(Errno::from_io_error(&e), &group, parent, name, probe) => return Ok(()),
         Err(e) => return Err(format!("{} cannot be read: {e}", procs.display())),
     };
     for line in text.lines().map(str::trim).filter(|line| !line.is_empty()) {
@@ -77,30 +70,25 @@ fn walk(
 
     let entries = match Dir::read_from(&group) {
         Ok(entries) => entries,
-        Err(e) if collected(Some(e), &group, parent, name, dir, probe) => return Ok(()),
+        Err(e) if collected(Some(e), &group, parent, name, probe) => return Ok(()),
         Err(e) => return Err(format!("{} cannot be listed: {e}", dir.display())),
     };
     walk_children(&group, dir, entries, out, read, probe)
 }
 
-/// A read failure can be ignored once the exact pinned cgroup at `dir` is unlinked and no
-/// replacement occupies its name under the pinned parent. A linked or unreadable pin, or a
-/// `dir` with no parent, proves nothing.
+/// A read failure can be ignored once the exact pinned cgroup is unlinked and no replacement
+/// occupies its name under the pinned parent. A linked or unreadable pin proves nothing.
 fn collected(
     error: Option<Errno>,
     group: &OwnedFd,
     parent: BorrowedFd<'_>,
     name: &Path,
-    dir: &Path,
-    probe: &impl Fn(&OwnedFd, &Path) -> io::Result<bool>,
+    probe: &impl Fn(&OwnedFd) -> io::Result<bool>,
 ) -> bool {
-    let Ok(above) = cgroup::parent_of(dir) else {
-        return false;
-    };
     unlink::collected(
         error,
         bounded_io::call_cutoff(),
-        || probe(group, above),
+        || probe(group),
         || {
             matches!(
                 fs::statat(parent, name, AtFlags::SYMLINK_NOFOLLOW),
@@ -116,7 +104,7 @@ fn walk_children(
     entries: Dir,
     out: &mut BTreeSet<u32>,
     read: &impl Fn(&Path, &OwnedFd) -> io::Result<String>,
-    probe: &impl Fn(&OwnedFd, &Path) -> io::Result<bool>,
+    probe: &impl Fn(&OwnedFd) -> io::Result<bool>,
 ) -> Result<(), String> {
     for entry in entries {
         let entry = entry.map_err(|e| format!("{} cannot be listed: {e}", dir.display()))?;
@@ -159,7 +147,7 @@ mod tests {
         let missing = members_now(
             &fake,
             &|_, group| bounded_io::text_at(group, Path::new("cgroup.procs")),
-            &unlinked_in,
+            &proved_unlinked,
         );
         assert!(missing.is_err(), "a linked child with no cgroup.procs");
         std::fs::write(fake.join("child/cgroup.procs"), "2\nx\n").expect("write");
@@ -195,8 +183,8 @@ mod tests {
                 }
                 bounded_io::text_at(group, Path::new("cgroup.procs"))
             },
-            &|group, above| {
-                let gone = unlinked_in(group, above)?;
+            &|group| {
+                let gone = proved_unlinked(group)?;
                 if first.replace(false) {
                     assert!(child.is_dir() && !child_procs.exists() && !gone);
                     // Finish collection only after the walk sampled the still-linked pin.
@@ -223,8 +211,7 @@ mod tests {
                 &group,
                 parent.as_fd(),
                 name,
-                &child,
-                &|_, _| panic!("an elapsed walk may not probe the child again"),
+                &|_| panic!("an elapsed walk may not probe the child again"),
             ));
         });
     }
@@ -257,7 +244,7 @@ mod tests {
                     }
                     Err(Errno::NODEV.into())
                 },
-                &unlinked_in,
+                &proved_unlinked,
             );
             let why = members.expect_err("the walk has no proof that the name is empty");
             assert!(

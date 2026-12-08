@@ -152,13 +152,12 @@ pub fn usage(dir: &Path) -> Option<Usage> {
     usage_with(|name| crate::bounded_io::text(&dir.join(name)).ok())
 }
 
-/// The caller holds the cgroup identity of the cgroup at `dir`. A lost optional sample is
-/// discarded.
-pub(crate) fn usage_from_pin(group: &rustix::fd::OwnedFd, dir: &Path) -> Option<Usage> {
-    let (group, dir) = (group.try_clone().ok()?, dir.to_path_buf());
+/// The caller holds the cgroup identity. A lost optional sample is discarded.
+pub(crate) fn usage_from_pin(group: &rustix::fd::OwnedFd) -> Option<Usage> {
+    let group = group.try_clone().ok()?;
     crate::bounded_io::with_deadline(move || {
         Ok(usage_with(|name| {
-            crate::bounded_io::retirement_file(&group, &dir, name)
+            crate::bounded_io::retirement_file(&group, name)
                 .ok()
                 .flatten()
         }))
