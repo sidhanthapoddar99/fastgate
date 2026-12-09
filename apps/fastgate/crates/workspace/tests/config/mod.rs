@@ -1,4 +1,4 @@
-//! Integration tests share a single linked harness.
+//! Config loading, inspection and path tests.
 
 mod common;
 mod inspection;

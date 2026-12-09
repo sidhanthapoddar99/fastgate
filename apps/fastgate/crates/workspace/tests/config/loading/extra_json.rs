@@ -1,6 +1,6 @@
 //! The extra JSON: strict, over the project files, and its rules first.
 
-use crate::common::*;
+use crate::config::common::*;
 use fastgate_workspace::select::Tier;
 use std::path::Path;
 

@@ -1,26 +1,19 @@
 //! Pass records with their declared input fingerprints.
 
-#[cfg(target_os = "linux")]
-use crate::engine::{engine_digest, engine_digest_read_only};
 use crate::input::InputStamp;
-use crate::maintenance::{
-    LockMode, ORDINARY, record_disable_locked, reset_generation, target_marker, with_ordinary,
-    write_ordinary,
-};
+use crate::maintenance::{LockMode, ORDINARY, target_marker, with_ordinary, write_ordinary};
 use crate::{Unkeyable, key::feed};
 use fastgate_store::{Area, CacheShare, Home, ProjectId, atomic, entry_dir, regular};
 
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use sha2::{Digest, Sha256};
 use std::{
-    ffi::{OsStr, OsString},
     io,
     path::{Path, PathBuf},
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
 mod lookup;
-mod native;
 mod recipe;
 mod stat_memo;
 mod verdict;
@@ -28,38 +21,18 @@ mod verdict_notes;
 
 pub use lookup::{BoundLookup, Lookup};
 use lookup::{Refusal, enabled_generation};
-pub use native::{NativeEvidence, NativePass, ResetToken};
 pub use verdict::{VerdictKey, VerdictPass, VerdictScope};
 pub use verdict_notes::{VerdictNote, VerdictState};
-
-#[cfg(not(target_os = "linux"))]
-fn engine_digest(_: &Home) -> io::Result<[u8; 32]> {
-    Err(io::Error::new(
-        io::ErrorKind::Unsupported,
-        "the running executable cannot be pinned on this platform",
-    ))
-}
-
-#[cfg(not(target_os = "linux"))]
-use engine_digest as engine_digest_read_only;
 
 const MAX_ENTRY: usize = 16 << 20;
 const MAX_AGE: Duration = Duration::from_secs(30 * 24 * 60 * 60);
 
 pub struct Results {
     folder: PathBuf,
-    engine: [u8; 32],
     keys: fastgate_store::CaseKeys,
-    /// Whether a look-up keeps the stat memo it learned. A caller that credits without running
-    /// opens the store with this off, so its hit writes nothing.
-    memo_writes: bool,
-    // Decides which inputs are old enough to keep a stat memo; a test sets a later time
-    // instead of waiting for its files to age.
-    #[cfg(test)]
-    clock: fn() -> SystemTime,
 }
 
-/// The target and reset generation under which one native attempt began.
+/// The target and reset generation under which one attempt began.
 pub struct Attempt {
     target: String,
     marker: PathBuf,
@@ -99,11 +72,9 @@ struct Receipt {
     verdict: Option<VerdictEvidence>,
 }
 
-#[derive(Default)]
 struct PassEvidence {
     artifacts: Vec<InputStamp>,
     counts: Option<PassCounts>,
-    coverage: Option<Coverage>,
     verdict: Option<VerdictEvidence>,
 }
 
@@ -131,20 +102,8 @@ pub struct SampleRate(u16);
 impl SampleRate {
     pub const DEFAULT: Self = Self(25);
 
-    pub fn from_basis_points(value: u16) -> Option<Self> {
-        (value <= 10_000).then_some(Self(value))
-    }
-
     pub fn for_declared(self) -> Self {
         Self(self.0.saturating_mul(4).min(10_000))
-    }
-
-    pub fn at_least(self, minimum: Self) -> Self {
-        Self(self.0.max(minimum.0))
-    }
-
-    pub fn is_disabled(self) -> bool {
-        self.0 == 0
     }
 
     fn choose(self) -> bool {
@@ -167,22 +126,7 @@ impl SampleRate {
 }
 
 impl Results {
-    pub fn open(home: &Home, project: &ProjectId) -> Result<Self, Unkeyable> {
-        Self::open_with(home, project, engine_digest, true)
-    }
-
-    /// Open the store for a caller that credits without running, so that its hit writes nothing
-    /// under the home: it keeps neither the digest of fastgate's own executable nor a stat memo. A
-    /// look-up then hashes again what those memos would have spared.
-    pub fn open_without_writes(home: &Home, project: &ProjectId) -> Result<Self, Unkeyable> {
-        Self::open_read_only(home, project, engine_digest_read_only)
-    }
-
-    fn open_read_only(
-        home: &Home,
-        project: &ProjectId,
-        engine: fn(&Home) -> io::Result<[u8; 32]>,
-    ) -> Result<Self, Unkeyable> {
+    fn open_read_only(home: &Home, project: &ProjectId) -> Result<Self, Unkeyable> {
         let cache = home.path(Area::Cache);
         let project_dir = cache.join(project.folder_name());
         let share = project_dir.join(CacheShare::Results.name());
@@ -210,22 +154,10 @@ impl Results {
             .existing_case_keys()
             .map_err(unavailable)?
             .ok_or_else(|| unavailable(io::Error::other("the results key is absent")))?;
-        Ok(Self {
-            folder,
-            engine: engine(home).map_err(unavailable)?,
-            keys,
-            memo_writes: false,
-            #[cfg(test)]
-            clock: SystemTime::now,
-        })
+        Ok(Self { folder, keys })
     }
 
-    fn open_with(
-        home: &Home,
-        project: &ProjectId,
-        engine: fn(&Home) -> io::Result<[u8; 32]>,
-        memo_writes: bool,
-    ) -> Result<Self, Unkeyable> {
+    fn open_writable(home: &Home, project: &ProjectId) -> Result<Self, Unkeyable> {
         let (directory, _) = home
             .cache_dir(CacheShare::Results, project)
             .map_err(unavailable)?;
@@ -233,116 +165,12 @@ impl Results {
         let _ = entry_dir(&folder).map_err(unavailable)?;
         Ok(Self {
             folder,
-            engine: engine(home).map_err(unavailable)?,
             keys: home.case_keys().map_err(unavailable)?,
-            memo_writes,
-            #[cfg(test)]
-            clock: SystemTime::now,
         })
-    }
-
-    /// The recipe and all environment values are private. Only their authenticated digest is stored.
-    pub fn selector(
-        &self,
-        root: &Path,
-        project_path: &str,
-        target: &str,
-        recipe: impl IntoIterator<Item = impl AsRef<OsStr>>,
-        environment: impl IntoIterator<Item = (OsString, OsString)>,
-    ) -> String {
-        let mut hash = Sha256::new();
-        feed(
-            &mut hash,
-            b"platform target",
-            env!("FASTGATE_CACHE_TARGET").as_bytes(),
-        );
-        feed(&mut hash, b"engine", &self.engine);
-        feed(&mut hash, b"project path", project_path.as_bytes());
-        feed(&mut hash, b"target", target.as_bytes());
-        for value in recipe {
-            recipe::value(&mut hash, b"argument", value.as_ref(), root);
-        }
-        let mut environment: Vec<_> = environment.into_iter().collect();
-        environment.sort_unstable();
-        for (name, value) in environment {
-            feed(&mut hash, b"env name", name.as_encoded_bytes());
-            recipe::value(&mut hash, b"env value", &value, root);
-        }
-        hex(&self.keys.for_result(&hash.finalize().into()))
-    }
-
-    #[cfg(not(test))]
-    fn now(&self) -> SystemTime {
-        SystemTime::now()
-    }
-
-    #[cfg(test)]
-    fn now(&self) -> SystemTime {
-        (self.clock)()
     }
 
     fn receipt(&self, selector: &str) -> Option<Receipt> {
         read::<Receipt>(&self.entry(selector)).filter(|receipt| receipt.fresh_for(selector))
-    }
-
-    pub fn begin(&self, target: &str) -> Result<Attempt, Unkeyable> {
-        let marker = self.disabled(target);
-        let reset =
-            with_ordinary(&marker, LockMode::TryShared, generation).map_err(unavailable)??;
-        Ok(Attempt {
-            target: target.into(),
-            marker,
-            reset,
-        })
-    }
-
-    pub fn remember(
-        &self,
-        root: &Path,
-        attempt: &Attempt,
-        selector: &str,
-        run_id: &str,
-        inputs: Vec<InputStamp>,
-    ) -> Result<(), Unkeyable> {
-        self.write_pass(
-            root,
-            attempt,
-            selector,
-            run_id,
-            inputs,
-            PassEvidence::default(),
-        )
-    }
-
-    pub fn remember_run(
-        &self,
-        root: &Path,
-        attempt: &Attempt,
-        selector: &str,
-        run_id: &str,
-        inputs: Vec<InputStamp>,
-        evidence: (Vec<InputStamp>, PassCounts),
-    ) -> Result<(), Unkeyable> {
-        let (artifacts, counts) = evidence;
-        self.write_pass(
-            root,
-            attempt,
-            selector,
-            run_id,
-            inputs,
-            PassEvidence {
-                artifacts,
-                counts: Some(counts),
-                ..PassEvidence::default()
-            },
-        )
-    }
-
-    pub fn pass_counts(&self, selector: &str, origin: &str) -> Option<PassCounts> {
-        let receipt = self.receipt(selector)?;
-        (receipt.run_id == origin)
-            .then_some(receipt.counts)
-            .flatten()
     }
 
     fn write_pass(
@@ -368,7 +196,6 @@ impl Results {
         let PassEvidence {
             artifacts,
             counts,
-            coverage,
             verdict,
         } = evidence;
         let inputs = relative(inputs);
@@ -399,26 +226,12 @@ impl Results {
                     artifacts,
                     counts,
                     artifact_checkout,
-                    coverage,
+                    coverage: None,
                     verdict,
                 },
             )
         })
         .map_err(unavailable)?
-    }
-
-    /// Returns false when a reset superseded the sample.
-    pub fn disable(&self, attempt: &Attempt, reason: &str) -> Result<bool, Unkeyable> {
-        attempt.check_store(self)?;
-        with_ordinary(&attempt.marker, LockMode::Exclusive, |marker| {
-            if reset_generation(marker)? != attempt.reset {
-                return Ok(false);
-            }
-            record_disable_locked(marker, Some(&attempt.target), reason)?;
-            Ok(true)
-        })
-        .and_then(|result| result)
-        .map_err(unavailable)
     }
 
     fn entry(&self, selector: &str) -> PathBuf {

@@ -4,35 +4,9 @@ use fastgate_workspace::select::{Changes, Compiled, Fate, Plan, Rung};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
-mod selection;
-pub use selection::SelectionMemo;
-
-pub(crate) enum PathMapping<'a> {
-    Conservative(Option<&'a SelectionMemo>),
+pub(crate) enum PathMapping {
+    Conservative,
     Declared,
-}
-
-/// The test selector's inputs for this unit, including units it covers in the execution plan.
-/// The audit's observed paths can add candidates, such as absence checks, that git cannot list.
-/// Membership in this set is still decided by the same rules as changed-path selection.
-pub fn declared_paths(
-    root: &Path,
-    compiled: &Compiled,
-    units: &BTreeSet<&str>,
-    observed: impl Iterator<Item = PathBuf>,
-) -> Result<BTreeSet<PathBuf>, Unkeyable> {
-    let git = project_paths(root)?;
-    map_paths(
-        compiled,
-        units,
-        observed,
-        git,
-        PathMapping::Conservative(None),
-    )
-}
-
-pub(crate) fn project_paths(root: &Path) -> Result<Vec<String>, Unkeyable> {
-    Ok(project_inventory(root)?.1)
 }
 
 pub(crate) fn project_inventory(root: &Path) -> Result<(Repo, Vec<String>), Unkeyable> {
@@ -49,7 +23,7 @@ pub(crate) fn map_paths(
     units: &BTreeSet<&str>,
     observed: impl Iterator<Item = PathBuf>,
     git: Vec<String>,
-    mapping: PathMapping<'_>,
+    mapping: PathMapping,
 ) -> Result<BTreeSet<PathBuf>, Unkeyable> {
     let mut paths: BTreeSet<String> = git.into_iter().collect();
     for path in observed {
@@ -62,10 +36,9 @@ pub(crate) fn map_paths(
         paths: paths.into_iter().collect(),
         outside: Vec::new(),
     };
-    let memo = match mapping {
-        PathMapping::Conservative(memo) => memo,
-        PathMapping::Declared => return declared_reach(compiled, units, &changes),
-    };
+    if let PathMapping::Declared = mapping {
+        return declared_reach(compiled, units, &changes);
+    }
     let checks = !units.is_empty()
         && units.iter().all(|name| {
             compiled
@@ -84,14 +57,9 @@ pub(crate) fn map_paths(
             .map(PathBuf::from)
             .collect());
     }
-    match memo {
-        Some(memo) => memo
-            .select(compiled, changes)
-            .map(|plan| paths_for(&plan, units)),
-        None => fastgate_workspace::select::select(compiled, &changes)
-            .map(|plan| paths_for(&plan, units)),
-    }
-    .map_err(|_| Unkeyable("the selection model could not map the unit's inputs".into()))
+    fastgate_workspace::select::select(compiled, &changes)
+        .map(|plan| paths_for(&plan, units))
+        .map_err(|_| Unkeyable("the selection model could not map the unit's inputs".into()))
 }
 
 fn declared_reach(
@@ -192,7 +160,15 @@ mod tests {
         let loaded = load(&LoadOptions::files_only(Find::Upward(root.into()))).expect("loaded");
         let units = BTreeSet::from(["api", "base"]);
         let observed = [PathBuf::from("future.fixture")].into_iter();
-        let paths = declared_paths(root, &loaded.compiled, &units, observed).expect("declared");
+        let git = project_inventory(root).unwrap().1;
+        let paths = map_paths(
+            &loaded.compiled,
+            &units,
+            observed,
+            git.clone(),
+            PathMapping::Conservative,
+        )
+        .expect("declared");
         assert_eq!(
             paths,
             [
@@ -211,7 +187,7 @@ mod tests {
             &loaded.compiled,
             &units,
             [PathBuf::from("future.fixture")].into_iter(),
-            project_paths(root).unwrap(),
+            git,
             PathMapping::Declared,
         )
         .unwrap();
@@ -245,7 +221,7 @@ reads = ["app.py"]
             &BTreeSet::from(["python"]),
             std::iter::empty(),
             vec!["app.py".into(), "otherwise-unowned".into()],
-            PathMapping::Conservative(None),
+            PathMapping::Conservative,
         )
         .unwrap();
         assert_eq!(

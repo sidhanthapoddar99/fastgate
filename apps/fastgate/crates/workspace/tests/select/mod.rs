@@ -1,4 +1,4 @@
-//! Integration tests share a single linked harness.
+//! Selection, rung and lint plan tests.
 
 mod common;
 mod lint_plan;

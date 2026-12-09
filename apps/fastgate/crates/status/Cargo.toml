@@ -12,7 +12,6 @@ fastgate-diag.workspace = true
 fastgate-store.workspace = true
 fastgate-exec.workspace = true
 fastgate-queue.workspace = true
-rustix.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 

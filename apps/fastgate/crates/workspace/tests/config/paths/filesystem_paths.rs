@@ -1,6 +1,6 @@
 //! Literal runner paths, external roots and step globs resolve separately from selection.
 
-use crate::common::{Setup, TARGET, write};
+use crate::config::common::{Setup, TARGET, write};
 use fastgate_workspace::config::RunKind;
 #[cfg(unix)]
 use std::os::unix::fs::symlink;

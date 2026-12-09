@@ -1,18 +1,6 @@
 use super::*;
 
 #[test]
-fn no_queue_reserves_nothing_and_says_so() {
-    let share = NoQueue
-        .reserve(&Need {
-            threads: 2,
-            connections: 0,
-        })
-        .expect("share");
-    assert_eq!(share.queue(), "none");
-    assert!((1..=2).contains(&share.width()));
-}
-
-#[test]
 fn pressure_reads_avg10_and_any_full_signal_makes_the_machine_over_full() {
     let text = "some avg10=61.20 avg60=3.00 avg300=1.00 total=1\nfull avg10=0.00 avg60=0.00 avg300=0.00 total=0\n";
     assert_eq!(avg10(text, "some"), Some(61.2));

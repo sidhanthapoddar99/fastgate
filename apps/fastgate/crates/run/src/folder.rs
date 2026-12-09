@@ -8,8 +8,6 @@
 
 mod producer;
 pub use fastgate_exec::scratch::Scratch;
-#[cfg(target_os = "linux")]
-pub use fastgate_exec::scratch::ScratchIdentity;
 pub use producer::Producer;
 
 use nix::fcntl::{OFlag, openat, renameat};

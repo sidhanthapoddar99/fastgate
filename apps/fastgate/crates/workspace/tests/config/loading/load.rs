@@ -1,7 +1,7 @@
 //! Loading whole project configs from disk: finding the file, the model it builds, and the
 //! file, line and key of every fault.
 
-use crate::common::every_key_position;
+use crate::config::common::every_key_position;
 use fastgate_diag::Diagnostic;
 use fastgate_workspace::config::{Find, LoadOptions, Loaded, RunKind, show};
 use fastgate_workspace::select::{GroupEdges, Name, RuleAction, RuleOrigin, SelectionKind, Tier};

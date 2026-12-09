@@ -1,6 +1,6 @@
 //! `config show` names the source of every value, and what each value overrides.
 
-use crate::common::every_key_position;
+use crate::config::common::every_key_position;
 use fastgate_workspace::config::show::{effective, set_values};
 use fastgate_workspace::config::{Find, FlagValue, LoadOptions, Source, load};
 use std::collections::BTreeMap;

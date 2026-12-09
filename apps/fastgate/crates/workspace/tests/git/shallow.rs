@@ -1,7 +1,7 @@
 //! Merge bases in a clone whose history was cut at a depth.
 
 use crate::child_tests;
-use crate::common::{commit, git, none, write};
+use crate::git::common::{commit, git, none, write};
 use fastgate_workspace::git::Repo;
 use std::path::Path;
 

@@ -92,9 +92,6 @@ pub struct Store {
     kept_pin: Option<(u64, u64)>,
 }
 
-/// The live store also records invocation jobs.
-pub type JobLedger = Store;
-
 impl Store {
     /// The user's queue, keeping what its runs leave in `home`, its folders created.
     pub fn open(home: &Home) -> fastgate_diag::Result<Self> {

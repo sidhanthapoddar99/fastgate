@@ -367,35 +367,6 @@ impl Repo {
         Ok(paths)
     }
 
-    /// Verifies that the whole checkout still represents this commit. Callers can refuse
-    /// paths before Git compares working bytes, including paths tracked only at HEAD.
-    pub fn clean_at(
-        &self,
-        commit: &str,
-        allowed: impl Fn(&Path) -> bool,
-    ) -> fastgate_diag::Result<bool> {
-        if !allowed(&self.top) || self.head()?.as_deref() != Some(commit) {
-            return Ok(false);
-        }
-        let tracked = self.git(&["ls-files", "-v", "-z"], &[])?;
-        let committed = self.git(&["ls-tree", "-r", "--name-only", "-z", commit], &[])?;
-        if !nul_paths(&tracked.stdout)?.iter().all(|entry| {
-            entry
-                .strip_prefix("H ")
-                .is_some_and(|path| allowed(Path::new(path)))
-        }) || !nul_paths(&committed.stdout)?
-            .iter()
-            .all(|path| allowed(Path::new(path)))
-        {
-            return Ok(false);
-        }
-        let changed = self.changed(commit, |_| false)?;
-        Ok(changed.base == commit
-            && changed.paths.is_empty()
-            && changed.outside.is_empty()
-            && self.head()?.as_deref() == Some(commit))
-    }
-
     /// The canonical Git directory shared by linked worktrees.
     pub fn common_dir(&self) -> fastgate_diag::Result<PathBuf> {
         let common = self.git(
@@ -467,39 +438,6 @@ impl Repo {
         let path = format!("./{}{relative}", self.prefix);
         let ran = self.git(&["check-ignore", "-q", "--", &path], &[1])?;
         Ok(ran.code == Some(0))
-    }
-
-    /// The effective user ignore file, as selected by Git at the checkout root.
-    pub fn excludes_file(&self) -> fastgate_diag::Result<Option<PathBuf>> {
-        let config = self.git(
-            &["config", "--null", "--path", "--get", "core.excludesFile"],
-            &[1],
-        )?;
-        if config.code == Some(1) {
-            let config_home = std::env::var_os("XDG_CONFIG_HOME")
-                .filter(|value| !value.is_empty())
-                .map(PathBuf::from)
-                .or_else(|| {
-                    std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".config"))
-                });
-            return Ok(config_home.map(|home| home.join("git/ignore")));
-        }
-        let path = config
-            .stdout
-            .strip_suffix(&[0])
-            .filter(|value| !value.contains(&0))
-            .ok_or_else(|| {
-                run::fail(
-                    &fastgate_diag::codes::git::GIT_FAILED,
-                    "Git did not return one effective excludes file",
-                )
-            })?;
-        if path.is_empty() {
-            return Ok(None);
-        }
-        git_path(path)
-            .map(|path| Some(self.top.join(path)))
-            .map_err(|why| fail(&codes::git::GIT_FAILED, format!("Git excludes file: {why}")))
     }
 
     /// `paths`, relative to the project root, without those with nothing on disk. A change can name

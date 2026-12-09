@@ -1,4 +1,4 @@
-use crate::common::Setup;
+use crate::config::common::Setup;
 use fastgate_workspace::config::RunKind;
 
 const HEAD: &str = "[target.t]\nrunner = 'command'\n";

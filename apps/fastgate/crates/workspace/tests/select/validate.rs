@@ -1,6 +1,6 @@
 //! Model validation and the tree check.
 
-use crate::common::M;
+use crate::selection::common::M;
 use fastgate_workspace::select::{SelectionKind, check_tree, validate};
 
 fn ids(faults: &[fastgate_diag::Diagnostic]) -> Vec<&str> {

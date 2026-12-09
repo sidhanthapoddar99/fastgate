@@ -1,7 +1,7 @@
 //! Changed paths and tracked files, read from real git repos in temporary folders.
 
 use crate::child_tests;
-use crate::common::{commit, git, hook_index, isolated, none, repo, write};
+use crate::git::common::{commit, git, hook_index, isolated, none, repo, write};
 use fastgate_workspace::git::Repo;
 use std::fs;
 use std::path::Path;

@@ -170,26 +170,6 @@ impl Session {
         )
     }
 
-    /// Run under the same guarded deadline and retirement protocol, with output
-    /// going to sinks the caller drains independently. Report the observed time from spawn
-    /// to exit even when retirement later fails.
-    pub fn run_redirected(
-        &self,
-        command: &Command,
-        limit: Duration,
-        streams: [Stdio; 2],
-        check: WorkCheck<'_>,
-    ) -> (Result<Option<i32>, Failed>, Option<Duration>) {
-        let (result, wall) = self.redirect(command, limit, streams, check, None);
-        let result = result.and_then(|exit| match exit {
-            ObservedExit::Exited(code) => Ok(code),
-            ObservedExit::Stopped => {
-                Err(Failed::Incomplete("an unobserved capture stopped".into()))
-            }
-        });
-        (result, wall)
-    }
-
     /// Observe a verified workload PID, or request retirement before one is available.
     /// The observer must return promptly so the supervisor can enforce its deadlines.
     /// The startup deadline covers authorization. The worker owns its workload deadlines.

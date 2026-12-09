@@ -1,8 +1,8 @@
 //! A check rung's plan never changes the test plan, and holds every unit that follows a name the
 //! changes reached, whatever the test plan's outcome.
 
-use crate::common;
-use crate::common::{M, plan};
+use crate::selection::common;
+use crate::selection::common::{M, plan};
 use fastgate_workspace::select::{Outcome, Plan, Rung, SelectionKind, Why, for_rung, full};
 
 fn names(p: &Plan) -> Vec<&str> {

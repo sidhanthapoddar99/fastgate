@@ -118,33 +118,6 @@ impl Session {
             stderr: String::from_utf8_lossy(&result.stderr).into_owned(),
         })
     }
-
-    pub fn run_redirected(
-        &self,
-        command: &Command,
-        limit: Duration,
-        [stdout, stderr]: [Stdio; 2],
-        check: WorkCheck<'_>,
-    ) -> (Result<Option<i32>, Failed>, Option<Duration>) {
-        let result = (|| {
-            let deadline = deadline_after(limit)?;
-            let mut command = copy_command(command, false)?;
-            command.stdin(Stdio::null()).stdout(stdout).stderr(stderr);
-            let mut child = start_tree(&mut command, deadline, Some(check))?;
-            wait(&mut child, deadline, GRACE, &mut || Ok(()))
-        })();
-        match result {
-            Ok(finished) if finished.timed_out => {
-                (Err(Failed::Timeout(limit)), Some(finished.wall))
-            }
-            Ok(finished) if finished.leaked => (
-                Err(Failed::Incomplete("the tool left processes behind".into())),
-                Some(finished.wall),
-            ),
-            Ok(finished) => (Ok(finished.status.code()), Some(finished.wall)),
-            Err(error) => (Err(error), None),
-        }
-    }
 }
 
 pub fn capture_case(

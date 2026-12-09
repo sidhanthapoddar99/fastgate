@@ -7,14 +7,6 @@
 
 mod mypy;
 mod mypy_sources;
-
-/// Read the structured diagnostics from a mypy daemon comparison.
-pub fn mypy_findings(
-    stdout: &str,
-    place: crate::finding::Place<'_>,
-) -> Result<Vec<crate::Finding>, String> {
-    mypy::read(stdout, place)
-}
 mod oxfmt;
 mod oxlint;
 mod ruff;

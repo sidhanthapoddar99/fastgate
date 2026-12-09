@@ -35,7 +35,6 @@ struct Offer {
     memory: u64,
     kept: model::Kept,
     floor: u64,
-    newest_grant: Option<u64>,
 }
 
 impl Offer {
@@ -310,11 +309,6 @@ impl Queue {
                     memory,
                     kept,
                     floor,
-                    newest_grant: scan
-                        .leases
-                        .iter()
-                        .filter_map(|lease| lease.lease.grant.order)
-                        .max(),
                 })))
             }
             Some(v @ Verdict::Waits { .. }) => Ok(Planned::Wait(v)),

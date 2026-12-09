@@ -1,13 +1,10 @@
 //! A declared inventory comes from the changed-path selector and the tools it is run with.
 
 mod boundary;
-mod checks;
 mod excludes;
 mod explicit;
 mod verdict_tools;
 
-pub use crate::inventory::SelectionMemo;
-pub use checks::{CheckInputs, CheckStamps};
 pub use excludes::{default_excludes, ignored_hints};
 
 use crate::input::{InputKind, InputStamp, recheck_input};
@@ -129,7 +126,7 @@ pub fn collect(
     prior: &[InputStamp],
     until: Instant,
 ) -> Result<Vec<InputStamp>, Unkeyable> {
-    collect_inputs(request, prior, until, None, PathMapping::Conservative(None))
+    collect_inputs(request, prior, until, None, PathMapping::Conservative)
         .map(RunInputs::into_stamps)
 }
 
@@ -139,14 +136,13 @@ pub fn collect_run(
     prior: &[InputStamp],
     until: Instant,
     prepare_tools: &[ToolSearch],
-    memo: Option<&SelectionMemo>,
 ) -> Result<RunInputs, Unkeyable> {
     collect_inputs(
         request,
         prior,
         until,
         Some(prepare_tools),
-        PathMapping::Conservative(memo),
+        PathMapping::Conservative,
     )
 }
 
@@ -180,7 +176,7 @@ fn collect_inputs(
     prior: &[InputStamp],
     until: Instant,
     prepare_tools: Option<&[ToolSearch]>,
-    mapping: PathMapping<'_>,
+    mapping: PathMapping,
 ) -> Result<RunInputs, Unkeyable> {
     let root = request
         .root

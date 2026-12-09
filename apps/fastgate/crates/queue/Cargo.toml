@@ -22,18 +22,17 @@ fastgate-store.workspace = true
 fastgate-workspace.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-sha2.workspace = true
 tempfile.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
-rustix = { workspace = true, features = ["param"] }
+rustix.workspace = true
 signal-hook.workspace = true
 
 [target.'cfg(not(target_os = "linux"))'.dependencies]
 sysinfo.workspace = true
 
 [target.'cfg(target_os = "macos")'.dependencies]
-nix = { workspace = true, features = ["user"] }
+nix.workspace = true
 signal-hook.workspace = true
 
 [target.'cfg(windows)'.dependencies]

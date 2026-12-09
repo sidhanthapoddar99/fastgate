@@ -195,48 +195,6 @@ impl<H: Eq> Graph<H> {
         })
     }
 
-    /// Replace prepare steps with the producer of each leaf's exact generation.
-    pub fn group_prepares(
-        &mut self,
-        groups: &BTreeMap<JobId, BTreeSet<JobId>>,
-    ) -> Result<(), EventError> {
-        let mut assigned = BTreeMap::new();
-        for (producer, readers) in groups {
-            if !matches!(producer, JobId::Prepare(_)) || readers.is_empty() {
-                return Err(EventError::UnexpectedEvent);
-            }
-            for reader in readers {
-                if assigned.insert(reader, producer).is_some() {
-                    return Err(EventError::UnexpectedEvent);
-                }
-            }
-        }
-        if self.jobs.iter().any(|(id, node)| {
-            !matches!(node.phase, Phase::Pending)
-                || matches!(id, JobId::Prepare(_))
-                || node.needs.is_empty() == assigned.contains_key(id)
-        }) || assigned.keys().any(|id| !self.jobs.contains_key(*id))
-        {
-            return Err(EventError::UnexpectedEvent);
-        }
-        self.order.retain(|id| !matches!(id, JobId::Step(_)));
-        self.jobs.retain(|id, _| !matches!(id, JobId::Step(_)));
-        for (reader, producer) in assigned {
-            self.jobs.get_mut(reader).expect("a selected reader").needs = [producer.clone()].into();
-        }
-        self.order.splice(0..0, groups.keys().cloned());
-        for producer in groups.keys() {
-            self.jobs.insert(
-                producer.clone(),
-                Node {
-                    needs: BTreeSet::new(),
-                    phase: Phase::Pending,
-                },
-            );
-        }
-        Ok(())
-    }
-
     pub fn nodes(&self) -> impl Iterator<Item = &JobId> {
         self.order.iter()
     }
@@ -323,19 +281,6 @@ impl<H: Eq> Graph<H> {
         node.phase.advance(Move::SubmitFailed)?;
         self.stop(id, StopReason::CouldNotRun);
         Ok(())
-    }
-
-    /// A verified cached pass can complete a ready node without a queue ticket.
-    pub fn reuse_ready(&mut self, id: &JobId) -> Result<(), EventError> {
-        match self.state(id) {
-            Some(State::Ready) => {
-                self.jobs.get_mut(id).expect("a ready node").phase =
-                    Phase::Finished(Completion::Passed);
-                Ok(())
-            }
-            Some(_) => Err(EventError::UnexpectedEvent),
-            None => Err(EventError::UnknownJob),
-        }
     }
 
     /// An accepted failure can request a queue close at the exact observed registration.

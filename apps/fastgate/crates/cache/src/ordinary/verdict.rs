@@ -12,11 +12,9 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{collections::BTreeMap, ffi::OsString, fs, io, path::Path};
 
+// Only this protocol uses this format. Changing what a pass proves requires a new format,
+// regardless of the product version on disk.
 const FORMAT: &str = "declared-verdict-v3";
-
-pub(super) fn engine(_: &Home) -> io::Result<[u8; 32]> {
-    Ok(Sha256::digest(FORMAT).into())
-}
 
 #[derive(Clone, Deserialize, Serialize)]
 pub struct VerdictKey {
@@ -39,9 +37,7 @@ pub struct VerdictScope<'a> {
 
 impl Results {
     pub fn open_verdict(home: &Home, project: &ProjectId) -> Result<Self, Unkeyable> {
-        // Only this protocol uses this engine ID. Changing what a pass proves
-        // requires a new format, regardless of the product version on disk.
-        Self::open_with(home, project, engine, true)
+        Self::open_writable(home, project)
     }
 
     pub fn lookup_verdict(
@@ -94,7 +90,6 @@ impl Results {
                     target: attempt.target.clone(),
                     cases: pass.cases,
                 }),
-                ..PassEvidence::default()
             },
         )
     }

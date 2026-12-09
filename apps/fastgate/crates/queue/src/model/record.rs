@@ -187,11 +187,6 @@ pub struct TempLimits {
 }
 
 impl TempLimits {
-    pub const COLD: Self = Self {
-        tmpdir: 1 << 30,
-        scratch: 256 << 20,
-    };
-
     pub fn max(self, other: Self) -> Self {
         Self {
             tmpdir: self.tmpdir.max(other.tmpdir),

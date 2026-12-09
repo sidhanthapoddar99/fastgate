@@ -1,4 +1,4 @@
-//! What the git test binaries share: isolated git children and fixture repos.
+//! What the git tests share: isolated git children and fixture repos.
 
 #![allow(dead_code)]
 
@@ -57,7 +57,7 @@ macro_rules! child_tests {
                 let (_, name) = concat!(module_path!(), "::", stringify!($name))
                     .split_once("::")
                     .expect("integration-test module");
-                $crate::common::in_child(name, &[], || $body);
+                $crate::git::common::in_child(name, &[], || $body);
             }
         )*
     };

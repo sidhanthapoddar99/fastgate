@@ -9,8 +9,6 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 mod claim;
 mod cleanup;
-mod handoff;
-pub use handoff::ScratchIdentity;
 mod kept;
 mod lock;
 mod place;
@@ -34,7 +32,6 @@ pub struct Scratch {
     path: PathBuf,
     _lock: lock::ScratchLock,
     retain: AtomicBool,
-    transferred: bool,
 }
 
 impl Scratch {
@@ -122,7 +119,6 @@ impl Scratch {
             path,
             _lock: lock,
             retain: AtomicBool::new(false),
-            transferred: false,
         })
     }
 
@@ -166,9 +162,7 @@ impl Scratch {
 
 impl Drop for Scratch {
     fn drop(&mut self) {
-        if !self.transferred
-            && let Err(e) = clean_owned(&self.path, self.retain.load(Ordering::Relaxed))
-        {
+        if let Err(e) = clean_owned(&self.path, self.retain.load(Ordering::Relaxed)) {
             eprintln!("fastgate: private scratch could not be cleaned: {e}");
         }
     }

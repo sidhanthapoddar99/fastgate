@@ -1,6 +1,6 @@
 //! The settings folder is selected before any machine config or includes are read.
 
-use crate::common::{Setup, TARGET};
+use crate::config::common::{Setup, TARGET};
 use fastgate_workspace::config::LayerKind;
 use std::time::Duration;
 

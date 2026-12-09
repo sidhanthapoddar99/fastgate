@@ -1,16 +1,20 @@
 use super::*;
-use crate::ordinary::{Lookup, Results, SampleRate};
-use fastgate_store::{Home, Located, ProjectId, Source};
+use crate::input::compare_inputs;
 use fastgate_workspace::config::{Find, LoadOptions, load};
-use std::{fs, process::Command, time::Duration};
+use std::{cell::RefCell, fs, process::Command, time::Duration};
 
 mod exclusions;
 
+/// Whether a later inventory matches the one a pass recorded.
+enum Lookup {
+    Hit(String),
+    Miss(()),
+}
+
 struct Fixture {
     _repo: tempfile::TempDir,
-    _home: tempfile::TempDir,
     project: fastgate_workspace::config::Loaded,
-    results: Results,
+    passed: RefCell<Option<(String, Vec<InputStamp>)>>,
 }
 
 impl Fixture {
@@ -45,21 +49,17 @@ command = ["/bin/sh", "test.sh"]
         git(repo.path(), &["init", "-q"]);
         git(repo.path(), &["add", "--", "."]);
 
-        let temp_home = tempfile::tempdir().unwrap();
-        let home = Home::open(&Located {
-            path: temp_home.path().into(),
-            source: Source::Default,
-        })
-        .unwrap();
         let project = load(&LoadOptions::files_only(Find::Upward(root))).unwrap();
-        let results =
-            Results::open(&home, &ProjectId::explicit("declared-review").unwrap()).unwrap();
         Self {
             _repo: repo,
-            _home: temp_home,
             project,
-            results,
+            passed: RefCell::new(None),
         }
+    }
+
+    fn remember(&self, origin: &str, inputs: Vec<InputStamp>) {
+        assert!(!inputs.is_empty(), "a pass needs declared inputs");
+        *self.passed.borrow_mut() = Some((origin.into(), inputs));
     }
 
     fn collect(&self) -> Vec<InputStamp> {
@@ -83,15 +83,7 @@ command = ["/bin/sh", "test.sh"]
     }
 
     fn edited_input_misses(&self, path: &str, new: &str) {
-        self.results
-            .remember(
-                &self.project.root,
-                &self.results.begin("t").unwrap(),
-                "declared",
-                "previous",
-                self.collect(),
-            )
-            .unwrap();
+        self.remember("previous", self.collect());
         assert!(matches!(self.lookup(), Lookup::Hit(_)));
         fs::write(self.project.root.join(path), new).unwrap();
         assert!(
@@ -105,15 +97,12 @@ command = ["/bin/sh", "test.sh"]
     }
 
     fn lookup_inputs(&self, inputs: &[InputStamp]) -> Lookup {
-        self.results
-            .lookup_declared(
-                &self.project.root,
-                "t",
-                "declared",
-                SampleRate::from_basis_points(0).unwrap(),
-                inputs,
-            )
-            .decision()
+        match &*self.passed.borrow() {
+            Some((origin, saved)) if compare_inputs(saved, inputs).is_ok() => {
+                Lookup::Hit(origin.clone())
+            }
+            _ => Lookup::Miss(()),
+        }
     }
 }
 
@@ -137,7 +126,7 @@ fn request_for_project<'a>(
 
 fn snapshot_project(project: &fastgate_workspace::config::Loaded) -> Result<RunInputs, Unkeyable> {
     let request = request_for_project(project, &project.root, &[]);
-    collect_run(&request, &[], deadline(), &[], None)
+    collect_run(&request, &[], deadline(), &[])
 }
 
 fn deadline() -> Instant {
@@ -206,28 +195,8 @@ fn symlinked_project_roots_still_hash_working_file_bytes() {
 fn a_declared_pass_compares_the_consuming_checkout_inventory() {
     let first = Fixture::new("sub", "default", Some("test.sh"));
     let other = Fixture::new("sub", "default", Some("test.sh"));
-    first
-        .results
-        .remember(
-            &first.project.root,
-            &first.results.begin("t").unwrap(),
-            "declared",
-            "first",
-            first.collect(),
-        )
-        .unwrap();
-    let lookup = || {
-        first
-            .results
-            .lookup_declared(
-                &other.project.root,
-                "t",
-                "declared",
-                SampleRate::from_basis_points(0).unwrap(),
-                &other.collect(),
-            )
-            .decision()
-    };
+    first.remember("first", first.collect());
+    let lookup = || first.lookup_inputs(&other.collect());
     assert!(matches!(lookup(), Lookup::Hit(id) if id == "first"));
     fs::write(other.project.root.join("Cargo.lock"), "# changed\n").unwrap();
     assert!(matches!(lookup(), Lookup::Miss(_)));
@@ -265,17 +234,7 @@ fn linked_dependencies(except: &str) -> Fixture {
 }
 
 fn prime_run(fixture: &Fixture) {
-    let inputs = fixture.run_inputs().unwrap();
-    fixture
-        .results
-        .remember(
-            &fixture.project.root,
-            &fixture.results.begin("t").unwrap(),
-            "declared",
-            "previous",
-            inputs,
-        )
-        .unwrap();
+    fixture.remember("previous", fixture.run_inputs().unwrap());
     assert!(matches!(
         fixture.lookup_inputs(&fixture.run_inputs().unwrap()),
         Lookup::Hit(id) if id == "previous"

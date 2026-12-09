@@ -1,4 +1,4 @@
-use crate::common::{Setup, TARGET};
+use crate::config::common::{Setup, TARGET};
 
 #[test]
 fn path_independence_is_an_explicit_target_declaration() {

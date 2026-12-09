@@ -712,7 +712,6 @@ dependencies = [
  "rustix",
  "serde",
  "serde_json",
- "sha2",
  "signal-hook",
  "sysinfo",
  "tempfile",
@@ -722,7 +721,6 @@ dependencies = [
 name = "fastgate-run"
 version = "0.0.0"
 dependencies = [
- "fastgate-cache",
  "fastgate-diag",
  "fastgate-exec",
  "fastgate-queue",
@@ -751,7 +749,6 @@ dependencies = [
  "fastgate-queue",
  "fastgate-store",
  "fastgate-workspace",
- "rustix",
  "serde",
  "serde_json",
  "tempfile",

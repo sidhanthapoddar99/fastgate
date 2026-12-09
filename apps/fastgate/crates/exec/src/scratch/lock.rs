@@ -26,10 +26,6 @@ impl RootLock {
         Self::take_with(root, LockWait::Block)
     }
 
-    pub(super) fn try_take(root: &Path) -> io::Result<Self> {
-        Self::take_with(root, LockWait::Try)
-    }
-
     fn take_with(root: &Path, how: LockWait) -> io::Result<Self> {
         use rustix::fs::{Mode, OFlags};
         outside_account(root)?;

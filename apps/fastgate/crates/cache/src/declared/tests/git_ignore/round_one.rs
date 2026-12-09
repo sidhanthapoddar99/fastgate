@@ -128,7 +128,7 @@ fn a_legacy_suite_keeps_the_working_directory_owned_on_behalf_of_a_covered_comma
         protected_dirs: &working_dirs,
         ..fixture.request(root, &[])
     };
-    let snapshot = || collect_run(&request, &[], deadline(), &[], None).unwrap();
+    let snapshot = || collect_run(&request, &[], deadline(), &[]).unwrap();
     let before = snapshot();
     assert!(has(before.stamps(), script));
     write(root, script, "exit 1");

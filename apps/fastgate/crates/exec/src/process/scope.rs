@@ -223,7 +223,7 @@ const CGROUP_ROOT: &str = "/sys/fs/cgroup";
 pub const REFUSED_EXIT: i32 = 125;
 
 mod start;
-pub(super) use start::{Descriptors, Environment};
+pub(super) use start::Environment;
 use start::{check_script, start_transient, wait_script};
 pub use start::{valid_name, workload_observed};
 
@@ -252,24 +252,6 @@ pub fn start_isolated_prefix(
     names: &[&str],
 ) -> Result<Vec<String>, String> {
     start_prefix_with(slice, marker, names, true)
-}
-
-/// Keep the ordinary three pipes and pass only the explicit environment through the guard.
-pub fn start_explicit_prefix(
-    slice: Option<&Slice>,
-    marker: &Path,
-    names: &[&str],
-) -> Result<Vec<String>, String> {
-    startup_prefix(
-        slice,
-        marker,
-        names,
-        Environment {
-            isolated: true,
-            descriptors: Descriptors::Pipes,
-            ..Environment::default()
-        },
-    )
 }
 
 fn start_prefix_with(

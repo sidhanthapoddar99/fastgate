@@ -1,7 +1,7 @@
 //! Decide reuse and bind its reset generation under the same cache lock.
 
-use super::{Attempt, Receipt, Results, SampleRate, checkout_id};
-use crate::input::{InputStamp, compare_inputs, verify_inputs_at};
+use super::{Attempt, Receipt, Results, checkout_id};
+use crate::input::{InputStamp, verify_inputs_at};
 use crate::maintenance::LockMode;
 use crate::maintenance::{reset_generation, with_ordinary};
 use fastgate_exec::probe;
@@ -25,10 +25,6 @@ pub struct BoundLookup<T = String> {
 }
 
 impl<T> BoundLookup<T> {
-    pub fn decision(self) -> Lookup<T> {
-        self.decision
-    }
-
     pub fn into_attempt(self) -> Result<(Attempt, Lookup<T>), String> {
         match (self.attempt, self.decision) {
             (Some(attempt), decision) => Ok((attempt, decision)),
@@ -39,68 +35,6 @@ impl<T> BoundLookup<T> {
 }
 
 impl Results {
-    pub fn lookup(
-        &self,
-        root: &Path,
-        target: &str,
-        selector: &str,
-        sample: SampleRate,
-    ) -> BoundLookup {
-        let until = Instant::now() + Duration::from_millis(650);
-        self.lookup_verified(root, target, selector, sample, |saved| {
-            let mut inputs = self.with_memo(root, selector, saved);
-            let checkout = root.to_owned();
-            let now = self.now();
-            let (changed, inputs) = probe::within(until, move || {
-                verify_inputs_at(&checkout, &mut inputs, until, now)
-                    .map(|changed| (changed, inputs))
-            })
-            .map_err(|error| format!("the recorded inputs could not be rechecked ({error})"))??;
-            if changed {
-                self.keep_memo(root, selector, &inputs);
-            }
-            Ok(())
-        })
-    }
-
-    pub fn lookup_declared(
-        &self,
-        root: &Path,
-        target: &str,
-        selector: &str,
-        sample: SampleRate,
-        current: &[InputStamp],
-    ) -> BoundLookup {
-        self.lookup_verified(root, target, selector, sample.for_declared(), |saved| {
-            compare_inputs(&saved, current)?;
-            let prior = self.with_memo(root, selector, saved);
-            self.refresh_memo(root, selector, &prior, current);
-            Ok(())
-        })
-    }
-
-    pub(super) fn lookup_verified(
-        &self,
-        root: &Path,
-        target: &str,
-        selector: &str,
-        sample: SampleRate,
-        verify: impl FnOnce(Vec<InputStamp>) -> Result<(), String>,
-    ) -> BoundLookup {
-        let candidate = if matches!(regular::open(&self.disabled(target)), Ok(None)) {
-            verified_receipt(self.receipt(selector), root, verify)
-        } else {
-            Err("no previous pass for this command, tools and environment".into())
-        };
-        self.bind_lookup(target, candidate, |receipt| {
-            if sample.choose() {
-                Lookup::Sample(receipt.run_id)
-            } else {
-                Lookup::Hit(receipt.run_id)
-            }
-        })
-    }
-
     pub(super) fn bind_lookup<T>(
         &self,
         target: &str,

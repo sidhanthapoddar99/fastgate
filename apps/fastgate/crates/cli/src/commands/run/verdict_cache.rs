@@ -205,7 +205,6 @@ impl VerdictCache for Run<'_> {
             .get(target)
             .is_some_and(|definition| definition.value.cache_inputs.is_some())
             && self.loaded.target_path_independent(target)
-            && self.loaded.fresh_test_reason(target).is_none()
     }
 
     fn lookup(

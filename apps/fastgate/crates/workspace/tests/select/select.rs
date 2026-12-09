@@ -1,6 +1,6 @@
 //! Selection, one test per step of the algorithm, on small models built in code.
 
-use crate::common::{M, changes, plan, run};
+use crate::selection::common::{M, changes, plan, run};
 use fastgate_workspace::select::{
     Changes, Fate, Outcome, Place, SelectionKind, Why, explain, full, select,
 };

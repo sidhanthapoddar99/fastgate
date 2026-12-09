@@ -5,8 +5,8 @@ mod parse;
 
 use crate::child_tests;
 #[cfg(unix)]
-use crate::common::{CHILD, in_child};
-use crate::common::{commit, git, repo, write};
+use crate::git::common::{CHILD, in_child};
+use crate::git::common::{commit, git, repo, write};
 use fastgate_workspace::git::{Repo, Target, Worktree};
 #[cfg(unix)]
 use std::ffi::OsStr;
@@ -287,7 +287,7 @@ fn with_recorded_git(
 #[test]
 fn the_resolver_runs_at_most_two_git_processes() {
     with_recorded_git(
-        "worktree::the_resolver_runs_at_most_two_git_processes",
+        "git::worktree::the_resolver_runs_at_most_two_git_processes",
         slots,
         count_git_processes,
     );
@@ -297,7 +297,7 @@ fn the_resolver_runs_at_most_two_git_processes() {
 #[test]
 fn opening_an_ordinary_checkout_uses_one_git_query() {
     with_recorded_git(
-        "worktree::opening_an_ordinary_checkout_uses_one_git_query",
+        "git::worktree::opening_an_ordinary_checkout_uses_one_git_query",
         || repo(&["README.md"]),
         |dir, log| {
             let checkout = Repo::open(dir).expect("a checkout");

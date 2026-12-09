@@ -79,54 +79,12 @@ const WAIT: &str = r#"acknowledge() {
 acknowledge || exit 125
 "#;
 
-// The final shell owns the descriptor table. Close inherited descriptors above stderr and verify
-// the resulting table.
-const CLOSE_INHERITED: &str = r#"
-close_inherited() {
-  local directory=/proc/$BASHPID/fd entry fd
-  [[ -r $directory && -x $directory ]] || return 1
-  for entry in "$directory"/*; do
-    fd=${entry##*/}
-    case $fd in
-      0|1|2) continue ;;
-      *[!0-9]*) return 1 ;;
-    esac
-    # The shell's glob can see its transient directory descriptor.
-    [[ -L $entry ]] || continue
-    exec {fd}>&- || return 1
-  done
-  # Verify the final table without following any of its names outside procfs.
-  for entry in "$directory"/*; do
-    case ${entry##*/} in
-      0|1|2) ;;
-      *) [[ ! -L $entry ]] || return 1 ;;
-    esac
-  done
-}
-"#;
-
-fn close_descriptors(text: &mut String) {
-    text.push_str(CLOSE_INHERITED);
-    text.push_str("close_inherited || exit 125\n");
-    text.push_str("[[ -p /proc/$BASHPID/fd/1 && -p /proc/$BASHPID/fd/2 ]] || exit 125\n");
-}
-
-/// What the startup shell does before the workload: which variables it carries, and which
-/// descriptors the workload starts with.
+/// What the startup shell does before the workload: which variables it carries. Every
+/// descriptor fastgate's launcher leaves open across exec reaches the workload.
 #[derive(Clone, Copy, Default)]
 pub(in crate::process) struct Environment<'a> {
     pub isolated: bool,
     pub removed: &'a [&'a str],
-    pub descriptors: Descriptors,
-}
-
-#[derive(Clone, Copy, Default)]
-pub(in crate::process) enum Descriptors {
-    /// Every descriptor fastgate's launcher leaves open across exec reaches the workload.
-    #[default]
-    Inherit,
-    /// Pipes on all three standard descriptors, and nothing else.
-    Pipes,
 }
 
 pub(super) fn check_script(names: &[&str], environment: Environment<'_>) -> Result<String, String> {
@@ -176,13 +134,6 @@ shopt -s execfail || exit 125
             return Err("the child environment has an unsupported removal".into());
         }
         text.push_str(&format!("unset -v {name} || exit 125\n"));
-    }
-    match environment.descriptors {
-        Descriptors::Inherit => {}
-        Descriptors::Pipes => {
-            close_descriptors(&mut text);
-            text.push_str("[[ -p /proc/$BASHPID/fd/0 ]] || exit 125\n");
-        }
     }
     text.push_str("printf ready > \"$1\" || exit 125\n");
     for (i, name) in names.iter().enumerate() {

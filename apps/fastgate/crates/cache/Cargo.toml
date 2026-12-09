@@ -10,7 +10,7 @@ publish.workspace = true
 fastgate-workspace.workspace = true
 fastgate-diag.workspace = true
 fastgate-store.workspace = true
-getrandom = { workspace = true, features = ["std"] }
+getrandom.workspace = true
 sha1.workspace = true
 fastgate-exec.workspace = true
 serde.workspace = true

@@ -8,16 +8,8 @@ publish.workspace = true
 autotests = false
 
 [[test]]
-name = "config"
-path = "tests/config/main.rs"
-
-[[test]]
-name = "select"
-path = "tests/select/main.rs"
-
-[[test]]
-name = "git"
-path = "tests/git/main.rs"
+name = "integration"
+path = "tests/main.rs"
 
 [dependencies]
 fastgate-diag.workspace = true

@@ -32,7 +32,7 @@ pub(super) fn paths<'a>(
     until: Instant,
     repo: &'a Repo,
     git: &'a [String],
-    mapping: PathMapping<'_>,
+    mapping: PathMapping,
 ) -> Result<(BTreeSet<PathBuf>, PrunedInputs), Unkeyable> {
     let units = covered_units(request.compiled, &request.targets);
     let entries = units

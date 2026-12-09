@@ -1,6 +1,6 @@
 //! Included files: their order, their globs, and that they stay inside the project root.
 
-use crate::common::*;
+use crate::config::common::*;
 use fastgate_diag::Severity;
 use fastgate_workspace::config::LayerKind;
 use fastgate_workspace::select::RuleAction;

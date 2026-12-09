@@ -1,7 +1,7 @@
 //! Start a captured workload under the scope and startup guard.
 
 use super::Failed;
-use crate::process::scope::{self, Descriptors};
+use crate::process::scope;
 use std::ffi::OsStr;
 use std::os::unix::process::CommandExt;
 use std::path::Path;
@@ -38,7 +38,6 @@ impl Launch {
         let environment = scope::Environment {
             isolated: self.isolated,
             removed: &removed,
-            descriptors: Descriptors::Inherit,
         };
         let prefix =
             scope::startup_prefix(slice, marker, &names, environment).map_err(Failed::Start)?;

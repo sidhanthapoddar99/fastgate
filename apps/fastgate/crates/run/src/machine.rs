@@ -2,8 +2,7 @@
 //!
 //! A run asks [`Machine::reserve`] for its share before any prepare step, and holds the [`Share`]
 //! until every target's process tree has retired, not only until its top process exits. The
-//! CLI supplies a machine-queue implementation of [`Machine`]. Library callers using
-//! [`NoQueue`] get an explicit warning when no resources were reserved.
+//! CLI supplies a machine-queue implementation of [`Machine`].
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -82,32 +81,6 @@ pub(crate) fn memory_width(share: &dyn Share, bytes_per_slot: u64) -> u32 {
     share.gate_memory().map_or(width, |memory| {
         (memory / bytes_per_slot).min(u64::from(width)) as u32
     })
-}
-
-/// No queue: nothing is reserved, and the width is the machine's thread count, capped by the need.
-pub struct NoQueue;
-
-struct Unreserved {
-    width: u32,
-}
-
-impl Machine for NoQueue {
-    fn reserve(&self, need: &Need) -> fastgate_diag::Result<Box<dyn Share>> {
-        let threads = std::thread::available_parallelism()
-            .map_or(1, |n| u32::try_from(n.get()).unwrap_or(u32::MAX));
-        Ok(Box::new(Unreserved {
-            width: threads.min(need.threads.max(1)),
-        }))
-    }
-}
-
-impl Share for Unreserved {
-    fn width(&self) -> u32 {
-        self.width
-    }
-    fn queue(&self) -> &str {
-        "none"
-    }
 }
 
 /// The machine counts as over-full when the one-minute load average per CPU passes this, because

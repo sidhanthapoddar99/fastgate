@@ -41,7 +41,7 @@ impl Results {
         root: &Path,
         target: &str,
     ) -> Option<VerdictNote> {
-        let results = Self::open_read_only(home, project, super::verdict::engine).ok()?;
+        let results = Self::open_read_only(home, project).ok()?;
         let note = read::<Retained>(&results.note_path(root, target))?;
         Some(note.note)
     }

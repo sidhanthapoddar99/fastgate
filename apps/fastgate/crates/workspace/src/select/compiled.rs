@@ -67,11 +67,6 @@ impl Compiled {
         &self.data.model
     }
 
-    /// Clones of the same compilation share its identity.
-    pub fn same_instance(&self, other: &Self) -> bool {
-        Arc::ptr_eq(&self.data, &other.data)
-    }
-
     pub fn rules(&self) -> &RuleMatcher {
         &self.data.rules
     }

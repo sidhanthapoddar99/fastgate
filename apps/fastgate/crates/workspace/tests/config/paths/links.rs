@@ -1,7 +1,7 @@
 //! A link that leads nowhere is an error at its place, never a missing file.
 #![cfg(unix)]
 
-use crate::common::*;
+use crate::config::common::*;
 use fastgate_workspace::config::{Find, LoadOptions, load};
 use std::os::unix::fs::symlink;
 

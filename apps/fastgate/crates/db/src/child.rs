@@ -149,15 +149,6 @@ pub fn die_by(sig: i32) -> ! {
     std::process::exit(128 + sig)
 }
 
-/// Start `cmd`, hold the termination signals until it is reaped, and return its status.
-pub fn run_forwarding(cmd: Command) -> io::Result<ExitStatus> {
-    let guard = Guard::install()?;
-    let status = guard.run(cmd)?;
-    let sig = guard.interrupted();
-    guard.finish();
-    status.ok_or_else(|| io::Error::other(format!("interrupted by signal {sig:?}")))
-}
-
 /// How a wrapper passes a child's end on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PassOn {

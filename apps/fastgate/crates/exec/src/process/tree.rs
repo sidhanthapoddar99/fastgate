@@ -90,7 +90,6 @@ pub fn become_subreaper() -> Result<(), String> {
 struct Proc {
     parent: i32,
     group: i32,
-    session: i32,
     started: u64,
     /// Its leader has ended and no thread of it still runs.
     zombie: bool,
@@ -302,33 +301,6 @@ fn retire_verified_group(pid: i32, start: u64) -> Result<(), String> {
     }
 }
 
-/// Kill a probe and members of the private session it created before exec. The caller still
-/// owns the unreaped session leader, so neither the session nor the leader ID can be reused.
-pub fn kill_child_session(child: &std::process::Child) -> Result<(), String> {
-    let session = child.id() as i32;
-    let seen = scan();
-    if !seen
-        .procs
-        .get(&session)
-        .is_some_and(|proc| proc.session == session)
-    {
-        return Err(format!("probe {session} has no verified private session"));
-    }
-    let mut fault = seen.errors.into_iter().next();
-    for (pid, proc) in seen.procs {
-        if proc.session == session
-            && !proc.zombie
-            && let Err(why) = signal(Live {
-                pid,
-                started: proc.started,
-            })
-        {
-            fault.get_or_insert(why);
-        }
-    }
-    fault.map_or(Ok(()), Err)
-}
-
 /// Numeric reuse with a new leader proves the old group has gone. Otherwise only the kernel's
 /// group-existence check can prove absence: a process-table scan can miss a concurrent fork.
 fn confirm_group_gone(group: i32, start: u64) -> Result<(), String> {
@@ -485,10 +457,13 @@ fn parse_stat(bytes: &[u8]) -> Option<Proc> {
     let rest = std::str::from_utf8(&bytes[end + 1..]).ok()?;
     let mut f = rest.split_whitespace();
     let state = f.next()?;
+    let parent = f.next()?.parse().ok()?;
+    let group = f.next()?.parse().ok()?;
+    // Nothing reads the session, but a line whose session is not a number is still refused.
+    f.next()?.parse::<i32>().ok()?;
     Some(Proc {
-        parent: f.next()?.parse().ok()?,
-        group: f.next()?.parse().ok()?,
-        session: f.next()?.parse().ok()?,
+        parent,
+        group,
         started: f.nth(15)?.parse().ok()?,
         zombie: state == "Z",
         dead: state == "X",

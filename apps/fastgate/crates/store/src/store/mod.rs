@@ -10,8 +10,6 @@
 //! write transaction, so a process that opened the store before a newer build made it unusable to
 //! it stops writing instead of writing in a format it does not know.
 
-#[cfg(target_os = "linux")]
-pub mod engine;
 mod migrate;
 pub(crate) mod peek;
 
