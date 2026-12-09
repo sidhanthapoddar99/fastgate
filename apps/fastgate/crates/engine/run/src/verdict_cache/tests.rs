@@ -1,0 +1,105 @@
+//! A verdict decision parses the config again only when a file the load consulted changed, and it
+//! still refuses every change a fresh load would see: an included file, a new local file, a new
+//! include match and a changed variable.
+
+use super::config_unchanged;
+use fastgate_workspace::config::{Find, LoadOptions, Loaded, OPTIONS, load};
+use std::{cell::Cell, fs, path::Path};
+
+thread_local! {
+    /// How many times this thread parsed the config again to compare it.
+    pub(super) static RELOADS: Cell<usize> = const { Cell::new(0) };
+}
+
+const TARGET: &str = "[target.t]\nrunner = \"command\"\ncommand = [\"true\"]\n";
+
+struct Project {
+    dir: tempfile::TempDir,
+    options: LoadOptions,
+    loaded: Loaded,
+}
+
+impl Project {
+    fn new() -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        // A `.git` folder bounds the walk up to the project file.
+        fs::create_dir(dir.path().join(".git")).unwrap();
+        write(
+            dir.path(),
+            "fastgate.toml",
+            "[project]\ninclude = [\"parts/*.toml\"]\n",
+        );
+        write(dir.path(), "parts/a.toml", TARGET);
+        let options = LoadOptions::files_only(Find::Upward(dir.path().to_owned()));
+        let loaded = load(&options).unwrap();
+        Self {
+            dir,
+            options,
+            loaded,
+        }
+    }
+
+    fn write(&self, name: &str, text: &str) {
+        write(self.dir.path(), name, text);
+    }
+
+    /// Whether the config still matches, and whether it was parsed again to tell.
+    fn check(&self, options: &LoadOptions) -> (bool, bool) {
+        let before = RELOADS.with(Cell::get);
+        let same = config_unchanged(&self.loaded, options);
+        (same, RELOADS.with(Cell::get) > before)
+    }
+}
+
+fn write(root: &Path, name: &str, text: &str) {
+    let path = root.join(name);
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::write(path, text).unwrap();
+}
+
+#[test]
+fn an_unchanged_config_is_not_parsed_again() {
+    let project = Project::new();
+    for _ in 0..3 {
+        assert_eq!(project.check(&project.options), (true, false));
+    }
+}
+
+#[test]
+fn an_edit_that_changes_nothing_still_matches_after_a_fresh_load() {
+    let project = Project::new();
+    project.write("parts/a.toml", &format!("{TARGET}# a note\n"));
+    assert_eq!(project.check(&project.options), (true, true));
+}
+
+#[test]
+fn an_edited_include_does_not_match() {
+    let project = Project::new();
+    project.write("parts/a.toml", &TARGET.replace("true", "false"));
+    assert_eq!(project.check(&project.options), (false, true));
+}
+
+#[test]
+fn a_new_local_file_does_not_match() {
+    let project = Project::new();
+    project.write("fastgate.local.toml", "[target.t]\ncommand = [\"false\"]\n");
+    assert_eq!(project.check(&project.options), (false, true));
+}
+
+#[test]
+fn a_new_include_match_does_not_match() {
+    let project = Project::new();
+    project.write(
+        "parts/b.toml",
+        "[target.u]\nrunner = \"command\"\ncommand = [\"true\"]\n",
+    );
+    assert_eq!(project.check(&project.options), (false, true));
+}
+
+#[test]
+fn a_changed_variable_does_not_match() {
+    let project = Project::new();
+    let mut options = project.options.clone();
+    options.env.insert(OPTIONS[1].env.into(), "77s".into());
+    assert_eq!(project.check(&options), (false, true));
+}

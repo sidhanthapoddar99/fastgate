@@ -15,7 +15,7 @@ use fastgate_cache::{
 };
 use fastgate_store::{Home, ProjectId};
 use fastgate_workspace::{
-    config::{Loaded, RunKind},
+    config::{LoadOptions, Loaded, RunKind},
     git::Repo,
 };
 use std::{
@@ -25,8 +25,9 @@ use std::{
     time::{Duration, Instant},
 };
 
-/// Loads the project's config again, so a decision can confirm it did not change under the run.
-pub type Reload<'a> = Box<dyn Fn() -> Option<Loaded> + 'a>;
+/// The load options the process gives now, so a decision can confirm the config did not change
+/// under the run.
+pub type Reload<'a> = Box<dyn Fn() -> Option<LoadOptions> + 'a>;
 
 /// What one run's verdict decisions need: its config, home, project, run ID and run folder.
 pub struct Scope<'a> {
@@ -45,8 +46,9 @@ pub struct Run<'a> {
     configs: Vec<PathBuf>,
     store: Results,
     tree: Option<String>,
+    /// The checkout, opened once; every snapshot lists its inputs through it.
+    repo: Repo,
     common_git_dir: PathBuf,
-    project_prefix: String,
     pending: BTreeMap<String, Pending>,
     decisions: BTreeMap<String, (Option<VerdictKey>, VerdictNote)>,
 }
@@ -76,19 +78,17 @@ impl<'a> Run<'a> {
             store: Results::open_verdict(run.home, run.project).ok()?,
             tree: repo.head_tree().ok().flatten(),
             common_git_dir: repo.common_dir().ok()?,
-            project_prefix: repo.prefix,
+            repo,
             pending: BTreeMap::new(),
             decisions: BTreeMap::new(),
         })
     }
 
     fn config_matches(&self) -> bool {
-        (self.reload)().is_some_and(|current| {
-            current.root == self.loaded.root
-                && current.project == self.loaded.project
-                && current.consulted_files == self.loaded.consulted_files
-                && Repo::open(&current.root).is_ok_and(|repo| {
-                    repo.prefix == self.project_prefix
+        (self.reload)().is_some_and(|options| {
+            config_unchanged(self.loaded, &options)
+                && Repo::open(&self.loaded.root).is_ok_and(|repo| {
+                    repo.prefix == self.repo.prefix
                         && repo
                             .common_dir()
                             .is_ok_and(|dir| dir == self.common_git_dir)
@@ -116,6 +116,7 @@ impl<'a> Run<'a> {
             configs: &self.configs,
             search: &declared::search(environment),
             project: &self.loaded.project,
+            repo: Some(&self.repo),
         };
         declared::collect_verdict(&request, prior, Instant::now() + Duration::from_secs(4))
     }
@@ -261,7 +262,7 @@ impl Run<'_> {
             VerdictScope {
                 root: &self.loaded.root,
                 common_git_dir: &self.common_git_dir,
-                project_prefix: &self.project_prefix,
+                project_prefix: &self.repo.prefix,
             },
             target,
             &action,
@@ -332,6 +333,22 @@ impl Run<'_> {
     }
 }
 
+/// Whether the config these options load now is the one the run loaded. When every file the load
+/// consulted still holds the same bytes, nothing is parsed again; otherwise the config is loaded
+/// and compared, so an edit that changes nothing still matches.
+fn config_unchanged(loaded: &Loaded, options: &LoadOptions) -> bool {
+    if *options == loaded.options && loaded.unchanged(Instant::now() + Duration::from_secs(4)) {
+        return true;
+    }
+    #[cfg(test)]
+    tests::RELOADS.with(|count| count.set(count.get() + 1));
+    fastgate_workspace::config::load(options).is_ok_and(|current| {
+        current.root == loaded.root
+            && current.project == loaded.project
+            && current.consulted_files == loaded.consulted_files
+    })
+}
+
 fn fresh(why: impl Into<String>) -> VerdictNote {
     VerdictNote {
         state: VerdictState::Fresh,
@@ -373,3 +390,6 @@ fn effective_environment(environment: &BTreeMap<String, String>) -> Vec<(OsStrin
         .map(|(name, value)| (name.into(), value.into()))
         .collect()
 }
+
+#[cfg(test)]
+mod tests;

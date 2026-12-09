@@ -1,15 +1,15 @@
 //! Standalone runs share the checkout while a gate holds it exclusively.
 
+use crate::commands::queue::project::Checkout;
 use crate::frame::spec::Failure;
 use fastgate_diag::{Diagnostic, codes::run as code};
 use fastgate_store::checkout_lock::{self, Hold, Unlockable};
 use std::io::{self, Write};
-use std::path::Path;
 
 /// Shares the checkout's lock for a standalone run. `None` means the project is not in a Git
 /// checkout, so there is nothing to share.
-pub(in crate::commands::run) fn hold(root: &Path) -> Result<Option<Hold>, Failure> {
-    let Ok(repo) = fastgate_workspace::git::Repo::open(root) else {
+pub(in crate::commands::run) fn hold(checkout: &Checkout) -> Result<Option<Hold>, Failure> {
+    let Ok(repo) = checkout.repo() else {
         return Ok(None);
     };
     checkout_lock::share(&repo.git_dir, || {

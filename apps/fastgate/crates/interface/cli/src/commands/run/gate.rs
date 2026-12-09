@@ -2,6 +2,7 @@
 
 use super::machine;
 use crate::commands::gate::{Admission, TARGET};
+use crate::commands::queue::project::Checkout;
 use crate::frame::spec::{Ctx, Failure, Outcome};
 use crate::runview::Picked;
 use clap::ArgMatches;
@@ -22,7 +23,8 @@ pub(in crate::commands) fn gate_request(
     admission: Admission,
     warnings: &mut Vec<fastgate_diag::Diagnostic>,
 ) -> Result<Request, Failure> {
-    let work = work(loaded, project, picked, run);
+    let opened = Checkout::new(&loaded.root);
+    let work = work(loaded, project, picked, run, &opened);
     let mut request = machine::request(queue, &work, warnings)?;
     let Admission { cap, test_only } = admission;
     request.target = TARGET.into();
@@ -74,13 +76,14 @@ pub(in crate::commands) fn gate_tests(
 ) -> Result<Outcome, Failure> {
     let command = test_command(args, picked);
     let run = RunId::generate();
-    let commit = super::head_of(&loaded.root);
+    let opened = Checkout::new(&loaded.root);
+    let commit = super::head_of(&opened);
     let work = machine::Work {
         commit: commit.as_deref(),
         fail_fast: loaded.config.fail_fast,
         worker_command: Some(&command),
         write_cap: None,
-        ..work(loaded, project, picked, &run)
+        ..work(loaded, project, picked, &run, &opened)
     };
     let coordinator = Ctx {
         run_worker: None,
@@ -116,6 +119,7 @@ pub(super) fn work<'a>(
     project: &'a ProjectId,
     picked: &'a Picked,
     run: &'a RunId,
+    checkout: &'a Checkout,
 ) -> machine::Work<'a> {
     machine::Work {
         loaded,
@@ -131,6 +135,7 @@ pub(super) fn work<'a>(
         explain_cache: false,
         worker_command: None,
         write_cap: None,
+        checkout,
     }
 }
 

@@ -27,33 +27,53 @@ pub fn widen(
     plan: Plan,
     tests_only: bool,
 ) -> Plan {
-    analyze(loaded, changes, outside, plan, tests_only, false).0
+    Widen::new(loaded, changes, outside).plan(plan, tests_only)
+}
+
+/// Widens plans for one snapshot of changes through the Cargo graphs it reads once per manifest,
+/// so selectors that widen the same changes at the same moment, such as a gate's lint and
+/// typecheck rungs, share one `cargo metadata` call. Make a new one for another snapshot or a
+/// later moment, because Cargo's answer follows the tree.
+pub struct Widen<'a> {
+    loaded: &'a Loaded,
+    catalog: Catalog<'a>,
+}
+
+impl<'a> Widen<'a> {
+    pub fn new(loaded: &'a Loaded, changes: &'a Changes, outside: Option<&Path>) -> Self {
+        let paths = changed_paths(&loaded.root, changes, outside);
+        Self {
+            loaded,
+            catalog: Catalog::new(&loaded.root, paths, false),
+        }
+    }
+
+    /// `plan` with the targets and Clippy checks the changes reach through Cargo; only test
+    /// targets when `tests_only`.
+    pub fn plan(&mut self, mut plan: Plan, tests_only: bool) -> Plan {
+        let Some(first) = self.catalog.changes().first().map(|change| change.name) else {
+            return plan;
+        };
+        widen_tests(self.loaded, &mut plan, &mut self.catalog, first);
+        if !tests_only {
+            widen_checks(self.loaded, &mut plan, &mut self.catalog, first);
+        }
+        plan
+    }
 }
 
 pub fn scope_changed(
     loaded: &Loaded,
     changes: &Changes,
     outside: &Path,
-    plan: Plan,
-) -> (Plan, Scopes) {
-    analyze(loaded, changes, Some(outside), plan, true, true)
-}
-
-fn analyze(
-    loaded: &Loaded,
-    changes: &Changes,
-    outside: Option<&Path>,
     mut plan: Plan,
-    tests_only: bool,
-    scope: bool,
 ) -> (Plan, Scopes) {
-    let paths = changed_paths(&loaded.root, changes, outside);
-    let Some(first) = paths.first() else {
+    let paths = changed_paths(&loaded.root, changes, Some(outside));
+    let Some(first) = paths.first().map(|change| change.name) else {
         return (plan, Scopes::new());
     };
     // Any other input can change the recipe or reach an unmodeled dependency.
-    let narrow = scope
-        && paths.len() == changes.paths.len() + changes.outside.len()
+    let narrow = paths.len() == changes.paths.len() + changes.outside.len()
         && paths
             .iter()
             .all(|change| change.absolute.extension().is_some_and(|ext| ext == "rs"))
@@ -62,11 +82,8 @@ fn analyze(
             .runs
             .values()
             .any(|run| automatic_scope(run).is_some());
-    let mut catalog = Catalog::new(&loaded.root, &paths, narrow);
-    widen_tests(loaded, &mut plan, &mut catalog, first.name);
-    if !tests_only {
-        widen_checks(loaded, &mut plan, &mut catalog, first.name);
-    }
+    let mut catalog = Catalog::new(&loaded.root, paths, narrow);
+    widen_tests(loaded, &mut plan, &mut catalog, first);
     let scopes = if narrow {
         loaded
             .config

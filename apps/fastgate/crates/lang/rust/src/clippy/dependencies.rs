@@ -26,6 +26,7 @@ pub(super) fn read(
     let mut read = BTreeSet::new();
     let mut checked = BTreeSet::new();
     let mut witness = BTreeSet::new();
+    let mut sources = modules::Sources::default();
     for artifact in artifacts {
         let source = root.join(&artifact.source);
         let paths = artifact_inputs(workspace, build_dir, artifact, &source)?;
@@ -37,7 +38,7 @@ pub(super) fn read(
             features: &artifact.features,
             test: artifact.test,
         };
-        let modules = modules::checked(root, &source, &paths, &facts);
+        let modules = modules::checked(root, &source, &paths, &facts, &mut sources);
         checked.extend(modules.iter().map(|path| slashed(path)));
         witness.extend(paths);
     }
@@ -154,3 +155,6 @@ fn legacy_build_script(path: &Path, build_dir: &Path) -> io::Result<Option<PathB
     }
     rooted_sidecar(build_dir, &path.with_file_name(format!("{stem}.d")))
 }
+
+#[cfg(test)]
+mod tests;

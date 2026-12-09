@@ -44,6 +44,9 @@ pub struct Repo {
     pub index: Option<PathBuf>,
     /// The checkout's git directory, which holds its own index; a linked worktree has its own.
     pub git_dir: PathBuf,
+    /// The common git directory as the opening call printed it, not yet verified. `None` makes
+    /// [`Repo::common_dir`] ask git.
+    pub common: Option<PathBuf>,
 }
 
 /// The paths changed since a merge base.
@@ -97,10 +100,12 @@ impl Repo {
             top,
             prefix,
             git_dir,
+            common,
         } = checkout::paths(root)?;
         Ok(Self {
             index: inherited.index_for(&top, &git_dir)?,
             git_dir,
+            common,
             top,
             prefix: value(prefix, "the project's path in the work tree")?,
         })
@@ -320,13 +325,19 @@ impl Repo {
         Ok(paths)
     }
 
-    /// The canonical Git directory shared by linked worktrees.
+    /// The canonical Git directory shared by linked worktrees. The path the opening call printed
+    /// is resolved again here, so no second git call is needed.
     pub fn common_dir(&self) -> fastgate_diag::Result<PathBuf> {
-        let common = self.git(
-            &["rev-parse", "--path-format=absolute", "--git-common-dir"],
-            &[],
-        )?;
-        let path = PathBuf::from(value(common.stdout, "the common git directory's path")?);
+        let path = match &self.common {
+            Some(path) => path.clone(),
+            None => {
+                let common = self.git(
+                    &["rev-parse", "--path-format=absolute", "--git-common-dir"],
+                    &[],
+                )?;
+                PathBuf::from(value(common.stdout, "the common git directory's path")?)
+            }
+        };
         path.canonicalize().map_err(|e| {
             fail(
                 &codes::git::GIT_FAILED,

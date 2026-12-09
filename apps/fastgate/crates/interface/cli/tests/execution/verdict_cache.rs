@@ -1,6 +1,7 @@
 //! Plant changes through the real run command and count actual producer executions.
 
 mod environment;
+mod git_calls;
 
 use crate::common::{Sample, code, stdout};
 use serde_json::Value;

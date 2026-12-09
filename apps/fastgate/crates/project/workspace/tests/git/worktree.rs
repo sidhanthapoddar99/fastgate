@@ -306,6 +306,8 @@ fn opening_an_ordinary_checkout_uses_one_git_query() {
             assert_eq!(checkout.top, real(dir));
             assert!(checkout.prefix.is_empty());
             assert_eq!(checkout.git_dir, real(&dir.join(".git")));
+            // The common folder comes from the same query.
+            assert_eq!(checkout.common_dir().unwrap(), real(&dir.join(".git")));
             let calls = recorded_calls(log);
             assert_eq!(calls.len(), 1, "{calls:?}");
         },

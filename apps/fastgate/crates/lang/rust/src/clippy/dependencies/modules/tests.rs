@@ -147,7 +147,8 @@ fn walk(dir: &tempfile::TempDir, loaded: &BTreeSet<PathBuf>, test: bool) -> Vec<
         features: &features,
         test,
     };
-    let mut credited: Vec<_> = checked(&root, &root.join("src/lib.rs"), loaded, &facts)
+    let crate_root = root.join("src/lib.rs");
+    let mut credited: Vec<_> = checked(&root, &crate_root, loaded, &facts, &mut Sources::default())
         .iter()
         .map(|path| fastgate_diag::findings::finding::slashed(path))
         .collect();
@@ -183,4 +184,34 @@ fn a_linked_module_file_earns_no_credit() {
     let mut loaded = loaded;
     loaded.insert(root.join("src/alias.rs"));
     assert_eq!(walk(&dir, &loaded, false), ["src/lib.rs", "src/real.rs"]);
+}
+
+#[test]
+fn artifacts_of_one_read_parse_each_module_file_once() {
+    let (dir, loaded) = crate_tree(LIB, FILES);
+    let root = dir.path().canonicalize().unwrap();
+    let features = BTreeSet::from(["on".to_owned()]);
+    let facts = |test| Facts {
+        features: &features,
+        test,
+    };
+    let crate_root = root.join("src/lib.rs");
+    let before = parses();
+    let mut sources = Sources::default();
+    let library = checked(&root, &crate_root, &loaded, &facts(false), &mut sources);
+    let once = parses() - before;
+    let tested = checked(&root, &crate_root, &loaded, &facts(true), &mut sources);
+    // The test build reaches one more file, `src/tests.rs`; every other file is parsed already.
+    assert_eq!(parses() - before, once + 1);
+    let alone = |test| {
+        checked(
+            &root,
+            &crate_root,
+            &loaded,
+            &facts(test),
+            &mut Sources::default(),
+        )
+    };
+    assert_eq!(library, alone(false));
+    assert_eq!(tested, alone(true));
 }

@@ -7,8 +7,9 @@
 
 use super::attributes::{self, Facts};
 use fastgate_diag::findings::finding::lexical;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use syn::{Item, ItemMod, ext::IdentExt};
 
 const MAX_SOURCE: usize = 8 * 1024 * 1024;
@@ -35,6 +36,43 @@ impl Scope {
     }
 }
 
+/// The parsed module files of one dep-info read, by the path the walk opened, so artifacts that
+/// share sources, such as a library and its test build, read and parse each file once. A file
+/// that could not be read or parsed is kept as `None`. Each artifact still applies its own
+/// dep-info, attributes and links to the parsed file.
+#[derive(Default)]
+pub(super) struct Sources {
+    parsed: BTreeMap<PathBuf, Option<Rc<syn::File>>>,
+}
+
+impl Sources {
+    fn parse(&mut self, file: &Path) -> Option<Rc<syn::File>> {
+        self.parsed
+            .entry(file.to_owned())
+            .or_insert_with(|| parse(file).map(Rc::new))
+            .clone()
+    }
+}
+
+fn parse(file: &Path) -> Option<syn::File> {
+    let text = fastgate_base::fs::regular::read(file, MAX_SOURCE).ok()??;
+    let text = std::str::from_utf8(&text).ok()?;
+    #[cfg(test)]
+    PARSES.with(|parses| parses.set(parses.get() + 1));
+    syn::parse_file(text).ok()
+}
+
+#[cfg(test)]
+thread_local! {
+    /// How many files this thread has parsed, so a test can prove a file is parsed once.
+    static PARSES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(test)]
+pub(super) fn parses() -> usize {
+    PARSES.with(std::cell::Cell::get)
+}
+
 /// The checkout-relative `.rs` files that `crate_root` compiles as modules. `loaded` holds the
 /// lexical paths from the artifact's dep-info.
 pub(super) fn checked(
@@ -42,6 +80,7 @@ pub(super) fn checked(
     crate_root: &Path,
     loaded: &BTreeSet<PathBuf>,
     facts: &Facts<'_>,
+    sources: &mut Sources,
 ) -> BTreeSet<PathBuf> {
     let (Some(dir), Ok(real_root)) = (crate_root.parent(), root.canonicalize()) else {
         return BTreeSet::new();
@@ -51,6 +90,7 @@ pub(super) fn checked(
         real_root,
         loaded,
         facts,
+        sources,
         pending: vec![(crate_root.to_owned(), Scope::owned(dir.to_owned()))],
         credited: BTreeSet::new(),
     };
@@ -72,6 +112,7 @@ struct Walk<'a> {
     real_root: PathBuf,
     loaded: &'a BTreeSet<PathBuf>,
     facts: &'a Facts<'a>,
+    sources: &'a mut Sources,
     pending: Vec<(PathBuf, Scope)>,
     credited: BTreeSet<PathBuf>,
 }
@@ -82,13 +123,7 @@ impl Walk<'_> {
         if !self.loaded.contains(&lexical(file)) || fastgate_base::forbidden(file) {
             return;
         }
-        let Ok(Some(text)) = fastgate_base::fs::regular::read(file, MAX_SOURCE) else {
-            return;
-        };
-        let Ok(text) = std::str::from_utf8(&text) else {
-            return;
-        };
-        let Ok(body) = syn::parse_file(text) else {
+        let Some(body) = self.sources.parse(file) else {
             return;
         };
         if !attributes::compiles(&body.attrs, self.facts) {

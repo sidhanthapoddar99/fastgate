@@ -32,6 +32,9 @@ pub struct Request<'a> {
     pub configs: &'a [PathBuf],
     pub search: &'a OsStr,
     pub project: &'a fastgate_workspace::config::project::ProjectFile,
+    /// The checkout, when the caller already opened it for this root. Each snapshot still lists
+    /// its files, so a file added during the command is seen.
+    pub repo: Option<&'a fastgate_workspace::git::Repo>,
 }
 
 pub fn covered_units<'a>(compiled: &'a Compiled, targets: &BTreeSet<&'a str>) -> BTreeSet<&'a str> {
@@ -146,7 +149,7 @@ fn collect_inputs(
         .root
         .canonicalize()
         .map_err(|_| refusal("the declared project root could not be resolved"))?;
-    let (repo, inventory) = inventory::project_inventory(&root)?;
+    let (repo, inventory) = inventory::project_inventory(&root, request.repo)?;
     let (mut paths, stores) = explicit::paths(request, &root, until, &repo, &inventory)?;
     paths.extend(
         inventory

@@ -117,6 +117,10 @@ pub struct Loaded {
     pub consulted_files: BTreeMap<PathBuf, ConfigFile>,
     /// The directory listings and matches consulted by include globs, if any.
     pub include_globs: Option<IncludeGlobs>,
+    /// What each consulted file held when it was read: its text, or `None` when it was absent.
+    contents: BTreeMap<PathBuf, Option<String>>,
+    /// The options this config was loaded with.
+    pub options: LoadOptions,
     /// All layers merged: every value in force, each with its source.
     pub tree: Node,
     /// The typed file read from `tree`, with defaults filled in.
@@ -143,6 +147,25 @@ impl Loaded {
             .get(target)
             .and_then(|target| target.value.path_independent.as_ref())
             .is_some_and(|setting| setting.value)
+    }
+
+    /// Whether loading again with the same options would read the same thing: every consulted file
+    /// holds the bytes it held, every absent one is still absent, and each include glob sees the
+    /// same listings. `false` when any of that cannot be shown, so a caller loads again to
+    /// compare.
+    pub fn unchanged(&self, until: std::time::Instant) -> bool {
+        self.consulted_files
+            .keys()
+            .all(|path| match self.contents.get(path) {
+                Some(Some(text)) => layers::read_regular(path).is_ok_and(|now| now == *text),
+                Some(None) => std::fs::symlink_metadata(path)
+                    .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound),
+                None => false,
+            })
+            && self
+                .include_globs
+                .as_ref()
+                .is_none_or(|globs| globs.recheck(until))
     }
 
     /// Could a changed project-relative path belong to an include, even if it was deleted?
@@ -179,6 +202,7 @@ pub fn load(options: &LoadOptions) -> Result<Loaded, Vec<Diagnostic>> {
     let mut found = Found::default();
     let (root, file) = discover::find_with(&options.find, |path| {
         found.files.insert(path.to_owned(), ConfigFile::Optional);
+        found.absent(path);
     })
     .map_err(|d| vec![*d])?;
     let user_home = std::env::home_dir();
@@ -203,6 +227,8 @@ pub fn load(options: &LoadOptions) -> Result<Loaded, Vec<Diagnostic>> {
         includes,
         consulted_files: found.files,
         include_globs: found.include_globs,
+        contents: found.contents,
+        options: options.clone(),
         tree,
         project,
         config,

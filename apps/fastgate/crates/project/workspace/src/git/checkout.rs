@@ -1,4 +1,4 @@
-//! Discover the three paths in one Git call when they fit on separate lines.
+//! Discover the checkout's paths in one Git call when they fit on separate lines.
 
 use crate::git::run::{fail, git, line, value};
 use fastgate_diag::codes;
@@ -8,6 +8,8 @@ pub(super) struct Paths {
     pub(super) top: PathBuf,
     pub(super) prefix: Vec<u8>,
     pub(super) git_dir: PathBuf,
+    /// The common git directory, as the same call printed it, when the call could give it.
+    pub(super) common: Option<PathBuf>,
 }
 
 pub(super) fn paths(root: &Path) -> fastgate_diag::Result<Paths> {
@@ -17,6 +19,8 @@ pub(super) fn paths(root: &Path) -> fastgate_diag::Result<Paths> {
         "--show-toplevel",
         "--show-prefix",
         "--absolute-git-dir",
+        "--path-format=absolute",
+        "--git-common-dir",
     ];
     if crate::git::in_a_checkout(root)
         && let Ok(ran) = git(root, &args, &[])
@@ -33,6 +37,7 @@ pub(super) fn paths(root: &Path) -> fastgate_diag::Result<Paths> {
         top: PathBuf::from(value(top.stdout, "the work tree's path")?),
         prefix: prefix.stdout,
         git_dir: PathBuf::from(value(git_dir.stdout, "the git directory's path")?),
+        common: None,
     })
 }
 
@@ -46,9 +51,11 @@ fn parse(bytes: &[u8]) -> Option<Paths> {
     let top = Path::new(fields.next()?);
     let prefix = fields.next()?;
     let git_dir = Path::new(fields.next()?);
+    let common = Path::new(fields.next()?);
     if fields.next().is_some()
         || !top.is_absolute()
         || !git_dir.is_absolute()
+        || !common.is_absolute()
         || (!prefix.is_empty() && (Path::new(prefix).is_absolute() || !prefix.ends_with('/')))
         || text.contains('\0')
     {
@@ -58,6 +65,7 @@ fn parse(bytes: &[u8]) -> Option<Paths> {
         top: top.to_owned(),
         prefix: prefix.as_bytes().to_vec(),
         git_dir: git_dir.to_owned(),
+        common: Some(common.to_owned()),
     })
 }
 
@@ -96,20 +104,24 @@ mod tests {
 
     #[test]
     fn checkout_paths_keep_empty_prefixes_and_spaces() {
-        let root = parse(b"true\n/work tree \n\n/git dir \n").expect("one line for each value");
+        let root = parse(b"true\n/work tree \n\n/git dir \n/common dir \n")
+            .expect("one line for each value");
         assert_eq!(root.top, Path::new("/work tree "));
         assert_eq!(root.git_dir, Path::new("/git dir "));
+        assert_eq!(root.common.as_deref(), Some(Path::new("/common dir ")));
         assert!(root.prefix.is_empty());
-        let nested = parse(b"true\n/work tree\nsub dir/\n/git dir\n").expect("a nested checkout");
+        let nested =
+            parse(b"true\n/work tree\nsub dir/\n/git dir\n/common\n").expect("a nested checkout");
         assert_eq!(nested.prefix, b"sub dir/");
     }
 
     #[test]
     fn a_newline_in_any_field_needs_individual_queries() {
         for output in [
-            b"true\n/work tree\nextra\nsub/\n/git dir\n".as_slice(),
-            b"true\n/work tree\nsub\nextra/\n/git dir\n",
-            b"true\n/work tree\nsub/\n/git dir\nextra\n",
+            b"true\n/work tree\nextra\nsub/\n/git dir\n/common\n".as_slice(),
+            b"true\n/work tree\nsub\nextra/\n/git dir\n/common\n",
+            b"true\n/work tree\nsub/\n/git dir\nextra\n/common\n",
+            b"true\n/work tree\nsub/\n/git dir\n/common\nextra\n",
         ] {
             assert!(parse(output).is_none(), "{output:?}");
         }
@@ -118,16 +130,18 @@ mod tests {
     #[test]
     fn missing_malformed_and_non_utf8_fields_need_individual_queries() {
         for output in [
-            b"true\n/work\nsub/\n/git".as_slice(),
+            b"true\n/work\nsub/\n/git\n/common".as_slice(),
+            b"true\n/work\nsub/\n/git\n",
             b"true\n/work\n\n",
-            b"true\n/work\n\n\n",
-            b"true\nwork\nsub/\n/git\n",
-            b"true\n/work\nsub/\ngit\n",
-            b"true\n/work\n/sub/\n/git\n",
-            b"true\n/work\nsub\n/git\n",
-            b"false\n/work\nsub/\n/git\n",
-            b"true\n/work\n\xff/\n/git\n",
-            b"true\n/work\0\nsub/\n/git\n",
+            b"true\n/work\n\n\n\n",
+            b"true\nwork\nsub/\n/git\n/common\n",
+            b"true\n/work\nsub/\ngit\n/common\n",
+            b"true\n/work\nsub/\n/git\ncommon\n",
+            b"true\n/work\n/sub/\n/git\n/common\n",
+            b"true\n/work\nsub\n/git\n/common\n",
+            b"false\n/work\nsub/\n/git\n/common\n",
+            b"true\n/work\n\xff/\n/git\n/common\n",
+            b"true\n/work\0\nsub/\n/git\n/common\n",
         ] {
             assert!(parse(output).is_none(), "{output:?}");
         }

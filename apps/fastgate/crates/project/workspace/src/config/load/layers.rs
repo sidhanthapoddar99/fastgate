@@ -20,6 +20,8 @@ pub(super) struct Found {
     pub faults: Vec<Diagnostic>,
     pub warnings: Vec<Diagnostic>,
     pub files: BTreeMap<PathBuf, ConfigFile>,
+    /// What each consulted file held: its text, or `None` when it was absent.
+    pub contents: BTreeMap<PathBuf, Option<String>>,
     pub include_globs: Option<include::IncludeGlobs>,
 }
 
@@ -37,7 +39,23 @@ impl Found {
 
     fn optional_present(&mut self, file: &Path) -> Option<bool> {
         self.files.insert(file.to_owned(), ConfigFile::Optional);
-        self.keep(present(file).map_err(|d| vec![*d]))
+        let present = self.keep(present(file).map_err(|d| vec![*d]))?;
+        if !present {
+            self.absent(file);
+        }
+        Some(present)
+    }
+
+    /// Records a consulted file that is not there.
+    pub(super) fn absent(&mut self, file: &Path) {
+        self.contents.insert(file.to_owned(), None);
+    }
+
+    /// Records the text read from a consulted file.
+    fn read(&mut self, file: &Path, text: io::Result<String>) -> Option<String> {
+        let text = self.keep(text.map_err(|e| vec![unreadable(file, &e)]))?;
+        self.contents.insert(file.to_owned(), Some(text.clone()));
+        Some(text)
     }
 
     /// The value, or `None` with its faults recorded.
@@ -167,8 +185,7 @@ fn read_json(root: &Path, file: &Path, found: &mut Found) -> Option<Node> {
         .files
         .entry(file.to_owned())
         .or_insert(ConfigFile::Required);
-    let text = read_regular(file).map_err(|e| vec![unreadable(file, &e)]);
-    let text = found.keep(text)?;
+    let text = found.read(file, read_regular(file))?;
     let tree = found.keep(json_doc::parse(&text, &shown(root, file)).map_err(|d| vec![*d]))?;
     part_root(tree, &mut found.faults)
 }
@@ -233,15 +250,14 @@ fn read_toml(root: &Path, file: &Path, found: &mut Found) -> Option<Node> {
         .files
         .entry(file.to_owned())
         .or_insert(ConfigFile::Required);
-    let text = read_regular(file).map_err(|e| vec![unreadable(file, &e)]);
-    let (node, faults) =
-        found.keep(text.and_then(|t| toml_doc::parse_partial(&t, &shown(root, file))))?;
+    let text = found.read(file, read_regular(file))?;
+    let (node, faults) = found.keep(toml_doc::parse_partial(&text, &shown(root, file)))?;
     found.add(faults);
     Some(node)
 }
 
 /// Open without waiting for a FIFO producer, then inspect the descriptor actually read.
-fn read_regular(path: &Path) -> io::Result<String> {
+pub(super) fn read_regular(path: &Path) -> io::Result<String> {
     let mut options = std::fs::File::options();
     options.read(true);
     #[cfg(unix)]

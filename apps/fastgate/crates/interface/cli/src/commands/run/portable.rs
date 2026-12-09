@@ -113,7 +113,8 @@ pub(super) fn launch(
         &mut warnings,
     )?;
     request.run = fastgate_base::RunId::new(run_id)?;
-    let _checkout = crate::commands::run::checkout::hold(&loaded.root)?;
+    let opened = crate::commands::queue::project::Checkout::new(&loaded.root);
+    let _checkout = crate::commands::run::checkout::hold(&opened)?;
     let plan = WorkerPlan::Run {
         targets: picked.targets.clone(),
         coordinator: None,
@@ -173,7 +174,9 @@ pub(in crate::commands) fn gate_tests(
     let folder = run_dir(home, project, run_id)?;
     let mut diagnostics = Vec::new();
     let scratch = portable::scratch(home, run_id, &mut diagnostics)?;
-    let commit = head_of(&loaded.root);
+    let commit = head_of(&crate::commands::queue::project::Checkout::new(
+        &loaded.root,
+    ));
     let machine = Reserved::new(lease);
     let started = Started {
         loaded,

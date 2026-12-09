@@ -12,7 +12,9 @@ use fastgate_schedule::Cap;
 use fastgate_store::ProjectId;
 use fastgate_workspace::config::de::Sourced;
 use fastgate_workspace::config::{Find, Loaded, load};
-use std::path::PathBuf;
+use fastgate_workspace::git::Repo;
+use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 
 pub(crate) struct Project {
     pub id: String,
@@ -40,9 +42,10 @@ pub(crate) fn project(
         }
     };
     warnings.extend(loaded.warnings.iter().cloned());
-    let id = crate::runview::project_id(&loaded)?;
+    let checkout = Checkout::new(&loaded.root);
+    let id = crate::runview::project_id_with(&loaded, || Ok(checkout.repo()?.common_dir()?))?;
     let (cap, checkout_cap) = caps(queue, &loaded, warnings)?;
-    let root = checkout_root(&loaded)?;
+    let root = checkout.folder(&loaded)?;
     Ok(Project {
         id: id.as_str().to_owned(),
         cap,
@@ -52,18 +55,48 @@ pub(crate) fn project(
 }
 
 pub(crate) fn checkout_root(loaded: &Loaded) -> Result<PathBuf, Failure> {
-    Ok(match fastgate_workspace::git::Repo::open(&loaded.root) {
-        Ok(repo) => repo.top,
-        Err(error) if error.code.id == fastgate_diag::codes::git::NOT_A_REPO.id => {
-            loaded.root.canonicalize().map_err(|error| {
-                Diagnostic::error(
-                    &config_code::UNREADABLE,
-                    format!("the project root could not be resolved: {error}"),
-                )
-            })?
+    Checkout::new(&loaded.root).folder(loaded)
+}
+
+/// The Git checkout that holds a project root, opened at most once, so every step of one command
+/// reads the same answer from one `git` call. A failed open is kept too, and each step handles
+/// it as it would its own.
+pub(crate) struct Checkout {
+    root: PathBuf,
+    repo: OnceLock<fastgate_diag::Result<Repo>>,
+}
+
+impl Checkout {
+    pub(crate) fn new(root: &Path) -> Self {
+        Self {
+            root: root.to_owned(),
+            repo: OnceLock::new(),
         }
-        Err(error) => return Err(Failure::from(error)),
-    })
+    }
+
+    /// The checkout, opened on first use.
+    pub(crate) fn repo(&self) -> fastgate_diag::Result<&Repo> {
+        self.repo
+            .get_or_init(|| Repo::open(&self.root))
+            .as_ref()
+            .map_err(Clone::clone)
+    }
+
+    /// The checkout's top folder, or the project root itself when it is outside Git.
+    pub(crate) fn folder(&self, loaded: &Loaded) -> Result<PathBuf, Failure> {
+        Ok(match self.repo() {
+            Ok(repo) => repo.top.clone(),
+            Err(error) if error.code.id == fastgate_diag::codes::git::NOT_A_REPO.id => {
+                loaded.root.canonicalize().map_err(|error| {
+                    Diagnostic::error(
+                        &config_code::UNREADABLE,
+                        format!("the project root could not be resolved: {error}"),
+                    )
+                })?
+            }
+            Err(error) => return Err(Failure::from(error)),
+        })
+    }
 }
 
 /// Whether loading failed only because no fastgate.toml was found.

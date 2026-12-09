@@ -47,7 +47,17 @@ fn unowned_paths_widen_both_named_and_automatic_lint_even_with_an_owned_edit() {
     let configs = ConfigInputs::default();
     let assert_scope = |changes: &Changes, full: bool| {
         let named = named(Kind::Lint, &loaded, "python", changes, false, &[], &configs).unwrap();
-        let selected = selected(Kind::Lint, &loaded, changes, &repo, None, &[], &configs).unwrap();
+        let selected = selected(
+            Kind::Lint,
+            &loaded,
+            changes,
+            &repo,
+            None,
+            &[],
+            &configs,
+            &mut None,
+        )
+        .unwrap();
         for picks in [named, selected] {
             let [pick] = picks.as_slice() else {
                 panic!("expected one Ruff job for {changes:?}");
@@ -114,6 +124,7 @@ reads = ["app/*.py"]
         prefix: "package/".into(),
         index: None,
         git_dir: root.join(".git"),
+        common: None,
     };
     (dir, loaded, repo)
 }

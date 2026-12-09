@@ -4,6 +4,7 @@
 use super::load_args::{
     self, BUDGET_VAR, CONFIG_DIR_VAR, CONFIG_VAR, HOME_VAR, TIER_VAR, load_args,
 };
+use crate::commands::queue::project::Checkout;
 use crate::frame::spec::EnvVar;
 use crate::frame::spec::{Ctx, Doc, Example, Exit, Failure, Group, Outcome, Spec};
 use crate::frame::usage_error::quote;
@@ -362,7 +363,8 @@ fn execute(ctx: &Ctx, m: &ArgMatches, (guard, loaded): &Prepared) -> Result<Outc
     let fail_fast = !m.get_flag("no-fail-fast") && loaded.config.fail_fast;
     let max_output = m.get_one::<usize>("max-output").copied().unwrap_or(30);
     let nothing = runview::nothing_to_run(&picked);
-    let project = runview::project_id(loaded)?;
+    let opened = &Checkout::new(&loaded.root);
+    let project = runview::project_id_with(loaded, || Ok(opened.repo()?.common_dir()?))?;
     let home = &Home::open(&fastgate_store::locate()?)?;
     let _logs = runview::managed_logs(loaded, home, log_flag(m))?;
     let started = SystemTime::now();
@@ -384,7 +386,7 @@ fn execute(ctx: &Ctx, m: &ArgMatches, (guard, loaded): &Prepared) -> Result<Outc
         .is_none()
         .then(|| super::cache::run_activity(home, &project))
         .transpose()?;
-    let commit = head_of(&loaded.root);
+    let commit = head_of(opened);
     #[cfg(target_os = "linux")]
     let machine = if nothing.is_none() {
         let (mut queue, warnings) = super::queue::open_for(home)?;
@@ -422,7 +424,7 @@ fn execute(ctx: &Ctx, m: &ArgMatches, (guard, loaded): &Prepared) -> Result<Outc
                 let checkout = machine::verify_scope(
                     &queue,
                     &lease,
-                    loaded,
+                    (loaded, opened),
                     &project,
                     &picked.targets,
                     target_job.is_some(),
@@ -449,6 +451,7 @@ fn execute(ctx: &Ctx, m: &ArgMatches, (guard, loaded): &Prepared) -> Result<Outc
                         explain_cache: m.get_flag("why"),
                         worker_command: None,
                         write_cap,
+                        checkout: opened,
                     };
                     if let Some(outcome) = machine::coordinate(ctx, home, &queue, &lease, &work)? {
                         return Ok(outcome);
@@ -474,7 +477,7 @@ fn execute(ctx: &Ctx, m: &ArgMatches, (guard, loaded): &Prepared) -> Result<Outc
             }
             None if ctx.run_worker.is_some() => return Err(machine::unleased()),
             None => {
-                let _hold = checkout::hold(&loaded.root)?;
+                let _hold = checkout::hold(opened)?;
                 let work = machine::Work {
                     loaded,
                     project: &project,
@@ -488,6 +491,7 @@ fn execute(ctx: &Ctx, m: &ArgMatches, (guard, loaded): &Prepared) -> Result<Outc
                     explain_cache: m.get_flag("why"),
                     worker_command: None,
                     write_cap,
+                    checkout: opened,
                 };
                 return machine::launch(ctx, home, &queue, warnings, work);
             }
@@ -841,7 +845,11 @@ fn targets(
         };
         fastgate_run::verdict_cache::Run::new(
             scope,
-            Box::new(move || crate::selection::load(args).ok()),
+            Box::new(move || {
+                crate::commands::load_args::load_options(args)
+                    .ok()
+                    .map(|(options, _)| options)
+            }),
         )
     });
     let observer = verdicts
@@ -896,11 +904,8 @@ fn targets_use_cargo(config: &fastgate_workspace::config::Config, names: &[Strin
 /// The commit the run tests, read before any target starts, because with the guard off every
 /// process fastgate starts while a target runs is taken for part of that target's tree. `None`
 /// when it cannot be read: the history then names no commit, which is never a wrong one.
-fn head_of(root: &std::path::Path) -> Option<String> {
-    fastgate_workspace::git::Repo::open(root)
-        .and_then(|r| r.head())
-        .ok()
-        .flatten()
+fn head_of(checkout: &Checkout) -> Option<String> {
+    checkout.repo().and_then(|r| r.head()).ok().flatten()
 }
 
 /// The filter the command line gives: `--filter` text, or one `--case`.

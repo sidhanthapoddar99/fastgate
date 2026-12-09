@@ -165,6 +165,25 @@ fn sibling_project_namespaces_and_external_path_operands_are_distinct() {
         key("web/", &similar),
         key("web/", root.join("bin").as_os_str())
     );
+
+    // Two checkouts of one repository: the root's own spelling is replaced, so a path under it
+    // keys alike in both, while a sibling that only starts with the root's name keeps its
+    // literal spelling and keys apart.
+    let checkouts = tempfile::tempdir().unwrap();
+    let (a, b) = (checkouts.path().join("a"), checkouts.path().join("b"));
+    let under = |root: &Path, path: &Path| {
+        let scope = VerdictScope {
+            root,
+            common_git_dir: &git,
+            project_prefix: "web/",
+        };
+        store
+            .verdict_key(scope, "t", &[path.as_os_str().to_owned()], &[], &[], &[])
+            .selector
+    };
+    let outside = |root: &Path| PathBuf::from(format!("{}-outside/bin", root.display()));
+    assert_eq!(under(&a, &a.join("bin")), under(&b, &b.join("bin")));
+    assert_ne!(under(&a, &outside(&a)), under(&b, &outside(&b)));
 }
 
 #[test]

@@ -14,7 +14,7 @@ const MAX_BYTES: usize = 8 * 1024 * 1024;
 
 pub(super) struct Catalog<'a> {
     root: &'a Path,
-    changes: &'a [ChangedPath<'a>],
+    changes: Vec<ChangedPath<'a>>,
     graphs: Vec<Graph>,
     unavailable: BTreeSet<PathBuf>,
     session: OnceCell<Option<Session>>,
@@ -23,7 +23,7 @@ pub(super) struct Catalog<'a> {
 }
 
 impl<'a> Catalog<'a> {
-    pub(super) fn new(root: &'a Path, changes: &'a [ChangedPath<'a>], resolve: bool) -> Self {
+    pub(super) fn new(root: &'a Path, changes: Vec<ChangedPath<'a>>, resolve: bool) -> Self {
         Self {
             root,
             changes,
@@ -33,6 +33,11 @@ impl<'a> Catalog<'a> {
             deadline: None,
             resolve,
         }
+    }
+
+    /// The changed Cargo inputs the graphs are read for.
+    pub(super) fn changes(&self) -> &[ChangedPath<'a>] {
+        &self.changes
     }
 
     pub(super) fn for_manifest(
@@ -103,6 +108,6 @@ impl<'a> Catalog<'a> {
         if resolve && inventory.resolve.is_none() {
             return None;
         }
-        Graph::new(inventory, manifest, self.changes)
+        Graph::new(inventory, manifest, &self.changes)
     }
 }

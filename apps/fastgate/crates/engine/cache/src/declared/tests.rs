@@ -4,6 +4,7 @@ use fastgate_workspace::config::{Find, LoadOptions, load};
 use std::{cell::RefCell, fs, process::Command, time::Duration};
 
 mod exclusions;
+mod opened;
 
 /// Whether a later inventory matches the one a pass recorded.
 enum Lookup {
@@ -123,6 +124,7 @@ fn request_for_project<'a>(
         configs: std::slice::from_ref(&project.file),
         search: OsStr::new("/usr/bin:/bin"),
         project: &project.project,
+        repo: None,
     }
 }
 

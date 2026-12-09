@@ -2,6 +2,7 @@
 
 use super::{ConfigInputs, Kind, UnitPick, UnitScope, failure, on_rung};
 use crate::frame::spec::Failure;
+use fastgate_lang_rust::cargo::Widen;
 use fastgate_workspace::config::Loaded;
 use fastgate_workspace::git::Repo;
 use fastgate_workspace::select::{
@@ -10,14 +11,18 @@ use fastgate_workspace::select::{
 };
 use std::collections::{BTreeMap, BTreeSet};
 
-pub(super) fn selected(
+/// The units of `kind` the changes select. `widen` keeps the Cargo graphs one snapshot of changes
+/// reads, so every rung selected from that snapshot asks Cargo once.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn selected<'a>(
     kind: Kind,
-    loaded: &Loaded,
-    changes: &Changes,
+    loaded: &'a Loaded,
+    changes: &'a Changes,
     repo: &Repo,
     link: Option<&str>,
     unverified: &[UnverifiedInput],
     configs: &ConfigInputs,
+    widen: &mut Option<Widen<'a>>,
 ) -> Result<Vec<UnitPick>, Failure> {
     if !loaded
         .config
@@ -44,7 +49,9 @@ pub(super) fn selected(
     {
         return Ok(picks);
     }
-    let widened = fastgate_lang_rust::cargo::widen(loaded, changes, Some(&repo.top), plan, false);
+    let widened = widen
+        .get_or_insert_with(|| Widen::new(loaded, changes, Some(&repo.top)))
+        .plan(plan, false);
     select(Some(&widened))
 }
 

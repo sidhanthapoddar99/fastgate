@@ -111,6 +111,7 @@ fn picks<const N: usize>(
         Some(&inventory.tracked),
         &changes,
     );
+    let mut widen = None;
     let picked = kinds
         .into_iter()
         .zip(configs)
@@ -134,6 +135,7 @@ fn picks<const N: usize>(
                     changed.tracked_link.as_deref(),
                     &unverified,
                     &configs,
+                    &mut widen,
                 )
             }?;
             Ok((kind, configs, units))

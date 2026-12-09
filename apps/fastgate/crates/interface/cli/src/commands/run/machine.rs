@@ -28,13 +28,13 @@ const FIXTURE_MEMORY: &str = "FG_TEST_COLD_MEMORY_MIB";
 pub(super) fn verify_scope(
     queue: &Queue,
     lease: &Lease,
-    loaded: &Loaded,
+    (loaded, opened): (&Loaded, &project::Checkout),
     id: &ProjectId,
     targets: &[String],
     assigned_job: bool,
 ) -> Result<PathBuf, Failure> {
     let (cap, checkout_cap) = project::caps(queue, loaded, &mut Vec::new())?;
-    let checkout = project::checkout_root(loaded)?;
+    let checkout = opened.folder(loaded)?;
     lease.verify_share(id.as_str(), &checkout, cap, checkout_cap)?;
     if !assigned_job {
         verify_command_widths(&loaded.config, targets, lease)?;
@@ -226,6 +226,8 @@ pub(super) struct Work<'a> {
     pub explain_cache: bool,
     pub worker_command: Option<&'a [std::ffi::OsString]>,
     pub write_cap: Option<u64>,
+    /// The project's Git checkout, opened once for the whole command.
+    pub checkout: &'a project::Checkout,
 }
 
 impl Work<'_> {
@@ -313,7 +315,7 @@ fn serial(
         selected
             .disk_paths
             .extend(super::disks::selection(work.loaded, &work.picked.targets)?);
-        let checkout = project::checkout_root(work.loaded)?;
+        let checkout = work.checkout.folder(work.loaded)?;
         if let Some(policy) = selected.disk_policy(&checkout)?
             && let Some(reason) = fastgate_queue::disk::blocked(&policy)
         {
@@ -618,7 +620,7 @@ pub(super) fn request(
         run: RunId::new(work.run_id)?,
         project,
         target,
-        worktree: project::checkout_root(work.loaded)?,
+        worktree: work.checkout.folder(work.loaded)?,
         class,
         priority: Priority::Normal,
         ask: Ask::resources(u32::MAX, memory),

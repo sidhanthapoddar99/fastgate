@@ -47,6 +47,7 @@ const RUSTFMT: &str = include_str!("rust_native/rustfmt.sh");
 
 mod follow_ups;
 mod modules;
+mod selection_reads;
 
 fn project() -> Sample {
     configure_project(Sample::new())
