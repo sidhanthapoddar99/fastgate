@@ -1,15 +1,16 @@
-use fastgate_base::secret::is_secret_name;
+use fastgate_base::secret::{Always, hides, is_secret_name};
 use std::ffi::OsString;
 
 fn header(arg: &[u8]) -> Option<(&[u8], &[u8])> {
     let colon = arg.iter().position(|&b| b == b':')?;
     let key = arg[..colon].trim_ascii();
+    let value = arg[colon + 1..].trim_ascii();
     (!key.is_empty()
         && key
             .iter()
             .all(|&b| b.is_ascii_alphanumeric() || b"-_".contains(&b))
-        && is_secret_name(key))
-    .then(|| (key, arg[colon + 1..].trim_ascii()))
+        && hides(key, value, Always::Commands))
+    .then_some((key, value))
 }
 
 fn credential(value: &[u8]) -> &[u8] {
@@ -107,29 +108,36 @@ fn header_values(secrets: &mut Vec<Vec<u8>>, key: &[u8], value: &[u8]) {
 
 pub(super) fn secrets(argv: &[OsString]) -> Vec<Vec<u8>> {
     let mut secrets: Vec<_> = std::env::vars_os()
-        .filter(|(key, _)| is_secret_name(key.as_encoded_bytes()))
+        .filter(|(key, value)| {
+            hides(
+                key.as_encoded_bytes(),
+                value.as_encoded_bytes(),
+                Always::Commands,
+            )
+        })
         .flat_map(|(_, value)| {
             let raw = value.into_encoded_bytes();
             let token = credential(&raw).to_vec();
             [raw, token]
         })
         .collect();
-    let mut value_next = false;
+    let mut flag_before: Option<&[u8]> = None;
     for arg in argv.iter().skip(1).map(|arg| arg.as_encoded_bytes()) {
         let direct_header = header(arg);
         let joined = assignment(arg);
-        if value_next {
+        if let Some(flag) = flag_before.take()
+            && hides(flag, arg, Always::Commands)
+        {
             secrets.push(credential(arg).to_vec());
         }
-        value_next = false;
         // A direct header is an argument by itself. A labelled value can also be a header.
         if direct_header.is_none() {
             if let Some((label, value)) = joined {
-                if is_secret_name(label) {
+                if hides(label, value, Always::Commands) {
                     secrets.push(credential(value).to_vec());
                 }
             } else if arg.starts_with(b"-") && is_secret_name(arg) {
-                value_next = true;
+                flag_before = Some(arg);
             }
         }
         if let Some((key, value)) =
@@ -198,5 +206,32 @@ mod tests {
             assert!(values.iter().any(|known| known == value), "{value:?}");
         }
         assert!(!values.iter().any(|value| value == b"=" || value == b"=="));
+    }
+
+    #[test]
+    fn an_ordinary_value_after_a_wider_flag_stays_visible() {
+        let argv: Vec<OsString> = [
+            "gh",
+            "repo",
+            "create",
+            "--private",
+            "myrepo",
+            "--sort-key",
+            "name",
+            "--primary-key=id",
+            "--password",
+            "x",
+        ]
+        .into_iter()
+        .map(OsString::from)
+        .collect();
+        let found = secrets(&argv);
+        for visible in ["myrepo", "name", "id"] {
+            assert!(
+                !found.iter().any(|known| known == visible.as_bytes()),
+                "{visible}"
+            );
+        }
+        assert!(found.iter().any(|known| known == b"x"));
     }
 }

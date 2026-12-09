@@ -2,7 +2,7 @@
 
 Every fastgate run on the machine, from every project and worktree, takes a lease on threads and memory before it builds or tests. While the machine is full, it waits its turn. Fastgate refuses new work if a known output disk remains below its floor after any configured reclamation. There is one queue per user account, so your run may wait behind another agent's run in another repository.
 
-Before upgrading all worktrees to queue format v4, let the previous version’s runs finish. The new queue starts empty under `~/.fastgate-queue/v4/`. Both versions can otherwise admit work against the same machine budget.
+Before upgrading all worktrees to queue format v5, let the previous version’s runs finish. The new queue starts empty under `~/.fastgate-queue/v5/`. Both versions can otherwise admit work against the same machine budget.
 
 ## Why a run waits
 

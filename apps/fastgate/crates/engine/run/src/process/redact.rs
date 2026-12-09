@@ -1,7 +1,7 @@
 //! Keeping secrets out of logs and the terminal: the value of every variable whose name marks it
 //! as a secret is replaced wherever it appears, because people without that access read logs.
 
-use fastgate_base::secret::is_secret_name;
+use fastgate_base::secret::{Always, hides};
 use fastgate_workspace::config::secret::{mask_values, url_passwords};
 
 fn regex_escape(text: &str) -> String {
@@ -26,7 +26,7 @@ impl Redactor {
     pub fn from_vars<'a>(vars: impl IntoIterator<Item = (&'a str, &'a str)>) -> Self {
         let mut values: Vec<String> = Vec::new();
         for (k, v) in vars {
-            if is_secret_name(k) {
+            if hides(k, v, Always::Variables) {
                 values.push(v.to_owned());
                 values.extend(v.lines().map(str::to_owned));
             }
@@ -149,6 +149,12 @@ mod tests {
             r.apply("a Bearer hdr-0042 b sig-0043 c https://dsn-0044.invalid d vim"),
             "a [redacted] b [redacted] c [redacted] d vim"
         );
+    }
+
+    #[test]
+    fn a_core_name_hides_a_short_value_and_a_wider_name_only_a_long_one() {
+        let r = Redactor::from_vars([("MY_SSH_KEY", "7"), ("AUTHORIZATION", "short")]);
+        assert_eq!(r.apply("key 7 auth short"), "key [redacted] auth short");
     }
 
     #[test]

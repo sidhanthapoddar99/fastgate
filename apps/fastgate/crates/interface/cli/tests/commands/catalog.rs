@@ -58,13 +58,13 @@ fn a_retired_code_still_explains_but_is_not_listed() {
         assert_eq!(doc["code"]["exit_code"], 3);
         let explain = doc["code"]["explain"].as_str().expect("explain");
         assert!(
-            explain
-                .starts_with("Retired in fastgate 0.1.200. Later versions never report this code"),
+            explain.starts_with("Retired. fastgate no longer reports this code"),
             "{id}: {explain}"
         );
         let text = common::stdout(&s.run(&["explain", id]));
         assert!(
-            text.starts_with(&format!("{id}: ")) && text.contains("\nRetired in fastgate 0.1.200."),
+            text.starts_with(&format!("{id}: "))
+                && text.contains("\nRetired. fastgate no longer reports this code"),
             "{text}"
         );
     }

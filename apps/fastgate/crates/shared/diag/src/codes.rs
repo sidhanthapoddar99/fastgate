@@ -107,25 +107,18 @@ mod tests {
     }
 
     #[test]
-    fn a_retired_code_is_found_and_says_since_when() {
+    fn a_retired_code_is_found_and_says_it_is_retired() {
+        const LEAD: &str = "Retired. fastgate no longer reports this code, and its id is never \
+                            given to another problem. Before it retired it meant this:\n\n";
         for code in retired::ALL {
             let found = find(&code.id.to_lowercase()).expect("a retired code is still found");
             assert_eq!(found.id, code.id);
             assert_eq!(found.explain, code.explain);
-            let since = found
+            let before = found
                 .explain
-                .strip_prefix("Retired in fastgate ")
-                .and_then(|rest| rest.split_once(". "))
-                .map(|(version, _)| version)
-                .unwrap_or_else(|| panic!("{} does not say when it retired", code.id));
-            assert!(
-                since.split('.').count() == 3
-                    && since
-                        .split('.')
-                        .all(|part| !part.is_empty() && part.chars().all(|c| c.is_ascii_digit())),
-                "{} retired in `{since}`, which is not a version",
-                code.id
-            );
+                .strip_prefix(LEAD)
+                .unwrap_or_else(|| panic!("{} does not say it is retired", code.id));
+            assert!(!before.is_empty(), "{} needs its old meaning", code.id);
             assert!(!code.title.is_empty(), "{} needs its title", code.id);
         }
     }
