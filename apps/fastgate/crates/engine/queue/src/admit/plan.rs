@@ -307,7 +307,7 @@ mod tests {
                 GIB + 8192
             };
             queue.probe = Probe::Fixed(Machine::fixed(8, 64 * GIB, room));
-            let (_, plan) = queue
+            let (_, plan, _) = queue
                 .plan_with(&admission, &ticket, &crate::disk::ProbeSet::default())
                 .expect("read MemAvailable");
             admission.release().expect("release before reclaim");

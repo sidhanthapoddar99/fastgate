@@ -286,7 +286,7 @@ impl Queue {
                 format!("run {}: {why}", t.run),
             )));
         }
-        let (scan, plan) = self.plan_with(a, t, disk)?;
+        let (scan, plan, machine) = self.plan_with(a, t, disk)?;
         if scan.cancels.contains(&t.run) {
             pending.file.remove();
             self.store.clear_cancel(&t.run)?;
@@ -297,7 +297,7 @@ impl Queue {
         match plan.verdict(&t.run).cloned() {
             Some(Verdict::Granted { threads, memory }) => {
                 let ticket = within::project_claim(t.clone(), &scan)?;
-                let kept = self.limits.budget(&self.machine()?)?.kept();
+                let kept = self.limits.budget(&machine)?.kept();
                 let floor = scan
                     .leases
                     .iter()
@@ -319,3 +319,6 @@ impl Queue {
         }
     }
 }
+
+#[cfg(test)]
+mod tests;

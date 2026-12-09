@@ -313,13 +313,14 @@ impl Queue {
             .map_err(|error| Diagnostic::error(&code::MACHINE_UNREADABLE, error.to_string()).into())
     }
 
-    /// Reads the queue, sets aside what died, and plans with `own` among the waiters.
+    /// Reads the queue, sets aside what died, and plans with `own` among the waiters. Gives the
+    /// machine it planned on too, so a grant records the reserve of the reading that admitted it.
     fn plan_with(
         &self,
         a: &Admission,
         own: &Ticket,
         disk: &crate::disk::ProbeSet,
-    ) -> fastgate_diag::Result<(Scan, Plan)> {
+    ) -> fastgate_diag::Result<(Scan, Plan, Machine)> {
         self.store.recover_memory(a)?;
         let mut scan = self.store.scan()?;
         self.store.reclaim(a, &scan.dead)?;
@@ -350,7 +351,7 @@ impl Queue {
         }
         scan.require_complete()?;
         let plan = plan::plan_for(&self.limits, &machine, &scan, tickets, Some(&own.run), disk)?;
-        Ok((scan, plan))
+        Ok((scan, plan, machine))
     }
 
     /// Grant the queue entry and register it with its parent when it borrows an allocation.

@@ -16,8 +16,16 @@ pub enum Probe {
     Fixed(Machine),
 }
 
+#[cfg(test)]
+thread_local! {
+    /// How many times this thread read the machine.
+    pub(crate) static READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 impl Probe {
     pub(crate) fn read(&self) -> fastgate_diag::Result<Machine> {
+        #[cfg(test)]
+        READS.with(|r| r.set(r.get() + 1));
         match self {
             Self::Live => machine::probe(),
             Self::Fixed(machine) => Ok(machine.clone()),

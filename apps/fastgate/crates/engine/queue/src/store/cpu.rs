@@ -47,37 +47,61 @@ impl Store {
     /// threads the whole machine kept busy.
     pub fn sample_cpu(&self, _: &Admission, leases: &mut [Live]) -> fastgate_diag::Result<f64> {
         let boot = super::boot_id()?;
-        let mut ring = self.read_ring(boot);
+        let stored = self.read_stored();
+        let mut ring = parse_ring(stored.as_deref(), boot);
         ring.boot_id = boot.to_owned();
         let busy = measure(&mut ring, leases)?;
-        self.write_ring(&ring)?;
+        self.write_ring(&ring, stored.as_deref())?;
         Ok(busy)
     }
 
-    /// The readings kept, read without following a link or blocking, and bounded. A file that cannot
-    /// be read gives no reading, so a fresh window is measured.
-    fn read_ring(&self, boot: &str) -> Ring {
+    /// The ring's bytes, read without following a link or blocking, and bounded. A file that
+    /// cannot be read gives none.
+    fn read_stored(&self) -> Option<Vec<u8>> {
         super::open::read_small(&self.root.join(FILE))
             .ok()
             .flatten()
-            .and_then(|b| serde_json::from_slice::<Ring>(&b).ok())
-            .filter(|r| r.format == fastgate_schedule::model::FORMAT && r.boot_id == boot)
-            .unwrap_or_default()
     }
 
-    fn write_ring(&self, ring: &Ring) -> fastgate_diag::Result<()> {
+    /// Writes the ring unless the file already holds exactly these bytes. A ring that neither
+    /// gained nor dropped a reading serializes to the bytes it was read from, so a look that
+    /// changes nothing leaves the file alone; any other difference, an unreadable file included,
+    /// is written.
+    fn write_ring(&self, ring: &Ring, stored: Option<&[u8]>) -> fastgate_diag::Result<()> {
         let path = self.root.join(FILE);
-        let tmp = self.root.join(format!(".{FILE}.{}", std::process::id()));
-        let ring = Ring {
+        let ring = Stored {
             format: fastgate_schedule::model::FORMAT,
-            readings: ring.readings.clone(),
-            boot_id: ring.boot_id.clone(),
+            readings: &ring.readings,
+            boot_id: &ring.boot_id,
         };
         let bytes = serde_json::to_vec(&ring)
             .map_err(|e| io(&path, "written", &std::io::Error::other(e.to_string())))?;
+        if stored == Some(bytes.as_slice()) {
+            return Ok(());
+        }
+        #[cfg(test)]
+        tests::WRITES.with(|w| w.set(w.get() + 1));
+        let tmp = self.root.join(format!(".{FILE}.{}", std::process::id()));
         std::fs::write(&tmp, bytes).map_err(|e| io(&tmp, "written", &e))?;
         std::fs::rename(&tmp, &path).map_err(|e| io(&path, "written", &e))
     }
+}
+
+/// The readings kept, when `stored` holds a ring of this format from this boot. Anything else
+/// gives no reading, so a fresh window is measured.
+fn parse_ring(stored: Option<&[u8]>, boot: &str) -> Ring {
+    stored
+        .and_then(|b| serde_json::from_slice::<Ring>(b).ok())
+        .filter(|r| r.format == fastgate_schedule::model::FORMAT && r.boot_id == boot)
+        .unwrap_or_default()
+}
+
+/// The ring as written: the same fields in the same order as [`Ring`], borrowed.
+#[derive(Serialize)]
+struct Stored<'a> {
+    format: u32,
+    readings: &'a [Reading],
+    boot_id: &'a str,
 }
 
 fn registration_key(l: &Live) -> String {
@@ -212,64 +236,4 @@ fn keep(ring: &mut Ring, now: Reading) {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn at(ms: u64, busy: u64, total: u64) -> Reading {
-        Reading {
-            boot_ms: ms,
-            ticks: CpuTicks {
-                busy,
-                total,
-                cpus: 32,
-            },
-            before: BTreeMap::new(),
-            after: BTreeMap::new(),
-        }
-    }
-
-    #[test]
-    fn the_newest_reading_a_window_old_is_the_reference() {
-        let ring = [at(1_000, 0, 0), at(9_000, 0, 0), at(9_800, 0, 0)];
-        assert_eq!(pick(&ring, 10_000).map(|r| r.boot_ms), Some(9_000));
-        assert_eq!(pick(&ring[2..], 10_000).map(|r| r.boot_ms), Some(9_800));
-        assert!(pick(&ring[2..], 9_900).is_none(), "100 ms is too short");
-        assert!(pick(&ring[..1], 20_000).is_none(), "19 s is too old");
-    }
-
-    #[test]
-    fn busy_threads_are_the_busy_share_of_every_cpu() {
-        let busy = rates(&at(0, 1_000, 10_000), &at(1_000, 1_800, 13_200), &mut []);
-        assert!((busy - 8.0).abs() < 1e-9, "{busy}");
-    }
-
-    #[test]
-    fn lease_credit_covers_only_the_inner_interval() {
-        let mut from = at(10_000, 1, 2);
-        let mut to = at(10_200, 4, 10);
-        from.before.insert("run".into(), 300_000);
-        from.after.insert("run".into(), 600_000);
-        to.before.insert("run".into(), 650_000);
-        to.after.insert("run".into(), 730_000);
-        assert_eq!(lease_rate(&from, &to, "run"), Some(0.25));
-        to.before.insert("run".into(), 599_999);
-        assert_eq!(lease_rate(&from, &to, "run"), None);
-    }
-
-    #[test]
-    fn wall_clock_cache_entries_cannot_be_used_as_boot_time_readings() {
-        let legacy = r#"{"format":1,"readings":[{"at_ms":1234,"ticks":{"busy":4,"total":8,"cpus":2},"runs":{}}]}"#;
-        assert!(serde_json::from_str::<Ring>(legacy).is_err());
-        assert!(pick(&[at(2_000, 0, 0)], 1_000).is_none());
-    }
-
-    #[test]
-    fn the_ring_keeps_ten_seconds_of_readings_a_quarter_second_apart() {
-        let mut ring = Ring::default();
-        for ms in [0, 100, 300, 11_000] {
-            keep(&mut ring, at(ms, 0, 0));
-        }
-        let kept: Vec<u64> = ring.readings.iter().map(|r| r.boot_ms).collect();
-        assert_eq!(kept, vec![11_000]);
-    }
-}
+mod tests;
