@@ -1,9 +1,11 @@
 //! One database as a run uses it: the server, the template's recipe, and what each copy hands a test.
 //! The config crate resolves a `[database.<name>]` table into this, so the broker never reads TOML.
 
+use globset::GlobMatcher;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
 
 /// A resolved `[database.<name>]`.
 #[derive(Debug, Clone)]
@@ -40,17 +42,42 @@ pub struct Hook {
 
 impl Hook {
     /// Whether the hook runs for `case`. A case with no known name matches only an unfiltered hook.
+    /// A glob that does not compile matches nothing, and the others still match.
     pub fn matches(&self, case: Option<&str>) -> bool {
         if self.cases.is_empty() {
             return true;
         }
         let Some(case) = case else { return false };
-        self.cases.iter().any(|g| {
-            globset::Glob::new(g)
-                .map(|g| g.compile_matcher().is_match(case))
-                .unwrap_or(false)
-        })
+        compiled(&self.cases).iter().any(|g| g.is_match(case))
     }
+}
+
+/// The most filters [`compiled`] keeps. A process sees one or two per database, so a full memo is
+/// only ever a sign of something unusual, and it starts again rather than grow.
+const COMPILED_MAX: usize = 64;
+
+/// The globs of `cases` that compile, compiled once per process. The memo is keyed by the filter's
+/// own text, so a hook whose `cases` change is compiled again, never matched with old globs.
+fn compiled(cases: &[String]) -> Arc<[GlobMatcher]> {
+    static MEMO: Mutex<BTreeMap<Vec<String>, Arc<[GlobMatcher]>>> = Mutex::new(BTreeMap::new());
+    let mut memo = MEMO
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if let Some(found) = memo.get(cases) {
+        return Arc::clone(found);
+    }
+    #[cfg(test)]
+    tests::COMPILES.with(|c| c.set(c.get() + 1));
+    let globs: Arc<[GlobMatcher]> = cases
+        .iter()
+        .filter_map(|g| globset::Glob::new(g).ok())
+        .map(|g| g.compile_matcher())
+        .collect();
+    if memo.len() >= COMPILED_MAX {
+        memo.clear();
+    }
+    memo.insert(cases.to_vec(), Arc::clone(&globs));
+    globs
 }
 
 /// What the placeholders of one database (a copy, or a template build) expand to.
@@ -132,6 +159,15 @@ impl Urls {
 mod tests {
     use super::*;
 
+    thread_local! {
+        /// How many filters this thread compiled.
+        pub(super) static COMPILES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    }
+
+    fn compiles() -> usize {
+        COMPILES.with(std::cell::Cell::get)
+    }
+
     fn urls() -> Urls {
         Urls {
             server: "postgresql://u:p@127.0.0.1:5".into(),
@@ -176,5 +212,47 @@ mod tests {
             cases: vec![],
         };
         assert!(all.matches(None));
+    }
+
+    #[test]
+    fn a_filter_is_compiled_once_however_often_it_is_matched() {
+        let h = Hook {
+            command: vec!["x".into()],
+            cases: vec!["once_only_filter::*".into(), "[".into()],
+        };
+        let before = compiles();
+        for _ in 0..5 {
+            assert!(h.matches(Some("once_only_filter::a")));
+            assert!(!h.matches(Some("other::a")));
+        }
+        assert_eq!(compiles() - before, 1);
+        let copy = h.clone();
+        assert!(copy.matches(Some("once_only_filter::b")));
+        assert_eq!(
+            compiles() - before,
+            1,
+            "a copy of the hook shares its globs"
+        );
+    }
+
+    #[test]
+    fn a_changed_filter_is_compiled_again_and_a_bad_glob_matches_nothing() {
+        let mut h = Hook {
+            command: vec!["x".into()],
+            cases: vec!["changed_filter_a::*".into()],
+        };
+        assert!(h.matches(Some("changed_filter_a::x")));
+        h.cases = vec!["changed_filter_b::*".into(), "[unclosed".into()];
+        assert!(
+            !h.matches(Some("changed_filter_a::x")),
+            "the old glob is gone"
+        );
+        assert!(h.matches(Some("changed_filter_b::x")));
+        assert!(
+            !h.matches(Some("[unclosed")),
+            "a glob that does not compile"
+        );
+        h.cases = vec!["[unclosed".into()];
+        assert!(!h.matches(Some("anything")));
     }
 }

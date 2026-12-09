@@ -25,6 +25,8 @@ use std::time::Duration;
 
 mod degraded;
 pub(crate) use degraded::recover_degraded;
+#[cfg(test)]
+mod tests;
 
 /// How long `gc` keeps what nothing uses: an ended run's case records, and a template no run used.
 pub const KEEP: Duration = Duration::from_secs(7 * 24 * 3600);
@@ -269,7 +271,10 @@ fn shard_gc(
     records::check_format(&mut mgmt)
         .map_err(|e| sql_error("read the broker's record format", &e))?;
     let runs = records::runs(&mut mgmt).map_err(|e| sql_error("read the run records", &e))?;
-    drop(mgmt);
+    // The connection holds one of the server's two management places. It is let go before the
+    // first run is checked with the queue, because that check may wait and retiring a run opens
+    // management connections of its own; with no such run it serves the reads below as well.
+    let mut held = Some(mgmt);
     for run in &runs {
         if dir
             .join("runs")
@@ -278,6 +283,7 @@ fn shard_gc(
         {
             continue;
         }
+        held = None;
         match prepared_tree(queue, &run.queue_run) {
             TreeState::Exited => {
                 let queue = queue.expect("a known tree state needs a queue");
@@ -290,8 +296,11 @@ fn shard_gc(
             )),
         }
     }
-    let mut mgmt =
-        server::management(shard.port, password).map_err(|e| sql_error("reach the server", &e))?;
+    let mut mgmt = match held {
+        Some(mgmt) => mgmt,
+        None => server::management(shard.port, password)
+            .map_err(|e| sql_error("reach the server", &e))?,
+    };
     for role in roles::lost(&mut mgmt).map_err(|e| sql_error("list the copies' roles", &e))? {
         if ident::run_of_copy(&role).is_some_and(|id| runs.iter().all(|row| row.run != id)) {
             report

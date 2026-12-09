@@ -9,29 +9,52 @@ const BLOCK: usize = 64;
 
 /// HMAC-SHA-256 (RFC 2104).
 pub fn hmac(key: &[u8], data: &[u8]) -> [u8; 32] {
-    let mut k = [0u8; BLOCK];
-    if key.len() > BLOCK {
-        k[..32].copy_from_slice(&Sha256::digest(key));
-    } else {
-        k[..key.len()].copy_from_slice(key);
-    }
-    let mut inner = Sha256::new();
-    inner.update(k.map(|b| b ^ 0x36));
-    inner.update(data);
-    let mut outer = Sha256::new();
-    outer.update(k.map(|b| b ^ 0x5c));
-    outer.update(inner.finalize());
-    outer.finalize().into()
+    Keyed::new(key).mac(data)
 }
 
-/// PBKDF2-HMAC-SHA-256 with one output block, which is what SCRAM's `Hi` is.
+/// HMAC-SHA-256 under one key: the key's padded blocks are hashed once, and each message starts
+/// from copies of those two states.
+struct Keyed {
+    inner: Sha256,
+    outer: Sha256,
+}
+
+impl Keyed {
+    fn new(key: &[u8]) -> Self {
+        #[cfg(test)]
+        tests::KEYS.with(|k| k.set(k.get() + 1));
+        let mut k = [0u8; BLOCK];
+        if key.len() > BLOCK {
+            k[..32].copy_from_slice(&Sha256::digest(key));
+        } else {
+            k[..key.len()].copy_from_slice(key);
+        }
+        let mut inner = Sha256::new();
+        inner.update(k.map(|b| b ^ 0x36));
+        let mut outer = Sha256::new();
+        outer.update(k.map(|b| b ^ 0x5c));
+        Self { inner, outer }
+    }
+
+    fn mac(&self, data: &[u8]) -> [u8; 32] {
+        let mut inner = self.inner.clone();
+        inner.update(data);
+        let mut outer = self.outer.clone();
+        outer.update(inner.finalize());
+        outer.finalize().into()
+    }
+}
+
+/// PBKDF2-HMAC-SHA-256 with one output block, which is what SCRAM's `Hi` is. Every round uses the
+/// password as its key, so the key is prepared once.
 fn hi(password: &[u8], salt: &[u8], iterations: u32) -> [u8; 32] {
+    let keyed = Keyed::new(password);
     let mut first = salt.to_vec();
     first.extend_from_slice(&1u32.to_be_bytes());
-    let mut u = hmac(password, &first);
+    let mut u = keyed.mac(&first);
     let mut out = u;
     for _ in 1..iterations {
-        u = hmac(password, &u);
+        u = keyed.mac(&u);
         for (o, b) in out.iter_mut().zip(u) {
             *o ^= b;
         }
@@ -137,6 +160,54 @@ fn server_first_parts(server_first: &str) -> Result<(&str, &str, u32), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    thread_local! {
+        /// How many HMAC keys this thread prepared.
+        pub(super) static KEYS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    }
+
+    fn keys() -> usize {
+        KEYS.with(std::cell::Cell::get)
+    }
+
+    #[test]
+    fn hi_matches_pbkdf2_hmac_sha256() {
+        let hex = |b: [u8; 32]| fastgate_base::hex::encode(b);
+        let salt = b"salt-of-the-test";
+        assert_eq!(
+            hex(hi(b"pencil", salt, 1)),
+            "306860f88fdcefc4f875e87f22a287efc5903db6f957a9fa0a0fd92e4876aadd"
+        );
+        assert_eq!(
+            hex(hi(b"pencil", salt, 2)),
+            "0cc587b54394e7e1c46bf487c80f3d8e2eee4d9ec67e2b240119462ebcd7f4ea"
+        );
+        assert_eq!(
+            hex(hi(b"pencil", salt, 4096)),
+            "9d5899ae64d2fb31b7b095312bd807968dd79339796464c10c4a4eaa355545b9"
+        );
+        assert_eq!(
+            hex(hi(&[b'p'; 80], b"salt", 3)),
+            "ec5fbf18fe0e1a7a1fb28d1010a5b37fa450a71c14c50859c9b13f640cf8a4dc",
+            "a password longer than a block is hashed into the key first"
+        );
+        assert_eq!(
+            hex(hmac(&[b'k'; 100], b"data")),
+            "09380ee4b802da2363bc96e8e0d133ba275458ea8ddbc564f986fc12b31f8cb1"
+        );
+    }
+
+    /// A sign-in prepares the password's key once for all its PBKDF2 rounds, then one key each for
+    /// the client key, the stored key's signature, the server key and its signature.
+    #[test]
+    fn a_sign_in_prepares_the_password_key_once_for_every_round() {
+        let mut x = Exchange::new("rOprNGfwEbeRWgbNEkqO".into());
+        let server_first = "r=rOprNGfwEbeRWgbNEkqO%hvYDpWUa2RaTCAfuxFIlj)hNlF$k0,s=W22ZaJ0SNY7soEsUEjb6gQ==,i=4096";
+        let before = keys();
+        x.client_final("pencil", server_first)
+            .expect("a final message");
+        assert_eq!(keys() - before, 5);
+    }
 
     #[test]
     fn hmac_matches_rfc_4231_case_2() {

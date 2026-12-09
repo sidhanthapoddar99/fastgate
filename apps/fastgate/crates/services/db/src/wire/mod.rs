@@ -7,6 +7,8 @@
 
 pub mod base64;
 mod error;
+#[cfg(test)]
+pub(crate) mod fake_server;
 mod frame;
 mod quote;
 pub mod scram;
