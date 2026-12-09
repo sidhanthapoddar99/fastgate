@@ -299,7 +299,9 @@ mod tests {
         let path = root.path().join("owned");
         fs::create_dir(&path).expect("original");
         let parent: OwnedFd = File::open(root.path()).expect("parent").into();
-        let first = fstat(File::open(&path).expect("pin")).expect("stat");
+        // Keep the original open, so the filesystem cannot hand its inode to the new directory.
+        let pin = File::open(&path).expect("pin");
+        let first = fstat(&pin).expect("stat");
         assert_eq!(listed(&parent, &first).expect("scan"), InParent::Present);
         fs::remove_dir(&path).expect("remove the original");
         fs::create_dir(&path).expect("a new directory takes the name");
