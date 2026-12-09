@@ -2,10 +2,10 @@
 
 use super::{Liveness, Store, check_dir, io, make_dir, unknown};
 use crate::TreeState;
-use crate::model::Registration;
 use fastgate_base::RunId;
 use fastgate_base::fs::atomic::{self, Written};
 use fastgate_diag::Result;
+use fastgate_schedule::model::Registration;
 use std::path::{Path, PathBuf};
 
 #[derive(serde::Deserialize, serde::Serialize)]

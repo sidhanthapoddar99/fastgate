@@ -1,8 +1,8 @@
 //! A granted lease, as its holder sees it: what it may use, and the variables that tell its tools.
 
-use crate::model;
 use crate::store::{LeaseFile, Liveness, Store};
 use fastgate_base::RunId;
+use fastgate_schedule::model;
 use std::time::Duration;
 
 /// A share of the machine. Its starter holds it while this value lives; the run's command, launched

@@ -442,7 +442,8 @@ fn explicit_exec_cutoff_child() {
         return;
     }
     use fastgate_queue::launch::StartWait;
-    use fastgate_queue::{Ask, Class, Limits, Priority, Queue, Request, Store, Wait};
+    use fastgate_queue::{Queue, Store};
+    use fastgate_schedule::{Ask, Class, Limits, Priority, Request, Wait};
 
     let home = fastgate_store::Home::open(&fastgate_store::locate().unwrap()).unwrap();
     let store = Store::open(&home).unwrap();

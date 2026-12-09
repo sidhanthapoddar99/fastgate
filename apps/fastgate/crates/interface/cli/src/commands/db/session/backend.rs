@@ -9,7 +9,8 @@ use fastgate_base::env::{DB_CONTROL_SOCKET_ENV, DB_SETUP_FILE_ENV, DB_WORKER_URL
 use fastgate_db::control::Control;
 use fastgate_db::{Capacity, Database, RunFile, Session, SessionOptions};
 use fastgate_diag::{Diagnostic, codes::db as code};
-use fastgate_queue::{Ask, Class, Ended, Launch, Priority, Queue, Request};
+use fastgate_queue::{Ended, Launch, Queue};
+use fastgate_schedule::{Ask, Class, Priority, Request};
 use fastgate_store::{Area, Home};
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};

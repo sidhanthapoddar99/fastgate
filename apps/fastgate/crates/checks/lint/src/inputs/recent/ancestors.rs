@@ -11,26 +11,13 @@ use std::collections::BTreeMap;
 use std::io;
 use std::path::{Component, Path, PathBuf};
 
-const RESOLUTION_NAMES: &[&str] = &[
-    "package.json",
-    "node_modules",
-    "pyproject.toml",
-    "setup.cfg",
-    "mypy.ini",
-    ".mypy.ini",
-    "Cargo.toml",
-    ".cargo",
-    ".cargo/config",
-    ".cargo/config.toml",
-    "rust-toolchain.toml",
-    "rust-toolchain",
-    "clippy.toml",
-    ".clippy.toml",
-    "rustfmt.toml",
-    ".rustfmt.toml",
-];
-
 type Id = (u64, u64);
+
+/// Whether a registered language's tools write their own locks into the folder.
+fn lock_dir(path: &Path) -> bool {
+    crate::language::all()
+        .any(|language| language.lock_dirs().iter().any(|name| path.ends_with(name)))
+}
 
 #[derive(Debug, Default, Deserialize, Serialize)]
 pub(crate) struct Ancestors {
@@ -61,7 +48,8 @@ impl Ancestors {
                 break;
             }
             self.directories.insert(path.to_owned(), directory(path)?);
-            for name in RESOLUTION_NAMES {
+            let languages = crate::language::all().flat_map(|language| language.resolution_names());
+            for name in crate::tools::resolution_names().chain(languages) {
                 self.record_name(path.join(name))?;
             }
         }
@@ -168,10 +156,8 @@ fn observe(path: &Path, window: Option<&Window>) -> io::Result<Option<Name>> {
     } else {
         None
     };
-    let entry = if path.ends_with(".cargo")
-        && FileType::from_raw_mode(entry.st_mode) == FileType::Directory
-    {
-        // Cargo creates its own locks here. Bind the directory and its config names.
+    let entry = if lock_dir(path) && FileType::from_raw_mode(entry.st_mode) == FileType::Directory {
+        // A tool creates its own locks here. Bind the directory and its config names.
         Stamp {
             id: (entry.st_dev, entry.st_ino),
             changed: (0, 0),
@@ -216,7 +202,7 @@ fn observe(path: &Path, window: Option<&Window>) -> io::Result<Option<Name>> {
     } else {
         None
     };
-    let entry = if path.ends_with(".cargo") && meta.is_dir() && !file::is_link(&meta) {
+    let entry = if lock_dir(path) && meta.is_dir() && !file::is_link(&meta) {
         let id = file::id_at(path)?;
         Stamp {
             id: (id.device, id.inode),

@@ -3,9 +3,9 @@
 use super::super::refused;
 use super::{check_request, claims_for, live};
 use crate::machine::cgroup;
-use crate::model::Registration;
 use crate::store::{Scan, Stage, Store};
 use fastgate_diag::{Diagnostic, Result, codes::queue as code};
+use fastgate_schedule::model::Registration;
 use std::path::PathBuf;
 
 #[derive(Clone, Copy)]
@@ -82,7 +82,7 @@ impl Store {
                     &code::WOULD_WAIT,
                     format!(
                         "run {}: enclosing run {} has room for {} of its {} in live child allocations",
-                        registration.run, parent.run, crate::bytes(room), crate::bytes(claims)
+                        registration.run, parent.run, fastgate_base::format::bytes(room), fastgate_base::format::bytes(claims)
                     ),
                 ));
             }

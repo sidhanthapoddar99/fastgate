@@ -4,7 +4,7 @@
 use crate::server::{Server, sql_error};
 use crate::wire::{Conn, PgError};
 use fastgate_diag::{Diagnostic, codes::db as code};
-use fastgate_queue::{Ask, connection_pool};
+use fastgate_schedule::{Ask, connection_pool};
 use serde::{Deserialize, Serialize};
 
 /// The maximum number of simultaneous copies and connections each case can make.

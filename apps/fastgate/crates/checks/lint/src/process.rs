@@ -54,12 +54,11 @@ pub(crate) fn command(
         .split_first()
         .ok_or_else(|| Failed::Start("the launcher is empty".into()))?;
     let mut command = Command::new(program);
-    command
-        .args(args)
-        .current_dir(launch.cwd)
-        .env_remove("RUFF_OUTPUT_FILE")
-        .env("NO_COLOR", "1")
-        .env("FORCE_COLOR", "0");
+    command.args(args).current_dir(launch.cwd);
+    for name in crate::tools::removed_env() {
+        command.env_remove(name);
+    }
+    command.env("NO_COLOR", "1").env("FORCE_COLOR", "0");
     configure(&mut command);
     Ok(command)
 }

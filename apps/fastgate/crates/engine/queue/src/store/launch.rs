@@ -5,9 +5,9 @@
 use super::open::read_small;
 use super::reservation::Reservation;
 use super::{Admission, Store, io, staged};
-use crate::model::{FORMAT, Registration};
 use fastgate_base::RunId;
 use fastgate_diag::{Diagnostic, codes::queue as code};
+use fastgate_schedule::model::{FORMAT, Registration};
 use rustix::fd::OwnedFd;
 use rustix::fs::{self, AtFlags, CWD, Mode, OFlags};
 use rustix::io::Errno;
@@ -98,7 +98,7 @@ impl LaunchRecord {
         }
     }
 
-    pub(crate) fn for_ticket(ticket: &crate::model::Ticket) -> Self {
+    pub(crate) fn for_ticket(ticket: &fastgate_schedule::model::Ticket) -> Self {
         let mut launch = Self::admitted();
         launch.registered = Some(ticket.seq);
         launch.reservation = ticket.allocation_parent().map(|_| Reservation::Reserved);

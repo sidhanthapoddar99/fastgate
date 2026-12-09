@@ -69,7 +69,7 @@ impl Window {
         let lanes = self.threads.clamp(1, available.min(4));
         let scanner = Scanner {
             window: self,
-            cargo_scratch: &roots.cargo_scratch,
+            closed_scratch: &roots.closed_scratch,
             visited: Mutex::new(HashSet::new()),
             fifo: AtomicBool::new(false),
         };
@@ -106,7 +106,7 @@ impl Window {
 #[cfg(target_os = "linux")]
 struct Scanner<'a> {
     window: &'a Window,
-    cargo_scratch: &'a BTreeSet<PathBuf>,
+    closed_scratch: &'a BTreeSet<PathBuf>,
     visited: Mutex<HashSet<(u64, u64)>>,
     fifo: AtomicBool,
 }
@@ -151,7 +151,7 @@ impl Scanner<'_> {
             at(&child, self.window.check(&meta))?;
             match FileType::from_raw_mode(meta.st_mode) {
                 FileType::Directory => {
-                    if !self.closed_cargo_scratch(&child, &fd, name, &meta)? {
+                    if !self.closed_scratch_dir(&child, &fd, name, &meta)? {
                         todo.push(child);
                     }
                 }
@@ -164,17 +164,20 @@ impl Scanner<'_> {
         at(path, self.window.check(&at(path, fstat(&fd))?))
     }
 
-    fn closed_cargo_scratch(
+    fn closed_scratch_dir(
         &self,
         path: &Path,
         parent: &OwnedFd,
         name: &CStr,
         before: &Stat,
     ) -> io::Result<bool> {
-        // A stale test fixture can leave a fully inaccessible directory in ignored Cargo
+        // A stale test fixture can leave a fully inaccessible directory in ignored build
         // scratch. Explicit roots and symlink targets still go through the ordinary scanner.
         if before.st_mode & 0o777 != 0
-            || !self.cargo_scratch.iter().any(|root| path.starts_with(root))
+            || !self
+                .closed_scratch
+                .iter()
+                .any(|root| path.starts_with(root))
             || !matches!(open_directory(parent, name), Err(rustix::io::Errno::ACCESS))
         {
             return Ok(false);

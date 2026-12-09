@@ -2,9 +2,9 @@
 //! so no reader ever sees a file that is half written or not yet locked.
 
 use super::{Admission, Store, io};
-use crate::model::{Lease, Ticket};
 use fastgate_base::RunId;
 use fastgate_base::fs::flock::FileLock;
+use fastgate_schedule::model::{Lease, Ticket};
 use rustix::fs::{AtFlags, Mode, OFlags, RenameFlags, openat, renameat_with, statat, unlinkat};
 use std::fs::File;
 use std::io::{ErrorKind, Write};
@@ -26,7 +26,7 @@ impl TicketFile {
     pub(crate) fn touch(&self) -> fastgate_diag::Result<()> {
         use std::time::{Duration, SystemTime};
         let time = if self.monotonic {
-            SystemTime::UNIX_EPOCH + Duration::from_millis(crate::model::boot_ms())
+            SystemTime::UNIX_EPOCH + Duration::from_millis(crate::clock::boot_ms())
         } else {
             SystemTime::now()
         };
@@ -185,7 +185,7 @@ mod tests {
         let store = Store::at(&runtime).expect("first ledger");
         let a = store.admission().expect("first admission");
         let ticket: Ticket = serde_json::from_value(serde_json::json!({
-            "format": crate::model::FORMAT, "run": "who", "seq": 1,
+            "format": fastgate_schedule::model::FORMAT, "run": "who", "seq": 1,
             "who": {
                 "project": "fixture", "worktree": "/checkout", "target": "test",
                 "class": "suite", "priority": "normal", "pid": 1, "pid_start": 1

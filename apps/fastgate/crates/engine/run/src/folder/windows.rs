@@ -65,7 +65,7 @@ impl Folder {
         Self::claim(&child)
     }
 
-    pub(crate) fn new_file(&self, name: &str) -> Result<File, String> {
+    pub fn new_file(&self, name: &str) -> Result<File, String> {
         let path = self.artifact(name)?;
         let _parent = self.open()?;
         OpenOptions::new()

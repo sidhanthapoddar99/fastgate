@@ -2,6 +2,7 @@
 
 use super::Ctx;
 use crate::finding::Place;
+use crate::language::Toolchain;
 use crate::parse::{self, Output, Report, Warnings};
 use crate::process::{self, Failed};
 use crate::result::InvocationExit;
@@ -40,10 +41,11 @@ pub fn version(unit: &Unit, ctx: &Ctx<'_>) -> Result<String> {
 }
 
 pub(super) fn version_words(unit: &Unit) -> Vec<String> {
-    let mut words = Vec::new();
-    if unit.tool == fastgate_workspace::check::Tool::Clippy {
-        words.push("clippy".into());
-    }
+    let mut words: Vec<String> = crate::language::of(unit.tool)
+        .into_iter()
+        .flat_map(|language| language.version_words(unit.tool))
+        .map(|word| (*word).to_owned())
+        .collect();
     words.push("--version".into());
     words
 }
@@ -58,15 +60,14 @@ pub fn call(
     call_with(unit, ctx, words, env, None)
 }
 
-/// Metadata uses Cargo from the same pinned toolchain as the check.
-pub(super) fn cargo_metadata(unit: &Unit, ctx: &Ctx<'_>, words: &[String]) -> Result<Output> {
-    call_with(
-        unit,
-        ctx,
-        words,
-        &[],
-        Some(fastgate_workspace::check::Tool::Clippy),
-    )
+/// Another program of the unit's pinned toolchain, the one `program` runs, called with `words`.
+pub fn call_as(
+    unit: &Unit,
+    ctx: &Ctx<'_>,
+    words: &[String],
+    program: fastgate_workspace::check::Tool,
+) -> Result<Output> {
+    call_with(unit, ctx, words, &[], Some(program))
 }
 
 fn call_with(
@@ -76,12 +77,8 @@ fn call_with(
     env: &[(String, String)],
     program: Option<fastgate_workspace::check::Tool>,
 ) -> Result<Output> {
-    let rust = unit
-        .tool
-        .rust()
-        .then(|| super::rust::launch(unit, ctx.root))
-        .transpose()?;
-    let argv = command_line(unit, rust.as_ref(), program, words);
+    let toolchain = crate::language::toolchain(unit, ctx.root).transpose()?;
+    let argv = command_line(unit, toolchain.as_deref(), program, words);
     let cwd = unit.cwd(ctx.root);
     let launch = process::Launch {
         argv: &argv,
@@ -91,21 +88,21 @@ fn call_with(
     };
     process::run(
         launch,
-        environment(unit, ctx, env, rust.as_ref()),
+        environment(unit, ctx, env, toolchain.as_deref()),
         ctx.control,
     )
     .map_err(|f| failed(unit, f))
 }
 
-/// The unit's launcher, its program, from the pinned Rust toolchain when it has one, and `words`.
+/// The unit's launcher, its program, from its pinned toolchain when it has one, and `words`.
 pub(super) fn command_line(
     unit: &Unit,
-    rust: Option<&super::rust::Launch>,
+    toolchain: Option<&dyn Toolchain>,
     program: Option<fastgate_workspace::check::Tool>,
     words: &[String],
 ) -> Vec<String> {
     let mut argv = unit.launcher.clone();
-    let pinned = rust.map(|rust| rust.program(program.unwrap_or(unit.tool)));
+    let pinned = toolchain.map(|toolchain| toolchain.program(program.unwrap_or(unit.tool)));
     argv.push(
         unit.executable
             .as_deref()
@@ -121,12 +118,12 @@ pub(super) fn environment<'a>(
     unit: &'a Unit,
     ctx: &'a Ctx<'a>,
     env: &'a [(String, String)],
-    rust: Option<&'a super::rust::Launch>,
+    toolchain: Option<&'a dyn Toolchain>,
 ) -> impl FnOnce(&mut Command) + 'a {
     move |command| {
         configure_environment(command, unit.tool, ctx, env);
-        if let Some(rust) = rust {
-            rust.apply(command);
+        if let Some(toolchain) = toolchain {
+            toolchain.apply(command);
         }
     }
 }
@@ -138,32 +135,17 @@ fn configure_environment(
     env: &[(String, String)],
 ) {
     command.envs(env.iter().map(|(key, value)| (key, value)));
-    match tool {
-        fastgate_workspace::check::Tool::Mypy => {
-            command.env("PYTHONDONTWRITEBYTECODE", "1");
-        }
-        fastgate_workspace::check::Tool::Tsc if ctx.control.inherit_affinity => {
-            command.env("GOMAXPROCS", ctx.threads.max(1).to_string());
-        }
-        fastgate_workspace::check::Tool::Ty => {
-            command
-                .env_remove("TY_LOG")
-                .env_remove("TY_LOG_PROFILE")
-                .env_remove("TY_CONFIG_FILE")
-                .env_remove("RAYON_NUM_THREADS")
-                .env("TY_UV", "off");
-        }
-        _ => {}
-    }
+    crate::tools::environment(command, tool, ctx);
 }
 
-pub(super) struct Checked {
+/// A check's report and what its exit said.
+pub struct Checked {
     pub report: Report,
     pub exit: InvocationExit,
 }
 
 /// The tool run over `paths` in the context's mode, its report read whole.
-pub(super) fn check(unit: &Unit, ctx: &Ctx<'_>, argv: &Argv, paths: &[String]) -> Result<Checked> {
+pub(crate) fn check(unit: &Unit, ctx: &Ctx<'_>, argv: &Argv, paths: &[String]) -> Result<Checked> {
     check_with_policy(unit, ctx, argv, paths, |_| {
         Ok(Warnings::of(unit.tool, &unit.args))
     })
@@ -180,12 +162,13 @@ pub(super) fn check_with_policy(
     decode_with_policy(unit, ctx, &out, policy)
 }
 
-pub(super) fn check_words(unit: &Unit, ctx: &Ctx<'_>, words: &[String]) -> Result<Checked> {
+/// The tool run with exactly `words`, its report read whole.
+pub fn check_words(unit: &Unit, ctx: &Ctx<'_>, words: &[String]) -> Result<Checked> {
     let out = call(unit, ctx, words, &[])?;
     decode(unit, ctx, &out, Warnings::default())
 }
 
-pub(super) fn decode(
+pub(crate) fn decode(
     unit: &Unit,
     ctx: &Ctx<'_>,
     out: &Output,

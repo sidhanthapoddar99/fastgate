@@ -17,13 +17,13 @@ use super::handoff::{ExecProof, Handoff, Pending};
 use super::temp::{self, Owner, TempBudget, TempRun};
 use super::{StartTimers, StartWindow, Watch, ack_name};
 use crate::machine::procs;
-use crate::model::Registration;
 use crate::scope::{HeldUnit, MemoryHigh, Slice};
 use crate::store::{Admission, LaunchRecord, Stage, Store, reservation::Move};
 use fastgate_base::RunId;
 use fastgate_diag::{Diagnostic, codes::queue as code};
 use fastgate_exec::deadline::MonotonicDeadline;
 use fastgate_exec::process::reaper::Reaper;
+use fastgate_schedule::model::Registration;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::Child;
@@ -768,11 +768,9 @@ impl Call {
             Tree::Slice(dir) => Some(crate::scope::verify_memory_cap(dir, lease.grant.memory)?),
             _ => None,
         };
-        let limits = lease
-            .ticket
-            .ask
-            .temp
-            .unwrap_or_else(|| crate::model::TempLimits::for_memory(lease.grant.memory));
+        let limits = lease.ticket.ask.temp.unwrap_or_else(|| {
+            fastgate_schedule::model::TempLimits::for_memory(lease.grant.memory)
+        });
         Ok(Some((
             owner,
             TempBudget::new(limits, lease.grant.memory, memory_max),

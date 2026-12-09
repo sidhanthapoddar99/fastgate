@@ -1,8 +1,9 @@
 //! Check the filesystem containing each requested output.
 
-use crate::schedule::Reason;
 use fastgate_base::amount::Amount;
-use serde::{Deserialize, Serialize};
+use fastgate_schedule::model::DiskPolicy;
+use fastgate_schedule::schedule::Reason;
+use serde::Serialize;
 use std::time::{Duration, Instant};
 use std::{
     collections::BTreeSet,
@@ -14,70 +15,66 @@ static DISK_IO: fastgate_exec::io_pool::IoPool =
     fastgate_exec::io_pool::IoPool::new("portable-disk");
 const PROBE_TIMEOUT: Duration = Duration::from_millis(250);
 
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
-pub struct Policy {
+/// The disk policy that keeps `floor` free on each of `paths`, made absolute against the current
+/// folder; `None` when the floor is zero or no path is named.
+pub(crate) fn policy(
     floor: Amount,
-    paths: BTreeSet<PathBuf>,
+    paths: impl IntoIterator<Item = PathBuf>,
+) -> io::Result<Option<DiskPolicy>> {
+    if floor.of(100) == 0 {
+        return Ok(None);
+    }
+    let paths = paths
+        .into_iter()
+        .map(std::path::absolute)
+        .collect::<io::Result<BTreeSet<_>>>()?;
+    Ok((!paths.is_empty()).then(|| DiskPolicy::new(floor, paths)))
 }
 
-impl Policy {
-    pub(crate) fn new(
-        floor: Amount,
-        paths: impl IntoIterator<Item = PathBuf>,
-    ) -> io::Result<Option<Self>> {
-        if floor.of(100) == 0 {
-            return Ok(None);
-        }
-        let paths = paths
-            .into_iter()
-            .map(std::path::absolute)
-            .collect::<io::Result<BTreeSet<_>>>()?;
-        Ok((!paths.is_empty()).then_some(Self { floor, paths }))
+/// Why `policy`'s filesystems keep a run from starting now, from a reading bounded in time.
+pub fn blocked(policy: &DiskPolicy) -> Option<Reason> {
+    let owned = policy.clone();
+    match DISK_IO.run(Instant::now() + PROBE_TIMEOUT, move || {
+        Ok(blocked_now(&owned))
+    }) {
+        Ok(blockage) => blockage,
+        Err(error) => policy.paths().first().map(|path| Reason::DiskUnknown {
+            path: path.clone(),
+            why: error.to_string(),
+        }),
     }
+}
 
-    pub fn blocked(&self) -> Option<Reason> {
-        let policy = self.clone();
-        match DISK_IO.run(Instant::now() + PROBE_TIMEOUT, move || {
-            Ok(policy.blocked_now())
-        }) {
-            Ok(blockage) => blockage,
-            Err(error) => self.paths.first().map(|path| Reason::DiskUnknown {
+fn blocked_now(policy: &DiskPolicy) -> Option<Reason> {
+    let disks = sysinfo::Disks::new_with_refreshed_list();
+    policy.paths().iter().find_map(|path| match &disks {
+        Ok(disks) => match Space::on(disks, path, policy.floor()) {
+            Ok(space) if space.floor > space.total => Some(Reason::DiskImpossible {
                 path: path.clone(),
-                why: error.to_string(),
+                capacity: space.total,
+                floor: space.floor,
             }),
-        }
-    }
-
-    fn blocked_now(&self) -> Option<Reason> {
-        let disks = sysinfo::Disks::new_with_refreshed_list();
-        self.paths.iter().find_map(|path| match &disks {
-            Ok(disks) => match Space::on(disks, path, self.floor) {
-                Ok(space) if space.floor > space.total => Some(Reason::DiskImpossible {
-                    path: path.clone(),
-                    capacity: space.total,
-                    floor: space.floor,
-                }),
-                Ok(space) if space.available < space.floor => Some(Reason::DiskFloor {
-                    path: path.clone(),
-                    available: space.available,
-                    floor: space.floor,
-                }),
-                Ok(_) => None,
-                Err(error) => Some(Reason::DiskUnknown {
-                    path: path.clone(),
-                    why: error.to_string(),
-                }),
-            },
+            Ok(space) if space.available < space.floor => Some(Reason::DiskFloor {
+                path: path.clone(),
+                available: space.available,
+                floor: space.floor,
+            }),
+            Ok(_) => None,
             Err(error) => Some(Reason::DiskUnknown {
                 path: path.clone(),
                 why: error.to_string(),
             }),
-        })
-    }
+        },
+        Err(error) => Some(Reason::DiskUnknown {
+            path: path.clone(),
+            why: error.to_string(),
+        }),
+    })
+}
 
-    pub fn needs_reclamation(&self) -> bool {
-        matches!(self.blocked(), Some(Reason::DiskFloor { .. }))
-    }
+/// Whether a filesystem `policy` names is below its floor, so freeing space may let the run start.
+pub fn needs_reclamation(policy: &DiskPolicy) -> bool {
+    matches!(blocked(policy), Some(Reason::DiskFloor { .. }))
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]

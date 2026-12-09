@@ -7,7 +7,8 @@ mod file_launch;
 #[path = "redact.rs"]
 pub mod redact;
 pub use fastgate_exec::process::{Retire, guard, owned};
-pub(crate) use file_launch::{FileLog, finish_case_group};
+pub(crate) use file_launch::FileLog;
+pub use file_launch::finish_case_group;
 
 use crate::{folder::Folder, machine};
 use fastgate_diag::{Diagnostic, codes::run as code};
@@ -76,7 +77,8 @@ pub struct Ended {
     pub wall: Duration,
 }
 
-pub(crate) struct Captured {
+/// How one bounded child ended, and its output.
+pub struct Captured {
     pub end: Ended,
     pub stdout: Vec<u8>,
     pub stderr: Vec<u8>,
@@ -127,6 +129,12 @@ impl Launcher {
 
     pub fn with_redactor(mut self, redactor: Redactor) -> Self {
         self.redactor = redactor;
+        self
+    }
+
+    /// A portable launch starts its command with no shell guard, so every variable reaches it
+    /// under its own name.
+    pub fn with_unexported_env(self, _prefixes: Vec<&'static str>) -> Self {
         self
     }
 
@@ -202,7 +210,7 @@ impl Launcher {
         )
     }
 
-    pub(crate) fn run_capturing(
+    pub fn run_capturing(
         &self,
         argv: &[String],
         cap: Option<Duration>,
@@ -251,7 +259,7 @@ impl Launcher {
         Ok(self.record(end))
     }
 
-    pub(crate) fn run_bounded(
+    pub fn run_bounded(
         &self,
         argv: &[String],
         extra: &[(String, String)],

@@ -21,10 +21,10 @@ pub const EDIT_WEIGHT: u32 = 100;
 pub const SUITE_WEIGHT: u32 = 10;
 
 /// The CPU weight of a run of `class`.
-pub fn weight(class: crate::model::Class) -> u32 {
+pub fn weight(class: fastgate_schedule::model::Class) -> u32 {
     match class {
-        crate::model::Class::Edit => EDIT_WEIGHT,
-        crate::model::Class::Suite => SUITE_WEIGHT,
+        fastgate_schedule::model::Class::Edit => EDIT_WEIGHT,
+        fastgate_schedule::model::Class::Suite => SUITE_WEIGHT,
     }
 }
 

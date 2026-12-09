@@ -6,8 +6,8 @@ package_name() {
 }
 
 package_metadata() {
-  printf '{"id":"%s","name":"%s","manifest_path":"%s/Cargo.toml","edition":"2024","targets":[{"src_path":"%s/src/lib.rs","edition":"%s"}]}' \
-    "$1" "$1" "$2" "$2" "${FG_FIXTURE_CARGO_TARGET_EDITION:-2024}"
+  printf '{"id":"%s","name":"%s","version":"0.0.0","source":null,"dependencies":[],"manifest_path":"%s/Cargo.toml","edition":"2024","targets":[{"name":"%s","kind":["lib"],"src_path":"%s/src/lib.rs","edition":"%s"}]}' \
+    "$1" "$1" "$2" "$1" "$2" "${FG_FIXTURE_CARGO_TARGET_EDITION:-2024}"
 }
 
 emit_artifact() {

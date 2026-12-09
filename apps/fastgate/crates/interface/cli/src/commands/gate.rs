@@ -17,7 +17,7 @@ use super::load_args::load_args;
 use crate::frame::spec::{Ctx, Doc, Example, Failure, Group, Outcome, Spec};
 use clap::{Arg, ArgAction, ArgGroup, ArgMatches, Command};
 #[cfg(target_os = "linux")]
-use fastgate_queue::Cap;
+use fastgate_schedule::Cap;
 use report::Report;
 
 pub(super) const TARGET: &str = "gate";

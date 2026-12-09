@@ -1,7 +1,7 @@
 use clap::ArgMatches;
+use fastgate_base::format::bytes;
 #[cfg(target_os = "linux")]
 use fastgate_queue::builds::{self, Budget, Holding, Inventory};
-use fastgate_queue::bytes;
 #[cfg(target_os = "linux")]
 use fastgate_queue::{Store, machine};
 #[cfg(target_os = "linux")]

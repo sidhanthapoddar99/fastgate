@@ -6,7 +6,8 @@
 pub mod busy;
 mod charges;
 mod file_launch;
-pub(crate) use file_launch::{FileLog, finish_case_group};
+pub(crate) use file_launch::FileLog;
+pub use file_launch::finish_case_group;
 mod launch;
 use launch::ChildArgs;
 pub mod redact;
@@ -49,6 +50,9 @@ pub struct Launcher {
     root: PathBuf,
     wrap: Vec<String>,
     env: BTreeMap<String, String>,
+    /// Prefixes of variables whose names a shell cannot export, passed through `env` after the
+    /// guard.
+    unexported_env: Vec<&'static str>,
     isolated_environment: bool,
     log: Arc<Mutex<TextLog>>,
     log_path: PathBuf,
@@ -102,7 +106,8 @@ pub struct Ended {
     pub wall: Duration,
 }
 
-pub(crate) struct Captured {
+/// How one bounded child ended, and its output.
+pub struct Captured {
     pub end: Ended,
     pub stdout: Vec<u8>,
     pub stderr: Vec<u8>,
@@ -170,6 +175,7 @@ impl Launcher {
             root: root.to_owned(),
             wrap: wrap.to_vec(),
             env: env.clone(),
+            unexported_env: Vec::new(),
             isolated_environment: false,
             log,
             log_path,
@@ -193,6 +199,13 @@ impl Launcher {
 
     pub fn with_redactor(mut self, redactor: Redactor) -> Self {
         self.redactor = redactor;
+        self
+    }
+
+    /// Variables whose names start with one of `prefixes` and that a shell cannot export reach
+    /// the command through `env` after the guard.
+    pub fn with_unexported_env(mut self, prefixes: Vec<&'static str>) -> Self {
+        self.unexported_env = prefixes;
         self
     }
 
@@ -287,7 +300,7 @@ impl Launcher {
     }
 
     /// Gives both streams to the caller with their original line endings.
-    pub(crate) fn run_capturing(
+    pub fn run_capturing(
         &self,
         argv: &[String],
         cap: Option<Duration>,
@@ -310,7 +323,7 @@ impl Launcher {
     }
 
     /// Captures both streams without writing the raw producer output to the shared log.
-    pub(crate) fn run_bounded(
+    pub fn run_bounded(
         &self,
         argv: &[String],
         extra_env: &[(String, String)],

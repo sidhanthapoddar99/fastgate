@@ -2,15 +2,16 @@
 
 use super::{WatchPaths, invoke, normalized};
 use crate::inputs;
-use fastgate_workspace::check::{Tool, Unit};
+use fastgate_workspace::check::Unit;
 use std::collections::BTreeSet;
 use std::path::Path;
 
-/// One observation of the checkout. The TypeScript source walk is shared by its units.
+/// One observation of the checkout. A walk of the whole checkout is shared by the units whose
+/// tool takes it for its candidates.
 pub struct PublicationInputs<'a> {
     root: &'a Path,
     files: &'a [String],
-    typescript: Option<BTreeSet<String>>,
+    project_walk: Option<BTreeSet<String>>,
 }
 
 impl<'a> PublicationInputs<'a> {
@@ -18,7 +19,7 @@ impl<'a> PublicationInputs<'a> {
         Self {
             root,
             files,
-            typescript: None,
+            project_walk: None,
         }
     }
 
@@ -27,8 +28,8 @@ impl<'a> PublicationInputs<'a> {
         let unit = normalized(unit, root).map_err(|why| invoke::unreadable(unit, &why))?;
         let paths = inputs::paths(&unit, root, self.files)
             .map_err(|why| invoke::unreadable(&unit, &why))?;
-        let watch = if unit.tool == Tool::Tsc {
-            let candidates = self.typescript(&unit)?.clone();
+        let watch = if crate::tools::shares_project_walk(unit.tool) {
+            let candidates = self.project_walk(&unit)?.clone();
             WatchPaths::with_candidates(&unit, root, &paths, self.files, candidates)?
         } else {
             WatchPaths::of(&unit, root, &paths, self.files)?
@@ -36,15 +37,15 @@ impl<'a> PublicationInputs<'a> {
         Ok(watch.names)
     }
 
-    fn typescript(&mut self, unit: &Unit) -> invoke::Result<&BTreeSet<String>> {
-        if self.typescript.is_none() {
-            self.typescript = Some(
-                inputs::baseline::typescript_candidates(self.root)
+    fn project_walk(&mut self, unit: &Unit) -> invoke::Result<&BTreeSet<String>> {
+        if self.project_walk.is_none() {
+            self.project_walk = Some(
+                inputs::baseline::project_candidates(self.root)
                     .map_err(|why| invoke::unreadable(unit, &why))?,
             );
         }
         Ok(self
-            .typescript
+            .project_walk
             .as_ref()
             .expect("the candidate walk succeeded"))
     }
@@ -53,6 +54,7 @@ impl<'a> PublicationInputs<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use fastgate_workspace::check::Tool;
 
     #[test]
     fn typescript_units_share_discovery_only_within_one_observation() {

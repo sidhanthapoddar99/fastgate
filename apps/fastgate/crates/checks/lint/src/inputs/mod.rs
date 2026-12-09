@@ -7,26 +7,21 @@
 //! disk: a name git still lists after its file was deleted is never handed to a tool.
 
 pub(crate) mod baseline;
-mod chains;
 pub(crate) mod config_pins;
 pub mod configs;
 mod listed;
 pub mod receipt;
 mod recent;
-pub(crate) mod rust;
 pub mod snapshot;
-pub(crate) mod verified;
-pub mod writes;
+pub mod verified;
 
-pub use baseline::typescript_source;
-pub use configs::javascript_typecheck;
 use fastgate_base::fs::inspect;
 use fastgate_workspace::check::Discovery;
 use fastgate_workspace::check::Unit;
-use fastgate_workspace::check::paths::{Entry, entries, glob};
+use fastgate_workspace::check::paths::{Entry, entries};
 pub use fastgate_workspace::check::paths::{is_glob, normalize, within_operands, word};
 pub use listed::listed;
-pub(crate) use listed::{diagnostic_paths, listed_matching, listed_records, tsc_inventory};
+pub(crate) use listed::{diagnostic_paths, listed_matching, listed_records};
 pub(crate) use recent::{Roots, nearest_package};
 use std::collections::BTreeSet;
 use std::path::Path;

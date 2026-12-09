@@ -10,7 +10,8 @@ use crate::frame::{
 };
 use fastgate_diag::{Diagnostic, codes::lint as code};
 use fastgate_lint::{Control, run_jobs};
-use fastgate_queue::{Cap, Lease};
+use fastgate_queue::Lease;
+use fastgate_schedule::Cap;
 use fastgate_store::{Home, ProjectId};
 use fastgate_workspace::{config::Loaded, git::Repo};
 

@@ -48,11 +48,12 @@ pub enum Phase {
 /// What the native scheduler can identify after its stopped run drained.
 #[derive(Debug, PartialEq, Eq)]
 pub struct NativeStop {
-    pub(crate) first: Option<CaseId>,
-    pub(crate) remaining: Option<Vec<CaseId>>,
+    pub first: Option<CaseId>,
+    pub remaining: Option<Vec<CaseId>>,
 }
 
-pub(crate) enum Move {
+/// A move of the run's phase; [`Phase::advance`] is the one place a phase changes.
+pub enum Move {
     Failure,
     Drained,
     Reconciled(NativeStop),
@@ -66,7 +67,7 @@ pub(crate) enum Move {
 }
 
 impl Phase {
-    pub(crate) fn advance(&mut self, event: Move) {
+    pub fn advance(&mut self, event: Move) {
         *self = match (std::mem::take(self), event) {
             (Self::Running, Move::Failure) => Self::Stopping,
             (Self::Stopping, Move::Drained) => Self::Drained,

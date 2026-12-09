@@ -44,6 +44,7 @@ pub(super) fn first_failed(evidence: &Evidence, verdict: &Verdict) -> Option<Cas
 
 pub(super) fn after(
     ctx: &RunCtx<'_>,
+    languages: &crate::language::Languages<'_>,
     watch: &LoadWatch,
     filter: Option<&Filter>,
     primary: &mut Pass,
@@ -64,7 +65,7 @@ pub(super) fn after(
     let stop = stopped(ctx, filter, primary, phase, first.as_ref());
     let cases = match (first, native.and_then(|stop| stop.remaining.as_ref())) {
         (Some(first), Some(remaining))
-            if can_investigate(primary, native) && !crate::rust::is_doc(&first) =>
+            if can_investigate(primary, native) && !languages.is_doc(&first) =>
         {
             neighbours(&first, remaining.iter())
         }
@@ -76,7 +77,15 @@ pub(super) fn after(
             target: ctx.target,
             part: None,
         });
-        let around = judged(ctx, watch, None, Schedule::Around(&cases), phase, progress);
+        let around = judged(
+            ctx,
+            languages,
+            watch,
+            None,
+            Schedule::Around(&cases),
+            phase,
+            progress,
+        );
         let Phase::Around(stop) = phase else {
             unreachable!("the neighbourhood runs without stopping");
         };

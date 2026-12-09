@@ -288,7 +288,7 @@ fn report(
         } else {
             "none"
         },
-        build_placement: crate::builds::Placement::Disk("no managed build directory".into()),
+        build_placement: crate::placement::Placement::Disk("no managed build directory".into()),
         writes: batch.writes.unwrap_or(Err("no file started")),
         busy: samples.busy,
         log,

@@ -97,7 +97,7 @@ impl Folder {
     }
 
     /// Opens a private log as a new file. An existing entry is always a fault.
-    pub(crate) fn new_file(&self, name: &str) -> Result<File, String> {
+    pub fn new_file(&self, name: &str) -> Result<File, String> {
         file_name(name)?;
         let flags =
             OFlag::O_WRONLY | OFlag::O_CREAT | OFlag::O_EXCL | OFlag::O_NOFOLLOW | OFlag::O_CLOEXEC;

@@ -7,11 +7,11 @@
 
 use super::open::{Opened, locked, open, read};
 use super::{Presence, Store, io};
-use crate::model::{FORMAT, Lease, Ticket};
-use crate::schedule::Live;
 use fastgate_base::RunId;
 use fastgate_base::time::now_ms;
 use fastgate_diag::{Diagnostic, codes::queue as code};
+use fastgate_schedule::model::{FORMAT, Lease, Ticket};
+use fastgate_schedule::schedule::Live;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use std::collections::BTreeSet;
@@ -82,10 +82,12 @@ pub struct Scan {
     pub dead: Vec<PathBuf>,
     /// Verified empty slices that still need to be collected.
     pub(crate) retiring: Vec<PathBuf>,
-    pub(crate) child_rooms:
-        std::collections::BTreeMap<crate::model::Registration, std::result::Result<u64, String>>,
-    pub(crate) returned: BTreeSet<crate::model::Registration>,
-    pub(crate) closed_handoffs: BTreeSet<crate::model::Registration>,
+    pub(crate) child_rooms: std::collections::BTreeMap<
+        fastgate_schedule::model::Registration,
+        std::result::Result<u64, String>,
+    >,
+    pub(crate) returned: BTreeSet<fastgate_schedule::model::Registration>,
+    pub(crate) closed_handoffs: BTreeSet<fastgate_schedule::model::Registration>,
 }
 
 impl Scan {
@@ -93,7 +95,7 @@ impl Scan {
     /// for that tree. If the parent disappears the orphan remains charged to the machine.
     pub(crate) fn is_returned(&self, live: &Live) -> bool {
         self.returned.contains(&live.lease.ticket.registration())
-            && !crate::schedule::machine_charge(&live.lease.ticket, &self.leases)
+            && !fastgate_schedule::schedule::machine_charge(&live.lease.ticket, &self.leases)
     }
 
     pub(crate) fn charged_leases(&self) -> impl Iterator<Item = &Live> {
@@ -101,7 +103,7 @@ impl Scan {
     }
 
     pub(crate) fn returned_tickets(&self) -> impl Iterator<Item = Ticket> + '_ {
-        let tick = crate::model::boot_ms();
+        let tick = crate::clock::boot_ms();
         self.leases.iter().filter_map(move |live| {
             let ticket = &live.lease.ticket;
             if !self.is_returned(live)
@@ -229,7 +231,7 @@ impl Store {
                                 .ticket
                                 .needs
                                 .iter()
-                                .any(|need| need == crate::model::COMPILER_CPU))
+                                .any(|need| need == fastgate_schedule::model::COMPILER_CPU))
                     {
                         scan.damaged.push(damaged(
                             &self.lease_path(lease.run()),
@@ -265,7 +267,7 @@ impl Store {
                 lease,
             });
         }
-        let tick = crate::model::boot_ms();
+        let tick = crate::clock::boot_ms();
         for (_, ticket, touched) in self.entries::<Ticket>("tickets", &mut scan)? {
             // The owner can still hold its descriptor. An expired ticket has no claim on a
             // future grant. Do not reclaim the file until its owner releases it.
@@ -440,7 +442,7 @@ fn read_entry<T: DeserializeOwned + Format + Named>(
             record.format()
         ))));
     }
-    let known = crate::model::KNOWN_NEEDS;
+    let known = fastgate_schedule::model::KNOWN_NEEDS;
     if let Some(need) = record.needs().iter().find(|n| !known.contains(&n.as_str())) {
         return Err(EntryError::Need(unreadable(format!(
             "it needs `{need}`, which this fastgate does not know, so it cannot plan with it"
@@ -512,8 +514,8 @@ pub(crate) fn remove(path: &Path) -> fastgate_diag::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::{Ask, Cap, Class, Grant, Priority, Who};
     use crate::store::LaunchRecord;
+    use fastgate_schedule::model::{Ask, Cap, Class, Grant, Priority, Who};
 
     fn lease(run: &str, threads: u32, memory: u64) -> Lease {
         Lease {
@@ -656,7 +658,7 @@ mod tests {
         let lease = store.lease_path(&run);
         assert_eq!(store.lease_liveness(&lease), Liveness::Retiring);
 
-        let limits = crate::Limits::test_defaults();
+        let limits = fastgate_schedule::Limits::test_defaults();
         let queue = crate::Queue::new(store.clone(), limits);
         let cancelled = queue.cancel(&run).unwrap();
         assert_eq!(cancelled.reached, crate::Reached::BeforeLaunch);
@@ -674,7 +676,7 @@ mod tests {
         let (run, claim) = incomplete_submission(&store, 255);
         let file = std::fs::File::create(store.root().join("pruned")).unwrap();
         let _cleaner = fastgate_base::fs::flock::FileLock::exclusive(file).unwrap();
-        let limits = crate::Limits::test_defaults();
+        let limits = fastgate_schedule::Limits::test_defaults();
         let queue = crate::Queue::new(store.clone(), limits);
 
         let fault = queue

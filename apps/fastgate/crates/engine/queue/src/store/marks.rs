@@ -2,10 +2,10 @@
 
 use super::entries::{list, remove};
 use super::{Store, io};
-use crate::model::Registration;
 use crate::records::{encode, read};
 use fastgate_base::RunId;
 use fastgate_base::time::now_ms;
+use fastgate_schedule::model::Registration;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 use std::path::PathBuf;
@@ -69,7 +69,7 @@ impl Store {
         let Some(placed) = read::<Placed>(&path)? else {
             return Ok(None);
         };
-        if placed.format != crate::model::FORMAT {
+        if placed.format != fastgate_schedule::model::FORMAT {
             return Err(io(
                 &path,
                 "read",
@@ -116,7 +116,7 @@ impl Store {
         let tmp = dir.join(format!(".mark-{}-{name}", std::process::id()));
         let path = dir.join(name);
         let placed = Placed {
-            format: crate::model::FORMAT,
+            format: fastgate_schedule::model::FORMAT,
             at_ms: now_ms(),
             by_pid: std::process::id(),
             boot_id: Some(super::boot_id()?.to_owned()),

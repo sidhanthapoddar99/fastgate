@@ -1,0 +1,162 @@
+//! What a language crate adds to a run: its runner, and the hooks the session calls for the
+//! targets that runner runs. The CLI registers each language crate in a [`Languages`], so this
+//! crate names no language and a new one is one crate the CLI registers.
+
+use crate::case::CaseId;
+use crate::contract::{Runner, Schedule};
+use crate::machine::Share;
+use crate::placement::Placement;
+use fastgate_workspace::config::Run;
+use std::collections::BTreeMap;
+use std::path::Path;
+
+/// The memory one test process of a language needs, and what a message calls that process.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CaseMemory {
+    pub bytes: u64,
+    pub what: &'static str,
+}
+
+/// One language's runner and the session hooks for the targets it runs.
+pub trait Language: Sync {
+    /// Whether this language runs the target.
+    fn runs(&self, run: &Run) -> bool;
+
+    /// The runner of a target this language runs, admitting its cases by `schedule`; `None` for
+    /// a target it does not run.
+    fn runner<'a>(&'a self, run: &'a Run, schedule: Schedule<'a>) -> Option<Box<dyn Runner + 'a>>;
+
+    /// The memory one test process needs, when the target's width is sized by memory rather
+    /// than by the share's threads alone.
+    fn case_memory(&self) -> Option<CaseMemory> {
+        None
+    }
+
+    /// Sets the variables of a target this language runs before its launcher is made, from the
+    /// target's own `run`. `queue_job` says the run is one queue job whose build children must
+    /// stay within its grant.
+    fn prepare_env(
+        &self,
+        _run: &Run,
+        _share: &dyn Share,
+        _queue_job: bool,
+        _env: &mut BTreeMap<String, String>,
+    ) -> fastgate_diag::Result<()> {
+        Ok(())
+    }
+
+    /// Whether a case runs only inside its package's documentation pass, so it has no
+    /// neighbours a failure investigation could rerun beside it.
+    fn is_doc(&self, _id: &CaseId) -> bool {
+        false
+    }
+
+    /// The variables an isolated environment keeps from fastgate's own, because the language's
+    /// toolchain is found through them.
+    fn inherited_env(&self) -> &'static [&'static str] {
+        &[]
+    }
+
+    /// Prefixes of variables the language's tools set under names a shell cannot export. The
+    /// launcher passes them to the command through `env` after the guard instead.
+    fn unexported_env(&self) -> &'static [&'static str] {
+        &[]
+    }
+}
+
+/// Where a target's build outputs go. One crate decides it for every target, because the build
+/// cache a run is admitted to is one per run.
+pub trait Builds: Sync {
+    /// The placement of the target's outputs. `cache` is the RAM build cache the run was admitted
+    /// to, or why it has none; `entry` makes one folder below it.
+    fn placement(
+        &self,
+        root: &Path,
+        run: &Run,
+        cache: Result<&Path, &str>,
+        entry: &dyn Fn(&Path) -> Result<(), String>,
+    ) -> Placement;
+}
+
+/// The language crates the CLI registered for one run.
+#[derive(Default)]
+pub struct Languages<'a> {
+    languages: Vec<&'a dyn Language>,
+    builds: Option<&'a dyn Builds>,
+}
+
+impl<'a> Languages<'a> {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Adds a language. The first language that runs a target owns it.
+    pub fn with(mut self, language: &'a dyn Language) -> Self {
+        self.languages.push(language);
+        self
+    }
+
+    /// Sets the crate that places every target's build outputs.
+    pub fn with_builds(mut self, builds: &'a dyn Builds) -> Self {
+        self.builds = Some(builds);
+        self
+    }
+
+    /// The language that runs the target, if any.
+    pub fn of(&self, run: &Run) -> Option<&'a dyn Language> {
+        self.languages
+            .iter()
+            .copied()
+            .find(|language| language.runs(run))
+    }
+
+    /// The memory one test process of the target needs, when its language sizes it.
+    pub fn case_memory(&self, run: &Run) -> Option<CaseMemory> {
+        self.of(run).and_then(|language| language.case_memory())
+    }
+
+    /// The case a zero width cannot fund: the target's own language's, else the first registered
+    /// language's, so the message names a size whichever runner the target has.
+    pub fn unfunded_case(&self, run: &Run) -> Option<CaseMemory> {
+        self.case_memory(run).or_else(|| {
+            self.languages
+                .iter()
+                .find_map(|language| language.case_memory())
+        })
+    }
+
+    /// Whether any language marks the case as one of its documentation cases.
+    pub fn is_doc(&self, id: &CaseId) -> bool {
+        self.languages.iter().any(|language| language.is_doc(id))
+    }
+
+    /// Every language's inherited variables.
+    pub fn inherited_env(&self) -> impl Iterator<Item = &'static str> + '_ {
+        self.languages
+            .iter()
+            .flat_map(|language| language.inherited_env().iter().copied())
+    }
+
+    /// Every language's unexported variable prefixes.
+    pub fn unexported_env(&self) -> Vec<&'static str> {
+        self.languages
+            .iter()
+            .flat_map(|language| language.unexported_env().iter().copied())
+            .collect()
+    }
+
+    /// Where the target's build outputs go; on disk when no crate manages builds.
+    pub fn placement(&self, root: &Path, run: &Run, cache: Result<&Path, &str>) -> Placement {
+        match self.builds {
+            Some(builds) => builds.placement(root, run, cache, &entry_dir),
+            None => Placement::Disk("no managed build directory".into()),
+        }
+    }
+}
+
+/// A folder below the home's build cache, made the way the home makes its own entries.
+fn entry_dir(path: &Path) -> Result<(), String> {
+    fastgate_store::entry_dir(path)
+        .map(drop)
+        .map_err(|error| error.cause)
+}

@@ -139,57 +139,10 @@ impl Repo {
         Ok(line(&base.stdout))
     }
 
-    /// A read-only, zero-context patch against the merge base, including tracked local edits.
-    pub fn patch_since(&self, reference: &str) -> fastgate_diag::Result<String> {
-        let base = self.merge_base(reference)?;
-        let scope = format!(":(literal){}", self.prefix.strip_suffix('/').unwrap_or("."));
-        self.git_evidence(&[
-            "--no-optional-locks",
-            "diff",
-            "--no-ext-diff",
-            "--no-textconv",
-            "--no-color",
-            "--unified=0",
-            "--src-prefix=a/",
-            "--dst-prefix=b/",
-            &base,
-            "--",
-            &scope,
-        ])
-    }
-
-    /// Recent fix and revert commits, with NUL-delimited text line counts.
-    pub fn recent_fixes(&self) -> fastgate_diag::Result<String> {
-        let scope = format!(":(literal){}", self.prefix.strip_suffix('/').unwrap_or("."));
-        self.git_evidence(&[
-            "--no-optional-locks",
-            "log",
-            "--since-as-filter=24 hours ago",
-            "--until=now",
-            "--full-history",
-            "--no-merges",
-            "--no-ext-diff",
-            "--no-textconv",
-            "--no-renames",
-            "--regexp-ignore-case",
-            "--extended-regexp",
-            "--grep=^(fix|revert)([(: ]|$)",
-            "--format=%x00%s",
-            "--numstat",
-            "-z",
-            "HEAD",
-            "--",
-            &scope,
-        ])
-    }
-
-    fn git_evidence(&self, args: &[&str]) -> fastgate_diag::Result<String> {
-        String::from_utf8(self.git(args, &[])?.stdout).map_err(|why| {
-            fail(
-                &codes::git::GIT_FAILED,
-                format!("Git drift evidence is not UTF-8: {why}"),
-            )
-        })
+    /// The standard output of a read-only git command at the top level, reading the index this
+    /// repo was opened with. Any exit code but 0 is an error naming the command and git's message.
+    pub fn read(&self, args: &[&str]) -> fastgate_diag::Result<Vec<u8>> {
+        Ok(self.git(args, &[])?.stdout)
     }
 
     fn resolve_commit(&self, reference: &str) -> fastgate_diag::Result<String> {

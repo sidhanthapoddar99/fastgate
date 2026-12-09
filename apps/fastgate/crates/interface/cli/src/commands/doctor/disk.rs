@@ -2,8 +2,9 @@
 
 use crate::frame::spec::Failure;
 use fastgate_base::amount::Amount;
+use fastgate_base::format::bytes;
+use fastgate_queue::Store;
 use fastgate_queue::disk::Space;
-use fastgate_queue::{Store, bytes};
 use fastgate_status::builds::{allocated, build_folders, worktrees};
 use fastgate_store::Area;
 use fastgate_workspace::git::Repo;

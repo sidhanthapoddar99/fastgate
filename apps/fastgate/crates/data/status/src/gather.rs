@@ -13,7 +13,8 @@ use crate::doc::{Builds, Capability, CaseLists, FORMAT, Part, Point, Remote, Sta
 use crate::read::{self, history};
 use crate::stored::{Stored, stamp};
 use fastgate_base::time::{millis, now_ms};
-use fastgate_queue::{CpuWindow, Limits};
+use fastgate_queue::CpuWindow;
+use fastgate_schedule::Limits;
 use fastgate_workspace::config::LoadOptions;
 use std::collections::{BTreeMap, VecDeque};
 use std::path::PathBuf;

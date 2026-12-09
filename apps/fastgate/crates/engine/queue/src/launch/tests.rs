@@ -3,9 +3,10 @@ mod cutoff_wait;
 mod startup_ack;
 
 use super::*;
-use crate::machine::Machine;
 use crate::store::{Liveness, liveness};
-use crate::{Limits, Probe, Queue, Request, Wait};
+use crate::{Probe, Queue};
+use fastgate_schedule::model::Machine;
+use fastgate_schedule::{Limits, Request, Wait};
 
 pub(crate) fn planned(root: &Path) -> (Store, Lease, Slice) {
     assert!(scope::available(), "the monitor proof needs a user manager");
@@ -47,7 +48,7 @@ fn fixture_queue(store: &Store) -> Queue {
 }
 
 fn fixture_request(root: &Path, run: RunId, threads: u32) -> Request {
-    Request::fixture(run, root, "fixture", "fixture", threads, 256 << 20)
+    crate::ticket::fixture(run, root, "fixture", "fixture", threads, 256 << 20)
 }
 
 fn full_width(store: &Store, root: &Path) -> fastgate_diag::Result<Lease> {

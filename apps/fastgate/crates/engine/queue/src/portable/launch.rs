@@ -13,12 +13,12 @@ pub use usage::TempUsage;
 
 use crate::history::Measured;
 use crate::lease::Lease;
-use crate::model::Registration;
 use crate::store::{Phase, Store, Worker};
 use fastgate_base::time::now_ms;
 use fastgate_diag::{Diagnostic, Result, codes::queue as code};
 pub(crate) use fastgate_exec::supervisor::identity;
 use fastgate_exec::supervisor::{Retirement, Tree};
+use fastgate_schedule::model::Registration;
 use serde::Serialize;
 use std::{
     io,
@@ -138,9 +138,9 @@ impl Lease {
             .ticket
             .disk
             .as_ref()
-            .and_then(crate::disk::Policy::blocked)
+            .and_then(crate::disk::blocked)
         {
-            return Err(fault(crate::view::reason_text(&reason)));
+            return Err(fault(fastgate_schedule::reason::reason_text(&reason)));
         }
         self.store()
             .change(&registration, &Phase::Granted, Phase::Launching)?;
@@ -295,8 +295,8 @@ pub(crate) fn start_block(available: u64, reserve: u64, _: Option<f64>) -> Optio
     (available < reserve).then(|| {
         format!(
             "available memory {} is below the reserve {}",
-            crate::bytes(available),
-            crate::bytes(reserve)
+            fastgate_base::format::bytes(available),
+            fastgate_base::format::bytes(reserve)
         )
     })
 }

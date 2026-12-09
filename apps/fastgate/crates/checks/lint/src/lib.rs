@@ -8,11 +8,13 @@
 
 pub mod engine;
 pub mod inputs;
+pub mod language;
 pub mod parse;
 pub mod pool;
 mod process;
 pub mod run;
 pub mod tool;
+pub mod tools;
 
 pub use engine::{Job, run_jobs};
 pub use fastgate_diag::findings::{Finding, Fix, Level, Status, Summary, UnitResult};

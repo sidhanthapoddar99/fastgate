@@ -1,0 +1,257 @@
+//! Clippy and rustfmt as lint tools: their command lines, exit codes, version records, configs,
+//! reports and whole checks, which lint reads through [`fastgate_lint::language::Language`].
+
+use crate::language::Rust;
+use crate::metadata::{Metadata, Query};
+use fastgate_diag::findings::finding::Place;
+use fastgate_diag::findings::result::Evidence;
+use fastgate_exec::process::capture::Output;
+use fastgate_lint::language::{Check, Language, Toolchain};
+use fastgate_lint::parse::Report;
+use fastgate_lint::run::{Ctx, invoke};
+use fastgate_lint::tool::{Argv, Exit};
+use fastgate_workspace::check::{Mode, Tool, Unit};
+use std::collections::BTreeSet;
+use std::path::Path;
+
+/// The words of `tool`, limited to `threads`; each tool only checks, the same in every mode.
+pub(crate) fn argv(tool: Tool, threads: usize) -> Argv {
+    let owned = |words: &[&str]| words.iter().map(|word| (*word).to_owned()).collect();
+    match tool {
+        Tool::Clippy => Argv {
+            head: owned(&[
+                "clippy",
+                "--locked",
+                "--all-targets",
+                "--no-deps",
+                "--message-format=json",
+            ]),
+            tail: Vec::new(),
+            threads: vec!["-j".to_owned(), threads.max(1).to_string()],
+            env: vec![("CARGO_BUILD_WARNINGS".to_owned(), "deny".to_owned())],
+        },
+        _ => Argv {
+            head: owned(&["--check", "--files-with-diff", "--color", "never"]),
+            tail: owned(&["--config", "skip_children=true"]),
+            threads: Vec::new(),
+            env: Vec::new(),
+        },
+    }
+}
+
+/// The locked workspace Cargo declares at `manifest`, read with the unit's pinned toolchain.
+pub(crate) fn metadata(unit: &Unit, ctx: &Ctx<'_>, manifest: &Path) -> invoke::Result<Metadata> {
+    let manifest_name = manifest
+        .to_str()
+        .ok_or_else(|| invoke::unreadable(unit, "needs a UTF-8 Cargo manifest path"))?;
+    let query = Query {
+        offline: true,
+        resolve: false,
+    };
+    let mut words: Vec<String> = query.words().into_iter().map(str::to_owned).collect();
+    words.push(manifest_name.to_owned());
+    // Cargo runs from the same pinned toolchain as the check.
+    let out = invoke::call_as(unit, ctx, &words, Tool::Clippy)?;
+    if out.code != Some(0) {
+        return Err(invoke::unreadable(
+            unit,
+            "could not read its locked Cargo workspace",
+        ));
+    }
+    let workspace: Metadata = serde_json::from_str(&out.stdout)
+        .map_err(|_| invoke::unreadable(unit, "returned invalid Cargo metadata"))?;
+    if !workspace.workspace_root.starts_with(ctx.root) {
+        return Err(invoke::unreadable(
+            unit,
+            "the Cargo workspace is outside the project",
+        ));
+    }
+    Ok(workspace)
+}
+
+/// `clippy 0.1.97 (a1b2c3d 2026-01-01)` or `rustfmt 1.9.0-stable (a1b2c3d 2026-01-01)`.
+fn version(tool: Tool, line: &str) -> Option<&str> {
+    let record = line
+        .strip_prefix(tool.name())
+        .and_then(|line| line.strip_prefix(' '))?;
+    let (version, build) = record.split_once(" (")?;
+    let build = build.strip_suffix(')')?;
+    let (hash, date) = build.split_once(' ')?;
+    (hash.len() >= 7
+        && hash.bytes().all(|b| b.is_ascii_hexdigit())
+        && date.len() == 10
+        && date.bytes().all(|b| b.is_ascii_digit() || b == b'-'))
+    .then_some(version)
+}
+
+impl Language for Rust {
+    fn owns(&self, tool: Tool) -> bool {
+        matches!(tool, Tool::Clippy | Tool::Rustfmt)
+    }
+
+    fn argv(&self, tool: Tool, _mode: Mode, threads: usize) -> Argv {
+        argv(tool, threads)
+    }
+
+    /// rustfmt exits 1 when a file would change; Cargo exits 101 when Clippy denies a warning.
+    fn exit(&self, tool: Tool, mode: Mode, code: i32) -> Exit {
+        match (tool, mode, code) {
+            (Tool::Rustfmt, Mode::Check, 1) | (Tool::Clippy, Mode::Check, 101) => Exit::Findings,
+            _ => Exit::Other,
+        }
+    }
+
+    fn version<'a>(&self, tool: Tool, line: &'a str) -> Option<&'a str> {
+        version(tool, line)
+    }
+
+    fn version_words(&self, tool: Tool) -> &'static [&'static str] {
+        if tool == Tool::Clippy {
+            &["clippy"]
+        } else {
+            &[]
+        }
+    }
+
+    fn toolchain(&self, unit: &Unit, root: &Path) -> invoke::Result<Box<dyn Toolchain>> {
+        crate::toolchain::launch(unit, root).map(|launch| Box::new(launch) as Box<dyn Toolchain>)
+    }
+
+    fn report(
+        &self,
+        tool: Tool,
+        _mode: Mode,
+        out: &Output,
+        place: Place<'_>,
+    ) -> Result<Report, String> {
+        if tool == Tool::Clippy {
+            return Err("Cargo evidence requires its workspace inventory".into());
+        }
+        Ok(Report {
+            findings: crate::rustfmt::report::read(&out.stdout, place)?,
+            ..Report::default()
+        })
+    }
+
+    fn configs(
+        &self,
+        unit: &Unit,
+        root: &Path,
+        files: &[String],
+    ) -> Result<BTreeSet<String>, String> {
+        crate::inputs::watch(unit, root, files)
+    }
+
+    fn whole_inputs_known(&self, tool: Tool) -> bool {
+        tool == Tool::Clippy
+    }
+
+    fn whole_inputs(
+        &self,
+        unit: &Unit,
+        root: &Path,
+        project_files: &[String],
+    ) -> Result<(BTreeSet<String>, Vec<String>), String> {
+        crate::inputs::clippy_inputs(unit, root, project_files)
+    }
+
+    fn scopes_configs(&self, tool: Tool) -> bool {
+        tool == Tool::Rustfmt
+    }
+
+    fn check(&self, unit: &Unit, check: Check<'_>) -> invoke::Result<Option<Evidence>> {
+        if unit.tool == Tool::Clippy {
+            return crate::clippy::run(unit, check.ctx, check.watch, check.result).map(Some);
+        }
+        crate::rustfmt::run(
+            unit,
+            check.ctx,
+            check.paths,
+            check.watch,
+            check.scope,
+            check.result,
+        )
+    }
+
+    fn resolution_names(&self) -> &'static [&'static str] {
+        &[
+            "Cargo.toml",
+            ".cargo",
+            ".cargo/config",
+            ".cargo/config.toml",
+            "rust-toolchain.toml",
+            "rust-toolchain",
+            "clippy.toml",
+            ".clippy.toml",
+            "rustfmt.toml",
+            ".rustfmt.toml",
+        ]
+    }
+
+    fn lock_dirs(&self) -> &'static [&'static str] {
+        // Cargo creates its own locks in its config folder.
+        &[".cargo"]
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn each_tool_has_its_own_words() {
+        let clippy = argv(Tool::Clippy, 0);
+        assert_eq!(
+            clippy.words(&["--package=a".into()], &[]),
+            [
+                "clippy",
+                "--locked",
+                "--all-targets",
+                "--no-deps",
+                "--message-format=json",
+                "--package=a",
+                "-j",
+                "1"
+            ]
+        );
+        assert_eq!(clippy.env, [("CARGO_BUILD_WARNINGS".into(), "deny".into())]);
+        let rustfmt = argv(Tool::Rustfmt, 8);
+        assert_eq!(
+            rustfmt.words(&[], &["a.rs".into()]),
+            [
+                "--check",
+                "--files-with-diff",
+                "--color",
+                "never",
+                "--config",
+                "skip_children=true",
+                "a.rs"
+            ]
+        );
+    }
+
+    #[test]
+    fn each_tool_reads_its_own_codes() {
+        assert_eq!(Rust.exit(Tool::Rustfmt, Mode::Check, 1), Exit::Findings);
+        assert_eq!(Rust.exit(Tool::Clippy, Mode::Check, 101), Exit::Findings);
+        assert_eq!(Rust.exit(Tool::Clippy, Mode::Check, 1), Exit::Other);
+        assert_eq!(Rust.exit(Tool::Rustfmt, Mode::Check, 101), Exit::Other);
+    }
+
+    #[test]
+    fn a_version_record_names_its_build() {
+        assert_eq!(
+            version(Tool::Clippy, "clippy 0.1.97 (abcdef1 2026-01-01)"),
+            Some("0.1.97")
+        );
+        assert_eq!(
+            version(Tool::Rustfmt, "rustfmt 1.9.0-stable (abcdef1 2026-01-01)"),
+            Some("1.9.0-stable")
+        );
+        assert_eq!(version(Tool::Clippy, "clippy 0.1.97"), None);
+        assert_eq!(
+            version(Tool::Rustfmt, "clippy 0.1.97 (abcdef1 2026-01-01)"),
+            None
+        );
+    }
+}

@@ -3,20 +3,19 @@
 use crate::admit::Queue;
 #[cfg(target_os = "linux")]
 use crate::admit::plan_observed;
-use crate::machine::Machine;
 #[cfg(target_os = "linux")]
 use crate::machine::procs;
-use crate::model::{Budget, Class, Priority, Ticket};
-use crate::schedule::{Live, Plan, Reason, Verdict};
 use crate::store::{CpuWindow, Damaged};
 use fastgate_base::RunId;
 use fastgate_base::time::now_ms;
+use fastgate_schedule::model::Machine;
+use fastgate_schedule::model::{Budget, Class, Priority, Ticket};
+use fastgate_schedule::reason::reason_text;
+use fastgate_schedule::schedule::{Live, Plan, Reason, Verdict};
 use serde::Serialize;
 use std::path::PathBuf;
 
 mod holds;
-mod reason;
-pub use reason::reason_text;
 
 /// The whole queue now.
 #[derive(Debug, Clone, Serialize)]
@@ -163,7 +162,7 @@ impl Snapshot {
     }
 
     /// The machine with no queue in it yet, for a reader that creates nothing.
-    pub fn idle(limits: &crate::Limits) -> fastgate_diag::Result<Self> {
+    pub fn idle(limits: &fastgate_schedule::Limits) -> fastgate_diag::Result<Self> {
         let probe = crate::Probe::configured();
         let mut machine = probe.read()?;
         if matches!(probe, crate::Probe::Live) {
@@ -214,7 +213,7 @@ impl Queue {
     }
 
     /// The waiting tickets, with the ones handed back to a parent, and their rooms sampled.
-    fn tickets(&self, scan: &mut crate::store::Scan) -> Vec<crate::model::Ticket> {
+    fn tickets(&self, scan: &mut crate::store::Scan) -> Vec<fastgate_schedule::model::Ticket> {
         let mut tickets = scan.tickets.clone();
         tickets.extend(scan.returned_tickets());
         self.store.sample_child_rooms(scan, &tickets);
@@ -224,7 +223,7 @@ impl Queue {
     fn view(
         &self,
         scan: crate::store::Scan,
-        tickets: Vec<crate::model::Ticket>,
+        tickets: Vec<fastgate_schedule::model::Ticket>,
         machine: Machine,
         disk: &crate::disk::ProbeReader,
     ) -> fastgate_diag::Result<Snapshot> {
@@ -272,7 +271,7 @@ impl Queue {
     fn ends(&self, leases: &[Live]) -> Vec<(Option<u64>, u32, u64)> {
         leases
             .iter()
-            .filter(|live| crate::schedule::machine_charge(&live.lease.ticket, leases))
+            .filter(|live| fastgate_schedule::schedule::machine_charge(&live.lease.ticket, leases))
             .map(|l| {
                 let who = &l.lease.ticket.who;
                 let expected = l.lease.ticket.expected_ms.or_else(|| {
@@ -298,7 +297,7 @@ fn running(
     leases: &[Live],
 ) -> Running {
     let t = &l.lease.ticket;
-    let parent = crate::schedule::holding_parent(t, leases);
+    let parent = fastgate_schedule::schedule::holding_parent(t, leases);
     let holder_alive = procs::same_process(t.who.pid, t.who.pid_start);
     Running {
         machine_charge: parent.is_none(),
@@ -317,7 +316,7 @@ fn running(
 #[cfg(target_os = "linux")]
 fn group_uncertainty(
     store: &crate::Store,
-    ticket: &crate::model::Ticket,
+    ticket: &fastgate_schedule::model::Ticket,
 ) -> Result<Option<String>, String> {
     use crate::machine::group;
     let Some(record) = store.launch_record(&ticket.run).map_err(|d| d.cause)? else {
@@ -553,7 +552,7 @@ impl Queue {
             disk_start_block: ticket
                 .disk
                 .as_ref()
-                .and_then(crate::disk::Policy::blocked)
+                .and_then(crate::disk::blocked)
                 .as_ref()
                 .map(reason_text),
             ..Running::from_live(live, now, holder_alive)

@@ -177,7 +177,7 @@ pub(crate) struct Made {
     pub(crate) header: String,
     /// The merge base, with --changed.
     pub(crate) base: Option<String>,
-    pub(crate) rust_scopes: selection::cargo::Scopes,
+    pub(crate) rust_scopes: fastgate_lang_rust::cargo::Scopes,
     /// Untracked paths `selection.ignore-untracked` left out, with --changed.
     skipped_untracked: Option<usize>,
     /// How many folders the project root sits below the git top level.
@@ -287,10 +287,10 @@ pub(super) fn changed_from(
         let inputs = selection::inputs::unverified_with_tracked(loaded, tracked, &changes);
         let plan = select(compiled, &changes)?;
         let (plan, scopes) = if rung == Rung::Test && inputs.is_empty() {
-            selection::cargo::scope_changed(loaded, &changes, &repo.top, plan)
+            fastgate_lang_rust::cargo::scope_changed(loaded, &changes, &repo.top, plan)
         } else {
             (
-                selection::cargo::widen(
+                fastgate_lang_rust::cargo::widen(
                     loaded,
                     &changes,
                     Some(&repo.top),
@@ -328,7 +328,7 @@ fn explained(loaded: &Loaded, path: &str, place: &Place, rung: Rung) -> Result<O
             outside: vec![path.clone()],
         },
     };
-    let plan = selection::cargo::widen(loaded, &changes, None, plan, rung == Rung::Test);
+    let plan = fastgate_lang_rust::cargo::widen(loaded, &changes, None, plan, rung == Rung::Test);
     let plan = for_rung(compiled, plan, rung)?;
     let (times, warnings) = times_of(loaded, &plan);
     let mut body = text::trace(&plan.paths[0]);

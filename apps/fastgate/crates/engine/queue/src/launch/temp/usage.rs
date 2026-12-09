@@ -1,6 +1,6 @@
 #[cfg(target_os = "linux")]
 use super::tree;
-use crate::model::TempLimits;
+use fastgate_schedule::model::TempLimits;
 use serde::{Deserialize, Serialize};
 
 /// Peaks sampled while the run owned its temporary files. The kernel's shmem value includes
@@ -64,8 +64,8 @@ impl TempUsage {
             format!(
                 "{} memory cap exceeded: sampled {} against {}",
                 kind.name(),
-                crate::bytes(sample.bytes),
-                crate::bytes(cap)
+                fastgate_base::format::bytes(sample.bytes),
+                fastgate_base::format::bytes(cap)
             )
         })
     }
@@ -128,7 +128,7 @@ impl TempUsage {
 
     pub fn summary(&self) -> String {
         use std::fmt::Write as _;
-        let bytes = crate::bytes;
+        let bytes = fastgate_base::format::bytes;
         let shmem = self
             .shmem_peak_bytes
             .map_or_else(|| "unmeasured".to_owned(), bytes);

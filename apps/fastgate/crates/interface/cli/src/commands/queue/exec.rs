@@ -21,7 +21,9 @@ use crate::commands::load_args::config_file_arg;
 use crate::frame::spec::{Ctx, Exit, Failure, Outcome};
 use clap::{Arg, ArgAction, ArgMatches, Command};
 use fastgate_base::RunId;
+use fastgate_base::format::bytes;
 use fastgate_diag::{Diagnostic, codes::queue as code};
+use fastgate_queue::Ended;
 #[cfg(target_os = "linux")]
 use fastgate_queue::Finished;
 #[cfg(target_os = "linux")]
@@ -30,7 +32,7 @@ use fastgate_queue::history::Measured;
 use fastgate_queue::launch::Interrupt;
 #[cfg(target_os = "linux")]
 use fastgate_queue::launch::StartWait;
-use fastgate_queue::{Ask, Class, Ended, Priority, bytes};
+use fastgate_schedule::{Ask, Class, Priority};
 #[cfg(not(target_os = "linux"))]
 use fastgate_store::logs::TextLog;
 use fastgate_store::{Area, logs::Activity};
@@ -148,7 +150,7 @@ pub fn run(ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
     })?;
     queue
         .disk_paths
-        .extend(fastgate_run::builds::output_env(&cwd, |_| None));
+        .extend(fastgate_lang_rust::builds::output_env(&cwd, |_| None));
     queue.disk_paths.push(cwd);
     let no_wait = m.get_flag("no-wait");
     let (wait, memory_wait) =
@@ -461,7 +463,7 @@ mod tests;
 #[cfg(not(target_os = "linux"))]
 pub fn run(ctx: &Ctx, args: &ArgMatches) -> Result<Outcome, Failure> {
     use crate::commands::portable;
-    use fastgate_queue::Wait;
+    use fastgate_schedule::Wait;
     let (home, mut queue, mut warnings) = open()?;
     let logs = home.path(Area::Logs);
     let activity = ctx

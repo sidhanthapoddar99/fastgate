@@ -16,8 +16,7 @@ mod steps;
 mod target;
 mod watchers;
 
-pub(crate) use fail_fast::Move;
-pub use fail_fast::{CaseOutcome, NativeStop, Phase, Stopped, TargetCompletion};
+pub use fail_fast::{CaseOutcome, Move, NativeStop, Phase, Stopped, TargetCompletion};
 pub use parts::{PartReport, StopReason};
 
 use crate::contract::{CasePriority, Filter};
@@ -45,8 +44,10 @@ pub struct Request<'a> {
     pub part: Option<&'a String>,
     /// The checked tracked inventory for each per-file command target.
     pub file_cases: Option<&'a BTreeMap<String, crate::command::per_file::Plan>>,
-    /// Git-scoped Cargo selections for the affected Rust leaves.
-    pub rust_scopes: &'a BTreeMap<String, fastgate_workspace::config::RustScope>,
+    /// The runs of the leaves a Git-scoped selection narrowed, in place of the config's run.
+    pub scoped: &'a BTreeMap<String, fastgate_workspace::config::Run>,
+    /// The language crates that run targets and place their builds.
+    pub languages: &'a crate::language::Languages<'a>,
     /// The run's own folder: logs, reports and tool configs.
     pub dir: &'a Folder,
     pub run_id: &'a str,
@@ -58,7 +59,6 @@ pub struct Request<'a> {
     pub case_key: &'a dyn Fn(&str) -> Option<String>,
     pub scratch: &'a crate::folder::Scratch,
     pub build_cache: Result<&'a Path, &'a str>,
-    pub go_cache: &'a dyn Fn() -> fastgate_diag::Result<PathBuf>,
     /// Whether each target's children must run in a guarded slice.
     pub guard: Guard,
     /// Stop admitting work after the first failure the runner can verify.
@@ -88,7 +88,7 @@ pub struct TargetReport {
     pub filterable: bool,
     pub wall: Duration,
     pub peak_bytes: Option<u64>,
-    pub build_placement: crate::builds::Placement,
+    pub build_placement: crate::placement::Placement,
     pub writes: Result<fastgate_exec::process::writes::Usage, &'static str>,
     /// What the peak covers: `cgroup slice`, or `none` when no cgroup measured it.
     pub peak_scope: &'static str,
@@ -347,20 +347,10 @@ pub fn run_redactor(config: &Config, filter: Option<&Filter>) -> crate::process:
         .flat_map(|r| &r.env)
         .chain(config.steps.values().flat_map(|s| &s.env))
         .map(|(k, v)| (k.as_str(), v.as_str()));
-    let target_args = config.runs.values().flat_map(|run| {
-        let argv = match &run.kind {
-            fastgate_workspace::config::RunKind::Command { argv, .. } => argv.as_slice(),
-            fastgate_workspace::config::RunKind::PerFile(command) => command.argv.as_slice(),
-            fastgate_workspace::config::RunKind::Rust(rust) => rust.filter.as_slice(),
-            fastgate_workspace::config::RunKind::Go(_)
-            | fastgate_workspace::config::RunKind::Parts(_) => &[],
-        };
-        let case_wrap = match &run.kind {
-            fastgate_workspace::config::RunKind::Rust(rust) => rust.case_wrap.as_slice(),
-            _ => &[],
-        };
-        run.wrap.iter().chain(argv).chain(case_wrap)
-    });
+    let target_args = config
+        .runs
+        .values()
+        .flat_map(|run| run.wrap.iter().chain(run.kind.arguments()));
     let step_args = config
         .steps
         .values()
@@ -617,7 +607,7 @@ fn run_target(
         return target::run(req, t, watch, progress, phase, None).report;
     };
     let cwd = t.run.cwd.as_deref().unwrap_or(req.root);
-    let env = match environment::isolate(cwd, t.environment(req)) {
+    let env = match environment::isolate(cwd, t.environment(req), req.languages.inherited_env()) {
         Ok(env) => env,
         Err(d) => return faulted(t.name, t.dir.path().join(format!("{}.log", t.name)), *d),
     };
@@ -628,7 +618,7 @@ fn run_target(
 fn verdict_eligible(req: &Request<'_>, t: &target::In<'_>, cache: &dyn VerdictCache) -> bool {
     req.filter.is_none()
         && req.part.is_none()
-        && !req.rust_scopes.contains_key(t.name)
+        && !req.scoped.contains_key(t.name)
         && t.run.needs.is_empty()
         && t.run.wrap.is_empty()
         && matches!(
@@ -664,7 +654,7 @@ fn reuse(
         filterable: false,
         wall: Duration::ZERO,
         peak_bytes: None,
-        build_placement: crate::builds::Placement::Disk("reused verdict".into()),
+        build_placement: crate::placement::Placement::Disk("reused verdict".into()),
         writes: Err("reused verdict"),
         peak_scope: "none",
         busy: None,
@@ -713,7 +703,7 @@ fn faulted(name: &str, log: PathBuf, d: Diagnostic) -> TargetReport {
         filterable: false,
         wall: Duration::ZERO,
         peak_bytes: None,
-        build_placement: crate::builds::Placement::Disk("no workload started".into()),
+        build_placement: crate::placement::Placement::Disk("no workload started".into()),
         writes: Err("no workload started"),
         peak_scope: "none",
         busy: None,

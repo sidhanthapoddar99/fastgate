@@ -1,6 +1,6 @@
 //! Go build-cache and trimpath explanations.
 
-use fastgate_run::go_test::{cache::Source, trimpath::Trimpath};
+use fastgate_lang_go::cache::{Source, trimpath::Trimpath};
 use fastgate_workspace::config::{Run, RunKind};
 use std::collections::BTreeMap;
 

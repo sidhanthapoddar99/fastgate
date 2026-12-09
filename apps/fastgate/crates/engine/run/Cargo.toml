@@ -18,12 +18,9 @@ fastgate-diag.workspace = true
 fastgate-store.workspace = true
 fastgate-exec.workspace = true
 quick-xml.workspace = true
-rustc-stable-hash.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-sha2.workspace = true
 strsim.workspace = true
-toml.workspace = true
 
 tempfile.workspace = true
 

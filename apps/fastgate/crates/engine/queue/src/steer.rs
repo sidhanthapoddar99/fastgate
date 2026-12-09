@@ -9,11 +9,11 @@
 
 use crate::admit::Queue;
 use crate::machine::procs;
-use crate::model::Registration;
 use crate::scope::Slice;
 use crate::store::{Admission, Liveness, Presence, RunState, Stage};
 use fastgate_base::RunId;
 use fastgate_diag::{Diagnostic, codes::queue as code};
+use fastgate_schedule::model::Registration;
 use serde::Serialize;
 
 /// What a cancel reached.
@@ -55,7 +55,11 @@ enum Target {
     Group {
         leader: u32,
         started: u64,
-        registration: Option<(crate::model::Registration, String, crate::store::Store)>,
+        registration: Option<(
+            fastgate_schedule::model::Registration,
+            String,
+            crate::store::Store,
+        )>,
     },
     Ended,
     /// Where the run is cannot be told: why.
@@ -340,7 +344,11 @@ fn reach(m: Marked) -> fastgate_diag::Result<Cancelled> {
 fn reach_group(
     leader: u32,
     started: u64,
-    registration: Option<(crate::model::Registration, String, crate::store::Store)>,
+    registration: Option<(
+        fastgate_schedule::model::Registration,
+        String,
+        crate::store::Store,
+    )>,
 ) -> Result<Reached, String> {
     if procs::signal_pinned(leader, started)? {
         return Ok(Reached::Group { leader });

@@ -1,9 +1,9 @@
 //! A parent's available child capacity keeps its own memory charge alongside every live claim.
 
 use crate::machine::cgroup;
-use crate::model::{Registration, Ticket};
 use crate::store::{LaunchRecord, Scan, Store};
 use fastgate_diag::{Diagnostic, Result, codes::queue as code};
+use fastgate_schedule::model::{Registration, Ticket};
 use rustix::fd::OwnedFd;
 use std::path::{Path, PathBuf};
 
@@ -88,7 +88,7 @@ impl Store {
     pub(crate) fn check_returned_limit(
         &self,
         scan: &Scan,
-        lease: &crate::model::Lease,
+        lease: &fastgate_schedule::model::Lease,
     ) -> Result<()> {
         let Some(parent) = lease.ticket.allocation_parent() else {
             return Ok(());
@@ -145,9 +145,9 @@ pub(super) fn check_request(
             &code::NEVER_FITS,
             format!(
                 "run {run} needs {} from enclosing run {}, which can provide at most {}",
-                crate::bytes(need),
+                fastgate_base::format::bytes(need),
                 parent.run,
-                crate::bytes(room)
+                fastgate_base::format::bytes(room)
             ),
         )
         .into());
@@ -158,7 +158,7 @@ pub(super) fn check_request(
 pub(super) fn live<'a>(
     scan: &'a Scan,
     registration: &Registration,
-) -> Option<&'a crate::model::Lease> {
+) -> Option<&'a fastgate_schedule::model::Lease> {
     scan.leases
         .iter()
         .map(|entry| &entry.lease)
@@ -181,7 +181,7 @@ mod tests {
         seq: u64,
         bytes: u64,
         parent: Option<&Registration>,
-    ) -> crate::model::Lease {
+    ) -> fastgate_schedule::model::Lease {
         serde_json::from_value(serde_json::json!({
             "format": 1, "run": run, "seq": seq, "parent": parent,
             "who": {
@@ -206,12 +206,12 @@ mod tests {
         grand
             .ticket
             .needs
-            .push(crate::model::EXPLICIT_SHARE.to_owned());
+            .push(fastgate_schedule::model::EXPLICIT_SHARE.to_owned());
         assert!(grand.ticket.explicit_share());
         let registration = grand.ticket.registration();
         let near = grant("near", 2, 200, Some(&registration));
         let a = store.admission().unwrap();
-        let hold = |lease: &crate::model::Lease, slice: PathBuf| {
+        let hold = |lease: &fastgate_schedule::model::Lease, slice: PathBuf| {
             let mut launch = LaunchRecord::admitted();
             launch.registered = Some(lease.ticket.seq);
             launch.stage = crate::store::Stage::Running;
@@ -288,8 +288,12 @@ mod tests {
         let block = check().unwrap_err();
         assert_eq!(block.code.id, code::WOULD_WAIT.id);
         assert!(
-            block.cause.contains(&crate::bytes(220 * MIB))
-                && block.cause.contains(&crate::bytes(280 * MIB)),
+            block
+                .cause
+                .contains(&fastgate_base::format::bytes(220 * MIB))
+                && block
+                    .cause
+                    .contains(&fastgate_base::format::bytes(280 * MIB)),
             "{}",
             block.cause
         );
@@ -321,7 +325,12 @@ mod tests {
         cap(139 * MIB);
         let error = check().unwrap_err();
         assert_eq!(error.code.id, code::NEVER_FITS.id);
-        assert!(error.cause.contains("second") && error.cause.contains(&crate::bytes(139 * MIB)));
+        assert!(
+            error.cause.contains("second")
+                && error
+                    .cause
+                    .contains(&fastgate_base::format::bytes(139 * MIB))
+        );
     }
 
     #[test]
@@ -358,12 +367,12 @@ mod tests {
         record
             .ticket
             .needs
-            .push(crate::model::EXPLICIT_SHARE.to_owned());
+            .push(fastgate_schedule::model::EXPLICIT_SHARE.to_owned());
         assert!(record.ticket.explicit_share());
         record
             .ticket
             .needs
-            .push(crate::model::APPLICATION_GRANT.to_owned());
+            .push(fastgate_schedule::model::APPLICATION_GRANT.to_owned());
         assert!(
             !record.ticket.explicit_share(),
             "managed grants remain independent"
@@ -371,7 +380,7 @@ mod tests {
         record
             .ticket
             .needs
-            .retain(|need| need != crate::model::APPLICATION_GRANT);
+            .retain(|need| need != fastgate_schedule::model::APPLICATION_GRANT);
         record.ticket.parent = Some(grant("outside", 0, 400, None).ticket.registration());
         assert!(
             !record.ticket.explicit_share(),

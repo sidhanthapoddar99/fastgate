@@ -4,7 +4,8 @@
 
 use super::{held, helper, id, serial};
 use fastgate_queue::machine::procs;
-use fastgate_queue::{Class, Ended, Launch, TreeState, Wait};
+use fastgate_queue::{Ended, Launch, TreeState};
+use fastgate_schedule::{Class, Wait};
 use helper::{Mode, await_file, spawn_env};
 use std::path::Path;
 use std::time::{Duration, Instant};

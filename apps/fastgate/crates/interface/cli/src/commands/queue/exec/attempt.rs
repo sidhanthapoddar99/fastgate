@@ -4,7 +4,8 @@ use super::{Destination, launch, log_file, sizing};
 use crate::frame::spec::{Ctx, Failure};
 use fastgate_diag::codes::queue as code;
 use fastgate_queue::launch::{Interrupt, StartWait};
-use fastgate_queue::{Finished, Lease, Queue, Request, Wait};
+use fastgate_queue::{Finished, Lease, Queue};
+use fastgate_schedule::{Request, Wait};
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 

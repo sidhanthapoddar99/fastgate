@@ -1,31 +1,35 @@
 //! Admission deadline and foreground interruption.
 
-use crate::request::Wait;
 use crate::store::{Admission, Store};
 use fastgate_base::RunId;
 use fastgate_diag::{Diagnostic, codes::queue as code};
+use fastgate_schedule::request::Wait;
 use std::time::{Duration, Instant};
 
-impl Wait {
-    pub(super) fn for_fixture(self) -> fastgate_diag::Result<Self> {
-        if self == Self::No {
-            return Ok(self);
-        }
-        Ok(match fixture_cutoff()? {
-            Some(cutoff) => Self::Until(self.deadline().map_or(cutoff, |at| at.min(cutoff))),
-            None => self,
-        })
+/// `wait`, bounded by a private fixture's admission cutoff when one is set.
+pub(super) fn for_fixture(wait: Wait) -> fastgate_diag::Result<Wait> {
+    if wait == Wait::No {
+        return Ok(wait);
     }
+    Ok(match fixture_cutoff()? {
+        Some(cutoff) => Wait::Until(wait.deadline().map_or(cutoff, |at| at.min(cutoff))),
+        None => wait,
+    })
+}
 
-    fn check(self, run: &RunId, code: &'static fastgate_diag::Code) -> fastgate_diag::Result<()> {
-        if self.deadline().is_some_and(|at| Instant::now() >= at) {
-            return Err(Box::new(Diagnostic::error(
-                code,
-                format!("job {run}: the admission deadline expired"),
-            )));
-        }
-        Ok(())
+/// An error with `code` once `wait`'s deadline has passed.
+fn check_deadline(
+    wait: Wait,
+    run: &RunId,
+    code: &'static fastgate_diag::Code,
+) -> fastgate_diag::Result<()> {
+    if wait.deadline().is_some_and(|at| Instant::now() >= at) {
+        return Err(Box::new(Diagnostic::error(
+            code,
+            format!("job {run}: the admission deadline expired"),
+        )));
     }
+    Ok(())
 }
 
 /// A fixture bounds admission separately from the execution it is testing.
@@ -65,7 +69,7 @@ impl WaitFor<'_> {
         if self.1.is_some_and(crate::launch::Interrupt::requested) {
             return Err(super::cancelled(run));
         }
-        self.mode().check(run, self.deadline_code())
+        check_deadline(self.mode(), run, self.deadline_code())
     }
 
     pub(super) fn deadline_code(self) -> &'static fastgate_diag::Code {

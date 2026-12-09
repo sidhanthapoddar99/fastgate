@@ -1,6 +1,6 @@
 //! Small helpers that two or more fastgate crates need: safe file access, process launch, the
 //! credential-name rule, the executable lookup, the amount and duration parsers, process facts
-//! from `/proc`, hex, the clock, the environment names, and the run ID. Nothing here knows a
+//! from `/proc`, hex, the byte formatter, the clock, the environment names, and the run ID. Nothing here knows a
 //! config section or a queue.
 
 pub mod amount;
@@ -9,6 +9,7 @@ pub mod env;
 pub mod executable;
 mod forbidden;
 pub use forbidden::forbidden;
+pub mod format;
 pub mod fs;
 pub mod hex;
 pub mod launch;

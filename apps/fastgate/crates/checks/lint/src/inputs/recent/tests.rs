@@ -3,7 +3,7 @@ use std::fs::{self, File, Permissions};
 use std::os::unix::fs::{PermissionsExt, symlink};
 
 #[test]
-fn closed_cargo_scratch_cannot_hide_a_direct_or_linked_input() {
+fn closed_closed_scratch_cannot_hide_a_direct_or_linked_input() {
     let project = tempfile::tempdir().unwrap();
     let scratch = project.path().join("target/tmp");
     let closed = scratch.join("private");
@@ -20,7 +20,7 @@ fn closed_cargo_scratch_cannot_hide_a_direct_or_linked_input() {
     }
     let mut roots = Roots::default();
     roots.tree(project.path().to_owned());
-    roots.cargo_scratch.insert(scratch);
+    roots.closed_scratch.insert(scratch);
     let window = Window {
         not_before: (i64::MAX, 0),
         threads: 2,
@@ -42,7 +42,7 @@ fn closed_cargo_scratch_cannot_hide_a_direct_or_linked_input() {
 }
 
 #[test]
-fn searchable_cargo_scratch_can_hide_a_named_input() {
+fn searchable_closed_scratch_can_hide_a_named_input() {
     let project = tempfile::tempdir().unwrap();
     let scratch = project.path().join("target/tmp");
     let hidden = scratch.join("private");
@@ -53,7 +53,7 @@ fn searchable_cargo_scratch_can_hide_a_named_input() {
     let original = directory.metadata().unwrap().permissions();
     let mut roots = Roots::default();
     roots.tree(project.path().to_owned());
-    roots.cargo_scratch.insert(scratch);
+    roots.closed_scratch.insert(scratch);
     let window = Window {
         not_before: (i64::MAX, 0),
         threads: 2,
@@ -82,7 +82,7 @@ fn searchable_cargo_scratch_can_hide_a_named_input() {
 }
 
 #[test]
-fn closed_cargo_scratch_directories_still_observe_the_window() {
+fn closed_closed_scratch_directories_still_observe_the_window() {
     let project = tempfile::tempdir().unwrap();
     let scratch = project.path().join("target/tmp");
     let closed = scratch.join("private");
@@ -98,7 +98,7 @@ fn closed_cargo_scratch_directories_still_observe_the_window() {
     let cutoff = deadline.duration_since(std::time::UNIX_EPOCH).unwrap();
     let mut roots = Roots::default();
     roots.tree(project.path().to_owned());
-    roots.cargo_scratch.insert(scratch);
+    roots.closed_scratch.insert(scratch);
     let window = Window {
         not_before: (cutoff.as_secs().try_into().unwrap(), 0),
         threads: 2,

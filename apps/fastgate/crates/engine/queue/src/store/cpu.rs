@@ -5,9 +5,9 @@
 //! second old. With none old enough, it measures a fresh quarter second.
 
 use super::{Admission, Store, io};
+use crate::clock::boot_ms;
 use crate::machine::{self, CpuTicks};
-use crate::model::boot_ms;
-use crate::schedule::Live;
+use fastgate_schedule::schedule::Live;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::time::Duration;
@@ -61,7 +61,7 @@ impl Store {
             .ok()
             .flatten()
             .and_then(|b| serde_json::from_slice::<Ring>(&b).ok())
-            .filter(|r| r.format == crate::model::FORMAT && r.boot_id == boot)
+            .filter(|r| r.format == fastgate_schedule::model::FORMAT && r.boot_id == boot)
             .unwrap_or_default()
     }
 
@@ -69,7 +69,7 @@ impl Store {
         let path = self.root.join(FILE);
         let tmp = self.root.join(format!(".{FILE}.{}", std::process::id()));
         let ring = Ring {
-            format: crate::model::FORMAT,
+            format: fastgate_schedule::model::FORMAT,
             readings: ring.readings.clone(),
             boot_id: ring.boot_id.clone(),
         };

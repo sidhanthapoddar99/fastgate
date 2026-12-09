@@ -26,7 +26,7 @@ fn a_full_reader_queue_preserves_concurrent_peak_samples() {
 
     let dir = tempfile::tempdir().expect("private store");
     let store = crate::Store::at(dir.path()).expect("store");
-    use crate::model::Class;
+    use fastgate_schedule::model::Class;
     let readers = readers().expect("pool");
     let release = Arc::new(std::sync::Barrier::new(WORKER_THREADS + 1));
     let (ready, started) = mpsc::sync_channel(WORKER_THREADS);

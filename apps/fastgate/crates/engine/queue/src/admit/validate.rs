@@ -1,7 +1,7 @@
 //! Validate admission requests before they enter the planner.
 use super::{Machine, Ticket, above_bound};
-use crate::model;
-use crate::schedule;
+use fastgate_schedule::model;
+use fastgate_schedule::schedule;
 
 /// Why `t` could never start: wider than its caller may run, past the whole budget, or above a
 /// cgroup's limit; `None` when it can.
@@ -17,4 +17,4 @@ pub(super) fn never_starts(
     }
 }
 
-pub(super) use crate::request::check_ask;
+pub(super) use fastgate_schedule::request::check_ask;

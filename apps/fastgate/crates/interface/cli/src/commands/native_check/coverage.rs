@@ -1,7 +1,8 @@
 use super::{Kind, pick::Pick};
 use crate::frame::spec::Failure;
 use fastgate_diag::{Diagnostic, codes::lint};
-use fastgate_lint::{Status, UnitResult, inputs};
+use fastgate_lint::tools::js;
+use fastgate_lint::{Status, UnitResult};
 use fastgate_workspace::check::Tool;
 use fastgate_workspace::config::Loaded;
 use fastgate_workspace::select::Rung;
@@ -46,7 +47,7 @@ fn needs_check(kind: Kind, loaded: &Loaded, path: &str) -> Result<bool, Failure>
                 })
                 .map(|(_, check)| &check.unit)
                 .filter(|unit| unit.tool == Tool::Tsc && unit.from_root(path).is_some());
-            inputs::javascript_typecheck(&loaded.root, path, units).map_err(|why| {
+            js::configs::javascript_typecheck(&loaded.root, path, units).map_err(|why| {
                 Diagnostic::error(&lint::UNCOVERED_SOURCE, format!("{path}: {why}")).into()
             })
         }

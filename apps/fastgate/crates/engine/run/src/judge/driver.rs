@@ -80,7 +80,7 @@ impl ResultSink for Collect<'_> {
 }
 
 /// Drives one target and gathers its evidence.
-pub fn drive<R: Runner>(
+pub fn drive<R: Runner + ?Sized>(
     runner: &R,
     ctx: &RunCtx<'_>,
     filter: Option<&Filter>,

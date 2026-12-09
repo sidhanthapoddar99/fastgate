@@ -24,7 +24,8 @@ impl ReportBudget {
         self.bytes.clone()
     }
 
-    pub(super) fn charge(&self, unit: &Unit, findings: usize) -> invoke::Result<()> {
+    /// Counts the unit's findings against the run's report limit; `Err` once it is spent.
+    pub fn charge(&self, unit: &Unit, findings: usize) -> invoke::Result<()> {
         let exhausted = || {
             invoke::error(
                 &code::REPORT_LIMIT,

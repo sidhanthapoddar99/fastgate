@@ -2,7 +2,7 @@
 
 use super::{Bound, Limits, Machine, Plan, RunId, Scan, Ticket, Waiter, now_ms};
 use crate::machine;
-use crate::schedule;
+use fastgate_schedule::schedule;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
@@ -14,9 +14,9 @@ pub(super) fn above_bound(t: &Ticket) -> fastgate_diag::Result<Option<String>> {
         {
             return Ok(Some(format!(
                 "it needs {}, and the cgroup {} above it holds at most {}",
-                crate::bytes(t.ask.memory),
+                fastgate_base::format::bytes(t.ask.memory),
                 dir.display(),
-                crate::bytes(max)
+                fastgate_base::format::bytes(max)
             )));
         }
     }
@@ -51,7 +51,7 @@ pub(crate) fn budget(
     limits: &Limits,
     machine: &Machine,
     leases: &[schedule::Live],
-) -> fastgate_diag::Result<crate::model::Budget> {
+) -> fastgate_diag::Result<fastgate_schedule::model::Budget> {
     let own = limits.budget(machine)?;
     Ok(own.strictest(leases.iter().filter_map(|l| l.lease.kept.as_ref())))
 }
@@ -92,7 +92,7 @@ pub(super) fn plan_for(
 }
 
 pub(crate) fn plan_budget(
-    budget: &crate::model::Budget,
+    budget: &fastgate_schedule::model::Budget,
     machine: &Machine,
     scan: &Scan,
     tickets: Vec<Ticket>,
@@ -145,7 +145,10 @@ pub(crate) fn plan_budget(
         machine,
         &charged,
         &waiters,
-        now_ms(),
+        schedule::Now {
+            ms: now_ms(),
+            boot_ms: crate::clock::boot_ms(),
+        },
         &scan.child_rooms,
     );
     plan.entries.extend(refused);
@@ -153,7 +156,7 @@ pub(crate) fn plan_budget(
 }
 
 fn reject_crossed_shares(
-    budget: &crate::model::Budget,
+    budget: &fastgate_schedule::model::Budget,
     machine: &Machine,
     waiters: &[Waiter],
     caller: Option<&RunId>,
@@ -168,7 +171,7 @@ fn reject_crossed_shares(
             format!(
                 "run {} cannot fit the combined waiting shares: {}",
                 own.ticket.run,
-                crate::view::reason_text(&conflict)
+                fastgate_schedule::reason::reason_text(&conflict)
             ),
         )
         .into());
@@ -192,9 +195,9 @@ fn check_planning_bounds(
             let why = format!(
                 "run {} needs {}, and the cgroup {} above it holds at most {}",
                 ticket.run,
-                crate::bytes(ticket.ask.memory),
+                fastgate_base::format::bytes(ticket.ask.memory),
                 bound.dir.display(),
-                crate::bytes(m.max),
+                fastgate_base::format::bytes(m.max),
             );
             return Err(Box::new(Diagnostic::error(&code::NEVER_FITS, why)));
         }
@@ -205,11 +208,12 @@ fn check_planning_bounds(
 #[cfg(test)]
 mod tests {
     use super::super::{Probe, Queue, Request};
-    use crate::machine::Machine;
-    use crate::{Store, Wait};
+    use crate::Store;
     use fastgate_base::RunId;
     use fastgate_base::amount::Amount;
     use fastgate_diag::codes::queue as code;
+    use fastgate_schedule::Wait;
+    use fastgate_schedule::model::Machine;
     use std::path::Path;
     use std::time::Duration;
 
@@ -230,7 +234,7 @@ mod tests {
     }
 
     fn request(run: &str, threads: u32, dir: &Path) -> Request {
-        Request::fixture(RunId::new(run).expect("id"), dir, "p", "t", threads, GIB)
+        crate::ticket::fixture(RunId::new(run).expect("id"), dir, "p", "t", threads, GIB)
     }
 
     #[test]
@@ -356,7 +360,7 @@ mod tests {
 
     #[test]
     fn a_temporary_shortage_cannot_hide_a_later_permanent_disk_fault() {
-        use crate::disk::{Policy, ProbeSet, Space};
+        use crate::disk::{ProbeSet, Space, policy};
         let dir = tempfile::tempdir().expect("queue");
         let q = queue(dir.path(), 0);
         let first = dir.path().join("a-temporary");
@@ -365,7 +369,7 @@ mod tests {
         let mut ticket = q
             .ticket(request("two-volumes", 1, dir.path()), None)
             .expect("ticket");
-        ticket.disk = Policy::new(floor, [first.clone(), second.clone()]).expect("policy");
+        ticket.disk = policy(floor, [first.clone(), second.clone()]).expect("policy");
         let temporary = Space {
             path: first.clone(),
             filesystem_device: 1,
@@ -471,7 +475,7 @@ mod tests {
             .ticket(request("stalled-peer", 1, dir.path()), None)
             .expect("peer ticket");
         ticket.seq = peer.store.next_seq(&lock).expect("sequence");
-        ticket.registered_tick = Some(crate::model::boot_ms());
+        ticket.registered_tick = Some(crate::clock::boot_ms());
         ticket.asked_at_ms = fastgate_base::time::now_ms();
         let _ticket = peer.store.write_ticket(&lock, &ticket).expect("live peer");
         drop(lock);
@@ -560,7 +564,7 @@ mod tests {
 
     #[test]
     fn a_failed_planning_read_of_the_callers_bound_is_an_error() {
-        use crate::model::Ticket;
+        use fastgate_schedule::model::Ticket;
         let dir = tempfile::tempdir().expect("temp");
         let q = queue(dir.path(), 0);
         let bound = dir.path().join("caller");

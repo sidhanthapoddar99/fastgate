@@ -3,10 +3,13 @@
 
 use fastgate_base::RunId;
 use fastgate_base::amount::Amount;
-use fastgate_queue::machine::{Machine, procs};
+use fastgate_queue::TreeState;
+use fastgate_queue::machine::procs;
 use fastgate_queue::store::{LaunchRecord, Stage};
-use fastgate_queue::{Ask, Cap, Class, Limits, Priority, Probe, Queue, Request, Store};
-use fastgate_queue::{TreeState, Wait};
+use fastgate_queue::{Probe, Queue, Store};
+use fastgate_schedule::Machine;
+use fastgate_schedule::Wait;
+use fastgate_schedule::{Ask, Cap, Class, Limits, Priority, Request};
 use std::os::unix::process::CommandExt;
 use std::path::Path;
 use std::time::Duration;

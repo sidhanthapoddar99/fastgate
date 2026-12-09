@@ -3,7 +3,7 @@
 use crate::run::{Ctx, invoke};
 use fastgate_workspace::check::Unit;
 
-pub(in crate::run) fn require_covered(
+pub(crate) fn require_covered(
     unit: &Unit,
     supplied: &[Operand],
     files: &[String],
@@ -17,7 +17,7 @@ pub(in crate::run) fn require_covered(
     Ok(())
 }
 
-pub(in crate::run) enum Operand {
+pub(crate) enum Operand {
     File(String),
     Directory(String),
 }
@@ -37,7 +37,7 @@ impl Operand {
 }
 
 /// Record the actual argv operands and their file kinds before the checker can change them.
-pub(in crate::run) fn supplied_operands(
+pub(crate) fn supplied_operands(
     unit: &Unit,
     ctx: &Ctx<'_>,
     given: &[String],

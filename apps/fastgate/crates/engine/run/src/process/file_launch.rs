@@ -90,7 +90,7 @@ impl FileLog {
 
 impl Launcher {
     /// Verify the enclosing allocation once, before its native case pool starts.
-    pub(crate) fn authorize_native_cases(&self, deadline: Instant) -> fastgate_diag::Result<()> {
+    pub fn authorize_native_cases(&self, deadline: Instant) -> fastgate_diag::Result<()> {
         #[cfg(target_os = "linux")]
         if self.scoped() && self.lease_slice.is_none() {
             return Err(crate::guard::unavailable(
@@ -122,7 +122,7 @@ impl Launcher {
         Ok(())
     }
 
-    pub(crate) fn native_case(
+    pub fn native_case(
         &self,
         cwd: &Path,
         folder: &Folder,
@@ -165,21 +165,26 @@ impl Launcher {
         result.map_err(|why| Diagnostic::error(&code::INTERRUPTED, self.redact(&why)).into())
     }
 
-    pub(crate) fn native_case_folder(&self, folder: &Folder) -> fastgate_diag::Result<Folder> {
+    /// A new folder of one native case, named for the runner and numbered by this launcher.
+    pub fn native_case_folder(
+        &self,
+        folder: &Folder,
+        runner: &str,
+    ) -> fastgate_diag::Result<Folder> {
         let index = self.starts.fetch_add(1, Ordering::Relaxed);
         folder
-            .claim_child(&format!("rust-{index}"))
+            .claim_child(&format!("{runner}-{index}"))
             .map_err(|why| Diagnostic::error(&code::CANNOT_START, why).into())
     }
 
-    pub(crate) fn configured_environment(&self, key: &str) -> Option<&str> {
+    pub fn configured_environment(&self, key: &str) -> Option<&str> {
         self.env.get(key).map(String::as_str)
     }
 }
 
 /// Called only after every file launcher has joined and reaped its own child.
 #[cfg(target_os = "linux")]
-pub(crate) fn finish_case_group() -> (Retire, Option<String>) {
+pub fn finish_case_group() -> (Retire, Option<String>) {
     if owned::children().is_empty() && tree::no_children() == Ok(true) {
         return (Retire::Clean, None);
     }
@@ -192,7 +197,7 @@ pub(crate) fn finish_case_group() -> (Retire, Option<String>) {
 }
 
 #[cfg(not(target_os = "linux"))]
-pub(crate) fn finish_case_group() -> (Retire, Option<String>) {
+pub fn finish_case_group() -> (Retire, Option<String>) {
     if owned::launches_blocked() {
         let why = "a native case did not prove its tree retired".to_owned();
         (Retire::Unknown, Some(why))

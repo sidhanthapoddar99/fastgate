@@ -12,9 +12,10 @@ use fastgate_base::RunId;
 use fastgate_diag::{Diagnostic, codes::queue as code};
 use fastgate_queue::builds::Budget;
 use fastgate_queue::launch::StartWait;
-use fastgate_queue::{Ask, Class, Ended, Launch, Lease, Priority, Queue, Request, Wait};
+use fastgate_queue::{Ended, Launch, Lease, Queue};
 use fastgate_run::contract::Filter;
 use fastgate_run::machine::{Machine, Need, Share};
+use fastgate_schedule::{Ask, Class, Priority, Request, Wait};
 use fastgate_store::{Home, ProjectId};
 use fastgate_workspace::config::{Loaded, RunKind};
 use std::fs::File;
@@ -314,9 +315,9 @@ fn serial(
             .extend(super::disks::selection(work.loaded, &work.picked.targets)?);
         let checkout = project::checkout_root(work.loaded)?;
         if let Some(policy) = selected.disk_policy(&checkout)?
-            && let Some(reason) = policy.blocked()
+            && let Some(reason) = fastgate_queue::disk::blocked(&policy)
         {
-            return Err(fault(fastgate_queue::view::reason_text(&reason)));
+            return Err(fault(fastgate_schedule::reason::reason_text(&reason)));
         }
     }
     let queue = &scoped;
@@ -340,7 +341,7 @@ fn serial(
     );
     if queue
         .disk_policy(&request.worktree)?
-        .is_some_and(|policy| policy.needs_reclamation())
+        .is_some_and(|policy| fastgate_queue::disk::needs_reclamation(&policy))
     {
         fastgate_run::folder::Scratch::sweep_only(home.root(), &mut warnings);
     }
@@ -630,8 +631,8 @@ pub(super) fn request(
 
 pub(super) fn memory_ceiling(
     queue: &Queue,
-    cap: fastgate_queue::Cap,
-    checkout_cap: fastgate_queue::Cap,
+    cap: fastgate_schedule::Cap,
+    checkout_cap: fastgate_schedule::Cap,
 ) -> Result<u64, Failure> {
     let budget = queue
         .limits
@@ -763,7 +764,8 @@ fn finish<'a>(
                 d.notes.push(format!("write cap: {mode}"));
             }
             for (target, peak) in peaks {
-                let peak = peak.map_or_else(|| "unmeasured".to_owned(), fastgate_queue::bytes);
+                let peak =
+                    peak.map_or_else(|| "unmeasured".to_owned(), fastgate_base::format::bytes);
                 d.notes.push(format!("target {target} peak {peak}"));
             }
             if let Some(usage) = &finished.temp {

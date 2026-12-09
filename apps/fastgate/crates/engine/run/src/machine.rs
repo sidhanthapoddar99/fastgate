@@ -76,12 +76,8 @@ pub trait Share {
     fn staging_logs(&self) -> std::io::Result<Option<std::path::PathBuf>>;
 }
 
-// Round twice the 736 MiB case-phase peak (including the runner) up to a multiple of 256 MiB.
-pub const RUST_CASE_BYTES: u64 = 1536 << 20;
-// A compiler job shares the memory cap with its linker, artifacts and page cache.
-pub(crate) const CARGO_JOB_BYTES: u64 = 2 << 30;
-
-pub(crate) fn memory_width(share: &dyn Share, bytes_per_slot: u64) -> u32 {
+/// How many slots of `bytes_per_slot` the share funds: its width, within its gate memory.
+pub fn memory_width(share: &dyn Share, bytes_per_slot: u64) -> u32 {
     let width = share.width();
     share.gate_memory().map_or(width, |memory| {
         (memory / bytes_per_slot).min(u64::from(width)) as u32

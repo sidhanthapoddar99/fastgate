@@ -5,9 +5,9 @@
 //! There is no daemon. Each waiting run holds a locked ticket. A running run holds a locked lease,
 //! and its command runs in a systemd slice of its own: the lease lives while its lock is held or
 //! its slice holds a process. A waiting run takes the admission lock, reads every live lease and
-//! ticket, runs the pure [`schedule::plan`], and starts only when the plan grants its own ticket.
-//! The kernel drops a lock when its last holder exits, and empties a slice when its last process
-//! does, so a crash frees its share with no clean-up step.
+//! ticket, runs the pure plan of `fastgate-schedule`, and starts only when the plan grants its own
+//! ticket. The kernel drops a lock when its last holder exits, and empties a slice when its last
+//! process does, so a crash frees its share with no clean-up step.
 
 #[cfg(target_os = "linux")]
 pub mod admit;
@@ -25,15 +25,16 @@ pub use portable::builds;
 pub mod disk;
 #[cfg(not(target_os = "linux"))]
 pub use portable::disk;
-mod claim;
+mod clock;
 pub mod history;
 #[cfg(target_os = "linux")]
 mod jobs;
 #[cfg(target_os = "linux")]
 pub mod launch;
 mod lease_env;
+mod probe;
 mod records;
-mod request;
+mod ticket;
 #[cfg(not(target_os = "linux"))]
 pub use portable::launch;
 #[cfg(target_os = "linux")]
@@ -44,10 +45,8 @@ pub use portable::lease;
 pub mod machine;
 #[cfg(not(target_os = "linux"))]
 pub use portable::machine;
-pub mod model;
 #[cfg(target_os = "linux")]
 mod mountinfo;
-pub mod schedule;
 #[cfg(target_os = "linux")]
 pub mod scope;
 mod sizing;
@@ -64,40 +63,14 @@ pub use portable::store;
 pub mod tree;
 pub mod view;
 
-pub use admit::{FIXED_QUEUE_CAPACITY_ENV, Probe, Queue, Request, Wait};
+pub use admit::Queue;
 pub use disk::DiskProbes;
 #[cfg(target_os = "linux")]
 pub use launch::LAUNCHER;
 pub use launch::{Ended, Finished, Launch, Started};
 pub use lease::Lease;
-pub use model::{Ask, Cap, Class, Limits, POOL_PREFIX, Priority, Slot, connection_pool};
+pub use probe::{FIXED_QUEUE_CAPACITY_ENV, Probe};
 pub use steer::{Cancelled, Reached};
 pub use store::{CpuWindow, RunState, Store};
 pub use tree::TreeState;
 pub use view::Snapshot;
-
-/// A byte count for people: the largest binary unit that keeps it at or above 1, with one decimal.
-pub fn bytes(n: u64) -> String {
-    const UNITS: [&str; 5] = ["B", "KiB", "MiB", "GiB", "TiB"];
-    let mut value = n as f64;
-    let mut unit = 0;
-    while value >= 1024.0 && unit < UNITS.len() - 1 {
-        value /= 1024.0;
-        unit += 1;
-    }
-    if unit == 0 {
-        format!("{n} B")
-    } else {
-        format!("{value:.1} {}", UNITS[unit])
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn bytes_read_in_binary_units() {
-        assert_eq!(super::bytes(512), "512 B");
-        assert_eq!(super::bytes(3 << 29), "1.5 GiB");
-        assert_eq!(super::bytes(16 << 30), "16.0 GiB");
-    }
-}

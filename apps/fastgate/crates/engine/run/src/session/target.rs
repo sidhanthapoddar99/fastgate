@@ -4,22 +4,20 @@
 
 use super::{OwnedSlice, Phase, Request, TargetReport, around, faulted, parts::StopReason};
 use crate::CaseId;
-use crate::builds;
 use crate::command::CommandRunner;
 use crate::contract::{Filter, Listing, RunCtx, Schedule};
 use crate::driver::{self, Driven, Event};
 use crate::folder::Folder;
-use crate::go_test::{GoRunner, cache::Source};
 use crate::judge::evidence::Evidence;
 use crate::judge::mask;
-use crate::machine::{CARGO_JOB_BYTES, LoadWatch, RUST_CASE_BYTES, memory_width};
+use crate::language::Languages;
+use crate::machine::{LoadWatch, memory_width};
 use crate::process::{Launcher, Retire};
-use crate::rust::RustRunner;
 use crate::verdict;
 use crate::verdict::TargetStatus;
 use fastgate_base::env::{THREADS_ENV, TOOL_WIDTH_ENV_NAMES};
 use fastgate_diag::{Diagnostic, codes::run as code};
-use fastgate_workspace::config::{Run, RunKind};
+use fastgate_workspace::config::Run;
 use std::{collections::BTreeMap, time::Instant};
 
 /// One target as the run hands it over.
@@ -140,9 +138,8 @@ pub(super) fn run(
     phase: &mut Phase,
     isolated_env: Option<BTreeMap<String, String>>,
 ) -> Leaf {
-    let scoped = scoped_run(req, t);
     let scoped_target = In {
-        run: scoped.as_ref().unwrap_or(t.run),
+        run: req.scoped.get(t.name).unwrap_or(t.run),
         ..*t
     };
     let t = &scoped_target;
@@ -151,20 +148,23 @@ pub(super) fn run(
     if let fastgate_workspace::config::RunKind::PerFile(settings) = &t.run.kind {
         return super::per_file::execute(req, t, settings, watch, progress, phase);
     }
-    let width = if uses_cargo(t.run) {
-        memory_width(t.share, RUST_CASE_BYTES)
-    } else {
-        t.share.width()
+    let width = match req.languages.case_memory(t.run) {
+        Some(memory) => memory_width(t.share, memory.bytes),
+        None => t.share.width(),
     };
     if width == 0 {
-        let why = format!(
-            "target `{}`: the gate grant cannot fund one Rust case ({} MiB)",
-            t.name,
-            RUST_CASE_BYTES >> 20,
-        );
+        let why = match req.languages.unfunded_case(t.run) {
+            Some(memory) => format!(
+                "target `{}`: the gate grant cannot fund one {} ({} MiB)",
+                t.name,
+                memory.what,
+                memory.bytes >> 20,
+            ),
+            None => format!("target `{}`: the gate grant cannot fund one case", t.name),
+        };
         return Leaf::blocked(faulted(t.name, log, Diagnostic::error(&code::NOT_RUN, why)));
     }
-    let placement = builds::placement(req.root, t.run, req.build_cache);
+    let placement = req.languages.placement(req.root, t.run, req.build_cache);
     let (folder, launcher) = match launcher(req, t, &log_name, isolated_env) {
         Ok(made) => made,
         Err(d) => return Leaf::blocked(faulted(t.name, log, *d)),
@@ -180,7 +180,7 @@ pub(super) fn run(
         width,
         case_order: part_order.as_deref().unwrap_or(priorities),
         launcher: &launcher,
-        cargo_placement: Some(&placement),
+        placement: Some(&placement),
     };
     progress(in_part(
         Event::Start {
@@ -196,7 +196,15 @@ pub(super) fn run(
         Schedule::Full
     };
     let mut note = |event: Event<'_>| progress(in_part(event, t.part));
-    let mut pass = judged(&ctx, watch, t.filter, schedule, phase, &mut note);
+    let mut pass = judged(
+        &ctx,
+        req.languages,
+        watch,
+        t.filter,
+        schedule,
+        phase,
+        &mut note,
+    );
     if req.fail_fast {
         if pass.first_failed.is_some()
             && let Some(close) = req.close_on_failure
@@ -205,7 +213,15 @@ pub(super) fn run(
             pass.verdict.status = TargetStatus::NotRun;
             pass.verdict.diagnostics.push(*fault);
         }
-        around::after(&ctx, watch, t.filter, &mut pass, phase, &mut note);
+        around::after(
+            &ctx,
+            req.languages,
+            watch,
+            t.filter,
+            &mut pass,
+            phase,
+            &mut note,
+        );
         around::mask(phase, &ctx);
     }
     let key = |raw: &str| match t.part {
@@ -275,6 +291,7 @@ pub(super) struct Pass {
 /// Judges one pass after its producers drained, while the target still owns its guard.
 pub(super) fn judged(
     ctx: &RunCtx<'_>,
+    languages: &Languages<'_>,
     watch: &LoadWatch,
     filter: Option<&Filter>,
     schedule: Schedule<'_>,
@@ -289,7 +306,7 @@ pub(super) fn judged(
     #[cfg(not(target_os = "linux"))]
     let read = || crate::process::busy::Reading::Unknown;
     let ((driven, finished), busy) = crate::process::busy::watched(&read, || {
-        let driven = drive(ctx, filter, schedule, phase, progress);
+        let driven = drive(ctx, languages, filter, schedule, phase, progress);
         (driven, ctx.launcher.finish())
     });
     let mut evidence = driven.evidence;
@@ -346,22 +363,11 @@ fn launcher(
     let cwd = t.run.cwd.as_deref().unwrap_or(req.root);
     let isolated = isolated_env.is_some();
     let mut env = isolated_env.unwrap_or_else(|| t.environment(req));
-    if matches!(t.run.kind, fastgate_workspace::config::RunKind::Go(_)) {
-        Source::of(&t.run.env).apply(&mut env, req.go_cache)?;
-    }
-    if uses_cargo(t.run) && (req.queue_job || t.share.gate_memory().is_some()) {
-        let width = memory_width(t.share, CARGO_JOB_BYTES).max(1);
-        // Stay within this job's grant even if a checkout or its environment asks for more.
-        let jobs = env.get("CARGO_BUILD_JOBS").map_or(width, |configured| {
-            configured
-                .parse::<u32>()
-                .ok()
-                .filter(|jobs| *jobs > 0)
-                .map_or(width, |jobs| jobs.min(width))
-        });
-        env.insert("CARGO_BUILD_JOBS".into(), jobs.to_string());
+    if let Some(language) = req.languages.of(t.run) {
+        language.prepare_env(t.run, t.share, req.queue_job, &mut env)?;
     }
     let launcher = Launcher::new(cwd, &t.run.wrap, &env, t.dir, log_name, slice, t.share)?
+        .with_unexported_env(req.languages.unexported_env())
         .with_isolated_environment(isolated)
         .with_redactor(super::run_redactor(req.config, req.filter))
         .with_work_check(t.share.work_check());
@@ -372,37 +378,19 @@ fn launcher(
     Ok((folder, launcher))
 }
 
-fn scoped_run(req: &Request<'_>, target: &In<'_>) -> Option<Run> {
-    let scope = req.rust_scopes.get(target.name)?;
-    let mut run = target.run.clone();
-    let RunKind::Rust(settings) = &mut run.kind else {
-        return None;
-    };
-    scope.apply_to(&mut settings.build);
-    Some(run)
-}
-
-fn uses_cargo(run: &Run) -> bool {
-    matches!(run.kind, RunKind::Rust(_))
-}
-
 fn drive(
     ctx: &RunCtx<'_>,
+    languages: &Languages<'_>,
     filter: Option<&Filter>,
     schedule: Schedule<'_>,
     phase: &mut Phase,
     progress: &mut dyn FnMut(Event<'_>),
 ) -> Driven {
-    if let RunKind::Rust(settings) = &ctx.run.kind {
-        driver::drive(
-            &RustRunner::new(settings).scheduled(schedule),
-            ctx,
-            filter,
-            phase,
-            progress,
-        )
-    } else if let Some(r) = GoRunner::of(&ctx.run.kind) {
-        driver::drive(&r, ctx, filter, phase, progress)
+    let language = languages
+        .of(ctx.run)
+        .and_then(|language| language.runner(ctx.run, schedule));
+    if let Some(r) = language {
+        driver::drive(&*r, ctx, filter, phase, progress)
     } else if let Some(r) = CommandRunner::of(&ctx.run.kind) {
         driver::drive(&r, ctx, filter, phase, progress)
     } else {
@@ -442,81 +430,4 @@ pub fn unknown(req: &Request<'_>, name: &str) -> TargetReport {
         format!("target `{name}` was asked for, but the config has no run for it"),
     );
     faulted(name, req.dir.path().join(format!("{name}.log")), d)
-}
-
-#[cfg(test)]
-mod cargo_placement_tests {
-    use super::*;
-    use std::fs;
-    use std::process::Command;
-
-    #[test]
-    fn independent_nested_cargo_fixtures_keep_their_own_targets() {
-        let fixture = tempfile::tempdir_in("/dev/shm").expect("fixture tmpfs");
-        let root = fixture.path();
-        for (name, source) in [
-            (
-                "first",
-                "#[test] fn first() { println!(\"proof-of-first\"); }",
-            ),
-            (
-                "second",
-                "#[test] fn second() { println!(\"proof-of-second\"); }",
-            ),
-        ] {
-            let nested = root.join(name);
-            fs::create_dir_all(nested.join("src")).expect("nested crate");
-            fs::write(
-                nested.join("Cargo.toml"),
-                "[package]\nname = 'same-fixture'\nversion = '0.1.0'\nedition = '2024'\n",
-            )
-            .expect("nested manifest");
-            fs::write(nested.join("src/lib.rs"), source).expect("nested sources");
-        }
-        fs::create_dir(root.join("src")).expect("outer sources");
-        fs::write(
-            root.join("Cargo.toml"),
-            "[package]\nname = 'outer-fixture'\nedition = '2024'\n",
-        )
-        .expect("outer manifest");
-        fs::write(
-            root.join("src/lib.rs"),
-            r#"
-#[test]
-fn nested_cargo() {
-    use std::{path::Path, process::Command};
-    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-    for name in ["first", "second"] {
-        let nested = root.join(name);
-        let output = Command::new(env!("CARGO"))
-            .args(["test", "--offline", "--quiet", "--", "--nocapture"])
-            .current_dir(&nested)
-            .output().unwrap();
-        assert!(output.status.success(), "{output:?}");
-        assert!(String::from_utf8_lossy(&output.stdout).contains(&format!("proof-of-{name}")));
-        assert!(nested.join("target/debug").is_dir(), "nested Cargo used a foreign target");
-    }
-}
-"#,
-        )
-        .expect("code that invokes both nested workers");
-        let ram = root.join("ram").join("outer");
-        let base = ["cargo", "test", "--offline", "--quiet"]
-            .map(String::from)
-            .to_vec();
-        let argv = builds::Placement::Ram(ram.clone()).cargo_command(base);
-        let output = Command::new(env!("CARGO"))
-            .args(&argv[1..])
-            .current_dir(root)
-            .env_remove("CARGO_TARGET_DIR")
-            .env_remove("CARGO_BUILD_TARGET_DIR")
-            .env_remove("CARGO_BUILD_BUILD_DIR")
-            .output()
-            .expect("outer Cargo");
-        assert!(output.status.success(), "{output:?}");
-        assert!(
-            ram.join("debug").is_dir(),
-            "the outer target uses the admitted placement"
-        );
-    }
 }

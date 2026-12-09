@@ -13,9 +13,10 @@ use fastgate_base::RunId;
 use fastgate_base::fs::flock::FileLock;
 use fastgate_diag::{Diagnostic, codes};
 use fastgate_queue::{
-    Cap, Class, Launch, Lease, Queue, Wait,
+    Launch, Lease, Queue,
     launch::{Interrupt, StartWait},
 };
+use fastgate_schedule::{Cap, Class, Wait};
 use fastgate_store::{Home, ProjectId};
 use fastgate_workspace::git::Repo;
 use std::time::Duration;

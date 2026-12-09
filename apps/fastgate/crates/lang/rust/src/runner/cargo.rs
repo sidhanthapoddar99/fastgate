@@ -1,0 +1,593 @@
+//! Cargo supplies build completion, compiled harnesses, package roots and runtime paths.
+
+use super::ids::rust_binary_id;
+use super::{DocPackage, incomplete, remaining};
+use crate::metadata::{Metadata, Package, Query};
+use fastgate_diag::{Diagnostic, codes::run as code};
+use fastgate_exec::process::capture::MAX_OUTPUT;
+use fastgate_run::contract::RunCtx;
+use fastgate_run::process::{Captured, Retire};
+use fastgate_workspace::config::RustBuild;
+use serde::Deserialize;
+use serde_json::Value;
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
+use std::time::Instant;
+
+pub(super) struct Binary {
+    pub id: String,
+    pub executable: String,
+    pub cwd: PathBuf,
+    pub env: Vec<(String, String)>,
+}
+
+pub(super) fn metadata(
+    ctx: &RunCtx<'_>,
+    build: &RustBuild,
+    deadline: Instant,
+) -> fastgate_diag::Result<Metadata> {
+    let query = Query {
+        offline: false,
+        resolve: false,
+    };
+    let mut args = vec!["cargo".to_owned()];
+    args.extend(query.words().into_iter().map(str::to_owned));
+    args.push(build.manifest.clone());
+    let result = capture(ctx, &args, deadline, MAX_OUTPUT)?;
+    log_lines(ctx, &result.stderr);
+    if result.end.exit != Some(0) || result.end.killed {
+        return Err(incomplete(
+            ctx,
+            "Cargo metadata did not complete successfully",
+        ));
+    }
+    serde_json::from_slice(&result.stdout)
+        .map_err(|why| incomplete(ctx, format!("Cargo metadata could not be read: {why}")))
+}
+
+impl Metadata {
+    pub(super) fn doc_packages(
+        &self,
+        ctx: &RunCtx<'_>,
+        build: &RustBuild,
+        doc_only: bool,
+        deadline: Instant,
+    ) -> fastgate_diag::Result<Vec<DocPackage>> {
+        if !doc_only && !build.targets.is_default() {
+            return Ok(Vec::new());
+        }
+        let mut picked = BTreeMap::new();
+        if build.packages.is_empty() {
+            // Cargo selects the manifest's package unless the manifest is the workspace root.
+            // A root package can explicitly set workspace.default-members, so use Cargo's
+            // own defaults when the requested manifest is the workspace manifest.
+            let cwd = ctx.run.cwd.as_deref().unwrap_or(ctx.root);
+            let manifest = cwd.join(&build.manifest);
+            if let Some(package) = self.member_manifest(&manifest) {
+                picked.insert(&package.id, package);
+            } else {
+                let defaults = self.workspace_default_members.as_ref().ok_or_else(|| {
+                    incomplete(
+                        ctx,
+                        "Cargo metadata could not be read: missing field `workspace_default_members`",
+                    )
+                })?;
+                for id in defaults {
+                    let package = self.find(id).ok_or_else(|| {
+                        incomplete(
+                            ctx,
+                            "a workspace default member is missing from Cargo metadata",
+                        )
+                    })?;
+                    picked.insert(&package.id, package);
+                }
+            }
+        } else {
+            for spec in &build.packages {
+                let mut candidates = self.packages.iter().filter(|package| {
+                    spec == &package.id
+                        || spec == &package.name
+                        || spec == &format!("{}@{}", package.name, package.version)
+                });
+                if let Some(package) = candidates.next().filter(|_| candidates.next().is_none()) {
+                    picked.insert(&package.id, package);
+                } else {
+                    picked = self.tree_packages(ctx, build, deadline)?;
+                    break;
+                }
+            }
+        }
+        let picked = picked
+            .into_values()
+            .filter(|package| {
+                package.targets.iter().any(|target| {
+                    target.doctest
+                        || doc_only
+                            && target.kind.iter().any(|kind| {
+                                matches!(
+                                    kind.as_str(),
+                                    "lib"
+                                        | "rlib"
+                                        | "dylib"
+                                        | "proc-macro"
+                                        | "cdylib"
+                                        | "staticlib"
+                                )
+                            })
+                })
+            })
+            .map(|package| DocPackage {
+                spec: package.id.clone(),
+                name: package.name.clone(),
+                has_doctests: true,
+            })
+            .collect::<Vec<_>>();
+        Ok(picked)
+    }
+
+    fn tree_packages(
+        &self,
+        ctx: &RunCtx<'_>,
+        build: &RustBuild,
+        deadline: Instant,
+    ) -> fastgate_diag::Result<BTreeMap<&String, &Package>> {
+        let result = capture(ctx, &tree_command(build), deadline, 2 * 1024 * 1024)?;
+        log_lines(ctx, &result.stderr);
+        if result.end.exit != Some(0) || result.end.killed {
+            return Err(incomplete(
+                ctx,
+                "Cargo could not resolve its package selectors",
+            ));
+        }
+        let text = std::str::from_utf8(&result.stdout)
+            .map_err(|_| incomplete(ctx, "Cargo's package selection was not UTF-8"))?;
+        let mut packages = BTreeMap::new();
+        for line in text.lines().filter(|line| !line.is_empty()) {
+            let mut matches = self.packages.iter().filter(|package| {
+                tree_matches(
+                    line,
+                    &package.name,
+                    &package.version,
+                    &package.manifest_path,
+                )
+            });
+            let package = matches
+                .next()
+                .filter(|_| matches.next().is_none())
+                .ok_or_else(|| {
+                    incomplete(
+                        ctx,
+                        "a selected Cargo package was missing or ambiguous in metadata",
+                    )
+                })?;
+            packages.insert(&package.id, package);
+        }
+        if packages.is_empty() {
+            return Err(incomplete(
+                ctx,
+                "Cargo did not name any selected workspace package",
+            ));
+        }
+        Ok(packages)
+    }
+
+    fn member_manifest(&self, manifest: &Path) -> Option<&Package> {
+        let manifest = manifest.canonicalize().ok()?;
+        if self
+            .workspace_root
+            .join("Cargo.toml")
+            .canonicalize()
+            .ok()
+            .as_ref()
+            == Some(&manifest)
+        {
+            return None;
+        }
+        self.packages
+            .iter()
+            .find(|p| p.manifest_path.canonicalize().ok().as_ref() == Some(&manifest))
+    }
+
+    fn find(&self, id: &str) -> Option<&Package> {
+        self.packages.iter().find(|package| package.id == id)
+    }
+}
+
+impl Package {
+    fn cwd(&self, ctx: &RunCtx<'_>) -> fastgate_diag::Result<&Path> {
+        self.manifest_path
+            .parent()
+            .filter(|path| path.is_absolute())
+            .ok_or_else(|| incomplete(ctx, "Cargo did not give an absolute package directory"))
+    }
+}
+
+pub(super) enum Build {
+    Ready(Vec<Binary>),
+    Failed(Diagnostic),
+}
+
+pub(super) fn build(
+    ctx: &RunCtx<'_>,
+    settings: &RustBuild,
+    metadata: &Metadata,
+    deadline: Instant,
+) -> fastgate_diag::Result<Build> {
+    let mut args = words(&["cargo", "test", "--no-run", "--message-format=json"]);
+    args.extend(super::args::cargo_args(settings, "--profile"));
+    args.extend(super::args::cargo_target_args(&settings.targets));
+    let result = capture(ctx, &super::placed(ctx, args), deadline, MAX_OUTPUT)?;
+    log_lines(ctx, &result.stderr);
+    if result.end.killed {
+        return Err(incomplete(ctx, "Cargo exceeded the Rust target deadline"));
+    }
+    let parsed = parse_build(ctx, &result.stdout)?;
+    match (result.end.exit, parsed.finished) {
+        (Some(0), Some(true)) => {}
+        (Some(101), Some(false)) => {
+            return Ok(Build::Failed(Diagnostic::error(
+                &code::TARGET_FAILED,
+                format!("target `{}`: Cargo failed to build the tests", ctx.target),
+            )));
+        }
+        _ => {
+            return Err(incomplete(
+                ctx,
+                "Cargo's build report and exit status did not agree",
+            ));
+        }
+    }
+    let runtime = if parsed.dynamic_runtime || prefers_dynamic(ctx) {
+        Some(runtime_libdir(ctx, deadline)?)
+    } else {
+        None
+    };
+    parsed.binaries(ctx, metadata, runtime).map(Build::Ready)
+}
+
+fn prefers_dynamic(ctx: &RunCtx<'_>) -> bool {
+    [
+        "CARGO_ENCODED_RUSTFLAGS",
+        "RUSTFLAGS",
+        "CARGO_BUILD_RUSTFLAGS",
+    ]
+    .into_iter()
+    .any(|name| configured(ctx, name).is_some_and(|value| value.contains("prefer-dynamic")))
+}
+
+fn runtime_libdir(ctx: &RunCtx<'_>, deadline: Instant) -> fastgate_diag::Result<PathBuf> {
+    let rustc = configured(ctx, "RUSTC").unwrap_or_else(|| "rustc".into());
+    let output = capture(
+        ctx,
+        &[rustc, "--print".into(), "target-libdir".into()],
+        deadline,
+        256 * 1024,
+    )?;
+    log_lines(ctx, &output.stderr);
+    let path = std::str::from_utf8(&output.stdout).ok().map(str::trim_end);
+    path.map(Path::new)
+        .filter(|path| {
+            output.end.exit == Some(0) && !output.end.killed && path.is_absolute() && path.is_dir()
+        })
+        .map(Path::to_owned)
+        .ok_or_else(|| incomplete(ctx, "could not locate Rust's dynamic runtime libraries"))
+}
+
+fn configured(ctx: &RunCtx<'_>, name: &str) -> Option<String> {
+    ctx.launcher
+        .configured_environment(name)
+        .map(str::to_owned)
+        .or_else(|| std::env::var(name).ok())
+}
+
+#[derive(Default)]
+struct BuildMessages {
+    finished: Option<bool>,
+    artifacts: Vec<Artifact>,
+    linked: BTreeSet<PathBuf>,
+    dynamic_runtime: bool,
+}
+
+/// The compiled target an artifact message names.
+#[derive(Deserialize)]
+struct Target {
+    name: String,
+    kind: Vec<String>,
+    #[serde(default)]
+    crate_types: Vec<String>,
+}
+
+#[derive(Deserialize)]
+struct Artifact {
+    package_id: String,
+    manifest_path: PathBuf,
+    target: Target,
+    profile: Profile,
+    executable: Option<PathBuf>,
+}
+
+#[derive(Deserialize)]
+struct Profile {
+    test: bool,
+}
+
+fn parse_build(ctx: &RunCtx<'_>, bytes: &[u8]) -> fastgate_diag::Result<BuildMessages> {
+    let mut build = BuildMessages::default();
+    for line in bytes
+        .split(|&byte| byte == b'\n')
+        .filter(|line| !line.is_empty())
+    {
+        let message: Value = serde_json::from_slice(line)
+            .map_err(|why| incomplete(ctx, format!("Cargo's build output was not JSON: {why}")))?;
+        if build.finished.is_some() {
+            return Err(incomplete(
+                ctx,
+                "Cargo sent extra output after its build result",
+            ));
+        }
+        match message["reason"].as_str() {
+            Some("compiler-artifact") => {
+                let artifact: Artifact = serde_json::from_value(message)
+                    .map_err(|why| incomplete(ctx, format!("invalid Cargo artifact: {why}")))?;
+                build.dynamic_runtime |= artifact
+                    .target
+                    .crate_types
+                    .iter()
+                    .any(|kind| kind == "dylib");
+                if artifact.executable.is_some() {
+                    build.artifacts.push(artifact);
+                }
+            }
+            Some("compiler-message") => {
+                if let Some(rendered) = message["message"]["rendered"].as_str() {
+                    ctx.launcher.note(rendered);
+                }
+            }
+            Some("build-script-executed") => {
+                if let Some(paths) = message["linked_paths"].as_array() {
+                    build
+                        .linked
+                        .extend(paths.iter().filter_map(Value::as_str).filter_map(|path| {
+                            let path = path
+                                .split_once('=')
+                                .filter(|(kind, _)| {
+                                    matches!(
+                                        *kind,
+                                        "native" | "dependency" | "crate" | "framework" | "all"
+                                    )
+                                })
+                                .map_or(path, |(_, path)| path);
+                            Path::new(path).is_absolute().then(|| PathBuf::from(path))
+                        }));
+                }
+            }
+            Some("build-finished") => {
+                build.finished = Some(message["success"].as_bool().ok_or_else(|| {
+                    incomplete(ctx, "Cargo's build result was missing its success field")
+                })?);
+            }
+            Some(_) => {}
+            None => {
+                return Err(incomplete(
+                    ctx,
+                    "Cargo emitted a build record with no reason",
+                ));
+            }
+        }
+    }
+    Ok(build)
+}
+
+impl BuildMessages {
+    fn binaries(
+        self,
+        ctx: &RunCtx<'_>,
+        metadata: &Metadata,
+        runtime_libdir: Option<PathBuf>,
+    ) -> fastgate_diag::Result<Vec<Binary>> {
+        let mut tools = BTreeMap::new();
+        let mut tests = BTreeMap::new();
+        let mut build_paths = BTreeSet::new();
+        let mut profiles = BTreeSet::new();
+        for artifact in self.artifacts {
+            let executable = artifact
+                .executable
+                .expect("only executable artifacts are retained");
+            if !executable.is_absolute() {
+                return Err(incomplete(ctx, "Cargo gave a relative executable path"));
+            }
+            let kind = artifact
+                .target
+                .kind
+                .first()
+                .map(String::as_str)
+                .unwrap_or_default();
+            let test = artifact.profile.test || kind == "test";
+            if !test && kind != "bin" {
+                continue;
+            }
+            let Some(package) = metadata.find(&artifact.package_id) else {
+                if test {
+                    return Err(incomplete(
+                        ctx,
+                        "a Cargo test artifact has no workspace package",
+                    ));
+                }
+                continue;
+            };
+            if artifact.manifest_path != package.manifest_path
+                || !package.targets.iter().any(|target| {
+                    target.name == artifact.target.name && target.kind == artifact.target.kind
+                })
+            {
+                return Err(incomplete(
+                    ctx,
+                    "a Cargo executable did not match its package target",
+                ));
+            }
+            let Some(dir) = executable.parent() else {
+                return Err(incomplete(ctx, "a Cargo executable has no build directory"));
+            };
+            let profile = if dir.file_name().is_some_and(|name| name == "deps") {
+                dir.parent().ok_or_else(|| {
+                    incomplete(ctx, "a Cargo test artifact has no profile directory")
+                })?
+            } else {
+                dir
+            };
+            profiles.insert(profile.to_owned());
+            build_paths.insert(profile.join("deps"));
+            build_paths.insert(profile.to_owned());
+            build_paths.insert(dir.to_owned());
+            if !test {
+                let key = (&package.id, artifact.target.name);
+                if let Some(prior) = tools.insert(key, executable.clone())
+                    && prior != executable
+                {
+                    return Err(incomplete(
+                        ctx,
+                        "Cargo gave two paths for the same sibling binary",
+                    ));
+                }
+                continue;
+            }
+            let id = rust_binary_id(&package.name, &artifact.target.name, kind);
+            if id.is_empty() {
+                return Err(incomplete(
+                    ctx,
+                    format!("unknown Cargo test target kind {kind:?}"),
+                ));
+            }
+            if tests.insert(id.clone(), (executable, package)).is_some() {
+                return Err(incomplete(
+                    ctx,
+                    format!("Cargo gave two test executables for {id:?}"),
+                ));
+            }
+        }
+        // Cargo includes build-script search paths from the active output location.
+        // Resolve both sides so a symlink under that tree cannot introduce a new search root.
+        let approved: Vec<_> = profiles
+            .iter()
+            .filter_map(|path| path.canonicalize().ok())
+            .collect();
+        build_paths.extend(
+            self.linked
+                .into_iter()
+                .filter_map(|path| path.canonicalize().ok())
+                .filter(|path| approved.iter().any(|root| path.starts_with(root))),
+        );
+        build_paths.extend(runtime_libdir);
+        let loader = loader_env(ctx, build_paths)?;
+        tests
+            .into_iter()
+            .map(|(id, (executable, package))| {
+                let cwd = package.cwd(ctx)?.to_owned();
+                let mut env = loader.clone();
+                env.extend([
+                    ("CARGO_MANIFEST_DIR".into(), path_text(ctx, &cwd)?),
+                    ("CARGO_PKG_NAME".into(), package.name.clone()),
+                    ("CARGO_PKG_VERSION".into(), package.version.clone()),
+                ]);
+                for ((owner, name), path) in &tools {
+                    if *owner == &package.id {
+                        env.push((format!("CARGO_BIN_EXE_{name}"), path_text(ctx, path)?));
+                    }
+                }
+                Ok(Binary {
+                    id,
+                    executable: path_text(ctx, &executable)?,
+                    cwd,
+                    env,
+                })
+            })
+            .collect()
+    }
+}
+
+fn loader_env(
+    ctx: &RunCtx<'_>,
+    paths: BTreeSet<PathBuf>,
+) -> fastgate_diag::Result<Vec<(String, String)>> {
+    if paths.is_empty() {
+        return Ok(Vec::new());
+    }
+    let key = if cfg!(windows) {
+        "PATH"
+    } else if cfg!(target_os = "macos") {
+        "DYLD_FALLBACK_LIBRARY_PATH"
+    } else {
+        "LD_LIBRARY_PATH"
+    };
+    let previous = ctx
+        .launcher
+        .configured_environment(key)
+        .map(Into::into)
+        .or_else(|| std::env::var_os(key));
+    let combined = std::env::join_paths(
+        paths.into_iter().chain(
+            previous
+                .as_ref()
+                .into_iter()
+                .flat_map(std::env::split_paths),
+        ),
+    )
+    .map_err(|why| incomplete(ctx, format!("Cargo's loader paths are not usable: {why}")))?;
+    let value = combined
+        .into_string()
+        .map_err(|_| incomplete(ctx, "Cargo's loader paths are not UTF-8"))?;
+    Ok(vec![(key.to_owned(), value)])
+}
+
+pub(super) fn path_text(ctx: &RunCtx<'_>, path: &Path) -> fastgate_diag::Result<String> {
+    path.to_str()
+        .map(str::to_owned)
+        .ok_or_else(|| incomplete(ctx, "Cargo provided a non-UTF-8 test path"))
+}
+
+fn capture(
+    ctx: &RunCtx<'_>,
+    args: &[String],
+    deadline: Instant,
+    bytes: usize,
+) -> fastgate_diag::Result<Captured> {
+    let result = ctx
+        .launcher
+        .run_bounded(args, &[], remaining(ctx, deadline)?, bytes)?;
+    if ctx.launcher.freeze()? != Retire::Clean {
+        return Err(incomplete(ctx, "a Cargo command left a process running"));
+    }
+    Ok(result)
+}
+
+fn log_lines(ctx: &RunCtx<'_>, bytes: &[u8]) {
+    for line in String::from_utf8_lossy(bytes).lines() {
+        ctx.launcher.note(line);
+    }
+}
+
+fn words(args: &[&str]) -> Vec<String> {
+    args.iter().map(|arg| (*arg).to_owned()).collect()
+}
+
+fn tree_command(build: &RustBuild) -> Vec<String> {
+    let mut argv = words(&[
+        "cargo",
+        "tree",
+        "--depth",
+        "0",
+        "--prefix",
+        "none",
+        "--no-dedupe",
+        "--color",
+        "never",
+    ]);
+    argv.extend(super::args::cargo_selection_args(build));
+    argv
+}
+
+fn tree_matches(line: &str, name: &str, version: &str, manifest: &Path) -> bool {
+    manifest
+        .parent()
+        .is_some_and(|dir| line == format!("{name} v{version} ({})", dir.display()))
+}

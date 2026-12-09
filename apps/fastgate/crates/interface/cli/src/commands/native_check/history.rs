@@ -4,9 +4,10 @@ use super::{pick::Pick, worker::report::Evidence};
 use crate::frame::spec::Failure;
 use fastgate_diag::{Diagnostic, codes::queue as code};
 use fastgate_queue::{
-    Finished, Lease, Queue, Request,
+    Finished, Lease, Queue,
     history::{MeasuredRun, WorkloadHistory},
 };
+use fastgate_schedule::Request;
 use fastgate_workspace::config::Loaded;
 use sha2::{Digest, Sha256};
 

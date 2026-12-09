@@ -1,6 +1,6 @@
 //! Admission from inside a run, including changes to its enclosing registration.
 use super::{Mode, await_file, exit_status, helper, queue, request, serial};
-use fastgate_queue::{Class, Wait};
+use fastgate_schedule::{Class, Wait};
 
 #[test]
 fn nested_admissions_share_the_enclosing_runs_already_reserved_pool_even_when_alone() {

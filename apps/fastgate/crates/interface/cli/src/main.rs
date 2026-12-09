@@ -2,11 +2,13 @@
 
 mod commands;
 mod frame;
+mod languages;
 mod runview;
 mod selection;
 mod version;
 
 fn main() -> std::process::ExitCode {
+    languages::register_lint();
     #[cfg(not(target_os = "linux"))]
     {
         if let Err(error) = fastgate_exec::supervisor::enter() {

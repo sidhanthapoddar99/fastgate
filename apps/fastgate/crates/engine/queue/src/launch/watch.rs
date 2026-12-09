@@ -146,9 +146,9 @@ pub(crate) fn check_start<T>(
         if let Some(notify) = notify.take() {
             notify()?;
         }
-        let poll = deadline.map_or(crate::Wait::POLL, |end| {
+        let poll = deadline.map_or(fastgate_schedule::Wait::POLL, |end| {
             end.saturating_duration_since(Instant::now())
-                .min(crate::Wait::POLL)
+                .min(fastgate_schedule::Wait::POLL)
         });
         std::thread::sleep(poll);
     }
@@ -171,12 +171,12 @@ pub(crate) fn start_block(available: u64, reserve: u64, pressure: Option<f64>) -
     if available < reserve {
         return Some(format!(
             "available memory is {}, below the reserve of {}",
-            crate::bytes(available),
-            crate::bytes(reserve)
+            fastgate_base::format::bytes(available),
+            fastgate_base::format::bytes(reserve)
         ));
     }
     pressure
-        .filter(|p| *p >= crate::schedule::PRESSURE_STOP)
+        .filter(|p| *p >= fastgate_schedule::schedule::PRESSURE_STOP)
         .map(|p| format!("memory PSI full avg10 is {p:.2}%"))
 }
 
@@ -202,15 +202,15 @@ impl Reading {
                 .map_or_else(String::new, |p| format!(" (memory PSI full avg10 {p:.2}%)"));
             format!(
                 "available memory fell to {}, below the floor of {}{pressure}",
-                crate::bytes(self.available),
-                crate::bytes(floor)
+                fastgate_base::format::bytes(self.available),
+                fastgate_base::format::bytes(floor)
             )
         })
     }
 }
 
 impl Watch {
-    pub(crate) fn for_lease(lease: &crate::model::Lease) -> Self {
+    pub(crate) fn for_lease(lease: &fastgate_schedule::model::Lease) -> Self {
         Self {
             floor: lease.kept.map_or(0, |kept| kept.floor),
             meminfo: machine::MEMINFO.into(),

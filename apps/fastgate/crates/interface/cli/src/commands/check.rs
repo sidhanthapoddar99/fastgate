@@ -2,7 +2,6 @@
 //! exit 0. Configuration errors exit 2. A check that could not run exits 3.
 
 mod declared;
-mod rust;
 
 use super::load_args::{CONFIG_VARS, load_args, load_options};
 use crate::frame::spec::{Ctx, Doc, Example, Failure, Group, Outcome, Spec};
@@ -93,7 +92,7 @@ fn check_loaded(
         .all(|note| note.severity != fastgate_diag::Severity::Error);
     diagnostics.extend(loaded.warnings.iter().cloned());
     diagnostics.extend(tree);
-    let mut hints = rust::hints(&loaded.root, tracked);
+    let mut hints = fastgate_lang_rust::cargo::hints::hints(&loaded.root, tracked);
     hints.extend(retry_hints(&loaded.config.runs));
     declared::inspect(loaded, git_ok, &mut diagnostics, &mut hints);
     report(&summary, diagnostics, &hints)

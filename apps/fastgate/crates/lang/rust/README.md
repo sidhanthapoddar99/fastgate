@@ -1,0 +1,33 @@
+# fastgate-lang-rust
+
+Holds everything fastgate knows about Rust and Cargo, behind the hooks the run and lint crates own, so neither of them names Rust.
+
+## Public API
+
+| Module | What it gives |
+|---|---|
+| `language` | `Rust`: the run's `Language` (the Rust runner, the per-case memory, the compiler job limit, the doc-test case IDs and the Cargo variables a run inherits or hides from its cases) and `Builds` (where a run's Cargo outputs go), and lint's `Language` for Clippy and rustfmt. The CLI registers it with both |
+| `metadata` | the one `cargo metadata` reader: `Query`, the words that ask for it, and `Metadata`, the model of what it prints |
+| `cargo` | the crate graph a change reaches: `widen`, `scope_changed`, `rust_build`, `scoped_runs` and `Scopes`; `hints`, the advisory hints for packages with several integration-test binaries |
+| `runner` | `RustRunner`, which builds and lists libtest harnesses and runs one process per case; `is_doc` and `ids`, the case IDs it gives |
+| `builds` | `placement`, `cargo_command`, `native`, `disk_paths` and `output_env`: Cargo's own output layout or a RAM target directory, and the paths a run's outputs reach |
+| `jobs` | `limit`, the `CARGO_BUILD_JOBS` a lease's memory can fund, and `CASE_BYTES`, the memory one Rust case is planned at |
+| `clippy` | `run`, the Clippy check of a unit's selected packages, and `report`, the reader of Cargo's JSON messages |
+| `rustfmt` | `run`, the rustfmt check with the edition Cargo would give each source, and `report`, the reader of its output |
+| `inputs` | `watch` and `clippy_inputs`: the Cargo, Clippy and rustfmt configs a unit reads |
+| `toolchain` | `home`, Cargo's home, and `launch`, the exact toolchain `rust-toolchain.toml` pins, which a lint tool runs from |
+| `lint` | the command lines, exit codes and version records of Clippy and rustfmt |
+
+## Depends on
+
+- `fastgate-run`, for the `Language` and `Builds` traits this crate fills, the runner contract and the case launcher.
+- `fastgate-lint`, for its `Language` and `Toolchain` traits, the tool invocation and the lint build folder Clippy writes into.
+- `fastgate-workspace`, for the typed run and check config: `RunKind`, `RustBuild`, `RustTest`, `Tool` and `Unit`.
+- `fastgate-exec`, for the bounded capture session `cargo metadata` runs under during selection, its output limit and the captured output a lint tool returns.
+- `fastgate-diag`, for diagnostics, findings and evidence.
+- `fastgate-base`, for safe file reads of manifests and sources.
+- serde, serde_json and toml read Cargo's JSON and the manifests and configs; sha2 names the RAM target namespace and the Clippy build folder; rustc-stable-hash computes the hash of the workspace manifest's path that Cargo's build-directory template uses; syn follows Rust module declarations for Clippy coverage; rustix opens manifests beneath the project root on Linux, for the hints.
+
+## Tests
+
+Unit tests sit beside the code (`cargo test -p fastgate-lang-rust`). The end-to-end tests of Rust runs and of Clippy and rustfmt units are the CLI's, in `crates/interface/cli/tests/`, which drive a fake Cargo.

@@ -6,12 +6,12 @@
 
 use super::entries::{is_json, remove};
 use super::{Admission, LaunchRecord, Store, io};
-use crate::model::Registration;
 use crate::scope::{Slice, SliceOwnership};
 use fastgate_base::RunId;
 use fastgate_base::time::now_ms;
 use fastgate_diag::{Diagnostic, codes::queue as code};
 use fastgate_exec::process::scope::name;
+use fastgate_schedule::model::Registration;
 use rustix::fs::{AtFlags, Mode, OFlags};
 use serde::{Deserialize, Serialize};
 use std::os::unix::ffi::OsStrExt;
@@ -217,7 +217,7 @@ impl Store {
 
     pub(crate) fn monitor_update(
         &self,
-        registration: &crate::model::Registration,
+        registration: &fastgate_schedule::model::Registration,
         ack: &str,
         slice: &Slice,
         ownership: crate::scope::SliceOwnership,

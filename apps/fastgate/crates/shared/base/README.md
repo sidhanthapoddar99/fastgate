@@ -17,6 +17,7 @@ Small helpers that two or more fastgate crates need, with no domain types beyond
 | `proc` (Linux) | `Stat` (`parse`, `parse_bytes`, `field`, `number`, `state`, `parent`, `group`, `session`, `threads`, `start_time`), `stat_path`, `vanished`, `BOOT_ID`, `is_boot_id`, `is_loose_boot_id`, `boot_id`: `/proc/<pid>/stat` fields past a command name that may hold spaces and parentheses, and the kernel boot ID with its strict and its looser shape check |
 | `RunId` | one run's ID: a safe file name, `new` validates it (`FG8008`), `generate` makes a unique one; serialized as a string |
 | `hex` | `encode`, `push`: lowercase hex, two digits per byte |
+| `format` | `bytes`: a byte count in the largest binary unit that keeps it at or above 1, with one decimal |
 | `time` | `now_ms`, `millis`: milliseconds since the Unix epoch, and a duration in whole milliseconds, saturating |
 | `env` | the `FASTGATE_*` variable names and the lease's names: `LEASE_ENV`, `THREADS_ENV`, `TOOL_WIDTH_ENV_NAMES`, `LEASE_ENV_NAMES` and the rest, with `ALL` and `PREFIX` |
 | `forbidden` | `forbidden(path)`: whether a path names a credential file (`.env`, `.env.*` but `.env.template`, `.cswap`) |
@@ -35,7 +36,7 @@ Small helpers that two or more fastgate crates need, with no domain types beyond
 
 ## Used by
 
-`fastgate-exec`, `fastgate-workspace`, `fastgate-store`, `fastgate-queue`, `fastgate-cache`, `fastgate-lint`, `fastgate-run`, `fastgate-status`, `fastgate-db` and `fastgate` (the CLI).
+`fastgate-exec`, `fastgate-workspace`, `fastgate-store`, `fastgate-schedule`, `fastgate-queue`, `fastgate-cache`, `fastgate-lint`, `fastgate-run`, `fastgate-status`, `fastgate-db` and `fastgate` (the CLI).
 
 ## Tests
 

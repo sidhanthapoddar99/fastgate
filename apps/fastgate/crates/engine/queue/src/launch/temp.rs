@@ -12,9 +12,9 @@ use usage::Root;
 pub use usage::TempUsage;
 
 use crate::machine::{self, procs};
-use crate::model::{FORMAT, Registration, TempLimits};
 use crate::store::{Presence, populated};
 use fastgate_base::env::TMPFS_DIR_ENV;
+use fastgate_schedule::model::{FORMAT, Registration, TempLimits};
 use rustix::fd::OwnedFd;
 use rustix::fs::{self, Dir, FileType, Mode, OFlags};
 use serde::{Deserialize, Serialize};

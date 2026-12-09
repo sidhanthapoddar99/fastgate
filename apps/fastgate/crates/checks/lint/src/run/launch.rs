@@ -1,11 +1,10 @@
 //! Observe executable resolution for the fresh version probe and for each native invocation.
 
 mod executable;
-mod package;
-mod python;
 
 use super::{Ctx, Watch, invoke};
 use crate::inputs::{Roots, config_pins::ConfigPins, receipt::FileReceipt};
+use crate::tools::{self, js::packages};
 use fastgate_diag::{Diagnostic, codes::lint as code};
 use fastgate_exec::process::owned::WorkPhase;
 use fastgate_workspace::check::Unit;
@@ -24,9 +23,7 @@ pub(super) struct Inputs {
 impl Inputs {
     pub(super) fn take(unit: &Unit, ctx: &Ctx<'_>) -> invoke::Result<Self> {
         let entries = Entries::resolve(unit, ctx.root).map_err(|_| {
-            if unit.tool.rust()
-                && let Err(why) = super::rust::launch(unit, ctx.root)
-            {
+            if let Some(Err(why)) = crate::language::toolchain(unit, ctx.root) {
                 return why;
             }
             invoke::error(
@@ -97,16 +94,17 @@ pub(super) fn guard<'a>(
         if handoff {
             inputs.verify(unit, ctx)?;
         }
-        let configs = if handoff && unit.tool == fastgate_workspace::check::Tool::Mypy {
+        let pinned = tools::pinned_configs(unit.tool).filter(|_| handoff);
+        let configs = if let Some(config_changed) = pinned {
             let limit = deadline.ok_or_else(|| config_changed(unit))?;
             let pins = ConfigPins::take(ctx.root, &watch.configs, &watch.before, limit)
                 .map_err(|_| config_changed(unit))?;
-            Some((pins, limit))
+            Some((pins, limit, config_changed))
         } else {
             None
         };
         let mut authorized = || {
-            if let Some((pins, limit)) = &configs {
+            if let Some((pins, limit, config_changed)) = &configs {
                 pins.verify(*limit).map_err(|_| config_changed(unit))?;
             }
             allow()
@@ -119,16 +117,6 @@ pub(super) fn guard<'a>(
     }
 }
 
-fn config_changed(unit: &Unit) -> Box<Diagnostic> {
-    invoke::error(
-        &code::INPUT_CHANGED,
-        format!(
-            "{}: mypy's verified config changed before launch or could not be rechecked",
-            unit.name
-        ),
-    )
-}
-
 fn changed(unit: &Unit) -> Box<Diagnostic> {
     invoke::error(
         &code::INPUT_CHANGED,
@@ -139,11 +127,12 @@ fn changed(unit: &Unit) -> Box<Diagnostic> {
     )
 }
 
+/// The files and folders a tool's launch reads, and the names it looks for and does not find.
 #[derive(Default, PartialEq, Eq)]
-struct InputPaths {
-    files: BTreeSet<String>,
-    dirs: BTreeSet<String>,
-    missing: BTreeSet<String>,
+pub(crate) struct InputPaths {
+    pub(crate) files: BTreeSet<String>,
+    pub(crate) dirs: BTreeSet<String>,
+    pub(crate) missing: BTreeSet<String>,
 }
 
 impl InputPaths {
@@ -158,7 +147,7 @@ impl InputPaths {
         let bun = if let Some(launcher) = &entries.launcher {
             program_inputs(launcher, cwd, false, &mut paths.files)?;
             if standalone {
-                package::inputs(launcher, &mut paths)?;
+                packages::inputs(launcher, &mut paths)?;
             }
             launcher.file_name().is_some_and(|name| name == "bun")
         } else {
@@ -167,21 +156,21 @@ impl InputPaths {
         let bun_replaces_node = bun && unit.launcher.iter().any(|flag| flag == "--bun");
         program_inputs(&entries.tool, cwd, bun_replaces_node, &mut paths.files)?;
         if standalone {
-            package::inputs(&entries.tool, &mut paths)?;
+            packages::inputs(&entries.tool, &mut paths)?;
         }
         if bun {
             let tool = unit.executable.as_deref().unwrap_or(unit.tool.executable());
-            package::bun_inputs(cwd, root, tool, &mut paths)?;
+            packages::bun_inputs(cwd, root, tool, &mut paths)?;
         }
-        if unit.tool.rust() {
-            let rust = super::rust::launch(unit, root).map_err(|_| invalid())?;
-            for file in rust.files(unit.tool) {
+        if let Some(toolchain) = crate::language::toolchain(unit, root) {
+            let toolchain = toolchain.map_err(|_| invalid())?;
+            for file in toolchain.files(unit.tool) {
                 paths
                     .files
                     .insert(file.to_str().ok_or_else(invalid)?.to_owned());
             }
         }
-        package::lockfiles(cwd, root, &mut paths)?;
+        packages::lockfiles(cwd, root, &mut paths)?;
         Ok(paths)
     }
 
@@ -189,16 +178,14 @@ impl InputPaths {
         let mut roots = Roots::default();
         for entry in entries.launcher.iter().chain([&entries.tool]) {
             let physical = entry.canonicalize()?;
-            package::roots(&mut roots, root, entry, &physical)?;
+            packages::roots(&mut roots, root, entry, &physical)?;
             roots.anchor(entry.to_owned());
             roots.anchor(physical);
         }
         for file in &self.files {
             roots.anchor(PathBuf::from(file));
         }
-        if unit.tool == fastgate_workspace::check::Tool::Mypy {
-            python::observe(&mut roots, self, &entries.tool, cwd)?;
-        }
+        tools::launch_roots(unit, &mut roots, &self.files, &entries.tool, cwd)?;
         Ok(roots)
     }
 }
@@ -225,11 +212,9 @@ impl Entries {
                 .launcher
                 .first()
                 .and_then(|name| Path::new(name).file_name());
-            let directory = match wrapper.and_then(|name| name.to_str()) {
-                Some("uv") => Some(".venv/bin"),
-                Some("bun") => Some("node_modules/.bin"),
-                _ => None,
-            };
+            let directory = wrapper
+                .and_then(|name| name.to_str())
+                .and_then(tools::installed_dir);
             directory.and_then(|dir| {
                 cwd.ancestors()
                     .take_while(|p| p.starts_with(root))
@@ -237,8 +222,12 @@ impl Entries {
                     .find(|p| p.is_file())
             })
         };
-        let pinned = (unit.tool.rust() && unit.executable.is_none())
-            .then(|| super::rust::launch(unit, root).map(|rust| rust.program(unit.tool)))
+        let pinned = unit
+            .executable
+            .is_none()
+            .then(|| crate::language::toolchain(unit, root))
+            .flatten()
+            .map(|toolchain| toolchain.map(|toolchain| toolchain.program(unit.tool)))
             .transpose()
             .map_err(|_| invalid())?;
         let tool = match pinned.or(installed) {
@@ -349,11 +338,11 @@ fn env_program(head: &[u8]) -> io::Result<&str> {
     Ok(name)
 }
 
-fn utf8(path: &Path) -> io::Result<String> {
+pub(crate) fn utf8(path: &Path) -> io::Result<String> {
     path.to_str().map(str::to_owned).ok_or_else(invalid)
 }
 
-fn invalid() -> io::Error {
+pub(crate) fn invalid() -> io::Error {
     io::Error::new(
         io::ErrorKind::InvalidData,
         "an unverified native launch input",

@@ -98,7 +98,7 @@ pub(super) fn dispatch(
     ctx: &Ctx<'_>,
     home: &Home,
     lease: &Lease,
-    limits: &fastgate_queue::Limits,
+    limits: &fastgate_schedule::Limits,
     work: &Work<'_>,
     graph: Graph<RunId>,
 ) -> Result<Outcome, Failure> {
@@ -132,7 +132,7 @@ pub(super) fn dispatch(
 struct Driver<'a, 'run> {
     ctx: &'a Ctx<'a>,
     home: &'a Home,
-    limits: &'a fastgate_queue::Limits,
+    limits: &'a fastgate_schedule::Limits,
     lease: &'a Lease,
     work: &'a Work<'run>,
     capture: Session,

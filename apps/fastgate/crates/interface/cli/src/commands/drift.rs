@@ -53,7 +53,7 @@ fn run(_: &Ctx<'_>, args: &ArgMatches) -> Result<Outcome, Failure> {
     let root =
         std::env::current_dir().map_err(|why| Diagnostic::error(&CURRENT_DIR, why.to_string()))?;
     let base = args.get_one::<String>("base").expect("base has a default");
-    let findings = fastgate_drift::inspect(&root, base)?;
+    let findings = fastgate_slop::drift::inspect(&root, base)?;
     let outcome = if findings.is_empty() {
         Outcome::new().text("No test weakening or Git churn found.\n")
     } else {

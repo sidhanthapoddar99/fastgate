@@ -9,8 +9,8 @@ use serde::Serialize;
 use std::path::Path;
 use std::time::Duration;
 
-/// What a runner's list step names, because tools list at different grains: libtest lists every
-/// case, bun lists files, Go lists top-level tests, and a plain command is one case.
+/// What a runner's list step names, because tools list at different grains: one lists every
+/// case, another lists files or only top-level tests, and a plain command is one case.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Grain {
@@ -44,9 +44,12 @@ pub struct Capabilities {
 
 /// Which cases to admit and when to stop admitting them.
 #[derive(Clone, Copy)]
-pub(crate) enum Schedule<'a> {
+pub enum Schedule<'a> {
+    /// Every selected case.
     Full,
+    /// Every selected case until the first failure the runner can verify.
     FailFast,
+    /// Only these cases: the neighbours of a first failure, rerun to investigate it.
     Around(&'a [CaseId]),
 }
 
@@ -72,17 +75,11 @@ pub struct RunCtx<'a> {
     pub case_order: &'a [CasePriority],
     /// Starts every child under the target's guard, scope, variables and log.
     pub launcher: &'a Launcher,
-    pub(crate) cargo_placement: Option<&'a crate::builds::Placement>,
+    /// Where the target's build outputs go, when its language manages them.
+    pub placement: Option<&'a crate::placement::Placement>,
 }
 
 impl RunCtx<'_> {
-    pub(crate) fn cargo_command(&self, args: Vec<String>) -> Vec<String> {
-        match self.cargo_placement {
-            Some(placement) => placement.cargo_command(args),
-            None => args,
-        }
-    }
-
     /// The hard cap of one case: three times its budget, never past the target's timeout, and the
     /// timeout itself with no budget, so no case runs without a limit.
     pub fn case_cap(&self) -> Option<Duration> {

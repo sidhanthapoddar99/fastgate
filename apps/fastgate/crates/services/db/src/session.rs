@@ -12,7 +12,8 @@ use crate::spec::Database;
 use crate::template;
 use crate::wire::literal;
 use crate::{BorrowerMaintenance, Borrowers};
-use fastgate_queue::{Lease, Queue, Request, TreeState, Wait};
+use fastgate_queue::{Lease, Queue, TreeState};
+use fastgate_schedule::{Request, Wait};
 use std::path::{Path, PathBuf};
 
 mod registration;

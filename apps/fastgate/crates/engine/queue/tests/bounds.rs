@@ -5,8 +5,9 @@
 use fastgate_base::RunId;
 use fastgate_base::amount::Amount;
 use fastgate_diag::codes::queue as code;
-use fastgate_queue::machine::Machine;
-use fastgate_queue::{Ask, Cap, Class, Limits, Priority, Probe, Queue, Request, Store, Wait};
+use fastgate_queue::{Probe, Queue, Store};
+use fastgate_schedule::Machine;
+use fastgate_schedule::{Ask, Cap, Class, Limits, Priority, Request, Wait};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 

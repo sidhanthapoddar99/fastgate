@@ -1,10 +1,10 @@
 //! Change queue marks under the same lock as admission.
 
 use crate::Queue;
-use crate::model::Ticket;
 use crate::store::{self, Phase, RunState};
 use fastgate_base::RunId;
 use fastgate_diag::{Diagnostic, Result, codes::queue as code};
+use fastgate_schedule::model::Ticket;
 use serde::Serialize;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]

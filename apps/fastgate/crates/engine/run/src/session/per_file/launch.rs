@@ -125,7 +125,8 @@ impl<'a, 'r> Group<'a, 'r> {
         log: &Path,
         progress: &mut dyn FnMut(Event<'_>),
     ) {
-        let width = crate::test_width(self.settings.threads, self.t.share.width()).max(1) as usize;
+        let width =
+            crate::width::test_width(self.settings.threads, self.t.share.width()).max(1) as usize;
         let stopped = AtomicBool::new(false);
         let fail_fast = self.req.fail_fast;
         std::thread::scope(|scope| {
@@ -223,6 +224,7 @@ impl<'a, 'r> Group<'a, 'r> {
         let launcher = self
             .log
             .launch(cwd, &self.t.run.wrap, &env, &folder, slice)
+            .with_unexported_env(self.req.languages.unexported_env())
             .with_redactor(self.redactor.clone())
             .with_work_check(self.t.share.work_check());
         #[cfg(target_os = "linux")]

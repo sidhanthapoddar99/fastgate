@@ -1,15 +1,12 @@
 //! Runs a unit at its pinned version and verifies that check inputs stayed unchanged.
 
-mod by_file;
-mod invoke;
-mod launch;
-mod mypy;
+mod build_dir;
+pub mod by_file;
+pub mod invoke;
+pub(crate) mod launch;
 mod publication;
 mod report_budget;
-pub(crate) mod rust;
-mod tsc;
-mod ty;
-mod whole;
+pub(crate) mod whole;
 
 use crate::inputs::{self, Paths, snapshot::Snapshot};
 use crate::result::UnitResult;
@@ -40,9 +37,9 @@ pub struct Ctx<'a> {
     pub control: Control<'a>,
 }
 
+pub use build_dir::{BuildDirFault, build_dir};
 pub use fastgate_exec::process::capture::WorkCheck;
 pub use report_budget::ReportBudget;
-pub use rust::clippy_target_dir;
 
 /// Containment and the live machine check from an enclosing lease.
 #[derive(Default, Clone, Copy)]
@@ -66,6 +63,11 @@ pub struct CommandBaseline {
     pub units: BTreeMap<String, BTreeSet<String>>,
 }
 
+/// Whether a language owns the tool and knows its inputs whole before it runs.
+pub(crate) fn whole_inputs_known(tool: Tool) -> bool {
+    crate::language::of(tool).is_some_and(|language| language.whole_inputs_known(tool))
+}
+
 /// A full unit or the Git paths eligible for a partial check.
 #[derive(Default, Debug, Clone, Copy)]
 pub enum Scope<'a> {
@@ -75,14 +77,16 @@ pub enum Scope<'a> {
 }
 
 impl Scope<'_> {
-    fn allows(&self, file: &str) -> bool {
+    /// Whether the scope reaches the file.
+    pub fn allows(&self, file: &str) -> bool {
         match self {
             Self::Full => true,
             Self::Changed(paths) => paths.contains(file),
         }
     }
 
-    fn partial(&self) -> bool {
+    /// Whether the scope is narrower than the whole unit.
+    pub fn partial(&self) -> bool {
         matches!(self, Self::Changed(_))
     }
 }
@@ -160,10 +164,15 @@ fn checked(
             Err(d) => Err(d),
             Ok(version) => {
                 result.version = Some(version);
-                if unit.tool == Tool::Clippy {
-                    rust::clippy(unit, &guarded, &watched, &result).map(Some)
-                } else if unit.tool == Tool::Rustfmt {
-                    rust::format(unit, &guarded, &paths, &watched, scope, &result)
+                if let Some(language) = crate::language::of(unit.tool) {
+                    let check = crate::language::Check {
+                        ctx: &guarded,
+                        paths: &paths,
+                        watch: &watched,
+                        scope,
+                        result: &result,
+                    };
+                    language.check(unit, check)
                 } else if unit.tool.formats() {
                     by_file::run(unit, &guarded, &argv, &paths, scope, &result)
                 } else {
@@ -183,7 +192,8 @@ fn checked(
     }
 }
 
-fn checked_args(unit: &Unit, ctx: &Ctx<'_>) -> invoke::Result<Argv> {
+/// The unit's words in the context's mode, with its project file.
+pub fn checked_args(unit: &Unit, ctx: &Ctx<'_>) -> invoke::Result<Argv> {
     let mut argv = Argv::new(unit.tool, ctx.mode, ctx.threads).ok_or_else(|| {
         invoke::error(
             &code::BAD_UNIT,
@@ -208,13 +218,14 @@ fn checked_args(unit: &Unit, ctx: &Ctx<'_>) -> invoke::Result<Argv> {
     Ok(argv)
 }
 
+/// What a check saw of its inputs before its tool started, so a change while it ran is caught.
 #[derive(Default)]
-struct Watch {
-    before: Snapshot,
-    namespaces: mypy::Namespaces,
+pub struct Watch {
+    pub(crate) before: Snapshot,
     candidates: BTreeMap<String, Candidate>,
-    configs: BTreeSet<String>,
-    typescript_project: BTreeSet<String>,
+    pub(crate) configs: BTreeSet<String>,
+    /// What the unit's tool itself needs bound before it starts.
+    pub(crate) native: crate::tools::Native,
 }
 
 enum Candidate {
@@ -246,7 +257,7 @@ impl Watch {
         let before = Snapshot::take(
             ctx.root,
             ctx.tracked_files.iter().chain(&names).chain(
-                matches!(unit.tool, Tool::Mypy | Tool::Ty)
+                crate::tools::reads_project_files(unit.tool)
                     .then_some(ctx.project_files)
                     .into_iter()
                     .flatten(),
@@ -265,81 +276,49 @@ impl Watch {
                 ),
             ));
         }
-        let mypy_paths = if unit.tool == Tool::Mypy {
-            use inputs::writes::MypyFault;
-            inputs::writes::check_mypy(ctx.root, &unit.cwd(ctx.root), &configs).map_err(
-                |fault| match fault {
-                    MypyFault::Report(why) => {
-                        invoke::error(&code::BAD_UNIT, format!("{}: {why}", unit.name))
-                    }
-                    MypyFault::Unverified(why) => invoke::unreadable(unit, &why),
-                },
-            )?
-        } else {
-            BTreeSet::new()
-        };
+        let mut native = crate::tools::Native::configured(unit, ctx, &configs)?;
         if candidates.iter().any(|path| !before.has_file(path)) {
             return Err(invoke::unreadable(
                 unit,
                 "a native candidate went missing before launch",
             ));
         }
-        let namespaces = if unit.tool == Tool::Mypy {
-            mypy::Namespaces::take(ctx.root, ctx.project_files.iter().chain(&candidates)).map_err(
-                |_| invoke::unreadable(unit, "a namespace directory could not be inspected"),
-            )?
-        } else {
-            mypy::Namespaces::default()
-        };
+        native.observe(unit, ctx, &candidates, &before)?;
         let candidates = candidates
             .into_iter()
             .map(|name| (name, Candidate::Before))
             .collect();
-        let typescript_project = if unit.tool == Tool::Tsc {
-            inputs::configs::typescript_project(unit, ctx.root, &before)
-                .map_err(|why| invoke::unreadable(unit, &why))?
-        } else {
-            BTreeSet::new()
-        };
         if let Some(receipts) = ctx.control.receipts {
             let mut roots = inputs::Roots::default();
-            for path in mypy_paths {
-                roots.import_path(path).map_err(|_| {
-                    invoke::unreadable(unit, "a mypy import root could not be bound")
-                })?;
-            }
+            native.import_roots(unit, &mut roots)?;
             for name in &configs {
                 let path = ctx.root.join(name);
                 if !path.starts_with(ctx.root) && before.has_file(name) {
                     roots.entry(path);
                 }
             }
-            for candidate in
-                inputs::configs::external_typescript_candidates(unit, ctx.root, &typescript_project)
-                    .map_err(|why| invoke::unreadable(unit, &why))?
-            {
-                roots.candidate(candidate);
-            }
+            native.external_roots(unit, ctx.root, &mut roots)?;
             receipts
                 .observe_roots(roots)
                 .map_err(|_| invoke::unreadable(unit, "could not record native config roots"))?;
         }
         Ok(Self {
             before,
-            namespaces,
             candidates,
             configs,
-            typescript_project,
+            native,
         })
     }
 
-    fn native_source(&self, file: &str) -> bool {
+    pub(crate) fn native_source(&self, file: &str) -> bool {
         self.candidates.contains_key(file) && self.before.has_file(file)
     }
 
-    fn require(&self, unit: &Unit, ctx: &Ctx<'_>, files: &[String]) -> invoke::Result<()> {
+    /// `Err` when a file the tool read, or a config it reads for them, was not seen before it
+    /// started.
+    pub fn require(&self, unit: &Unit, ctx: &Ctx<'_>, files: &[String]) -> invoke::Result<()> {
         if ctx.mode == Mode::Check {
-            let configs = if unit.tool == Tool::Clippy {
+            let configs = if whole_inputs_known(unit.tool) {
                 BTreeSet::new()
             } else {
                 observed_configs(unit, ctx.root, files)?
@@ -359,8 +338,9 @@ impl Watch {
     fn scope<'a>(&self, tool: Tool, scope: Scope<'a>) -> Scope<'a> {
         match scope {
             Scope::Changed(paths)
-                if matches!(tool, Tool::Mypy | Tool::Ty | Tool::Tsc)
-                    || (tool != Tool::Rustfmt
+                if crate::tools::checks_whole_program(tool)
+                    || (!crate::language::of(tool)
+                        .is_some_and(|language| language.scopes_configs(tool))
                         && self.configs.iter().any(|file| paths.contains(file))) =>
             {
                 Scope::Full
@@ -410,8 +390,11 @@ impl WatchPaths {
         project_files: &[String],
         candidates: BTreeSet<String>,
     ) -> invoke::Result<Self> {
-        let (configs, config_sources) = if unit.tool == Tool::Clippy {
-            let (configs, sources) = inputs::rust::clippy_inputs(unit, root, project_files)
+        let whole = crate::language::of(unit.tool)
+            .filter(|language| language.whole_inputs_known(unit.tool));
+        let (configs, config_sources) = if let Some(language) = whole {
+            let (configs, sources) = language
+                .whole_inputs(unit, root, project_files)
                 .map_err(|why| invoke::unreadable(unit, &why))?;
             verify_configs(unit, root, &configs)?;
             (configs, sources)

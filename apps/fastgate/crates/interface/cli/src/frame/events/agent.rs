@@ -67,7 +67,7 @@ fn wait_text(wait: &fastgate_status::wait::QueueWait, start_ms: Option<u64>) -> 
     format!(
         "waiting for the queue: {place}, needs {} cores and {}, {start}{behind}",
         wait.threads,
-        fastgate_queue::bytes(wait.memory)
+        fastgate_base::format::bytes(wait.memory)
     )
 }
 

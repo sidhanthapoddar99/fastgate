@@ -17,26 +17,28 @@ use validate::{check_ask, never_starts};
 use wait::WaitFor;
 
 use crate::lease::{self, Lease};
-use crate::machine::{self, Machine};
-#[cfg(test)]
-use crate::model::Ask;
-use crate::model::{self, Limits, Ticket};
-use crate::schedule::{Bound, Plan, Verdict, Waiter};
+use crate::machine;
 use crate::store::{Admission, Scan, Store};
 use fastgate_base::RunId;
 use fastgate_base::time::now_ms;
 use fastgate_diag::{Diagnostic, codes::queue as code};
+#[cfg(test)]
+use fastgate_schedule::model::Ask;
+use fastgate_schedule::model::Machine;
+use fastgate_schedule::model::{self, Limits, Ticket};
+use fastgate_schedule::schedule::{Bound, Plan, Verdict, Waiter};
 use std::path::PathBuf;
 use std::time::Instant;
 
-pub use crate::request::{FIXED_QUEUE_CAPACITY_ENV, Probe, Request, Wait};
+use crate::probe::{FIXED_QUEUE_CAPACITY_ENV, Probe};
+use fastgate_schedule::request::{Request, Wait};
 
 /// An idle tmpfs cache still lowers MemAvailable after its writer's lease disappears.
 fn cache_shortfall(verdict: &Verdict) -> u64 {
     match verdict {
         Verdict::Waits {
             reason:
-                crate::schedule::Reason::Floor {
+                fastgate_schedule::schedule::Reason::Floor {
                     available,
                     floor,
                     need,
@@ -214,7 +216,7 @@ impl Queue {
         waiting: &mut dyn FnMut(&Verdict),
     ) -> fastgate_diag::Result<Lease> {
         check_ask(&req.ask)?;
-        let wait = wait.for_fixture()?;
+        let wait = wait::for_fixture(wait)?;
         let waiting_for = WaitFor(wait, interrupt, &code::COMMAND_NOT_RUN);
         waiting_for.check(&req.run)?;
         if self.parent.is_none()
@@ -272,7 +274,7 @@ impl Queue {
         let disk = self.disk_policy(&req.worktree)?;
         let boot_id = Some(crate::store::boot_id()?.to_owned());
         let bounds = self.bounds(slice)?;
-        let mut ticket = req.into_ticket((pid, pid_start), boot_id, disk, &budget);
+        let mut ticket = crate::ticket::from_request(req, (pid, pid_start), boot_id, disk, &budget);
         ticket.bounds = bounds;
         ticket.needs = (!ticket.checkout_cap.is_empty())
             .then(|| model::CHECKOUT_CAP.to_owned())
@@ -298,7 +300,7 @@ impl Queue {
     pub fn disk_policy(
         &self,
         worktree: &std::path::Path,
-    ) -> fastgate_diag::Result<Option<crate::disk::Policy>> {
+    ) -> fastgate_diag::Result<Option<fastgate_schedule::model::DiskPolicy>> {
         let paths = [
             worktree.to_path_buf(),
             self.store.root().to_path_buf(),
@@ -307,7 +309,7 @@ impl Queue {
         .into_iter()
         .chain(std::env::var_os(fastgate_base::env::TMPFS_DIR_ENV).map(PathBuf::from))
         .chain(self.disk_paths.iter().cloned());
-        crate::disk::Policy::new(self.limits.disk_floor, paths)
+        crate::disk::policy(self.limits.disk_floor, paths)
             .map_err(|error| Diagnostic::error(&code::MACHINE_UNREADABLE, error.to_string()).into())
     }
 
@@ -374,7 +376,11 @@ impl Queue {
 
 /// The budget in one line, for messages.
 pub fn budget_line(b: &model::Budget) -> String {
-    format!("{} threads and {}", b.threads, crate::bytes(b.memory))
+    format!(
+        "{} threads and {}",
+        b.threads,
+        fastgate_base::format::bytes(b.memory)
+    )
 }
 
 fn would_wait(run: &RunId, place: usize, why: &str) -> Box<Diagnostic> {

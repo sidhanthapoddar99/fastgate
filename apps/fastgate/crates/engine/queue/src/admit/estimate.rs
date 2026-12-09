@@ -3,8 +3,8 @@
 
 use super::{Queue, Request};
 use crate::machine;
-use crate::model::Class;
 use fastgate_diag::{Diagnostic, codes::queue as code};
+use fastgate_schedule::model::Class;
 
 /// A finite ancestor also holds the gate's coordinator and resident peers. Leave an eighth
 /// of its configured cap free for those processes, up to 256 MiB. Admission checks current
@@ -97,8 +97,8 @@ impl Queue {
                 "run {}: its default memory cap is {}, and its limits allow at most {}; \
                  it asks for that and {admission}",
                 req.run,
-                crate::bytes(req.ask.memory),
-                crate::bytes(maximum)
+                fastgate_base::format::bytes(req.ask.memory),
+                fastgate_base::format::bytes(maximum)
             ),
         );
         if let Some(credit) = tightest
@@ -108,7 +108,7 @@ impl Queue {
         {
             warning = warning.note(format!(
                 "the cgroup may reclaim about {} of file cache. Its current charges determine admission",
-                crate::bytes(credit)
+                fastgate_base::format::bytes(credit)
             ));
         }
         req.ask.memory = maximum;
@@ -121,10 +121,11 @@ impl Queue {
 mod tests {
     use super::super::Probe;
     use super::*;
-    use crate::machine::Machine;
-    use crate::model::Limits;
-    use crate::{Store, Wait};
+    use crate::Store;
     use fastgate_base::RunId;
+    use fastgate_schedule::Wait;
+    use fastgate_schedule::model::Limits;
+    use fastgate_schedule::model::Machine;
 
     const GIB: u64 = 1 << 30;
 
@@ -140,14 +141,14 @@ mod tests {
         std::fs::write(bound.join("memory.current"), GIB.to_string()).expect("usage");
         std::fs::write(bound.join("memory.stat"), "inactive_file 0").expect("stats");
         q.cgroups = vec![bound];
-        let req = Request::fixture(RunId::new("big").expect("id"), dir, "p", "t", 1, ask);
+        let req = crate::ticket::fixture(RunId::new("big").expect("id"), dir, "p", "t", 1, ask);
         (q, req)
     }
 
     #[test]
     fn stable_capacity_cannot_exceed_the_delegated_grant() {
         use super::super::child::Parent;
-        use crate::model::{Grant, Registration};
+        use fastgate_schedule::model::{Grant, Registration};
 
         let dir = tempfile::tempdir().expect("temp");
         let (mut queue, request) = fixture(dir.path(), GIB);
@@ -220,7 +221,7 @@ mod tests {
 
     #[test]
     fn a_brief_shortage_delays_admission_without_shrinking_the_hard_cap() {
-        use crate::schedule::{Reason, Verdict};
+        use fastgate_schedule::schedule::{Reason, Verdict};
         use std::time::{Duration, Instant};
 
         let dir = tempfile::tempdir().expect("temp");

@@ -11,7 +11,7 @@ pub(crate) fn candidates(
     root: &Path,
     paths: &Paths,
 ) -> Result<BTreeSet<String>, String> {
-    if unit.tool == fastgate_workspace::check::Tool::Clippy {
+    if crate::run::whole_inputs_known(unit.tool) {
         return Ok(BTreeSet::new());
     }
     let discovery = unit.tool.discovery();
@@ -28,7 +28,9 @@ pub(crate) fn candidates(
     Ok(files)
 }
 
-pub(crate) fn typescript_candidates(root: &Path) -> Result<BTreeSet<String>, String> {
+/// Every file a walk of the whole checkout finds, which units of a tool that share one walk
+/// take as their candidates.
+pub(crate) fn project_candidates(root: &Path) -> Result<BTreeSet<String>, String> {
     let mut files = BTreeSet::new();
     walk(
         Discovery::ProjectFile,
@@ -73,7 +75,7 @@ fn walk(
                 .map_err(|_| "could not inspect a native input candidate")?;
             if kind.is_dir() {
                 pending.push(path);
-            } else if kind.is_file() && eligible(discovery, &path) {
+            } else if kind.is_file() && crate::tools::walk_source(discovery, &path) {
                 let relative = path
                     .strip_prefix(root)
                     .ok()
@@ -137,14 +139,6 @@ pub(crate) fn final_view<'a>(
     Ok((listed, identities))
 }
 
-fn eligible(discovery: Discovery, path: &Path) -> bool {
-    match discovery {
-        Discovery::ProjectFile => typescript_source(path),
-        Discovery::Walks => path.extension().is_some_and(|x| x == "py" || x == "pyi"),
-        _ => true,
-    }
-}
-
 fn directory_operands(unit: &Unit, root: &Path, paths: &Paths) -> Result<Vec<PathBuf>, String> {
     let cwd = unit.cwd(root);
     let mut dirs = Vec::new();
@@ -158,15 +152,6 @@ fn directory_operands(unit: &Unit, root: &Path, paths: &Paths) -> Result<Vec<Pat
         }
     }
     Ok(dirs)
-}
-
-/// Whether a path is a candidate for TypeScript's JavaScript, TypeScript or JSON inventory.
-/// The compiler's report still determines which candidates it actually reads.
-pub fn typescript_source(path: &Path) -> bool {
-    matches!(
-        path.extension().and_then(|suffix| suffix.to_str()),
-        Some("ts" | "tsx" | "mts" | "cts" | "js" | "jsx" | "mjs" | "cjs" | "json")
-    )
 }
 
 #[cfg(test)]

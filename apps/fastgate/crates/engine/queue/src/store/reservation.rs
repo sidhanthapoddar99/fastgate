@@ -1,12 +1,13 @@
 //! The resource reservation of a child whose payload is behind its exec gate.
 
 use super::{Admission, LaunchRecord, Scan, Store};
-use crate::admit::{Probe, plan_budget};
+use crate::Probe;
+use crate::admit::plan_budget;
 use crate::disk::ProbeSet;
-use crate::machine::Machine;
-use crate::model::{Registration, Ticket};
-use crate::schedule::Verdict;
 use fastgate_diag::{Diagnostic, Result, codes::queue as code};
+use fastgate_schedule::model::Machine;
+use fastgate_schedule::model::{Registration, Ticket};
+use fastgate_schedule::schedule::Verdict;
 use serde::{Deserialize, Serialize};
 use std::time::Instant;
 
@@ -174,7 +175,11 @@ impl Store {
             Some(Verdict::Waits { reason, .. }) => Ok(Some(
                 Diagnostic::error(
                     &code::WOULD_WAIT,
-                    format!("run {}: {}", own.run, crate::view::reason_text(reason)),
+                    format!(
+                        "run {}: {}",
+                        own.run,
+                        fastgate_schedule::reason::reason_text(reason)
+                    ),
                 )
                 .into(),
             )),

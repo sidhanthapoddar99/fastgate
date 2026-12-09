@@ -3,7 +3,8 @@ use fastgate_diag::{Diagnostic, codes::queue as code};
 #[cfg(target_os = "linux")]
 use fastgate_queue::history::Measured;
 use fastgate_queue::history::{MeasuredRun, WorkloadHistory};
-use fastgate_queue::{Finished, Queue, Request};
+use fastgate_queue::{Finished, Queue};
+use fastgate_schedule::Request;
 use sha2::{Digest, Sha256};
 
 /// Use the run's own cgroup high-water counter, which also sees peaks between polls.

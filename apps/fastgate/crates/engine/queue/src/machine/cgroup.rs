@@ -3,25 +3,12 @@
 //! read is an error, never "no limit": admission would then pass on evidence it does not have.
 
 use super::{CGROUP_ROOT, cgroup_dir, parse, unreadable};
+use fastgate_schedule::model::CgroupMemory;
 use std::path::{Path, PathBuf};
 
 mod membership;
 mod memory_sample;
 pub(crate) use membership::prove as prove_membership;
-
-/// A cgroup's hard limit and the bytes the kernel currently charges to it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct CgroupMemory {
-    pub max: u64,
-    pub used: u64,
-}
-
-impl CgroupMemory {
-    /// The memory the limit leaves free now.
-    pub fn room(&self) -> u64 {
-        self.max.saturating_sub(self.used)
-    }
-}
 
 /// The cgroup's configured limit, independent of current occupancy.
 pub(crate) fn memory_max(dir: &Path) -> fastgate_diag::Result<Option<u64>> {
@@ -85,9 +72,9 @@ pub(crate) fn verify_grant(bounds: &[PathBuf], grant: u64) -> fastgate_diag::Res
         {
             let what = format!(
                 "the grant of {} exceeds {}'s current limit of {}",
-                crate::bytes(grant),
+                fastgate_base::format::bytes(grant),
                 path.display(),
-                crate::bytes(memory.max)
+                fastgate_base::format::bytes(memory.max)
             );
             return Err(Box::new(fastgate_diag::Diagnostic::error(
                 &fastgate_diag::codes::queue::NEVER_FITS,

@@ -2,7 +2,7 @@
 
 use clap::{Arg, ArgMatches, builder::ValueParser};
 use fastgate_base::amount::{Amount, Unit, parse};
-use fastgate_queue::Cap;
+use fastgate_schedule::Cap;
 
 pub(super) fn args() -> [Arg; 2] {
     [

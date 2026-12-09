@@ -124,7 +124,7 @@ fn runner(
     if let Some(cwd) = &run.cwd {
         external(cwd, root, name, inputs);
     }
-    if let Some(build) = super::cargo::rust_build(&run.kind) {
+    if let Some(build) = fastgate_lang_rust::cargo::rust_build(&run.kind) {
         let path = Path::new(&build.manifest);
         if !accounted_for(path, &build.manifest_declared, root, tracked, changes) {
             add(inputs, name, path);

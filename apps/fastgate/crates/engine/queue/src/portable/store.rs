@@ -3,15 +3,16 @@
 //! A lost owner unlocks an unused admission. A record that may already have started a tree
 //! continues to charge the queue until the owner records positive retirement evidence.
 
-use crate::model::{self, Registration, Ticket};
 use crate::records::encode;
 pub(crate) use crate::records::read;
-use crate::{schedule::Live, tree::TreeState};
+use crate::tree::TreeState;
 use fastgate_base::RunId;
 use fastgate_base::env;
 use fastgate_base::fs::file;
 use fastgate_base::fs::{atomic, flock::FileLock, regular};
 use fastgate_diag::{Diagnostic, Result, codes::queue as code};
+use fastgate_schedule::model::{self, Registration, Ticket};
+use fastgate_schedule::schedule::Live;
 use fastgate_store::{Area, Home};
 use serde::{Deserialize, Serialize};
 use std::{

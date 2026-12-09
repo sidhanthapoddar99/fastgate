@@ -28,14 +28,11 @@ pub fn leaf_width(kind: &RunKind) -> (u32, u32) {
     if let Some(width) = kind.command_width() {
         return (width, width);
     }
-    let max = match kind {
-        RunKind::Command { .. } => return (1, 1),
-        RunKind::PerFile(test) => test.threads,
-        RunKind::Rust(test) => test.threads,
-        RunKind::Go(test) => test.threads,
+    match kind {
+        RunKind::Command { .. } => (1, 1),
         RunKind::Parts(_) => unreachable!("an assigned job is a leaf"),
-    };
-    (1, max.map_or(u32::MAX, NonZeroU32::get))
+        _ => (1, kind.thread_cap().map_or(u32::MAX, NonZeroU32::get)),
+    }
 }
 
 /// Picks the ready leaves that start now and the width each one gets.
@@ -63,9 +60,10 @@ where
     for leaf in ready {
         let (id, name, kind) = leaf?;
         let (min, max) = leaf_width(kind);
-        let min = match kind {
-            RunKind::Rust(test) if test.threads.is_some() => max.min(width),
-            _ => min,
+        let min = if kind.starts_at_cap() {
+            max.min(width)
+        } else {
+            min
         };
         if min > width {
             return Err(TooWide {
@@ -92,6 +90,13 @@ where
         spare -= extra;
     }
     Ok(widths)
+}
+
+/// How many test processes a runner starts at once: its grant, within its declared cap, and at
+/// least one.
+pub fn test_width(cap: Option<std::num::NonZeroU32>, granted: u32) -> u32 {
+    cap.map_or(granted, |threads| granted.min(threads.get()))
+        .max(1)
 }
 
 #[cfg(test)]

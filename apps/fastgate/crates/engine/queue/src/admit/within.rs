@@ -6,13 +6,13 @@
 //! the run.
 
 use super::{Queue, Request, Wait, WaitFor};
-use crate::disk::Policy;
 use crate::lease::Lease;
-use crate::model::{self, Ask, Cap, Registration, Ticket};
-use crate::schedule::Verdict;
 use crate::store::Scan;
 use fastgate_base::RunId;
 use fastgate_diag::{Diagnostic, codes::queue as code};
+use fastgate_schedule::model::DiskPolicy;
+use fastgate_schedule::model::{self, Ask, Cap, Registration, Ticket};
+use fastgate_schedule::schedule::Verdict;
 use std::path::Path;
 
 impl Queue {
@@ -111,7 +111,7 @@ impl Queue {
     }
 }
 
-fn needs_outputs(outer: &Lease, requested: Option<&Policy>) -> bool {
+fn needs_outputs(outer: &Lease, requested: Option<&DiskPolicy>) -> bool {
     requested.is_some_and(|policy| {
         outer
             .record()
@@ -222,7 +222,7 @@ pub(super) fn project_claim(mut ticket: Ticket, scan: &Scan) -> fastgate_diag::R
     Ok(ticket)
 }
 
-pub(crate) use crate::claim::uncovered;
+pub(crate) use fastgate_schedule::claim::uncovered;
 
 fn asks_more(req: &Request, outer: &Lease, what: &str) -> Box<Diagnostic> {
     Box::new(Diagnostic::error(
@@ -233,9 +233,9 @@ fn asks_more(req: &Request, outer: &Lease, what: &str) -> Box<Diagnostic> {
             req.run,
             outer.run(),
             req.ask.threads_min,
-            crate::bytes(req.ask.memory),
+            fastgate_base::format::bytes(req.ask.memory),
             outer.threads(),
-            crate::bytes(outer.memory())
+            fastgate_base::format::bytes(outer.memory())
         ),
     ))
 }
@@ -243,8 +243,8 @@ fn asks_more(req: &Request, outer: &Lease, what: &str) -> Box<Diagnostic> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::claim::ClaimError;
-    use crate::model::{LockMode, Slot};
+    use fastgate_schedule::claim::ClaimError;
+    use fastgate_schedule::model::{LockMode, Slot};
 
     fn ask() -> Ask {
         Ask {

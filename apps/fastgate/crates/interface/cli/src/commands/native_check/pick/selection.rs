@@ -44,7 +44,7 @@ pub(super) fn selected(
     {
         return Ok(picks);
     }
-    let widened = crate::selection::cargo::widen(loaded, changes, Some(&repo.top), plan, false);
+    let widened = fastgate_lang_rust::cargo::widen(loaded, changes, Some(&repo.top), plan, false);
     select(Some(&widened))
 }
 

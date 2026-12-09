@@ -38,13 +38,13 @@ pub(crate) use watch::{check_start, check_time};
 pub use write_cap::EXCEEDED as WRITE_CAP_EXCEEDED;
 
 use crate::lease::Lease;
-use crate::model::Registration;
 use crate::scope::{self, MemoryHigh, Slice, SliceOwnership};
 use crate::store::{Stage, Store};
 use fastgate_base::RunId;
 use fastgate_diag::{Diagnostic, codes::queue as code};
 use fastgate_exec::client::RunError;
 use fastgate_exec::process::scope::RetirementError;
+use fastgate_schedule::model::Registration;
 use std::ffi::OsString;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};

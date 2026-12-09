@@ -2,7 +2,7 @@
 
 use super::emit::Printed;
 use fastgate_base::RunId;
-use fastgate_queue::schedule::{Reason, Verdict};
+use fastgate_schedule::schedule::{Reason, Verdict};
 use serde::Serialize;
 use std::collections::BTreeMap;
 use std::io::Write;
@@ -124,7 +124,7 @@ impl Waits {
     }
 
     fn record(&self, run: &str, target: &str, reason: &Reason, place: usize, now: Instant) {
-        let detail = fastgate_queue::view::reason_text(reason);
+        let detail = fastgate_schedule::reason::reason_text(reason);
         let sample = Sample {
             elapsed_ms: now.saturating_duration_since(self.started).as_millis() as u64,
             place,

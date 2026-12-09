@@ -1,7 +1,8 @@
 use super::*;
-use crate::machine::Machine;
-use crate::{Limits, Probe, Queue, Request, Wait};
+use crate::{Probe, Queue};
 use fastgate_base::RunId;
+use fastgate_schedule::model::Machine;
+use fastgate_schedule::{Limits, Wait};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -24,7 +25,7 @@ fn queue(dir: &Path) -> (Queue, Watch) {
 fn running(queue: &Queue, dir: &Path, run: &str) -> (crate::Lease, Registration, PathBuf) {
     let lease = queue
         .admit(
-            Request::fixture(RunId::new(run).expect("ID"), dir, "fixture", "test", 1, GIB),
+            crate::ticket::fixture(RunId::new(run).expect("ID"), dir, "fixture", "test", 1, GIB),
             Wait::No,
             &mut |_| {},
         )

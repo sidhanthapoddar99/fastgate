@@ -13,9 +13,10 @@ pub(crate) use reclaim::idle_for_admission;
 
 use crate::Lease;
 use crate::bounded_io::{self, MonotonicDeadline};
-use crate::model::{Registration, boot_ms};
+use crate::clock::boot_ms;
 use crate::store::{Admission, Liveness, Store};
 use fastgate_base::time::now_ms;
+use fastgate_schedule::model::Registration;
 use fastgate_store::ProjectId;
 use serde::{Deserialize, Serialize};
 use std::fs;
@@ -442,8 +443,8 @@ pub fn inventory(store: Option<&Store>) -> io::Result<Inventory> {
 /// The RAM left by the same reserve, pressure and live leases used for regular admission.
 pub fn memory_room(
     store: Option<&Store>,
-    limits: crate::Limits,
-    machine: &crate::machine::Machine,
+    limits: fastgate_schedule::Limits,
+    machine: &fastgate_schedule::model::Machine,
 ) -> fastgate_diag::Result<u64> {
     let scan = store.map(Store::scan).transpose()?.unwrap_or_default();
     if !scan.damaged.is_empty() {
@@ -454,7 +455,7 @@ pub fn memory_room(
             .iter()
             .filter_map(|live| live.lease.kept.as_ref()),
     );
-    Ok(crate::schedule::build_memory_room(
+    Ok(fastgate_schedule::schedule::build_memory_room(
         &budget,
         machine,
         &scan.leases,

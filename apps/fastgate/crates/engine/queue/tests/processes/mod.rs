@@ -13,7 +13,8 @@ mod supervise;
 
 use fastgate_base::RunId;
 use fastgate_diag::codes::queue as code;
-use fastgate_queue::{Class, TreeState, Wait};
+use fastgate_queue::TreeState;
+use fastgate_schedule::{Class, Wait};
 use helper::{Mode, appears, await_file, kill9, queue, request, spawn, spawn_env};
 use std::sync::Mutex;
 use std::time::Duration;

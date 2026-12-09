@@ -8,7 +8,7 @@ use serde_json::Value;
 #[cfg(target_os = "linux")]
 pub fn note(doc: &Value, exit: u8, cap: Option<u64>) -> Option<Diagnostic> {
     let cap = cap.filter(|_| exit == 1 && reports_enomem(doc))?;
-    let cap = fastgate_queue::bytes(cap);
+    let cap = fastgate_base::format::bytes(cap);
     let job = doc["run_id"].as_str().unwrap_or("unknown");
     let leaf = leaf(doc);
     let subject = match leaf {

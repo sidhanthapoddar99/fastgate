@@ -916,8 +916,8 @@ mod tests {
     use crate::launch::ack::{AckFile, reserve_ack};
     use crate::launch::tests::{Monitor, planned};
     use crate::launch::watch::OPENING_TIMEOUT;
-    use crate::model::Registration;
     use crate::store::Store;
+    use fastgate_schedule::model::Registration;
     use std::os::unix::process::ExitStatusExt;
     use std::path::PathBuf;
     use std::process::ExitStatus;

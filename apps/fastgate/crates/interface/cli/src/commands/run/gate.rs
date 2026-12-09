@@ -6,7 +6,8 @@ use crate::frame::spec::{Ctx, Failure, Outcome};
 use crate::runview::Picked;
 use clap::ArgMatches;
 use fastgate_base::RunId;
-use fastgate_queue::{Lease, Queue, Request};
+use fastgate_queue::{Lease, Queue};
+use fastgate_schedule::Request;
 use fastgate_store::{Home, ProjectId};
 use fastgate_workspace::config::Loaded;
 use std::ffi::OsString;
@@ -136,7 +137,9 @@ pub(super) fn work<'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use fastgate_queue::{Cap, Limits, Probe, Store, machine::Machine};
+    use fastgate_queue::{Probe, Store};
+    use fastgate_schedule::Machine;
+    use fastgate_schedule::{Cap, Limits};
     use fastgate_workspace::config::{Find, LoadOptions};
 
     fn fixture() -> (tempfile::TempDir, Loaded, Queue) {

@@ -1,8 +1,9 @@
 use super::*;
 use crate::jobs::lifecycle::{Phase as JobPhase, Verdict};
-use crate::machine::Machine;
 use crate::store::Stage;
-use crate::{Lease, Limits, Probe, Queue, Request, Wait};
+use crate::{Lease, Probe, Queue};
+use fastgate_schedule::model::Machine;
+use fastgate_schedule::{Limits, Wait};
 use serde_json::{Value, json};
 
 struct Fixture {
@@ -49,7 +50,7 @@ impl Fixture {
             "invocation": self.invocation,
             "input": "sealed-view",
             "boot": boot_id().unwrap(),
-            "deadline_ms": crate::model::boot_ms() + 60_000,
+            "deadline_ms": crate::clock::boot_ms() + 60_000,
             "phase": phase,
         });
         std::fs::write(
@@ -65,7 +66,7 @@ impl Fixture {
         queue.probe = Probe::Fixed(Machine::fixed(8, 64 << 30, 64 << 30));
         queue
             .admit(
-                Request::fixture(
+                crate::ticket::fixture(
                     self.id.clone(),
                     self.dir.path(),
                     "fixture",

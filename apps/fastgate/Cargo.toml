@@ -5,7 +5,8 @@ members = [
   "crates/engine/cache",
   "crates/shared/base",
   "crates/shared/diag",
-  "crates/checks/drift",
+  "crates/checks/slop",
+  "crates/checks/review",
   "crates/project/workspace",
   "crates/data/store",
   "crates/data/analytics",
@@ -13,9 +14,15 @@ members = [
   "crates/services/db",
   "crates/checks/lint",
   "crates/engine/run",
+  "crates/lang/rust",
+  "crates/lang/go",
+  "crates/engine/schedule",
   "crates/engine/queue",
+  "crates/engine/remote",
   "crates/data/status",
   "crates/interface/tui",
+  "crates/interface/hooks",
+  "crates/interface/ci",
 ]
 
 [workspace.package]
@@ -46,13 +53,16 @@ fastgate-base = { path = "crates/shared/base" }
 fastgate-cache = { path = "crates/engine/cache" }
 fastgate-db = { path = "crates/services/db" }
 fastgate-diag = { path = "crates/shared/diag" }
-fastgate-drift = { path = "crates/checks/drift" }
 fastgate-exec = { path = "crates/engine/exec" }
 fastgate-store = { path = "crates/data/store" }
 fastgate-workspace = { path = "crates/project/workspace" }
 fastgate-lint = { path = "crates/checks/lint" }
+fastgate-lang-rust = { path = "crates/lang/rust" }
+fastgate-lang-go = { path = "crates/lang/go" }
 fastgate-queue = { path = "crates/engine/queue" }
 fastgate-run = { path = "crates/engine/run" }
+fastgate-schedule = { path = "crates/engine/schedule" }
+fastgate-slop = { path = "crates/checks/slop" }
 fastgate-status = { path = "crates/data/status" }
 fastgate-tui = { path = "crates/interface/tui" }
 firehazard = "=0.0.0-2022-09-10"

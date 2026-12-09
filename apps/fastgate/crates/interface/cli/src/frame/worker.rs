@@ -1,7 +1,7 @@
 //! The selected work a supervised worker may replay.
 
-use fastgate_queue::model::Limits;
-use fastgate_queue::model::Registration;
+use fastgate_schedule::model::Limits;
+use fastgate_schedule::model::Registration;
 use fastgate_workspace::config::Loaded;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};

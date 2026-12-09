@@ -2,7 +2,6 @@
 
 pub mod affinity;
 pub mod capabilities;
-pub mod cargo;
 #[cfg(target_os = "linux")]
 pub mod cgroup;
 #[cfg(target_os = "linux")]

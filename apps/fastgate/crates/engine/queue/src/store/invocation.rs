@@ -4,11 +4,11 @@ use super::job_record::refused;
 use super::{Admission, Store, boot_id, identity_now, io, read_small};
 use crate::jobs::invocation::{Close, Invocation, Move, Phase};
 use crate::machine::procs;
-use crate::model::Registration;
 use crate::records::{durable, encode, read};
 use fastgate_base::RunId;
 use fastgate_base::fs::atomic;
 use fastgate_diag::Result;
+use fastgate_schedule::model::Registration;
 use std::path::PathBuf;
 
 mod recovery;

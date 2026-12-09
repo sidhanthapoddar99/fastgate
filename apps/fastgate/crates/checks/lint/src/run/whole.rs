@@ -1,6 +1,6 @@
 //! Evidence from a check whose tool runs the entire unit once.
 
-pub(super) mod operands;
+pub(crate) mod operands;
 
 use super::{Ctx, Scope, Watch, by_file, invoke};
 use crate::finding::{Level, Place};
@@ -10,7 +10,7 @@ use crate::result::{Evidence, Invocation, InvocationExit, UnitResult, findings_f
 use crate::tool::Argv;
 use fastgate_diag::codes::lint as code;
 use fastgate_workspace::check::Unit;
-use fastgate_workspace::check::{Discovery, Mode, Tool};
+use fastgate_workspace::check::{Discovery, Mode};
 
 pub(super) fn run(
     unit: &Unit,
@@ -21,11 +21,8 @@ pub(super) fn run(
     scope: Scope<'_>,
     result: &UnitResult,
 ) -> invoke::Result<Option<Evidence>> {
-    match unit.tool {
-        Tool::Mypy => return super::mypy::run(unit, ctx, argv, paths, watch, result).map(Some),
-        Tool::Ty => return super::ty::run(unit, ctx, argv, paths, watch, result).map(Some),
-        Tool::Tsc => return super::tsc::run(unit, ctx, argv, watch, result).map(Some),
-        _ => {}
+    if let Some(checked) = crate::tools::whole(unit, ctx, argv, paths, watch, result) {
+        return checked.map(Some);
     }
     let mut files = checked_files(unit, ctx, argv, paths)?;
     files.retain(|file| scope.allows(file));
@@ -56,13 +53,13 @@ fn check_selected(
                 .iter()
                 .any(|finding| finding.level == Level::Warning)
             {
-                warning_policy(unit, ctx, argv, &files[0])
+                crate::tools::warning_policy(unit, ctx, argv, &files[0])
             } else {
                 Ok(Warnings::default())
             }
         });
     }
-    let warnings = warning_policy(unit, ctx, argv, &files[0])?;
+    let warnings = crate::tools::warning_policy(unit, ctx, argv, &files[0])?;
     let mut report = Report::default();
     for batch in batches {
         let checked = check_native(unit, ctx, argv, batch, |_| Ok(warnings))?;
@@ -94,35 +91,6 @@ fn check_selected(
     Ok(invoke::Checked { report, exit })
 }
 
-fn warning_policy(
-    unit: &Unit,
-    ctx: &Ctx<'_>,
-    argv: &Argv,
-    first: &str,
-) -> invoke::Result<Warnings> {
-    if unit.tool != Tool::Oxlint {
-        return Ok(Warnings::default());
-    }
-    let sample = unit
-        .from_root(first)
-        .ok_or_else(|| invoke::unreadable(unit, "cannot name a file for the warning policy"))?;
-    let args: Vec<_> = ["--print-config".to_owned()]
-        .into_iter()
-        .chain(unit.args.iter().cloned())
-        .chain(argv.threads.iter().cloned())
-        .chain([inputs::word(sample)])
-        .collect();
-    let out = invoke::call(unit, ctx, &args, &argv.env)?;
-    if out.code != Some(0) || !out.stderr.is_empty() {
-        return Err(invoke::unreadable(
-            unit,
-            "could not verify its effective warning policy",
-        ));
-    }
-    Warnings::printed_oxlint(&out.stdout)
-        .map_err(|_| invoke::unreadable(unit, "did not print a valid effective warning policy"))
-}
-
 fn words(unit: &Unit, files: &[String]) -> Vec<String> {
     files
         .iter()
@@ -139,35 +107,11 @@ fn check_native(
     policy: impl FnOnce(&Report) -> invoke::Result<Warnings>,
 ) -> invoke::Result<invoke::Checked> {
     let checked = invoke::check_with_policy(unit, ctx, argv, &words(unit, files), policy)?;
-    if unit.tool == Tool::Ruff {
-        verify_ruff(unit, ctx, files, &checked.report.sources)?;
-    }
+    crate::tools::verify_reported(unit, ctx, files, &checked.report.sources)?;
     Ok(checked)
 }
 
-fn verify_ruff(
-    unit: &Unit,
-    ctx: &Ctx<'_>,
-    files: &[String],
-    reported: &[String],
-) -> invoke::Result<()> {
-    let cwd = unit.cwd(ctx.root);
-    let place = Place {
-        root: ctx.root,
-        cwd: &cwd,
-    };
-    let checked = inputs::listed(unit.tool, &reported.join("\n"), place)
-        .map_err(|_| invoke::unreadable(unit, "could not verify the reported checks"))?;
-    if checked != files {
-        return Err(invoke::unreadable(
-            unit,
-            "did not report checks on every discovered input",
-        ));
-    }
-    Ok(())
-}
-
-pub(super) fn verified(
+pub(crate) fn verified(
     unit: &Unit,
     result: &UnitResult,
     files: Vec<String>,
@@ -237,10 +181,8 @@ fn listed_files(
             &format!("could not list its files (exit {:?})", out.code),
         ));
     }
-    let no_python = out.stdout.is_empty()
-        && unit.tool == Tool::Ruff
-        && out.stderr == "warning: No Python files found under the given path(s)\n";
-    if !out.stderr.is_empty() && !no_python {
+    let nothing_found = crate::tools::quiet_empty_listing(unit.tool, &out.stdout, &out.stderr);
+    if !out.stderr.is_empty() && !nothing_found {
         return Err(invoke::unreadable(
             unit,
             "wrote unexpected output while listing files",

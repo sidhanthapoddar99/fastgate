@@ -4,9 +4,10 @@ use super::observe;
 use crate::frame::spec::{Failure, Outcome};
 use clap::ArgMatches;
 use fastgate_base::RunId;
+use fastgate_base::format::bytes;
 use fastgate_diag::{Diagnostic, codes::queue as code};
 use fastgate_queue::view::{Containment, Running, Snapshot, Waiting};
-use fastgate_queue::{Class, bytes};
+use fastgate_schedule::Class;
 use serde::Serialize;
 use std::fmt::Write;
 

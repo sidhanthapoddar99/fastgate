@@ -1,11 +1,12 @@
 //! Admission on the filesystems that receive this run's outputs.
 
 use crate::Store;
-use crate::schedule::Reason;
 use fastgate_base::amount::Amount;
 use fastgate_diag::{Diagnostic, codes::queue as code};
+use fastgate_schedule::model::DiskPolicy;
+use fastgate_schedule::schedule::Reason;
 use rustix::fs;
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 use std::os::unix::fs::MetadataExt;
@@ -13,49 +14,40 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex, OnceLock, Weak};
 use std::time::{Duration, Instant};
 
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
-pub struct Policy {
+/// The disk policy that keeps `floor` free on each of `paths`, made absolute against the current
+/// folder; `None` when the floor is zero.
+pub(crate) fn policy(
     floor: Amount,
-    paths: BTreeSet<PathBuf>,
+    paths: impl IntoIterator<Item = PathBuf>,
+) -> io::Result<Option<DiskPolicy>> {
+    if floor.of(100) == 0 {
+        return Ok(None);
+    }
+    let paths = paths
+        .into_iter()
+        .map(std::path::absolute)
+        .collect::<io::Result<_>>()?;
+    Ok(Some(DiskPolicy::new(floor, paths)))
 }
 
-impl Policy {
-    pub(crate) fn new(
-        floor: Amount,
-        paths: impl IntoIterator<Item = PathBuf>,
-    ) -> io::Result<Option<Self>> {
-        if floor.of(100) == 0 {
-            return Ok(None);
-        }
-        let paths = paths
-            .into_iter()
-            .map(std::path::absolute)
-            .collect::<io::Result<_>>()?;
-        Ok(Some(Self { floor, paths }))
-    }
+/// Why `policy`'s filesystems keep a run from starting now, from a fresh reading.
+pub fn blocked(policy: &DiskPolicy) -> Option<Reason> {
+    ProbeSet::observe(std::iter::once(policy)).blocked(policy)
+}
 
-    pub(crate) fn covers(&self, requested: &Self) -> bool {
-        self.floor == requested.floor && requested.paths.is_subset(&self.paths)
-    }
+/// Whether a filesystem `policy` names is below its floor, so freeing space may let the run start.
+pub fn needs_reclamation(policy: &DiskPolicy) -> bool {
+    blocked(policy).is_some_and(|reason| unusable(&reason).is_none())
+}
 
-    pub fn blocked(&self) -> Option<Reason> {
-        ProbeSet::observe(std::iter::once(self)).blocked(self)
-    }
-
-    pub fn needs_reclamation(&self) -> bool {
-        self.blocked()
-            .is_some_and(|reason| unusable(&reason).is_none())
-    }
-
-    pub(crate) fn reclaim(&self, store: &Store, reader: &ProbeReader) {
-        if reader
-            .observe(std::iter::once(self))
-            .blocked(self)
-            .is_some_and(|reason| unusable(&reason).is_none())
-        {
-            // The RAM build cache is on tmpfs and cannot reclaim space on this disk.
-            store.prune_for_space();
-        }
+pub(crate) fn reclaim(policy: &DiskPolicy, store: &Store, reader: &ProbeReader) {
+    if reader
+        .observe(std::iter::once(policy))
+        .blocked(policy)
+        .is_some_and(|reason| unusable(&reason).is_none())
+    {
+        // The RAM build cache is on tmpfs and cannot reclaim space on this disk.
+        store.prune_for_space();
     }
 }
 
@@ -68,30 +60,30 @@ pub(crate) struct ProbeSet {
 }
 
 impl ProbeSet {
-    pub(crate) fn observe<'a>(policies: impl IntoIterator<Item = &'a Policy>) -> Self {
+    pub(crate) fn observe<'a>(policies: impl IntoIterator<Item = &'a DiskPolicy>) -> Self {
         ProbeReader::default().observe(policies)
     }
 
     pub(crate) fn for_waiter<'a>(
         reader: &ProbeReader,
-        own: Option<&'a Policy>,
-        peers: impl Iterator<Item = &'a Policy>,
+        own: Option<&'a DiskPolicy>,
+        peers: impl Iterator<Item = &'a DiskPolicy>,
     ) -> Self {
         Self::for_launch(reader, own, peers)
     }
 
     pub(crate) fn for_launch<'a>(
         reader: &ProbeReader,
-        own: impl IntoIterator<Item = &'a Policy>,
-        peers: impl Iterator<Item = &'a Policy>,
+        own: impl IntoIterator<Item = &'a DiskPolicy>,
+        peers: impl Iterator<Item = &'a DiskPolicy>,
     ) -> Self {
         static PEERS: OnceLock<ProbeReader> = OnceLock::new();
         let end = disk_deadline();
-        let paths: BTreeSet<_> = own.into_iter().flat_map(|policy| &policy.paths).collect();
+        let paths: BTreeSet<_> = own.into_iter().flat_map(|policy| policy.paths()).collect();
         let required = reader.submit_paths(paths.iter().copied(), end);
         let other = PEERS.get_or_init(ProbeReader::default).submit_paths(
             peers
-                .flat_map(|peer| &peer.paths)
+                .flat_map(|peer| peer.paths())
                 .filter(|path| !paths.contains(path)),
             end,
         );
@@ -109,18 +101,18 @@ impl ProbeSet {
         Self { paths }
     }
 
-    pub(crate) fn blocked(&self, policy: &Policy) -> Option<Reason> {
+    pub(crate) fn blocked(&self, policy: &DiskPolicy) -> Option<Reason> {
         self.blockages(std::iter::once(policy))
     }
 
     pub(crate) fn blockages<'a>(
         &self,
-        policies: impl IntoIterator<Item = &'a Policy>,
+        policies: impl IntoIterator<Item = &'a DiskPolicy>,
     ) -> Option<Reason> {
         let mut reasons = Vec::new();
         for policy in policies {
-            for path in &policy.paths {
-                if let Some(reason) = self.path_blockage(path, policy.floor)
+            for path in policy.paths() {
+                if let Some(reason) = self.path_blockage(path, policy.floor())
                     && !reasons.contains(&reason)
                 {
                     reasons.push(reason);
@@ -136,7 +128,7 @@ impl ProbeSet {
 
     pub(crate) fn check<'a>(
         &self,
-        policies: impl IntoIterator<Item = &'a Policy>,
+        policies: impl IntoIterator<Item = &'a DiskPolicy>,
     ) -> fastgate_diag::Result<()> {
         let Some(reason) = self.blockages(policies) else {
             return Ok(());
@@ -144,7 +136,7 @@ impl ProbeSet {
         Err(unusable(&reason).unwrap_or_else(|| {
             Box::new(Diagnostic::error(
                 &code::WOULD_WAIT,
-                crate::view::reason_text(&reason),
+                fastgate_schedule::reason::reason_text(&reason),
             ))
         }))
     }
@@ -179,17 +171,17 @@ impl ProbeSet {
 
 /// The filesystem policy of one live run includes its active inherited claims.
 pub(crate) fn registered_policies<'a>(
-    leases: &'a [crate::schedule::Live],
-    registration: &'a crate::model::Registration,
-) -> impl Iterator<Item = &'a Policy> {
+    leases: &'a [fastgate_schedule::schedule::Live],
+    registration: &'a fastgate_schedule::model::Registration,
+) -> impl Iterator<Item = &'a DiskPolicy> {
     policies_for(leases, registration, |_| true)
 }
 
 pub(crate) fn policies_for<'a>(
-    leases: &'a [crate::schedule::Live],
-    registration: &'a crate::model::Registration,
+    leases: &'a [fastgate_schedule::schedule::Live],
+    registration: &'a fastgate_schedule::model::Registration,
     includes_claim: impl Fn(&fastgate_base::RunId) -> bool + 'a,
-) -> impl Iterator<Item = &'a Policy> {
+) -> impl Iterator<Item = &'a DiskPolicy> {
     leases.iter().filter_map(move |live| {
         let ticket = &live.lease.ticket;
         (ticket.registration() == *registration
@@ -252,10 +244,13 @@ pub(crate) struct ProbeReader {
 }
 
 impl ProbeReader {
-    pub(crate) fn observe<'a>(&self, policies: impl IntoIterator<Item = &'a Policy>) -> ProbeSet {
+    pub(crate) fn observe<'a>(
+        &self,
+        policies: impl IntoIterator<Item = &'a DiskPolicy>,
+    ) -> ProbeSet {
         let end = disk_deadline();
         let paths = self
-            .submit_paths(policies.into_iter().flat_map(|policy| &policy.paths), end)
+            .submit_paths(policies.into_iter().flat_map(|policy| policy.paths()), end)
             .into_iter()
             .map(|(path, read)| (path, read.wait(end)))
             .collect();
@@ -312,8 +307,12 @@ pub(crate) fn unusable(reason: &Reason) -> Option<Box<Diagnostic>> {
             _ => None,
         }
     }
-    permanent(reason)
-        .map(|code| Box::new(Diagnostic::error(code, crate::view::reason_text(reason))))
+    permanent(reason).map(|code| {
+        Box::new(Diagnostic::error(
+            code,
+            fastgate_schedule::reason::reason_text(reason),
+        ))
+    })
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -489,7 +488,7 @@ mod tests {
                 )
                 .expect("released");
         });
-        let policy = Policy::new(Amount::Count(1), [path])
+        let policy = policy(Amount::Count(1), [path])
             .expect("policy")
             .expect("a floor");
         let probes = DiskProbes::default();
@@ -573,11 +572,11 @@ mod tests {
         let temp = tempfile::tempdir().expect("temp");
         let path = temp.path().join("target");
         std::os::unix::fs::symlink(temp.path().join("absent"), &path).expect("link");
-        let policy = Policy::new(Amount::Percent(5), [path.clone()])
+        let policy = policy(Amount::Percent(5), [path.clone()])
             .expect("policy")
             .expect("enabled");
         assert!(
-            matches!(policy.blocked(), Some(Reason::DiskUnknown { path: found, .. }) if found == path)
+            matches!(blocked(&policy), Some(Reason::DiskUnknown { path: found, .. }) if found == path)
         );
     }
 }

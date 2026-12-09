@@ -42,7 +42,7 @@ fn doctor_reports_a_configured_budget_and_an_explicit_zero() {
         crate::queue::conforms(&s, &["doctor"], &doc);
 
         let text = stdout(&s.run(&["doctor"]));
-        let amount = fastgate_queue::bytes(expected);
+        let amount = fastgate_base::format::bytes(expected);
         assert!(
             text.contains(&format!("{amount} machine-wide budget from fastgate.toml")),
             "{text}"

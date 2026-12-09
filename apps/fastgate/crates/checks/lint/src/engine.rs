@@ -3,7 +3,6 @@
 use crate::result::UnitResult;
 use crate::run::{Ctx, Scope, scoped};
 use fastgate_diag::{Diagnostic, codes::lint as code};
-use fastgate_workspace::check::Tool;
 use fastgate_workspace::check::Unit;
 use std::sync::Mutex;
 
@@ -60,7 +59,11 @@ impl Work<'_> {
         while let Some(index) = self.take() {
             let job = &self.jobs[index];
             let unit = job.unit;
-            let threads = if unit.tool == Tool::Mypy { 1 } else { share };
+            let threads = if crate::tools::single_threaded(unit.tool) {
+                1
+            } else {
+                share
+            };
             let result = match &affinity {
                 Ok(()) => scoped(
                     unit,

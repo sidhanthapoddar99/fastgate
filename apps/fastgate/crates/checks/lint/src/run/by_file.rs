@@ -205,7 +205,8 @@ fn words(unit: &Unit, chunk: &[String]) -> Vec<String> {
 }
 
 /// The files in runs short enough for one command line.
-pub(super) fn chunks(files: &[String]) -> Vec<&[String]> {
+/// The files split into batches that fit one command line.
+pub fn chunks(files: &[String]) -> Vec<&[String]> {
     let mut out = Vec::new();
     let (mut start, mut bytes) = (0, 0);
     for (i, f) in files.iter().enumerate() {

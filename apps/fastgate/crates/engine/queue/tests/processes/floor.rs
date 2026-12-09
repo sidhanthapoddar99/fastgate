@@ -3,7 +3,8 @@
 
 use super::{held, helper, serial};
 use fastgate_base::RunId;
-use fastgate_queue::{Class, Ended, Finished, Launch, Lease, Queue, Started, Wait};
+use fastgate_queue::{Ended, Finished, Launch, Lease, Queue, Started};
+use fastgate_schedule::{Class, Wait};
 use std::path::Path;
 use std::time::{Duration, Instant};
 

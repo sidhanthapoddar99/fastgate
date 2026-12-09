@@ -674,7 +674,7 @@ fn sized_runs_reserve_capacity_until_cleanup(root: &Path) {
         "a new case marks directory leaves the sealed template reusable"
     );
     let queue = common::queue_store(&db_dir);
-    let slot = fastgate_queue::connection_pool(&a.opened.identity);
+    let slot = fastgate_schedule::connection_pool(&a.opened.identity);
     let granted = |run: &fastgate_base::RunId| {
         queue
             .scan()

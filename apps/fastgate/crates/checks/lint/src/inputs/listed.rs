@@ -63,9 +63,9 @@ fn one(
         return Err(format!("{} listed an invalid input path", tool.name()));
     }
     let relative = joined.strip_prefix(place.root);
-    // Installed libraries and external dependencies never count as project coverage.
-    // TypeScript's complete inventory is validated before this filtering step.
-    if tool == Tool::Tsc && relative.as_ref().map_or(true, |path| dependency(path)) {
+    // Installed libraries and external dependencies never count as project coverage, for a tool
+    // whose complete inventory is validated before this filtering step.
+    if crate::tools::skips_dependencies(tool, relative.as_ref().ok().copied()) {
         return Ok(None);
     }
     let relative =
@@ -85,41 +85,6 @@ fn one(
             tool.name()
         )),
     }
-}
-
-fn dependency(path: &Path) -> bool {
-    path.components().any(|c| c.as_os_str() == "node_modules")
-}
-
-/// Validate and normalize every native TypeScript entry, including installed libraries.
-pub(crate) fn tsc_inventory<'a>(
-    paths: impl IntoIterator<Item = &'a str>,
-    place: Place<'_>,
-) -> Result<Vec<String>, &'static str> {
-    let mut files = BTreeSet::new();
-    for path in paths {
-        let absolute = Path::new(path);
-        if !absolute.is_absolute()
-            || path.len() > 4096
-            || path.contains(['\r', '\0'])
-            || absolute.components().any(|p| p == Component::ParentDir)
-        {
-            return Err("TypeScript listed an invalid inventory path");
-        }
-        let absolute = lexical(absolute);
-        let source = absolute
-            .strip_prefix(place.root)
-            .ok()
-            .filter(|p| !dependency(p));
-        let regular = match source {
-            Some(path) => fastgate_base::fs::inspect::regular(place.root, path).ok() == Some(true),
-            None => absolute.is_file(),
-        };
-        if !regular || !files.insert(absolute.to_string_lossy().into_owned()) {
-            return Err("TypeScript listed an unverified or repeated inventory path");
-        }
-    }
-    Ok(files.into_iter().collect())
 }
 
 /// Project diagnostic paths that the typechecker explicitly reported reading. Imported packages

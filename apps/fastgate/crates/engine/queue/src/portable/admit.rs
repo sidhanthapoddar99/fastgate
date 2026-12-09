@@ -1,21 +1,21 @@
 //! Portable admission uses the shared scheduler and the declared grant ledger.
 
-use crate::disk::Policy;
 use crate::launch::Interrupt;
 use crate::lease::Lease;
-use crate::machine::Machine;
-use crate::model::{self, Grant, Limits, Ticket};
-use crate::schedule::{self, Plan, Reason, Verdict, Waiter};
 use crate::store::{self, Active, Phase, Scan, Store};
 use fastgate_base::RunId;
 use fastgate_base::time::now_ms;
 use fastgate_diag::{Diagnostic, Result, codes::queue as code};
+use fastgate_schedule::model::Machine;
+use fastgate_schedule::model::{self, Grant, Limits, Ticket};
+use fastgate_schedule::schedule::{self, Plan, Reason, Verdict, Waiter};
 use std::{
     path::{Path, PathBuf},
     time::{Duration, Instant},
 };
 
-pub use crate::request::{FIXED_QUEUE_CAPACITY_ENV, Probe, Request, Wait};
+use crate::probe::{FIXED_QUEUE_CAPACITY_ENV, Probe};
+use fastgate_schedule::request::{Request, Wait};
 impl Probe {
     pub(crate) fn configured() -> Self {
         if cfg!(feature = "test-machine")
@@ -75,14 +75,14 @@ impl Queue {
             &code::ESTIMATE_ABOVE,
             format!(
                 "the default memory cap {} was reduced to {} by the queue budget",
-                crate::bytes(original),
-                crate::bytes(ceiling)
+                fastgate_base::format::bytes(original),
+                fastgate_base::format::bytes(ceiling)
             ),
         )))
     }
 
-    pub fn disk_policy(&self, cwd: &Path) -> Result<Option<Policy>> {
-        Policy::new(
+    pub fn disk_policy(&self, cwd: &Path) -> Result<Option<fastgate_schedule::model::DiskPolicy>> {
+        crate::disk::policy(
             self.limits.disk_floor,
             [
                 cwd.to_path_buf(),
@@ -111,7 +111,7 @@ impl Queue {
         interrupt: &Interrupt,
         waiting: &mut dyn FnMut(&Verdict),
     ) -> Result<Lease> {
-        crate::request::check_ask(&request.ask)?;
+        fastgate_schedule::request::check_ask(&request.ask)?;
         let started = Instant::now();
         let machine = self.machine()?;
         let (ticket, owner) = self.register(request, &machine)?;
@@ -167,7 +167,8 @@ impl Queue {
         }
         store::remove(&self.store.record_path("retired", &req.run))?;
         store::remove(&self.store.record_path("cancel", &req.run))?;
-        let mut ticket = req.into_ticket((ident.pid, ident.birth), None, disk, &budget);
+        let mut ticket =
+            crate::ticket::from_request(req, (ident.pid, ident.birth), None, disk, &budget);
         ticket.seq = self.store.next_seq()?;
         store::write(&self.store.ticket_path(&ticket.run), &ticket)?;
         Ok((ticket, owner))
@@ -271,7 +272,7 @@ impl Queue {
                     why: format!("queue record {}: {}", entry.run, entry.why),
                 })
             } else {
-                ticket.disk.as_ref().and_then(Policy::blocked)
+                ticket.disk.as_ref().and_then(crate::disk::blocked)
             };
             if let Some(reason) = cannot_start {
                 blocked.push((ticket.run.clone(), Verdict::Waits { reason, place: 0 }));
@@ -282,7 +283,11 @@ impl Queue {
                 });
             }
         }
-        let mut plan = schedule::plan(&budget, machine, &scan.leases, &waiting, now_ms());
+        let now = schedule::Now {
+            ms: now_ms(),
+            boot_ms: crate::clock::boot_ms(),
+        };
+        let mut plan = schedule::plan(&budget, machine, &scan.leases, &waiting, now);
         plan.entries.extend(blocked);
         Ok(plan)
     }
@@ -344,7 +349,7 @@ fn unverified(run: &RunId) -> Box<Diagnostic> {
 
 fn wait_text(verdict: &Verdict) -> String {
     match verdict {
-        Verdict::Waits { reason, .. } => crate::view::reason_text(reason),
+        Verdict::Waits { reason, .. } => fastgate_schedule::reason::reason_text(reason),
         Verdict::Granted { .. } => "its grant was not written".to_owned(),
     }
 }
@@ -365,7 +370,7 @@ mod tests {
         let mut queue = Queue::new(store.clone(), limits);
         queue.probe = Probe::Fixed(Machine::fixed(2, 64 << 30, 64 << 30));
         let request = |run: &str| {
-            Request::fixture(
+            crate::ticket::fixture(
                 RunId::new(run).unwrap(),
                 fixture.path(),
                 "fixture",

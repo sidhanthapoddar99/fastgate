@@ -12,7 +12,8 @@ mod steer;
 use crate::frame::spec::{Ctx, Failure, Group, Outcome, Spec};
 use clap::{Arg, ArgAction, ArgMatches, Command};
 use fastgate_diag::{Diagnostic, codes::cli as cli_code};
-use fastgate_queue::{Limits, Queue, Store};
+use fastgate_queue::{Queue, Store};
+use fastgate_schedule::Limits;
 use fastgate_store::{Area, Home};
 
 /// A dead coordinator can leave a guarded worker on its lease. Check the same ledger used

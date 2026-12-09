@@ -11,42 +11,9 @@ pub mod procs;
 pub use parse::CpuTicks;
 
 use fastgate_diag::{Diagnostic, codes::queue as code};
+use fastgate_schedule::model::Machine;
 use serde::Serialize;
 use std::path::{Path, PathBuf};
-
-/// What the probe read. Every process on the machine reads the same host files, so they all plan
-/// from the same numbers; a cgroup limit on one process binds that process alone, and [`cgroup`] reads it.
-#[derive(Debug, Clone, PartialEq, Serialize)]
-pub struct Machine {
-    /// The host's online CPUs, the same for every process. A caller's own CPU affinity or quota
-    /// bounds only its own runs, through [`own_threads`].
-    pub threads: u32,
-    /// Bytes of RAM, `MemTotal`.
-    pub memory_total: u64,
-    /// Bytes available now, `MemAvailable`.
-    pub memory_available: u64,
-    /// The one-minute load average, shown only: it lags a minute, so admission never reads it.
-    pub load1: f64,
-    /// The CPU the whole machine kept busy over the queue's last sampling window, in threads.
-    /// The probe leaves it 0; the queue's CPU sampler sets it before a plan is made.
-    pub busy_threads: f64,
-    /// `full avg10` of memory pressure: the share of time every task stalled on memory.
-    pub memory_full10: Option<f64>,
-}
-
-impl Machine {
-    /// A machine with these numbers, idle and without pressure, for tests and examples.
-    pub fn fixed(threads: u32, memory_total: u64, memory_available: u64) -> Self {
-        Self {
-            threads,
-            memory_total,
-            memory_available,
-            load1: 0.0,
-            busy_threads: 0.0,
-            memory_full10: None,
-        }
-    }
-}
 
 /// Where the kernel reports memory.
 pub const MEMINFO: &str = "/proc/meminfo";

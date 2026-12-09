@@ -1,6 +1,8 @@
 use super::{Sample, code, fifo, fixture, guard_off, statuses, with_test_command};
 use crate::common::{LIGHT_JOBS, interrupt};
-use fastgate_queue::{Class, Priority, Store, model::Lease, store::Scan};
+use fastgate_queue::{Store, store::Scan};
+use fastgate_schedule::model::Lease;
+use fastgate_schedule::{Class, Priority};
 use serde_json::Value;
 use std::{
     fs,

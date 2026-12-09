@@ -3,8 +3,9 @@
 //! capped at a number of lines and names the log for the rest.
 
 use crate::frame::usage_error::quote;
+use fastgate_lang_rust::runner::is_doc;
 use fastgate_run::verdict::{CaseStatus, Judged, Why};
-use fastgate_run::{CaseId, rust::is_doc, session::TargetReport};
+use fastgate_run::{CaseId, session::TargetReport};
 use serde::Serialize;
 
 /// The lines of a cause shown per case.

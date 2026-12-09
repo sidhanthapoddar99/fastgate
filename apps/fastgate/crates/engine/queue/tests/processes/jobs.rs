@@ -1,7 +1,8 @@
 //! A real queue launcher must reopen the same store and retire its own lease.
 
 use super::{helper, serial};
-use fastgate_queue::{Class, Ended, Launch, RunState, Wait};
+use fastgate_queue::{Ended, Launch, RunState};
+use fastgate_schedule::{Class, Wait};
 use std::time::{Duration, Instant};
 
 #[test]

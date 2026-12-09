@@ -585,11 +585,14 @@ dependencies = [
  "fastgate-cache",
  "fastgate-db",
  "fastgate-diag",
- "fastgate-drift",
  "fastgate-exec",
+ "fastgate-lang-go",
+ "fastgate-lang-rust",
  "fastgate-lint",
  "fastgate-queue",
  "fastgate-run",
+ "fastgate-schedule",
+ "fastgate-slop",
  "fastgate-status",
  "fastgate-store",
  "fastgate-tui",
@@ -648,6 +651,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "fastgate-ci"
+version = "0.0.0"
+
+[[package]]
 name = "fastgate-db"
 version = "0.0.0"
 dependencies = [
@@ -656,6 +663,7 @@ dependencies = [
  "fastgate-diag",
  "fastgate-exec",
  "fastgate-queue",
+ "fastgate-schedule",
  "globset",
  "libc",
  "rustix",
@@ -673,14 +681,6 @@ dependencies = [
  "jsonschema",
  "serde",
  "serde_json",
-]
-
-[[package]]
-name = "fastgate-drift"
-version = "0.0.0"
-dependencies = [
- "fastgate-diag",
- "fastgate-workspace",
 ]
 
 [[package]]
@@ -706,6 +706,41 @@ dependencies = [
 ]
 
 [[package]]
+name = "fastgate-hooks"
+version = "0.0.0"
+
+[[package]]
+name = "fastgate-lang-go"
+version = "0.0.0"
+dependencies = [
+ "fastgate-diag",
+ "fastgate-run",
+ "fastgate-workspace",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "fastgate-lang-rust"
+version = "0.0.0"
+dependencies = [
+ "fastgate-base",
+ "fastgate-diag",
+ "fastgate-exec",
+ "fastgate-lint",
+ "fastgate-run",
+ "fastgate-workspace",
+ "rustc-stable-hash",
+ "rustix",
+ "serde",
+ "serde_json",
+ "sha2",
+ "syn 2.0.119",
+ "tempfile",
+ "toml",
+]
+
+[[package]]
 name = "fastgate-lint"
 version = "0.0.0"
 dependencies = [
@@ -720,7 +755,6 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2",
- "syn 2.0.119",
  "tempfile",
  "toml",
 ]
@@ -735,6 +769,7 @@ dependencies = [
  "fastgate-diag",
  "fastgate-exec",
  "fastgate-queue",
+ "fastgate-schedule",
  "fastgate-store",
  "nix",
  "rustix",
@@ -744,6 +779,14 @@ dependencies = [
  "sysinfo",
  "tempfile",
 ]
+
+[[package]]
+name = "fastgate-remote"
+version = "0.0.0"
+
+[[package]]
+name = "fastgate-review"
+version = "0.0.0"
 
 [[package]]
 name = "fastgate-run"
@@ -758,15 +801,30 @@ dependencies = [
  "libc",
  "nix",
  "quick-xml",
- "rustc-stable-hash",
  "rustix",
  "serde",
  "serde_json",
- "sha2",
  "strsim",
  "tempfile",
- "toml",
  "winapi-util",
+]
+
+[[package]]
+name = "fastgate-schedule"
+version = "0.0.0"
+dependencies = [
+ "fastgate-base",
+ "fastgate-diag",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "fastgate-slop"
+version = "0.0.0"
+dependencies = [
+ "fastgate-diag",
+ "fastgate-workspace",
 ]
 
 [[package]]
@@ -778,6 +836,7 @@ dependencies = [
  "fastgate-diag",
  "fastgate-exec",
  "fastgate-queue",
+ "fastgate-schedule",
  "fastgate-store",
  "fastgate-workspace",
  "serde",

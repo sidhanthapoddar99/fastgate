@@ -1,6 +1,7 @@
-use crate::{Store, model};
+use crate::Store;
 use fastgate_base::RunId;
 use fastgate_base::fs::flock::FileLock;
+use fastgate_schedule::model;
 use std::time::Duration;
 
 #[derive(Debug)]

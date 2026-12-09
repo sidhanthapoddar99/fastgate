@@ -1,47 +1,9 @@
 //! Host resources used for portable, advisory admission.
 
 use fastgate_diag::{Diagnostic, Result, codes::queue as code};
-use serde::Serialize;
+use fastgate_schedule::model::Machine;
 use std::{path::Path, time::Duration};
 use sysinfo::System;
-
-#[derive(Debug, Clone, PartialEq, Serialize)]
-pub struct Machine {
-    pub threads: u32,
-    pub memory_total: u64,
-    pub memory_available: u64,
-    pub load1: f64,
-    pub busy_threads: f64,
-    pub memory_full10: Option<f64>,
-}
-
-impl Machine {
-    pub fn fixed(threads: u32, memory_total: u64, memory_available: u64) -> Self {
-        Self {
-            threads,
-            memory_total,
-            memory_available,
-            load1: 0.0,
-            busy_threads: 0.0,
-            memory_full10: None,
-        }
-    }
-}
-
-pub mod cgroup {
-    /// Bounds represented by the shared planner. No cgroup bounds are produced here.
-    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-    pub struct CgroupMemory {
-        pub max: u64,
-        pub used: u64,
-    }
-
-    impl CgroupMemory {
-        pub fn room(&self) -> u64 {
-            self.max.saturating_sub(self.used)
-        }
-    }
-}
 
 pub fn probe() -> Result<Machine> {
     let system = memory_system()?;

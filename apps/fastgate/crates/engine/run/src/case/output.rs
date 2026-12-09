@@ -1,7 +1,8 @@
 //! Prefix capture for a case whose producer streams its own output.
 
 #[derive(Default)]
-pub(crate) struct Output<const LIMIT: usize> {
+/// The first `LIMIT` bytes of a case's streamed output, and how many bytes were dropped after them.
+pub struct Output<const LIMIT: usize> {
     text: String,
     dropped: usize,
 }

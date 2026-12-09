@@ -3,11 +3,11 @@
 use super::above_bound;
 use super::{Queue, Request, WaitFor, cache_shortfall, cancelled, internal, within, would_wait};
 use crate::lease::Lease;
-use crate::model::{self, Grant, Registration, Ticket};
-use crate::schedule::Verdict;
 use crate::store::{Admission, TicketFile};
 use fastgate_base::time::now_ms;
 use fastgate_diag::{Diagnostic, Result, codes::queue as code};
+use fastgate_schedule::model::{self, Grant, Registration, Ticket};
+use fastgate_schedule::schedule::Verdict;
 use std::time::{Duration, Instant};
 
 pub(super) struct Pending {
@@ -113,7 +113,9 @@ impl Queue {
         }
         let disk_reader = crate::disk::ProbeReader::default();
         if let Some(policy) = &own.disk {
-            crate::bounded_io::within(deadline, || policy.reclaim(&self.store, &disk_reader));
+            crate::bounded_io::within(deadline, || {
+                crate::disk::reclaim(policy, &self.store, &disk_reader)
+            });
         }
         let run = own.run.clone();
         let admission = waiting_for.admission(&self.store, &run)?;
@@ -125,7 +127,7 @@ impl Queue {
         // The run arrives now, under the lock, in the order every run arrives in.
         own.seq = self.store.next_seq(&admission)?;
         own.ledger_root = Some(self.store.root_id().to_owned());
-        own.registered_tick = Some(model::boot_ms());
+        own.registered_tick = Some(crate::clock::boot_ms());
         own.asked_at_ms = now_ms();
         waiting_for.check(&run)?;
         let file = self.store.write_ticket(&admission, &own)?;
@@ -242,7 +244,7 @@ impl Queue {
         else {
             return Err(internal("the waiting plan has no refusal"));
         };
-        let why = crate::view::reason_text(cause);
+        let why = fastgate_schedule::reason::reason_text(cause);
         pending.last_wait = Some(why.clone());
         waiting_for.check(&pending.ticket.run)?;
         let short = if pending.ticket.allocation_parent().is_none() {

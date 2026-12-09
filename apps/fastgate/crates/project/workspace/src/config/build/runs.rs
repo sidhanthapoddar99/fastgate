@@ -71,6 +71,41 @@ impl RunKind {
             _ => None,
         }
     }
+
+    /// The most threads a leaf declares it may use. A command declares an exact width instead,
+    /// in [`Self::command_width`].
+    pub fn thread_cap(&self) -> Option<NonZeroU32> {
+        match self {
+            Self::PerFile(PerFile { threads, .. })
+            | Self::Rust(RustTest { threads, .. })
+            | Self::Go(GoTest { threads, .. }) => *threads,
+            Self::Command { .. } | Self::Parts(_) => None,
+        }
+    }
+
+    /// Whether a declared thread cap is also the leaf's least width. The Rust runner sets its
+    /// harness's thread count from the cap, so it starts only with all of it.
+    pub fn starts_at_cap(&self) -> bool {
+        matches!(
+            self,
+            Self::Rust(RustTest {
+                threads: Some(_),
+                ..
+            })
+        )
+    }
+
+    /// The words the config gives the runner, which can hold credentials: a command's argv, or
+    /// the Rust runner's filter and case wrapper.
+    pub fn arguments(&self) -> impl Iterator<Item = &String> {
+        let (words, case_wrap): (&[String], &[String]) = match self {
+            Self::Command { argv, .. } => (argv, &[]),
+            Self::PerFile(command) => (&command.argv, &[]),
+            Self::Rust(rust) => (rust.filter.as_slice(), &rust.case_wrap),
+            Self::Go(_) | Self::Parts(_) => (&[], &[]),
+        };
+        words.iter().chain(case_wrap)
+    }
 }
 
 /// Cargo inputs for the Rust runner.

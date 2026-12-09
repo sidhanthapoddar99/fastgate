@@ -11,7 +11,7 @@ use std::time::Duration;
 #[test]
 fn claim_helper() {
     use fastgate_base::RunId;
-    use fastgate_queue::{Ask, Cap, Class, Priority, Request, Wait};
+    use fastgate_schedule::{Ask, Cap, Class, Priority, Request, Wait};
     let Some(mode) = std::env::var_os("FGQ_CLAIM") else {
         return;
     };
@@ -66,7 +66,8 @@ fn claim_helper() {
 /// claims in the same queue as the run.
 fn helper_queue(home: &std::path::Path) -> fastgate_queue::Queue {
     use fastgate_base::amount::Amount;
-    use fastgate_queue::{Limits, Queue, Store};
+    use fastgate_queue::{Queue, Store};
+    use fastgate_schedule::Limits;
     let limits = Limits {
         reserve_cpu: Amount::Count(0),
         reserve_memory: Some(Amount::Count(0)),

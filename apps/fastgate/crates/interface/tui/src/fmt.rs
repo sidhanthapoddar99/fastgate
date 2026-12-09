@@ -5,7 +5,7 @@ pub const UNKNOWN: &str = "unknown";
 
 /// A byte count in the largest binary unit that keeps it at or above 1, as every fastgate
 /// command prints one.
-pub use fastgate_status::bytes;
+pub use fastgate_base::format::bytes;
 
 /// A duration such as `850ms`, `4.2s`, `1m02s` or `2h05m`.
 pub fn duration(ms: u64) -> String {

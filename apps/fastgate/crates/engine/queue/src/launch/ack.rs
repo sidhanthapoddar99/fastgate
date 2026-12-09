@@ -3,10 +3,10 @@
 
 use super::{PayloadTiming, ack_name};
 use crate::bounded_io::{self, MonotonicDeadline};
-use crate::model::Registration;
 use crate::scope::SliceMemory;
 use crate::store::Store;
 use fastgate_base::fs::flock::FileLock;
+use fastgate_schedule::model::Registration;
 use serde::{Deserialize, Serialize};
 use std::io::Write;
 use std::os::unix::process::ExitStatusExt;

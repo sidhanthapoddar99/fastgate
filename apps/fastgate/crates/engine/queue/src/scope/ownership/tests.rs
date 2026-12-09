@@ -210,7 +210,7 @@ fn a_restart_on_the_same_inode_refuses_stale_stop_and_memory_orphan_recovery() {
     let old = bind_live(&slice, &created);
     let dir = tempfile::tempdir().expect("orphan store");
     let store = crate::store::Store::at(dir.path()).expect("orphan store");
-    let victim = crate::model::Registration {
+    let victim = fastgate_schedule::model::Registration {
         run: fastgate_base::RunId::new("monitor-live-restart").expect("run ID"),
         seq: 1,
         ledger_root: None,

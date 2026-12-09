@@ -88,7 +88,7 @@ impl FileReceipt {
         self.window.is_some()
     }
 
-    /// Checks the scan window after a fresh check. Incidental FIFOs prevent Clippy from
+    /// Checks the scan window after a fresh check. Incidental FIFOs prevent a tool from
     /// sharing its invocation with another rung.
     pub fn window_has_fifo(&self) -> io::Result<bool> {
         if let Some(window) = &self.window {
@@ -112,14 +112,14 @@ impl FileReceipts {
         &self,
         root: &Path,
         threads: usize,
-        cargo_scratch: impl FnOnce() -> BTreeSet<PathBuf>,
+        closed_scratch: impl FnOnce() -> BTreeSet<PathBuf>,
     ) -> io::Result<()> {
         let mut roots = Roots::default();
         roots.tree(root.to_owned());
         let mut ancestors = Ancestors::default();
         ancestors.record(&roots)?;
         let window = Window::start(threads)?;
-        roots.cargo_scratch = cargo_scratch();
+        roots.closed_scratch = closed_scratch();
         self.add(FileReceipt {
             roots,
             ancestors,

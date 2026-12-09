@@ -1,5 +1,5 @@
 use crate::common::{Sample, code, fixture, guard_off};
-use fastgate_queue::model::TempLimits;
+use fastgate_schedule::model::TempLimits;
 use serde_json::Value;
 use std::fs;
 use std::path::Path;

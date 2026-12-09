@@ -2,17 +2,16 @@
 
 use super::{Request, Share};
 use fastgate_diag::{Diagnostic, codes::run as code};
-use std::{collections::BTreeMap, ffi::OsStr, path::Path};
+use std::collections::{BTreeMap, BTreeSet};
+use std::{ffi::OsStr, path::Path};
 
+/// The variables an isolated environment keeps from fastgate's own, beside those every
+/// registered language adds.
 const INHERITED: &[&str] = &[
-    "CARGO_HOME",
-    "GOROOT",
     "JAVA_HOME",
     "LANG",
     "LC_ALL",
     "LC_CTYPE",
-    "RUSTUP_HOME",
-    "RUSTUP_TOOLCHAIN",
     #[cfg(windows)]
     "SYSTEMROOT",
 ];
@@ -31,12 +30,16 @@ pub(super) fn run(
     env
 }
 
-pub(super) fn isolate(
+/// The environment of a target whose verdict may be reused: the configured variables over the
+/// inherited ones, read in name order, and a `PATH` with no private folder.
+pub(super) fn isolate<'a>(
     cwd: &Path,
     configured: BTreeMap<String, String>,
+    languages: impl Iterator<Item = &'a str>,
 ) -> fastgate_diag::Result<BTreeMap<String, String>> {
+    let inherited: BTreeSet<&str> = INHERITED.iter().copied().chain(languages).collect();
     let mut env = BTreeMap::new();
-    for &name in INHERITED {
+    for name in inherited {
         if let Some(value) = std::env::var_os(name) {
             let value = value.into_string().map_err(|_| {
                 Diagnostic::error(&code::CANNOT_START, format!("{name} is not valid UTF-8"))

@@ -5,10 +5,10 @@ pub(super) mod memory;
 
 use super::{Queue, Request, Wait};
 use crate::launch::StartWait;
-use crate::model::{Grant, Registration, Ticket};
-use crate::schedule::Live;
 use crate::store::{Liveness, Scan, Stage, Store};
 use fastgate_diag::{Diagnostic, Result, codes::queue as code};
+use fastgate_schedule::model::{Grant, Registration, Ticket};
+use fastgate_schedule::schedule::Live;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -186,8 +186,8 @@ impl Queue {
         } else if request.ask.memory > lease.grant.memory {
             format!(
                 "it needs {} but the enclosing grant holds {}",
-                crate::bytes(request.ask.memory),
-                crate::bytes(lease.grant.memory)
+                fastgate_base::format::bytes(request.ask.memory),
+                fastgate_base::format::bytes(lease.grant.memory)
             )
         } else if request.ask.alone && !lease.ticket.ask.alone {
             "it asks to run alone and its enclosing grant does not hold exclusivity".into()
@@ -246,7 +246,11 @@ fn discover(store: &Store, own: &Path) -> Result<Option<Parent>> {
     }))
 }
 
-fn verify(store: &Store, registration: &Registration, dir: &Path) -> Result<crate::model::Lease> {
+fn verify(
+    store: &Store,
+    registration: &Registration,
+    dir: &Path,
+) -> Result<fastgate_schedule::model::Lease> {
     let launch = store.registered_launch(registration)?;
     if launch.stage != Stage::Running
         || launch
@@ -410,7 +414,7 @@ mod tests {
     fn cold_child_thread_share_tracks_the_verified_parent_width() {
         let dir = tempfile::tempdir().unwrap();
         let store = Store::at(dir.path()).unwrap();
-        let limits = crate::Limits::test_defaults();
+        let limits = fastgate_schedule::Limits::test_defaults();
         let mut queue = Queue::new(store, limits);
         assert_eq!(queue.child_thread_share(), None);
         for (threads, share) in [(1, 1), (4, 1), (7, 1), (8, 2), (12, 3), (16, 4), (32, 8)] {
@@ -437,7 +441,7 @@ mod tests {
         const FIXTURE: &str = "FG_TEST_FOREIGN_QUEUE_ROOT";
         if let Some(path) = std::env::var_os(FIXTURE) {
             let store = Store::at(Path::new(&path)).expect("fixture ledger");
-            let limits = crate::Limits::test_defaults();
+            let limits = fastgate_schedule::Limits::test_defaults();
             let mut queue = Queue::new(store, limits);
             let root = queue.store.root().to_path_buf();
             let own = Path::new(
@@ -489,7 +493,7 @@ mod tests {
         }
         let path = tempfile::tempdir().unwrap();
         let store = Store::at(path.path()).unwrap();
-        let limits = crate::Limits::test_defaults();
+        let limits = fastgate_schedule::Limits::test_defaults();
         let mut queue = Queue::new(store, limits);
         let own = Path::new(
             "/sys/fs/cgroup/app-fastgate_missing_300_123456789abcd_0.slice/producer.scope",

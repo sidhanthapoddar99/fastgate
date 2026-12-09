@@ -279,7 +279,7 @@ fn verify_worker_recipe(
     worker: Option<&crate::frame::WorkerPlan>,
     job: Option<&crate::frame::worker::TargetJob>,
     loaded: &Loaded,
-    limits: &fastgate_queue::model::Limits,
+    limits: &fastgate_schedule::model::Limits,
     lease: &fastgate_queue::Lease,
     rust_scopes: &std::collections::BTreeMap<String, fastgate_workspace::config::RustScope>,
 ) -> Result<(), Failure> {
@@ -789,13 +789,23 @@ fn targets(
     let part = run.job.and_then(|job| job.part.as_ref());
     let file_cases = per_file::for_run(run.loaded, &picked.targets, run.job)
         .map_err(|why| Diagnostic::error(&code::CANNOT_START, why))?;
+    let scoped =
+        fastgate_lang_rust::cargo::scoped_runs(&run.loaded.config.runs, &picked.rust_scopes);
+    let go_cache = || {
+        run.home
+            .cache_dir(fastgate_store::CacheShare::Go, run.project)
+            .map(|(path, _)| path)
+    };
+    let go = fastgate_lang_go::Go::new(&go_cache);
+    let languages = crate::languages::run(&go);
     let req = Request {
         root: &run.loaded.root,
         config: &run.loaded.config,
         targets: &picked.targets,
         part,
         file_cases: Some(&file_cases),
-        rust_scopes: &picked.rust_scopes,
+        scoped: &scoped,
+        languages: &languages,
         dir: run.run_dir,
         run_id: run.run_id,
         filter,
@@ -803,11 +813,6 @@ fn targets(
         machine: run.machine,
         case_key: &|id| keys.as_ref().map(|keys| keys.for_case(id)),
         scratch: run.scratch,
-        go_cache: &|| {
-            run.home
-                .cache_dir(fastgate_store::CacheShare::Go, run.project)
-                .map(|(path, _)| path)
-        },
         #[cfg(target_os = "linux")]
         build_cache: cache
             .as_ref()
@@ -884,7 +889,7 @@ fn targets_use_cargo(config: &fastgate_workspace::config::Config, names: &[Strin
             if let fastgate_workspace::config::RunKind::Parts(parts) = &run.kind {
                 return targets_use_cargo(config, parts);
             }
-            fastgate_run::builds::native(run)
+            fastgate_lang_rust::builds::native(run)
         })
 }
 

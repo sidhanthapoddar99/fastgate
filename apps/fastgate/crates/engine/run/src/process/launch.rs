@@ -65,17 +65,20 @@ impl Launcher {
             .as_ref()
             .unwrap_or(&self.log_path)
             .with_extension(format!("guard{n}"));
-        // Package binary names may contain hyphens. Pass these Cargo-generated paths
-        // through env after the guard instead of asking bash to export an invalid identifier.
-        let mut cargo_binaries = Vec::new();
+        // A tool's generated names may contain hyphens. Pass these variables through env after
+        // the guard instead of asking bash to export an invalid identifier.
+        let mut unexported = Vec::new();
         env.retain(|(key, value)| {
-            if key.starts_with("CARGO_BIN_EXE_")
+            if self
+                .unexported_env
+                .iter()
+                .any(|prefix| key.starts_with(prefix))
                 && key.contains('-')
                 && key
                     .bytes()
                     .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'))
             {
-                cargo_binaries.push(format!("{key}={value}"));
+                unexported.push(format!("{key}={value}"));
                 false
             } else {
                 true
@@ -108,9 +111,9 @@ impl Launcher {
         // Bash preserves non-shell Unix keys in the inherited environment. They cannot bind a
         // variable in the guard-off acknowledgement shell.
         env.extend(scope::guard_env(&carried));
-        if !cargo_binaries.is_empty() {
+        if !unexported.is_empty() {
             words.push("/usr/bin/env".to_owned());
-            words.extend(cargo_binaries);
+            words.extend(unexported);
         }
         words.extend(self.wrap.iter().cloned());
         words.extend(argv.iter().cloned());

@@ -1,39 +1,15 @@
-//! Reads each tool's report into [`Finding`]s, from its JSON where it has one and from its text
-//! where it has none, and checks the report against the tool's exit code. A report is accepted only
+//! Reads each tool's report into [`Finding`]s through the tool's own reader, and checks the report
+//! against the tool's exit code. A report is accepted only
 //! whole: every line is read, and the exit code says what the findings say, as the tool's exit table
 //! in [`crate::tool::meaning`] has it. Anything else, a failure with no finding, a clean exit with
 //! an error, an unknown code or a line the reader does not know, is unreadable: the unit did not
 //! run.
-
-mod mypy;
-mod mypy_sources;
-mod oxfmt;
-mod oxlint;
-#[cfg(test)]
-mod report_tests;
-mod ruff;
-mod ruff_progress;
-mod rust {
-    pub(super) mod clippy;
-    pub(super) mod rustfmt;
-}
-mod tsc;
-mod ty;
 
 use crate::finding::{Finding, Level, Place};
 use crate::tool::{Exit, meaning};
 use fastgate_workspace::check::{Mode, Tool};
 
 pub use fastgate_exec::process::capture::Output;
-pub(crate) use rust::clippy::Artifact as ClippyArtifact;
-
-pub(crate) fn clippy_report(
-    stdout: &str,
-    place: Place<'_>,
-    selected: &std::collections::BTreeSet<String>,
-) -> Result<rust::clippy::Clippy, String> {
-    rust::clippy::read(stdout, place, selected)
-}
 
 /// A report read whole.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -45,8 +21,8 @@ pub struct Report {
     pub dependencies: Vec<String>,
 }
 
-/// How warnings count, from the project's own arguments: oxlint's `--deny-warnings` and
-/// `--max-warnings=N` make warnings past the limit fail the run.
+/// How warnings count: past `limit`, warnings fail the run. The tool's own arguments or command
+/// set the limit.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Warnings {
     pub limit: Option<usize>,
@@ -54,58 +30,9 @@ pub struct Warnings {
 
 impl Warnings {
     pub fn of(tool: Tool, args: &[String]) -> Self {
-        if tool == Tool::Ty {
-            return Self { limit: Some(0) }; // The command always uses --error-on-warning.
-        }
-        if tool != Tool::Oxlint {
-            return Self::default();
-        }
-        let mut limit = None;
-        let mut deny = false;
-        let mut words = args.iter();
-        while let Some(a) = words.next() {
-            if a == "--deny-warnings" {
-                deny = true;
-            } else if let Some(n) = a.strip_prefix("--max-warnings=") {
-                limit = n.parse().ok();
-            } else if a == "--max-warnings" {
-                limit = words.next().and_then(|n| n.parse().ok());
-            }
-        }
         Self {
-            limit: if deny { Some(0) } else { limit },
+            limit: crate::tools::warning_limit(tool, args),
         }
-    }
-
-    /// Oxlint prints the effective root policy after config inheritance and CLI overrides.
-    pub(crate) fn printed_oxlint(stdout: &str) -> Result<Self, String> {
-        use serde::Deserialize;
-
-        #[derive(Deserialize)]
-        struct Config {
-            #[serde(rename = "rules")]
-            _rules: std::collections::BTreeMap<String, serde::de::IgnoredAny>,
-            #[serde(default)]
-            options: Options,
-        }
-
-        #[derive(Default, Deserialize)]
-        #[serde(default, rename_all = "camelCase")]
-        struct Options {
-            deny_warnings: bool,
-            max_warnings: Option<usize>,
-        }
-
-        let options = serde_json::from_str::<Config>(stdout)
-            .map_err(json_error)?
-            .options;
-        Ok(Self {
-            limit: if options.deny_warnings {
-                Some(0)
-            } else {
-                options.max_warnings
-            },
-        })
     }
 
     /// A run-wide error when `findings` hold more warnings than the limit allows, as the tool
@@ -120,13 +47,11 @@ impl Warnings {
             rule: Some("max-warnings".to_owned()),
             ..Finding::new(
                 Level::Error,
-                if tool == Tool::Ty {
-                    format!("{warned} ty warning(s) fail this check")
-                } else {
+                crate::tools::over_limit(tool, warned).unwrap_or_else(|| {
                     format!(
                         "{warned} warning(s), over the limit of {limit} the unit's arguments set"
                     )
-                },
+                }),
             )
         })
     }
@@ -141,8 +66,8 @@ pub(crate) struct NativeReport {
 
 impl NativeReport {
     pub(crate) fn finish(mut self, warnings: Warnings) -> Result<Report, String> {
-        if self.tool == Tool::Oxfmt && self.report.checked == Some(0) {
-            return Ok(self.report); // The formatter explicitly reported an empty input.
+        if crate::tools::reports_empty_input(self.tool) && self.report.checked == Some(0) {
+            return Ok(self.report); // The tool explicitly reported an empty input.
         }
         self.report
             .findings
@@ -167,36 +92,18 @@ pub(crate) fn read_native(
             "it exited {code}, which it does not use for findings"
         ));
     }
-    if !matches!(tool, Tool::Oxfmt | Tool::Mypy | Tool::Ruff | Tool::Ty) && !out.stderr.is_empty() {
+    if !crate::tools::reports_on_stderr(tool) && !out.stderr.is_empty() {
         return Err(format!(
             "it wrote unexpected output on stderr and exited {code}"
         ));
     }
-    let report = match tool {
-        Tool::Ruff => Ok(Report {
-            findings: ruff::read(&out.stdout, place)?,
-            sources: ruff_progress::read(&out.stderr)?,
-            ..Report::default()
-        }),
-        Tool::Mypy => {
-            let findings = mypy::read(&out.stdout, place)?;
-            let inventory = mypy_sources::read(&out.stderr, findings.len(), code, place)?;
-            Ok(Report {
-                findings,
-                sources: inventory.sources,
-                dependencies: inventory.imports,
-                ..Report::default()
-            })
-        }
-        Tool::Ty => ty::read(out, place),
-        Tool::Oxlint => oxlint::read(&out.stdout, place),
-        Tool::Oxfmt => oxfmt::read(mode, exit, code, out, place),
-        Tool::Tsc => tsc::read(&out.stdout, place),
-        Tool::Clippy => Err("Cargo evidence requires its workspace inventory".into()),
-        Tool::Rustfmt => Ok(Report {
-            findings: rust::rustfmt::read(&out.stdout, place)?,
-            ..Report::default()
-        }),
+    // A reader's outer fault is its whole sentence; the inner one is told with the exit code.
+    let report = match crate::tools::report(tool, mode, exit, code, out, place) {
+        Some(read) => read?,
+        None => match crate::language::of(tool) {
+            Some(language) => language.report(tool, mode, out, place),
+            None => Err(format!("{} is a tool this build cannot run", tool.name())),
+        },
     }
     .map_err(|e| format!("its report could not be read ({e}), exit code {code}"))?;
     Ok(NativeReport {
@@ -208,7 +115,7 @@ pub(crate) fn read_native(
 }
 
 /// A findings exit needs an error, including a warning-budget error derived from the report.
-fn agrees(exit: Exit, code: i32, findings: &[Finding]) -> Result<(), String> {
+pub(crate) fn agrees(exit: Exit, code: i32, findings: &[Finding]) -> Result<(), String> {
     let errors = findings.iter().filter(|f| f.level == Level::Error).count();
     match exit {
         Exit::Clean if errors == 0 => Ok(()),
@@ -221,63 +128,11 @@ fn agrees(exit: Exit, code: i32, findings: &[Finding]) -> Result<(), String> {
     }
 }
 
-fn json_error(error: serde_json::Error) -> String {
+/// Where a JSON report stopped being valid.
+pub fn json_error(error: serde_json::Error) -> String {
     format!(
         "invalid JSON at line {}, column {}",
         error.line(),
         error.column()
     )
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn agrees_for(tool: Tool, code: i32, found: &[Finding]) -> Result<(), String> {
-        agrees(meaning(tool, Mode::Check, code), code, found)
-    }
-
-    #[test]
-    fn the_exit_code_must_agree_with_the_findings() {
-        let error = Finding::new(Level::Error, "e");
-        let warning = Finding::new(Level::Warning, "w");
-        assert!(agrees_for(Tool::Ruff, 0, &[]).is_ok());
-        assert!(agrees_for(Tool::Oxlint, 0, std::slice::from_ref(&warning)).is_ok());
-        assert!(agrees_for(Tool::Ruff, 1, std::slice::from_ref(&error)).is_ok());
-        assert!(agrees_for(Tool::Mypy, 2, std::slice::from_ref(&error)).is_ok());
-        assert!(agrees_for(Tool::Ruff, 0, std::slice::from_ref(&error)).is_err());
-        assert!(agrees_for(Tool::Ruff, 1, std::slice::from_ref(&warning)).is_err());
-        assert!(
-            agrees_for(Tool::Ruff, 2, &[error]).is_err(),
-            "2 is a config error"
-        );
-    }
-
-    #[test]
-    fn a_warning_limit_lets_warnings_fail_a_run() {
-        let w = Warnings::of(Tool::Oxlint, &["--max-warnings=1".to_owned()]);
-        assert_eq!(w.limit, Some(1));
-        let warning = Finding::new(Level::Warning, "w");
-        assert!(
-            w.over(Tool::Oxlint, std::slice::from_ref(&warning))
-                .is_none()
-        );
-        assert!(w.over(Tool::Oxlint, &[warning.clone(), warning]).is_some());
-        let deny = ["--deny-warnings".to_owned()];
-        assert_eq!(Warnings::of(Tool::Oxlint, &deny).limit, Some(0));
-        assert_eq!(Warnings::of(Tool::Ruff, &deny).limit, None);
-    }
-
-    #[test]
-    fn a_signal_is_never_a_result() {
-        let out = Output {
-            code: None,
-            ..Output::default()
-        };
-        let place = Place {
-            root: std::path::Path::new("/p"),
-            cwd: std::path::Path::new("/p"),
-        };
-        assert!(report_tests::read(Tool::Ruff, Mode::Check, &out, place).is_err());
-    }
 }

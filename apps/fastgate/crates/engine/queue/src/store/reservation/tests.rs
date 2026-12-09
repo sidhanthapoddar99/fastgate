@@ -29,7 +29,7 @@ fn a_reservation_only_moves_before_exec_while_admission_is_open() {
     }
 }
 
-use crate::model::{CHILD_ALLOCATION, Kept, Lease, WaitingPolicy};
+use fastgate_schedule::model::{CHILD_ALLOCATION, Kept, Lease, WaitingPolicy};
 use std::path::Path;
 use std::time::Duration;
 
@@ -57,7 +57,7 @@ fn grant(run: &str, seq: u64, mib: u64, parent: Option<&Registration>) -> Lease 
         },
         starve_after_ms: 600_000,
     });
-    lease.ticket.registered_tick = Some(crate::model::boot_ms());
+    lease.ticket.registered_tick = Some(crate::clock::boot_ms());
     lease
 }
 

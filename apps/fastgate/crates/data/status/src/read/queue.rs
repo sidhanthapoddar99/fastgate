@@ -3,7 +3,8 @@
 use super::count;
 use crate::doc::{Budget, Clock, Damaged, Part, QueueView, Running, Share, ShareRow, Waiting};
 use fastgate_queue::view::{Containment, Snapshot};
-use fastgate_queue::{Class, CpuWindow, DiskProbes, Limits, Priority, Queue, Store};
+use fastgate_queue::{CpuWindow, DiskProbes, Queue, Store};
+use fastgate_schedule::{Class, Limits, Priority};
 use std::collections::BTreeMap;
 use std::path::Path;
 
@@ -220,7 +221,7 @@ fn waiting(w: &fastgate_queue::view::Waiting) -> Waiting {
 }
 
 /// The reason's `kind`, as the queue's own JSON names it, so the two never differ.
-fn reason_kind(reason: &fastgate_queue::schedule::Reason) -> Option<String> {
+fn reason_kind(reason: &fastgate_schedule::schedule::Reason) -> Option<String> {
     let value = serde_json::to_value(reason).ok()?;
     value.get("kind")?.as_str().map(str::to_owned)
 }

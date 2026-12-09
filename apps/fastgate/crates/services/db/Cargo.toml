@@ -21,6 +21,7 @@ fastgate-diag.workspace = true
 [target.'cfg(target_os = "linux")'.dependencies]
 fastgate-base.workspace = true
 fastgate-queue.workspace = true
+fastgate-schedule.workspace = true
 globset.workspace = true
 libc.workspace = true
 rustix.workspace = true

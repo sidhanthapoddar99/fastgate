@@ -1,27 +1,14 @@
 //! One case's result in one shape for every runner.
 
 pub mod junit;
-pub(crate) mod output;
+pub mod output;
 
 use serde::Serialize;
 use std::fmt;
 use std::time::Duration;
 
-/// Cargo package names cannot contain a slash, so the prefix identifies built-in Rustdoc IDs.
-pub(crate) const RUSTDOC_PREFIX: &str = "rustdoc/";
-
-/// The shared Rust test-program ID from the package name and Cargo target.
-pub(crate) fn rust_binary_id(krate: &str, name: &str, kind: &str) -> String {
-    match kind {
-        "lib" | "proc-macro" | "rlib" | "dylib" | "cdylib" | "staticlib" => krate.to_owned(),
-        "test" => format!("{krate}::{name}"),
-        "bin" | "example" | "bench" => format!("{krate}::{kind}/{name}"),
-        _ => String::new(),
-    }
-}
-
-/// A case's stable ID within its target, such as `agent-gateway::manager tests::lease_expires`
-/// for Rust: the test program, a space, and the test's name.
+/// A case's stable ID within its target, such as `agent-gateway::manager tests::lease_expires`:
+/// the test program, a space, and the test's name.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, serde::Deserialize)]
 #[serde(transparent)]
 pub struct CaseId(pub String);
@@ -75,7 +62,7 @@ pub struct CaseResult {
     pub peak_bytes: Option<u64>,
     /// A verified suite timing upper bound fits this case's budget.
     #[serde(skip)]
-    pub(crate) within_budget: bool,
+    pub within_budget: bool,
     /// What the case printed, when it failed, as the runner kept it.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub output: String,

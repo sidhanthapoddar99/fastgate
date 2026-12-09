@@ -7,7 +7,8 @@ use crate::frame::{
 };
 use fastgate_base::RunId;
 use fastgate_diag::{Diagnostic, codes::run::CANNOT_START};
-use fastgate_queue::{Cap, Class, Ended, Lease, Priority, Queue, Request, Wait, launch::Interrupt};
+use fastgate_queue::{Ended, Lease, Queue, launch::Interrupt};
+use fastgate_schedule::{Cap, Class, Priority, Request, Wait};
 use fastgate_store::ProjectId;
 use fastgate_workspace::config::{Loaded, session_environment};
 use std::collections::BTreeMap;
@@ -45,7 +46,7 @@ pub(super) fn request(
         target: target.into(),
         class: Class::Suite,
         priority: Priority::Normal,
-        ask: fastgate_queue::Ask::resources(
+        ask: fastgate_schedule::Ask::resources(
             ceiling.threads.unwrap_or(available.threads).max(1),
             ceiling.memory.unwrap_or(guessed).min(available.memory),
         ),

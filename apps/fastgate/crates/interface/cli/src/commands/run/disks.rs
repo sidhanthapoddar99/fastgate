@@ -59,11 +59,21 @@ pub(super) fn job(loaded: &Loaded, job: &TargetJob) -> Result<Vec<PathBuf>, Fail
     Ok(paths)
 }
 
+/// The run's known disk outputs: its language's when it builds with Cargo, else the folders
+/// Cargo's variables, its own folder and its Go build cache name.
 fn add_run(loaded: &Loaded, run: &Run, paths: &mut Vec<PathBuf>) -> Result<(), Failure> {
-    paths.extend(
-        fastgate_run::builds::disk_paths(&loaded.root, run)
-            .map_err(|error| Diagnostic::error(&code::CANNOT_START, error))?,
-    );
+    if let Some(native) = fastgate_lang_rust::builds::disk_paths(&loaded.root, run) {
+        paths.extend(native.map_err(|error| Diagnostic::error(&code::CANNOT_START, error))?);
+        return Ok(());
+    }
+    let cwd = run.cwd.as_deref().unwrap_or(&loaded.root);
+    paths.extend(fastgate_lang_rust::builds::output_env(cwd, |key| {
+        run.env.get(key).map(std::ffi::OsString::from)
+    }));
+    paths.extend(run.cwd.iter().cloned());
+    if matches!(run.kind, fastgate_workspace::config::RunKind::Go(_)) {
+        paths.extend(fastgate_lang_go::cache::Source::disk_path(cwd, &run.env));
+    }
     Ok(())
 }
 
@@ -77,8 +87,9 @@ fn add_steps(loaded: &Loaded, names: &[String], paths: &mut Vec<PathBuf>) {
                 .iter()
                 .map(|output| loaded.root.join(&output.glob)),
         );
-        paths.extend(fastgate_run::builds::output_env(&loaded.root, |key| {
-            step.env.get(key).map(std::ffi::OsString::from)
-        }));
+        paths.extend(fastgate_lang_rust::builds::output_env(
+            &loaded.root,
+            |key| step.env.get(key).map(std::ffi::OsString::from),
+        ));
     }
 }

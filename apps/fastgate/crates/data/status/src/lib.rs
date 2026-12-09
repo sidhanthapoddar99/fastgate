@@ -14,7 +14,6 @@ mod stored;
 pub mod wait;
 
 pub use doc::*;
-pub use fastgate_queue::bytes;
 pub use gather::{Disk, Gatherer, Setup};
 /// How many of the newest runs the history, and the per-project runs and times, count.
 pub use read::history::RUNS as HISTORY_RUNS;
