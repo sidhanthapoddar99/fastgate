@@ -15,7 +15,7 @@ It is a binary, so it has no library API. Its interface is the command line: the
 | `languages` | Registers the Rust and Go crates with the run and lint hooks, the one place the binary names a language |
 | `version` | The product version from `apps/fastgate/VERSION`: embedded in a release build, read at runtime in dev and test builds |
 
-`build.rs` sets the `fastgate_embedded_version` cfg for release builds. The `bundled-sqlite` feature, on by default, builds SQLite into the binary through `fastgate-analytics`.
+`build.rs` sets the `fastgate_embedded_version` cfg for release builds. The `bundled-sqlite` feature, on by default, builds SQLite into the binary through `fastgate-analytics`. The `schema` feature, also on by default, builds the JSON Schemas behind `config schema` and `config explain` through `fastgate-workspace`; a build without it answers both with an error.
 
 ## Depends on
 

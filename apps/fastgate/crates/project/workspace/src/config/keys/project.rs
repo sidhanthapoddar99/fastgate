@@ -4,14 +4,16 @@
 
 use crate::config::de::Sourced;
 use crate::config::keys::beta::BetaSection;
+#[cfg(feature = "schema")]
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
 /// `fastgate.toml`, at the project root. The root is the base of every path in it.
-#[derive(Debug, Clone, PartialEq, Default, Deserialize, Serialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Default, Deserialize, Serialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields, rename_all = "kebab-case")]
-#[schemars(title = "fastgate.toml")]
+#[cfg_attr(feature = "schema", schemars(title = "fastgate.toml"))]
 pub struct ProjectFile {
     /// Directory of the machine settings, relative to the project, absolute, or under the
     /// user's home with `~/`. Setting it in a file gives a warning on every load.
@@ -37,7 +39,7 @@ pub struct ProjectFile {
     pub beta: BetaSection,
     /// Named filesystem trees that can be read by targets outside Git's change list.
     #[serde(default)]
-    #[schemars(extend("propertyNames" = {"pattern": NAME_PATTERN}))]
+    #[cfg_attr(feature = "schema", schemars(extend("propertyNames" = {"pattern": NAME_PATTERN})))]
     pub external: BTreeMap<String, Sourced<ExternalDef>>,
     /// The most of fastgate's machine budget this project's runs may hold at once, across all
     /// its worktrees. Without it, a project may use the whole budget.
@@ -50,21 +52,21 @@ pub struct ProjectFile {
     pub rule: Vec<Sourced<RuleDef>>,
     /// Owners that are not targets, by name. A group reaches other names or selects targets.
     #[serde(default)]
-    #[schemars(extend("propertyNames" = {"pattern": NAME_PATTERN}))]
+    #[cfg_attr(feature = "schema", schemars(extend("propertyNames" = {"pattern": NAME_PATTERN})))]
     pub group: BTreeMap<String, Sourced<GroupDef>>,
     /// The checks fastgate can run, by name.
     #[serde(default)]
-    #[schemars(extend("propertyNames" = {"pattern": NAME_PATTERN}))]
+    #[cfg_attr(feature = "schema", schemars(extend("propertyNames" = {"pattern": NAME_PATTERN})))]
     pub target: BTreeMap<String, Sourced<TargetDef>>,
     /// Test databases, by name: a shared server, a template per migration set, and a fresh copy
     /// for each test case.
     #[serde(default)]
-    #[schemars(extend("propertyNames" = {"pattern": NAME_PATTERN}))]
+    #[cfg_attr(feature = "schema", schemars(extend("propertyNames" = {"pattern": NAME_PATTERN})))]
     pub database: BTreeMap<String, Sourced<crate::config::keys::database::DatabaseDef>>,
     /// Steps several targets share, by name, such as staging a build that their tests read. A
     /// target that `needs` a step runs after it, and a step runs at most once per run.
     #[serde(default)]
-    #[schemars(extend("propertyNames" = {"pattern": NAME_PATTERN}))]
+    #[cfg_attr(feature = "schema", schemars(extend("propertyNames" = {"pattern": NAME_PATTERN})))]
     pub step: BTreeMap<String, Sourced<StepDef>>,
 }
 
@@ -91,7 +93,8 @@ pub const PROJECT_KEYS: &[&str] = &[
 ];
 
 /// `[cache]`: settings for input walks and the inherited run environment.
-#[derive(Debug, Clone, PartialEq, Deserialize, Serialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields, rename_all = "kebab-case")]
 pub struct CacheSection {
     /// Skip Git-ignored entries in declared input globs. Literal inputs still count.
@@ -105,11 +108,14 @@ pub struct CacheSection {
     pub default_excludes: Sourced<bool>,
     /// Extra literal directory names to skip. A tracked path or an explicit input still counts.
     #[serde(default)]
-    #[schemars(extend("items" = {"type": "string", "pattern": r"^[^/\\*?\[\]{}\x00]+$", "not": {"enum": [".", ".."]}}))]
+    #[cfg_attr(feature = "schema", schemars(extend("items" = {"type": "string", "pattern": r"^[^/\\*?\[\]{}\x00]+$", "not": {"enum": [".", ".."]}})))]
     pub exclude: Vec<Sourced<String>>,
     /// Additional exact inherited environment names to remove before launching workloads.
     #[serde(default)]
-    #[schemars(schema_with = "crate::config::session_environment::schema")]
+    #[cfg_attr(
+        feature = "schema",
+        schemars(schema_with = "crate::config::session_environment::schema")
+    )]
     pub strip_session_env: Vec<Sourced<String>>,
 }
 
@@ -129,7 +135,8 @@ fn default_excludes() -> Sourced<bool> {
     Sourced::default_value(true)
 }
 
-#[derive(Debug, Clone, PartialEq, Default, Deserialize, Serialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Default, Deserialize, Serialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields, rename_all = "kebab-case")]
 pub struct ProjectSection {
     /// The project's ID, which names its share of fastgate's home. Without one, the project is
@@ -148,7 +155,8 @@ pub struct ProjectSection {
     pub show_insights: Option<Sourced<bool>>,
 }
 
-#[derive(Debug, Clone, PartialEq, Deserialize, Serialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields, rename_all = "kebab-case")]
 pub struct Defaults {
     /// The tier a target runs in when it sets none.
@@ -157,7 +165,7 @@ pub struct Defaults {
     /// The time budget of one test in the fast tier: whole numbers above zero with units `h`,
     /// `m`, `s` and `ms`, each once, largest first, such as `30s` or `1m30s`.
     #[serde(default = "default_budget")]
-    #[schemars(regex(pattern = fastgate_base::duration::PATTERN), length(min = 1))]
+    #[cfg_attr(feature = "schema", schemars(regex(pattern = fastgate_base::duration::PATTERN), length(min = 1)))]
     pub budget: Sourced<String>,
     /// Stop the selection after the first failing case, then run its neighbours.
     #[serde(rename = "fail_fast", default = "default_fail_fast")]
@@ -176,7 +184,8 @@ impl Default for Defaults {
 
 /// `[log]`: each run's log, the readable progress and results, and its report, the document
 /// `--json` prints. `--log` names the file for one run, and `--headless` always writes one.
-#[derive(Debug, Clone, PartialEq, Deserialize, Serialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields, rename_all = "kebab-case")]
 pub struct LogSection {
     /// Write `run.log` and `report.json` for every run, in every output mode.
@@ -185,7 +194,7 @@ pub struct LogSection {
     /// The folder for per-run logs and reports. It must resolve beneath fastgate's home `logs/`
     /// folder. Defaults to the project's managed log directory.
     #[serde(skip_serializing_if = "Option::is_none")]
-    #[schemars(length(min = 1))]
+    #[cfg_attr(feature = "schema", schemars(length(min = 1)))]
     pub dir: Option<Sourced<String>>,
 }
 
@@ -210,7 +219,8 @@ fn default_fail_fast() -> Sourced<bool> {
     Sourced::default_value(true)
 }
 
-#[derive(Debug, Clone, PartialEq, Default, Deserialize, Serialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Default, Deserialize, Serialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields, rename_all = "kebab-case")]
 pub struct SelectionSection {
     /// Globs of untracked paths that never count as changed, such as installer output.
@@ -218,38 +228,41 @@ pub struct SelectionSection {
     pub ignore_untracked: Vec<Sourced<String>>,
 }
 
-#[derive(Debug, Clone, PartialEq, Default, Deserialize, Serialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Default, Deserialize, Serialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields, rename_all = "kebab-case")]
 pub struct ShareSection {
     /// Threads: a count, such as `8`, or a percentage of fastgate's thread budget, such as `50%`.
     #[serde(skip_serializing_if = "Option::is_none")]
-    #[schemars(regex(pattern = fastgate_base::amount::THREADS_PATTERN))]
+    #[cfg_attr(feature = "schema", schemars(regex(pattern = fastgate_base::amount::THREADS_PATTERN)))]
     pub cpu: Option<Sourced<String>>,
     /// Memory: a size, such as `32GiB`, or a percentage of fastgate's memory budget.
     #[serde(skip_serializing_if = "Option::is_none")]
-    #[schemars(regex(pattern = fastgate_base::amount::MEMORY_PATTERN))]
+    #[cfg_attr(feature = "schema", schemars(regex(pattern = fastgate_base::amount::MEMORY_PATTERN)))]
     pub memory: Option<Sourced<String>>,
 }
 
 /// An explicitly named filesystem tree, with the targets that read its files.
-#[derive(Debug, Clone, PartialEq, Deserialize, Serialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields, rename_all = "kebab-case")]
 pub struct ExternalDef {
     /// Directory relative to the project root, absolute, or prefixed with ~/ for the user's home.
     pub root: Sourced<String>,
     /// Targets that must run when the tree's earlier contents cannot be established.
-    #[schemars(length(min = 1))]
+    #[cfg_attr(feature = "schema", schemars(length(min = 1)))]
     pub targets: Vec<Sourced<String>>,
 }
 
 /// One ownership rule. It needs exactly one of `owner` and `ignore`.
-#[derive(Debug, Clone, PartialEq, Deserialize, Serialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields, rename_all = "kebab-case")]
-#[schemars(extend("oneOf" = [{"required": ["owner"]}, {"required": ["ignore"]}]))]
+#[cfg_attr(feature = "schema", schemars(extend("oneOf" = [{"required": ["owner"]}, {"required": ["ignore"]}])))]
 pub struct RuleDef {
     /// Globs, relative to the project root, that this rule matches. `*` stays inside one folder
     /// and `**` is a whole path component. At least one.
-    #[schemars(length(min = 1))]
+    #[cfg_attr(feature = "schema", schemars(length(min = 1)))]
     pub paths: Vec<Sourced<String>>,
     /// Globs a path must not match for this rule to take it.
     #[serde(default)]
@@ -260,14 +273,15 @@ pub struct RuleDef {
     /// `true`: a matching path is read by no check, such as documentation. A target's `reads`
     /// still select it.
     #[serde(skip_serializing_if = "Option::is_none")]
-    #[schemars(extend("const" = true))]
+    #[cfg_attr(feature = "schema", schemars(extend("const" = true)))]
     pub ignore: Option<Sourced<bool>>,
 }
 
 /// An owner that is not a target. It needs exactly one of `reaches` and `selects`.
-#[derive(Debug, Clone, PartialEq, Deserialize, Serialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields, rename_all = "kebab-case")]
-#[schemars(extend("oneOf" = [{"required": ["reaches"]}, {"required": ["selects"]}]))]
+#[cfg_attr(feature = "schema", schemars(extend("oneOf" = [{"required": ["reaches"]}, {"required": ["selects"]}])))]
 pub struct GroupDef {
     /// Targets or groups this group's changes reach, followed until nothing new is added.
     /// `@default` stands for every default target.

@@ -3,22 +3,25 @@
 
 use crate::check::Tool;
 use crate::config::de::Sourced;
+#[cfg(feature = "schema")]
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::num::NonZeroU32;
 
 /// An explicit input contract for result reuse.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "kebab-case")]
 pub enum CacheInputs {
     Declared,
 }
 
 /// One check fastgate can run.
-#[derive(Debug, Clone, PartialEq, Deserialize, Serialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields, rename_all = "kebab-case")]
-#[schemars(extend(
+#[cfg_attr(feature = "schema", schemars(extend(
     "required" = ["runner"],
     "not" = {"required": ["command", "per-file"]},
     "allOf" = [
@@ -29,7 +32,7 @@ pub enum CacheInputs {
         {"if": {"properties": {"runner": {"const": "parts"}}}, "then": {"required": ["parts"]}},
         {"if": {"properties": {"runner": {"enum": ["ruff", "oxlint", "oxfmt", "mypy", "ty", "tsc", "clippy", "rustfmt"]}}}, "then": {"required": ["version"]}},
     ]
-))]
+)))]
 pub struct TargetDef {
     /// Declare that changed-path selection accounts for the target's complete checkout inputs.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -78,12 +81,12 @@ pub struct TargetDef {
     pub cwd: Option<Sourced<String>>,
     /// For `runner = "parts"`: names of opt-in leaf targets, in execution order.
     #[serde(skip_serializing_if = "Option::is_none")]
-    #[schemars(length(min = 1))]
+    #[cfg_attr(feature = "schema", schemars(length(min = 1)))]
     pub parts: Option<Sourced<Vec<Sourced<String>>>>,
     /// For `runner = "command"`: the program and its arguments, run from the project root.
     /// Supply this or `per-file`.
     #[serde(skip_serializing_if = "Option::is_none")]
-    #[schemars(length(min = 1), extend("prefixItems" = [{"type": "string", "minLength": 1}]))]
+    #[cfg_attr(feature = "schema", schemars(length(min = 1), extend("prefixItems" = [{"type": "string", "minLength": 1}])))]
     pub command: Option<Sourced<Vec<String>>>,
     /// For `runner = "command"`: launch one command per tracked file matched by the globs.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -112,7 +115,7 @@ pub struct TargetDef {
     /// Substring of the test names to run with the built-in Rust runner.
     /// A command-line `--filter` or `--case` overrides this default.
     #[serde(skip_serializing_if = "Option::is_none")]
-    #[schemars(length(min = 1))]
+    #[cfg_attr(feature = "schema", schemars(length(min = 1)))]
     pub filter: Option<Sourced<String>>,
     /// For a Rust runner: whether cases marked `#[ignore]` run.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -138,7 +141,7 @@ pub struct TargetDef {
     pub doc: Option<Sourced<bool>>,
     /// For a Rust target: the Cargo build profile.
     #[serde(skip_serializing_if = "Option::is_none")]
-    #[schemars(length(min = 1))]
+    #[cfg_attr(feature = "schema", schemars(length(min = 1)))]
     pub profile: Option<Sourced<String>>,
     /// For a command target: the exact CPU width to reserve when set.
     /// For a Rust target: the maximum number of test threads.
@@ -148,11 +151,11 @@ pub struct TargetDef {
     /// A command prefix every child of this target runs under, such as a memory guard:
     /// `["scripts/common/memory-scope.sh", "--"]`.
     #[serde(skip_serializing_if = "Option::is_none")]
-    #[schemars(length(min = 1), extend("prefixItems" = [{"type": "string", "minLength": 1}]))]
+    #[cfg_attr(feature = "schema", schemars(length(min = 1), extend("prefixItems" = [{"type": "string", "minLength": 1}])))]
     pub wrap: Option<Sourced<Vec<String>>>,
     /// A command prefix for each built-in Rust test case, such as `["fastgate", "wrap-db"]`.
     #[serde(skip_serializing_if = "Option::is_none")]
-    #[schemars(length(min = 1), extend("prefixItems" = [{"type": "string", "minLength": 1}]))]
+    #[cfg_attr(feature = "schema", schemars(length(min = 1), extend("prefixItems" = [{"type": "string", "minLength": 1}])))]
     pub case_wrap: Option<Sourced<Vec<String>>>,
     /// Variables set for every child of this target.
     #[serde(default)]
@@ -160,13 +163,13 @@ pub struct TargetDef {
     /// The time budget of one test case. Defaults to `defaults.budget` in the fast tier; a
     /// heavy-tier target sets its own. A case over its budget fails.
     #[serde(skip_serializing_if = "Option::is_none")]
-    #[schemars(regex(pattern = fastgate_base::duration::PATTERN), length(min = 1))]
+    #[cfg_attr(feature = "schema", schemars(regex(pattern = fastgate_base::duration::PATTERN), length(min = 1)))]
     pub budget: Option<Sourced<String>>,
     /// The outer time limit of each process the target starts, as a backstop for a runner that
     /// hangs outside any one case. Past it, the target's processes are stopped and the target has
     /// not run. Defaults to `60m`.
     #[serde(skip_serializing_if = "Option::is_none")]
-    #[schemars(regex(pattern = fastgate_base::duration::PATTERN), length(min = 1))]
+    #[cfg_attr(feature = "schema", schemars(regex(pattern = fastgate_base::duration::PATTERN), length(min = 1)))]
     pub timeout: Option<Sourced<String>>,
     /// Steps, by name, that run before this target, once per run.
     #[serde(default)]
@@ -180,7 +183,7 @@ pub struct TargetDef {
     /// Globs of paths this target owns. Each target's `owns` becomes a rule after every
     /// `[[rule]]`; a path that two targets' `owns` match is an error.
     #[serde(skip_serializing_if = "Option::is_none")]
-    #[schemars(length(min = 1))]
+    #[cfg_attr(feature = "schema", schemars(length(min = 1)))]
     pub owns: Option<Sourced<Vec<Sourced<String>>>>,
     /// Targets or groups this target's own changes reach, followed until nothing new is added.
     #[serde(default)]
@@ -197,28 +200,30 @@ pub struct TargetDef {
 }
 
 /// The command template and its tracked file inventory.
-#[derive(Debug, Clone, PartialEq, Deserialize, Serialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields, rename_all = "kebab-case")]
 pub struct PerFileDef {
     /// Project-relative globs. Each matching tracked file is one case.
-    #[schemars(length(min = 1), extend("items" = {"type": "string", "minLength": 1}))]
+    #[cfg_attr(feature = "schema", schemars(length(min = 1), extend("items" = {"type": "string", "minLength": 1})))]
     pub files: Sourced<Vec<String>>,
     /// Program and arguments with a separate `{file}` argument for the selected file.
-    #[schemars(length(min = 2), extend(
+    #[cfg_attr(feature = "schema", schemars(length(min = 2), extend(
         "contains" = {"const": "{file}"},
         "prefixItems" = [{"type": "string", "minLength": 1, "not": {"const": "{file}"}}]
-    ))]
+    )))]
     pub command: Sourced<Vec<String>>,
 }
 
 /// A step several targets share, such as staging a build their tests read. It runs from the
 /// project root, at most once per run, before the first target that needs it.
-#[derive(Debug, Clone, PartialEq, Deserialize, Serialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields, rename_all = "kebab-case")]
-#[schemars(extend("required" = ["command"]))]
+#[cfg_attr(feature = "schema", schemars(extend("required" = ["command"])))]
 pub struct StepDef {
     /// The program and its arguments.
-    #[schemars(length(min = 1), extend("prefixItems" = [{"type": "string", "minLength": 1}]))]
+    #[cfg_attr(feature = "schema", schemars(length(min = 1), extend("prefixItems" = [{"type": "string", "minLength": 1}])))]
     pub command: Sourced<Vec<String>>,
     /// Globs of files the step reads, rooted in the project or a declared external tree.
     #[serde(default)]
@@ -228,11 +233,11 @@ pub struct StepDef {
     pub outputs: Vec<Sourced<String>>,
     /// The step's time limit. Past it, the step is stopped and has failed. Defaults to `60m`.
     #[serde(skip_serializing_if = "Option::is_none")]
-    #[schemars(regex(pattern = fastgate_base::duration::PATTERN), length(min = 1))]
+    #[cfg_attr(feature = "schema", schemars(regex(pattern = fastgate_base::duration::PATTERN), length(min = 1)))]
     pub timeout: Option<Sourced<String>>,
     /// A command prefix the step runs under, as a target's `wrap`.
     #[serde(skip_serializing_if = "Option::is_none")]
-    #[schemars(length(min = 1), extend("prefixItems" = [{"type": "string", "minLength": 1}]))]
+    #[cfg_attr(feature = "schema", schemars(length(min = 1), extend("prefixItems" = [{"type": "string", "minLength": 1}])))]
     pub wrap: Option<Sourced<Vec<String>>>,
     /// Variables set for the step.
     #[serde(default)]
@@ -243,7 +248,8 @@ pub struct StepDef {
 }
 
 /// The gate rung a target belongs to.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize, Serialize, JsonSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize, Serialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "kebab-case")]
 pub enum Rung {
     Lint,
@@ -254,7 +260,8 @@ pub enum Rung {
 }
 
 /// How a target runs. Each runner arrives with the stage that builds it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "kebab-case")]
 pub enum Runner {
     /// Runs `command` and judges it by its exit code, or by the JUnit file it writes.
@@ -292,7 +299,8 @@ impl Runner {
 }
 
 /// Which cases marked `#[ignore]` a Rust target runs.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize, Serialize, JsonSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize, Serialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "kebab-case")]
 pub enum RunIgnored {
     /// Only cases not marked `#[ignore]`.
@@ -305,7 +313,8 @@ pub enum RunIgnored {
 }
 
 /// Which runs include a target.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize, Serialize, JsonSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize, Serialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "kebab-case")]
 pub enum Selection {
     /// In the full run, and selected by changes.
@@ -318,7 +327,8 @@ pub enum Selection {
 }
 
 /// The tier a target runs in.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize, Serialize, JsonSchema)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize, Serialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "kebab-case")]
 pub enum Tier {
     #[default]

@@ -11,12 +11,20 @@ autotests = false
 name = "integration"
 path = "tests/main.rs"
 
+# `schema` builds the JSON Schemas of the config files from the config types, for
+# `fastgate config schema` and `config explain`. It is on by default, so this crate's own tests
+# always check them. Other crates take this one without it, so they build without schemars; the
+# CLI turns it on by default.
+[features]
+default = ["schema"]
+schema = ["dep:schemars"]
+
 [dependencies]
 fastgate-base.workspace = true
 fastgate-diag.workspace = true
 globset.workspace = true
 jsonc-parser.workspace = true
-schemars.workspace = true
+schemars = { workspace = true, optional = true }
 serde.workspace = true
 serde_json.workspace = true
 tempfile.workspace = true

@@ -22,7 +22,7 @@ Reads a project's and the machine's config, finds its targets in its manifests, 
 - `fastgate-diag`, because every config, selection and git fault is a `Diagnostic` with a stable code.
 - `globset`, the one glob engine for rules, includes and path operands.
 - `toml`, `jsonc-parser` and `serde_json`, for the TOML files, the strict JSON extra file and the JSON views.
-- `serde` and `schemars`, to read the typed keys and generate the JSON Schemas from them.
+- `serde` and `schemars`, to read the typed keys and generate the JSON Schemas from them. schemars, and `config::explain` and `config::schema` with it, build only with the `schema` feature. It is on by default for this crate's own tests; the workspace takes this crate without it, and the CLI turns it on.
 - `tempfile`, for the copy of the index that git reads, so the checkout's own index is never written.
 - `libc` and `rustix` (Unix), to open a config file or manifest without waiting on a pipe or following a link.
 

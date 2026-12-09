@@ -557,6 +557,7 @@ fn the_walk_up_stops_at_the_checkout_root() {
     }
 }
 
+#[cfg(feature = "schema")]
 #[test]
 fn every_explain_hint_names_a_key_explain_knows() {
     let text = "[defaults]\ntier = \"warm\"\nbudgte = \"5s\"\n[[rule]]\npaths = \"a\"\nowner = \"t\"\n\

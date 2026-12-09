@@ -34,4 +34,6 @@ pub use load::{
     LoadedGlobal, MachineFolder, PROJECT_FILE, find, load, load_global,
 };
 pub use tree::source::Source;
-pub use view::{explain, schema, show};
+pub use view::show;
+#[cfg(feature = "schema")]
+pub use view::{explain, schema};

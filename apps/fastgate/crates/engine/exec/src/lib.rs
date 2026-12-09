@@ -14,3 +14,6 @@ pub mod scratch;
 
 #[cfg(any(target_os = "macos", windows))]
 pub mod supervisor;
+
+#[cfg(test)]
+mod nix_features;

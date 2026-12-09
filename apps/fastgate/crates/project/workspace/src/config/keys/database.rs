@@ -2,14 +2,16 @@
 //! broker's keys. The broker reads the resolved values, never this file.
 
 use crate::config::de::Sourced;
+#[cfg(feature = "schema")]
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
 /// One test database: the server image, the template's recipe, and what each test case gets.
-#[derive(Debug, Clone, PartialEq, Deserialize, Serialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields, rename_all = "kebab-case")]
-#[schemars(extend("required" = ["image", "schemas", "build-template"]))]
+#[cfg_attr(feature = "schema", schemars(extend("required" = ["image", "schemas", "build-template"])))]
 pub struct DatabaseDef {
     /// The PostgreSQL image the server runs, such as `postgres:19.0-alpine`. Pin the one
     /// production runs. The server is keyed by the image's content ID, so a moved tag starts a new
@@ -25,7 +27,7 @@ pub struct DatabaseDef {
     pub initdb_args: Vec<String>,
     /// The schema names the template holds, such as `test_template`. In each copy every one is
     /// renamed to a fresh `test_<32 hex>`. At least one.
-    #[schemars(length(min = 1))]
+    #[cfg_attr(feature = "schema", schemars(length(min = 1)))]
     pub schemas: Sourced<Vec<String>>,
     /// Globs, relative to the project root, of every file the template is built from, such as the
     /// migrations and the script that applies them. A change to any of them builds a new template.
@@ -34,7 +36,7 @@ pub struct DatabaseDef {
     pub inputs: Sourced<Vec<String>>,
     /// The program and its arguments that migrate one schema of the template, run from the project
     /// root once per schema, with `FASTGATE_DB_URL` naming that schema.
-    #[schemars(length(min = 1))]
+    #[cfg_attr(feature = "schema", schemars(length(min = 1)))]
     pub build_template: Sourced<Vec<String>>,
     /// Variables for `build-template`. Values take `{url}`, `{schema}`, `{base-url}` and
     /// `{database}`.
@@ -43,7 +45,7 @@ pub struct DatabaseDef {
     /// Servers to spread copies over. More than one only where one published port runs out of
     /// source ports, as Docker Desktop's forwarder does under a connection per query.
     #[serde(default = "one")]
-    #[schemars(range(min = 1, max = 16))]
+    #[cfg_attr(feature = "schema", schemars(range(min = 1, max = 16)))]
     pub shards: Sourced<u16>,
     /// Variables each test gets. Values take `{url}`, `{url:N}`, `{urls}` (every schema's URL,
     /// separated by spaces), `{schema}`, `{schema:N}`, `{base-url}` and `{database}`.
@@ -66,14 +68,15 @@ fn one() -> Sourced<u16> {
 }
 
 /// A command run around a copy.
-#[derive(Debug, Clone, PartialEq, Deserialize, Serialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields, rename_all = "kebab-case")]
 pub struct HookDef {
     /// The program and its arguments, run from the project root with the test's variables,
     /// `FASTGATE_DB_URL` (the first schema's URL), `FASTGATE_DB_URLS` (every schema's, separated by
     /// spaces), `FASTGATE_DB_BASE_URL`, `FASTGATE_DB_NAME`, `FASTGATE_DB_SCHEMAS`,
     /// `FASTGATE_DB_CASE` (the case's name) and `FASTGATE_DB_WRAPPER_PID`.
-    #[schemars(length(min = 1))]
+    #[cfg_attr(feature = "schema", schemars(length(min = 1)))]
     pub command: Sourced<Vec<String>>,
     /// Globs over case names, such as `canvas_http_ws::*`. Empty or absent: every case.
     #[serde(default)]
@@ -81,7 +84,8 @@ pub struct HookDef {
 }
 
 /// `[db]` in the global config: how large each test server may grow on this machine.
-#[derive(Debug, Clone, PartialEq, Deserialize, Serialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields, rename_all = "kebab-case")]
 pub struct DbSection {
     /// The memory cap of each server container, in Docker's form, such as `3g`.
@@ -92,11 +96,11 @@ pub struct DbSection {
     pub tmpfs: String,
     /// The connection limit of each server, from 10 to 10,000.
     #[serde(default = "max_connections")]
-    #[schemars(range(min = 10, max = 10000))]
+    #[cfg_attr(feature = "schema", schemars(range(min = 10, max = 10000)))]
     pub max_connections: u32,
     /// Minutes a server may sit unused before `fastgate db gc` stops it. At least 1.
     #[serde(default = "idle_stop_minutes")]
-    #[schemars(range(min = 1))]
+    #[cfg_attr(feature = "schema", schemars(range(min = 1)))]
     pub idle_stop_minutes: u32,
 }
 

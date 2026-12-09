@@ -2,9 +2,11 @@
 
 use crate::config::tree::source::Source;
 use fastgate_diag::Diagnostic;
+#[cfg(feature = "schema")]
 use schemars::{JsonSchema, Schema, SchemaGenerator};
 use serde::de::{self, MapAccess, Visitor};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
+#[cfg(feature = "schema")]
 use std::borrow::Cow;
 use std::cell::RefCell;
 use std::fmt;
@@ -119,6 +121,7 @@ impl<T: Serialize> Serialize for Sourced<T> {
     }
 }
 
+#[cfg(feature = "schema")]
 impl<T: JsonSchema> JsonSchema for Sourced<T> {
     fn inline_schema() -> bool {
         T::inline_schema()

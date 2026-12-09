@@ -19,6 +19,7 @@ const BUILTIN: &[&str] = &[
     "__MISE_ZSH_ACTIVATE_PATH",
 ];
 
+#[cfg(feature = "schema")]
 const NAME: &str = r"^[A-Za-z_][A-Za-z0-9_]*$";
 const RESERVED: &[&str] = &["HOME", "PATH"];
 const RESERVED_PREFIXES: &[&str] = &[fastgate_base::env::PREFIX, "FG_", "GIT_", "LD_", "XDG_"];
@@ -44,6 +45,7 @@ pub(in crate::config) fn can_strip(name: &str) -> bool {
             .any(|prefix| name.starts_with(prefix))
 }
 
+#[cfg(feature = "schema")]
 pub(in crate::config) fn schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
     let reserved = [
         format!("^({})$", RESERVED.join("|")),

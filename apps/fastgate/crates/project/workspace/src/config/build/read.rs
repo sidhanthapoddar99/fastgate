@@ -135,6 +135,7 @@ command = ["true"]
         );
     }
 
+    #[cfg(feature = "schema")]
     #[test]
     fn the_key_list_matches_the_struct() {
         let schema = schemars::schema_for!(ProjectFile);

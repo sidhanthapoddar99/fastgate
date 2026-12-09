@@ -2,16 +2,16 @@
 //! means, and the JSON Schemas.
 
 mod cache;
+#[cfg(feature = "schema")]
+mod schemas;
 
 use super::load_args::{CONFIG_VARS, load_args, load_options};
 use crate::frame::spec::{Ctx, Doc, Example, Failure, Group, Outcome, Spec};
 use clap::{Arg, ArgAction, ArgMatches, Command};
 use fastgate_diag::{Diagnostic, codes};
-use fastgate_workspace::config::explain::{Explanation, explain};
 use fastgate_workspace::config::show::{Row, effective, set_values};
 use fastgate_workspace::config::{LayerKind, LoadOptions, load};
 use serde::Serialize;
-use serde_json::Value;
 
 const SHOW: Doc = Doc {
     path: "config show",
@@ -184,27 +184,22 @@ fn schema_command() -> Command {
 fn run(_ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
     match m.subcommand() {
         Some(("show", sub)) => show(sub),
-        Some(("explain", sub)) => explain_key(sub),
-        Some(("schema", sub)) => Ok(schema(sub)),
+        #[cfg(feature = "schema")]
+        Some(("explain", sub)) => schemas::explain_key(sub),
+        #[cfg(feature = "schema")]
+        Some(("schema", sub)) => Ok(schemas::schema(sub)),
+        #[cfg(not(feature = "schema"))]
+        Some((name @ ("explain" | "schema"), _)) => Err(Diagnostic::error(
+            &codes::cli::MISSING_COMMAND,
+            format!("`fastgate config {name}` is not in this build: it was built without the `schema` feature"),
+        )
+        .into()),
         _ => Err(Diagnostic::error(
             &codes::cli::MISSING_COMMAND,
             "`fastgate config` needs a subcommand: show, explain or schema",
         )
         .into()),
     }
-}
-
-fn schema(m: &ArgMatches) -> Outcome {
-    let schema = if m.get_flag("global") {
-        fastgate_workspace::config::schema::global()
-    } else if m.get_flag("fragment") {
-        fastgate_workspace::config::schema::fragment()
-    } else {
-        fastgate_workspace::config::schema::project()
-    };
-    Outcome::new()
-        .text(format!("{}\n", pretty(&schema)))
-        .field("schema", &schema)
 }
 
 fn show(m: &ArgMatches) -> Result<Outcome, Failure> {
@@ -271,50 +266,6 @@ struct FileRow<'a> {
     file: &'a std::path::Path,
 }
 
-fn explain_key(m: &ArgMatches) -> Result<Outcome, Failure> {
-    let key = m.get_one::<String>("key").map_or("", String::as_str);
-    let e = explain(key)?;
-    let mut text = explanation_text(&e);
-    let (options, mut diagnostics) = load_options(m)?;
-    let source = match load(&options) {
-        Ok(loaded) => {
-            diagnostics.extend(loaded.warnings.iter().cloned());
-            if matches!(
-                e.key.as_str(),
-                "cache"
-                    | "cache.exclude"
-                    | "cache.default-excludes"
-                    | "cache.git-ignore"
-                    | "cache.include-ignored"
-            ) {
-                cache::write_exclusions(&mut text, &loaded.project.cache);
-            }
-            effective(&loaded)
-                .into_iter()
-                .find(|row| row.key == key)
-                .map(|row| row.source)
-        }
-        Err(faults) if matches!(&options.find, fastgate_workspace::config::Find::File(_)) => {
-            return Err(Failure(faults));
-        }
-        // The schema remains available when there is no valid project to describe.
-        Err(_) => None,
-    };
-    if let Some(source) = &source {
-        text.push_str(&format!("source: {source}\n"));
-    }
-    let mut out = Outcome::new().text(text).diagnostics(diagnostics);
-    if let Some(source) = source {
-        out = out.field("source", &source);
-    }
-    if let Ok(Value::Object(map)) = serde_json::to_value(&e) {
-        for (k, v) in map {
-            out = out.field(&k, v);
-        }
-    }
-    Ok(out)
-}
-
 fn row_text(row: &Row) -> String {
     let mut out = format!("{} = {}  ", row.key, row.value);
     match &row.from_key {
@@ -338,37 +289,6 @@ fn layer_name(kind: &LayerKind) -> &'static str {
         LayerKind::Env => "env",
         LayerKind::Flags => "flags",
     }
-}
-
-fn explanation_text(e: &Explanation) -> String {
-    let mut out = format!("{}  ({})\n", e.key, e.files.join(", "));
-    if !e.description.is_empty() {
-        out.push_str(&format!("  {}\n", e.description.replace('\n', "\n  ")));
-    }
-    out.push_str(&format!("  type: {}\n", e.kind));
-    for a in &e.allowed {
-        match &a.description {
-            Some(d) => out.push_str(&format!("    {}  {d}\n", a.value)),
-            None => out.push_str(&format!("    {}\n", a.value)),
-        }
-    }
-    if let Some(p) = &e.pattern {
-        out.push_str(&format!("  pattern: {p}\n"));
-    }
-    if let Some(d) = &e.default {
-        out.push_str(&format!("  default: {d}\n"));
-    }
-    if !e.keys.is_empty() {
-        out.push_str(&format!("  keys: {}\n", e.keys.join(", ")));
-    }
-    if let (Some(env), Some(flag)) = (e.env, e.flag) {
-        out.push_str(&format!("  set by: {env}, {flag}\n"));
-    }
-    out
-}
-
-fn pretty(v: &Value) -> String {
-    serde_json::to_string_pretty(v).unwrap_or_default()
 }
 
 #[cfg(test)]

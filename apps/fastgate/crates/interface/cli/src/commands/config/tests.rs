@@ -26,6 +26,7 @@ fn config_show_effective_includes_defaults() {
     }
 }
 
+#[cfg(feature = "schema")]
 #[test]
 fn config_schema_prints_the_committed_schemas() {
     for (flag, file) in [
@@ -45,11 +46,11 @@ fn config_schema_prints_the_committed_schemas() {
         let args = schema_command()
             .try_get_matches_from(["schema"].into_iter().chain(flag))
             .expect("schema arguments");
-        let printed = emit::result(false, "config schema", Ok(schema(&args)));
+        let printed = emit::result(false, "config schema", Ok(schemas::schema(&args)));
         assert_eq!(printed.exit, 0, "{:?}", flag);
         assert_eq!(
-            serde_json::from_str::<Value>(&printed.stdout).expect("printed schema"),
-            serde_json::from_str::<Value>(file).expect("committed schema"),
+            serde_json::from_str::<serde_json::Value>(&printed.stdout).expect("printed schema"),
+            serde_json::from_str::<serde_json::Value>(file).expect("committed schema"),
             "{flag:?}",
         );
     }

@@ -16,8 +16,11 @@ name = "fastgate"
 path = "src/main.rs"
 
 [features]
-default = ["bundled-sqlite"]
+default = ["bundled-sqlite", "schema"]
 bundled-sqlite = ["fastgate-analytics/bundled-sqlite"]
+# `fastgate config schema` and `config explain`, which read the JSON Schemas the config types
+# generate. A build without it answers both with an error.
+schema = ["fastgate-workspace/schema"]
 
 [dependencies]
 fastgate-analytics.workspace = true

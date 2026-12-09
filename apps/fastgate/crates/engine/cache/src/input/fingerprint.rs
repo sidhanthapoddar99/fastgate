@@ -379,6 +379,9 @@ fn listing(hash: &mut Sha256, path: &Path) -> io::Result<()> {
 }
 
 #[cfg(test)]
+mod build_profile;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
