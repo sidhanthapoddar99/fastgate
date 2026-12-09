@@ -5,6 +5,7 @@
 use super::seen::Seen;
 use super::{Line, Live, Mode, State, agent, log};
 use crate::runview::model::{Model, Planned, Snapshot};
+#[cfg(target_os = "linux")]
 use fastgate_status::wait::QueueWait;
 use serde_json::{Value, json};
 use std::time::{Duration, Instant};
@@ -41,7 +42,7 @@ pub(super) struct Progress {
 }
 
 impl Progress {
-    #[cfg(test)]
+    #[cfg(all(test, target_os = "linux"))]
     pub(super) fn model(&self) -> Option<&Model> {
         self.model.as_ref()
     }
@@ -158,6 +159,7 @@ impl Live {
         }
     }
 
+    #[cfg(target_os = "linux")]
     /// Whether a queue wait is worth a read of the queue: a mode or the log shows it.
     pub fn reads_queue(&self) -> bool {
         let state = self.lock();
@@ -165,6 +167,7 @@ impl Live {
             && (matches!(self.mode, Mode::Agent | Mode::Live) || state.progress.log_open)
     }
 
+    #[cfg(target_os = "linux")]
     /// Where the run waits now.
     pub fn queue(&self, wait: QueueWait) {
         let now = Instant::now();

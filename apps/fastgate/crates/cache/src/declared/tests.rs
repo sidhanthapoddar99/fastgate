@@ -67,7 +67,9 @@ command = ["/bin/sh", "test.sh"]
     }
 
     fn collect_at(&self, root: &Path) -> Vec<InputStamp> {
-        collect(&self.request(root, &["/bin/sh".into()]), &[], deadline()).unwrap()
+        collect_verdict(&self.request(root, &["/bin/sh".into()]), &[], deadline())
+            .unwrap()
+            .into_stamps()
     }
 
     fn request<'a>(&'a self, root: &'a Path, tools: &'a [String]) -> Request<'a> {
@@ -124,9 +126,11 @@ fn request_for_project<'a>(
     }
 }
 
+/// The declared walk that `collect_verdict` runs before it refuses unproven dependency stores,
+/// so these tests can see the stores and links the walk records.
 fn snapshot_project(project: &fastgate_workspace::config::Loaded) -> Result<RunInputs, Unkeyable> {
     let request = request_for_project(project, &project.root, &[]);
-    collect_run(&request, &[], deadline(), &[])
+    collect_inputs(&request, &[], deadline())
 }
 
 fn deadline() -> Instant {
@@ -157,13 +161,13 @@ fn review_regression_a_declared_subproject_rechecks_its_lockfile() {
 }
 
 #[test]
-fn review_regression_a_declared_opt_in_target_rechecks_an_unowned_script() {
-    Fixture::new("", "opt-in", None).edited_input_misses("test.sh", "exit 1\n");
+fn review_regression_a_declared_opt_in_target_rechecks_its_owned_script() {
+    Fixture::new("", "opt-in", Some("test.sh")).edited_input_misses("test.sh", "exit 1\n");
 }
 
 #[test]
-fn review_regression_a_declared_affected_target_rechecks_an_unowned_script() {
-    Fixture::new("", "affected", Some("owned-by-t.txt")).edited_input_misses("test.sh", "exit 1\n");
+fn review_regression_a_declared_affected_target_rechecks_its_owned_script() {
+    Fixture::new("", "affected", Some("test.sh")).edited_input_misses("test.sh", "exit 1\n");
 }
 
 #[cfg(unix)]

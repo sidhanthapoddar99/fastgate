@@ -16,6 +16,7 @@ pub struct Waits {
     started: Instant,
     live: Option<super::events::Live>,
     tickets: Mutex<BTreeMap<String, TicketWait>>,
+    #[cfg(target_os = "linux")]
     /// Reads the queue for the run's own view while it waits, at most once a second.
     place: Mutex<Place>,
 }
@@ -28,6 +29,7 @@ impl std::fmt::Debug for Waits {
     }
 }
 
+#[cfg(target_os = "linux")]
 #[derive(Default)]
 struct Place {
     reader: fastgate_status::wait::WaitReader,
@@ -36,6 +38,7 @@ struct Place {
     timings: Option<Option<fastgate_store::Reader>>,
 }
 
+#[cfg(target_os = "linux")]
 const PLACE_INTERVAL: Duration = Duration::from_secs(1);
 
 #[derive(Debug, Serialize)]
@@ -63,10 +66,12 @@ impl Waits {
             started: Instant::now(),
             live,
             tickets: Mutex::new(BTreeMap::new()),
+            #[cfg(target_os = "linux")]
             place: Mutex::default(),
         }
     }
 
+    #[cfg(target_os = "linux")]
     /// As [`Waits::observe`], and a run's own view also learns its place in `queue`.
     pub fn observe_in(
         &self,

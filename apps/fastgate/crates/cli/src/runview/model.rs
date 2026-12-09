@@ -98,6 +98,7 @@ impl Model {
         self.serial = true;
     }
 
+    #[cfg(any(test, target_os = "linux"))]
     /// Where the run waits now, or `None` once it holds its lease.
     pub fn waiting(&mut self, wait: Option<QueueWait>, now: Instant) {
         self.queue = wait.map(|wait| (wait, now));
@@ -190,6 +191,7 @@ impl Model {
         Some(queue + self.left(now)?)
     }
 
+    #[cfg(any(test, target_os = "linux"))]
     pub fn wait(&self) -> Option<&QueueWait> {
         self.queue.as_ref().map(|(wait, _)| wait)
     }

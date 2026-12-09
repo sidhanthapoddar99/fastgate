@@ -11,6 +11,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use std::{path::PathBuf, time::Duration};
 
+#[cfg(target_os = "linux")]
 mod insights;
 mod timing;
 
@@ -69,6 +70,7 @@ pub(super) struct Report {
     #[serde(skip)]
     show_insights: bool,
     #[serde(skip)]
+    #[cfg(target_os = "linux")]
     measured_insight_work: bool,
 }
 
@@ -228,6 +230,7 @@ impl Report {
             #[cfg(not(target_os = "linux"))]
             pending_timings: None,
             show_insights: false,
+            #[cfg(target_os = "linux")]
             measured_insight_work: false,
         }
     }

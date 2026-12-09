@@ -100,6 +100,7 @@ No web frontend. The terminal view's palettes live in `apps/fastgate/crates/tui/
 - `doc-pointer scripts/common/_container-logs.sh` keeps the copied helper's link to the template documentation, so the helper stays identical to the template.
 - `scripts/config/check.sh` batches source size and doc pointer checks through `scripts/config/_source-checks.sh`. Run the helper's fixtures with `bun --no-env-file test scripts/gate/tests/check-source.test.ts` when changing those checks.
 - `scripts/config/check.sh` reports an informational line count for tracked and unignored Rust under `apps/`, `tools/` and `vendor/`, including tests and vendored Rust. There is no Rust line cap. Neon's bloat-auditor reviews milestones for redundancy and over-engineering.
+- `template-core scripts/gate/typecheck.sh`: after the host `cargo check`, the rust branch runs `cargo check --workspace --all-targets --no-default-features --target <t>` with `-D warnings` for each target in the app's `rust-toolchain.toml` `targets`, because the binaries ship for macOS and Windows and only a cross check proves code that only Linux uses stays behind its `cfg`. A repo with no `targets` runs only the host check. Default features are off because bundled SQLite needs a C cross compiler. A target the toolchain lacks exits 3.
 - `skills/fastgate/` is the agent skill for fastgate, beside the program so a changed flag and its skill text ship together.
 - `apps/fastgate/.cargo/config.toml` sets `FG_TEST_RUNTIME` to `apps/fastgate/target/fixture-runtime` for every Cargo process in the workspace, so every test build, a focused or hand-run one included, takes scratch from a fixture folder and never the account's. It is committed, not in `.env`, because it must hold for every Cargo process. The same file sets the Wild linker, and `apps/fastgate/rust-toolchain.toml` beside it pins Rust, so the app owns its whole toolchain. A value already in the environment wins. Only test builds read it: the process crate's own tests, or the `test-scratch` feature, which every crate that uses `fastgate-exec` turns on for its tests with a dev-dependency, as a test checks.
 
@@ -107,7 +108,7 @@ No web frontend. The terminal view's palettes live in `apps/fastgate/crates/tui/
 
 | Area | Pick |
 |---|---|
-| Language | Rust 1.100.1 with clippy and rustfmt, pinned in `apps/fastgate/rust-toolchain.toml` and `.mise.toml`. Wild 0.11.0 links x86_64 Linux dev and test builds faster. The stripped release profile uses the toolchain driver. `ctl setup` installs the linker pin. |
+| Language | Rust 1.100.1 with clippy and rustfmt, pinned in `apps/fastgate/rust-toolchain.toml` and `.mise.toml`. The toolchain file also lists the `aarch64-apple-darwin` and `x86_64-pc-windows-msvc` targets, which the typecheck rung checks. Wild 0.11.0 links x86_64 Linux dev and test builds faster. The stripped release profile uses the toolchain driver. `ctl setup` installs the linker pin. |
 | Argument parser | clap 4.6.10 |
 | Config readers | toml 1.2.3 (with spans), jsonc-parser 0.34.0 in strict mode, serde 1.0.229, serde_json 1.0.154 |
 | Globs | globset 0.4.22, one engine for rules and includes |

@@ -7,7 +7,9 @@ use crate::child_tests;
 #[cfg(unix)]
 use crate::git::common::{CHILD, in_child};
 use crate::git::common::{commit, git, repo, write};
-use fastgate_workspace::git::{Repo, Target, Worktree};
+#[cfg(unix)]
+use fastgate_workspace::git::Repo;
+use fastgate_workspace::git::{Target, Worktree};
 #[cfg(unix)]
 use std::ffi::OsStr;
 use std::fs;

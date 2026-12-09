@@ -133,6 +133,7 @@ pub(super) fn open_for(home: &Home) -> Result<(Queue, Vec<Diagnostic>), Failure>
     Ok((queue, global.warnings))
 }
 
+#[cfg(target_os = "linux")]
 /// Private fixtures can give their small workload a cold estimate of its own.
 pub(super) fn fixture_memory(queue: &Queue, setting: &str, default: u64) -> u64 {
     if !matches!(queue.probe, fastgate_queue::Probe::Fixed(_)) {

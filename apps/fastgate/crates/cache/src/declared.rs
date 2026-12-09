@@ -8,10 +8,7 @@ mod verdict_tools;
 pub use excludes::{default_excludes, ignored_hints};
 
 use crate::input::{InputKind, InputStamp, recheck_input};
-use crate::{
-    Unkeyable,
-    inventory::{self, PathMapping},
-};
+use crate::{Unkeyable, inventory};
 use fastgate_exec::{
     executable::{candidates, is_executable},
     forbidden, probe,
@@ -57,13 +54,6 @@ pub fn covered_units<'a>(compiled: &'a Compiled, targets: &BTreeSet<&'a str>) ->
         }
         units.extend(covered);
     }
-}
-
-#[derive(Clone)]
-pub struct ToolSearch {
-    pub cwd: PathBuf,
-    pub search: OsString,
-    pub programs: Vec<String>,
 }
 
 /// The directory revisions are local to this execution. Cache receipts use only the stamps.
@@ -121,38 +111,13 @@ impl RunInputs {
     }
 }
 
-pub fn collect(
-    request: &Request<'_>,
-    prior: &[InputStamp],
-    until: Instant,
-) -> Result<Vec<InputStamp>, Unkeyable> {
-    collect_inputs(request, prior, until, None, PathMapping::Conservative)
-        .map(RunInputs::into_stamps)
-}
-
-/// Test declarations can name specific files even when Git ignores them.
-pub fn collect_run(
-    request: &Request<'_>,
-    prior: &[InputStamp],
-    until: Instant,
-    prepare_tools: &[ToolSearch],
-) -> Result<RunInputs, Unkeyable> {
-    collect_inputs(
-        request,
-        prior,
-        until,
-        Some(prepare_tools),
-        PathMapping::Conservative,
-    )
-}
-
 /// Portable verdicts bind the bytes of their actual command and their consulted configs.
 pub fn collect_verdict(
     request: &Request<'_>,
     prior: &[InputStamp],
     until: Instant,
 ) -> Result<RunInputs, Unkeyable> {
-    let mut inputs = collect_inputs(request, prior, until, Some(&[]), PathMapping::Declared)?;
+    let mut inputs = collect_inputs(request, prior, until)?;
     if !inputs.stores.is_empty() {
         return Err(refusal(
             "an ignored dependency store has no installed-content proof",
@@ -175,39 +140,20 @@ fn collect_inputs(
     request: &Request<'_>,
     prior: &[InputStamp],
     until: Instant,
-    prepare_tools: Option<&[ToolSearch]>,
-    mapping: PathMapping,
 ) -> Result<RunInputs, Unkeyable> {
     let root = request
         .root
         .canonicalize()
         .map_err(|_| refusal("the declared project root could not be resolved"))?;
     let (repo, inventory) = inventory::project_inventory(&root)?;
-    let (mut paths, stores) = match prepare_tools {
-        Some(_) => explicit::paths(request, &root, until, &repo, &inventory, mapping)?,
-        None => (
-            inventory::map_paths(
-                request.compiled,
-                &request.targets,
-                std::iter::empty(),
-                inventory.clone(),
-                mapping,
-            )?,
-            excludes::PrunedInputs::default(),
-        ),
-    };
+    let (mut paths, stores) = explicit::paths(request, &root, until, &repo, &inventory)?;
     paths.extend(
         inventory
             .into_iter()
             .filter(|path| settings(Path::new(path)))
             .map(PathBuf::from),
     );
-    let mut executables = tools(request)?;
-    for tools in prepare_tools.into_iter().flatten() {
-        for name in &tools.programs {
-            require_executable(&mut executables, &tools.cwd, &tools.search, name)?;
-        }
-    }
+    let executables = tools(request)?;
     let inputs = paths
         .into_iter()
         .map(|path| (request.root.join(path), InputKind::Content))
@@ -308,17 +254,6 @@ fn tools(request: &Request<'_>) -> Result<BTreeSet<(PathBuf, InputKind)>, Unkeya
         executable(&mut inputs, path)?;
     }
     Ok(inputs)
-}
-
-fn require_executable(
-    inputs: &mut BTreeSet<(PathBuf, InputKind)>,
-    cwd: &Path,
-    search: &OsStr,
-    name: &str,
-) -> Result<(), Unkeyable> {
-    let path = resolve(cwd, search, name, inputs)
-        .ok_or_else(|| refusal("a needed prepare command executable was not found"))?;
-    executable(inputs, path)
 }
 
 fn resolve(

@@ -6,6 +6,7 @@ use fastgate_store::{Home, ProjectId};
 use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+#[cfg(target_os = "linux")]
 pub fn omission_warnings(doc: &serde_json::Value, limit: &str) -> Vec<fastgate_diag::Diagnostic> {
     doc["targets"]
         .as_array()
@@ -136,6 +137,7 @@ impl Pending {
         }
     }
 
+    #[cfg(target_os = "linux")]
     pub fn matches(&self, doc: &serde_json::Value) -> bool {
         doc["run_id"] == self.id
             && doc["targets"].as_array().is_some_and(|targets| {
@@ -150,6 +152,7 @@ impl Pending {
             })
     }
 
+    #[cfg(target_os = "linux")]
     pub fn matches_subset(&self, doc: &serde_json::Value) -> bool {
         doc["run_id"] == self.id
             && doc["targets"].as_array().is_some_and(|reported| {

@@ -33,13 +33,16 @@ fastgate-queue.workspace = true
 fastgate-run.workspace = true
 fastgate-status.workspace = true
 fastgate-tui.workspace = true
-rustix.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
 strsim.workspace = true
 tempfile.workspace = true
 toml.workspace = true
+
+# Terminal process groups, memfd reports and openat2 exist only on Unix; Windows builds never call them.
+[target.'cfg(unix)'.dependencies]
+rustix.workspace = true
 
 [dev-dependencies]
 fastgate-db = { workspace = true, features = ["test-fixtures"] }

@@ -1,8 +1,11 @@
 //! Corroborating evidence only. The original worker failure stays authoritative.
 
-use fastgate_diag::{Diagnostic, Location, codes::queue::CAP_HIT_WITH_FAILURE};
+use fastgate_diag::codes::queue::CAP_HIT_WITH_FAILURE;
+#[cfg(target_os = "linux")]
+use fastgate_diag::{Diagnostic, Location};
 use serde_json::Value;
 
+#[cfg(target_os = "linux")]
 pub fn note(doc: &Value, exit: u8, cap: Option<u64>) -> Option<Diagnostic> {
     let cap = cap.filter(|_| exit == 1 && reports_enomem(doc))?;
     let cap = fastgate_queue::bytes(cap);
@@ -27,6 +30,7 @@ pub fn note(doc: &Value, exit: u8, cap: Option<u64>) -> Option<Diagnostic> {
     Some(warning)
 }
 
+#[cfg(target_os = "linux")]
 /// A shared job with several targets or parts supplies job-wide evidence only.
 fn leaf(doc: &Value) -> Option<(&str, Option<&str>, &Value)> {
     let [target] = doc["targets"].as_array()?.as_slice() else {
@@ -55,6 +59,7 @@ pub(super) fn action_note<'a>(doc: &'a Value, target: &str, log: &str) -> Option
         .as_str()
 }
 
+#[cfg(target_os = "linux")]
 fn reports_enomem(doc: &Value) -> bool {
     let case = rows(doc, "failures").filter(|row| row["status"] == "failed");
     let diagnostic = rows(doc, "diagnostics").filter(|row| row["severity"] == "error");
@@ -64,6 +69,7 @@ fn reports_enomem(doc: &Value) -> bool {
         .any(allocation_failed)
 }
 
+#[cfg(target_os = "linux")]
 pub(crate) fn allocation_failed(text: &str) -> bool {
     text.contains("(os error 12)")
         || text.contains("[Errno 12]")

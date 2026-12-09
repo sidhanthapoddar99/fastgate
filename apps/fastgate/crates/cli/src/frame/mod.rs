@@ -269,6 +269,7 @@ fn dispatch(
         json,
         live: stream.map(|stream| &stream.live),
         run_config: run_config.as_ref(),
+        #[cfg(target_os = "linux")]
         insight_receipts: None,
         event_address: address,
         run_worker,

@@ -187,6 +187,11 @@ pub struct Printed {
     pub stdout: String,
     pub stderr: String,
     pub exit: u8,
+    /// The signal to die by after printing. Only Linux reads it; every platform fills it in.
+    #[cfg_attr(
+        not(target_os = "linux"),
+        expect(dead_code, reason = "only the Linux frame dies by a signal")
+    )]
     pub signal: Option<i32>,
 }
 

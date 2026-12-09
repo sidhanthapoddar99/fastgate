@@ -2,6 +2,8 @@ use super::*;
 use crate::input::{InputKind, declared_input};
 use std::fs;
 
+mod reset;
+
 struct Fixture {
     root: tempfile::TempDir,
     _home: tempfile::TempDir,

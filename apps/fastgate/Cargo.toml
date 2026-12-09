@@ -35,7 +35,7 @@ cognitive_complexity = "deny"
 # changes the dependency for every crate built with it, so `cargo test -p <crate>` and
 # `cargo build` would each rebuild it and everything above it. Dev-dependency features count too.
 [workspace.dependencies]
-firehazard = "=0.0.0-2022-09-10"
+abistr = { version = "=0.2.0-rc3", features = ["widestring"] }
 clap = "4.6.10"
 ctrlc = "=3.5.4"
 dirs-sys = "=0.5.0"
@@ -51,6 +51,7 @@ fastgate-queue = { path = "crates/queue" }
 fastgate-run = { path = "crates/run" }
 fastgate-status = { path = "crates/status" }
 fastgate-tui = { path = "crates/tui" }
+firehazard = "=0.0.0-2022-09-10"
 getrandom = { version = "0.4.3", features = ["std"] }
 globset = "0.4.22"
 jsonc-parser = "0.34.0"

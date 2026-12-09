@@ -10,10 +10,7 @@ use super::{
     },
     refusal,
 };
-use crate::{
-    Unkeyable,
-    inventory::{PathMapping, map_paths},
-};
+use crate::{Unkeyable, inventory::map_paths};
 use fastgate_exec::{forbidden, probe};
 use fastgate_workspace::git::Repo;
 use fastgate_workspace::select::{Compiled, Pattern, RuleAction, reach::reach};
@@ -32,7 +29,6 @@ pub(super) fn paths<'a>(
     until: Instant,
     repo: &'a Repo,
     git: &'a [String],
-    mapping: PathMapping,
 ) -> Result<(BTreeSet<PathBuf>, PrunedInputs), Unkeyable> {
     let units = covered_units(request.compiled, &request.targets);
     let entries = units
@@ -52,13 +48,7 @@ pub(super) fn paths<'a>(
         owned.extend(unit_owned);
         stores.merge(unit_stores)?;
     }
-    let mut found = map_paths(
-        request.compiled,
-        &units,
-        owned.into_iter(),
-        git.to_vec(),
-        mapping,
-    )?;
+    let mut found = map_paths(request.compiled, &units, owned.into_iter(), git.to_vec())?;
     found.extend(reads);
     Ok((found, stores))
 }

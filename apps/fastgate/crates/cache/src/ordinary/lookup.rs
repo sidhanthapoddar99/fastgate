@@ -32,6 +32,12 @@ impl<T> BoundLookup<T> {
             _ => Err("a sampled verdict disagreed, so the target's cache is disabled".into()),
         }
     }
+
+    /// The decision alone, so a test can tell a disabled target from a miss.
+    #[cfg(test)]
+    pub(super) fn decision(self) -> Lookup<T> {
+        self.decision
+    }
 }
 
 impl Results {

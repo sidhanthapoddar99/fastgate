@@ -33,9 +33,9 @@ sha2.workspace = true
 libproc.workspace = true
 
 [target.'cfg(windows)'.dependencies]
-abistr = { version = "=0.2.0-rc3", features = ["widestring"] }
+abistr.workspace = true
 firehazard.workspace = true
-getrandom = "=0.4.3"
+getrandom.workspace = true
 winsafe.workspace = true
 
 [dev-dependencies]
