@@ -17,7 +17,9 @@ Small helpers that two or more fastgate crates need, with no domain types beyond
 | `proc` (Linux) | `Stat` (`parse`, `parse_bytes`, `field`, `number`, `state`, `parent`, `group`, `session`, `threads`, `start_time`), `stat_path`, `vanished`, `BOOT_ID`, `is_boot_id`, `is_loose_boot_id`, `boot_id`: `/proc/<pid>/stat` fields past a command name that may hold spaces and parentheses, and the kernel boot ID with its strict and its looser shape check |
 | `RunId` | one run's ID: a safe file name, `new` validates it (`FG8008`), `generate` makes a unique one; serialized as a string |
 | `hex` | `encode`, `push`: lowercase hex, two digits per byte |
-| `format` | `bytes`: a byte count in the largest binary unit that keeps it at or above 1, with one decimal |
+| `format` | `bytes` and `duration`, the one byte formatter and the one duration formatter every view uses: a byte count in the largest binary unit that keeps it at or above 1, with one decimal (`512 B`, `384.0 MiB`, `1.5 GiB`); a duration as `850ms`, `4.2s`, `38s`, `1m02s` or `2h05m` |
+| `glob` | `path`: the one path glob dialect. `/` is a literal separator, and `\` separates folders on Windows and escapes elsewhere; each caller words its own error |
+| `secret` | `is_secret_name`: whether a variable, flag, label or header name marks its value as a secret (one of the secret words, or a `_KEY` ending, with case ignored and `-` read as `_`) |
 | `time` | `now_ms`, `millis`: milliseconds since the Unix epoch, and a duration in whole milliseconds, saturating |
 | `env` | the `FASTGATE_*` variable names and the lease's names: `LEASE_ENV`, `THREADS_ENV`, `TOOL_WIDTH_ENV_NAMES`, `LEASE_ENV_NAMES` and the rest, with `ALL` and `PREFIX` |
 | `forbidden` | `forbidden(path)`: whether a path names a credential file (`.env`, `.env.*` but `.env.template`, `.cswap`) |
@@ -28,6 +30,7 @@ Small helpers that two or more fastgate crates need, with no domain types beyond
 ## Depends on
 
 - `fastgate-diag`, because an atomic write fails with a `Diagnostic` (`FG5005`) and a bad run ID is one too.
+- `globset`, the glob engine behind `glob::path`.
 - `serde`, because `Amount` and `RunId` keep their serialize and deserialize forms, and file identities serialize into receipts.
 - `tempfile`, for the temporary file an atomic write renames into place.
 - `libc` (Unix), for the no-follow and non-blocking open flags.

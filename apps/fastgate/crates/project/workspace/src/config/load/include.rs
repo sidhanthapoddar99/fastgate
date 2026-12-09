@@ -12,7 +12,7 @@ mod walk;
 use super::path;
 use crate::config::de::Sourced;
 use fastgate_diag::{Diagnostic, Severity, codes};
-use globset::{GlobBuilder, GlobMatcher};
+use globset::GlobMatcher;
 pub use observed::IncludeGlobs;
 pub(super) use observed::resolve;
 use std::collections::{BTreeMap, BTreeSet};
@@ -303,9 +303,7 @@ fn matcher(
     bad: &impl Fn(String) -> Box<Diagnostic>,
 ) -> fastgate_diag::Result<GlobMatcher> {
     let pattern = parts.join("/");
-    GlobBuilder::new(&pattern)
-        .literal_separator(true)
-        .build()
+    fastgate_base::glob::path(&pattern)
         .map(|glob| glob.compile_matcher())
         .map_err(|e| bad(format!("`{pattern}` is not a valid glob: {}", e.kind())))
 }

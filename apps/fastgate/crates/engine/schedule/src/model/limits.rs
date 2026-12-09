@@ -176,15 +176,15 @@ mod tests {
     use super::*;
 
     #[test]
-    fn waiting_policy_accepts_old_edit_lane_without_writing_it() {
+    fn waiting_policy_ignores_a_field_it_does_not_know_without_writing_it() {
         let current = serde_json::json!({
             "kept": { "threads": 2, "memory": 128, "floor": 64 },
             "starve_after_ms": 12_000
         });
-        let mut earlier = current.clone();
-        earlier["edit_lane"] = serde_json::json!(25);
+        let mut later = current.clone();
+        later["added_by_a_later_version"] = serde_json::json!(25);
 
-        let policy: WaitingPolicy = serde_json::from_value(earlier).expect("old v4 policy");
+        let policy: WaitingPolicy = serde_json::from_value(later).expect("a later policy");
         assert_eq!(policy.kept.threads, 2);
         assert_eq!(policy.starve_after_ms, 12_000);
         assert_eq!(serde_json::to_value(policy).unwrap(), current);

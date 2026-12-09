@@ -78,7 +78,7 @@ pub(super) fn verify(
     project: &ProjectId,
     picked: &Picked,
 ) -> Result<Lease, Failure> {
-    let (queue, mut warnings) = queue::open_for(home)?;
+    let (mut queue, mut warnings) = queue::open_for(home)?;
     let request = portable::request(
         &queue,
         loaded,
@@ -87,7 +87,7 @@ pub(super) fn verify(
         Cap::default(),
         &mut warnings,
     )?;
-    portable::verify(&queue, &request, loaded, Some(&picked.rust_scopes))
+    portable::verify(&mut queue, &request, loaded, Some(&picked.rust_scopes))
 }
 
 pub(super) fn launch(

@@ -24,10 +24,8 @@ pub const KNOWN_NEEDS: &[&str] = &[
     CHILD_ALLOCATION,
     APPLICATION_GRANT,
     EXPLICIT_SHARE,
-    COMPILER_CPU,
 ];
 
-pub const COMPILER_CPU: &str = "compiler-cpu-loan";
 pub const CHILD_ALLOCATION: &str = "child-allocation";
 pub const APPLICATION_GRANT: &str = "application-grant";
 pub const EXPLICIT_SHARE: &str = "explicit-lease-share";
@@ -303,9 +301,6 @@ pub struct Ticket {
     /// When the waiter registered on the boot clock. Its file's heartbeat uses the same clock.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub registered_tick: Option<u64>,
-    /// A job's absolute deadline in boot milliseconds, in the queue.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub deadline_tick: Option<u64>,
     /// The budget this waiter is allowed to accept, even when a different caller is planning.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub policy: Option<super::WaitingPolicy>,

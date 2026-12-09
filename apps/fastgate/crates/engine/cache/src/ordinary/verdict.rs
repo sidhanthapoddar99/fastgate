@@ -6,7 +6,7 @@ use super::{
 };
 use crate::Unkeyable;
 use crate::input::{InputKind, InputStamp};
-use crate::maintenance::{LockMode, record_disable_locked, reset_generation, with_ordinary};
+use crate::maintenance::{LockMode, record_disable_locked, with_ordinary};
 use fastgate_base::hex;
 use fastgate_store::{Home, ProjectId};
 use serde::{Deserialize, Serialize};
@@ -105,18 +105,14 @@ impl Results {
         hex::encode(self.keys.for_result(&hash.finalize().into()))
     }
 
-    pub fn disable_verdict(&self, attempt: &Attempt, reason: &str) -> Result<bool, Unkeyable> {
+    pub fn disable_verdict(&self, attempt: &Attempt, reason: &str) -> Result<(), Unkeyable> {
         attempt.check_store(self)?;
         with_ordinary(&attempt.marker, LockMode::Exclusive, |marker| {
-            if reset_generation(marker)? != attempt.reset {
-                return Ok(false);
-            }
             record_disable_locked(marker, Some(&attempt.target), reason)?;
             purge(
                 marker.parent().ok_or(io::ErrorKind::InvalidInput)?,
                 &attempt.target,
-            )?;
-            Ok(true)
+            )
         })
         .and_then(|result| result)
         .map_err(super::unavailable)
@@ -125,7 +121,7 @@ impl Results {
     pub fn confirm_verdict(&self, attempt: &Attempt) -> bool {
         attempt.check_store(self).is_ok()
             && with_ordinary(&attempt.marker, LockMode::TryShared, |marker| {
-                lookup::enabled_generation(marker).is_ok_and(|reset| reset == attempt.reset)
+                !lookup::disabled(marker)
             })
             .unwrap_or(false)
     }

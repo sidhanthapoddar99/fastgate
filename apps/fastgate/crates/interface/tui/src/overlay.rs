@@ -133,7 +133,7 @@ fn target_table(f: &mut Frame, area: Rect, run: &RunResult, view: &RunView, app:
             Row::new(vec![
                 Cell::from(Span::styled(x.status.clone(), t.s(color))),
                 Cell::from(x.target.clone()),
-                Cell::from(fmt::duration(x.wall_ms)),
+                Cell::from(format::duration(x.wall_ms)),
                 widgets::cell(fmt::known(x.peak_bytes, format::bytes), t),
                 Cell::from(Span::styled(early, t.s_dim())),
             ])
@@ -164,7 +164,7 @@ fn failed_cases(run: &RunResult, shown: usize, app: &App) -> Vec<Line<'static>> 
         let attempt = format!(
             " (attempt {}, {})",
             c.attempt,
-            fmt::known(c.duration_ms, fmt::duration)
+            fmt::known(c.duration_ms, format::duration)
         );
         Line::from(vec![
             Span::styled(format!("{CROSS} "), t.s(t.bad())),

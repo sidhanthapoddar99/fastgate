@@ -1,15 +1,10 @@
 //! Ordinary pass records use file locking on platforms without directory locking.
 
-use super::{Disable, Enable, LockMode, Policy, Pruned, QueueIdle, Status};
+use super::{LockMode, Policy, Pruned, QueueIdle, Status};
 use fastgate_base::fs::file;
 use fastgate_base::fs::{atomic, regular};
 use fastgate_store::{Home, ProjectId};
-use std::{
-    collections::BTreeMap,
-    io,
-    path::Path,
-    time::{Instant, SystemTime},
-};
+use std::{collections::BTreeMap, io, path::Path, time::SystemTime};
 
 /// No pruning worker can retire this run on this platform.
 pub struct RunActivity;
@@ -28,19 +23,6 @@ pub fn results_bytes(_: &Home, _: &ProjectId) -> io::Result<u64> {
     Err(unavailable())
 }
 
-pub fn enable(_: &Home, _: &ProjectId, _: &str) -> io::Result<Enable> {
-    Err(unavailable())
-}
-
-pub fn enable_with(
-    _: &Home,
-    _: &ProjectId,
-    _: &str,
-    _: impl FnOnce(Option<&Disable>) -> io::Result<()>,
-) -> io::Result<Enable> {
-    Err(unavailable())
-}
-
 pub fn prune(
     _: &Home,
     _: Option<&ProjectId>,
@@ -52,23 +34,6 @@ pub fn prune(
     Err(unavailable())
 }
 
-pub fn prune_automatically(
-    _: &Home,
-    _: &ProjectId,
-    _: QueueIdle,
-    _: impl FnOnce() -> io::Result<Policy> + Send + 'static,
-    _: impl FnOnce(Instant, SystemTime) -> io::Result<()>,
-    _: impl FnOnce(u64, Instant, SystemTime) -> io::Result<()>,
-) -> io::Result<()> {
-    Ok(())
-}
-
-pub fn record_disable(path: &Path, name: Option<&str>, reason: &str) -> io::Result<()> {
-    with_ordinary(path, LockMode::Exclusive, |path| {
-        record_disable_locked(path, name, reason)
-    })?
-}
-
 pub(crate) fn record_disable_locked(
     path: &Path,
     name: Option<&str>,
@@ -77,15 +42,6 @@ pub(crate) fn record_disable_locked(
     let bytes = serde_json::to_vec(&serde_json::json!({ "name": name, "reason": reason }))?;
     let _ = atomic::create_new(path, &bytes).map_err(io::Error::other)?;
     Ok(())
-}
-
-pub fn reset_generation(path: &Path) -> io::Result<Option<Vec<u8>>> {
-    let name = path
-        .file_name()
-        .and_then(|name| name.to_str())
-        .ok_or(io::ErrorKind::InvalidInput)?;
-    regular::read(&path.with_file_name(format!("reset-{name}")), 16 << 10)
-        .map_err(|error| io::Error::other(format!("{error:?}")))
 }
 
 pub(crate) fn write_ordinary(path: &Path, bytes: &[u8]) -> io::Result<()> {

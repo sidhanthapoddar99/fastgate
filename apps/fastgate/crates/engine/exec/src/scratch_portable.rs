@@ -63,7 +63,7 @@ impl Scratch {
     }
 
     /// Portable scratch from an interrupted run has no process-tree retirement proof.
-    pub fn sweep_only(_home: &Path, _warnings: &mut Vec<Diagnostic>) {}
+    pub fn sweep_only(_warnings: &mut Vec<Diagnostic>) {}
 
     /// Keep exclusive shared-output ownership on interruption until an operator can verify it.
     pub fn lock_shared_outputs(&self) -> fastgate_diag::Result<SharedOutputLock> {

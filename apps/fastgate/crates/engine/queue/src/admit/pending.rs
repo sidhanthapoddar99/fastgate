@@ -277,7 +277,6 @@ impl Queue {
         disk: &crate::disk::ProbeSet,
     ) -> Result<Planned> {
         let t = &pending.ticket;
-        self.store.require_run_id(&t.run)?;
         self.verify_child_ticket(t)?;
         // An enclosing limit can change after a ticket is published.
         if let Some(why) = above_bound(t)? {

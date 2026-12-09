@@ -13,7 +13,6 @@ pub(crate) use reclaim::idle_for_admission;
 
 use crate::Lease;
 use crate::bounded_io::{self, MonotonicDeadline};
-use crate::clock::boot_ms;
 use crate::store::{Admission, Liveness, Store};
 use fastgate_base::time::now_ms;
 use fastgate_schedule::model::Registration;
@@ -23,7 +22,7 @@ use std::fs;
 use std::io;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 // Older binaries may evict without checking Cargo's locks. Give them a different catalogue,
 // and never import their ownership records or credit their evictions to this cache.
@@ -117,10 +116,6 @@ enum State {
 impl Lease {
     /// Open an isolated cache while this lease still owns all the producer cgroups.
     pub fn ram_builds(&self, budget: u64, deadline: MonotonicDeadline) -> Result<Cache, String> {
-        let deadline = self.record().ticket.deadline_tick.map_or(deadline, |tick| {
-            let left = Duration::from_millis(tick.saturating_sub(boot_ms()));
-            deadline.min(MonotonicDeadline::after(left).expect("valid job deadline"))
-        });
         let deadline = deadline.min(cache_cutoff());
         bounded_io::within_cutoff(Some(deadline), || self.claim_ram_builds(budget, deadline))
     }

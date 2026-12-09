@@ -22,9 +22,9 @@ impl BootId {
     }
 
     fn classify<'a>(&self, record: &'a str) -> io::Result<Record<'a>> {
-        let Some(stamped) = record.strip_prefix(PREFIX) else {
-            return Ok(Record::Legacy);
-        };
+        let stamped = record
+            .strip_prefix(PREFIX)
+            .ok_or_else(|| io::Error::other("the record has no boot ID"))?;
         let (id, payload) = stamped
             .split_once('\n')
             .filter(|(id, _)| proc::is_boot_id(id))
@@ -40,7 +40,6 @@ impl BootId {
 enum Record<'a> {
     Current(&'a str),
     PreviousBoot,
-    Legacy,
 }
 
 pub(super) enum Recovered {
@@ -75,7 +74,6 @@ fn recover_entry(path: &Path, entry: &DirEntry, boot: &io::Result<BootId>) -> io
         .map_err(|why| io::Error::other(why.to_string()))?;
     match boot.classify(&text)? {
         Record::PreviousBoot => Ok(()),
-        Record::Legacy => Err(io::Error::other("the record has no boot ID")),
         Record::Current(payload) => {
             if is_scope {
                 let run = path

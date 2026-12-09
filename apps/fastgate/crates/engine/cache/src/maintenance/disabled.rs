@@ -1,15 +1,13 @@
-//! A mismatch survives until an operator clears its exact marker.
+//! A mismatch leaves a marker that keeps its target's results out of reuse.
 
-use super::LockMode;
-use super::{Disable, Enable, ORDINARY, digest, fs, fs::Folder, with_ordinary};
+use super::{ORDINARY, digest, fs, fs::Folder};
+use crate::maintenance::Disable;
 use fastgate_base::fs::{atomic, regular};
 use fastgate_store::CacheShare;
-use rustix::fs::AtFlags;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use std::ffi::CString;
 use std::io;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 const LIMIT: usize = 16 << 10;
 
@@ -21,12 +19,6 @@ struct Reason<'a> {
 
 fn target_hash(target: &str) -> String {
     fastgate_base::hex::encode(Sha256::digest(target.as_bytes()))
-}
-
-pub fn record_disable(path: &Path, name: Option<&str>, reason: &str) -> io::Result<()> {
-    with_ordinary(path, LockMode::Exclusive, |path| {
-        record_disable_locked(path, name, reason)
-    })?
 }
 
 /// The caller owns the cache directory's exclusive lock.
@@ -47,19 +39,6 @@ pub(crate) fn record_disable_locked(
             .map_err(io::Error::other)?
             .1,
     )
-}
-
-fn reset_path(path: &Path) -> io::Result<PathBuf> {
-    let name = path
-        .file_name()
-        .and_then(|name| name.to_str())
-        .ok_or(io::ErrorKind::InvalidInput)?;
-    Ok(path.with_file_name(format!("reset-{name}")))
-}
-
-/// A tool starts a new comparison scope after enable, so existing credit stays in the old scope.
-pub fn reset_generation(path: &Path) -> io::Result<Option<Vec<u8>>> {
-    regular::read(&reset_path(path)?, LIMIT).map_err(read_error)
 }
 
 pub(super) fn list(cache: Option<&Folder>) -> io::Result<Vec<Disable>> {
@@ -138,75 +117,6 @@ fn target_description(
         |name| format!("target:{name}"),
     );
     ("target", name, selector, "sampled verdict disagreed")
-}
-
-pub(super) fn enable(
-    cache: Option<&Folder>,
-    request: &str,
-    prepare: impl FnOnce(Option<&Disable>) -> io::Result<()>,
-) -> io::Result<Enable> {
-    let Some(cache) = cache else {
-        prepare(None)?;
-        return Ok(Enable::Absent);
-    };
-    let ordinary = ordinary(cache)?;
-    // Lock both namespaces when a bare name may resolve to either one.
-    let _cache_lock = cache.exclusive()?;
-    let _ordinary_lock = ordinary.as_ref().map(Folder::exclusive).transpose()?;
-    let (target, tool) = candidates(request);
-    let target = match (ordinary.as_ref(), target) {
-        (Some(dir), Some(name)) => read(dir, &name, true)?.map(|entry| (dir, name, entry)),
-        _ => None,
-    };
-    let tool = match tool {
-        Some(name) => read(cache, &name, false)?.map(|entry| (cache, name, entry)),
-        None => None,
-    };
-    match (target, tool) {
-        (Some(_), Some(_)) => Ok(Enable::Ambiguous),
-        (Some((dir, name, disabled)), None) | (None, Some((dir, name, disabled))) => {
-            prepare(Some(&disabled))?;
-            let path = dir.path().join(&name);
-            let random = tempfile::Builder::new().tempfile_in(dir.path())?;
-            require_durable(
-                atomic::write(
-                    &reset_path(&path)?,
-                    random
-                        .path()
-                        .file_name()
-                        .ok_or(io::ErrorKind::InvalidInput)?
-                        .as_encoded_bytes(),
-                )
-                .map_err(io::Error::other)?,
-            )?;
-            let name = CString::new(name).map_err(io::Error::other)?;
-            if !fs::unlink(dir, &name, AtFlags::empty())? {
-                return Ok(Enable::Absent);
-            }
-            rustix::fs::fsync(dir)?;
-            Ok(Enable::Cleared { disabled })
-        }
-        (None, None) => {
-            prepare(None)?;
-            Ok(Enable::Absent)
-        }
-    }
-}
-
-fn candidates(request: &str) -> (Option<String>, Option<String>) {
-    let target = |name: &str| Some(format!("disabled-{}", target_hash(name)));
-    let tool = |name: &str| {
-        let name = name.strip_prefix("warm-").unwrap_or(name);
-        (!name.is_empty() && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-'))
-            .then(|| format!("warm-{name}-disabled"))
-    };
-    match request.split_once(':') {
-        Some(("marker", hash)) if digest(hash) => (Some(format!("disabled-{hash}")), None),
-        Some(("target", name)) => (target(name), None),
-        Some(("tool", name)) => (None, tool(name)),
-        Some(_) => (None, None),
-        None => (target(request), tool(request)),
-    }
 }
 
 fn read_error(error: regular::Refused) -> io::Error {

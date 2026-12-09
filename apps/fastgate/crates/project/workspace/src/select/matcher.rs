@@ -6,7 +6,7 @@
 
 use crate::select::model::{Pattern, Rule};
 use fastgate_diag::{Diagnostic, codes};
-use globset::{Glob, GlobBuilder, GlobSet, GlobSetBuilder};
+use globset::{Glob, GlobSet, GlobSetBuilder};
 
 /// Compiles one glob, or explains why it cannot match a project path.
 fn compile(pattern: &Pattern) -> fastgate_diag::Result<Glob> {
@@ -45,10 +45,7 @@ pub fn project_glob(glob: &str) -> Result<Glob, String> {
             "`{glob}` has `**` inside a name; `**` must be a whole path component, as in `a/**/b`"
         ));
     }
-    GlobBuilder::new(glob)
-        .literal_separator(true)
-        .backslash_escape(true)
-        .build()
+    fastgate_base::glob::path(glob)
         .map_err(|e| format!("`{glob}` is not a valid glob: {}", e.kind()))
 }
 
@@ -285,6 +282,22 @@ mod tests {
             s.first_match("src/a.md").map(|p| p.glob.as_str()),
             Some("src/**")
         );
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn a_backslash_escapes_a_wildcard_outside_windows() {
+        let s = set(&[r"docs/\*.md"]);
+        assert!(s.is_match("docs/*.md"));
+        assert!(!s.is_match("docs/a.md"));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_backslash_separates_folders_on_windows() {
+        let s = set(&[r"docs\*.md"]);
+        assert!(s.is_match("docs/a.md"));
+        assert!(!s.is_match("docs/a/b.md"));
     }
 
     #[test]

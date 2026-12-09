@@ -70,7 +70,7 @@ pub(super) fn detail(app: &App) -> Vec<Line<'static>> {
 fn waiting_detail(w: &Waiting, t: &Theme) -> Vec<Line<'static>> {
     let eta = w
         .estimate_ms
-        .map(|e| format!("; about {} more", fmt::duration(e)))
+        .map(|e| format!("; about {} more", format::duration(e)))
         .unwrap_or_default();
     let class = if w.class == "speculative" {
         " · speculative"
@@ -78,7 +78,7 @@ fn waiting_detail(w: &Waiting, t: &Theme) -> Vec<Line<'static>> {
         ""
     };
     let expected = w.expected_ms.map_or_else(String::new, |ms| {
-        format!(" · expected {}", fmt::duration(ms))
+        format!(" · expected {}", format::duration(ms))
     });
     let mut lines = vec![
         Line::styled(format!("waits: {}{eta}{expected}", w.why), t.s(t.warn())),
@@ -172,7 +172,7 @@ fn running_row(r: &Running, app: &App) -> Row<'static> {
         Cell::from(r.target.clone()),
         Cell::from(format!("{} thr · {}", r.threads, format::bytes(r.memory))),
         cell(using, t),
-        Cell::from(fmt::duration(r.running_ms)),
+        Cell::from(format::duration(r.running_ms)),
         Cell::from(""),
     ])
 }
@@ -206,7 +206,7 @@ fn waiting_row(w: &Waiting, app: &App) -> Row<'static> {
         Cell::from(w.target.clone()),
         Cell::from(format!("{threads} thr · {}", format::bytes(w.memory))),
         Cell::from(""),
-        Cell::from(fmt::duration(w.waited_ms)),
+        Cell::from(format::duration(w.waited_ms)),
         Cell::from(Span::styled(
             w.kind.clone().unwrap_or_else(|| "its turn".into()),
             t.s(t.warn()),

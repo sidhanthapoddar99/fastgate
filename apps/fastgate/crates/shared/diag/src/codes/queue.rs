@@ -291,17 +291,6 @@ cap, rerun with a larger grant using `fastgate queue exec --memory`.",
     next: Some("fastgate queue exec --help"),
 };
 
-pub const COMPILER_LOAN_BOOKKEEPING: Code = Code {
-    id: "FG8028",
-    exit: ExitClass::CouldNotRun,
-    title: "a compiler CPU loan could not be confirmed",
-    explain: "A nested TypeScript check can borrow spare CPU through the queue. When the optional \
-loan cannot be authorized, the check uses its base grant. When a return cannot be confirmed, the \
-queue can keep the extra lanes charged until the owning lease ends. This warning preserves the \
-check's own result.",
-    next: Some("fastgate queue"),
-};
-
 pub const NESTED_PROJECT_MISMATCH: Code = Code {
     id: "FG8029",
     exit: ExitClass::Usage,
@@ -318,14 +307,6 @@ pub const ADMISSION_EXPIRED: Code = Code {
     title: "the queue admission deadline expired",
     explain: "Fastgate reached its admission deadline before granting the request. No command \
 was launched. The cause includes the last known reason for waiting when one was recorded.",
-    next: Some("fastgate queue"),
-};
-
-pub const MEMORY_THROTTLED: Code = Code {
-    id: "FG8033",
-    exit: ExitClass::CouldNotRun,
-    title: "the completed job hit its memory cap",
-    explain: "The retired job proved completion with its own report despite hard-limit events. The cap is retained as a lower bound for funding. The observed peak cannot size the next run.",
     next: Some("fastgate queue"),
 };
 
@@ -357,8 +338,6 @@ pub const ALL: &[&Code] = &[
     &WEIGHT_REFUSED,
     &SHARE_CLAMPED,
     &CAP_HIT_WITH_FAILURE,
-    &COMPILER_LOAN_BOOKKEEPING,
     &NESTED_PROJECT_MISMATCH,
     &ADMISSION_EXPIRED,
-    &MEMORY_THROTTLED,
 ];

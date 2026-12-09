@@ -35,7 +35,6 @@ pub(crate) fn from_request(
         seq: 0,
         ledger_root: None,
         registered_tick: None,
-        deadline_tick: None,
         expected_ms: request.expected_ms,
         memory_estimate: request.memory_estimate,
         policy: Some(WaitingPolicy {

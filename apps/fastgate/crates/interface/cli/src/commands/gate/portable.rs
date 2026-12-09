@@ -50,12 +50,12 @@ pub(super) fn run(
     let home = Home::open(&fastgate_store::locate()?)?;
     let _logs = runview::managed_logs(&inputs.loaded, &home, None)?;
     let project = runview::project_id_with(&inputs.loaded, || Ok(inputs.repo.common_dir()?))?;
-    let (queue, mut warnings) = queue::open_for(&home)?;
+    let (mut queue, mut warnings) = queue::open_for(&home)?;
     let cap = limits::read(args);
     let binding = limits::bind(&inputs.binding(selection.tests.as_ref().ok())?, mode, cap);
     let request = portable::request(&queue, &inputs.loaded, &project, TARGET, cap, &mut warnings)?;
     if let Some(worker) = &ctx.run_worker {
-        let lease = portable::verify(&queue, &request, &inputs.loaded, None)?;
+        let lease = portable::verify(&mut queue, &request, &inputs.loaded, None)?;
         if !matches!(worker, WorkerPlan::Gate { binding: expected } if *expected == binding) {
             return Err(fault("the gate plan changed while waiting for its lease"));
         }

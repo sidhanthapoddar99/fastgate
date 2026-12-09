@@ -1,4 +1,5 @@
-//! Numbers written for people.
+//! Numbers written for people. Every view that shows a byte count or a duration uses these, so
+//! the same value reads the same everywhere.
 
 /// A byte count for people: the largest binary unit that keeps it at or above 1, with one decimal.
 pub fn bytes(n: u64) -> String {
@@ -16,12 +17,49 @@ pub fn bytes(n: u64) -> String {
     }
 }
 
+/// A duration in milliseconds for people: `850ms` below a second, `4.2s` below ten seconds, `38s`
+/// below a minute, `1m02s` below an hour, else `2h05m`. Seconds and minutes are cut, never rounded
+/// up, so a duration never reads longer than it was.
+pub fn duration(ms: u64) -> String {
+    let s = ms / 1000;
+    match ms {
+        0..1_000 => format!("{ms}ms"),
+        1_000..10_000 => format!("{:.1}s", ms as f64 / 1000.0),
+        10_000..60_000 => format!("{s}s"),
+        60_000..3_600_000 => format!("{}m{:02}s", s / 60, s % 60),
+        _ => format!("{}h{:02}m", s / 3600, (s % 3600) / 60),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     #[test]
     fn bytes_read_in_binary_units() {
         assert_eq!(super::bytes(512), "512 B");
+        assert_eq!(super::bytes(4 << 20), "4.0 MiB");
+        assert_eq!(super::bytes(384 << 20), "384.0 MiB");
         assert_eq!(super::bytes(3 << 29), "1.5 GiB");
         assert_eq!(super::bytes(16 << 30), "16.0 GiB");
+    }
+
+    #[test]
+    fn durations_read_in_the_one_shape_every_view_uses() {
+        for (ms, text) in [
+            (0, "0ms"),
+            (400, "400ms"),
+            (999, "999ms"),
+            (1_000, "1.0s"),
+            (3_000, "3.0s"),
+            (4_200, "4.2s"),
+            (10_000, "10s"),
+            (38_900, "38s"),
+            (60_000, "1m00s"),
+            (62_000, "1m02s"),
+            (3_599_999, "59m59s"),
+            (3_600_000, "1h00m"),
+            (7_500_000, "2h05m"),
+        ] {
+            assert_eq!(super::duration(ms), text, "{ms} ms");
+        }
     }
 }

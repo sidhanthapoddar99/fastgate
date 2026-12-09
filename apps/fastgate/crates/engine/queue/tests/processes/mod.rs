@@ -232,7 +232,13 @@ fn a_live_lease_that_cannot_be_read_holds_every_waiter_and_is_listed() {
     std::fs::write(&path, "{not json").expect("write");
     // Its launch record says its command never started, so once no one holds the lock it is
     // known to be dead.
-    let record = serde_json::to_vec(&fastgate_queue::store::LaunchRecord::admitted());
+    let mut record = fastgate_queue::store::LaunchRecord::admitted();
+    record.boot_id = Some(
+        fastgate_queue::store::boot_id()
+            .expect("boot ID")
+            .to_owned(),
+    );
+    let record = serde_json::to_vec(&record);
     std::fs::write(path.with_extension("run"), record.expect("JSON")).expect("write");
     let file = std::fs::File::open(&path).expect("open");
     file.lock().expect("lock");
@@ -271,6 +277,11 @@ fn an_unlocked_lease_whose_processes_cannot_be_told_keeps_its_room() {
     std::fs::create_dir(&events).expect("a cgroup folder");
     std::fs::write(events.join("cgroup.events"), "frozen 0\n").expect("no `populated` line");
     let mut record = fastgate_queue::store::LaunchRecord::admitted();
+    record.boot_id = Some(
+        fastgate_queue::store::boot_id()
+            .expect("boot ID")
+            .to_owned(),
+    );
     record.stage = fastgate_queue::store::Stage::Running;
     record.slice_dir = Some(events.clone());
     lease.release().expect("release the starter lease lock");

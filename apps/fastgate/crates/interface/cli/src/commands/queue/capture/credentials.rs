@@ -1,27 +1,5 @@
+use fastgate_base::secret::is_secret_name;
 use std::ffi::OsString;
-
-fn sensitive(key: &[u8]) -> bool {
-    let normalized: Vec<_> = key
-        .iter()
-        .map(|b| match b {
-            b'-' => b'_',
-            other => other.to_ascii_uppercase(),
-        })
-        .collect();
-    [
-        b"TOKEN".as_slice(),
-        b"PASSWORD",
-        b"PASSWD",
-        b"SECRET",
-        b"API_KEY",
-        b"PRIVATE_KEY",
-        b"CREDENTIAL",
-        b"AUTHORIZATION",
-        b"DATABASE_URL",
-    ]
-    .iter()
-    .any(|part| normalized.windows(part.len()).any(|key| key == *part))
-}
 
 fn header(arg: &[u8]) -> Option<(&[u8], &[u8])> {
     let colon = arg.iter().position(|&b| b == b':')?;
@@ -30,7 +8,7 @@ fn header(arg: &[u8]) -> Option<(&[u8], &[u8])> {
         && key
             .iter()
             .all(|&b| b.is_ascii_alphanumeric() || b"-_".contains(&b))
-        && sensitive(key))
+        && is_secret_name(key))
     .then(|| (key, arg[colon + 1..].trim_ascii()))
 }
 
@@ -129,7 +107,7 @@ fn header_values(secrets: &mut Vec<Vec<u8>>, key: &[u8], value: &[u8]) {
 
 pub(super) fn secrets(argv: &[OsString]) -> Vec<Vec<u8>> {
     let mut secrets: Vec<_> = std::env::vars_os()
-        .filter(|(key, _)| sensitive(key.as_encoded_bytes()))
+        .filter(|(key, _)| is_secret_name(key.as_encoded_bytes()))
         .flat_map(|(_, value)| {
             let raw = value.into_encoded_bytes();
             let token = credential(&raw).to_vec();
@@ -147,10 +125,10 @@ pub(super) fn secrets(argv: &[OsString]) -> Vec<Vec<u8>> {
         // A direct header is an argument by itself. A labelled value can also be a header.
         if direct_header.is_none() {
             if let Some((label, value)) = joined {
-                if sensitive(label) {
+                if is_secret_name(label) {
                     secrets.push(credential(value).to_vec());
                 }
-            } else if arg.starts_with(b"-") && sensitive(arg) {
+            } else if arg.starts_with(b"-") && is_secret_name(arg) {
                 value_next = true;
             }
         }
@@ -169,6 +147,40 @@ pub(super) fn secrets(argv: &[OsString]) -> Vec<Vec<u8>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_flag_or_label_that_either_old_list_named_hides_its_value() {
+        let argv: Vec<OsString> = [
+            "tool",
+            "--sentry-dsn",
+            "dsn-value-1",
+            "--signing-key=key-value-2",
+            "--private",
+            "private-value-3",
+            "--auth-token",
+            "token-value-4",
+            "Authorization: Bearer header-value-5",
+            "--jobs",
+            "8",
+        ]
+        .into_iter()
+        .map(OsString::from)
+        .collect();
+        let found = secrets(&argv);
+        for value in [
+            "dsn-value-1",
+            "key-value-2",
+            "private-value-3",
+            "token-value-4",
+            "header-value-5",
+        ] {
+            assert!(
+                found.iter().any(|known| known == value.as_bytes()),
+                "{value}"
+            );
+        }
+        assert!(!found.iter().any(|known| known == b"8"));
+    }
 
     #[test]
     fn header_words_preserve_padding_and_decode_quoted_values() {

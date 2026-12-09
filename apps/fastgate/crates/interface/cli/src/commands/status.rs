@@ -174,7 +174,7 @@ fn text(s: &Status) -> String {
                 let _ = write!(
                     out,
                     " · expected work {}",
-                    super::queue::show::duration(expected)
+                    fastgate_base::format::duration(expected)
                 );
             }
             out.push('\n');
@@ -234,4 +234,21 @@ fn part<T>(p: &Part<T>, read: impl FnOnce(&T) -> String) -> String {
 
 fn known(v: Option<String>) -> String {
     v.unwrap_or_else(|| "unknown".into())
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn a_waiting_run_says_its_expected_work_in_the_one_duration_shape() {
+        let mut doc: serde_json::Value = serde_json::from_str(include_str!(
+            "../../../../data/status/tests/fixtures/status.json"
+        ))
+        .expect("the fixture is JSON");
+        doc["queue"]["waiting"][0]["expected_ms"] = 4_200.into();
+        doc["queue"]["waiting"][1]["expected_ms"] = 400.into();
+        let status: super::Status = serde_json::from_value(doc).expect("a status document");
+        let text = super::text(&status);
+        assert!(text.contains(" · expected work 4.2s\n"), "{text}");
+        assert!(text.contains(" · expected work 400ms\n"), "{text}");
+    }
 }

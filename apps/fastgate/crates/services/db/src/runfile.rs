@@ -12,7 +12,7 @@ use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
 /// The run file's format. A reader refuses any other.
-pub const FORMAT: u32 = 2;
+pub const FORMAT: u32 = 3;
 pub(crate) const CLOSING_EXTENSION: &str = "closing";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -25,8 +25,8 @@ pub struct RunFile {
     pub project_root: PathBuf,
     pub identity: String,
     pub user: String,
-    /// Loaded from the server's private store. The old field can still be read during cleanup.
-    #[serde(default, skip_serializing)]
+    /// Loaded from the server's private store, never written to the run file.
+    #[serde(skip)]
     pub(crate) password: String,
     /// One loopback port per shard.
     pub ports: Vec<u16>,
@@ -39,11 +39,9 @@ pub struct RunFile {
     #[serde(default)]
     pub capacity: Option<crate::Capacity>,
     pub connection_limit: u32,
-    #[serde(default)]
-    pub(crate) active_width: Option<u32>,
+    pub(crate) active_width: u32,
     /// The first shards are shared. Each remaining shard belongs to one exact CREATEDB case.
-    #[serde(default)]
-    pub(crate) shared_shards: Option<usize>,
+    pub(crate) shared_shards: usize,
     #[serde(default)]
     pub createdb_cases: Vec<String>,
     #[serde(default)]
@@ -61,8 +59,6 @@ pub struct RunFile {
 impl RunFile {
     pub(crate) fn active_width(&self) -> u32 {
         self.active_width
-            .or(self.capacity.map(|capacity| capacity.test_threads))
-            .unwrap_or(1)
     }
 
     pub(crate) fn closing_path(&self) -> PathBuf {
@@ -129,20 +125,24 @@ impl RunFile {
             Diagnostic::error(&code::BAD_RUN_FILE, format!("{}: {why}", path.display())).boxed()
         };
         let bytes = std::fs::read(path).map_err(|e| bad(e.to_string()))?;
-        let mut file: Self = serde_json::from_slice(&bytes).map_err(|e| bad(e.to_string()))?;
-        if file.format != FORMAT {
+        // The format is read on its own first, so a file in another format is refused by its
+        // number, whatever else it holds.
+        #[derive(Deserialize)]
+        struct Format {
+            format: u32,
+        }
+        let Format { format } = serde_json::from_slice(&bytes).map_err(|e| bad(e.to_string()))?;
+        if format != FORMAT {
             return Err(bad(format!(
-                "format {}, and this fastgate reads format {FORMAT}",
-                file.format
+                "format {format}, and this fastgate reads format {FORMAT}"
             )));
         }
+        let mut file: Self = serde_json::from_slice(&bytes).map_err(|e| bad(e.to_string()))?;
         if file.ports.is_empty() || !crate::ident::is_run(&file.run) {
             return Err(bad("no shard, or a run ID that is not 16 hex digits".into()));
         }
-        if let Some(shared) = file.shared_shards
-            && (shared == 0
-                || shared.checked_add(file.createdb_cases.len()) != Some(file.ports.len()))
-        {
+        let shared = file.shared_shards;
+        if shared == 0 || shared.checked_add(file.createdb_cases.len()) != Some(file.ports.len()) {
             return Err(bad(
                 "the shared and isolated shards do not match the run's cases".into(),
             ));
@@ -174,5 +174,98 @@ impl RunFile {
             })?;
         file.password = crate::server::read_password(dir)?;
         Ok(file)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A run file as this fastgate writes it, with its cases folder under `dir`.
+    fn current(dir: &Path) -> serde_json::Value {
+        let file = RunFile {
+            format: FORMAT,
+            run: "0123456789abcdef".into(),
+            queue_run: fastgate_base::RunId::new("queue-run").expect("run ID"),
+            database: "app".into(),
+            project_root: dir.to_path_buf(),
+            identity: "identity".into(),
+            user: "broker".into(),
+            password: "never-written".into(),
+            ports: vec![5432],
+            template: "template".into(),
+            schemas: vec!["public".into()],
+            env: BTreeMap::new(),
+            after_copy: None,
+            before_drop: None,
+            capacity: None,
+            connection_limit: 4,
+            active_width: 2,
+            shared_shards: 1,
+            createdb_cases: Vec::new(),
+            handout_timings: false,
+            pool_copies: None,
+            hook_socket: None,
+            worker_scope: None,
+            cases_dir: dir.join("identity/runs/0123456789abcdef"),
+        };
+        serde_json::to_value(&file).expect("a run file serialises")
+    }
+
+    fn read_refusal(dir: &Path, value: &serde_json::Value) -> Box<Diagnostic> {
+        let path = dir.join("run.json");
+        std::fs::write(&path, serde_json::to_vec(value).expect("encode")).expect("write");
+        RunFile::read(&path).expect_err("the run file is refused")
+    }
+
+    #[test]
+    fn a_format_2_run_file_is_refused_by_its_number() {
+        let dir = tempfile::tempdir().expect("temp");
+        let mut old = current(dir.path());
+        assert_eq!(old["format"], 3);
+        assert_eq!(old["active-width"], 2);
+        assert!(
+            old.get("password").is_none(),
+            "the credential is never written"
+        );
+        // Format 2 could leave out the width and shards, name its worker by path alone and keep
+        // the credential. Each is refused by the number before any of them is read.
+        let fields = old.as_object_mut().expect("an object");
+        fields.insert("format".into(), 2.into());
+        fields.remove("active-width");
+        fields.remove("shared-shards");
+        fields.insert("hook-socket".into(), "/run/hook.sock".into());
+        fields.insert("password".into(), "old-credential".into());
+        let refused = read_refusal(dir.path(), &old);
+        assert_eq!(refused.code.id, "FG7006");
+        assert_eq!(
+            refused.cause,
+            format!(
+                "{}: format 2, and this fastgate reads format 3",
+                dir.path().join("run.json").display()
+            )
+        );
+    }
+
+    #[test]
+    fn a_format_3_run_file_needs_its_width_and_shards_and_holds_no_credential() {
+        let dir = tempfile::tempdir().expect("temp");
+        for field in ["active-width", "shared-shards"] {
+            let mut file = current(dir.path());
+            file.as_object_mut().expect("an object").remove(field);
+            let refused = read_refusal(dir.path(), &file);
+            assert_eq!(refused.code.id, "FG7006");
+            assert!(
+                refused.cause.contains(&format!("missing field `{field}`")),
+                "{refused}"
+            );
+        }
+        let mut file = current(dir.path());
+        file["password"] = "old-credential".into();
+        let refused = read_refusal(dir.path(), &file);
+        assert!(
+            refused.cause.contains("unknown field `password`"),
+            "{refused}"
+        );
     }
 }

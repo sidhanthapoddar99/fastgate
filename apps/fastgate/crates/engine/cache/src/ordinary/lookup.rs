@@ -1,9 +1,8 @@
-//! Decide reuse and bind its reset generation under the same cache lock.
+//! Decide reuse and check the target's disable marker under the same cache lock.
 
 use super::{Attempt, Receipt, Results, checkout_id};
 use crate::input::{InputStamp, verify_inputs_at};
-use crate::maintenance::LockMode;
-use crate::maintenance::{reset_generation, with_ordinary};
+use crate::maintenance::{LockMode, with_ordinary};
 use crate::probe;
 use fastgate_base::fs::regular;
 use std::{
@@ -18,7 +17,7 @@ pub enum Lookup<T = String> {
     Disabled,
 }
 
-/// The reuse decision and the generation observed while judging it.
+/// The reuse decision and the attempt it binds while the target is enabled.
 pub struct BoundLookup<T = String> {
     decision: Lookup<T>,
     attempt: Option<Attempt>,
@@ -48,35 +47,28 @@ impl Results {
         decide: impl FnOnce(Receipt) -> Lookup<T>,
     ) -> BoundLookup<T> {
         let marker = self.disabled(target);
-        let state = with_ordinary(
-            &marker,
-            LockMode::TryShared,
-            |locked_marker| -> Result<_, Refusal> {
-                let reset = enabled_generation(locked_marker)?;
-                let decision = match candidate {
-                    Ok(receipt) if reset != receipt.reset => {
-                        Lookup::Miss("the previous pass predates re-enabling this target".into())
-                    }
-                    Ok(receipt) => decide(receipt),
-                    Err(why) => Lookup::Miss(why),
+        let state = with_ordinary(&marker, LockMode::TryShared, |locked_marker| {
+            if disabled(locked_marker) {
+                return BoundLookup {
+                    decision: Lookup::Disabled,
+                    attempt: None,
                 };
-                let attempt = Attempt {
-                    target: target.into(),
-                    marker: marker.clone(),
-                    reset,
-                };
-                Ok(BoundLookup {
-                    decision,
-                    attempt: Some(attempt),
-                })
-            },
-        );
+            }
+            let decision = match candidate {
+                Ok(receipt) => decide(receipt),
+                Err(why) => Lookup::Miss(why),
+            };
+            let attempt = Attempt {
+                target: target.into(),
+                marker: marker.clone(),
+            };
+            BoundLookup {
+                decision,
+                attempt: Some(attempt),
+            }
+        });
         match state {
-            Ok(Ok(bound)) => bound,
-            Ok(Err(why)) => BoundLookup {
-                decision: why.lookup(),
-                attempt: None,
-            },
+            Ok(bound) => bound,
             Err(_) => BoundLookup {
                 decision: Lookup::Miss("the target's cache state could not be locked".into()),
                 attempt: None,
@@ -117,24 +109,7 @@ fn verify_artifacts(root: &Path, mut artifacts: Vec<InputStamp>) -> Result<(), S
     .map_err(|error| format!("the recorded artifacts could not be rechecked ({error})"))?
 }
 
-pub(super) enum Refusal {
-    Miss(&'static str),
-    Disabled,
-}
-
-impl Refusal {
-    fn lookup<T>(self) -> Lookup<T> {
-        match self {
-            Self::Miss(why) => Lookup::Miss(why.into()),
-            Self::Disabled => Lookup::Disabled,
-        }
-    }
-}
-
-pub(super) fn enabled_generation(marker: &Path) -> Result<Option<Vec<u8>>, Refusal> {
-    if !matches!(regular::open(marker), Ok(None)) {
-        return Err(Refusal::Disabled);
-    }
-    reset_generation(marker)
-        .map_err(|_| Refusal::Miss("the target's reset record could not be read"))
+/// A marker that exists, or one that could not be read, keeps the target out of reuse.
+pub(super) fn disabled(marker: &Path) -> bool {
+    !matches!(regular::open(marker), Ok(None))
 }

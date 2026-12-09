@@ -1,7 +1,5 @@
 //! Inspect and retire only artifacts whose format and ownership fastgate knows.
 
-#[path = "automatic.rs"]
-mod automatic;
 #[path = "disabled.rs"]
 mod disabled;
 #[path = "fs.rs"]
@@ -11,13 +9,10 @@ mod passes;
 #[path = "runs.rs"]
 mod runs;
 
-use automatic::Mode;
-pub use automatic::prune_automatically;
 pub(crate) use disabled::record_disable_locked;
-pub use disabled::{record_disable, reset_generation};
 pub use runs::RunActivity;
 
-use super::{Disable, Enable, LockMode, ORDINARY, Policy, Pruned, QueueIdle, Status};
+use super::{LockMode, ORDINARY, Policy, Pruned, QueueIdle, Status};
 use fastgate_base::fs::{atomic, regular};
 use fastgate_store::{Area, Home, MAX_PROJECT_ID_LEN, PROJECT_ID_FILE, ProjectId};
 use fs::Folder;
@@ -44,6 +39,19 @@ pub(crate) fn with_ordinary<T>(
     let path = folder.path().join(name);
     let _lock = folder.locked();
     Ok(update(&path))
+}
+
+/// Whether a prune only reports what it would retire or retires it.
+#[derive(Clone, Copy)]
+enum Mode {
+    Preview,
+    Apply,
+}
+
+impl Mode {
+    fn applies(self) -> bool {
+        matches!(self, Self::Apply)
+    }
 }
 
 #[derive(Default)]
@@ -76,23 +84,6 @@ pub fn results_bytes(home: &Home, project: &ProjectId) -> io::Result<u64> {
     Ok(passes::sizes(dirs.cache.as_ref())?.0)
 }
 
-pub fn enable(home: &Home, project: &ProjectId, name: &str) -> io::Result<Enable> {
-    enable_with(home, project, name, |_| Ok(()))
-}
-
-/// Prepares the resolved enable request before removing its old disable marker.
-pub fn enable_with(
-    home: &Home,
-    project: &ProjectId,
-    name: &str,
-    prepare: impl FnOnce(Option<&Disable>) -> io::Result<()>,
-) -> io::Result<Enable> {
-    let dirs = projects(home, Some(project))?
-        .remove(project.as_str())
-        .unwrap_or_default();
-    disabled::enable(dirs.cache.as_ref(), name, prepare)
-}
-
 /// `idle` checks the queue before a run folder whose creator has exited is retired, because a
 /// dead coordinator can leave a guarded worker on its lease.
 pub fn prune(
@@ -111,7 +102,7 @@ pub fn prune(
     projects(home, project)?
         .into_iter()
         .map(|(id, dirs)| {
-            let pruned = prune_project(&dirs, queue, &id, policy, mode, now, |_| Ok(()))?;
+            let pruned = prune_project(&dirs, queue, &id, policy, mode, now)?;
             Ok((id, pruned))
         })
         .collect()
@@ -125,16 +116,8 @@ struct Queue<'a> {
 }
 
 impl Queue<'_> {
-    fn idle(self, id: &str, mode: Mode) -> io::Result<bool> {
-        let idle = self.idle;
-        if let Mode::Automatic(until) = mode {
-            // Only the read-only queue scan can continue after the caller's deadline.
-            let queue = self.path.to_owned();
-            let id = id.to_owned();
-            crate::probe::within(until, move || idle(&queue, &id))
-        } else {
-            Ok(idle(self.path, id))
-        }
+    fn idle(self, id: &str) -> bool {
+        (self.idle)(self.path, id)
     }
 }
 
@@ -145,18 +128,16 @@ fn prune_project(
     policy: Policy,
     mode: Mode,
     now: SystemTime,
-    after_passes: impl FnOnce(u64) -> io::Result<()>,
 ) -> io::Result<Pruned> {
     let mut pruned = Pruned::default();
-    pruned.remaining_pass_bytes = passes::prune(dirs.cache.as_ref(), policy, mode, &mut pruned)?;
-    after_passes(pruned.remaining_pass_bytes)?;
+    passes::prune(dirs.cache.as_ref(), policy, mode, &mut pruned)?;
     runs::prune(
         dirs.runs.as_ref(),
         policy.keep_days,
         mode,
         now,
         &mut pruned,
-        || queue.idle(id, mode),
+        || queue.idle(id),
     )?;
     Ok(pruned)
 }

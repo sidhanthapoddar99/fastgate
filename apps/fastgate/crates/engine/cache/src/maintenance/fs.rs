@@ -58,19 +58,6 @@ impl Folder {
         }
     }
 
-    pub(super) fn control_file(&self, name: &str) -> io::Result<File> {
-        let flags = OFlags::RDWR | OFlags::CREATE | OFlags::NONBLOCK | OFlags::CLOEXEC;
-        let fd = fs::openat2(self, name, flags, Mode::RUSR | Mode::WUSR, INSIDE)?;
-        let file = File::from(fd);
-        if file.metadata()?.is_file() {
-            Ok(file)
-        } else {
-            Err(io::Error::other(
-                "the maintenance stamp is not a regular file",
-            ))
-        }
-    }
-
     pub(super) fn lock(&self, mode: LockMode) -> io::Result<bool> {
         let result = match mode {
             LockMode::Shared => self.0.lock_shared().map_err(TryLockError::Error),
@@ -83,11 +70,6 @@ impl Folder {
             Err(TryLockError::WouldBlock) => Ok(false),
             Err(TryLockError::Error(error)) => Err(error),
         }
-    }
-
-    pub(super) fn exclusive(&self) -> io::Result<FolderLock<'_>> {
-        self.lock_guard(LockMode::Exclusive)?
-            .ok_or_else(|| io::ErrorKind::WouldBlock.into())
     }
 
     pub(super) fn lock_guard(&self, mode: LockMode) -> io::Result<Option<FolderLock<'_>>> {
@@ -179,7 +161,7 @@ mod tests {
             assert!(fcntl_getfd(dir).unwrap().contains(FdFlags::CLOEXEC));
         }
 
-        let guard = folder.exclusive().unwrap();
+        let guard = folder.lock_guard(LockMode::Exclusive).unwrap().unwrap();
         let inherited = folder.as_fd().try_clone_to_owned().unwrap();
         let try_lock = || contender.lock_guard(LockMode::TryExclusive).unwrap();
         assert!(try_lock().is_none());

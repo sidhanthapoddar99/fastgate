@@ -36,8 +36,7 @@ pub(crate) enum SliceOwnership {
     Claimed {
         claim: String,
     },
-    /// Published before invoking the manager. Old claimed records were already ambiguous.
-    #[serde(alias = "claimed")]
+    /// Published before invoking the manager.
     Submitting {
         claim: String,
     },

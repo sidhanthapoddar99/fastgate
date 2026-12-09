@@ -452,13 +452,16 @@ fn the_local_file_loads_an_absolute_machine_path_and_home_prefixed_includes() {
 fn the_status_document_masks_the_config_as_config_show_does() {
     let s = common::Sample::new();
     let text = "[target.t]\nrunner = \"command\"\ncommand = [\"true\"]\n\
-                env = { API_TOKEN = \"tok-very-secret\", DB = \"postgres://app:pw-hidden-1@db/x\" }\n";
+                env = { API_TOKEN = \"tok-very-secret\", DB = \"postgres://app:pw-hidden-1@db/x\", \
+                AUTHORIZATION = \"Bearer hdr-hidden-2\" }\n";
     std::fs::write(s.dir.path().join("fastgate.toml"), text).expect("write");
     let out = s.run(&["status", "--machine", "--json"]);
     let all = format!("{}{}", common::stdout(&out), common::stderr(&out));
     assert_eq!(common::code(&out), 0, "{all}");
     assert!(
-        !all.contains("tok-very-secret") && !all.contains("pw-hidden-1"),
+        !all.contains("tok-very-secret")
+            && !all.contains("pw-hidden-1")
+            && !all.contains("hdr-hidden-2"),
         "{all}"
     );
     let doc: serde_json::Value = serde_json::from_slice(&out.stdout).expect("JSON");
@@ -473,6 +476,8 @@ fn the_status_document_masks_the_config_as_config_show_does() {
     };
     assert_eq!(value("target.t.env.API_TOKEN"), "[redacted]");
     assert_eq!(value("target.t.env.DB"), "postgres://app:[redacted]@db/x");
+    // `AUTHORIZATION` joined the secret words when the two lists became one.
+    assert_eq!(value("target.t.env.AUTHORIZATION"), "[redacted]");
 }
 
 #[test]

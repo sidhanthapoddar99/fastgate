@@ -62,15 +62,14 @@ pub(super) fn request(
 }
 
 pub(super) fn verify(
-    queue: &Queue,
+    queue: &mut Queue,
     request: &Request,
     loaded: &Loaded,
     scopes: Option<&BTreeMap<String, fastgate_workspace::config::RustScope>>,
 ) -> Result<Lease, Failure> {
-    let key = std::env::var(fastgate_base::env::LEASE_ENV)
-        .map_err(|_| fault("the worker has no queue lease"))?;
-    let run = RunId::new(&key)?;
-    let lease = queue.verify_worker(&run, Instant::now() + Duration::from_secs(10))?;
+    let lease = queue
+        .enclosing_for_run(true)?
+        .ok_or_else(|| fault("the worker has no queue lease"))?;
     let who = &lease.record().ticket.who;
     if who.project != request.project
         || who.worktree != request.worktree

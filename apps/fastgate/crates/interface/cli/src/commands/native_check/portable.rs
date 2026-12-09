@@ -24,7 +24,7 @@ pub(super) fn run(kind: Kind, ctx: &Ctx<'_>, args: &clap::ArgMatches) -> Result<
     }
     let home = Home::open(&fastgate_store::locate()?)?;
     let project = crate::runview::project_id_with(&loaded, || Ok(repo.common_dir()?))?;
-    let (queue, mut warnings) = queue::open_for(&home)?;
+    let (mut queue, mut warnings) = queue::open_for(&home)?;
     let request = portable::request(
         &queue,
         &loaded,
@@ -36,7 +36,7 @@ pub(super) fn run(kind: Kind, ctx: &Ctx<'_>, args: &clap::ArgMatches) -> Result<
     let observed = Observation::take(&loaded, &repo, &pick, has_jobs)?;
     let binding = observed.binding(&loaded, &pick, reference)?;
     if let Some(worker) = &ctx.run_worker {
-        let lease = portable::verify(&queue, &request, &loaded, None)?;
+        let lease = portable::verify(&mut queue, &request, &loaded, None)?;
         if !matches!(worker, WorkerPlan::Native { binding: expected } if *expected == binding) {
             return Err(changed());
         }

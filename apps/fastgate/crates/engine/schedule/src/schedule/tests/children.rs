@@ -179,27 +179,3 @@ fn the_parents_own_use_and_idle_children_cannot_commit_the_same_bytes() {
         }
     );
 }
-
-#[test]
-fn a_legacy_compiler_charge_counts_against_siblings_without_increasing_its_grant() {
-    let outer = parent();
-    let compiler = child(&outer, "compiler", 2, 1, 2);
-    let peer = child(&outer, "peer", 3, 1, 1);
-    let grandchild = child(&compiler, "grandchild", 4, 2, 1);
-    let mut live = vec![live(outer, 4), live(compiler.clone(), 1)];
-    let machine = machine();
-    live[1].compiler_threads = 3;
-    let charged = run(&machine, &live, vec![peer.clone(), grandchild]);
-    assert_eq!(
-        reason(&charged, "peer"),
-        Reason::Threads { need: 1, free: 0 }
-    );
-    assert_eq!(
-        reason(&charged, "grandchild"),
-        Reason::Threads { need: 2, free: 1 }
-    );
-
-    live[1].compiler_threads = 0;
-    let returned = run(&machine, &live, vec![peer]);
-    assert_eq!(granted(&returned), vec![("peer".into(), 1)]);
-}

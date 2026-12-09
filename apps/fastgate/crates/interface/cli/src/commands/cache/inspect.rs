@@ -41,7 +41,7 @@ pub(super) fn prune(
                 policy(&global),
                 apply,
                 SystemTime::now(),
-                crate::commands::queue::project_idle,
+                fastgate_queue::Store::project_idle,
             )
         })
         .transpose()

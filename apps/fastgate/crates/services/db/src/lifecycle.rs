@@ -123,7 +123,7 @@ fn lease_and_create(
     owner_pid: u32,
     timings: &mut CopyTimings,
 ) -> fastgate_diag::Result<Lease> {
-    let shared = shared_shards(rf)?;
+    let shared = rf.shared_shards;
     let isolated = rf
         .createdb_cases
         .iter()
@@ -222,7 +222,7 @@ fn reserve_case(
 ) -> fastgate_diag::Result<bool> {
     let _held = elapsed(&mut timings.admission_us, || case_width(rf))?;
     elapsed(&mut timings.admission_us, || check_width(rf, false))?;
-    if rf.shared_shards.is_some_and(|shared| lease.shard >= shared) {
+    if lease.shard >= rf.shared_shards {
         for path in crate::lease::list(&rf.cases_dir)? {
             if Lease::read(&path)?.shard == lease.shard {
                 return Err(Diagnostic::error(
@@ -624,18 +624,6 @@ fn hook_error(which: &str, urls: &Urls, notes: Vec<String>) -> Box<Diagnostic> {
 fn management(rf: &RunFile, shard: usize) -> fastgate_diag::Result<Conn> {
     rf.management(shard)
         .map_err(|e| crate::server::sql_error("reach the test server", &e))
-}
-
-fn shared_shards(rf: &RunFile) -> fastgate_diag::Result<usize> {
-    match rf.shared_shards {
-        Some(shared) => Ok(shared),
-        None if rf.createdb_cases.is_empty() => Ok(rf.ports.len()),
-        None => Err(Diagnostic::error(
-            &code::BAD_RUN_FILE,
-            "this older run has no isolated CREATEDB shards and can only be cleaned up",
-        )
-        .boxed()),
-    }
 }
 
 fn pick_shared_shard(shards: usize) -> fastgate_diag::Result<usize> {

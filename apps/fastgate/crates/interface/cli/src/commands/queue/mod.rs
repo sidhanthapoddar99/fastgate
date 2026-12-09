@@ -16,35 +16,6 @@ use fastgate_queue::{Queue, Store};
 use fastgate_schedule::Limits;
 use fastgate_store::{Area, Home};
 
-/// A dead coordinator can leave a guarded worker on its lease. Check the same ledger used
-/// for admission before retiring any process-owned folder whose creator has already exited.
-#[cfg(target_os = "linux")]
-pub(crate) fn project_idle(path: &std::path::Path, project: &str) -> bool {
-    let Ok(store) = Store::existing(path) else {
-        return false;
-    };
-    let Some(store) = store else { return true };
-    store.scan().is_ok_and(|scan| {
-        scan.damaged.is_empty()
-            && !scan
-                .leases
-                .iter()
-                .any(|lease| lease.lease.ticket.who.project == project)
-            && !scan
-                .tickets
-                .iter()
-                .chain(&scan.stalled)
-                .any(|ticket| ticket.who.project == project)
-    })
-}
-
-/// Only Linux retires run folders, so this answer is never read; it says the queue is busy,
-/// because it cannot be checked.
-#[cfg(not(target_os = "linux"))]
-pub(crate) fn project_idle(_: &std::path::Path, _: &str) -> bool {
-    false
-}
-
 pub(crate) const SPEC: Spec = Spec {
     name: "queue",
     group: Group::Results,

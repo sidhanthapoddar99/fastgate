@@ -1,8 +1,7 @@
 //! Shared outputs belong to one scratch run until its producer tree is known to be gone.
 
 use super::place::{Replace, place, unnamed};
-use super::{BootId, RootLock, Scratch, cannot, lock_file, open_run, runtime_root};
-use super::{scratch_runtime, sweep_run};
+use super::{RootLock, Scratch, cannot, lock_file, runtime_root, scratch_runtime};
 use std::fs::{File, OpenOptions};
 use std::io::{self, Read, Write};
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
@@ -73,22 +72,10 @@ impl Owner {
     /// The only writer of the owner record. An interrupted transfer leaves the old owner intact.
     fn transfer(self, root: &Path, run: &str) -> io::Result<()> {
         let serial = RootLock::take(root)?;
+        // The previous owner's scratch leaves only through the root sweep, which retires it once
+        // its producer tree is proved gone; until then its outputs stay its own.
         if let Self::Run(previous) = self {
-            let scratch = root.join(&previous);
-            match scratch.symlink_metadata() {
-                Ok(meta) if meta.is_dir() => {
-                    sweep_run(
-                        &scratch,
-                        &BootId::current(),
-                        &mut super::Kept::default(),
-                        open_run,
-                    )?;
-                    match scratch.symlink_metadata() {
-                        Err(e) if e.kind() == io::ErrorKind::NotFound => {}
-                        Err(e) => return Err(e),
-                        Ok(_) => return Err(still_owned(&previous)),
-                    }
-                }
+            match root.join(&previous).symlink_metadata() {
                 Ok(_) => return Err(still_owned(&previous)),
                 Err(e) if e.kind() == io::ErrorKind::NotFound => {}
                 Err(e) => return Err(e),
@@ -146,17 +133,14 @@ mod tests {
         Owner::read(root).unwrap().transfer(root, "first").unwrap();
         let previous = root.join("first");
         fs::create_dir(&previous).expect("previous scratch");
-        fs::write(previous.join(".fastgate-claim"), "").unwrap();
-        fs::write(previous.join("scope"), "invalid scope").unwrap();
         let error = Owner::read(root)
             .unwrap()
             .transfer(root, "second")
             .unwrap_err();
         assert!(error.to_string().contains("still belong to run `first`"));
         assert_eq!(fs::read_to_string(root.join(OWNER)).unwrap(), "first");
-        fs::remove_file(previous.join("scope")).unwrap();
+        fs::remove_dir(&previous).expect("the sweep retired the previous scratch");
         Owner::read(root).unwrap().transfer(root, "second").unwrap();
-        assert!(!previous.exists());
         assert_eq!(fs::read_to_string(root.join(OWNER)).unwrap(), "second");
     }
 }

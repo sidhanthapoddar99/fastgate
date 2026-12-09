@@ -126,6 +126,30 @@ fn a_key_the_global_config_does_not_know_is_a_warning_and_a_project_key_an_error
 }
 
 #[test]
+fn an_old_global_config_that_sets_the_dropped_sweep_key_warns_and_still_loads() {
+    let global = "[reserve]\ncpu = \"2\"\nsweep-all-incremental = false\n";
+    let s = Setup::new(&[("fastgate.toml", TARGET)], &[("fastgate.toml", global)]);
+    let l = s.load(&[], &[]).expect("an old global config still loads");
+    let unknown: Vec<(&str, &str)> = l
+        .warnings
+        .iter()
+        .filter(|w| w.code.id == "FG2010")
+        .filter_map(|w| Some((w.location.as_ref()?.key.as_deref()?, w.cause.as_str())))
+        .collect();
+    assert_eq!(
+        unknown,
+        [(
+            "reserve.sweep-all-incremental",
+            "unknown key `reserve.sweep-all-incremental`; this version of fastgate ignores it, because \
+             the global config is shared with every version on the machine"
+        )]
+    );
+    let global = fastgate_workspace::config::load_global(s.home.path()).expect("loads");
+    assert_eq!(global.warnings.len(), 1, "{:?}", global.warnings);
+    assert_eq!(global.global.reserve.cpu.value, "2");
+}
+
+#[test]
 fn a_quoted_key_the_global_config_does_not_know_is_left_out_whole() {
     let global = "[reserve]\n\"new.knob\" = 1\n\"odd key\" = { inner = 2 }\n";
     let s = Setup::new(&[("fastgate.toml", TARGET)], &[("fastgate.toml", global)]);

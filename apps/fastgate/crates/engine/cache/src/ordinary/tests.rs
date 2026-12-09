@@ -2,7 +2,7 @@ use super::*;
 use crate::input::{InputKind, declared_input};
 use std::fs;
 
-mod reset;
+mod disabled;
 
 struct Fixture {
     root: tempfile::TempDir,
@@ -47,7 +47,7 @@ fn attempt(store: &Results, root: &Path, target: &str, key: &VerdictKey) -> Atte
 }
 
 #[test]
-fn sampled_verdict_agreement_is_bound_to_its_generation_and_target() {
+fn sampled_verdict_agreement_is_bound_to_its_target() {
     let fixture = Fixture::new();
     let store = Results::open_verdict(&fixture.home, &fixture.project).unwrap();
     let root = fixture.root.path();
@@ -101,11 +101,9 @@ fn sampled_verdict_agreement_is_bound_to_its_generation_and_target() {
     };
     assert_eq!(pass.origin, "first");
     assert!(store.confirm_verdict(&attempt));
-    assert!(
-        store
-            .disable_verdict(&attempt, "the sampled run disagreed")
-            .unwrap()
-    );
+    store
+        .disable_verdict(&attempt, "the sampled run disagreed")
+        .unwrap();
     assert!(!store.confirm_verdict(&attempt));
     assert!(!store.entry(&selectors[0].selector).exists());
     assert!(!store.entry(&selectors[1].selector).exists());
@@ -184,58 +182,4 @@ fn sibling_project_namespaces_and_external_path_operands_are_distinct() {
     let outside = |root: &Path| PathBuf::from(format!("{}-outside/bin", root.display()));
     assert_eq!(under(&a, &a.join("bin")), under(&b, &b.join("bin")));
     assert_ne!(under(&a, &outside(&a)), under(&b, &outside(&b)));
-}
-
-#[test]
-fn enabling_requires_a_new_verdict_for_the_target() {
-    use crate::maintenance::{Enable, enable, record_disable};
-
-    let fixture = Fixture::new();
-    let store = Results::open_verdict(&fixture.home, &fixture.project).unwrap();
-    let root = fixture.root.path();
-    let git = root.join(".git");
-    let scope = VerdictScope {
-        root,
-        common_git_dir: &git,
-        project_prefix: "",
-    };
-    let input = root.join("one");
-    fs::write(&input, "evidence").unwrap();
-    let stamp = declared_input(root, input, InputKind::NativeContent).unwrap();
-    let inputs = [stamp.clone().relative_to(root)];
-    let key = store.verdict_key(scope, "t", &[], &[], &[], &inputs);
-    let lookup = || {
-        store
-            .lookup_verdict(root, "t", &key, &inputs, SampleRate(0))
-            .into_attempt()
-            .unwrap()
-            .1
-    };
-    let save = |origin: &str| {
-        store
-            .remember_verdict(
-                root,
-                &attempt(&store, root, "t", &key),
-                &key,
-                VerdictPass {
-                    origin: origin.into(),
-                    counts: counts(),
-                    cases: store.verdict_cases(["case"]),
-                },
-                vec![stamp.clone()],
-                stamp.clone(),
-            )
-            .unwrap();
-    };
-
-    save("disputed");
-    assert!(matches!(lookup(), Lookup::Hit(pass) if pass.origin == "disputed"));
-    record_disable(&store.disabled("t"), Some("t"), "sampled verdict disagreed").unwrap();
-    assert!(matches!(
-        enable(&fixture.home, &fixture.project, "t").unwrap(),
-        Enable::Cleared { .. }
-    ));
-    assert!(matches!(lookup(), Lookup::Miss(_)));
-    save("fresh");
-    assert!(matches!(lookup(), Lookup::Hit(pass) if pass.origin == "fresh"));
 }

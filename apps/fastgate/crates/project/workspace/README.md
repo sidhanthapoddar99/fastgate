@@ -10,7 +10,7 @@ Reads a project's and the machine's config, finds its targets in its manifests, 
 | `config::keys` | `project`, `global`, `database`, `options` and the target keys as typed structs: the one definition the loader, the JSON Schemas and `config explain` all read |
 | `config::tree`, `config::de` | each layer as a tree of values with their sources, the merge, and a serde reader that reports every unknown key in one pass |
 | `config::view` | `show`, `explain` and `schema`: what `config show`, `config explain` and `config schema` print |
-| `config::secret`, `config::session_environment` | which variables hold secrets and how a value is masked; which inherited terminal variables a run strips |
+| `config::secret`, `config::session_environment` | how a secret value is masked (which names mark one is `fastgate_base::secret`); which inherited terminal variables a run strips |
 | `select` | `select`, `explain`, `trace`, `full`, `for_rung` and `check_tree` over a `Compiled` model: changed paths in, a `Plan` with a `Reason` for every target out. It does no I/O |
 | `git` | `Repo` (`open`, `changed`, `changed_since`, `changed_inventory`, `tracked`, `files`, `ignores`, `common_dir`, `head`, `merge_base`), `Changed`, `Inventory`, `Inherited`, and `Worktree` and `Target`, what a `--git` name means. git runs as a child, so its answers match a person's |
 | `init` | `targets`, `Target`, `TargetConfig`: targets found in Cargo, Node and Python manifests without running any tool |
@@ -18,9 +18,9 @@ Reads a project's and the machine's config, finds its targets in its manifests, 
 
 ## Depends on
 
-- `fastgate-base`, for the amount and duration parsers and their schema patterns, the `FASTGATE_*` variable names, file identities for the folders an include glob walks, and `launch`, which starts git.
+- `fastgate-base`, for the amount and duration parsers and their schema patterns, the `FASTGATE_*` variable names, file identities for the folders an include glob walks, the path glob dialect, the secret-name rule, and `launch`, which starts git.
 - `fastgate-diag`, because every config, selection and git fault is a `Diagnostic` with a stable code.
-- `globset`, the one glob engine for rules, includes and path operands.
+- `globset`, the one glob engine for rules, includes and path operands; path globs compile through `fastgate_base::glob::path`.
 - `toml`, `jsonc-parser` and `serde_json`, for the TOML files, the strict JSON extra file and the JSON views.
 - `serde` and `schemars`, to read the typed keys and generate the JSON Schemas from them. schemars, and `config::explain` and `config::schema` with it, build only with the `schema` feature. It is on by default for this crate's own tests; the workspace takes this crate without it, and the CLI turns it on.
 - `tempfile`, for the copy of the index that git reads, so the checkout's own index is never written.

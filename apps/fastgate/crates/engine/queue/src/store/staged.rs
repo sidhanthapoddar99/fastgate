@@ -112,12 +112,6 @@ impl Installed {
     }
 }
 
-pub(super) fn sync(dir: &File, path: &Path, deadline: Instant) -> Result<()> {
-    let deadline =
-        bounded_io::cutoff_for(deadline).map_err(|e| fault(path, "synced after admission", &e))?;
-    sync_before(dir, path, deadline)
-}
-
 fn sync_before(dir: &File, path: &Path, deadline: MonotonicDeadline) -> Result<()> {
     let dir = dir
         .try_clone()

@@ -63,7 +63,14 @@ fn orphan(q: &Queue, run: &str, threads: u32, record: &LaunchRecord) -> std::pat
     let bytes = std::fs::read(&path).expect("the lease");
     lease.release().expect("release the orphan lease lock");
     std::fs::write(&path, bytes).expect("the lease again");
-    let json = serde_json::to_vec(record).expect("JSON");
+    // Every launch record the queue writes names the boot it was written on.
+    let mut record = record.clone();
+    record.boot_id = Some(
+        fastgate_queue::store::boot_id()
+            .expect("boot ID")
+            .to_owned(),
+    );
+    let json = serde_json::to_vec(&record).expect("JSON");
     std::fs::write(path.with_extension("run"), json).expect("its launch record");
     path
 }

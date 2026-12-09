@@ -39,6 +39,22 @@ fn the_global_schema_is_current() {
     );
 }
 
+#[test]
+fn the_global_schema_no_longer_offers_the_dropped_sweep_key() {
+    let schema = committed("fastgate.global.schema.json");
+    let reserve = &schema["$defs"]["Reserve"]["properties"];
+    assert!(
+        reserve.get("cpu").is_some(),
+        "the reserve section is where it was"
+    );
+    assert!(reserve.get("sweep-all-incremental").is_none());
+    assert!(
+        schema["properties"]["reserve"]["default"]
+            .get("sweep-all-incremental")
+            .is_none()
+    );
+}
+
 /// Every key path a schema allows, with `<name>` for any name and `[]` for any element.
 fn schema_keys(v: &serde_json::Value, defs: &serde_json::Value, at: &str, out: &mut Vec<String>) {
     let v = match v.get("$ref").and_then(|r| r.as_str()) {

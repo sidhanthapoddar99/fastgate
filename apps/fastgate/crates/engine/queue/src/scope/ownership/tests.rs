@@ -2,12 +2,9 @@ use super::*;
 use std::time::Duration;
 
 #[test]
-fn a_legacy_claim_without_the_submission_boundary_remains_uncertain() {
-    let legacy = serde_json::json!({"kind": "claimed", "claim": description("old")});
-    assert_eq!(
-        serde_json::from_value::<SliceOwnership>(legacy).expect("legacy claim"),
-        SliceOwnership::submitting("old")
-    );
+fn a_claim_reads_back_as_written_and_the_old_claimed_kind_is_refused() {
+    let old = serde_json::json!({"kind": "claimed", "claim": description("old")});
+    assert!(serde_json::from_value::<SliceOwnership>(old).is_err());
     let claim = SliceOwnership::claim("new");
     assert_eq!(
         serde_json::from_value::<SliceOwnership>(serde_json::to_value(&claim).expect("write"))
@@ -21,6 +18,7 @@ fn an_absent_unit_cannot_settle_an_unproved_submission() {
     let id = fastgate_base::RunId::new("unproved-create").expect("run ID");
     let slice = Slice::for_run(&id);
     let mut record = crate::store::LaunchRecord::admitted();
+    record.boot_id = Some(crate::store::boot_id().expect("boot ID").to_owned());
     record.slice_dir = Some(slice.dir());
     record.slice_ownership = SliceOwnership::submitting("lost-reply");
     let error = slice
@@ -144,6 +142,7 @@ fn first_bind_refuses_a_replacement_after_reading_manager_properties() {
     let second_bound = bind_live(&slice, &second);
     let result = slice.bind_launcher_from(&first, &stale);
     let mut record = crate::store::LaunchRecord::admitted();
+    record.boot_id = Some(crate::store::boot_id().expect("boot ID").to_owned());
     record.slice_dir = Some(slice.dir());
     record.slice_ownership = first;
     let before_first_bind = record.presence();

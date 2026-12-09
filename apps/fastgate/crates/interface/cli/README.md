@@ -22,7 +22,7 @@ It is a binary, so it has no library API. Its interface is the command line: the
 The CLI may depend on any workspace crate. It takes these:
 
 - `fastgate-diag`, for the diagnostics, codes and findings every command returns and the frame renders.
-- `fastgate-base`, for the run ID, the `FASTGATE_*` variable names, safe file reads and writes, the byte formatter, the clock and child launch.
+- `fastgate-base`, for the run ID, the `FASTGATE_*` variable names, safe file reads and writes, the byte and duration formatters, the secret-name rule, the clock and child launch.
 - `fastgate-workspace`, for the config, selection, Git facts and the tree check.
 - `fastgate-store`, for where the home is, its run logs, project IDs and the checkout lock.
 - `fastgate-analytics`, for the timings and insights that `times`, `home`, a run's and a gate's reports, and the run's slow-first order read and write.

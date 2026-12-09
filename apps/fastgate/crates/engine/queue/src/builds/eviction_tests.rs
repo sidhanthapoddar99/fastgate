@@ -1,6 +1,7 @@
 use super::*;
 use std::process::{Command, Stdio};
 use std::sync::mpsc;
+use std::time::Duration;
 
 const BUILD: &str = r#"
 fn main() {

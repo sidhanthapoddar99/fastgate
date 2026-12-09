@@ -5,6 +5,7 @@
 use super::Picked;
 use super::failures::{self, Failure};
 use crate::frame::spec::Outcome;
+use fastgate_base::format::bytes;
 use fastgate_base::time::millis;
 use fastgate_run::session::{PartReport, Report, TargetReport};
 use fastgate_run::{CaseStatus, TargetStatus};
@@ -400,16 +401,51 @@ fn part_json(report: &Report, t: &TargetReport, part: &PartReport) -> Value {
     })
 }
 
-/// Bytes in MiB below a GiB, else in GiB.
-fn bytes(b: u64) -> String {
-    let mib = b as f64 / f64::from(1u32 << 20);
-    if mib < 1024.0 {
-        format!("{mib:.0} MiB")
-    } else {
-        format!("{:.1} GiB", mib / 1024.0)
-    }
-}
-
 fn ms(d: std::time::Duration) -> f64 {
     d.as_secs_f64() * 1000.0
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use fastgate_exec::process::writes::Usage;
+
+    fn measured(peak: u64, written: u64) -> TargetReport {
+        TargetReport {
+            reused: None,
+            name: "api".into(),
+            status: TargetStatus::Passed,
+            cases: Vec::new(),
+            skipped: 0,
+            diagnostics: Vec::new(),
+            filter_missed: false,
+            tool: None,
+            filterable: true,
+            wall: std::time::Duration::from_millis(1_250),
+            peak_bytes: Some(peak),
+            build_placement: fastgate_run::placement::Placement::Disk("test fixture".into()),
+            writes: Ok(Usage {
+                bytes: written,
+                source: "getrusage",
+            }),
+            peak_scope: "none",
+            busy: None,
+            log: "/l".into(),
+            parts: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn a_target_line_writes_bytes_in_the_one_shape_every_view_uses() {
+        let line = target_line(&measured(384 << 20, 512), Counts::default());
+        assert!(
+            line.contains("  peak 384.0 MiB  512 B written (getrusage)  "),
+            "{line}"
+        );
+        let line = target_line(&measured(3 << 29, 4 << 20), Counts::default());
+        assert!(
+            line.contains("  peak 1.5 GiB  4.0 MiB written (getrusage)  "),
+            "{line}"
+        );
+    }
 }

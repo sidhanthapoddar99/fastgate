@@ -16,12 +16,11 @@ use sizing::Sizing;
 
 use super::open;
 use super::project::project;
-use super::show::duration;
 use crate::commands::load_args::config_file_arg;
 use crate::frame::spec::{Ctx, Exit, Failure, Outcome};
 use clap::{Arg, ArgAction, ArgMatches, Command};
 use fastgate_base::RunId;
-use fastgate_base::format::bytes;
+use fastgate_base::format::{bytes, duration};
 use fastgate_diag::{Diagnostic, codes::queue as code};
 use fastgate_queue::Ended;
 #[cfg(target_os = "linux")]
@@ -120,6 +119,64 @@ impl From<&Ask> for Requested {
     }
 }
 
+/// Who asked and for what, kept from the request before admission takes it.
+struct Asked {
+    project: String,
+    target: String,
+    priority: Priority,
+    requested: Requested,
+}
+
+impl Report {
+    fn new(
+        asked: Asked,
+        lease: &fastgate_queue::Lease,
+        ended: &Ended,
+        finished: Option<&fastgate_queue::Finished>,
+        output: Option<PathBuf>,
+    ) -> Self {
+        let status = match ended {
+            Ended::Exited(s) | Ended::Cancelled(Some(s)) => Some(*s),
+            _ => None,
+        };
+        Self {
+            run: lease.run().clone(),
+            project: asked.project,
+            target: asked.target,
+            class: lease.record().ticket.who.class,
+            priority: asked.priority,
+            threads: lease.threads(),
+            memory: lease.memory(),
+            requested: asked.requested,
+            waited_ms: lease.waited().as_millis() as u64,
+            wall_ms: finished.map_or(0, |f| f.wall_ms),
+            ended: match ended {
+                Ended::Exited(_) => "exited",
+                Ended::Cancelled(_) => "cancelled",
+                Ended::NotRun(_) => "not-run",
+                Ended::Retired(_) => "retired",
+            },
+            exit_code: status.and_then(|s| s.code()),
+            signal: status.and_then(signal),
+            left: finished.map_or(0, |f| f.left),
+            measured: finished.and_then(|f| f.measured),
+            expected_ms: lease.record().ticket.expected_ms,
+            handoff_wait: finished.and_then(|f| f.handoff_wait.clone()),
+            output,
+        }
+    }
+}
+
+#[cfg(unix)]
+fn signal(status: std::process::ExitStatus) -> Option<i32> {
+    status.signal()
+}
+
+#[cfg(windows)]
+fn signal(_: std::process::ExitStatus) -> Option<i32> {
+    None
+}
+
 #[cfg(target_os = "linux")]
 pub(super) fn run(ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
     let (home, mut queue, mut warnings) = open()?;
@@ -197,35 +254,13 @@ pub(super) fn run(ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
         None => Ended::Cancelled(None),
     };
     warnings.extend(warn(&lease, &ended, finished.as_ref()));
-    let status = match &ended {
-        Ended::Exited(s) | Ended::Cancelled(Some(s)) => Some(*s),
-        _ => None,
-    };
-    let report = Report {
-        run: lease.run().clone(),
+    let asked = Asked {
         project: project.id,
         target,
-        class: lease.record().ticket.who.class,
         priority,
-        threads: lease.threads(),
-        memory: lease.memory(),
         requested,
-        waited_ms: lease.waited().as_millis() as u64,
-        wall_ms: finished.as_ref().map_or(0, |f| f.wall_ms),
-        ended: match ended {
-            Ended::Exited(_) => "exited",
-            Ended::Cancelled(_) => "cancelled",
-            Ended::NotRun(_) => "not-run",
-            Ended::Retired(_) => "retired",
-        },
-        exit_code: status.and_then(|s| s.code()),
-        signal: status.and_then(|s| s.signal()),
-        left: finished.as_ref().map_or(0, |f| f.left),
-        measured: finished.as_ref().and_then(|f| f.measured),
-        expected_ms: lease.record().ticket.expected_ms,
-        handoff_wait: finished.as_ref().and_then(|f| f.handoff_wait.clone()),
-        output,
     };
+    let report = Report::new(asked, &lease, &ended, finished.as_ref(), output);
     let outcome = outcome(report, &ended, &argv, warnings)?;
     Ok(if interrupted {
         outcome.exit(Exit::Interrupted)
@@ -478,7 +513,7 @@ pub(super) fn run(ctx: &Ctx, args: &ArgMatches) -> Result<Outcome, Failure> {
         .get_one::<String>("estimate")
         .map(|key| Sizing::load(&queue, &mut request, key))
         .transpose()?;
-    let (target, class, priority) = (request.target.clone(), request.class, request.priority);
+    let (target, priority) = (request.target.clone(), request.priority);
     queue.disk_paths.push(project.root);
     let argv: Vec<OsString> = args
         .get_many::<OsString>("command")
@@ -526,38 +561,13 @@ pub(super) fn run(ctx: &Ctx, args: &ArgMatches) -> Result<Outcome, Failure> {
     if let Some(sizing) = sizing {
         warnings.extend(sizing.record(&finished));
     }
-    let status = match &finished.ended {
-        Ended::Exited(status) | Ended::Cancelled(Some(status)) => Some(*status),
-        _ => None,
-    };
-    let report = Report {
-        run: lease.run().clone(),
+    let asked = Asked {
         project: project.id,
         target,
-        class,
         priority,
-        threads: lease.threads(),
-        memory: lease.memory(),
         requested,
-        waited_ms: lease.waited().as_millis() as u64,
-        wall_ms: finished.wall_ms,
-        ended: match &finished.ended {
-            Ended::Exited(_) => "exited",
-            Ended::Cancelled(_) => "cancelled",
-            Ended::NotRun(_) => "not-run",
-            Ended::Retired(_) => "retired",
-        },
-        exit_code: status.and_then(|status| status.code()),
-        #[cfg(unix)]
-        signal: status.and_then(|status| status.signal()),
-        #[cfg(windows)]
-        signal: None,
-        measured: finished.measured,
-        expected_ms: lease.record().ticket.expected_ms,
-        handoff_wait: finished.handoff_wait,
-        left: finished.left,
-        output,
     };
+    let report = Report::new(asked, &lease, &finished.ended, Some(&finished), output);
     let result = outcome(report, &finished.ended, &argv, warnings)?;
     Ok(if interrupt.requested() {
         result.exit(Exit::Interrupted)

@@ -4,6 +4,7 @@ use crate::app::App;
 use crate::fmt;
 use crate::theme::{CHECK, CROSS, WARN};
 use crate::widgets::{self, card};
+use fastgate_base::format;
 use fastgate_status::RunResult;
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Rect};
@@ -63,7 +64,7 @@ pub(super) fn result_line(r: &RunResult, app: &App) -> Line<'static> {
             format!("{:<16}", fmt::fit(&fmt::folder(r.worktree.as_ref()), 16)),
             t.s_dim(),
         ),
-        Span::styled(format!("{:>8}  ", fmt::duration(time)), t.s_text()),
+        Span::styled(format!("{:>8}  ", format::duration(time)), t.s_text()),
         Span::styled(
             format!(
                 "{}, {} · ",
@@ -183,7 +184,7 @@ fn run_row(r: &RunResult, app: &App) -> Row<'static> {
         Cell::from(Span::styled(fmt::ago(started(r), app.now_ms), t.s_dim())),
         Cell::from(r.project.clone()),
         Cell::from(fmt::folder(r.worktree.as_ref())),
-        Cell::from(fmt::duration(time)),
+        Cell::from(format::duration(time)),
         Cell::from(r.targets.len().to_string()),
         Cell::from(Span::styled(failed_text, failed)),
         Cell::from(Span::styled(r.id.clone(), t.s_faint())),

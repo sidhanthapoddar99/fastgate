@@ -1,7 +1,7 @@
 //! Check the links a filesystem glob could use below its fixed prefix.
 
 use super::Paths;
-use globset::{GlobBuilder, GlobMatcher};
+use globset::GlobMatcher;
 use std::io;
 use std::path::{Path, PathBuf};
 
@@ -79,10 +79,7 @@ impl Search<'_> {
 }
 
 fn compile(pattern: &str) -> Result<GlobMatcher, String> {
-    GlobBuilder::new(pattern)
-        .literal_separator(true)
-        .backslash_escape(true)
-        .build()
+    fastgate_base::glob::path(pattern)
         .map(|glob| glob.compile_matcher())
         .map_err(|error| format!("invalid file glob `{pattern}`: {}", error.kind()))
 }

@@ -622,7 +622,6 @@ impl Lease {
         let launch = self.store.stage_launch(self.run(), &record, end)?;
         let a = self.store.admission_for_start(deadline)?;
         check_time(deadline, None)?;
-        self.store.require_run_id(&registration.run)?;
         self.store
             .verify_child_launch(&self.record().ticket, slice)?;
         if self.store.cancelled(registration)? {

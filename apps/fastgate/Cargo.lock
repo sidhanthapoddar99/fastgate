@@ -625,6 +625,7 @@ name = "fastgate-base"
 version = "0.0.0"
 dependencies = [
  "fastgate-diag",
+ "globset",
  "libc",
  "regex",
  "rustix",
@@ -750,7 +751,6 @@ dependencies = [
  "fastgate-exec",
  "fastgate-store",
  "fastgate-workspace",
- "globset",
  "jsonc-parser",
  "rustix",
  "serde",

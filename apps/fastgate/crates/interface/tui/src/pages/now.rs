@@ -197,7 +197,7 @@ fn running_row(r: &Running, app: &App) -> Row<'static> {
     let pct = r
         .usual_ms
         .and_then(|u| fmt::pct(r.running_ms as f64, u as f64));
-    let usual = fmt::known(r.usual_ms, fmt::duration);
+    let usual = fmt::known(r.usual_ms, format::duration);
     // With no usual time there is nothing to compare against, so the bar is left out.
     let against = match pct {
         Some(_) => Line::from(bar(t, pct, 10)),
@@ -209,7 +209,7 @@ fn running_row(r: &Running, app: &App) -> Row<'static> {
         Cell::from(fmt::folder(&r.worktree)),
         Cell::from(r.target.clone()),
         Cell::from(against),
-        cell(format!("{} / {usual}", fmt::duration(r.running_ms)), t),
+        cell(format!("{} / {usual}", format::duration(r.running_ms)), t),
     ])
 }
 
@@ -223,7 +223,7 @@ fn waiting_row(w: &Waiting, app: &App) -> Row<'static> {
         Cell::from(fmt::folder(&w.worktree)),
         Cell::from(w.target.clone()),
         Cell::from(Span::styled(kind, t.s(t.warn()))),
-        Cell::from(Span::styled(fmt::duration(w.waited_ms), t.s_dim())),
+        Cell::from(Span::styled(format::duration(w.waited_ms), t.s_dim())),
     ])
 }
 

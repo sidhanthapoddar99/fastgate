@@ -201,15 +201,14 @@ fn cancelled_or_expired_starts_never_cross_the_durable_gate() {
 }
 
 #[test]
-fn only_legacy_and_initial_reservations_can_prove_no_launch_attempt() {
+fn only_initial_reservations_leave_an_admitted_launch_absent() {
     use Reservation::*;
 
     let parent = grant("parent", 1, 400, None).ticket.registration();
     let child = grant("child", 2, 140, Some(&parent));
-    let id = child.ticket.registration();
     let mut launch = LaunchRecord::for_ticket(&child.ticket);
     launch.boot_id = Some(super::super::boot_id().unwrap().to_owned());
-    for (reservation, pristine) in [
+    for (reservation, absent) in [
         (None, true),
         (Some(Reserved), true),
         (Some(Returned), false),
@@ -218,14 +217,10 @@ fn only_legacy_and_initial_reservations_can_prove_no_launch_attempt() {
         (Some(Running), false),
     ] {
         launch.reservation = reservation;
-        assert_eq!(launch.pristine_for(&id), pristine, "{reservation:?}");
         assert_eq!(
             launch.presence() == super::super::Presence::Absent,
-            pristine
+            absent,
+            "{reservation:?}"
         );
     }
-    launch.reservation = Some(Reserved);
-    assert!(!launch.pristine_for(&parent));
-    launch.ack = Some("reserved-ack".into());
-    assert!(!launch.pristine_for(&id));
 }

@@ -269,7 +269,7 @@ needs = ["build"]
     std::fs::write(
         s.dir.path().join("lease-proof"),
         r#"set -eu
-file="$QUEUE_ROOT/v4/leases/$FASTGATE_LEASE.json"
+file="$QUEUE_ROOT/v5/leases/$FASTGATE_LEASE.json"
 test -f "$file"
 printf '%s\n%s\n%s\n' "$FASTGATE_LEASE" "$FASTGATE_LEASE_THREADS" "$file" > "$1"
 "#,
@@ -925,7 +925,7 @@ fn a_leaf_worker_requires_a_verified_enclosing_run_lease() {
 fn a_direct_target_holds_one_lease_through_its_result() {
     let s = Sample::new();
     let root = s.runtime().join("fastgate/queue");
-    let live = root.join("v4/leases");
+    let live = root.join("v5/leases");
     std::fs::write(
         s.dir.path().join("fastgate.toml"),
         r#"
@@ -950,7 +950,6 @@ command = ["sh", "-c", 'test -f "$LEDGER/$FASTGATE_LEASE.json"']
             .unwrap(),
         None
     );
-    assert!(!root.join(format!("v4/job-{run}.json")).exists());
 }
 
 #[test]

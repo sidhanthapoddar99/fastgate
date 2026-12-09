@@ -38,10 +38,7 @@ pub(super) fn sizes(project: Option<&Folder>) -> io::Result<(u64, u64)> {
     let Some(results) = results(project)? else {
         return Ok((0, 0));
     };
-    Ok(totals(&inventory(
-        results.child(ORDINARY)?.as_ref(),
-        Mode::Preview,
-    )?))
+    Ok(totals(&inventory(results.child(ORDINARY)?.as_ref())?))
 }
 
 fn results(project: Option<&Folder>) -> io::Result<Option<Folder>> {
@@ -69,19 +66,17 @@ pub(super) fn prune(
     policy: Policy,
     mode: Mode,
     pruned: &mut Pruned,
-) -> io::Result<u64> {
-    mode.checkpoint()?;
+) -> io::Result<()> {
     let Some(results) = results(project)? else {
-        return Ok(0);
+        return Ok(());
     };
     let ordinary = results.child(ORDINARY)?;
-    let mut entries = inventory(ordinary.as_ref(), mode)?;
+    let mut entries = inventory(ordinary.as_ref())?;
     entries.sort_unstable_by(|a, b| {
         (fs::modified(&a.stat), &a.lane, &a.name).cmp(&(fs::modified(&b.stat), &b.lane, &b.name))
     });
     let (mut passes, mut traces) = totals(&entries);
     for entry in entries {
-        mode.checkpoint()?;
         let (used, limit, count) = if entry.trace() {
             (&mut traces, policy.max_trace_bytes, &mut pruned.traces)
         } else {
@@ -99,7 +94,7 @@ pub(super) fn prune(
             }
         }
     }
-    Ok(passes)
+    Ok(())
 }
 
 fn remove(entry: Entry, ordinary: Option<&Folder>, apply: bool) -> io::Result<bool> {
@@ -126,13 +121,12 @@ fn remove_ordinary(dir: &Folder, entry: Entry, apply: bool) -> io::Result<bool> 
     entry.remove(dir, apply)
 }
 
-fn inventory(ordinary: Option<&Folder>, mode: Mode) -> io::Result<Vec<Entry>> {
+fn inventory(ordinary: Option<&Folder>) -> io::Result<Vec<Entry>> {
     let mut entries = Vec::new();
     let Some(dir) = ordinary else {
         return Ok(entries);
     };
     for name in fs::entries(dir)? {
-        mode.checkpoint()?;
         let name = name?;
         if let Some(lane) = name.to_str().ok().and_then(ordinary_kind)
             && let Some(stat) = fs::stat(dir, &name)?

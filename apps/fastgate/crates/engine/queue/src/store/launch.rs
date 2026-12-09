@@ -67,8 +67,6 @@ pub struct LaunchRecord {
     /// Only new child grants may return their reservation before exec.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) reservation: Option<Reservation>,
-    #[serde(default, skip_serializing_if = "super::compiler::Phase::is_base")]
-    pub(crate) compiler_cpu: super::compiler::Phase,
 }
 
 impl LaunchRecord {
@@ -94,7 +92,6 @@ impl LaunchRecord {
             supervisor: None,
             group: None,
             reservation: None,
-            compiler_cpu: super::compiler::Phase::Base,
         }
     }
 
@@ -116,38 +113,16 @@ impl LaunchRecord {
                 .is_none_or(|state| !state.has_exec_permission())
     }
 
-    /// The exact published grant has no evidence of a launch attempt.
-    pub(in crate::store) fn pristine_for(&self, registration: &Registration) -> bool {
-        self.ack.is_none() && self.before_launch() && self.without_attachment(registration)
-    }
-
-    fn without_attachment(&self, registration: &Registration) -> bool {
-        let Self {
-            format: FORMAT,
-            stage: _,
-            boot_id: Some(_),
-            registered: Some(seq),
-            ack: _,
-            slice: None,
-            slice_dir: None,
-            scope: None,
-            slice_ownership: crate::scope::SliceOwnership::Unverified,
-            supervisor: None,
-            group: None,
-            reservation: _,
-            compiler_cpu: super::compiler::Phase::Base,
-        } = self
-        else {
-            return false;
-        };
-        *seq == registration.seq
-    }
-
+    /// Whether the record was written on this boot. Every write stamps the boot, so a record
+    /// without one tells nothing about where its command runs.
     pub(crate) fn on_this_boot(&self) -> fastgate_diag::Result<bool> {
-        Ok(match self.boot_id.as_deref() {
-            Some(id) => id == super::boot_id()?,
-            None => true, // Accept format-1 records from before boot IDs were added.
-        })
+        match self.boot_id.as_deref() {
+            Some(id) => Ok(id == super::boot_id()?),
+            None => Err(Box::new(Diagnostic::error(
+                &code::UNREADABLE_ENTRY,
+                "a launch record names no boot, so where its command runs is unknown",
+            ))),
+        }
     }
 
     /// Stop the verified slice from this boot. A name alone carries no permission to stop it.
@@ -193,7 +168,7 @@ impl LaunchRecord {
             ) {
                 return owned_presence(dir, &self.slice_ownership);
             }
-            // Old records have no ownership claim. Preserve their legacy liveness check.
+            // A slice started without a memory cap has no ownership claim: its cgroup tells.
             return match populated(dir) {
                 Ok(true) => Presence::Present,
                 Ok(false) => Presence::Absent,
@@ -380,10 +355,13 @@ impl Store {
         prepared: staged::Prepared,
     ) -> fastgate_diag::Result<staged::Installed> {
         if self.registered_launch(registration)? != *before {
-            return Err(super::job_record::refused(
-                &registration.run,
-                "its launch changed during staging",
-            ));
+            return Err(Box::new(Diagnostic::error(
+                &code::COMMAND_NOT_RUN,
+                format!(
+                    "job {} cannot run because its launch changed during staging",
+                    registration.run
+                ),
+            )));
         }
         prepared.check_parent(self.pinned("leases"))?;
         prepared.install()

@@ -175,15 +175,7 @@ fn a_previous_boot_record_cannot_signal_an_identical_live_process_identity() {
     use std::os::unix::process::CommandExt;
 
     let sample = Sample::new();
-    let prepare = sample.run_env(&["run", "--json"], &[("FASTGATE_GUARD", "off")]);
-    assert_eq!(code(&prepare), 0, "{}", common::stdout(&prepare));
-    let home = sample.home.path().join("fastgate");
-    let root = home.join("scratch");
-    std::fs::DirBuilder::new()
-        .recursive(true)
-        .mode(0o700)
-        .create(&root)
-        .expect("private scratch root");
+    let root = scratch_root(&sample);
     let stale = orphan(&root, "prior-boot-fixture");
     let mut child = Command::new("sleep")
         .arg("60")
@@ -234,7 +226,7 @@ fn a_previous_boot_record_cannot_signal_an_identical_live_process_identity() {
 fn scratch_root(sample: &Sample) -> PathBuf {
     let prepare = sample.run_env(&["run", "--json"], &[("FASTGATE_GUARD", "off")]);
     assert_eq!(code(&prepare), 0, "{}", common::stdout(&prepare));
-    let root = sample.home.path().join("fastgate/scratch");
+    let root = common::scratch_runtime(sample.home.path()).join("fastgate/scratch");
     std::fs::DirBuilder::new()
         .recursive(true)
         .mode(0o700)
@@ -243,13 +235,22 @@ fn scratch_root(sample: &Sample) -> PathBuf {
     root
 }
 
+/// A run folder a dead run of this fastgate left: its claim marker beside it, bound to the folder.
 fn orphan(root: &Path, name: &str) -> PathBuf {
+    use std::os::unix::fs::MetadataExt;
+
     let path = root.join(name);
     std::fs::DirBuilder::new()
         .mode(0o700)
         .create(&path)
         .expect("private orphan folder");
     std::fs::write(path.join(".fastgate-claim"), "").expect("producer claim");
+    let meta = path.symlink_metadata().expect("orphan folder");
+    let claim = serde_json::json!({
+        "name": name,
+        "phase": {"state": "bound", "device": meta.dev(), "inode": meta.ino()},
+    });
+    std::fs::write(root.join(format!(".claim-{name}")), claim.to_string()).expect("claim marker");
     path
 }
 

@@ -726,7 +726,6 @@ impl Call {
         }
         self.tree.confirm().map_err(start_fault)?;
         if self.tree != Tree::Child {
-            store.require_run_id(run)?;
             self.check_starter(store, &record).map_err(start_fault)?;
         }
         Ok(Some(record))

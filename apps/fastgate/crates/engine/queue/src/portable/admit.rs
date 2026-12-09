@@ -16,6 +16,9 @@ use std::{
 
 use crate::probe::{FIXED_QUEUE_CAPACITY_ENV, Probe};
 use fastgate_schedule::request::{Request, Wait};
+
+/// How long a worker waits for its supervisor to publish the worker's own identity.
+const WORKER_PROOF: Duration = Duration::from_secs(10);
 impl Probe {
     pub(crate) fn configured() -> Self {
         if cfg!(feature = "test-machine")
@@ -292,8 +295,28 @@ impl Queue {
         Ok(plan)
     }
 
+    /// The lease a worker runs inside: the run its supervisor named in the lease variable, once
+    /// this process proves it is that run's supervised root. `None` for a process that is not a
+    /// worker, or a worker with no lease variable, because a portable run that is not a worker
+    /// always takes a lease of its own.
+    pub fn enclosing_for_run(&mut self, worker: bool) -> Result<Option<Lease>> {
+        if !worker {
+            return Ok(None);
+        }
+        self.worker_lease(std::env::var(fastgate_base::env::LEASE_ENV).ok())
+    }
+
+    fn worker_lease(&self, named: Option<String>) -> Result<Option<Lease>> {
+        let Some(key) = named else {
+            return Ok(None);
+        };
+        let run = RunId::new(&key)?;
+        self.verify_worker(&run, Instant::now() + WORKER_PROOF)
+            .map(Some)
+    }
+
     /// The worker only borrows after its own OS identity matches the exact supervised root.
-    pub fn verify_worker(&self, run: &RunId, deadline: Instant) -> Result<Lease> {
+    fn verify_worker(&self, run: &RunId, deadline: Instant) -> Result<Lease> {
         let ident = crate::launch::identity(std::process::id()).map_err(|error| {
             Diagnostic::error(
                 &code::COMMAND_NOT_RUN,
@@ -406,5 +429,28 @@ mod tests {
             .admit(request("second"), Wait::No, &mut |_| {})
             .unwrap();
         assert_eq!(after.threads(), 2);
+    }
+
+    #[test]
+    fn only_a_worker_named_by_a_live_supervised_run_borrows_its_lease() {
+        let fixture = tempfile::tempdir().unwrap();
+        let store = Store::at(&fixture.path().join("queue")).unwrap();
+        let mut queue = Queue::new(store, Limits::test_defaults());
+
+        assert!(queue.enclosing_for_run(false).unwrap().is_none());
+        assert!(queue.worker_lease(None).unwrap().is_none());
+        let invalid = queue.worker_lease(Some("not a run id".into())).unwrap_err();
+        assert_eq!(invalid.cause, RunId::new("not a run id").unwrap_err().cause);
+        let unknown = queue.worker_lease(Some("absent".into())).unwrap_err();
+        assert_eq!(
+            unknown.cause,
+            unverified(&RunId::new("absent").unwrap()).cause
+        );
+    }
+
+    #[test]
+    fn a_portable_queue_never_calls_a_project_idle() {
+        let fixture = tempfile::tempdir().unwrap();
+        assert!(!Store::project_idle(fixture.path(), "fixture"));
     }
 }

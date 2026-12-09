@@ -10,8 +10,6 @@ use std::time::{Duration, Instant};
 struct Witness<T> {
     boot_id: T,
     members: BTreeMap<u32, u64>,
-    #[serde(default)]
-    descendants_only: bool,
 }
 
 pub(crate) struct GroupWitness {
@@ -43,7 +41,6 @@ impl GroupWitness {
         let witness = Witness {
             boot_id: crate::store::boot_id().map_err(|d| d.cause)?,
             members: now,
-            descendants_only: true,
         };
         let data = serde_json::to_vec(&witness).map_err(|e| e.to_string())?;
         if data.len() > crate::bounded_io::MAX_BYTES {
@@ -66,8 +63,7 @@ pub(crate) fn anchors(ack: &Path) -> Result<BTreeMap<u32, u64>, String> {
             let witness: Witness<String> = serde_json::from_slice(&raw)
                 .map_err(|e| format!("{} cannot be read: {e}", file.display()))?;
             let boot = crate::store::boot_id().map_err(|d| d.cause)?;
-            // Older records could include unrelated processes that joined the numeric group.
-            Ok(if witness.boot_id == boot && witness.descendants_only {
+            Ok(if witness.boot_id == boot {
                 witness.members
             } else {
                 BTreeMap::new()
@@ -81,21 +77,20 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_legacy_group_witness_grants_no_signal_authority() {
+    fn only_a_witness_from_this_boot_grants_signal_authority() {
         let root = tempfile::tempdir().expect("fixture");
         let ack = root.path().join("probe.ack");
         let dir = super::super::witness_dir(&ack);
         std::fs::create_dir(&dir).expect("witness folder");
         let file = dir.join("members.json");
         let boot = crate::store::boot_id().expect("boot ID");
-        let legacy = serde_json::json!({"boot_id": boot, "members": {"7": 42}});
-        std::fs::write(&file, legacy.to_string()).expect("legacy witness");
-        assert!(anchors(&ack).expect("read legacy witness").is_empty());
+        let earlier = serde_json::json!({"boot_id": "an-earlier-boot", "members": {"7": 42}});
+        std::fs::write(&file, earlier.to_string()).expect("earlier witness");
+        assert!(anchors(&ack).expect("read earlier witness").is_empty());
 
         let owned = Witness {
             boot_id: boot,
             members: BTreeMap::from([(7, 42)]),
-            descendants_only: true,
         };
         std::fs::write(file, serde_json::to_vec(&owned).expect("encode witness"))
             .expect("descendant witness");

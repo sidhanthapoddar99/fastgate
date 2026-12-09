@@ -31,7 +31,7 @@ The `test-retirement` feature lets a fixture shorten the retirement grace. The `
 - `fastgate-workspace`, for the run config (`Run`, `RunKind`, `PerFile`, the default timeout) and the Git repo a declared verdict reads.
 - `fastgate-cache`, for the declared input inventories and verdict keys behind `verdict_cache`.
 - `fastgate-store`, for the home, project IDs and the text log each target writes.
-- `fastgate-base`, for the `FASTGATE_*` variable names and the safe file reads.
+- `fastgate-base`, for the `FASTGATE_*` variable names, the safe file reads and the secret-name rule its redactor reads.
 - `fastgate-diag`, because every fault is a `Diagnostic` and every exit code comes from it.
 - `quick-xml`, for the JUnit reader.
 - `strsim`, for the closest case names shown when a name filter matches nothing.

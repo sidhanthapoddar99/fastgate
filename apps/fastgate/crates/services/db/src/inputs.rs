@@ -6,7 +6,6 @@
 //! template's name, and a changed migration would then reuse a stale template.
 
 use fastgate_diag::{Diagnostic, codes::db as code};
-use globset::GlobBuilder;
 use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
 
@@ -25,9 +24,7 @@ pub(crate) fn hash_inputs(
 fn input_files(root: &Path, globs: &[String]) -> fastgate_diag::Result<Vec<(String, PathBuf)>> {
     let mut out = Vec::new();
     for pattern in globs {
-        let matcher = GlobBuilder::new(pattern)
-            .literal_separator(true)
-            .build()
+        let matcher = fastgate_base::glob::path(pattern)
             .map_err(|e| usage(format!("the template input `{pattern}` is not a glob: {e}")))?
             .compile_matcher();
         let start = literal_start(pattern);

@@ -11,17 +11,11 @@ mod linux;
 mod portable;
 
 #[cfg(target_os = "linux")]
-pub use linux::{
-    RunActivity, enable, enable_with, prune, prune_automatically, record_disable, reset_generation,
-    results_bytes, status,
-};
+pub use linux::{RunActivity, prune, results_bytes, status};
 #[cfg(target_os = "linux")]
 pub(crate) use linux::{record_disable_locked, with_ordinary, write_ordinary};
 #[cfg(not(target_os = "linux"))]
-pub use portable::{
-    RunActivity, enable, enable_with, prune, prune_automatically, record_disable, reset_generation,
-    results_bytes, status,
-};
+pub use portable::{RunActivity, prune, results_bytes, status};
 #[cfg(not(target_os = "linux"))]
 pub(crate) use portable::{record_disable_locked, with_ordinary, write_ordinary};
 
@@ -29,8 +23,7 @@ pub(crate) const ORDINARY: &str = "ordinary-v2";
 
 /// Answers whether the machine queue whose files sit at the path holds no lease or ticket for
 /// the project, so a run folder whose creator has exited may be retired. The caller owns the
-/// queue and answers `false` whenever it cannot be sure. An automatic prune may run the check
-/// on a probe worker past its own deadline, so it is a plain function.
+/// queue and answers `false` whenever it cannot be sure.
 pub type QueueIdle = fn(&Path, &str) -> bool;
 
 #[derive(Clone, Copy)]
@@ -58,8 +51,6 @@ pub struct Pruned {
     pub runs: u64,
     pub bytes: u64,
     pub busy: bool,
-    #[serde(skip)]
-    pub remaining_pass_bytes: u64,
 }
 
 fn is_zero(value: &u64) -> bool {
@@ -73,14 +64,6 @@ pub struct Disable {
     pub selector: String,
     pub disabled_at_unix_ms: i64,
     pub reason: String,
-}
-
-#[derive(Serialize)]
-#[serde(tag = "state", rename_all = "snake_case")]
-pub enum Enable {
-    Cleared { disabled: Disable },
-    Absent,
-    Ambiguous,
 }
 
 #[derive(Clone, Copy)]

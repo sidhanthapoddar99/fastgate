@@ -346,9 +346,7 @@ impl JsPatterns {
                     }
                     escaped.push(letter);
                 }
-                let matched = globset::GlobBuilder::new(&escaped)
-                    .literal_separator(true)
-                    .build()
+                let matched = fastgate_base::glob::path(&escaped)
                     .map_err(|error| format!("invalid TypeScript project pattern: {error}"))?
                     .compile_matcher()
                     .is_match(source);

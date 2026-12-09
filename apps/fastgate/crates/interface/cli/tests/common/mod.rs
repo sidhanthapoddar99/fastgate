@@ -157,7 +157,7 @@ impl Sample {
     }
 
     pub(crate) fn queue_entries(&self, folder: &str) -> impl Iterator<Item = std::fs::DirEntry> {
-        std::fs::read_dir(self.runtime().join("fastgate/queue/v4").join(folder))
+        std::fs::read_dir(self.runtime().join("fastgate/queue/v5").join(folder))
             .into_iter()
             .flatten()
             .flatten()

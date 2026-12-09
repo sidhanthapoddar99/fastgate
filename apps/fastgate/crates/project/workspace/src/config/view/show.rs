@@ -183,7 +183,7 @@ enum Step {
 /// Whether `path` is an `env` entry whose name marks a secret.
 fn secret_path(path: &[Step]) -> bool {
     matches!(path, [.., Step::Key(env), Step::Key(name)]
-        if env == "env" && crate::config::secret::is_secret_name(name))
+        if env == "env" && fastgate_base::secret::is_secret_name(name))
 }
 
 /// The node at a path in a tree.

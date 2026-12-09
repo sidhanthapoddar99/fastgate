@@ -41,6 +41,36 @@ fn every_error_code_has_a_title_a_long_form_and_a_next_step_that_runs() {
 }
 
 #[test]
+fn a_retired_code_still_explains_but_is_not_listed() {
+    let s = Sample::new();
+    let (list, _) = s.json(&["explain"]);
+    let listed: Vec<&str> = list["codes"]
+        .as_array()
+        .expect("codes")
+        .iter()
+        .filter_map(|c| c["code"].as_str())
+        .collect();
+    for id in ["FG1014", "FG8028", "FG8033"] {
+        assert!(!listed.contains(&id), "{id} is retired but still listed");
+        let (doc, out) = s.json(&["explain", id]);
+        assert_eq!(out.status.code(), Some(0), "fastgate explain {id}");
+        assert_eq!(doc["code"]["code"], id);
+        assert_eq!(doc["code"]["exit_code"], 3);
+        let explain = doc["code"]["explain"].as_str().expect("explain");
+        assert!(
+            explain
+                .starts_with("Retired in fastgate 0.1.200. Later versions never report this code"),
+            "{id}: {explain}"
+        );
+        let text = common::stdout(&s.run(&["explain", id]));
+        assert!(
+            text.starts_with(&format!("{id}: ")) && text.contains("\nRetired in fastgate 0.1.200."),
+            "{text}"
+        );
+    }
+}
+
+#[test]
 fn every_related_command_runs() {
     let s = Sample::new();
     let catalog = common::catalog();

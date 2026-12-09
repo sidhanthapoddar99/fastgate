@@ -345,6 +345,12 @@ impl Store {
             .chain(scan.tickets.into_iter().map(|ticket| ticket.who.worktree)))
     }
 
+    /// Only Linux retires run folders, so this answer is never read; it says the project is busy,
+    /// because it cannot be checked.
+    pub fn project_idle(_: &Path, _: &str) -> bool {
+        false
+    }
+
     pub(crate) fn scan(&self, clean: bool) -> Result<Scan> {
         self.check_pinned()?;
         let mut scan = Scan::default();
@@ -393,7 +399,6 @@ impl Store {
             lease: row.lease,
             age_ms,
             memory_now: None,
-            compiler_threads: 0,
             cpu_usec: None,
             cpu_threads: None,
             slice: None,

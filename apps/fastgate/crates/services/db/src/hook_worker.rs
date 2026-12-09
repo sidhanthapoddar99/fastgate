@@ -46,14 +46,10 @@ pub(crate) struct Call {
     pub finished: bool,
 }
 
-/// A run's socket and the expected listener's process incarnation. Older run files recorded
-/// only a path. They can use the command fallback to clean up.
+/// A run's socket and the expected listener's process incarnation.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
-#[serde(untagged)]
-pub(crate) enum Worker {
-    Verified(Identity),
-    Legacy(PathBuf),
-}
+#[serde(transparent)]
+pub(crate) struct Worker(Identity);
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -78,7 +74,7 @@ impl Worker {
                 socket: socket_id(path)?,
             };
             identity.connect(Deadline::new(PROBE_TIME, None))?;
-            Ok(Self::Verified(identity))
+            Ok(Self(identity))
         };
         authenticate().map_err(|e: io::Error| {
             Diagnostic::error(
@@ -102,11 +98,7 @@ impl Worker {
         stop: Option<&AtomicBool>,
     ) -> Option<Call> {
         let deadline = Deadline::new(EXCHANGE_TIME, stop);
-        let connected = match self {
-            Self::Verified(identity) => identity.connect(deadline),
-            Self::Legacy(_) => Err(unverified()),
-        };
-        let stream = match connected {
+        let stream = match self.0.connect(deadline) {
             Ok(stream) => stream,
             Err(e) if request.phase == "before-drop" && gone(&e) => return None,
             Err(e) => {

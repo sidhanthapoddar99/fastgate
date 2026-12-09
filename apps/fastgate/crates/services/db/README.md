@@ -25,7 +25,7 @@ The broker runs on Linux only. On other systems the crate holds just `unavailabl
 | `records` | `RunRow`, `DbRow`, `start_run`, `forget_run`, `runs`, `databases`, `check_format`: the run rows in each server's management database |
 | `roles` | `OWNER`, `server_setup_sql`, `build_sql`, `lost`: who signs in where; each copy has a login role of its own, and `lost` finds roles whose copy is gone |
 | `ident` | `Identity` and the name rules: the `fg` prefixes, `copy_name`, `run_of_copy`, `template_name` |
-| `runfile` | `RunFile`: everything a case needs for one run, in one JSON file |
+| `runfile` | `RunFile` and `FORMAT`: everything a case needs for one run, in one JSON file of format 3; a reader refuses any other format by its number |
 | `wire` | `Conn`, `Target`, `Endpoint`, `Row`, `PgError`, `scram`, `base64`: a small PostgreSQL client with SCRAM-SHA-256 sign-in and simple queries |
 | `procs`, `timing` | the start time that authenticates a socket peer, and `CopyTimings` and `DropTimings` |
 
@@ -34,7 +34,7 @@ The `test-fixtures` feature adds the hidden `test_fixture` module: disposable Do
 ## Depends on
 
 - `fastgate-diag`, because every failure is a `Diagnostic` with a `db` code.
-- `fastgate-base`, for the run ID, atomic writes, file locks, child launch, hex, the clock, the boot ID and the run-file variable name.
+- `fastgate-base`, for the run ID, atomic writes, file locks, child launch, hex, the clock, the boot ID, the run-file variable name and the path glob dialect of template inputs.
 - `fastgate-queue`, for the queue `Store` and `TreeState`: a copy is dropped only once the queue proves its run's tree has exited, and a session reserves through the `Queue`.
 - `fastgate-schedule`, for the `Request`, `Wait`, `Ask` and connection pool a session's reservation and its capacity use.
 - `fastgate-exec` (tests only, with `test-scratch`), so a test build takes scratch from the fixture runtime.

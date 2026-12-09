@@ -1,7 +1,8 @@
 //! The code registry. Each area owns one file and one range of four-digit codes, so two areas never
 //! edit the same file: cli `FG1xxx`, config `FG2xxx`, git `FG3xxx`, select `FG4xxx`, home `FG5xxx`,
 //! run `FG6xxx`, db `FG7xxx`, queue `FG8xxx`, lint `FG9xxx`.
-//! A code is never reused or renumbered once it ships, because agents and scripts match on it.
+//! A code is never reused or renumbered once it ships, because agents and scripts match on it. A
+//! code nothing raises any more moves to the retired list, which `find` still answers from.
 
 pub mod cli;
 pub mod config;
@@ -10,12 +11,13 @@ pub mod git;
 pub mod home;
 pub mod lint;
 pub mod queue;
+mod retired;
 pub mod run;
 pub mod select;
 
 use crate::Code;
 
-/// Every registered code, in id order.
+/// Every code fastgate can raise, in id order. Retired codes are not in it.
 pub fn all() -> Vec<&'static Code> {
     let mut all: Vec<&'static Code> = [
         cli::ALL,
@@ -36,9 +38,12 @@ pub fn all() -> Vec<&'static Code> {
     all
 }
 
-/// The registered code with this id.
+/// The code with this id, live or retired.
 pub fn find(id: &str) -> Option<&'static Code> {
-    all().into_iter().find(|c| c.id.eq_ignore_ascii_case(id))
+    all()
+        .into_iter()
+        .chain(retired::ALL.iter().copied())
+        .find(|c| c.id.eq_ignore_ascii_case(id))
 }
 
 #[cfg(test)]
@@ -80,6 +85,48 @@ mod tests {
                     code.id
                 );
             }
+        }
+    }
+
+    #[test]
+    fn a_retired_id_is_never_defined_again() {
+        let live: BTreeSet<&str> = all().iter().map(|c| c.id).collect();
+        let mut seen = BTreeSet::new();
+        for code in retired::ALL {
+            assert!(seen.insert(code.id), "{} is retired twice", code.id);
+            assert!(
+                !live.contains(code.id),
+                "{} is retired and must not be defined again",
+                code.id
+            );
+        }
+        assert_eq!(
+            seen.into_iter().collect::<Vec<_>>(),
+            ["FG1014", "FG8028", "FG8033"]
+        );
+    }
+
+    #[test]
+    fn a_retired_code_is_found_and_says_since_when() {
+        for code in retired::ALL {
+            let found = find(&code.id.to_lowercase()).expect("a retired code is still found");
+            assert_eq!(found.id, code.id);
+            assert_eq!(found.explain, code.explain);
+            let since = found
+                .explain
+                .strip_prefix("Retired in fastgate ")
+                .and_then(|rest| rest.split_once(". "))
+                .map(|(version, _)| version)
+                .unwrap_or_else(|| panic!("{} does not say when it retired", code.id));
+            assert!(
+                since.split('.').count() == 3
+                    && since
+                        .split('.')
+                        .all(|part| !part.is_empty() && part.chars().all(|c| c.is_ascii_digit())),
+                "{} retired in `{since}`, which is not a version",
+                code.id
+            );
+            assert!(!code.title.is_empty(), "{} needs its title", code.id);
         }
     }
 }

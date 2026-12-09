@@ -3,25 +3,13 @@
 /// What a value that could not be read shows.
 pub(crate) const UNKNOWN: &str = "unknown";
 
-/// A duration such as `850ms`, `4.2s`, `1m02s` or `2h05m`.
-pub(crate) fn duration(ms: u64) -> String {
-    let s = ms / 1000;
-    match ms {
-        0..1_000 => format!("{ms}ms"),
-        1_000..10_000 => format!("{:.1}s", ms as f64 / 1000.0),
-        10_000..60_000 => format!("{s}s"),
-        60_000..3_600_000 => format!("{}m{:02}s", s / 60, s % 60),
-        _ => format!("{}h{:02}m", s / 3600, (s % 3600) / 60),
-    }
-}
-
 /// How long ago, from two times in milliseconds.
 pub(crate) fn ago(then_ms: u64, now_ms: u64) -> String {
     let ms = now_ms.saturating_sub(then_ms);
     if ms < 1_000 {
         "just now".into()
     } else {
-        format!("{} ago", duration(ms - ms % 1_000))
+        format!("{} ago", fastgate_base::format::duration(ms - ms % 1_000))
     }
 }
 
@@ -121,7 +109,7 @@ pub(crate) fn fit(text: &str, width: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use fastgate_base::format::bytes;
+    use fastgate_base::format::{bytes, duration};
 
     #[test]
     fn units_and_durations_read_as_people_say_them() {

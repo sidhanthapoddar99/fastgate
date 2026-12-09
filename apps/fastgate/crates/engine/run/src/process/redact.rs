@@ -1,7 +1,7 @@
 //! Keeping secrets out of logs and the terminal: the value of every variable whose name marks it
 //! as a secret is replaced wherever it appears, because people without that access read logs.
 
-use fastgate_workspace::config::secret::is_secret_name;
+use fastgate_base::secret::is_secret_name;
 use fastgate_workspace::config::secret::{mask_values, url_passwords};
 
 fn regex_escape(text: &str) -> String {
@@ -134,6 +134,20 @@ mod tests {
         assert_eq!(
             r.apply(text),
             "token [redacted] pass [redacted] key [redacted] home /home/someone [redacted]"
+        );
+    }
+
+    #[test]
+    fn every_name_the_shared_secret_rule_marks_is_hidden() {
+        let r = Redactor::from_vars([
+            ("AUTHORIZATION", "Bearer hdr-0042"),
+            ("signing-key", "sig-0043"),
+            ("SENTRY_DSN", "https://dsn-0044.invalid"),
+            ("EDITOR", "vim"),
+        ]);
+        assert_eq!(
+            r.apply("a Bearer hdr-0042 b sig-0043 c https://dsn-0044.invalid d vim"),
+            "a [redacted] b [redacted] c [redacted] d vim"
         );
     }
 

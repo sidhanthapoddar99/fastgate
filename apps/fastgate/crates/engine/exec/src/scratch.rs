@@ -35,14 +35,16 @@ pub struct Scratch {
 }
 
 impl Scratch {
-    /// Sweeps and claims an exclusive run folder in the user runtime tmpfs.
+    /// Sweeps and claims an exclusive run folder in the user runtime tmpfs. The home is not used
+    /// here; it is in the signature because the portable backend keeps its shared-output lock
+    /// there.
     pub fn start(
-        home: &Path,
+        _home: &Path,
         run: &str,
         warnings: &mut Vec<Diagnostic>,
     ) -> fastgate_diag::Result<Self> {
         let runtime = scratch_runtime().map_err(cannot)?;
-        let scratch = Self::start_with_open(home, &runtime, run, warnings, open_run)?;
+        let scratch = Self::start_with_open(&runtime, run, warnings, open_run)?;
         std::fs::DirBuilder::new()
             .mode(0o700)
             .create(scratch.staging())
@@ -74,13 +76,11 @@ impl Scratch {
     }
 
     fn start_with_open(
-        home: &Path,
         runtime: &Path,
         run: &str,
         warnings: &mut Vec<Diagnostic>,
         open_run: OpenRun,
     ) -> fastgate_diag::Result<Self> {
-        try_sweep(&home.join("scratch"), warnings, open_run);
         let root = runtime_root(runtime).map_err(cannot)?;
         Self::start_claim(root, run, warnings, open_run)
     }
@@ -129,12 +129,11 @@ impl Scratch {
     }
 
     /// An empty run can clean stale scratch without claiming a new producer directory.
-    pub fn sweep_only(home: &Path, diagnostics: &mut Vec<Diagnostic>) {
+    pub fn sweep_only(diagnostics: &mut Vec<Diagnostic>) {
         match scratch_runtime() {
             Ok(runtime) => try_sweep(&runtime.join("fastgate/scratch"), diagnostics, open_run),
             Err(why) => diagnostics.push(warning(&format!("scratch sweep: {why}"))),
         }
-        try_sweep(&home.join("scratch"), diagnostics, open_run);
     }
 
     pub fn path(&self) -> &Path {
@@ -274,41 +273,28 @@ fn sweep_into(root: &Path, held: &RootLock, kept: &mut Kept, open_run: OpenRun) 
             place::retire_placing(&entry.path(), held, kept);
             continue;
         }
-        if let Err(why) = sweep_legacy(&entry, &boot, kept, open_run) {
+        if let Err(why) = note_unclaimed(&entry, kept) {
             kept.not_retired(&entry.path(), &entry.path(), &why);
         }
     }
     Ok(())
 }
 
-fn sweep_legacy(
-    entry: &std::fs::DirEntry,
-    boot: &io::Result<BootId>,
-    kept: &mut Kept,
-    open_run: OpenRun,
-) -> io::Result<()> {
+/// A folder with no claim marker beside it is no run of this fastgate, so it is told and left
+/// alone. One with a marker is the first pass's to retire.
+fn note_unclaimed(entry: &std::fs::DirEntry, kept: &mut Kept) -> io::Result<()> {
     if !entry.file_type()?.is_dir() {
         return Ok(());
     }
-    sweep_run(&entry.path(), boot, kept, open_run)
-}
-
-fn sweep_run(
-    path: &Path,
-    boot: &io::Result<BootId>,
-    kept: &mut Kept,
-    open_run: OpenRun,
-) -> io::Result<()> {
-    match claim::marker(path)?.symlink_metadata() {
-        Ok(_) => return Ok(()), // An external claim is always authoritative.
-        Err(e) if e.kind() == io::ErrorKind::NotFound => {}
-        Err(e) => return Err(e),
+    let path = entry.path();
+    match claim::marker(&path)?.symlink_metadata() {
+        Ok(_) => Ok(()),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {
+            kept.unclaimed(&path);
+            Ok(())
+        }
+        Err(e) => Err(e),
     }
-    if !claimed(path) {
-        kept.unclaimed(path);
-        return Ok(());
-    }
-    retire_claim(path, boot, kept, open_run)
 }
 
 fn retire_claim(
@@ -344,6 +330,7 @@ fn retire_claim(
 }
 
 /// The claim is written once while holding the root and run locks, before producers start.
+#[cfg(test)]
 fn claimed(path: &Path) -> bool {
     path.join(CLAIM)
         .symlink_metadata()
@@ -362,6 +349,19 @@ fn cannot(why: io::Error) -> Box<Diagnostic> {
     .boxed()
 }
 
+/// A run folder `run` in `root` as a run of this fastgate leaves it: its claim marker bound to the
+/// folder, and its own claim inside.
+#[cfg(test)]
+fn claimed_run(root: &Path, run: &str) -> PathBuf {
+    let held = RootLock::take(root).expect("root lock");
+    let path = root.join(run);
+    let mut claim = claim::Claim::reserve(&path, &held).expect("reserve the claim");
+    private(&path).expect("run folder");
+    claim.bind(&path, &held).expect("bind the claim");
+    std::fs::write(path.join(CLAIM), "").expect("claim");
+    path
+}
+
 #[cfg(test)]
 mod sweep_tests;
 
@@ -376,19 +376,16 @@ mod tests {
     fn missing_openat2_refuses_the_run_before_it_has_scratch() {
         let home = tempfile::tempdir_in("/dev/shm").expect("tmpfs home");
         let runtime = private(&home.path().join("runtime")).expect("fixture runtime");
-        let fallback = private(&home.path().join("scratch")).expect("fallback scratch");
-        let stale = private(&fallback.join("previous-claim")).expect("previous run");
-        std::fs::write(stale.join(CLAIM), "").expect("previous claim");
+        let root = runtime_root(&runtime).expect("fixture scratch root");
+        let stale = claimed_run(&root, "previous-claim");
         let run = "no-openat2";
-        let root = runtime.join("fastgate/scratch");
         let mut warnings = Vec::new();
-        let result =
-            Scratch::start_with_open(home.path(), &runtime, run, &mut warnings, |parent, name| {
-                if name == "." {
-                    return Err(Errno::NOSYS);
-                }
-                open_run(parent, name)
-            });
+        let result = Scratch::start_with_open(&runtime, run, &mut warnings, |parent, name| {
+            if name == "." {
+                return Err(Errno::NOSYS);
+            }
+            open_run(parent, name)
+        });
         let Err(fault) = result else {
             panic!("scratch was admitted without openat2");
         };
@@ -406,8 +403,7 @@ mod tests {
         let home = tempfile::tempdir_in("/dev/shm").expect("tmpfs home");
         let runtime = private(&home.path().join("runtime")).expect("fixture runtime");
         let root = runtime_root(&runtime).expect("fixture scratch root");
-        let stale = private(&root.join("old-claim")).expect("old run");
-        std::fs::write(stale.join(CLAIM), "").expect("old claim");
+        let stale = claimed_run(&root, "old-claim");
         let raw = private(&stale.join("producer-old"))
             .expect("old producer")
             .join("junit.xml");
@@ -415,8 +411,7 @@ mod tests {
         let new_run = "new-claim";
         let mut warnings = Vec::new();
         let unavailable = |_: &OwnedFd, _: &OsStr| Err(Errno::NOSYS);
-        let Err(fault) =
-            Scratch::start_with_open(home.path(), &runtime, new_run, &mut warnings, unavailable)
+        let Err(fault) = Scratch::start_with_open(&runtime, new_run, &mut warnings, unavailable)
         else {
             panic!("scratch was admitted without openat2");
         };
@@ -435,9 +430,8 @@ mod tests {
             "admission made a new run folder"
         );
 
-        let retry =
-            Scratch::start_with_open(home.path(), &runtime, new_run, &mut warnings, open_run)
-                .expect("admit once openat2 is available");
+        let retry = Scratch::start_with_open(&runtime, new_run, &mut warnings, open_run)
+            .expect("admit once openat2 is available");
         assert!(
             !stale.exists(),
             "the later sweep did not retire the old claim"

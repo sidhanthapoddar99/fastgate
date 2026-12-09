@@ -28,8 +28,6 @@ pub use portable::disk;
 mod clock;
 pub mod history;
 #[cfg(target_os = "linux")]
-mod jobs;
-#[cfg(target_os = "linux")]
 pub mod launch;
 mod lease_env;
 mod probe;

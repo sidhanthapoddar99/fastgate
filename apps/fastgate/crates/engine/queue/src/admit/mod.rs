@@ -248,7 +248,6 @@ impl Queue {
                 format!("run {run} already waits or runs"),
             )));
         }
-        self.store.require_run_id(run)?;
         self.store.clear_cancel(run)
     }
 

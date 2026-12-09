@@ -4,21 +4,22 @@
 
 use super::super::agent::{self, busy_text, cases, headline, place, targets};
 use crate::runview::failures::{self, Failure};
-use crate::runview::model::human::{count, duration, millis};
+use crate::runview::model::human::{count, millis};
 use crate::runview::model::{QueueSnapshot, Snapshot, State, TargetSnapshot};
 use crate::runview::verdict::single_line;
+use fastgate_base::{format, time};
 use fastgate_tui::run::{Bar, Board, Ended, Fact, Mark, Said, Summary, Tone};
 use serde_json::Value;
 use std::time::Duration;
 
-/// `Selected 14 targets in 0.1s · for the changes since HEAD~1`.
+/// `Selected 14 targets in 120ms · for the changes since HEAD~1`.
 pub(crate) fn selected(n: usize, took: Duration, header: &str) -> Said {
     Said {
         verb: "Selected".into(),
         tone: Tone::Accent,
         words: vec![
             Fact::plain(targets(n)),
-            Fact::dim(format!("in {}", duration(took))),
+            Fact::dim(format!("in {}", format::duration(time::millis(took)))),
         ],
         details: vec![Fact::dim(single_line(header))],
     }
@@ -29,7 +30,10 @@ pub(crate) fn waited(took: Duration) -> Said {
     Said {
         verb: "Waited".into(),
         tone: Tone::Warn,
-        words: vec![Fact::dim(duration(took)), Fact::plain("for the queue")],
+        words: vec![
+            Fact::dim(format::duration(time::millis(took))),
+            Fact::plain("for the queue"),
+        ],
         details: Vec::new(),
     }
 }
@@ -209,7 +213,7 @@ fn target(t: &Value, fails: &[Failure]) -> Ended {
         details.push(Fact::dim(format!("reused from {}", single_line(origin))));
     }
     if let Some(wall) = t["wall_ms"].as_f64().filter(|ms| *ms > 0.0) {
-        details.push(Fact::dim(duration(Duration::from_millis(wall as u64))));
+        details.push(Fact::dim(format::duration(wall as u64)));
     }
     let failure = (mark == Mark::Failed).then(|| {
         fails.iter().find(|f| f.target == name).map_or_else(

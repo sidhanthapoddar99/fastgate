@@ -43,9 +43,6 @@ pub struct Lease {
     pub name: String,
     pub shard: usize,
     pub schemas: Vec<String>,
-    /// Older leases saved their random password. They can be cleaned up with that credential.
-    #[serde(default, skip_serializing, rename = "password")]
-    pub(crate) legacy_password: Option<String>,
     /// The case the copy is for, which a hook's `cases` filter matches.
     pub case: Option<String>,
     pub by: By,
@@ -72,7 +69,6 @@ impl Lease {
             name: planned.name.clone(),
             shard,
             schemas: planned.schemas.clone(),
-            legacy_password: None,
             case: case.map(str::to_owned),
             by,
             owner_pid,
@@ -99,10 +95,7 @@ impl Lease {
         Copy {
             name: self.name.clone(),
             schemas: self.schemas.clone(),
-            password: self
-                .legacy_password
-                .clone()
-                .unwrap_or_else(|| run.copy_password(&self.name)),
+            password: run.copy_password(&self.name),
         }
     }
 
@@ -112,12 +105,6 @@ impl Lease {
 
     /// Write the lease, private to its owner, before anything is made under its name.
     pub fn write(&self, cases_dir: &Path) -> fastgate_diag::Result<()> {
-        if self.legacy_password.is_some() {
-            return Err(bad(
-                &Self::path(cases_dir, &self.name),
-                "an older copy can only be cleaned up",
-            ));
-        }
         let json = serde_json::to_vec(self).expect("a lease serialises");
         fastgate_base::fs::atomic::write(&Self::path(cases_dir, &self.name), &json).map(|_| ())
     }

@@ -1,29 +1,11 @@
-//! Which variables hold secrets, one rule for every place that shows a value: the logs and the
-//! terminal of a run, and the config views. People without that access read all of them.
+//! How a secret value is hidden wherever a value is shown: the logs and the terminal of a run, and
+//! the config views. People without that access read all of them. Which names mark a secret is
+//! `fastgate_base::secret`.
 
 use std::ops::Range;
 
-/// Words in a variable's name that mark its value as a secret.
-const SECRET_WORDS: [&str; 9] = [
-    "TOKEN",
-    "SECRET",
-    "PASSWORD",
-    "PASSWD",
-    "CREDENTIAL",
-    "PRIVATE",
-    "API_KEY",
-    "DATABASE_URL",
-    "DSN",
-];
-
 /// What a secret value is replaced with.
 pub const MASK: &str = "[redacted]";
-
-/// Whether a variable's name marks its value as a secret.
-pub fn is_secret_name(name: &str) -> bool {
-    let upper = name.to_ascii_uppercase();
-    SECRET_WORDS.iter().any(|w| upper.contains(w)) || upper.ends_with("_KEY")
-}
 
 /// The userinfo password in every URL within an environment value, filter or argument.
 pub fn url_passwords(value: &str) -> impl Iterator<Item = &str> {
@@ -125,11 +107,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn names_and_url_passwords_mark_secrets() {
-        assert!(is_secret_name("GITHUB_TOKEN"));
-        assert!(is_secret_name("database_url"));
-        assert!(is_secret_name("AWS_ACCESS_KEY"));
-        assert!(!is_secret_name("HOME"));
+    fn url_passwords_mark_secrets() {
         assert_eq!(
             url_passwords("postgres://app:s3cret@db:5432/x").collect::<Vec<_>>(),
             ["s3cret"]

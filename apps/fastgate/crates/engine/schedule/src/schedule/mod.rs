@@ -37,8 +37,6 @@ use walk::{Walk, spent_under};
 pub struct Live {
     pub lease: Lease,
     pub memory_now: Option<u64>,
-    /// Extra threads charged to the parent while this lease's compiler runs.
-    pub compiler_threads: u32,
     /// The CPU time its cgroup has used so far, in microseconds.
     pub cpu_usec: Option<u64>,
     /// The CPU it kept busy over the sampling window, in threads; `None` when it has no cgroup or
@@ -52,10 +50,7 @@ pub struct Live {
 
 impl Live {
     pub fn charged_threads(&self) -> u32 {
-        self.lease
-            .grant
-            .threads
-            .saturating_add(self.compiler_threads)
+        self.lease.grant.threads
     }
 
     /// What the lease counts for in fastgate's ledger: its grant, or more if it uses more.

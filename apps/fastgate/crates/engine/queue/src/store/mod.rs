@@ -3,17 +3,19 @@
 //!
 //! ```text
 //! admit.lock             one admission at a time
-//! v4/tickets/<run>.json  a waiting run, locked by the process that waits, touched at each check
-//! v4/leases/<run>.json   a running run, locked by its starter and its command
-//! v4/leases/<run>.run    how far the run's command has got, and where it runs
-//! v4/launch/<run>.ack    what the run's launcher did: started, failed to start, or cancelled
-//! v4/retired/<run>.json  a lease whose run has ended, kept a week for `tree`
-//! v4/cleanup/<slice>.json  a slice a dead run left, to stop
-//! v4/holds/             legacy directory retained for older queue versions
-//! v4/cancel/<run>.json   a run `fastgate queue cancel` named
-//! v4/.identity          the ID used to bind a registration to its queue
-//! v4/cpu.json            the CPU sampler's recent readings
+//! v5/tickets/<run>.json  a waiting run, locked by the process that waits, touched at each check
+//! v5/leases/<run>.json   a running run, locked by its starter and its command
+//! v5/leases/<run>.run    how far the run's command has got, and where it runs
+//! v5/launch/<run>.ack    what the run's launcher did: started, failed to start, or cancelled
+//! v5/retired/<run>.json  a lease whose run has ended, kept a week for `tree`
+//! v5/cleanup/<slice>.json  a slice a dead run left, to stop
+//! v5/cancel/<run>.json   a run `fastgate queue cancel` named
+//! v5/.identity          the ID used to bind a registration to its queue
+//! v5/cpu.json            the CPU sampler's recent readings
 //! ```
+//!
+//! A queue another generation wrote, such as `v4/`, is never read, changed or removed: a run of
+//! this fastgate neither sees its entries nor waits for them.
 //!
 //! Per-home history stays in `queue/` in the selected fastgate home:
 //!
@@ -22,19 +24,16 @@
 //! v1/output/<run>.log    a `--json` run's command output, kept a week
 //! ```
 
-pub(crate) mod compiler;
 mod cpu;
 mod entries;
 mod files;
 mod identity;
-mod invocation;
 use crate::records;
-mod job_grant;
-mod job_record;
 mod launch;
 mod marks;
 mod memory;
 mod open;
+mod projects;
 pub(crate) mod reservation;
 pub(crate) mod staged;
 
@@ -65,13 +64,13 @@ use std::path::{Path, PathBuf};
 const LOCK: &str = "admit.lock";
 
 /// The live queue generation inside the account folder.
-pub const GENERATION: &str = "v4";
+pub const GENERATION: &str = "v5";
 const KEPT_GENERATION: &str = "v1";
 const ID_FILE: &str = ".identity";
 
 /// The folders of live state, in the account home queue.
-const LIVE: [&str; 7] = [
-    "tickets", "leases", "launch", "retired", "cleanup", "holds", "cancel",
+const LIVE: [&str; 6] = [
+    "tickets", "leases", "launch", "retired", "cleanup", "cancel",
 ];
 
 /// The folders of what runs leave for later, in the home.
@@ -561,6 +560,78 @@ mod tests {
         for marker in markers {
             assert_eq!(std::fs::read(marker).unwrap(), b"old data");
         }
+    }
+
+    #[test]
+    fn a_v4_queue_and_its_old_records_are_left_unread() {
+        let dir = tempfile::tempdir().expect("temp");
+        let live = dir.path().join("machine");
+        let kept = dir.path().join("home-queue");
+        let old = live.join("v4");
+        for folder in LIVE.iter().chain(&["holds"]) {
+            std::fs::create_dir_all(old.join(folder)).unwrap();
+        }
+        let files = [
+            (old.join(".identity"), "old-queue".to_owned()),
+            (
+                old.join("job-old.json"),
+                r#"{"id":"old","phase":{"phase":"waiting"}}"#.to_owned(),
+            ),
+            (
+                old.join("invocation-old.json"),
+                r#"{"phase":{"phase":"open"},"jobs":["old"]}"#.to_owned(),
+            ),
+            (
+                old.join("output-old.json"),
+                r#"{"boot":"b","phase":{"phase":"charged"}}"#.to_owned(),
+            ),
+            (old.join("leases/old.json"), "{}".to_owned()),
+            (
+                old.join("leases/old.run"),
+                r#"{"format":1,"stage":"running","compiler_cpu":{"charged":{"pid":1,"start":2,"extra":3}}}"#
+                    .to_owned(),
+            ),
+            (old.join("holds/project-p.json"), r#"{"format":4}"#.to_owned()),
+        ];
+        for (path, text) in &files {
+            std::fs::write(path, text).unwrap();
+        }
+        assert!(Store::existing_at(&live, &kept).unwrap().is_none());
+
+        let store = Store::split(&live, &kept).unwrap();
+        assert_eq!(store.root(), live.join("v5"));
+        assert!(!store.root().join("holds").exists());
+        let scan = store.scan().expect("the old generation is never scanned");
+        assert!(scan.leases.is_empty() && scan.tickets.is_empty() && scan.damaged.is_empty());
+        let run = RunId::new("old").unwrap();
+        assert_eq!(store.state(&run).unwrap(), None);
+        assert_eq!(store.launch_record(&run).unwrap(), None);
+        store.cleanup();
+        for (path, text) in &files {
+            assert_eq!(&std::fs::read_to_string(path).unwrap(), text);
+        }
+    }
+
+    #[test]
+    fn a_launch_record_without_a_boot_is_never_taken_for_this_boot() {
+        let dir = tempfile::tempdir().expect("temp");
+        let store = Store::at(&dir.path().join("queue")).unwrap();
+        let run = RunId::new("no-boot").unwrap();
+        let slice = dir.path().join("gone.slice");
+        let record = serde_json::json!({"format": 1, "stage": "running", "slice_dir": slice});
+        std::fs::write(store.launch_path(&run), record.to_string()).unwrap();
+        let record = store.launch_record(&run).unwrap().expect("a record");
+        let error = record.on_this_boot().expect_err("no boot is no answer");
+        assert_eq!(error.code.id, "FG8003");
+        assert_eq!(
+            error.cause,
+            "a launch record names no boot, so where its command runs is unknown"
+        );
+        assert_eq!(
+            record.presence(),
+            Presence::Unknown(error.cause.clone()),
+            "its empty slice no longer reads as gone"
+        );
     }
 
     #[test]

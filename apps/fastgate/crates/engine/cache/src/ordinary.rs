@@ -22,7 +22,6 @@ mod verdict;
 mod verdict_notes;
 
 pub use lookup::{BoundLookup, Lookup};
-use lookup::{Refusal, enabled_generation};
 pub use verdict::{VerdictKey, VerdictPass, VerdictScope};
 pub use verdict_notes::{VerdictNote, VerdictState};
 
@@ -34,11 +33,10 @@ pub struct Results {
     keys: fastgate_store::CaseKeys,
 }
 
-/// The target and reset generation under which one attempt began.
+/// The target, and its disable marker, under which one attempt began.
 pub struct Attempt {
     target: String,
     marker: PathBuf,
-    reset: Option<Vec<u8>>,
 }
 
 impl Attempt {
@@ -59,8 +57,6 @@ struct Receipt {
     selector: String,
     run_id: String,
     saved: SystemTime,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    reset: Option<Vec<u8>>,
     inputs: Vec<InputStamp>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     artifacts: Vec<InputStamp>,
@@ -212,10 +208,8 @@ impl Results {
         with_ordinary(&self.entry(selector), LockMode::Shared, |path| {
             let marker =
                 path.with_file_name(attempt.marker.file_name().expect("target marker name"));
-            if generation(&marker)? != attempt.reset {
-                return Err(Unkeyable(
-                    "the target's cache was reset during the attempt".into(),
-                ));
+            if lookup::disabled(&marker) {
+                return Err(Unkeyable("the target's results cache is disabled".into()));
             }
             publish(
                 path,
@@ -223,7 +217,6 @@ impl Results {
                     selector: selector.into(),
                     run_id: run_id.into(),
                     saved: SystemTime::now().max(UNIX_EPOCH),
-                    reset: attempt.reset.clone(),
                     inputs,
                     artifacts,
                     counts,
@@ -260,13 +253,6 @@ impl Receipt {
 
 fn checkout_id(root: &Path) -> String {
     hex::encode(Sha256::digest(root.as_os_str().as_encoded_bytes()))
-}
-
-fn generation(marker: &Path) -> Result<Option<Vec<u8>>, Unkeyable> {
-    enabled_generation(marker).map_err(|why| match why {
-        Refusal::Disabled => Unkeyable("the target's results cache is disabled".into()),
-        Refusal::Miss(why) => Unkeyable(why.into()),
-    })
 }
 
 fn publish(path: &Path, receipt: Receipt) -> Result<(), Unkeyable> {

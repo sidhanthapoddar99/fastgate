@@ -160,10 +160,7 @@ fn syntax(text: &str, kind: Kind) -> Result<(), String> {
         return Err("** must be a whole path component".into());
     }
     let pattern = suffix.join("/");
-    globset::GlobBuilder::new(&pattern)
-        .literal_separator(true)
-        .backslash_escape(true)
-        .build()
+    fastgate_base::glob::path(&pattern)
         .map(|_| ())
         .map_err(|error| format!("`{text}` is not a valid path glob: {}", error.kind()))
 }

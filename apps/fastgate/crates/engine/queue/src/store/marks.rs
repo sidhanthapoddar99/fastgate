@@ -53,14 +53,14 @@ impl Store {
 
     /// A failed mark lookup says nothing about whether the command may start.
     pub(crate) fn cancelled(&self, registration: &Registration) -> fastgate_diag::Result<bool> {
-        if let Some(placed) = self.cancel_mark(&registration.run)?
-            && placed.on_this_boot()?
-            && placed.registered.is_none_or(|seq| seq == registration.seq)
-        {
-            // A numberless older mark was protected by the same lock and cleared on registration.
-            return Ok(true);
-        }
-        self.job_cancelled(registration)
+        // A numberless mark was protected by the same lock and cleared on registration.
+        Ok(match self.cancel_mark(&registration.run)? {
+            Some(placed) => {
+                placed.on_this_boot()?
+                    && placed.registered.is_none_or(|seq| seq == registration.seq)
+            }
+            None => false,
+        })
     }
 
     fn cancel_mark(&self, run: &RunId) -> fastgate_diag::Result<Option<Placed>> {

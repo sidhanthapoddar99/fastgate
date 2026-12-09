@@ -1,28 +1,9 @@
 //! Numbers as the compact run views write them: short, unpadded, and `unknown` for a value the run
 //! could not estimate, never 0.
 
-use std::time::Duration;
-
-/// `1m42s`, `38s`, `0.4s` or `1h02m`.
-pub(crate) fn duration(d: Duration) -> String {
-    let secs = d.as_secs();
-    if secs >= 3600 {
-        format!("{}h{:02}m", secs / 3600, (secs % 3600) / 60)
-    } else if secs >= 60 {
-        format!("{}m{:02}s", secs / 60, secs % 60)
-    } else if secs >= 10 || d.subsec_millis() == 0 {
-        format!("{secs}s")
-    } else {
-        format!("{:.1}s", d.as_secs_f64())
-    }
-}
-
-/// A duration in milliseconds, or `unknown`.
+/// A duration in milliseconds in the one shape every view uses, or `unknown`.
 pub(crate) fn millis(ms: Option<u64>) -> String {
-    ms.map_or_else(
-        || "unknown".to_owned(),
-        |ms| duration(Duration::from_millis(ms)),
-    )
+    ms.map_or_else(|| "unknown".to_owned(), fastgate_base::format::duration)
 }
 
 /// `1,203`.
@@ -56,10 +37,11 @@ mod tests {
 
     #[test]
     fn numbers_are_short_and_unpadded() {
-        assert_eq!(duration(Duration::from_millis(102_400)), "1m42s");
-        assert_eq!(duration(Duration::from_secs(38)), "38s");
-        assert_eq!(duration(Duration::from_millis(400)), "0.4s");
-        assert_eq!(duration(Duration::from_secs(3_720)), "1h02m");
+        assert_eq!(millis(Some(102_400)), "1m42s");
+        assert_eq!(millis(Some(38_000)), "38s");
+        assert_eq!(millis(Some(3_000)), "3.0s");
+        assert_eq!(millis(Some(400)), "400ms");
+        assert_eq!(millis(Some(3_720_000)), "1h02m");
         assert_eq!(millis(None), "unknown");
         assert_eq!(
             [count(7), count(1_203), count(1_000_000)],

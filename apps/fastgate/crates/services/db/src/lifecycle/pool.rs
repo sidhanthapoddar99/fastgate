@@ -142,7 +142,7 @@ fn keep_errors(
 }
 
 fn refill(run: &RunFile) -> fastgate_diag::Result<()> {
-    let shard = pick_shared_shard(shared_shards(run)?)?;
+    let shard = pick_shared_shard(run.shared_shards)?;
     for _ in 0..copy::DRAWS {
         let planned = copy::plan_with(&run.run, run.schemas.len(), |name| {
             Ok(run.copy_password(name))
@@ -239,7 +239,7 @@ fn transfer(
 }
 
 fn enabled(run: &RunFile, shard: usize) -> bool {
-    depth(run) > 0 && shard < run.shared_shards.unwrap_or(run.ports.len())
+    depth(run) > 0 && shard < run.shared_shards
 }
 
 fn depth(run: &RunFile) -> usize {

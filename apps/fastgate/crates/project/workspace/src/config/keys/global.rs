@@ -114,9 +114,6 @@ pub struct Reserve {
     #[serde(default = "default_disk_floor")]
     #[cfg_attr(feature = "schema", schemars(regex(pattern = fastgate_base::amount::MEMORY_PATTERN)))]
     pub disk_floor: Sourced<String>,
-    /// Legacy Cargo incremental sweep setting, accepted for existing configurations.
-    #[serde(default = "default_sweep_all_incremental")]
-    pub sweep_all_incremental: Sourced<bool>,
     /// How long a run may wait before nothing new may pass it: whole numbers with units `h`, `m`,
     /// `s` and `ms`, such as `10m`.
     #[serde(default = "default_starve_after")]
@@ -131,7 +128,6 @@ impl Default for Reserve {
             memory: None,
             memory_floor: default_memory_floor(),
             disk_floor: default_disk_floor(),
-            sweep_all_incremental: default_sweep_all_incremental(),
             starve_after: default_starve_after(),
         }
     }
@@ -147,10 +143,6 @@ fn default_memory_floor() -> Sourced<String> {
 
 fn default_disk_floor() -> Sourced<String> {
     Sourced::default_value("5%".to_owned())
-}
-
-fn default_sweep_all_incremental() -> Sourced<bool> {
-    Sourced::default_value(true)
 }
 
 fn default_starve_after() -> Sourced<String> {

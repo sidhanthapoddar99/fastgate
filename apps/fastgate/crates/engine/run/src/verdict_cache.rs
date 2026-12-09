@@ -180,7 +180,7 @@ impl<'a> Run<'a> {
             let disabled = self
                 .store
                 .disable_verdict(&pending.attempt, "a sampled run disagreed with its verdict");
-            return Ok(if matches!(disabled, Ok(true)) {
+            return Ok(if disabled.is_ok() {
                 "the sample disagreed and disabled reuse"
             } else {
                 "the sample disagreed but its cache state could not be retired"

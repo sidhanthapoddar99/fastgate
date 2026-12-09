@@ -1,4 +1,4 @@
-//! The sweep retires a record from an older build only on proof, and keeps the rest.
+//! The sweep retires a run's slice record only on proof, and keeps the rest.
 
 use super::*;
 
@@ -6,8 +6,7 @@ const NONCE: &str = "1cf5c180-eaf0-4b5f-86f1-08273c423c94";
 
 /// A claimed run folder holding a `pending` slice record named `name`, stamped with this boot.
 fn kept_run(root: &Path, run: &str, name: &str) -> PathBuf {
-    let dir = private(&root.join(run)).expect("run folder");
-    std::fs::write(dir.join(CLAIM), "").expect("claim");
+    let dir = claimed_run(root, run);
     let claim = serde_json::json!({"name": name, "nonce": NONCE, "phase": {"state": "pending"}});
     record(&dir, "scope", claim.to_string().as_bytes()).expect("scope record");
     dir
@@ -74,6 +73,33 @@ fn a_sweep_removes_a_placement_file_its_gone_writer_left_and_counts_what_it_cann
         warning
             .cause
             .contains("kept 1 placement entry it could not remove: `.placing-dirXYZ`"),
+        "{}",
+        warning.cause
+    );
+}
+
+#[test]
+fn a_run_folder_without_a_claim_marker_is_told_and_never_opened() {
+    let root = tempfile::tempdir_in("/dev/shm").expect("root");
+    // The shape an older fastgate left: its own claim inside, no marker beside it.
+    let old = private(&root.path().join("old-shape")).expect("run folder");
+    std::fs::write(old.join(CLAIM), "").expect("its own claim only");
+    let raw = private(&old.join("producer-old"))
+        .expect("producer")
+        .join("junit.xml");
+    std::fs::write(&raw, "old output").expect("raw output");
+    let mut warnings = Vec::new();
+    let held = RootLock::take(root.path()).expect("root lock");
+    sweep(&held, &mut warnings, open_run).expect("sweep");
+    assert!(raw.is_file(), "the sweep opened a folder no marker claims");
+    let [warning] = warnings.as_slice() else {
+        panic!("one warning for the folder it left: {warnings:?}");
+    };
+    assert!(
+        warning.cause.contains("run `old-shape`")
+            && warning
+                .cause
+                .contains("no fastgate claim, so it is skipped"),
         "{}",
         warning.cause
     );

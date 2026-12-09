@@ -66,7 +66,7 @@ impl MonitorClaim {
 impl Store {
     /// Sets the dead entries aside. Only under the admission lock, so no entry being written is
     /// mistaken for a dead one.
-    pub fn reclaim(&self, a: &Admission, dead: &[PathBuf]) -> fastgate_diag::Result<()> {
+    pub fn reclaim(&self, _: &Admission, dead: &[PathBuf]) -> fastgate_diag::Result<()> {
         let leases = self.dir("leases");
         for path in dead {
             let lease = path.parent() == Some(leases.as_path()) && is_json(path);
@@ -74,7 +74,7 @@ impl Store {
                 remove(path)?;
                 continue;
             };
-            self.pend_launch(a, path)?;
+            self.pend_launch(path)?;
             // Unavailable broker evidence must keep its objects, without stranding queue room.
             let _ = self.retain_retirement(path);
             let to = self.dir("retired").join(name);
@@ -98,9 +98,6 @@ impl Store {
         paths: &[PathBuf],
     ) -> fastgate_diag::Result<()> {
         for path in paths {
-            if self.grant_needs_sync(path)? {
-                continue;
-            }
             if let Some(lease) = self.read_lease(path)? {
                 let registration = lease.ticket.registration();
                 let record = self.registered_launch(&registration)?;
@@ -141,7 +138,7 @@ impl Store {
         Ok(())
     }
 
-    fn pend_launch(&self, a: &Admission, path: &Path) -> fastgate_diag::Result<()> {
+    fn pend_launch(&self, path: &Path) -> fastgate_diag::Result<()> {
         let run = path
             .file_stem()
             .and_then(|s| s.to_str())
@@ -156,7 +153,6 @@ impl Store {
         let record = self
             .launch_record(&run)?
             .ok_or_else(|| super::unknown(&run, "the launch record disappeared before cleanup"))?;
-        self.recover_dead_job_lease(a, path, &run)?;
         self.pend_record(record)
     }
 
@@ -299,11 +295,9 @@ impl Store {
     }
 
     /// Stops the slices dead runs left and prunes old files once an hour. The bounded sweep is
-    /// serialized by the `pruned` stamp outside admission. Invocation recovery has its own
-    /// admission transaction, so it can see a crash that happened after another sweep began.
+    /// serialized by the `pruned` stamp outside admission.
     pub fn cleanup(&self) {
         let Some(stamp) = self.cleaner() else {
-            self.recover_closed();
             return;
         };
         let Some(mut state) = CleanState::read(stamp.file()) else {
@@ -332,8 +326,6 @@ impl Store {
             state.pruned = now_ms();
         }
         state.write(stamp.file());
-        self.recover_uncommitted_grants();
-        self.recover_closed();
     }
 
     fn cleanup_one(&self, path: &Path) {

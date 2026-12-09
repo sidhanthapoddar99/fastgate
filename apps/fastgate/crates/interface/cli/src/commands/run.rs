@@ -521,7 +521,7 @@ fn execute(ctx: &Ctx, m: &ArgMatches, (guard, loaded): &Prepared) -> Result<Outc
     use fastgate_exec::scratch::Scratch;
     let (report, timing, verdict_notes) = match (nothing, machine.as_ref()) {
         (Some(why), _) => {
-            Scratch::sweep_only(home.root(), &mut scratch_warnings);
+            Scratch::sweep_only(&mut scratch_warnings);
             (
                 runview::early(&picked, why, &mut diags),
                 None,

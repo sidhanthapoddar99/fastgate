@@ -1,7 +1,7 @@
 //! Pure matching and validation of a native check's declared path operands.
 
 use super::{Discovery, Unit};
-use globset::{GlobBuilder, GlobSet, GlobSetBuilder};
+use globset::{GlobSet, GlobSetBuilder};
 use std::path::{Component, Path};
 
 /// A declared operand compiled for matching files relative to a unit's root.
@@ -110,9 +110,7 @@ fn under(path: &str, folder: &str) -> bool {
 
 /// A glob matched with `/` as a separator: `*` stays in one folder.
 pub fn glob(pattern: &str) -> Result<GlobSet, String> {
-    let g = GlobBuilder::new(pattern)
-        .literal_separator(true)
-        .build()
+    let g = fastgate_base::glob::path(pattern)
         .map_err(|e| format!("`{pattern}` is not a valid glob: {e}"))?;
     GlobSetBuilder::new()
         .add(g)

@@ -3,6 +3,7 @@
 use crate::app::App;
 use crate::fmt;
 use crate::widgets::{self, card};
+use fastgate_base::format;
 use fastgate_status::{CaseTimes, TargetTimes};
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
@@ -38,9 +39,9 @@ pub(super) fn draw(f: &mut Frame, area: Rect, app: &App) {
             Row::new(vec![
                 Cell::from(x.project.clone()),
                 Cell::from(x.target.clone()),
-                Cell::from(fmt::duration(x.last_ms)),
-                Cell::from(fmt::duration(x.p50_ms)),
-                Cell::from(fmt::duration(x.p95_ms)),
+                Cell::from(format::duration(x.last_ms)),
+                Cell::from(format::duration(x.p50_ms)),
+                Cell::from(format::duration(x.p95_ms)),
                 Cell::from(Span::styled(
                     change.clone().unwrap_or_else(|| "new".into()),
                     t.s(trend(x.last_ms, x.p50_ms, app)),
@@ -108,7 +109,7 @@ fn cases(list: &[CaseTimes], app: &App, growth: bool, width: u16) -> Vec<Line<'s
             let lead = if growth {
                 fmt::change(c.last_ms, c.p50_ms)
             } else {
-                fmt::duration(c.last_ms)
+                format::duration(c.last_ms)
             };
             Line::from(vec![
                 Span::styled(format!("{lead:>8} "), t.s(trend(c.last_ms, c.p50_ms, app))),

@@ -58,7 +58,7 @@ fn the_phases_say_what_was_selected_and_how_long_the_run_waited() {
     ];
     assert_eq!(
         text(&lines),
-        "Selected 3 targets in 0.1s · for the changes since HEAD~1\nWaited 35s for the queue\n"
+        "Selected 3 targets in 120ms · for the changes since HEAD~1\nWaited 35s for the queue\n"
     );
 }
 
@@ -143,7 +143,7 @@ fn a_queued_run_shows_its_place_its_needs_and_who_holds_the_machine() {
     let lines = run::board(&board(&starting.snapshot(t0), None), 0, 120, 24, &theme());
     assert_eq!(
         text(&lines),
-        "⠋ Starting 1 target · 0 cases · 0s · time left unknown\n"
+        "⠋ Starting 1 target · 0 cases · 0ms · time left unknown\n"
     );
 }
 
@@ -211,6 +211,6 @@ fn a_run_that_could_not_run_says_why_and_never_claims_a_width() {
     let s = summary(&doc, None);
     assert_eq!(
         text(&run::summary(&s, 120, &theme())),
-        "Could not run the config could not be read · in 0.0s\nnext: fastgate check\n"
+        "Could not run the config could not be read · in 40ms\nnext: fastgate check\n"
     );
 }

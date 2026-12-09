@@ -10,10 +10,10 @@ The Linux modules below read cgroups, `/proc` and pidfds. On macOS and Windows a
 
 | Module | What it gives |
 |---|---|
-| `admit` | `Queue` (`new`, `admit`, `admit_observed`, `enclosing`, `disk_policy`), `plan` and `budget_line`: take a lease now if the plan grants one, else wait with a ticket until it does |
+| `admit` | `Queue` (`new`, `admit`, `admit_observed`, `enclosing`, `enclosing_for_run`, `disk_policy`), `plan` and `budget_line`: take a lease now if the plan grants one, else wait with a ticket until it does. `enclosing_for_run(true)` gives a worker the lease it runs inside on every platform: on Linux the one its slice proves, elsewhere the one its supervisor named, once the worker proves it is that run's supervised root |
 | `lease` | `Lease`: a granted lease as its holder sees it, with its threads, memory, wait, registration, `env` for its tools, the work and capture checks, and `release` |
 | `launch` | `Launch`, `Started`, `Ended`, `Finished`, `Interrupt`, `LAUNCHER`, `GRACE`, `FALLBACK_WARNING`, `launcher`, `PayloadTiming`, `HandoffWait`, `Watch`, `StartWait`, `TempDirectories`, `TempUsage`, `FreshTemp` and `WRITE_CAP_EXCEEDED`: start a run's command through `fastgate __launch`, which stays its parent, keeps the floor and ends the tree on a cancel |
-| `store` | `Store` (`open`, `existing`, `at`, `split`, `root`, `state`, the lease and ticket paths), `RunState`, `CpuWindow`, `Scan`, `Liveness`, `liveness`, `Damaged`, `LeaseFile`, `TicketFile`, `Admission`, `LaunchRecord`, `Stage`, `Presence`, `GENERATION` and `boot_id`: the queue's files under `.fastgate-queue/v4/` in the account's home |
+| `store` | `Store` (`open`, `existing`, `at`, `split`, `root`, `state`, `checkout_roots`, `project_idle`, the lease and ticket paths), `RunState`, `CpuWindow`, `Scan`, `Liveness`, `liveness`, `Damaged`, `LeaseFile`, `TicketFile`, `Admission`, `LaunchRecord`, `Stage`, `Presence`, `GENERATION` and `boot_id`: the queue's files under `.fastgate-queue/v5/` in the account's home |
 | `steer` | `Queue::cancel` and `Queue::cancel_project`, with `Cancelled` and `Reached`: mark a run cancelled against its registration, never by a process name |
 | `view` | `Snapshot`, `Running`, `Waiting`, `Containment`, and `Queue::snapshot` and `Queue::glimpse`: what `fastgate queue` shows, read without changing anything |
 | `tree` | `TreeState` and `Store::tree`: whether a run's process tree has exited, for anything that reclaims what a run left |

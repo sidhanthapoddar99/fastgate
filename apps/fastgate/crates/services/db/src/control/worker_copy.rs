@@ -16,7 +16,6 @@ pub(super) fn switch(
     let _width = lifecycle::case_width(run)?;
     let mut lease = Lease::read(&Lease::path(&run.cases_dir, name))?;
     if run.capacity.is_none()
-        || lease.legacy_password.is_some()
         || lease.owner_pid != pid
         || lease.by != By::Handout
         || lease

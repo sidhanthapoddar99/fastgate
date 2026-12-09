@@ -66,7 +66,7 @@ fn scratch_payload() {
         .join("fastgate/scratch/orphan-producer");
     assert!(run.is_dir(), "the dead owner left its scratch to recover");
     let mut warnings = Vec::new();
-    Scratch::sweep_only(home, &mut warnings);
+    Scratch::sweep_only(&mut warnings);
     assert!(!run.exists(), "the orphan kept scratch live: {warnings:?}");
     std::process::exit(37);
 }

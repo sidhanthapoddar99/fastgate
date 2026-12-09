@@ -345,7 +345,7 @@ fn serial(
         .disk_policy(&request.worktree)?
         .is_some_and(|policy| fastgate_queue::disk::needs_reclamation(&policy))
     {
-        fastgate_exec::scratch::Scratch::sweep_only(home.root(), &mut warnings);
+        fastgate_exec::scratch::Scratch::sweep_only(&mut warnings);
     }
     let run = request.run.clone();
     let target = match work.picked.targets.as_slice() {
@@ -400,7 +400,7 @@ fn serial(
         }
     };
     if matches!(finished.0.ended, Ended::Retired(_)) {
-        fastgate_exec::scratch::Scratch::sweep_only(home.root(), &mut warnings);
+        fastgate_exec::scratch::Scratch::sweep_only(&mut warnings);
     }
     let (outcome, mut timings) = finish(
         ctx,

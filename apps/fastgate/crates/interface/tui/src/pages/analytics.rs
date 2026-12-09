@@ -220,11 +220,14 @@ fn project_row(p: &ProjectStats, app: &App) -> Row<'static> {
             Span::styled(" / ", t.s_faint()),
             Span::styled(p.failed.to_string(), t.s(t.bad())),
         ])),
-        cell(none_yet(p, fmt::known(p.median_run_ms, fmt::duration)), t),
+        cell(
+            none_yet(p, fmt::known(p.median_run_ms, format::duration)),
+            t,
+        ),
         Cell::from(Span::styled(spark(&trend, top), t.s_accent())),
         // Hits are counted over all time, so a project with no recent run still shows its own.
         cell(fmt::known(p.cache_hits, |n| n.to_string()), t),
-        cell(fmt::known(p.saved_ms, fmt::duration), t),
+        cell(fmt::known(p.saved_ms, format::duration), t),
         cell(cpu, t),
         cell(memory, t),
     ])

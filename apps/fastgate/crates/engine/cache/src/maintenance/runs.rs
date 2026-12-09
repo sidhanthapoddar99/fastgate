@@ -4,7 +4,7 @@ use super::{LockMode, Mode, Pruned, fs, fs::Folder};
 use crate::maintenance::PRUNING_RUN_PREFIX;
 use fastgate_base::fs::flock::FileLock;
 use fastgate_store::{Area, Home, ProjectId};
-use rustix::fs::{AtFlags, RenameFlags, Stat, renameat_with};
+use rustix::fs::{AtFlags, Stat};
 use rustix::io::Errno;
 use std::ffi::{CStr, CString};
 use std::io;
@@ -38,9 +38,8 @@ pub(super) fn prune(
     mode: Mode,
     now: SystemTime,
     pruned: &mut Pruned,
-    idle: impl Fn() -> io::Result<bool>,
+    idle: impl Fn() -> bool,
 ) -> io::Result<()> {
-    mode.checkpoint()?;
     let Some(project) = project else {
         return Ok(());
     };
@@ -55,18 +54,17 @@ pub(super) fn prune(
         .saturating_sub(age)
         .as_secs();
     let cutoff = i64::try_from(seconds).unwrap_or(i64::MAX);
-    let mut removals = candidates(project, cutoff, mode)?;
+    let mut removals = candidates(project, cutoff)?;
     let logs = project.child("logs")?;
     if let Some(logs) = &logs {
-        removals.extend(candidates(logs, cutoff, mode)?);
+        removals.extend(candidates(logs, cutoff)?);
     }
     // Snapshot lease activity only after proving every candidate's creator has left.
     let pending = removals
         .iter()
         .any(|entry| entry.state == Retirement::NeedsQueue)
-        && !idle()?;
+        && !idle();
     for entry in removals {
-        mode.checkpoint()?;
         if entry.state == Retirement::NeedsQueue && pending {
             pruned.busy = true;
         } else {
@@ -90,10 +88,9 @@ struct Candidate<'a> {
     state: Retirement,
 }
 
-fn candidates(dir: &Folder, cutoff: i64, mode: Mode) -> io::Result<Vec<Candidate<'_>>> {
+fn candidates(dir: &Folder, cutoff: i64) -> io::Result<Vec<Candidate<'_>>> {
     let mut removals = Vec::new();
     for name in fs::entries(dir)? {
-        mode.checkpoint()?;
         let name = name?;
         let Some(stat) = fs::stat(dir, &name)?.filter(fs::directory) else {
             continue;
@@ -157,47 +154,24 @@ fn remove_candidate(entry: Candidate<'_>, mode: Mode, pruned: &mut Pruned) -> io
     let Some(child) = entry.parent.child(&entry.name)? else {
         return Ok(());
     };
-    let bytes = if mode.measures() {
-        tree_size(&child)?
-    } else {
-        0
-    };
+    let bytes = tree_size(&child)?;
     if !mode.applies() {
         pruned.runs += 1;
         pruned.bytes += bytes;
         return Ok(());
     }
-    mode.checkpoint()?;
     if !fs::stat(entry.parent, &entry.name)?.is_some_and(|current| fs::same(&entry.stat, &current))
     {
         pruned.busy = true;
         return Ok(());
     }
-    let name = begin_removal(&entry, mode)?;
-    if remove_tree(entry.parent, &name, &child, &entry.stat, mode)? {
+    if remove_tree(entry.parent, &entry.name, &child, &entry.stat)? {
         pruned.runs += 1;
         pruned.bytes += bytes;
     } else {
         pruned.busy = true;
     }
     Ok(())
-}
-
-fn begin_removal(entry: &Candidate<'_>, mode: Mode) -> io::Result<CString> {
-    if !matches!(mode, Mode::Automatic(_)) || entry.state == Retirement::Removing {
-        return Ok(entry.name.clone());
-    }
-    // If the deadline interrupts deletion, the next sweep can resume without depending on
-    // the directory's new modification time or a queue check for an already retired run.
-    let name = CString::new([PRUNING_RUN_PREFIX.as_bytes(), entry.name.to_bytes()].concat())?;
-    renameat_with(
-        entry.parent,
-        &entry.name,
-        entry.parent,
-        &name,
-        RenameFlags::NOREPLACE,
-    )?;
-    Ok(name)
 }
 
 fn owner(name: &str) -> Option<rustix::process::Pid> {
@@ -236,60 +210,37 @@ fn tree_size(dir: &Folder) -> io::Result<u64> {
     Ok(bytes)
 }
 
-fn remove_tree(
-    parent: &Folder,
-    name: &CStr,
-    dir: &Folder,
-    stat: &Stat,
-    mode: Mode,
-) -> io::Result<bool> {
-    mode.checkpoint()?;
+fn remove_tree(parent: &Folder, name: &CStr, dir: &Folder, stat: &Stat) -> io::Result<bool> {
     if !fs::stat(parent, name)?.is_some_and(|current| fs::same(stat, &current)) {
         return Ok(false);
     }
     for entry in fs::entries(dir)? {
-        mode.checkpoint()?;
         let entry = entry?;
         let Some(stat) = fs::stat(dir, &entry)? else {
             continue;
         };
         if fs::directory(&stat) {
             if let Some(child) = dir.child(&entry)? {
-                remove_tree(dir, &entry, &child, &stat, mode)?;
+                remove_tree(dir, &entry, &child, &stat)?;
             }
         } else {
             fs::unlink(dir, &entry, AtFlags::empty())?;
         }
     }
-    mode.checkpoint()?;
     fs::unlink(parent, name, AtFlags::REMOVEDIR)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::time::Instant;
 
     #[test]
-    fn an_expired_sweep_leaves_a_retired_directory_for_the_next_prune() {
+    fn a_prune_finishes_a_directory_already_staged_for_removal() {
         let temp = tempfile::tempdir().unwrap();
         let dir = Folder::open(temp.path()).unwrap().unwrap();
-        let name = c"123-2147483647";
-        std::fs::create_dir(temp.path().join("123-2147483647")).unwrap();
-        let child = dir.child(name).unwrap().unwrap();
-        let stat = fs::stat(&dir, name).unwrap().unwrap();
-
-        let candidate = Candidate {
-            parent: &dir,
-            name: name.to_owned(),
-            stat,
-            state: Retirement::NeedsQueue,
-        };
-        let mode = Mode::Automatic(Instant::now());
-        let staged = begin_removal(&candidate, mode).unwrap();
-        let stopped = remove_tree(&dir, &staged, &child, &stat, mode).unwrap_err();
-        assert_eq!(stopped.kind(), io::ErrorKind::TimedOut);
-        assert!(dir.child(name).unwrap().is_none());
+        let staged = format!("{PRUNING_RUN_PREFIX}123-2147483647");
+        std::fs::create_dir_all(temp.path().join(&staged).join("logs")).unwrap();
+        std::fs::write(temp.path().join(&staged).join("logs/out.txt"), "left").unwrap();
 
         let mut pruned = Pruned::default();
         prune(
@@ -301,7 +252,8 @@ mod tests {
             || panic!("a staged directory already has retirement proof"),
         )
         .unwrap();
-        assert!(dir.child(&staged).unwrap().is_none());
+        assert!(dir.child(staged.as_str()).unwrap().is_none());
         assert_eq!(pruned.runs, 1);
+        assert_eq!(pruned.bytes, 4);
     }
 }

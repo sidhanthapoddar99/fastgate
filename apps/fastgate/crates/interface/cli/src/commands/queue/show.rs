@@ -4,7 +4,7 @@ use super::observe;
 use crate::frame::spec::{Failure, Outcome};
 use clap::ArgMatches;
 use fastgate_base::RunId;
-use fastgate_base::format::bytes;
+use fastgate_base::format::{bytes, duration};
 use fastgate_diag::{Diagnostic, codes::queue as code};
 use fastgate_queue::view::{Containment, Running, Snapshot, Waiting};
 use fastgate_schedule::Class;
@@ -137,16 +137,6 @@ fn class(c: Class) -> &'static str {
     }
 }
 
-/// A duration such as `4s`, `1m02s` or `2h05m`.
-pub(crate) fn duration(ms: u64) -> String {
-    let s = ms / 1000;
-    match s {
-        0..60 => format!("{s}s"),
-        60..3600 => format!("{}m{:02}s", s / 60, s % 60),
-        _ => format!("{}h{:02}m", s / 3600, (s % 3600) / 60),
-    }
-}
-
 /// What `queue why` says about one run.
 #[derive(Debug, Serialize)]
 struct Why<'a> {
@@ -273,4 +263,84 @@ fn why_text(w: &Why) -> String {
     }
     out.push('\n');
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use fastgate_schedule::Priority;
+
+    fn running(running_ms: u64) -> Running {
+        Running {
+            run: RunId::new("run-a").expect("id"),
+            project: "p".into(),
+            worktree: "/w/slot-1".into(),
+            target: "api".into(),
+            class: Class::Suite,
+            priority: Priority::Normal,
+            threads: 4,
+            memory: 3 << 29,
+            memory_now: None,
+            cpu_threads: None,
+            running_ms,
+            pid: 1,
+            holder_alive: true,
+            machine_charge: true,
+            parent_project: None,
+            claim: false,
+            group_uncertainty: None,
+            disk_start_block: None,
+        }
+    }
+
+    fn waiting(waited_ms: u64, estimate_ms: Option<u64>) -> Waiting {
+        Waiting {
+            run: RunId::new("run-b").expect("id"),
+            project: "p".into(),
+            worktree: "/w/slot-2".into(),
+            target: "web".into(),
+            class: Class::Edit,
+            priority: Priority::Normal,
+            threads_min: 1,
+            threads_max: 2,
+            memory: 1 << 30,
+            waited_ms,
+            place: 1,
+            reason: None,
+            why: "it needs 2 threads".into(),
+            expected_ms: None,
+            ahead: Vec::new(),
+            holding: Vec::new(),
+            estimate_ms,
+        }
+    }
+
+    #[test]
+    fn queue_lines_write_durations_in_the_one_shape_every_view_uses() {
+        assert_eq!(
+            running_line(&running(4_200)),
+            "  run-a  p  slot-1  api (suite)  4 threads, 1.5 GiB  for 4.2s\n"
+        );
+        assert_eq!(
+            running_line(&running(62_000)),
+            "  run-a  p  slot-1  api (suite)  4 threads, 1.5 GiB  for 1m02s\n"
+        );
+        assert_eq!(
+            waiting_line(&waiting(850, Some(3_000))),
+            "  1. run-b  p  slot-2  web (edit)  waited 850ms (about 3.0s more): it needs 2 threads\n"
+        );
+        let w = waiting(0, Some(400));
+        let why = Why {
+            run: &w.run,
+            state: "waiting",
+            ahead: Vec::new(),
+            waiting: Some(&w),
+            running: None,
+            memory_start_block: None,
+        };
+        assert_eq!(
+            why_text(&why),
+            "run run-b waits at place 1: it needs 2 threads; about 400ms more\n"
+        );
+    }
 }

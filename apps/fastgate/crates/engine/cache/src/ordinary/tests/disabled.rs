@@ -1,8 +1,7 @@
-//! A pass, a sample and a lookup each act only in the reset generation they began in.
+//! A sampled disagreement's marker refuses every later lookup, pass and sample of its target.
 
 use super::*;
 use crate::input::compare_inputs;
-use crate::maintenance::reset_generation;
 
 /// One verdict target over a single declared file, with a report that stays unchanged.
 struct Verdict {
@@ -140,36 +139,7 @@ impl Verdict {
         });
         self.store
             .bind_lookup("t", candidate, |row| Lookup::Hit(row.run_id))
-            .into_attempt()
-            .unwrap()
-            .1
-    }
-
-    /// Start a new reset generation for the target and clear its disable marker, under the
-    /// cache's exclusive lock, as an operator's enable does.
-    fn reset(&self) {
-        let marker = self.store.disabled("t");
-        let before = reset_generation(&marker).unwrap();
-        let mut generation = [0; 16];
-        getrandom::fill(&mut generation).unwrap();
-        let generation = hex::encode(generation).into_bytes();
-        let name = marker.file_name().unwrap().to_str().unwrap();
-        let record = marker.with_file_name(format!("reset-{name}"));
-        with_ordinary(&marker, LockMode::Exclusive, |marker| {
-            fs::write(&record, &generation).unwrap();
-            match fs::remove_file(marker) {
-                Err(error) if error.kind() != io::ErrorKind::NotFound => panic!("{error}"),
-                _ => {}
-            }
-        })
-        .unwrap();
-        let after = reset_generation(&marker).unwrap();
-        assert_eq!(
-            after,
-            Some(generation),
-            "the reset record was not read back"
-        );
-        assert_ne!(after, before);
+            .decision()
     }
 }
 
@@ -185,11 +155,9 @@ fn sampled_disagreement_disables_the_target_across_recipes() {
     }
     let sampled = v.sample(&key, &inputs, "first");
 
-    assert!(
-        v.store
-            .disable_verdict(&sampled, "the sampled run disagreed")
-            .unwrap()
-    );
+    v.store
+        .disable_verdict(&sampled, "the sampled run disagreed")
+        .unwrap();
 
     assert!(v.store.disabled("t").exists());
     v.assert_disabled(&key, &inputs, &sampled);
@@ -197,72 +165,36 @@ fn sampled_disagreement_disables_the_target_across_recipes() {
 }
 
 #[test]
-fn a_sample_of_a_post_reset_pass_disables_that_generation() {
+fn a_disable_refuses_an_in_flight_pass() {
     let v = Verdict::new();
     let inputs = v.inputs(&["input"], "unchanged");
     let key = v.key(&inputs);
+    let other = v.recipe_key(&["another recipe".into()], &inputs);
+    let in_flight = attempt(&v.store, &v.root, "t", &key);
     v.remember(
-        &attempt(&v.store, &v.root, "t", &key),
-        &key,
-        "before-reset",
+        &attempt(&v.store, &v.root, "t", &other),
+        &other,
+        "sampled",
         &inputs,
     )
     .unwrap();
-    let mut last = v.sample(&key, &inputs, "before-reset");
-    assert!(
-        v.store
-            .disable_verdict(&last, "sampled verdict disagreed")
-            .unwrap()
-    );
-    v.assert_disabled(&key, &inputs, &last);
+    let sampled = v.sample(&other, &inputs, "sampled");
 
-    for origin in ["first-reset", "second-reset"] {
-        v.reset();
-        assert!(matches!(v.decision(&key, &inputs), Lookup::Miss(_)));
-        v.remember(
-            &attempt(&v.store, &v.root, "t", &key),
-            &key,
-            origin,
-            &inputs,
-        )
+    v.store
+        .disable_verdict(&sampled, "the sampled run disagreed")
         .unwrap();
-        assert!(matches!(
-            v.lookup(&key, &inputs, 0),
-            Lookup::Hit(pass) if pass.origin == origin && pass.counts.passed.get() == 1
-        ));
-        let sampled = v.sample(&key, &inputs, origin);
-        assert_ne!(sampled.reset, last.reset, "the reset kept its generation");
-        last = sampled;
-    }
 
-    assert!(
-        v.store
-            .disable_verdict(&last, "sampled verdict disagreed")
-            .unwrap(),
-        "a sample of the post-reset pass could not disable its generation"
-    );
-    v.assert_disabled(&key, &inputs, &last);
-}
-
-#[test]
-fn a_reset_refuses_an_in_flight_pass() {
-    let v = Verdict::new();
-    let inputs = v.inputs(&["input"], "unchanged");
-    let key = v.key(&inputs);
-    let attempt = attempt(&v.store, &v.root, "t", &key);
-
-    v.reset();
-
-    assert!(
-        v.remember(&attempt, &key, "in-flight", &inputs).is_err(),
-        "a pre-reset pass was published"
+    assert!(!v.store.confirm_verdict(&in_flight));
+    assert_eq!(
+        v.remember(&in_flight, &key, "in-flight", &inputs),
+        Err(Unkeyable("the target's results cache is disabled".into())),
     );
     assert!(!v.store.entry(&key.selector).exists());
-    assert!(matches!(v.lookup(&key, &inputs, 0), Lookup::Miss(_)));
+    assert!(matches!(v.decision(&key, &inputs), Lookup::Disabled));
 }
 
 #[test]
-fn a_reset_refuses_an_in_flight_sample_disable() {
+fn a_second_disagreeing_sample_keeps_the_first_reason() {
     let v = Verdict::new();
     let inputs = v.inputs(&["input"], "unchanged");
     let key = v.key(&inputs);
@@ -273,47 +205,80 @@ fn a_reset_refuses_an_in_flight_sample_disable() {
         &inputs,
     )
     .unwrap();
-    let (attempt, sampled) = v
-        .store
-        .lookup_verdict(&v.root, "t", &key, &inputs, SampleRate(10_000))
-        .into_attempt()
+    let first = v.sample(&key, &inputs, "sampled");
+    let second = v.sample(&key, &inputs, "sampled");
+
+    v.store
+        .disable_verdict(&first, "first disagreement")
         .unwrap();
-    assert!(matches!(sampled, Lookup::Sample(pass) if pass.origin == "sampled"));
+    v.store
+        .disable_verdict(&second, "second disagreement")
+        .unwrap();
 
-    v.reset();
-
-    assert!(
-        !v.store
-            .disable_verdict(&attempt, "late sample disagreed")
-            .unwrap(),
-        "a pre-reset sample disabled reuse"
+    let marker: serde_json::Value =
+        serde_json::from_slice(&fs::read(v.store.disabled("t")).unwrap()).unwrap();
+    assert_eq!(
+        marker,
+        serde_json::json!({ "name": "t", "reason": "first disagreement" })
     );
-    assert!(!v.store.disabled("t").exists());
-    assert!(matches!(v.lookup(&key, &inputs, 0), Lookup::Miss(_)));
+    v.assert_disabled(&key, &inputs, &second);
 }
 
 #[test]
-fn enabling_again_invalidates_a_receipt_while_its_inputs_are_being_checked() {
+fn a_disable_while_inputs_are_checked_refuses_the_receipt() {
     let v = Verdict::new();
     let inputs = v.inputs(&["input"], "unchanged");
     let key = v.key(&inputs);
-    v.reset();
     v.remember(
         &attempt(&v.store, &v.root, "t", &key),
         &key,
-        "first-reset",
+        "first",
         &inputs,
     )
     .unwrap();
-    assert!(matches!(
-        v.lookup(&key, &inputs, 0),
-        Lookup::Hit(pass) if pass.origin == "first-reset"
-    ));
+    let sampled = v.sample(&key, &inputs, "first");
 
-    let raced = v.lookup_while_checking(&key, &inputs, || v.reset());
+    let raced = v.lookup_while_checking(&key, &inputs, || {
+        v.store
+            .disable_verdict(&sampled, "the sampled run disagreed")
+            .unwrap();
+    });
 
-    assert!(matches!(raced, Lookup::Miss(_)));
-    assert!(matches!(v.lookup(&key, &inputs, 0), Lookup::Miss(_)));
+    assert!(matches!(raced, Lookup::Disabled));
+    v.assert_disabled(&key, &inputs, &sampled);
+}
+
+#[test]
+fn a_receipt_with_a_reset_key_is_not_reused() {
+    let v = Verdict::new();
+    let inputs = v.inputs(&["input"], "unchanged");
+    let key = v.key(&inputs);
+    v.remember(
+        &attempt(&v.store, &v.root, "t", &key),
+        &key,
+        "first",
+        &inputs,
+    )
+    .unwrap();
+    let entry = v.store.entry(&key.selector);
+    let saved: serde_json::Value = serde_json::from_slice(&fs::read(&entry).unwrap()).unwrap();
+    assert!(
+        saved.get("reset").is_none(),
+        "a new receipt wrote a reset key"
+    );
+    assert!(matches!(v.lookup(&key, &inputs, 0), Lookup::Hit(pass) if pass.origin == "first"));
+
+    let mut older = saved;
+    older["reset"] = serde_json::json!([49, 50]);
+    fs::write(&entry, serde_json::to_vec(&older).unwrap()).unwrap();
+
+    let Lookup::Miss(why) = v.lookup(&key, &inputs, 0) else {
+        panic!("a receipt with a reset key was reused");
+    };
+    assert_eq!(
+        why,
+        "no previous pass for this command, tools and environment"
+    );
 }
 
 #[cfg(target_os = "linux")]

@@ -18,7 +18,7 @@ Draws fastgate in a terminal: the full-screen live view of the machine status do
 ## Depends on
 
 - `fastgate-status`, because every page draws the `Status` document that `fastgate status --machine` prints, so the view cannot disagree with it.
-- `fastgate-base`, for the clock the view's "updated" times read and the byte formatter its pages print sizes with.
+- `fastgate-base`, for the clock the view's "updated" times read and the byte and duration formatters its pages print sizes and times with.
 - `ratatui`, for the terminal backend, the layout and the widgets.
 - `toml_edit`, to change the theme in `tui.toml` and keep the rest of the file as it was written.
 
