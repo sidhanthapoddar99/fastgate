@@ -12,7 +12,7 @@ use serde_json::Value;
 use std::time::Duration;
 
 /// `Selected 14 targets in 0.1s · for the changes since HEAD~1`.
-pub fn selected(n: usize, took: Duration, header: &str) -> Said {
+pub(crate) fn selected(n: usize, took: Duration, header: &str) -> Said {
     Said {
         verb: "Selected".into(),
         tone: Tone::Accent,
@@ -25,7 +25,7 @@ pub fn selected(n: usize, took: Duration, header: &str) -> Said {
 }
 
 /// `Waited 35s for the queue`.
-pub fn waited(took: Duration) -> Said {
+pub(crate) fn waited(took: Duration) -> Said {
     Said {
         verb: "Waited".into(),
         tone: Tone::Warn,
@@ -36,7 +36,7 @@ pub fn waited(took: Duration) -> Said {
 
 /// The board now: the queue line while the run waits, else the run's numbers and a bar per
 /// running target; and the first failure from the moment it came.
-pub fn board(snap: &Snapshot, first: Option<&Failure>) -> Board {
+pub(super) fn board(snap: &Snapshot, first: Option<&Failure>) -> Board {
     let failure = first.map(|f| format!("✗ {} {}", f.target, headline(f)));
     if let Some(queue) = &snap.queue {
         return queued(queue, failure);
@@ -155,7 +155,7 @@ fn left(ms: Option<u64>, unknown: &str) -> String {
 }
 
 /// What stays when the run ends: a line per target, the verdict, `next` and the log.
-pub fn summary(doc: &Value, log: Option<&str>) -> Summary {
+pub(super) fn summary(doc: &Value, log: Option<&str>) -> Summary {
     let fails = failures::from_document(doc);
     let mut ended: Vec<Ended> = doc["targets"]
         .as_array()

@@ -8,7 +8,6 @@ pub(crate) mod packages;
 pub(crate) mod parse;
 pub(crate) mod tsc;
 
-use crate::inputs;
 use crate::parse::{Warnings, json_error};
 use crate::run::{Ctx, invoke};
 use crate::tool::{Argv, Exit};
@@ -123,7 +122,7 @@ pub(crate) fn warning_policy(
         .into_iter()
         .chain(unit.args.iter().cloned())
         .chain(argv.threads.iter().cloned())
-        .chain([inputs::word(sample)])
+        .chain([fastgate_workspace::check::paths::word(sample)])
         .collect();
     let out = invoke::call(unit, ctx, &args, &argv.env)?;
     if out.code != Some(0) || !out.stderr.is_empty() {

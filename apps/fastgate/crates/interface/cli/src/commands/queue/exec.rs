@@ -42,7 +42,7 @@ use std::ffi::OsString;
 use std::os::unix::process::ExitStatusExt;
 use std::path::PathBuf;
 
-pub fn command() -> Command {
+pub(super) fn command() -> Command {
     Command::new("exec")
         .about("Run a command under a lease: wait for its share of the machine, then run it")
         .long_about(
@@ -121,7 +121,7 @@ impl From<&Ask> for Requested {
 }
 
 #[cfg(target_os = "linux")]
-pub fn run(ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
+pub(super) fn run(ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
     let (home, mut queue, mut warnings) = open()?;
     let logs = home.path(Area::Logs);
     let _activity = ctx
@@ -461,7 +461,7 @@ fn outcome(
 mod tests;
 
 #[cfg(not(target_os = "linux"))]
-pub fn run(ctx: &Ctx, args: &ArgMatches) -> Result<Outcome, Failure> {
+pub(super) fn run(ctx: &Ctx, args: &ArgMatches) -> Result<Outcome, Failure> {
     use crate::commands::portable;
     use fastgate_schedule::Wait;
     let (home, mut queue, mut warnings) = open()?;

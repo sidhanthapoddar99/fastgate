@@ -14,7 +14,7 @@ use fastgate_workspace::config::de::Sourced;
 use fastgate_workspace::config::{Find, Loaded, load};
 use std::path::PathBuf;
 
-pub struct Project {
+pub(crate) struct Project {
     pub id: String,
     /// The project root, which the queue shows as the run's worktree.
     pub root: PathBuf,
@@ -23,7 +23,7 @@ pub struct Project {
 }
 
 /// Resolve the project once with the same arguments and environment as plan and run.
-pub fn project(
+pub(crate) fn project(
     queue: &Queue,
     args: &ArgMatches,
     warnings: &mut Vec<Diagnostic>,

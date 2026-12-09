@@ -34,22 +34,22 @@ pub(crate) enum Move {
 /// Why the invocation no longer authorizes work.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "cause", content = "detail", rename_all = "kebab-case")]
-pub enum Close {
+pub(crate) enum Close {
     Stop(String),
     CoordinatorLost,
     FailFast(Registration),
 }
 
 impl Invocation {
-    pub fn phase(&self) -> &Phase {
+    pub(crate) fn phase(&self) -> &Phase {
         &self.phase
     }
 
-    pub fn jobs(&self) -> &BTreeSet<RunId> {
+    pub(crate) fn jobs(&self) -> &BTreeSet<RunId> {
         &self.jobs
     }
 
-    pub fn stops(&self, job: &Registration) -> bool {
+    pub(crate) fn stops(&self, job: &Registration) -> bool {
         match &self.phase {
             Phase::Open => false,
             Phase::Closing(Close::FailFast(trigger)) => trigger != job,
@@ -58,7 +58,7 @@ impl Invocation {
     }
 
     /// Returns whether the ledger changed.
-    pub fn advance(&mut self, event: Move) -> bool {
+    pub(crate) fn advance(&mut self, event: Move) -> bool {
         let next = match (&self.phase, event) {
             (Phase::Open, Move::Close(cause)) => Phase::Closing(cause),
             (

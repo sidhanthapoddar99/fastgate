@@ -9,13 +9,13 @@ use clap::{ArgMatches, Command};
 use serde::Serialize;
 
 // `Exit` is for commands that run checks, such as `check`.
-pub use super::outcome::Exit;
-pub use super::outcome::{Failure, Outcome};
+pub(crate) use super::outcome::Exit;
+pub(crate) use super::outcome::{Failure, Outcome};
 
 /// The groups `fastgate --help` lists commands in, in this order.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "kebab-case")]
-pub enum Group {
+pub(crate) enum Group {
     /// The few commands to start with. At most three commands take this group.
     Start,
     Results,
@@ -25,7 +25,7 @@ pub enum Group {
 }
 
 impl Group {
-    pub const ALL: [Group; 5] = [
+    pub(crate) const ALL: [Group; 5] = [
         Self::Start,
         Self::Results,
         Self::Lint,
@@ -33,7 +33,7 @@ impl Group {
         Self::Reference,
     ];
 
-    pub const fn title(self) -> &'static str {
+    pub(crate) const fn title(self) -> &'static str {
         match self {
             Self::Start => "Start here",
             Self::Results => "See what happened",
@@ -46,7 +46,7 @@ impl Group {
 
 /// One example: a command line an agent can run as it stands, and what it does.
 #[derive(Debug, Clone, Copy, Serialize)]
-pub struct Example {
+pub(crate) struct Example {
     /// The whole command line, starting with `fastgate`. Plain words only: no pipe, quote or
     /// redirect, because a test runs each example as an argument list.
     pub run: &'static str,
@@ -57,7 +57,7 @@ pub struct Example {
 /// A `FASTGATE_*` variable a command reads. The name and the default come from the owning crate's
 /// constants, so help, the catalog and the code name the same variable.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-pub struct EnvVar {
+pub(crate) struct EnvVar {
     pub name: &'static str,
     /// What it sets, in one line.
     pub meaning: &'static str,
@@ -67,7 +67,7 @@ pub struct EnvVar {
 
 /// The help sections of one command path, such as `config show`.
 #[derive(Debug, Clone, Copy)]
-pub struct Doc {
+pub(crate) struct Doc {
     /// The command path without `fastgate`, such as `config show`.
     pub path: &'static str,
     /// Two or three examples. Together they use every flag the command defines.
@@ -96,7 +96,7 @@ pub struct Doc {
 
 impl Doc {
     /// A base for `Doc { path, examples, ..Doc::EMPTY }`.
-    pub const EMPTY: Doc = Doc {
+    pub(crate) const EMPTY: Doc = Doc {
         path: "",
         examples: &[],
         failing: &[],
@@ -109,11 +109,11 @@ impl Doc {
 }
 
 /// What `run` returns: the outcome to print, or the diagnostics that stopped the command.
-pub type Run = fn(&Ctx<'_>, &ArgMatches) -> Result<Outcome, Failure>;
+pub(crate) type Run = fn(&Ctx<'_>, &ArgMatches) -> Result<Outcome, Failure>;
 
 /// One command module's definition.
 #[derive(Debug, Clone, Copy)]
-pub struct Spec {
+pub(crate) struct Spec {
     /// The top-level name, the same as `command().get_name()`.
     pub name: &'static str,
     pub group: Group,
@@ -131,19 +131,19 @@ pub struct Spec {
 
 impl Spec {
     /// The help sections for one command path, such as `config show`.
-    pub fn doc(&self, path: &str) -> Option<&'static Doc> {
+    pub(crate) fn doc(&self, path: &str) -> Option<&'static Doc> {
         self.docs.iter().find(|d| d.path == path)
     }
 
     /// The variables one command path reads: its doc's own list, or else the module's.
-    pub fn env_of(&self, path: &str) -> &'static [EnvVar] {
+    pub(crate) fn env_of(&self, path: &str) -> &'static [EnvVar] {
         self.doc(path).and_then(|d| d.env).unwrap_or(self.env)
     }
 }
 
 /// What every command may read about this invocation.
 #[derive(Debug, Clone)]
-pub struct Ctx<'a> {
+pub(crate) struct Ctx<'a> {
     pub(crate) admission: &'a super::admission::Waits,
     pub(crate) live: Option<&'a super::events::Live>,
     pub(crate) run_config: Option<&'a Result<crate::commands::run::Prepared, Failure>>,

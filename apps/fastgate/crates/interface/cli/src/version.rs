@@ -9,7 +9,7 @@ pub fn read() -> Option<&'static str> {
 }
 
 #[cfg(not(fastgate_embedded_version))]
-pub fn read() -> Option<&'static str> {
+pub(crate) fn read() -> Option<&'static str> {
     static VERSION: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
     VERSION
         .get_or_init(|| {
@@ -19,7 +19,7 @@ pub fn read() -> Option<&'static str> {
         .as_deref()
 }
 
-pub fn shown() -> &'static str {
+pub(crate) fn shown() -> &'static str {
     read().unwrap_or("unknown")
 }
 

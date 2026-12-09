@@ -8,31 +8,31 @@ use fastgate_diag::{Diagnostic, codes};
 use fastgate_workspace::config::{CONFIG_DIR, FlagValue, LoadOptions, OPTIONS};
 use std::{ffi::OsString, path::PathBuf};
 
-pub const HOME_VAR: EnvVar = EnvVar {
+pub(crate) const HOME_VAR: EnvVar = EnvVar {
     name: fastgate_base::env::HOME_ENV,
     meaning: "the home folder, which holds the global fastgate.toml",
     default: Some(fastgate_store::DEFAULT_TEXT),
 };
 
-pub const CONFIG_VAR: EnvVar = EnvVar {
+pub(crate) const CONFIG_VAR: EnvVar = EnvVar {
     name: CONFIG_ENV,
     meaning: "the project file to read, as --config does",
     default: None,
 };
 
-pub const CONFIG_DIR_VAR: EnvVar = EnvVar {
+pub(crate) const CONFIG_DIR_VAR: EnvVar = EnvVar {
     name: CONFIG_DIR.env,
     meaning: "the folder holding the machine settings, as --config-dir does",
     default: None,
 };
 
-pub const TIER_VAR: EnvVar = EnvVar {
+pub(crate) const TIER_VAR: EnvVar = EnvVar {
     name: OPTIONS[0].env,
     meaning: "defaults.tier over every config file, as --tier does",
     default: None,
 };
 
-pub const BUDGET_VAR: EnvVar = EnvVar {
+pub(crate) const BUDGET_VAR: EnvVar = EnvVar {
     name: OPTIONS[1].env,
     meaning: "defaults.budget over every config file, as --budget does",
     default: None,
@@ -40,11 +40,12 @@ pub const BUDGET_VAR: EnvVar = EnvVar {
 
 /// The variables every command that loads the config reads: the home, `FASTGATE_CONFIG`, and one
 /// per option. A test checks this list against the config crate's own.
-pub const CONFIG_VARS: &[EnvVar] = &[HOME_VAR, CONFIG_VAR, CONFIG_DIR_VAR, TIER_VAR, BUDGET_VAR];
+pub(crate) const CONFIG_VARS: &[EnvVar] =
+    &[HOME_VAR, CONFIG_VAR, CONFIG_DIR_VAR, TIER_VAR, BUDGET_VAR];
 
 /// The load arguments given on the command line, as they were given, so a command printed for the
 /// user to run next reads the same config.
-pub fn given(m: &ArgMatches) -> Vec<OsString> {
+pub(crate) fn given(m: &ArgMatches) -> Vec<OsString> {
     let typed = |id: &str| m.value_source(id) == Some(clap::parser::ValueSource::CommandLine);
     let mut out = Vec::new();
     if typed("config")
@@ -64,7 +65,7 @@ pub fn given(m: &ArgMatches) -> Vec<OsString> {
 
 /// `--config` and one flag per option a flag can set. Every command that loads the config takes
 /// these, so a flag means the same thing everywhere.
-pub fn load_args() -> Vec<Arg> {
+pub(crate) fn load_args() -> Vec<Arg> {
     let mut args = vec![config_file_arg()];
     for opt in OPTIONS.iter().filter(|o| o.key != CONFIG_DIR.key) {
         let name = opt.flag.trim_start_matches("--");
@@ -107,7 +108,7 @@ fn known_vars() -> Vec<&'static str> {
 
 /// The load options these arguments, the process's environment and fastgate's home give, and
 /// the warnings reading the environment raised.
-pub fn load_options(m: &ArgMatches) -> Result<(LoadOptions, Vec<Diagnostic>), Failure> {
+pub(crate) fn load_options(m: &ArgMatches) -> Result<(LoadOptions, Vec<Diagnostic>), Failure> {
     let flags = OPTIONS
         .iter()
         .filter_map(|opt| {
@@ -125,7 +126,7 @@ pub fn load_options(m: &ArgMatches) -> Result<(LoadOptions, Vec<Diagnostic>), Fa
 
 /// The load options of the current folder and the process's environment alone, for a command
 /// that takes no load flags, such as the live view.
-pub fn process_options() -> Result<(LoadOptions, Vec<Diagnostic>), Failure> {
+pub(crate) fn process_options() -> Result<(LoadOptions, Vec<Diagnostic>), Failure> {
     options_from(None, Vec::new())
 }
 

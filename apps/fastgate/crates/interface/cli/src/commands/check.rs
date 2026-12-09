@@ -11,7 +11,7 @@ use fastgate_diag::Diagnostic;
 use serde::Serialize;
 use std::path::Path;
 
-pub const SPEC: Spec = Spec {
+pub(crate) const SPEC: Spec = Spec {
     name: "check",
     group: Group::Lint,
     command,

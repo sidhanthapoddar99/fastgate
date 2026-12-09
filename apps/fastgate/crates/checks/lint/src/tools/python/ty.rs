@@ -1,14 +1,14 @@
 //! Verify ty's reported inventory before crediting its whole-unit result.
 
-use crate::finding::Place;
 use crate::inputs::{self, Paths};
-use crate::result::{Evidence, UnitResult};
 use crate::run::{
     Ctx, Watch, invoke,
     whole::{operands, verified},
 };
 use crate::tool::Argv;
 use fastgate_diag::codes::lint as code;
+use fastgate_diag::findings::finding::Place;
+use fastgate_diag::findings::result::{Evidence, UnitResult};
 use fastgate_workspace::check::Unit;
 use std::path::{Path, PathBuf};
 

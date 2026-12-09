@@ -1,7 +1,7 @@
 //! Unit runs against stand-in tools, including repeat runs and launch failures.
 
 use crate::common::{Project, codes};
-use fastgate_lint::Status;
+use fastgate_diag::findings::Status;
 use fastgate_workspace::check::Tool;
 
 fn formatter() -> Project {
@@ -86,7 +86,7 @@ fn version_pin_errors_never_retain_the_value_in_diagnostics_or_sarif() {
         assert_eq!((r.status(), codes(&r)), (Status::NotRun, vec!["FG9003"]));
         assert!(!r.problems()[0].cause.contains(pin));
         assert!(
-            !fastgate_lint::sarif::log(&[r])
+            !fastgate_diag::findings::sarif::log(&[r])
                 .to_string()
                 .contains("secret")
         );

@@ -4,12 +4,13 @@
 use crate::app::App;
 use crate::fmt::{self, UNKNOWN};
 use crate::widgets::{self, bar, card, pair, spark, tail};
+use fastgate_base::format;
 use fastgate_status::{Machine, Point, Share, ShareRow, Status};
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::text::{Line, Span};
 
-pub fn draw(f: &mut Frame, area: Rect, app: &App) {
+pub(super) fn draw(f: &mut Frame, area: Rect, app: &App) {
     let Some(s) = &app.status else { return };
     let t = &app.theme;
     let [top, bottom] = Layout::vertical([Constraint::Length(11), Constraint::Min(4)]).areas(area);
@@ -89,13 +90,13 @@ fn project_lines(p: &ShareRow, app: &App) -> Vec<Line<'static>> {
         (cpu, memory) => format!(
             "{} threads and {}",
             fmt::known(cpu, fmt::threads),
-            fmt::known(memory, fmt::bytes)
+            fmt::known(memory, format::bytes)
         ),
     };
     let detail = format!(
         "{runs} · granted {} threads and {} · using {using}",
         p.threads_granted,
-        fmt::bytes(p.memory_granted),
+        format::bytes(p.memory_granted),
     );
     let mut lines = vec![Line::from(vec![name, Span::styled(detail, t.s_dim())])];
     if let Some(some) = elsewhere {
@@ -116,7 +117,7 @@ fn machine_lines(m: &Machine, s: &Status, app: &App) -> Vec<Line<'static>> {
         fmt::known(m.busy_threads, fmt::threads),
         m.threads
     );
-    let free = format!(" {} free", fmt::bytes(m.memory_available));
+    let free = format!(" {} free", format::bytes(m.memory_available));
     let mut lines = vec![
         meter("CPU", cpu, busy, app),
         meter("memory", mem, free, app),
@@ -127,8 +128,8 @@ fn machine_lines(m: &Machine, s: &Status, app: &App) -> Vec<Line<'static>> {
         let kept = format!(
             "{} thr, {} · floor {}",
             b.reserve_threads,
-            fmt::bytes(b.reserve_memory),
-            fmt::bytes(b.floor)
+            format::bytes(b.reserve_memory),
+            format::bytes(b.floor)
         );
         lines.push(pair("kept free", kept, t));
     }
@@ -154,8 +155,8 @@ fn facts(m: &Machine, app: &App) -> Vec<Line<'static>> {
         (Some(0), _) => "none".into(),
         (Some(total), Some(free)) => format!(
             "{} of {} used",
-            fmt::bytes(total - free.min(total)),
-            fmt::bytes(total)
+            format::bytes(total - free.min(total)),
+            format::bytes(total)
         ),
         _ => UNKNOWN.into(),
     };

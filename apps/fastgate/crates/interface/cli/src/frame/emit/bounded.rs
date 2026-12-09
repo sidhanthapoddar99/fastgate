@@ -3,20 +3,20 @@
 
 use std::{fmt, io};
 
-pub struct Bounded {
+pub(crate) struct Bounded {
     bytes: Vec<u8>,
     capacity: usize,
 }
 
 impl Bounded {
-    pub fn new(capacity: usize) -> Self {
+    pub(crate) fn new(capacity: usize) -> Self {
         Self {
             bytes: Vec::new(),
             capacity,
         }
     }
 
-    pub fn finish(self) -> io::Result<String> {
+    pub(crate) fn finish(self) -> io::Result<String> {
         String::from_utf8(self.bytes).map_err(io::Error::other)
     }
 }

@@ -8,7 +8,7 @@ use fastgate_diag::{Diagnostic, codes::cli as code};
 use serde::Serialize;
 use std::fmt::Write;
 
-pub const NAME: &str = "skill";
+pub(crate) const NAME: &str = "skill";
 
 #[derive(Serialize)]
 struct CommandLine<'a> {

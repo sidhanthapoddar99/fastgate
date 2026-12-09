@@ -22,13 +22,14 @@ pub use parts::{PartReport, StopReason};
 use crate::contract::{CasePriority, Filter};
 use crate::driver::Event;
 use crate::folder::Folder;
-use crate::guard::{self, Guard};
 use crate::machine::{LoadWatch, Machine, Need, Seen, Share};
-use crate::process::{owned, scope};
+use crate::process::scope;
 use crate::verdict::{Judged, TargetStatus};
 use fastgate_diag::{Diagnostic, codes::run as code};
 #[cfg(target_os = "linux")]
 use fastgate_exec::client;
+use fastgate_exec::process::guard::{self, Guard};
+use fastgate_exec::process::owned;
 use fastgate_workspace::config::Config;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -57,7 +58,7 @@ pub struct Request<'a> {
     pub priorities: &'a BTreeMap<String, Vec<CasePriority>>,
     pub machine: &'a dyn Machine,
     pub case_key: &'a dyn Fn(&str) -> Option<String>,
-    pub scratch: &'a crate::folder::Scratch,
+    pub scratch: &'a fastgate_exec::scratch::Scratch,
     pub build_cache: Result<&'a Path, &'a str>,
     /// Whether each target's children must run in a guarded slice.
     pub guard: Guard,

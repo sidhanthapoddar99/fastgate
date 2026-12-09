@@ -11,7 +11,7 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-pub fn home_at(root: &Path) -> Home {
+pub(crate) fn home_at(root: &Path) -> Home {
     let located = Located {
         path: root.to_owned(),
         source: Source::Variable,
@@ -20,7 +20,7 @@ pub fn home_at(root: &Path) -> Home {
 }
 
 /// A project's cache folder, by its path alone: reading it creates nothing.
-pub fn project_path(root: &Path, project: &str) -> PathBuf {
+pub(crate) fn project_path(root: &Path, project: &str) -> PathBuf {
     let id = ProjectId::explicit(project).expect("id");
     Area::Cache.path(root).join(id.folder_name())
 }
@@ -31,14 +31,14 @@ fn project_dir(home: &Home, project: &str) -> PathBuf {
 }
 
 /// Prints one line and flushes it, so the parent sees it at once.
-pub fn say(line: &str) {
+pub(crate) fn say(line: &str) {
     let mut out = std::io::stdout().lock();
     let _ = writeln!(out, "{line}");
     let _ = out.flush();
 }
 
 /// Says `waiting`, then waits for the parent's `go` file beside `root`, for at most a minute.
-pub fn barrier(root: &Path) {
+pub(crate) fn barrier(root: &Path) {
     say("waiting");
     let go = root.with_file_name(GO);
     let deadline = Instant::now() + Duration::from_secs(60);
@@ -52,7 +52,7 @@ pub fn barrier(root: &Path) {
 /// Each row's value names the writer and the round, so a reader can count each batch in one query.
 /// A writer the parent will kill loops far longer, so it is always in the middle of its loop when
 /// the kill comes.
-pub fn writer(root: &Path, n: u32) {
+pub(crate) fn writer(root: &Path, n: u32) {
     let rounds = if KILLED.contains(&n) {
         KILLED_ROUNDS
     } else {
@@ -86,7 +86,7 @@ pub fn writer(root: &Path, n: u32) {
 /// uncommitted pages into the WAL, stops in the middle of replacing the file. The WAL's size is taken
 /// first inside the transaction, under the write lock, where no other writer can add to it, so the
 /// growth it reports is the victim's own. The parent kills it there.
-pub fn victim(root: &Path) {
+pub(crate) fn victim(root: &Path) {
     barrier(root);
     let home = home_at(root);
     let path = project_dir(&home, SHARED_PROJECT).join("victim.bin");
@@ -119,7 +119,7 @@ pub fn victim(root: &Path) {
 
 /// Opens a fresh home and its store, saying each step, then writes one row. The parent kills some
 /// openers early, inside `Home::open`, the switch to WAL or the migration.
-pub fn opener(root: &Path, n: u32) {
+pub(crate) fn opener(root: &Path, n: u32) {
     barrier(root);
     let home = home_at(root);
     say("home");
@@ -132,11 +132,11 @@ pub fn opener(root: &Path, n: u32) {
 }
 
 /// Rows of the committer's one large transaction.
-pub const COMMIT_ROWS: u32 = 2000;
+pub(crate) const COMMIT_ROWS: u32 = 2000;
 
 /// Writes about 4 MiB in one transaction and says `commit` just before it commits. The parent kills
 /// it a few milliseconds later, inside the commit or just after.
-pub fn committer(root: &Path) {
+pub(crate) fn committer(root: &Path) {
     let home = home_at(root);
     let mut store = Store::open(&home).expect("the store opens");
     say("ready");
@@ -155,7 +155,7 @@ pub fn committer(root: &Path) {
 }
 
 /// The steps of a newer build: one more step that adds a table and one row in it.
-pub const UPGRADE: &[Migration] = &[
+pub(crate) const UPGRADE: &[Migration] = &[
     MIGRATIONS[0],
     Migration {
         version: 2,
@@ -165,7 +165,7 @@ pub const UPGRADE: &[Migration] = &[
 ];
 
 /// Opens the store at `path`, an old one, as a newer build, so it upgrades it.
-pub fn upgrader(path: &Path) {
+pub(crate) fn upgrader(path: &Path) {
     barrier(path);
     drop(Store::open_at(path, UPGRADE).expect("the upgrade"));
     say("done");

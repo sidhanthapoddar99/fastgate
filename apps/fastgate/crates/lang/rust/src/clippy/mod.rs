@@ -3,7 +3,7 @@
 mod dependencies;
 pub mod report;
 
-use crate::metadata::{Metadata as Workspace, Package};
+use crate::metadata::lint::{Metadata as Workspace, Package};
 use fastgate_diag::findings::finding::{Finding, Level, Place};
 use fastgate_diag::findings::result::{Evidence, Invocation, InvocationExit, UnitResult};
 use fastgate_lint::run::{BuildDirFault, Ctx, Watch, build_dir as build_dir_named, invoke};

@@ -8,11 +8,11 @@ pub(crate) mod parse;
 pub(crate) mod settings;
 pub(crate) mod ty;
 
-use crate::finding::Place;
 use crate::inputs;
 use crate::run::{Ctx, invoke};
 use crate::tool::Exit;
 use crate::tools::ThreadLimit;
+use fastgate_diag::findings::finding::Place;
 use fastgate_workspace::check::{Mode, Tool, Unit};
 use std::path::Path;
 use std::process::Command;

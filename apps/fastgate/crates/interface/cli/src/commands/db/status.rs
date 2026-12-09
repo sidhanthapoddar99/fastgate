@@ -9,7 +9,7 @@ use fastgate_store::{Area, Home};
 use std::fmt::Write;
 use std::time::Duration;
 
-pub fn status() -> Result<Outcome, Failure> {
+pub(super) fn status() -> Result<Outcome, Failure> {
     let home = Home::open(&fastgate_store::locate()?)?;
     let queue = Store::existing(&home.path(Area::Queue))?;
     let report = fastgate_db::status::report(&home.path(Area::Db), queue.as_ref())?;
@@ -23,7 +23,7 @@ pub fn status() -> Result<Outcome, Failure> {
     Ok(out.next("fastgate db gc"))
 }
 
-pub fn gc(stop_all: bool) -> Result<Outcome, Failure> {
+pub(super) fn gc(stop_all: bool) -> Result<Outcome, Failure> {
     let located = fastgate_store::locate()?;
     let home = Home::open(&located)?;
     let queue = Store::existing(&home.path(Area::Queue))?;

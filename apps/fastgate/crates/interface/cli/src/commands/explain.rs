@@ -7,7 +7,7 @@ use fastgate_diag::{Code, Diagnostic, codes, codes::cli as code};
 use serde::Serialize;
 use std::fmt::Write;
 
-pub const SPEC: Spec = Spec {
+pub(crate) const SPEC: Spec = Spec {
     name: "explain",
     group: Group::Reference,
     command,

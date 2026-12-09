@@ -60,6 +60,8 @@ These bind every agent on every change.
 
 Keep dependencies acyclic in `apps/fastgate/crates/`. Start supervised child processes in `fastgate-exec` so the same backend owns capture and retirement; a plain helper such as `git` starts through `fastgate_base::launch`, which registers it with the same child register. Use `fastgate-workspace` for config, project detection, selection and verified Git facts. Use `fastgate-store` for the home's layout and `fastgate-analytics` for persisted run records and timings. Keep the `status` document types in the `status` crate because the TUI reads them directly. Crates live in folder groups by job (`interface`, `engine`, `project`, `data`, `checks`, `lang`, `services`, `shared`), and a new crate goes in the group that matches its job.
 
+`apps/fastgate/crates/dependencies.toml` lists the workspace packages each crate may depend on, and `ctl check` fails on any edge it does not list. Crates never re-export each other's items, because a re-export lets a third crate use an edge the file does not list; `ctl check` fails a `pub use` of another workspace crate.
+
 | Folder | Package | Job |
 |---|---|---|
 | `interface/cli` | `fastgate` (binary `fastgate`) | the binary: commands, help, JSON output, exit codes |
@@ -85,7 +87,7 @@ Keep dependencies acyclic in `apps/fastgate/crates/`. Start supervised child pro
 | `interface/ci` | `fastgate-ci` | placeholder with no code: CI annotations, SARIF upload and the cache between CI runs |
 | `checks/review` | `fastgate-review` | placeholder with no code: model-based review checks |
 
-The workspace sets edition 2024, `rust-version = "1.100"`, `unsafe_code = "forbid"` and clippy `all` as warnings, which the lint rung turns into errors. Every crate takes `[lints] workspace = true`. A dependency is declared once in `[workspace.dependencies]` and taken with `<name>.workspace = true`, so one version serves every crate.
+The workspace sets edition 2024, `rust-version = "1.100"`, `unsafe_code = "forbid"`, `unreachable_pub` and clippy `all` as warnings, which the lint rung turns into errors. Every crate takes `[lints] workspace = true`. A dependency is declared once in `[workspace.dependencies]` and taken with `<name>.workspace = true`, so one version serves every crate.
 
 ## Tripwires
 
@@ -109,6 +111,7 @@ No web frontend. The terminal view's palettes live in `apps/fastgate/crates/inte
 - `ctl test` and `ctl gate test` share the Rust worker. The full ladder takes the template's per-user lock and memory lid. A focused test also uses the lid. The scope preserves dollar signs in command arguments and closes gate lock descriptors before running tools. The Rust test worker uses umask 077 for private fixtures. From the Cargo workspace, run raw commands as `../../scripts/common/memory-scope.sh -- cargo …`.
 - `doc-pointer scripts/common/_container-logs.sh` keeps the copied helper's link to the template documentation, so the helper stays identical to the template.
 - `scripts/config/check.sh` batches source size and doc pointer checks through `scripts/config/_source-checks.sh`. Run the helper's fixtures with `bun --no-env-file test scripts/gate/tests/check-source.test.ts` when changing those checks.
+- `scripts/config/check.sh` checks the crate layering through `scripts/config/_crate-checks.sh`: it reads `cargo metadata --no-deps --offline` for the edges between workspace packages and greps each crate's `src/` for a `pub use` of another workspace crate.
 - `scripts/config/check.sh` reports an informational line count for tracked and unignored Rust under `apps/`, `tools/` and `vendor/`, including tests and vendored Rust. There is no Rust line cap. Neon's bloat-auditor reviews milestones for redundancy and over-engineering.
 - `template-core scripts/gate/typecheck.sh`: after the host `cargo check`, the rust branch runs `cargo check --workspace --all-targets --no-default-features --target <t>` with `-D warnings` for each target in the app's `rust-toolchain.toml` `targets`, because the binaries ship for macOS and Windows and only a cross check proves code that only Linux uses stays behind its `cfg`. A repo with no `targets` runs only the host check. Default features are off because bundled SQLite needs a C cross compiler. A target the toolchain lacks exits 3.
 - `skills/fastgate/` is the agent skill for fastgate, beside the program so a changed flag and its skill text ship together.

@@ -8,7 +8,7 @@ use std::time::{Duration, SystemTime};
 
 /// Remove the case folders of ended runs older than `keep` under the server folder `dir`, and
 /// return the runs whose folders went. A folder that cannot be read or removed is left alone.
-pub fn case_records(dir: &Path, keep: Duration, now: SystemTime) -> Vec<String> {
+pub(crate) fn case_records(dir: &Path, keep: Duration, now: SystemTime) -> Vec<String> {
     let runs = dir.join("runs");
     let Ok(entries) = std::fs::read_dir(&runs) else {
         return Vec::new();

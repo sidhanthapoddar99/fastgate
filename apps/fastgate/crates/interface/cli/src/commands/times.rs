@@ -7,7 +7,7 @@ use crate::selection;
 use clap::{Arg, ArgMatches, Command};
 use fastgate_analytics::timings::CaseStats;
 
-pub const SPEC: Spec = Spec {
+pub(crate) const SPEC: Spec = Spec {
     name: "times",
     group: Group::Results,
     command,

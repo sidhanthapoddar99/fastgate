@@ -4,7 +4,7 @@
 //! disagree. It only draws: nothing here decides a result, and an estimate never changes what
 //! runs. Every time is passed in, so the estimates are tested on a fake clock.
 
-pub mod human;
+pub(crate) mod human;
 
 use fastgate_base::time::millis;
 use fastgate_status::wait::QueueWait;
@@ -14,7 +14,7 @@ use std::time::{Duration, Instant};
 /// A target's display state. The final report determines whether the target passed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
-pub enum State {
+pub(crate) enum State {
     Queued,
     Building,
     Running,
@@ -24,11 +24,11 @@ pub enum State {
 }
 
 impl State {
-    pub fn ended(self) -> bool {
+    pub(crate) fn ended(self) -> bool {
         matches!(self, Self::Passed | Self::Failed | Self::NotRun)
     }
 
-    pub fn name(self) -> &'static str {
+    pub(crate) fn name(self) -> &'static str {
         match self {
             Self::Queued => "queued",
             Self::Building => "building",
@@ -42,7 +42,7 @@ impl State {
 
 /// What a run expects of one target before it starts, from the timings store.
 #[derive(Debug, Clone, PartialEq)]
-pub struct Planned {
+pub(crate) struct Planned {
     pub name: String,
     /// The median of its full runs' times; `None` with no history.
     pub median: Option<Duration>,
@@ -63,7 +63,7 @@ struct Target {
 
 /// The model of one run.
 #[derive(Debug, Clone)]
-pub struct Model {
+pub(crate) struct Model {
     origin: Instant,
     targets: Vec<Target>,
     /// The targets run one after another in one lease, as one lane; otherwise each target is a
@@ -74,7 +74,7 @@ pub struct Model {
 }
 
 impl Model {
-    pub fn new(origin: Instant, planned: Vec<Planned>) -> Self {
+    pub(crate) fn new(origin: Instant, planned: Vec<Planned>) -> Self {
         Self {
             origin,
             targets: planned
@@ -95,17 +95,17 @@ impl Model {
     }
 
     /// The targets run one after another, so their times add up.
-    pub fn serial(&mut self) {
+    pub(crate) fn serial(&mut self) {
         self.serial = true;
     }
 
     #[cfg(any(test, target_os = "linux"))]
     /// Where the run waits now, or `None` once it holds its lease.
-    pub fn waiting(&mut self, wait: Option<QueueWait>, now: Instant) {
+    pub(crate) fn waiting(&mut self, wait: Option<QueueWait>, now: Instant) {
         self.queue = wait.map(|wait| (wait, now));
     }
 
-    pub fn start(&mut self, name: &str, now: Instant) {
+    pub(crate) fn start(&mut self, name: &str, now: Instant) {
         self.queue = None;
         if let Some(t) = self.target(name) {
             t.state = State::Building;
@@ -113,7 +113,7 @@ impl Model {
         }
     }
 
-    pub fn case(&mut self, name: &str, failed: bool, now: Instant) {
+    pub(crate) fn case(&mut self, name: &str, failed: bool, now: Instant) {
         self.queue = None;
         if let Some(t) = self.target(name) {
             t.started.get_or_insert(now);
@@ -124,7 +124,7 @@ impl Model {
         }
     }
 
-    pub fn end(&mut self, name: &str, state: State, now: Instant) {
+    pub(crate) fn end(&mut self, name: &str, state: State, now: Instant) {
         if let Some(t) = self.target(name) {
             t.state = state;
             t.ended.get_or_insert(now);
@@ -136,7 +136,7 @@ impl Model {
     }
 
     /// Whether any target has started, so the run no longer waits for the queue.
-    pub fn started(&self) -> bool {
+    pub(crate) fn started(&self) -> bool {
         self.targets.iter().any(|t| t.started.is_some())
     }
 
@@ -162,7 +162,7 @@ impl Model {
 
     /// The run's time left: its slowest lane, not the sum of every target. Unknown when any
     /// unfinished target's is.
-    pub fn left(&self, now: Instant) -> Option<Duration> {
+    pub(crate) fn left(&self, now: Instant) -> Option<Duration> {
         let mut lefts = self.targets.iter().map(|t| Self::target_left(t, now));
         if self.serial {
             lefts.try_fold(Duration::ZERO, |sum, left| Some(sum + left?))
@@ -173,7 +173,7 @@ impl Model {
 
     /// How long until the run may start, while it waits: the queue's estimate less the time since
     /// it was read. Unknown when the queue could not say, or the estimate has passed.
-    pub fn queue_left(&self, now: Instant) -> Option<Duration> {
+    pub(crate) fn queue_left(&self, now: Instant) -> Option<Duration> {
         let (wait, at) = self.queue.as_ref()?;
         let start = Duration::from_millis(wait.start_ms?);
         let since = now.saturating_duration_since(*at);
@@ -184,7 +184,7 @@ impl Model {
     }
 
     /// The time until the run ends: any queue wait, then the work left.
-    pub fn finish_in(&self, now: Instant) -> Option<Duration> {
+    pub(crate) fn finish_in(&self, now: Instant) -> Option<Duration> {
         let queue = match &self.queue {
             Some(_) => self.queue_left(now)?,
             None => Duration::ZERO,
@@ -193,11 +193,11 @@ impl Model {
     }
 
     #[cfg(any(test, target_os = "linux"))]
-    pub fn wait(&self) -> Option<&QueueWait> {
+    pub(crate) fn wait(&self) -> Option<&QueueWait> {
         self.queue.as_ref().map(|(wait, _)| wait)
     }
 
-    pub fn snapshot(&self, now: Instant) -> Snapshot {
+    pub(crate) fn snapshot(&self, now: Instant) -> Snapshot {
         let targets: Vec<TargetSnapshot> = self
             .targets
             .iter()
@@ -250,7 +250,7 @@ fn by_rate(t: &Target, now: Instant) -> Option<Duration> {
 
 /// The model at one moment, as `--json`, the log and every view read it.
 #[derive(Debug, Clone, PartialEq, Serialize)]
-pub struct Snapshot {
+pub(crate) struct Snapshot {
     pub spent_ms: u64,
     /// The work left: `None` is unknown, never 0.
     pub left_ms: Option<u64>,
@@ -264,7 +264,7 @@ pub struct Snapshot {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
-pub struct Cases {
+pub(crate) struct Cases {
     pub done: usize,
     pub failed: usize,
     /// The cases the store's newest full runs judged, when every target has one.
@@ -272,7 +272,7 @@ pub struct Cases {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
-pub struct QueueSnapshot {
+pub(crate) struct QueueSnapshot {
     #[serde(flatten)]
     pub wait: QueueWait,
     /// When the run may start from now; the queue's estimate less the time since it was read.
@@ -281,7 +281,7 @@ pub struct QueueSnapshot {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
-pub struct TargetSnapshot {
+pub(crate) struct TargetSnapshot {
     pub name: String,
     pub state: State,
     pub done: usize,

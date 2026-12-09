@@ -5,7 +5,7 @@ use fastgate_diag::{Code, Diagnostic};
 
 /// The candidate closest to `word`, when one is close enough to be a typo: normalized Levenshtein
 /// of 0.6 or more, ignoring case.
-pub fn closest<'a>(word: &str, candidates: &'a [String]) -> Option<&'a str> {
+pub(crate) fn closest<'a>(word: &str, candidates: &'a [String]) -> Option<&'a str> {
     candidates
         .iter()
         .map(|c| {
@@ -19,7 +19,7 @@ pub fn closest<'a>(word: &str, candidates: &'a [String]) -> Option<&'a str> {
 
 /// The error for `name`, which is none of `candidates`. With a close match it notes the match and
 /// its next step is `fix(match)`; without one, the next step is `fallback`.
-pub fn unknown(
+pub(crate) fn unknown(
     code: &'static Code,
     cause: String,
     name: &str,

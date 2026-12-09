@@ -2,7 +2,8 @@
 
 use fastgate_analytics::Store;
 use fastgate_diag::Diagnostic;
-use fastgate_lint::{Job, UnitResult};
+use fastgate_diag::findings::UnitResult;
+use fastgate_lint::Job;
 use fastgate_store::{Home, ProjectId};
 use std::cmp::Reverse;
 use std::time::Duration;
@@ -33,7 +34,7 @@ pub(in super::super) fn run(
         let job = &jobs[index];
         let result = check(job);
         if let Some(unit) = &result
-            && unit.status() != fastgate_lint::Status::NotRun
+            && unit.status() != fastgate_diag::findings::Status::NotRun
         {
             timings.push((job.unit.name.as_str(), unit.millis));
         }

@@ -1,7 +1,7 @@
 //! Keeping secrets out of logs and the terminal: the value of every variable whose name marks it
 //! as a secret is replaced wherever it appears, because people without that access read logs.
 
-pub use fastgate_workspace::config::secret::{MASK, is_secret_name};
+use fastgate_workspace::config::secret::is_secret_name;
 use fastgate_workspace::config::secret::{mask_values, url_passwords};
 
 fn regex_escape(text: &str) -> String {
@@ -119,6 +119,7 @@ impl Redactor {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use fastgate_workspace::config::secret::MASK;
 
     #[test]
     fn secret_values_are_hidden_and_others_kept() {

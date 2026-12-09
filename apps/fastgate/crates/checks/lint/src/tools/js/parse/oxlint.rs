@@ -2,8 +2,8 @@
 //! label, and whose `number_of_files` counts the files it checked. The report does not say whether
 //! a finding has a fix.
 
-use crate::finding::{Finding, Fix, Level, Place};
 use crate::parse::Report;
+use fastgate_diag::findings::finding::{Finding, Fix, Level, Place};
 use serde::Deserialize;
 
 #[derive(Deserialize)]

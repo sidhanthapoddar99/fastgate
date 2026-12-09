@@ -9,12 +9,15 @@ use std::sync::OnceLock;
 
 /// An error with this code and cause, boxed: a diagnostic is large, and it travels only on the cold
 /// path of a failed git call.
-pub fn fail(code: &'static fastgate_diag::Code, cause: impl Into<String>) -> Box<Diagnostic> {
+pub(super) fn fail(
+    code: &'static fastgate_diag::Code,
+    cause: impl Into<String>,
+) -> Box<Diagnostic> {
     Diagnostic::error(code, cause).boxed()
 }
 
 /// What a git command printed, when it exited 0 or with a code the caller expects.
-pub struct Ran {
+pub(super) struct Ran {
     pub code: Option<i32>,
     pub stdout: Vec<u8>,
     /// git's own message, trimmed.
@@ -58,7 +61,7 @@ const CONFIG_VARS: [&str; 2] = ["GIT_CONFIG_PARAMETERS", "GIT_CONFIG_COUNT"];
 /// root is the one source of the repository: a `GIT_DIR` inherited from a hook in another checkout
 /// would otherwise make git read that repository and its index, and the changed paths would be
 /// another tree's.
-pub fn command(dir: &Path) -> fastgate_diag::Result<Command> {
+pub(super) fn command(dir: &Path) -> fastgate_diag::Result<Command> {
     let mut c = Command::new("git");
     for var in local_vars()? {
         if !CONFIG_VARS.contains(&var.as_str()) {
@@ -71,12 +74,12 @@ pub fn command(dir: &Path) -> fastgate_diag::Result<Command> {
 
 /// `git -C <dir> <args>`. An exit code outside `allowed` (0 is always allowed) is an error naming
 /// the command and git's own message.
-pub fn git(dir: &Path, args: &[&str], allowed: &[i32]) -> fastgate_diag::Result<Ran> {
+pub(super) fn git(dir: &Path, args: &[&str], allowed: &[i32]) -> fastgate_diag::Result<Ran> {
     git_with(dir, args, allowed, None)
 }
 
 /// As [`git`], reading `index` instead of the checkout's own index when one is given.
-pub fn git_with(
+pub(super) fn git_with(
     dir: &Path,
     args: &[&str],
     allowed: &[i32],
@@ -91,7 +94,7 @@ pub fn git_with(
 
 /// As [`git`], with `input` written to git's standard input, for a batch command that reads its
 /// questions there. git may stop reading early and exit with an error, which its status reports.
-pub fn git_input(
+pub(super) fn git_input(
     dir: &Path,
     args: &[&str],
     allowed: &[i32],
@@ -144,7 +147,7 @@ fn settle(
 
 /// One value git printed on its own line, such as a path, with only git's final newline removed,
 /// because a path may itself hold a newline.
-pub fn value(bytes: Vec<u8>, what: &str) -> fastgate_diag::Result<String> {
+pub(super) fn value(bytes: Vec<u8>, what: &str) -> fastgate_diag::Result<String> {
     let mut bytes = bytes;
     if bytes.last() == Some(&b'\n') {
         bytes.pop();
@@ -162,7 +165,7 @@ pub fn value(bytes: Vec<u8>, what: &str) -> fastgate_diag::Result<String> {
 
 /// NUL-separated paths as UTF-8 strings. A path that is not UTF-8 is an error, because no rule can
 /// be matched against it with certainty.
-pub fn nul_paths(bytes: &[u8]) -> fastgate_diag::Result<Vec<String>> {
+pub(super) fn nul_paths(bytes: &[u8]) -> fastgate_diag::Result<Vec<String>> {
     bytes
         .split(|b| *b == 0)
         .filter(|p| !p.is_empty())
@@ -170,7 +173,7 @@ pub fn nul_paths(bytes: &[u8]) -> fastgate_diag::Result<Vec<String>> {
         .collect()
 }
 
-pub fn path_string(path: &[u8]) -> fastgate_diag::Result<String> {
+pub(super) fn path_string(path: &[u8]) -> fastgate_diag::Result<String> {
     String::from_utf8(path.to_vec()).map_err(|_| {
         fail(
             &codes::git::PATH_NOT_UTF8,
@@ -180,7 +183,7 @@ pub fn path_string(path: &[u8]) -> fastgate_diag::Result<String> {
 }
 
 /// The first line of a command's output, without its newline.
-pub fn line(bytes: &[u8]) -> String {
+pub(super) fn line(bytes: &[u8]) -> String {
     String::from_utf8_lossy(bytes)
         .lines()
         .next()

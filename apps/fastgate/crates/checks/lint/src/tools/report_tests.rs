@@ -1,10 +1,11 @@
 //! Each tool's report read whole against its exit code, the way a unit's run reads it: the tool's
 //! own report first, then the warning limit.
 
-use crate::finding::Place;
-use crate::finding::{Finding, Level};
-use crate::parse::{Output, Report, Warnings, agrees, read_native};
+use crate::parse::{Report, Warnings, agrees, read_native};
 use crate::tool::meaning;
+use fastgate_diag::findings::finding::Place;
+use fastgate_diag::findings::finding::{Finding, Level};
+use fastgate_exec::process::capture::Output;
 use fastgate_workspace::check::{Mode, Tool};
 use std::path::Path;
 

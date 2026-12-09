@@ -13,11 +13,9 @@ use crate::runview::{
     progress::Progress,
     record,
 };
+use fastgate_exec::process::guard::Guard;
 use fastgate_queue::Lease;
-use fastgate_run::{
-    guard::Guard,
-    machine::{Machine, Need, Share},
-};
+use fastgate_run::machine::{Machine, Need, Share};
 use fastgate_schedule::Cap;
 use fastgate_store::{Home, ProjectId};
 use fastgate_workspace::config::Loaded;

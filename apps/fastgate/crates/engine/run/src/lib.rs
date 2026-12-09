@@ -23,7 +23,6 @@ pub mod width;
 
 pub use case::junit;
 pub use judge::{driver, verdict};
-pub use process::guard;
 
 pub use case::{CaseId, CaseResult, Reported};
 pub use verdict::{CaseStatus, TargetStatus, Why};

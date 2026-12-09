@@ -324,12 +324,12 @@ fn to_256(r: u8, g: u8, b: u8) -> Color {
     Color::Indexed(16 + 36 * c(r) + 6 * c(g) + c(b))
 }
 
-pub const DOT: &str = "●";
-pub const RING: &str = "○";
-pub const CHECK: &str = "✓";
-pub const CROSS: &str = "✗";
-pub const WARN: &str = "▲";
-pub const BAR_FULL: &str = "━";
+pub(crate) const DOT: &str = "●";
+pub(crate) const RING: &str = "○";
+pub(crate) const CHECK: &str = "✓";
+pub(crate) const CROSS: &str = "✗";
+pub(crate) const WARN: &str = "▲";
+pub(crate) const BAR_FULL: &str = "━";
 
 #[cfg(test)]
 mod tests {

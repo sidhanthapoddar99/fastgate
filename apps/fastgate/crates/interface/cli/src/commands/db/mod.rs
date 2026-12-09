@@ -38,7 +38,7 @@ const HOME_VARS: &[EnvVar] = &[EnvVar {
 }];
 pub(crate) const RUN_FILE_VARS: &[EnvVar] = &[RUN_FILE_VAR];
 
-pub const SPEC: Spec = Spec {
+pub(crate) const SPEC: Spec = Spec {
     name: "db",
     group: Group::Setup,
     command,
@@ -185,7 +185,7 @@ pub(crate) fn run_file() -> Result<std::path::PathBuf, Failure> {
 
 /// How a wrapper passes its child's end on: the same exit code, or death by the same signal.
 #[cfg(target_os = "linux")]
-pub fn passing_on(status: &std::process::ExitStatus) -> crate::frame::spec::Exit {
+pub(crate) fn passing_on(status: &std::process::ExitStatus) -> crate::frame::spec::Exit {
     match fastgate_db::child::pass_on(status) {
         fastgate_db::child::PassOn::Code(c) => crate::frame::spec::Exit::Child(c),
         fastgate_db::child::PassOn::Signal(s) => crate::frame::spec::Exit::Signal(s),

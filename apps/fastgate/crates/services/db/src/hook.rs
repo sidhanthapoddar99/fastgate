@@ -21,7 +21,7 @@ const TAIL_BYTES: u64 = 64 * 1024;
 
 /// What the command starts from, before its own variables.
 #[derive(Debug, Clone, Copy)]
-pub enum Base<'a> {
+pub(crate) enum Base<'a> {
     /// The caller's environment, bound to a copy: what to remove and what to set.
     Bound(&'a crate::bind::Bound),
     /// Only these variables of the caller's environment.
@@ -30,7 +30,7 @@ pub enum Base<'a> {
 
 /// One command to run.
 #[derive(Debug, Clone, Copy)]
-pub struct Run<'a> {
+pub(crate) struct Run<'a> {
     pub argv: &'a [String],
     pub cwd: &'a Path,
     /// Variables with placeholders, expanded for `urls`. Empty for a copy's hook, whose variables
@@ -45,7 +45,7 @@ pub struct Run<'a> {
 }
 
 /// Run the command with its variables, its output appended to its log. On failure, the notes say why.
-pub fn run(r: &Run<'_>) -> Result<(), Vec<String>> {
+pub(crate) fn run(r: &Run<'_>) -> Result<(), Vec<String>> {
     let (program, args) = r
         .argv
         .split_first()

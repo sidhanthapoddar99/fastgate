@@ -21,7 +21,7 @@ struct Case {
 }
 
 #[derive(Default, Deserialize, Serialize)]
-pub struct Details {
+pub(crate) struct Details {
     cases: Vec<Case>,
     bytes_dropped: usize,
     #[serde(skip)]
@@ -29,7 +29,7 @@ pub struct Details {
 }
 
 impl Details {
-    pub fn of(targets: &[TargetReport]) -> Self {
+    pub(crate) fn of(targets: &[TargetReport]) -> Self {
         let mut details = Self::default();
         for target in targets {
             for case in target
@@ -52,7 +52,7 @@ impl Details {
     }
 
     #[cfg(any(test, target_os = "linux"))]
-    pub fn merge(&mut self, doc: &Value) {
+    pub(crate) fn merge(&mut self, doc: &Value) {
         let Some(details) = read(doc) else { return };
         self.add_dropped(details.bytes_dropped);
         for case in details.cases {
@@ -64,7 +64,7 @@ impl Details {
         self.bytes_dropped = self.bytes_dropped.saturating_add(bytes);
     }
 
-    pub fn field(self) -> Option<Value> {
+    pub(crate) fn field(self) -> Option<Value> {
         if self.cases.is_empty() && self.bytes_dropped == 0 {
             return None;
         }
@@ -99,7 +99,7 @@ fn read(doc: &Value) -> Option<Details> {
 }
 
 /// Make room for the verdict and its evidence. Keep the exact count and the target logs.
-pub fn omit(doc: &mut Value) -> usize {
+pub(crate) fn omit(doc: &mut Value) -> usize {
     let Some(mut details) = read(doc).filter(|details| !details.cases.is_empty()) else {
         return 0;
     };
@@ -139,7 +139,7 @@ fn prefix(text: &str, room: usize) -> (usize, usize) {
     (kept, encoded)
 }
 
-pub fn write_log(out: &mut String, doc: &Value) {
+pub(crate) fn write_log(out: &mut String, doc: &Value) {
     let Some(details) = read(doc) else { return };
     for case in details.cases {
         let target = super::verdict::single_line(&case.target);

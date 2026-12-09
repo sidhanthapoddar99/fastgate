@@ -13,7 +13,7 @@ use ratatui::widgets::{Cell, Row};
 use std::collections::BTreeSet;
 
 /// The runs the filter and the search keep, newest first.
-pub fn runs(app: &App) -> Vec<&RunResult> {
+pub(super) fn runs(app: &App) -> Vec<&RunResult> {
     let Some(h) = app.status.as_ref().and_then(|s| s.history.read()) else {
         return Vec::new();
     };
@@ -35,7 +35,7 @@ fn matches(r: &RunResult, needle: &str) -> bool {
 }
 
 /// The run at `at` in the list History shows.
-pub fn run_at(app: &App, at: usize) -> Option<&RunResult> {
+pub(crate) fn run_at(app: &App, at: usize) -> Option<&RunResult> {
     runs(app).into_iter().nth(at)
 }
 
@@ -52,7 +52,7 @@ fn outcome(r: &RunResult, app: &App) -> (&'static str, Color) {
 }
 
 /// One line about a run, for the Now page.
-pub fn result_line(r: &RunResult, app: &App) -> Line<'static> {
+pub(super) fn result_line(r: &RunResult, app: &App) -> Line<'static> {
     let t = &app.theme;
     let (glyph, color) = outcome(r, app);
     let time = target_time(r);
@@ -78,13 +78,13 @@ pub fn result_line(r: &RunResult, app: &App) -> Line<'static> {
 
 /// The targets' times added up. Targets that ran side by side make it more than the run took,
 /// so it is labelled as target time.
-pub fn target_time(r: &RunResult) -> u64 {
+pub(super) fn target_time(r: &RunResult) -> u64 {
     r.targets.iter().map(|x| x.wall_ms).sum()
 }
 
 /// Each case counted once, however many attempts it took. A case whose target passed failed an
 /// attempt and passed a retry, so it is flaky, not failed.
-pub fn case_counts(r: &RunResult) -> (usize, usize) {
+pub(super) fn case_counts(r: &RunResult) -> (usize, usize) {
     let mut failed = BTreeSet::new();
     let mut flaky = BTreeSet::new();
     for c in &r.failures {
@@ -103,7 +103,7 @@ pub fn case_counts(r: &RunResult) -> (usize, usize) {
 }
 
 /// "2 failed cases", with ", 1 flaky" when a case passed on a retry.
-pub fn cases(r: &RunResult) -> String {
+pub(crate) fn cases(r: &RunResult) -> String {
     let (failed, flaky) = case_counts(r);
     let mut text = fmt::count(failed as u64, "failed case");
     if flaky > 0 {
@@ -116,7 +116,7 @@ fn started(r: &RunResult) -> u64 {
     u64::try_from(r.started_ms).unwrap_or(0)
 }
 
-pub fn draw(f: &mut Frame, area: Rect, app: &App) {
+pub(super) fn draw(f: &mut Frame, area: Rect, app: &App) {
     let Some(s) = &app.status else { return };
     let t = &app.theme;
     let title = if app.search.is_empty() {

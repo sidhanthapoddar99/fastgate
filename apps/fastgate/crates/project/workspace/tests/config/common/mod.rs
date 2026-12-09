@@ -8,10 +8,10 @@ use std::collections::BTreeMap;
 use std::path::Path;
 use std::time::Duration;
 
-pub const TARGET: &str = "[target.t]\nrunner = \"command\"\ncommand = [\"true\"]\n";
+pub(super) const TARGET: &str = "[target.t]\nrunner = \"command\"\ncommand = [\"true\"]\n";
 
 /// The source position of a token within a unique excerpt of the every-key sample.
-pub fn every_key_position(excerpt: &str, token: &str) -> (u32, u32) {
+pub(super) fn every_key_position(excerpt: &str, token: &str) -> (u32, u32) {
     let sample = include_str!("../fixtures/every-key/fastgate.toml");
     let mut matches = sample.match_indices(excerpt);
     let (start, _) = matches.next().expect("excerpt is in the every-key sample");
@@ -28,7 +28,7 @@ pub fn every_key_position(excerpt: &str, token: &str) -> (u32, u32) {
     )
 }
 
-pub fn write(dir: &Path, files: &[(&str, &str)]) {
+pub(super) fn write(dir: &Path, files: &[(&str, &str)]) {
     for (name, text) in files {
         let path = dir.join(name);
         std::fs::create_dir_all(path.parent().expect("parent")).expect("mkdir");
@@ -37,13 +37,13 @@ pub fn write(dir: &Path, files: &[(&str, &str)]) {
 }
 
 /// A project and a home folder, each with these files.
-pub struct Setup {
+pub(super) struct Setup {
     pub project: tempfile::TempDir,
     pub home: tempfile::TempDir,
 }
 
 impl Setup {
-    pub fn new(project: &[(&str, &str)], home: &[(&str, &str)]) -> Self {
+    pub(super) fn new(project: &[(&str, &str)], home: &[(&str, &str)]) -> Self {
         let s = Self {
             project: tempfile::tempdir().expect("temp"),
             home: tempfile::tempdir().expect("temp"),
@@ -53,7 +53,7 @@ impl Setup {
         s
     }
 
-    pub fn options(&self, env: &[(&str, &str)], flags: &[(&str, &str)]) -> LoadOptions {
+    pub(super) fn options(&self, env: &[(&str, &str)], flags: &[(&str, &str)]) -> LoadOptions {
         LoadOptions {
             find: Find::Upward(self.project.path().into()),
             home: Some(self.home.path().into()),
@@ -71,7 +71,7 @@ impl Setup {
         }
     }
 
-    pub fn load(
+    pub(super) fn load(
         &self,
         env: &[(&str, &str)],
         flags: &[(&str, &str)],
@@ -80,14 +80,14 @@ impl Setup {
     }
 }
 
-pub fn budget_source(l: &Loaded) -> String {
+pub(super) fn budget_source(l: &Loaded) -> String {
     l.tree
         .at(&["defaults", "budget"])
         .map_or_else(|| Source::Default.to_string(), |n| n.source.to_string())
 }
 
 /// Loads and checks the budget in force and where it came from.
-pub fn assert_budget(
+pub(super) fn assert_budget(
     s: &Setup,
     env: &[(&str, &str)],
     flags: &[(&str, &str)],

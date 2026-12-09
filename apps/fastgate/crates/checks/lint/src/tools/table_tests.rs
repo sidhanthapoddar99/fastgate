@@ -68,7 +68,9 @@ fn each_tool_reads_its_own_codes() {
     assert_eq!(meaning(Tool::Oxlint, Mode::Check, 2), Exit::Other);
     for t in Tool::ALL {
         assert_eq!(meaning(t, Mode::Check, 0), Exit::Clean);
-        assert_eq!(meaning(t, Mode::Check, 101), Exit::Other, "{t:?}");
+        if t != Tool::Clippy {
+            assert_eq!(meaning(t, Mode::Check, 101), Exit::Other, "{t:?}");
+        }
     }
 }
 

@@ -20,7 +20,7 @@ pub(super) struct Results {
 }
 
 impl Results {
-    pub fn line(
+    pub(super) fn line(
         &mut self,
         line: &str,
         sink: &mut dyn ResultSink,
@@ -82,7 +82,7 @@ impl Results {
         Ok(Some(row))
     }
 
-    pub fn unexplained_failure(&self) -> Option<&str> {
+    pub(super) fn unexplained_failure(&self) -> Option<&str> {
         self.packages
             .failed()
             .find(|name| !self.failed.contains(*name))

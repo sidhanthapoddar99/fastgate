@@ -1,10 +1,7 @@
-//! The one reader of `cargo metadata`: the words that ask for it and the model of what it prints.
-//! Each caller runs Cargo its own way, from the project's PATH, the pinned toolchain or a run's
-//! launcher, and reads the answer here.
-
-use serde::Deserialize;
-use std::collections::BTreeSet;
-use std::path::PathBuf;
+//! The one reader of `cargo metadata`: the words that ask for it and what each caller reads from
+//! what it prints. Each caller runs Cargo its own way, from the project's PATH, the pinned
+//! toolchain or a run's launcher, and reads the answer through its own view here, which requires
+//! only the fields that caller uses.
 
 /// What to ask Cargo for.
 #[derive(Clone, Copy)]
@@ -34,67 +31,136 @@ impl Query {
     }
 }
 
-/// A Cargo workspace as `cargo metadata --format-version=1` describes it.
-#[derive(Deserialize)]
-pub struct Metadata {
-    pub workspace_root: PathBuf,
-    pub workspace_members: BTreeSet<String>,
-    /// Absent before Cargo 1.71.
-    #[serde(default)]
-    pub workspace_default_members: Option<BTreeSet<String>>,
-    pub packages: Vec<Package>,
-    /// Present only when dependencies were resolved.
-    #[serde(default)]
-    pub resolve: Option<Resolve>,
+/// What the crate graph reads: the workspace, its default members, each package's dependencies
+/// and targets, and the resolved graph when it was asked for. Output missing any other field is
+/// still read, so a Cargo that leaves out a field this reader does not use still answers.
+pub mod graph {
+    use serde::Deserialize;
+    use std::collections::BTreeSet;
+    use std::path::PathBuf;
+
+    /// A Cargo workspace as the crate graph reads it.
+    #[derive(Deserialize)]
+    pub struct Metadata {
+        pub workspace_root: PathBuf,
+        pub workspace_members: BTreeSet<String>,
+        pub workspace_default_members: BTreeSet<String>,
+        pub packages: Vec<Package>,
+        /// Present only when dependencies were resolved.
+        pub resolve: Option<Resolve>,
+    }
+
+    /// One package of the workspace or of its dependency graph.
+    #[derive(Deserialize)]
+    pub struct Package {
+        pub id: String,
+        pub name: String,
+        pub version: String,
+        pub manifest_path: PathBuf,
+        /// `None` for a path package, the registry or Git source otherwise.
+        pub source: Option<String>,
+        pub dependencies: Vec<Dependency>,
+        pub targets: Vec<Target>,
+    }
+
+    /// A package's declared dependency.
+    #[derive(Deserialize)]
+    pub struct Dependency {
+        pub name: String,
+        pub path: Option<PathBuf>,
+    }
+
+    /// One build target of a package.
+    #[derive(Deserialize)]
+    pub struct Target {
+        pub src_path: PathBuf,
+        pub name: String,
+        pub kind: Vec<String>,
+        #[serde(default, rename = "required-features")]
+        pub required_features: Vec<String>,
+    }
+
+    /// The resolved dependency graph.
+    #[derive(Deserialize)]
+    pub struct Resolve {
+        pub nodes: Vec<Node>,
+    }
+
+    /// One package's resolved dependencies, by package ID.
+    #[derive(Deserialize)]
+    pub struct Node {
+        pub id: String,
+        pub dependencies: Vec<String>,
+    }
 }
 
-/// One package of the workspace or of its dependency graph.
-#[derive(Deserialize)]
-pub struct Package {
-    pub id: String,
-    pub name: String,
-    pub version: String,
-    pub manifest_path: PathBuf,
-    /// `None` for a path package, the registry or Git source otherwise.
-    pub source: Option<String>,
-    pub edition: String,
-    pub dependencies: Vec<Dependency>,
-    pub targets: Vec<Target>,
+/// What Clippy and rustfmt read: the workspace's members and each package's and target's
+/// edition. Output missing any other field is still read.
+pub mod lint {
+    use serde::Deserialize;
+    use std::collections::BTreeSet;
+    use std::path::PathBuf;
+
+    /// A Cargo workspace as the lint tools read it.
+    #[derive(Deserialize)]
+    pub struct Metadata {
+        pub workspace_root: PathBuf,
+        pub workspace_members: BTreeSet<String>,
+        pub packages: Vec<Package>,
+    }
+
+    /// One package of the workspace.
+    #[derive(Deserialize)]
+    pub struct Package {
+        pub id: String,
+        pub name: String,
+        pub manifest_path: PathBuf,
+        pub edition: String,
+        pub targets: Vec<Target>,
+    }
+
+    /// One build target of a package.
+    #[derive(Deserialize)]
+    pub struct Target {
+        pub src_path: PathBuf,
+        pub edition: String,
+    }
 }
 
-/// A package's declared dependency.
-#[derive(Deserialize)]
-pub struct Dependency {
-    pub name: String,
-    pub path: Option<PathBuf>,
-}
+/// What the libtest runner reads: the default members, and each package's version and targets.
+/// Output missing any other field is still read.
+pub mod runner {
+    use serde::Deserialize;
+    use std::path::PathBuf;
 
-/// One build target of a package.
-#[derive(Deserialize)]
-pub struct Target {
-    pub name: String,
-    pub src_path: PathBuf,
-    pub edition: String,
-    pub kind: Vec<String>,
-    #[serde(default)]
-    pub crate_types: Vec<String>,
-    #[serde(default)]
-    pub doctest: bool,
-    #[serde(default, rename = "required-features")]
-    pub required_features: Vec<String>,
-}
+    /// A Cargo workspace as the runner reads it.
+    #[derive(Deserialize)]
+    pub struct Metadata {
+        pub packages: Vec<Package>,
+        pub workspace_default_members: Vec<String>,
+        pub workspace_root: PathBuf,
+    }
 
-/// The resolved dependency graph.
-#[derive(Deserialize)]
-pub struct Resolve {
-    pub nodes: Vec<Node>,
-}
+    /// One package of the workspace.
+    #[derive(Deserialize)]
+    pub struct Package {
+        pub id: String,
+        pub name: String,
+        pub version: String,
+        pub manifest_path: PathBuf,
+        pub targets: Vec<Target>,
+    }
 
-/// One package's resolved dependencies, by package ID.
-#[derive(Deserialize)]
-pub struct Node {
-    pub id: String,
-    pub dependencies: Vec<String>,
+    /// One build target of a package.
+    #[derive(Deserialize)]
+    pub struct Target {
+        pub name: String,
+        pub kind: Vec<String>,
+        #[serde(default)]
+        pub doctest: bool,
+        #[serde(default)]
+        pub crate_types: Vec<String>,
+    }
 }
 
 #[cfg(test)]
@@ -115,11 +181,26 @@ mod tests {
     }
 
     #[test]
-    fn default_members_are_optional_for_older_cargo() {
-        let metadata: Metadata =
-            serde_json::from_str(r#"{"workspace_root":"/w","workspace_members":[],"packages":[]}"#)
-                .unwrap();
-        assert!(metadata.workspace_default_members.is_none());
-        assert!(metadata.resolve.is_none());
+    fn each_view_needs_only_the_fields_it_reads() {
+        let lint = r#"{"workspace_root":"/w","workspace_members":["a"],"packages":[
+            {"id":"a","name":"a","manifest_path":"/w/Cargo.toml","edition":"2024",
+             "targets":[{"src_path":"/w/src/lib.rs","edition":"2024"}]}]}"#;
+        assert!(serde_json::from_str::<lint::Metadata>(lint).is_ok());
+        assert!(serde_json::from_str::<graph::Metadata>(lint).is_err());
+        assert!(serde_json::from_str::<runner::Metadata>(lint).is_err());
+    }
+
+    #[test]
+    fn graph_and_runner_need_the_default_members() {
+        let older = r#"{"workspace_root":"/w","workspace_members":[],"packages":[]}"#;
+        assert!(serde_json::from_str::<lint::Metadata>(older).is_ok());
+        let graph = serde_json::from_str::<graph::Metadata>(older)
+            .err()
+            .unwrap();
+        assert!(graph.to_string().contains("workspace_default_members"));
+        let runner = serde_json::from_str::<runner::Metadata>(older)
+            .err()
+            .unwrap();
+        assert!(runner.to_string().contains("workspace_default_members"));
     }
 }

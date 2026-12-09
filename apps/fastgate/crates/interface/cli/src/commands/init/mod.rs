@@ -12,7 +12,7 @@ use std::fmt::Write;
 use std::io;
 use std::path::Path;
 
-pub const SPEC: Spec = Spec {
+pub(crate) const SPEC: Spec = Spec {
     name: "init",
     group: Group::Setup,
     command,

@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 
 /// What a run plans before it starts: its targets with what the store expects of them, and where
 /// its log goes.
-pub struct Plan {
+pub(crate) struct Plan {
     pub targets: Vec<Planned>,
     /// What was selected and why, in one line.
     pub header: String,
@@ -121,7 +121,7 @@ fn estimate(start: &Snapshot) -> Value {
 
 impl Live {
     /// The run's plan: the model starts, and the log opens and takes its first lines.
-    pub fn plan(&self, plan: Plan) {
+    pub(crate) fn plan(&self, plan: Plan) {
         let now = Instant::now();
         let mut state = self.lock();
         let run_id = state.run_id.clone().unwrap_or_default();
@@ -153,7 +153,7 @@ impl Live {
     }
 
     /// The targets run one after another in one lease.
-    pub fn serial(&self) {
+    pub(crate) fn serial(&self) {
         if let Some(model) = self.lock().progress.model.as_mut() {
             model.serial();
         }
@@ -161,7 +161,7 @@ impl Live {
 
     #[cfg(target_os = "linux")]
     /// Whether a queue wait is worth a read of the queue: a mode or the log shows it.
-    pub fn reads_queue(&self) -> bool {
+    pub(crate) fn reads_queue(&self) -> bool {
         let state = self.lock();
         state.progress.model.is_some()
             && (matches!(self.mode, Mode::Agent | Mode::Live) || state.progress.log_open)
@@ -169,7 +169,7 @@ impl Live {
 
     #[cfg(target_os = "linux")]
     /// Where the run waits now.
-    pub fn queue(&self, wait: QueueWait) {
+    pub(crate) fn queue(&self, wait: QueueWait) {
         let now = Instant::now();
         let mut state = self.lock();
         let Some(model) = state.progress.model.as_mut() else {
@@ -194,7 +194,7 @@ impl Live {
     }
 
     /// One observation from the runner, here or in a queue worker.
-    pub fn observe(&self, run_id: Option<&str>, seen: Seen) {
+    pub(crate) fn observe(&self, run_id: Option<&str>, seen: Seen) {
         let now = Instant::now();
         let mut state = self.lock();
         if state.progress.model.is_none() {
@@ -342,7 +342,7 @@ pub(super) fn tick(state: &mut State, mode: Mode, started: Instant, now: Instant
 impl Live {
     /// Whether a queue worker should send what its runner sees: a mode draws it, or the log
     /// keeps it.
-    pub fn observes(&self) -> bool {
+    pub(crate) fn observes(&self) -> bool {
         let state = self.lock();
         state.progress.model.is_some()
             && (!matches!(self.mode, Mode::Usage | Mode::Json) || state.progress.log_open)

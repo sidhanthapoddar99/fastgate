@@ -12,7 +12,7 @@ use rusqlite::{Connection, OpenFlags};
 use std::path::{Path, PathBuf};
 
 /// The store's two numbers, or why they cannot be read without changing anything.
-pub fn peek(path: &Path) -> Result<Schema, String> {
+pub(crate) fn peek(path: &Path) -> Result<Schema, String> {
     let conn = match (side(path, "-wal").exists(), side(path, "-shm").exists()) {
         (false, _) => immutable(path)?,
         (true, true) => Connection::open_with_flags(
@@ -30,7 +30,7 @@ pub fn peek(path: &Path) -> Result<Schema, String> {
 }
 
 /// `path` with `suffix` appended, such as the store's `-wal` file.
-pub fn side(path: &Path, suffix: &str) -> PathBuf {
+pub(crate) fn side(path: &Path, suffix: &str) -> PathBuf {
     let mut p = path.as_os_str().to_owned();
     p.push(suffix);
     PathBuf::from(p)

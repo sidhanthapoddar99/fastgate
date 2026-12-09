@@ -21,7 +21,7 @@ fn snapshot() -> Result<(Snapshot, Vec<Diagnostic>), Failure> {
     Ok((snap, warnings))
 }
 
-pub fn list() -> Result<Outcome, Failure> {
+pub(crate) fn list() -> Result<Outcome, Failure> {
     let (snap, mut diagnostics) = snapshot()?;
     diagnostics.extend(snap.damaged.iter().map(|x| damaged(&x.run, &x.why)));
     let mut out = Outcome::new().text(text(&snap)).diagnostics(diagnostics);
@@ -138,7 +138,7 @@ fn class(c: Class) -> &'static str {
 }
 
 /// A duration such as `4s`, `1m02s` or `2h05m`.
-pub fn duration(ms: u64) -> String {
+pub(crate) fn duration(ms: u64) -> String {
     let s = ms / 1000;
     match s {
         0..60 => format!("{s}s"),
@@ -160,7 +160,7 @@ struct Why<'a> {
     memory_start_block: Option<String>,
 }
 
-pub fn why(m: &ArgMatches) -> Result<Outcome, Failure> {
+pub(crate) fn why(m: &ArgMatches) -> Result<Outcome, Failure> {
     let (snap, mut warnings) = snapshot()?;
     let wanted = match m.get_one::<String>("run") {
         Some(r) => Some(RunId::new(r)?),

@@ -1,7 +1,7 @@
 use super::{Claim, rule};
 use crate::commands::native_check::Kind;
 use fastgate_diag::codes::lint;
-use fastgate_lint::{Status, UnitResult};
+use fastgate_diag::findings::{Status, UnitResult};
 use fastgate_workspace::select::Rung;
 use std::collections::BTreeSet;
 

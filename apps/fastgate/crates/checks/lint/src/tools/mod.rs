@@ -11,13 +11,14 @@ mod report_tests;
 #[cfg(test)]
 mod table_tests;
 
-use crate::finding::Place;
 use crate::inputs::{Paths, Roots, snapshot::Snapshot};
-use crate::parse::{Output, Report, Warnings};
-use crate::result::{Evidence, UnitResult};
+use crate::parse::{Report, Warnings};
 use crate::run::{Ctx, Watch, invoke};
 use crate::tool::{Argv, Exit};
+use fastgate_diag::findings::finding::Place;
+use fastgate_diag::findings::result::{Evidence, UnitResult};
 use fastgate_diag::{Diagnostic, codes::lint as code};
+use fastgate_exec::process::capture::Output;
 use fastgate_workspace::check::{Discovery, Mode, Tool, Unit};
 use std::collections::BTreeSet;
 use std::io;

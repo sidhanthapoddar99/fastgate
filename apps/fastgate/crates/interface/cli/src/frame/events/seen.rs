@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
-pub enum Seen {
+pub(crate) enum Seen {
     /// A target, or one part of it, started.
     Start {
         target: String,
@@ -31,7 +31,7 @@ pub enum Seen {
 /// One case that ended, as shown: its ID is masked as in the logs.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct CaseSeen {
+pub(crate) struct CaseSeen {
     pub target: String,
     pub part: Option<String>,
     pub case: String,
@@ -43,7 +43,7 @@ pub struct CaseSeen {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub enum Outcome {
+pub(crate) enum Outcome {
     Passed,
     Failed,
     TimedOut,
@@ -51,11 +51,11 @@ pub enum Outcome {
 }
 
 impl Outcome {
-    pub fn failed(self) -> bool {
+    pub(crate) fn failed(self) -> bool {
         matches!(self, Self::Failed | Self::TimedOut)
     }
 
-    pub fn word(self) -> &'static str {
+    pub(crate) fn word(self) -> &'static str {
         match self {
             Self::Passed => "pass",
             Self::Failed => "FAIL",
@@ -68,7 +68,7 @@ impl Outcome {
 /// A target's status as its judged report gave it when it ended.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub enum Ended {
+pub(crate) enum Ended {
     Passed,
     Failed,
     NotRun,
@@ -76,7 +76,7 @@ pub enum Ended {
 }
 
 impl Ended {
-    pub fn state(self) -> State {
+    pub(crate) fn state(self) -> State {
         match self {
             Self::Passed => State::Passed,
             Self::Failed => State::Failed,
@@ -88,7 +88,7 @@ impl Ended {
 impl Seen {
     /// The runner's event as seen, with the failure filled in for a failed case while `failures`
     /// allows. `rerun` is how the run was started, for the failure's rerun command.
-    pub fn of(event: Event<'_>, rerun: &str, failures: bool) -> Self {
+    pub(crate) fn of(event: Event<'_>, rerun: &str, failures: bool) -> Self {
         match event {
             Event::Start { target, part } => Self::Start {
                 target: target.into(),

@@ -6,7 +6,7 @@ use crate::runview::{canonical_worktree, project_id, retained};
 use clap::{Arg, ArgAction, ArgMatches, Command};
 use fastgate_diag::{Diagnostic, Location, codes::home as code};
 
-pub const SPEC: Spec = Spec {
+pub(crate) const SPEC: Spec = Spec {
     name: "last",
     group: Group::Results,
     command,

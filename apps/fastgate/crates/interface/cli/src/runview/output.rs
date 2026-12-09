@@ -14,7 +14,7 @@ use std::fmt::Write;
 use std::path::Path;
 
 /// What the output shows beside the report.
-pub struct Shown<'a> {
+pub(crate) struct Shown<'a> {
     pub verdict_notes:
         &'a std::collections::BTreeMap<String, fastgate_cache::ordinary::VerdictNote>,
     pub explain_cache: bool,
@@ -31,7 +31,7 @@ pub struct Shown<'a> {
 
 /// Case counts of one target or of the run.
 #[derive(Debug, Clone, Copy, Default, Serialize)]
-pub struct Counts {
+pub(crate) struct Counts {
     pub selected: usize,
     pub passed: usize,
     pub failed: usize,
@@ -84,7 +84,7 @@ impl Counts {
     }
 }
 
-pub fn outcome(s: &Shown<'_>) -> Outcome {
+pub(crate) fn outcome(s: &Shown<'_>) -> Outcome {
     let mut fails = failures::collect(&s.report.targets, s.rerun);
     let stop = s.report.stopped.as_ref();
     if let Some((stop, case)) = stop.and_then(|stop| stop.first_case.as_ref().map(|id| (stop, id)))
@@ -343,7 +343,12 @@ fn target_json(shown: &Shown<'_>, t: &TargetReport) -> Value {
 /// What the target's cgroup measured: its CPU time and the time none of its processes ran, and
 /// from them its effective width, the cores it kept busy on average, and its waiting share of the
 /// wall time. Each is `null` when no cgroup measured it, never 0.
-pub fn busy_fields(doc: &mut Value, cpu_ms: Option<u64>, waiting_ms: Option<u64>, wall_ms: f64) {
+pub(crate) fn busy_fields(
+    doc: &mut Value,
+    cpu_ms: Option<u64>,
+    waiting_ms: Option<u64>,
+    wall_ms: f64,
+) {
     let of_wall = |ms: u64| (wall_ms > 0.0).then(|| ms as f64 / wall_ms);
     doc["cpu_ms"] = json!(cpu_ms);
     doc["waiting_ms"] = json!(waiting_ms);

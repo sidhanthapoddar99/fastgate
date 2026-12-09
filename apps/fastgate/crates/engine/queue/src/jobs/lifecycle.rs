@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 /// One job in a frozen invocation. The identity belongs to the immutable input view.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct Job {
+pub(crate) struct Job {
     id: RunId,
     invocation: Registration,
     input: String,
@@ -19,7 +19,7 @@ pub struct Job {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "phase", content = "detail", rename_all = "kebab-case")]
-pub enum Phase {
+pub(crate) enum Phase {
     Blocked,
     Waiting,
     Publishing(OwnedGrant),
@@ -29,14 +29,14 @@ pub enum Phase {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct OwnedGrant {
+pub(crate) struct OwnedGrant {
     pub registration: Registration,
     pub grant: Grant,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
-pub enum Handoff {
+pub(crate) enum Handoff {
     Pending,
     Reserved(String),
     Consumed(String),
@@ -44,7 +44,7 @@ pub enum Handoff {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "verdict", content = "reason", rename_all = "kebab-case")]
-pub enum Verdict {
+pub(crate) enum Verdict {
     Pass,
     Fail,
     NotRun(String),
@@ -52,13 +52,13 @@ pub enum Verdict {
     Unjudged(String),
 }
 
-pub enum Move<'a> {
+pub(crate) enum Move<'a> {
     Close(String),
     Recover(&'a Registration, Recovery),
 }
 
 /// Recovery never judges a lost worker report. Its caller proves the exact lease and tree.
-pub enum Recovery {
+pub(crate) enum Recovery {
     /// A pristine launch record and verified retirement of the physical grant.
     UnpublishedLaunch,
     Retired,
@@ -82,11 +82,11 @@ impl Job {
         }
     }
 
-    pub fn id(&self) -> &RunId {
+    pub(crate) fn id(&self) -> &RunId {
         &self.id
     }
 
-    pub fn invocation(&self) -> &Registration {
+    pub(crate) fn invocation(&self) -> &Registration {
         &self.invocation
     }
 
@@ -94,7 +94,7 @@ impl Job {
         self.boot == boot
     }
 
-    pub fn phase(&self) -> &Phase {
+    pub(crate) fn phase(&self) -> &Phase {
         &self.phase
     }
 
@@ -120,7 +120,7 @@ impl Job {
         boot_ms() < self.deadline_ms
     }
 
-    pub fn result(&self) -> Option<&Verdict> {
+    pub(crate) fn result(&self) -> Option<&Verdict> {
         match &self.phase {
             Phase::Done(result) => Some(result),
             _ => None,

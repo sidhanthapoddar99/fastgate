@@ -93,7 +93,7 @@ impl Launcher {
     pub fn authorize_native_cases(&self, deadline: Instant) -> fastgate_diag::Result<()> {
         #[cfg(target_os = "linux")]
         if self.scoped() && self.lease_slice.is_none() {
-            return Err(crate::guard::unavailable(
+            return Err(fastgate_exec::process::guard::unavailable(
                 "native cases require an enclosing scoped allocation",
             ));
         }
@@ -104,7 +104,7 @@ impl Launcher {
         }
         #[cfg(target_os = "linux")]
         fastgate_exec::process::native_case::verify_allocation(self.lease_slice.as_deref())
-            .map_err(|why| crate::guard::unavailable(&why.to_string()))?;
+            .map_err(|why| fastgate_exec::process::guard::unavailable(&why.to_string()))?;
         #[cfg(target_os = "linux")]
         let allocation = if self.lease_slice.is_some() {
             Allocation::Managed
@@ -115,7 +115,7 @@ impl Launcher {
         let capabilities = for_allocation(allocation);
         #[cfg(target_os = "linux")]
         if !capabilities.kill_tree || capabilities.retirement_proof == RetirementProof::Unknown {
-            return Err(crate::guard::unavailable(
+            return Err(fastgate_exec::process::guard::unavailable(
                 "the case backend cannot prove process-tree retirement",
             ));
         }

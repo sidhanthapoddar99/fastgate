@@ -29,7 +29,7 @@ pub(super) struct Admission {
     pub(super) test_only: bool,
 }
 
-pub const SPEC: Spec = Spec {
+pub(crate) const SPEC: Spec = Spec {
     name: "gate",
     group: Group::Lint,
     command,

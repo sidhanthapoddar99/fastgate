@@ -14,7 +14,7 @@ const NAME: &str = "why.json";
 const LIMIT: usize = 512 * 1024;
 
 #[derive(Debug)]
-pub struct Retention {
+pub(crate) struct Retention {
     root: PathBuf,
     project: ProjectId,
     entries: BTreeMap<String, Selection>,
@@ -22,14 +22,14 @@ pub struct Retention {
 }
 
 #[derive(Debug, Serialize, Deserialize)]
-pub struct Selection {
+pub(crate) struct Selection {
     pub selected: bool,
     pub because: String,
     pub reasons: Vec<Value>,
 }
 
 #[derive(Serialize, Deserialize)]
-pub struct Target {
+pub(crate) struct Target {
     pub selection: Selection,
     pub execution: Option<Value>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -47,7 +47,7 @@ struct Record {
 }
 
 impl Selection {
-    pub fn from_pick(picked: &Picked, name: &str) -> Option<Self> {
+    pub(crate) fn from_pick(picked: &Picked, name: &str) -> Option<Self> {
         let selected = picked.targets.iter().any(|target| target == name);
         let reasons = picked
             .reasons
@@ -74,7 +74,12 @@ impl Selection {
 }
 
 impl Retention {
-    pub fn new(root: &Path, project: ProjectId, picked: &Picked, redactor: Redactor) -> Self {
+    pub(crate) fn new(
+        root: &Path,
+        project: ProjectId,
+        picked: &Picked,
+        redactor: Redactor,
+    ) -> Self {
         let entries = picked
             .targets
             .iter()
@@ -89,7 +94,7 @@ impl Retention {
         }
     }
 
-    pub fn save(self, doc: &Value) -> Result<(), String> {
+    pub(crate) fn save(self, doc: &Value) -> Result<(), String> {
         let Some(run) = doc["run_id"].as_str() else {
             return Ok(());
         };
@@ -178,7 +183,12 @@ fn find<'a>(doc: &'a Value, array: &str, field: &str, name: &str) -> Option<&'a 
     doc[array].as_array()?.iter().find(|row| row[field] == name)
 }
 
-pub fn recorded(root: &Path, project: &ProjectId, run: &str, target: &str) -> Option<Target> {
+pub(crate) fn recorded(
+    root: &Path,
+    project: &ProjectId,
+    run: &str,
+    target: &str,
+) -> Option<Target> {
     let bytes = [Area::Logs, Area::Runs].into_iter().find_map(|area| {
         Folder::open_private(&directory(project, run, area)?)
             .ok()?

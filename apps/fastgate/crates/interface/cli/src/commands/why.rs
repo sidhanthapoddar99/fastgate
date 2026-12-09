@@ -9,7 +9,7 @@ use crate::{
 use clap::{Arg, ArgMatches, Command};
 use std::fmt::Write;
 
-pub const SPEC: Spec = Spec {
+pub(crate) const SPEC: Spec = Spec {
     name: "why",
     group: Group::Results,
     command,

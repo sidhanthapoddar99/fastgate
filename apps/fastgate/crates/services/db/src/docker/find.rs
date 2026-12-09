@@ -6,7 +6,7 @@ use fastgate_diag::{Diagnostic, codes::db as code};
 
 /// One container the broker made, as `docker ps` lists it.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Found {
+pub(crate) struct Found {
     pub name: String,
     pub id: String,
     pub identity: String,
@@ -15,7 +15,7 @@ pub struct Found {
 
 /// A container as `docker inspect` shows it.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Inspected {
+pub(crate) struct Inspected {
     pub id: String,
     pub running: bool,
     pub never_started: bool,
@@ -28,7 +28,7 @@ pub struct Inspected {
 }
 
 /// The container `id`, or `None` when no container has that ID.
-pub fn inspect(id: &str) -> fastgate_diag::Result<Option<Inspected>> {
+pub(crate) fn inspect(id: &str) -> fastgate_diag::Result<Option<Inspected>> {
     let out = docker(&["inspect", "--type", "container", id])?;
     if !out.status.success() {
         let stderr = String::from_utf8_lossy(&out.stderr);
@@ -69,7 +69,7 @@ fn inspected(c: &serde_json::Value) -> Inspected {
 }
 
 /// Every container this home's broker made, running or not.
-pub fn list(home_label: &str) -> fastgate_diag::Result<Vec<Found>> {
+pub(crate) fn list(home_label: &str) -> fastgate_diag::Result<Vec<Found>> {
     list_with_label(HOME_LABEL, home_label)
 }
 

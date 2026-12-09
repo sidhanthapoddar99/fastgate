@@ -6,6 +6,7 @@ mod insights;
 use crate::app::App;
 use crate::fmt;
 use crate::widgets::{self, bar, card, cell, spark, tail};
+use fastgate_base::format;
 use fastgate_status::{Analytics, ProjectStats, WorktreeBuild};
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
@@ -24,11 +25,11 @@ fn projects(app: &App) -> Vec<&ProjectStats> {
         })
 }
 
-pub fn rows(app: &App) -> usize {
+pub(super) fn rows(app: &App) -> usize {
     projects(app).len()
 }
 
-pub fn draw(f: &mut Frame, area: Rect, app: &App) {
+pub(super) fn draw(f: &mut Frame, area: Rect, app: &App) {
     let Some(s) = &app.status else { return };
     let t = &app.theme;
     let insights_height = s
@@ -124,7 +125,7 @@ fn builds(f: &mut Frame, area: Rect, a: &Analytics, app: &App) {
     let mut lines = vec![Line::styled(
         format!(
             "{} over {} worktrees{}, measured {}",
-            fmt::bytes(b.bytes),
+            format::bytes(b.bytes),
             b.worktrees.len(),
             if b.unknown.is_empty() {
                 ""
@@ -160,7 +161,7 @@ fn builds(f: &mut Frame, area: Rect, a: &Analytics, app: &App) {
             format!(
                 "+{} more, {}",
                 fmt::count(u32::try_from(rest.len()).unwrap_or(u32::MAX), "worktree"),
-                fmt::bytes(bytes)
+                format::bytes(bytes)
             ),
             t.s_faint(),
         ));
@@ -185,7 +186,7 @@ fn worktree_line(w: &WorktreeBuild, total: u64, width: usize, app: &App) -> Line
     spans.push(Span::styled(
         format!(
             " {:>10}  {}",
-            fmt::known(w.bytes, fmt::bytes),
+            fmt::known(w.bytes, format::bytes),
             fmt::fit(w.project.as_deref().unwrap_or(""), 26)
         ),
         t.s_dim(),
@@ -208,7 +209,7 @@ fn project_row(p: &ProjectStats, app: &App) -> Row<'static> {
     } else {
         (
             fmt::known(p.cpu_threads, fmt::threads),
-            fmt::known(p.memory, fmt::bytes),
+            fmt::known(p.memory, format::bytes),
         )
     };
     Row::new(vec![

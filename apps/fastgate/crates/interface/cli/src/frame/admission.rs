@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 const PROGRESS_INTERVAL: Duration = Duration::from_secs(3);
 const SAMPLE_LIMIT: usize = 64;
 
-pub struct Waits {
+pub(crate) struct Waits {
     started: Instant,
     live: Option<super::events::Live>,
     tickets: Mutex<BTreeMap<String, TicketWait>>,
@@ -61,7 +61,7 @@ struct Sample {
 }
 
 impl Waits {
-    pub fn new(live: Option<super::events::Live>) -> Self {
+    pub(crate) fn new(live: Option<super::events::Live>) -> Self {
         Self {
             started: Instant::now(),
             live,
@@ -73,7 +73,7 @@ impl Waits {
 
     #[cfg(target_os = "linux")]
     /// As [`Waits::observe`], and a run's own view also learns its place in `queue`.
-    pub fn observe_in(
+    pub(crate) fn observe_in(
         &self,
         queue: &fastgate_queue::Queue,
         run: &RunId,
@@ -117,7 +117,7 @@ impl Waits {
         }
     }
 
-    pub fn observe(&self, run: &RunId, target: &str, verdict: &Verdict) {
+    pub(crate) fn observe(&self, run: &RunId, target: &str, verdict: &Verdict) {
         if let Verdict::Waits { reason, place } = verdict {
             self.record(run.as_str(), target, reason, *place, Instant::now());
         }

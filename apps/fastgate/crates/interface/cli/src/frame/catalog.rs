@@ -8,7 +8,7 @@ use clap::{Arg, ArgAction, Command};
 use serde::Serialize;
 
 #[derive(Debug, Serialize)]
-pub struct Catalog {
+pub(crate) struct Catalog {
     pub program: &'static str,
     pub version: &'static str,
     pub exit_codes: &'static [exits::ExitCode],
@@ -23,13 +23,13 @@ pub struct Catalog {
 }
 
 #[derive(Debug, Serialize)]
-pub struct TopicEntry {
+pub(crate) struct TopicEntry {
     pub name: &'static str,
     pub summary: &'static str,
 }
 
 #[derive(Debug, Serialize)]
-pub struct Entry {
+pub(crate) struct Entry {
     /// The command path, such as `config show`.
     pub path: String,
     pub group: Option<super::spec::Group>,
@@ -51,14 +51,14 @@ pub struct Entry {
 }
 
 #[derive(Debug, Serialize)]
-pub struct ExitPair {
+pub(crate) struct ExitPair {
     pub code: u8,
     pub meaning: String,
 }
 
 /// A flag or a positional argument.
 #[derive(Debug, Serialize)]
-pub struct Flag {
+pub(crate) struct Flag {
     pub name: String,
     pub long: Option<String>,
     pub short: Option<String>,
@@ -72,7 +72,7 @@ pub struct Flag {
 }
 
 /// The whole catalog of the built tree `root`.
-pub fn catalog(root: &Command) -> Catalog {
+pub(crate) fn catalog(root: &Command) -> Catalog {
     let mut environment: Vec<EnvVar> = Vec::new();
     for spec in crate::commands::ALL {
         for v in spec.env {
@@ -114,7 +114,7 @@ pub fn catalog(root: &Command) -> Catalog {
 }
 
 /// One command's entry: what the parser knows, then what its doc adds.
-pub fn entry(cmd: &Command, path: &str) -> Entry {
+pub(crate) fn entry(cmd: &Command, path: &str) -> Entry {
     let doc = tree::doc_of(path);
     let spec = tree::spec_of(path);
     Entry {
@@ -178,7 +178,7 @@ fn is_help(a: &Arg) -> bool {
 }
 
 /// A flag this command defines: not a positional, not hidden, not global, not `--help`.
-pub fn own_flag(a: &Arg) -> bool {
+pub(crate) fn own_flag(a: &Arg) -> bool {
     !a.is_positional()
         && !a.is_hide_set()
         && !a.is_global_set()
@@ -236,7 +236,7 @@ fn flag(a: &Arg) -> Flag {
 /// Help text with its `[default: TEXT]` marker lifted out. A flag whose default is computed names it
 /// this way, because clap's own default would be applied as a value. A variable is never marked by
 /// hand: each command declares the variables it reads, and help generates their markers.
-pub fn lift_default(help: &str) -> (String, Option<String>) {
+pub(crate) fn lift_default(help: &str) -> (String, Option<String>) {
     let mut text = help.to_owned();
     let default = take_marker(&mut text, "[default: ");
     (

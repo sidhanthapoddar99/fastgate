@@ -14,7 +14,7 @@ use fastgate_workspace::select::{
 };
 use std::path::Path;
 
-pub const SPEC: Spec = Spec {
+pub(crate) const SPEC: Spec = Spec {
     name: "plan",
     group: Group::Start,
     command,

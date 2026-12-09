@@ -4,9 +4,9 @@
 use super::spec::Outcome;
 use clap::{Arg, ArgMatches, Command, value_parser};
 
-pub const NAME: &str = "__flood";
+pub(super) const NAME: &str = "__flood";
 
-pub fn command() -> Command {
+pub(super) fn command() -> Command {
     Command::new(NAME)
         .hide(true)
         .about("Print many lines, to test a reader that closes the pipe early")
@@ -18,7 +18,7 @@ pub fn command() -> Command {
         )
 }
 
-pub fn run(m: &ArgMatches) -> Outcome {
+pub(super) fn run(m: &ArgMatches) -> Outcome {
     let kib = m.get_one::<u32>("kib").copied().unwrap_or(1024);
     let line = format!("{}\n", "x".repeat(63));
     let lines: Vec<String> = (0..kib * 16).map(|i| format!("{i:08} {line}")).collect();

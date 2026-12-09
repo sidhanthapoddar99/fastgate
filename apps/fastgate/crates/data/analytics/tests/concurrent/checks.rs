@@ -11,7 +11,7 @@ use std::path::Path;
 
 /// Every finished writer's rounds and last file are there, every killed writer left whole batches
 /// with no gap, the killed transaction left nothing, and every file is whole.
-pub fn final_state(root: &Path) {
+pub(crate) fn final_state(root: &Path) {
     assert_eq!(integrity(root), "ok");
     let r = Reader::open(&Area::Store.path(root), MIGRATIONS).expect("reader");
     let counts: Vec<(String, u32)> = r

@@ -16,7 +16,7 @@ pub(super) fn start(
 mod tests {
     use super::*;
     #[cfg(target_os = "linux")]
-    use crate::process::owned;
+    use fastgate_exec::process::owned;
     use std::io;
     use std::thread::JoinHandle;
 

@@ -5,12 +5,12 @@ mod scan;
 use super::DocPackage;
 use super::ids::RUSTDOC_PREFIX;
 use fastgate_diag::{Diagnostic, codes::run as code};
+use fastgate_exec::process::Retire;
 use fastgate_exec::process::capture::MAX_OUTPUT;
 use fastgate_run::case::{CaseId, CaseResult, Reported};
 use fastgate_run::contract::{
     Executed, Filter, Listing, Report, ResultSink, RunCtx, RunEnd, ToolObservation,
 };
-use fastgate_run::process::Retire;
 use fastgate_workspace::config::{RustBuild, RustTest, project::RunIgnored};
 use std::time::Instant;
 

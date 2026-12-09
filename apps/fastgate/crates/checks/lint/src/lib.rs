@@ -17,6 +17,4 @@ pub mod tool;
 pub mod tools;
 
 pub use engine::{Job, run_jobs};
-pub use fastgate_diag::findings::{Finding, Fix, Level, Status, Summary, UnitResult};
-pub use fastgate_diag::findings::{finding, report, result, sarif};
 pub use run::{Control, Ctx, ReportBudget, Scope};

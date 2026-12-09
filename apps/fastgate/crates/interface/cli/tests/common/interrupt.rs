@@ -7,20 +7,24 @@ use std::path::Path;
 use std::process::{Command, Output, Stdio};
 use std::time::{Duration, Instant};
 
-pub fn interrupt_when_ready(command: &mut Command, ready: &Path) -> Output {
+pub(crate) fn interrupt_when_ready(command: &mut Command, ready: &Path) -> Output {
     interrupt_at_barrier(command, ready, || {})
 }
 
 /// Interrupts once `ready` holds, such as when the run's log shows a state.
-pub fn interrupt_when(command: &mut Command, ready: impl FnMut() -> bool) -> Output {
+pub(crate) fn interrupt_when(command: &mut Command, ready: impl FnMut() -> bool) -> Output {
     interrupt_with(command, ready, || {}, || {})
 }
 
-pub fn interrupt_at_barrier(command: &mut Command, ready: &Path, release: impl FnOnce()) -> Output {
+pub(crate) fn interrupt_at_barrier(
+    command: &mut Command,
+    ready: &Path,
+    release: impl FnOnce(),
+) -> Output {
     interrupt_with_hooks(command, ready, || {}, release)
 }
 
-pub fn interrupt_after_inspecting_barrier(
+pub(crate) fn interrupt_after_inspecting_barrier(
     command: &mut Command,
     ready: &Path,
     inspect: impl FnOnce(),
@@ -77,12 +81,12 @@ fn interrupt_with(
     child.wait_with_output().expect("interrupted result")
 }
 
-pub fn active_store(path: &Path) -> fastgate_queue::Store {
+pub(crate) fn active_store(path: &Path) -> fastgate_queue::Store {
     fastgate_queue::Store::at(path).expect("fixture queue")
 }
 
 /// Every Stop fails, so the slice stays linked until the test's own cleanup stops it.
-pub struct RefusedStop {
+pub(crate) struct RefusedStop {
     pub sample: Sample,
     path: String,
     real_path: String,
@@ -92,13 +96,13 @@ impl RefusedStop {
     /// Stop exits 42 with no report. fastgate cannot tell that from an accepted Stop whose reply
     /// was lost, so a caller that waits for the slice to unlink stops only when it is interrupted
     /// or cancelled.
-    pub fn new(sample: Sample) -> Self {
+    pub(crate) fn new(sample: Sample) -> Self {
         Self::with_stop(sample, "exit 42")
     }
 
     /// Stop fails as systemd refuses it, before it adds a job, so a caller waits only for the
     /// short grace.
-    pub fn by_manager(sample: Sample) -> Self {
+    pub(crate) fn by_manager(sample: Sample) -> Self {
         Self::with_stop(
             sample,
             "echo 'Call failed: Operation refused, unit fixture.slice may be requested by \
@@ -131,15 +135,15 @@ PATH="$FG_REAL_PATH" exec busctl "$@"
         }
     }
 
-    pub fn env(&self) -> [(&str, &str); 2] {
+    pub(crate) fn env(&self) -> [(&str, &str); 2] {
         [("PATH", &self.path), ("FG_REAL_PATH", &self.real_path)]
     }
 
-    pub fn store(&self) -> fastgate_queue::Store {
+    pub(crate) fn store(&self) -> fastgate_queue::Store {
         active_store(&self.sample.runtime().join("fastgate/queue"))
     }
 
-    pub fn assert_retirement_pending(&self, run: &fastgate_base::RunId) -> u32 {
+    pub(crate) fn assert_retirement_pending(&self, run: &fastgate_base::RunId) -> u32 {
         use fastgate_queue::TreeState;
 
         let store = self.store();

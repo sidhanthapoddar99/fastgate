@@ -4,10 +4,10 @@ use std::os::unix::fs::DirBuilderExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
-pub const DISK_RESERVE: &str = "[reserve]\ndisk-floor = '0KiB'\n";
+pub(crate) const DISK_RESERVE: &str = "[reserve]\ndisk-floor = '0KiB'\n";
 
 /// Fixtures that exercise disk policy supply their own config before this runs.
-pub fn configure_home(home: &Path) {
+pub(crate) fn configure_home(home: &Path) {
     std::fs::DirBuilder::new()
         .recursive(true)
         .mode(0o700)
@@ -20,7 +20,7 @@ pub fn configure_home(home: &Path) {
     }
 }
 
-pub fn lock(root: &Path, name: &str) {
+pub(crate) fn lock(root: &Path, name: &str) {
     std::fs::write(
         root.join("Cargo.lock"),
         format!("version = 4\n\n[[package]]\nname = '{name}'\nversion = '0.1.0'\n"),
@@ -30,7 +30,7 @@ pub fn lock(root: &Path, name: &str) {
 
 /// Runs fastgate with its own home and scratch. Keep the Rust tool directories available for
 /// Cargo, and drop inherited fastgate settings apart from the guard's.
-pub fn run(dir: &Path, home: &Path, args: &[&str], env: &[(&str, &str)]) -> Output {
+pub(crate) fn run(dir: &Path, home: &Path, args: &[&str], env: &[(&str, &str)]) -> Output {
     let (mut cmd, _runtime) = command(dir, home);
     cmd.args(args)
         .envs(env.iter().copied())
@@ -38,7 +38,7 @@ pub fn run(dir: &Path, home: &Path, args: &[&str], env: &[(&str, &str)]) -> Outp
         .expect("the binary runs")
 }
 
-pub fn command(dir: &Path, home: &Path) -> (Command, tempfile::TempDir) {
+pub(crate) fn command(dir: &Path, home: &Path) -> (Command, tempfile::TempDir) {
     configure_home(home);
     let runtime = tempfile::tempdir_in("/dev/shm").expect("tmpfs fixture runtime");
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_fastgate"));
@@ -59,7 +59,7 @@ pub fn command(dir: &Path, home: &Path) -> (Command, tempfile::TempDir) {
 }
 
 /// Use installed tools when the fixture changes HOME.
-pub fn tool_homes() -> Vec<(&'static str, std::ffi::OsString)> {
+pub(crate) fn tool_homes() -> Vec<(&'static str, std::ffi::OsString)> {
     let Some(home) = std::env::home_dir() else {
         return Vec::new();
     };
@@ -83,7 +83,7 @@ pub fn tool_homes() -> Vec<(&'static str, std::ffi::OsString)> {
 
 /// A `PATH` whose `cargo` runs `body` first, with the real cargo as `$real` and Cargo's own
 /// arguments as `"$@"`, then hands over to the real cargo.
-pub fn cargo_shim(folder: &Path, body: &str) -> String {
+pub(crate) fn cargo_shim(folder: &Path, body: &str) -> String {
     let real = std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default())
         .map(|d| d.join("cargo"))
         .find(|p| p.is_file())

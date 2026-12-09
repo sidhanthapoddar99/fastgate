@@ -20,7 +20,7 @@ const CONNECTIONS: std::ops::RangeInclusive<u32> = 10..=10_000;
 
 /// Each schema is a plain lowercase name, so a copy's rename and the text check read it as
 /// PostgreSQL stores it; no two are the same.
-pub fn schemas_fault(schemas: &Sourced<Vec<String>>) -> Option<Diagnostic> {
+pub(super) fn schemas_fault(schemas: &Sourced<Vec<String>>) -> Option<Diagnostic> {
     let bad = schemas.value.iter().find(|s| {
         s.is_empty()
             || s.len() > SCHEMA_MAX
@@ -42,7 +42,7 @@ pub fn schemas_fault(schemas: &Sourced<Vec<String>>) -> Option<Diagnostic> {
     twice.map(|s| schemas.diagnostic(&BAD_VALUE, format!("`{s}` is named twice")))
 }
 
-pub fn shards_fault(shards: &Sourced<u16>) -> Option<Diagnostic> {
+pub(super) fn shards_fault(shards: &Sourced<u16>) -> Option<Diagnostic> {
     (!SHARDS.contains(&shards.value)).then(|| {
         shards.diagnostic(
             &BAD_VALUE,
@@ -57,7 +57,7 @@ pub fn shards_fault(shards: &Sourced<u16>) -> Option<Diagnostic> {
 }
 
 /// Each glob compiles, so a typo is a fault here, never a hook that silently matches nothing.
-pub fn globs_fault(globs: &Sourced<Vec<String>>) -> Option<Diagnostic> {
+pub(super) fn globs_fault(globs: &Sourced<Vec<String>>) -> Option<Diagnostic> {
     globs.value.iter().find_map(|g| {
         globset::Glob::new(g)
             .err()
@@ -74,7 +74,7 @@ fn hook_faults(hook: &HookDef) -> Vec<Diagnostic> {
 
 /// The faults of one layer's `[database]` table: each value read on its own, because a layer may
 /// leave a key to another one.
-pub fn layer_faults(node: &Node, key: &str) -> Vec<Diagnostic> {
+pub(super) fn layer_faults(node: &Node, key: &str) -> Vec<Diagnostic> {
     let mut faults = Vec::new();
     let quiet = Sink::default();
     for (name, entry) in node.table().map(|t| &t.entries).into_iter().flatten() {
@@ -111,7 +111,7 @@ pub fn layer_faults(node: &Node, key: &str) -> Vec<Diagnostic> {
 }
 
 /// The faults of one merged `[database.<name>]`: every value check again, and what it must hold.
-pub fn merged_faults(def: &Sourced<DatabaseDef>) -> Vec<Diagnostic> {
+pub(super) fn merged_faults(def: &Sourced<DatabaseDef>) -> Vec<Diagnostic> {
     let d = &def.value;
     let mut faults: Vec<Diagnostic> = schemas_fault(&d.schemas)
         .into_iter()
@@ -133,7 +133,7 @@ pub fn merged_faults(def: &Sourced<DatabaseDef>) -> Vec<Diagnostic> {
 
 /// The faults of the global `[db]`: the connection limit's range, Docker's size form for the caps,
 /// and an idle limit of at least a minute.
-pub fn db_section_faults(node: &Node) -> Vec<Diagnostic> {
+pub(super) fn db_section_faults(node: &Node) -> Vec<Diagnostic> {
     let quiet = Sink::default();
     let mut faults = Vec::new();
     let at = |f: &str| node.at(&[f]).map(|n| (n, join_key("db", f)));

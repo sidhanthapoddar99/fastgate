@@ -97,7 +97,7 @@ const SCHEMA: Doc = Doc {
     ..Doc::EMPTY
 };
 
-pub const SPEC: Spec = Spec {
+pub(crate) const SPEC: Spec = Spec {
     name: "config",
     group: Group::Setup,
     command,

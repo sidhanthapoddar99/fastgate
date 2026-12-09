@@ -9,7 +9,7 @@ use std::collections::HashMap;
 /// wrote none, an error when the file is not the runner's own (see [`Folder::read`]), is not
 /// UTF-8, or is not a whole JUnit document. Retained summaries contain masked decoded fields.
 #[cfg(test)]
-pub fn read_kept(
+pub(super) fn read_kept(
     folder: &Folder,
     name: &str,
     mask: &dyn Fn(&str) -> String,

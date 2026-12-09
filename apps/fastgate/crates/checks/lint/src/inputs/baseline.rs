@@ -81,7 +81,7 @@ fn walk(
                     .ok()
                     .filter(|relative| relative.to_str().is_some())
                     .ok_or("could not represent a native input candidate")?;
-                let relative = crate::finding::slashed(relative);
+                let relative = fastgate_diag::findings::finding::slashed(relative);
                 if includes(&relative) {
                     files.insert(relative);
                 }
@@ -113,7 +113,7 @@ fn listing_inputs(
         match entry {
             Some(entry) if entry.is_dir() => dirs.push(absolute),
             Some(entry) if entry.is_file() => {
-                files.insert(crate::finding::slashed(relative));
+                files.insert(fastgate_diag::findings::finding::slashed(relative));
             }
             _ => {
                 return Err(

@@ -9,7 +9,7 @@ use fastgate_workspace::select::{
 };
 
 /// Names as the loader gives them: each with its own place, `<key>[<index>]`.
-pub fn names(key: &str, names: &[&str]) -> Vec<Name> {
+pub(super) fn names(key: &str, names: &[&str]) -> Vec<Name> {
     names
         .iter()
         .enumerate()
@@ -20,7 +20,7 @@ pub fn names(key: &str, names: &[&str]) -> Vec<Name> {
         .collect()
 }
 
-pub fn pat(glob: &str) -> Pattern {
+pub(super) fn pat(glob: &str) -> Pattern {
     Pattern {
         glob: glob.into(),
         source: Location::file("fastgate.toml"),
@@ -28,10 +28,10 @@ pub fn pat(glob: &str) -> Pattern {
 }
 
 #[derive(Default)]
-pub struct M(pub Model);
+pub(super) struct M(pub Model);
 
 impl M {
-    pub fn new() -> Self {
+    pub(super) fn new() -> Self {
         Self::default()
     }
 
@@ -47,19 +47,19 @@ impl M {
         self
     }
 
-    pub fn owner(self, globs: &[&str], owner: &str) -> Self {
+    pub(super) fn owner(self, globs: &[&str], owner: &str) -> Self {
         self.rule(globs, &[], RuleAction::Owner(owner.into()))
     }
 
-    pub fn owner_except(self, globs: &[&str], except: &[&str], owner: &str) -> Self {
+    pub(super) fn owner_except(self, globs: &[&str], except: &[&str], owner: &str) -> Self {
         self.rule(globs, except, RuleAction::Owner(owner.into()))
     }
 
-    pub fn ignore(self, globs: &[&str], except: &[&str]) -> Self {
+    pub(super) fn ignore(self, globs: &[&str], except: &[&str]) -> Self {
         self.rule(globs, except, RuleAction::Ignore)
     }
 
-    pub fn owns(mut self, target: &str, globs: &[&str]) -> Self {
+    pub(super) fn owns(mut self, target: &str, globs: &[&str]) -> Self {
         self.0.rules.push(Rule {
             paths: globs.iter().map(|g| pat(g)).collect(),
             except: Vec::new(),
@@ -72,11 +72,11 @@ impl M {
         self
     }
 
-    pub fn target(self, name: &str) -> Self {
+    pub(super) fn target(self, name: &str) -> Self {
         self.target_with(name, SelectionKind::Default, &[], &[], &[])
     }
 
-    pub fn target_with(
+    pub(super) fn target_with(
         mut self,
         name: &str,
         selection: SelectionKind,
@@ -102,7 +102,7 @@ impl M {
     }
 
     /// A check unit of `rung` that follows `follows`.
-    pub fn unit(
+    pub(super) fn unit(
         mut self,
         name: &str,
         rung: Rung,
@@ -117,7 +117,7 @@ impl M {
         self
     }
 
-    pub fn reaching(self, name: &str, reaches: &[&str]) -> Self {
+    pub(super) fn reaching(self, name: &str, reaches: &[&str]) -> Self {
         self.target_with(name, SelectionKind::Default, reaches, &[], &[])
     }
 
@@ -133,48 +133,48 @@ impl M {
         self
     }
 
-    pub fn reaches(self, name: &str, list: &[&str]) -> Self {
+    pub(super) fn reaches(self, name: &str, list: &[&str]) -> Self {
         self.group(
             name,
             GroupEdges::Reaches(names(&format!("group.{name}.reaches"), list)),
         )
     }
 
-    pub fn selects(self, name: &str, list: &[&str]) -> Self {
+    pub(super) fn selects(self, name: &str, list: &[&str]) -> Self {
         self.group(
             name,
             GroupEdges::Selects(names(&format!("group.{name}.selects"), list)),
         )
     }
 
-    pub fn untracked_ignored(mut self, globs: &[&str]) -> Self {
+    pub(super) fn untracked_ignored(mut self, globs: &[&str]) -> Self {
         self.0.ignore_untracked = globs.iter().map(|g| pat(g)).collect();
         self
     }
 
-    pub fn compile(self) -> Compiled {
+    pub(super) fn compile(self) -> Compiled {
         match Compiled::new(self.0) {
             Ok(c) => c,
             Err(faults) => panic!("the model is invalid: {faults:#?}"),
         }
     }
 
-    pub fn faults(self) -> Vec<fastgate_diag::Diagnostic> {
+    pub(super) fn faults(self) -> Vec<fastgate_diag::Diagnostic> {
         Compiled::new(self.0).expect_err("the model should be invalid")
     }
 }
 
-pub fn changes(paths: &[&str]) -> Changes {
+pub(super) fn changes(paths: &[&str]) -> Changes {
     Changes {
         paths: paths.iter().map(|s| s.to_string()).collect(),
         outside: Vec::new(),
     }
 }
 
-pub fn plan(c: &Compiled, paths: &[&str]) -> Plan {
+pub(super) fn plan(c: &Compiled, paths: &[&str]) -> Plan {
     fastgate_workspace::select::select(c, &changes(paths)).expect("selection succeeds")
 }
 
-pub fn run(plan: &Plan) -> Vec<&str> {
+pub(super) fn run(plan: &Plan) -> Vec<&str> {
     plan.run_names().collect()
 }

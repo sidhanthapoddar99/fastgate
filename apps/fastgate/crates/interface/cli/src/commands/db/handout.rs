@@ -8,7 +8,7 @@ use crate::frame::spec::{Failure, Outcome};
 use clap::ArgMatches;
 use clap::{Arg, Command};
 
-pub const COPY_DOC: Doc = Doc {
+pub(super) const COPY_DOC: Doc = Doc {
     path: "db copy",
     examples: &[
         Example {
@@ -32,7 +32,7 @@ pub const COPY_DOC: Doc = Doc {
     ..Doc::EMPTY
 };
 
-pub const DROP_DOC: Doc = Doc {
+pub(super) const DROP_DOC: Doc = Doc {
     path: "db drop",
     examples: &[
         Example {
@@ -60,7 +60,7 @@ fn case_arg() -> Arg {
     Arg::new("case").long("case").value_name("NAME").help("The case the copy is for, matched against each hook's `cases` [default: none, so only hooks with no filter run]")
 }
 
-pub fn copy_command() -> Command {
+pub(super) fn copy_command() -> Command {
     Command::new("copy")
         .about("Make a fresh database copy inside a database run, and print its URLs and variables")
         .long_about(
@@ -72,7 +72,7 @@ pub fn copy_command() -> Command {
         .arg(case_arg())
 }
 
-pub fn drop_command() -> Command {
+pub(super) fn drop_command() -> Command {
     Command::new("drop")
         .about("Drop a copy `fastgate db copy` made, after its `before-drop` hook")
         .arg(
@@ -83,7 +83,7 @@ pub fn drop_command() -> Command {
 }
 
 #[cfg(target_os = "linux")]
-pub fn copy(m: &ArgMatches) -> Result<Outcome, Failure> {
+pub(super) fn copy(m: &ArgMatches) -> Result<Outcome, Failure> {
     let run_file = super::run_file()?;
     let handed =
         fastgate_db::handout::copy(&run_file, m.get_one::<String>("case").map(String::as_str))?;
@@ -98,7 +98,7 @@ pub fn copy(m: &ArgMatches) -> Result<Outcome, Failure> {
 }
 
 #[cfg(target_os = "linux")]
-pub fn drop(m: &ArgMatches) -> Result<Outcome, Failure> {
+pub(super) fn drop(m: &ArgMatches) -> Result<Outcome, Failure> {
     let run_file = super::run_file()?;
     let name = m.get_one::<String>("name").expect("required");
     fastgate_db::handout::drop(&run_file, name)?;

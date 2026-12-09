@@ -103,7 +103,7 @@ impl Launcher {
         };
         let mut words = prefix(slice.as_deref(), &marker, &names).map_err(|why| {
             if slice.is_some() {
-                crate::guard::unavailable(&why)
+                fastgate_exec::process::guard::unavailable(&why)
             } else {
                 Diagnostic::error(&code::CANNOT_START, why).boxed()
             }

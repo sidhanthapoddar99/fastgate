@@ -11,7 +11,7 @@ use std::sync::mpsc::{Receiver, channel};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-pub struct Run {
+pub(crate) struct Run {
     /// Dropped first, so the children die before their folder is deleted.
     pub guard: Guard,
     pub root: PathBuf,
@@ -26,7 +26,7 @@ pub struct Run {
 impl Run {
     /// Spawns the writers and the victim, starts the reader on the home that does not exist yet,
     /// and lets every child go at once.
-    pub fn start() -> Self {
+    pub(crate) fn start() -> Self {
         let dir = tempfile::tempdir().expect("temp");
         let root = dir.path().join("home");
         let deadline = Instant::now() + DEADLINE;
@@ -62,7 +62,7 @@ impl Run {
 
     /// Waits for the victim's pause, then for one full reader pass that started after it. Returns
     /// the WAL growth the victim reported.
-    pub fn victim_paused(&mut self) -> u64 {
+    pub(crate) fn victim_paused(&mut self) -> u64 {
         let deadline = self.deadline;
         let grown = self.guard.get(VICTIM).wait_line("mid-write", deadline);
         let start = self.seen.lock().expect("lock").passes;
@@ -77,7 +77,7 @@ impl Run {
     }
 
     /// Kills `p` and checks the store. The kill must end a live process.
-    pub fn kill(&mut self, id: u32) {
+    pub(crate) fn kill(&mut self, id: u32) {
         let deadline = self.deadline;
         assert!(
             self.guard.get(id).kill(deadline),
@@ -89,7 +89,7 @@ impl Run {
     /// Kills each writer in [`KILLED`] once it finishes a random round one to four past where it is
     /// when this starts, so it dies in the middle of its loop, which runs far longer than that. All
     /// three are watched at once.
-    pub fn kill_writers_mid_loop(&mut self) {
+    pub(crate) fn kill_writers_mid_loop(&mut self) {
         let mut reached: BTreeMap<u32, u64> = KILLED.iter().map(|&n| (n, 0)).collect();
         self.note_rounds(&mut reached);
         let mut targets: Vec<(u32, u64)> = KILLED
@@ -125,7 +125,7 @@ impl Run {
     }
 
     /// Waits for every writer that was not killed to finish its loop, then stops the reader.
-    pub fn finish(&mut self) -> Duration {
+    pub(crate) fn finish(&mut self) -> Duration {
         let deadline = self.deadline;
         for n in (0..WRITERS).filter(|n| !KILLED.contains(n)) {
             assert!(
@@ -143,7 +143,7 @@ impl Run {
 }
 
 /// SQLite's full integrity check of the home's store.
-pub fn integrity(root: &Path) -> String {
+pub(crate) fn integrity(root: &Path) -> String {
     let path = fastgate_store::Area::Store.path(root);
     let r = Reader::open(&path, MIGRATIONS).expect("the store reads");
     r.connection()

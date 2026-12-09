@@ -6,12 +6,12 @@ use super::spec::Outcome;
 use clap::{Arg, ArgMatches, Command};
 use std::sync::atomic::{AtomicBool, Ordering};
 
-pub const NAME: &str = "__crash";
+pub(super) const NAME: &str = "__crash";
 
 /// Set by `__crash late`: the frame panics after the guard, while it prints.
 static LATE: AtomicBool = AtomicBool::new(false);
 
-pub fn command() -> Command {
+pub(super) fn command() -> Command {
     Command::new(NAME)
         .hide(true)
         .about("Crash on purpose, to test the panic handling")
@@ -23,7 +23,7 @@ pub fn command() -> Command {
         )
 }
 
-pub fn run(m: &ArgMatches) -> Outcome {
+pub(super) fn run(m: &ArgMatches) -> Outcome {
     match m.get_one::<String>("where").map(String::as_str) {
         Some("thread") => {
             let _ = std::thread::Builder::new()
@@ -41,7 +41,7 @@ pub fn run(m: &ArgMatches) -> Outcome {
 }
 
 /// Panics when `__crash late` ran. The frame calls it outside the guard.
-pub fn late() {
+pub(super) fn late() {
     if LATE.load(Ordering::SeqCst) {
         panic!("`fastgate __crash late` asked for this panic");
     }

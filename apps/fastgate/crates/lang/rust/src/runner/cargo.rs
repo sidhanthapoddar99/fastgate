@@ -2,11 +2,13 @@
 
 use super::ids::rust_binary_id;
 use super::{DocPackage, incomplete, remaining};
-use crate::metadata::{Metadata, Package, Query};
+use crate::metadata::Query;
+use crate::metadata::runner::{Metadata, Package};
 use fastgate_diag::{Diagnostic, codes::run as code};
+use fastgate_exec::process::Retire;
 use fastgate_exec::process::capture::MAX_OUTPUT;
 use fastgate_run::contract::RunCtx;
-use fastgate_run::process::{Captured, Retire};
+use fastgate_run::process::Captured;
 use fastgate_workspace::config::RustBuild;
 use serde::Deserialize;
 use serde_json::Value;
@@ -66,13 +68,7 @@ impl Metadata {
             if let Some(package) = self.member_manifest(&manifest) {
                 picked.insert(&package.id, package);
             } else {
-                let defaults = self.workspace_default_members.as_ref().ok_or_else(|| {
-                    incomplete(
-                        ctx,
-                        "Cargo metadata could not be read: missing field `workspace_default_members`",
-                    )
-                })?;
-                for id in defaults {
+                for id in &self.workspace_default_members {
                     let package = self.find(id).ok_or_else(|| {
                         incomplete(
                             ctx,

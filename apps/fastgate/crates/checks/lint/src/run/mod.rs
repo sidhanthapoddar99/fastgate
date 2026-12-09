@@ -9,8 +9,8 @@ mod report_budget;
 pub(crate) mod whole;
 
 use crate::inputs::{self, Paths, snapshot::Snapshot};
-use crate::result::UnitResult;
 use crate::tool::Argv;
+use fastgate_diag::findings::result::UnitResult;
 use fastgate_diag::{Diagnostic, codes::lint as code};
 use fastgate_exec::process::capture::Session;
 use fastgate_workspace::check::Unit;
@@ -38,7 +38,7 @@ pub struct Ctx<'a> {
 }
 
 pub use build_dir::{BuildDirFault, build_dir};
-pub use fastgate_exec::process::capture::WorkCheck;
+use fastgate_exec::process::capture::WorkCheck;
 pub use report_budget::ReportBudget;
 
 /// Containment and the live machine check from an enclosing lease.
@@ -122,9 +122,9 @@ pub(crate) fn scoped(unit: &Unit, ctx: Ctx<'_>, scope: Scope<'_>) -> Option<Unit
 
 fn normalized(unit: &Unit, root: &Path) -> Result<Unit, String> {
     let mut unit = unit.clone();
-    unit.root = inputs::normalize(&unit.root)?;
+    unit.root = fastgate_workspace::check::paths::normalize(&unit.root)?;
     if let Some(file) = &mut unit.project_file {
-        *file = inputs::normalize(file)?;
+        *file = fastgate_workspace::check::paths::normalize(file)?;
     }
     inputs::working_dir(&unit, root)?;
     Ok(unit)
@@ -183,7 +183,7 @@ fn checked(
     };
     let measured = launch.finish(unit, ctx).and(measured);
     let checked = match measured {
-        Ok(evidence) => evidence.map(crate::result::Evidence::finish),
+        Ok(evidence) => evidence.map(fastgate_diag::findings::result::Evidence::finish),
         Err(d) => Some(result.clone().not_run(*d)),
     };
     match unchanged(unit, ctx, &paths, watched) {

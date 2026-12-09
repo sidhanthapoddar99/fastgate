@@ -1,7 +1,8 @@
 //! A unit uses its tool's eligible files and names any empty path entry.
 
 use crate::common::{Project, codes};
-use fastgate_lint::{Control, Ctx, ReportBudget, Status};
+use fastgate_diag::findings::Status;
+use fastgate_lint::{Control, Ctx, ReportBudget};
 use fastgate_workspace::check::{Mode, Tool};
 
 #[test]
@@ -307,7 +308,7 @@ fn a_project_below_node_modules_keeps_its_own_typescript_inputs() {
     std::fs::create_dir_all(&root).expect("dir");
     let input = root.join("file.ts");
     std::fs::write(&input, "").expect("source");
-    let place = fastgate_lint::finding::Place {
+    let place = fastgate_diag::findings::finding::Place {
         root: &root,
         cwd: &root,
     };

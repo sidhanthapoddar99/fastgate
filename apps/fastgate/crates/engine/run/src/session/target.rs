@@ -12,17 +12,18 @@ use crate::judge::evidence::Evidence;
 use crate::judge::mask;
 use crate::language::Languages;
 use crate::machine::{LoadWatch, memory_width};
-use crate::process::{Launcher, Retire};
+use crate::process::Launcher;
 use crate::verdict;
 use crate::verdict::TargetStatus;
 use fastgate_base::env::{THREADS_ENV, TOOL_WIDTH_ENV_NAMES};
 use fastgate_diag::{Diagnostic, codes::run as code};
+use fastgate_exec::process::Retire;
 use fastgate_workspace::config::Run;
 use std::{collections::BTreeMap, time::Instant};
 
 /// One target as the run hands it over.
 #[derive(Clone, Copy)]
-pub struct In<'a> {
+pub(super) struct In<'a> {
     pub name: &'a str,
     pub run: &'a Run,
     pub index: usize,
@@ -84,7 +85,7 @@ enum Build {
 }
 
 impl Leaf {
-    pub fn blocked(report: TargetReport) -> Self {
+    pub(super) fn blocked(report: TargetReport) -> Self {
         Self {
             report,
             outcome: Outcome::Failed(StopReason::CouldNotRun),
@@ -407,7 +408,7 @@ fn drive(
 }
 
 /// The fault of a tree that did not end by itself.
-pub fn retire_fault(name: &str, retire: Retire) -> Option<Diagnostic> {
+pub(super) fn retire_fault(name: &str, retire: Retire) -> Option<Diagnostic> {
     let what = match retire {
         Retire::Clean => return None,
         Retire::Killed => {
@@ -424,7 +425,7 @@ pub fn retire_fault(name: &str, retire: Retire) -> Option<Diagnostic> {
 }
 
 /// A target the config has no run for, which the caller should never ask for.
-pub fn unknown(req: &Request<'_>, name: &str) -> TargetReport {
+pub(super) fn unknown(req: &Request<'_>, name: &str) -> TargetReport {
     let d = Diagnostic::error(
         &fastgate_diag::codes::cli::INTERNAL,
         format!("target `{name}` was asked for, but the config has no run for it"),

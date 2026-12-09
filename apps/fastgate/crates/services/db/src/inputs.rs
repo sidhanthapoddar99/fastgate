@@ -15,7 +15,10 @@ pub(crate) use watch::Watch;
 
 /// Each matched file, relative to the project root with `/` separators, and its content hash, in
 /// path order.
-pub fn hash_inputs(root: &Path, globs: &[String]) -> fastgate_diag::Result<Vec<(String, String)>> {
+pub(crate) fn hash_inputs(
+    root: &Path,
+    globs: &[String],
+) -> fastgate_diag::Result<Vec<(String, String)>> {
     hash_files(input_files(root, globs)?)
 }
 
@@ -56,7 +59,7 @@ fn input_files(root: &Path, globs: &[String]) -> fastgate_diag::Result<Vec<(Stri
 /// Each word of a command that names a regular file under `root`, such as `scripts/migrate.ts`,
 /// with that file's content hash, so two worktrees that run the same words with different scripts
 /// get different templates. Other words, such as `bun` or a flag, are left out.
-pub fn hash_named_files(
+pub(crate) fn hash_named_files(
     root: &Path,
     words: &[String],
 ) -> fastgate_diag::Result<Vec<(String, String)>> {

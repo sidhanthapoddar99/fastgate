@@ -9,19 +9,19 @@ use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
-pub const REPORT: &str = "report.json";
-pub const LOG: &str = "run.log";
-pub const LOCATION: &str = "location.json";
+pub(crate) const REPORT: &str = "report.json";
+pub(crate) const LOG: &str = "run.log";
+pub(crate) const LOCATION: &str = "location.json";
 
 #[derive(Serialize, Deserialize)]
-pub struct Location {
+pub(crate) struct Location {
     pub report: PathBuf,
     pub log: PathBuf,
     pub run_id: String,
 }
 
 #[derive(Serialize)]
-pub struct Saved {
+pub(crate) struct Saved {
     report_path: PathBuf,
     log_path: PathBuf,
     log_available: bool,
@@ -29,7 +29,7 @@ pub struct Saved {
 }
 
 impl Saved {
-    pub fn text(&self) -> String {
+    pub(crate) fn text(&self) -> String {
         let id = self.report["run_id"].as_str().unwrap_or("unknown");
         let availability = if self.log_available {
             ""
@@ -44,11 +44,11 @@ impl Saved {
     }
 }
 
-pub fn directory(home: &Path, project: &ProjectId, area: Area) -> PathBuf {
+pub(crate) fn directory(home: &Path, project: &ProjectId, area: Area) -> PathBuf {
     area.path(home).join(project.folder_name()).join("logs")
 }
 
-pub fn last(
+pub(crate) fn last(
     directories: impl IntoIterator<Item = impl AsRef<Path>>,
     worktree: &Path,
     failed: bool,

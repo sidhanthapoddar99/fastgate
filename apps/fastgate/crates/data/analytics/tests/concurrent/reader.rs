@@ -18,7 +18,7 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 #[derive(Default)]
-pub struct Seen {
+pub(crate) struct Seen {
     /// Full passes over every file and the store.
     pub passes: u64,
     pub file_reads: u64,
@@ -35,7 +35,7 @@ struct Memory {
 }
 
 /// Reads every file and the store under `root` until `stop`.
-pub fn read_all(root: &Path, stop: &AtomicBool, seen: &Mutex<Seen>) {
+pub(crate) fn read_all(root: &Path, stop: &AtomicBool, seen: &Mutex<Seen>) {
     let dirs: Vec<PathBuf> = PROJECTS.iter().map(|p| project_path(root, p)).collect();
     let store = Area::Store.path(root);
     let mut memory = Memory::default();
@@ -165,7 +165,7 @@ fn check_store(r: &Reader, faults: &mut Vec<String>) -> bool {
 }
 
 /// The faults in one snapshot's counts of rows by value, `w<writer>-r<round>`.
-pub fn batch_faults(counts: &[(String, u32)]) -> Vec<String> {
+pub(crate) fn batch_faults(counts: &[(String, u32)]) -> Vec<String> {
     let mut faults = Vec::new();
     let mut rounds: BTreeMap<&str, BTreeSet<u32>> = BTreeMap::new();
     for (value, n) in counts {

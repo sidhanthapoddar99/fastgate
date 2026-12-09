@@ -7,7 +7,7 @@ use clap::Command;
 /// skipping flags and the values of flags that take one, until a word that names none, or until
 /// `-h`, `--help`, `-V` or `--version`, which clap acts on where it meets them. So
 /// `fastgate --help explain` is help for `fastgate` itself, as clap prints it.
-pub fn path_in_args(root: &Command, args: &[String]) -> Vec<String> {
+pub(super) fn path_in_args(root: &Command, args: &[String]) -> Vec<String> {
     let mut cmd = root;
     let mut path = Vec::new();
     let mut words = args.iter().skip(1);

@@ -6,7 +6,7 @@ use fastgate_store::{CaseKeys, Home, ProjectId};
 use std::collections::BTreeMap;
 use std::time::Duration;
 
-pub fn priorities(
+pub(crate) fn priorities(
     home: &Home,
     project: &ProjectId,
     targets: &[String],

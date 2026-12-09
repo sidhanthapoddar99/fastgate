@@ -64,10 +64,10 @@ pub(super) fn open_provisional(
 
 pub(in super::super) fn text(
     kind: Kind,
-    results: &[fastgate_lint::UnitResult],
+    results: &[fastgate_diag::findings::UnitResult],
 ) -> fastgate_diag::Result<String> {
     let mut writer = emit::Bounded::new(LIMIT);
-    fastgate_lint::report::write_text(&mut writer, results, kind.name())
+    fastgate_diag::findings::report::write_text(&mut writer, results, kind.name())
         .map_err(|_| too_large().boxed())?;
     writer.finish().map_err(|_| too_large().boxed())
 }

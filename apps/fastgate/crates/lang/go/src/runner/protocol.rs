@@ -31,7 +31,7 @@ pub(crate) struct Packages {
 }
 
 impl Packages {
-    pub fn event(&mut self, event: &Event) -> Result<(), String> {
+    pub(crate) fn event(&mut self, event: &Event) -> Result<(), String> {
         if event.action == "build-fail" {
             self.build_failed = true;
         }
@@ -65,18 +65,21 @@ impl Packages {
         }
     }
 
-    pub fn names(&self) -> impl Iterator<Item = &str> {
+    pub(crate) fn names(&self) -> impl Iterator<Item = &str> {
         self.states.keys().map(String::as_str)
     }
 
-    pub fn failed(&self) -> impl Iterator<Item = &str> {
+    pub(crate) fn failed(&self) -> impl Iterator<Item = &str> {
         self.states
             .iter()
             .filter(|(_, state)| **state == State::Failed)
             .map(|(name, _)| name.as_str())
     }
 
-    pub fn complete<'a>(&self, expected: impl Iterator<Item = &'a str>) -> Result<(), String> {
+    pub(crate) fn complete<'a>(
+        &self,
+        expected: impl Iterator<Item = &'a str>,
+    ) -> Result<(), String> {
         for name in expected {
             if !matches!(
                 self.states.get(name),

@@ -2,9 +2,10 @@
 
 use super::harness::{Case, Completed};
 use fastgate_diag::{Diagnostic, codes::run as code};
+use fastgate_exec::process::{Retire, owned};
 use fastgate_run::case::{CaseId, CaseResult};
 use fastgate_run::contract::{CasePriority, ResultSink, RunCtx};
-use fastgate_run::process::{Retire, finish_case_group, owned};
+use fastgate_run::process::finish_case_group;
 use std::cmp::Reverse;
 use std::collections::BTreeMap;
 use std::panic::{AssertUnwindSafe, catch_unwind};

@@ -12,7 +12,10 @@ mod launch;
 use launch::ChildArgs;
 pub mod redact;
 use charges::Charges;
-pub use fastgate_exec::process::{Retire, guard, owned, scope, tree};
+// The scope module is the platform's: the supervisor's on Linux, and a stand-in with no slice
+// elsewhere, so the session names it the same way on every platform.
+pub(crate) use fastgate_exec::process::scope;
+use fastgate_exec::process::{Retire, owned, tree};
 use fastgate_exec::process::{capture::ByteBudget, drain, retire, writes::Usage};
 
 use crate::folder::Folder;
@@ -621,7 +624,7 @@ impl Launcher {
                 ))
             }),
             Ok(_) => Err(self.not_executed(program)),
-            Err(why) if self.scoped() => Err(crate::guard::unavailable(&format!(
+            Err(why) if self.scoped() => Err(fastgate_exec::process::guard::unavailable(&format!(
                 "the child did not reach the start of its command inside the slice with swap off ({why}); see {}",
                 self.log_path.display()
             ))),

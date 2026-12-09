@@ -6,7 +6,7 @@ pub mod busy;
 mod file_launch;
 #[path = "redact.rs"]
 pub mod redact;
-pub use fastgate_exec::process::{Retire, guard, owned};
+use fastgate_exec::process::{Retire, owned};
 pub(crate) use file_launch::FileLog;
 pub use file_launch::finish_case_group;
 
@@ -33,7 +33,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-pub mod scope {
+pub(crate) mod scope {
     /// Only Linux can create a cgroup slice. Portable workloads already have an outer owner.
     pub enum Slice {}
 }

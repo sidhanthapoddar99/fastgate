@@ -12,10 +12,10 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command};
 use std::time::{Duration, Instant};
 
-pub const GIB: u64 = 1 << 30;
+pub(super) const GIB: u64 = 1 << 30;
 
 /// 8 threads and 64 GiB, all free; no reserve, so the budget is 8 threads.
-pub fn queue(root: &Path) -> Queue {
+pub(super) fn queue(root: &Path) -> Queue {
     let limits = Limits {
         reserve_cpu: Amount::Count(0),
         reserve_memory: Some(Amount::Count(0)),
@@ -45,7 +45,7 @@ pub fn queue(root: &Path) -> Queue {
 
 /// fastgate's own launcher, run by this test binary, which is not fastgate: the helper test
 /// calls it for the arguments after `fgq-launch`.
-pub fn launcher() -> Vec<OsString> {
+pub(super) fn launcher() -> Vec<OsString> {
     let exe = std::env::current_exe().expect("this test binary");
     [exe.into_os_string()]
         .into_iter()
@@ -63,7 +63,7 @@ pub fn launcher() -> Vec<OsString> {
         .collect()
 }
 
-pub fn request(run: &str, project: &str, class: Class, threads: u32) -> Request {
+pub(super) fn request(run: &str, project: &str, class: Class, threads: u32) -> Request {
     Request {
         run: RunId::new(run).expect("id"),
         project: project.into(),
@@ -89,7 +89,7 @@ pub fn request(run: &str, project: &str, class: Class, threads: u32) -> Request 
 
 /// What the child does.
 #[derive(Debug, Clone, Copy)]
-pub enum Mode {
+pub(super) enum Mode {
     /// Take a lease, then sleep until killed.
     Hold,
     /// Take a lease, start `sleep` that inherits it, and exit.
@@ -115,7 +115,7 @@ pub enum Mode {
 }
 
 /// A helper child, killed when the test lets go of it, so a failed test leaves no process behind.
-pub struct Kid(pub Child);
+pub(super) struct Kid(pub Child);
 
 impl Drop for Kid {
     fn drop(&mut self) {
@@ -125,23 +125,23 @@ impl Drop for Kid {
 }
 
 impl Kid {
-    pub fn code(&mut self) -> Option<i32> {
+    pub(super) fn code(&mut self) -> Option<i32> {
         self.0.wait().expect("the helper exits").code()
     }
 }
 
 /// A starter and its independently supervised descendant share a fixture-owned shutdown.
-pub struct Descendant {
+pub(super) struct Descendant {
     pub gate: held::Gate,
     pub starter: Kid,
     pub slice: held::SliceCleanup,
 }
 
-pub fn descendant(root: &Path, threads: u32, plain: bool) -> Descendant {
+pub(super) fn descendant(root: &Path, threads: u32, plain: bool) -> Descendant {
     held_command(root, Mode::HoldChild, "h", threads, plain)
 }
 
-pub fn running_command(root: &Path, threads: u32) -> Descendant {
+pub(super) fn running_command(root: &Path, threads: u32) -> Descendant {
     held_command(root, Mode::Run, "r", threads, false)
 }
 
@@ -174,24 +174,24 @@ fn held_command(root: &Path, mode: Mode, run: &str, threads: u32, plain: bool) -
 }
 
 /// A direct launch must also be reaped when a fixture assertion fails.
-pub struct HeldLaunch {
+pub(super) struct HeldLaunch {
     pub gate: held::Gate,
     started: Option<Box<fastgate_queue::Started>>,
 }
 
 impl HeldLaunch {
-    pub fn new(started: Box<fastgate_queue::Started>, gate: held::Gate) -> Self {
+    pub(super) fn new(started: Box<fastgate_queue::Started>, gate: held::Gate) -> Self {
         Self {
             gate,
             started: Some(started),
         }
     }
 
-    pub fn started(&self) -> &fastgate_queue::Started {
+    pub(super) fn started(&self) -> &fastgate_queue::Started {
         self.started.as_deref().expect("the launched command")
     }
 
-    pub fn wait(mut self) -> fastgate_diag::Result<fastgate_queue::Finished> {
+    pub(super) fn wait(mut self) -> fastgate_diag::Result<fastgate_queue::Finished> {
         self.started.take().expect("the launched command").wait()
     }
 }
@@ -206,11 +206,18 @@ impl Drop for HeldLaunch {
 }
 
 /// Starts this test binary as a child in `mode`, for run `run` of `project` asking `threads`.
-pub fn spawn(root: &Path, mode: Mode, run: &str, project: &str, class: Class, threads: u32) -> Kid {
+pub(super) fn spawn(
+    root: &Path,
+    mode: Mode,
+    run: &str,
+    project: &str,
+    class: Class,
+    threads: u32,
+) -> Kid {
     spawn_env(root, mode, run, project, class, threads, &[])
 }
 
-pub fn spawn_env(
+pub(super) fn spawn_env(
     root: &Path,
     mode: Mode,
     run: &str,
@@ -230,7 +237,7 @@ pub fn spawn_env(
 }
 
 /// The command line and variables that start this test binary as a helper.
-pub fn helper_command(
+pub(super) fn helper_command(
     root: &Path,
     mode: Mode,
     run: &str,
@@ -267,7 +274,7 @@ pub fn helper_command(
 }
 
 /// Waits until `root/<name>` exists, and returns what it holds.
-pub fn await_file(root: &Path, name: &str) -> String {
+pub(super) fn await_file(root: &Path, name: &str) -> String {
     let path = root.join(name);
     let end = Instant::now() + Duration::from_secs(20);
     while Instant::now() < end {
@@ -280,7 +287,7 @@ pub fn await_file(root: &Path, name: &str) -> String {
 }
 
 /// Whether `root/<name>` appears within `wait`.
-pub fn appears(root: &Path, name: &str, wait: Duration) -> bool {
+pub(super) fn appears(root: &Path, name: &str, wait: Duration) -> bool {
     let end = Instant::now() + wait;
     loop {
         if root.join(name).exists() {
@@ -293,7 +300,7 @@ pub fn appears(root: &Path, name: &str, wait: Duration) -> bool {
     }
 }
 
-pub fn kill9(kid: &mut Kid) {
+pub(super) fn kill9(kid: &mut Kid) {
     kid.0.kill().expect("SIGKILL");
     kid.0.wait().expect("reaped");
 }
@@ -320,7 +327,7 @@ fn pause_payload_at_handoff(args: &[OsString]) {
     }
 }
 
-pub fn run_helper() {
+pub(super) fn run_helper() {
     let args: Vec<OsString> = std::env::args_os().collect();
     if let Some(at) = args.iter().position(|a| a == "fgq-launch") {
         lower_memory_at_handoff(&args[at + 1..]);
@@ -527,11 +534,11 @@ fn await_descendant(started: fastgate_queue::Started) -> u32 {
 }
 
 /// The started command's own process ID, once its launcher has written it.
-pub fn command_pid(started: &fastgate_queue::Started) -> u32 {
+pub(super) fn command_pid(started: &fastgate_queue::Started) -> u32 {
     command_identity(started).0
 }
 
-pub fn command_identity(started: &fastgate_queue::Started) -> (u32, u64) {
+pub(super) fn command_identity(started: &fastgate_queue::Started) -> (u32, u64) {
     let end = Instant::now() + Duration::from_secs(20);
     while Instant::now() < end {
         if let Some(identity) = started.command_identity() {

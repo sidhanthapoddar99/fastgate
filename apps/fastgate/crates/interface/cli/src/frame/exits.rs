@@ -6,16 +6,16 @@ use serde::Serialize;
 
 /// The process exit code for a panic, `EX_SOFTWARE` in `sysexits.h`. Never 1, so a crash is not a
 /// failing check, and never 101, so it is not a cargo failure.
-pub const PANIC_EXIT: u8 = ExitClass::Crashed.code();
+pub(crate) const PANIC_EXIT: u8 = ExitClass::Crashed.code();
 
 #[derive(Debug, Clone, Copy, Serialize)]
-pub struct ExitCode {
+pub(crate) struct ExitCode {
     pub code: u8,
     pub name: &'static str,
     pub meaning: &'static str,
 }
 
-pub const EXIT_CODES: &[ExitCode] = &[
+pub(crate) const EXIT_CODES: &[ExitCode] = &[
     ExitCode {
         code: 0,
         name: "passed",
@@ -49,7 +49,7 @@ pub const EXIT_CODES: &[ExitCode] = &[
 ];
 
 /// The table as help text, one code per line, indented by two spaces.
-pub fn text(codes: &[(u8, &str)]) -> String {
+pub(crate) fn text(codes: &[(u8, &str)]) -> String {
     codes
         .iter()
         .map(|(code, meaning)| format!("  {code:<3} {meaning}\n"))
@@ -57,7 +57,7 @@ pub fn text(codes: &[(u8, &str)]) -> String {
 }
 
 /// The shared table as `(code, meaning)` pairs.
-pub fn pairs() -> Vec<(u8, &'static str)> {
+pub(crate) fn pairs() -> Vec<(u8, &'static str)> {
     EXIT_CODES.iter().map(|e| (e.code, e.meaning)).collect()
 }
 

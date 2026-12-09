@@ -5,9 +5,9 @@ mod oxlint;
 mod tsc;
 
 use super::super::Read;
-use crate::finding::Place;
-use crate::parse::Output;
 use crate::tool::Exit;
+use fastgate_diag::findings::finding::Place;
+use fastgate_exec::process::capture::Output;
 use fastgate_workspace::check::{Mode, Tool};
 
 /// The report of a JavaScript or TypeScript tool; `None` for another tool.

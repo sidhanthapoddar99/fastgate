@@ -7,7 +7,7 @@ use super::spec::{Failure, Outcome};
 use fastgate_diag::{Diagnostic, codes::cli as code};
 
 /// The usage error for `--json` on a wrapper.
-pub fn refuse_json(command: &str) -> Diagnostic {
+pub(super) fn refuse_json(command: &str) -> Diagnostic {
     Diagnostic::error(&code::USAGE, format!("`fastgate {command}` takes no --json"))
         .note("it runs a program for its caller, so its stdout belongs to that program and cannot hold a document; its exit status is the program's own")
         .next(format!("fastgate {command} --help"))
@@ -15,7 +15,7 @@ pub fn refuse_json(command: &str) -> Diagnostic {
 
 /// A command that is not a wrapper and returns a child's status is a bug: its exit would leave the
 /// 0, 1, 2, 3 contract and its document would break the envelope. It becomes an internal error.
-pub fn only_a_wrapper_passes_a_child_on(
+pub(super) fn only_a_wrapper_passes_a_child_on(
     wrapper: bool,
     command: &str,
     result: Result<Outcome, Failure>,
@@ -31,7 +31,7 @@ pub fn only_a_wrapper_passes_a_child_on(
 }
 
 /// The wrapper's own text, and its `next` lines, go to stderr, after its diagnostics are rendered.
-pub fn to_stderr(mut printed: Printed) -> Printed {
+pub(super) fn to_stderr(mut printed: Printed) -> Printed {
     let out = std::mem::take(&mut printed.stdout);
     printed.stderr = out + &printed.stderr;
     printed

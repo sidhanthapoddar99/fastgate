@@ -28,7 +28,7 @@ const CREATED_PROPERTIES: &[&str] = &[
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "kebab-case")]
-pub enum SliceOwnership {
+pub(crate) enum SliceOwnership {
     #[default]
     Unverified,
     /// Published before the manager client has permission to spawn.

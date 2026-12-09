@@ -10,7 +10,7 @@ use std::process::Command;
 /// A child with a cleared environment: only PATH, a HOME of its own and no user or system git
 /// config. Inside a git hook the caller's GIT_DIR, GIT_WORK_TREE and GIT_INDEX_FILE are set, and a
 /// fixture that inherited them would commit into the caller's repository.
-pub fn isolated(program: impl AsRef<OsStr>, home: &Path) -> Command {
+pub(super) fn isolated(program: impl AsRef<OsStr>, home: &Path) -> Command {
     let mut c = Command::new(program);
     c.env_clear()
         .env("PATH", std::env::var_os("PATH").unwrap_or_default())
@@ -21,12 +21,12 @@ pub fn isolated(program: impl AsRef<OsStr>, home: &Path) -> Command {
 }
 
 /// Set in the child [`in_child`] starts, so the test body runs there and not in the caller.
-pub const CHILD: &str = "FG_TEST_CHILD";
+pub(super) const CHILD: &str = "FG_TEST_CHILD";
 
 /// Runs `body` in a child of this test binary, isolated as a fixture's git is, with `extra`
 /// variables added. The library reads the process's own environment and the user's git config, so
 /// only a child keeps a global excludes file or a calling hook's GIT_DIR away from it.
-pub fn in_child(name: &str, extra: &[(&str, &OsStr)], body: impl FnOnce()) {
+pub(super) fn in_child(name: &str, extra: &[(&str, &OsStr)], body: impl FnOnce()) {
     if std::env::var_os(CHILD).is_some() {
         body();
         return;
@@ -64,12 +64,12 @@ macro_rules! child_tests {
 }
 
 /// Runs git in `dir` as an isolated child, and fails the test when git fails.
-pub fn git(dir: &Path, args: &[&str]) -> String {
+pub(super) fn git(dir: &Path, args: &[&str]) -> String {
     git_env(dir, args, &[])
 }
 
 /// As [`git`], with `env` added, such as a hook's `GIT_INDEX_FILE`.
-pub fn git_env(dir: &Path, args: &[&str], env: &[(&str, &OsStr)]) -> String {
+pub(super) fn git_env(dir: &Path, args: &[&str], env: &[(&str, &OsStr)]) -> String {
     let out = isolated("git", dir)
         .envs(env.iter().copied())
         .arg("-C")
@@ -95,14 +95,14 @@ pub fn git_env(dir: &Path, args: &[&str], env: &[(&str, &OsStr)]) -> String {
     String::from_utf8_lossy(&out.stdout).trim().to_string()
 }
 
-pub fn write(dir: &Path, path: &str, text: &str) {
+pub(super) fn write(dir: &Path, path: &str, text: &str) {
     let file = dir.join(path);
     fs::create_dir_all(file.parent().unwrap()).unwrap();
     fs::write(file, text).unwrap();
 }
 
 /// A repo with one commit on `main` holding these files, and HEAD on branch `work`.
-pub fn repo(files: &[&str]) -> tempfile::TempDir {
+pub(super) fn repo(files: &[&str]) -> tempfile::TempDir {
     let tmp = tempfile::tempdir().unwrap();
     let dir = tmp.path();
     git(dir, &["init", "-q"]);
@@ -115,18 +115,18 @@ pub fn repo(files: &[&str]) -> tempfile::TempDir {
     tmp
 }
 
-pub fn commit(dir: &Path) {
+pub(super) fn commit(dir: &Path) {
     git(dir, &["add", "-A"]);
     git(dir, &["commit", "-q", "-m", "change"]);
 }
 
-pub fn none(_: &str) -> bool {
+pub(super) fn none(_: &str) -> bool {
     false
 }
 
 /// A repo whose hook index holds a force-added file that the checkout's own index lacks and that
 /// is ignored, so neither the working tree diff nor the untracked list can see it.
-pub fn hook_index() -> (tempfile::TempDir, std::path::PathBuf) {
+pub(super) fn hook_index() -> (tempfile::TempDir, std::path::PathBuf) {
     let tmp = repo(&["README.md"]);
     let dir = tmp.path();
     fs::write(dir.join(".git/info/exclude"), "generated.py\n").unwrap();

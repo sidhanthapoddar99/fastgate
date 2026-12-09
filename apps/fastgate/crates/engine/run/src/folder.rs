@@ -7,7 +7,7 @@
 //! through a name in it.
 
 mod producer;
-pub use fastgate_exec::scratch::Scratch;
+use fastgate_exec::scratch::Scratch;
 pub use producer::Producer;
 
 use nix::fcntl::{OFlag, openat, renameat};

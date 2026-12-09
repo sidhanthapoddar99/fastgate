@@ -28,7 +28,7 @@ const FLUSH_WAIT: Duration = Duration::from_secs(2);
 const VERSION: u32 = 2;
 
 #[derive(Debug, Serialize, Deserialize)]
-pub struct Address {
+pub(crate) struct Address {
     name: String,
     coordinator: u32,
 }
@@ -45,7 +45,7 @@ struct Observation {
     case_failed: bool,
 }
 
-pub struct Channel<'a> {
+pub(crate) struct Channel<'a> {
     address: Address,
     listener: UnixListener,
     peer: Option<UnixStream>,
@@ -58,7 +58,7 @@ pub struct Channel<'a> {
 }
 
 impl<'a> Channel<'a> {
-    pub fn new(
+    pub(crate) fn new(
         live: Option<&Live>,
         run: &str,
         targets: Vec<String>,
@@ -76,7 +76,7 @@ impl<'a> Channel<'a> {
         .ok()
     }
 
-    pub fn local(
+    pub(crate) fn local(
         run: &str,
         targets: Vec<String>,
         part: Option<String>,
@@ -102,11 +102,11 @@ impl<'a> Channel<'a> {
         })
     }
 
-    pub fn address(&self) -> &Address {
+    pub(crate) fn address(&self) -> &Address {
         &self.address
     }
 
-    pub fn observe(mut self, started: &mut fastgate_queue::Started)
+    pub(crate) fn observe(mut self, started: &mut fastgate_queue::Started)
     where
         Self: 'static,
     {
@@ -128,7 +128,7 @@ impl<'a> Channel<'a> {
 
     /// Reads what the worker sent since the last poll and delivers each whole line. True once
     /// the channel is done: the worker closed it, or sent something it may not.
-    pub fn read(&mut self, pid: u32, birth: u64) -> bool {
+    pub(crate) fn read(&mut self, pid: u32, birth: u64) -> bool {
         if self.peer.is_none() {
             self.peer = self.accept(pid, birth);
         }
@@ -214,7 +214,7 @@ impl<'a> Channel<'a> {
 
 /// The worker's end. It never blocks the run: what the foreground has not taken yet waits in a
 /// bounded buffer.
-pub struct Client {
+pub(crate) struct Client {
     stream: UnixStream,
     run: String,
     part: Option<String>,
@@ -224,7 +224,7 @@ pub struct Client {
 impl Client {
     /// The worker connects after it verifies its lease. The socket is never installed as stdio
     /// or inherited by a workload.
-    pub fn open(address: &Address, run: &str, part: Option<&str>) -> Option<Self> {
+    pub(crate) fn open(address: &Address, run: &str, part: Option<&str>) -> Option<Self> {
         let fd = net::socket_with(
             AddressFamily::UNIX,
             SocketType::STREAM,
@@ -243,7 +243,7 @@ impl Client {
         })
     }
 
-    pub fn send(&mut self, seen: Seen) {
+    pub(crate) fn send(&mut self, seen: Seen) {
         let event = Observation {
             version: VERSION,
             run: self.run.clone(),
@@ -262,7 +262,7 @@ impl Client {
     }
 
     /// A verified case failure fences later dispatch, so it must be delivered or reported.
-    pub fn case_failed(&mut self) -> io::Result<()> {
+    pub(crate) fn case_failed(&mut self) -> io::Result<()> {
         let event = Observation {
             version: VERSION,
             run: self.run.clone(),

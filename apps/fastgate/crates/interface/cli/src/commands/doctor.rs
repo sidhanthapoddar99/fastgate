@@ -9,7 +9,7 @@ use crate::frame::spec::{Ctx, Doc, Example, Failure, Group, Outcome, Spec};
 use clap::{Arg, ArgMatches, Command};
 use fastgate_diag::{Diagnostic, codes::cli as code};
 
-pub const SPEC: Spec = Spec {
+pub(crate) const SPEC: Spec = Spec {
     name: "doctor",
     group: Group::Setup,
     command,

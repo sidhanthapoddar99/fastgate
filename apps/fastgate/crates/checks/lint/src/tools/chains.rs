@@ -83,7 +83,7 @@ pub(crate) fn beside(config: &Path, to: &str) -> PathBuf {
         .components()
         .any(|p| p == std::path::Component::ParentDir)
     {
-        return crate::finding::lexical(&path);
+        return fastgate_diag::findings::finding::lexical(&path);
     }
     path
 }

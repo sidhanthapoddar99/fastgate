@@ -9,7 +9,7 @@ use clap::{Arg, ArgAction, Command};
 use std::fmt::Write;
 
 /// The last line of root help, for agents.
-pub const AGENT_LINE: &str =
+pub(crate) const AGENT_LINE: &str =
     "Agent? Run fastgate --skill for the edit loop, output modes and exit codes.";
 
 /// The help layout of every subcommand: an example comes right after the usage line.
@@ -20,7 +20,7 @@ const ROOT_TEMPLATE: &str =
     "{about-with-newline}{usage-heading} {usage}\n{before-help}Options:\n{options}{after-help}";
 
 /// The global `--json` flag.
-pub fn json_arg() -> Arg {
+pub(crate) fn json_arg() -> Arg {
     Arg::new("json")
         .long("json")
         .global(true)
@@ -35,7 +35,7 @@ pub fn json_arg() -> Arg {
 }
 
 /// The whole parser, built: subcommands know their full `fastgate …` names.
-pub fn tree() -> Command {
+pub(crate) fn tree() -> Command {
     let mut root = Command::new("fastgate")
         // Enable Clap's version flag. The frame renders the product version on demand.
         .version("")
@@ -163,7 +163,7 @@ fn after(doc: &Doc, env: &[EnvVar]) -> String {
 }
 
 /// One line per variable, with its marker: `  NAME  meaning [env: NAME] [default: x]`.
-pub fn environment(env: &[EnvVar]) -> String {
+pub(crate) fn environment(env: &[EnvVar]) -> String {
     let width = env.iter().map(|v| v.name.len()).max().unwrap_or(0);
     let mut out = String::new();
     for v in env {
@@ -177,13 +177,13 @@ pub fn environment(env: &[EnvVar]) -> String {
 }
 
 /// The subcommand at `path`, such as `["config", "show"]`, in the built tree.
-pub fn find<'a>(root: &'a Command, path: &[&str]) -> Option<&'a Command> {
+pub(crate) fn find<'a>(root: &'a Command, path: &[&str]) -> Option<&'a Command> {
     path.iter()
         .try_fold(root, |cmd, name| cmd.find_subcommand(name))
 }
 
 /// Every visible command path in the tree, depth first, such as `config show`.
-pub fn paths(root: &Command) -> Vec<String> {
+pub(crate) fn paths(root: &Command) -> Vec<String> {
     fn walk(cmd: &Command, prefix: &str, out: &mut Vec<String>) {
         for sub in cmd.get_subcommands().filter(|s| !s.is_hide_set()) {
             let path = if prefix.is_empty() {
@@ -201,13 +201,13 @@ pub fn paths(root: &Command) -> Vec<String> {
 }
 
 /// The registered module that defines the command path `path`.
-pub fn spec_of(path: &str) -> Option<&'static Spec> {
+pub(crate) fn spec_of(path: &str) -> Option<&'static Spec> {
     let top = path.split(' ').next()?;
     commands::ALL.iter().copied().find(|s| s.name == top)
 }
 
 /// The doc of the command path `path`.
-pub fn doc_of(path: &str) -> Option<&'static Doc> {
+pub(crate) fn doc_of(path: &str) -> Option<&'static Doc> {
     spec_of(path)?.doc(path)
 }
 

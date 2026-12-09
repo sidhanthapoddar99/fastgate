@@ -10,7 +10,7 @@ use std::io::ErrorKind;
 use std::path::Path;
 
 /// How to fill in the entries.
-pub enum Look {
+pub(super) enum Look {
     /// The home does not exist: every entry is absent.
     Absent,
     /// The home's format is one this build cannot use or tell: nothing is looked at.
@@ -19,7 +19,7 @@ pub enum Look {
 }
 
 /// Every entry of the layout under `root`, with a finding for each fault.
-pub fn all(root: &Path, look: Look, findings: &mut Vec<Diagnostic>) -> Vec<Entry> {
+pub(super) fn all(root: &Path, look: Look, findings: &mut Vec<Diagnostic>) -> Vec<Entry> {
     Area::ALL
         .iter()
         .map(|area| {

@@ -145,14 +145,14 @@ pub(super) struct Completed {
 }
 
 impl Completed {
-    pub fn fault(diagnostic: Diagnostic) -> Self {
+    pub(super) fn fault(diagnostic: Diagnostic) -> Self {
         Self {
             row: None,
             faults: vec![diagnostic],
         }
     }
 
-    pub fn failed(&self) -> bool {
+    pub(super) fn failed(&self) -> bool {
         self.faults.is_empty()
             && self
                 .row
@@ -162,7 +162,12 @@ impl Completed {
 }
 
 impl Case<'_> {
-    pub fn run(&self, ctx: &RunCtx<'_>, deadline: Instant, case_wrap: &[String]) -> Completed {
+    pub(super) fn run(
+        &self,
+        ctx: &RunCtx<'_>,
+        deadline: Instant,
+        case_wrap: &[String],
+    ) -> Completed {
         self.execute(ctx, deadline, case_wrap)
             .unwrap_or_else(|why| Completed::fault(*why))
     }

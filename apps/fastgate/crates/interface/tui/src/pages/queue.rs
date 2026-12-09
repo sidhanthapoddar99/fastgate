@@ -4,6 +4,7 @@ use crate::app::App;
 use crate::fmt::{self, UNKNOWN};
 use crate::theme::Theme;
 use crate::widgets::{self, card, cell};
+use fastgate_base::format;
 use fastgate_status::{QueueView, Running, Waiting};
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
@@ -11,7 +12,7 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Cell, Row};
 
 /// The runs and the waiting runs the filter keeps, in the order both pages list them.
-pub fn lists(app: &App) -> (Vec<&Running>, Vec<&Waiting>) {
+pub(super) fn lists(app: &App) -> (Vec<&Running>, Vec<&Waiting>) {
     let Some(q) = app.status.as_ref().and_then(|s| s.queue.read()) else {
         return (Vec::new(), Vec::new());
     };
@@ -21,14 +22,14 @@ pub fn lists(app: &App) -> (Vec<&Running>, Vec<&Waiting>) {
     )
 }
 
-pub fn rows(app: &App) -> usize {
+pub(super) fn rows(app: &App) -> usize {
     let (running, waiting) = lists(app);
     running.len() + waiting.len()
 }
 
 /// Details about the selected row, which the table has no room for: a waiting run's whole
 /// reason, or a run's ID, process and folder.
-pub fn detail(app: &App) -> Vec<Line<'static>> {
+pub(super) fn detail(app: &App) -> Vec<Line<'static>> {
     let t = &app.theme;
     let (running, waiting) = lists(app);
     let at = app.selected();
@@ -94,7 +95,7 @@ fn waiting_detail(w: &Waiting, t: &Theme) -> Vec<Line<'static>> {
 }
 
 /// The table area and, below it, room for [`detail`].
-pub fn split(area: Rect, details: &[Line<'_>]) -> (Rect, Rect) {
+pub(super) fn split(area: Rect, details: &[Line<'_>]) -> (Rect, Rect) {
     let [table, _, detail] = Layout::vertical([
         Constraint::Min(3),
         Constraint::Length(1),
@@ -104,7 +105,7 @@ pub fn split(area: Rect, details: &[Line<'_>]) -> (Rect, Rect) {
     (table, detail)
 }
 
-pub fn draw(f: &mut Frame, area: Rect, app: &App) {
+pub(super) fn draw(f: &mut Frame, area: Rect, app: &App) {
     let Some(s) = &app.status else { return };
     let t = &app.theme;
     let clock = fmt::clock_note(s.queue.read().map(|q| &q.clock), app.now_ms);
@@ -162,14 +163,14 @@ fn running_row(r: &Running, app: &App) -> Row<'static> {
         (cpu, memory) => format!(
             "{} thr · {}",
             fmt::known(cpu, fmt::threads),
-            fmt::known(memory, fmt::bytes)
+            fmt::known(memory, format::bytes)
         ),
     };
     Row::new(vec![
         run_mark(r, t),
         Cell::from(r.project.clone()),
         Cell::from(r.target.clone()),
-        Cell::from(format!("{} thr · {}", r.threads, fmt::bytes(r.memory))),
+        Cell::from(format!("{} thr · {}", r.threads, format::bytes(r.memory))),
         cell(using, t),
         Cell::from(fmt::duration(r.running_ms)),
         Cell::from(""),
@@ -180,7 +181,7 @@ fn running_row(r: &Running, app: &App) -> Row<'static> {
 /// has ended the lease is stale but still holds its grant, so it is marked as a warning. A claim,
 /// such as on a run's outputs, is part of a run and holds nothing of its own, so it is dim.
 /// Speculative runs are also dim so they can be recognized as background work at a glance.
-pub fn run_mark(r: &Running, t: &Theme) -> Cell<'static> {
+pub(super) fn run_mark(r: &Running, t: &Theme) -> Cell<'static> {
     if !r.holder_alive {
         Cell::from(Span::styled("◌ stale", t.s(t.warn())))
     } else if r.claim {
@@ -203,7 +204,7 @@ fn waiting_row(w: &Waiting, app: &App) -> Row<'static> {
         wait_mark(w, t),
         Cell::from(w.project.clone()),
         Cell::from(w.target.clone()),
-        Cell::from(format!("{threads} thr · {}", fmt::bytes(w.memory))),
+        Cell::from(format!("{threads} thr · {}", format::bytes(w.memory))),
         Cell::from(""),
         Cell::from(fmt::duration(w.waited_ms)),
         Cell::from(Span::styled(
@@ -248,8 +249,8 @@ fn budget(q: &QueueView, app: &App) -> Vec<Line<'static>> {
                 format!(
                     "{granted} of {} threads and {} of {} granted · {} running{claimed} · {} waiting",
                     b.threads,
-                    fmt::bytes(memory),
-                    fmt::bytes(b.memory),
+                    format::bytes(memory),
+                    format::bytes(b.memory),
                     q.runs(),
                     q.waiting.len()
                 ),
@@ -262,10 +263,10 @@ fn budget(q: &QueueView, app: &App) -> Vec<Line<'static>> {
                 format!(
                     "{} threads and {} kept free · floor {} · edit lane {} threads and {} · {}",
                     b.reserve_threads,
-                    fmt::bytes(b.reserve_memory),
-                    fmt::bytes(b.floor),
+                    format::bytes(b.reserve_memory),
+                    format::bytes(b.floor),
                     b.lane_threads,
-                    fmt::bytes(b.lane_memory),
+                    format::bytes(b.lane_memory),
                     q.containment
                 ),
                 t.s_dim(),

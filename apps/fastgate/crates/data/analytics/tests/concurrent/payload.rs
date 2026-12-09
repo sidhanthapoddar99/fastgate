@@ -1,6 +1,6 @@
 //! A file a reader can check for wholeness: `FGT1`, the body length and an FNV-1a sum, then the body.
 
-pub fn payload(writer: u32, round: u32) -> Vec<u8> {
+pub(crate) fn payload(writer: u32, round: u32) -> Vec<u8> {
     let len = 16_384 + (writer * 977 + round * 131) % 49_152;
     let mut x = u64::from(writer) << 32 | u64::from(round) | 1;
     let body: Vec<u8> = (0..len)
@@ -25,7 +25,7 @@ fn fnv(bytes: &[u8]) -> u64 {
 }
 
 /// Whether `bytes` is one whole payload.
-pub fn whole(bytes: &[u8]) -> bool {
+pub(crate) fn whole(bytes: &[u8]) -> bool {
     if bytes.len() < 16 || &bytes[..4] != b"FGT1" {
         return false;
     }

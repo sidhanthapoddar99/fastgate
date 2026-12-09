@@ -6,7 +6,7 @@ use crate::config::de::Sourced;
 use fastgate_diag::{Diagnostic, codes};
 
 /// A command with no program: an empty list, or an empty first word.
-pub fn command_fault(argv: &Sourced<Vec<String>>) -> Option<Diagnostic> {
+pub(super) fn command_fault(argv: &Sourced<Vec<String>>) -> Option<Diagnostic> {
     (argv.value.is_empty() || argv.value[0].is_empty()).then(|| {
         argv.diagnostic(
             &codes::config::BAD_VALUE,
@@ -41,7 +41,7 @@ pub(super) fn file_matcher(files: &[String]) -> Result<globset::GlobSet, String>
 }
 
 /// An `owns` that lists no glob.
-pub fn owns_fault<T>(owns: &Sourced<Vec<T>>) -> Option<Diagnostic> {
+pub(super) fn owns_fault<T>(owns: &Sourced<Vec<T>>) -> Option<Diagnostic> {
     owns.value.is_empty().then(|| {
         owns.diagnostic(
             &codes::config::BAD_VALUE,

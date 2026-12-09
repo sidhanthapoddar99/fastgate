@@ -10,14 +10,14 @@ use std::fmt::Write;
 
 /// The next command this diagnostic's hint names: the occurrence's, else the code's, else
 /// `fastgate explain <code>`.
-pub fn hint(d: &Diagnostic) -> String {
+pub(crate) fn hint(d: &Diagnostic) -> String {
     d.next_command()
         .map(str::to_owned)
         .unwrap_or_else(|| format!("fastgate explain {}", d.code.id))
 }
 
 /// The word a severity prints as.
-pub fn severity_word(severity: Severity) -> &'static str {
+pub(crate) fn severity_word(severity: Severity) -> &'static str {
     match severity {
         Severity::Error => "error",
         Severity::Warning => "warning",
@@ -25,7 +25,7 @@ pub fn severity_word(severity: Severity) -> &'static str {
 }
 
 /// `file:line:column (key)`, with each part present only when known.
-pub fn location(loc: &Location) -> String {
+pub(crate) fn location(loc: &Location) -> String {
     let mut out = loc.file.display().to_string();
     if let Some(line) = loc.line {
         let _ = write!(out, ":{line}");
@@ -40,7 +40,7 @@ pub fn location(loc: &Location) -> String {
 }
 
 /// The full text form, ending in a newline.
-pub fn text(d: &Diagnostic) -> String {
+pub(crate) fn text(d: &Diagnostic) -> String {
     let mut out = format!(
         "{}[{}]: {}\n",
         severity_word(d.severity),
@@ -59,7 +59,7 @@ pub fn text(d: &Diagnostic) -> String {
 
 /// The JSON form of one diagnostic. Fields are only ever added, never renamed or removed.
 #[derive(Debug, Serialize)]
-pub struct Json<'a> {
+pub(crate) struct Json<'a> {
     pub code: &'static str,
     pub severity: Severity,
     pub exit_class: ExitClass,
@@ -77,7 +77,7 @@ pub struct Json<'a> {
 /// A location in JSON. The path is rendered lossily, so an error always reaches its reader; a byte
 /// that is not UTF-8 shows as the replacement mark, which shows the loss.
 #[derive(Debug, Serialize)]
-pub struct JsonLocation {
+pub(crate) struct JsonLocation {
     pub file: String,
     pub line: Option<u32>,
     pub column: Option<u32>,
@@ -96,7 +96,7 @@ impl From<&Location> for JsonLocation {
 }
 
 /// The JSON view of one diagnostic.
-pub fn json(d: &Diagnostic) -> Json<'_> {
+pub(crate) fn json(d: &Diagnostic) -> Json<'_> {
     Json {
         code: d.code.id,
         severity: d.severity,

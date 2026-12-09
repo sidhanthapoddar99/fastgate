@@ -3,7 +3,7 @@
 pub mod report;
 
 use crate::inputs as configs;
-use crate::metadata::{Metadata as Workspace, Package};
+use crate::metadata::lint::{Metadata as Workspace, Package};
 use fastgate_diag::findings::result::{Evidence, Invocation, UnitResult};
 use fastgate_lint::inputs::{self, Paths};
 use fastgate_lint::run::{Ctx, Scope, Watch, by_file, invoke};
@@ -124,7 +124,7 @@ fn observe(
     let operands: Vec<_> = batch
         .iter()
         .filter_map(|file| unit.from_root(file))
-        .map(inputs::word)
+        .map(fastgate_workspace::check::paths::word)
         .collect();
     let checked = invoke::check_words(unit, ctx, &argv.words(&options, &operands))?;
     evidence

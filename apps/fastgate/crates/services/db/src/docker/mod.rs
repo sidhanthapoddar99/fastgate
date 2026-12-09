@@ -8,7 +8,7 @@
 mod find;
 mod memory;
 
-pub use find::{Found, inspect, list};
+pub(crate) use find::{Found, inspect, list};
 pub(crate) use memory::reserve_memory;
 #[cfg(feature = "test-fixtures")]
 pub(crate) use {find::list_with_label, memory::engine_memory};
@@ -18,13 +18,13 @@ use std::path::Path;
 use std::process::{Command, Output, Stdio};
 
 /// The label that names the home a container belongs to.
-pub const HOME_LABEL: &str = "fastgate.db.home";
+pub(crate) const HOME_LABEL: &str = "fastgate.db.home";
 /// The label that holds the server identity.
-pub const IDENTITY_LABEL: &str = "fastgate.db.identity";
+pub(crate) const IDENTITY_LABEL: &str = "fastgate.db.identity";
 
 /// How the container of one shard is started.
 #[derive(Debug, Clone, Copy)]
-pub struct Launch<'a> {
+pub(crate) struct Launch<'a> {
     pub name: &'a str,
     pub image_id: &'a str,
     pub home_label: &'a str,
@@ -70,7 +70,7 @@ fn stdout(out: &Output) -> String {
 }
 
 /// The content ID (`sha256:…`) of `image`, pulling it when it is not on the machine.
-pub fn image_id(image: &str) -> fastgate_diag::Result<String> {
+pub(crate) fn image_id(image: &str) -> fastgate_diag::Result<String> {
     let inspect = || docker(&["image", "inspect", "--format", "{{.Id}}", image]);
     let out = inspect()?;
     if out.status.success() {
@@ -89,13 +89,13 @@ pub fn image_id(image: &str) -> fastgate_diag::Result<String> {
 
 /// Where the server keeps its data: a tmpfs of its own, so the size limit holds on every image
 /// layout, including images through PostgreSQL 17 that declare a volume at `/var/lib/postgresql/data`.
-pub const DATA_MOUNT: &str = "/var/lib/fastgate";
+pub(crate) const DATA_MOUNT: &str = "/var/lib/fastgate";
 /// `PGDATA` inside [`DATA_MOUNT`].
-pub const PGDATA: &str = "/var/lib/fastgate/data";
+pub(crate) const PGDATA: &str = "/var/lib/fastgate/data";
 
 /// Why a container could not be made.
 #[derive(Debug)]
-pub enum NotStarted {
+pub(crate) enum NotStarted {
     /// Its port was taken; the container this call created is removed, and another port can be tried.
     PortTaken,
     /// Another container holds the name. It is left alone.
@@ -105,7 +105,10 @@ pub enum NotStarted {
 /// Create one shard's container and start it. Returns its ID. The password reaches Docker through
 /// the environment of the `docker` command, never through its arguments, which every user of the
 /// machine can read. A container this call did not create is never removed.
-pub fn start(l: &Launch<'_>, db_dir: &Path) -> fastgate_diag::Result<Result<String, NotStarted>> {
+pub(crate) fn start(
+    l: &Launch<'_>,
+    db_dir: &Path,
+) -> fastgate_diag::Result<Result<String, NotStarted>> {
     #[cfg(feature = "test-fixtures")]
     let fixture = crate::test_fixture::launch(db_dir)?;
     #[cfg(feature = "test-fixtures")]
@@ -209,7 +212,7 @@ fn docker_with_password(args: &[String], password: &str) -> fastgate_diag::Resul
 
 /// Remove the container `id`, only when its labels name this home and `identity`, and prove it is
 /// gone. A container that is already gone is not an error.
-pub fn remove(id: &str, home_label: &str, identity: &str) -> fastgate_diag::Result<()> {
+pub(crate) fn remove(id: &str, home_label: &str, identity: &str) -> fastgate_diag::Result<()> {
     let Some(found) = inspect(id)? else {
         return Ok(());
     };
@@ -248,7 +251,7 @@ fn remove_owned(id: &str) -> fastgate_diag::Result<()> {
 }
 
 /// Whether the Docker daemon answers.
-pub fn available() -> fastgate_diag::Result<()> {
+pub(crate) fn available() -> fastgate_diag::Result<()> {
     let out = docker(&["version", "--format", "{{.Server.Version}}"])?;
     if out.status.success() {
         Ok(())

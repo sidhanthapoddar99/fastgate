@@ -189,11 +189,11 @@ pub(super) fn scratch(
     home: &fastgate_store::Home,
     run: &str,
     warnings: &mut Vec<Diagnostic>,
-) -> Result<fastgate_run::folder::Scratch, Failure> {
+) -> Result<fastgate_exec::scratch::Scratch, Failure> {
     let path = std::env::var_os(SCRATCH_ENV)
         .map(std::path::PathBuf::from)
         .ok_or_else(|| fault("the verified worker has no private scratch directory"))?;
-    Ok(fastgate_run::folder::Scratch::start_in(
+    Ok(fastgate_exec::scratch::Scratch::start_in(
         home.root(),
         &path,
         run,

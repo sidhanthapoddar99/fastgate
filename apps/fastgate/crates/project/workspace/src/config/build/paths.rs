@@ -23,7 +23,7 @@ pub(super) struct Paths<'a> {
 }
 
 impl<'a> Paths<'a> {
-    pub fn new(
+    pub(super) fn new(
         root: &Path,
         home: Option<&'a Path>,
         project: &ProjectFile,
@@ -43,16 +43,16 @@ impl<'a> Paths<'a> {
     }
 
     /// The expanded spelling, retaining parent components that can follow a link.
-    pub fn written(&self, key: &Sourced<String>) -> Result<PathBuf, String> {
+    pub(super) fn written(&self, key: &Sourced<String>) -> Result<PathBuf, String> {
         expand(&self.root, self.home, &key.value).map_err(str::to_owned)
     }
 
-    pub fn literal(&self, key: &Sourced<String>) -> Result<PathBuf, String> {
+    pub(super) fn literal(&self, key: &Sourced<String>) -> Result<PathBuf, String> {
         let path = expand(&self.root, self.home, &key.value).map_err(str::to_owned)?;
         self.checked_path(&path)
     }
 
-    pub fn runner_path(
+    pub(super) fn runner_path(
         &self,
         key: &Sourced<String>,
         different_cwd: bool,
@@ -77,7 +77,7 @@ impl<'a> Paths<'a> {
             .ok_or_else(|| "this runner needs a nonempty UTF-8 path".into())
     }
 
-    pub fn glob(&self, spelling: &str) -> Result<String, String> {
+    pub(super) fn glob(&self, spelling: &str) -> Result<String, String> {
         expand(&self.root, self.home, spelling)?;
         let parts: Vec<_> = spelling.split('/').collect();
         let first_pattern = parts.iter().position(|part| is_glob(part));

@@ -19,11 +19,11 @@ fn targets(app: &App) -> Vec<&TargetTimes> {
         })
 }
 
-pub fn rows(app: &App) -> usize {
+pub(super) fn rows(app: &App) -> usize {
     targets(app).len()
 }
 
-pub fn draw(f: &mut Frame, area: Rect, app: &App) {
+pub(super) fn draw(f: &mut Frame, area: Rect, app: &App) {
     let Some(s) = &app.status else { return };
     let t = &app.theme;
     let [top, bottom] = Layout::vertical([Constraint::Min(6), Constraint::Length(12)]).areas(area);

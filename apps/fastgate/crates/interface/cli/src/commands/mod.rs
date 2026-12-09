@@ -9,37 +9,37 @@
 use crate::frame::spec::Spec;
 
 // Rustfmt follows module declarations without expanding the macros that produce them.
-pub mod cache;
-pub mod check;
-pub mod config;
-pub mod db;
-pub mod doctor;
-pub mod drift;
-pub mod explain;
-pub mod gate;
-pub mod help;
-pub mod home;
-pub mod init;
+pub(crate) mod cache;
+pub(crate) mod check;
+pub(crate) mod config;
+pub(crate) mod db;
+pub(crate) mod doctor;
+pub(crate) mod drift;
+pub(crate) mod explain;
+pub(crate) mod gate;
+pub(crate) mod help;
+pub(crate) mod home;
+pub(crate) mod init;
 pub(crate) mod insights;
-pub mod last;
-pub mod lint;
+pub(crate) mod last;
+pub(crate) mod lint;
 pub(crate) mod load_args;
 mod native_check;
-pub mod plan;
+pub(crate) mod plan;
 #[cfg(not(target_os = "linux"))]
 mod portable;
-pub mod queue;
-pub mod run;
-pub mod schema;
-pub mod status;
-pub mod times;
-pub mod tui;
-pub mod typecheck;
-pub mod why;
-pub mod wrap_db;
+pub(crate) mod queue;
+pub(crate) mod run;
+pub(crate) mod schema;
+pub(crate) mod status;
+pub(crate) mod times;
+pub(crate) mod tui;
+pub(crate) mod typecheck;
+pub(crate) mod why;
+pub(crate) mod wrap_db;
 
 /// Every registered command, in registration order.
-pub const ALL: &[&Spec] = &[
+pub(crate) const ALL: &[&Spec] = &[
     &plan::SPEC,
     &run::SPEC,
     &gate::SPEC,

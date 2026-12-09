@@ -12,7 +12,7 @@ use std::os::unix::fs::FileExt;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "worker", content = "plan", rename_all = "snake_case")]
-pub enum WorkerPlan {
+pub(crate) enum WorkerPlan {
     Gate {
         binding: String,
     },
@@ -28,7 +28,7 @@ pub enum WorkerPlan {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct TargetJob {
+pub(crate) struct TargetJob {
     pub selection: Vec<String>,
     pub target: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -42,21 +42,21 @@ pub struct TargetJob {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct Coordinator {
+pub(crate) struct Coordinator {
     pub run: fastgate_base::RunId,
     pub supervisor: (u32, u64),
 }
 
 #[cfg(target_os = "linux")]
 impl Coordinator {
-    pub fn current(run: fastgate_base::RunId) -> fastgate_diag::Result<Self> {
+    pub(crate) fn current(run: fastgate_base::RunId) -> fastgate_diag::Result<Self> {
         Ok(Self {
             run,
             supervisor: fastgate_queue::machine::procs::this_process()?,
         })
     }
 
-    pub fn is_parent(&self) -> bool {
+    pub(crate) fn is_parent(&self) -> bool {
         let (pid, birth) = self.supervisor;
         rustix::process::getppid().is_some_and(|parent| parent.as_raw_nonzero().get() as u32 == pid)
             && fastgate_queue::machine::procs::same_process(pid, birth)
@@ -65,14 +65,14 @@ impl Coordinator {
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
-pub enum LogDirectory {
+pub(crate) enum LogDirectory {
     Private,
     Invocation((u64, u64)),
     GraphJob((u64, u64)),
 }
 
 impl WorkerPlan {
-    pub fn matches_run_selection(&self, selected: &[String]) -> bool {
+    pub(crate) fn matches_run_selection(&self, selected: &[String]) -> bool {
         match self {
             Self::Gate { .. } | Self::Native { .. } => false,
             Self::Run { targets, .. } => targets == selected,
@@ -82,7 +82,7 @@ impl WorkerPlan {
         }
     }
 
-    pub fn target(&self) -> Option<&TargetJob> {
+    pub(crate) fn target(&self) -> Option<&TargetJob> {
         match self {
             Self::Gate { .. } | Self::Native { .. } | Self::Run { .. } => None,
             Self::Target(job) => Some(job),
@@ -92,7 +92,7 @@ impl WorkerPlan {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct JobEvidence {
+pub(crate) struct JobEvidence {
     pub reason: Option<fastgate_run::session::StopReason>,
     pub filter_missed: bool,
     pub cases: Vec<fastgate_analytics::timings::CaseRow>,
@@ -102,10 +102,10 @@ pub struct JobEvidence {
 /// report file, before the worker clears that file to write the result. Nothing derived
 /// from credentials goes to argv, the environment or the durable job record.
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub struct Recipe([u8; 32]);
+pub(crate) struct Recipe([u8; 32]);
 
 impl Recipe {
-    pub fn new(
+    pub(crate) fn new(
         loaded: &Loaded,
         limits: &Limits,
         rust_scopes: &std::collections::BTreeMap<String, fastgate_workspace::config::RustScope>,
@@ -128,7 +128,7 @@ impl Recipe {
     }
 
     #[cfg(target_os = "linux")]
-    pub fn bind(self, assignment: &impl Serialize) -> io::Result<Self> {
+    pub(crate) fn bind(self, assignment: &impl Serialize) -> io::Result<Self> {
         let mut digest = Sha256::new();
         digest.update(self.0);
         digest.update(serde_json::to_vec(assignment)?);
@@ -136,12 +136,12 @@ impl Recipe {
     }
 
     #[cfg(target_os = "linux")]
-    pub fn prepare_report(&self, report: &File) -> io::Result<()> {
+    pub(crate) fn prepare_report(&self, report: &File) -> io::Result<()> {
         report.write_all_at(&self.0, 0)
     }
 
     #[cfg(target_os = "linux")]
-    pub fn verify_report(&self) -> io::Result<()> {
+    pub(crate) fn verify_report(&self) -> io::Result<()> {
         let stdout = io::stdout();
         let mut expected = [0; 32];
         let read = rustix::io::pread(&stdout, &mut expected, 0)?;
@@ -155,14 +155,14 @@ impl Recipe {
     }
 
     #[cfg(not(target_os = "linux"))]
-    pub fn prepare_report(&self, mut report: &File) -> io::Result<()> {
+    pub(crate) fn prepare_report(&self, mut report: &File) -> io::Result<()> {
         use std::io::{Seek, Write};
         report.write_all(&self.0)?;
         report.rewind()
     }
 
     #[cfg(not(target_os = "linux"))]
-    pub fn verify_report(&self) -> io::Result<()> {
+    pub(crate) fn verify_report(&self) -> io::Result<()> {
         use std::io::{Read, Seek};
         let stdout = io::stdout();
         #[cfg(unix)]

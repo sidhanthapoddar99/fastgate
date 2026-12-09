@@ -7,7 +7,7 @@
 
 /// What a queue label names.
 #[derive(Debug, PartialEq, Eq)]
-pub struct Named {
+pub(crate) struct Named {
     /// The target as the views show it.
     pub shown: String,
     /// The target of a whole-target run, whose usual time the store keeps. A part, a prepare
@@ -15,7 +15,7 @@ pub struct Named {
     pub timed: Option<String>,
 }
 
-pub fn named(label: &str) -> Named {
+pub(crate) fn named(label: &str) -> Named {
     let Some(kind) = label.strip_prefix("run:") else {
         return plain(label);
     };

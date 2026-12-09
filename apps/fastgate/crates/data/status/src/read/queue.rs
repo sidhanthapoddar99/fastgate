@@ -12,16 +12,16 @@ use std::path::Path;
 /// damaged together, so a read costs about the same each second whatever the queue holds.
 /// Measured on an optimised build: with 9 entries the whole view cost 1.09 % of a core at one
 /// read a second and 0.67 % at one every 2 s; with 6 entries at one a second, 0.5 to 0.6 %.
-pub const ENTRIES_PER_SECOND: usize = 6;
+pub(crate) const ENTRIES_PER_SECOND: usize = 6;
 /// The clock of a queue with few entries: every tick.
-pub const EVERY_MS: u64 = 1_000;
+pub(crate) const EVERY_MS: u64 = 1_000;
 /// The slowest clock, so a queue of any size is read again within a few seconds.
-pub const SLOWEST_MS: u64 = 5_000;
+pub(crate) const SLOWEST_MS: u64 = 5_000;
 
 /// The queue in the home at `home`, kept open between ticks. It is opened again when the folder
 /// it pinned was replaced, because a stale handle would read a queue nobody uses.
 #[derive(Default)]
-pub struct QueueReader {
+pub(crate) struct QueueReader {
     queue: Option<Queue>,
     /// Kept between looks, so a stalled mount holds one probe, not one per second.
     disk: DiskProbes,
@@ -29,7 +29,7 @@ pub struct QueueReader {
 
 /// What one look at the queue gives: the queue, the share, and the machine's busy threads.
 #[derive(Clone)]
-pub struct Look {
+pub(crate) struct Look {
     pub queue: Part<QueueView>,
     pub share: Part<Share>,
     pub busy_threads: Result<f64, String>,
@@ -38,14 +38,14 @@ pub struct Look {
 impl Look {
     /// How often the queue should be read next: [`EVERY_MS`] unless it was read and holds many
     /// entries.
-    pub fn every_ms(&self) -> u64 {
+    pub(crate) fn every_ms(&self) -> u64 {
         self.queue.read().map_or(EVERY_MS, |q| q.clock.every_ms)
     }
 }
 
 impl QueueReader {
     /// Reads the queue at `at_ms`. `usual` gives a target's median time, by project and target.
-    pub fn look(
+    pub(crate) fn look(
         &mut self,
         queue_dir: &Path,
         limits: &Limits,
@@ -243,7 +243,7 @@ fn priority(p: Priority) -> &'static str {
 /// could not be measured is unknown, so only the measured part is given as a floor. An unreadable
 /// lease belongs to no known project, so while one exists every project's use is unknown. A claim,
 /// such as on a run's outputs, is part of its run, which counts its use, so it is not a run.
-pub fn share(rows: &[Running], unreadable_leases: u32, clock: Clock) -> Share {
+pub(crate) fn share(rows: &[Running], unreadable_leases: u32, clock: Clock) -> Share {
     let all: Vec<&Running> = rows.iter().filter(|r| !r.claim).collect();
     let mut projects: BTreeMap<&str, Vec<&Running>> = BTreeMap::new();
     for r in &all {

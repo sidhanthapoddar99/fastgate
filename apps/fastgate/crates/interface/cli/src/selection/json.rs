@@ -8,7 +8,7 @@ use fastgate_workspace::select::{
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
 
-pub fn outcome(o: Outcome) -> &'static str {
+pub(crate) fn outcome(o: Outcome) -> &'static str {
     match o {
         Outcome::FullRun => "full-run",
         Outcome::Selected => "selected",
@@ -19,7 +19,7 @@ pub fn outcome(o: Outcome) -> &'static str {
     }
 }
 
-pub fn tier(t: Tier) -> &'static str {
+pub(crate) fn tier(t: Tier) -> &'static str {
     match t {
         Tier::Fast => "fast",
         Tier::Heavy => "heavy",
@@ -47,7 +47,7 @@ fn pattern(p: &Pattern) -> Value {
     json!({ "glob": p.glob, "file": p.source.file, "line": p.source.line })
 }
 
-pub fn rule(r: &RuleRef) -> Value {
+pub(crate) fn rule(r: &RuleRef) -> Value {
     json!({ "index": r.index, "glob": r.pattern.glob, "file": r.pattern.source.file, "line": r.pattern.source.line })
 }
 
@@ -122,7 +122,7 @@ fn path(t: &PathTrace) -> Value {
 }
 
 /// The plan's own fields of the document.
-pub fn plan(compiled: &Compiled, times: &Times, plan: &Plan) -> Vec<(&'static str, Value)> {
+pub(crate) fn plan(compiled: &Compiled, times: &Times, plan: &Plan) -> Vec<(&'static str, Value)> {
     let covered: Vec<Value> = plan
         .covered
         .iter()

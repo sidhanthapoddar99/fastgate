@@ -4,18 +4,18 @@
 
 pub(crate) mod retained;
 
-pub mod cache;
-pub mod cap;
-pub mod explain;
-pub mod failure_output;
-pub mod failures;
-pub mod model;
-pub mod order;
-pub mod output;
-pub mod progress;
-pub mod record;
+pub(crate) mod cache;
+pub(crate) mod cap;
+pub(crate) mod explain;
+pub(crate) mod failure_output;
+pub(crate) mod failures;
+pub(crate) mod model;
+pub(crate) mod order;
+pub(crate) mod output;
+pub(crate) mod progress;
+pub(crate) mod record;
 mod stopped;
-pub mod verdict;
+pub(crate) mod verdict;
 
 use crate::frame::spec::Failure;
 use crate::selection::Times;
@@ -31,7 +31,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 /// The targets a run takes, and those it leaves out with the reason.
-pub struct Picked {
+pub(crate) struct Picked {
     pub targets: Vec<String>,
     pub header: String,
     pub left_out: Vec<(String, String)>,
@@ -57,7 +57,7 @@ pub(crate) fn automatic_tests(loaded: &Loaded) -> impl Iterator<Item = &String> 
 }
 
 /// The targets named on the command line, each checked against the config.
-pub fn named(loaded: &Loaded, names: &[String]) -> Result<Picked, Failure> {
+pub(crate) fn named(loaded: &Loaded, names: &[String]) -> Result<Picked, Failure> {
     let known: Vec<String> = loaded.config.runs.keys().cloned().collect();
     let mut faults = Vec::new();
     for n in names.iter().filter(|n| !known.contains(n)) {
@@ -91,7 +91,12 @@ pub fn named(loaded: &Loaded, names: &[String]) -> Result<Picked, Failure> {
 }
 
 /// The targets a plan runs, and every other target with why selection left it out.
-pub fn from_plan(loaded: &Loaded, plan: &Plan, header: String, base: Option<String>) -> Picked {
+pub(crate) fn from_plan(
+    loaded: &Loaded,
+    plan: &Plan,
+    header: String,
+    base: Option<String>,
+) -> Picked {
     let targets: Vec<String> = plan.run_names().map(str::to_owned).collect();
     let mut left_out = Vec::new();
     for (name, t) in &loaded.config.model.targets {
@@ -146,7 +151,7 @@ pub(crate) fn canonical_worktree(root: &Path) -> fastgate_diag::Result<PathBuf> 
 
 /// The project's ID: `project.id`, or else the repository's shared git folder, so every worktree
 /// of a repository shares one history.
-pub fn project_id(loaded: &Loaded) -> Result<ProjectId, Failure> {
+pub(crate) fn project_id(loaded: &Loaded) -> Result<ProjectId, Failure> {
     project_id_with(loaded, || {
         let repo = fastgate_workspace::git::Repo::open(&loaded.root)?;
         Ok(repo.common_dir()?)
@@ -165,7 +170,7 @@ pub(crate) fn project_id_with(
 
 /// The project's ID and its history open for reading, without creating a home: `None` when there
 /// is no history yet.
-pub fn history(loaded: &Loaded) -> Result<(ProjectId, Option<Reader>), Failure> {
+pub(crate) fn history(loaded: &Loaded) -> Result<(ProjectId, Option<Reader>), Failure> {
     let located = fastgate_store::locate()?;
     let reader = fastgate_analytics::timings::open_reader_at(&located.path)?;
     Ok((project_id(loaded)?, reader))
@@ -173,7 +178,7 @@ pub fn history(loaded: &Loaded) -> Result<(ProjectId, Option<Reader>), Failure> 
 
 /// Each named target's run times. History is a help, never a need: when it cannot be read, the
 /// times are missing and the reason is a warning.
-pub fn last_times<'a>(
+pub(crate) fn last_times<'a>(
     loaded: &Loaded,
     names: impl Iterator<Item = &'a str>,
 ) -> (Times, Vec<Diagnostic>) {
@@ -208,7 +213,11 @@ pub fn last_times<'a>(
 
 /// What the store expects of each target: its median time and its newest full run's case count.
 /// History is a help, never a need: what cannot be read is unknown.
-pub fn expected(home: &Home, project: &ProjectId, targets: &[String]) -> Vec<model::Planned> {
+pub(crate) fn expected(
+    home: &Home,
+    project: &ProjectId,
+    targets: &[String],
+) -> Vec<model::Planned> {
     let reader = fastgate_analytics::timings::open_reader(home)
         .ok()
         .flatten();
@@ -232,7 +241,7 @@ pub fn expected(home: &Home, project: &ProjectId, targets: &[String]) -> Vec<mod
         .collect()
 }
 
-pub fn managed_logs(
+pub(crate) fn managed_logs(
     loaded: &Loaded,
     home: &Home,
     named: Option<&Path>,
@@ -252,7 +261,7 @@ pub fn managed_logs(
 }
 
 /// A named log, a per-run folder in `[log].dir`, or the project's default log folder.
-pub fn log_place(
+pub(crate) fn log_place(
     loaded: &Loaded,
     home: &Home,
     project: &ProjectId,
@@ -308,7 +317,7 @@ pub(crate) fn from_changed(loaded: &Loaded, made: crate::commands::plan::Made) -
     picked
 }
 
-pub fn pick(loaded: &Loaded, m: &ArgMatches) -> Result<Picked, Failure> {
+pub(crate) fn pick(loaded: &Loaded, m: &ArgMatches) -> Result<Picked, Failure> {
     let names: Vec<String> = m
         .get_many::<String>("targets")
         .map(|v| v.cloned().collect())
@@ -319,7 +328,7 @@ pub fn pick(loaded: &Loaded, m: &ArgMatches) -> Result<Picked, Failure> {
     choose(loaded, m.get_one::<String>("changed").map(String::as_str))
 }
 
-pub fn choose(loaded: &Loaded, changed: Option<&str>) -> Result<Picked, Failure> {
+pub(crate) fn choose(loaded: &Loaded, changed: Option<&str>) -> Result<Picked, Failure> {
     let compiled = &loaded.compiled;
     if let Some(reference) = changed {
         let made = crate::commands::plan::changed(
@@ -340,13 +349,13 @@ pub fn choose(loaded: &Loaded, changed: Option<&str>) -> Result<Picked, Failure>
 }
 
 #[derive(Debug, PartialEq, Eq)]
-pub enum EmptyPlan {
+pub(crate) enum EmptyPlan {
     IgnoredChanges,
     NothingChanged,
     NoTargets,
 }
 
-pub fn nothing_to_run(picked: &Picked) -> Option<EmptyPlan> {
+pub(crate) fn nothing_to_run(picked: &Picked) -> Option<EmptyPlan> {
     if !picked.targets.is_empty() {
         return None;
     }
@@ -357,7 +366,7 @@ pub fn nothing_to_run(picked: &Picked) -> Option<EmptyPlan> {
     })
 }
 
-pub fn early(picked: &Picked, empty: EmptyPlan, diags: &mut Vec<Diagnostic>) -> Report {
+pub(crate) fn early(picked: &Picked, empty: EmptyPlan, diags: &mut Vec<Diagnostic>) -> Report {
     use fastgate_run::session::NoWork;
     let (no_work, why) = match empty {
         EmptyPlan::IgnoredChanges => (Some(NoWork::EveryChangeIgnored), None),

@@ -1,8 +1,8 @@
 use super::{Kind, pick::Pick};
 use crate::frame::spec::Failure;
+use fastgate_diag::findings::{Status, UnitResult};
 use fastgate_diag::{Diagnostic, codes::lint};
 use fastgate_lint::tools::js;
-use fastgate_lint::{Status, UnitResult};
 use fastgate_workspace::check::Tool;
 use fastgate_workspace::config::Loaded;
 use fastgate_workspace::select::Rung;

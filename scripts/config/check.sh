@@ -4,6 +4,7 @@
 set -euo pipefail
 source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)/../common/_lib.sh"; cd "$CTL_ROOT"
 source "$CTL_ROOT/scripts/config/_source-checks.sh"
+source "$CTL_ROOT/scripts/config/_crate-checks.sh"
 source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)/../worktree/_git.sh"
 
 usage() { print_help "check" "Conformance floor — layout, env contract, and source checks." \
@@ -44,6 +45,9 @@ Rules
   size      a warning, never a failure: each source file in ctl, apps/ or scripts/ over 500 lines
             (generated files and SQL left out), unless AGENTS.md records 'size-cap <path>'
   rust      an informational line count for Rust source in apps/, tools/ and vendor/
+  crates    every dependency edge between workspace packages (normal, dev and build, every platform)
+            is listed in apps/fastgate/crates/dependencies.toml, and every package has a line there ·
+            no 'pub use' in a crate's src/ names another workspace crate
   pointers  no code, script or compose file names a skill page (references/NN_*.md) or a tracker issue
             (data/tasks/<date>-…), unless AGENTS.md records 'doc-pointer <path>' as an exception
   migrations every file in apps/database/postgres/migrations is named <version>_<description>.sql,
@@ -256,6 +260,19 @@ step "doc pointers"
 # as 'doc-pointer <path>' under the exceptions.
 if (( source_inventory_ok )); then check_doc_pointers "$manifest_list"
 else could_not_run "could not enumerate files for the doc pointer check"; fi
+
+# The crate layering: cargo metadata names every edge between workspace packages, of every kind and
+# on every platform, and apps/fastgate/crates/dependencies.toml lists the edges each one may have.
+step "crate dependencies"
+if crate_metadata_json=$(crate_metadata); then
+  check_crate_edges "$crate_metadata_json"
+  pass "every edge between workspace packages is in apps/fastgate/crates/dependencies.toml"
+  step "crate re-exports"
+  check_crate_reexports "$crate_metadata_json"
+  pass "no crate re-exports another workspace crate's items"
+else
+  could_not_run "could not read the workspace with cargo metadata — the crate dependency and re-export checks did not run"
+fi
 
 # Count Rust production and test lines together.
 step "Rust line count"

@@ -2,7 +2,7 @@
 
 #[path = "producer.rs"]
 mod producer;
-pub use fastgate_exec::scratch::Scratch;
+use fastgate_exec::scratch::Scratch;
 pub use producer::Producer;
 
 use fastgate_base::fs::file::{FileId, id_from_file, is_link};

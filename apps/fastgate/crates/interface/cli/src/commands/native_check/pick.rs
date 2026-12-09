@@ -483,7 +483,7 @@ fn native_configs(
     changes: &[String],
 ) -> Result<BTreeSet<String>, String> {
     let mut unit = unit.clone();
-    unit.root = fastgate_lint::inputs::normalize(&unit.root)?;
+    unit.root = fastgate_workspace::check::paths::normalize(&unit.root)?;
     let covered: Vec<_> = files
         .iter()
         .chain(changes)

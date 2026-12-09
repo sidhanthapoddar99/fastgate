@@ -3,12 +3,14 @@
 pub(crate) mod operands;
 
 use super::{Ctx, Scope, Watch, by_file, invoke};
-use crate::finding::{Level, Place};
 use crate::inputs::{self, Paths};
 use crate::parse::{Report, Warnings};
-use crate::result::{Evidence, Invocation, InvocationExit, UnitResult, findings_fit};
 use crate::tool::Argv;
 use fastgate_diag::codes::lint as code;
+use fastgate_diag::findings::finding::{Level, Place};
+use fastgate_diag::findings::result::{
+    Evidence, Invocation, InvocationExit, UnitResult, findings_fit,
+};
 use fastgate_workspace::check::Unit;
 use fastgate_workspace::check::{Discovery, Mode};
 
@@ -95,7 +97,7 @@ fn words(unit: &Unit, files: &[String]) -> Vec<String> {
     files
         .iter()
         .filter_map(|file| unit.from_root(file))
-        .map(inputs::word)
+        .map(fastgate_workspace::check::paths::word)
         .collect()
 }
 

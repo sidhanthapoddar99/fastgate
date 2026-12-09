@@ -5,10 +5,10 @@ use crate::command::per_file::{Completed, Launch};
 use crate::contract::{CasePriority, Listing};
 use crate::driver::{CaseEvent, Event};
 use crate::folder::Folder;
-#[cfg(target_os = "linux")]
-use crate::process::scope::Slice;
 use crate::process::{FileLog, redact::Redactor};
 use fastgate_diag::{Diagnostic, codes::run as code};
+#[cfg(target_os = "linux")]
+use fastgate_exec::process::scope::Slice;
 use fastgate_workspace::config::PerFile;
 use std::cmp::Reverse;
 use std::collections::BTreeMap;
@@ -245,7 +245,7 @@ impl<'a, 'r> Group<'a, 'r> {
 }
 
 fn panicked() -> Completed {
-    crate::process::owned::block_launches();
+    fastgate_exec::process::owned::block_launches();
     Completed::stopped(Diagnostic::error(
         &code::INTERRUPTED,
         "a file launcher stopped unexpectedly",

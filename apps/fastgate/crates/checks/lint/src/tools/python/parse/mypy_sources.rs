@@ -8,7 +8,7 @@ pub(super) struct Inventory {
 }
 
 mod phase;
-use crate::finding::{Place, lexical};
+use fastgate_diag::findings::finding::{Place, lexical};
 use phase::{Phase, Record};
 use std::collections::{BTreeMap, btree_map::Entry};
 use std::path::{Component, Path, PathBuf};

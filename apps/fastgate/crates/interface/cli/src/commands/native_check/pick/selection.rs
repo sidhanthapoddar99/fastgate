@@ -170,7 +170,7 @@ fn planned(
                     || r.path.as_ref().is_some_and(|path| global.contains(path))
             }
             Why::Reads { .. } => r.path.as_deref().is_some_and(|path| {
-                !fastgate_lint::inputs::within_operands(check, path).unwrap_or(false)
+                !fastgate_workspace::check::paths::within_operands(check, path).unwrap_or(false)
             }),
             Why::Owner { .. }
             | Why::Selects { .. }

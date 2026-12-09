@@ -9,7 +9,7 @@ use serde_json::{Map, Value};
 // The failing variants are used by commands that run checks, such as `check`.
 #[allow(dead_code)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum Exit {
+pub(crate) enum Exit {
     #[default]
     Passed,
     /// A check ran and failed.
@@ -27,7 +27,7 @@ pub enum Exit {
 }
 
 impl Exit {
-    pub const fn code(self) -> u8 {
+    pub(crate) const fn code(self) -> u8 {
         match self {
             Self::Passed => 0,
             Self::Failed => ExitClass::Failed.code(),
@@ -43,7 +43,7 @@ impl Exit {
 /// What a command produced. The frame prints `text` for a person, or `fields` inside the JSON
 /// document, and the diagnostics on stderr or inside the document.
 #[derive(Debug, Default)]
-pub struct Outcome {
+pub(crate) struct Outcome {
     exit: Exit,
     output: Output,
     fields: Map<String, Value>,
@@ -68,7 +68,7 @@ impl Default for Output {
 }
 
 /// Keys the frame writes in every document, so a command field may not take them.
-pub const ENVELOPE_KEYS: [&str; 6] = [
+pub(super) const ENVELOPE_KEYS: [&str; 6] = [
     "schema_version",
     "command",
     "ok",
@@ -78,18 +78,18 @@ pub const ENVELOPE_KEYS: [&str; 6] = [
 ];
 
 impl Outcome {
-    pub fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self::default()
     }
 
     /// The text a person reads on stdout.
-    pub fn text(mut self, text: impl Into<String>) -> Self {
+    pub(crate) fn text(mut self, text: impl Into<String>) -> Self {
         self.output = Output::Text(text.into());
         self
     }
 
     /// A worker's final frame, kept private until its lease confirmed how it ended.
-    pub fn supervised(printed: super::emit::Printed) -> Self {
+    pub(crate) fn supervised(printed: super::emit::Printed) -> Self {
         Self {
             output: Output::Supervised(printed),
             ..Self::default()
@@ -115,19 +115,19 @@ impl Outcome {
         }
     }
 
-    pub fn job_evidence(mut self, evidence: super::worker::JobEvidence) -> Self {
+    pub(crate) fn job_evidence(mut self, evidence: super::worker::JobEvidence) -> Self {
         self.evidence = Some(evidence);
         self
     }
 
-    pub fn job_timings(mut self, timings: crate::runview::record::Pending) -> Self {
+    pub(crate) fn job_timings(mut self, timings: crate::runview::record::Pending) -> Self {
         self.timings = Some(timings);
         self
     }
 
     /// One field of the JSON document. A value that cannot be serialized, or a key the envelope
     /// owns, becomes an internal error instead of a document that lies.
-    pub fn field(mut self, key: &str, value: impl Serialize) -> Self {
+    pub(crate) fn field(mut self, key: &str, value: impl Serialize) -> Self {
         if ENVELOPE_KEYS.contains(&key) {
             return self.diagnostic(Diagnostic::error(
                 &code::INTERNAL,
@@ -149,34 +149,34 @@ impl Outcome {
         }
     }
 
-    pub fn diagnostic(mut self, d: Diagnostic) -> Self {
+    pub(crate) fn diagnostic(mut self, d: Diagnostic) -> Self {
         self.diagnostics.push(d);
         self
     }
 
-    pub fn diagnostics(mut self, ds: impl IntoIterator<Item = Diagnostic>) -> Self {
+    pub(crate) fn diagnostics(mut self, ds: impl IntoIterator<Item = Diagnostic>) -> Self {
         self.diagnostics.extend(ds);
         self
     }
 
     /// A command that usually follows this one.
-    pub fn next(mut self, command: impl Into<String>) -> Self {
+    pub(crate) fn next(mut self, command: impl Into<String>) -> Self {
         self.next.push(command.into());
         self
     }
 
     /// An exit the diagnostics alone do not give, such as [`Exit::Failed`] when a check ran and
     /// failed.
-    pub fn exit(mut self, exit: Exit) -> Self {
+    pub(crate) fn exit(mut self, exit: Exit) -> Self {
         self.exit = exit;
         self
     }
 
-    pub fn is_child(&self) -> bool {
+    pub(crate) fn is_child(&self) -> bool {
         matches!(self.exit, Exit::Child(_) | Exit::Signal(_))
     }
 
-    pub fn signal(&self, json: bool) -> Option<i32> {
+    pub(crate) fn signal(&self, json: bool) -> Option<i32> {
         match self.exit {
             Exit::Signal(signal) if !json && !has_error(&self.all_diagnostics(false)) => {
                 Some(signal)
@@ -186,7 +186,7 @@ impl Outcome {
     }
 
     /// The diagnostics a reader sees: the command's own, and under JSON the fields JSON cannot hold.
-    pub fn all_diagnostics(&self, json: bool) -> Vec<Diagnostic> {
+    pub(crate) fn all_diagnostics(&self, json: bool) -> Vec<Diagnostic> {
         let mut all = self.diagnostics.clone();
         if json {
             all.extend(self.field_errors.iter().cloned());
@@ -198,7 +198,7 @@ impl Outcome {
     }
 
     /// A foreground interrupt retains its shell status. Otherwise the worse exit wins.
-    pub fn exit_code(&self, json: bool) -> u8 {
+    pub(crate) fn exit_code(&self, json: bool) -> u8 {
         if self.exit == Exit::Interrupted {
             return self.exit.code();
         }
@@ -217,7 +217,7 @@ impl Outcome {
         )
     }
 
-    pub fn parts(&self) -> (&str, &Map<String, Value>, &[String]) {
+    pub(crate) fn parts(&self) -> (&str, &Map<String, Value>, &[String]) {
         let text = match &self.output {
             Output::Text(text) => text,
             Output::Supervised(_) => "",
@@ -228,7 +228,7 @@ impl Outcome {
 
 /// The diagnostics that stopped a command. `?` turns a [`Diagnostic`] into one.
 #[derive(Debug)]
-pub struct Failure(pub Vec<Diagnostic>);
+pub(crate) struct Failure(pub Vec<Diagnostic>);
 
 impl From<Diagnostic> for Failure {
     fn from(d: Diagnostic) -> Self {
@@ -251,7 +251,7 @@ impl From<Vec<Diagnostic>> for Failure {
 impl Failure {
     /// The diagnostics to print. A failure that holds no error is a bug in the command, and a
     /// command that stopped without saying why proved nothing, so the frame adds `FG1999`.
-    pub fn diagnostics(&self) -> Vec<Diagnostic> {
+    pub(crate) fn diagnostics(&self) -> Vec<Diagnostic> {
         let mut all = self.0.clone();
         if !has_error(&all) {
             all.push(unexplained());
@@ -260,7 +260,7 @@ impl Failure {
     }
 
     /// The exit code of [`Failure::diagnostics`]: never 0, and never above 3.
-    pub fn exit_code(&self) -> u8 {
+    pub(crate) fn exit_code(&self) -> u8 {
         clamp(fastgate_diag::exit_code(&self.diagnostics()))
     }
 }

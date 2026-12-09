@@ -1,7 +1,7 @@
 //! A TypeScript diagnostic on the project config is evidence of a failed check.
 
 use crate::common::{Project, codes};
-use fastgate_lint::Status;
+use fastgate_diag::findings::Status;
 use fastgate_workspace::check::{Tool, Unit};
 
 const SCRIPT: &str = r#"

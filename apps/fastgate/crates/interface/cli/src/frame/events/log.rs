@@ -16,7 +16,7 @@ use std::time::Duration;
 
 /// Where one run's log and report go.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Place {
+pub(crate) struct Place {
     log: PathBuf,
     report: PathBuf,
     /// A folder to make new for this run, when the place is the configured one.
@@ -34,7 +34,7 @@ struct History {
 
 impl Place {
     /// `run.log` and `report.json` in a new folder named by the run's ID inside `dir`.
-    pub fn in_folder(dir: &Path, run_id: &str) -> Self {
+    pub(crate) fn in_folder(dir: &Path, run_id: &str) -> Self {
         let folder = dir.join(run_id);
         Self {
             log: folder.join(LOG),
@@ -47,7 +47,7 @@ impl Place {
 
     /// The file `--log` names, with the report beside it: `.report.json` in place of its
     /// extension.
-    pub fn named(log: &Path) -> Self {
+    pub(crate) fn named(log: &Path) -> Self {
         Self {
             log: log.to_owned(),
             report: log.with_extension("report.json"),
@@ -57,7 +57,7 @@ impl Place {
         }
     }
 
-    pub fn history(mut self, worktree: &Path, id: &str, index: Option<PathBuf>) -> Self {
+    pub(crate) fn history(mut self, worktree: &Path, id: &str, index: Option<PathBuf>) -> Self {
         self.history = Some(History {
             worktree: worktree.to_owned(),
             id: id.to_owned(),
@@ -66,7 +66,7 @@ impl Place {
         self
     }
 
-    pub fn managed(mut self, root: PathBuf) -> Self {
+    pub(crate) fn managed(mut self, root: PathBuf) -> Self {
         self.root = Some(root);
         self
     }
@@ -74,7 +74,7 @@ impl Place {
 
 /// The open log.
 #[derive(Debug)]
-pub struct LogFile {
+pub(super) struct LogFile {
     file: TextLog,
     place: Place,
     _activity: Option<Activity>,
@@ -82,7 +82,7 @@ pub struct LogFile {
 
 impl LogFile {
     /// Create a progress log, replacing an old named log with a fresh inode when requested.
-    pub fn open(place: Place) -> Result<Self, String> {
+    pub(super) fn open(place: Place) -> Result<Self, String> {
         let fault = |path: &Path, e: std::io::Error| format!("{}: {e}", path.display());
         let activity = place
             .root
@@ -124,7 +124,7 @@ impl LogFile {
         })
     }
 
-    pub fn line(&mut self, text: &str) -> std::io::Result<()> {
+    pub(super) fn line(&mut self, text: &str) -> std::io::Result<()> {
         self.file.write_all(text.as_bytes())
     }
 
@@ -173,13 +173,13 @@ impl LogFile {
 }
 
 /// One log line, stamped with the time since the run started: `+12.3s text`.
-pub fn stamped(since: Duration, text: &str) -> String {
+pub(super) fn stamped(since: Duration, text: &str) -> String {
     let text = crate::runview::verdict::single_line(text);
     format!("+{:.1}s {text}\n", since.as_secs_f64())
 }
 
 /// The whole result as text: the verdict, each target, every failure with no cap, and `next`.
-pub fn report_text(doc: &Value) -> String {
+pub(crate) fn report_text(doc: &Value) -> String {
     let mut out = String::from("--- report ---\n");
     let v = &doc["verdict"];
     out.push_str(&format!(

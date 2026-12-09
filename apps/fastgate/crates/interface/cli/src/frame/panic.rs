@@ -19,18 +19,18 @@ static GUARDED: AtomicBool = AtomicBool::new(false);
 static JSON: AtomicBool = AtomicBool::new(false);
 
 /// Sets the output mode a panic is reported in.
-pub fn set_json(json: bool) {
+pub(super) fn set_json(json: bool) {
     JSON.store(json, Ordering::SeqCst);
 }
 
-pub fn json() -> bool {
+pub(super) fn json() -> bool {
     JSON.load(Ordering::SeqCst)
 }
 
 /// Replaces the default hook, whose text an agent cannot act on and which would break a JSON
 /// document. With `RUST_BACKTRACE` set to anything but `0`, and only in text mode, Rust's own hook
 /// runs too, for whoever debugs fastgate itself.
-pub fn install() {
+pub(super) fn install() {
     let default = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
         let what = describe(info);
@@ -49,13 +49,13 @@ pub fn install() {
 }
 
 /// Whether Rust's own hook also runs: never under `--json`, and only when backtraces are on.
-pub fn chain_default(json: bool, backtrace: Option<&OsStr>) -> bool {
+pub(super) fn chain_default(json: bool, backtrace: Option<&OsStr>) -> bool {
     !json && backtrace.is_some_and(|v| !v.is_empty() && v != "0")
 }
 
 /// Runs `f` under the guard. Returns its value, or `None` when it panicked, and one diagnostic per
 /// panic seen on any thread while it ran.
-pub fn guard<T>(f: impl FnOnce() -> T + UnwindSafe) -> (Option<T>, Vec<Diagnostic>) {
+pub(super) fn guard<T>(f: impl FnOnce() -> T + UnwindSafe) -> (Option<T>, Vec<Diagnostic>) {
     GUARDED.store(true, Ordering::SeqCst);
     let value = std::panic::catch_unwind(f).ok();
     let seen: Vec<String> = PANICS
@@ -90,7 +90,7 @@ fn describe(info: &PanicHookInfo<'_>) -> String {
 }
 
 /// The diagnostic for one panic, described by `what`.
-pub fn diagnostic(what: &str) -> Diagnostic {
+pub(super) fn diagnostic(what: &str) -> Diagnostic {
     let version = crate::version::shown();
     let repo = env!("CARGO_PKG_REPOSITORY");
     let report = if repo.is_empty() {

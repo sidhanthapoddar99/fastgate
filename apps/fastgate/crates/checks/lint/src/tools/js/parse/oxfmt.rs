@@ -24,9 +24,10 @@
 //! Every line of both outputs must be one of these kinds, and every error block must name its
 //! place, or the report is unreadable.
 
-use crate::finding::{Finding, Fix, Level, Place};
-use crate::parse::{Output, Report};
+use crate::parse::Report;
 use crate::tool::Exit;
+use fastgate_diag::findings::finding::{Finding, Fix, Level, Place};
+use fastgate_exec::process::capture::Output;
 use fastgate_workspace::check::Mode;
 
 const HEADER: &str = "Checking formatting...";

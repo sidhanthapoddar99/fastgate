@@ -11,13 +11,13 @@ use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Mode {
+pub(crate) enum Mode {
     Shared,
     Exclusive,
 }
 
 /// A held lock. Dropping it releases the lock.
-pub type Held = FileLock;
+pub(crate) type Held = FileLock;
 
 fn open(path: &Path) -> io::Result<File> {
     OpenOptions::new()
@@ -49,7 +49,7 @@ pub(crate) fn admission_dir() -> io::Result<PathBuf> {
 }
 
 /// Wait for the lock at `path`, creating the file when absent.
-pub fn acquire(path: &Path, mode: Mode) -> io::Result<Held> {
+pub(crate) fn acquire(path: &Path, mode: Mode) -> io::Result<Held> {
     let file = open(path)?;
     match mode {
         Mode::Shared => file.lock_shared()?,
@@ -59,7 +59,7 @@ pub fn acquire(path: &Path, mode: Mode) -> io::Result<Held> {
 }
 
 /// Take the lock at `path` only if no one holds it in a conflicting mode.
-pub fn try_acquire(path: &Path, mode: Mode) -> io::Result<Option<Held>> {
+pub(crate) fn try_acquire(path: &Path, mode: Mode) -> io::Result<Option<Held>> {
     let file = open(path)?;
     let got = match mode {
         Mode::Shared => file.try_lock_shared(),

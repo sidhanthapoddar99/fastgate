@@ -3,12 +3,12 @@
 //! each language crate once at start, so this crate names no language beside the tools it runs
 //! itself, and a tool no registered language owns is one this build cannot run.
 
-use crate::finding::Place;
 use crate::inputs::Paths;
 use crate::parse::Report;
-use crate::result::{Evidence, UnitResult};
 use crate::run::{Ctx, Scope, Watch, invoke};
 use crate::tool::{Argv, Exit};
+use fastgate_diag::findings::finding::Place;
+use fastgate_diag::findings::result::{Evidence, UnitResult};
 use fastgate_exec::process::capture::Output;
 use fastgate_workspace::check::{Mode, Tool, Unit};
 use std::collections::BTreeSet;
@@ -38,14 +38,15 @@ pub trait Language: Sync {
     /// The pinned toolchain the unit's tool runs from, or why it cannot be used.
     fn toolchain(&self, unit: &Unit, root: &Path) -> invoke::Result<Box<dyn Toolchain>>;
 
-    /// The tool's report, read whole.
+    /// The tool's report, read whole, or why it could not be read. The outer fault is the
+    /// reader's whole sentence; the inner one is told with the tool's exit code.
     fn report(
         &self,
         tool: Tool,
         mode: Mode,
         out: &Output,
         place: Place<'_>,
-    ) -> Result<Report, String>;
+    ) -> Result<Result<Report, String>, String>;
 
     /// The config files the unit reads for `files`, as project-root paths.
     fn configs(

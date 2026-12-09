@@ -300,7 +300,9 @@ impl JsProject {
     fn includes(&self, path: &Path, source: &Path) -> Result<bool, String> {
         if self.files.as_ref().is_some_and(|files| {
             files.values.iter().any(|file| {
-                crate::finding::lexical(&files.folder.join(file.replace('\\', "/"))) == source
+                fastgate_diag::findings::finding::lexical(
+                    &files.folder.join(file.replace('\\', "/")),
+                ) == source
             })
         }) {
             return Ok(true);
@@ -331,7 +333,9 @@ struct JsPatterns {
 impl JsPatterns {
     fn matches(&self, source: &Path) -> Result<bool, String> {
         for value in &self.values {
-            let path = crate::finding::lexical(&self.folder.join(value.replace('\\', "/")));
+            let path = fastgate_diag::findings::finding::lexical(
+                &self.folder.join(value.replace('\\', "/")),
+            );
             let pattern = path.to_str().ok_or("non-UTF-8 TypeScript project path")?;
             let has_wildcards = pattern.contains(['*', '?']);
             if has_wildcards {

@@ -7,7 +7,7 @@ Holds everything fastgate knows about Rust and Cargo, behind the hooks the run a
 | Module | What it gives |
 |---|---|
 | `language` | `Rust`: the run's `Language` (the Rust runner, the per-case memory, the compiler job limit, the doc-test case IDs and the Cargo variables a run inherits or hides from its cases) and `Builds` (where a run's Cargo outputs go), and lint's `Language` for Clippy and rustfmt. The CLI registers it with both |
-| `metadata` | the one `cargo metadata` reader: `Query`, the words that ask for it, and `Metadata`, the model of what it prints |
+| `metadata` | the one `cargo metadata` reader: `Query`, the words that ask for it, and one view per caller (`graph`, `lint`, `runner`) that requires only the fields that caller reads |
 | `cargo` | the crate graph a change reaches: `widen`, `scope_changed`, `rust_build`, `scoped_runs` and `Scopes`; `hints`, the advisory hints for packages with several integration-test binaries |
 | `runner` | `RustRunner`, which builds and lists libtest harnesses and runs one process per case; `is_doc` and `ids`, the case IDs it gives |
 | `builds` | `placement`, `cargo_command`, `native`, `disk_paths` and `output_env`: Cargo's own output layout or a RAM target directory, and the paths a run's outputs reach |

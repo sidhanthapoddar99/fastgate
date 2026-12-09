@@ -4,7 +4,7 @@ use std::path::{Component, Path, PathBuf};
 use toml::Value;
 
 #[derive(Debug, PartialEq, Eq)]
-pub enum Discovery {
+pub(super) enum Discovery {
     Unreadable(String),
     Invalid(String),
 }
@@ -13,7 +13,7 @@ pub enum Discovery {
 /// manifest's own folder when it declares `[workspace]`, the folder its `package.workspace` names,
 /// else the nearest folder above with a `Cargo.toml` that declares `[workspace]` and does not
 /// exclude it, else the manifest's own folder.
-pub fn root_of(root: &Path, manifest: &str) -> Result<PathBuf, Discovery> {
+pub(super) fn root_of(root: &Path, manifest: &str) -> Result<PathBuf, Discovery> {
     let manifest = normal(&root.join(manifest));
     let own = manifest
         .parent()

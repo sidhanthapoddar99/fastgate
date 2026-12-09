@@ -18,7 +18,7 @@ enum To<'a> {
     Nobody,
 }
 
-pub struct Progress<'a> {
+pub(crate) struct Progress<'a> {
     to: To<'a>,
     failures: usize,
     run_id: &'a str,
@@ -26,7 +26,7 @@ pub struct Progress<'a> {
 }
 
 impl<'a> Progress<'a> {
-    pub fn new(ctx: &'a Ctx<'_>, run_id: &'a str, rerun: &'a str) -> Self {
+    pub(crate) fn new(ctx: &'a Ctx<'_>, run_id: &'a str, rerun: &'a str) -> Self {
         #[cfg(target_os = "linux")]
         let part = ctx
             .run_worker
@@ -53,7 +53,7 @@ impl<'a> Progress<'a> {
     }
 
     #[cfg(target_os = "linux")]
-    pub fn case_failed(&mut self) -> fastgate_diag::Result<()> {
+    pub(crate) fn case_failed(&mut self) -> fastgate_diag::Result<()> {
         let fault = |cause| {
             fastgate_diag::Diagnostic::error(&fastgate_diag::codes::run::CANNOT_START, cause)
         };
@@ -65,7 +65,7 @@ impl<'a> Progress<'a> {
         }
     }
 
-    pub fn event(&mut self, e: Event<'_>) {
+    pub(crate) fn event(&mut self, e: Event<'_>) {
         if matches!(self.to, To::Nobody) {
             return;
         }

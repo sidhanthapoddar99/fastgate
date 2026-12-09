@@ -221,7 +221,7 @@ pub fn check_usable(path: &Path, found: Schema, known: u32) -> fastgate_diag::Re
 /// Applies every pending step in one write transaction. The schema is read again after the write
 /// lock is taken, so two processes never apply a step twice, and a store a newer build set up that
 /// this one can still use is left as it is.
-pub fn migrate(
+pub(super) fn migrate(
     conn: &mut Connection,
     path: &Path,
     steps: &[Migration],
@@ -255,7 +255,7 @@ pub fn migrate(
 
 /// The last step's version, or an error if the steps are out of order or their minimum usable
 /// schema goes backwards or names a future step.
-pub fn check_steps(steps: &[Migration]) -> fastgate_diag::Result<u32> {
+pub(super) fn check_steps(steps: &[Migration]) -> fastgate_diag::Result<u32> {
     let mut oldest = 1;
     for (i, step) in steps.iter().enumerate() {
         let in_order = usize::try_from(step.version).ok() == Some(i + 1);

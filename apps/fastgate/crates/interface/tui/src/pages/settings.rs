@@ -12,16 +12,16 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Cell, Row};
 
 /// The rows are the themes; the capabilities above them are read, not chosen.
-pub fn rows(_: &App) -> usize {
+pub(super) fn rows(_: &App) -> usize {
     Scheme::ALL.len()
 }
 
 /// The theme on row `at`.
-pub fn theme_at(_: &App, at: usize) -> Option<Scheme> {
+pub(crate) fn theme_at(_: &App, at: usize) -> Option<Scheme> {
     Scheme::ALL.get(at).copied()
 }
 
-pub fn draw(f: &mut Frame, area: Rect, app: &App) {
+pub(super) fn draw(f: &mut Frame, area: Rect, app: &App) {
     let Some(s) = &app.status else { return };
     let t = &app.theme;
     // The theme list keeps its full height, so Enter never saves a theme nobody can see; the

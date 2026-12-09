@@ -1,7 +1,7 @@
 //! `fastgate help [<topic>|<command>]`: a concept, one command's full page, or, under `--json`, the
 //! whole catalog generated from the parser.
 
-pub mod topics;
+pub(crate) mod topics;
 
 use crate::frame::catalog;
 use crate::frame::spec::{Ctx, Doc, Example, Failure, Group, Outcome, Spec};
@@ -9,7 +9,7 @@ use crate::frame::{suggest, tree};
 use clap::{Arg, ArgAction, ArgMatches, Command};
 use fastgate_diag::{Diagnostic, codes::cli as code};
 
-pub const SPEC: Spec = Spec {
+pub(crate) const SPEC: Spec = Spec {
     name: "help",
     group: Group::Start,
     command,
@@ -68,7 +68,7 @@ fn run(ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
 
 /// `fastgate help <words>`: none, a topic or a command path. No topic shares a command's name, so
 /// the order of the two lookups never matters.
-pub fn for_path(root: &Command, words: &[String]) -> Result<Outcome, Failure> {
+pub(crate) fn for_path(root: &Command, words: &[String]) -> Result<Outcome, Failure> {
     let joined = words.join(" ");
     if let Some(topic) = topics::find(&joined) {
         return Ok(Outcome::new().text(topic.body()).field(
@@ -86,7 +86,7 @@ pub fn for_path(root: &Command, words: &[String]) -> Result<Outcome, Failure> {
 
 /// The help the parser asked for, `fastgate <path> --help --json`: the entry of the command where
 /// parsing stopped, or the whole catalog for `fastgate` itself. Never a topic.
-pub fn entry_for(root: &Command, path: &[String]) -> Result<Outcome, Failure> {
+pub(crate) fn entry_for(root: &Command, path: &[String]) -> Result<Outcome, Failure> {
     let words: Vec<&str> = path.iter().map(String::as_str).collect();
     let Some(cmd) = tree::find(root, &words).filter(|_| !path.is_empty()) else {
         return Ok(Outcome::new()

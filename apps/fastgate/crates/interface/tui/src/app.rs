@@ -19,7 +19,7 @@ pub trait Actions {
 }
 
 /// How much of a log the run view reads.
-pub const LOG_BYTES: usize = 64 * 1024;
+pub(crate) const LOG_BYTES: usize = 64 * 1024;
 
 pub enum Overlay {
     Help,

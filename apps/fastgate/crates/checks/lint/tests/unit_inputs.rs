@@ -2,7 +2,7 @@
 
 use crate::common;
 use crate::common::{Project, codes};
-use fastgate_lint::Status;
+use fastgate_diag::findings::Status;
 use fastgate_workspace::check::Tool;
 
 #[test]
@@ -229,7 +229,7 @@ fn unrelated_creation_does_not_look_like_a_new_mypy_config() {
 fn change_during_mypy_authorization(
     existing: bool,
     name: &str,
-) -> (Project, fastgate_lint::UnitResult) {
+) -> (Project, fastgate_diag::findings::UnitResult) {
     use fastgate_exec::process::owned::WorkPhase;
     use fastgate_lint::{Control, Ctx};
     use fastgate_workspace::check::Mode;

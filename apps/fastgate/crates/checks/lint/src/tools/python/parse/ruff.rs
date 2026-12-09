@@ -1,6 +1,6 @@
 //! `ruff check --output-format json`: one array of findings, each with its rule code, place and fix.
 
-use crate::finding::{Finding, Fix, Level, Place};
+use fastgate_diag::findings::finding::{Finding, Fix, Level, Place};
 use serde::Deserialize;
 
 #[derive(Deserialize)]

@@ -8,21 +8,21 @@ use serde_json::{Map, Value, json};
 use std::io::{self, Seek, Write};
 
 mod bounded;
-pub use bounded::Bounded;
+pub(crate) use bounded::Bounded;
 pub(crate) use bounded::read_at_most;
 
 /// The version of the document shape. From the first published release, fields are only ever
 /// added, and a removal or a renamed field raises it; before it, nothing has been published that a
 /// client could depend on, so the shape may still change under 1.
-pub const SCHEMA_VERSION: u32 = 1;
+pub(crate) const SCHEMA_VERSION: u32 = 1;
 
-pub const JOB_REPORT_LIMIT: usize = 4 << 20;
+pub(crate) const JOB_REPORT_LIMIT: usize = 4 << 20;
 // A fixed-size omission marker fits even when the report itself uses the full budget.
 const JOB_PACKET_LIMIT: usize = JOB_REPORT_LIMIT + 64;
 
 #[derive(Default, serde::Serialize, serde::Deserialize)]
 #[serde(tag = "state", content = "rows", rename_all = "snake_case")]
-pub enum JobTimings {
+pub(crate) enum JobTimings {
     #[default]
     None,
     Pending(Box<crate::runview::record::Pending>),
@@ -37,7 +37,7 @@ impl JobTimings {
 
 #[derive(serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct JobPacket {
+pub(crate) struct JobPacket {
     pub document: Value,
     pub text: String,
     pub diagnostics: String,
@@ -153,7 +153,7 @@ fn encode_job(packet: &mut JobPacket) -> io::Result<String> {
 }
 
 /// An oversized optional failure transcript must not replace a judged result with an I/O fault.
-pub fn bounded_run_json(doc: &mut Value, limit: usize) -> io::Result<String> {
+pub(crate) fn bounded_run_json(doc: &mut Value, limit: usize) -> io::Result<String> {
     match bounded_json(doc, limit) {
         Err(_) if crate::runview::failure_output::omit(doc) > 0 => bounded_json(doc, limit),
         result => result,
@@ -181,7 +181,7 @@ pub(crate) fn read_job_packet(mut file: std::fs::File) -> io::Result<(JobPacket,
 
 /// What the frame prints for one invocation.
 #[derive(Debug)]
-pub struct Printed {
+pub(crate) struct Printed {
     pub run_document: Option<Value>,
     pub stdout: String,
     pub stderr: String,
@@ -195,7 +195,7 @@ pub struct Printed {
 }
 
 /// The output of a finished command: `result`, for the command path `command`.
-pub fn result(json: bool, command: &str, result: Result<Outcome, Failure>) -> Printed {
+pub(crate) fn result(json: bool, command: &str, result: Result<Outcome, Failure>) -> Printed {
     match result {
         Ok(outcome) => outcome.into_output(
             |outcome| outcome_output(json, command, outcome),
@@ -206,7 +206,7 @@ pub fn result(json: bool, command: &str, result: Result<Outcome, Failure>) -> Pr
 }
 
 /// The output of a command that stopped with these diagnostics and this exit code.
-pub fn failed(json: bool, command: &str, diags: &[Diagnostic], exit: u8) -> Printed {
+pub(crate) fn failed(json: bool, command: &str, diags: &[Diagnostic], exit: u8) -> Printed {
     if json {
         Printed {
             signal: None,
@@ -232,7 +232,7 @@ fn outcome_output(json: bool, command: &str, outcome: &Outcome) -> Printed {
 }
 
 /// One document: the envelope, then the command's fields.
-pub fn document(
+pub(crate) fn document(
     command: &str,
     exit: u8,
     fields: &Map<String, Value>,
@@ -267,14 +267,14 @@ fn envelope(
 }
 
 /// Serializes a report directly into a writer with a fixed capacity.
-pub fn bounded_json(doc: &impl serde::Serialize, limit: usize) -> io::Result<String> {
+pub(crate) fn bounded_json(doc: &impl serde::Serialize, limit: usize) -> io::Result<String> {
     let mut writer = Bounded::new(limit);
     serde_json::to_writer_pretty(&mut writer, doc).map_err(io::Error::other)?;
     writer.write_all(b"\n")?;
     writer.finish()
 }
 
-pub fn bounded_result(
+pub(crate) fn bounded_result(
     json: bool,
     command: &str,
     outcome: Outcome,
@@ -335,7 +335,7 @@ fn render_outcome(
 }
 
 /// `fastgate --version`: `fastgate <version>`, or a document with the program and its version.
-pub fn version(json: bool) -> Printed {
+pub(crate) fn version(json: bool) -> Printed {
     let Some(version) = crate::version::read() else {
         return failed(
             json,
@@ -368,7 +368,7 @@ pub fn version(json: bool) -> Printed {
 /// reader chose to stop, so fastgate ends quietly with the exit code it already decided, never a
 /// panic. Any other write error exits 3 with a diagnostic on stderr. Nothing in the frame prints
 /// with `print!`, which panics on a closed pipe.
-pub fn write(printed: &Printed) -> u8 {
+pub(crate) fn write(printed: &Printed) -> u8 {
     match deliver(printed) {
         Ok(()) => printed.exit,
         Err(d) => {

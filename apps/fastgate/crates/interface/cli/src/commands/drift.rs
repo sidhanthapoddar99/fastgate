@@ -2,7 +2,7 @@ use crate::frame::spec::{Ctx, Doc, Example, Failure, Group, Outcome, Spec};
 use clap::{Arg, ArgMatches, Command};
 use fastgate_diag::{Diagnostic, codes::cli::CURRENT_DIR};
 
-pub const SPEC: Spec = Spec {
+pub(crate) const SPEC: Spec = Spec {
     name: "drift",
     group: Group::Lint,
     command,

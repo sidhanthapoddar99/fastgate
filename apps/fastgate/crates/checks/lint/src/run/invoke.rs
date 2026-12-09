@@ -1,13 +1,14 @@
 //! Invoke pinned tools and report structured failures without echoing their output.
 
 use super::Ctx;
-use crate::finding::Place;
 use crate::language::Toolchain;
-use crate::parse::{self, Output, Report, Warnings};
-use crate::process::{self, Failed};
-use crate::result::InvocationExit;
+use crate::parse::{self, Report, Warnings};
+use crate::process;
 use crate::tool::{Argv, Exit, meaning, version_in};
+use fastgate_diag::findings::finding::Place;
+use fastgate_diag::findings::result::InvocationExit;
 use fastgate_diag::{Diagnostic, codes::lint as code};
+use fastgate_exec::process::capture::{Failed, Output};
 use fastgate_workspace::check::Unit;
 use std::process::Command;
 

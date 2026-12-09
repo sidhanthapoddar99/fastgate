@@ -1,7 +1,7 @@
 //! TypeScript's file inventory: which paths are its sources, which are installed packages, and
 //! the absolute paths it lists, each verified.
 
-use crate::finding::{Place, lexical};
+use fastgate_diag::findings::finding::{Place, lexical};
 use std::collections::BTreeSet;
 use std::path::{Component, Path};
 

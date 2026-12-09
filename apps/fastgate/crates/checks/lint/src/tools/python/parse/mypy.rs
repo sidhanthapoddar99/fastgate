@@ -1,6 +1,6 @@
 //! `mypy -O json`: one JSON object per line. mypy counts columns from 0; the format counts from 1.
 
-use crate::finding::{Finding, Fix, Level, Place};
+use fastgate_diag::findings::finding::{Finding, Fix, Level, Place};
 use serde::Deserialize;
 
 #[derive(Deserialize)]

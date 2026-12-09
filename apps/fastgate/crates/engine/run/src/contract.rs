@@ -68,7 +68,7 @@ pub struct RunCtx<'a> {
     pub run: &'a Run,
     /// This target's folder for this run, made by this run alone: its report and any tool config.
     pub folder: &'a crate::folder::Folder,
-    pub scratch: &'a crate::folder::Scratch,
+    pub scratch: &'a fastgate_exec::scratch::Scratch,
     /// How many test processes may run at once, from the run's share of the machine.
     pub width: u32,
     /// The histories of cases in their runner's case IDs.

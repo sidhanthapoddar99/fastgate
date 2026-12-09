@@ -15,7 +15,7 @@ pub(crate) struct Inventory {
 }
 
 impl Inventory {
-    pub fn line(&mut self, line: &str) -> bool {
+    pub(crate) fn line(&mut self, line: &str) -> bool {
         if let Err(why) = self.read(line) {
             self.fault.get_or_insert(why);
         }
@@ -37,7 +37,7 @@ impl Inventory {
 
     /// A substring filter uses the same names in every package. An exact case also restricts the
     /// package list, so a case with the same name in another package cannot run.
-    pub fn args(&self, filter: Option<&Filter>) -> Option<(Vec<String>, String)> {
+    pub(crate) fn args(&self, filter: Option<&Filter>) -> Option<(Vec<String>, String)> {
         let Some(filter) = filter else {
             return Some((Vec::new(), ".".into()));
         };

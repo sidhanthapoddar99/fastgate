@@ -2,12 +2,11 @@
 
 use crate::run::Control;
 use fastgate_exec::affinity;
-use fastgate_exec::process::capture::{ByteBudget, MAX_OUTPUT, Output, Session};
+use fastgate_exec::process::capture::{ByteBudget, Failed, MAX_OUTPUT, Output, Session};
 use std::path::Path;
 use std::process::Command;
 use std::time::Duration;
 
-pub use fastgate_exec::process::capture::Failed;
 /// One child of a unit: what to start, where, and under which grant.
 pub(crate) struct Launch<'a> {
     pub argv: &'a [String],

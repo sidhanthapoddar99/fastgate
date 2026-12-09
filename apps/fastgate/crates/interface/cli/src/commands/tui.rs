@@ -16,7 +16,7 @@ use fastgate_tui::Scheme;
 use std::io::{IsTerminal, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 
-pub const SPEC: Spec = Spec {
+pub(crate) const SPEC: Spec = Spec {
     name: "tui",
     group: Group::Results,
     command,
@@ -76,7 +76,7 @@ pub const SPEC: Spec = Spec {
     env: &[HOME_VAR, CONFIG_VAR, CONFIG_DIR_VAR, TIER_VAR, BUDGET_VAR],
 };
 
-pub const NO_TUI_VAR: EnvVar = EnvVar {
+pub(crate) const NO_TUI_VAR: EnvVar = EnvVar {
     name: fastgate_base::env::NO_TUI_ENV,
     meaning: "set to 1, bare `fastgate` prints its help instead of opening the live view, as an \
               agent whose shell is a terminal needs; `fastgate tui` still opens it",
@@ -126,12 +126,12 @@ fn run(ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
 }
 
 /// Whether the view can open: a person at a terminal, not a document reader.
-pub fn can_open(json: bool, stdin_is_terminal: bool, stdout_is_terminal: bool) -> bool {
+pub(crate) fn can_open(json: bool, stdin_is_terminal: bool, stdout_is_terminal: bool) -> bool {
     !json && stdin_is_terminal && stdout_is_terminal
 }
 
 /// Whether this process can open the view.
-pub fn here(json: bool) -> bool {
+pub(crate) fn here(json: bool) -> bool {
     can_open(
         json,
         std::io::stdin().is_terminal(),
@@ -145,7 +145,7 @@ pub fn here(json: bool) -> bool {
 /// it the terminal; a command a script runs stays in the script's group, so a script's empty
 /// command never opens the view.
 #[cfg(unix)]
-pub fn invited(json: bool) -> bool {
+pub(crate) fn invited(json: bool) -> bool {
     here(json)
         && !opted_out(std::env::var_os(fastgate_base::env::NO_TUI_ENV).as_deref())
         && leads(
@@ -158,24 +158,24 @@ pub fn invited(json: bool) -> bool {
 }
 
 #[cfg(windows)]
-pub fn invited(_json: bool) -> bool {
+pub(crate) fn invited(_json: bool) -> bool {
     false
 }
 
 /// Whether `FASTGATE_NO_TUI` turns the view off.
 #[cfg(unix)]
-pub fn opted_out(value: Option<&std::ffi::OsStr>) -> bool {
+pub(crate) fn opted_out(value: Option<&std::ffi::OsStr>) -> bool {
     value.is_some_and(|v| !v.is_empty() && v != "0")
 }
 
 /// Whether process `pid`, in group `group`, leads the terminal's foreground group `foreground`.
 #[cfg(unix)]
-pub fn leads(pid: i32, group: i32, foreground: Option<i32>) -> bool {
+pub(crate) fn leads(pid: i32, group: i32, foreground: Option<i32>) -> bool {
     pid == group && foreground == Some(group)
 }
 
 /// Opens the view until the person quits.
-pub fn open(json: bool) -> Result<Outcome, Failure> {
+pub(crate) fn open(json: bool) -> Result<Outcome, Failure> {
     if !here(json) {
         return Err(Diagnostic::error(
             &code::NO_TERMINAL,

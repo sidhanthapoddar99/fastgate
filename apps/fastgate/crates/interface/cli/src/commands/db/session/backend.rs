@@ -17,7 +17,7 @@ use std::path::{Path, PathBuf};
 
 const BUILD_TIMINGS: &str = "template-build.receipt";
 
-pub fn run(_ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
+pub(crate) fn run(_ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
     let name = m.get_one::<String>("database").expect("required");
     let argv: Vec<OsString> = m
         .get_many::<OsString>("command")

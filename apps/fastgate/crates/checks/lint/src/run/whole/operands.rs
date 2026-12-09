@@ -45,11 +45,11 @@ pub(crate) fn supplied_operands(
     given
         .iter()
         .map(|word| {
-            let operand = crate::finding::lexical(&unit.cwd(ctx.root).join(word));
+            let operand = fastgate_diag::findings::finding::lexical(&unit.cwd(ctx.root).join(word));
             let relative = operand
                 .strip_prefix(ctx.root)
                 .map_err(|_| invoke::unreadable(unit, "an operand is outside the project"))?;
-            let name = crate::finding::slashed(relative);
+            let name = fastgate_diag::findings::finding::slashed(relative);
             if name.is_empty() {
                 return Ok(Operand::Directory(name));
             }

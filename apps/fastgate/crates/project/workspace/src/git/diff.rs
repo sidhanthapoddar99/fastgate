@@ -24,7 +24,7 @@ impl crate::git::Repo {
     }
 }
 
-pub struct Change {
+pub(super) struct Change {
     pub path: String,
     pub symlink: bool,
 }
@@ -46,7 +46,7 @@ fn malformed(command: &str) -> Box<Diagnostic> {
 }
 
 /// `--raw -z --no-renames` yields a header and one path per change.
-pub fn parse(bytes: &[u8]) -> Result<Vec<Change>> {
+pub(super) fn parse(bytes: &[u8]) -> Result<Vec<Change>> {
     let command = "git diff --raw -z";
     let mut records = records(bytes, command)?;
     let mut out = Vec::new();
@@ -81,7 +81,7 @@ pub fn parse(bytes: &[u8]) -> Result<Vec<Change>> {
 
 /// `ls-files -v` marks each nonzero stage M, each skip-worktree entry S and assume-unchanged
 /// entries with lowercase tags.
-pub fn require_complete_index(bytes: &[u8]) -> Result<()> {
+pub(super) fn require_complete_index(bytes: &[u8]) -> Result<()> {
     let command = "git ls-files -v -z";
     let mut conflicts = BTreeSet::new();
     let mut masked = None;
@@ -112,7 +112,7 @@ pub fn require_complete_index(bytes: &[u8]) -> Result<()> {
 }
 
 /// File names in an index which has already passed the complete-index check.
-pub fn tracked_paths(bytes: &[u8]) -> Result<Vec<String>> {
+pub(super) fn tracked_paths(bytes: &[u8]) -> Result<Vec<String>> {
     records(bytes, "git ls-files -v -z")?
         .map(|entry| {
             entry

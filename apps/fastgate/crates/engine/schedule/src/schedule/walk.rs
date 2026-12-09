@@ -80,7 +80,7 @@ fn lock_arrival(t: &Ticket) -> (u64, u64) {
 }
 
 impl Walk<'_> {
-    pub fn decide(&mut self, w: &Waiter, starved: bool, place: usize) -> Verdict {
+    pub(super) fn decide(&mut self, w: &Waiter, starved: bool, place: usize) -> Verdict {
         let check = self.check(w);
         let t = &w.ticket;
         match check {

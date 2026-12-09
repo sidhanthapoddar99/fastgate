@@ -13,17 +13,17 @@ use std::time::{Duration, Instant};
 
 /// Retain the fixture's own launch record so teardown can retire its slice even
 /// if the starter has exited or normal queue recovery has removed the record.
-pub struct SliceCleanup {
+pub(super) struct SliceCleanup {
     path: PathBuf,
     record: Option<LaunchRecord>,
 }
 
 impl SliceCleanup {
-    pub fn new(path: PathBuf) -> Self {
+    pub(super) fn new(path: PathBuf) -> Self {
         Self { path, record: None }
     }
 
-    pub fn read(&self) -> io::Result<Option<LaunchRecord>> {
+    pub(super) fn read(&self) -> io::Result<Option<LaunchRecord>> {
         match std::fs::read(&self.path) {
             Ok(bytes) => Ok(Some(serde_json::from_slice(&bytes)?)),
             Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
@@ -31,7 +31,7 @@ impl SliceCleanup {
         }
     }
 
-    pub fn remember(&mut self) {
+    pub(super) fn remember(&mut self) {
         self.record = Some(
             self.read()
                 .expect("fixture launch record")
@@ -39,7 +39,7 @@ impl SliceCleanup {
         );
     }
 
-    pub fn dir(&self) -> Option<&Path> {
+    pub(super) fn dir(&self) -> Option<&Path> {
         self.record.as_ref()?.slice_dir.as_deref()
     }
 
@@ -94,23 +94,23 @@ printf '\n' >&0
 "#;
 
 /// Publish readiness from the actual payload, then wait for the test's shutdown signal.
-pub fn hold_script() -> String {
+pub(super) fn hold_script() -> String {
     format!("{ANNOUNCE}IFS= read -r -t 45 line || :")
 }
 
 /// The wrapper may continue only when the test explicitly authorizes it.
 #[allow(dead_code)] // Used by the CLI systemd barrier.
-pub fn barrier_script() -> String {
+pub(super) fn barrier_script() -> String {
     format!("{ANNOUNCE}IFS= read -r -t 45 release && [[ \"$release\" == limit-set ]] || exit 4")
 }
 
-pub struct Gate {
+pub(super) struct Gate {
     stream: UnixStream,
     proof: Option<Processes>,
 }
 
 impl Gate {
-    pub fn new() -> (Self, Stdio) {
+    pub(super) fn new() -> (Self, Stdio) {
         let (stream, peer) = UnixStream::pair().expect("fixture control socket");
         let input = Stdio::from(OwnedFd::from(peer));
         (
@@ -123,12 +123,12 @@ impl Gate {
     }
 
     /// The peer reports from exec, with both processes still held by the open socket.
-    pub fn ready(&mut self) -> &Processes {
+    pub(super) fn ready(&mut self) -> &Processes {
         self.ready_from(None)
     }
 
     #[allow(dead_code)] // The CLI fixtures can wait on the control socket alone.
-    pub fn ready_with_starter(&mut self, starter: &mut Child) -> &Processes {
+    pub(super) fn ready_with_starter(&mut self, starter: &mut Child) -> &Processes {
         self.ready_from(Some(starter))
     }
 
@@ -165,17 +165,17 @@ impl Gate {
     }
 
     #[allow(dead_code)] // Used by the CLI launch barrier.
-    pub fn send(&self, message: &[u8]) {
+    pub(super) fn send(&self, message: &[u8]) {
         (&self.stream)
             .write_all(message)
             .expect("release the launch barrier");
     }
 
-    pub fn release(&self) {
+    pub(super) fn release(&self) {
         let _ = self.stream.shutdown(Shutdown::Write);
     }
 
-    pub fn stop(&mut self) {
+    pub(super) fn stop(&mut self) {
         self.release();
         if let Some(proof) = self.proof.take() {
             stop(&proof.payload);
@@ -240,7 +240,7 @@ impl Drop for Gate {
     }
 }
 
-pub struct Processes {
+pub(super) struct Processes {
     #[allow(dead_code)]
     pub payload_pid: u32,
     #[allow(dead_code)]
@@ -251,7 +251,7 @@ pub struct Processes {
 
 impl Processes {
     #[allow(dead_code)] // Only the unwind regressions retain the proof beyond the gate.
-    pub fn duplicate(&self) -> Self {
+    pub(super) fn duplicate(&self) -> Self {
         Self {
             payload_pid: self.payload_pid,
             launcher_pid: self.launcher_pid,
@@ -261,12 +261,12 @@ impl Processes {
     }
 
     #[allow(dead_code)] // The caller's library fixture can kill the payload independently.
-    pub fn kill_payload(&self) {
+    pub(super) fn kill_payload(&self) {
         pidfd_send_signal(&self.payload, Signal::KILL).expect("kill the held payload");
     }
 
     #[allow(dead_code)] // The CLI crash fixture kills the supervisor before emptying its slice.
-    pub fn kill_launcher(&self) {
+    pub(super) fn kill_launcher(&self) {
         pidfd_send_signal(&self.launcher, Signal::KILL).expect("kill the held launcher");
         assert_eq!(
             exited_within(&self.launcher, Duration::from_secs(4)),
@@ -274,7 +274,7 @@ impl Processes {
         );
     }
 
-    pub fn exited(&self) -> bool {
+    pub(super) fn exited(&self) -> bool {
         exited_within(&self.payload, Duration::ZERO) == Ok(true)
             && exited_within(&self.launcher, Duration::ZERO) == Ok(true)
     }
@@ -289,7 +289,7 @@ fn stop(pid: &OwnedFd) {
 
 /// The nested connection-claim helper already runs as a Rust test binary.
 #[allow(dead_code)] // This payload variant is used by the CLI harness only.
-pub fn hold_stdin() {
+pub(super) fn hold_stdin() {
     let input = io::stdin();
     let parent = rustix::process::getppid().expect("launcher parent");
     let pid = std::process::id();

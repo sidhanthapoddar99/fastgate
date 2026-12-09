@@ -4,7 +4,7 @@
 use std::time::Duration;
 
 /// `1m42s`, `38s`, `0.4s` or `1h02m`.
-pub fn duration(d: Duration) -> String {
+pub(crate) fn duration(d: Duration) -> String {
     let secs = d.as_secs();
     if secs >= 3600 {
         format!("{}h{:02}m", secs / 3600, (secs % 3600) / 60)
@@ -18,7 +18,7 @@ pub fn duration(d: Duration) -> String {
 }
 
 /// A duration in milliseconds, or `unknown`.
-pub fn millis(ms: Option<u64>) -> String {
+pub(crate) fn millis(ms: Option<u64>) -> String {
     ms.map_or_else(
         || "unknown".to_owned(),
         |ms| duration(Duration::from_millis(ms)),
@@ -26,7 +26,7 @@ pub fn millis(ms: Option<u64>) -> String {
 }
 
 /// `1,203`.
-pub fn count(n: usize) -> String {
+pub(crate) fn count(n: usize) -> String {
     let digits = n.to_string();
     let mut out = String::with_capacity(digits.len() + digits.len() / 3);
     for (i, c) in digits.chars().enumerate() {
@@ -39,7 +39,7 @@ pub fn count(n: usize) -> String {
 }
 
 /// `1st`, `2nd`, `3rd`, `4th`, `11th`, `21st`.
-pub fn ordinal(n: usize) -> String {
+pub(crate) fn ordinal(n: usize) -> String {
     let suffix = match (n % 10, n % 100) {
         (_, 11..=13) => "th",
         (1, _) => "st",

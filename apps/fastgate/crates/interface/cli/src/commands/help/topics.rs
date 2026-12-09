@@ -4,7 +4,7 @@ use crate::frame::exits;
 use fastgate_store::{Area, Kind, VERSION_FILE};
 use std::fmt::Write;
 
-pub struct Topic {
+pub(crate) struct Topic {
     pub name: &'static str,
     pub summary: &'static str,
     body: &'static str,
@@ -12,14 +12,14 @@ pub struct Topic {
 
 impl Topic {
     /// The topic's text, with the shared exit-code table and the home's layout filled in.
-    pub fn body(&self) -> String {
+    pub(crate) fn body(&self) -> String {
         self.body
             .replace("{EXIT_CODES}", &exits::text(&exits::pairs()))
             .replace("{HOME_LAYOUT}", &layout())
     }
 }
 
-pub const ALL: &[Topic] = &[
+pub(crate) const ALL: &[Topic] = &[
     Topic {
         name: "config-files",
         summary: "fastgate.toml, its layers and where each value comes from",
@@ -47,7 +47,7 @@ pub const ALL: &[Topic] = &[
     },
 ];
 
-pub fn find(name: &str) -> Option<&'static Topic> {
+pub(crate) fn find(name: &str) -> Option<&'static Topic> {
     ALL.iter().find(|t| t.name == name)
 }
 

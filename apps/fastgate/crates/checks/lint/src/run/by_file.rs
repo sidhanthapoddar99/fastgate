@@ -1,11 +1,13 @@
 //! Run the formatter in chunks small enough for one command line.
 
 use super::{Ctx, Scope, invoke};
-use crate::finding::Finding;
 use crate::inputs::Paths;
-use crate::result::{Evidence, Invocation, InvocationExit, UnitResult, findings_fit};
 use crate::tool::Argv;
 use fastgate_diag::codes::lint as code;
+use fastgate_diag::findings::finding::Finding;
+use fastgate_diag::findings::result::{
+    Evidence, Invocation, InvocationExit, UnitResult, findings_fit,
+};
 use fastgate_workspace::check::Mode;
 use fastgate_workspace::check::Unit;
 
@@ -200,7 +202,7 @@ fn words(unit: &Unit, chunk: &[String]) -> Vec<String> {
     chunk
         .iter()
         .filter_map(|f| unit.from_root(f))
-        .map(crate::inputs::word)
+        .map(fastgate_workspace::check::paths::word)
         .collect()
 }
 

@@ -413,7 +413,7 @@ fn a_filtered_hook_needs_the_case_name(root: &Path) {
     let unnamed = ["--list"].map(OsString::from).to_vec();
     let e = common::wrap(&session.opened.run_file, &me().into(), &unnamed)
         .expect_err("no case name, and the hooks filter by case");
-    assert_eq!(e, "FG7009");
+    assert_eq!(e.code, "FG7009", "{}", e.message);
     let failures = wrap::broker_failures(&session.file.cases_dir);
     assert_eq!(failures.len(), 1, "recorded as broker-failed: {failures:?}");
     let closed = session.close();

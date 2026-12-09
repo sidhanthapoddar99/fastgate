@@ -1,8 +1,6 @@
 //! Bind mypy's reported source roots to the operands received by the checker.
 
-use crate::finding::Place;
 use crate::inputs::{self, Paths};
-use crate::result::{Evidence, UnitResult};
 use crate::run::{
     Ctx, Watch, invoke,
     whole::{operands, verified},
@@ -10,6 +8,8 @@ use crate::run::{
 use crate::tool::Argv;
 use fastgate_base::fs::inspect::{self, Identity};
 use fastgate_diag::codes::lint as code;
+use fastgate_diag::findings::finding::Place;
+use fastgate_diag::findings::result::{Evidence, UnitResult};
 use fastgate_workspace::check::Unit;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::Metadata;
@@ -63,7 +63,11 @@ pub(crate) fn run(
         .report
         .dependencies
         .iter()
-        .map(|path| crate::finding::slashed(&crate::finding::lexical(&cwd.join(path))))
+        .map(|path| {
+            fastgate_diag::findings::finding::slashed(&fastgate_diag::findings::finding::lexical(
+                &cwd.join(path),
+            ))
+        })
         .collect();
     let mut evidence = verified(unit, result, files, report, &deps)?;
     evidence.witness(witness);
@@ -103,7 +107,7 @@ impl Namespaces {
     ) -> invoke::Result<Vec<String>> {
         let local: BTreeSet<_> = paths
             .iter()
-            .map(|path| crate::finding::lexical(&place.cwd.join(path)))
+            .map(|path| fastgate_diag::findings::finding::lexical(&place.cwd.join(path)))
             .filter_map(|absolute| {
                 absolute
                     .strip_prefix(place.root)

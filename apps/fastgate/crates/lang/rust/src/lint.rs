@@ -2,7 +2,7 @@
 //! reports and whole checks, which lint reads through [`fastgate_lint::language::Language`].
 
 use crate::language::Rust;
-use crate::metadata::{Metadata, Query};
+use crate::metadata::{Query, lint::Metadata};
 use fastgate_diag::findings::finding::Place;
 use fastgate_diag::findings::result::Evidence;
 use fastgate_exec::process::capture::Output;
@@ -123,14 +123,14 @@ impl Language for Rust {
         _mode: Mode,
         out: &Output,
         place: Place<'_>,
-    ) -> Result<Report, String> {
+    ) -> Result<Result<Report, String>, String> {
         if tool == Tool::Clippy {
-            return Err("Cargo evidence requires its workspace inventory".into());
+            return Ok(Err("Cargo evidence requires its workspace inventory".into()));
         }
-        Ok(Report {
+        Ok(Ok(Report {
             findings: crate::rustfmt::report::read(&out.stdout, place)?,
             ..Report::default()
-        })
+        }))
     }
 
     fn configs(

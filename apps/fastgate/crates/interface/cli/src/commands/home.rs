@@ -6,7 +6,7 @@ use fastgate_analytics::home_status::{State, Status, StoreState, VersionState};
 use fastgate_diag::{Diagnostic, codes::cli as cli_code};
 use std::fmt::Write;
 
-pub const SPEC: Spec = Spec {
+pub(crate) const SPEC: Spec = Spec {
     name: "home",
     group: Group::Setup,
     command,

@@ -10,7 +10,7 @@ use fastgate_diag::{Diagnostic, codes};
 use fastgate_store::{Home, ProjectId};
 use std::io;
 
-pub const SPEC: Spec = Spec {
+pub(crate) const SPEC: Spec = Spec {
     name: "cache",
     group: Group::Setup,
     command,

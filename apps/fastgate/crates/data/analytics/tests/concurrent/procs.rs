@@ -11,7 +11,7 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
 use std::time::{Duration, Instant};
 
 /// One child and the lines it printed.
-pub struct Proc {
+pub(crate) struct Proc {
     pub id: u32,
     child: Child,
     lines: Receiver<String>,
@@ -21,7 +21,7 @@ pub struct Proc {
 
 impl Proc {
     /// Waits until the child prints a line holding `prefix`, and returns what follows it.
-    pub fn wait_line(&mut self, prefix: &str, deadline: Instant) -> String {
+    pub(crate) fn wait_line(&mut self, prefix: &str, deadline: Instant) -> String {
         loop {
             let left = deadline.saturating_duration_since(Instant::now());
             match self.lines.recv_timeout(left) {
@@ -44,7 +44,7 @@ impl Proc {
 
     /// Reads every line printed so far, without libtest's prefix, keeping the last, and returns
     /// them.
-    pub fn drain(&mut self) -> Vec<String> {
+    pub(crate) fn drain(&mut self) -> Vec<String> {
         let mut read = Vec::new();
         while let Ok(line) = self.lines.try_recv() {
             let own = line.rsplit(" ... ").next().unwrap_or(&line).to_owned();
@@ -56,14 +56,14 @@ impl Proc {
 
     /// Kills the child and waits for it. Returns whether the kill ended a live process: the child
     /// died of the signal, rather than having exited on its own first.
-    pub fn kill(&mut self, deadline: Instant) -> bool {
+    pub(crate) fn kill(&mut self, deadline: Instant) -> bool {
         let sent = self.child.kill().is_ok();
         let status = self.wait(deadline);
         sent && status.signal() == Some(9)
     }
 
     /// Waits for the child to exit, until the deadline.
-    pub fn wait(&mut self, deadline: Instant) -> ExitStatus {
+    pub(crate) fn wait(&mut self, deadline: Instant) -> ExitStatus {
         loop {
             if let Some(status) = self.child.try_wait().expect("try_wait") {
                 return status;
@@ -79,7 +79,7 @@ impl Proc {
 }
 
 /// Starts child `id` in `role`, with `root` as its home or store.
-pub fn spawn(root: &Path, role: &str, id: u32) -> Proc {
+pub(crate) fn spawn(root: &Path, role: &str, id: u32) -> Proc {
     let mut child = Command::new(std::env::current_exe().expect("this test binary"))
         .args([
             "--exact",
@@ -114,10 +114,10 @@ pub fn spawn(root: &Path, role: &str, id: u32) -> Proc {
 
 /// The children of one test; dropping it kills and reaps every one, waiting at most ten seconds.
 #[derive(Default)]
-pub struct Guard(pub Vec<Proc>);
+pub(crate) struct Guard(pub Vec<Proc>);
 
 impl Guard {
-    pub fn get(&mut self, id: u32) -> &mut Proc {
+    pub(crate) fn get(&mut self, id: u32) -> &mut Proc {
         self.0
             .iter_mut()
             .find(|p| p.id == id)
@@ -125,7 +125,7 @@ impl Guard {
     }
 
     /// Waits until every child is at the barrier, then lets them all go at once.
-    pub fn release(&mut self, go_dir: &Path, deadline: Instant) {
+    pub(crate) fn release(&mut self, go_dir: &Path, deadline: Instant) {
         for p in &mut self.0 {
             p.wait_line("waiting", deadline);
         }
@@ -146,7 +146,7 @@ impl Drop for Guard {
 }
 
 /// A pseudo-random number below `below` from `seed`, so a failing run can be repeated.
-pub fn random(seed: &mut u64, below: u64) -> u64 {
+pub(crate) fn random(seed: &mut u64, below: u64) -> u64 {
     *seed ^= *seed << 13;
     *seed ^= *seed >> 7;
     *seed ^= *seed << 17;

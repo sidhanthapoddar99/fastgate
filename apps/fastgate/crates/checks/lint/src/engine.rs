@@ -1,7 +1,7 @@
 //! Run units concurrently in disjoint CPU lanes and return results in input order.
 
-use crate::result::UnitResult;
 use crate::run::{Ctx, Scope, scoped};
+use fastgate_diag::findings::result::UnitResult;
 use fastgate_diag::{Diagnostic, codes::lint as code};
 use fastgate_workspace::check::Unit;
 use std::sync::Mutex;

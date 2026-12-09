@@ -8,8 +8,9 @@ mod ruff_progress;
 mod ty;
 
 use super::super::Read;
-use crate::finding::Place;
-use crate::parse::{Output, Report};
+use crate::parse::Report;
+use fastgate_diag::findings::finding::Place;
+use fastgate_exec::process::capture::Output;
 use fastgate_workspace::check::Tool;
 
 /// The report of a Python tool; `None` for another tool.

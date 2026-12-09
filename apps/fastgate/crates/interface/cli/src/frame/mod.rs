@@ -2,12 +2,12 @@
 //! outcome as text or one JSON document, maps it to the exit code, and catches panics.
 
 pub(crate) mod admission;
-pub mod catalog;
+pub(crate) mod catalog;
 pub(crate) mod confirm;
 mod crash;
-pub mod emit;
+pub(crate) mod emit;
 pub(crate) mod events;
-pub mod exits;
+pub(crate) mod exits;
 mod flood;
 mod outcome;
 mod panic;
@@ -15,10 +15,10 @@ mod path;
 pub(crate) mod render;
 mod shorthand;
 pub(crate) mod skill;
-pub mod spec;
-pub mod suggest;
-pub mod tree;
-pub mod usage_error;
+pub(crate) mod spec;
+pub(crate) mod suggest;
+pub(crate) mod tree;
+pub(crate) mod usage_error;
 pub(crate) mod worker;
 mod wrapper;
 
@@ -26,14 +26,14 @@ use clap::ArgMatches;
 use clap::error::ErrorKind;
 use emit::Printed;
 use fastgate_diag::{Diagnostic, codes::cli as code};
-pub use worker::{LogDirectory, TargetJob, WorkerPlan};
+pub(crate) use worker::{LogDirectory, TargetJob, WorkerPlan};
 
 use events::{Foreground, Mode};
 use spec::{Ctx, Failure};
 use std::{cell::OnceCell, ffi::OsString, panic::AssertUnwindSafe};
 
 /// Replay this invocation with the plan the queue admitted.
-pub fn worker_args(plan: &WorkerPlan) -> std::io::Result<Vec<OsString>> {
+pub(crate) fn worker_args(plan: &WorkerPlan) -> std::io::Result<Vec<OsString>> {
     worker_args_with(plan, None)
 }
 
@@ -64,7 +64,7 @@ pub(crate) fn worker_args_for(
 }
 
 /// Runs fastgate with this process's arguments and returns its exit code.
-pub fn main() -> std::process::ExitCode {
+pub(crate) fn main() -> std::process::ExitCode {
     let mut args: Vec<OsString> = std::env::args_os()
         .take(1)
         .chain(crate::commands::gate::replay_args())

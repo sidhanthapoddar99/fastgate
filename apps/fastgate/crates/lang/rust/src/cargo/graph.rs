@@ -1,7 +1,7 @@
 //! Package ownership and reverse dependency reach from Cargo's declarations.
 
 use super::{ChangedPath, cargo_settings_dir};
-use crate::metadata::{Metadata, Package};
+use crate::metadata::graph::{Metadata, Package};
 use fastgate_workspace::config::RustScope;
 use fastgate_workspace::select::{Reason, Why};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
@@ -9,7 +9,6 @@ use std::path::{Path, PathBuf};
 
 pub(super) struct Graph {
     inventory: Metadata,
-    default_members: BTreeSet<String>,
     root_manifest: PathBuf,
     queried_root: bool,
     has_root_defaults: bool,
@@ -36,7 +35,6 @@ impl Graph {
         changes: &[ChangedPath<'_>],
     ) -> Option<Self> {
         let mut inventory = inventory;
-        let default_members = inventory.workspace_default_members.take()?;
         normalize_paths(&mut inventory);
         let root_manifest = inventory.workspace_root.join("Cargo.toml");
         let members: BTreeSet<_> = inventory.packages.iter().map(|p| p.id.clone()).collect();
@@ -75,11 +73,12 @@ impl Graph {
         };
         let queried_root = manifest == root_manifest;
         let has_root_defaults = queried_root
-            && !default_members.is_empty()
-            && default_members.is_subset(&inventory.workspace_members);
+            && !inventory.workspace_default_members.is_empty()
+            && inventory
+                .workspace_default_members
+                .is_subset(&inventory.workspace_members);
         Some(Self {
             inventory,
-            default_members,
             queried_root,
             has_root_defaults,
             root_manifest,
@@ -162,7 +161,12 @@ impl Graph {
         }
         if specs.is_empty() {
             return if manifest == self.root_manifest {
-                workspace || !self.has_root_defaults || self.default_members.contains(&package.id)
+                workspace
+                    || !self.has_root_defaults
+                    || self
+                        .inventory
+                        .workspace_default_members
+                        .contains(&package.id)
             } else {
                 package.manifest_path == manifest
             };

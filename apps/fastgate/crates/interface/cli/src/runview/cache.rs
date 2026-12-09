@@ -4,7 +4,7 @@ use fastgate_lang_go::cache::{Source, trimpath::Trimpath};
 use fastgate_workspace::config::{Run, RunKind};
 use std::collections::BTreeMap;
 
-pub fn detail(target: &str, runs: &BTreeMap<String, Run>) -> Option<String> {
+pub(crate) fn detail(target: &str, runs: &BTreeMap<String, Run>) -> Option<String> {
     let sources = go_sources(target, runs);
     (!sources.is_empty()).then(|| sources.join(". "))
 }

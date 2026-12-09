@@ -15,12 +15,12 @@ const CAUSE_LINES: usize = 6;
 const LINE_CHARS: usize = 240;
 
 /// The most failures the JSON document lists, and the most other cases one failure names.
-pub const MAX_FAILURES: usize = 100;
+pub(crate) const MAX_FAILURES: usize = 100;
 const MAX_SAME_CAUSE: usize = 20;
 
 /// One failing case as an agent reads it.
 #[derive(Debug, Clone, PartialEq, Serialize, serde::Deserialize)]
-pub struct Failure {
+pub(crate) struct Failure {
     pub target: String,
     pub case: String,
     pub status: CaseStatus,
@@ -46,7 +46,7 @@ pub struct Failure {
 /// Every failing or unjudged case of these targets, with repeated causes collapsed: the same
 /// target, place, kind and text. `run` is how the run was started, such as `fastgate run
 /// --config x.toml`, so each rerun reads the same config.
-pub fn collect(targets: &[TargetReport], run: &str) -> Vec<Failure> {
+pub(crate) fn collect(targets: &[TargetReport], run: &str) -> Vec<Failure> {
     let mut out: Vec<Failure> = Vec::new();
     for t in targets {
         for c in t.cases.iter().filter(|c| c.status != CaseStatus::Passed) {
@@ -168,7 +168,7 @@ fn case_cause(
     (location, lines, cut)
 }
 
-pub fn observed(event: &fastgate_run::driver::CaseEvent<'_>, run: &str) -> Option<Failure> {
+pub(crate) fn observed(event: &fastgate_run::driver::CaseEvent<'_>, run: &str) -> Option<Failure> {
     let why = match event.result.reported {
         fastgate_run::Reported::Failed => Why::Failed,
         fastgate_run::Reported::TimedOut => Why::TimedOut,
@@ -189,7 +189,7 @@ pub fn observed(event: &fastgate_run::driver::CaseEvent<'_>, run: &str) -> Optio
     Some(failure)
 }
 
-pub fn from_document(doc: &serde_json::Value) -> Vec<Failure> {
+pub(crate) fn from_document(doc: &serde_json::Value) -> Vec<Failure> {
     doc["failures"]
         .as_array()
         .into_iter()
@@ -198,7 +198,7 @@ pub fn from_document(doc: &serde_json::Value) -> Vec<Failure> {
         .collect()
 }
 
-pub fn first_reported(doc: &serde_json::Value) -> Option<Failure> {
+pub(crate) fn first_reported(doc: &serde_json::Value) -> Option<Failure> {
     doc["failures"]
         .as_array()?
         .iter()
@@ -309,7 +309,7 @@ fn is_harness_noise(line: &str) -> bool {
 /// A failure is shown whole or not at all, so its rerun line is never cut off. When some are left
 /// out, the last line says how many and where they are, and still fits within `max`. A case ID or
 /// a path that holds a line break counts as every line it makes.
-pub fn text(failures: &[Failure], max: usize) -> (String, bool) {
+pub(crate) fn text(failures: &[Failure], max: usize) -> (String, bool) {
     let mut lines: Vec<String> = Vec::new();
     let mut truncated = false;
     let mut shown = 0;

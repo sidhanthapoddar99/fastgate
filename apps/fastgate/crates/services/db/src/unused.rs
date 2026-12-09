@@ -14,7 +14,7 @@ fn mark(dir: &Path, template: &str) -> PathBuf {
 }
 
 /// Mark `template` used now, in the server folder `dir`.
-pub fn touch(dir: &Path, template: &str) -> fastgate_diag::Result<()> {
+pub(crate) fn touch(dir: &Path, template: &str) -> fastgate_diag::Result<()> {
     let path = mark(dir, template);
     let folder = path.parent().expect("a mark has a folder");
     std::fs::create_dir_all(folder).map_err(|e| server::state_error(folder, "created", &e))?;
@@ -33,7 +33,7 @@ fn due(dir: &Path, template: &str, keep: Duration, now: SystemTime) -> bool {
 
 /// Drop each due template on every shard of the server in `dir`, and return their names. The
 /// caller holds the server's exclusive lock.
-pub fn drop_templates(
+pub(crate) fn drop_templates(
     dir: &Path,
     record: &Record,
     password: &str,
@@ -65,7 +65,7 @@ pub fn drop_templates(
 /// Drop every template build on every shard of the server, and return their names. A build lives
 /// only while its builder holds the server shared, so under the exclusive lock, which the caller
 /// holds, every build is one a killed builder left.
-pub fn drop_builds(record: &Record, password: &str) -> fastgate_diag::Result<Vec<String>> {
+pub(crate) fn drop_builds(record: &Record, password: &str) -> fastgate_diag::Result<Vec<String>> {
     let mut dropped = Vec::new();
     for shard in &record.shards {
         let mut mgmt = server::management(shard.port, password)

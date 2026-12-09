@@ -10,7 +10,7 @@ use std::{
 type Job = Box<dyn FnOnce() + Send>;
 type Pool = mpsc::SyncSender<Job>;
 
-pub fn remaining(until: Instant) -> io::Result<Duration> {
+pub(crate) fn remaining(until: Instant) -> io::Result<Duration> {
     let remaining = until.saturating_duration_since(Instant::now());
     if remaining.is_zero() {
         Err(io::ErrorKind::TimedOut.into())
@@ -19,7 +19,7 @@ pub fn remaining(until: Instant) -> io::Result<Duration> {
     }
 }
 
-pub fn within<T: Send + 'static>(
+pub(crate) fn within<T: Send + 'static>(
     until: Instant,
     read: impl FnOnce() -> T + Send + 'static,
 ) -> io::Result<T> {

@@ -15,10 +15,10 @@ use std::collections::{BTreeMap, BTreeSet};
 /// How many finished runs the history shows.
 pub const RUNS: usize = 100;
 /// How many cases each case list keeps.
-pub const CASES: usize = 25;
+pub(crate) const CASES: usize = 25;
 
 /// What the light read of the store gives.
-pub struct Read {
+pub(crate) struct Read {
     pub history: History,
     /// Every target with a full run, slowest newest time first.
     pub targets: Vec<TargetTimes>,
@@ -29,7 +29,7 @@ pub struct Read {
 /// Reads the newest runs, the targets' times and the cache hits. Every query runs in one
 /// snapshot of the store, so History, Timings and Analytics agree. `known` keeps the failed cases
 /// of runs read before, so a later read looks only at new runs' cases.
-pub fn read(
+pub(crate) fn read(
     reader: &Reader,
     now_ms: u64,
     known: &mut KnownFailures,
@@ -57,7 +57,7 @@ fn read_now(
 
 /// The slowest cases and the ones getting slower, across every project, in one pass over the
 /// store's case rows.
-pub fn read_cases(reader: &Reader, now_ms: u64) -> fastgate_diag::Result<CaseLists> {
+pub(crate) fn read_cases(reader: &Reader, now_ms: u64) -> fastgate_diag::Result<CaseLists> {
     let cases = fastgate_analytics::timings::all_case_stats(reader)?
         .iter()
         .map(|(project, case)| case_times(project, case))
@@ -198,7 +198,7 @@ fn project_stats(
 }
 
 /// The analytics with the share and the build disk joined in.
-pub fn analytics(
+pub(crate) fn analytics(
     mut projects: Vec<ProjectStats>,
     share: &Part<Share>,
     builds: Part<Builds>,

@@ -13,7 +13,7 @@ use ratatui::widgets::{
 };
 
 /// A rounded panel with a title. Returns the area inside it.
-pub fn card(f: &mut Frame, area: Rect, title: &str, t: &Theme) -> Rect {
+pub(crate) fn card(f: &mut Frame, area: Rect, title: &str, t: &Theme) -> Rect {
     let mut block = Block::default()
         .borders(Borders::ALL)
         .border_type(BorderType::Rounded)
@@ -34,7 +34,7 @@ pub fn card(f: &mut Frame, area: Rect, title: &str, t: &Theme) -> Rect {
 
 /// A bar of `cells` cells filled to `pct`, coloured by how full it is. An unknown share draws an
 /// empty track with the word unknown, never an empty bar that reads as idle.
-pub fn bar<'a>(t: &Theme, pct: Option<f64>, cells: usize) -> Vec<Span<'a>> {
+pub(crate) fn bar<'a>(t: &Theme, pct: Option<f64>, cells: usize) -> Vec<Span<'a>> {
     let cells = cells.max(1);
     let Some(pct) = pct else {
         let word = crate::fmt::fit(UNKNOWN, cells);
@@ -58,7 +58,7 @@ pub fn bar<'a>(t: &Theme, pct: Option<f64>, cells: usize) -> Vec<Span<'a>> {
 
 /// An eight-level sparkline of `values` against `top`, one cell per value; an unknown value is a
 /// gap, never the lowest level.
-pub fn spark(values: &[Option<f64>], top: f64) -> String {
+pub(crate) fn spark(values: &[Option<f64>], top: f64) -> String {
     const LEVELS: [char; 8] = ['▁', '▂', '▃', '▄', '▅', '▆', '▇', '█'];
     values
         .iter()
@@ -71,12 +71,12 @@ pub fn spark(values: &[Option<f64>], top: f64) -> String {
 }
 
 /// The last `cells` values of a series, so the newest sits at the right edge.
-pub fn tail<T: Clone>(values: &[T], cells: usize) -> Vec<T> {
+pub(crate) fn tail<T: Clone>(values: &[T], cells: usize) -> Vec<T> {
     values[values.len().saturating_sub(cells)..].to_vec()
 }
 
 /// A table with a header, a raised selected row and the theme's colours.
-pub fn table(
+pub(crate) fn table(
     f: &mut Frame,
     area: Rect,
     header: &[&str],
@@ -100,13 +100,18 @@ pub fn table(
 }
 
 /// Wrapped lines of text.
-pub fn text(f: &mut Frame, area: Rect, lines: Vec<Line<'static>>) {
+pub(crate) fn text(f: &mut Frame, area: Rect, lines: Vec<Line<'static>>) {
     f.render_widget(Paragraph::new(lines).wrap(Wrap { trim: false }), area);
 }
 
 /// A part that is not read: `none` says why there is nothing, `unknown` says why it failed.
 /// Returns the part when it is read.
-pub fn part<'p, T>(f: &mut Frame, area: Rect, part: &'p Part<T>, t: &Theme) -> Option<&'p T> {
+pub(crate) fn part<'p, T>(
+    f: &mut Frame,
+    area: Rect,
+    part: &'p Part<T>,
+    t: &Theme,
+) -> Option<&'p T> {
     match part {
         Part::Read(value) => Some(value),
         Part::None { why } => {
@@ -128,7 +133,7 @@ pub fn part<'p, T>(f: &mut Frame, area: Rect, part: &'p Part<T>, t: &Theme) -> O
 }
 
 /// A label and its value on one line.
-pub fn pair(label: &str, value: String, t: &Theme) -> Line<'static> {
+pub(crate) fn pair(label: &str, value: String, t: &Theme) -> Line<'static> {
     let style = if value == UNKNOWN {
         t.s_faint()
     } else {
@@ -141,7 +146,7 @@ pub fn pair(label: &str, value: String, t: &Theme) -> Line<'static> {
 }
 
 /// A cell that dims the word unknown, so it never reads like a number.
-pub fn cell(value: String, t: &Theme) -> ratatui::widgets::Cell<'static> {
+pub(crate) fn cell(value: String, t: &Theme) -> ratatui::widgets::Cell<'static> {
     let style = if value == UNKNOWN {
         t.s_faint()
     } else {

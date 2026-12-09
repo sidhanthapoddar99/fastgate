@@ -19,7 +19,7 @@ fn rule(r: &RuleRef) -> String {
 }
 
 /// One reason in a line: the path, then why it led here.
-pub fn reason(r: &Reason) -> String {
+pub(crate) fn reason(r: &Reason) -> String {
     let path = r.path.as_deref().unwrap_or("");
     let steps = |owner: &str, via: &[String]| {
         std::iter::once(owner)
@@ -131,7 +131,7 @@ fn verdict(plan: &Plan) -> String {
 }
 
 /// The whole plan. `header` says what it was selected from.
-pub fn plan(compiled: &Compiled, times: &Times, plan: &Plan, header: &str) -> String {
+pub(crate) fn plan(compiled: &Compiled, times: &Times, plan: &Plan, header: &str) -> String {
     let mut out = format!("plan {header}: {}\n", verdict(plan));
     if !plan.run.is_empty() {
         out.push('\n');
@@ -155,7 +155,7 @@ pub fn plan(compiled: &Compiled, times: &Times, plan: &Plan, header: &str) -> St
 }
 
 /// One path's trace: the rule that took it, the rules it also matched, and the targets that read it.
-pub fn trace(t: &PathTrace) -> String {
+pub(crate) fn trace(t: &PathTrace) -> String {
     let mut out = format!("{}\n", t.path);
     match &t.fate {
         Fate::Owned { rule: r, owner } => {

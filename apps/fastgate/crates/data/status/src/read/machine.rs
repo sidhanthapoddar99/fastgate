@@ -6,7 +6,7 @@ use fastgate_queue::machine;
 
 /// The machine now, with `busy` from the CPU window. A value that cannot be read is `None`, with
 /// a note saying why; only a machine whose memory cannot be read is unknown as a whole.
-pub fn read(busy: Result<f64, String>) -> Result<Machine, String> {
+pub(crate) fn read(busy: Result<f64, String>) -> Result<Machine, String> {
     let probe = machine::probe().map_err(|d| d.cause.clone())?;
     let mut notes = Vec::new();
     let busy_threads = busy
@@ -37,7 +37,7 @@ pub fn read(busy: Result<f64, String>) -> Result<Machine, String> {
 
 /// This machine's host name, from the kernel.
 #[cfg(target_os = "linux")]
-pub fn host() -> Option<String> {
+pub(crate) fn host() -> Option<String> {
     std::fs::read_to_string("/proc/sys/kernel/hostname")
         .ok()
         .map(|name| name.trim().to_owned())
@@ -77,6 +77,6 @@ fn read_pressure(notes: &mut Vec<String>) -> Pressure {
 }
 
 #[cfg(not(target_os = "linux"))]
-pub fn host() -> Option<String> {
+pub(crate) fn host() -> Option<String> {
     machine::host()
 }

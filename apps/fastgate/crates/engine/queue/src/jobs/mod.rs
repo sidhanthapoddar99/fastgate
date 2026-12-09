@@ -1,4 +1,4 @@
 //! Admission state for jobs.
 
-pub mod invocation;
-pub mod lifecycle;
+pub(crate) mod invocation;
+pub(crate) mod lifecycle;

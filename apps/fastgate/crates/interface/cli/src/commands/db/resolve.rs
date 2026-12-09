@@ -8,7 +8,7 @@ use fastgate_workspace::config::Loaded;
 use fastgate_workspace::config::database::{DatabaseDef, HookDef};
 
 /// The database `name` of the loaded project.
-pub fn database(loaded: &Loaded, name: &str) -> Result<Database, Failure> {
+pub(super) fn database(loaded: &Loaded, name: &str) -> Result<Database, Failure> {
     let Some(def) = loaded.project.database.get(name) else {
         let known: Vec<&str> = loaded.project.database.keys().map(String::as_str).collect();
         let d = Diagnostic::error(

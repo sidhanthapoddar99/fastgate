@@ -1,14 +1,10 @@
 //! Numbers as people read them. A value that is not known prints as [`UNKNOWN`], never as 0.
 
 /// What a value that could not be read shows.
-pub const UNKNOWN: &str = "unknown";
-
-/// A byte count in the largest binary unit that keeps it at or above 1, as every fastgate
-/// command prints one.
-pub use fastgate_base::format::bytes;
+pub(crate) const UNKNOWN: &str = "unknown";
 
 /// A duration such as `850ms`, `4.2s`, `1m02s` or `2h05m`.
-pub fn duration(ms: u64) -> String {
+pub(crate) fn duration(ms: u64) -> String {
     let s = ms / 1000;
     match ms {
         0..1_000 => format!("{ms}ms"),
@@ -20,7 +16,7 @@ pub fn duration(ms: u64) -> String {
 }
 
 /// How long ago, from two times in milliseconds.
-pub fn ago(then_ms: u64, now_ms: u64) -> String {
+pub(crate) fn ago(then_ms: u64, now_ms: u64) -> String {
     let ms = now_ms.saturating_sub(then_ms);
     if ms < 1_000 {
         "just now".into()
@@ -31,7 +27,7 @@ pub fn ago(then_ms: u64, now_ms: u64) -> String {
 
 /// A card title's note for a part read less often than the view asks: how often, and how long
 /// ago, so a part read earlier never looks current. Empty while it is read at every tick.
-pub fn clock_note(clock: Option<&fastgate_status::Clock>, now_ms: u64) -> String {
+pub(crate) fn clock_note(clock: Option<&fastgate_status::Clock>, now_ms: u64) -> String {
     match clock {
         Some(c) if u128::from(c.every_ms) > crate::EVERY.as_millis() => format!(
             " · every {} s, read {}",
@@ -43,22 +39,22 @@ pub fn clock_note(clock: Option<&fastgate_status::Clock>, now_ms: u64) -> String
 }
 
 /// Threads, such as `3.4`.
-pub fn threads(t: f64) -> String {
+pub(crate) fn threads(t: f64) -> String {
     format!("{t:.1}")
 }
 
 /// A value when it is known, else [`UNKNOWN`].
-pub fn known<T>(value: Option<T>, show: impl FnOnce(T) -> String) -> String {
+pub(crate) fn known<T>(value: Option<T>, show: impl FnOnce(T) -> String) -> String {
     value.map_or_else(|| UNKNOWN.to_owned(), show)
 }
 
 /// A share in percent, `None` when the whole is zero.
-pub fn pct(part: f64, whole: f64) -> Option<f64> {
+pub(crate) fn pct(part: f64, whole: f64) -> Option<f64> {
     (whole > 0.0).then(|| part / whole * 100.0)
 }
 
 /// The change from `before` to `now`, such as `+12%`.
-pub fn change(now: u64, before: u64) -> String {
+pub(crate) fn change(now: u64, before: u64) -> String {
     if before == 0 {
         return "new".into();
     }
@@ -69,7 +65,7 @@ pub fn change(now: u64, before: u64) -> String {
 }
 
 /// A count with its noun, such as `1 run` or `3 runs`.
-pub fn count(n: impl Into<u64>, noun: &str) -> String {
+pub(crate) fn count(n: impl Into<u64>, noun: &str) -> String {
     let n = n.into();
     if n == 1 {
         format!("1 {noun}")
@@ -79,7 +75,7 @@ pub fn count(n: impl Into<u64>, noun: &str) -> String {
 }
 
 /// A worktree by its folder's name, which tells a project's worktrees apart.
-pub fn folder(path: &std::path::Path) -> String {
+pub(crate) fn folder(path: &std::path::Path) -> String {
     path.file_name()
         .map_or_else(|| path.to_string_lossy(), |n| n.to_string_lossy())
         .into_owned()
@@ -88,12 +84,12 @@ pub fn folder(path: &std::path::Path) -> String {
 /// Where a project's use is measured when other projects' runs hold some of its runs, from its
 /// share: `all` when they hold every one, so it has no use of its own, and the words that say
 /// where. `None` when no other project's run holds any of them.
-pub struct Elsewhere {
+pub(crate) struct Elsewhere {
     pub all: bool,
     pub text: String,
 }
 
-pub fn elsewhere(charged_runs: u32, counted_in: &[String]) -> Option<Elsewhere> {
+pub(crate) fn elsewhere(charged_runs: u32, counted_in: &[String]) -> Option<Elsewhere> {
     if counted_in.is_empty() {
         return None;
     }
@@ -110,7 +106,7 @@ pub fn elsewhere(charged_runs: u32, counted_in: &[String]) -> Option<Elsewhere> 
 }
 
 /// `text` cut to `width` characters, with an ellipsis when cut.
-pub fn fit(text: &str, width: usize) -> String {
+pub(crate) fn fit(text: &str, width: usize) -> String {
     if text.chars().count() <= width {
         return text.to_owned();
     }
@@ -125,6 +121,7 @@ pub fn fit(text: &str, width: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use fastgate_base::format::bytes;
 
     #[test]
     fn units_and_durations_read_as_people_say_them() {

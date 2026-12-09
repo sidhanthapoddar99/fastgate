@@ -30,7 +30,7 @@ const HOME_ONLY: &[EnvVar] = &[HOME, RUNTIME, PRIVATE];
 
 /// Every variable the queue reads, and those it sets in a run, so a run's own variables never draw
 /// the unknown-variable warning.
-pub const ENV: &[EnvVar] = &[
+pub(super) const ENV: &[EnvVar] = &[
     HOME,
     RUNTIME,
     PRIVATE,
@@ -61,7 +61,7 @@ macro_rules! schema {
     };
 }
 
-pub const QUEUE: Doc = Doc {
+pub(super) const QUEUE: Doc = Doc {
     path: "queue",
     examples: &[
         Example {
@@ -83,7 +83,7 @@ pub const QUEUE: Doc = Doc {
     ..Doc::EMPTY
 };
 
-pub const WHY: Doc = Doc {
+pub(super) const WHY: Doc = Doc {
     path: "queue why",
     examples: &[
         Example {
@@ -105,7 +105,7 @@ pub const WHY: Doc = Doc {
     ..Doc::EMPTY
 };
 
-pub const CANCEL: Doc = Doc {
+pub(super) const CANCEL: Doc = Doc {
     path: "queue cancel",
     examples: &[
         Example {
@@ -127,7 +127,7 @@ pub const CANCEL: Doc = Doc {
     ..Doc::EMPTY
 };
 
-pub const EXEC: Doc = Doc {
+pub(super) const EXEC: Doc = Doc {
     path: "queue exec",
     examples: &[
         Example {

@@ -21,8 +21,8 @@ pub(super) use portable::check as portable_check;
 use super::load_args::load_args;
 use crate::frame::spec::{Ctx, Exit, Failure, Outcome};
 use clap::{Arg, ArgMatches, Command};
+use fastgate_diag::findings::{Summary, UnitResult, report};
 use fastgate_diag::{Diagnostic, ExitClass, codes::lint as code};
-use fastgate_lint::{Summary, UnitResult, report};
 use fastgate_workspace::config::Loaded;
 use fastgate_workspace::git::Repo;
 use fastgate_workspace::select::Rung;
@@ -259,7 +259,7 @@ fn results_text(kind: Kind, results: &[UnitResult]) -> fastgate_diag::Result<Str
         )
         .boxed()
     };
-    fastgate_lint::report::write_text(&mut writer, results, kind.name())
+    fastgate_diag::findings::report::write_text(&mut writer, results, kind.name())
         .map_err(|_| too_large())?;
     writer.finish().map_err(|_| too_large())
 }

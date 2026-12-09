@@ -5,7 +5,7 @@ use super::native_check::{self, Kind};
 use crate::frame::spec::{Ctx, Doc, Example, Failure, Group, Outcome, Spec};
 use clap::{ArgMatches, Command};
 
-pub const SPEC: Spec = Spec {
+pub(crate) const SPEC: Spec = Spec {
     name: "lint",
     group: Group::Lint,
     command,

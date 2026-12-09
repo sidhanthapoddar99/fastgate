@@ -8,7 +8,7 @@ use fastgate_queue::machine;
 
 /// Read the host capabilities shown in machine status.
 #[cfg(target_os = "linux")]
-pub fn read() -> Vec<Capability> {
+pub(crate) fn read() -> Vec<Capability> {
     vec![
         containment(),
         io_accounting(),
@@ -87,7 +87,7 @@ fn pressure_accounting() -> Capability {
 }
 
 #[cfg(not(target_os = "linux"))]
-pub fn read() -> Vec<Capability> {
+pub(crate) fn read() -> Vec<Capability> {
     vec![
         Capability {
             name: "memory-cap".into(),

@@ -57,13 +57,13 @@ pub(super) struct Reserved {
 impl Reserved {
     pub(super) fn new(
         lease: Lease,
-        guard: fastgate_run::guard::Guard,
+        guard: fastgate_exec::process::guard::Guard,
         worker: bool,
         width: Option<u32>,
     ) -> Result<Self, Failure> {
         let slice = worker_slice(&lease)?;
-        if guard == fastgate_run::guard::Guard::Required && slice.is_none() {
-            return Err(fastgate_run::guard::unavailable(
+        if guard == fastgate_exec::process::guard::Guard::Required && slice.is_none() {
+            return Err(fastgate_exec::process::guard::unavailable(
                 "the machine queue has no user systemd slice",
             )
             .into());
@@ -343,7 +343,7 @@ fn serial(
         .disk_policy(&request.worktree)?
         .is_some_and(|policy| fastgate_queue::disk::needs_reclamation(&policy))
     {
-        fastgate_run::folder::Scratch::sweep_only(home.root(), &mut warnings);
+        fastgate_exec::scratch::Scratch::sweep_only(home.root(), &mut warnings);
     }
     let run = request.run.clone();
     let target = match work.picked.targets.as_slice() {
@@ -398,7 +398,7 @@ fn serial(
         }
     };
     if matches!(finished.0.ended, Ended::Retired(_)) {
-        fastgate_run::folder::Scratch::sweep_only(home.root(), &mut warnings);
+        fastgate_exec::scratch::Scratch::sweep_only(home.root(), &mut warnings);
     }
     let (outcome, mut timings) = finish(
         ctx,
@@ -740,7 +740,7 @@ fn sample_peaks(slice: &Path, work: &Work<'_>, peaks: &mut [Option<u64>]) {
             _ => 0,
         };
         let reading =
-            fastgate_run::process::scope::leased_target_peak(slice, work.run_id, index, parts);
+            fastgate_exec::process::scope::leased_target_peak(slice, work.run_id, index, parts);
         *peak = (*peak).max(reading);
     }
 }

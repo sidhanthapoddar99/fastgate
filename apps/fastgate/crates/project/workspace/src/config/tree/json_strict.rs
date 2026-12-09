@@ -4,7 +4,7 @@
 //! error, such as a non-breaking space or a byte order mark.
 
 /// The byte offset and the cause of the first character JSON does not allow, if there is one.
-pub fn first_fault(text: &str) -> Option<(usize, String)> {
+pub(super) fn first_fault(text: &str) -> Option<(usize, String)> {
     let (mut in_string, mut escaped) = (false, false);
     for (offset, c) in text.char_indices() {
         if in_string {

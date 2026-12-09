@@ -16,11 +16,11 @@ pub(crate) mod worker;
 #[cfg(not(target_os = "linux"))]
 pub(crate) mod worker {
     #[derive(Clone, Debug, serde::Deserialize, serde::Serialize)]
-    pub struct Address;
+    pub(crate) struct Address;
 }
 pub(super) use foreground::Foreground;
-pub use log::{Place as LogPlace, report_text};
-pub use observe::Plan;
+pub(crate) use log::{Place as LogPlace, report_text};
+pub(crate) use observe::Plan;
 
 use super::emit::{self, Printed};
 use crate::frame::render;
@@ -44,7 +44,7 @@ const INTERRUPTED: u8 = 130;
 const QUEUED_LINES: usize = 1 << 16;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Mode {
+pub(crate) enum Mode {
     /// The live view, the default on a terminal: lines that redraw in place, then a coloured
     /// result.
     Live,
@@ -59,19 +59,19 @@ pub enum Mode {
 }
 
 impl Mode {
-    pub fn json(self) -> bool {
+    pub(crate) fn json(self) -> bool {
         matches!(self, Self::Json | Self::Events)
     }
 }
 
 #[derive(Debug)]
-pub struct Stream {
+pub(crate) struct Stream {
     pub live: Live,
     writer: Option<JoinHandle<wire::Written>>,
 }
 
 #[derive(Clone, Debug)]
-pub struct Live {
+pub(crate) struct Live {
     mode: Mode,
     started: Instant,
     max_output: usize,
@@ -104,7 +104,7 @@ enum Line {
 }
 
 impl Stream {
-    pub fn start(mode: Mode, max_output: usize) -> Self {
+    pub(crate) fn start(mode: Mode, max_output: usize) -> Self {
         let (send, receive) = mpsc::sync_channel(QUEUED_LINES);
         let state: Arc<Mutex<State>> = Arc::default();
         let ticker = wire::Ticker::new(state.clone(), mode);
@@ -126,7 +126,7 @@ impl Stream {
         }
     }
 
-    pub fn finish(self, printed: Printed) -> u8 {
+    pub(crate) fn finish(self, printed: Printed) -> u8 {
         self.finish_with(printed, emit::deliver)
     }
 
@@ -211,38 +211,38 @@ impl Stream {
 }
 
 impl Live {
-    pub fn event_waits(&self) -> bool {
+    pub(crate) fn event_waits(&self) -> bool {
         self.mode == Mode::Events
     }
 
     /// Whether this mode prints the queue's waits as lines of its own: not the live view, whose
     /// board shows the queue, not the agent's compact lines, and nothing at all when headless.
-    pub fn prints_waits(&self) -> bool {
+    pub(crate) fn prints_waits(&self) -> bool {
         !matches!(self.mode, Mode::Live | Mode::Agent | Mode::Headless)
     }
 
     /// Whether the live view draws the run, and so wants its colour theme.
-    pub fn draws(&self) -> bool {
+    pub(crate) fn draws(&self) -> bool {
         self.mode == Mode::Live
     }
 
-    pub fn headless(&self) -> bool {
+    pub(crate) fn headless(&self) -> bool {
         self.mode == Mode::Headless
     }
 
-    pub fn remember(&self, retention: crate::runview::explain::Retention) {
+    pub(crate) fn remember(&self, retention: crate::runview::explain::Retention) {
         self.lock().retention = Some(retention);
     }
 
-    pub fn keep_timings(&self, timings: crate::runview::record::History) {
+    pub(crate) fn keep_timings(&self, timings: crate::runview::record::History) {
         self.lock().timings = Some(timings);
     }
 
-    pub fn show_insights(&self, enabled: bool) {
+    pub(crate) fn show_insights(&self, enabled: bool) {
         self.lock().show_insights = enabled;
     }
 
-    pub fn run_id(&self, run_id: &str) {
+    pub(crate) fn run_id(&self, run_id: &str) {
         self.lock().run_id = Some(run_id.into());
     }
 
@@ -252,7 +252,7 @@ impl Live {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
-    pub fn failure(&self, run_id: Option<&str>, part: Option<&str>, failure: Failure) {
+    pub(crate) fn failure(&self, run_id: Option<&str>, part: Option<&str>, failure: Failure) {
         let mut state = self.lock();
         self.first_failure(&mut state, run_id, part, failure);
     }
@@ -288,7 +288,7 @@ impl Live {
         state.first = Some(failure);
     }
 
-    pub fn wait(&self, ticket: &str, target: &str, place: usize, reason: &str) {
+    pub(crate) fn wait(&self, ticket: &str, target: &str, place: usize, reason: &str) {
         let mut state = self
             .state
             .lock()

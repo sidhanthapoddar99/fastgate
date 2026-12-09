@@ -27,7 +27,7 @@ pub(in crate::frame) struct Foreground {
 
 #[cfg(target_os = "linux")]
 impl Foreground {
-    pub fn start(mode: Mode, max_output: usize) -> Self {
+    pub(crate) fn start(mode: Mode, max_output: usize) -> Self {
         let stream = Stream::start(mode, max_output);
         let live = stream.live.clone();
         let terminal = Arc::new(Mutex::new(Some(stream)));
@@ -41,7 +41,7 @@ impl Foreground {
         }
     }
 
-    pub fn finish(self, printed: Printed) -> u8 {
+    pub(crate) fn finish(self, printed: Printed) -> u8 {
         let mut terminal = self.terminal.lock().unwrap_or_else(PoisonError::into_inner);
         // Once the watcher starts retiring work, only it can claim the terminal report.
         if owned::stopping() {
@@ -66,7 +66,7 @@ impl Foreground {
 
 #[cfg(not(target_os = "linux"))]
 impl Foreground {
-    pub fn start(mode: Mode, max_output: usize) -> Self {
+    pub(crate) fn start(mode: Mode, max_output: usize) -> Self {
         let stream = Stream::start(mode, max_output);
         Self {
             live: stream.live.clone(),
@@ -74,7 +74,7 @@ impl Foreground {
         }
     }
 
-    pub fn finish(self, printed: Printed) -> u8 {
+    pub(crate) fn finish(self, printed: Printed) -> u8 {
         if printed.exit == INTERRUPTED {
             write_until(
                 self.stream,

@@ -14,7 +14,7 @@ use serde_json::Value;
 /// Documents the frame prints that belong to no command, by the name `fastgate schema` takes:
 /// `version` is `fastgate --version --json`. No command may take one of these names.
 const RUN_EVENTS: &str = "run-events";
-pub const FRAME_DOCUMENTS: &[(&str, &str)] = &[
+pub(crate) const FRAME_DOCUMENTS: &[(&str, &str)] = &[
     (
         crate::frame::skill::NAME,
         include_str!("../../../../../schemas/commands/skill.json"),
@@ -30,9 +30,9 @@ pub const FRAME_DOCUMENTS: &[(&str, &str)] = &[
 ];
 
 /// The envelope every document shares.
-pub const ENVELOPE: &str = include_str!("../../../../../schemas/commands/envelope.json");
+pub(crate) const ENVELOPE: &str = include_str!("../../../../../schemas/commands/envelope.json");
 
-pub const SPEC: Spec = Spec {
+pub(crate) const SPEC: Spec = Spec {
     name: "schema",
     group: Group::Reference,
     command,
@@ -125,7 +125,7 @@ fn print(ctx: &Ctx, bundled: Value) -> Result<Outcome, Failure> {
 }
 
 /// Every command path whose doc has a schema, then the frame's own documents.
-pub fn with_schema(root: &Command) -> Vec<String> {
+pub(crate) fn with_schema(root: &Command) -> Vec<String> {
     tree::paths(root)
         .into_iter()
         .filter(|p| tree::doc_of(p).and_then(|d| d.schema).is_some())
@@ -134,7 +134,7 @@ pub fn with_schema(root: &Command) -> Vec<String> {
 }
 
 /// The command schema with the envelope under `$defs`.
-pub fn bundle(schema: &str) -> Result<Value, Failure> {
+pub(crate) fn bundle(schema: &str) -> Result<Value, Failure> {
     let mut command = parse(schema)?;
     let mut envelope = parse(ENVELOPE)?;
     if let Some(e) = envelope.as_object_mut() {

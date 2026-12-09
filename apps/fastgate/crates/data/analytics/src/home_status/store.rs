@@ -13,7 +13,7 @@ use fastgate_store::Area;
 use std::path::Path;
 
 /// The store under the home at `root`.
-pub fn info(root: &Path, findings: &mut Vec<Diagnostic>) -> StoreInfo {
+pub(super) fn info(root: &Path, findings: &mut Vec<Diagnostic>) -> StoreInfo {
     info_with(&Area::Store.path(root), findings, || {})
 }
 

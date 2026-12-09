@@ -3,13 +3,13 @@
 mod coverage;
 
 use super::inventory::tsc_inventory;
-use crate::finding::{Finding, Place};
 use crate::inputs::{self, receipt::FileReceipt};
 use crate::parse::Warnings;
-use crate::result::{Evidence, UnitResult};
 use crate::run::{Ctx, Watch, invoke, whole::verified};
 use crate::tool::Argv;
 use fastgate_diag::codes::lint as code;
+use fastgate_diag::findings::finding::{Finding, Place};
+use fastgate_diag::findings::result::{Evidence, UnitResult};
 use fastgate_workspace::check::Unit;
 use std::collections::BTreeSet;
 

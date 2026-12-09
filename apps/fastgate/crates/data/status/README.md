@@ -1,0 +1,35 @@
+# fastgate-status
+
+Gathers the machine status document that `fastgate status --machine` prints and every view draws, so two views cannot disagree. Every reader only reads, and the queue is read without its admission lock, so a run never waits on a view.
+
+## Public API
+
+| Module or type | What it gives |
+|---|---|
+| `doc` (also at the crate root) | `Status`, the whole document, and `FORMAT`. `Part<T>` holds each part as read, none or unknown, each with why, so a value that could not be read never shows as 0. The parts: `Machine`, `Share`, `Pressure`, `Point`, `Capability`, `Remote`; `QueueView`, `Running`, `Waiting`, `Budget`, `Damaged`; `History`, `Timings`, `CaseLists`; `Analytics`, `Builds`, `ConfigView`; `ProjectInsights`, `Insight` |
+| `Gatherer`, `Setup`, `Disk` | reads every part on its own clock and assembles the document: `new`, `gather`, `refresh_all`, `want_cases`. The build folders are skipped, measured before returning, or measured on a thread |
+| `wait` | `of`, `QueueWait`, `Holder`, `WaitReader`: where one run stands in the queue, for its own progress view while it waits |
+| `builds` | `worktrees`, `build_folders`, `allocated`, `measure`: the disk a checkout's build folders hold |
+| `HISTORY_RUNS` | how many of the newest runs the history and the per-project numbers count |
+
+## Depends on
+
+- `fastgate-analytics`, for the store's history, target and case timings, and the recorded insights.
+- `fastgate-base`, for the clock the document and each part are stamped with.
+- `fastgate-workspace`, to load the config in view, masked as `config show` masks it, and to open a folder's git checkout and its worktrees.
+- `fastgate-diag`, for the store reader's result and the config-not-found code.
+- `fastgate-store`, for the queue's and the store's paths in the home and the project ID.
+- `fastgate-exec`, to say whether IO accounting and write sampling work on this machine.
+- `fastgate-queue`, for the queue's snapshot, the machine readers, the CPU window and the disk probes.
+- `fastgate-schedule`, for the limits, the run classes and the reason a run waits.
+- `serde` and `serde_json`, because the document is JSON and a reader reads it back.
+
+Its tests also turn on the `test-scratch` feature of `fastgate-exec` and use `tempfile`.
+
+## Tests
+
+Unit tests sit beside the code: the waiting place in `src/wait/tests.rs`, the rest in each module. `tests/fixtures/status.json` is an older document that must still read and write. Run them with `./ctl test fastgate` from the repo root, or from `apps/fastgate`:
+
+```sh
+../../scripts/common/memory-scope.sh -- cargo test -p fastgate-status
+```

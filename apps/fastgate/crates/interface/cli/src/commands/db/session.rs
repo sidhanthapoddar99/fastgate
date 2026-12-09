@@ -9,9 +9,9 @@ use std::path::PathBuf;
 #[cfg(target_os = "linux")]
 mod backend;
 #[cfg(target_os = "linux")]
-pub use backend::run;
+pub(super) use backend::run;
 
-pub const DOC: Doc = Doc {
+pub(super) const DOC: Doc = Doc {
     path: "db session",
     examples: &[
         Example {
@@ -51,7 +51,7 @@ pub const DOC: Doc = Doc {
     wrapper: true,
 };
 
-pub fn command() -> Command {
+pub(super) fn command() -> Command {
     Command::new("session")
         .about("Run a command as one database run: the server, the template, and a copy per case")
         .long_about(

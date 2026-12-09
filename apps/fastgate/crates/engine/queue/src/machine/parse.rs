@@ -2,7 +2,7 @@
 //! not understand, and the caller turns that into an error naming the file.
 
 /// A field of `/proc/meminfo`, such as `MemAvailable`, in bytes.
-pub fn meminfo(text: &str, field: &str) -> Option<u64> {
+pub(crate) fn meminfo(text: &str, field: &str) -> Option<u64> {
     text.lines().find_map(|line| {
         let rest = line.strip_prefix(field)?.strip_prefix(':')?;
         let mut words = rest.split_whitespace();
@@ -15,14 +15,14 @@ pub fn meminfo(text: &str, field: &str) -> Option<u64> {
 }
 
 /// The one-minute load average, the first field of `/proc/loadavg`.
-pub fn load1(text: &str) -> Option<f64> {
+pub(crate) fn load1(text: &str) -> Option<f64> {
     text.split_whitespace().next()?.parse().ok()
 }
 
 /// The machine's CPU time from the `cpu` line of `/proc/stat`, in clock ticks: the busy part,
 /// the whole, and the number of CPUs (`cpuN` lines). Busy is user, nice, system, irq, softirq and
 /// steal; idle and iowait are not busy. Guest time is already inside user and nice.
-pub fn cpu_stat(text: &str) -> Option<CpuTicks> {
+pub(crate) fn cpu_stat(text: &str) -> Option<CpuTicks> {
     let mut lines = text.lines();
     let first = lines.next()?.strip_prefix("cpu ")?;
     let f: Vec<u64> = first
@@ -57,7 +57,7 @@ pub struct CpuTicks {
 }
 
 /// `avg10` of the `some` or `full` line of a pressure file, as a percentage.
-pub fn pressure_avg10(text: &str, line: &str) -> Option<f64> {
+pub(crate) fn pressure_avg10(text: &str, line: &str) -> Option<f64> {
     text.lines().find_map(|l| {
         let rest = l.strip_prefix(line)?.strip_prefix(' ')?;
         rest.split_whitespace()
@@ -69,12 +69,12 @@ pub fn pressure_avg10(text: &str, line: &str) -> Option<f64> {
 }
 
 /// The cgroup v2 path in `/proc/<pid>/cgroup`: the `0::` line.
-pub fn cgroup_path(text: &str) -> Option<&str> {
+pub(crate) fn cgroup_path(text: &str) -> Option<&str> {
     text.lines().find_map(|l| l.strip_prefix("0::"))
 }
 
 /// A cgroup memory limit file such as `memory.max`: a byte count, or `None` for `max`.
-pub fn limit(text: &str) -> Option<Option<u64>> {
+pub(crate) fn limit(text: &str) -> Option<Option<u64>> {
     match text.trim() {
         "max" => Some(None),
         n => n.parse().ok().map(Some),
@@ -82,12 +82,12 @@ pub fn limit(text: &str) -> Option<Option<u64>> {
 }
 
 /// A plain byte count, such as `memory.current` or `memory.peak`.
-pub fn count(text: &str) -> Option<u64> {
+pub(crate) fn count(text: &str) -> Option<u64> {
     text.trim().parse().ok()
 }
 
 /// `usage_usec` from a cgroup's `cpu.stat`, in microseconds.
-pub fn cpu_usage_usec(text: &str) -> Option<u64> {
+pub(crate) fn cpu_usage_usec(text: &str) -> Option<u64> {
     text.lines()
         .find_map(|l| l.strip_prefix("usage_usec "))?
         .trim()
@@ -96,7 +96,7 @@ pub fn cpu_usage_usec(text: &str) -> Option<u64> {
 }
 
 /// A `<name> <value>` field of a flat keyed file such as `memory.stat`.
-pub fn keyed(text: &str, name: &str) -> Option<u64> {
+pub(crate) fn keyed(text: &str, name: &str) -> Option<u64> {
     text.lines()
         .find_map(|l| l.strip_prefix(name)?.strip_prefix(' '))?
         .trim()

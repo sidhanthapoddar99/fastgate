@@ -2,8 +2,9 @@
 
 mod progress;
 
-use crate::finding::{Finding, Level, Place};
-use crate::parse::{Output, Report, json_error};
+use crate::parse::{Report, json_error};
+use fastgate_diag::findings::finding::{Finding, Level, Place};
+use fastgate_exec::process::capture::Output;
 use serde::Deserialize;
 use std::path::{Component, Path};
 
@@ -167,8 +168,9 @@ fn file_path(uri: &str) -> Result<String, String> {
 #[cfg(test)]
 mod tests {
     use super::file_path;
-    use crate::finding::{Level, Place};
-    use crate::parse::{self, Output};
+    use crate::parse;
+    use fastgate_diag::findings::finding::{Level, Place};
+    use fastgate_exec::process::capture::Output;
     use fastgate_workspace::check::{Mode, Tool};
     use std::path::Path;
 

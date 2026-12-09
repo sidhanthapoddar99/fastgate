@@ -11,10 +11,10 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Clear, Paragraph};
 
 const NAV_W: u16 = 22;
-pub const MIN_W: u16 = 80;
-pub const MIN_H: u16 = 20;
+pub(crate) const MIN_W: u16 = 80;
+pub(crate) const MIN_H: u16 = 20;
 
-pub fn draw(f: &mut Frame, app: &App) {
+pub(crate) fn draw(f: &mut Frame, app: &App) {
     let area = f.area();
     let t = &app.theme;
     f.render_widget(Block::default().style(t.base()), area);

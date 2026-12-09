@@ -4,7 +4,7 @@
 
 use crate::common;
 use crate::common::{Project, codes};
-use fastgate_lint::Status;
+use fastgate_diag::findings::Status;
 use fastgate_workspace::check::{Mode, Tool};
 
 fn ruff_project() -> Project {
@@ -290,7 +290,7 @@ fn runner_failures_stop_the_whole_unit() {
     type Failure = (
         &'static str,
         &'static str,
-        fn() -> fastgate_lint::UnitResult,
+        fn() -> fastgate_diag::findings::UnitResult,
     );
     let rows: [Failure; 3] = [
         ("missing launcher", "FG9002", || launch_result(false)),
@@ -321,7 +321,7 @@ fn runner_failures_stop_the_whole_unit() {
     }
 }
 
-fn launch_result(launchable: bool) -> fastgate_lint::UnitResult {
+fn launch_result(launchable: bool) -> fastgate_diag::findings::UnitResult {
     let p = ruff_project();
     p.set(
         "fake.sh",
@@ -342,7 +342,7 @@ esac
     }
 }
 
-fn late_formatter_result() -> fastgate_lint::UnitResult {
+fn late_formatter_result() -> fastgate_diag::findings::UnitResult {
     let mut p = Project::new(Tool::Oxfmt, &[]);
     for i in 0..500 {
         p.put(

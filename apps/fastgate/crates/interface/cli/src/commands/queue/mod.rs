@@ -45,7 +45,7 @@ pub(crate) fn project_idle(_: &std::path::Path, _: &str) -> bool {
     false
 }
 
-pub const SPEC: Spec = Spec {
+pub(crate) const SPEC: Spec = Spec {
     name: "queue",
     group: Group::Results,
     command,

@@ -9,14 +9,14 @@ use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Cell, Row};
 
-pub fn rows(app: &App) -> usize {
+pub(super) fn rows(app: &App) -> usize {
     app.status
         .as_ref()
         .and_then(|s| s.config.read())
         .map_or(0, |c| c.rows.len())
 }
 
-pub fn draw(f: &mut Frame, area: Rect, app: &App) {
+pub(super) fn draw(f: &mut Frame, area: Rect, app: &App) {
     let Some(s) = &app.status else { return };
     let t = &app.theme;
     let inner = card(f, area, &format!("Config for {}", s.folder.display()), t);

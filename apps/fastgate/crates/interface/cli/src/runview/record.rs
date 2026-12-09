@@ -7,7 +7,10 @@ use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 #[cfg(target_os = "linux")]
-pub fn omission_warnings(doc: &serde_json::Value, limit: &str) -> Vec<fastgate_diag::Diagnostic> {
+pub(crate) fn omission_warnings(
+    doc: &serde_json::Value,
+    limit: &str,
+) -> Vec<fastgate_diag::Diagnostic> {
     doc["targets"]
         .as_array()
         .into_iter()
@@ -22,7 +25,7 @@ pub fn omission_warnings(doc: &serde_json::Value, limit: &str) -> Vec<fastgate_d
         .collect()
 }
 
-pub struct Details<'a> {
+pub(crate) struct Details<'a> {
     pub root: &'a Path,
     pub commit: Option<String>,
     pub id: &'a str,
@@ -36,7 +39,7 @@ pub struct Details<'a> {
 
 /// The timing data carried through the private worker packet until the coordinator settles it.
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
-pub struct Timing {
+pub(crate) struct Timing {
     pub commit: Option<String>,
     pub started: SystemTime,
     pub width: u32,
@@ -46,7 +49,7 @@ pub struct Timing {
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
-pub struct Pending {
+pub(crate) struct Pending {
     pub id: String,
     pub timing: Timing,
     pub targets: Vec<TargetRow>,
@@ -57,14 +60,14 @@ pub struct Pending {
 }
 
 #[derive(Debug)]
-pub struct History {
+pub(crate) struct History {
     pub home: Home,
     pub project: ProjectId,
     pub root: std::path::PathBuf,
     pub rows: Vec<Pending>,
 }
 
-pub fn defer(
+pub(crate) fn defer(
     live: Option<&crate::frame::events::Live>,
     home: &Home,
     project: &ProjectId,
@@ -84,7 +87,7 @@ pub fn defer(
 }
 
 impl History {
-    pub fn settle(self, exit: u8) {
+    pub(crate) fn settle(self, exit: u8) {
         if exit == 130 {
             return;
         }
@@ -110,7 +113,7 @@ impl History {
 }
 
 impl Pending {
-    pub fn from_report(
+    pub(crate) fn from_report(
         id: &str,
         commit: Option<&str>,
         started: SystemTime,
@@ -138,7 +141,7 @@ impl Pending {
     }
 
     #[cfg(target_os = "linux")]
-    pub fn matches(&self, doc: &serde_json::Value) -> bool {
+    pub(crate) fn matches(&self, doc: &serde_json::Value) -> bool {
         doc["run_id"] == self.id
             && doc["targets"].as_array().is_some_and(|targets| {
                 targets
@@ -153,7 +156,7 @@ impl Pending {
     }
 
     #[cfg(target_os = "linux")]
-    pub fn matches_subset(&self, doc: &serde_json::Value) -> bool {
+    pub(crate) fn matches_subset(&self, doc: &serde_json::Value) -> bool {
         doc["run_id"] == self.id
             && doc["targets"].as_array().is_some_and(|reported| {
                 let mut seen = std::collections::BTreeSet::new();
@@ -189,7 +192,7 @@ impl Pending {
     }
 }
 
-pub fn save(
+pub(crate) fn save(
     home: &Home,
     project: &ProjectId,
     run: Details<'_>,
@@ -223,7 +226,7 @@ fn epoch_ms(at: SystemTime) -> Option<i64> {
         .filter(|ms| *ms > 0)
 }
 
-pub fn case_rows(report: &Report) -> Vec<CaseRow> {
+pub(crate) fn case_rows(report: &Report) -> Vec<CaseRow> {
     report
         .targets
         .iter()

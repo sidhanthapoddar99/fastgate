@@ -17,7 +17,7 @@ mod tests;
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
-pub enum Action<'a> {
+pub(crate) enum Action<'a> {
     Fix { location: &'a str },
     Rerun { command: &'a str },
     Wait { reason: &'a str },
@@ -25,7 +25,7 @@ pub enum Action<'a> {
 }
 
 impl<'a> Action<'a> {
-    pub fn failure(failure: &'a Failure) -> Self {
+    pub(crate) fn failure(failure: &'a Failure) -> Self {
         match &failure.location {
             Some(location) => Self::Fix { location },
             None => Self::Rerun {
@@ -64,7 +64,7 @@ impl State {
     }
 }
 
-pub fn add(
+pub(crate) fn add(
     printed: &mut Printed,
     doc: &mut Value,
     elapsed_ms: u64,

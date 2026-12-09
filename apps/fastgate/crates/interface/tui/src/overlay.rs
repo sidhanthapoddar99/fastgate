@@ -5,6 +5,7 @@ use crate::app::{App, RunView};
 use crate::fmt;
 use crate::theme::CROSS;
 use crate::widgets::{self, card};
+use fastgate_base::format;
 use fastgate_status::RunResult;
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
@@ -42,7 +43,7 @@ const KEYS: [(&str, &str); 14] = [
 ];
 
 /// The keys, in a box sized to them in the middle of `area`.
-pub fn help(f: &mut Frame, area: Rect, app: &App) {
+pub(crate) fn help(f: &mut Frame, area: Rect, app: &App) {
     let t = &app.theme;
     let (w, h) = (74.min(area.width), (KEYS.len() as u16 + 2).min(area.height));
     let box_ = Rect::new(
@@ -66,7 +67,7 @@ pub fn help(f: &mut Frame, area: Rect, app: &App) {
 }
 
 /// The open run over the whole of `area`.
-pub fn run(f: &mut Frame, area: Rect, app: &App, view: &RunView) {
+pub(crate) fn run(f: &mut Frame, area: Rect, app: &App, view: &RunView) {
     let t = &app.theme;
     let run = app
         .status
@@ -133,7 +134,7 @@ fn target_table(f: &mut Frame, area: Rect, run: &RunResult, view: &RunView, app:
                 Cell::from(Span::styled(x.status.clone(), t.s(color))),
                 Cell::from(x.target.clone()),
                 Cell::from(fmt::duration(x.wall_ms)),
-                widgets::cell(fmt::known(x.peak_bytes, fmt::bytes), t),
+                widgets::cell(fmt::known(x.peak_bytes, format::bytes), t),
                 Cell::from(Span::styled(early, t.s_dim())),
             ])
         })

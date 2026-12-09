@@ -8,8 +8,8 @@
 //! An indented line continues the finding above it. Any other line is unreadable, so a change in
 //! tsc's format is caught, not dropped.
 
-use crate::finding::{Finding, Fix, Level, Place};
 use crate::parse::Report;
+use fastgate_diag::findings::finding::{Finding, Fix, Level, Place};
 use std::path::{Component, Path};
 
 #[derive(Clone, Copy)]

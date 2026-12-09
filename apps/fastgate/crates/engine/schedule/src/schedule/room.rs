@@ -17,7 +17,7 @@ use std::path::PathBuf;
 pub const PRESSURE_STOP: f64 = 10.0;
 
 #[derive(Debug, Clone)]
-pub struct Room {
+pub(super) struct Room {
     budget: Budget,
     other_threads: i64,
     available: u64,
@@ -69,7 +69,7 @@ impl Share {
 }
 
 impl Room {
-    pub fn new(budget: &Budget, machine: &Machine, leases: &[Live]) -> Self {
+    pub(super) fn new(budget: &Budget, machine: &Machine, leases: &[Live]) -> Self {
         let held_threads: i64 = leases
             .iter()
             .filter(|l| super::machine_charge(&l.lease.ticket, leases))
@@ -114,7 +114,7 @@ impl Room {
 
     /// A different waiter may have a tighter budget. Keep all existing debits and rebase the
     /// remaining resources onto its own policy plus every committed or projected grant's reserve.
-    pub fn set_budget(&mut self, next: Budget) {
+    pub(super) fn set_budget(&mut self, next: Budget) {
         let previous = self.budget;
         let change = |old: u64, new: u64| as_i64(new) - as_i64(old);
         let delta = change(u64::from(previous.threads), u64::from(next.threads));
@@ -149,7 +149,7 @@ impl Room {
         self.fit_claims(t, threads)
     }
 
-    pub fn fits(&self, t: &Ticket) -> Result<u32, Reason> {
+    pub(super) fn fits(&self, t: &Ticket) -> Result<u32, Reason> {
         if let Some(reason) = self.alone_blocks(t) {
             return Err(reason);
         }
@@ -200,7 +200,7 @@ impl Room {
     /// Whether `t` could start were every thread and byte of the budget free, with its project's
     /// share, its slots and its claims as they are now. Only such a run gains from the runs after
     /// it being held back: holding them back frees shared room, and nothing else.
-    pub fn could_start_freed(&self, t: &Ticket) -> bool {
+    pub(super) fn could_start_freed(&self, t: &Ticket) -> bool {
         let min = i64::from(t.ask.threads_min);
         self.attainable(t)
             && self.share_fits(t).is_ok_and(|n| n >= min)
@@ -210,7 +210,7 @@ impl Room {
             && self.claims_fit(t).is_ok()
     }
 
-    pub fn attainable(&self, t: &Ticket) -> bool {
+    pub(super) fn attainable(&self, t: &Ticket) -> bool {
         self.budget.threads >= t.ask.threads_min
             && self.budget.memory >= t.ask.memory
             && self.available.saturating_sub(self.floor as u64) >= t.admission_memory()
@@ -300,7 +300,7 @@ impl Room {
 
     /// Takes a grant out of the room. Existing grants were already charged against both ledgers
     /// when this room was made.
-    pub fn take(&mut self, t: &Ticket, threads: u32, memory: u64, new: bool) {
+    pub(super) fn take(&mut self, t: &Ticket, threads: u32, memory: u64, new: bool) {
         self.busy |= !t.ask.claims_only();
         let top = self.children.charges_machine(t);
         if t.ask.alone && top {
@@ -351,7 +351,7 @@ impl Room {
     }
 
     /// Keeps the slots a starved run asks for, at its least threads, from the runs after it.
-    pub fn hold_slots(&mut self, t: &Ticket) {
+    pub(super) fn hold_slots(&mut self, t: &Ticket) {
         for (name, slot) in &t.ask.slots {
             let s = self.slots.entry(name.clone()).or_insert((0, i64::MAX));
             s.0 += i64::from(slot.taken(t.ask.threads_min));

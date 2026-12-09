@@ -31,7 +31,7 @@ pub(super) struct Sample {
 }
 
 impl Sample {
-    pub fn walk(&mut self, directory: &OwnedFd, limit: u64) {
+    pub(super) fn walk(&mut self, directory: &OwnedFd, limit: u64) {
         let Ok(entries) = Dir::read_from(directory) else {
             self.incomplete = true;
             return;

@@ -20,7 +20,7 @@ use std::time::Duration;
 
 /// The enclosing CTL job owns the test binary, not the private fixture queue.
 /// Enter the same explicit fixture mode as the CLI integration tests before admitting children.
-pub fn in_fixture_queue(case: &str) -> bool {
+pub(crate) fn in_fixture_queue(case: &str) -> bool {
     const CHILD: &str = "FG_DB_INTEGRATION_CASE";
     if std::env::var(CHILD).as_deref() == Ok(case) {
         return true;
@@ -42,31 +42,31 @@ pub fn in_fixture_queue(case: &str) -> bool {
     false
 }
 
-pub struct Home {
+pub(crate) struct Home {
     dir: PathBuf,
 }
 
 const TEST_HOME: &str = "FG_DB_INTEGRATION_HOME";
 const TEST_LABEL: &str = "FG_DB_INTEGRATION_FIXTURE_LABEL";
 
-pub fn fixture_label() -> String {
+pub(crate) fn fixture_label() -> String {
     std::env::var(TEST_LABEL).expect("the parent owns the Docker fixture")
 }
 
 impl Home {
-    pub fn new(test: &str) -> Home {
+    pub(crate) fn new(test: &str) -> Home {
         let dir = PathBuf::from(std::env::var_os(TEST_HOME).expect("the parent owns the home"))
             .join(test);
         std::fs::create_dir(&dir).expect("the fixture home");
         Home { dir }
     }
 
-    pub fn db_dir(&self) -> PathBuf {
+    pub(crate) fn db_dir(&self) -> PathBuf {
         self.dir.join("db")
     }
 
     /// A new, empty folder in this home, for one scenario's marks.
-    pub fn marks(&self) -> PathBuf {
+    pub(crate) fn marks(&self) -> PathBuf {
         tempfile::Builder::new()
             .prefix("marks-")
             .tempdir_in(&self.dir)
@@ -75,26 +75,29 @@ impl Home {
     }
 }
 
-pub fn queue_store(db_dir: &Path) -> Store {
+pub(crate) fn queue_store(db_dir: &Path) -> Store {
     Store::at(&db_dir.parent().expect("home").join("queue")).expect("local fixture queue")
 }
 
-pub fn maintain_borrower(store: &Store, action: BorrowerAction<'_>) -> fastgate_diag::Result<()> {
+pub(crate) fn maintain_borrower(
+    store: &Store,
+    action: BorrowerAction<'_>,
+) -> fastgate_diag::Result<()> {
     match action {
         BorrowerAction::Prepare(run) => store.settle_retained_tree(run).map(|_| ()),
         BorrowerAction::Cleaned(run) => store.acknowledge_tree(run),
     }
 }
 
-pub fn borrowers(store: &Store) -> Borrowers<'_> {
+pub(crate) fn borrowers(store: &Store) -> Borrowers<'_> {
     Borrowers::new(store, maintain_borrower)
 }
 
-pub fn collect(db_dir: &Path, stop: Stop) -> fastgate_diag::Result<gc::Report> {
+pub(crate) fn collect(db_dir: &Path, stop: Stop) -> fastgate_diag::Result<gc::Report> {
     gc::collect(db_dir, Some(borrowers(&queue_store(db_dir))), stop)
 }
 
-pub fn request(root: &Path) -> Request {
+pub(crate) fn request(root: &Path) -> Request {
     Request {
         run: RunId::generate(),
         project: "db-fixture".into(),
@@ -118,7 +121,7 @@ pub fn request(root: &Path) -> Request {
     }
 }
 
-pub fn queue(db_dir: &Path) -> Queue {
+pub(crate) fn queue(db_dir: &Path) -> Queue {
     let limits = Limits {
         reserve_cpu: Amount::Count(0),
         reserve_memory: Some(Amount::Count(0)),
@@ -131,17 +134,17 @@ pub fn queue(db_dir: &Path) -> Queue {
     queue
 }
 
-pub fn admit(db_dir: &Path, root: &Path) -> Lease {
+pub(crate) fn admit(db_dir: &Path, root: &Path) -> Lease {
     queue(db_dir)
         .admit(request(root), Wait::yes(), &mut |_| {})
         .expect("fixture lease")
 }
 
-pub fn open(db_dir: &Path, db: &Database) -> fastgate_diag::Result<Session> {
+pub(crate) fn open(db_dir: &Path, db: &Database) -> fastgate_diag::Result<Session> {
     open_with(db_dir, db, &SessionOptions::default())
 }
 
-pub fn open_with(
+pub(crate) fn open_with(
     db_dir: &Path,
     db: &Database,
     options: &SessionOptions,
@@ -158,7 +161,7 @@ pub fn open_with(
 
 /// A connection from a `postgresql://user:password@host:port/database` URL, as the broker writes
 /// them; a query string is not read.
-pub fn connect(url: &str) -> Conn {
+pub(crate) fn connect(url: &str) -> Conn {
     let rest = url.strip_prefix("postgresql://").expect("a URL");
     let rest = rest.split_once('?').map_or(rest, |(r, _)| r);
     let (auth, rest) = rest.split_once('@').expect("auth");
@@ -179,7 +182,7 @@ pub fn connect(url: &str) -> Conn {
 }
 
 /// Wait for a process on the other side of a fixture barrier to publish its marker.
-pub fn wait_for(path: &Path) {
+pub(crate) fn wait_for(path: &Path) {
     wait_until(
         || path.is_file().then_some(()),
         || {
@@ -191,7 +194,7 @@ pub fn wait_for(path: &Path) {
     );
 }
 
-pub fn hold_case(marks: &Path) {
+pub(crate) fn hold_case(marks: &Path) {
     if marks.join("hold").is_file() {
         let pending = marks.join("running.tmp");
         std::fs::write(&pending, std::process::id().to_string()).expect("record the child");
@@ -206,7 +209,7 @@ const WRAP_REPORT: &str = "FG_DB_WRAP_REPORT";
 
 /// How one case ended under the wrapper, as the wrapper's own process reported it.
 #[derive(Debug)]
-pub struct Wrapped {
+pub(crate) struct Wrapped {
     /// The wrapper's exit, which passes on the case's.
     pub status: std::process::ExitStatus,
     pub record: Record,
@@ -216,7 +219,7 @@ pub struct Wrapped {
 
 /// The parts of a case record the scenarios read.
 #[derive(Debug, serde::Deserialize)]
-pub struct Record {
+pub(crate) struct Record {
     pub attempt: String,
     pub case: Option<String>,
     pub copy: String,
@@ -232,12 +235,25 @@ struct Report {
     #[serde(default)]
     warnings: Vec<String>,
     error: Option<String>,
+    #[serde(default)]
+    message: String,
+}
+
+/// The wrapper's diagnostic: its code, and its whole message for a failing assertion to show.
+#[derive(Debug)]
+pub(crate) struct WrapError {
+    pub code: String,
+    pub message: String,
 }
 
 /// Wraps `program args` as one case of the run whose file is `run_file`, as `fastgate wrap-db`
 /// does: in a process of its own that supervises the case's descendants. An error is the code of
-/// the wrapper's diagnostic.
-pub fn wrap(run_file: &Path, program: &OsString, args: &[OsString]) -> Result<Wrapped, String> {
+/// the wrapper's diagnostic, with its message.
+pub(crate) fn wrap(
+    run_file: &Path,
+    program: &OsString,
+    args: &[OsString],
+) -> Result<Wrapped, WrapError> {
     let report = tempfile::NamedTempFile::new().expect("the wrapper's report");
     let argv: Vec<&str> = std::iter::once(program)
         .chain(args)
@@ -254,7 +270,10 @@ pub fn wrap(run_file: &Path, program: &OsString, args: &[OsString]) -> Result<Wr
     let report: Report = serde_json::from_slice(&text)
         .unwrap_or_else(|e| panic!("the wrapper's report does not read ({e}), exit {status}"));
     if let Some(code) = report.error {
-        return Err(code);
+        return Err(WrapError {
+            code,
+            message: report.message,
+        });
     }
     Ok(Wrapped {
         status,
@@ -285,7 +304,10 @@ fn wrapper() {
             }),
             i32::from(fastgate_db::child::shell_code(&ended.status)),
         ),
-        Err(e) => (serde_json::json!({ "error": e.code.id }), 3),
+        Err(e) => (
+            serde_json::json!({ "error": e.code.id, "message": e.to_string() }),
+            3,
+        ),
     };
     std::fs::write(report, text.to_string()).expect("write the report");
     std::process::exit(code);

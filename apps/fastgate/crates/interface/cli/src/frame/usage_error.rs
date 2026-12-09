@@ -6,7 +6,7 @@ use fastgate_diag::{Diagnostic, codes::cli as code};
 
 /// The diagnostic for a parser error at the command path `path`, such as `["config"]`, for the
 /// command line `args`. A typo with a close match hints at the corrected command line.
-pub fn diagnostic(err: &clap::Error, path: &[String], args: &[String]) -> Diagnostic {
+pub(crate) fn diagnostic(err: &clap::Error, path: &[String], args: &[String]) -> Diagnostic {
     let at = command_line(path);
     let help = format!("{at} --help");
     match err.kind() {
@@ -47,7 +47,7 @@ pub fn diagnostic(err: &clap::Error, path: &[String], args: &[String]) -> Diagno
 }
 
 /// `fastgate` and the command path.
-pub fn command_line(path: &[String]) -> String {
+pub(crate) fn command_line(path: &[String]) -> String {
     std::iter::once("fastgate")
         .chain(path.iter().map(String::as_str))
         .collect::<Vec<_>>()
@@ -85,7 +85,7 @@ fn corrected(args: &[String], word: &str, with: &str) -> Option<String> {
 }
 
 /// A word as a POSIX shell reads it back: bare when it is plain, else in single quotes.
-pub fn quote(word: &str) -> String {
+pub(crate) fn quote(word: &str) -> String {
     let plain = !word.is_empty()
         && word
             .chars()

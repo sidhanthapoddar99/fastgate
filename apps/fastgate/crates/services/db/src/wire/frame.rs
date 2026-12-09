@@ -7,7 +7,7 @@ use std::io::Read;
 /// the stream is out of step, so it is refused rather than allocated.
 const MAX_MESSAGE: usize = 16 << 20;
 
-pub fn message(tag: u8, body: &[u8]) -> Vec<u8> {
+pub(super) fn message(tag: u8, body: &[u8]) -> Vec<u8> {
     let mut out = Vec::with_capacity(body.len() + 5);
     out.push(tag);
     out.extend_from_slice(&((body.len() + 4) as i32).to_be_bytes());
@@ -15,7 +15,7 @@ pub fn message(tag: u8, body: &[u8]) -> Vec<u8> {
     out
 }
 
-pub fn read(stream: &mut impl Read) -> Result<(u8, Vec<u8>), PgError> {
+pub(super) fn read(stream: &mut impl Read) -> Result<(u8, Vec<u8>), PgError> {
     let mut head = [0u8; 5];
     stream.read_exact(&mut head)?;
     let len = i32::from_be_bytes([head[1], head[2], head[3], head[4]]);
@@ -29,16 +29,16 @@ pub fn read(stream: &mut impl Read) -> Result<(u8, Vec<u8>), PgError> {
 }
 
 /// Reads fields from one message body, failing on a short body.
-pub struct Reader<'a> {
+pub(super) struct Reader<'a> {
     rest: &'a [u8],
 }
 
 impl<'a> Reader<'a> {
-    pub fn new(body: &'a [u8]) -> Self {
+    pub(super) fn new(body: &'a [u8]) -> Self {
         Self { rest: body }
     }
 
-    pub fn bytes(&mut self, n: usize) -> Result<&'a [u8], PgError> {
+    pub(super) fn bytes(&mut self, n: usize) -> Result<&'a [u8], PgError> {
         if self.rest.len() < n {
             return Err(PgError::Protocol("a message ends early".into()));
         }
@@ -47,22 +47,22 @@ impl<'a> Reader<'a> {
         Ok(head)
     }
 
-    pub fn u8(&mut self) -> Result<u8, PgError> {
+    pub(super) fn u8(&mut self) -> Result<u8, PgError> {
         Ok(self.bytes(1)?[0])
     }
 
-    pub fn i16(&mut self) -> Result<i16, PgError> {
+    pub(super) fn i16(&mut self) -> Result<i16, PgError> {
         let b = self.bytes(2)?;
         Ok(i16::from_be_bytes([b[0], b[1]]))
     }
 
-    pub fn i32(&mut self) -> Result<i32, PgError> {
+    pub(super) fn i32(&mut self) -> Result<i32, PgError> {
         let b = self.bytes(4)?;
         Ok(i32::from_be_bytes([b[0], b[1], b[2], b[3]]))
     }
 
     /// The next NUL-ended string, or `None` at the list's ending NUL or the body's end.
-    pub fn cstr_or_end(&mut self) -> Result<Option<String>, PgError> {
+    pub(super) fn cstr_or_end(&mut self) -> Result<Option<String>, PgError> {
         let Some(nul) = self.rest.iter().position(|&b| b == 0) else {
             return Ok(None);
         };
@@ -77,7 +77,7 @@ impl<'a> Reader<'a> {
     }
 
     /// The rest of the body as text.
-    pub fn rest_text(&mut self) -> Result<String, PgError> {
+    pub(super) fn rest_text(&mut self) -> Result<String, PgError> {
         let text = String::from_utf8(self.rest.to_vec())
             .map_err(|_| PgError::Protocol("a message is not UTF-8".into()))?;
         self.rest = &[];

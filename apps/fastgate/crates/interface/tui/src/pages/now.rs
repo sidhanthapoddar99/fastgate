@@ -3,17 +3,18 @@
 use crate::app::App;
 use crate::fmt::{self, UNKNOWN};
 use crate::widgets::{self, bar, card, cell};
+use fastgate_base::format;
 use fastgate_status::{Running, Waiting};
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Cell, Row};
 
-pub fn rows(app: &App) -> usize {
+pub(super) fn rows(app: &App) -> usize {
     super::queue::rows(app)
 }
 
-pub fn draw(f: &mut Frame, area: Rect, app: &App) {
+pub(super) fn draw(f: &mut Frame, area: Rect, app: &App) {
     let Some(s) = &app.status else { return };
     let t = &app.theme;
     let [top, runs, results] = Layout::vertical([
@@ -63,7 +64,11 @@ fn summary(app: &App) -> Vec<Line<'static>> {
             ));
             spans.extend(bar(t, mem, 14));
             spans.push(Span::styled(
-                format!(" {} of {}", fmt::bytes(used), fmt::bytes(m.memory_total)),
+                format!(
+                    " {} of {}",
+                    format::bytes(used),
+                    format::bytes(m.memory_total)
+                ),
                 t.s_dim(),
             ));
             Line::from(spans)
@@ -84,7 +89,7 @@ fn summary(app: &App) -> Vec<Line<'static>> {
                         share_value(sh.cpu_threads, sh.cpu_threads_measured, |v| {
                             format!("{} threads", fmt::threads(v))
                         }),
-                        share_value(sh.memory, sh.memory_measured, fmt::bytes),
+                        share_value(sh.memory, sh.memory_measured, format::bytes),
                     ),
                     t.s_text(),
                 ),
@@ -133,7 +138,7 @@ fn warnings(
 
 /// A share's total, or the measured floor marked as such while a run is unmeasured.
 /// A floor of nothing says nothing, so it is left out.
-pub fn share_value<T: Copy + PartialEq + Default>(
+pub(super) fn share_value<T: Copy + PartialEq + Default>(
     whole: Option<T>,
     measured: T,
     show: fn(T) -> String,

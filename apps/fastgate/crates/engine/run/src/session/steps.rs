@@ -19,7 +19,7 @@ const FIRST_STEP_SLICE: usize = 1000;
 
 /// The steps that ran so far.
 #[derive(Default)]
-pub struct Done {
+pub(super) struct Done {
     pub reports: Vec<StepReport>,
 }
 
@@ -30,7 +30,7 @@ fn log_name(step: &str) -> String {
 
 /// Runs each step `run` needs that has not run yet. The name of a step that failed, now or
 /// earlier, when the target cannot run.
-pub fn run_needed(
+pub(super) fn run_needed(
     req: &Request<'_>,
     run: &Run,
     done: &mut Done,
@@ -154,7 +154,12 @@ fn whole(id: &str, ended: &Ended) -> Evidence {
 }
 
 /// The result of a target whose step failed.
-pub fn blocked(req: &Request<'_>, name: &str, step: &str, why: Option<&str>) -> TargetReport {
+pub(super) fn blocked(
+    req: &Request<'_>,
+    name: &str,
+    step: &str,
+    why: Option<&str>,
+) -> TargetReport {
     let log = req.dir.path().join(log_name(step));
     let told = why.map_or_else(|| format!("see {}", log.display()), str::to_owned);
     let d = Diagnostic::error(

@@ -1,6 +1,6 @@
 //! Validate each project source in a native file inventory.
 
-use crate::finding::{Place, lexical, slashed};
+use fastgate_diag::findings::finding::{Place, lexical, slashed};
 use fastgate_workspace::check::Tool;
 use std::collections::BTreeSet;
 use std::path::{Component, Path};
@@ -91,7 +91,7 @@ fn one(
 /// outside the project may appear in the inventory, but cannot stand in for project findings.
 pub(crate) fn diagnostic_paths(
     paths: &[String],
-    findings: &[crate::Finding],
+    findings: &[fastgate_diag::findings::Finding],
     place: Place<'_>,
 ) -> Result<Vec<String>, &'static str> {
     let candidates: BTreeSet<_> = paths

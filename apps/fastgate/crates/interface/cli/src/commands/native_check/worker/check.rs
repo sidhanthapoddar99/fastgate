@@ -5,8 +5,9 @@ use crate::commands::native_check::{
     check_context, outcome, pick::Pick, probe::Observation, report_budget,
 };
 use crate::frame::spec::{Failure, Outcome};
+use fastgate_diag::findings::UnitResult;
 use fastgate_exec::process::{capture::Session, owned::WorkPhase};
-use fastgate_lint::{Control, Job, UnitResult, run_jobs};
+use fastgate_lint::{Control, Job, run_jobs};
 use fastgate_queue::Lease;
 use fastgate_workspace::check::Tool;
 use fastgate_workspace::config::Loaded;

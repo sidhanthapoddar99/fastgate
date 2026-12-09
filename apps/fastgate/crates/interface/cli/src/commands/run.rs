@@ -13,9 +13,9 @@ use crate::runview::{self, Picked, record};
 use clap::{Arg, ArgAction, ArgMatches, Command};
 use fastgate_base::env::{GUARD_ENV, PYTEST_PRELOAD_ENV};
 use fastgate_diag::{Diagnostic, codes::run as code};
+use fastgate_exec::process::guard::Guard;
 use fastgate_run::contract::Filter;
 use fastgate_run::folder::Folder;
-use fastgate_run::guard::Guard;
 use fastgate_store::{Area, Home, ProjectId};
 use fastgate_workspace::config::Loaded;
 mod disks;
@@ -37,7 +37,7 @@ pub(crate) mod session_environment;
 use fastgate_run::session::{self, Report, Request};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-pub const SPEC: Spec = Spec {
+pub(crate) const SPEC: Spec = Spec {
     name: "run",
     group: Group::Start,
     command,
@@ -514,7 +514,7 @@ fn execute(ctx: &Ctx, m: &ArgMatches, (guard, loaded): &Prepared) -> Result<Outc
     let mut diags = loaded.warnings.clone();
     diags.extend(home.warnings().iter().cloned());
     let mut scratch_warnings = Vec::new();
-    use fastgate_run::folder::Scratch;
+    use fastgate_exec::scratch::Scratch;
     let (report, timing, verdict_notes) = match (nothing, machine.as_ref()) {
         (Some(why), _) => {
             Scratch::sweep_only(home.root(), &mut scratch_warnings);
@@ -731,7 +731,7 @@ struct Started<'a> {
     run_id: &'a str,
     started: SystemTime,
     run_dir: &'a Folder,
-    scratch: &'a fastgate_run::folder::Scratch,
+    scratch: &'a fastgate_exec::scratch::Scratch,
     machine: &'a machine::Reserved,
     job: Option<&'a crate::frame::TargetJob>,
     fail_fast: bool,
