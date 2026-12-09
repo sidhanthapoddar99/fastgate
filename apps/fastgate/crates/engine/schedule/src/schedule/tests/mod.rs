@@ -262,8 +262,8 @@ fn slots_count_and_a_writer_is_not_passed_by_readers() {
 fn eight(busy: f64, reserve: u64) -> (Machine, Budget) {
     let mut m = Machine::fixed(8, 32 * GIB, 32 * GIB);
     m.busy_threads = busy;
-    let mut limits = crate::model::Limits::from_config(&Default::default()).expect("defaults");
-    limits.reserve_cpu = crate::model::Amount::Count(reserve);
+    let mut limits = crate::model::Limits::test_defaults();
+    limits.reserve_cpu = fastgate_base::amount::Amount::Count(reserve);
     let b = limits.budget(&m).expect("budget");
     (m, b)
 }
@@ -277,7 +277,7 @@ fn idle_eight(busy: f64) -> (Machine, Budget) {
 fn background_fraction_on_an_idle_host_admits_a_whole_machine_ask() {
     let (m, b) = idle_eight(0.3155);
     let whole = ticket("w", "p", Class::Suite, (8, 8), 1, 0);
-    let p = plan(&b, &m, &[], &waiting(vec![whole]), 1_000);
+    let p = plan(&b, &m, &[], &waiting(vec![whole]), at(1_000));
     assert_eq!(granted(&p), vec![("w".into(), 8)]);
 }
 
@@ -285,7 +285,7 @@ fn background_fraction_on_an_idle_host_admits_a_whole_machine_ask() {
 fn outside_load_past_half_a_thread_is_charged() {
     let (m, b) = idle_eight(0.6);
     let whole = ticket("w", "p", Class::Suite, (8, 8), 1, 0);
-    let p = plan(&b, &m, &[], &waiting(vec![whole]), 1_000);
+    let p = plan(&b, &m, &[], &waiting(vec![whole]), at(1_000));
     assert!(granted(&p).is_empty());
     assert_eq!(reason(&p, "w"), Reason::Threads { need: 8, free: 7 });
 }
@@ -294,7 +294,7 @@ fn outside_load_past_half_a_thread_is_charged() {
 fn exactly_half_a_thread_outside_is_charged() {
     let (m, b) = idle_eight(0.5);
     let whole = ticket("w", "p", Class::Suite, (8, 8), 1, 0);
-    let p = plan(&b, &m, &[], &waiting(vec![whole]), 1_000);
+    let p = plan(&b, &m, &[], &waiting(vec![whole]), at(1_000));
     assert_eq!(reason(&p, "w"), Reason::Threads { need: 8, free: 7 });
 }
 
@@ -305,12 +305,12 @@ fn a_leases_own_cpu_is_not_charged_as_outside_load() {
     let mut held = live(ticket("h", "p", Class::Suite, (2, 2), 1, 0), 2);
     held.cpu_threads = Some(2.0);
     let next = ticket("n", "p", Class::Suite, (6, 6), 1, 0);
-    let p = plan(&b, &m, &[held.clone()], &waiting(vec![next]), 1_000);
+    let p = plan(&b, &m, &[held.clone()], &waiting(vec![next]), at(1_000));
     assert_eq!(granted(&p), vec![("n".into(), 6)]);
     // 2.6 busy leaves 0.6 outside, charged as one thread.
     let (m, b) = idle_eight(2.6);
     let next = ticket("n", "p", Class::Suite, (6, 6), 1, 0);
-    let p = plan(&b, &m, &[held], &waiting(vec![next]), 1_000);
+    let p = plan(&b, &m, &[held], &waiting(vec![next]), at(1_000));
     assert_eq!(reason(&p, "n"), Reason::Threads { need: 6, free: 5 });
 }
 
@@ -319,12 +319,12 @@ fn rounded_outside_load_is_charged_only_past_the_reserve() {
     // One reserved thread absorbs 1.4 rounded to 1.
     let (m, b) = eight(1.4, 1);
     let whole = ticket("w", "p", Class::Suite, (7, 7), 1, 0);
-    let p = plan(&b, &m, &[], &waiting(vec![whole]), 1_000);
+    let p = plan(&b, &m, &[], &waiting(vec![whole]), at(1_000));
     assert_eq!(granted(&p), vec![("w".into(), 7)]);
     // 1.6 rounds to 2, one past the reserve.
     let (m, b) = eight(1.6, 1);
     let whole = ticket("w", "p", Class::Suite, (7, 7), 1, 0);
-    let p = plan(&b, &m, &[], &waiting(vec![whole]), 1_000);
+    let p = plan(&b, &m, &[], &waiting(vec![whole]), at(1_000));
     assert_eq!(reason(&p, "w"), Reason::Threads { need: 7, free: 6 });
 }
 
