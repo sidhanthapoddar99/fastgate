@@ -1,19 +1,19 @@
 [workspace]
 resolver = "3"
 members = [
-  "crates/cli",
-  "crates/cache",
-  "crates/diag",
-  "crates/drift",
-  "crates/workspace",
-  "crates/store",
-  "crates/exec",
-  "crates/db",
-  "crates/lint",
-  "crates/run",
-  "crates/queue",
-  "crates/status",
-  "crates/tui",
+  "crates/interface/cli",
+  "crates/engine/cache",
+  "crates/shared/diag",
+  "crates/checks/drift",
+  "crates/project/workspace",
+  "crates/data/store",
+  "crates/engine/exec",
+  "crates/services/db",
+  "crates/checks/lint",
+  "crates/engine/run",
+  "crates/engine/queue",
+  "crates/data/status",
+  "crates/interface/tui",
 ]
 
 [workspace.package]
@@ -39,18 +39,18 @@ abistr = { version = "=0.2.0-rc3", features = ["widestring"] }
 clap = "4.6.10"
 ctrlc = "=3.5.4"
 dirs-sys = "=0.5.0"
-fastgate-cache = { path = "crates/cache" }
-fastgate-db = { path = "crates/db" }
-fastgate-diag = { path = "crates/diag" }
-fastgate-drift = { path = "crates/drift" }
-fastgate-exec = { path = "crates/exec" }
-fastgate-store = { path = "crates/store", default-features = false }
-fastgate-workspace = { path = "crates/workspace" }
-fastgate-lint = { path = "crates/lint" }
-fastgate-queue = { path = "crates/queue" }
-fastgate-run = { path = "crates/run" }
-fastgate-status = { path = "crates/status" }
-fastgate-tui = { path = "crates/tui" }
+fastgate-cache = { path = "crates/engine/cache" }
+fastgate-db = { path = "crates/services/db" }
+fastgate-diag = { path = "crates/shared/diag" }
+fastgate-drift = { path = "crates/checks/drift" }
+fastgate-exec = { path = "crates/engine/exec" }
+fastgate-store = { path = "crates/data/store", default-features = false }
+fastgate-workspace = { path = "crates/project/workspace" }
+fastgate-lint = { path = "crates/checks/lint" }
+fastgate-queue = { path = "crates/engine/queue" }
+fastgate-run = { path = "crates/engine/run" }
+fastgate-status = { path = "crates/data/status" }
+fastgate-tui = { path = "crates/interface/tui" }
 firehazard = "=0.0.0-2022-09-10"
 getrandom = { version = "0.4.3", features = ["std"] }
 globset = "0.4.22"

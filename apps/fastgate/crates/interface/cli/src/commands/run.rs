@@ -1,0 +1,1046 @@
+//! `fastgate run`: run targets through their runners, judge every case on its own time against its
+//! budget, reconcile the results with what was selected, and keep the times in the home's store.
+
+use super::load_args::{
+    self, BUDGET_VAR, CONFIG_DIR_VAR, CONFIG_VAR, HOME_VAR, TIER_VAR, load_args,
+};
+use crate::frame::spec::EnvVar;
+use crate::frame::spec::{Ctx, Doc, Example, Exit, Failure, Group, Outcome, Spec};
+use crate::frame::usage_error::quote;
+use crate::runview::output::{self, Shown};
+use crate::runview::progress::Progress;
+use crate::runview::{self, Picked, record};
+use clap::{Arg, ArgAction, ArgMatches, Command};
+use fastgate_diag::{Diagnostic, codes::run as code};
+use fastgate_run::contract::Filter;
+use fastgate_run::folder::Folder;
+use fastgate_run::guard::{GUARD_ENV, Guard};
+use fastgate_store::{Area, Home, ProjectId};
+use fastgate_workspace::config::Loaded;
+mod disks;
+#[cfg(target_os = "linux")]
+mod gate;
+#[cfg(target_os = "linux")]
+mod machine;
+#[cfg(not(target_os = "linux"))]
+mod portable;
+#[cfg(not(target_os = "linux"))]
+use portable as machine;
+#[cfg(not(target_os = "linux"))]
+pub(super) use portable::gate_tests;
+pub(crate) mod per_file;
+#[cfg(target_os = "linux")]
+pub(super) use gate::{gate_request, gate_tests};
+pub(crate) mod ordinary_cache;
+pub(crate) mod session_environment;
+mod verdict_cache;
+use fastgate_run::session::{self, Report, Request};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+pub const SPEC: Spec = Spec {
+    name: "run",
+    group: Group::Start,
+    command,
+    run,
+    docs: &[Doc {
+        path: "run",
+        examples: &[
+            Example {
+                run: "fastgate run --events --cache",
+                does: "Stream JSON Lines and reuse eligible whole-target passes",
+            },
+            Example {
+                run: "fastgate run --changed HEAD~1 --config fastgate.toml --tier heavy --budget 1m --filter t --agent --headless --log ~/.fastgate/logs/run.log",
+                does: "The cases whose name holds `t` in the targets the changes since the commit before HEAD reach, from a named project file with options set over it; `--headless`, the last mode given, prints nothing, and the managed log takes every line as the run goes",
+            },
+            Example {
+                #[cfg(target_os = "linux")]
+                run: "fastgate run t --no-fail-fast --case t --max-output 20 --agent --why --write-cap 1073741824",
+                #[cfg(not(target_os = "linux"))]
+                run: "fastgate run t --no-fail-fast --case t --max-output 20 --agent --why",
+                does: "Run one case by its whole ID and print a compact report",
+            },
+        ],
+        failing: &[
+            Example {
+                run: "fastgate run --changed main",
+                does: "Exit 3: nothing changed since main, so nothing was checked",
+            },
+            Example {
+                run: "fastgate run no-such-target",
+                does: "Exit 2: no target has that name",
+            },
+            Example {
+                run: "fastgate run t --filter no-such-case",
+                does: "Exit 2: no case name holds that text; the closest names are listed",
+            },
+            #[cfg(not(target_os = "linux"))]
+            Example {
+                run: "fastgate run t --write-cap 1073741824",
+                does: "Exit 3: write caps are unsupported on this platform",
+            },
+        ],
+        related: &["plan", "times", "why --help"],
+        exit_codes: &[
+            (
+                0,
+                "every selected case passed within its budget, or every changed path is ignored",
+            ),
+            (
+                1,
+                "a case failed, ran over its budget, or a target's build failed",
+            ),
+            (
+                2,
+                "a config error, an unknown target or ref, or a --filter or --case that matches no case",
+            ),
+            (
+                3,
+                "a selected case has no result, a report is missing, a case is unjudged, or nothing changed",
+            ),
+        ],
+        schema: Some(include_str!("../../../../../schemas/commands/run.json")),
+        env: None,
+        wrapper: false,
+    }],
+    env: RUN_VARS,
+};
+
+/// The config's variables and the guard's.
+pub(super) const RUN_VARS: &[EnvVar] = &[
+    HOME_VAR,
+    CONFIG_VAR,
+    CONFIG_DIR_VAR,
+    TIER_VAR,
+    BUDGET_VAR,
+    EnvVar {
+        name: GUARD_ENV,
+        meaning: "the memory guard: `required`, or `off` on a machine with no user systemd, such as CI",
+        default: Some("required"),
+    },
+    EnvVar {
+        name: "FASTGATE_PYTEST_PRELOAD",
+        meaning: "space-separated installed modules to import in the pytest parent",
+        default: None,
+    },
+];
+
+fn command() -> Command {
+    Command::new("run")
+        .about("Run the selected targets and judge every test case")
+        .long_about(
+            "Run targets through their runners: named ones, the ones changes since a ref reach, or \
+             every default target. Every case is judged on its own time against its target's \
+             budget, and the results are reconciled with the cases the runner listed, so a case \
+             with no result is never a pass. Each case's time goes into the home's store for \
+             `plan`, `times` and slowest-first order. By default a failure stops new work and \
+             fastgate runs the unrun cases in its module. The full output of each target is in its log. \
+             --delta selects from the supplied base, like --changed. Use --why to see Cargo and Go build-cache details.",
+        )
+        .arg(
+            Arg::new("targets")
+                .value_name("TARGET")
+                .num_args(0..)
+                .conflicts_with("changed")
+                .help("Targets to run by name, opt-in ones included [default: every default target]"),
+        )
+        .arg(
+            Arg::new("changed")
+                .long("changed")
+                .visible_alias("delta")
+                .value_name("REF")
+                .help("Run the targets the changes since the merge base of REF and HEAD reach [default: none]"),
+        )
+        .arg(
+            Arg::new("events")
+                .long("events")
+                .action(ArgAction::SetTrue)
+                .conflicts_with("json")
+                .conflicts_with_all(PRINTED_MODES)
+                .help("Stream JSON Lines with the first reported failure and one final summary"),
+        )
+        .args(mode_args())
+        .args(case_args())
+        .arg(Arg::new("cache").long("cache").action(ArgAction::SetTrue)
+            .help("Reuse verified passes for whole declared-input targets"))
+        .arg(Arg::new("why").long("why").action(ArgAction::SetTrue)
+            .help("Show Go build-cache details"))
+        .arg(
+            Arg::new("no-fail-fast")
+                .long("no-fail-fast")
+                .action(ArgAction::SetTrue)
+                .help("Run the whole selection even when a case fails"),
+        )
+        .arg(
+            Arg::new("write-cap")
+                .long("write-cap")
+                .value_name("BYTES")
+                .value_parser(clap::value_parser!(u64))
+                .help("Stop this Linux run once measured writes exceed BYTES"),
+        )
+        .args(load_args())
+}
+
+/// The printed modes a person or an agent picks between. They override each other, the last one
+/// given winning. `--json` wins over both, and `--events` refuses both. With no flag,
+/// a terminal gets the live view and a pipe gets the compact summary.
+const PRINTED_MODES: [&str; 2] = ["agent", "headless"];
+
+fn printed_mode(name: &'static str, help: &'static str) -> Arg {
+    Arg::new(name)
+        .long(name)
+        .action(ArgAction::SetTrue)
+        .overrides_with_all(PRINTED_MODES.iter().filter(|m| **m != name))
+        .help(help)
+}
+
+fn mode_args() -> [Arg; 3] {
+    [
+        printed_mode(
+            "agent",
+            "Print a compact summary for an agent: a start line, the verdict, each failure in a few lines, next and the log [default: through a pipe]",
+        ),
+        printed_mode(
+            "headless",
+            "Print nothing; the exit code carries the verdict, and the log, always written, holds everything as it happens",
+        ),
+        Arg::new("log")
+            .long("log")
+            .value_name("PATH")
+            .value_parser(clap::value_parser!(std::path::PathBuf))
+            .help("Write the log and report at PATH under the fastgate home's logs directory"),
+    ]
+}
+
+/// The flags that pick cases and shape the output.
+fn case_args() -> Vec<Arg> {
+    vec![
+        Arg::new("filter")
+            .long("filter")
+            .value_name("TEXT")
+            .help("Run only the cases whose name holds TEXT; one that matches none is an error [default: every case]"),
+        Arg::new("case")
+            .long("case")
+            .value_name("ID")
+            .conflicts_with("filter")
+            .help("Select the case with this whole ID [default: every case]"),
+        Arg::new("max-output")
+            .long("max-output")
+            .value_name("LINES")
+            .value_parser(clap::value_parser!(usize))
+            .default_value("30")
+            .help("The most lines of failures shown; the logs hold the rest"),
+    ]
+}
+
+pub(crate) type Prepared = (Guard, Loaded);
+
+fn prepare_session(m: &ArgMatches) -> Result<Prepared, Failure> {
+    Ok((Guard::from_env()?, session_environment::load(m)?))
+}
+
+pub(crate) fn prepare(m: &ArgMatches) -> Result<Prepared, Failure> {
+    prepare_session(m)
+}
+
+fn run(ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
+    let prepared = ctx
+        .run_config
+        .expect("the frame prepared the run")
+        .as_ref()
+        .map_err(|failure| Failure(failure.0.clone()))?;
+    execute(ctx, m, prepared)
+}
+
+fn verify_worker_selection(
+    ctx: &Ctx,
+    selected: &mut Vec<String>,
+    target_job: Option<&crate::frame::worker::TargetJob>,
+) -> Result<(), Failure> {
+    if ctx
+        .run_worker
+        .as_ref()
+        .is_some_and(|plan| !plan.matches_run_selection(selected))
+    {
+        return Err(Diagnostic::error(
+            &code::CANNOT_START,
+            "selected targets changed while the run waited",
+        )
+        .into());
+    }
+    if let Some(job) = target_job {
+        selected.retain(|name| name == &job.target);
+    }
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+fn verify_worker_recipe(
+    worker: Option<&crate::frame::WorkerPlan>,
+    job: Option<&crate::frame::worker::TargetJob>,
+    loaded: &Loaded,
+    limits: &fastgate_queue::model::Limits,
+    lease: &fastgate_queue::Lease,
+    rust_scopes: &std::collections::BTreeMap<String, fastgate_workspace::config::RustScope>,
+) -> Result<(), Failure> {
+    let mut recipe = crate::frame::worker::Recipe::new(loaded, limits, rust_scopes);
+    if let Some(job) = job {
+        if !job.coordinator.is_parent()
+            || lease.registration() != job.registration
+            || !(1..=lease.threads()).contains(&job.threads)
+        {
+            return Err(machine::unleased());
+        }
+        let configured = loaded.config.runs.get(&job.target);
+        let leaf = job.part.as_ref().unwrap_or(&job.target);
+        let valid = match (configured.map(|run| &run.kind), &job.part) {
+            (Some(fastgate_workspace::config::RunKind::Parts(parts)), Some(part)) => {
+                parts.contains(part)
+            }
+            (Some(fastgate_workspace::config::RunKind::Parts(_)), None) | (_, Some(_)) => false,
+            (Some(_), None) => true,
+            (None, _) => false,
+        };
+        if !valid
+            || loaded
+                .config
+                .runs
+                .get(leaf)
+                .and_then(|run| run.kind.command_width())
+                .is_some_and(|width| width != job.threads)
+        {
+            return Err(machine::fault(
+                "the worker could not verify its assigned target and width",
+            ));
+        }
+        recipe = recipe.bind(job).map_err(machine::output_fault)?;
+    } else if let Some(plan) = worker {
+        if let crate::frame::WorkerPlan::Run {
+            coordinator: Some(coordinator),
+            ..
+        } = plan
+            && !coordinator.is_parent()
+        {
+            return Err(machine::unleased());
+        }
+        recipe = recipe.bind(plan).map_err(machine::output_fault)?;
+    }
+    if worker.is_some() {
+        recipe.verify_report().map_err(|_| {
+            Diagnostic::error(
+                &code::CANNOT_START,
+                "the job could not verify the coordinator's execution recipe",
+            )
+        })?;
+    }
+    Ok(())
+}
+
+fn execute(ctx: &Ctx, m: &ArgMatches, (guard, loaded): &Prepared) -> Result<Outcome, Failure> {
+    let guard = *guard;
+    let write_cap = m.get_one::<u64>("write-cap").copied();
+    #[cfg(not(target_os = "linux"))]
+    if write_cap.is_some() {
+        return Err(Diagnostic::error(
+            &code::CANNOT_START,
+            "the write cap is unsupported on this platform",
+        )
+        .into());
+    }
+    let mut picked = runview::pick(loaded, m)?;
+    let filter = filter_of(m);
+    if filter.is_some() {
+        // An explicit case can live outside the default affected crate or test executable.
+        picked.rust_scopes.clear();
+    }
+    let target_job = ctx
+        .run_worker
+        .as_ref()
+        .and_then(crate::frame::WorkerPlan::target);
+    verify_worker_selection(ctx, &mut picked.targets, target_job)?;
+    let rerun = rerun_of(m);
+    let fail_fast = !m.get_flag("no-fail-fast") && loaded.config.fail_fast;
+    let max_output = m.get_one::<usize>("max-output").copied().unwrap_or(30);
+    let nothing = runview::nothing_to_run(&picked);
+    let project = runview::project_id(loaded)?;
+    let home = &Home::open(&fastgate_store::locate()?)?;
+    let _logs = runview::managed_logs(loaded, home, log_flag(m))?;
+    let started = SystemTime::now();
+    let mut run_id = new_run_id(started);
+    prepare_stream(
+        ctx,
+        Stream {
+            loaded,
+            home,
+            project: &project,
+            run_id: &run_id,
+            picked: &picked,
+            filter: filter.as_ref(),
+            log: log_flag(m),
+        },
+        true,
+    );
+    let _activity = nothing
+        .is_none()
+        .then(|| super::cache::run_activity(home, &project))
+        .transpose()?;
+    let commit = head_of(&loaded.root);
+    #[cfg(target_os = "linux")]
+    let machine = if nothing.is_none() {
+        let (mut queue, warnings) = super::queue::open_for(home)?;
+        queue.disk_paths.extend(disks::logs(loaded, log_flag(m)));
+        let delegated = target_job.is_some()
+            || matches!(
+                ctx.run_worker.as_ref(),
+                Some(crate::frame::WorkerPlan::Run {
+                    coordinator: Some(_),
+                    ..
+                }),
+            );
+        let lease = if delegated {
+            queue.enclosing()?
+        } else {
+            queue.enclosing_for_run(ctx.run_worker.is_some())?
+        };
+        match lease {
+            Some(lease) => {
+                if write_cap.is_some() && ctx.run_worker.is_none() {
+                    return Err(Diagnostic::error(
+                        &code::CANNOT_START,
+                        "a write cap requires a new run lease",
+                    )
+                    .into());
+                }
+                verify_worker_recipe(
+                    ctx.run_worker.as_ref(),
+                    target_job,
+                    loaded,
+                    &queue.limits,
+                    &lease,
+                    &picked.rust_scopes,
+                )?;
+                let checkout = machine::verify_scope(
+                    &queue,
+                    &lease,
+                    loaded,
+                    &project,
+                    &picked.targets,
+                    target_job.is_some(),
+                )?;
+                if let Some(job) = target_job {
+                    run_id = job.run.to_string();
+                } else if let Some(crate::frame::WorkerPlan::Run { coordinator, .. }) =
+                    &ctx.run_worker
+                {
+                    run_id = coordinator
+                        .as_ref()
+                        .map_or_else(|| lease.run(), |coordinator| &coordinator.run)
+                        .to_string();
+                    let work = machine::Work {
+                        loaded,
+                        project: &project,
+                        picked: &picked,
+                        filter: filter.as_ref(),
+                        run_id: &run_id,
+                        started,
+                        commit: commit.as_deref(),
+                        rerun: &rerun,
+                        fail_fast,
+                        explain_cache: m.get_flag("why"),
+                        worker_command: None,
+                        write_cap,
+                    };
+                    if let Some(outcome) = machine::coordinate(ctx, home, &queue, &lease, &work)? {
+                        return Ok(outcome);
+                    }
+                }
+                let outputs = target_job.map_or_else(
+                    || disks::selection(loaded, &picked.targets),
+                    |job| disks::job(loaded, job),
+                )?;
+                queue.disk_paths.extend(outputs);
+                let width = target_job.map(|job| job.threads).or_else(|| {
+                    let [target] = picked.targets.as_slice() else {
+                        return None;
+                    };
+                    loaded.config.runs[target].kind.command_width()
+                });
+                Some(machine::Reserved::new(
+                    queue.retain_outputs(lease, &checkout)?,
+                    guard,
+                    ctx.run_worker.is_some(),
+                    width,
+                )?)
+            }
+            None if ctx.run_worker.is_some() => return Err(machine::unleased()),
+            None => {
+                let _hold = ordinary_cache::hold(&loaded.root)?;
+                let work = machine::Work {
+                    loaded,
+                    project: &project,
+                    picked: &picked,
+                    filter: filter.as_ref(),
+                    run_id: &run_id,
+                    started,
+                    commit: commit.as_deref(),
+                    rerun: &rerun,
+                    fail_fast,
+                    explain_cache: m.get_flag("why"),
+                    worker_command: None,
+                    write_cap,
+                };
+                return machine::launch(ctx, home, &queue, warnings, work);
+            }
+        }
+    } else {
+        None
+    };
+    #[cfg(not(target_os = "linux"))]
+    let machine = if nothing.is_none() {
+        if let Some(worker) = &ctx.run_worker {
+            if !matches!(worker, crate::frame::WorkerPlan::Run { .. }) {
+                return Err(machine::unleased());
+            }
+            let lease = machine::verify(home, loaded, &project, &picked)?;
+            run_id = lease.run().to_string();
+            Some(machine::Reserved::new(&lease))
+        } else {
+            return machine::launch(ctx, home, &project, loaded, &picked, &run_id, log_flag(m));
+        }
+    } else {
+        None
+    };
+    let run_dir = report_directory(home, &project, &run_id, target_job)?;
+    let mut diags = loaded.warnings.clone();
+    diags.extend(home.warnings().iter().cloned());
+    let mut scratch_warnings = Vec::new();
+    use fastgate_run::folder::Scratch;
+    let (report, timing, verdict_notes) = match (nothing, machine.as_ref()) {
+        (Some(why), _) => {
+            Scratch::sweep_only(home.root(), &mut scratch_warnings);
+            (
+                runview::early(&picked, why, &mut diags),
+                None,
+                Default::default(),
+            )
+        }
+        (None, Some(machine)) => {
+            #[cfg(target_os = "linux")]
+            let scratch = Scratch::start(home.root(), &run_id, &mut scratch_warnings)?;
+            #[cfg(not(target_os = "linux"))]
+            let scratch = super::portable::scratch(home, &run_id, &mut scratch_warnings)?;
+            #[cfg(target_os = "linux")]
+            machine.register_scratch(scratch.path())?;
+            let run = Started {
+                loaded,
+                home,
+                project: &project,
+                run_id: &run_id,
+                started,
+                run_dir: &run_dir,
+                scratch: &scratch,
+                machine,
+                job: target_job,
+                fail_fast,
+                commit: commit.as_deref(),
+                verdict_args: m.get_flag("cache").then_some(m),
+            };
+            let mut progress = Progress::new(ctx, &run_id, &rerun);
+            targets(
+                &run,
+                &picked,
+                filter.as_ref(),
+                guard,
+                &mut progress,
+                &mut diags,
+            )?
+        }
+        (None, None) => return Err(machine::unleased()),
+    };
+    if !scratch_warnings.is_empty() {
+        mask_scratch_warnings(&mut scratch_warnings, loaded, filter.as_ref());
+    }
+    diags.extend(scratch_warnings);
+    diags.extend(report.diagnostics.iter().cloned());
+    diags.extend(
+        report
+            .targets
+            .iter()
+            .flat_map(|t| t.diagnostics.iter().cloned()),
+    );
+    let shown = Shown {
+        verdict_notes: &verdict_notes,
+        explain_cache: m.get_flag("why"),
+        runs: &loaded.config.runs,
+        picked: &picked,
+        report: &report,
+        run_id: &run_id,
+        run_dir: run_dir.path(),
+        max_output,
+        rerun: &rerun,
+    };
+    let outcome = output::outcome(&shown)
+        .field("root", &loaded.root)
+        .diagnostics(diags)
+        .exit(worst(&report));
+    let outcome = worker_evidence(outcome, target_job, &report);
+    Ok(with_timings(
+        ctx,
+        home,
+        &project,
+        &loaded.root,
+        outcome,
+        timing,
+    ))
+}
+
+fn with_timings(
+    ctx: &Ctx<'_>,
+    home: &Home,
+    project: &ProjectId,
+    root: &std::path::Path,
+    outcome: Outcome,
+    timing: Option<record::Pending>,
+) -> Outcome {
+    if let Some(timing) = timing {
+        if ctx.run_worker.is_some() {
+            return outcome.job_timings(timing);
+        }
+        record::defer(ctx.live, home, project, root, vec![timing]);
+    }
+    outcome
+}
+
+/// `--log`.
+fn log_flag(m: &ArgMatches) -> Option<&std::path::Path> {
+    let named = m.try_get_one::<std::path::PathBuf>("log").ok().flatten();
+    named.map(std::path::PathBuf::as_path)
+}
+
+/// What the run's own frame needs before the run starts.
+struct Stream<'a> {
+    loaded: &'a Loaded,
+    home: &'a Home,
+    project: &'a ProjectId,
+    run_id: &'a str,
+    picked: &'a Picked,
+    filter: Option<&'a Filter>,
+    log: Option<&'a std::path::Path>,
+}
+
+fn prepare_stream(ctx: &Ctx<'_>, s: Stream<'_>, fresh: bool) {
+    if let Some(live) = ctx.live {
+        live.run_id(s.run_id);
+        live.show_insights(s.loaded.show_insights());
+        if fresh {
+            live.remember(runview::explain::Retention::new(
+                &s.loaded.root,
+                s.project.clone(),
+                s.picked,
+                session::run_redactor(&s.loaded.config, s.filter),
+            ));
+        }
+        let log = runview::log_place(
+            s.loaded,
+            s.home,
+            s.project,
+            s.run_id,
+            s.log,
+            live.headless(),
+        );
+        // The live view draws in the theme `fastgate tui` saved; one it cannot read draws violet,
+        // because a run's look never stops a run.
+        let theme = live.draws().then(|| {
+            fastgate_store::tui_file::saved_theme(s.home.root())
+                .ok()
+                .flatten()
+                .and_then(|name| fastgate_tui::Scheme::named(&name))
+        });
+        live.plan(crate::frame::events::Plan {
+            targets: if fresh {
+                runview::expected(s.home, s.project, &s.picked.targets)
+            } else {
+                s.picked
+                    .targets
+                    .iter()
+                    .map(|name| runview::model::Planned {
+                        name: name.clone(),
+                        median: None,
+                        cases: None,
+                    })
+                    .collect()
+            },
+            header: s.picked.header.clone(),
+            log,
+            theme: theme.flatten(),
+        });
+    }
+}
+
+fn worker_evidence(
+    outcome: Outcome,
+    job: Option<&crate::frame::TargetJob>,
+    report: &Report,
+) -> Outcome {
+    let (Some(job), [target]) = (job, report.targets.as_slice()) else {
+        return outcome;
+    };
+    let reason = match target.parts.as_slice() {
+        [session::PartReport::Result { reason, .. }] => *reason,
+        _ => None,
+    };
+    outcome.job_evidence(crate::frame::worker::JobEvidence {
+        reason,
+        filter_missed: target.filter_missed,
+        cases: if job.part.is_some() {
+            record::case_rows(report)
+        } else {
+            Vec::new()
+        },
+    })
+}
+
+fn mask_scratch_warnings(diags: &mut [Diagnostic], loaded: &Loaded, filter: Option<&Filter>) {
+    let redactor = session::run_redactor(&loaded.config, filter);
+    for diag in diags {
+        diag.cause = redactor.apply(&diag.cause);
+        if let Some(next) = diag.next.as_mut() {
+            *next = redactor.apply(next);
+        }
+        for note in &mut diag.notes {
+            *note = redactor.apply(note);
+        }
+    }
+}
+
+/// The run's exit from its targets alone, the worst of them, which the diagnostics can only raise.
+pub(super) fn worst(report: &Report) -> Exit {
+    match report.exit() {
+        0 => Exit::Passed,
+        1 => Exit::Failed,
+        2 => Exit::Usage,
+        _ => Exit::CouldNotRun,
+    }
+}
+
+/// What a run that has started holds.
+struct Started<'a> {
+    loaded: &'a Loaded,
+    home: &'a Home,
+    project: &'a ProjectId,
+    run_id: &'a str,
+    started: SystemTime,
+    run_dir: &'a Folder,
+    scratch: &'a fastgate_run::folder::Scratch,
+    machine: &'a machine::Reserved,
+    job: Option<&'a crate::frame::TargetJob>,
+    fail_fast: bool,
+    commit: Option<&'a str>,
+    verdict_args: Option<&'a ArgMatches>,
+}
+
+/// Runs the picked targets and keeps the run in the store. The slow-first order only saves time,
+/// and the store only serves later runs, so a history that cannot be read or written is a
+/// warning, and the run goes on.
+fn targets(
+    run: &Started<'_>,
+    picked: &Picked,
+    filter: Option<&Filter>,
+    guard: Guard,
+    progress: &mut Progress,
+    diags: &mut Vec<Diagnostic>,
+) -> Result<(Report, Option<record::Pending>, verdict_cache::Notes), Failure> {
+    let warn = |d: Box<Diagnostic>| Diagnostic {
+        severity: fastgate_diag::Severity::Warning,
+        ..*d
+    };
+    let keys = run.home.case_keys().map_err(|d| diags.push(warn(d))).ok();
+    let priorities =
+        runview::order::priorities(run.home, run.project, &picked.targets, keys.as_ref())
+            .unwrap_or_else(|d| {
+                diags.push(warn(d));
+                Default::default()
+            });
+    #[cfg(target_os = "linux")]
+    let cache = if run.machine.borrows_enclosing_grant() {
+        Err("checkout builds preserve memory in the enclosing grant".to_owned())
+    } else if matches!(guard, Guard::Required)
+        && targets_use_cargo(&run.loaded.config, &picked.targets)
+    {
+        let budget = session::start_budget(&run.loaded.config, &picked.targets);
+        fastgate_exec::deadline::MonotonicDeadline::after(budget)
+            .ok_or_else(|| "the RAM placement deadline does not fit the clock".to_owned())
+            .and_then(|deadline| run.machine.build_cache(run.home.root(), deadline))
+    } else {
+        Err("this run has no guarded native Cargo target".to_owned())
+    };
+    #[cfg(target_os = "linux")]
+    let progress = std::cell::RefCell::new(progress);
+    #[cfg(target_os = "linux")]
+    let close = || progress.borrow_mut().case_failed();
+
+    let part = run.job.and_then(|job| job.part.as_ref());
+    let file_cases = per_file::for_run(run.loaded, &picked.targets, run.job)
+        .map_err(|why| Diagnostic::error(&code::CANNOT_START, why))?;
+    let req = Request {
+        root: &run.loaded.root,
+        config: &run.loaded.config,
+        targets: &picked.targets,
+        part,
+        file_cases: Some(&file_cases),
+        rust_scopes: &picked.rust_scopes,
+        dir: run.run_dir,
+        run_id: run.run_id,
+        filter,
+        priorities: &priorities,
+        machine: run.machine,
+        case_key: &|id| keys.as_ref().map(|keys| keys.for_case(id)),
+        scratch: run.scratch,
+        go_cache: &|| {
+            run.home
+                .cache_dir(fastgate_store::CacheShare::Go, run.project)
+                .map(|(path, _)| path)
+        },
+        #[cfg(target_os = "linux")]
+        build_cache: cache
+            .as_ref()
+            .map(fastgate_queue::builds::Cache::directory)
+            .map_err(String::as_str),
+        #[cfg(not(target_os = "linux"))]
+        build_cache: Err("RAM Cargo placement requires a Linux allocation"),
+        threads: u32::MAX,
+        queue_job: run.job.is_some(),
+        guard,
+        fail_fast: run.fail_fast,
+        #[cfg(target_os = "linux")]
+        close_on_failure: run
+            .job
+            .map(|_| &close as &dyn Fn() -> fastgate_diag::Result<()>),
+        #[cfg(not(target_os = "linux"))]
+        close_on_failure: None,
+    };
+    let mut verdicts = run
+        .verdict_args
+        .and_then(|args| verdict_cache::Run::new(run, args));
+    let observer = verdicts
+        .as_mut()
+        .map(|store| store as &mut dyn session::VerdictCache);
+    #[cfg(target_os = "linux")]
+    let report =
+        session::run_with_verdict_cache(&req, &mut |e| progress.borrow_mut().event(e), observer)?;
+    #[cfg(not(target_os = "linux"))]
+    let report = session::run_with_verdict_cache(&req, &mut |e| progress.event(e), observer)?;
+    let verdict_notes = verdicts.map_or_else(Default::default, |verdicts| verdicts.finish(&report));
+    #[cfg(target_os = "linux")]
+    if report.exit() == 0
+        && report
+            .targets
+            .iter()
+            .any(|target| target.build_placement.name() != "disk")
+        && let Ok(cache) = &cache
+        && let Err(error) = cache.complete()
+    {
+        diags.push(Diagnostic::warning(
+            &code::CANNOT_START,
+            format!("the RAM build cache measurement could not be kept: {error}"),
+        ));
+    }
+
+    let timing = if part.is_some() || keys.is_none() {
+        None
+    } else {
+        let mut row = record::Pending::from_report(run.run_id, run.commit, run.started, &report);
+        if row.timing.filter.is_none() && !picked.rust_scopes.is_empty() {
+            row.timing.filter = Some("Cargo selection scope".into());
+        }
+        Some(row)
+    };
+    Ok((report, timing, verdict_notes))
+}
+
+#[cfg(target_os = "linux")]
+fn targets_use_cargo(config: &fastgate_workspace::config::Config, names: &[String]) -> bool {
+    names
+        .iter()
+        .filter_map(|name| config.runs.get(name))
+        .any(|run| {
+            if let fastgate_workspace::config::RunKind::Parts(parts) = &run.kind {
+                return targets_use_cargo(config, parts);
+            }
+            fastgate_run::builds::native(run)
+        })
+}
+
+/// The commit the run tests, read before any target starts, because with the guard off every
+/// process fastgate starts while a target runs is taken for part of that target's tree. `None`
+/// when it cannot be read: the history then names no commit, which is never a wrong one.
+fn head_of(root: &std::path::Path) -> Option<String> {
+    fastgate_workspace::git::Repo::open(root)
+        .and_then(|r| r.head())
+        .ok()
+        .flatten()
+}
+
+/// The filter the command line gives: `--filter` text, or one `--case`.
+fn filter_of(m: &ArgMatches) -> Option<Filter> {
+    match (m.get_one::<String>("filter"), m.get_one::<String>("case")) {
+        (Some(t), _) => Some(Filter::Holds(t.clone())),
+        (_, Some(id)) => Some(Filter::Case(fastgate_run::CaseId(id.clone()))),
+        _ => None,
+    }
+}
+
+/// How this run was started, without its targets and filter, so each failure's rerun reads the
+/// same config.
+fn rerun_of(m: &ArgMatches) -> String {
+    let start = m.get_one::<u64>("write-cap").map_or_else(
+        || "fastgate run".to_owned(),
+        |bytes| format!("fastgate run --write-cap {bytes}"),
+    );
+    std::iter::once(start)
+        .chain(
+            load_args::given(m)
+                .iter()
+                .map(|a| quote(&a.to_string_lossy())),
+        )
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// The run's own folder in the home, made by this run alone: a folder already at its name is an
+/// error, because a run's files are evidence and no other run may have written any of them.
+fn run_dir(home: &Home, project: &ProjectId, run_id: &str) -> Result<Folder, Failure> {
+    let (runs, _) = home.project_dir(Area::Logs, project)?;
+    Folder::claim(&runs.join(run_id))
+        .map_err(|why| Diagnostic::error(&code::CANNOT_START, why).into())
+}
+
+fn report_directory(
+    home: &Home,
+    project: &ProjectId,
+    run_id: &str,
+    worker: Option<&crate::frame::TargetJob>,
+) -> Result<Folder, Failure> {
+    if let Some(worker) = worker {
+        let (runs, _) = home.project_dir(Area::Logs, project)?;
+        return worker_log_folder(&runs, run_id, worker, true)
+            .map_err(|why| Diagnostic::error(&code::CANNOT_START, why).into());
+    }
+    run_dir(home, project, run_id)
+}
+
+fn worker_log_folder(
+    runs: &std::path::Path,
+    run_id: &str,
+    worker: &crate::frame::TargetJob,
+    claim: bool,
+) -> Result<Folder, String> {
+    use crate::frame::LogDirectory;
+    let (LogDirectory::Invocation(identity) | LogDirectory::GraphJob(identity)) = worker.logs
+    else {
+        let path = runs.join(run_id);
+        return if claim {
+            Folder::claim(&path)
+        } else {
+            Folder::open_private(&path)
+        };
+    };
+    let root = Folder::reopen_claim(&runs.join(worker.coordinator.run.as_str()), identity)?;
+    let child = match (worker.logs, &worker.part) {
+        (LogDirectory::GraphJob(_), _) => format!("job-{run_id}"),
+        (_, Some(part)) => format!("part-{run_id}-{part}"),
+        (_, None) => return Ok(root),
+    };
+    if claim {
+        root.claim_child(&child)
+    } else {
+        Folder::open_private(&root.path().join(child))
+    }
+}
+
+/// A run ID no other run takes: the start time in milliseconds and this process's ID. Nothing reads
+/// the time back out of it.
+fn new_run_id(started: SystemTime) -> String {
+    let ms = started
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis());
+    format!("{ms}-{}", std::process::id())
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn run_reads_every_config_variable() {
+        let names: Vec<_> = super::RUN_VARS.iter().map(|v| v.name).collect();
+        for v in crate::commands::load_args::CONFIG_VARS {
+            assert!(names.contains(&v.name), "{}", v.name);
+        }
+    }
+}
+
+#[cfg(test)]
+mod run_dir_tests {
+    #[test]
+    fn a_run_folder_that_is_already_there_is_never_shared() {
+        let dir = tempfile::tempdir().expect("temp");
+        let located = fastgate_store::Located {
+            path: dir.path().join("h"),
+            source: fastgate_store::Source::Variable,
+        };
+        let home = fastgate_store::Home::open(&located).expect("home");
+        let project = fastgate_store::ProjectId::explicit("p").expect("id");
+        assert!(
+            super::run_dir(&home, &project, "1-2").is_ok(),
+            "the first claim"
+        );
+        assert!(
+            super::run_dir(&home, &project, "1-2").is_err(),
+            "a second claim of one folder"
+        );
+    }
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod disk_paths_tests {
+    use super::*;
+
+    #[test]
+    fn a_required_step_adds_its_own_output_destination() {
+        let checkout = tempfile::tempdir().expect("project");
+        let volume = tempfile::tempdir_in("/dev/shm").expect("step output");
+        let declared = volume.path().join("declared-output");
+        let path = checkout.path().join("fastgate.toml");
+        std::fs::write(
+            &path,
+            format!(
+                r#"
+[step.prep]
+command = ["true"]
+env = {{ CARGO_BUILD_BUILD_DIR = {:?} }}
+outputs = [{:?}]
+
+[external.output]
+root = {:?}
+targets = ["main"]
+
+[target.main]
+runner = "command"
+command = ["true"]
+needs = ["prep"]
+"#,
+                volume.path(),
+                declared,
+                volume.path()
+            ),
+        )
+        .expect("project input");
+        let opts = fastgate_workspace::config::LoadOptions::files_only(
+            fastgate_workspace::config::Find::File(path),
+        );
+        let project = fastgate_workspace::config::load(&opts).expect("project loaded");
+        let output = disks::selection(&project, &["main".into()]).expect("disk paths");
+        assert!(output.contains(&volume.path().to_path_buf()));
+        assert!(output.contains(&declared));
+        assert!(output.contains(&project.root));
+    }
+}

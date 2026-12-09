@@ -4,18 +4,18 @@ The `fastgate` command-line program: one Cargo workspace, one crate per job.
 
 | Crate | Package | Job |
 |---|---|---|
-| `crates/cli` | `fastgate` | the binary: commands, help, JSON output, exit codes |
-| `crates/diag` | `fastgate-diag` | diagnostic codes, tool findings and SARIF |
-| `crates/workspace` | `fastgate-workspace` | config, project discovery, Git facts and selection |
-| `crates/store` | `fastgate-store` | home layout, SQLite, timing history and TUI settings |
-| `crates/exec` | `fastgate-exec` | process launch, supervision, capture and retirement |
-| `crates/cache` | `fastgate-cache` | declared inputs and retained verdict records |
-| `crates/queue` | `fastgate-queue` | shared resource admission and lease lifecycle |
-| `crates/run` | `fastgate-run` | builds, test runs and verdicts |
-| `crates/lint` | `fastgate-lint` | lint, format and typecheck invocation |
-| `crates/db` | `fastgate-db` | test PostgreSQL sessions and borrower cleanup |
-| `crates/status` | `fastgate-status` | the machine status document and readers |
-| `crates/tui` | `fastgate-tui` | terminal status and run progress |
+| `crates/interface/cli` | `fastgate` | the binary: commands, help, JSON output, exit codes |
+| `crates/shared/diag` | `fastgate-diag` | diagnostic codes, tool findings and SARIF |
+| `crates/project/workspace` | `fastgate-workspace` | config, project discovery, Git facts and selection |
+| `crates/data/store` | `fastgate-store` | home layout, SQLite, timing history and TUI settings |
+| `crates/engine/exec` | `fastgate-exec` | process launch, supervision, capture and retirement |
+| `crates/engine/cache` | `fastgate-cache` | declared inputs and retained verdict records |
+| `crates/engine/queue` | `fastgate-queue` | shared resource admission and lease lifecycle |
+| `crates/engine/run` | `fastgate-run` | builds, test runs and verdicts |
+| `crates/checks/lint` | `fastgate-lint` | lint, format and typecheck invocation |
+| `crates/services/db` | `fastgate-db` | test PostgreSQL sessions and borrower cleanup |
+| `crates/data/status` | `fastgate-status` | the machine status document and readers |
+| `crates/interface/tui` | `fastgate-tui` | terminal status and run progress |
 
 ## Run it on the host
 

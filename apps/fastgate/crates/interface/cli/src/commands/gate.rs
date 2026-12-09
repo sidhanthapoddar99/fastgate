@@ -1,0 +1,158 @@
+//! Run the project's native checks and test suite under one machine grant.
+
+mod capture;
+mod git_target;
+pub(super) mod limits;
+mod plan;
+mod report;
+#[cfg(target_os = "linux")]
+mod supervisor;
+#[cfg(not(target_os = "linux"))]
+#[path = "gate/portable.rs"]
+mod supervisor;
+
+pub(crate) use git_target::{handoff_args, replay_args};
+
+use super::load_args::load_args;
+use crate::frame::spec::{Ctx, Doc, Example, Failure, Group, Outcome, Spec};
+use clap::{Arg, ArgAction, ArgGroup, ArgMatches, Command};
+#[cfg(target_os = "linux")]
+use fastgate_queue::Cap;
+use report::Report;
+
+pub(super) const TARGET: &str = "gate";
+
+#[cfg(target_os = "linux")]
+#[derive(Clone, Copy)]
+pub(super) struct Admission {
+    pub(super) cap: Cap,
+    pub(super) test_only: bool,
+}
+
+pub const SPEC: Spec = Spec {
+    name: "gate",
+    group: Group::Lint,
+    command,
+    run,
+    docs: &[Doc {
+        path: "gate",
+        examples: &[
+            Example {
+                run: "fastgate gate --changed",
+                does: "Check the uncommitted changes",
+            },
+            Example {
+                run: "fastgate gate --all --cache --config fastgate.toml --tier heavy --budget 1m --max-threads 4 --max-memory 8GiB",
+                does: "Check the full configuration with verdict reuse for eligible test targets",
+            },
+            Example {
+                run: "fastgate gate --test-target app-tests",
+                does: "Run just the named test suite",
+            },
+        ],
+        failing: &[
+            Example {
+                run: "fastgate gate --delta no-such-ref",
+                does: "Exit 3: the comparison base could not be resolved",
+            },
+            Example {
+                run: "fastgate gate --test-all --test-target app-tests",
+                does: "Exit 2: choose all test suites or name the suites to run",
+            },
+            Example {
+                run: "fastgate gate --git main --all",
+                does: "Exit 2: a branch has no checked-out files",
+            },
+        ],
+        related: &["lint", "typecheck", "run", "check"],
+        exit_codes: &[
+            (0, "all requested checks passed"),
+            (1, "a rung failed and stopped the ladder"),
+            (2, "the command line is invalid"),
+            (3, "one or more required checks could not run"),
+            (130, "the ladder was interrupted"),
+        ],
+        schema: Some(include_str!("../../../../../schemas/commands/gate.json")),
+        ..Doc::EMPTY
+    }],
+    env: super::run::RUN_VARS,
+};
+
+fn command() -> Command {
+    Command::new("gate")
+        .about("Run lint, typecheck, test and check under one machine grant")
+        .arg(toggle(
+            "changed",
+            "Check uncommitted changes against HEAD [default]",
+        ))
+        .arg(
+            Arg::new("delta")
+                .long("delta")
+                .value_name("REF")
+                .help("Check changes since the merge base of REF and HEAD"),
+        )
+        .arg(toggle("all", "Check every default and affected target"))
+        .arg(toggle("cache", "Reuse verified passes for whole declared-input test targets"))
+        .arg(
+            Arg::new("git")
+                .long("git")
+                .value_name("NAME")
+                .help("Gate this repository's worktree NAME, by path or as `git worktree list` names it, as if run inside it; branches and commits need a checkout"),
+        )
+        .arg(
+            Arg::new("test-target")
+                .long("test-target")
+                .value_name("NAME")
+                .action(ArgAction::Append)
+                .help("Run these named test targets under the native gate's own lease"),
+        )
+        .arg(toggle("test-all", "Run every default and affected test target without other rungs"))
+        .group(ArgGroup::new("selection").args(["changed", "delta", "all", "test-target", "test-all"]))
+        .args(limits::args())
+        .args(load_args())
+}
+
+fn toggle(name: &'static str, help: &'static str) -> Arg {
+    Arg::new(name)
+        .long(name)
+        .action(ArgAction::SetTrue)
+        .help(help)
+}
+
+fn run(ctx: &Ctx<'_>, args: &ArgMatches) -> Result<Outcome, Failure> {
+    let mode = plan::Mode::from(args);
+    let mut report = Report::new(&mode);
+    let worker = ctx.run_worker.is_some();
+    let result = match git_target::enter(args, worker) {
+        Ok(()) => supervisor::run(ctx, args, &mode, &mut report),
+        Err(usage) if !worker && fastgate_diag::exit_code(&usage.0) == 2 => return Err(usage),
+        Err(fault) => Err(fault),
+    };
+    if worker {
+        return match result {
+            Ok(warnings) => report.worker(warnings),
+            Err(fault) => report.refused(fault).worker(Vec::new()),
+        };
+    }
+    Ok(match result {
+        Ok(warnings) => report.publish(ctx.json, warnings),
+        Err(fault) => report.refused(fault).publish(ctx.json, Vec::new()),
+    })
+}
+
+/// Apply the same empty-selection verdict in either worker.
+fn run_selected_tests(
+    picked: &crate::runview::Picked,
+    run: impl FnOnce() -> Result<Outcome, Failure>,
+) -> Result<Outcome, Failure> {
+    use crate::runview::{EmptyPlan, nothing_to_run};
+    match nothing_to_run(picked) {
+        Some(EmptyPlan::IgnoredChanges | EmptyPlan::NothingChanged) => {
+            Ok(Outcome::new().field("outcome", "no-work"))
+        }
+        Some(EmptyPlan::NoTargets) => Err(supervisor::fault(
+            "the changes selected no runnable test target",
+        )),
+        None => run(),
+    }
+}
