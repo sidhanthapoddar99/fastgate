@@ -143,6 +143,31 @@ fn verdict_keys_bind_the_shared_git_directory_and_the_projects_place_in_it() {
 }
 
 #[test]
+fn sibling_project_namespaces_and_external_path_operands_are_distinct() {
+    use std::ffi::{OsStr, OsString};
+    let fixture = Fixture::new();
+    let store = Results::open_verdict(&fixture.home, &fixture.project).unwrap();
+    let root = fixture.root.path();
+    let git = root.join(".git");
+    let similar = OsString::from(format!("{}-outside/bin", root.display()));
+    let key = |project_prefix, path: &OsStr| {
+        let scope = VerdictScope {
+            root,
+            common_git_dir: &git,
+            project_prefix,
+        };
+        store
+            .verdict_key(scope, "t", &[path.to_owned()], &[], &[], &[])
+            .selector
+    };
+    assert_ne!(key("web/", &similar), key("api/", &similar));
+    assert_ne!(
+        key("web/", &similar),
+        key("web/", root.join("bin").as_os_str())
+    );
+}
+
+#[test]
 fn enabling_requires_a_new_verdict_for_the_target() {
     use crate::maintenance::{Enable, enable, record_disable};
 

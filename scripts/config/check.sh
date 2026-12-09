@@ -46,8 +46,11 @@ Rules
             (generated files and SQL left out), unless AGENTS.md records 'size-cap <path>'
   rust      an informational line count for Rust source in apps/, tools/ and vendor/
   crates    every dependency edge between workspace packages (normal, dev and build, every platform)
-            is listed in apps/fastgate/crates/dependencies.toml, and every package has a line there ·
-            no 'pub use' in a crate's src/ names another workspace crate
+            is listed in apps/fastgate/crates/dependencies.toml, every package has a line there below
+            each package it lists, and no package depends on a placeholder crate (src/ holds only a
+            lib.rs with no code) · no 'pub use', 'pub extern crate', or 'pub type', 'pub const' or
+            'pub static' value in a crate's src/ starts with another workspace crate, its renamed
+            dependency name, or a same-file alias of either
   pointers  no code, script or compose file names a skill page (references/NN_*.md) or a tracker issue
             (data/tasks/<date>-…), unless AGENTS.md records 'doc-pointer <path>' as an exception
   migrations every file in apps/database/postgres/migrations is named <version>_<description>.sql,
@@ -266,7 +269,7 @@ else could_not_run "could not enumerate files for the doc pointer check"; fi
 step "crate dependencies"
 if crate_metadata_json=$(crate_metadata); then
   check_crate_edges "$crate_metadata_json"
-  pass "every edge between workspace packages is in apps/fastgate/crates/dependencies.toml"
+  pass "every edge between workspace packages is in apps/fastgate/crates/dependencies.toml, in its layer order, and none reaches a placeholder crate"
   step "crate re-exports"
   check_crate_reexports "$crate_metadata_json"
   pass "no crate re-exports another workspace crate's items"
