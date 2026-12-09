@@ -103,3 +103,18 @@ fn a_changed_variable_does_not_match() {
     options.env.insert(OPTIONS[1].env.into(), "77s".into());
     assert_eq!(project.check(&options), (false, true));
 }
+
+#[test]
+fn a_checkout_boundary_that_appears_below_the_project_does_not_match() {
+    let project = Project::new();
+    let sub = project.dir.path().join("sub");
+    fs::create_dir(&sub).unwrap();
+    let options = LoadOptions::files_only(Find::Upward(sub.clone()));
+    let loaded = load(&options).unwrap();
+    assert!(config_unchanged(&loaded, &options));
+    // A nested checkout ends the walk at `sub`, so a fresh load finds no project file.
+    fs::create_dir(sub.join(".git")).unwrap();
+    let before = RELOADS.with(Cell::get);
+    assert!(!config_unchanged(&loaded, &options));
+    assert!(RELOADS.with(Cell::get) > before);
+}

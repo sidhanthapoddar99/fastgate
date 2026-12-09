@@ -32,8 +32,10 @@ pub fn widen(
 
 /// Widens plans for one snapshot of changes through the Cargo graphs it reads once per manifest,
 /// so selectors that widen the same changes at the same moment, such as a gate's lint and
-/// typecheck rungs, share one `cargo metadata` call. Make a new one for another snapshot or a
-/// later moment, because Cargo's answer follows the tree.
+/// typecheck rungs, share one `cargo metadata` call. Each `plan` call keeps its own deadline and
+/// retries what an earlier call could not read, so a slow read for one rung cannot leave the
+/// next with no time. Make a new one for another snapshot or a later moment, because Cargo's
+/// answer follows the tree.
 pub struct Widen<'a> {
     loaded: &'a Loaded,
     catalog: Catalog<'a>,
@@ -51,6 +53,7 @@ impl<'a> Widen<'a> {
     /// `plan` with the targets and Clippy checks the changes reach through Cargo; only test
     /// targets when `tests_only`.
     pub fn plan(&mut self, mut plan: Plan, tests_only: bool) -> Plan {
+        self.catalog.next_caller();
         let Some(first) = self.catalog.changes().first().map(|change| change.name) else {
             return plan;
         };

@@ -22,6 +22,8 @@ pub(super) struct Found {
     pub files: BTreeMap<PathBuf, ConfigFile>,
     /// What each consulted file held: its text, or `None` when it was absent.
     pub contents: BTreeMap<PathBuf, Option<String>>,
+    /// Each `.git` the upward walk found absent.
+    pub boundaries: Vec<PathBuf>,
     pub include_globs: Option<include::IncludeGlobs>,
 }
 

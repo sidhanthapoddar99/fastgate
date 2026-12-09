@@ -119,6 +119,9 @@ pub struct Loaded {
     pub include_globs: Option<IncludeGlobs>,
     /// What each consulted file held when it was read: its text, or `None` when it was absent.
     contents: BTreeMap<PathBuf, Option<String>>,
+    /// Each `.git` the upward walk found absent before it reached the project file. One that
+    /// appears ends the walk below the project, so the same options would find no config.
+    boundaries: Vec<PathBuf>,
     /// The options this config was loaded with.
     pub options: LoadOptions,
     /// All layers merged: every value in force, each with its source.
@@ -150,18 +153,22 @@ impl Loaded {
     }
 
     /// Whether loading again with the same options would read the same thing: every consulted file
-    /// holds the bytes it held, every absent one is still absent, and each include glob sees the
-    /// same listings. `false` when any of that cannot be shown, so a caller loads again to
-    /// compare.
+    /// holds the bytes it held, every absent one is still absent, every checkout boundary the
+    /// upward walk passed is still absent, and each include glob sees the same listings. `false`
+    /// when any of that cannot be shown, so a caller loads again to compare.
     pub fn unchanged(&self, until: std::time::Instant) -> bool {
-        self.consulted_files
-            .keys()
-            .all(|path| match self.contents.get(path) {
-                Some(Some(text)) => layers::read_regular(path).is_ok_and(|now| now == *text),
-                Some(None) => std::fs::symlink_metadata(path)
-                    .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound),
-                None => false,
-            })
+        let gone = |path: &Path| {
+            std::fs::symlink_metadata(path).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+        };
+        self.boundaries.iter().all(|path| gone(path))
+            && self
+                .consulted_files
+                .keys()
+                .all(|path| match self.contents.get(path) {
+                    Some(Some(text)) => layers::read_regular(path).is_ok_and(|now| now == *text),
+                    Some(None) => gone(path),
+                    None => false,
+                })
             && self
                 .include_globs
                 .as_ref()
@@ -200,9 +207,12 @@ impl Loaded {
 /// Loads the project config. On failure, every diagnostic found, warnings included.
 pub fn load(options: &LoadOptions) -> Result<Loaded, Vec<Diagnostic>> {
     let mut found = Found::default();
-    let (root, file) = discover::find_with(&options.find, |path| {
-        found.files.insert(path.to_owned(), ConfigFile::Optional);
-        found.absent(path);
+    let (root, file) = discover::find_with(&options.find, |path, absent| match absent {
+        discover::Absent::Config => {
+            found.files.insert(path.to_owned(), ConfigFile::Optional);
+            found.absent(path);
+        }
+        discover::Absent::Boundary => found.boundaries.push(path.to_owned()),
     })
     .map_err(|d| vec![*d])?;
     let user_home = std::env::home_dir();
@@ -228,6 +238,7 @@ pub fn load(options: &LoadOptions) -> Result<Loaded, Vec<Diagnostic>> {
         consulted_files: found.files,
         include_globs: found.include_globs,
         contents: found.contents,
+        boundaries: found.boundaries,
         options: options.clone(),
         tree,
         project,

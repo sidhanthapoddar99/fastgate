@@ -9,12 +9,21 @@ const LEGACY_PROJECT_FILE: &str = "fast-gate.toml";
 
 /// The project file and its root.
 pub fn find(how: &Find) -> fastgate_diag::Result<(PathBuf, PathBuf)> {
-    find_with(how, |_| {})
+    find_with(how, |_, _| {})
+}
+
+/// What an absent path found by the walk was looked up as.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Absent {
+    /// A config file that could have been there.
+    Config,
+    /// A `.git` whose absence let the walk go on to the folder above.
+    Boundary,
 }
 
 pub(super) fn find_with(
     how: &Find,
-    missing: impl FnMut(&Path),
+    missing: impl FnMut(&Path, Absent),
 ) -> fastgate_diag::Result<(PathBuf, PathBuf)> {
     match how {
         Find::File(file) => {
@@ -47,7 +56,7 @@ pub(super) fn find_with(
 /// config is another project's, so the walk never crosses into it.
 fn upward(
     start: &Path,
-    mut missing: impl FnMut(&Path),
+    mut missing: impl FnMut(&Path, Absent),
 ) -> fastgate_diag::Result<(PathBuf, PathBuf)> {
     for dir in start.ancestors() {
         let file = dir.join(PROJECT_FILE);
@@ -57,11 +66,12 @@ fn upward(
         let legacy = dir.join(LEGACY_PROJECT_FILE);
         match std::fs::symlink_metadata(&legacy) {
             Ok(_) => return Err(stale_project_config(&legacy)),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => missing(&legacy),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => missing(&legacy, Absent::Config),
             Err(e) => return Err(unreadable(&legacy, &e).into()),
         }
-        missing(&file);
-        if present(&dir.join(".git"))? {
+        missing(&file, Absent::Config);
+        let boundary = dir.join(".git");
+        if present(&boundary)? {
             return Err(Diagnostic::error(
                 &codes::config::NOT_FOUND,
                 format!(
@@ -72,6 +82,7 @@ fn upward(
             )
             .into());
         }
+        missing(&boundary, Absent::Boundary);
     }
     Err(Diagnostic::error(
         &codes::config::NOT_FOUND,

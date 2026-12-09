@@ -1,5 +1,6 @@
-//! A cached run asks Git where the checkout is once per process, plus once for each verdict
-//! decision that confirms the checkout did not move, and never again for its common folder.
+//! A cached run asks Git where the checkout is once in each process that only starts or
+//! coordinates, and in the process that runs a target once more for the verdict cache and once
+//! for each of its two decisions. No process asks for the common folder on its own.
 
 use super::*;
 use std::collections::BTreeMap;
@@ -15,6 +16,37 @@ fn calls_by_process(log: &Path) -> BTreeMap<String, Vec<String>> {
             .push(call.to_owned());
     }
     by_process
+}
+
+/// Checks one run's calls against each process's budget: a process that lists files runs a
+/// target and may open the checkout 4 times; any other process may open it once.
+fn assert_budgets(run: &str, log: &Path) {
+    let by_process = calls_by_process(log);
+    assert!(!by_process.is_empty(), "{run}: no git call was logged");
+    assert!(
+        by_process
+            .values()
+            .any(|calls| calls.iter().any(|call| call.contains(" ls-files "))),
+        "{run}: no process ran the target: {by_process:#?}"
+    );
+    for (process, calls) in &by_process {
+        let opens = calls
+            .iter()
+            .filter(|call| call.contains(" rev-parse --is-inside-work-tree"))
+            .count();
+        let leaf = calls.iter().any(|call| call.contains(" ls-files "));
+        let budget = if leaf { 4 } else { 1 };
+        assert!(
+            opens <= budget,
+            "{run}: process {process} opened the checkout {opens} times, over its {budget}: {calls:#?}"
+        );
+        assert!(
+            !calls
+                .iter()
+                .any(|call| call.contains(" rev-parse --path-format=absolute --git-common-dir")),
+            "{run}: process {process} asked for the common folder alone: {calls:#?}"
+        );
+    }
 }
 
 #[test]
@@ -37,26 +69,8 @@ fn a_cached_run_opens_its_checkout_once_per_process_and_decision() {
     fs::set_permissions(bin.path().join("git"), fs::Permissions::from_mode(0o700)).unwrap();
     f.search = format!("{}:{FIXTURE_PATH}", bin.path().display()).into();
     f.run("one");
+    assert_budgets("fresh run", &log);
     fs::remove_file(&log).unwrap();
     f.assert_reused();
-
-    let by_process = calls_by_process(&log);
-    assert!(!by_process.is_empty(), "no git call was logged");
-    for (process, calls) in &by_process {
-        let opens = calls
-            .iter()
-            .filter(|call| call.contains(" rev-parse --is-inside-work-tree"))
-            .count();
-        // One shared open, the verdict cache's own, and one check for each of its two decisions.
-        assert!(
-            opens <= 4,
-            "process {process} opened the checkout {opens} times: {calls:#?}"
-        );
-        assert!(
-            !calls
-                .iter()
-                .any(|call| call.contains(" rev-parse --path-format=absolute --git-common-dir")),
-            "process {process} asked for the common folder alone: {calls:#?}"
-        );
-    }
+    assert_budgets("reused run", &log);
 }

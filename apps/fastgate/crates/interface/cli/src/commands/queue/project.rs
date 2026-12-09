@@ -58,12 +58,12 @@ pub(crate) fn checkout_root(loaded: &Loaded) -> Result<PathBuf, Failure> {
     Checkout::new(&loaded.root).folder(loaded)
 }
 
-/// The Git checkout that holds a project root, opened at most once, so every step of one command
-/// reads the same answer from one `git` call. A failed open is kept too, and each step handles
-/// it as it would its own.
+/// The Git checkout that holds a project root, opened once per process, so every step of one
+/// command reads the same answer from one `git` call. A failed open is not kept: the next step
+/// tries again, as it would have with its own open, so a passing failure costs one step only.
 pub(crate) struct Checkout {
     root: PathBuf,
-    repo: OnceLock<fastgate_diag::Result<Repo>>,
+    repo: OnceLock<Repo>,
 }
 
 impl Checkout {
@@ -74,12 +74,13 @@ impl Checkout {
         }
     }
 
-    /// The checkout, opened on first use.
+    /// The checkout, opened on the first use that succeeds.
     pub(crate) fn repo(&self) -> fastgate_diag::Result<&Repo> {
-        self.repo
-            .get_or_init(|| Repo::open(&self.root))
-            .as_ref()
-            .map_err(Clone::clone)
+        if let Some(repo) = self.repo.get() {
+            return Ok(repo);
+        }
+        let repo = Repo::open(&self.root)?;
+        Ok(self.repo.get_or_init(|| repo))
     }
 
     /// The checkout's top folder, or the project root itself when it is outside Git.
@@ -156,5 +157,30 @@ fn limit(value: Option<&Sourced<String>>, unit: Unit) -> Result<Option<Amount>, 
     match parse(&v.value, unit) {
         Ok(a) => Ok(Some(a)),
         Err(why) => Err(Diagnostic::error(&code::BAD_AMOUNT, format!("`{}`: {why}", v.key)).into()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Checkout;
+
+    #[test]
+    fn a_failed_open_is_tried_again_and_a_success_is_kept() {
+        let dir = tempfile::tempdir().expect("temp");
+        let checkout = Checkout::new(dir.path());
+        assert!(checkout.repo().is_err());
+        let init = std::process::Command::new("git")
+            .args(["init", "-q"])
+            .current_dir(dir.path())
+            .status()
+            .expect("git");
+        assert!(init.success());
+        let first = checkout
+            .repo()
+            .expect("opened once the checkout exists")
+            .top
+            .clone();
+        std::fs::remove_dir_all(dir.path().join(".git")).expect("remove");
+        assert_eq!(checkout.repo().expect("kept").top, first);
     }
 }
