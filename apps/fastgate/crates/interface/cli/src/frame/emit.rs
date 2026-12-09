@@ -9,6 +9,7 @@ use std::io::{self, Seek, Write};
 
 mod bounded;
 pub(crate) use bounded::Bounded;
+use bounded::Counted;
 pub(crate) use bounded::read_at_most;
 
 /// The version of the document shape. From the first published release, fields are only ever
@@ -145,7 +146,7 @@ fn encode_job(packet: &mut JobPacket) -> io::Result<String> {
     }
     if matches!(packet.timings, JobTimings::Pending(_)) {
         packet.timings = JobTimings::None;
-        let _ = bounded_json(packet, JOB_REPORT_LIMIT)?;
+        bounded_json_len(packet, JOB_REPORT_LIMIT)?;
         packet.timings = JobTimings::Omitted;
         return bounded_json(packet, JOB_PACKET_LIMIT);
     }
@@ -168,7 +169,7 @@ pub(crate) fn read_job_packet(mut file: std::fs::File) -> io::Result<(JobPacket,
     let mut packet: JobPacket = serde_json::from_slice(&bytes).map_err(io::Error::other)?;
     let report_bytes = if matches!(packet.timings, JobTimings::Omitted) {
         packet.timings = JobTimings::None;
-        let report_bytes = bounded_json(&packet, JOB_REPORT_LIMIT)?.len();
+        let report_bytes = bounded_json_len(&packet, JOB_REPORT_LIMIT)?;
         packet.timings = JobTimings::Omitted;
         report_bytes
     } else if bytes.len() <= JOB_REPORT_LIMIT {
@@ -268,10 +269,40 @@ fn envelope(
 
 /// Serializes a report directly into a writer with a fixed capacity.
 pub(crate) fn bounded_json(doc: &impl serde::Serialize, limit: usize) -> io::Result<String> {
+    #[cfg(test)]
+    texts::built();
     let mut writer = Bounded::new(limit);
     serde_json::to_writer_pretty(&mut writer, doc).map_err(io::Error::other)?;
     writer.write_all(b"\n")?;
     writer.finish()
+}
+
+/// The length of what [`bounded_json`] would return, with the same refusal, for a caller that needs
+/// only the size: no report-sized text is kept.
+pub(crate) fn bounded_json_len(doc: &impl serde::Serialize, limit: usize) -> io::Result<usize> {
+    let mut writer = Counted::new(limit);
+    serde_json::to_writer_pretty(&mut writer, doc).map_err(io::Error::other)?;
+    writer.write_all(b"\n")?;
+    Ok(writer.len())
+}
+
+/// How many texts [`bounded_json`] has built on this thread, so a test can tell a size check from
+/// a render.
+#[cfg(test)]
+pub(crate) mod texts {
+    use std::cell::Cell;
+
+    thread_local! {
+        static BUILT: Cell<usize> = const { Cell::new(0) };
+    }
+
+    pub(super) fn built() {
+        BUILT.with(|n| n.set(n.get() + 1));
+    }
+
+    pub(crate) fn count() -> usize {
+        BUILT.with(Cell::get)
+    }
 }
 
 pub(crate) fn bounded_result(
@@ -401,3 +432,6 @@ fn write_all(w: &mut impl Write, text: &str) -> io::Result<()> {
     w.write_all(text.as_bytes())?;
     w.flush()
 }
+
+#[cfg(test)]
+mod tests;

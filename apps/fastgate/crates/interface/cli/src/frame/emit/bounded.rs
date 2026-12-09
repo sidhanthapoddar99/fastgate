@@ -21,12 +21,18 @@ impl Bounded {
     }
 }
 
+/// The length after `bytes` more, or the refusal both writers give once it reaches `capacity`.
+fn admit(len: usize, bytes: &[u8], capacity: usize) -> io::Result<usize> {
+    let needed = len.saturating_add(bytes.len());
+    if needed >= capacity {
+        return Err(io::Error::other("the rendered report exceeded its limit"));
+    }
+    Ok(needed)
+}
+
 impl io::Write for Bounded {
     fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
-        let needed = self.bytes.len().saturating_add(bytes.len());
-        if needed >= self.capacity {
-            return Err(io::Error::other("the rendered report exceeded its limit"));
-        }
+        let needed = admit(self.bytes.len(), bytes, self.capacity)?;
         if needed > self.bytes.capacity() {
             let grow = self
                 .bytes
@@ -39,6 +45,34 @@ impl io::Write for Bounded {
                 .map_err(io::Error::other)?;
         }
         self.bytes.extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+/// Counts what a [`Bounded`] of the same capacity would hold, and refuses at the same byte, without
+/// keeping the text.
+pub(crate) struct Counted {
+    len: usize,
+    capacity: usize,
+}
+
+impl Counted {
+    pub(crate) fn new(capacity: usize) -> Self {
+        Self { len: 0, capacity }
+    }
+
+    pub(crate) fn len(&self) -> usize {
+        self.len
+    }
+}
+
+impl io::Write for Counted {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        self.len = admit(self.len, bytes, self.capacity)?;
         Ok(bytes.len())
     }
 

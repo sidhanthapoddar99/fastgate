@@ -126,3 +126,69 @@ fn a_repeat_that_is_the_start_of_a_longer_diagnostic_never_cuts_it() {
     assert_eq!(*second, crate::frame::render::text(&long), "{second}");
     assert_eq!(collect(&packets, "diagnostics").unwrap().len(), 2);
 }
+
+/// A leaf report as a real three-target run wrote it: its document, text, case evidence and pending
+/// timing rows, exactly as the coordinator read them.
+const CAPTURED: &str = include_str!("leaf-report.json");
+
+fn captured_file(text: &str) -> File {
+    let mut file = tempfile::tempfile().unwrap();
+    file.write_all(text.as_bytes()).unwrap();
+    file
+}
+
+/// The report's size without its timing rows, measured the way the coordinator always has: by
+/// rendering it again.
+fn rendered_without_timings(text: &str) -> usize {
+    let (mut packet, _) = emit::read_job_packet(captured_file(text)).unwrap();
+    packet.timings = JobTimings::None;
+    emit::bounded_json(&packet, JOB_REPORT_LIMIT).unwrap().len()
+}
+
+#[test]
+fn a_captured_leaf_report_reads_back_to_the_same_bytes() {
+    let (packet, bytes) = emit::read_job_packet(captured_file(CAPTURED)).unwrap();
+    assert_eq!(bytes, CAPTURED.len());
+    assert!(matches!(packet.timings, JobTimings::Pending(_)));
+    assert_eq!(
+        emit::bounded_json(&packet, JOB_REPORT_LIMIT).unwrap(),
+        CAPTURED
+    );
+}
+
+#[test]
+fn a_leaf_report_with_timings_is_sized_without_rendering_it_again() {
+    let expected = rendered_without_timings(CAPTURED);
+    let rendered = emit::texts::count();
+    let packet = Packet::read(
+        captured_file(CAPTURED),
+        (&RunId::new("1a25bcd1c15-271a40-0").unwrap(), "a"),
+        0,
+    )
+    .unwrap();
+    assert_eq!(
+        emit::texts::count(),
+        rendered,
+        "the report was rendered again"
+    );
+    assert_eq!(packet.bytes, expected);
+    let (_, timing_bytes) = packet.timing.as_ref().expect("the timing rows match");
+    assert_eq!(*timing_bytes, CAPTURED.len() - expected);
+}
+
+#[test]
+fn a_report_whose_timings_were_omitted_is_sized_without_rendering_it_again() {
+    let mut value: Value = serde_json::from_str(CAPTURED).unwrap();
+    value["timings"] = json!({"state": "omitted"});
+    let text = serde_json::to_string_pretty(&value).unwrap() + "\n";
+    let expected = rendered_without_timings(&text);
+    let rendered = emit::texts::count();
+    let (packet, bytes) = emit::read_job_packet(captured_file(&text)).unwrap();
+    assert_eq!(
+        emit::texts::count(),
+        rendered,
+        "the report was rendered again"
+    );
+    assert!(matches!(packet.timings, JobTimings::Omitted));
+    assert_eq!(bytes, expected);
+}

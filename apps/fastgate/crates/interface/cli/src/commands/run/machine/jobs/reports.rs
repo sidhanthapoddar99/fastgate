@@ -63,9 +63,7 @@ impl Packet {
             .as_ref()
             .is_some_and(|row| expected && row.matches(doc));
         let report_bytes = if timing.is_some() {
-            emit::bounded_json(&worker, JOB_REPORT_LIMIT)
-                .map_err(output_fault)?
-                .len()
+            emit::bounded_json_len(&worker, JOB_REPORT_LIMIT).map_err(output_fault)?
         } else {
             packet_bytes
         };

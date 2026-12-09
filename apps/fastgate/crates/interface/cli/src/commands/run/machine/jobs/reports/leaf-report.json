@@ -1,0 +1,119 @@
+{
+  "document": {
+    "schema_version": 1,
+    "command": "run",
+    "ok": true,
+    "exit_code": 0,
+    "run_id": "1a25bcd1c15-271a40-0",
+    "run_dir": "/tmp/step6-wr/fx/home/fastgate/logs/proj-a508936d823c-3b99593eb6c6/1796836498103-2562455",
+    "base": null,
+    "no_work": null,
+    "stopped": null,
+    "queue": "machine",
+    "width": 1,
+    "machine": {
+      "load_max": 0.2321875,
+      "over_full": false
+    },
+    "targets": [
+      {
+        "name": "a",
+        "status": "passed",
+        "tool": null,
+        "wall_ms": 50.371694000000005,
+        "peak_bytes": 4583424,
+        "peak_scope": "cgroup slice",
+        "write_bytes": 0,
+        "write_source": "getrusage",
+        "write_reason": null,
+        "build_placement": "disk",
+        "build_placement_reason": "this runner has no managed native Cargo entry",
+        "log": "/tmp/step6-wr/fx/home/fastgate/logs/proj-a508936d823c-3b99593eb6c6/1796836498103-2562455/a.log",
+        "cases": {
+          "selected": 1,
+          "passed": 1,
+          "failed": 0,
+          "not_run": 0,
+          "unjudged": 0,
+          "skipped": 0
+        },
+        "cpu_ms": 12,
+        "waiting_ms": 37,
+        "effective_width": 0.2,
+        "waiting_share": 0.73
+      }
+    ],
+    "steps": [],
+    "left_out": [],
+    "cases": {
+      "selected": 1,
+      "passed": 1,
+      "failed": 0,
+      "not_run": 0,
+      "unjudged": 0,
+      "skipped": 0
+    },
+    "failures": [],
+    "truncated": false,
+    "root": "/tmp/step6-wr/fx/proj",
+    "diagnostics": [],
+    "next": [
+      "fastgate times --slowest 10"
+    ]
+  },
+  "text": "fastgate run: every default target\n  passed   a  1 case(s)  0.1s  peak 4 MiB  0 MiB written (getrusage)  build disk (this runner has no managed native Cargo entry)\nsummary: 1 target(s) selected: 1 passed, 0 failed, 0 not run, 0 no tests; cases: 1 selected, 1 passed, 0 failed, 0 not run, 0 unjudged, 0 skipped\nmachine: queue machine, width 1; logs: /tmp/step6-wr/fx/home/fastgate/logs/proj-a508936d823c-3b99593eb6c6/1796836498103-2562455\nnext: fastgate times --slowest 10\n",
+  "diagnostics": "",
+  "evidence": {
+    "reason": null,
+    "filter_missed": false,
+    "cases": []
+  },
+  "timings": {
+    "state": "pending",
+    "rows": {
+      "id": "1a25bcd1c15-271a40-0",
+      "timing": {
+        "commit": "e38f3459c92877c5174084fa13e9298e2fad011a",
+        "started": {
+          "secs_since_epoch": 1796836498,
+          "nanos_since_epoch": 510471128
+        },
+        "width": 1,
+        "load_max": 0.2321875,
+        "over_full": false,
+        "filter": null
+      },
+      "targets": [
+        {
+          "target": "a",
+          "status": "passed",
+          "completion": "Complete",
+          "wall": {
+            "secs": 0,
+            "nanos": 50371694
+          },
+          "tool": null,
+          "peak_bytes": 4583424,
+          "peak_scope": "cgroup slice",
+          "log": "/tmp/step6-wr/fx/home/fastgate/logs/proj-a508936d823c-3b99593eb6c6/1796836498103-2562455/a.log"
+        }
+      ],
+      "cases": [
+        {
+          "target": "a",
+          "case_key": "e0be17cee2e55c26b6cbfcab4c6bbb090a5daecc37f9340a0bf5c5120f345094",
+          "case_id": "a",
+          "whole": false,
+          "attempt": 1,
+          "status": "passed",
+          "duration": {
+            "secs": 0,
+            "nanos": 0
+          },
+          "cpu": null,
+          "peak_bytes": null
+        }
+      ]
+    }
+  }
+}
