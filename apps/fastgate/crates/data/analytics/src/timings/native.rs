@@ -33,18 +33,26 @@ pub fn record_native<'a>(
     timings: impl IntoIterator<Item = (&'a str, u64)>,
 ) -> fastgate_diag::Result<()> {
     store.batch(|tx| {
+        let mut insert = tx.prepare_cached(
+            "INSERT INTO native_timing (project, unit, wall_ms) VALUES (?1, ?2, ?3)",
+        )?;
+        let mut trim = tx.prepare_cached(
+            "DELETE FROM native_timing WHERE project = ?1 AND unit = ?2 AND sequence IN (
+                 SELECT sequence FROM native_timing WHERE project = ?1 AND unit = ?2
+                 ORDER BY sequence DESC LIMIT -1 OFFSET ?3
+             )",
+        )?;
         for (unit, millis) in timings {
-            tx.execute(
-                "INSERT INTO native_timing (project, unit, wall_ms) VALUES (?1, ?2, ?3)",
-                params![project, unit, i64::try_from(millis).unwrap_or(i64::MAX)],
-            )?;
-            tx.execute(
-                "DELETE FROM native_timing WHERE project = ?1 AND unit = ?2 AND sequence IN (
-                     SELECT sequence FROM native_timing WHERE project = ?1 AND unit = ?2
-                     ORDER BY sequence DESC LIMIT -1 OFFSET ?3
-                 )",
-                params![project, unit, i64::try_from(KEEP_RUNS).unwrap_or(i64::MAX)],
-            )?;
+            insert.execute(params![
+                project,
+                unit,
+                i64::try_from(millis).unwrap_or(i64::MAX)
+            ])?;
+            trim.execute(params![
+                project,
+                unit,
+                i64::try_from(KEEP_RUNS).unwrap_or(i64::MAX)
+            ])?;
         }
         Ok(())
     })

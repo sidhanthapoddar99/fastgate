@@ -108,6 +108,12 @@ impl Store {
         tx.commit().map_err(|e| write_error(&path, &e))?;
         Ok(value)
     }
+
+    /// The write connection, so a test can watch what SQLite compiles on it.
+    #[cfg(test)]
+    pub(crate) fn connection_mut(&mut self) -> &mut Connection {
+        &mut self.conn
+    }
 }
 
 /// A store open only for reading: SQLite refuses every write on its connection.
