@@ -2,14 +2,12 @@
 
 use super::record::Kept;
 use crate::machine::Machine;
+use fastgate_base::amount::Amount;
 use fastgate_diag::{Diagnostic, codes::queue as code};
-use fastgate_workspace::config::amount::{self, Amount, Unit};
-use fastgate_workspace::config::global::Reserve;
 use serde::{Deserialize, Serialize};
 use std::time::Duration;
 
-/// `[reserve]`, parsed. The config loader has already checked every form, so a parse failure
-/// here means a caller built a `Reserve` by hand, and it is an error, never a default.
+/// `[reserve]`, parsed: what fastgate keeps free on the machine and how long a run may wait.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Limits {
     pub reserve_cpu: Amount,
@@ -20,23 +18,16 @@ pub struct Limits {
 }
 
 impl Limits {
-    pub fn from_config(r: &Reserve) -> fastgate_diag::Result<Self> {
-        let parse = |text: &str, unit, key: &str| {
-            amount::parse(text, unit).map_err(|why| bad(key, text, &why))
-        };
-        let starve = &r.starve_after.value;
-        Ok(Self {
-            reserve_cpu: parse(&r.cpu.value, Unit::Threads, "reserve.cpu")?,
-            reserve_memory: r
-                .memory
-                .as_ref()
-                .map(|setting| parse(&setting.value, Unit::Memory, "reserve.memory"))
-                .transpose()?,
-            memory_floor: parse(&r.memory_floor.value, Unit::Memory, "reserve.memory-floor")?,
-            disk_floor: parse(&r.disk_floor.value, Unit::Memory, "reserve.disk-floor")?,
-            starve_after: fastgate_workspace::config::build::duration::parse(starve)
-                .map_err(|why| bad("reserve.starve-after", starve, &why))?,
-        })
+    /// The limits an empty `[reserve]` gives, for tests that need no config.
+    #[cfg(any(test, feature = "test-queue"))]
+    pub fn test_defaults() -> Self {
+        Self {
+            reserve_cpu: Amount::Percent(25),
+            reserve_memory: None,
+            memory_floor: Amount::Count(3 << 29),
+            disk_floor: Amount::Percent(5),
+            starve_after: Duration::from_secs(600),
+        }
     }
 
     pub(crate) fn reserve_bytes(&self, total: u64) -> u64 {
@@ -92,13 +83,6 @@ impl Limits {
             Amount::Count(n) => n.min(total),
         }
     }
-}
-
-fn bad(key: &str, text: &str, why: &str) -> Box<Diagnostic> {
-    Box::new(Diagnostic::error(
-        &code::BAD_AMOUNT,
-        format!("`{key}`: `{text}` is not valid: {why}"),
-    ))
 }
 
 /// The resolved reserve of the waiting caller.
@@ -189,7 +173,7 @@ mod tests {
 
     #[test]
     fn the_strictest_reserve_and_floor_win() {
-        let limits = Limits::from_config(&Reserve::default()).expect("defaults parse");
+        let limits = Limits::test_defaults();
         let own = limits.budget(&machine(32, 100)).expect("budget");
         let strict = Kept {
             threads: 30,
@@ -219,7 +203,7 @@ mod tests {
 
     #[test]
     fn the_defaults_leave_three_quarters_of_the_threads() {
-        let limits = Limits::from_config(&Reserve::default()).expect("defaults parse");
+        let limits = Limits::test_defaults();
         let b = limits.budget(&machine(32, 123)).expect("budget");
         assert_eq!((b.threads, b.reserve_threads), (24, 8));
         assert_eq!(b.floor, 3 << 29);
@@ -229,25 +213,18 @@ mod tests {
 
     #[test]
     fn a_reserve_that_leaves_nothing_is_an_error() {
-        let mut r = Reserve::default();
-        r.cpu.value = "100%".into();
-        let limits = Limits::from_config(&r).expect("parses");
+        let mut limits = Limits::test_defaults();
+        limits.reserve_cpu = Amount::Percent(100);
         let b = limits
             .budget(&machine(8, 16))
             .expect("a percentage keeps one thread");
         assert_eq!(b.threads, 1);
-        r.memory = Some(fastgate_workspace::config::de::Sourced::default_value(
-            "100%".into(),
-        ));
-        let limits = Limits::from_config(&r).expect("parses");
+        limits.reserve_memory = Some(Amount::Percent(100));
         let d = limits.budget(&machine(8, 16)).expect_err("no memory left");
         assert_eq!(d.code.id, code::NO_BUDGET.id);
-        r.memory = Some(fastgate_workspace::config::de::Sourced::default_value(
-            "20%".into(),
-        ));
-        r.cpu.value = "64".into();
-        let d = Limits::from_config(&r)
-            .expect("parses")
+        limits.reserve_memory = Some(Amount::Percent(20));
+        limits.reserve_cpu = Amount::Count(64);
+        let d = limits
             .budget(&machine(8, 16))
             .expect_err("more than the machine");
         assert_eq!(d.code.id, code::NO_BUDGET.id);
@@ -256,48 +233,31 @@ mod tests {
     #[test]
     fn the_default_reserve_is_capped_and_still_honors_the_floor() {
         const GIB: u64 = 1 << 30;
-        let mut reserve = Reserve::default();
+        let mut limits = Limits::test_defaults();
         let sizes = [(16, (16 * GIB).div_ceil(5)), (40, 8 * GIB), (128, 8 * GIB)];
         for (total, expected) in sizes {
-            let limit = Limits::from_config(&reserve).unwrap();
             assert_eq!(
-                limit.budget(&machine(32, total)).unwrap().reserve_memory,
+                limits.budget(&machine(32, total)).unwrap().reserve_memory,
                 expected
             );
         }
-        reserve.memory_floor.value = "10GiB".into();
-        let budget = Limits::from_config(&reserve)
-            .unwrap()
-            .budget(&machine(32, 128))
-            .unwrap();
+        limits.memory_floor = Amount::Count(10 * GIB);
+        let budget = limits.budget(&machine(32, 128)).unwrap();
         assert_eq!((budget.reserve_memory, budget.floor), (10 * GIB, 10 * GIB));
     }
 
     #[test]
     fn a_configured_twenty_percent_or_zero_remains_explicit() {
         const GIB: u64 = 1 << 30;
-        let dir = tempfile::tempdir().unwrap();
-        for (value, expected) in [("20%", (128 * GIB).div_ceil(5)), ("0GiB", 0)] {
-            std::fs::write(
-                dir.path().join("fastgate.toml"),
-                format!("[reserve]\nmemory = \"{value}\"\n"),
-            )
-            .unwrap();
-            let loaded = fastgate_workspace::config::load_global(dir.path()).unwrap();
-            let budget = Limits::from_config(&loaded.global.reserve)
-                .unwrap()
-                .budget(&machine(32, 128))
-                .unwrap();
+        for (memory, expected) in [
+            (Amount::Percent(20), (128 * GIB).div_ceil(5)),
+            (Amount::Count(0), 0),
+        ] {
+            let mut limits = Limits::test_defaults();
+            limits.reserve_memory = Some(memory);
+            let budget = limits.budget(&machine(32, 128)).unwrap();
             assert_eq!(budget.reserve_memory, expected);
             assert_eq!(budget.floor, 3 * GIB / 2);
         }
-    }
-
-    #[test]
-    fn a_hand_built_bad_value_is_an_error() {
-        let mut r = Reserve::default();
-        r.memory_floor.value = "lots".into();
-        let d = Limits::from_config(&r).expect_err("bad");
-        assert_eq!(d.code.id, code::BAD_AMOUNT.id);
     }
 }

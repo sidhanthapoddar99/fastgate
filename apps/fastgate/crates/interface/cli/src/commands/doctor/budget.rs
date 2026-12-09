@@ -3,7 +3,7 @@ use clap::ArgMatches;
 use fastgate_queue::builds::{self, Budget, Holding, Inventory};
 use fastgate_queue::bytes;
 #[cfg(target_os = "linux")]
-use fastgate_queue::{Limits, Store, machine};
+use fastgate_queue::{Store, machine};
 #[cfg(target_os = "linux")]
 use fastgate_store::Area;
 use fastgate_workspace::config::global::Builds;
@@ -92,8 +92,9 @@ impl Report {
         global: &fastgate_workspace::config::global::GlobalFile,
     ) -> Result<(), String> {
         let seen = machine::probe().map_err(|d| d.cause)?;
-        let limits = Limits::from_config(&global.reserve).map_err(|d| d.cause)?;
-        let budget = Budget::resolve(&global.builds, seen.memory_total).map_err(|d| d.cause)?;
+        let limits = crate::commands::queue::limits(&global.reserve).map_err(|d| d.cause)?;
+        let bytes = global.builds.budget_bytes(seen.memory_total);
+        let budget = Budget::from_bytes(bytes.map_err(|d| d.cause)?);
         self.record_budget(budget);
         let store = Store::existing(&Area::Queue.path(home)).map_err(|d| d.cause)?;
         let mut inventory = builds::inventory(store.as_ref()).map_err(|e| e.to_string())?;

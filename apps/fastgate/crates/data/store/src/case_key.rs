@@ -1,6 +1,7 @@
 //! Opaque case identity. Only the home keeps the random key; history keeps the digest.
 
-use crate::{Home, atomic, fault, regular};
+use crate::{Home, fault};
+use fastgate_base::fs::{atomic, regular};
 use sha2::{Digest, Sha256};
 use std::fmt::Write as _;
 use std::fs::File;

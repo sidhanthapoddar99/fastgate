@@ -117,8 +117,5 @@ pub(super) fn present(file: &Path) -> fastgate_diag::Result<bool> {
 }
 
 pub(super) fn unreadable(file: &Path, e: &std::io::Error) -> Diagnostic {
-    Diagnostic::error(
-        &codes::config::UNREADABLE,
-        format!("{} could not be read: {e}", file.display()),
-    )
+    Diagnostic::io(&codes::config::UNREADABLE, file, "read", e)
 }

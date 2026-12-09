@@ -1,17 +1,14 @@
 //! Owns the `~/.fastgate` home folder: where it is, its layout, its `VERSION`, atomic writes and the
 //! SQLite store, including timing history.
 
-pub mod atomic;
 mod case_key;
 mod fault;
 mod first_use;
-pub mod flock;
 mod home;
 mod layout;
 mod locate;
 pub mod logs;
 mod project;
-pub mod regular;
 mod status;
 pub mod store;
 pub mod timings;

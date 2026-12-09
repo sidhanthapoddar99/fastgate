@@ -1,7 +1,7 @@
 //! The machine-wide admission transaction.
 use super::super::{Store, io, read_small};
+use fastgate_base::fs::flock::FileLock;
 use fastgate_diag::{Diagnostic, codes::queue as code};
-use fastgate_store::flock::FileLock;
 use rustix::fs::OFlags;
 use std::fs::{File, TryLockError};
 use std::os::unix::fs::MetadataExt;

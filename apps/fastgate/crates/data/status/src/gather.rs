@@ -266,7 +266,14 @@ impl Gatherer {
                     .collect::<Vec<_>>()
                     .join("; ")
             })?;
-            Limits::from_config(&global.global.reserve).map_err(|d| d.cause.clone())
+            let parsed = global.global.reserve.limits().map_err(|d| d.cause)?;
+            Ok(Limits {
+                reserve_cpu: parsed.cpu,
+                reserve_memory: parsed.memory,
+                memory_floor: parsed.memory_floor,
+                disk_floor: parsed.disk_floor,
+                starve_after: parsed.starve_after,
+            })
         });
         let config = match &self.setup.config {
             Some(options) => read::config::read(options, at_ms),

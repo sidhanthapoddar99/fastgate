@@ -6,8 +6,7 @@
 //! process ID and a random part, so readers skip it and a later prune can tell whether its owner
 //! still runs.
 
-use crate::fault;
-use fastgate_diag::Diagnostic;
+use fastgate_diag::{Diagnostic, Location, codes::home as code, file};
 use std::fs::File;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
@@ -90,7 +89,7 @@ fn create_new_with(
     }
 }
 
-pub(crate) fn made_by_another() -> io::Error {
+pub fn made_by_another() -> io::Error {
     io::Error::other("another process made it and may not have flushed its folder yet")
 }
 
@@ -113,7 +112,7 @@ fn prepare_with(
         .unwrap_or(Path::new("."))
         .to_path_buf();
     let old = match std::fs::symlink_metadata(path) {
-        Ok(m) if crate::file::is_link(&m) => {
+        Ok(m) if file::is_link(&m) => {
             return Err(fail(
                 path,
                 "written",
@@ -145,8 +144,11 @@ fn flushed(dir: &Path, sync: Sync) -> Written {
     }
 }
 
+/// `FG5005`: `path` could not be `what`, with the system's reason.
 fn fail(path: &Path, what: &str, e: io::Error) -> Box<Diagnostic> {
-    fault::io(path, what, &e)
+    Diagnostic::io(&code::HOME_IO, path, what, &e)
+        .at(Location::file(path))
+        .boxed()
 }
 
 #[cfg(unix)]
@@ -156,7 +158,7 @@ fn sync_dir(dir: &Path) -> io::Result<()> {
 
 #[cfg(windows)]
 fn sync_dir(dir: &Path) -> io::Result<()> {
-    crate::file::open_windows(dir, false, true)?.sync_all()
+    file::open_windows(dir, false, true)?.sync_all()
 }
 
 /// Creates `dir` and each missing folder above it, private to the owner (mode 0700 on Unix), and
@@ -209,7 +211,6 @@ fn private_dir_builder() -> std::fs::DirBuilder {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use fastgate_diag::codes::home as code;
 
     fn landed(w: fastgate_diag::Result<Written>) {
         assert!(matches!(w.expect("write"), Written::Durable));

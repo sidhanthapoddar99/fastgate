@@ -11,7 +11,9 @@ mod unix;
 mod windows;
 
 #[cfg(target_os = "linux")]
-use super::{capture::ByteBudget, drain, reaper};
+use super::{capture::ByteBudget, drain};
+#[cfg(target_os = "linux")]
+use fastgate_base::reaper;
 use std::io;
 use std::path::Path;
 #[cfg(unix)]

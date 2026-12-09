@@ -2,7 +2,7 @@
 
 use super::refusal;
 use crate::{Unkeyable, input::InputStamp};
-use fastgate_exec::forbidden;
+use fastgate_base::forbidden;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 

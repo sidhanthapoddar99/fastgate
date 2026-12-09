@@ -4,11 +4,14 @@ use super::{
     report::{REPORT_LIMIT, Report, Row, Status},
     supervisor::io_fault,
 };
-use crate::frame::{emit::Bounded, spec::Failure};
+use crate::frame::{
+    emit::{Bounded, read_at_most},
+    spec::Failure,
+};
 use serde::{Deserialize, Serialize};
 use std::{
     fs::File,
-    io::{self, Read, Seek, Write},
+    io::{self, Seek, Write},
 };
 
 const RUNG: &[u8] = b"rung ";
@@ -50,15 +53,11 @@ pub(super) struct Captured {
 impl Captured {
     pub(super) fn read(mut file: File) -> Result<Self, Failure> {
         file.rewind().map_err(io_fault)?;
-        let mut bytes = Vec::new();
         // One copy in the checkpoints and another in the final report.
         let limit = 2 * REPORT_LIMIT + 4096;
-        file.take((limit + 1) as u64)
-            .read_to_end(&mut bytes)
-            .map_err(io_fault)?;
-        if bytes.len() > limit {
+        let Some(bytes) = read_at_most(file, limit).map_err(io_fault)? else {
             return Err(io_fault("the gate worker report exceeded its limit"));
-        }
+        };
         let checkpoints = bytes
             .split_inclusive(|byte| *byte == b'\n')
             .take_while(|line| line.starts_with(RUNG) && line.ends_with(b"\n"))

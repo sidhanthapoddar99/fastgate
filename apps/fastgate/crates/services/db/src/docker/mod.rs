@@ -44,11 +44,8 @@ fn docker(args: &[&str]) -> fastgate_diag::Result<Output> {
 }
 
 fn docker_output(command: &mut Command) -> fastgate_diag::Result<Output> {
-    fastgate_exec::launch::output(command.stdin(Stdio::null())).map_err(|e| {
-        Box::new(Diagnostic::error(
-            &code::NO_DOCKER,
-            format!("cannot run `docker`: {e}"),
-        ))
+    fastgate_base::launch::output(command.stdin(Stdio::null())).map_err(|e| {
+        Diagnostic::error(&code::NO_DOCKER, format!("cannot run `docker`: {e}")).boxed()
     })
 }
 
@@ -65,7 +62,7 @@ fn failed(what: &str, out: &Output) -> Box<Diagnostic> {
     for line in stderr.lines().filter(|l| !l.trim().is_empty()).take(8) {
         d = d.note(line.trim().to_owned());
     }
-    Box::new(d)
+    d.boxed()
 }
 
 fn stdout(out: &Output) -> String {
@@ -217,12 +214,12 @@ pub fn remove(id: &str, home_label: &str, identity: &str) -> fastgate_diag::Resu
         return Ok(());
     };
     if found.home.as_deref() != Some(home_label) || found.identity.as_deref() != Some(identity) {
-        return Err(Box::new(Diagnostic::error(
+        return Err(Diagnostic::error(
             &code::DOCKER_FAILED,
             format!(
                 "refused to remove container {id}: its labels do not name this home and server {identity}"
             ),
-        )));
+        ).boxed());
     }
     remove_owned(id)
 }
@@ -233,10 +230,11 @@ pub(crate) fn remove_fixture(id: &str, token: &str) -> fastgate_diag::Result<()>
         return Ok(());
     };
     if found.fixture.as_deref() != Some(token) {
-        return Err(Box::new(Diagnostic::error(
+        return Err(Diagnostic::error(
             &code::DOCKER_FAILED,
             format!("refused to remove container {id}: its fixture label does not match"),
-        )));
+        )
+        .boxed());
     }
     remove_owned(id)
 }

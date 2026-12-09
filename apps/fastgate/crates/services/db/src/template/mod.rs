@@ -284,5 +284,5 @@ pub fn retire(mgmt: &mut Conn, name: &str, password: &str) -> fastgate_diag::Res
 }
 
 fn failed(cause: String) -> Box<Diagnostic> {
-    Box::new(Diagnostic::error(&code::TEMPLATE_FAILED, cause))
+    Diagnostic::error(&code::TEMPLATE_FAILED, cause).boxed()
 }

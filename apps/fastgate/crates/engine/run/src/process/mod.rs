@@ -332,10 +332,9 @@ impl Launcher {
         output: RunOutput<'_>,
     ) -> fastgate_diag::Result<Captured> {
         let Some(program) = argv.first() else {
-            return Err(Box::new(Diagnostic::error(
-                &code::CANNOT_START,
-                "the child has no executable",
-            )));
+            return Err(
+                Diagnostic::error(&code::CANNOT_START, "the child has no executable").boxed(),
+            );
         };
         let exec = self.wrap.first().unwrap_or(program);
         let limits = drain::Limits {
@@ -344,7 +343,7 @@ impl Launcher {
         };
         limits
             .check()
-            .map_err(|why| Box::new(Diagnostic::error(&code::CANNOT_START, why)))?;
+            .map_err(|why| Diagnostic::error(&code::CANNOT_START, why).boxed())?;
         let started = Instant::now();
         let deadline = cap.and_then(|cap| started.checked_add(cap));
         self.note(&format!("$ {program}"));
@@ -382,7 +381,7 @@ impl Launcher {
                 lock(&self.exited).push(failed.child);
                 let _ = self.freeze();
                 let _ = std::fs::remove_file(&args.marker);
-                return Err(Box::new(Diagnostic::error(&code::CANNOT_START, failed.why)));
+                return Err(Diagnostic::error(&code::CANNOT_START, failed.why).boxed());
             }
         };
         if let Some(child) = drained.child.take() {
@@ -395,13 +394,14 @@ impl Launcher {
         let ended = self.ended(&drained, started);
         self.started(&args.marker, exec)?;
         if let Some(why) = capture_fault {
-            return Err(Box::new(Diagnostic::error(&code::CANNOT_START, why)));
+            return Err(Diagnostic::error(&code::CANNOT_START, why).boxed());
         }
         if drained.termination == drain::Termination::StartupCap {
-            return Err(Box::new(Diagnostic::error(
+            return Err(Diagnostic::error(
                 &code::CANNOT_START,
                 "the time cap expired before workload exec could be confirmed",
-            )));
+            )
+            .boxed());
         }
         let [stdout, stderr] = drained.take_captured();
         Ok(Captured {
@@ -598,8 +598,7 @@ impl Launcher {
     fn started(&self, marker: &Path, program: &str) -> fastgate_diag::Result<()> {
         let read = std::fs::read(marker);
         let removed = std::fs::remove_file(marker);
-        let error =
-            |why: String| Box::new(Diagnostic::error(&code::CANNOT_START, self.redact(&why)));
+        let error = |why: String| Diagnostic::error(&code::CANNOT_START, self.redact(&why)).boxed();
         match read {
             Ok(bytes) if bytes == b"ready" => removed.map_err(|why| {
                 error(format!(
@@ -624,7 +623,7 @@ impl Launcher {
             "`{program}` could not be executed; see {}",
             self.log_path.display()
         );
-        Box::new(Diagnostic::error(&code::CANNOT_START, self.redact(&why)))
+        Diagnostic::error(&code::CANNOT_START, self.redact(&why)).boxed()
     }
 
     /// Whether the children run in a measured cgroup slice.

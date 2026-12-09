@@ -3,11 +3,11 @@
 //! key it does not know, while only a version with the view reads this one. A key this version does
 //! not know is ignored, so a newer version can add one.
 
-use crate::atomic;
 use crate::fault;
 use crate::home::Home;
 use crate::layout::Area;
-use crate::regular::{self, Refused};
+use fastgate_base::fs::atomic;
+use fastgate_base::fs::regular::{self, Refused};
 use fastgate_diag::{Diagnostic, Location, codes::home as code};
 use std::path::{Path, PathBuf};
 
@@ -64,13 +64,12 @@ fn read(path: &Path) -> fastgate_diag::Result<Option<toml_edit::DocumentMut>> {
 
 /// `FG5018`: the settings file at `path` cannot be used, and why.
 fn unusable(path: &Path, why: &str) -> Box<Diagnostic> {
-    Box::new(
-        Diagnostic::error(
-            &code::TUI_SETTINGS,
-            format!("{} cannot be used: {why}", path.display()),
-        )
-        .at(Location::file(path)),
+    Diagnostic::error(
+        &code::TUI_SETTINGS,
+        format!("{} cannot be used: {why}", path.display()),
     )
+    .at(Location::file(path))
+    .boxed()
 }
 
 #[cfg(test)]

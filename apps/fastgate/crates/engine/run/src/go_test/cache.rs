@@ -49,10 +49,11 @@ impl Source {
     ) -> fastgate_diag::Result<()> {
         if let Self::Shared = self {
             let path = shared()?.into_os_string().into_string().map_err(|_| {
-                Box::new(Diagnostic::error(
+                Diagnostic::error(
                     &code::CANNOT_START,
                     "the shared Go cache path cannot be passed to Go as text",
-                ))
+                )
+                .boxed()
             })?;
             env.insert(KEY.into(), path);
         }

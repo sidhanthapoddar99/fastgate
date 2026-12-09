@@ -4,10 +4,11 @@
 use super::spec::{Failure, Outcome};
 use fastgate_diag::{Diagnostic, codes::cli as code, render};
 use serde_json::{Map, Value, json};
-use std::io::{self, Read, Seek, Write};
+use std::io::{self, Seek, Write};
 
 mod bounded;
 pub use bounded::Bounded;
+pub(crate) use bounded::read_at_most;
 
 /// The version of the document shape. From the first published release, fields are only ever
 /// added, and a removal or a renamed field raises it; before it, nothing has been published that a
@@ -160,12 +161,9 @@ pub fn bounded_run_json(doc: &mut Value, limit: usize) -> io::Result<String> {
 
 pub(crate) fn read_job_packet(mut file: std::fs::File) -> io::Result<(JobPacket, usize)> {
     file.rewind()?;
-    let mut bytes = Vec::new();
-    file.take((JOB_PACKET_LIMIT + 1) as u64)
-        .read_to_end(&mut bytes)?;
-    if bytes.len() > JOB_PACKET_LIMIT {
+    let Some(bytes) = read_at_most(file, JOB_PACKET_LIMIT)? else {
         return Err(io::Error::other("the worker report exceeded its limit"));
-    }
+    };
     let mut packet: JobPacket = serde_json::from_slice(&bytes).map_err(io::Error::other)?;
     let report_bytes = if matches!(packet.timings, JobTimings::Omitted) {
         packet.timings = JobTimings::None;

@@ -1,8 +1,8 @@
 //! The invocation's resource ceilings, applied within the machine and checkout limits.
 
 use clap::{Arg, ArgMatches, builder::ValueParser};
+use fastgate_base::amount::{Amount, Unit, parse};
 use fastgate_queue::Cap;
-use fastgate_workspace::config::amount::{Amount, Unit, parse};
 
 pub(super) fn args() -> [Arg; 2] {
     [

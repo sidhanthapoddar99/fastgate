@@ -154,7 +154,7 @@ mod tests {
         let loaded =
             fastgate_workspace::config::load(&LoadOptions::files_only(Find::File(config))).unwrap();
         let store = Store::at(&fixture.path().join("queue")).unwrap();
-        let mut queue = Queue::new(store, Limits::from_config(&Default::default()).unwrap());
+        let mut queue = Queue::new(store, Limits::test_defaults());
         queue.probe = Probe::Fixed(Machine::fixed(4, 16 << 30, 16 << 30));
         queue.scopes = false;
         queue.cgroups.clear();

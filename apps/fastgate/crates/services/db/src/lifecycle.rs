@@ -105,10 +105,11 @@ fn refuse_unknown_case(rf: &RunFile, case: Option<&str>) -> fastgate_diag::Resul
         .flatten()
         .any(|h| !h.cases.is_empty());
     if case.is_none() && filtered {
-        return Err(Box::new(Diagnostic::error(
+        return Err(Diagnostic::error(
             &code::HOOK_FAILED,
             "the case's name is unknown, and a hook of this database runs only for some cases",
-        )));
+        )
+        .boxed());
     }
     Ok(())
 }
@@ -223,10 +224,11 @@ fn reserve_case(
     if rf.shared_shards.is_some_and(|shared| lease.shard >= shared) {
         for path in crate::lease::list(&rf.cases_dir)? {
             if Lease::read(&path)?.shard == lease.shard {
-                return Err(Box::new(Diagnostic::error(
+                return Err(Diagnostic::error(
                     &code::SERVER_FULL,
                     "the CREATEDB case's isolated shard already has a copy",
-                )));
+                )
+                .boxed());
             }
         }
     }
@@ -242,10 +244,7 @@ pub(crate) fn case_width(rf: &RunFile) -> fastgate_diag::Result<Option<crate::lo
 
 pub(crate) fn copy_lock(rf: &RunFile, name: &str) -> fastgate_diag::Result<crate::lock::Held> {
     if crate::ident::run_of_copy(name) != Some(rf.run.as_str()) {
-        return Err(Box::new(Diagnostic::error(
-            &code::BAD_STATE,
-            "the name is outside this run",
-        )));
+        return Err(Diagnostic::error(&code::BAD_STATE, "the name is outside this run").boxed());
     }
     let path = rf.cases_dir.join(format!("{name}.lock"));
     crate::lock::acquire(&path, crate::lock::Mode::Exclusive)
@@ -263,10 +262,11 @@ pub(crate) fn check_width(rf: &RunFile, parked: bool) -> fastgate_diag::Result<(
     }
     if count >= width {
         let kind = if parked { "parked " } else { "" };
-        return Err(Box::new(Diagnostic::error(
+        return Err(Diagnostic::error(
             &code::SERVER_FULL,
             format!("run {} has all {width} {kind}case copies in use", rf.run),
-        )));
+        )
+        .boxed());
     }
     Ok(())
 }
@@ -291,13 +291,14 @@ pub(crate) fn admitted(rf: &RunFile) -> fastgate_diag::Result<crate::lock::Held>
 }
 
 fn ended_run(rf: &RunFile) -> Box<Diagnostic> {
-    Box::new(Diagnostic::error(
+    Diagnostic::error(
         &code::COPY_FAILED,
         format!(
             "run {} has ended or has no active registration, so it makes no more copies",
             rf.run
         ),
-    ))
+    )
+    .boxed()
 }
 
 /// The lock that closes the run of `rf` to new copies while it ends.
@@ -318,7 +319,9 @@ fn after_failed_open(
     }
     match clean(rf, lease, bound, stop).result {
         Ok(()) => e,
-        Err(c) => Box::new((*e).note(format!("and its copy is not cleaned up yet: {}", c.cause))),
+        Err(c) => (*e)
+            .note(format!("and its copy is not cleaned up yet: {}", c.cause))
+            .boxed(),
     }
 }
 
@@ -476,10 +479,10 @@ pub(crate) fn cleanup_all(
             let result = if lease.shard >= rf.ports.len()
                 || crate::ident::run_of_copy(&lease.name) != Some(rf.run.as_str())
             {
-                Err(Box::new(Diagnostic::error(
-                    &code::DROP_FAILED,
-                    "the copy lease does not match the run",
-                )))
+                Err(
+                    Diagnostic::error(&code::DROP_FAILED, "the copy lease does not match the run")
+                        .boxed(),
+                )
             } else if available.contains(&lease.shard) {
                 cleanup(rf, &lease).result
             } else {
@@ -496,10 +499,10 @@ pub(crate) fn cleanup_all(
 }
 
 fn hook_may_be_borrowing() -> Box<Diagnostic> {
-    Box::new(Diagnostic::error(
+    Diagnostic::error(
         &code::DROP_FAILED,
         "the fixture worker did not acknowledge its hook and its queue scope has not been verified retired",
-    ))
+    ).boxed()
 }
 
 /// Whether `name` is one of the copies the run of `rf` leases.
@@ -527,10 +530,11 @@ fn bound_for(rf: &RunFile, urls: &Urls, lease: &Lease) -> fastgate_diag::Result<
         rf.ports[lease.shard],
     )
     .map_err(|e| {
-        Box::new(Diagnostic::error(
+        Diagnostic::error(
             &code::NOT_THE_COPY,
             crate::hook::mask(&e, &[&rf.password, &copy.password]),
-        ))
+        )
+        .boxed()
     })
 }
 
@@ -613,7 +617,7 @@ fn hook_error(which: &str, urls: &Urls, notes: Vec<String>) -> Box<Diagnostic> {
         &code::HOOK_FAILED,
         format!("the {which} hook failed for copy {}", urls.database),
     );
-    Box::new(notes.into_iter().fold(diagnostic, Diagnostic::note))
+    notes.into_iter().fold(diagnostic, Diagnostic::note).boxed()
 }
 
 fn management(rf: &RunFile, shard: usize) -> fastgate_diag::Result<Conn> {
@@ -625,10 +629,11 @@ fn shared_shards(rf: &RunFile) -> fastgate_diag::Result<usize> {
     match rf.shared_shards {
         Some(shared) => Ok(shared),
         None if rf.createdb_cases.is_empty() => Ok(rf.ports.len()),
-        None => Err(Box::new(Diagnostic::error(
+        None => Err(Diagnostic::error(
             &code::BAD_RUN_FILE,
             "this older run has no isolated CREATEDB shards and can only be cleaned up",
-        ))),
+        )
+        .boxed()),
     }
 }
 
@@ -637,7 +642,7 @@ fn pick_shared_shard(shards: usize) -> fastgate_diag::Result<usize> {
         return Ok(0);
     }
     let hex = crate::wire::random_hex(2)
-        .map_err(|e| Box::new(Diagnostic::error(&code::COPY_FAILED, e.to_string())))?;
+        .map_err(|e| Diagnostic::error(&code::COPY_FAILED, e.to_string()).boxed())?;
     Ok(usize::from_str_radix(&hex, 16).unwrap_or(0) % shards)
 }
 

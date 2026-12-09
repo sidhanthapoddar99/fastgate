@@ -32,7 +32,7 @@ fn enter(config: &Config) -> Result<(), Failure> {
     }
     // Restart the same executable with the same PID, arguments and descriptors. This runs before
     // admission so tool probes, prepare steps and runners share the same environment.
-    let why = fastgate_exec::launch::replace_current(|command| {
+    let why = fastgate_base::launch::replace_current(|command| {
         // Pass the resolved worktree before the arguments the gate will replay.
         command
             .args(crate::commands::gate::handoff_args())

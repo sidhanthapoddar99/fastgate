@@ -1,5 +1,7 @@
 #[cfg(target_os = "linux")]
-use fastgate_exec::{launch, process::scope};
+use fastgate_base::launch;
+#[cfg(target_os = "linux")]
+use fastgate_exec::process::scope;
 use serde::Serialize;
 #[cfg(target_os = "linux")]
 use std::collections::BTreeSet;

@@ -1,65 +1,19 @@
-//! Wait ownership during a producer's lifetime. A direct child keeps its status for its
-//! caller. Only a child adopted from a descendant is eligible for the background wait.
+//! The background wait for children adopted from a descendant. A direct child keeps its status
+//! for its caller: every spawn registers in `fastgate_base::reaper`, and a sweep waits only for a
+//! child that register does not hold.
 
-use rustix::fd::{AsFd, OwnedFd};
+use fastgate_base::reaper::{OBSERVE_EXIT, WAIT_EXIT, reap_unregistered, retired};
+use rustix::fd::AsFd;
 use rustix::io::Errno;
-use rustix::process::{Pid, PidfdFlags, WaitId, WaitIdOptions, pidfd_open, waitid};
+use rustix::process::{Pid, PidfdFlags, WaitId, pidfd_open, waitid};
 use signal_hook::{SigId, consts::SIGCHLD, low_level};
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::io::{self, Read};
 use std::os::unix::net::UnixStream;
-use std::process::{Child, Command, Output, Stdio};
-use std::sync::{LazyLock, Mutex};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 const CATCH_UP: Duration = Duration::from_millis(100);
 const SWEEP_BUDGET: Duration = Duration::from_millis(25);
-const WAIT_EXIT: WaitIdOptions = WaitIdOptions::EXITED.union(WaitIdOptions::NOHANG);
-const OBSERVE_EXIT: WaitIdOptions = WAIT_EXIT.union(WaitIdOptions::NOWAIT);
-
-// Spawn and registration share the reaper's lock. Once a caller has reaped its child,
-// the old pidfd no longer refers to a waitable child even if that number is reused.
-static DIRECT: LazyLock<Mutex<HashMap<Pid, Option<OwnedFd>>>> =
-    LazyLock::new(|| Mutex::new(HashMap::new()));
-
-pub fn spawn(command: &mut Command) -> io::Result<Child> {
-    spawn_with(|| command.spawn())
-}
-
-pub(crate) fn spawn_with(start: impl FnOnce() -> io::Result<Child>) -> io::Result<Child> {
-    let mut direct = super::lock(&DIRECT);
-    if direct.len() >= 64 {
-        prune(&mut direct);
-    }
-    let child = start()?;
-    let pid = Pid::from_child(&child);
-    // Even without another descriptor, keep the PID protected until the kernel says it
-    // is no longer a child or its next registered spawn replaces this entry.
-    direct.insert(pid, pidfd_open(pid, PidfdFlags::empty()).ok());
-    Ok(child)
-}
-
-/// Capture both streams of a helper while leaving its status with the caller.
-pub fn output(command: &mut Command) -> io::Result<Output> {
-    command
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    spawn(command)?.wait_with_output()
-}
-
-fn prune(direct: &mut HashMap<Pid, Option<OwnedFd>>) {
-    direct.retain(|pid, fd| {
-        !retired(
-            fd.as_ref()
-                .map_or(WaitId::Pid(*pid), |fd| WaitId::PidFd(fd.as_fd())),
-        )
-    });
-}
-
-fn retired(id: WaitId<'_>) -> bool {
-    matches!(waitid(id, OBSERVE_EXIT), Err(Errno::CHILD))
-}
 
 /// Holds the SIGCHLD wakeup for the worker. A catch-up interval covers coalesced
 /// signals and children skipped by a concurrent kernel child-list traversal.
@@ -136,21 +90,7 @@ fn candidates() -> io::Result<HashSet<Pid>> {
 }
 
 pub(super) fn sweep() -> io::Result<()> {
-    let candidates = candidates()?;
-    let Ok(mut direct) = DIRECT.try_lock() else {
-        return Ok(());
-    };
-    let end = Instant::now() + SWEEP_BUDGET;
-    prune(&mut direct);
-    for pid in candidates {
-        if Instant::now() >= end {
-            break;
-        }
-        if !direct.contains_key(&pid) {
-            reap(pid)?;
-        }
-    }
-    Ok(())
+    reap_unregistered(candidates()?, SWEEP_BUDGET, reap)
 }
 
 fn reap(pid: Pid) -> io::Result<()> {

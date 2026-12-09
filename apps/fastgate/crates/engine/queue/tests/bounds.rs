@@ -2,9 +2,9 @@
 //! after a run asked still counts the runs under it, and one lowered below the ask, or that cannot
 //! be read, ends the wait.
 
+use fastgate_base::amount::Amount;
 use fastgate_diag::codes::queue as code;
 use fastgate_queue::machine::Machine;
-use fastgate_queue::model::Amount;
 use fastgate_queue::{
     Ask, Cap, Class, Limits, Priority, Probe, Queue, Request, RunId, Store, Wait,
 };
@@ -111,7 +111,7 @@ fn a_limit_lowered_below_a_waiting_ask_ends_the_wait() {
     let d = wait_then(|cg| {
         // A real cgroup exposes a complete limit value to each concurrent reader.
         let _ =
-            fastgate_store::atomic::write(&cg.join("memory.max"), format!("{GIB}\n").as_bytes())
+            fastgate_base::fs::atomic::write(&cg.join("memory.max"), format!("{GIB}\n").as_bytes())
                 .expect("publish the lowered limit");
     });
     assert_eq!(d.code.id, code::NEVER_FITS.id, "{}", d.cause);

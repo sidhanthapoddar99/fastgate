@@ -11,6 +11,7 @@ default = ["bundled-sqlite"]
 bundled-sqlite = ["rusqlite/bundled"]
 
 [dependencies]
+fastgate-base.workspace = true
 fastgate-diag.workspace = true
 rusqlite.workspace = true
 serde.workspace = true

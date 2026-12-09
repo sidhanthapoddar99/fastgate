@@ -253,10 +253,11 @@ fn outcome(
 fn results_text(kind: Kind, results: &[UnitResult]) -> fastgate_diag::Result<String> {
     let mut writer = crate::frame::emit::Bounded::new(8 << 20);
     let too_large = || {
-        Box::new(Diagnostic::error(
+        Diagnostic::error(
             &code::REPORT_LIMIT,
             "the native check report exceeded its output limit",
-        ))
+        )
+        .boxed()
     };
     fastgate_lint::report::write_text(&mut writer, results, kind.name())
         .map_err(|_| too_large())?;

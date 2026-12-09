@@ -250,7 +250,7 @@ fn stage(
             "an earlier producer's retirement could not be confirmed",
         ));
     }
-    let child = super::reaper::spawn_with(|| {
+    let child = fastgate_base::reaper::spawn_with(|| {
         can_authorize(deadline)?;
         start()
     })?;
@@ -443,10 +443,7 @@ mod handoff_tests {
         let (resume, move_to_gate) = sync_channel(0);
         let (released, previous_lock_released) = sync_channel(0);
         let fault = |error: &io::Error| {
-            Box::new(Diagnostic::error(
-                &codes::run::CANNOT_START,
-                error.to_string(),
-            ))
+            Diagnostic::error(&codes::run::CANNOT_START, error.to_string()).boxed()
         };
         std::thread::scope(|scope| {
             let marker = &marker;
@@ -481,10 +478,11 @@ mod handoff_tests {
                             "the final read must be inside the gate"
                         );
                         if pressure.load(Ordering::Relaxed) {
-                            Err(Box::new(Diagnostic::error(
+                            Err(Diagnostic::error(
                                 &codes::queue::FLOOR_BROKEN,
                                 "fixture reserve fell",
-                            )))
+                            )
+                            .boxed())
                         } else {
                             allow()
                         }

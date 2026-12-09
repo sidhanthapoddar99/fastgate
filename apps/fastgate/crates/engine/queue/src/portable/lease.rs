@@ -1,5 +1,5 @@
 use crate::{RunId, Store, model};
-use fastgate_store::flock::FileLock;
+use fastgate_base::fs::flock::FileLock;
 use std::time::Duration;
 
 pub use crate::lease_env::*;

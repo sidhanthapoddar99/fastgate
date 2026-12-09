@@ -189,13 +189,14 @@ pub fn schema(conn: &Connection, path: &Path) -> fastgate_diag::Result<Schema> {
         .and_then(|v| v.parse().ok())
         .filter(|o| (1..=written).contains(o))
         .ok_or_else(|| {
-            Box::new(Diagnostic::error(
+            Diagnostic::error(
                 &code::STORE_OPEN,
                 format!(
                     "{} has schema {written} but no valid `{OLDEST_KEY}` in its meta table",
                     path.display()
                 ),
-            ))
+            )
+            .boxed()
         })?;
     Ok(Schema { written, oldest })
 }
@@ -205,17 +206,16 @@ pub fn check_usable(path: &Path, found: Schema, known: u32) -> fastgate_diag::Re
     if found.oldest <= known {
         return Ok(());
     }
-    Err(Box::new(
-        Diagnostic::error(
-            &code::NEWER_STORE,
-            format!(
-                "{} needs store schema {} or newer; this fastgate knows schemas up to {known}",
-                path.display(),
-                found.oldest
-            ),
-        )
-        .at(Location::file(path)),
-    ))
+    Err(Diagnostic::error(
+        &code::NEWER_STORE,
+        format!(
+            "{} needs store schema {} or newer; this fastgate knows schemas up to {known}",
+            path.display(),
+            found.oldest
+        ),
+    )
+    .at(Location::file(path))
+    .boxed())
 }
 
 /// Applies every pending step in one write transaction. The schema is read again after the write
@@ -267,10 +267,11 @@ pub fn check_steps(steps: &[Migration]) -> fastgate_diag::Result<u32> {
             oldest = step.oldest_usable;
             continue;
         };
-        return Err(Box::new(Diagnostic::error(
+        return Err(Diagnostic::error(
             &fastgate_diag::codes::cli::INTERNAL,
             format!("store migration {} {why}", step.version),
-        )));
+        )
+        .boxed());
     }
     Ok(steps.last().map_or(0, |s| s.version))
 }

@@ -65,7 +65,7 @@ fn is_json(path: &Path) -> bool {
 }
 
 fn read(path: &Path) -> Result<Option<String>, String> {
-    match fastgate_store::regular::read(path, MAX_CONFIG) {
+    match fastgate_base::fs::regular::read(path, MAX_CONFIG) {
         Ok(Some(bytes)) => String::from_utf8(bytes)
             .map(Some)
             .map_err(|_| "not UTF-8".to_owned()),

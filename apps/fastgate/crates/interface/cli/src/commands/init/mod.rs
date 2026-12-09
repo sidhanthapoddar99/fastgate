@@ -2,8 +2,8 @@
 
 use crate::frame::spec::{Ctx, Doc, Example, Failure, Group, Outcome, Spec};
 use clap::{ArgMatches, Command};
+use fastgate_base::fs::atomic::{self, Written};
 use fastgate_diag::{Diagnostic, Location, codes};
-use fastgate_store::atomic::{self, Written};
 use fastgate_workspace::{
     config::PROJECT_FILE,
     init::{self, Target},

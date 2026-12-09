@@ -104,7 +104,7 @@ impl LogFile {
             fastgate_run::folder::Folder::claim(folder)?;
             fastgate_store::logs::new_file(&place.log).map_err(|e| fault(&place.log, e))?
         } else {
-            if fastgate_store::regular::absent_or_regular(&place.log)
+            if fastgate_base::fs::regular::absent_or_regular(&place.log)
                 .map_err(|e| format!("{} is not a plain log file: {e:?}", place.log.display()))?
             {
                 // Replacement uses a fresh inode, preserving the content of any other hardlink.
@@ -138,7 +138,7 @@ impl LogFile {
         if let Some(root) = &self.place.root {
             destination(root, &self.place.report, false).map_err(|error| error.to_string())?;
         }
-        let _written = fastgate_store::atomic::write_with(&self.place.report, |file| {
+        let _written = fastgate_base::fs::atomic::write_with(&self.place.report, |file| {
             serde_json::to_writer_pretty(file, doc).map_err(std::io::Error::other)
         })
         .map_err(|d| d.cause)?;
@@ -165,8 +165,8 @@ impl LogFile {
         }
         let _written = fastgate_store::entry_dir(parent).map_err(|d| d.cause)?;
         fastgate_run::folder::Folder::claim(folder)?;
-        let _written =
-            fastgate_store::atomic::write(&folder.join(LOCATION), &bytes).map_err(|d| d.cause)?;
+        let _written = fastgate_base::fs::atomic::write(&folder.join(LOCATION), &bytes)
+            .map_err(|d| d.cause)?;
         Ok(())
     }
 }

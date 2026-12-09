@@ -2,8 +2,8 @@
 //! plays one run of another worktree. It signals each step by writing a file in the test's folder.
 
 use super::held;
+use fastgate_base::amount::Amount;
 use fastgate_queue::machine::Machine;
-use fastgate_queue::model::Amount;
 use fastgate_queue::{
     Ask, Cap, Class, Limits, Priority, Probe, Queue, Request, RunId, Store, Wait,
 };
@@ -548,7 +548,7 @@ fn claim(q: &Queue, req: Request, root: &Path, run: &str) {
     let result = root.join(format!("claim-{run}"));
     // The reader treats the first readable file as the complete result.
     let publish = |code: i32| {
-        let _written = fastgate_store::atomic::write(&result, code.to_string().as_bytes())
+        let _written = fastgate_base::fs::atomic::write(&result, code.to_string().as_bytes())
             .expect("publish claim result");
     };
     let code = match q.admit(req, Wait::No, &mut |_| {}) {

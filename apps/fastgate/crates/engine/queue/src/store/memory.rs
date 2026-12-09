@@ -506,7 +506,7 @@ impl Store {
         };
         match (current, observed) {
             (PressureAvailability::Optional, Some(_)) => {
-                let _ = fastgate_store::atomic::write(&marker, boot)?;
+                let _ = fastgate_base::fs::atomic::write(&marker, boot)?;
                 Ok(())
             }
             (PressureAvailability::Required, None) => Err(memory_wait(format!(
@@ -533,7 +533,7 @@ impl Store {
     fn write_memory_state(&self, state: &Retirement) -> Result<()> {
         let path = self.root.join(FILE);
         let text = crate::records::encode(&path, state, "written")?;
-        let _ = fastgate_store::atomic::write(&path, &text)?;
+        let _ = fastgate_base::fs::atomic::write(&path, &text)?;
         Ok(())
     }
 }

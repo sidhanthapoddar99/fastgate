@@ -4,8 +4,8 @@
 use super::enclosing;
 use super::{LOCK, open_lock};
 use crate::frame::spec::Failure;
+use fastgate_base::fs::flock::FileLock;
 use fastgate_diag::{Diagnostic, codes::run as code};
-use fastgate_store::flock::FileLock;
 use std::io::{self, Write};
 use std::path::Path;
 

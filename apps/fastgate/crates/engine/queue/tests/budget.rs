@@ -1,7 +1,7 @@
 //! Admission under stricter live reserves, exclusive grants and future queue rules.
 
+use fastgate_base::amount::Amount;
 use fastgate_queue::machine::Machine;
-use fastgate_queue::model::Amount;
 use fastgate_queue::{
     Ask, Cap, Class, Limits, Priority, Probe, Queue, Request, RunId, Store, Wait,
 };

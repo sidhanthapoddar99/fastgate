@@ -51,16 +51,14 @@ impl Repo {
                 &codes::git::NO_MERGE_BASE,
                 format!("`{reference}` and HEAD share no commit"),
             ),
-            Ok(true) => Box::new(
-                Diagnostic::error(
+            Ok(true) => Diagnostic::error(
                     &codes::git::SHALLOW_HISTORY,
                     format!(
                         "this clone is shallow, and the commits it holds for `{reference}` and HEAD \
                          share none"
                     ),
                 )
-                .note("to fetch less than the whole history, deepen it step by step with `git fetch --deepen=<n>`"),
-            ),
+                .note("to fetch less than the whole history, deepen it step by step with `git fetch --deepen=<n>`").boxed(),
             Err(why) => why,
         }
     }

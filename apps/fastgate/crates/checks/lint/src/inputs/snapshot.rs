@@ -111,7 +111,7 @@ impl<'a> MetadataReader<'a> {
         #[cfg(target_os = "linux")]
         let directory = File::from(directory);
         #[cfg(not(target_os = "linux"))]
-        let directory = fastgate_store::regular::open_plain_dir(root)
+        let directory = fastgate_base::fs::regular::open_plain_dir(root)
             .map_err(|e| format!("the project directory could not be opened: {e}"))?;
         Ok(Self { root, directory })
     }

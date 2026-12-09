@@ -108,7 +108,7 @@ impl RunFile {
     pub(crate) fn copy_password(&self, name: &str) -> String {
         let domain = format!("fast-gate copy password v1:{name}");
         let hash = crate::wire::scram::hmac(self.password.as_bytes(), domain.as_bytes());
-        hash.iter().map(|b| format!("{b:02x}")).collect()
+        crate::ident::hex(&hash)
     }
 
     pub fn target(&self, shard: usize, database: &str) -> crate::wire::Target {
@@ -122,16 +122,13 @@ impl RunFile {
 
     pub fn write(&self, path: &Path) -> fastgate_diag::Result<()> {
         let json = serde_json::to_vec_pretty(self).expect("a run file serialises");
-        let _ = fastgate_store::atomic::write(path, &json)?;
+        let _ = fastgate_base::fs::atomic::write(path, &json)?;
         Ok(())
     }
 
     pub fn read(path: &Path) -> fastgate_diag::Result<Self> {
         let bad = |why: String| {
-            Box::new(Diagnostic::error(
-                &code::BAD_RUN_FILE,
-                format!("{}: {why}", path.display()),
-            ))
+            Diagnostic::error(&code::BAD_RUN_FILE, format!("{}: {why}", path.display())).boxed()
         };
         let bytes = std::fs::read(path).map_err(|e| bad(e.to_string()))?;
         let mut file: Self = serde_json::from_slice(&bytes).map_err(|e| bad(e.to_string()))?;

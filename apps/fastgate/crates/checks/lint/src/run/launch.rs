@@ -302,10 +302,10 @@ fn program_inputs(
             continue;
         }
         let physical = path.canonicalize()?;
-        if fastgate_exec::forbidden(&physical) {
+        if fastgate_base::forbidden(&physical) {
             return Err(invalid());
         }
-        let file = fastgate_store::regular::open(&physical)
+        let file = fastgate_base::fs::regular::open(&physical)
             .map_err(|_| invalid())?
             .ok_or_else(invalid)?;
         let mut head = Vec::new();

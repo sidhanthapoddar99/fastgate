@@ -72,7 +72,7 @@ impl Guard {
                 st.phase = Phase::Done;
                 return Ok(None);
             }
-            let child = fastgate_exec::launch::spawn(&mut cmd);
+            let child = fastgate_base::launch::spawn(&mut cmd);
             st.phase = match &child {
                 Ok(c) => Phase::Child(c.id() as i32),
                 Err(_) => Phase::Done,
@@ -194,7 +194,7 @@ mod tests {
             ])
             .env("FG_SIGNAL_PROBE", "1")
             .stdout(std::process::Stdio::null());
-        fastgate_exec::launch::status(&mut command).expect("the probe runs")
+        fastgate_base::launch::status(&mut command).expect("the probe runs")
     }
 
     fn probing() -> bool {

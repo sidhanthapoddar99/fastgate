@@ -1,6 +1,6 @@
 //! Fingerprints declared input paths for a passing result.
 
-use fastgate_exec::forbidden;
+use fastgate_base::forbidden;
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};

@@ -20,7 +20,7 @@ pub use migrate::{MIGRATIONS, Migration, OLDEST_KEY, Schema, check_usable, schem
 
 use crate::home::Home;
 use crate::layout::Area;
-use crate::regular::{self, Refused};
+use fastgate_base::fs::regular::{self, Refused};
 use fastgate_diag::{Diagnostic, Location, codes::home as code};
 use rusqlite::{Connection, ErrorCode, OpenFlags, Transaction, TransactionBehavior};
 use std::path::{Path, PathBuf};
@@ -149,13 +149,9 @@ impl Reader {
     pub fn open_immutable(path: &Path, steps: &[Migration]) -> fastgate_diag::Result<Self> {
         Self::checked(path, steps, |path| {
             peek::immutable(path).map_err(|why| {
-                Box::new(
-                    Diagnostic::error(
-                        &code::STORE_OPEN,
-                        format!("{} could not be opened unchanged: {why}", path.display()),
-                    )
-                    .at(Location::file(path)),
-                )
+                Diagnostic::io(&code::STORE_OPEN, path, "opened unchanged", &why)
+                    .at(Location::file(path))
+                    .boxed()
             })
         })
     }
@@ -183,13 +179,12 @@ impl Reader {
         };
         let found = reader.schema()?;
         if found.written == 0 {
-            return Err(Box::new(
-                Diagnostic::error(
-                    &code::STORE_NOT_SET_UP,
-                    format!("{} holds no schema yet", path.display()),
-                )
-                .at(Location::file(path)),
-            ));
+            return Err(Diagnostic::error(
+                &code::STORE_NOT_SET_UP,
+                format!("{} holds no schema yet", path.display()),
+            )
+            .at(Location::file(path))
+            .boxed());
         }
         migrate::check_usable(path, found, known)?;
         Ok(reader)
@@ -217,13 +212,12 @@ impl Reader {
         read: impl FnOnce(&Self) -> fastgate_diag::Result<T>,
     ) -> fastgate_diag::Result<T> {
         let snapshot = self.conn.unchecked_transaction().map_err(|e| {
-            Box::new(
-                Diagnostic::error(
-                    &code::STORE_OPEN,
-                    format!("a read of the store could not begin: {e}"),
-                )
-                .at(Location::file(&self.path)),
+            Diagnostic::error(
+                &code::STORE_OPEN,
+                format!("a read of the store could not begin: {e}"),
             )
+            .at(Location::file(&self.path))
+            .boxed()
         })?;
         let out = read(self);
         // Ending it rolls back, which for a read changes nothing.
@@ -247,13 +241,12 @@ impl Reader {
             rows.collect()
         };
         let rows = read().map_err(|e| {
-            Box::new(
-                Diagnostic::error(
-                    &code::STORE_OPEN,
-                    format!("reading cache hits from the store failed: {e}"),
-                )
-                .at(Location::file(&self.path)),
+            Diagnostic::error(
+                &code::STORE_OPEN,
+                format!("reading cache hits from the store failed: {e}"),
             )
+            .at(Location::file(&self.path))
+            .boxed()
         })?;
         let count = |n: i64| u64::try_from(n).unwrap_or(0);
         Ok(Some(
@@ -276,13 +269,9 @@ fn regular_store(path: &Path) -> fastgate_diag::Result<bool> {
             Refused::TooLong => "it could not be read".to_owned(),
             Refused::Failed(e) => e.to_string(),
         };
-        Box::new(
-            Diagnostic::error(
-                &code::STORE_OPEN,
-                format!("{} could not be opened: {why}", path.display()),
-            )
-            .at(Location::file(path)),
-        )
+        Diagnostic::io(&code::STORE_OPEN, path, "opened", &why)
+            .at(Location::file(path))
+            .boxed()
     })
 }
 
@@ -297,29 +286,24 @@ fn create_private(path: &Path) -> fastgate_diag::Result<()> {
     match options.open(path) {
         Ok(_) => Ok(()),
         Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => regular_store(path).map(drop),
-        Err(e) => Err(Box::new(
-            Diagnostic::error(
-                &code::STORE_OPEN,
-                format!("{} could not be created: {e}", path.display()),
-            )
-            .at(Location::file(path)),
-        )),
+        Err(e) => Err(Diagnostic::io(&code::STORE_OPEN, path, "created", &e)
+            .at(Location::file(path))
+            .boxed()),
     }
 }
 
 fn configure(conn: &Connection, path: &Path, wait: Duration) -> fastgate_diag::Result<()> {
     let mode = journal_mode_wal(conn, path, wait)?;
     if !mode.eq_ignore_ascii_case("wal") {
-        return Err(Box::new(
-            Diagnostic::error(
-                &code::STORE_OPEN,
-                format!(
-                    "{} could not use WAL mode; SQLite kept `{mode}`",
-                    path.display()
-                ),
-            )
-            .at(Location::file(path)),
-        ));
+        return Err(Diagnostic::error(
+            &code::STORE_OPEN,
+            format!(
+                "{} could not use WAL mode; SQLite kept `{mode}`",
+                path.display()
+            ),
+        )
+        .at(Location::file(path))
+        .boxed());
     }
     conn.pragma_update(None, "synchronous", "NORMAL")
         .and_then(|()| conn.pragma_update(None, "foreign_keys", "ON"))
@@ -389,23 +373,18 @@ fn is_busy(e: &rusqlite::Error) -> bool {
 }
 
 pub(crate) fn open_error(path: &Path, e: &rusqlite::Error) -> Box<Diagnostic> {
-    Box::new(
-        Diagnostic::error(
-            &code::STORE_OPEN,
-            format!("{} could not be opened: {e}", path.display()),
-        )
-        .at(Location::file(path)),
-    )
+    Diagnostic::io(&code::STORE_OPEN, path, "opened", e)
+        .at(Location::file(path))
+        .boxed()
 }
 
 pub(crate) fn write_error(path: &Path, e: &rusqlite::Error) -> Box<Diagnostic> {
-    Box::new(
-        Diagnostic::error(
-            &code::STORE_WRITE,
-            format!("a write to {} failed: {e}", path.display()),
-        )
-        .at(Location::file(path)),
+    Diagnostic::error(
+        &code::STORE_WRITE,
+        format!("a write to {} failed: {e}", path.display()),
     )
+    .at(Location::file(path))
+    .boxed()
 }
 
 #[cfg(test)]

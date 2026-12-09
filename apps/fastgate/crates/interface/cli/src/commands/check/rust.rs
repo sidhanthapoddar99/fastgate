@@ -4,11 +4,10 @@
 use rustix::fs::{Mode, OFlags, ResolveFlags, open, openat2};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::File;
-use std::io::Read;
 use std::path::{Component, Path, PathBuf};
 use toml::{Table, Value};
 
-const MANIFEST_LIMIT: u64 = 1024 * 1024;
+const MANIFEST_LIMIT: usize = 1024 * 1024;
 
 type Entries<'a> = BTreeMap<&'a str, &'a Path>;
 
@@ -204,15 +203,8 @@ fn is_libtest(test: &Value) -> bool {
 }
 
 fn read_manifest(root: &ProjectFiles, path: &Path) -> Option<Table> {
-    let mut text = String::new();
-    regular(root, path)?
-        .take(MANIFEST_LIMIT + 1)
-        .read_to_string(&mut text)
-        .ok()?;
-    if text.len() as u64 > MANIFEST_LIMIT {
-        return None;
-    }
-    toml::from_str(&text).ok()
+    let bytes = crate::frame::emit::read_at_most(regular(root, path)?, MANIFEST_LIMIT).ok()??;
+    toml::from_str(&String::from_utf8(bytes).ok()?).ok()
 }
 
 fn regular(root: &ProjectFiles, path: &Path) -> Option<File> {
@@ -243,7 +235,7 @@ impl ProjectFiles {
             .ok()?,
         );
         #[cfg(not(target_os = "linux"))]
-        let folder = fastgate_store::regular::open_plain_dir(root).ok()?;
+        let folder = fastgate_base::fs::regular::open_plain_dir(root).ok()?;
         Some(Self {
             #[cfg(not(target_os = "linux"))]
             root: root.to_owned(),
@@ -273,7 +265,7 @@ impl ProjectFiles {
             return None;
         }
         let full = self.root.join(path);
-        let opened = fastgate_store::regular::open(&full).ok()??;
+        let opened = fastgate_base::fs::regular::open(&full).ok()??;
         let same_root = file::id_at(&self.root).ok()? == file::id_from_file(&self.folder).ok()?;
         let same_file = file::id_at(&full).ok()? == file::id_from_file(&opened).ok()?;
         (same_root && same_file && input::regular(&self.root, path).ok()?).then_some(opened)

@@ -67,10 +67,11 @@ pub(crate) fn inspect(conn: &mut Conn, copy: &Copy) -> Result<Ownership, PgError
 pub(crate) fn activate(mgmt: &mut Conn, copy: &Copy) -> fastgate_diag::Result<()> {
     let proof = inspect(mgmt, copy).map_err(|e| failed(&copy.name, "verify the pool copy", &e))?;
     if !proof.role || !proof.published || !proof.standby || proof.role_owns_other_databases {
-        return Err(Box::new(Diagnostic::error(
+        return Err(Diagnostic::error(
             &code::COPY_FAILED,
             format!("{} is not an owned, offline pool copy", copy.name),
-        )));
+        )
+        .boxed());
     }
     mgmt.execute(&format!(
         "ALTER ROLE {name} LOGIN; ALTER DATABASE {name} ALLOW_CONNECTIONS true",

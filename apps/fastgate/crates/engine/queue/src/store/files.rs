@@ -3,7 +3,7 @@
 
 use super::{Admission, Store, io};
 use crate::model::{Lease, RunId, Ticket};
-use fastgate_store::flock::FileLock;
+use fastgate_base::fs::flock::FileLock;
 use rustix::fs::{AtFlags, Mode, OFlags, RenameFlags, openat, renameat_with, statat, unlinkat};
 use std::fs::File;
 use std::io::{ErrorKind, Write};

@@ -7,7 +7,7 @@ use std::process::{Command, ExitStatus};
 pub const INSTALLER: &str = include_str!("io_install.py");
 
 pub fn install(path: &str, content: &str) -> io::Result<ExitStatus> {
-    crate::launch::status(Command::new("/usr/bin/sudo").args([
+    fastgate_base::launch::status(Command::new("/usr/bin/sudo").args([
         "--",
         "/usr/bin/python3",
         "-I",

@@ -33,14 +33,15 @@ pub fn found(db_dir: &Path, dir: &Path, identity: &str) -> fastgate_diag::Result
         return Ok(Found::Gone);
     };
     if record.identity != identity {
-        return Err(Box::new(Diagnostic::error(
+        return Err(Diagnostic::error(
             &code::BAD_STATE,
             format!(
                 "{} records server {}, not {identity}",
                 dir.join("server.json").display(),
                 record.identity
             ),
-        )));
+        )
+        .boxed());
     }
     let tag = home_tag(db_dir);
     let mut available = Vec::new();
@@ -78,36 +79,37 @@ fn answers(shard: &Shard, password: &str) -> fastgate_diag::Result<()> {
         let e = match management(shard.port, password) {
             Ok(mut c) => {
                 return crate::records::check_format(&mut c).map_err(|e| {
-                    Box::new(Diagnostic::error(
+                    Diagnostic::error(
                         &code::BAD_STATE,
                         format!(
                             "{}: {e}, so this fastgate leaves the server alone",
                             shard.container
                         ),
-                    ))
+                    )
+                    .boxed()
                 });
             }
             Err(e) => e,
         };
         if matches!(&e, wire::PgError::Server { code, .. } if code == "53300") {
-            return Err(Box::new(Diagnostic::error(
+            return Err(Diagnostic::error(
                 &code::SERVER_FULL,
                 format!("{} has no free connection: {e}", shard.container),
-            )));
+            )
+            .boxed());
         }
         let refused = matches!(&e, wire::PgError::Auth(_) | wire::PgError::Protocol(_))
             || matches!(&e, wire::PgError::Server { code, .. } if code.starts_with("28"));
         if refused || Instant::now() > deadline {
-            return Err(Box::new(
-                Diagnostic::error(
-                    &code::SERVER_NOT_READY,
-                    format!(
-                        "{} on 127.0.0.1:{} runs, but did not let the broker in",
-                        shard.container, shard.port
-                    ),
-                )
-                .note(format!("last answer: {e}")),
-            ));
+            return Err(Diagnostic::error(
+                &code::SERVER_NOT_READY,
+                format!(
+                    "{} on 127.0.0.1:{} runs, but did not let the broker in",
+                    shard.container, shard.port
+                ),
+            )
+            .note(format!("last answer: {e}"))
+            .boxed());
         }
         std::thread::sleep(Duration::from_millis(100));
     }

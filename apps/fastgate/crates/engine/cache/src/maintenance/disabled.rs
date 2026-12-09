@@ -2,7 +2,8 @@
 
 use super::LockMode;
 use super::{Disable, Enable, ORDINARY, digest, fs, fs::Folder, with_ordinary};
-use fastgate_store::{CacheShare, atomic, regular};
+use fastgate_base::fs::{atomic, regular};
+use fastgate_store::CacheShare;
 use rustix::fs::AtFlags;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};

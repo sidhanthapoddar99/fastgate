@@ -165,7 +165,7 @@ fn scoped_command(
     let file = RunFile::read(path)?;
     let prepared = Session::prepare_scoped(&file, db, queue)?;
     let receipt = serde_json::to_vec(&prepared.built_ms).expect("build timings serialize");
-    let _ = fastgate_store::atomic::write(&file.cases_dir.join(BUILD_TIMINGS), &receipt)?;
+    let _ = fastgate_base::fs::atomic::write(&file.cases_dir.join(BUILD_TIMINGS), &receipt)?;
     let urls = m
         .get_flag("prepare-worker-slots")
         .then(|| Session::worker_slots(&file).map(|urls| urls.join(" ")))
@@ -216,7 +216,7 @@ fn child(
     if let Some(urls) = worker_urls {
         cmd.env(WORKER_URLS, urls);
     }
-    fastgate_exec::launch::status(&mut cmd)
+    fastgate_base::launch::status(&mut cmd)
         .map_err(|e| launch_failed(format!("could not run the database command: {e}")))
 }
 

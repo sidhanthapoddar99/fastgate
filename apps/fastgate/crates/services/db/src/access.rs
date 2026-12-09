@@ -87,7 +87,7 @@ fn sql(error: PgError) -> Box<Diagnostic> {
 }
 
 fn failed(cause: impl Into<String>) -> Box<Diagnostic> {
-    Box::new(Diagnostic::error(&code::BAD_STATE, cause))
+    Diagnostic::error(&code::BAD_STATE, cause).boxed()
 }
 
 #[cfg(test)]

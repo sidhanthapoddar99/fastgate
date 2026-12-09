@@ -18,10 +18,7 @@ pub fn touch(dir: &Path) -> fastgate_diag::Result<()> {
 pub fn read_record(dir: &Path) -> fastgate_diag::Result<Option<Record>> {
     let path = dir.join("server.json");
     let bad = |why: String| {
-        Box::new(Diagnostic::error(
-            &code::BAD_STATE,
-            format!("{}: {why}", path.display()),
-        ))
+        Diagnostic::error(&code::BAD_STATE, format!("{}: {why}", path.display())).boxed()
     };
     match std::fs::read(&path) {
         Ok(bytes) => {
@@ -75,20 +72,14 @@ pub(crate) fn has_run_files(dir: &Path) -> fastgate_diag::Result<bool> {
 }
 
 pub(super) fn write_private(path: &Path, bytes: &[u8]) -> fastgate_diag::Result<()> {
-    let _ = fastgate_store::atomic::write(path, bytes)?;
+    let _ = fastgate_base::fs::atomic::write(path, bytes)?;
     Ok(())
 }
 
 pub fn state_error(path: &Path, what: &str, e: &std::io::Error) -> Box<Diagnostic> {
-    Box::new(Diagnostic::error(
-        &code::BAD_STATE,
-        format!("{} could not be {what}: {e}", path.display()),
-    ))
+    Diagnostic::io(&code::BAD_STATE, path, what, e).boxed()
 }
 
 pub fn sql_error(job: &str, e: &wire::PgError) -> Box<Diagnostic> {
-    Box::new(Diagnostic::error(
-        &code::SQL_FAILED,
-        format!("could not {job}: {e}"),
-    ))
+    Diagnostic::error(&code::SQL_FAILED, format!("could not {job}: {e}")).boxed()
 }

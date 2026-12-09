@@ -306,7 +306,7 @@ fn launch(
                 .map(Some)
                 .map_err(|fault| {
                     if interrupt.requested() {
-                        Box::new((*fault).note("retirement was not proved"))
+                        (*fault).note("retirement was not proved").boxed()
                     } else {
                         fault
                     }

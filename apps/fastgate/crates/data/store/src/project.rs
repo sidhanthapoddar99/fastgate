@@ -26,10 +26,11 @@ impl ProjectId {
         if valid {
             Ok(Self(id.to_owned()))
         } else {
-            Err(Box::new(Diagnostic::error(
+            Err(Diagnostic::error(
                 &code::BAD_PROJECT_ID,
                 format!("`{id}` is not a valid project ID"),
-            )))
+            )
+            .boxed())
         }
     }
 

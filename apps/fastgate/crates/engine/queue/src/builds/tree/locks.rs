@@ -1,6 +1,6 @@
 use super::{DIRECTORY, WITHIN, dot, identity, kind, node_stat, open_at};
 use crate::builds::{Identity, check_deadline};
-use fastgate_store::flock::FileLock;
+use fastgate_base::fs::flock::FileLock;
 use rustix::fd::OwnedFd;
 use rustix::fs::{self, Dir, FileType, Mode, OFlags};
 use rustix::io::Errno;

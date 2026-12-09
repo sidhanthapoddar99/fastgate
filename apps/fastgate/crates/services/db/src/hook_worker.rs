@@ -81,13 +81,14 @@ impl Worker {
             Ok(Self::Verified(identity))
         };
         authenticate().map_err(|e: io::Error| {
-            Box::new(Diagnostic::error(
+            Diagnostic::error(
                 &code::HOOK_FAILED,
                 format!(
                     "the fixture worker socket {} could not be authenticated: {e}",
                     path.display()
                 ),
-            ))
+            )
+            .boxed()
         })
     }
 

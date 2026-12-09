@@ -2,7 +2,8 @@
 
 use super::{LockMode, Mode, Pruned, fs, fs::Folder};
 use crate::maintenance::PRUNING_RUN_PREFIX;
-use fastgate_store::{Area, Home, ProjectId, flock::FileLock};
+use fastgate_base::fs::flock::FileLock;
+use fastgate_store::{Area, Home, ProjectId};
 use rustix::fs::{AtFlags, RenameFlags, Stat, renameat_with};
 use rustix::io::Errno;
 use std::ffi::{CStr, CString};

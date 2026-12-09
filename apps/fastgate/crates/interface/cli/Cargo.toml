@@ -20,6 +20,7 @@ default = ["bundled-sqlite"]
 bundled-sqlite = ["fastgate-store/bundled-sqlite"]
 
 [dependencies]
+fastgate-base.workspace = true
 clap.workspace = true
 fastgate-cache.workspace = true
 fastgate-workspace.workspace = true

@@ -35,9 +35,9 @@ pub(crate) fn planned(root: &Path) -> (Store, Lease, Slice) {
 }
 
 fn fixture_queue(store: &Store) -> Queue {
-    use fastgate_workspace::config::amount::Amount;
+    use fastgate_base::amount::Amount;
 
-    let mut limits = Limits::from_config(&Default::default()).expect("limits");
+    let mut limits = Limits::test_defaults();
     limits.reserve_cpu = Amount::Count(0);
     limits.disk_floor = Amount::Count(0);
     let mut queue = Queue::new(store.clone(), limits);

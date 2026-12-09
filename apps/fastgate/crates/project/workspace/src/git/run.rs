@@ -1,7 +1,7 @@
 //! Runs one git command and reads its output, with every failure as a diagnostic.
 
+use fastgate_base::launch;
 use fastgate_diag::{Diagnostic, codes};
-use fastgate_exec::launch;
 use std::io::{ErrorKind, Write};
 use std::path::Path;
 use std::process::{Command, Output, Stdio};
@@ -10,7 +10,7 @@ use std::sync::OnceLock;
 /// An error with this code and cause, boxed: a diagnostic is large, and it travels only on the cold
 /// path of a failed git call.
 pub fn fail(code: &'static fastgate_diag::Code, cause: impl Into<String>) -> Box<Diagnostic> {
-    Box::new(Diagnostic::error(code, cause))
+    Diagnostic::error(code, cause).boxed()
 }
 
 /// What a git command printed, when it exited 0 or with a code the caller expects.

@@ -1,6 +1,7 @@
 //! The managed log area and the retention lock shared by its writers.
 
-use crate::{PROJECT_ID_FILE, file, regular};
+use crate::{PROJECT_ID_FILE, file};
+use fastgate_base::fs::regular;
 use std::{
     fs::{self, File, OpenOptions},
     io::{self, Write},

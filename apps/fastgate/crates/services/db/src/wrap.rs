@@ -68,10 +68,11 @@ pub fn wrap_scoped(
 ) -> fastgate_diag::Result<Ended> {
     use rustix::process::{Pid, set_child_subreaper};
     set_child_subreaper(Some(Pid::INIT)).map_err(|e| {
-        Box::new(Diagnostic::error(
+        Diagnostic::error(
             &code::NO_START,
             format!("could not supervise test descendants: {e}"),
-        ))
+        )
+        .boxed()
     })?;
     wrap_inner(run_file, program, args, true)
 }
@@ -85,13 +86,10 @@ fn wrap_inner(
     // Held from here, so a signal during the copy or after-copy keeps the test from starting and
     // still lets the copy be cleaned up and the attempt recorded.
     let guard = Guard::install().map_err(|e| {
-        Box::new(Diagnostic::error(
-            &code::NO_START,
-            format!("cannot hold signals: {e}"),
-        ))
+        Diagnostic::error(&code::NO_START, format!("cannot hold signals: {e}")).boxed()
     })?;
     let attempt = crate::wire::random_hex(8)
-        .map_err(|e| Box::new(Diagnostic::error(&code::COPY_FAILED, e.to_string())))?;
+        .map_err(|e| Diagnostic::error(&code::COPY_FAILED, e.to_string()).boxed())?;
     let mut rec = CaseRecord {
         attempt,
         case: case_name(args),
@@ -156,10 +154,11 @@ fn finish_copy(
     tracks_descendants: bool,
 ) -> Vec<Diagnostic> {
     let result = if tracks_descendants && !descendants_retired() {
-        Err(Box::new(Diagnostic::error(
+        Err(Diagnostic::error(
             &code::DROP_FAILED,
             "the case still has descendants, so the session will retire its copy",
-        )))
+        )
+        .boxed())
     } else {
         cleanup_copy(rf, opened, rec, tracks_descendants)
     };
@@ -221,20 +220,22 @@ fn run_child(
     cmd.env(crate::procs::RUN_MARKER, &rf.run);
     let started = Instant::now();
     let status = guard.run(cmd).map_err(|e| {
-        Box::new(Diagnostic::error(
+        Diagnostic::error(
             &code::NO_START,
             format!("cannot start the test {}: {e}", program.to_string_lossy()),
-        ))
+        )
+        .boxed()
     })?;
     rec.child_ms = started.elapsed().as_millis() as u64;
     status.ok_or_else(|| {
-        Box::new(Diagnostic::error(
+        Diagnostic::error(
             &code::CASE_NOT_RUN,
             format!(
                 "a signal ({}) came before the test started",
                 guard.interrupted().unwrap_or_default()
             ),
-        ))
+        )
+        .boxed()
     })
 }
 

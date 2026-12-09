@@ -34,15 +34,17 @@ pub(super) fn switch(
 }
 
 pub(super) fn wrong_peer() -> Box<Diagnostic> {
-    Box::new(Diagnostic::error(
+    Diagnostic::error(
         &code::BAD_STATE,
         "the control connection cannot park or resume this copy",
-    ))
+    )
+    .boxed()
 }
 
 fn failed(error: wire::PgError) -> Box<Diagnostic> {
-    Box::new(Diagnostic::error(
+    Diagnostic::error(
         &code::BAD_STATE,
         format!("could not change a worker copy's admission: {error}"),
-    ))
+    )
+    .boxed()
 }

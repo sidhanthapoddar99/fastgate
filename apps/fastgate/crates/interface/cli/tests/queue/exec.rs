@@ -446,10 +446,7 @@ fn explicit_exec_cutoff_child() {
 
     let home = fastgate_store::Home::open(&fastgate_store::locate().unwrap()).unwrap();
     let store = Store::open(&home).unwrap();
-    let mut queue = Queue::new(
-        store.clone(),
-        Limits::from_config(&Default::default()).unwrap(),
-    );
+    let mut queue = Queue::new(store.clone(), Limits::test_defaults());
     assert_eq!(
         queue.prepare_exec(true, Duration::from_secs(1)).unwrap(),
         (Wait::No, StartWait::No)

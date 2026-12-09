@@ -252,7 +252,7 @@ fn a_command_runs_from_its_configured_working_directory() {
     assert!(s.dir.path().join("src/proof").is_file());
 }
 
-fn hold_shared_lock(s: &Sample) -> fastgate_store::flock::FileLock {
+fn hold_shared_lock(s: &Sample) -> fastgate_base::fs::flock::FileLock {
     use std::fs::OpenOptions;
     use std::os::unix::fs::OpenOptionsExt;
 
@@ -270,7 +270,7 @@ fn hold_shared_lock(s: &Sample) -> fastgate_store::flock::FileLock {
         .mode(0o600)
         .open(scratch.join(".shared-outputs.lock"))
         .expect("lock");
-    fastgate_store::flock::FileLock::exclusive(lock).expect("hold output lock")
+    fastgate_base::fs::flock::FileLock::exclusive(lock).expect("hold output lock")
 }
 
 #[test]

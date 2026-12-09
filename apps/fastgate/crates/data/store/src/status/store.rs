@@ -6,9 +6,9 @@
 use super::{StoreInfo, StoreState, as_warning};
 use crate::file::{self, FileId};
 use crate::layout::Area;
-use crate::regular::{self, Refused};
 use crate::store::MIGRATIONS;
 use crate::store::peek::{peek, side};
+use fastgate_base::fs::regular::{self, Refused};
 use fastgate_diag::Diagnostic;
 use std::path::Path;
 

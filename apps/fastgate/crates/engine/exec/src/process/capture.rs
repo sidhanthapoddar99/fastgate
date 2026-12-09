@@ -332,10 +332,11 @@ impl Session {
         limit: Duration,
     ) -> Result<(Child, Instant), Failed> {
         let fault = |error: &io::Error| {
-            Box::new(Diagnostic::error(
+            Diagnostic::error(
                 &codes::run::CANNOT_START,
                 format!("could not start the launcher: {error}"),
-            ))
+            )
+            .boxed()
         };
         let authorize = |phase, allow: &mut dyn FnMut() -> fastgate_diag::Result<()>| {
             if let Some(check) = check {

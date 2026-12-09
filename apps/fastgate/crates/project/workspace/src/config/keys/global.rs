@@ -63,14 +63,14 @@ pub struct Builds {
     /// Machine-wide RAM build budget. A positive value opts into builds on an existing tmpfs.
     /// If unset or zero, builds stay on disk.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[schemars(regex(pattern = crate::config::build::amount::MEMORY_PATTERN))]
+    #[schemars(regex(pattern = fastgate_base::amount::MEMORY_PATTERN))]
     pub ram_budget: Option<Sourced<String>>,
 }
 
 impl Builds {
     /// Resolve an explicit cache budget, including zero.
     pub fn budget_bytes(&self, memory_total: u64) -> fastgate_diag::Result<Option<u64>> {
-        use crate::config::amount::{self, Unit};
+        use fastgate_base::amount::{self, Unit};
         use fastgate_diag::codes::queue::BAD_AMOUNT;
 
         self.ram_budget
@@ -91,23 +91,23 @@ pub struct Reserve {
     /// CPU threads left free for everything else: a count, such as `8`, or a percentage of the
     /// machine's threads, such as `25%`.
     #[serde(default = "default_reserve_cpu")]
-    #[schemars(regex(pattern = crate::config::build::amount::THREADS_PATTERN))]
+    #[schemars(regex(pattern = fastgate_base::amount::THREADS_PATTERN))]
     pub cpu: Sourced<String>,
     /// Memory left free for everything else: a size, such as `16GiB`, or a percentage of the
     /// machine's memory, such as `20%`. If unset, keep the smaller of 20% and 8 GiB, raised
     /// to the hard memory floor when needed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[schemars(regex(pattern = crate::config::build::amount::MEMORY_PATTERN))]
+    #[schemars(regex(pattern = fastgate_base::amount::MEMORY_PATTERN))]
     pub memory: Option<Sourced<String>>,
     /// No new run starts while the machine's available memory is below this, whatever the
     /// ledger says: a size, such as `1.5GiB`, or a percentage of the machine's memory.
     #[serde(default = "default_memory_floor")]
-    #[schemars(regex(pattern = crate::config::build::amount::MEMORY_PATTERN))]
+    #[schemars(regex(pattern = fastgate_base::amount::MEMORY_PATTERN))]
     pub memory_floor: Sourced<String>,
     /// Free space kept on each known output filesystem, excluding tmpfs. A percentage is
     /// resolved against that filesystem's capacity. Zero disables the floor.
     #[serde(default = "default_disk_floor")]
-    #[schemars(regex(pattern = crate::config::build::amount::MEMORY_PATTERN))]
+    #[schemars(regex(pattern = fastgate_base::amount::MEMORY_PATTERN))]
     pub disk_floor: Sourced<String>,
     /// Legacy Cargo incremental sweep setting, accepted for existing configurations.
     #[serde(default = "default_sweep_all_incremental")]
@@ -115,7 +115,7 @@ pub struct Reserve {
     /// How long a run may wait before nothing new may pass it: whole numbers with units `h`, `m`,
     /// `s` and `ms`, such as `10m`.
     #[serde(default = "default_starve_after")]
-    #[schemars(regex(pattern = crate::config::build::duration::PATTERN), length(min = 1))]
+    #[schemars(regex(pattern = fastgate_base::duration::PATTERN), length(min = 1))]
     pub starve_after: Sourced<String>,
 }
 

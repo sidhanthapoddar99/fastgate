@@ -68,9 +68,9 @@ fn default_path() -> Option<std::ffi::OsString> {
 
 fn public_path(cwd: &Path, search: &OsStr) -> fastgate_diag::Result<String> {
     let entries: Vec<_> = std::env::split_paths(search)
-        .filter(|path| !fastgate_exec::forbidden(&cwd.join(path)))
+        .filter(|path| !fastgate_base::forbidden(&cwd.join(path)))
         .collect();
-    let bad = |why| Box::new(Diagnostic::error(&code::CANNOT_START, why));
+    let bad = |why| Diagnostic::error(&code::CANNOT_START, why).boxed();
     if entries.is_empty() {
         return Err(bad(
             "PATH has no usable entries after removing private paths",

@@ -51,7 +51,7 @@ pub(crate) fn recover_degraded(
         let failed = closed.failures.first().cloned();
         finish_report(run, closed, report);
         if let Some(failed) = failed {
-            return Err(Box::new(failed));
+            return Err(failed.boxed());
         }
     }
     forget_without_files(record, password, &files, survivors)?;
@@ -153,5 +153,5 @@ fn forget_without_files(
 }
 
 fn problem(cause: impl Into<String>) -> Box<Diagnostic> {
-    Box::new(Diagnostic::error(&code::SERVER_NOT_READY, cause))
+    Diagnostic::error(&code::SERVER_NOT_READY, cause).boxed()
 }

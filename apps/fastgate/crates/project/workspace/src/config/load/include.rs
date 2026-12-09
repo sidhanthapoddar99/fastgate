@@ -148,12 +148,8 @@ fn skipped_link(root: &Path, g: &Sourced<String>, link: &Path) -> Diagnostic {
 
 /// A path with every link resolved.
 fn real(path: &Path) -> fastgate_diag::Result<PathBuf> {
-    std::fs::canonicalize(path).map_err(|e| {
-        Box::new(Diagnostic::error(
-            &codes::config::UNREADABLE,
-            format!("{} could not be resolved: {e}", path.display()),
-        ))
-    })
+    std::fs::canonicalize(path)
+        .map_err(|e| Diagnostic::io(&codes::config::UNREADABLE, path, "resolved", &e).boxed())
 }
 
 struct Matches {

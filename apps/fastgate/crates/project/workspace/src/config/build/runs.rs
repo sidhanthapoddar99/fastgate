@@ -487,7 +487,7 @@ pub(super) fn timeout_of(key: Option<&Sourced<String>>, faults: &mut Vec<Diagnos
     let Some(t) = key else {
         return DEFAULT_TIMEOUT;
     };
-    duration::parse(&t.value).unwrap_or_else(|_| {
+    fastgate_base::duration::parse(&t.value).unwrap_or_else(|_| {
         faults.extend(duration::fault(&t.value, &t.source, &t.key));
         DEFAULT_TIMEOUT
     })
@@ -501,7 +501,7 @@ fn budget_of(
     faults: &mut Vec<Diagnostic>,
 ) -> Option<Duration> {
     if let Some(b) = &target.value.budget {
-        return match duration::parse(&b.value) {
+        return match fastgate_base::duration::parse(&b.value) {
             Ok(d) => Some(d),
             Err(_) => {
                 faults.extend(duration::fault(&b.value, &b.source, &b.key));

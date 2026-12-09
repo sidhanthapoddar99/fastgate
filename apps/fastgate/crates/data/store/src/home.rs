@@ -1,14 +1,14 @@
 //! An open home: located, in a format this build knows, with its folders created. Every write to the
 //! home goes through a path this type gives, so each entry's path is spelt once.
 
-use crate::atomic::{self, Written};
 use crate::fault;
 use crate::first_use;
 use crate::layout::{Area, CacheShare, Kind, VERSION_FILE};
 use crate::locate::Located;
 use crate::project::{self, ProjectId};
-use crate::regular;
 use crate::version::{self, Version};
+use fastgate_base::fs::atomic::{self, Written};
+use fastgate_base::fs::regular;
 use fastgate_diag::{Diagnostic, Location, codes::home as code};
 use std::path::{Path, PathBuf};
 
@@ -98,10 +98,11 @@ impl Home {
         project: &ProjectId,
     ) -> fastgate_diag::Result<(PathBuf, Written)> {
         if area.kind() != Kind::PerProject {
-            return Err(Box::new(Diagnostic::error(
+            return Err(Diagnostic::error(
                 &fastgate_diag::codes::cli::INTERNAL,
                 format!("`{}` holds no per-project folders", area.name()),
-            )));
+            )
+            .boxed());
         }
         let written = entry_dir(&self.path(area))?;
         let dir = self.path(area).join(project.folder_name());
@@ -188,16 +189,15 @@ fn claim(dir: &Path, project: &ProjectId) -> fastgate_diag::Result<Written> {
     if found == text.as_bytes() {
         return Ok(written);
     }
-    Err(Box::new(
-        Diagnostic::error(
-            &code::PROJECT_CLASH,
-            format!(
-                "{} belongs to another project, not `{project}`",
-                dir.display()
-            ),
-        )
-        .at(Location::file(&file)),
-    ))
+    Err(Diagnostic::error(
+        &code::PROJECT_CLASH,
+        format!(
+            "{} belongs to another project, not `{project}`",
+            dir.display()
+        ),
+    )
+    .at(Location::file(&file))
+    .boxed())
 }
 
 /// The claim's bytes, or none when no claim exists yet. A claim too long to be any project's ID

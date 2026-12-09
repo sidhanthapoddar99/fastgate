@@ -90,10 +90,11 @@ pub(crate) fn drop_in(
     stop: Option<&AtomicBool>,
 ) -> fastgate_diag::Result<()> {
     if crate::ident::run_of_copy(name) != Some(rf.run.as_str()) || !lifecycle::leased(rf, name) {
-        return Err(Box::new(Diagnostic::error(
+        return Err(Diagnostic::error(
             &code::DROP_FAILED,
             format!("`{name}` is not a copy this run ({}) leases", rf.run),
-        )));
+        )
+        .boxed());
     }
     let lease = Lease::read(&Lease::path(&rf.cases_dir, name))?;
     let birth = crate::procs::start_time(owner).ok().flatten();
@@ -119,8 +120,9 @@ pub(crate) fn drop_in(
 }
 
 pub(crate) fn foreign_copy(name: &str) -> Box<Diagnostic> {
-    Box::new(Diagnostic::error(
+    Diagnostic::error(
         &code::DROP_FAILED,
         format!("`{name}` is not leased to this client"),
-    ))
+    )
+    .boxed()
 }

@@ -3,6 +3,7 @@ resolver = "3"
 members = [
   "crates/interface/cli",
   "crates/engine/cache",
+  "crates/shared/base",
   "crates/shared/diag",
   "crates/checks/drift",
   "crates/project/workspace",
@@ -39,6 +40,7 @@ abistr = { version = "=0.2.0-rc3", features = ["widestring"] }
 clap = "4.6.10"
 ctrlc = "=3.5.4"
 dirs-sys = "=0.5.0"
+fastgate-base = { path = "crates/shared/base" }
 fastgate-cache = { path = "crates/engine/cache" }
 fastgate-db = { path = "crates/services/db" }
 fastgate-diag = { path = "crates/shared/diag" }

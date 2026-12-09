@@ -3,7 +3,7 @@
 use std::{fs::File, io, path::Path};
 
 pub(crate) fn open(path: &Path) -> io::Result<File> {
-    if !path.is_absolute() || fastgate_exec::forbidden(path) {
+    if !path.is_absolute() || fastgate_base::forbidden(path) {
         return Err(io::Error::new(
             io::ErrorKind::PermissionDenied,
             "refused native input path",

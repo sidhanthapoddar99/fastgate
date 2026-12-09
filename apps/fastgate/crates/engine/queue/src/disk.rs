@@ -2,8 +2,8 @@
 
 use crate::Store;
 use crate::schedule::Reason;
+use fastgate_base::amount::Amount;
 use fastgate_diag::{Diagnostic, codes::queue as code};
-use fastgate_workspace::config::amount::Amount;
 use rustix::fs;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};

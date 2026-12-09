@@ -90,7 +90,7 @@ pub(crate) fn claim(
 }
 
 fn rejected(message: impl Into<String>) -> Box<Diagnostic> {
-    Box::new(Diagnostic::error(&code::SERVER_FULL, message))
+    Diagnostic::error(&code::SERVER_FULL, message).boxed()
 }
 
 /// The caller locks admissions for the server until it has written the reservation on every shard.

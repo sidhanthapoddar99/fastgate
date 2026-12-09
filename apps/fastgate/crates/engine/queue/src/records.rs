@@ -1,9 +1,9 @@
 //! Shared encoding and durable writes for queue records.
 
 use crate::store::{io, read_small};
-use fastgate_diag::Result;
 #[cfg(target_os = "linux")]
-use fastgate_store::atomic::{self, Written};
+use fastgate_base::fs::atomic::{self, Written};
+use fastgate_diag::Result;
 use serde::{Serialize, de::DeserializeOwned};
 use std::path::Path;
 

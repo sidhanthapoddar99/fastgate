@@ -250,7 +250,7 @@ pub(super) fn run(args: &[OsString]) -> i32 {
     if proof.read_exact(&mut grant).is_err() || grant != *b"y" {
         return 3;
     }
-    let _ = fastgate_exec::launch::replace(Command::new(executable).args(argv));
+    let _ = fastgate_base::launch::replace(Command::new(executable).args(argv));
     let _ = proof.write_all(b"f");
     3
 }

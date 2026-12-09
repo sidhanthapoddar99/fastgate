@@ -1,6 +1,6 @@
 //! Inspect mypy settings that can introduce side effects or unreported runtime inputs.
 
-use fastgate_store::regular;
+use fastgate_base::fs::regular;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 

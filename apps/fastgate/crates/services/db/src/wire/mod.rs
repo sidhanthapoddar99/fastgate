@@ -304,7 +304,7 @@ fn server_error(body: &[u8]) -> PgError {
 pub fn random_hex(bytes: usize) -> io::Result<String> {
     let mut buf = vec![0u8; bytes];
     io::Read::read_exact(&mut std::fs::File::open("/dev/urandom")?, &mut buf)?;
-    Ok(buf.iter().map(|b| format!("{b:02x}")).collect())
+    Ok(crate::ident::hex(&buf))
 }
 
 fn random_nonce() -> Result<String, PgError> {

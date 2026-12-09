@@ -654,7 +654,7 @@ mod tests {
         let lease = store.lease_path(&run);
         assert_eq!(store.lease_liveness(&lease), Liveness::Retiring);
 
-        let limits = crate::Limits::from_config(&Default::default()).unwrap();
+        let limits = crate::Limits::test_defaults();
         let queue = crate::Queue::new(store.clone(), limits);
         let cancelled = queue.cancel(&run).unwrap();
         assert_eq!(cancelled.reached, crate::Reached::BeforeLaunch);
@@ -671,8 +671,8 @@ mod tests {
         let store = Store::at(&dir.path().join("queue")).unwrap();
         let (run, claim) = incomplete_submission(&store, 255);
         let file = std::fs::File::create(store.root().join("pruned")).unwrap();
-        let _cleaner = fastgate_store::flock::FileLock::exclusive(file).unwrap();
-        let limits = crate::Limits::from_config(&Default::default()).unwrap();
+        let _cleaner = fastgate_base::fs::flock::FileLock::exclusive(file).unwrap();
+        let limits = crate::Limits::test_defaults();
         let queue = crate::Queue::new(store.clone(), limits);
 
         let fault = queue

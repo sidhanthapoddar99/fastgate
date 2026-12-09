@@ -297,7 +297,7 @@ fn make_format(live: &Path) -> fastgate_diag::Result<()> {
     let file = tmp.path().join(ID_FILE);
     records::durable(
         &file,
-        fastgate_store::atomic::write(&file, value.trim().as_bytes())?,
+        fastgate_base::fs::atomic::write(&file, value.trim().as_bytes())?,
     )?;
     match rustix::fs::renameat_with(
         rustix::fs::CWD,
@@ -451,10 +451,7 @@ pub enum RunState {
 }
 
 pub(crate) fn io(path: &Path, verb: &str, e: &std::io::Error) -> Box<Diagnostic> {
-    Box::new(Diagnostic::error(
-        &code::QUEUE_IO,
-        format!("{} could not be {verb}: {e}", path.display()),
-    ))
+    Diagnostic::io(&code::QUEUE_IO, path, verb, e).boxed()
 }
 
 #[cfg(test)]

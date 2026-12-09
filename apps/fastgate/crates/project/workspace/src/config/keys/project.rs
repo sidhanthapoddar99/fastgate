@@ -157,7 +157,7 @@ pub struct Defaults {
     /// The time budget of one test in the fast tier: whole numbers above zero with units `h`,
     /// `m`, `s` and `ms`, each once, largest first, such as `30s` or `1m30s`.
     #[serde(default = "default_budget")]
-    #[schemars(regex(pattern = crate::config::build::duration::PATTERN), length(min = 1))]
+    #[schemars(regex(pattern = fastgate_base::duration::PATTERN), length(min = 1))]
     pub budget: Sourced<String>,
     /// Stop the selection after the first failing case, then run its neighbours.
     #[serde(rename = "fail_fast", default = "default_fail_fast")]
@@ -223,11 +223,11 @@ pub struct SelectionSection {
 pub struct ShareSection {
     /// Threads: a count, such as `8`, or a percentage of fastgate's thread budget, such as `50%`.
     #[serde(skip_serializing_if = "Option::is_none")]
-    #[schemars(regex(pattern = crate::config::build::amount::THREADS_PATTERN))]
+    #[schemars(regex(pattern = fastgate_base::amount::THREADS_PATTERN))]
     pub cpu: Option<Sourced<String>>,
     /// Memory: a size, such as `32GiB`, or a percentage of fastgate's memory budget.
     #[serde(skip_serializing_if = "Option::is_none")]
-    #[schemars(regex(pattern = crate::config::build::amount::MEMORY_PATTERN))]
+    #[schemars(regex(pattern = fastgate_base::amount::MEMORY_PATTERN))]
     pub memory: Option<Sourced<String>>,
 }
 

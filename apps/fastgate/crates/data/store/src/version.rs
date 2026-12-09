@@ -8,10 +8,10 @@
 //! is opened, never through a link and never blocking on a pipe; at most a few bytes are read; and a
 //! diagnostic never quotes the contents.
 
-use crate::atomic::{self, Written};
 use crate::fault;
 use crate::layout::VERSION_FILE;
-use crate::regular::{self, Refused};
+use fastgate_base::fs::atomic::{self, Written};
+use fastgate_base::fs::regular::{self, Refused};
 use fastgate_diag::{Diagnostic, Location, Result, codes::home as code};
 use std::io::ErrorKind;
 use std::path::Path;
@@ -67,29 +67,27 @@ pub fn read(root: &Path) -> Result<Option<Version>> {
 /// The diagnostic for a `VERSION` file that could not be used.
 fn refusal(path: &Path, refused: Refused) -> Box<Diagnostic> {
     match refused {
-        Refused::NotRegular(what) => Box::new(
-            Diagnostic::error(
-                &code::VERSION_NOT_FILE,
-                format!("{} is {what}, not a regular file", path.display()),
-            )
-            .at(Location::file(path)),
-        ),
+        Refused::NotRegular(what) => Diagnostic::error(
+            &code::VERSION_NOT_FILE,
+            format!("{} is {what}, not a regular file", path.display()),
+        )
+        .at(Location::file(path))
+        .boxed(),
         Refused::TooLong => malformed(path),
         Refused::Failed(e) => fault::io(path, "read", &e),
     }
 }
 
 fn malformed(path: &Path) -> Box<Diagnostic> {
-    Box::new(
-        Diagnostic::error(
-            &code::BAD_VERSION_FILE,
-            format!(
-                "{} does not hold two positive whole numbers, the newer first",
-                path.display()
-            ),
-        )
-        .at(Location::file(path)),
+    Diagnostic::error(
+        &code::BAD_VERSION_FILE,
+        format!(
+            "{} does not hold two positive whole numbers, the newer first",
+            path.display()
+        ),
     )
+    .at(Location::file(path))
+    .boxed()
 }
 
 /// The version in a `VERSION` file's bytes: two ASCII numbers, one space, at most one newline, and
@@ -130,8 +128,8 @@ pub fn raise(root: &Path, ours: Version) -> Result<(Version, Option<Written>)> {
             Ok(None) => return Err(fault::io(&path, "raised", &ErrorKind::NotFound.into())),
             Err(refused) => return Err(refusal(&path, refused)),
         };
-        let lock =
-            crate::flock::FileLock::exclusive(file).map_err(|e| fault::io(&path, "locked", &e))?;
+        let lock = fastgate_base::fs::flock::FileLock::exclusive(file)
+            .map_err(|e| fault::io(&path, "locked", &e))?;
         let file = lock.file();
         if !still_at(file, &path).map_err(|e| fault::io(&path, "read", &e))? {
             continue;
@@ -170,18 +168,17 @@ pub fn check(root: &Path, found: Version, ours: Version) -> Result<()> {
     if found.usable_by(ours) {
         return Ok(());
     }
-    Err(Box::new(
-        Diagnostic::error(
-            &code::NEWER_HOME,
-            format!(
-                "{} needs state format {} or newer; this fastgate writes format {}",
-                root.display(),
-                found.oldest,
-                ours.written
-            ),
-        )
-        .at(Location::file(root.join(VERSION_FILE))),
-    ))
+    Err(Diagnostic::error(
+        &code::NEWER_HOME,
+        format!(
+            "{} needs state format {} or newer; this fastgate writes format {}",
+            root.display(),
+            found.oldest,
+            ours.written
+        ),
+    )
+    .at(Location::file(root.join(VERSION_FILE)))
+    .boxed())
 }
 
 #[cfg(test)]

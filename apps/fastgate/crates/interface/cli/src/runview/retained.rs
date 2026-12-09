@@ -168,25 +168,23 @@ fn log_available(path: &Path) -> io::Result<bool> {
 
 fn read_json(path: &Path) -> io::Result<Option<Value>> {
     // Reports are pretty-printed at rest, so they need room beyond the wire format.
-    const LIMIT: u64 = 16 << 20;
+    const LIMIT: usize = 16 << 20;
     let Some(file) = open_regular(path)? else {
         return Ok(None);
     };
-    let mut bytes = Vec::new();
-    file.take(LIMIT + 1).read_to_end(&mut bytes)?;
-    if bytes.len() as u64 > LIMIT {
+    let Some(bytes) = crate::frame::emit::read_at_most(file, LIMIT)? else {
         return Err(io::Error::other(format!(
             "{} exceeds the report size limit",
             path.display()
         )));
-    }
+    };
     serde_json::from_slice(&bytes)
         .map(Some)
         .map_err(|e| io::Error::other(format!("{}: {e}", path.display())))
 }
 
 fn open_regular(path: &Path) -> io::Result<Option<File>> {
-    fastgate_store::regular::open(path)
+    fastgate_base::fs::regular::open(path)
         .map_err(|why| io::Error::other(format!("{}: {why:?}", path.display())))
 }
 

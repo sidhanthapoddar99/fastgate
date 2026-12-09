@@ -324,13 +324,14 @@ fn everything(
         .map(|name| (name.to_string(), why.clone()))
         .collect();
     if picked.is_empty() && matches!(defaults, Defaults::Tests) {
-        return Err(Box::new(Diagnostic::error(
+        return Err(Diagnostic::error(
             &codes::select::NO_DEFAULT_TARGETS,
             format!(
                 "{}, so the plan is every default target, and the config has none",
                 fallback_cause(outcome, &why)
             ),
-        )));
+        )
+        .boxed());
     }
     for (name, reasons) in selected {
         picked.entry(name).or_default().extend(reasons);

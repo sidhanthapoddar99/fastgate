@@ -4,7 +4,7 @@
 //! A run holds a server's lock shared while it uses the server; start, stop and garbage collection
 //! take it exclusively, so a server is never stopped under a run.
 
-use fastgate_store::flock::FileLock;
+use fastgate_base::fs::flock::FileLock;
 use std::fs::{File, OpenOptions, TryLockError};
 use std::io;
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};

@@ -406,7 +406,7 @@ mod tests {
     fn cold_child_thread_share_tracks_the_verified_parent_width() {
         let dir = tempfile::tempdir().unwrap();
         let store = Store::at(dir.path()).unwrap();
-        let limits = crate::Limits::from_config(&Default::default()).unwrap();
+        let limits = crate::Limits::test_defaults();
         let mut queue = Queue::new(store, limits);
         assert_eq!(queue.child_thread_share(), None);
         for (threads, share) in [(1, 1), (4, 1), (7, 1), (8, 2), (12, 3), (16, 4), (32, 8)] {
@@ -433,7 +433,7 @@ mod tests {
         const FIXTURE: &str = "FG_TEST_FOREIGN_QUEUE_ROOT";
         if let Some(path) = std::env::var_os(FIXTURE) {
             let store = Store::at(Path::new(&path)).expect("fixture ledger");
-            let limits = crate::Limits::from_config(&Default::default()).expect("limits");
+            let limits = crate::Limits::test_defaults();
             let mut queue = Queue::new(store, limits);
             let root = queue.store.root().to_path_buf();
             let own = Path::new(
@@ -485,7 +485,7 @@ mod tests {
         }
         let path = tempfile::tempdir().unwrap();
         let store = Store::at(path.path()).unwrap();
-        let limits = crate::Limits::from_config(&Default::default()).unwrap();
+        let limits = crate::Limits::test_defaults();
         let mut queue = Queue::new(store, limits);
         let own = Path::new(
             "/sys/fs/cgroup/app-fastgate_missing_300_123456789abcd_0.slice/producer.scope",

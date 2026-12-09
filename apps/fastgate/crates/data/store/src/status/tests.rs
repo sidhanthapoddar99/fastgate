@@ -118,7 +118,7 @@ fn a_wrong_kind_is_a_finding_not_absent() {
 fn a_newer_home_is_reported_and_not_probed() {
     let dir = tempfile::tempdir().expect("temp");
     let l = located(dir.path().join("h"));
-    let _ = crate::atomic::create_dir(&l.path).expect("mkdir");
+    let _ = fastgate_base::fs::atomic::create_dir(&l.path).expect("mkdir");
     std::fs::write(l.path.join(VERSION_FILE), "9 9\n").expect("write");
     let s = status(&l).expect("status");
     assert_eq!(codes(&s), [code::NEWER_HOME.id]);
@@ -130,7 +130,7 @@ fn a_newer_home_is_reported_and_not_probed() {
 fn a_broken_version_and_state_without_version_are_findings() {
     let dir = tempfile::tempdir().expect("temp");
     let l = located(dir.path().join("h"));
-    let _ = crate::atomic::create_dir(&l.path.join("runs")).expect("mkdir");
+    let _ = fastgate_base::fs::atomic::create_dir(&l.path.join("runs")).expect("mkdir");
     assert_eq!(
         codes(&status(&l).expect("status")),
         [code::UNKNOWN_STATE.id]

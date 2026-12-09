@@ -159,16 +159,14 @@ pub(crate) fn join(file: &crate::RunFile) -> fastgate_diag::Result<Server> {
         .parent()
         .and_then(Path::parent)
         .ok_or_else(|| {
-            Box::new(Diagnostic::error(
-                &code::BAD_STATE,
-                "the database run has no server folder",
-            ))
+            Diagnostic::error(&code::BAD_STATE, "the database run has no server folder").boxed()
         })?;
     let identity = Identity::parse(&file.identity).ok_or_else(|| {
-        Box::new(Diagnostic::error(
+        Diagnostic::error(
             &code::BAD_STATE,
             "the database run has an invalid server identity",
-        ))
+        )
+        .boxed()
     })?;
     let held = lock::acquire(&dir.join("lock"), Mode::Shared)
         .map_err(|e| state_error(dir, "locked", &e))?;
@@ -214,10 +212,7 @@ pub(crate) fn ensure_with_isolation(
         .ok()
         .and_then(|n| spec.shards.checked_add(n))
         .ok_or_else(|| {
-            Box::new(Diagnostic::error(
-                &code::BAD_STATE,
-                "too many isolated database shards",
-            ))
+            Diagnostic::error(&code::BAD_STATE, "too many isolated database shards").boxed()
         })?;
     let mut layout = spec.layout();
     layout.push(format!("isolated-shards={isolated}"));
@@ -256,10 +251,11 @@ fn ensure_running(
         };
         drop(shared);
         if started {
-            return Err(Box::new(Diagnostic::error(
+            return Err(Diagnostic::error(
                 &code::SERVER_NOT_READY,
                 format!("the test server {identity} stopped right after it started"),
-            )));
+            )
+            .boxed());
         }
         match start_if_free(db_dir, &dir, &identity, image_id, spec, queue)? {
             Some(s) => started = s,
@@ -315,10 +311,11 @@ fn start_if_free(
 }
 
 fn held_degraded(identity: &Identity) -> Box<Diagnostic> {
-    Box::new(Diagnostic::error(
+    Diagnostic::error(
         &code::SERVER_NOT_READY,
         format!("server {identity} lost a shard and its borrowers could not yet be retired"),
-    ))
+    )
+    .boxed()
 }
 
 /// One round of waiting for the exclusive lock, with a deadline and one line on stderr, so a run
@@ -329,13 +326,13 @@ fn still_waiting(
     said: &mut bool,
 ) -> fastgate_diag::Result<()> {
     if Instant::now() > deadline {
-        return Err(Box::new(Diagnostic::error(
+        return Err(Diagnostic::error(
             &code::SERVER_NOT_READY,
             format!(
                 "the test server {identity} is not running, and other runs held it for {} s, so it could not be started",
                 EXCLUSIVE_WAIT.as_secs()
             ),
-        )));
+        ).boxed());
     }
     if !*said {
         eprintln!(

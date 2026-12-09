@@ -131,9 +131,11 @@ fn keep_errors(
     match (first, next) {
         (Err(first), Err(next)) => {
             let joined = (*first).note(format!("pool cleanup also failed: {}", next.cause));
-            Err(Box::new(
-                next.notes.into_iter().fold(joined, Diagnostic::note),
-            ))
+            Err(next
+                .notes
+                .into_iter()
+                .fold(joined, Diagnostic::note)
+                .boxed())
         }
         (first, next) => first.and(next),
     }
@@ -280,5 +282,5 @@ fn snapshot(run: &RunFile) -> fastgate_diag::Result<Vec<Lease>> {
 }
 
 fn fault(cause: impl Into<String>) -> Box<Diagnostic> {
-    Box::new(Diagnostic::error(&code::COPY_FAILED, cause))
+    Diagnostic::error(&code::COPY_FAILED, cause).boxed()
 }

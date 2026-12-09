@@ -18,7 +18,8 @@ pub use disabled::{record_disable, reset_generation};
 pub use runs::RunActivity;
 
 use super::{Disable, Enable, LockMode, ORDINARY, Policy, Pruned, Status};
-use fastgate_store::{Area, Home, MAX_PROJECT_ID_LEN, PROJECT_ID_FILE, ProjectId, atomic, regular};
+use fastgate_base::fs::{atomic, regular};
+use fastgate_store::{Area, Home, MAX_PROJECT_ID_LEN, PROJECT_ID_FILE, ProjectId};
 use fs::Folder;
 use std::{collections::BTreeMap, io, path::Path, time::SystemTime};
 

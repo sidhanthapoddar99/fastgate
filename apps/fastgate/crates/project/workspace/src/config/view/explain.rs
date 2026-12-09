@@ -242,7 +242,7 @@ mod tests {
                 .expect("known")
                 .pattern
                 .as_deref(),
-            Some(crate::config::build::duration::PATTERN)
+            Some(fastgate_base::duration::PATTERN)
         );
     }
 

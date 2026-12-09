@@ -70,7 +70,7 @@ fn build_schema(
                 db.build.join(" "),
                 urls.schemas.join(" ")
             )),
-            |d, n| Box::new(d.note(n)),
+            |d, n| d.note(n).boxed(),
         )
     })
 }

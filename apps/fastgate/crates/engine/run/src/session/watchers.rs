@@ -7,7 +7,7 @@ pub(super) fn start(
     signals: impl FnOnce() -> Result<(), String>,
     pressure: impl FnOnce() -> Result<LoadWatch, String>,
 ) -> fastgate_diag::Result<LoadWatch> {
-    let fail = |why| Box::new(Diagnostic::error(&code::CANNOT_START, why));
+    let fail = |why| Diagnostic::error(&code::CANNOT_START, why).boxed();
     signals().map_err(fail)?;
     pressure().map_err(fail)
 }

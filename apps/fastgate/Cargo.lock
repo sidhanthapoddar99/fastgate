@@ -580,6 +580,7 @@ name = "fastgate"
 version = "0.0.0"
 dependencies = [
  "clap",
+ "fastgate-base",
  "fastgate-cache",
  "fastgate-db",
  "fastgate-diag",
@@ -603,9 +604,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "fastgate-base"
+version = "0.0.0"
+dependencies = [
+ "fastgate-diag",
+ "libc",
+ "regex",
+ "rustix",
+ "serde",
+ "tempfile",
+]
+
+[[package]]
 name = "fastgate-cache"
 version = "0.0.0"
 dependencies = [
+ "fastgate-base",
  "fastgate-diag",
  "fastgate-exec",
  "fastgate-queue",
@@ -624,11 +638,11 @@ dependencies = [
 name = "fastgate-db"
 version = "0.0.0"
 dependencies = [
+ "fastgate-base",
  "fastgate-db",
  "fastgate-diag",
  "fastgate-exec",
  "fastgate-queue",
- "fastgate-store",
  "globset",
  "libc",
  "rustix",
@@ -662,6 +676,7 @@ name = "fastgate-exec"
 version = "0.0.0"
 dependencies = [
  "abistr",
+ "fastgate-base",
  "fastgate-diag",
  "firehazard",
  "getrandom 0.4.3",
@@ -682,6 +697,7 @@ dependencies = [
 name = "fastgate-lint"
 version = "0.0.0"
 dependencies = [
+ "fastgate-base",
  "fastgate-diag",
  "fastgate-exec",
  "fastgate-store",
@@ -703,11 +719,11 @@ version = "0.0.0"
 dependencies = [
  "ctrlc",
  "dirs-sys",
+ "fastgate-base",
  "fastgate-diag",
  "fastgate-exec",
  "fastgate-queue",
  "fastgate-store",
- "fastgate-workspace",
  "nix",
  "rustix",
  "serde",
@@ -721,6 +737,7 @@ dependencies = [
 name = "fastgate-run"
 version = "0.0.0"
 dependencies = [
+ "fastgate-base",
  "fastgate-diag",
  "fastgate-exec",
  "fastgate-queue",
@@ -744,6 +761,7 @@ dependencies = [
 name = "fastgate-status"
 version = "0.0.0"
 dependencies = [
+ "fastgate-base",
  "fastgate-diag",
  "fastgate-exec",
  "fastgate-queue",
@@ -759,6 +777,7 @@ name = "fastgate-store"
 version = "0.0.0"
 dependencies = [
  "dirs-sys",
+ "fastgate-base",
  "fastgate-diag",
  "libc",
  "rusqlite",
@@ -781,8 +800,8 @@ dependencies = [
 name = "fastgate-workspace"
 version = "0.0.0"
 dependencies = [
+ "fastgate-base",
  "fastgate-diag",
- "fastgate-exec",
  "globset",
  "jsonc-parser",
  "jsonschema",

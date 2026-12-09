@@ -206,8 +206,9 @@ fn check_planning_bounds(
 mod tests {
     use super::super::{Probe, Queue, Request};
     use crate::machine::Machine;
-    use crate::model::{Amount, RunId};
+    use crate::model::RunId;
     use crate::{Store, Wait};
+    use fastgate_base::amount::Amount;
     use fastgate_diag::codes::queue as code;
     use std::path::Path;
     use std::time::Duration;

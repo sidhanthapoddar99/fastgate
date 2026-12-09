@@ -573,7 +573,7 @@ impl Store {
 
     /// The `pruned` stamp, locked by this process, or `None` when another process cleans now or
     /// the stamp cannot be opened.
-    fn cleaner(&self) -> Option<fastgate_store::flock::FileLock> {
+    fn cleaner(&self) -> Option<fastgate_base::fs::flock::FileLock> {
         use std::os::unix::fs::OpenOptionsExt;
         let file = std::fs::File::options()
             .read(true)
@@ -586,7 +586,7 @@ impl Store {
         if !file.metadata().ok()?.is_file() {
             return None;
         }
-        fastgate_store::flock::FileLock::try_exclusive(file).ok()
+        fastgate_base::fs::flock::FileLock::try_exclusive(file).ok()
     }
 
     /// Removes retired leases older than a week, the acknowledgements and logs of runs whose lease

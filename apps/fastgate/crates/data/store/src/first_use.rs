@@ -3,9 +3,9 @@
 //! at the same moment is fine too. Anything else is state in an unknown format, which no build may
 //! stamp with its own.
 
-use crate::atomic::TEMP_PREFIX;
 use crate::fault;
 use crate::layout::{Area, VERSION_FILE};
+use fastgate_base::fs::atomic::TEMP_PREFIX;
 use fastgate_diag::{Diagnostic, Location, Result, codes::home as code};
 use std::path::Path;
 

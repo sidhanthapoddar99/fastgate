@@ -199,10 +199,11 @@ pub fn make(
 
 /// The error when every drawn name was taken.
 pub fn all_taken() -> Box<Diagnostic> {
-    Box::new(Diagnostic::error(
+    Diagnostic::error(
         &code::COPY_FAILED,
         format!("each of {DRAWS} names drawn for a copy was taken; none was dropped"),
-    ))
+    )
+    .boxed()
 }
 
 /// Drop the objects with the server's proof for this copy.
@@ -224,16 +225,18 @@ pub(crate) fn drop_timed(
 ) -> fastgate_diag::Result<()> {
     let name = &copy.name;
     if ident::run_of_copy(name).is_none() {
-        return Err(Box::new(Diagnostic::error(
+        return Err(Diagnostic::error(
             &code::DROP_FAILED,
             format!("refused to drop `{name}`: not a copy the broker named"),
-        )));
+        )
+        .boxed());
     }
     drop_owned(mgmt, copy, timings).map_err(|e| {
-        Box::new(Diagnostic::error(
+        Diagnostic::error(
             &code::DROP_FAILED,
             format!("could not drop the copy {name} and its role: {e}"),
-        ))
+        )
+        .boxed()
     })
 }
 
@@ -303,17 +306,14 @@ END $fastgate$;"#,
 }
 
 fn random(bytes: usize) -> fastgate_diag::Result<String> {
-    crate::wire::random_hex(bytes).map_err(|e| {
-        Box::new(Diagnostic::error(
-            &code::COPY_FAILED,
-            format!("no random name: {e}"),
-        ))
-    })
+    crate::wire::random_hex(bytes)
+        .map_err(|e| Diagnostic::error(&code::COPY_FAILED, format!("no random name: {e}")).boxed())
 }
 
 fn failed(name: &str, step: &str, e: &crate::wire::PgError) -> Box<Diagnostic> {
-    Box::new(Diagnostic::error(
+    Diagnostic::error(
         &code::COPY_FAILED,
         format!("could not make the copy {name}: {step}: {e}"),
-    ))
+    )
+    .boxed()
 }

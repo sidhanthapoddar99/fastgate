@@ -82,7 +82,7 @@ fn spawn(command: &mut Command) -> Result<Child, Failed> {
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    super::super::reaper::spawn(command).map_err(|error| Failed::Start(error.to_string()))
+    fastgate_base::reaper::spawn(command).map_err(|error| Failed::Start(error.to_string()))
 }
 
 fn finish(mut observed: drain::Drained, cap: Duration) -> Result<RawOutput, Failed> {

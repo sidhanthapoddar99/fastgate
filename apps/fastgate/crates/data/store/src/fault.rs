@@ -5,19 +5,14 @@ use std::path::Path;
 
 /// `FG5005`: `path` could not be `what` (read, created, flushed …), with the system's reason.
 pub fn io(path: &Path, what: &str, e: &std::io::Error) -> Box<Diagnostic> {
-    Box::new(
-        Diagnostic::error(
-            &code::HOME_IO,
-            format!("{} could not be {what}: {e}", path.display()),
-        )
-        .at(Location::file(path)),
-    )
+    Diagnostic::io(&code::HOME_IO, path, what, e)
+        .at(Location::file(path))
+        .boxed()
 }
 
 /// `FG5008`: `path` is `what`, the wrong kind of entry for its place in the home.
 pub fn wrong_kind(path: &Path, what: &str) -> Box<Diagnostic> {
-    Box::new(
-        Diagnostic::error(&code::WRONG_KIND, format!("{} is {what}", path.display()))
-            .at(Location::file(path)),
-    )
+    Diagnostic::error(&code::WRONG_KIND, format!("{} is {what}", path.display()))
+        .at(Location::file(path))
+        .boxed()
 }

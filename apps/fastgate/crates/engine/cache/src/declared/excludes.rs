@@ -2,7 +2,7 @@
 
 use super::{Request, boundary::verify_repo_prefix, refusal};
 use crate::Unkeyable;
-use fastgate_exec::forbidden;
+use fastgate_base::forbidden;
 use fastgate_workspace::config::CacheSection;
 use fastgate_workspace::git::Repo;
 use fastgate_workspace::select::{Pattern, matcher::PatternSet};

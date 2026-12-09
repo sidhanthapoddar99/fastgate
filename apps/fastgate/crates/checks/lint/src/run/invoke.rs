@@ -225,7 +225,7 @@ pub fn unreadable(unit: &Unit, why: &str) -> Box<Diagnostic> {
 }
 
 pub fn error(c: &'static fastgate_diag::Code, cause: String) -> Box<Diagnostic> {
-    Box::new(Diagnostic::error(c, cause))
+    Diagnostic::error(c, cause).boxed()
 }
 
 fn failed(unit: &Unit, f: Failed) -> Box<Diagnostic> {

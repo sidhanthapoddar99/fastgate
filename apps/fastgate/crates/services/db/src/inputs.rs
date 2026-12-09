@@ -131,17 +131,17 @@ fn relative(root: &Path, path: &Path) -> fastgate_diag::Result<String> {
 }
 
 fn usage(cause: String) -> Box<Diagnostic> {
-    Box::new(
-        Diagnostic::error(&fastgate_diag::codes::config::BAD_VALUE, cause)
-            .next("fastgate config show"),
-    )
+    Diagnostic::error(&fastgate_diag::codes::config::BAD_VALUE, cause)
+        .next("fastgate config show")
+        .boxed()
 }
 
 fn io(path: &Path, e: &std::io::Error) -> Box<Diagnostic> {
-    Box::new(Diagnostic::error(
+    Diagnostic::error(
         &code::TEMPLATE_FAILED,
         format!("cannot read the template input {}: {e}", path.display()),
-    ))
+    )
+    .boxed()
 }
 
 #[cfg(test)]

@@ -3,7 +3,7 @@
 //! below it. Required keys and names are checked after the merge, because a layer is a
 //! fragment and another layer may supply them.
 
-use super::amount::{self, Unit};
+use super::amount;
 use super::duration;
 use super::values::{command_fault, file_command_fault, file_matcher, owns_fault};
 use crate::config::de::{Sink, Sourced, check_fields, read, unknown_key};
@@ -14,6 +14,7 @@ use crate::config::keys::project::{
     SelectionSection, ShareSection, StepDef, TargetDef,
 };
 use crate::config::tree::{Node, Value, join_index, join_key};
+use fastgate_base::amount::Unit;
 use fastgate_diag::{Diagnostic, codes};
 use serde::de::DeserializeOwned;
 

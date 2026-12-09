@@ -160,13 +160,13 @@ pub struct TargetDef {
     /// The time budget of one test case. Defaults to `defaults.budget` in the fast tier; a
     /// heavy-tier target sets its own. A case over its budget fails.
     #[serde(skip_serializing_if = "Option::is_none")]
-    #[schemars(regex(pattern = crate::config::build::duration::PATTERN), length(min = 1))]
+    #[schemars(regex(pattern = fastgate_base::duration::PATTERN), length(min = 1))]
     pub budget: Option<Sourced<String>>,
     /// The outer time limit of each process the target starts, as a backstop for a runner that
     /// hangs outside any one case. Past it, the target's processes are stopped and the target has
     /// not run. Defaults to `60m`.
     #[serde(skip_serializing_if = "Option::is_none")]
-    #[schemars(regex(pattern = crate::config::build::duration::PATTERN), length(min = 1))]
+    #[schemars(regex(pattern = fastgate_base::duration::PATTERN), length(min = 1))]
     pub timeout: Option<Sourced<String>>,
     /// Steps, by name, that run before this target, once per run.
     #[serde(default)]
@@ -228,7 +228,7 @@ pub struct StepDef {
     pub outputs: Vec<Sourced<String>>,
     /// The step's time limit. Past it, the step is stopped and has failed. Defaults to `60m`.
     #[serde(skip_serializing_if = "Option::is_none")]
-    #[schemars(regex(pattern = crate::config::build::duration::PATTERN), length(min = 1))]
+    #[schemars(regex(pattern = fastgate_base::duration::PATTERN), length(min = 1))]
     pub timeout: Option<Sourced<String>>,
     /// A command prefix the step runs under, as a target's `wrap`.
     #[serde(skip_serializing_if = "Option::is_none")]

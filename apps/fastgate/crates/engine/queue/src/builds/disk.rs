@@ -1,5 +1,5 @@
 use super::{Entry, Identity, NAME, Store, journal, tree};
-use fastgate_store::flock::FileLock;
+use fastgate_base::fs::flock::FileLock;
 use rustix::fs::{self as rx, AtFlags, OFlags};
 use std::ffi::OsStr;
 use std::fs::{self, DirBuilder, File, OpenOptions};

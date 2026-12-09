@@ -333,10 +333,11 @@ fn retire_run(
     match RunFile::read(&dir.join("runs").join(format!("{run}.json"))) {
         Ok(rf) => {
             if rf.queue_run != row.queue_run || rf.run != *run {
-                return Err(Box::new(Diagnostic::error(
+                return Err(Diagnostic::error(
                     &fastgate_diag::codes::db::BAD_STATE,
                     format!("run {run}: the run file and server record disagree"),
-                )));
+                )
+                .boxed());
             }
             record_close(&rf, queue, report);
         }

@@ -5,10 +5,9 @@ mod producer;
 pub use fastgate_exec::scratch::Scratch;
 pub use producer::Producer;
 
-use fastgate_store::{
-    file::{FileId, id_from_file, is_link},
-    regular,
-};
+use fastgate_store::file::{FileId, id_from_file, is_link};
+
+use fastgate_base::fs::regular;
 use std::{
     fs::{File, OpenOptions},
     io::{self, Read, Write},

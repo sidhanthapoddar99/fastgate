@@ -41,7 +41,7 @@ impl Reserved {
 impl Machine for Reserved {
     fn reserve(&self, need: &Need) -> fastgate_diag::Result<Box<dyn Share>> {
         if need.connections != 0 {
-            return Err(Box::new(fastgate_db::unavailable()));
+            return Err(fastgate_db::unavailable().boxed());
         }
         Ok(Box::new(Self {
             threads: self.threads.min(need.threads).max(1),

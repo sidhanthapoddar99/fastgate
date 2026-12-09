@@ -135,7 +135,7 @@ impl Queue {
         &self,
         req: Request,
         machine: &Machine,
-    ) -> Result<(Ticket, fastgate_store::flock::FileLock)> {
+    ) -> Result<(Ticket, fastgate_base::fs::flock::FileLock)> {
         let (threads, max) = self.stable_capacity(&req)?;
         if req.ask.threads_min > threads || req.ask.memory > max {
             return Err(Diagnostic::error(
@@ -352,13 +352,13 @@ fn wait_text(verdict: &Verdict) -> String {
 mod tests {
     use super::*;
     use crate::TreeState;
-    use crate::model::Amount;
+    use fastgate_base::amount::Amount;
 
     #[test]
     fn an_unverified_launch_keeps_its_grant_after_its_owner_unlocks() {
         let fixture = tempfile::tempdir().unwrap();
         let store = Store::at(&fixture.path().join("queue")).unwrap();
-        let mut limits = Limits::from_config(&Default::default()).unwrap();
+        let mut limits = Limits::test_defaults();
         limits.reserve_cpu = Amount::Count(0);
         limits.disk_floor = Amount::Count(0);
         let mut queue = Queue::new(store.clone(), limits);

@@ -60,7 +60,7 @@ fn threads(text: &str) -> Result<(u32, u32), Failure> {
 }
 
 fn memory(text: &str) -> Result<u64, Failure> {
-    use fastgate_workspace::config::amount::{Amount, Unit, parse};
+    use fastgate_base::amount::{Amount, Unit, parse};
     match parse(text, Unit::Memory) {
         Ok(Amount::Count(n)) if n > 0 => Ok(n),
         _ => Err(Diagnostic::error(

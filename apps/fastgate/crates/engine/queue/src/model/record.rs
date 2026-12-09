@@ -229,7 +229,7 @@ impl Cap {
 
     /// Resolve every percentage against the same effective CPU and memory budget.
     pub fn resolved(self, budget: &super::Budget) -> Self {
-        use fastgate_workspace::config::amount::Amount;
+        use fastgate_base::amount::Amount;
         let threads = self
             .threads_percent
             .map(|p| Amount::Percent(p.min(100)).of(u64::from(budget.threads)) as u32);

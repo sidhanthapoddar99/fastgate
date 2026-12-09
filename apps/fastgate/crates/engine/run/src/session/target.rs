@@ -341,7 +341,7 @@ fn launcher(
     let folder = t
         .dir
         .claim_child(t.name)
-        .map_err(|why| Box::new(Diagnostic::error(&code::CANNOT_START, why)))?;
+        .map_err(|why| Diagnostic::error(&code::CANNOT_START, why).boxed())?;
     let slice = target_slice(t);
     let cwd = t.run.cwd.as_deref().unwrap_or(req.root);
     let isolated = isolated_env.is_some();

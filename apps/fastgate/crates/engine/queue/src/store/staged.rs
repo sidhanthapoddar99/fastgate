@@ -44,7 +44,7 @@ impl Prepared {
                 ResolveFlags::NO_SYMLINKS | ResolveFlags::NO_MAGICLINKS,
             )?);
             let mut temp = tempfile::Builder::new()
-                .prefix(&fastgate_store::atomic::temp_prefix())
+                .prefix(&fastgate_base::fs::atomic::temp_prefix())
                 .tempfile_in(format!("/proc/self/fd/{}", parent.as_raw_fd()))?;
             temp.write_all(&bytes)?;
             #[cfg(test)]

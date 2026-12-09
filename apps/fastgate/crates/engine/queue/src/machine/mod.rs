@@ -192,10 +192,7 @@ fn read(file: &Path) -> fastgate_diag::Result<String> {
 }
 
 pub(crate) fn unreadable(file: &Path, why: &str) -> Box<Diagnostic> {
-    Box::new(Diagnostic::error(
-        &code::MACHINE_UNREADABLE,
-        format!("{} could not be read: {why}", file.display()),
-    ))
+    Diagnostic::io(&code::MACHINE_UNREADABLE, file, "read", &why).boxed()
 }
 
 #[cfg(test)]

@@ -3,7 +3,8 @@
 use crate::input::InputStamp;
 use crate::maintenance::{LockMode, ORDINARY, target_marker, with_ordinary, write_ordinary};
 use crate::{Unkeyable, key::feed};
-use fastgate_store::{Area, CacheShare, Home, ProjectId, atomic, entry_dir, regular};
+use fastgate_base::fs::{atomic, regular};
+use fastgate_store::{Area, CacheShare, Home, ProjectId, entry_dir};
 
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use sha2::{Digest, Sha256};

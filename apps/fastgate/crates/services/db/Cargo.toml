@@ -19,9 +19,8 @@ test-fixtures = []
 fastgate-diag.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
-fastgate-exec.workspace = true
+fastgate-base.workspace = true
 fastgate-queue.workspace = true
-fastgate-store.workspace = true
 globset.workspace = true
 libc.workspace = true
 rustix.workspace = true
@@ -32,6 +31,7 @@ signal-hook.workspace = true
 
 [target.'cfg(target_os = "linux")'.dev-dependencies]
 fastgate-db = { workspace = true, features = ["test-fixtures"] }
+# A test build takes its scratch from the fixture runtime, never the account's.
 fastgate-exec = { workspace = true, features = ["test-scratch"] }
 fastgate-queue = { workspace = true, features = ["test-queue"] }
 tempfile.workspace = true

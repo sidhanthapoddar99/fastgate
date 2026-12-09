@@ -38,10 +38,11 @@ pub fn inspect(id: &str) -> fastgate_diag::Result<Option<Inspected>> {
         return Err(failed(&format!("inspect {id}"), &out));
     }
     let doc: serde_json::Value = serde_json::from_slice(&out.stdout).map_err(|e| {
-        Box::new(Diagnostic::error(
+        Diagnostic::error(
             &code::DOCKER_FAILED,
             format!("`docker inspect {id}` printed no JSON: {e}"),
-        ))
+        )
+        .boxed()
     })?;
     Ok(doc.get(0).map(inspected))
 }

@@ -76,7 +76,7 @@ fn semantic_source(file: &str, options: &Options) -> bool {
 
 fn unchecked_directive(path: &Path) -> Result<bool, ()> {
     // A conservative byte check covers the directive regardless of comment syntax or encoding.
-    let bytes = fastgate_store::regular::read(path, MAX_SOURCE)
+    let bytes = fastgate_base::fs::regular::read(path, MAX_SOURCE)
         .map_err(|_| ())?
         .ok_or(())?;
     if bytes.contains(&0) {

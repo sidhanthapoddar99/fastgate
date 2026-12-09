@@ -5,12 +5,12 @@
 
 #![allow(dead_code)]
 
+use fastgate_base::amount::Amount;
 use fastgate_db::gc::{self, Stop};
 use fastgate_db::test_fixture::wait_until;
 use fastgate_db::wire::{Conn, Endpoint, Target};
 use fastgate_db::{BorrowerAction, Borrowers, Database, Session, SessionOptions};
 use fastgate_queue::machine::Machine;
-use fastgate_queue::model::Amount;
 use fastgate_queue::{
     Ask, Cap, Class, Lease, Limits, Priority, Queue, Request, RunId, Store, Wait,
 };

@@ -262,20 +262,22 @@ fn remaining(ctx: &RunCtx<'_>, deadline: Instant) -> fastgate_diag::Result<Durat
         .checked_duration_since(Instant::now())
         .filter(|duration| !duration.is_zero())
         .ok_or_else(|| {
-            Box::new(Diagnostic::error(
+            Diagnostic::error(
                 &code::INTERRUPTED,
                 format!(
                     "target `{}`: the Rust target reached its time cap",
                     ctx.target
                 ),
-            ))
+            )
+            .boxed()
         })
 }
 
 fn incomplete(ctx: &RunCtx<'_>, why: impl std::fmt::Display) -> Box<Diagnostic> {
-    Box::new(Diagnostic::error(
+    Diagnostic::error(
         &code::NOT_RUN,
         ctx.launcher
             .redact(&format!("target `{}`: {why}", ctx.target)),
-    ))
+    )
+    .boxed()
 }

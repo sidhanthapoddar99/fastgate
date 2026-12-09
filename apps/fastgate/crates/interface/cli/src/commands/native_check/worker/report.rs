@@ -68,8 +68,8 @@ pub(in super::super) fn text(
 ) -> fastgate_diag::Result<String> {
     let mut writer = emit::Bounded::new(LIMIT);
     fastgate_lint::report::write_text(&mut writer, results, kind.name())
-        .map_err(|_| Box::new(too_large()))?;
-    writer.finish().map_err(|_| Box::new(too_large()))
+        .map_err(|_| too_large().boxed())?;
+    writer.finish().map_err(|_| too_large().boxed())
 }
 
 pub(in super::super) fn publish(

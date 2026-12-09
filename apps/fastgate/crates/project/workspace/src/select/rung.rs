@@ -81,10 +81,11 @@ pub fn for_rung_with_inputs_and_configs(
             .clone()
             .any(|(_, t)| t.selection == SelectionKind::Default)
     {
-        return Err(Box::new(Diagnostic::error(
+        return Err(Diagnostic::error(
             &codes::select::NO_DEFAULT_TARGETS,
             format!("the {rung:?} rung needs a default unit for this plan"),
-        )));
+        )
+        .boxed());
     }
     let mut picked: BTreeMap<String, Vec<Reason>> = BTreeMap::new();
     for (name, t) in units.filter(|(_, t)| t.selection != SelectionKind::OptIn) {
@@ -189,10 +190,11 @@ fn require_no_excluded_trigger(
             && !picked.contains_key(name)
             && let Some(path) = triggers.get(name).and_then(|paths| paths.first())
         {
-            return Err(Box::new(Diagnostic::error(
+            return Err(Diagnostic::error(
                 &codes::select::EXCLUDED_CHECK_TRIGGER,
                 format!("`{path}` matched an excluded owner rule that would select `{name}`"),
-            )));
+            )
+            .boxed());
         }
     }
     Ok(())

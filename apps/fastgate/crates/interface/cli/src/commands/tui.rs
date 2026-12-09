@@ -313,7 +313,7 @@ const LOG_WAIT: std::time::Duration = std::time::Duration::from_secs(2);
 /// The last `max` bytes of a regular file, from the first whole line in them. It never follows a
 /// link and never waits on a pipe, because the path comes from the store.
 fn tail(path: &Path, max: usize) -> std::io::Result<String> {
-    use fastgate_store::regular::{self, Refused};
+    use fastgate_base::fs::regular::{self, Refused};
     let mut file = regular::open(path)
         .map_err(|why| match why {
             Refused::NotRegular(kind) => {

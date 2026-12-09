@@ -7,8 +7,9 @@ use crate::model::{self, Registration, RunId, Ticket};
 use crate::records::encode;
 pub(crate) use crate::records::read;
 use crate::{schedule::Live, tree::TreeState};
+use fastgate_base::fs::{atomic, flock::FileLock, regular};
 use fastgate_diag::{Diagnostic, Result, codes::queue as code};
-use fastgate_store::{Area, Home, atomic, file, flock::FileLock, regular};
+use fastgate_store::{Area, Home, file};
 use serde::{Deserialize, Serialize};
 use std::{
     fs::{self, File, OpenOptions, TryLockError},
@@ -530,11 +531,7 @@ fn records(dir: &Path) -> Result<Vec<PathBuf>> {
 }
 
 pub(crate) fn io(path: &Path, verb: &str, error: &io::Error) -> Box<Diagnostic> {
-    Diagnostic::error(
-        &code::UNREADABLE_ENTRY,
-        format!("{} could not be {verb}: {error}", path.display()),
-    )
-    .into()
+    Diagnostic::io(&code::UNREADABLE_ENTRY, path, verb, error).boxed()
 }
 
 pub(crate) fn make_dir(path: &Path) -> Result<()> {

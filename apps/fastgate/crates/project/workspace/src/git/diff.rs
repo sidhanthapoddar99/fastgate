@@ -152,12 +152,11 @@ fn hidden(tag: u8, path: String) -> Box<Diagnostic> {
         .map(|flag| format!("git update-index --no-{flag} -- {quoted}"))
         .collect::<Vec<_>>()
         .join(" && ");
-    Box::new(
-        Diagnostic::error(
-            &git::HIDDEN_PATH,
-            format!("`{path}` is marked {}", flags.join(" and ")),
-        )
-        .note("Run the following command from the Git work tree root.")
-        .next(command),
+    Diagnostic::error(
+        &git::HIDDEN_PATH,
+        format!("`{path}` is marked {}", flags.join(" and ")),
     )
+    .note("Run the following command from the Git work tree root.")
+    .next(command)
+    .boxed()
 }

@@ -11,6 +11,7 @@ mod names;
 mod paths;
 pub use paths::ExternalInput;
 pub mod read;
+pub mod reserve;
 pub mod resolve;
 mod rules;
 pub mod runs;

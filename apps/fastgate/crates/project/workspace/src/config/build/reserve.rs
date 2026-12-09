@@ -1,0 +1,107 @@
+//! `[reserve]` parsed into plain values: the shares of the machine it keeps free and how long a run
+//! may wait. The queue takes these values and never reads config itself.
+
+use crate::config::global::Reserve;
+use fastgate_base::amount::{self, Amount, Unit};
+use fastgate_diag::{Diagnostic, codes::queue as code};
+use std::time::Duration;
+
+/// `[reserve]`, parsed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ReserveLimits {
+    pub cpu: Amount,
+    pub memory: Option<Amount>,
+    pub memory_floor: Amount,
+    pub disk_floor: Amount,
+    pub starve_after: Duration,
+}
+
+impl Reserve {
+    /// The parsed values. The config loader has already checked every form, so a parse failure
+    /// here means a caller built a `Reserve` by hand, and it is an error, never a default.
+    pub fn limits(&self) -> fastgate_diag::Result<ReserveLimits> {
+        let parse = |text: &str, unit, key: &str| {
+            amount::parse(text, unit).map_err(|why| bad(key, text, &why))
+        };
+        let starve = &self.starve_after.value;
+        Ok(ReserveLimits {
+            cpu: parse(&self.cpu.value, Unit::Threads, "reserve.cpu")?,
+            memory: self
+                .memory
+                .as_ref()
+                .map(|setting| parse(&setting.value, Unit::Memory, "reserve.memory"))
+                .transpose()?,
+            memory_floor: parse(
+                &self.memory_floor.value,
+                Unit::Memory,
+                "reserve.memory-floor",
+            )?,
+            disk_floor: parse(&self.disk_floor.value, Unit::Memory, "reserve.disk-floor")?,
+            starve_after: fastgate_base::duration::parse(starve)
+                .map_err(|why| bad("reserve.starve-after", starve, &why))?,
+        })
+    }
+}
+
+fn bad(key: &str, text: &str, why: &str) -> Box<Diagnostic> {
+    Diagnostic::error(
+        &code::BAD_AMOUNT,
+        format!("`{key}`: `{text}` is not valid: {why}"),
+    )
+    .boxed()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config::de::Sourced;
+
+    #[test]
+    fn the_defaults_parse() {
+        let limits = Reserve::default().limits().expect("defaults parse");
+        assert_eq!(
+            limits,
+            ReserveLimits {
+                cpu: Amount::Percent(25),
+                memory: None,
+                memory_floor: Amount::Count(3 << 29),
+                disk_floor: Amount::Percent(5),
+                starve_after: Duration::from_secs(600),
+            }
+        );
+    }
+
+    #[test]
+    fn a_configured_twenty_percent_or_zero_remains_explicit() {
+        let dir = tempfile::tempdir().unwrap();
+        for (value, expected) in [("20%", Amount::Percent(20)), ("0GiB", Amount::Count(0))] {
+            std::fs::write(
+                dir.path().join("fastgate.toml"),
+                format!("[reserve]\nmemory = \"{value}\"\n"),
+            )
+            .unwrap();
+            let loaded = crate::config::load_global(dir.path()).unwrap();
+            let limits = loaded.global.reserve.limits().unwrap();
+            assert_eq!(limits.memory, Some(expected));
+            assert_eq!(limits.memory_floor, Amount::Count(3 << 29));
+        }
+    }
+
+    #[test]
+    fn a_hand_built_bad_value_is_an_error() {
+        let mut r = Reserve::default();
+        r.memory_floor.value = "lots".into();
+        let d = r.limits().expect_err("bad");
+        assert_eq!(d.code.id, code::BAD_AMOUNT.id);
+        assert_eq!(
+            d.cause,
+            "`reserve.memory-floor`: `lots` is not valid: write a number and a unit, `KiB`, \
+             `MiB`, `GiB` or `TiB`, such as `16GiB`"
+        );
+        let r = Reserve {
+            memory: Some(Sourced::default_value("101%".into())),
+            ..Reserve::default()
+        };
+        assert_eq!(r.limits().expect_err("bad").code.id, code::BAD_AMOUNT.id);
+    }
+}

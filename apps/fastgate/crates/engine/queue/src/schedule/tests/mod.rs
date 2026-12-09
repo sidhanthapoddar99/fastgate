@@ -15,8 +15,8 @@ fn machine() -> Machine {
 }
 
 fn budget(m: &Machine) -> Budget {
-    let mut limits = crate::model::Limits::from_config(&Default::default()).expect("defaults");
-    limits.reserve_memory = Some(crate::model::Amount::Percent(20));
+    let mut limits = crate::model::Limits::test_defaults();
+    limits.reserve_memory = Some(fastgate_base::amount::Amount::Percent(20));
     limits.budget(m).expect("budget")
 }
 

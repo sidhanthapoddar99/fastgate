@@ -4,11 +4,11 @@
 use crate::commands::load_args::load_options;
 use crate::frame::spec::Failure;
 use clap::ArgMatches;
+use fastgate_base::amount::{Amount, Unit, parse};
 use fastgate_diag::Diagnostic;
 use fastgate_diag::codes::{config as config_code, queue as code};
 use fastgate_queue::{Cap, Queue};
 use fastgate_store::ProjectId;
-use fastgate_workspace::config::amount::{Amount, Unit, parse};
 use fastgate_workspace::config::de::Sourced;
 use fastgate_workspace::config::{Find, Loaded, load};
 use std::path::PathBuf;

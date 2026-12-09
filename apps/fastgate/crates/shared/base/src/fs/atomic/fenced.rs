@@ -40,7 +40,7 @@ fn write_with_sync(
     let previous = destination(&pinned).map_err(|e| fail(path, "read before staging", e))?;
     let (_, temp) = prepare_with(&pinned, |file| file.write_all(bytes), sync_file)?;
     check_deadline(path, until)?;
-    let lock = crate::flock::FileLock::exclusive(dir)
+    let lock = crate::fs::flock::FileLock::exclusive(dir)
         .map_err(|e| fail(path, "locked for publication", e))?;
     let current = destination(&pinned).map_err(|e| fail(path, "read before publication", e))?;
     if current.as_ref().map(|entry| &entry.generation)

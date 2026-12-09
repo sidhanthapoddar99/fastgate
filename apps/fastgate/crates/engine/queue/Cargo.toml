@@ -16,10 +16,10 @@ test-queue = []
 test-machine = []
 
 [dependencies]
+fastgate-base.workspace = true
 fastgate-diag.workspace = true
 fastgate-exec.workspace = true
 fastgate-store.workspace = true
-fastgate-workspace.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 tempfile.workspace = true

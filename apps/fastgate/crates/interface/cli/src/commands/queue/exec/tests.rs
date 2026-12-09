@@ -1,6 +1,7 @@
 use super::*;
+use fastgate_base::amount::Amount;
 use fastgate_queue::Request;
-use fastgate_queue::{Limits, Probe, Queue, Store, Wait, machine::Machine, model::Amount};
+use fastgate_queue::{Limits, Probe, Queue, Store, Wait, machine::Machine};
 
 #[test]
 fn the_command_never_starts_when_json_log_duplication_fails() {

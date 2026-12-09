@@ -3,8 +3,8 @@
 use super::{Liveness, Store, check_dir, io, make_dir, unknown};
 use crate::model::Registration;
 use crate::{RunId, TreeState};
+use fastgate_base::fs::atomic::{self, Written};
 use fastgate_diag::Result;
-use fastgate_store::atomic::{self, Written};
 use std::path::{Path, PathBuf};
 
 #[derive(serde::Deserialize, serde::Serialize)]

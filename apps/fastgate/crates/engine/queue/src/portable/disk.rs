@@ -1,7 +1,7 @@
 //! Check the filesystem containing each requested output.
 
-use crate::model::Amount;
 use crate::schedule::Reason;
+use fastgate_base::amount::Amount;
 use serde::{Deserialize, Serialize};
 use std::time::{Duration, Instant};
 use std::{

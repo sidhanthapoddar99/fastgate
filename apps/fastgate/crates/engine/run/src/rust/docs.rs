@@ -168,10 +168,11 @@ fn problem(
     package: &str,
     why: &str,
 ) -> Box<Diagnostic> {
-    Box::new(Diagnostic::error(
+    Diagnostic::error(
         code,
         format!("target `{target}`, package `{package}`: {why}"),
-    ))
+    )
+    .boxed()
 }
 
 fn command(

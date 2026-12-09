@@ -129,7 +129,7 @@ mod tests {
 
     fn fixture(dir: &std::path::Path, ask: u64) -> (Queue, Request) {
         let store = Store::at(&dir.join("queue")).expect("store");
-        let limits = Limits::from_config(&Default::default()).expect("defaults");
+        let limits = Limits::test_defaults();
         let mut q = Queue::new(store, limits);
         q.scopes = false;
         q.probe = Probe::Fixed(Machine::fixed(4, 16 * GIB, 16 * GIB));

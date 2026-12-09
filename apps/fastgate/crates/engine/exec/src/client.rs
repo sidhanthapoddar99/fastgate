@@ -236,7 +236,7 @@ fn spawn_tracked(
                 .map(drop)
         },
         move || {
-            crate::process::reaper::spawn_with(|| {
+            fastgate_base::reaper::spawn_with(|| {
                 if Instant::now() >= deadline {
                     return Err(elapsed());
                 }

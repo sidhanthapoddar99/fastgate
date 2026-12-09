@@ -6,8 +6,8 @@ use crate::jobs::invocation::{Close, Invocation, Move, Phase};
 use crate::machine::procs;
 use crate::model::{Registration, RunId};
 use crate::records::{durable, encode, read};
+use fastgate_base::fs::atomic;
 use fastgate_diag::Result;
-use fastgate_store::atomic;
 use std::path::PathBuf;
 
 mod recovery;

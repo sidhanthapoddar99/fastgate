@@ -46,12 +46,12 @@ pub fn record(
 /// the start, and the prune drops the oldest runs first, so such a run would sort among the oldest
 /// and be among the first dropped.
 pub fn no_start_time(id: &str) -> Box<Diagnostic> {
-    Box::new(Diagnostic::error(
+    Diagnostic::error(
         &code::STORE_WRITE,
         format!(
             "run `{id}` was not kept in the store: it has no start time after 1970, and history is ordered by its start"
         ),
-    ))
+    ).boxed()
 }
 
 fn insert_run(tx: &Transaction<'_>, run: &RunRow) -> rusqlite::Result<usize> {

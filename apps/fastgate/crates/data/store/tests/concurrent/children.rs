@@ -3,8 +3,9 @@
 
 use super::payload::payload;
 use super::{GO, KILLED, KILLED_ROUNDS, PROJECTS, ROUNDS, ROWS, SHARED_PROJECT, VICTIM_ROWS};
+use fastgate_base::fs::atomic;
 use fastgate_store::store::{MIGRATIONS, Migration};
-use fastgate_store::{Area, Home, Located, ProjectId, Source, Store, atomic};
+use fastgate_store::{Area, Home, Located, ProjectId, Source, Store};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};

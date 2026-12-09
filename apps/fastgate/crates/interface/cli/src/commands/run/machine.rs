@@ -100,8 +100,8 @@ impl Reserved {
             )
         })?;
         let machine = fastgate_queue::machine::probe().map_err(|d| d.cause)?;
-        let budget =
-            Budget::resolve(&global.global.builds, machine.memory_total).map_err(|d| d.cause)?;
+        let bytes = global.global.builds.budget_bytes(machine.memory_total);
+        let budget = Budget::from_bytes(bytes.map_err(|d| d.cause)?);
         match budget {
             Budget::Configured(0) => Err("the configured machine RAM build budget is zero".into()),
             Budget::Unconfigured => Err("RAM builds require an explicit positive budget".into()),
@@ -698,13 +698,18 @@ fn supervised(
         | Ok(Some(fastgate_queue::Finished {
             ended: Ended::Cancelled(None),
             ..
-        })) if interrupted => Ok(Supervised::Interrupted(Box::new(Diagnostic::error(
-            &code::CANCELLED,
-            "the run was interrupted before it started",
-        )))),
-        Err(fault) if interrupted => Ok(Supervised::Interrupted(Box::new(
-            (*fault).note("the run was interrupted and retirement was not proved"),
-        ))),
+        })) if interrupted => Ok(Supervised::Interrupted(
+            Diagnostic::error(
+                &code::CANCELLED,
+                "the run was interrupted before it started",
+            )
+            .boxed(),
+        )),
+        Err(fault) if interrupted => Ok(Supervised::Interrupted(
+            (*fault)
+                .note("the run was interrupted and retirement was not proved")
+                .boxed(),
+        )),
         result => {
             let finished = result?.ok_or_else(|| {
                 Diagnostic::error(&code::CANCELLED, "the run was cancelled before it started")

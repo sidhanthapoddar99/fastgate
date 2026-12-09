@@ -355,10 +355,11 @@ fn warning(why: &str) -> Diagnostic {
 }
 
 fn cannot(why: io::Error) -> Box<Diagnostic> {
-    Box::new(Diagnostic::error(
+    Diagnostic::error(
         &code::CANNOT_START,
         format!("private scratch could not be prepared: {why}"),
-    ))
+    )
+    .boxed()
 }
 
 #[cfg(test)]

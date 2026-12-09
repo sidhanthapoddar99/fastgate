@@ -8,9 +8,9 @@ const GIB: u64 = 1 << 30;
 
 fn queue(dir: &Path) -> (Queue, Watch) {
     let store = Store::at(&dir.join("queue")).expect("store");
-    let limits = Limits::from_config(&Default::default()).expect("limits");
+    let limits = Limits::test_defaults();
     let mut queue = Queue::new(store, limits);
-    queue.limits.disk_floor = fastgate_workspace::config::amount::Amount::Count(0);
+    queue.limits.disk_floor = fastgate_base::amount::Amount::Count(0);
     queue.scopes = false;
     queue.probe = Probe::Fixed(Machine::fixed(16, 128 * GIB, 128 * GIB));
     let watch = Watch {

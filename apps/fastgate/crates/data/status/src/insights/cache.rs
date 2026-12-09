@@ -1,7 +1,8 @@
 //! Publication and discovery of bounded snapshots alongside each project's run records.
 
 use super::{GateSample, Insight, NativeUnit, Observation, Snapshot, UnitKind, detect, source};
-use fastgate_store::{Area, Home, ProjectId, atomic, entry_dir, flock::FileLock, regular};
+use fastgate_base::fs::{atomic, flock::FileLock, regular};
+use fastgate_store::{Area, Home, ProjectId, entry_dir};
 use serde::{Deserialize, Serialize};
 use std::{cmp::Reverse, collections::BTreeMap, fs, io, path::Path, time::Instant};
 

@@ -87,12 +87,7 @@ fn leave_a_producer(home: &Path) -> ! {
         None,
         |_| Ok(()),
         |authorize| authorize(),
-        |error| {
-            Box::new(Diagnostic::error(
-                &queue::COMMAND_NOT_RUN,
-                error.to_string(),
-            ))
-        },
+        |error| Diagnostic::error(&queue::COMMAND_NOT_RUN, error.to_string()).boxed(),
     )
     .expect("start the producer and record its group in scratch");
     // Exit before either the child or the scratch guard can be retired by their owner.

@@ -60,9 +60,11 @@ pub(super) fn scan(
         ),
     )
     .next("fastgate explain FG7007");
-    Err(Box::new(
-        found.into_iter().take(SHOWN).fold(d, Diagnostic::note),
-    ))
+    Err(found
+        .into_iter()
+        .take(SHOWN)
+        .fold(d, Diagnostic::note)
+        .boxed())
 }
 
 fn search(

@@ -62,7 +62,7 @@ struct Scan<'a> {
 impl Scan<'_> {
     fn tree(&mut self, path: &Path, trees: &mut Vec<PathBuf>) -> io::Result<()> {
         let path = physical(path)?;
-        let directory = fastgate_store::regular::open_plain_dir(&path)?;
+        let directory = fastgate_base::fs::regular::open_plain_dir(&path)?;
         let id = file::id_from_file(&directory)?;
         if !self.seen.insert(id) {
             return Ok(());
@@ -127,7 +127,7 @@ fn physical(path: &Path) -> io::Result<PathBuf> {
 fn safe(path: &Path) -> io::Result<()> {
     if !path.is_absolute()
         || path.components().any(|part| part == Component::ParentDir)
-        || fastgate_exec::forbidden(path)
+        || fastgate_base::forbidden(path)
     {
         return Err(invalid());
     }

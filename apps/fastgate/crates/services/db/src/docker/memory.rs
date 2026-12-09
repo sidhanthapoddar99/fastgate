@@ -112,18 +112,18 @@ fn size(value: &str) -> Option<u64> {
 fn check(total: u64, reserved: u64, requested: u64) -> fastgate_diag::Result<()> {
     let free = total.saturating_sub(reserved);
     if requested > free {
-        return Err(Box::new(Diagnostic::error(
+        return Err(Diagnostic::error(
             &code::DOCKER_MEMORY,
             format!(
                 "Docker memory in bytes: {reserved} reserved, {free} free, {requested} requested, {total} total"
             ),
-        )));
+        ).boxed());
     }
     Ok(())
 }
 
 fn state(cause: impl Into<String>) -> Box<Diagnostic> {
-    Box::new(Diagnostic::error(&code::BAD_STATE, cause))
+    Diagnostic::error(&code::BAD_STATE, cause).boxed()
 }
 
 #[cfg(test)]

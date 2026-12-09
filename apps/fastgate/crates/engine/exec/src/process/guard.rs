@@ -29,10 +29,11 @@ impl Guard {
         match std::env::var(GUARD_ENV) {
             Ok(value) => Self::parse(Some(&value)),
             Err(std::env::VarError::NotPresent) => Self::parse(None),
-            Err(std::env::VarError::NotUnicode(_)) => Err(Box::new(Diagnostic::error(
+            Err(std::env::VarError::NotUnicode(_)) => Err(Diagnostic::error(
                 &code::BAD_GUARD,
                 format!("{GUARD_ENV} is not UTF-8; it takes `required` or `off`"),
-            ))),
+            )
+            .boxed()),
         }
     }
 
@@ -41,10 +42,11 @@ impl Guard {
         match value.map(str::trim) {
             None | Some("" | "required") => Ok(Self::Required),
             Some("off") => Ok(Self::Off),
-            Some(other) => Err(Box::new(Diagnostic::error(
+            Some(other) => Err(Diagnostic::error(
                 &code::BAD_GUARD,
                 format!("{GUARD_ENV}={other:?}: it takes `required` or `off`"),
-            ))),
+            )
+            .boxed()),
         }
     }
 }
@@ -58,7 +60,7 @@ pub fn unavailable(why: &str) -> Box<Diagnostic> {
     #[cfg(not(target_os = "linux"))]
     let cause =
         format!("the required runtime memory allocation could not start: {why}; no target ran");
-    Box::new(Diagnostic::error(&code::NO_GUARD, cause))
+    Diagnostic::error(&code::NO_GUARD, cause).boxed()
 }
 
 /// The warning a run with the guard off carries, naming how no swap was verified.

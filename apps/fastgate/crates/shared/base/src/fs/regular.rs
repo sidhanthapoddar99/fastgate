@@ -2,7 +2,7 @@
 //! regular file is opened, never through a link and never blocking on a pipe, and at most a bounded
 //! number of bytes is read.
 
-use crate::file;
+use fastgate_diag::file;
 use std::fs::File;
 use std::io::{self, ErrorKind, Read};
 use std::path::Path;

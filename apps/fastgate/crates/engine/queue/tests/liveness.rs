@@ -1,8 +1,8 @@
 //! What frees a lease, read by every process that plans: only a lease known to be dead goes. A
 //! lock, a launch record, a process group or a folder that cannot be read keeps it.
 
+use fastgate_base::amount::Amount;
 use fastgate_queue::machine::{Machine, procs};
-use fastgate_queue::model::Amount;
 use fastgate_queue::store::{LaunchRecord, Stage};
 use fastgate_queue::{Ask, Cap, Class, Limits, Priority, Probe, Queue, Request, RunId, Store};
 use fastgate_queue::{TreeState, Wait};

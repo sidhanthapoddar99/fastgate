@@ -8,8 +8,9 @@
 use super::children::project_path;
 use super::payload::whole;
 use super::{PROJECTS, ROWS};
+use fastgate_base::fs::atomic;
 use fastgate_diag::codes::home as code;
-use fastgate_store::{Area, Reader, atomic, store::MIGRATIONS};
+use fastgate_store::{Area, Reader, store::MIGRATIONS};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;

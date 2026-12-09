@@ -71,26 +71,25 @@ pub fn locate_from(
             path: home.join(DEFAULT_DIR),
             source: Source::Default,
         }),
-        Some(home) => Err(Box::new(Diagnostic::error(
+        Some(home) => Err(Diagnostic::error(
             &code::NO_HOME,
             format!(
                 "FASTGATE_HOME is unset and HOME is `{}`, a relative path",
                 home.display()
             ),
-        ))),
-        None => Err(Box::new(Diagnostic::error(
+        )
+        .boxed()),
+        None => Err(Diagnostic::error(
             &code::NO_HOME,
             "FASTGATE_HOME is unset and no home folder is known for this user",
-        ))),
+        )
+        .boxed()),
     }
 }
 
 fn variable(value: OsString) -> fastgate_diag::Result<PathBuf> {
     if value.is_empty() {
-        return Err(Box::new(Diagnostic::error(
-            &code::EMPTY_HOME,
-            "FASTGATE_HOME is set but empty",
-        )));
+        return Err(Diagnostic::error(&code::EMPTY_HOME, "FASTGATE_HOME is set but empty").boxed());
     }
     let path = PathBuf::from(&value);
     let cause = if value.to_string_lossy().starts_with('~') {
@@ -103,7 +102,7 @@ fn variable(value: OsString) -> fastgate_diag::Result<PathBuf> {
     } else {
         return Ok(path);
     };
-    Err(Box::new(Diagnostic::error(&code::RELATIVE_HOME, cause)))
+    Err(Diagnostic::error(&code::RELATIVE_HOME, cause).boxed())
 }
 
 #[cfg(test)]

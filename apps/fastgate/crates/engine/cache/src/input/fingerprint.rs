@@ -334,7 +334,7 @@ fn open_content(path: &Path) -> io::Result<File> {
 
 #[cfg(windows)]
 fn open_content(path: &Path) -> io::Result<File> {
-    fastgate_store::regular::open(path)
+    fastgate_base::fs::regular::open(path)
         .map_err(|error| io::Error::other(format!("could not open cache input: {error:?}")))?
         .ok_or_else(|| io::ErrorKind::NotFound.into())
 }

@@ -64,7 +64,8 @@ fn claim_helper() {
 /// The queue the helper claims in. The run's command must see the caller's runtime folder, so it
 /// claims in the same queue as the run.
 fn helper_queue(home: &std::path::Path) -> fastgate_queue::Queue {
-    use fastgate_queue::{Limits, Queue, Store, model::Amount};
+    use fastgate_base::amount::Amount;
+    use fastgate_queue::{Limits, Queue, Store};
     let limits = Limits {
         reserve_cpu: Amount::Count(0),
         reserve_memory: Some(Amount::Count(0)),

@@ -2,6 +2,7 @@
 //! one per run folder, which its owner holds while it uses the folder.
 
 use super::runtime::outside_account;
+use fastgate_base::fs::flock::FileLock;
 use std::fs::{File, OpenOptions};
 use std::io;
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
@@ -73,24 +74,20 @@ pub(super) enum LockWait {
 }
 
 #[derive(Debug)]
-pub(super) struct ScratchLock(File);
+pub(super) struct ScratchLock {
+    _held: FileLock,
+}
 
 impl ScratchLock {
     pub(super) fn take(file: File, how: LockWait) -> io::Result<Self> {
-        match how {
-            LockWait::Block => file.lock()?,
-            LockWait::Try => file.try_lock().map_err(|error| match error {
+        let lock = match how {
+            LockWait::Block => FileLock::exclusive(file)?,
+            LockWait::Try => FileLock::try_exclusive(file).map_err(|error| match error {
                 std::fs::TryLockError::WouldBlock => io::ErrorKind::WouldBlock.into(),
                 std::fs::TryLockError::Error(error) => error,
             })?,
-        }
-        Ok(Self(file))
-    }
-}
-
-impl Drop for ScratchLock {
-    fn drop(&mut self) {
-        let _ = self.0.unlock();
+        };
+        Ok(Self { _held: lock })
     }
 }
 

@@ -60,10 +60,7 @@ impl Fixture {
     }
 
     fn grant(&self) -> Lease {
-        let mut queue = Queue::new(
-            self.store.clone(),
-            Limits::from_config(&Default::default()).unwrap(),
-        );
+        let mut queue = Queue::new(self.store.clone(), Limits::test_defaults());
         queue.scopes = false;
         queue.probe = Probe::Fixed(Machine::fixed(8, 64 << 30, 64 << 30));
         queue

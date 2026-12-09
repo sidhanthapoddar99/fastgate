@@ -60,7 +60,7 @@ pub(crate) fn shared_configs(unit: &Unit, root: &Path) -> Result<BTreeSet<PathBu
 
 /// Check the entire path before reading it, including absent candidates and linked ancestors.
 fn regular(path: &Path) -> Result<bool, String> {
-    if fastgate_exec::forbidden(path) {
+    if fastgate_base::forbidden(path) {
         return Err(format!("refused Rust config {}", path.display()));
     }
     match fastgate_diag::findings::input::absolute(path) {
@@ -76,7 +76,7 @@ pub(crate) fn document(path: &Path) -> Result<Option<toml::Value>, String> {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(_) => return Err(format!("could not open Rust config {}", path.display())),
     };
-    let bytes = fastgate_store::regular::read_from(file, 1024 * 1024)
+    let bytes = fastgate_base::fs::regular::read_from(file, 1024 * 1024)
         .map_err(|_| format!("could not read Rust config {}", path.display()))?;
     let text = std::str::from_utf8(&bytes).map_err(|_| "Rust config is not UTF-8")?;
     toml::from_str(text)

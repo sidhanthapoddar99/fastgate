@@ -134,6 +134,25 @@ impl Diagnostic {
         }
     }
 
+    /// An error for a filesystem step that failed: "`path` could not be `verb`: `error`", such as
+    /// "/x could not be read: denied". It carries no location; add one with [`Diagnostic::at`].
+    pub fn io(
+        code: &'static Code,
+        path: &std::path::Path,
+        verb: &str,
+        error: &impl fmt::Display,
+    ) -> Self {
+        Self::error(
+            code,
+            format!("{} could not be {verb}: {error}", path.display()),
+        )
+    }
+
+    /// This diagnostic boxed, as [`Result`] carries it.
+    pub fn boxed(self) -> Box<Self> {
+        Box::new(self)
+    }
+
     pub fn at(mut self, location: Location) -> Self {
         self.location = Some(location);
         self
@@ -199,6 +218,7 @@ pub fn exit_code(diagnostics: &[Diagnostic]) -> u8 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::path::Path;
 
     #[test]
     fn worst_error_wins_and_warnings_do_not_count() {
@@ -215,5 +235,14 @@ mod tests {
             Diagnostic::error(&codes::cli::USAGE, "bad flag")
                 .at(Location::file("fastgate.toml").at(3, 7).key("target.x"));
         assert_eq!(d.to_string(), "error[FG1001]: bad flag (fastgate.toml:3:7)");
+    }
+
+    #[test]
+    fn an_io_error_names_the_path_the_step_and_the_reason() {
+        let e = std::io::Error::other("denied");
+        let d = Diagnostic::io(&codes::home::HOME_IO, Path::new("/x/y"), "read", &e).boxed();
+        assert_eq!(d.cause, "/x/y could not be read: denied");
+        assert_eq!(d.severity, Severity::Error);
+        assert_eq!(d.location, None);
     }
 }

@@ -12,8 +12,8 @@ name = "integration"
 path = "tests/main.rs"
 
 [dependencies]
+fastgate-base.workspace = true
 fastgate-diag.workspace = true
-fastgate-exec.workspace = true
 globset.workspace = true
 jsonc-parser.workspace = true
 schemars.workspace = true
@@ -27,8 +27,6 @@ libc.workspace = true
 rustix.workspace = true
 
 [dev-dependencies]
-# Git fixtures use test scratch instead of the account's directory.
-fastgate-exec = { workspace = true, features = ["test-scratch"] }
 jsonschema.workspace = true
 regex.workspace = true
 

@@ -141,7 +141,7 @@ impl Pin {
 fn open(path: &Path, flags: OFlags) -> rustix::io::Result<OwnedFd> {
     if !path.is_absolute()
         || path.components().any(|part| part == Component::ParentDir)
-        || fastgate_exec::forbidden(path)
+        || fastgate_base::forbidden(path)
     {
         return Err(Errno::INVAL);
     }
@@ -166,7 +166,7 @@ impl Pin {
     fn open(path: &Path, expected: Option<Identity>, _: &mut ()) -> io::Result<Self> {
         if !path.is_absolute()
             || path.components().any(|part| part == Component::ParentDir)
-            || fastgate_exec::forbidden(path)
+            || fastgate_base::forbidden(path)
         {
             return Err(io::ErrorKind::InvalidInput.into());
         }

@@ -119,18 +119,19 @@ impl Watch {
 }
 
 fn changed() -> Box<Diagnostic> {
-    Box::new(Diagnostic::error(
+    Diagnostic::error(
         &code::TEMPLATE_FAILED,
         "a template input changed while the build could read it, or its stability could not be verified",
-    ))
+    ).boxed()
 }
 
 fn observe(path: &Path, error: rustix::io::Errno) -> Box<Diagnostic> {
-    Box::new(Diagnostic::error(
+    Diagnostic::error(
         &code::TEMPLATE_FAILED,
         format!(
             "could not watch template inputs at {}: {error}",
             path.display()
         ),
-    ))
+    )
+    .boxed()
 }

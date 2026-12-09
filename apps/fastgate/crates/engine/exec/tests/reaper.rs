@@ -1,6 +1,7 @@
 //! A long-lived producer can orphan many descendants while its owner still needs exit statuses.
 
-use fastgate_exec::process::reaper::{self, Reaper};
+use fastgate_base::reaper;
+use fastgate_exec::process::reaper::Reaper;
 use rustix::io::Errno;
 use rustix::process::{Pid, WaitId, WaitIdOptions, waitid};
 use std::io::{BufRead, BufReader, Write};

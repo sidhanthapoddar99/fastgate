@@ -88,10 +88,11 @@ impl Launcher {
         let names: Vec<&str> = carried.iter().map(|(k, _)| k.as_str()).collect();
         let prefix = if self.isolated_environment {
             if !env.is_empty() {
-                return Err(Box::new(Diagnostic::error(
+                return Err(Diagnostic::error(
                     &code::CANNOT_START,
                     "the isolated command environment has an invalid variable name",
-                )));
+                )
+                .boxed());
             }
             scope::start_isolated_prefix
         } else {
@@ -101,7 +102,7 @@ impl Launcher {
             if slice.is_some() {
                 crate::guard::unavailable(&why)
             } else {
-                Box::new(Diagnostic::error(&code::CANNOT_START, why))
+                Diagnostic::error(&code::CANNOT_START, why).boxed()
             }
         })?;
         // Bash preserves non-shell Unix keys in the inherited environment. They cannot bind a
@@ -197,8 +198,9 @@ impl Launcher {
 }
 
 fn start_error(program: &str, e: &std::io::Error) -> Box<Diagnostic> {
-    Box::new(Diagnostic::error(
+    Diagnostic::error(
         &code::CANNOT_START,
         format!("`{program}` could not be started: {e}"),
-    ))
+    )
+    .boxed()
 }

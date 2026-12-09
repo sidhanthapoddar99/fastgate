@@ -58,16 +58,17 @@ These bind every agent on every change.
 
 ## Skeletons
 
-Keep dependencies acyclic in `apps/fastgate/crates/`. Start child processes in `fastgate-exec` so the same backend owns launch, capture and retirement. Use `fastgate-workspace` for config, project detection, selection and verified Git facts. Use `fastgate-store` for persisted run records and timings. Keep the `status` document types in the `status` crate because the TUI reads them directly. Crates live in folder groups by job (`interface`, `engine`, `project`, `data`, `checks`, `services`, `shared`), and a new crate goes in the group that matches its job.
+Keep dependencies acyclic in `apps/fastgate/crates/`. Start supervised child processes in `fastgate-exec` so the same backend owns capture and retirement; a plain helper such as `git` starts through `fastgate_base::launch`, which registers it with the same child register. Use `fastgate-workspace` for config, project detection, selection and verified Git facts. Use `fastgate-store` for persisted run records and timings. Keep the `status` document types in the `status` crate because the TUI reads them directly. Crates live in folder groups by job (`interface`, `engine`, `project`, `data`, `checks`, `services`, `shared`), and a new crate goes in the group that matches its job.
 
 | Folder | Package | Job |
 |---|---|---|
 | `interface/cli` | `fastgate` (binary `fastgate`) | the binary: commands, help, JSON output, exit codes |
 | `shared/diag` | `fastgate-diag` | stable diagnostics, tool findings, unit results and SARIF |
+| `shared/base` | `fastgate-base` | small helpers with no domain types: safe file open, bounded read, atomic write and file locks, child launch and the process-wide register of direct children, the credential-name rule, the executable lookup, and the amount and duration parsers |
 | `project/workspace` | `fastgate-workspace` | project and global config, manifest discovery, Git facts, worktrees and selection |
 | `services/db` | `fastgate-db` | the test PostgreSQL broker. It gives a queue-funded run a copy per test case. Cleanup checks the borrower’s retirement and the database’s ownership marker. |
 | `engine/cache` | `fastgate-cache` | builds declared input inventories and preserves pass records, input rechecks and sampling. With `--cache`, `run` and `gate` can reuse verified passes for whole declared JUnit command targets. Prune applies project retention. |
-| `data/store` | `fastgate-store` | the home layout, SQLite, atomic writes, case and target timings, and TUI settings |
+| `data/store` | `fastgate-store` | the home layout, SQLite, case and target timings, and TUI settings |
 | `checks/lint` | `fastgate-lint` | Runs pinned tools on their own file lists, rejects inputs that changed during a check and translates findings. Under a queue lease, `fastgate lint` checks lint and format over Git changes, and `fastgate typecheck` runs selected checkers in full. Python can opt into `ty`. Rust uses rustfmt and Clippy. An exact declared Clippy invocation can serve both rungs. Cargo uses a per-checkout lint cache outside the source tree. |
 | `engine/run` | `fastgate-run` | the runner contract, the Rust, Go and command runners, judging each case against the inventory and its budget, a systemd slice per target, the machine seam a queue fills. Rust uses Cargo's normal output layout unless a positive RAM budget opts eligible runs into one target directory on an existing tmpfs. Go lists top-level cases and uses path-trimmed build artifacts at `cache/<project>/go` in the home unless `GOCACHE` is set. `trimpath = false` opts out, and a trimpath flag in `GOFLAGS` wins. |
 | `engine/exec` | `fastgate-exec` | process launch, scoped supervision, bounded capture, retirement and scratch ownership |

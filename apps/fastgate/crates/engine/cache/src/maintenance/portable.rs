@@ -1,7 +1,8 @@
 //! Ordinary pass records use file locking on platforms without directory locking.
 
 use super::{Disable, Enable, LockMode, Policy, Pruned, Status};
-use fastgate_store::{Home, ProjectId, atomic, file, regular};
+use fastgate_base::fs::{atomic, regular};
+use fastgate_store::{Home, ProjectId, file};
 use std::{
     collections::BTreeMap,
     io,
@@ -105,7 +106,7 @@ pub(crate) fn with_ordinary<T>(
         LockMode::Exclusive => lock.lock()?,
         LockMode::TryShared => lock.try_lock_shared().map_err(io::Error::from)?,
     }
-    let guard = fastgate_store::flock::FileLock::from_locked(lock);
+    let guard = fastgate_base::fs::flock::FileLock::from_locked(lock);
     if file::id_from_file(&directory)? != file::id_from_file(&regular::open_plain_dir(folder)?)?
         || file::id_from_file(guard.file())? != file::id_from_file(&open_lock(&lock_path)?)?
     {

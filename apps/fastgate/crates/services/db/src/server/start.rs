@@ -187,13 +187,14 @@ fn start_shard(db_dir: &Path, mut launch: docker::Launch<'_>) -> fastgate_diag::
             Err(docker::NotStarted::NameTaken) => return Err(name_taken(launch.name)),
         }
     }
-    Err(Box::new(Diagnostic::error(
+    Err(Diagnostic::error(
         &code::NO_PORT,
         format!(
             "eight loopback ports in {}..{} were taken",
             PORTS.start, PORTS.end
         ),
-    )))
+    )
+    .boxed())
 }
 
 /// Wait until the shard answers a query over TCP. The image's first start runs initdb on a socket
@@ -207,18 +208,17 @@ fn wait_ready(shard: &Shard, password: &str, deadline: Instant) -> fastgate_diag
         }
         std::thread::sleep(Duration::from_millis(50));
     }
-    Err(Box::new(
-        Diagnostic::error(
-            &code::SERVER_NOT_READY,
-            format!(
-                "{} did not answer on 127.0.0.1:{} within {} s",
-                shard.container,
-                shard.port,
-                READY_WAIT.as_secs()
-            ),
-        )
-        .note(format!("last answer: {last}")),
-    ))
+    Err(Diagnostic::error(
+        &code::SERVER_NOT_READY,
+        format!(
+            "{} did not answer on 127.0.0.1:{} within {} s",
+            shard.container,
+            shard.port,
+            READY_WAIT.as_secs()
+        ),
+    )
+    .note(format!("last answer: {last}"))
+    .boxed())
 }
 
 fn random_port() -> fastgate_diag::Result<u16> {
@@ -254,10 +254,11 @@ fn launch<'a>(
 }
 
 fn name_taken(name: &str) -> Box<Diagnostic> {
-    Box::new(Diagnostic::error(
+    Diagnostic::error(
         &code::NAME_TAKEN,
         format!("a container fastgate did not make holds the name {name}; it was left alone"),
-    ))
+    )
+    .boxed()
 }
 
 #[cfg(test)]

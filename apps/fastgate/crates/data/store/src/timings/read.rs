@@ -232,10 +232,11 @@ pub(crate) fn query<T>(
         rows.collect()
     };
     run().map_err(|e| {
-        Box::new(fastgate_diag::Diagnostic::error(
+        fastgate_diag::Diagnostic::error(
             &fastgate_diag::codes::home::STORE_OPEN,
             format!("reading timings from the store failed: {e}"),
-        ))
+        )
+        .boxed()
     })
 }
 

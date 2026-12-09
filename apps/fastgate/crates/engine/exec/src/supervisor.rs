@@ -142,8 +142,10 @@ pub fn command_with_path(
     cwd: &std::path::Path,
     search: &OsStr,
 ) -> io::Result<Command> {
-    let path = crate::executable::candidates(cwd, search, program)
-        .find(|path| !crate::forbidden(path) && crate::executable::is_executable(path))
+    let path = fastgate_base::executable::candidates(cwd, search, program)
+        .find(|path| {
+            !fastgate_base::forbidden(path) && fastgate_base::executable::is_executable(path)
+        })
         .ok_or_else(|| {
             io::Error::new(
                 io::ErrorKind::NotFound,
@@ -151,7 +153,7 @@ pub fn command_with_path(
             )
         })?;
     let resolved = path.canonicalize()?;
-    if crate::forbidden(&resolved) {
+    if fastgate_base::forbidden(&resolved) {
         return Err(io::Error::new(
             io::ErrorKind::PermissionDenied,
             "executable resolves through a private path",

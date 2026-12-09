@@ -103,7 +103,7 @@ fn observe() -> Result<(Option<Queue>, Limits, Vec<Diagnostic>), Failure> {
     let home = Home::existing(&located)?;
     let root = home.as_ref().map_or(located.path.as_path(), Home::root);
     let global = fastgate_workspace::config::load_global(root).map_err(Failure)?;
-    let limits = Limits::from_config(&global.global.reserve)?;
+    let limits = limits(&global.global.reserve)?;
     let queue = Store::existing(&Area::Queue.path(root))?.map(|s| Queue::new(s, limits));
     Ok((queue, limits, global.warnings))
 }
@@ -122,7 +122,7 @@ fn open() -> Result<(Home, Queue, Vec<Diagnostic>), Failure> {
 /// Opens the queue for a caller that already opened its selected home.
 pub(super) fn open_for(home: &Home) -> Result<(Queue, Vec<Diagnostic>), Failure> {
     let global = fastgate_workspace::config::load_global(home.root()).map_err(Failure)?;
-    let limits = Limits::from_config(&global.global.reserve)?;
+    let limits = limits(&global.global.reserve)?;
     let mut queue = Queue::new(Store::open(home)?, limits);
     queue.disk_paths.extend([
         home.root().to_path_buf(),
@@ -131,6 +131,20 @@ pub(super) fn open_for(home: &Home) -> Result<(Queue, Vec<Diagnostic>), Failure>
         Area::Logs.path(home.root()),
     ]);
     Ok((queue, global.warnings))
+}
+
+/// The queue's limits from the global config's `[reserve]`.
+pub(crate) fn limits(
+    reserve: &fastgate_workspace::config::global::Reserve,
+) -> fastgate_diag::Result<Limits> {
+    let parsed = reserve.limits()?;
+    Ok(Limits {
+        reserve_cpu: parsed.cpu,
+        reserve_memory: parsed.memory,
+        memory_floor: parsed.memory_floor,
+        disk_floor: parsed.disk_floor,
+        starve_after: parsed.starve_after,
+    })
 }
 
 #[cfg(target_os = "linux")]
@@ -145,4 +159,17 @@ pub(super) fn fixture_memory(queue: &Queue, setting: &str, default: u64) -> u64 
         .and_then(|mib| mib.checked_mul(1 << 20))
         .filter(|bytes| *bytes >= 256 << 20)
         .unwrap_or(default)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_empty_reserve_gives_the_queue_s_test_defaults() {
+        assert_eq!(
+            limits(&Default::default()).expect("defaults parse"),
+            Limits::test_defaults()
+        );
+    }
 }

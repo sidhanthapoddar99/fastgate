@@ -41,8 +41,9 @@ impl Drop for Producer<'_> {
 }
 
 fn fault(why: &str) -> Box<Diagnostic> {
-    Box::new(Diagnostic::error(
+    Diagnostic::error(
         &code::CANNOT_START,
         format!("a private producer directory could not be prepared or removed: {why}"),
-    ))
+    )
+    .boxed()
 }

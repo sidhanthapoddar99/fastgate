@@ -102,7 +102,7 @@ impl Checkout {
 
     #[cfg(not(target_os = "linux"))]
     fn open(root: &Path) -> io::Result<Self> {
-        let folder = fastgate_store::regular::open_plain_dir(root)?;
+        let folder = fastgate_base::fs::regular::open_plain_dir(root)?;
         Ok(Self {
             folder,
             #[cfg(windows)]

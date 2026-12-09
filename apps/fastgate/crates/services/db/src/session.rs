@@ -132,16 +132,18 @@ impl Session {
             .iter()
             .collect::<std::collections::BTreeSet<_>>();
         if !isolated.is_empty() && options.capacity.is_none() {
-            return Err(Box::new(fastgate_diag::Diagnostic::error(
+            return Err(fastgate_diag::Diagnostic::error(
                 &fastgate_diag::codes::db::BAD_STATE,
                 "CREATEDB cases need a reserved test width",
-            )));
+            )
+            .boxed());
         }
         if isolated.len() != options.createdb_cases.len() {
-            return Err(Box::new(fastgate_diag::Diagnostic::error(
+            return Err(fastgate_diag::Diagnostic::error(
                 &fastgate_diag::codes::db::BAD_STATE,
                 "each CREATEDB case must be declared once",
-            )));
+            )
+            .boxed());
         }
         let borrowers = Borrowers::new(&queue.store, maintenance);
         let server =
@@ -344,10 +346,7 @@ fn prepare_templates(
 }
 
 fn bad_worker_slots(why: &str) -> Box<fastgate_diag::Diagnostic> {
-    Box::new(fastgate_diag::Diagnostic::error(
-        &fastgate_diag::codes::db::BAD_STATE,
-        why,
-    ))
+    fastgate_diag::Diagnostic::error(&fastgate_diag::codes::db::BAD_STATE, why).boxed()
 }
 
 /// What ending a run did.
@@ -498,9 +497,11 @@ fn undo_record(
             .management(shard)
             .and_then(|mut m| records::forget_run(&mut m, run))
         {
-            error = Box::new((*error).note(format!(
-                "could not release shard {shard}'s reservation: {e}"
-            )));
+            error = (*error)
+                .note(format!(
+                    "could not release shard {shard}'s reservation: {e}"
+                ))
+                .boxed();
         }
     }
     error

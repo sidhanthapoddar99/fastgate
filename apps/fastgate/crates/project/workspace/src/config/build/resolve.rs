@@ -195,7 +195,7 @@ fn check_lease_env(env: &BTreeMap<String, Sourced<String>>, faults: &mut Vec<Dia
 }
 
 fn budget_of(budget: &Sourced<String>, faults: &mut Vec<Diagnostic>) -> Duration {
-    duration::parse(&budget.value).unwrap_or_else(|_| {
+    fastgate_base::duration::parse(&budget.value).unwrap_or_else(|_| {
         faults.extend(duration::fault(&budget.value, &budget.source, &budget.key));
         Duration::ZERO
     })

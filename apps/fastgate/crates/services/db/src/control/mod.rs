@@ -111,8 +111,5 @@ fn accept(socket: UnixListener, run: &Arc<RunFile>, stop: &Arc<AtomicBool>) -> i
 }
 
 fn failed(e: io::Error) -> Box<Diagnostic> {
-    Box::new(Diagnostic::error(
-        &code::BAD_STATE,
-        format!("database control endpoint: {e}"),
-    ))
+    Diagnostic::error(&code::BAD_STATE, format!("database control endpoint: {e}")).boxed()
 }

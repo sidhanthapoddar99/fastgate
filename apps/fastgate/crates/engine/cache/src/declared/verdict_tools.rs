@@ -2,7 +2,8 @@
 
 use super::{Request, refusal, resolve};
 use crate::Unkeyable;
-use fastgate_exec::{forbidden, probe};
+use fastgate_base::forbidden;
+use fastgate_exec::probe;
 use std::{collections::BTreeSet, path::PathBuf, time::Instant};
 
 pub(super) fn paths(request: &Request<'_>, until: Instant) -> Result<BTreeSet<PathBuf>, Unkeyable> {
@@ -38,7 +39,7 @@ pub(super) fn paths(request: &Request<'_>, until: Instant) -> Result<BTreeSet<Pa
 fn interpreter(path: &std::path::Path) -> Result<Option<String>, Unkeyable> {
     use std::io::Read;
     let unreadable = || refusal("the command executable could not be read");
-    let file = fastgate_store::regular::open(path)
+    let file = fastgate_base::fs::regular::open(path)
         .map_err(|_| unreadable())?
         .ok_or_else(unreadable)?;
     let mut prefix = Vec::new();
