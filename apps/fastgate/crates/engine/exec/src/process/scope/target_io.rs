@@ -26,7 +26,10 @@ impl Slice {
     pub fn locate(&self) -> Option<&Path> {
         let deadline = Instant::now() + PROBE_LIMIT;
         self.with_group(deadline, |group| {
-            Ok(group.is_some_and(|pin| !cgroup::unlinked(&pin)))
+            Ok(match group {
+                Some(pin) => !cgroup::unlinked(&pin)?,
+                None => false,
+            })
         })
         .is_ok_and(|found| found)
         .then_some(self.dir.as_path())
@@ -104,7 +107,10 @@ impl Slice {
     fn retire_target(&self, target: &RunSlice, deadline: Instant) -> Result<(), String> {
         let gone = self
             .with_group(deadline, |pin| {
-                Ok(pin.is_some_and(|pin| cgroup::unlinked(&pin)))
+                Ok(match pin {
+                    Some(pin) => cgroup::unlinked(&pin)?,
+                    None => false,
+                })
             })
             .map_err(|e| e.to_string())?;
         if gone {
@@ -149,7 +155,7 @@ impl Slice {
             .ok_or_else(|| io::Error::other("the counter deadline is too large"))?;
         self.with_group(deadline, move |group| {
             let Some(group) = group else { return Ok(None) };
-            if cgroup::unlinked(&group) {
+            if cgroup::unlinked(&group)? {
                 return Ok(None);
             }
             cgroup::retirement_file(&group, key, cutoff)?
@@ -182,7 +188,7 @@ fn child(parent: &OwnedFd, name: &str) -> io::Result<Option<OwnedFd>> {
     match cgroup::child(parent, name) {
         Ok(group) => Ok(Some(group)),
         Err(Errno::NOENT) => Ok(None),
-        Err(Errno::NODEV) if cgroup::unlinked(parent) => Ok(None),
+        Err(Errno::NODEV) if cgroup::unlinked(parent)? => Ok(None),
         Err(e) => Err(e.into()),
     }
 }

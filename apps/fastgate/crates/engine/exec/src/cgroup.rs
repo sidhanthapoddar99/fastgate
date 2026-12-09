@@ -31,7 +31,7 @@ pub fn verify_id(group: &OwnedFd, manager_id: Option<&str>) -> Result<rustix::fs
         .filter(|id| *id != 0)
         .ok_or("systemd did not supply a cgroup ID")?;
     let stat = fstat(group).map_err(|e| e.to_string())?;
-    if stat.st_ino != expected || stat.st_nlink == 0 {
+    if stat.st_ino != expected || unlinked(group).map_err(|e| e.to_string())? {
         return Err("systemd's cgroup changed before pinning".into());
     }
     Ok(stat)
@@ -47,9 +47,10 @@ pub(crate) fn child(parent: &OwnedFd, name: &str) -> rustix::io::Result<OwnedFd>
     )
 }
 
-/// Whether this pinned directory is gone. Call from a bounded filesystem worker.
-pub fn unlinked(group: &OwnedFd) -> bool {
-    unlink::read_unlinked(group).unwrap_or(false)
+/// Whether this pinned directory is gone, by the one proof in [`unlink::proved_unlinked`]. Call
+/// from a bounded filesystem worker. An error proves nothing either way.
+pub fn unlinked(group: &OwnedFd) -> io::Result<bool> {
+    unlink::proved_unlinked(group)
 }
 
 /// Read a retirement counter from a verified directory. `None` proves that exact cgroup was
@@ -79,7 +80,7 @@ pub(crate) fn retirement_read<T>(
     cutoff: MonotonicDeadline,
     read: impl FnOnce() -> io::Result<T>,
 ) -> io::Result<Option<T>> {
-    retirement_read_with(cutoff, read, || unlink::read_unlinked(group))
+    retirement_read_with(cutoff, read, || unlink::proved_unlinked(group))
 }
 
 fn retirement_read_with<T>(
@@ -137,7 +138,7 @@ mod tests {
                     Err::<String, _>(errno.into())
                 },
                 || {
-                    let removed = unlinked(&pin);
+                    let removed = unlinked(&pin)?;
                     if std::mem::take(&mut first) {
                         assert!(group.is_dir() && !counter.exists() && !removed);
                         fs::remove_dir(&group).expect("finish unlink after the linked observation");

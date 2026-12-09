@@ -185,7 +185,8 @@ fn await_empty_linked_slice(dir: &Path) {
             .expect("read refused slice population")
             .expect("refused slice remains linked");
         if events.lines().any(|line| line == "populated 0") {
-            assert!(rustix::fs::fstat(&pin).expect("cgroup stat").st_nlink > 0);
+            let gone = fastgate_exec::cgroup::unlinked(&pin).expect("unlink probe");
+            assert!(!gone, "the refused slice stays linked");
             return;
         }
         assert!(

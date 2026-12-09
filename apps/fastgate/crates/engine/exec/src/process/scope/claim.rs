@@ -198,10 +198,20 @@ impl SliceClaim {
             }
             Observed::Bound(pin, identity) => {
                 let pin = Arc::new(pin);
+                // Keep the last failed probe, so a slice that never proved retired says why.
+                let read_error = std::cell::RefCell::new(None);
                 let removed = || {
                     let pin = Arc::clone(&pin);
-                    cgroup::within(deadline, move || Ok(cgroup::unlinked(&pin)))
-                        .is_ok_and(|gone| gone)
+                    match cgroup::within(deadline, move || cgroup::unlinked(&pin)) {
+                        Ok(gone) => {
+                            read_error.replace(None);
+                            gone
+                        }
+                        Err(error) => {
+                            read_error.replace(Some(error.to_string()));
+                            false
+                        }
+                    }
                 };
                 if removed() {
                     return Ok(());
@@ -212,7 +222,10 @@ impl SliceClaim {
                 if wait_until(deadline, Duration::from_millis(20), removed) {
                     Ok(())
                 } else {
-                    let why = format!("runner slice {} has not retired", self.name);
+                    let mut why = format!("runner slice {} has not retired", self.name);
+                    if let Some(error) = read_error.take() {
+                        why = format!("{why}: the last unlink probe failed: {error}");
+                    }
                     Err(Fault::new(Kind::Running, why))
                 }
             }

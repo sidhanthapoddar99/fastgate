@@ -1,7 +1,7 @@
 //! Read-only process membership of a cgroup tree.
 
 use crate::bounded_io;
-use fastgate_exec::cgroup::unlink::{self, read_unlinked};
+use fastgate_exec::cgroup::unlink::{self, proved_unlinked};
 use rustix::fd::{AsFd, BorrowedFd, OwnedFd};
 use rustix::fs::{self, AtFlags, CWD, Dir, FileType, Mode, OFlags};
 use rustix::io::Errno;
@@ -24,7 +24,7 @@ pub fn members(dir: &Path) -> Result<BTreeSet<u32>, String> {
         members_now(
             &owned,
             &|_, group| bounded_io::text_at(group, Path::new("cgroup.procs")),
-            &read_unlinked,
+            &proved_unlinked,
         )
         .map_err(io::Error::other)
     })
@@ -147,7 +147,7 @@ mod tests {
         let missing = members_now(
             &fake,
             &|_, group| bounded_io::text_at(group, Path::new("cgroup.procs")),
-            &read_unlinked,
+            &proved_unlinked,
         );
         assert!(missing.is_err(), "a linked child with no cgroup.procs");
         std::fs::write(fake.join("child/cgroup.procs"), "2\nx\n").expect("write");
@@ -184,7 +184,7 @@ mod tests {
                 bounded_io::text_at(group, Path::new("cgroup.procs"))
             },
             &|group| {
-                let gone = read_unlinked(group)?;
+                let gone = proved_unlinked(group)?;
                 if first.replace(false) {
                     assert!(child.is_dir() && !child_procs.exists() && !gone);
                     // Finish collection only after the walk sampled the still-linked pin.
@@ -244,7 +244,7 @@ mod tests {
                     }
                     Err(Errno::NODEV.into())
                 },
-                &read_unlinked,
+                &proved_unlinked,
             );
             let why = members.expect_err("the walk has no proof that the name is empty");
             assert!(

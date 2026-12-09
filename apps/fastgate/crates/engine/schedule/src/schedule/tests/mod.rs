@@ -258,6 +258,84 @@ fn slots_count_and_a_writer_is_not_passed_by_readers() {
     );
 }
 
+/// An 8-thread host with `busy` threads of measured load and a reserve of `reserve` threads.
+fn eight(busy: f64, reserve: u64) -> (Machine, Budget) {
+    let mut m = Machine::fixed(8, 32 * GIB, 32 * GIB);
+    m.busy_threads = busy;
+    let mut limits = crate::model::Limits::from_config(&Default::default()).expect("defaults");
+    limits.reserve_cpu = crate::model::Amount::Count(reserve);
+    let b = limits.budget(&m).expect("budget");
+    (m, b)
+}
+
+/// An idle 8-thread host with no reserve, as on the benchmark server.
+fn idle_eight(busy: f64) -> (Machine, Budget) {
+    eight(busy, 0)
+}
+
+#[test]
+fn background_fraction_on_an_idle_host_admits_a_whole_machine_ask() {
+    let (m, b) = idle_eight(0.3155);
+    let whole = ticket("w", "p", Class::Suite, (8, 8), 1, 0);
+    let p = plan(&b, &m, &[], &waiting(vec![whole]), 1_000);
+    assert_eq!(granted(&p), vec![("w".into(), 8)]);
+}
+
+#[test]
+fn outside_load_past_half_a_thread_is_charged() {
+    let (m, b) = idle_eight(0.6);
+    let whole = ticket("w", "p", Class::Suite, (8, 8), 1, 0);
+    let p = plan(&b, &m, &[], &waiting(vec![whole]), 1_000);
+    assert!(granted(&p).is_empty());
+    assert_eq!(reason(&p, "w"), Reason::Threads { need: 8, free: 7 });
+}
+
+#[test]
+fn exactly_half_a_thread_outside_is_charged() {
+    let (m, b) = idle_eight(0.5);
+    let whole = ticket("w", "p", Class::Suite, (8, 8), 1, 0);
+    let p = plan(&b, &m, &[], &waiting(vec![whole]), 1_000);
+    assert_eq!(reason(&p, "w"), Reason::Threads { need: 8, free: 7 });
+}
+
+#[test]
+fn a_leases_own_cpu_is_not_charged_as_outside_load() {
+    // 2.3 busy threads, 2.0 of them the lease's own: 0.3 outside rounds to none.
+    let (m, b) = idle_eight(2.3);
+    let mut held = live(ticket("h", "p", Class::Suite, (2, 2), 1, 0), 2);
+    held.cpu_threads = Some(2.0);
+    let next = ticket("n", "p", Class::Suite, (6, 6), 1, 0);
+    let p = plan(&b, &m, &[held.clone()], &waiting(vec![next]), 1_000);
+    assert_eq!(granted(&p), vec![("n".into(), 6)]);
+    // 2.6 busy leaves 0.6 outside, charged as one thread.
+    let (m, b) = idle_eight(2.6);
+    let next = ticket("n", "p", Class::Suite, (6, 6), 1, 0);
+    let p = plan(&b, &m, &[held], &waiting(vec![next]), 1_000);
+    assert_eq!(reason(&p, "n"), Reason::Threads { need: 6, free: 5 });
+}
+
+#[test]
+fn rounded_outside_load_is_charged_only_past_the_reserve() {
+    // One reserved thread absorbs 1.4 rounded to 1.
+    let (m, b) = eight(1.4, 1);
+    let whole = ticket("w", "p", Class::Suite, (7, 7), 1, 0);
+    let p = plan(&b, &m, &[], &waiting(vec![whole]), 1_000);
+    assert_eq!(granted(&p), vec![("w".into(), 7)]);
+    // 1.6 rounds to 2, one past the reserve.
+    let (m, b) = eight(1.6, 1);
+    let whole = ticket("w", "p", Class::Suite, (7, 7), 1, 0);
+    let p = plan(&b, &m, &[], &waiting(vec![whole]), 1_000);
+    assert_eq!(reason(&p, "w"), Reason::Threads { need: 7, free: 6 });
+}
+
+#[test]
+fn an_ask_wider_than_the_reserve_free_machine_never_fits() {
+    let (m, b) = idle_eight(0.0);
+    assert!(never_fits(&b, &m, &ticket("w", "p", Class::Suite, (8, 8), 1, 0)).is_none());
+    let why = never_fits(&b, &m, &ticket("x", "p", Class::Suite, (9, 9), 1, 0));
+    assert!(why.is_some_and(|w| w.contains("at least 9 threads")));
+}
+
 #[test]
 fn an_ask_past_the_whole_budget_never_fits() {
     let m = machine();

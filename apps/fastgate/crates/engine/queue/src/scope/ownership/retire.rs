@@ -1,7 +1,7 @@
 //! Dispatch and verify retirement through the verified cgroup and its invocation.
 
 use crate::bounded_io;
-use fastgate_exec::cgroup::unlink::{await_unlinked, read_unlinked, retry_before};
+use fastgate_exec::cgroup::unlink::{await_unlinked, proved_unlinked, retry_before};
 use fastgate_exec::process::scope::{
     RetirementError, RetirementStage, StopSubmitted, retire_invocation_unless,
 };
@@ -125,7 +125,7 @@ fn verify_unlink(
 
 fn unlinked(group: &Arc<OwnedFd>) -> Result<bool, RetirementError> {
     let group = Arc::clone(group);
-    bounded_io::with_deadline(move || read_unlinked(&group))
+    bounded_io::with_deadline(move || proved_unlinked(&group))
         .map_err(|error| RetirementError::new(RetirementStage::UnlinkRead, error.to_string()))
 }
 

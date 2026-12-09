@@ -2,6 +2,7 @@
 
 use super::{CgroupMemory, parse};
 use crate::bounded_io;
+use fastgate_exec::cgroup::unlinked;
 use rustix::fd::OwnedFd;
 use rustix::fs::{self, Mode, OFlags, ResolveFlags};
 use std::io;
@@ -30,7 +31,7 @@ pub(super) fn read_at(dir: &OwnedFd) -> io::Result<Option<CgroupMemory>> {
     field(dir, "memory.stat")?
         .ok_or_else(|| io::Error::other("missing memory.stat beside finite memory.max"))?;
     let after = current(dir)?;
-    if maximum(dir)? != Some(max) || fs::fstat(dir)?.st_nlink == 0 {
+    if maximum(dir)? != Some(max) || unlinked(dir)? {
         return Err(io::Error::other(
             "the cgroup or its memory.max changed during sampling",
         ));
@@ -77,7 +78,7 @@ pub(super) fn capacity(
         })
         .fold(0_u64, u64::saturating_add);
     let after = current(parent)?;
-    if maximum(parent)? != Some(limit) || fs::fstat(parent)?.st_nlink == 0 {
+    if maximum(parent)? != Some(limit) || unlinked(parent)? {
         return Err(io::Error::other(
             "the enclosing memory limit changed while sampling",
         ));
@@ -109,7 +110,7 @@ pub(super) fn upper_bound(
     let own = caller
         .map_or(0, |scope| owned_charge(parent, scope))
         .max(supervisor_scope.map_or(0, |scope| owned_charge(parent, scope)));
-    if maximum(parent)? != Some(limit) || fs::fstat(parent)?.st_nlink == 0 {
+    if maximum(parent)? != Some(limit) || unlinked(parent)? {
         return Err(io::Error::other(
             "the enclosing memory limit changed while sampling its own use",
         ));

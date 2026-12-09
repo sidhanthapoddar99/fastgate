@@ -178,7 +178,7 @@ fn command(
 
 pub(super) fn stop_object(object: &str, group: &OwnedFd, deadline: Instant) -> Result<(), String> {
     let group = group.try_clone().map_err(|e| e.to_string())?;
-    let gone = crate::cgroup::within(deadline, move || Ok(crate::cgroup::unlinked(&group)))
+    let gone = crate::cgroup::within(deadline, move || crate::cgroup::unlinked(&group))
         .map_err(|e| format!("could not check the runner cgroup: {e}"))?;
     if gone {
         return Ok(());

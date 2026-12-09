@@ -324,7 +324,7 @@ fn a_removed_owned_cgroup_retires_even_when_its_open_counter_returns_enodev() {
     );
     let mut count = std::fs::File::open(owned.0.dir.join("pids.current")).expect("live metric");
     owned.0.stop().expect("retire the verified group");
-    assert!(cgroup::unlinked(pin));
+    assert!(cgroup::unlinked(pin).expect("unlink probe"));
     let mut number = String::new();
     {
         let result = cgroup::retirement_read(pin, counter_cutoff(), || {
@@ -375,7 +375,7 @@ fn a_failed_invocation_kill_still_collects_the_empty_invocation() {
                 retire_unit::retire_invocation("f123456789abcdef0123456789abcdef", deadline)
                     .is_err()
             );
-            assert!(!cgroup::unlinked(pin));
+            assert!(!cgroup::unlinked(pin).expect("unlink probe"));
             assert_eq!(address, object);
             retire_unit::KillAttempt::Failed("fixture rejected the old activation".into())
         },
@@ -386,7 +386,8 @@ fn a_failed_invocation_kill_still_collects_the_empty_invocation() {
         submitted.kill_error.expect("recorded Kill failure").stage,
         RetirementStage::Kill
     );
-    assert!(wait(Duration::from_secs(5), || cgroup::unlinked(pin)));
+    assert!(wait(Duration::from_secs(5), || cgroup::unlinked(pin)
+        .expect("unlink probe")));
 }
 
 #[test]
@@ -670,4 +671,120 @@ fn a_legacy_scope_record_needs_proof_of_retirement_and_grants_no_signal_authorit
         .0
         .confirm(client::default_deadline())
         .expect("an old record cannot stop a current unit");
+}
+
+/// Every fact of the cgroup v2 unlink proof, with the link-count shortcut skipped, on real systemd
+/// slices: a fixed kernel never reaches the second proof otherwise.
+#[test]
+fn the_second_unlink_proof_holds_on_real_slices() {
+    use crate::cgroup::unlink::{Events, InParent, Observed, observe_past_links, proves_unlinked};
+    use rustix::fs::{Mode, OFlags};
+    let facts = |seen: Observed| (seen.cgroup2, seen.below_root, seen.events, seen.in_parent);
+    let path_pin = |dir: &Path| {
+        rustix::fs::open(
+            dir,
+            OFlags::PATH | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+            Mode::empty(),
+        )
+        .expect("O_PATH pin")
+    };
+    let root = tempfile::tempdir().expect("scratch root");
+    let owned = LiveRunner::create(pending_runner(root.path(), &fixture_name(root.path())));
+    let pins = [
+        owned
+            .0
+            .pin
+            .as_ref()
+            .expect("verified group")
+            .try_clone()
+            .expect("pin"),
+        path_pin(&owned.0.dir),
+        std::fs::File::open(&owned.0.dir)
+            .expect("O_RDONLY pin")
+            .into(),
+    ];
+    for pin in &pins {
+        let live = observe_past_links(pin).expect("live facts");
+        assert_eq!(
+            facts(live),
+            (true, true, Events::Present, InParent::Present)
+        );
+        assert!(!proves_unlinked(live));
+    }
+
+    stop_fixture_by_name(&owned.0);
+    for pin in &pins {
+        let stopped = observe_past_links(pin).expect("stopped facts");
+        assert_eq!(facts(stopped), (true, true, Events::Gone, InParent::Absent));
+        assert!(proves_unlinked(stopped));
+    }
+
+    let reused = LiveRunner::create(RunSlice {
+        claim: SliceClaim::new(&owned.0.name, owned.0.claim.logical()).expect("reuse owner"),
+        ..owned.0.clone()
+    });
+    for pin in &pins {
+        let replaced = observe_past_links(pin).expect("replaced facts");
+        assert_eq!(
+            facts(replaced),
+            (true, true, Events::Gone, InParent::Absent)
+        );
+        assert!(proves_unlinked(replaced));
+    }
+    let new = observe_past_links(reused.0.pin.as_ref().expect("new pin")).expect("new facts");
+    assert_eq!(facts(new), (true, true, Events::Present, InParent::Present));
+    assert!(!proves_unlinked(new));
+    assert!(!cgroup::unlinked(reused.0.pin.as_ref().expect("new pin")).expect("probe"));
+}
+
+#[test]
+fn the_cgroup2_root_is_never_proved_unlinked() {
+    use crate::cgroup::unlink::{Events, observe_past_links, proves_unlinked};
+    let root = std::fs::File::open(CGROUP_ROOT)
+        .expect("cgroup root")
+        .into();
+    let seen = observe_past_links(&root).expect("root facts");
+    // The root has no cgroup.events, so only the root check keeps it from the second proof.
+    assert!(
+        seen.cgroup2 && !seen.below_root && seen.events == Events::Gone,
+        "{seen:?}"
+    );
+    assert!(!proves_unlinked(seen));
+    assert!(!cgroup::unlinked(&root).expect("probe"));
+}
+
+#[test]
+fn a_child_is_proved_unlinked_after_its_parent_slice_goes_too() {
+    use crate::cgroup::unlink::{Events, InParent, observe_past_links, proves_unlinked};
+    use rustix::fs::{Mode, OFlags};
+    let root = tempfile::tempdir().expect("scratch root");
+    let run = LiveRunner::create(pending_runner(root.path(), &fixture_name(root.path())));
+    let target = run.0.target(0);
+    target
+        .prepare(Some(client::default_deadline()))
+        .expect("bind the target slice");
+    assert!(target.dir.is_dir(), "the child slice has a cgroup");
+    let pins: [OwnedFd; 2] = [
+        rustix::fs::open(
+            &target.dir,
+            OFlags::PATH | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+            Mode::empty(),
+        )
+        .expect("O_PATH pin"),
+        std::fs::File::open(&target.dir)
+            .expect("O_RDONLY pin")
+            .into(),
+    ];
+    run.0.stop().expect("retire the run and its child");
+    assert!(
+        !target.dir.exists() && !run.0.dir.exists(),
+        "both slices are gone"
+    );
+    for pin in &pins {
+        let seen = observe_past_links(pin).expect("facts");
+        let facts = (seen.cgroup2, seen.below_root, seen.events, seen.in_parent);
+        assert_eq!(facts, (true, true, Events::Gone, InParent::Absent));
+        assert!(proves_unlinked(seen));
+        assert!(cgroup::unlinked(pin).expect("probe"));
+    }
 }

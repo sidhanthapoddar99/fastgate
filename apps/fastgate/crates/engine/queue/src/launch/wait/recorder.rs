@@ -170,7 +170,7 @@ fn recorder_active(scope: &OwnedFd) -> bool {
         && field(&recorder, "memory.high").is_ok_and(|high| high.trim() == "max")
         && field(&recorder, "memory.oom.group").is_ok_and(|group| group.trim() == "1")
         && field(&verdict, "memory.oom.group").is_ok_and(|group| group.trim() == "1")
-        && fs::fstat(&recorder).is_ok_and(|info| info.st_nlink > 0)
+        && fastgate_exec::cgroup::unlinked(&recorder).is_ok_and(|gone| !gone)
 }
 
 #[cfg(test)]

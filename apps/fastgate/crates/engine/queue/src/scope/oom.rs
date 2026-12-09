@@ -469,7 +469,7 @@ fn scope_identity(
         Some(id) => cgroup::verify_id(&pin, Some(&id))
             .map(drop)
             .map_err(io::Error::other),
-        None if rustix::fs::fstat(pin.as_ref())?.st_nlink == 0 => {
+        None if cgroup::unlinked(pin.as_ref())? => {
             Err(io::Error::other("the pinned scope has gone"))
         }
         None => Ok(()),
