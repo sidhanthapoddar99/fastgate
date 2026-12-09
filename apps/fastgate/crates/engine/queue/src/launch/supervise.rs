@@ -7,10 +7,11 @@ mod pressure;
 use super::ack::AckFile;
 use super::launcher::{Call, Resources, Tree};
 use super::{GRACE, POLL, PayloadTiming};
-use crate::bounded_io::MonotonicDeadline;
 use crate::machine::{group, group::GroupWitness, members, procs};
 use crate::scope::{FailedScope, Slice, SliceMemory};
 use crate::store::Store;
+use fastgate_base::deadline::MonotonicDeadline;
+use fastgate_exec::isolation::stop::{StopEvent, StopPlan, StopReason, StopSent, StopStep};
 pub(super) use live::LiveWatch;
 use pressure::SlicePressure;
 use rustix::process::Signal;
@@ -77,15 +78,15 @@ struct Supervisor<'a> {
 
 impl Supervisor<'_> {
     fn run(mut self) -> i32 {
-        // When the end was asked for, and whether SIGKILL has gone out.
-        let mut ending: Option<(Instant, bool)> = None;
+        // The stop, once the end was asked for.
+        let mut ending: Option<StopPlan> = None;
         let mut exited: Option<(Instant, MonotonicDeadline)> = None;
         let grace = self.grace();
         let pidfd = match procs::pin(self.child.id()) {
             Ok(fd) => Some(fd),
             Err(why) => {
                 self.trouble(&why);
-                self.end_now(&mut ending, Signal::TERM);
+                self.end_now(&mut ending, StopReason::Trouble);
                 None
             }
         };
@@ -122,7 +123,7 @@ impl Supervisor<'_> {
         &mut self,
         pidfd: Option<&rustix::fd::OwnedFd>,
         exited: &mut Option<(Instant, MonotonicDeadline)>,
-        ending: &mut Option<(Instant, bool)>,
+        ending: &mut Option<StopPlan>,
         grace: Duration,
     ) {
         let cutoff = self.call.live_cutoff();
@@ -137,18 +138,18 @@ impl Supervisor<'_> {
             let stamp = self.observe_exit();
             *exited = Some((stamp.instant().unwrap_or_else(Instant::now), stamp));
             if ending.is_none() && cutoff.is_some_and(|cutoff| stamp >= cutoff) {
-                self.end_now(ending, Signal::KILL);
+                self.end_now(ending, StopReason::Cutoff);
             }
         }
     }
 
-    fn end_if_asked(&mut self, ending: &mut Option<(Instant, bool)>) {
+    fn end_if_asked(&mut self, ending: &mut Option<StopPlan>) {
         match self.why_end() {
-            Ok(Some(signal)) => self.end_now(ending, signal),
+            Ok(Some(reason)) => self.end_now(ending, reason),
             Ok(None) => {}
             Err(why) => {
                 self.trouble(&why);
-                self.end_now(ending, Signal::TERM);
+                self.end_now(ending, StopReason::Trouble);
             }
         }
     }
@@ -158,7 +159,7 @@ impl Supervisor<'_> {
     fn descendants_gone(
         &mut self,
         at: Instant,
-        ending: &mut Option<(Instant, bool)>,
+        ending: &mut Option<StopPlan>,
         grace: Duration,
     ) -> bool {
         match self.others() {
@@ -166,14 +167,18 @@ impl Supervisor<'_> {
             Ok(n) if ending.is_none() && at.elapsed() >= grace => {
                 self.note(&format!("left {n}"));
                 let live = self.call.live_cutoff().is_some();
-                let signal = if live { Signal::KILL } else { Signal::TERM };
-                self.end_now(ending, signal);
+                let reason = if live {
+                    StopReason::Cutoff
+                } else {
+                    StopReason::Leftovers
+                };
+                self.end_now(ending, reason);
             }
             Ok(_) => {}
             Err(why) => {
                 self.trouble(&why);
                 if ending.is_none() {
-                    self.end_now(ending, Signal::TERM);
+                    self.end_now(ending, StopReason::Trouble);
                 }
             }
         }
@@ -182,17 +187,25 @@ impl Supervisor<'_> {
 
     /// Once the end was asked for: SIGKILL after the grace, and exit 3 when the run still could
     /// not be verified gone after twice the grace.
-    fn escalate(&mut self, ending: &mut Option<(Instant, bool)>) -> Option<i32> {
-        match *ending {
-            Some((at, false)) if at.elapsed() > GRACE => {
-                self.signal(Signal::KILL);
-                *ending = Some((at, true));
-            }
-            Some((at, true)) if at.elapsed() > GRACE * 2 => {
+    fn escalate(&mut self, ending: &mut Option<StopPlan>) -> Option<i32> {
+        let plan = (*ending)?;
+        let tick = StopEvent::Tick {
+            now: Instant::now(),
+            grace: GRACE,
+        };
+        let Ok(next) = plan.advance(tick) else {
+            return None;
+        };
+        *ending = Some(next);
+        match (plan, next) {
+            (StopPlan::PoliteSent { .. }, StopPlan::HardSent { .. }) => self.signal(Signal::KILL),
+            (_, StopPlan::Unkillable { .. }) => {
                 self.trouble("the run could not be verified gone after SIGKILL");
                 return Some(3);
             }
-            Some((_, true)) if self.call.tree != Tree::Child => self.signal(Signal::KILL),
+            (_, StopPlan::HardSent { .. }) if self.call.tree != Tree::Child => {
+                self.signal(Signal::KILL)
+            }
             _ => {}
         }
         None
@@ -208,13 +221,13 @@ impl Supervisor<'_> {
         MonotonicDeadline::after(Duration::ZERO).expect("monotonic clock")
     }
 
-    fn refresh_group_identity(&mut self, ending: &mut Option<(Instant, bool)>) {
+    fn refresh_group_identity(&mut self, ending: &mut Option<StopPlan>) {
         if self.call.tree == Tree::Group
             && let Err(why) = self.witness.refresh(self.child.id())
         {
             self.trouble(&why);
             if ending.is_none() {
-                self.end_now(ending, Signal::TERM);
+                self.end_now(ending, StopReason::Trouble);
             }
         }
     }
@@ -258,13 +271,23 @@ impl Supervisor<'_> {
         true
     }
 
-    fn end_now(&mut self, ending: &mut Option<(Instant, bool)>, signal: Signal) {
-        self.signal(signal);
-        *ending = Some((Instant::now(), signal == Signal::KILL));
+    /// Sends the first step of a stop for `reason` and starts the stop's clock.
+    fn end_now(&mut self, ending: &mut Option<StopPlan>, reason: StopReason) {
+        let step = reason.first();
+        self.signal(match step {
+            StopStep::Polite => Signal::TERM,
+            StopStep::Hard => Signal::KILL,
+        });
+        let sent = StopEvent::Sent(StopSent::Sent(step));
+        *ending = Some(
+            StopPlan::ask(reason, Instant::now())
+                .advance(sent)
+                .expect("a stop's own first step is a legal move"),
+        );
     }
 
     /// Memory retirement takes priority over a regular, graceful cancellation.
-    fn why_end(&mut self) -> Result<Option<Signal>, String> {
+    fn why_end(&mut self) -> Result<Option<StopReason>, String> {
         if let Some(watch) = &self.call.watch
             && self
                 .store
@@ -272,13 +295,13 @@ impl Supervisor<'_> {
                 .map_err(|d| d.cause)?
                 .is_some()
         {
-            return Ok(Some(Signal::KILL));
+            return Ok(Some(StopReason::OverLimit));
         }
         if let Tree::Slice(dir) = &self.call.tree
             && let Some(why) = self.pressure.sample(dir)?
         {
             self.note(&format!("retired {why}"));
-            return Ok(Some(Signal::KILL));
+            return Ok(Some(StopReason::OverLimit));
         }
         if let Some(temp) = &mut self.resources.temp {
             let over = temp
@@ -286,11 +309,11 @@ impl Supervisor<'_> {
                 .map_err(|e| format!("tmpfs use could not be measured: {e}"))?;
             if let Some(why) = over {
                 self.note(&format!("retired {why}"));
-                return Ok(Some(Signal::KILL));
+                return Ok(Some(StopReason::OverLimit));
             }
         }
         if self.check_write_cap()? {
-            return Ok(Some(Signal::KILL));
+            return Ok(Some(StopReason::OverLimit));
         }
         if self.asked.load(Ordering::Relaxed)
             || self
@@ -298,7 +321,7 @@ impl Supervisor<'_> {
                 .cancelled(&self.call.registration)
                 .map_err(|d| d.cause)?
         {
-            return Ok(Some(Signal::TERM));
+            return Ok(Some(StopReason::Cancel));
         }
         Ok(None)
     }
@@ -335,7 +358,8 @@ impl Supervisor<'_> {
             Tree::Child => match self.child.try_wait() {
                 Ok(Some(_)) => Ok(()),
                 Ok(None) => {
-                    fastgate_exec::client::signal_child(self.child, sig).map_err(|e| e.to_string())
+                    fastgate_exec::isolation::systemd::client::signal_child(self.child, sig)
+                        .map_err(|e| e.to_string())
                 }
                 Err(e) => Err(e.to_string()),
             },

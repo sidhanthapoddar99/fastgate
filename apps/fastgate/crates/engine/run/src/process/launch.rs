@@ -159,17 +159,13 @@ impl Launcher {
     }
 
     fn hold_producer(&self, pid: u32, deadline: Option<Instant>) -> std::io::Result<()> {
-        use crate::machine::ScopeMemory;
         let slice = lock(&self.slice);
         if let (Some(hold), Some(slice)) = (self.hold_unit, slice.as_ref()) {
             let scope = slice
                 .producer_scope(pid, deadline)
                 .map_err(std::io::Error::other)?;
             let parent = scope.parent().expect("verified producer slice");
-            let units = [
-                hold(parent, deadline, ScopeMemory::KillOnOom),
-                hold(&scope, deadline, ScopeMemory::KillOnOom),
-            ];
+            let units = [hold(parent, deadline), hold(&scope, deadline)];
             for unit in units {
                 lock(&self.unit_checks).push(unit.map_err(std::io::Error::other)?);
             }

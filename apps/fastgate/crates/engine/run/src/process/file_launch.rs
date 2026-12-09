@@ -7,7 +7,7 @@ use crate::folder::Folder;
 use crate::machine::Share;
 use fastgate_diag::{Diagnostic, codes::run as code};
 #[cfg(target_os = "linux")]
-use fastgate_exec::capabilities::{Allocation, RetirementProof, for_allocation};
+use fastgate_exec::capabilities::{Kind, Proof, Reach};
 use fastgate_store::logs::TextLog;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -105,16 +105,16 @@ impl Launcher {
         #[cfg(target_os = "linux")]
         fastgate_exec::process::native_case::verify_allocation(self.lease_slice.as_deref())
             .map_err(|why| fastgate_exec::process::guard::unavailable(&why.to_string()))?;
+        // A managed allocation's cases run under its systemd slice; local cases run in process
+        // groups under this process as their reaper.
         #[cfg(target_os = "linux")]
-        let allocation = if self.lease_slice.is_some() {
-            Allocation::Managed
+        let backend = if self.lease_slice.is_some() {
+            Kind::Systemd
         } else {
-            Allocation::Local
+            Kind::Group
         };
         #[cfg(target_os = "linux")]
-        let capabilities = for_allocation(allocation);
-        #[cfg(target_os = "linux")]
-        if !capabilities.kill_tree || capabilities.retirement_proof == RetirementProof::Unknown {
+        if !retires_case_trees(backend.kill(), backend.retirement()) {
             return Err(fastgate_exec::process::guard::unavailable(
                 "the case backend cannot prove process-tree retirement",
             ));
@@ -180,6 +180,19 @@ impl Launcher {
     pub fn configured_environment(&self, key: &str) -> Option<&str> {
         self.env.get(key).map(String::as_str)
     }
+}
+
+/// Whether a case backend's stop reaches each case's whole tree and its retirement can be shown,
+/// so its case pool may start. A backend added with neither must answer here.
+#[cfg(target_os = "linux")]
+fn retires_case_trees(kill: Reach, retirement: Proof) -> bool {
+    let reaches = match kill {
+        Reach::Unit | Reach::Tracked => true,
+    };
+    let proves = match retirement {
+        Proof::Kernel | Proof::Observed => true,
+    };
+    reaches && proves
 }
 
 /// Called only after every file launcher has joined and reaped its own child.

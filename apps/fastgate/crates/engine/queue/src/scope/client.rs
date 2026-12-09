@@ -1,10 +1,10 @@
 //! Use the queue operation's remaining budget for each user-manager call.
 
-use fastgate_exec::client;
+use fastgate_exec::isolation::systemd::client;
 use std::time::Instant;
 
 pub(super) fn deadline() -> Instant {
-    crate::bounded_io::call_deadline().unwrap_or_else(client::default_deadline)
+    fastgate_base::bounded_io::call_deadline().unwrap_or_else(client::default_deadline)
 }
 
 #[cfg(test)]
@@ -14,7 +14,8 @@ mod tests {
 
     #[test]
     fn launch_calls_share_the_supplied_deadline_without_an_extra_cap() {
-        use crate::bounded_io::{MonotonicDeadline, call_cutoff, within_cutoff};
+        use fastgate_base::bounded_io::{call_cutoff, within_cutoff};
+        use fastgate_base::deadline::MonotonicDeadline;
         let end = MonotonicDeadline::after(Duration::from_secs(30)).expect("outer cutoff");
         let earlier = MonotonicDeadline::after(Duration::from_secs(1)).expect("inner cutoff");
         within_cutoff(Some(end), || {

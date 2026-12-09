@@ -43,7 +43,7 @@ pub(super) fn supervise(
     cap: Duration,
     grace: Duration,
 ) -> io::Result<Outcome> {
-    super::super::tree::become_subreaper().map_err(io::Error::other)?;
+    crate::isolation::group::tree::become_subreaper().map_err(io::Error::other)?;
     let (mut cancelled, cancellation) = std::os::unix::net::UnixStream::pair()?;
     let _cancel =
         signal_hook::low_level::pipe::register(signal_hook::consts::SIGTERM, cancellation)?;

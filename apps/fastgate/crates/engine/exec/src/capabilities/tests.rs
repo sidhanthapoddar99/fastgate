@@ -1,0 +1,370 @@
+use super::*;
+use crate::process::guard::Guard;
+
+const POLL: Duration = Duration::from_millis(100);
+
+fn readings(manager: Result<bool, String>, io: Result<bool, String>, sampling: bool) -> Readings {
+    Readings {
+        manager,
+        io,
+        write_sampling: sampling,
+    }
+}
+
+fn systemd() -> Declared {
+    Declared::linux(readings(Ok(true), Ok(true), true))
+}
+
+fn group() -> Declared {
+    Declared::linux(readings(Ok(false), Ok(true), true))
+}
+
+fn unread_group() -> Declared {
+    Declared::linux(readings(
+        Err("the socket could not be checked".into()),
+        Ok(true),
+        true,
+    ))
+}
+
+#[test]
+fn the_systemd_backend_declares_the_pinned_set() {
+    let kernel = Probed::Known(Enforcement::Kernel);
+    assert_eq!(
+        systemd(),
+        Declared {
+            backend: Kind::Systemd,
+            memory_cap: kernel.clone(),
+            memory_soft: kernel.clone(),
+            swap_off: kernel.clone(),
+            cpu_weight: kernel,
+            write_cap: Probed::Known(Enforcement::Policed { every: POLL }),
+            polite_stop: true,
+            kill: Reach::Unit,
+            escape: Escape::BrokerOnly,
+            owner_death: OwnerDeath::RunsOn,
+            retirement: Proof::Kernel,
+            peak: (Measure::Exact, PeakKind::ChargedPages),
+            cpu_time: Measure::Exact,
+            writes: Probed::Known(Measure::Exact),
+            cap_evidence: CapEvidence::KernelEvents,
+            parallel: true,
+        }
+    );
+}
+
+#[test]
+fn the_group_backend_declares_the_pinned_set() {
+    let absent = Probed::Known(Enforcement::Absent);
+    assert_eq!(
+        group(),
+        Declared {
+            backend: Kind::Group,
+            memory_cap: absent.clone(),
+            memory_soft: absent.clone(),
+            swap_off: absent.clone(),
+            cpu_weight: absent,
+            write_cap: Probed::Known(Enforcement::Policed { every: POLL }),
+            polite_stop: true,
+            kill: Reach::Tracked,
+            escape: Escape::SetsidPossible,
+            owner_death: OwnerDeath::RunsOn,
+            retirement: Proof::Observed,
+            peak: (Measure::Absent, PeakKind::ChargedPages),
+            cpu_time: Measure::Absent,
+            writes: Probed::Known(Measure::LowerBound),
+            cap_evidence: CapEvidence::Absent,
+            parallel: false,
+        }
+    );
+}
+
+#[test]
+fn each_linux_reading_lands_in_its_own_field() {
+    let unread = unread_group();
+    assert_eq!(unread.backend, Kind::Group);
+    assert_eq!(
+        unread.memory_cap,
+        Probed::Unread("the socket could not be checked".into())
+    );
+    let no_io = Declared::linux(readings(Ok(true), Ok(false), true));
+    assert_eq!(no_io.writes, Probed::Known(Measure::LowerBound));
+    let io_unread = Declared::linux(readings(Ok(true), Err("unread".into()), true));
+    assert_eq!(io_unread.writes, Probed::Unread("unread".into()));
+    let unsampled = Declared::linux(readings(Ok(false), Ok(false), false));
+    let why = Probed::Unread("process-tree write sampling is unavailable".into());
+    assert_eq!(unsampled.write_cap, why.clone());
+    assert!(matches!(unsampled.writes, Probed::Unread(_)));
+    let systemd_unsampled = Declared::linux(readings(Ok(true), Ok(true), false));
+    assert_eq!(systemd_unsampled.write_cap, why);
+    assert_eq!(systemd_unsampled.writes, Probed::Known(Measure::Exact));
+}
+
+#[test]
+fn the_case_supervisors_off_linux_declare_what_they_hold() {
+    let windows = Declared::windows_supervisor();
+    assert_eq!(
+        (windows.backend, &windows.memory_cap, windows.polite_stop),
+        (Kind::Job, &Probed::Known(Enforcement::Kernel), false)
+    );
+    assert_eq!(
+        (windows.kill, windows.retirement, windows.owner_death),
+        (Reach::Unit, Proof::Kernel, OwnerDeath::KernelKill)
+    );
+    assert_eq!(windows.write_cap, Probed::Known(Enforcement::Absent));
+    let macos = Declared::macos_supervisor();
+    assert_eq!(
+        macos.memory_cap,
+        Probed::Known(Enforcement::Policed {
+            every: Duration::from_millis(25)
+        })
+    );
+    assert_eq!(
+        (macos.kill, macos.retirement, macos.escape),
+        (Reach::Tracked, Proof::Observed, Escape::SetsidPossible)
+    );
+    assert_eq!(macos.write_cap, Probed::Known(Enforcement::Absent));
+    assert!(!windows.parallel && !macos.parallel);
+}
+
+/// Today's Linux decisions: a write cap is never refused before the launcher checks it, the gate
+/// needs a user systemd scope whatever the guard says, and a required guard needs one too.
+#[test]
+fn plan_matches_todays_decisions_for_every_linux_backend_and_guard() {
+    let run = Asked {
+        memory: true,
+        swap_off: true,
+        cpu_weight: true,
+        ..Asked::default()
+    };
+    let unsampled = Declared::linux(readings(Ok(false), Ok(false), false));
+    let backends = [
+        ("systemd", systemd()),
+        ("group", group()),
+        ("unread", unread_group()),
+        ("unsampled", unsampled),
+    ];
+    let asks = [
+        ("write-cap", Asked::write_cap()),
+        ("gate", Asked::memory_soft()),
+        ("run", run),
+    ];
+    let mut rows = Vec::new();
+    for (backend, declared) in &backends {
+        for guard in [Guard::Required, Guard::Off] {
+            for (ask, asked) in &asks {
+                let verdict = match plan(declared, asked, guard) {
+                    Ok(_) => "ok".to_owned(),
+                    Err(refusal) => format!("{refusal:?}"),
+                };
+                rows.push(format!("{backend} {guard:?} {ask}: {verdict}"));
+            }
+        }
+    }
+    assert_eq!(
+        rows,
+        [
+            "systemd Required write-cap: ok",
+            "systemd Required gate: ok",
+            "systemd Required run: ok",
+            "systemd Off write-cap: ok",
+            "systemd Off gate: ok",
+            "systemd Off run: ok",
+            "group Required write-cap: ok",
+            "group Required gate: SoftLine",
+            "group Required run: MemoryGuard",
+            "group Off write-cap: ok",
+            "group Off gate: SoftLine",
+            "group Off run: ok",
+            "unread Required write-cap: ok",
+            "unread Required gate: SoftLine",
+            "unread Required run: MemoryGuard",
+            "unread Off write-cap: ok",
+            "unread Off gate: SoftLine",
+            "unread Off run: ok",
+            "unsampled Required write-cap: ok",
+            "unsampled Required gate: SoftLine",
+            "unsampled Required run: MemoryGuard",
+            "unsampled Off write-cap: ok",
+            "unsampled Off gate: SoftLine",
+            "unsampled Off run: ok",
+        ]
+    );
+}
+
+#[test]
+fn plan_refuses_a_write_cap_only_where_the_host_declares_none() {
+    for declared in [Declared::windows_supervisor(), Declared::macos_supervisor()] {
+        assert_eq!(
+            plan(&declared, &Asked::write_cap(), Guard::Required),
+            Err(Refusal::WriteCap)
+        );
+        assert!(plan(&declared, &Asked::memory_soft(), Guard::Off).is_ok());
+    }
+}
+
+#[test]
+fn plan_grades_each_limit_and_drops_what_the_guard_turned_off() {
+    let all = Asked {
+        memory: true,
+        memory_soft: true,
+        swap_off: true,
+        cpu_weight: true,
+        write_cap: true,
+    };
+    let kernel = Limit::Kernel(());
+    let policed = Limit::Policed {
+        value: (),
+        every: POLL,
+    };
+    assert_eq!(
+        plan(&systemd(), &all, Guard::Required),
+        Ok(Planned {
+            memory: kernel.clone(),
+            memory_soft: kernel.clone(),
+            swap_off: kernel.clone(),
+            cpu_weight: kernel.clone(),
+            write_cap: policed.clone(),
+        })
+    );
+    assert_eq!(
+        plan(&systemd(), &all, Guard::Off),
+        Ok(Planned {
+            memory: Limit::NotAsked,
+            memory_soft: kernel,
+            swap_off: Limit::NotAsked,
+            cpu_weight: Limit::NotAsked,
+            write_cap: policed,
+        })
+    );
+    let macos = plan(
+        &Declared::macos_supervisor(),
+        &Asked::memory_soft(),
+        Guard::Required,
+    );
+    assert_eq!(
+        macos.map(|planned| planned.memory_soft),
+        Ok(Limit::NotApplied {
+            asked: (),
+            why: NotApplied::HostLacks
+        })
+    );
+}
+
+const GIB: u64 = 1 << 30;
+
+fn applied(memory: Limit<u64>, swap: Limit<()>, cpu: Limit<u16>) -> Applied {
+    Applied {
+        memory,
+        memory_soft: Limit::NotAsked,
+        swap_off: swap,
+        cpu_weight: cpu,
+        write_cap: Limit::NotAsked,
+    }
+}
+
+#[test]
+fn describe_says_nothing_for_systemd_with_every_limit_applied() {
+    let all = Applied {
+        memory: Limit::Kernel(4 * GIB),
+        memory_soft: Limit::Kernel(3 * GIB),
+        swap_off: Limit::Kernel(()),
+        cpu_weight: Limit::Kernel(100),
+        write_cap: Limit::Policed {
+            value: GIB,
+            every: POLL,
+        },
+    };
+    assert_eq!(describe(&systemd(), &all), None);
+    let none = applied(Limit::NotAsked, Limit::NotAsked, Limit::NotAsked);
+    assert_eq!(describe(&group(), &none), None);
+}
+
+#[test]
+fn describe_names_each_degraded_limit_in_words() {
+    let lacks = || NotApplied::HostLacks;
+    let job = Declared {
+        peak: (Measure::Exact, PeakKind::Commit),
+        ..Declared::windows_supervisor()
+    };
+    let windows = describe(
+        &job,
+        &applied(
+            Limit::Kernel(4 * GIB),
+            Limit::NotApplied {
+                asked: (),
+                why: lacks(),
+            },
+            Limit::Kernel(5),
+        ),
+    )
+    .expect("swap is not controlled");
+    assert_eq!(
+        windows.line,
+        "limits: memory capped by the kernel at 4.0 GiB of commit; swap not controlled; CPU weight applied; stopped by kill only"
+    );
+    assert_eq!(
+        serde_json::to_string(&windows).ok().as_deref(),
+        Some(
+            r#"{"memory":"kernel","memory_kind":"commit","swap_off":"absent","cpu_weight":"kernel","polite_stop":"absent","escape":"broker-only"}"#
+        )
+    );
+    let darwin = Declared {
+        polite_stop: true,
+        ..Declared::macos_supervisor()
+    };
+    let every = Duration::from_millis(100);
+    let macos = describe(
+        &darwin,
+        &applied(
+            Limit::Policed {
+                value: 4 * GIB,
+                every,
+            },
+            Limit::NotApplied {
+                asked: (),
+                why: lacks(),
+            },
+            Limit::NotApplied {
+                asked: 1,
+                why: lacks(),
+            },
+        ),
+    )
+    .expect("memory is policed");
+    assert_eq!(
+        macos.line,
+        "limits: memory budget 4.0 GiB enforced by measuring and killing every 100 ms; swap and CPU not controlled; processes that leave their group are tracked, not contained"
+    );
+    assert_eq!(
+        serde_json::to_string(&macos).ok().as_deref(),
+        Some(
+            r#"{"memory":"policed","every_ms":100,"budget_bytes":4294967296,"swap_off":"absent","cpu_weight":"absent","escape":"setsid-possible","retirement":"observed"}"#
+        )
+    );
+}
+
+#[test]
+fn describe_reports_a_refusal_and_a_missing_memory_high_line() {
+    let refused = Applied {
+        memory: Limit::Kernel(GIB),
+        memory_soft: Limit::NotApplied {
+            asked: GIB / 2,
+            why: NotApplied::HostLacks,
+        },
+        swap_off: Limit::NotAsked,
+        cpu_weight: Limit::NotApplied {
+            asked: 5,
+            why: NotApplied::Refused {
+                os: "error 50".into(),
+            },
+        },
+        write_cap: Limit::NotAsked,
+    };
+    let described = describe(&Declared::windows_supervisor(), &refused).expect("degraded");
+    assert_eq!(described.cpu_weight, "refused");
+    assert_eq!(
+        described.line,
+        "limits: memory capped by the kernel at 1.0 GiB of commit; the gate's memory high line is not available here; only the cap applies; CPU weight refused by the OS: error 50; stopped by kill only"
+    );
+}

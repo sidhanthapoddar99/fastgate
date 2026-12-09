@@ -1,5 +1,5 @@
 use super::{ByteBudget, drain};
-use crate::deadline::MonotonicDeadline;
+use fastgate_base::deadline::MonotonicDeadline;
 use rustix::fd::OwnedFd;
 use std::io;
 use std::sync::mpsc;

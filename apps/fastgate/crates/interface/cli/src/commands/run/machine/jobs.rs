@@ -104,6 +104,11 @@ pub(super) fn dispatch(
 ) -> Result<Outcome, Failure> {
     let interrupt = Interrupt::catch_coordinator().map_err(output_fault)?;
     let parent = super::worker_slice(lease)?;
+    // Targets run side by side only in a unit whose nested units retire apart.
+    let parallel = parent.as_ref().is_some_and(|dir| {
+        fastgate_exec::isolation::Unit::enclosing_slice(dir.clone(), super::hold_evidence)
+            .parallel()
+    });
     let capture = Session::under(parent.as_deref(), |path| {
         lease.register_scratch(path).map_err(|fault| fault.cause)
     })
@@ -124,7 +129,7 @@ pub(super) fn dispatch(
         forward,
         // Without a cgroup, capture serializes to keep the retirement attribution exact.
         width: lease.threads(),
-        parallel: parent.is_some(),
+        parallel,
     };
     driver.parallel(graph)
 }

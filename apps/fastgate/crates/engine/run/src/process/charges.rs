@@ -68,7 +68,7 @@ impl Charges {
 }
 
 fn read(slice: &Path) -> Option<Reading> {
-    Reading::read(&slice.join("io.stat"))
+    Reading::of_cgroup(slice)
 }
 
 #[cfg(test)]

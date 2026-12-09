@@ -1,6 +1,7 @@
 //! A bounded cache estimate for diagnostics. Admission reads the actual charges.
 
-use super::{field, parse};
+use super::field;
+use fastgate_base::kernel_files;
 use rustix::fd::OwnedFd;
 use rustix::fs::{self, Dir, FileType, Mode, OFlags, ResolveFlags};
 use std::io;
@@ -10,7 +11,7 @@ const MAX_DIRECTORIES: usize = 128;
 
 pub(super) fn credit(root: &OwnedFd) -> io::Result<u64> {
     let stats = field(root, "memory.stat")?.ok_or_else(unknown)?;
-    let value = |name| parse::keyed(&stats, name).ok_or_else(unknown);
+    let value = |name| kernel_files::keyed(&stats, name).ok_or_else(unknown);
     let mapped_and_special = value("shmem")?
         .saturating_add(value("file_mapped")?)
         .saturating_add(value("unevictable")?);
@@ -26,7 +27,7 @@ fn protected_tree(dir: &OwnedFd, remaining: &mut usize) -> io::Result<u64> {
     *remaining = remaining.checked_sub(1).ok_or_else(unknown)?;
     let read = |name| -> io::Result<u64> {
         field(dir, name)?
-            .and_then(|text| parse::limit(&text).flatten())
+            .and_then(|text| kernel_files::limit(&text).flatten())
             .ok_or_else(unknown)
     };
     // Adding every descendant's protection may overstate effective protection. That only reduces

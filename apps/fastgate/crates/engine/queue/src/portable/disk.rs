@@ -11,8 +11,8 @@ use std::{
     path::{Path, PathBuf},
 };
 
-static DISK_IO: fastgate_exec::io_pool::IoPool =
-    fastgate_exec::io_pool::IoPool::new("portable-disk");
+static DISK_IO: fastgate_base::io_pool::IoPool =
+    fastgate_base::io_pool::IoPool::new("portable-disk");
 const PROBE_TIMEOUT: Duration = Duration::from_millis(250);
 
 /// The disk policy that keeps `floor` free on each of `paths`, made absolute against the current

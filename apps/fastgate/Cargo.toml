@@ -73,7 +73,7 @@ jsonc-parser = "0.34.0"
 jsonschema = { version = "0.63.2", default-features = false }
 libproc = "=0.15.0"
 libc = "0.2.191"
-nix = { version = "0.32.0", default-features = false, features = ["fs", "process", "resource", "signal", "user"] }
+nix = { version = "0.32.0", default-features = false, features = ["event", "fs", "process", "resource", "signal", "user"] }
 quick-xml = "0.42.0"
 ratatui = { version = "0.30.2", default-features = false, features = ["crossterm_0_29", "layout-cache"] }
 regex = "1.13.2"

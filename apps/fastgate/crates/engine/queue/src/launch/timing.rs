@@ -1,4 +1,4 @@
-use fastgate_exec::deadline::MonotonicDeadline;
+use fastgate_base::deadline::MonotonicDeadline;
 use serde::{Deserialize, Serialize};
 use std::time::Duration;
 

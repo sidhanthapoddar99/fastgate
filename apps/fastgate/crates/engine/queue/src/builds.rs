@@ -12,8 +12,9 @@ pub use budget::Budget;
 pub(crate) use reclaim::idle_for_admission;
 
 use crate::Lease;
-use crate::bounded_io::{self, MonotonicDeadline};
 use crate::store::{Admission, Liveness, Store};
+use fastgate_base::bounded_io;
+use fastgate_base::deadline::MonotonicDeadline;
 use fastgate_base::time::now_ms;
 use fastgate_schedule::model::Registration;
 use fastgate_store::ProjectId;
@@ -165,7 +166,7 @@ impl Lease {
         &self,
         watch: &crate::launch::Watch,
     ) -> fastgate_diag::Result<Admission> {
-        use crate::bounded_io;
+        use fastgate_base::bounded_io;
         let deadline = Some(Instant::now() + bounded_io::READ_TIMEOUT);
         bounded_io::within(deadline, || {
             let registration = self.record().ticket.registration();
@@ -501,7 +502,8 @@ fn writer_retired(store: &Store, entry: &Entry) -> bool {
     let Some(slice) = &entry.slice else {
         return false;
     };
-    slice.starts_with(fastgate_exec::cgroup::ROOT) && crate::store::populated(slice) == Ok(false)
+    slice.starts_with(fastgate_exec::isolation::systemd::cgroup::ROOT)
+        && crate::store::populated(slice) == Ok(false)
 }
 
 #[cfg(test)]

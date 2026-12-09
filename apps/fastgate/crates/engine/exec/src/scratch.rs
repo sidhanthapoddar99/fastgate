@@ -142,7 +142,7 @@ impl Scratch {
 
     pub fn record_slice(
         &self,
-        claim: &crate::process::scope::SliceClaim,
+        claim: &crate::isolation::systemd::scope::SliceClaim,
     ) -> fastgate_diag::Result<()> {
         let bytes = serde_json::to_vec(claim).map_err(|e| cannot(e.into()))?;
         record(&self.path, "scope", &bytes).map_err(cannot)

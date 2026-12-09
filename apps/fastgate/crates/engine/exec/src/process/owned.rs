@@ -10,7 +10,7 @@ mod report;
 
 pub use report::{StopReport, on_stop};
 
-use super::scope;
+use crate::isolation::systemd::scope;
 use signal_hook::consts::{SIGHUP, SIGINT, SIGTERM};
 use signal_hook::iterator::Signals;
 use std::collections::BTreeSet;
@@ -266,7 +266,7 @@ fn stage(
     Ok(child)
 }
 
-pub(super) fn launching<T>(work: impl FnOnce() -> T) -> T {
+pub(crate) fn launching<T>(work: impl FnOnce() -> T) -> T {
     let held = super::lock(&LAUNCH);
     if STOPPING.load(Ordering::SeqCst) {
         drop(held);
@@ -286,7 +286,7 @@ fn record_group(pid: i32, scratch: Option<&std::path::Path>) -> io::Result<()> {
 }
 
 fn group_start(pid: i32) -> io::Result<u64> {
-    let (group, start) = super::tree::group_start(pid)
+    let (group, start) = crate::isolation::group::tree::group_start(pid)
         .map_err(io::Error::other)?
         .ok_or_else(|| io::Error::other("the producer's PID could not be observed"))?;
     if group != pid {
@@ -305,7 +305,7 @@ pub fn children() -> BTreeSet<i32> {
 }
 
 /// Signals only direct children. Their PIDs cannot be reused under the reaping lock.
-pub(super) fn kill_children() {
+pub(crate) fn kill_children() {
     with_children(|children| {
         for &pid in children.iter() {
             kill_unreaped(pid);
@@ -313,7 +313,7 @@ pub(super) fn kill_children() {
     });
 }
 
-pub(super) fn kill_child(pid: i32) {
+pub(crate) fn kill_child(pid: i32) {
     with_children(|children| {
         if children.contains(&pid) {
             kill_unreaped(pid);
@@ -323,7 +323,8 @@ pub(super) fn kill_child(pid: i32) {
 
 fn kill_unreaped(pid: i32) {
     if let Some(pid) = rustix::process::Pid::from_raw(pid) {
-        let _ = crate::client::signal_unreaped(pid, rustix::process::Signal::KILL);
+        let _ =
+            crate::isolation::systemd::client::signal_unreaped(pid, rustix::process::Signal::KILL);
     }
 }
 
@@ -339,9 +340,10 @@ pub fn reap(mut child: Child) -> Result<(), String> {
                     true
                 }
                 Ok(None) => {
-                    if let Err(e) =
-                        crate::client::signal_child(&child, rustix::process::Signal::KILL)
-                    {
+                    if let Err(e) = crate::isolation::systemd::client::signal_child(
+                        &child,
+                        rustix::process::Signal::KILL,
+                    ) {
                         result = Err(format!("child {pid} could not be stopped: {e}"));
                     }
                     false
@@ -417,7 +419,7 @@ fn stop_everything() -> Result<(), String> {
         (None, false) => return Ok(()),
     };
     let mut fault = None;
-    let gone = super::retire::kill_adopted(&mut fault);
+    let gone = crate::isolation::group::retire::kill_adopted(&mut fault);
     slice.and(match (gone, fault) {
         (_, Some(why)) => Err(why),
         (true, None) => Ok(()),

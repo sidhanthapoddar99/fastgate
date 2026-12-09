@@ -198,4 +198,28 @@ mod tests {
         );
         assert!(no_swap(Some("SwapTotal: 8 kB\n"), Some("1:name=x:/\n"), &open).is_err());
     }
+
+    /// The exact words of the guard's refusals, which other platforms must not change on Linux.
+    #[test]
+    fn the_guard_refusals_keep_their_pinned_words() {
+        let bad = Guard::parse(Some("bogus")).expect_err("an unknown value");
+        assert_eq!(bad.code.id, code::BAD_GUARD.id);
+        assert_eq!(
+            bad.cause,
+            "FASTGATE_GUARD=\"bogus\": it takes `required` or `off`"
+        );
+        let missing = unavailable("no user manager");
+        assert_eq!(missing.code.id, code::NO_GUARD.id);
+        #[cfg(target_os = "linux")]
+        assert_eq!(
+            missing.cause,
+            "the memory guard cannot start: no user manager; no target ran. Set FASTGATE_GUARD=off \
+             only on a machine with no user systemd, such as CI"
+        );
+        assert_eq!(
+            off_warning("the machine has no swap (SwapTotal 0 kB)").cause,
+            "FASTGATE_GUARD=off: children run with no memory guard, and no peak memory is \
+             measured; no swap: the machine has no swap (SwapTotal 0 kB)"
+        );
+    }
 }

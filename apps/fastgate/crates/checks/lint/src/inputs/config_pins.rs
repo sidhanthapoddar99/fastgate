@@ -2,7 +2,7 @@
 
 use super::snapshot::Snapshot;
 use fastgate_base::fs::inspect::Identity;
-use fastgate_exec::io_pool::IoPool;
+use fastgate_base::io_pool::IoPool;
 #[cfg(target_os = "linux")]
 use rustix::fd::OwnedFd;
 #[cfg(target_os = "linux")]

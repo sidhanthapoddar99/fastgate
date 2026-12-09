@@ -12,6 +12,7 @@ use clap::ArgMatches;
 use fastgate_base::RunId;
 use fastgate_base::fs::flock::FileLock;
 use fastgate_diag::{Diagnostic, codes};
+use fastgate_exec::process::guard::Guard;
 use fastgate_queue::{
     Launch, Lease, Queue,
     launch::{Interrupt, StartWait},
@@ -72,7 +73,11 @@ impl Machine {
         let home = Home::open(&fastgate_store::locate()?)?;
         let project = runview::project_id_with(&inputs.loaded, || Ok(inputs.repo.common_dir()?))?;
         let (queue, warnings) = queue::open_for(&home)?;
-        if !queue.scopes || !fastgate_queue::scope::available() {
+        // The gate's memory high line needs a memory cap whatever the guard says, so the guard
+        // is not read here.
+        let declared = fastgate_exec::isolation::host::declared(queue.scopes);
+        let asked = fastgate_exec::capabilities::Asked::memory_soft();
+        if fastgate_exec::capabilities::plan(&declared, &asked, Guard::Required).is_err() {
             return Err(fault("the ladder needs a user systemd scope"));
         }
         Ok(Self {

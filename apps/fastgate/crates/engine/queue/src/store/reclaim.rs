@@ -10,12 +10,15 @@ use crate::scope::{Slice, SliceOwnership};
 use fastgate_base::RunId;
 use fastgate_base::time::now_ms;
 use fastgate_diag::{Diagnostic, codes::queue as code};
-use fastgate_exec::process::scope::name;
+use fastgate_exec::isolation::systemd::scope::name;
 use fastgate_schedule::model::Registration;
 use rustix::fs::{AtFlags, Mode, OFlags};
 use serde::{Deserialize, Serialize};
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
+
+#[cfg(test)]
+mod roundtrip;
 
 /// How often old files are pruned.
 const PRUNE_EVERY_MS: u64 = 3_600_000;
@@ -663,7 +666,9 @@ struct CleanState {
 
 impl CleanState {
     fn read(stamp: &std::fs::File) -> Option<Self> {
-        let bytes = crate::bounded_io::bytes(stamp, 512, crate::bounded_io::READ_TIMEOUT).ok()?;
+        let bytes =
+            fastgate_base::bounded_io::bytes(stamp, 512, fastgate_base::bounded_io::READ_TIMEOUT)
+                .ok()?;
         let mut lines = std::str::from_utf8(&bytes).ok()?.lines();
         let pruned = lines
             .next()

@@ -8,14 +8,6 @@ pub mod guard;
 pub mod native_case;
 #[cfg_attr(not(target_os = "linux"), path = "portable/owned.rs")]
 pub mod owned;
-#[cfg(target_os = "linux")]
-pub mod reaper;
-#[cfg(target_os = "linux")]
-pub mod retire;
-#[cfg(target_os = "linux")]
-pub mod scope;
-#[cfg(target_os = "linux")]
-pub mod tree;
 #[cfg_attr(not(target_os = "linux"), path = "portable/writes.rs")]
 pub mod writes;
 mod writes_usage;

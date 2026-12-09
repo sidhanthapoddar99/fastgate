@@ -5,7 +5,7 @@
 //! simply gone.
 
 use super::io;
-use crate::bounded_io::MAX_BYTES;
+use fastgate_base::bounded_io::MAX_BYTES;
 use rustix::fs::{Mode, OFlags};
 use std::fs::{File, TryLockError};
 use std::path::Path;
@@ -21,7 +21,7 @@ pub(crate) struct Opened {
 /// Opens `path` for reading, or `None` when it is gone.
 pub(crate) fn open(path: &Path) -> fastgate_diag::Result<Option<Opened>> {
     let name = path.to_path_buf();
-    crate::bounded_io::with_deadline(move || Ok(open_now(&name)))
+    fastgate_base::bounded_io::with_deadline(move || Ok(open_now(&name)))
         .map_err(|e| io(path, "opened", &e))?
 }
 
@@ -69,8 +69,8 @@ pub(super) fn read_bounded(
         .file
         .try_clone()
         .map_err(|e| io(path, "opened", &e))?;
-    crate::bounded_io::with_deadline(move || {
-        crate::bounded_io::bytes(&file, limit, crate::bounded_io::READ_TIMEOUT)
+    fastgate_base::bounded_io::with_deadline(move || {
+        fastgate_base::bounded_io::bytes(&file, limit, fastgate_base::bounded_io::READ_TIMEOUT)
     })
     .map_err(|e| io(path, "read", &e))
 }

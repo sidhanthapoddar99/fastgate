@@ -1,7 +1,8 @@
 use super::{Launch, Stage, StartWait, planned, read_ack};
-use crate::bounded_io::{MonotonicDeadline, stalls};
 use crate::machine::procs;
+use crate::stalls;
 use crate::store::Liveness;
+use fastgate_base::deadline::MonotonicDeadline;
 use std::ffi::OsString;
 use std::path::Path;
 use std::time::{Duration, Instant};

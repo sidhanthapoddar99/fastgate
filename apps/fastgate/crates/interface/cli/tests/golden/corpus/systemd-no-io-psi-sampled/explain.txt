@@ -1,0 +1,1664 @@
+$ fastgate explain FG1002
+exit: Some(0)
+--- stdout
+FG1002: no command has this name
+exit 2 (usage)
+
+The word after `fastgate`, or after a command that has subcommands, is not a command. When a command with a close name exists, the message names it. `fastgate --help` lists every command in groups.
+
+Example: `fastgate explian FG1001` suggests `fastgate explain`.
+
+Next: fastgate --help
+--- stderr
+
+$ fastgate explain FG1002 --json
+exit: Some(0)
+--- stdout
+{
+  "schema_version": 1,
+  "command": "explain",
+  "ok": true,
+  "exit_code": 0,
+  "code": {
+    "code": "FG1002",
+    "exit_class": "usage",
+    "exit_code": 2,
+    "title": "no command has this name",
+    "explain": "The word after `fastgate`, or after a command that has subcommands, is not a command. When a command with a close name exists, the message names it. `fastgate --help` lists every command in groups.\n\nExample: `fastgate explian FG1001` suggests `fastgate explain`.",
+    "next": "fastgate --help"
+  },
+  "diagnostics": [],
+  "next": []
+}
+--- stderr
+
+$ fastgate explain FG8003
+exit: Some(0)
+--- stdout
+FG8003: a live lease or ticket cannot be read
+exit 3 (could-not-run)
+
+A run that is still alive holds a lease or a ticket file this fastgate cannot read, so it cannot know how much of the machine that run holds, and it admits nothing rather than guess. A queue file only ever gains fields, so this means the file is damaged, or a fastgate that broke the format wrote it. The message names the file. Waiting runs wait on it rather than guess, and `fastgate queue` lists it. When its run ends, the file is set aside on its own; `fastgate queue cancel` with the run's ID ends its command now.
+
+Next: fastgate queue
+--- stderr
+
+$ fastgate explain FG8003 --json
+exit: Some(0)
+--- stdout
+{
+  "schema_version": 1,
+  "command": "explain",
+  "ok": true,
+  "exit_code": 0,
+  "code": {
+    "code": "FG8003",
+    "exit_class": "could-not-run",
+    "exit_code": 3,
+    "title": "a live lease or ticket cannot be read",
+    "explain": "A run that is still alive holds a lease or a ticket file this fastgate cannot read, so it cannot know how much of the machine that run holds, and it admits nothing rather than guess. A queue file only ever gains fields, so this means the file is damaged, or a fastgate that broke the format wrote it. The message names the file. Waiting runs wait on it rather than guess, and `fastgate queue` lists it. When its run ends, the file is set aside on its own; `fastgate queue cancel` with the run's ID ends its command now.",
+    "next": "fastgate queue"
+  },
+  "diagnostics": [],
+  "next": []
+}
+--- stderr
+
+$ fastgate explain
+exit: Some(0)
+--- stdout
+Every error code, its exit code and its title:
+  FG1001  2  the command line is wrong
+  FG1002  2  no command has this name
+  FG1003  2  the command has no flag with this name
+  FG1004  2  no help topic or command has this name
+  FG1005  2  no error code has this id
+  FG1006  2  a command is missing
+  FG1007  2  this command has no JSON output to describe
+  FG1010  3  fastgate could not write its output
+  FG1011  3  the current folder could not be read
+  FG1012  3  a value cannot be written as JSON
+  FG1013  3  doctor could not complete a requested repair
+  FG1015  3  the live view needs a terminal
+  FG1016  3  the terminal could not be used
+  FG1017  1  the diff weakens a check
+  FG1018  1  repeated fixes without a line-count reduction
+  FG1900  70  fastgate crashed
+  FG1999  3  fastgate hit an internal error
+  FG2001  2  no fastgate.toml was found
+  FG2002  2  a config file could not be read
+  FG2003  2  a config file is not valid TOML
+  FG2004  2  fastgate.extra.json is not valid JSON
+  FG2010  2  a config key is unknown
+  FG2011  2  a config value has the wrong type
+  FG2012  2  a required config key is missing
+  FG2013  2  a config value is not allowed
+  FG2014  2  a duration is not valid
+  FG2015  2  a rule needs exactly one of `owner` and `ignore`
+  FG2016  2  a group needs exactly one of `reaches` and `selects`
+  FG2017  2  an include is not valid
+  FG2018  2  this key belongs only in fastgate.toml
+  FG2019  2  a key is set in two project files
+  FG2020  2  a target or group name is not valid
+  FG2021  2  an include glob matches no file
+  FG2023  2  a FASTGATE_ variable fastgate does not read
+  FG2025  2  an include glob did not enter a linked folder
+  FG2026  2  Git tracks the checkout-local config
+  FG2027  2  the machine settings directory is invalid
+  FG2028  2  a project file chooses the machine settings folder
+  FG2029  2  the moved machine settings contain a reserve
+  FG2030  2  no config key has this name
+  FG2031  2  one config file was used in more than one layer
+  FG2032  2  the built-in directory list has no effect when git-ignore is on
+  FG3001  2  the project is not inside a git work tree
+  FG3002  2  the ref names no commit
+  FG3003  2  the ref has no merge base with HEAD
+  FG3004  3  git could not run or failed
+  FG3005  3  git reported a path that is not UTF-8
+  FG3006  3  a git variable points at another checkout
+  FG3007  3  the git index can hide changes to a tracked path
+  FG3008  3  the git index has unresolved conflicts
+  FG3009  2  the `--git` name means more than one thing
+  FG3010  2  the `--git` name names no worktree, branch or commit here
+  FG3011  2  the `--git` path is not a worktree of this repository
+  FG3012  3  the shallow clone stops before the merge base
+  FG3013  2  the `--git` branch or commit has no checked-out files
+  FG4001  2  a glob is not valid
+  FG4002  2  a name refers to no target or group
+  FG4003  2  a name is both a target and a group, or is reserved
+  FG4004  2  a `covered-by` entry is not a target that can cover this one
+  FG4005  2  two targets' `owns` match one path
+  FG4006  2  a `selects` list names a group with work in it
+  FG4010  2  a rule matches no tracked file
+  FG4011  2  a rule matches tracked files but never wins
+  FG4012  2  a tracked file matches no rule
+  FG4013  2  an owner reaches no target a change can select
+  FG4014  2  a `reads` glob matches no tracked file
+  FG4020  3  the plan must run every default target, and there is none
+  FG4021  3  an owner exception kept a check unit out of the plan
+  FG5001  2  FASTGATE_HOME is set but empty
+  FG5002  2  no home folder could be found
+  FG5003  3  the home needs a newer fastgate
+  FG5004  3  the home's VERSION file is not valid
+  FG5005  3  the home could not be read or written
+  FG5006  2  a project ID is not valid
+  FG5007  3  the home's VERSION is not a regular file
+  FG5008  3  a home entry is not what the layout says
+  FG5009  2  FASTGATE_HOME is not an absolute path
+  FG5010  3  the store could not be opened
+  FG5011  3  the store was written by a newer fastgate
+  FG5012  3  a write to the store failed
+  FG5013  3  the home holds state but no VERSION
+  FG5014  3  other users can read or write the home
+  FG5015  3  two projects claim one folder in the home
+  FG5016  3  the store is not set up yet
+  FG5017  3  a write may not survive a power cut
+  FG5018  2  the live view's settings file cannot be used
+  FG5019  3  timing history was omitted
+  FG6001  2  a target needs a step that is not declared
+  FG6002  2  a key is set that this target's runner does not read
+  FG6003  2  a heavy-tier target sets no budget
+  FG6010  1  a test case failed
+  FG6011  1  a test case ran over its time budget
+  FG6012  1  a target's command failed
+  FG6013  1  a target found no test cases
+  FG6015  3  the selection uses the serial run
+  FG6016  1  a test case passed only after a retry
+  FG6020  3  a selected case has no result
+  FG6021  3  the runner wrote no report, or an unreadable one
+  FG6022  3  the runner failed but its report says every case passed
+  FG6023  3  a case ran over its budget on an over-full machine
+  FG6024  3  a runner's program could not be started
+  FG6025  3  a step failed, so the targets that need it did not run
+  FG6026  3  no path changed, so nothing was checked
+  FG6027  3  the run stopped before every case ended
+  FG6028  3  the run took no share of the machine
+  FG6029  2  a named target is not in the config
+  FG6030  2  a name filter matches no test case
+  FG6031  3  the memory guard is required but cannot start here
+  FG6032  2  FASTGATE_GUARD has a value fastgate does not know
+  FG6033  3  the report names a case twice, or a case that was not selected
+  FG7001  3  Docker is not available
+  FG7002  3  a Docker command failed
+  FG7003  3  the test server did not accept connections in time
+  FG7004  3  the test server refused a broker statement
+  FG7005  2  no database run is active here
+  FG7006  3  the database run file cannot be read
+  FG7007  3  the template could not be built
+  FG7008  3  a database copy could not be made
+  FG7009  3  a database hook failed
+  FG7010  2  no such database in the project config
+  FG7011  3  the broker's state in the home cannot be read
+  FG7012  3  no free loopback port for the test server
+  FG7013  3  a database copy could not be dropped
+  FG7015  3  the test command could not be started
+  FG7016  3  a test case did not run on its own copy
+  FG7017  3  the test server has no free connection
+  FG7018  3  a container the broker did not make holds its name
+  FG7019  3  a test's variable names a database other than its copy
+  FG7020  3  the test server does not fit in Docker's memory budget
+  FG7021  3  the shared test database broker is unsupported on this platform
+  FG8001  3  the machine's free memory or CPU could not be read
+  FG8002  3  the queue's files could not be read or written
+  FG8003  3  a live lease or ticket cannot be read
+  FG8004  3  the run would wait, and --no-wait was given
+  FG8005  3  the run was cancelled
+  FG8006  2  the run asks for more than fastgate may ever use
+  FG8007  2  no run in the queue has this ID
+  FG8008  2  a run ID is not valid
+  FG8009  2  a running run cannot be held
+  FG8010  1  the command under the lease failed
+  FG8011  3  the command under the lease could not run to its end
+  FG8012  3  the run's memory was not measured
+  FG8013  2  a share of the machine is not written as one
+  FG8014  2  the reserve leaves fastgate nothing to run with
+  FG8015  3  a cancelled run's processes could not be stopped
+  FG8016  2  a run with this ID is already in the queue
+  FG8017  2  a connection pool's name or count is malformed
+  FG8018  2  a run's ask is malformed
+  FG8019  2  a run inside another run asks for more than that run holds
+  FG8020  1  the command left processes running, and they were stopped
+  FG8021  1  the default memory cap exceeds what the run can be granted
+  FG8022  3  the queue requires a proven local filesystem
+  FG8023  3  the user's queue folder could not be located
+  FG8024  3  the run was stopped for memory
+  FG8025  3  systemd did not take the run's CPU weight
+  FG8026  2  the configured share was clamped
+  FG8027  1  a failed job hit its own memory cap
+  FG8029  2  a nested run belongs to a different project
+  FG8031  3  the queue admission deadline expired
+  FG9001  1  a lint, format or typecheck tool found problems
+  FG9002  3  a tool's program could not be started
+  FG9003  3  a tool's version is not the one the unit pins
+  FG9004  3  a tool's output could not be read
+  FG9005  3  a tool ran past its time limit and was stopped
+  FG9007  3  a unit's paths hold no file its tool checks
+  FG9008  2  a unit's settings are not valid
+  FG9009  2  a check unit is shaped so selection could take it for a test, or a test target follows one
+  FG9013  3  a file the check read changed while it ran
+  FG9014  3  a check rung has no unit to follow the changes
+  FG9015  3  lint reports exceeded their combined limit
+  FG9016  3  changed source was not covered by a native gate check
+next: fastgate explain FG1001
+--- stderr
+
+$ fastgate explain --json
+exit: Some(0)
+--- stdout
+{
+  "schema_version": 1,
+  "command": "explain",
+  "ok": true,
+  "exit_code": 0,
+  "codes": [
+    {
+      "code": "FG1001",
+      "exit_class": "usage",
+      "exit_code": 2,
+      "title": "the command line is wrong",
+      "explain": "A flag is missing its value, a required argument is missing, a value is not one the flag accepts, two flags conflict, or there are more arguments than the command takes. The message names the problem and its notes keep the parser's details, such as the allowed values; the command's own help lists every flag with its default and an example.\n\nExample: `fastgate explain` takes one code, so `fastgate explain FG1001 FG1002` fails with this code.",
+      "next": "fastgate --help"
+    },
+    {
+      "code": "FG1002",
+      "exit_class": "usage",
+      "exit_code": 2,
+      "title": "no command has this name",
+      "explain": "The word after `fastgate`, or after a command that has subcommands, is not a command. When a command with a close name exists, the message names it. `fastgate --help` lists every command in groups.\n\nExample: `fastgate explian FG1001` suggests `fastgate explain`.",
+      "next": "fastgate --help"
+    },
+    {
+      "code": "FG1003",
+      "exit_class": "usage",
+      "exit_code": 2,
+      "title": "the command has no flag with this name",
+      "explain": "The flag is not one this command takes. When a flag with a close name exists, the message names it. `fastgate <command> --help` lists every flag the command takes.\n\nExample: `fastgate help --jsn` suggests `--json`. A word that does not start with `-` and that the command has no place for is FG1001.",
+      "next": "fastgate --help"
+    },
+    {
+      "code": "FG1004",
+      "exit_class": "usage",
+      "exit_code": 2,
+      "title": "no help topic or command has this name",
+      "explain": "`fastgate help <name>` takes a topic, such as `config-files` or `exit-codes`, or a command, such as `explain`. `fastgate help` with no name lists the topics and the commands.\n\nExample: `fastgate help exit-code` suggests `exit-codes`.",
+      "next": "fastgate help"
+    },
+    {
+      "code": "FG1005",
+      "exit_class": "usage",
+      "exit_code": 2,
+      "title": "no error code has this id",
+      "explain": "`fastgate explain <code>` takes a code fastgate prints, such as `FG1001`: `FG` and four digits. `fastgate explain` with no code lists every code with its title.",
+      "next": "fastgate explain"
+    },
+    {
+      "code": "FG1006",
+      "exit_class": "usage",
+      "exit_code": 2,
+      "title": "a command is missing",
+      "explain": "`fastgate` alone, or a command that groups subcommands, does nothing by itself. The message's notes list the commands or subcommands that fit, and the hint names the help that describes them. A gate that runs fastgate with an empty command line fails here, with exit 2, rather than passing.\n\nExample: `fastgate home` needs one of its subcommands, such as `fastgate home status`.",
+      "next": "fastgate --help"
+    },
+    {
+      "code": "FG1007",
+      "exit_class": "usage",
+      "exit_code": 2,
+      "title": "this command has no JSON output to describe",
+      "explain": "`fastgate schema <command>` prints the JSON Schema of a command's `--json` document. A command that only groups subcommands has no document of its own; ask for one of its subcommands. `fastgate schema` with no command lists every command that has a schema.",
+      "next": "fastgate schema"
+    },
+    {
+      "code": "FG1010",
+      "exit_class": "could-not-run",
+      "exit_code": 3,
+      "title": "fastgate could not write its output",
+      "explain": "Writing to stdout failed for a reason other than a closed pipe, such as a full disk. The result was not delivered, so nothing it reported is known. A reader that closes the pipe early, such as `head`, is not an error. Free the space or fix where the output goes, then run the command again; `fastgate --version` shows whether fastgate can write at all.",
+      "next": "fastgate --version"
+    },
+    {
+      "code": "FG1011",
+      "exit_class": "could-not-run",
+      "exit_code": 3,
+      "title": "the current folder could not be read",
+      "explain": "fastgate finds the project from the current folder. The folder no longer exists or cannot be read, so no project can be found. `pwd -P` shows whether the folder still exists; change to the project's folder and run the command again.",
+      "next": "pwd -P"
+    },
+    {
+      "code": "FG1012",
+      "exit_class": "could-not-run",
+      "exit_code": 3,
+      "title": "a value cannot be written as JSON",
+      "explain": "The command's result holds a value JSON cannot carry, such as a file path that is not UTF-8. fastgate does not change the value to fit, because a reader would then act on a path that does not exist. The text form, without --json, shows the value.\n\nExample: a home at a path with bytes that are not UTF-8 makes `fastgate home status --json` fail with this code, while `fastgate home status` prints the path.",
+      "next": "fastgate help json"
+    },
+    {
+      "code": "FG1013",
+      "exit_class": "could-not-run",
+      "exit_code": 3,
+      "title": "doctor could not complete a requested repair",
+      "explain": "The machine repair stopped. Its cause names the system command or step. Read the proposal and inspect the current setting before running the repair again.",
+      "next": "fastgate doctor"
+    },
+    {
+      "code": "FG1015",
+      "exit_class": "could-not-run",
+      "exit_code": 3,
+      "title": "the live view needs a terminal",
+      "explain": "`fastgate tui` draws a full-screen view, which needs stdin and stdout to be a terminal. An agent, a pipe or a script gets this error instead of a screen it cannot leave. `fastgate status --machine --json` gives the same numbers as one document.",
+      "next": "fastgate status --machine"
+    },
+    {
+      "code": "FG1016",
+      "exit_class": "could-not-run",
+      "exit_code": 3,
+      "title": "the terminal could not be used",
+      "explain": "The live view could not set up, draw on or read the terminal. The cause names the step. The terminal is restored before fastgate exits.",
+      "next": "fastgate status --machine"
+    },
+    {
+      "code": "FG1017",
+      "exit_class": "failed",
+      "exit_code": 1,
+      "title": "the diff weakens a check",
+      "explain": "The diff adds a test exclusion or relaxes a numeric bound. Inspect the reported line and restore the check or its bound.",
+      "next": "git diff HEAD"
+    },
+    {
+      "code": "FG1018",
+      "exit_class": "failed",
+      "exit_code": 1,
+      "title": "repeated fixes without a line-count reduction",
+      "explain": "Five or more fix or revert commits touched this folder in 24 hours and their tracked text lines did not decrease.",
+      "next": "git log --since=yesterday --stat"
+    },
+    {
+      "code": "FG1900",
+      "exit_class": "crashed",
+      "exit_code": 70,
+      "title": "fastgate crashed",
+      "explain": "fastgate hit a bug and stopped. The process exits 70, never 1, so a crash is never read as a failing check, and never 101, so it is never read as a cargo failure. Nothing it was asked to check is known to pass or fail. Report the message, the command line and the output of `fastgate --version` to the fastgate maintainers, then run the command again.",
+      "next": "fastgate --version"
+    },
+    {
+      "code": "FG1999",
+      "exit_class": "could-not-run",
+      "exit_code": 3,
+      "title": "fastgate hit an internal error",
+      "explain": "fastgate reached a state its code does not expect. This is a bug in fastgate, not a result of your checks, and nothing it was asked to check is known to pass. Report the message, the command line and the output of `fastgate --version` to the fastgate maintainers, then run the command again.",
+      "next": "fastgate --version"
+    },
+    {
+      "code": "FG2001",
+      "exit_class": "usage",
+      "exit_code": 2,
+      "title": "no fastgate.toml was found",
+      "explain": "fastgate looks for `fastgate.toml` in the current folder and each folder above it, or reads the file `--config <path>` or `FASTGATE_CONFIG` names. The folder that holds it is the project root, the root of every path in it. Create one at the project root, or pass `--config`.",
+      "next": "fastgate help config-files"
+    },
+    {
+      "code": "FG2002",
+      "exit_class": "usage",
+      "exit_code": 2,
+      "title": "a config file could not be read",
+      "explain": "fastgate found a config file but could not use it. The message names the file and why it could not be read, such as a filesystem error, unsupported filename or invalid UTF-8.",
+      "next": "fastgate help config-files"
+    },
+    {
+      "code": "FG2003",
+      "exit_class": "usage",
+      "exit_code": 2,
+      "title": "a config file is not valid TOML",
+      "explain": "The file does not parse as TOML 1.1. The location points at the first place the parser could not read. Nothing in the file is used until it parses.",
+      "next": "fastgate check"
+    },
+    {
+      "code": "FG2004",
+      "exit_class": "usage",
+      "exit_code": 2,
+      "title": "fastgate.extra.json is not valid JSON",
+      "explain": "The extra JSON file must be plain JSON: no comments, no trailing commas and no repeated keys. The location points at the first place the parser could not read.",
+      "next": "fastgate check"
+    },
+    {
+      "code": "FG2010",
+      "exit_class": "usage",
+      "exit_code": 2,
+      "title": "a config key is unknown",
+      "explain": "Every key in a config file must be one fastgate reads, because a misspelt key would otherwise be ignored and its setting silently lost. The message lists the keys allowed at that place. `fastgate config explain <key>` describes each one.",
+      "next": "fastgate help config-files"
+    },
+    {
+      "code": "FG2011",
+      "exit_class": "usage",
+      "exit_code": 2,
+      "title": "a config value has the wrong type",
+      "explain": "The value is a different kind of value from the one the key takes, such as a string where a list of strings belongs. The message names both.",
+      "next": "fastgate help config-files"
+    },
+    {
+      "code": "FG2012",
+      "exit_class": "usage",
+      "exit_code": 2,
+      "title": "a required config key is missing",
+      "explain": "The table needs this key and has no default for it, such as `paths` in a `[[rule]]` or `runner` in a target. The location points at the table.",
+      "next": "fastgate help config-files"
+    },
+    {
+      "code": "FG2013",
+      "exit_class": "usage",
+      "exit_code": 2,
+      "title": "a config value is not allowed",
+      "explain": "The value has the right type but is not one the key accepts, such as an unknown `rung` or an empty list where at least one entry is needed. The message lists the allowed values when there is a fixed set.",
+      "next": "fastgate help config-files"
+    },
+    {
+      "code": "FG2014",
+      "exit_class": "usage",
+      "exit_code": 2,
+      "title": "a duration is not valid",
+      "explain": "A duration is one or more whole numbers, each with a unit: `ms`, `s`, `m` or `h`, such as `<dur>`, `<dur>` or `1m30s`. It must be more than zero.",
+      "next": "fastgate help config-files"
+    },
+    {
+      "code": "FG2015",
+      "exit_class": "usage",
+      "exit_code": 2,
+      "title": "a rule needs exactly one of `owner` and `ignore`",
+      "explain": "A `[[rule]]` says what a matching path does: `owner = \"<name>\"` gives it to a target or a group, `ignore = true` says no check reads it. A rule with both, or with neither, does not say which.",
+      "next": "fastgate help config-files"
+    },
+    {
+      "code": "FG2016",
+      "exit_class": "usage",
+      "exit_code": 2,
+      "title": "a group needs exactly one of `reaches` and `selects`",
+      "explain": "A group either reaches names, which selection follows until nothing new is added, or selects targets directly, which it does not follow further. A group with both, or with neither, does not say which.",
+      "next": "fastgate help config-files"
+    },
+    {
+      "code": "FG2017",
+      "exit_class": "usage",
+      "exit_code": 2,
+      "title": "an include is not valid",
+      "explain": "`project.include` lists paths and globs such as `fastgate.d/*.toml`. Relative globs stay in the project. An explicit absolute or home-prefixed folder can hold external parts, and a link may not leave the include's root. A literal path must name a file. Parts merge in path order.",
+      "next": "fastgate help config-files"
+    },
+    {
+      "code": "FG2018",
+      "exit_class": "usage",
+      "exit_code": 2,
+      "title": "this key belongs only in fastgate.toml",
+      "explain": "`[project]` names the project and its includes, so only the project file itself may set it. Only a project or its local TOML may choose config-dir. Project sections belong in the project files.",
+      "next": "fastgate help config-files"
+    },
+    {
+      "code": "FG2019",
+      "exit_class": "usage",
+      "exit_code": 2,
+      "title": "a key is set in two project files",
+      "explain": "The project file and its includes are one config split into parts, so each key is set in one of them only; which one should win is not written down. `[[rule]]` lists are the exception: they join, the project file's rules first. To override a value on purpose, use `fastgate.extra.json`, the checkout-local `fastgate.local.toml`, a `FASTGATE_*` variable or a flag.",
+      "next": "fastgate help config-files"
+    },
+    {
+      "code": "FG2020",
+      "exit_class": "usage",
+      "exit_code": 2,
+      "title": "a target or group name is not valid",
+      "explain": "A target or group name is ASCII letters, digits, `-` and `_`, and starts with a letter or a digit. Names that start with `@` are reserved for sets fastgate defines, such as `@default`.",
+      "next": "fastgate help config-files"
+    },
+    {
+      "code": "FG2021",
+      "exit_class": "usage",
+      "exit_code": 2,
+      "title": "an include glob matches no file",
+      "explain": "A glob in `project.include` matched no file, so it adds nothing. This is a warning: an empty folder of parts can be on purpose. Remove the glob if it is a leftover.",
+      "next": "fastgate help config-files"
+    },
+    {
+      "code": "FG2023",
+      "exit_class": "usage",
+      "exit_code": 2,
+      "title": "a FASTGATE_ variable fastgate does not read",
+      "explain": "A variable whose name starts with `FASTGATE_` is set, but no command reads it, so it changes nothing. It is most likely a misspelling, such as `FASTGATE_TEIR` for `FASTGATE_TIER`. `fastgate config explain <key>` names the variable of each option. This is a warning.",
+      "next": "fastgate help config-files"
+    },
+    {
+      "code": "FG2025",
+      "exit_class": "usage",
+      "exit_code": 2,
+      "title": "an include glob did not enter a linked folder",
+      "explain": "An include glob walks real folders only. A symbolic link to a folder is never entered, so a link loop cannot trap the walk and no link leads outside the project, and the files under it are not included. Name the real folder in the glob, or replace the link with the folder. This is a warning.",
+      "next": "fastgate help config-files"
+    },
+    {
+      "code": "FG2026",
+      "exit_class": "usage",
+      "exit_code": 2,
+      "title": "Git tracks the checkout-local config",
+      "explain": "The checkout-local file holds settings for one machine. Git should ignore it. Remove it from the index and keep the file in the checkout.",
+      "next": "fastgate help config-files"
+    },
+    {
+      "code": "FG2027",
+      "exit_class": "usage",
+      "exit_code": 2,
+      "title": "the machine settings directory is invalid",
+      "explain": "An explicit config-dir must name a directory containing a readable fastgate.toml. A relative path starts from the project root, and ~/ starts from the user's home.",
+      "next": "fastgate help config-files"
+    },
+    {
+      "code": "FG2028",
+      "exit_class": "usage",
+      "exit_code": 2,
+      "title": "a project file chooses the machine settings folder",
+      "explain": "A project file may choose the machine settings folder. The message gives the file and line and the folder in use so you can check it before running a command.",
+      "next": "fastgate help config-files"
+    },
+    {
+      "code": "FG2029",
+      "exit_class": "usage",
+      "exit_code": 2,
+      "title": "the moved machine settings contain a reserve",
+      "explain": "The reserve that protects the machine comes from the fastgate home's fastgate.toml. A reserve in another settings directory has no effect.",
+      "next": "fastgate help config-files"
+    },
+    {
+      "code": "FG2030",
+      "exit_class": "usage",
+      "exit_code": 2,
+      "title": "no config key has this name",
+      "explain": "`fastgate config explain <key>` takes a dotted key such as `defaults.tier`, `rule.paths` or `target.<name>.reaches`. A name in angle brackets stands for any target or group name.",
+      "next": "fastgate config show"
+    },
+    {
+      "code": "FG2031",
+      "exit_class": "usage",
+      "exit_code": 2,
+      "title": "one config file was used in more than one layer",
+      "explain": "A config file has one role, even when links give it several names. Keep the machine settings, project file, local override, extra JSON and included parts in distinct files.",
+      "next": "fastgate help config-files"
+    },
+    {
+      "code": "FG2032",
+      "exit_class": "usage",
+      "exit_code": 2,
+      "title": "the built-in directory list has no effect when git-ignore is on",
+      "explain": "Git's ignore rules determine which paths a declared input glob skips when +`git-ignore` is on. The `cache.default-excludes` setting only controls the built-in list +for targets with `git-ignore` turned off.",
+      "next": "fastgate config explain cache.default-excludes"
+    },
+    {
+      "code": "FG3001",
+      "exit_class": "usage",
+      "exit_code": 2,
+      "title": "the project is not inside a git work tree",
+      "explain": "Changed paths and tracked files come from git, so the project root must sit inside a git work tree. Run the command from a checkout, or leave out the flag that needs git, such as `--changed`.",
+      "next": "git rev-parse --show-toplevel"
+    },
+    {
+      "code": "FG3002",
+      "exit_class": "usage",
+      "exit_code": 2,
+      "title": "the ref names no commit",
+      "explain": "`--changed <ref>` compares HEAD with a branch, a tag or a commit. git could not resolve the name to a commit here. Check the spelling, or fetch the branch first.",
+      "next": "git branch --all"
+    },
+    {
+      "code": "FG3003",
+      "exit_class": "usage",
+      "exit_code": 2,
+      "title": "the ref has no merge base with HEAD",
+      "explain": "Changed paths are counted from the merge base of the ref and HEAD, the newest commit both histories share. These two share none, such as two unrelated histories or a shallow clone that stops before the fork, so the changes cannot be known. Deepen a shallow clone with `git fetch --deepen`, or compare with a ref that shares history with HEAD.",
+      "next": "git log --oneline --graph --all"
+    },
+    {
+      "code": "FG3004",
+      "exit_class": "could-not-run",
+      "exit_code": 3,
+      "title": "git could not run or failed",
+      "explain": "fastgate runs git as a child process and reads its output. git was not found, or a git command exited with an error, so the changed paths are unknown and nothing is selected from them. The message names the command and git's own error.",
+      "next": "git --version"
+    },
+    {
+      "code": "FG3005",
+      "exit_class": "could-not-run",
+      "exit_code": 3,
+      "title": "git reported a path that is not UTF-8",
+      "explain": "Selection rules are UTF-8 text, so a path with bytes that are not UTF-8 cannot be matched against them, and guessing its owner could skip a check. Rename the file to a UTF-8 name.",
+      "next": "git -c core.quotePath=true status --short"
+    },
+    {
+      "code": "FG3006",
+      "exit_class": "could-not-run",
+      "exit_code": 3,
+      "title": "a git variable points at another checkout",
+      "explain": "A git hook sets `GIT_DIR`, `GIT_WORK_TREE` or `GIT_INDEX_FILE` for the repository that runs it. fastgate honours them when they name the checkout that holds the project, because a commit hook's own index holds what is being committed. This one names another checkout, or a place fastgate cannot tie to this one, so the changes would come from another tree, and a missed target is the one failure a gate must never have. Run fastgate from the checkout the variables name, or unset them.",
+      "next": "printenv GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE"
+    },
+    {
+      "code": "FG3007",
+      "exit_class": "could-not-run",
+      "exit_code": 3,
+      "title": "the git index can hide changes to a tracked path",
+      "explain": "A changed-only run needs every tracked change. Git's assume-unchanged and skip-worktree flags can hide a working-tree edit from the diff. Clear the reported flag before retrying.",
+      "next": "git ls-files -v"
+    },
+    {
+      "code": "FG3008",
+      "exit_class": "could-not-run",
+      "exit_code": 3,
+      "title": "the git index has unresolved conflicts",
+      "explain": "A changed-only run requires a resolved index. The listed paths still have unmerged entries. Stage their resolutions before retrying.",
+      "next": "git ls-files --unmerged"
+    },
+    {
+      "code": "FG3009",
+      "exit_class": "usage",
+      "exit_code": 2,
+      "title": "the `--git` name means more than one thing",
+      "explain": "`--git` takes a worktree, a branch or a commit. A worktree is gated with its files as they are now, and a branch or a commit with its committed tree only, so a guess between them could gate other code than the one meant. The name matches more than one of them: a worktree and a branch, a worktree and a tag or commit, two worktrees whose paths end the same way, a branch and a tag at different commits, or a short commit ID that several objects share. Write `worktree:<name>`, `branch:<name>` or `commit:<id>`, give a worktree by its path, or give more of the ID.",
+      "next": "git worktree list"
+    },
+    {
+      "code": "FG3010",
+      "exit_class": "usage",
+      "exit_code": 2,
+      "title": "the `--git` name names no worktree, branch or commit here",
+      "explain": "`--git` takes one of this repository's worktrees, by its path or by the last parts of its path as `git worktree list` shows it, a local branch, or a commit. The name matches none of them here, a prefix asked for a kind the name is not, or the worktree is still listed but its folder is gone. Check the spelling, list the worktrees, fetch the branch first, or remove a gone worktree with `git worktree prune`.",
+      "next": "git worktree list"
+    },
+    {
+      "code": "FG3011",
+      "exit_class": "usage",
+      "exit_code": 2,
+      "title": "the `--git` path is not a worktree of this repository",
+      "explain": "A `--git` path must be the top folder of one of this repository's worktrees, as `git worktree list` shows them, because gating it must be the same as running fastgate from inside it. A Git work tree of another repository would gate another project, and a folder inside a worktree or outside Git is not a worktree's top. Run fastgate from inside that checkout, or name one of this repository's worktrees.",
+      "next": "git worktree list"
+    },
+    {
+      "code": "FG3012",
+      "exit_class": "could-not-run",
+      "exit_code": 3,
+      "title": "the shallow clone stops before the merge base",
+      "explain": "Changed paths are counted from the merge base of the ref and HEAD, the newest commit both histories share. This clone is shallow: its history was cut at a depth, and the commits it holds for the ref and HEAD meet in none. Their merge base, if they have one, was never fetched, so the changes cannot be known, and a guess could leave a changed target out. Fetch more history and retry: `git fetch --unshallow` fetches all of it, and `git fetch --deepen=<n>` fetches n more commits behind each shallow end.",
+      "next": "git fetch --unshallow"
+    },
+    {
+      "code": "FG3013",
+      "exit_class": "usage",
+      "exit_code": 2,
+      "title": "the `--git` branch or commit has no checked-out files",
+      "explain": "A gate needs files in a worktree. Name an existing worktree with `--git` or run the gate from inside it. The default `--changed` selection compares that worktree with HEAD.",
+      "next": "git worktree list"
+    },
+    {
+      "code": "FG4001",
+      "exit_class": "usage",
+      "exit_code": 2,
+      "title": "a glob is not valid",
+      "explain": "Every glob in `paths`, `except`, `reads` and `selection.ignore-untracked` is compiled with `/` as a literal separator: `*` and `?` stay inside one folder, and `**` must be a whole path component, as in `apps/**` or `**/README.md`. A glob is relative to the project root, so it cannot start with `/` or `./` or hold a `..` component, because such a glob never matches a changed path. A shell `case` star crosses folders; port `docker/compose*.yaml` as `docker/compose*.yaml` and `docker/compose*/**/*.yaml` when both were meant.",
+      "next": "fastgate help selection"
+    },
+    {
+      "code": "FG4002",
+      "exit_class": "usage",
+      "exit_code": 2,
+      "title": "a name refers to no target or group",
+      "explain": "A name in a rule's `owner`, or in `reaches`, `selects` or `covered-by`, must be a declared `[target.<name>]` or `[group.<name>]`, or `@default`, which stands for every default target. A name that refers to nothing would drop the targets it was meant to reach. The message lists the names declared.",
+      "next": "fastgate help selection"
+    },
+    {
+      "code": "FG4003",
+      "exit_class": "usage",
+      "exit_code": 2,
+      "title": "a name is both a target and a group, or is reserved",
+      "explain": "A target and a group share one namespace, because `owner` and `reaches` name either kind. `@default` is reserved for every default target. Rename one of the two.",
+      "next": "fastgate help selection"
+    },
+    {
+      "code": "FG4004",
+      "exit_class": "usage",
+      "exit_code": 2,
+      "title": "a `covered-by` entry is not a target that can cover this one",
+      "explain": "`covered-by` names other targets whose run does this target's work too. Each name must be a target, not a group or `@default`, and not the target itself. The covering relation cannot loop, because then no target in the loop could be judged covered.",
+      "next": "fastgate help selection"
+    },
+    {
+      "code": "FG4005",
+      "exit_class": "usage",
+      "exit_code": 2,
+      "title": "two targets' `owns` match one path",
+      "explain": "A target's `owns` becomes a rule after every explicit `[[rule]]`, in target-name order. When two of those rules match one path, the order between them was never written down, so fastgate cannot know which owner is meant. Narrow one `owns`, or write an explicit `[[rule]]` for the path, which comes first.",
+      "next": "fastgate help selection"
+    },
+    {
+      "code": "FG4006",
+      "exit_class": "usage",
+      "exit_code": 2,
+      "title": "a `selects` list names a group with work in it",
+      "explain": "`selects` picks targets directly and does not follow them, so a group named there adds no target, and every target the group reaches would be dropped without a word. Only an empty group, a marker such as `reaches = []`, may stand in a `selects` list. Name the group's targets instead, or make the selecting group `reaches` the group.",
+      "next": "fastgate help selection"
+    },
+    {
+      "code": "FG4010",
+      "exit_class": "usage",
+      "exit_code": 2,
+      "title": "a rule matches no tracked file",
+      "explain": "No file git tracks under the project root matches the rule. The rule may be stale, after a move or a deletion, or its glob may be wrong, such as `*` where `**` was meant. A rule kept for files not yet written is fine; the warning never changes the exit code.",
+      "next": "fastgate help selection"
+    },
+    {
+      "code": "FG4011",
+      "exit_class": "usage",
+      "exit_code": 2,
+      "title": "a rule matches tracked files but never wins",
+      "explain": "Rules are tried in order and the first match takes a path. Every tracked file this rule matches is taken by an earlier rule, so the rule decides nothing today. Move it above the rule that takes its files, or delete it. The notes name the earlier rule for an example file.",
+      "next": "fastgate help selection"
+    },
+    {
+      "code": "FG4012",
+      "exit_class": "usage",
+      "exit_code": 2,
+      "title": "a tracked file matches no rule",
+      "explain": "A change to a path no rule matches runs every default target, because a guess would be worse than a full run. Give the file an owner, or an `ignore = true` rule when no check reads it.",
+      "next": "fastgate help selection"
+    },
+    {
+      "code": "FG4013",
+      "exit_class": "usage",
+      "exit_code": 2,
+      "title": "an owner reaches no target a change can select",
+      "explain": "A rule gives its paths an owner, and following that owner's `reaches` and `selects` finds no default or affected target. A change to any of those paths therefore runs every default target, because a path meant to select something that selects nothing means the rules are wrong. Point the owner at the targets that check its paths, or make the rule `ignore = true` when none does.",
+      "next": "fastgate help selection"
+    },
+    {
+      "code": "FG4014",
+      "exit_class": "usage",
+      "exit_code": 2,
+      "title": "a `reads` glob matches no tracked file",
+      "explain": "A target's `reads` select it whenever a matching path changes. No file git tracks under the project root matches this glob, so no change can select the target through it: the file may have moved or been deleted, or the glob may be wrong. A glob kept for a file not yet written is fine; the warning never changes the exit code.",
+      "next": "fastgate help selection"
+    },
+    {
+      "code": "FG4020",
+      "exit_class": "could-not-run",
+      "exit_code": 3,
+      "title": "the plan must run every default target, and there is none",
+      "explain": "A full run, a path no rule places, a path outside the project root, and a change the rules reach no target from all run every default target, because a guess would be worse than a full run. The config marks no target `selection = \"default\"`, so that run would check nothing, and a check that could not run never passes. Mark the targets a full run needs as default.",
+      "next": "fastgate help selection"
+    },
+    {
+      "code": "FG4021",
+      "exit_class": "could-not-run",
+      "exit_code": 3,
+      "title": "an owner exception kept a check unit out of the plan",
+      "explain": "A changed path matched an earlier owner rule that would reach a unit of this rung, but the rule's exception excluded the path. That unit is neither selected nor covered. Check the exception and the rung's follows list.",
+      "next": "fastgate help selection"
+    },
+    {
+      "code": "FG5001",
+      "exit_class": "usage",
+      "exit_code": 2,
+      "title": "FASTGATE_HOME is set but empty",
+      "explain": "`FASTGATE_HOME` moves the home, the folder every fastgate process on the machine shares. It is set to nothing, which is most often a variable a script meant to fill, so fastgate does not guess between the default and some other folder. Set it to a folder only you use, such as `FASTGATE_HOME=$HOME/.fastgate-ci`, or unset it to use `~/.fastgate`.",
+      "next": "fastgate help home-folder"
+    },
+    {
+      "code": "FG5002",
+      "exit_class": "usage",
+      "exit_code": 2,
+      "title": "no home folder could be found",
+      "explain": "fastgate keeps its home in `$FASTGATE_HOME`, else in `$HOME/.fastgate`. `FASTGATE_HOME` is unset, and `HOME` is relative or no home folder is known for this user, so there is no place to keep shared state. Set `FASTGATE_HOME` to an absolute path.",
+      "next": "fastgate help home-folder"
+    },
+    {
+      "code": "FG5003",
+      "exit_class": "could-not-run",
+      "exit_code": 3,
+      "title": "the home needs a newer fastgate",
+      "explain": "The home's `VERSION` names two formats: the one it was written in and the oldest that can still use it. A newer fastgate made a change this one cannot follow, so the oldest usable format is newer than this fastgate, and it writes nothing there. Use the newer fastgate. A home written in a newer format that this one can still use opens normally: a newer fastgate changes only by adding.",
+      "next": "fastgate --version"
+    },
+    {
+      "code": "FG5004",
+      "exit_class": "could-not-run",
+      "exit_code": 3,
+      "title": "the home's VERSION file is not valid",
+      "explain": "`VERSION` holds two positive whole numbers separated by one space, the format the home was written in and the oldest format that can still use it, and at most one newline; the second is never larger than the first. This one holds something else, so fastgate cannot tell which format the home is in, and it writes nothing there. To keep working while you look into it, point `FASTGATE_HOME` at a fresh folder. To repair the home, restore a `VERSION` that names the format the home was written in; `fastgate home status` shows the format this fastgate writes.",
+      "next": "fastgate help home-folder"
+    },
+    {
+      "code": "FG5005",
+      "exit_class": "could-not-run",
+      "exit_code": 3,
+      "title": "the home could not be read or written",
+      "explain": "A file or folder in the home could not be created, read or replaced. The message names the path and the operating system's reason, such as a full disk or a missing permission. Whatever needed that file did not run.",
+      "next": "fastgate help home-folder"
+    },
+    {
+      "code": "FG5006",
+      "exit_class": "usage",
+      "exit_code": 2,
+      "title": "a project ID is not valid",
+      "explain": "A project ID names the project's folders in the home, `cache/<id>/` and `runs/<id>/`. It is 1 to 64 ASCII letters, digits, `-`, `_` and `.`, starts with a letter or a digit, and is not `.` or `..`, so it is one folder name on every system.",
+      "next": "fastgate help home-folder"
+    },
+    {
+      "code": "FG5007",
+      "exit_class": "could-not-run",
+      "exit_code": 3,
+      "title": "the home's VERSION is not a regular file",
+      "explain": "`VERSION` must be a plain file in the home. It is a link, a folder, a pipe or a device, so fastgate does not read it: a link could point anywhere, and a pipe could block. It writes nothing to the home. Point `FASTGATE_HOME` at a fresh folder to keep working, and replace the entry with a plain file that names the home's format.",
+      "next": "fastgate help home-folder"
+    },
+    {
+      "code": "FG5008",
+      "exit_class": "could-not-run",
+      "exit_code": 3,
+      "title": "a home entry is not what the layout says",
+      "explain": "Each entry in the home is a file or a folder, as `fastgate help home-folder` lists. This one is the other kind, or a link that points nowhere, so its owner cannot use it, and fastgate does not guess. Point `FASTGATE_HOME` at a fresh folder to keep working, and move the entry aside to repair the home.",
+      "next": "fastgate help home-folder"
+    },
+    {
+      "code": "FG5009",
+      "exit_class": "usage",
+      "exit_code": 2,
+      "title": "FASTGATE_HOME is not an absolute path",
+      "explain": "Every fastgate process on the machine must find the same home. A relative `FASTGATE_HOME` would name a different folder from each start folder and split the cache and the reserve between them, so it is refused. A value starting with `~` is refused too: a shell expands `~` only at the start of an unquoted word, so this one reached fastgate unexpanded. Write the full path, such as `FASTGATE_HOME=$HOME/.fastgate-ci`.",
+      "next": "fastgate help home-folder"
+    },
+    {
+      "code": "FG5010",
+      "exit_class": "could-not-run",
+      "exit_code": 3,
+      "title": "the store could not be opened",
+      "explain": "The store, `store-v<N>.sqlite` in the home, could not be opened or set up, for example because the disk is full, the file is not an SQLite database, it is not a regular file, or another process held its lock past the wait. No rows were read or written; a setup step that failed was rolled back whole, and the next open tries it again.",
+      "next": "fastgate help home-folder"
+    },
+    {
+      "code": "FG5011",
+      "exit_class": "could-not-run",
+      "exit_code": 3,
+      "title": "the store was written by a newer fastgate",
+      "explain": "The store records two schema numbers: the one it was written in and the oldest that can still use it. A newer schema that only added is used as it is. This store's oldest usable schema is newer than this fastgate, so it writes nothing to it and leaves its files as they were. Use the newer fastgate.",
+      "next": "fastgate help home-folder"
+    },
+    {
+      "code": "FG5012",
+      "exit_class": "could-not-run",
+      "exit_code": 3,
+      "title": "a write to the store failed",
+      "explain": "A batch of writes to the store, `store-v<N>.sqlite` in the home, failed and was rolled back whole, so the store holds none of it. The message names SQLite's reason. A lock held past the wait means many processes wrote at once; run the command again. Any other reason is a fault in the store, which `fastgate home status` describes. A run with no start time after 1970 is refused before the batch, because history is ordered by its start; check the machine's clock.",
+      "next": "fastgate home status"
+    },
+    {
+      "code": "FG5013",
+      "exit_class": "could-not-run",
+      "exit_code": 3,
+      "title": "the home holds state but no VERSION",
+      "explain": "A home with no `VERSION` is new only when it is empty or holds just `fastgate.toml`. This one holds other entries, so it was written by something fastgate cannot identify, or its `VERSION` was lost, and fastgate does not guess the format. It writes nothing there. To keep working, point `FASTGATE_HOME` at a fresh folder; to repair the home, restore a `VERSION` that names the format it was written in.",
+      "next": "fastgate help home-folder"
+    },
+    {
+      "code": "FG5014",
+      "exit_class": "could-not-run",
+      "exit_code": 3,
+      "title": "other users can read or write the home",
+      "explain": "The home holds logs, run records and the store, which can name private paths and output. fastgate creates it readable by its owner only (mode 0700). This one gives other users access, so they can read it or, worse, change what fastgate trusts. Run `chmod -R go-rwx` on the home folder.",
+      "next": "fastgate help home-folder"
+    },
+    {
+      "code": "FG5015",
+      "exit_class": "could-not-run",
+      "exit_code": 3,
+      "title": "two projects claim one folder in the home",
+      "explain": "Each project's folder in the home records the project ID that made it, in `.project-id`. This folder records a different ID, so two projects would mix their cached results and run records, and fastgate writes nothing there. Give one of the projects its own `project.id` in its `fastgate.toml`, or move the folder aside if it is left from a project that is gone.",
+      "next": "fastgate help home-folder"
+    },
+    {
+      "code": "FG5016",
+      "exit_class": "could-not-run",
+      "exit_code": 3,
+      "title": "the store is not set up yet",
+      "explain": "The store file exists but holds no schema yet: a fastgate is setting it up now, or one was stopped before its first step committed. Nothing was read. The next fastgate that opens the store to write sets it up.",
+      "next": "fastgate home status"
+    },
+    {
+      "code": "FG5017",
+      "exit_class": "could-not-run",
+      "exit_code": 3,
+      "title": "a write may not survive a power cut",
+      "explain": "fastgate wrote a file or made a folder in the home, and every process sees it, but flushing the folder that holds it failed, or another process made it and may not have flushed it yet. If the machine loses power before the system writes it out, the entry may be missing after a restart. Nothing needs doing now; the next run makes it again if it is missing.",
+      "next": "fastgate help home-folder"
+    },
+    {
+      "code": "FG5018",
+      "exit_class": "usage",
+      "exit_code": 2,
+      "title": "the live view's settings file cannot be used",
+      "explain": "The live view keeps its own settings, such as its colour theme, in `tui.toml` in fastgate's home, apart from `fastgate.toml`, so fastgate versions without the view never read them. This file is not a regular file, is too long, is not UTF-8, does not parse, or holds a theme that is not a string. Nothing was changed, and the view draws its default theme. Fix the file, or move it aside, then save a theme again.",
+      "next": "fastgate tui theme"
+    },
+    {
+      "code": "FG5019",
+      "exit_class": "could-not-run",
+      "exit_code": 3,
+      "title": "timing history was omitted",
+      "explain": "The timing rows for a target did not fit in the worker's report or the coordinator's combined timing budget. The verdict still uses the worker's report. No target or case timing rows were saved for the named target.",
+      "next": "fastgate status"
+    },
+    {
+      "code": "FG6001",
+      "exit_class": "usage",
+      "exit_code": 2,
+      "title": "a target needs a step that is not declared",
+      "explain": "Each name in a target's `needs` must be a `[step.<name>]` in the project config. A step runs once per run, before the first target that needs it, so a name that refers to nothing would let the target run without what it reads. Declare the step, or remove the name.",
+      "next": "fastgate config explain step"
+    },
+    {
+      "code": "FG6002",
+      "exit_class": "usage",
+      "exit_code": 2,
+      "title": "a key is set that this target's runner does not read",
+      "explain": "Some target keys belong to one runner: `command` and `junit` to `runner = \"command\"`; `manifest`, `packages`, `features`, `filter`, `run-ignored` and `target-dir` to `runner = \"rust\"`. A key the runner does not read would do nothing without a word, so it is an error. Remove it, or change the runner.",
+      "next": "fastgate config explain target"
+    },
+    {
+      "code": "FG6003",
+      "exit_class": "usage",
+      "exit_code": 2,
+      "title": "a heavy-tier target sets no budget",
+      "explain": "A fast-tier target takes `defaults.budget` for each test case. A heavy-tier target holds slow cases on purpose, such as sweeps and real limits, so the fast budget would fail them and no other number is written down. Set `budget` on the target, such as `budget = \"<dur>\"`; raising a budget is a recorded decision.",
+      "next": "fastgate config explain defaults.budget"
+    },
+    {
+      "code": "FG6010",
+      "exit_class": "failed",
+      "exit_code": 1,
+      "title": "a test case failed",
+      "explain": "The case ran and its test reported a failure, or its process ended with a failing status. The output names the case, its first lines of output and the command that reruns it alone; the full output is in the target's log.",
+      "next": "fastgate run --max-output 100"
+    },
+    {
+      "code": "FG6011",
+      "exit_class": "failed",
+      "exit_code": 1,
+      "title": "a test case ran over its time budget",
+      "explain": "The case passed, but its own time was over the target's `budget`, on a machine that was not over-full. Every earlier speed-up decayed because nothing failed when a test grew slow, so a slow case fails. Make the case faster, split it, or move it to the heavy tier with its own budget; raising a budget is a recorded decision. The runner itself stops a case at three times its budget.",
+      "next": "fastgate times --slowest 10"
+    },
+    {
+      "code": "FG6012",
+      "exit_class": "failed",
+      "exit_code": 1,
+      "title": "a target's command failed",
+      "explain": "The target's command exited with a failing status, or its build failed. The target's log holds the whole output.",
+      "next": "fastgate config show"
+    },
+    {
+      "code": "FG6013",
+      "exit_class": "failed",
+      "exit_code": 1,
+      "title": "a target found no test cases",
+      "explain": "The runner listed no case for the target. A suite that finds nothing proves nothing, and the usual cause is a filter or a package name that no longer matches, so it fails. Fix the target's `filter`, `packages` or `manifest`.",
+      "next": "fastgate config show"
+    },
+    {
+      "code": "FG6015",
+      "exit_class": "could-not-run",
+      "exit_code": 3,
+      "title": "the selection uses the serial run",
+      "explain": "Targets and parts share one run when preparation or shared resources require it.",
+      "next": "fastgate config show"
+    },
+    {
+      "code": "FG6016",
+      "exit_class": "failed",
+      "exit_code": 1,
+      "title": "a test case passed only after a retry",
+      "explain": "The runner reported a failed attempt before the pass. The case fails the run and cannot supply a cached pass.",
+      "next": "fastgate run"
+    },
+    {
+      "code": "FG6020",
+      "exit_class": "could-not-run",
+      "exit_code": 3,
+      "title": "a selected case has no result",
+      "explain": "The run selected the case from the runner's own list, but the runner's report holds no result for it. A run that covered fewer cases than it selected cannot pass, because a green run that covers the wrong cases looks like any other green run.",
+      "next": "fastgate run --max-output 100"
+    },
+    {
+      "code": "FG6021",
+      "exit_class": "could-not-run",
+      "exit_code": 3,
+      "title": "the runner wrote no report, or an unreadable one",
+      "explain": "fastgate reads each runner's report from a path it gives the runner for this run alone. The report is missing, or it does not parse, so no case can be judged. The target's log holds the runner's own output.",
+      "next": "fastgate check"
+    },
+    {
+      "code": "FG6022",
+      "exit_class": "could-not-run",
+      "exit_code": 3,
+      "title": "the runner failed but its report says every case passed",
+      "explain": "The runner exited with a failing status while every case in its report passed. Something failed outside the cases, such as a crash after the report or a leaked process, so the run cannot be judged a pass.",
+      "next": "fastgate run --max-output 100"
+    },
+    {
+      "code": "FG6023",
+      "exit_class": "could-not-run",
+      "exit_code": 3,
+      "title": "a case ran over its budget on an over-full machine",
+      "explain": "The case's own time was over its budget, but the machine was over-full while it ran, so the load, not the test, may be slow. The case is neither passed nor failed. Run it again when the machine is quieter.",
+      "next": "fastgate times --slowest 10"
+    },
+    {
+      "code": "FG6024",
+      "exit_class": "could-not-run",
+      "exit_code": 3,
+      "title": "a runner's program could not be started",
+      "explain": "fastgate could not start the target's program, its `wrap` prefix, or the runner's tool, named by the target's command or toolchain. Read the log and install the project's tools.",
+      "next": "mise install"
+    },
+    {
+      "code": "FG6025",
+      "exit_class": "could-not-run",
+      "exit_code": 3,
+      "title": "a step failed, so the targets that need it did not run",
+      "explain": "A `[step.<name>]` ended with a failing status. The targets that need it read what it makes, so they were not run, and nothing is known about them. The step's log holds its output.",
+      "next": "fastgate config show"
+    },
+    {
+      "code": "FG6026",
+      "exit_class": "could-not-run",
+      "exit_code": 3,
+      "title": "no path changed, so nothing was checked",
+      "explain": "`run --changed <ref>` found no change since the merge base, so no target was selected. A run that checked nothing cannot pass. Run the full set with `fastgate run`, or name targets.",
+      "next": "fastgate run"
+    },
+    {
+      "code": "FG6027",
+      "exit_class": "could-not-run",
+      "exit_code": 3,
+      "title": "the run stopped before every case ended",
+      "explain": "The run was stopped, or a target's process tree was killed at its time cap, before every selected case reported. The cases that ended keep their results; the rest are not run.",
+      "next": "fastgate home status"
+    },
+    {
+      "code": "FG6028",
+      "exit_class": "could-not-run",
+      "exit_code": 3,
+      "title": "the run took no share of the machine",
+      "explain": "No machine queue is wired in yet, so the run reserved nothing and sized its width from the machine's own thread count. Other runs on the machine may slow it. This is a warning; it never changes the exit code.",
+      "next": "fastgate home status"
+    },
+    {
+      "code": "FG6029",
+      "exit_class": "usage",
+      "exit_code": 2,
+      "title": "a named target is not in the config",
+      "explain": "`fastgate run <target>` takes target names from the project config. The message lists the closest names.",
+      "next": "fastgate plan"
+    },
+    {
+      "code": "FG6030",
+      "exit_class": "usage",
+      "exit_code": 2,
+      "title": "a name filter matches no test case",
+      "explain": "`--filter <text>` keeps the cases whose name holds the text. It matched none of the target's cases, at the grain its runner lists them, so the run would check nothing. The message lists the closest case names.",
+      "next": "fastgate times --slowest 50"
+    },
+    {
+      "code": "FG6031",
+      "exit_class": "could-not-run",
+      "exit_code": 3,
+      "title": "the memory guard is required but cannot start here",
+      "explain": "fastgate runs every target's children in a systemd user scope of their own, with swap off and memory read from its cgroup, so a build cannot exhaust the machine. Here `systemd-run --user --scope` does not work, so no target ran. On a machine with no user systemd, such as a CI container, set `FASTGATE_GUARD=off`; children then run with no guard, and the output says so.",
+      "next": "fastgate help run"
+    },
+    {
+      "code": "FG6032",
+      "exit_class": "usage",
+      "exit_code": 2,
+      "title": "FASTGATE_GUARD has a value fastgate does not know",
+      "explain": "`FASTGATE_GUARD` takes `required`, the default, or `off`.",
+      "next": "fastgate help run"
+    },
+    {
+      "code": "FG6033",
+      "exit_class": "could-not-run",
+      "exit_code": 3,
+      "title": "the report names a case twice, or a case that was not selected",
+      "explain": "Each selected case must have exactly one row in the runner's report. A row repeated, or a row for a case the inventory never selected, means two results claim one case or a result belongs to a case fastgate cannot place, so no verdict built on the report can be trusted.",
+      "next": "fastgate run --max-output 100"
+    },
+    {
+      "code": "FG7001",
+      "exit_class": "could-not-run",
+      "exit_code": 3,
+      "title": "Docker is not available",
+      "explain": "The broker runs its test server as a Docker container of the image the project pins. `docker` was not found on `PATH`, or its daemon did not answer, so no server could be started or reached. Start Docker (on Docker Desktop, open the app), then run the command again.",
+      "next": "docker info"
+    },
+    {
+      "code": "FG7002",
+      "exit_class": "could-not-run",
+      "exit_code": 3,
+      "title": "a Docker command failed",
+      "explain": "The broker shells out to `docker` to inspect the image and to start, find or remove its own containers. One of those commands exited non-zero; its output is in the notes. The broker removes a container only by the ID it got when it created it, after checking that its labels name this home and its server, never anyone else's.",
+      "next": "fastgate db status"
+    },
+    {
+      "code": "FG7003",
+      "exit_class": "could-not-run",
+      "exit_code": 3,
+      "title": "the test server did not accept connections in time",
+      "explain": "The broker started, or found, its test server, but it did not answer a query over loopback TCP within the wait. The container may have crashed (it is removed when it stops, so its log is gone), or the machine is too loaded to start it. `fastgate db status` shows what the broker knows; `fastgate db gc --stop` removes the server so the next run starts a fresh one.",
+      "next": "fastgate db status"
+    },
+    {
+      "code": "FG7004",
+      "exit_class": "could-not-run",
+      "exit_code": 3,
+      "title": "the test server refused a broker statement",
+      "explain": "The broker creates, records and drops databases with plain SQL on its own server. The server refused one of those statements, or the connection broke; the cause names the statement's job and the server's own message and SQLSTATE. Nothing was judged about any test.",
+      "next": "fastgate db status"
+    },
+    {
+      "code": "FG7005",
+      "exit_class": "usage",
+      "exit_code": 2,
+      "title": "no database run is active here",
+      "explain": "`fastgate wrap-db`, `db copy` and `db drop` work inside one database run, which `fastgate db session` starts: it starts the server, builds the template and sets `FASTGATE_DB_RUN_FILE` for every process under it. That variable is unset, so there is no run to make a copy in. Run the test command under `fastgate db session <database> -- <command>`.",
+      "next": "fastgate db session --help"
+    },
+    {
+      "code": "FG7006",
+      "exit_class": "could-not-run",
+      "exit_code": 3,
+      "title": "the database run file cannot be read",
+      "explain": "`FASTGATE_DB_RUN_FILE` names the file `fastgate db session` wrote for its run. It is missing, unreadable, written by another fastgate version, or not in the shape this one reads, so the broker does not guess which server or template to use. Start the run again under `fastgate db session`.",
+      "next": "fastgate db session --help"
+    },
+    {
+      "code": "FG7007",
+      "exit_class": "could-not-run",
+      "exit_code": 3,
+      "title": "the template could not be built",
+      "explain": "A template is a database the project's `build-template` command migrates once, which every copy then starts from. The command exited non-zero, or the broker could not seal the result as a template; its output is in the notes. No partly migrated database is ever used: the next run builds the template again from the start.",
+      "next": "fastgate db status"
+    },
+    {
+      "code": "FG7008",
+      "exit_class": "could-not-run",
+      "exit_code": 3,
+      "title": "a database copy could not be made",
+      "explain": "Each test case gets its own database, copied from the run's template with `CREATE DATABASE … TEMPLATE`. The copy failed, so the case did not run. The cause holds the server's message; a template in use by a connection, or a server out of connections or memory, are the usual reasons.",
+      "next": "fastgate db status"
+    },
+    {
+      "code": "FG7009",
+      "exit_class": "could-not-run",
+      "exit_code": 3,
+      "title": "a database hook failed",
+      "explain": "The project's `after-copy` hook prepares a copy for a case, and its `before-drop` hook cleans what `after-copy` made outside the database. One of them exited non-zero, so the case did not run on a copy prepared as the project asks, or what it made outside the database may remain. Its output is in the notes.",
+      "next": "fastgate db status"
+    },
+    {
+      "code": "FG7010",
+      "exit_class": "usage",
+      "exit_code": 2,
+      "title": "no such database in the project config",
+      "explain": "A database run names one `[database.<name>]` table of `fastgate.toml`: the image, its settings, the migration inputs and the command that builds the template. The name given matches none. `fastgate config show` lists the project's databases.",
+      "next": "fastgate config show"
+    },
+    {
+      "code": "FG7011",
+      "exit_class": "could-not-run",
+      "exit_code": 3,
+      "title": "the broker's state in the home cannot be read",
+      "explain": "The home's `db/<identity>/` folder holds each server's record, password and lock. One of them is missing, unreadable or not in the shape this fastgate writes, so the broker does not guess which container or password is its own. `fastgate db gc --stop` removes the server and its record, and the next run starts it afresh.",
+      "next": "fastgate db status"
+    },
+    {
+      "code": "FG7012",
+      "exit_class": "could-not-run",
+      "exit_code": 3,
+      "title": "no free loopback port for the test server",
+      "explain": "The broker publishes each server container on a loopback port it picks at random, because containerised clients reach the server on the host network only through a port published by number. Every port it tried was taken. Free some ports, or run again.",
+      "next": "fastgate db status"
+    },
+    {
+      "code": "FG7013",
+      "exit_class": "could-not-run",
+      "exit_code": 3,
+      "title": "a database copy could not be dropped",
+      "explain": "A case's copy is dropped when the case ends. The drop failed, so the copy remains on the server. The case's own result stands, but the run reports this, because copies left behind fill the server. `fastgate db gc` drops them once their run has ended.",
+      "next": "fastgate db gc"
+    },
+    {
+      "code": "FG7015",
+      "exit_class": "could-not-run",
+      "exit_code": 3,
+      "title": "the test command could not be started",
+      "explain": "A database run, or `wrap-db` for one case, starts the test command as its child. The program was not found, or the system refused to start it, so no test ran. Check the command's first word: it is looked up on `PATH` from the project root.",
+      "next": "fastgate db session --help"
+    },
+    {
+      "code": "FG7016",
+      "exit_class": "could-not-run",
+      "exit_code": 3,
+      "title": "a test case did not run on its own copy",
+      "explain": "Inside a database run, `fastgate wrap-db` gives each case its own copy. For this case the wrapper itself failed: the copy, the server, the run file or the `after-copy` hook. The test runner counted the case as a failed test, but its result is unknown, so the run exits 3, could not run. The cause names what failed; the case's record beside the run file holds it too.",
+      "next": "fastgate db status"
+    },
+    {
+      "code": "FG7017",
+      "exit_class": "could-not-run",
+      "exit_code": 3,
+      "title": "the test server has no free connection",
+      "explain": "The broker's test server is running, but it refused a sign-in because every connection it allows is taken (SQLSTATE 53300). A full server is never taken for a stopped one, so nothing was replaced. Other runs hold the connections; wait for them, or raise `[db] max-connections` in the global config and stop the server with `fastgate db gc --stop` once no run holds it.",
+      "next": "fastgate db status"
+    },
+    {
+      "code": "FG7018",
+      "exit_class": "could-not-run",
+      "exit_code": 3,
+      "title": "a container the broker did not make holds its name",
+      "explain": "The broker names its server containers `fastgate-pg-<home>-<server>-<shard>`. A container with that name exists, and the broker did not create it in this start, so it is left alone: the broker never removes a container it cannot prove is its own. Look at it with `docker inspect <name>`, and remove it yourself if it is a leftover.",
+      "next": "docker ps -a --filter name=fastgate-pg-"
+    },
+    {
+      "code": "FG7019",
+      "exit_class": "could-not-run",
+      "exit_code": 3,
+      "title": "a test's variable names a database other than its copy",
+      "explain": "Before a case starts, the broker removes every inherited `PG*` variable, `DATABASE_URL`, the run file and every variable holding a PostgreSQL URL. It then sets `DATABASE_URL` and libpq's variables to the case's copy, and expands the database's `env` for it. A configured variable whose URL, `PGHOST`, `PGPORT`, `PGDATABASE` or `PGUSER` names anything else stops the case before it runs, because a test that reaches another database can pass while testing nothing. Use the placeholders `{url}`, `{urls}` or `{base-url}` instead of a written URL.",
+      "next": "fastgate explain FG7019"
+    },
+    {
+      "code": "FG7020",
+      "exit_class": "could-not-run",
+      "exit_code": 3,
+      "title": "the test server does not fit in Docker's memory budget",
+      "explain": "The broker reserves the combined memory limits of its shards before creating any container. Existing broker containers on this Docker engine already reserve too much of the engine's capacity for the requested server. Wait for a server to retire or adjust the engine's memory or the broker's server budget.",
+      "next": "fastgate db status"
+    },
+    {
+      "code": "FG7021",
+      "exit_class": "could-not-run",
+      "exit_code": 3,
+      "title": "the shared test database broker is unsupported on this platform",
+      "explain": "The broker requires authenticated local peer identity, migration input change watching, and a borrower retirement proof before deleting a test copy. Its Linux backend provides these capabilities.",
+      "next": "fastgate explain FG7021"
+    },
+    {
+      "code": "FG8001",
+      "exit_class": "could-not-run",
+      "exit_code": 3,
+      "title": "the machine's free memory or CPU could not be read",
+      "explain": "Before a run starts, fastgate reads how much memory and CPU the machine has free, from `/proc/meminfo`, `/proc/loadavg`, the pressure files under `/proc/pressure` and the cgroup limits above this process. One of them could not be read or holds something fastgate does not understand, so it cannot tell whether the run fits beside everything else, and it does not start the run. The message names the file. On a system without `/proc`, such as macOS, the queue is not supported yet.",
+      "next": "fastgate queue --help"
+    },
+    {
+      "code": "FG8002",
+      "exit_class": "could-not-run",
+      "exit_code": 3,
+      "title": "the queue's files could not be read or written",
+      "explain": "The queue keeps its state in files under the account's `.fastgate-queue/`: one lease per running run, one ticket per waiting run, and the holds; and the peaks runs measured under `queue/` in fastgate's home. One of them could not be created, locked, read or moved. The message names the path and the operating system's reason, such as a full disk or a missing permission. Nothing was started.",
+      "next": "fastgate home status"
+    },
+    {
+      "code": "FG8003",
+      "exit_class": "could-not-run",
+      "exit_code": 3,
+      "title": "a live lease or ticket cannot be read",
+      "explain": "A run that is still alive holds a lease or a ticket file this fastgate cannot read, so it cannot know how much of the machine that run holds, and it admits nothing rather than guess. A queue file only ever gains fields, so this means the file is damaged, or a fastgate that broke the format wrote it. The message names the file. Waiting runs wait on it rather than guess, and `fastgate queue` lists it. When its run ends, the file is set aside on its own; `fastgate queue cancel` with the run's ID ends its command now.",
+      "next": "fastgate queue"
+    },
+    {
+      "code": "FG8004",
+      "exit_class": "could-not-run",
+      "exit_code": 3,
+      "title": "the run would wait, and --no-wait was given",
+      "explain": "The machine has no room for the run now: other runs hold its share, or free memory is below the floor. With `--no-wait` the run does not wait in the queue; it exits 3 and says what it waits for and its place. Run it again later, or without `--no-wait` to wait for its turn. `fastgate queue` shows what runs and what waits.",
+      "next": "fastgate queue"
+    },
+    {
+      "code": "FG8005",
+      "exit_class": "could-not-run",
+      "exit_code": 3,
+      "title": "the run was cancelled",
+      "explain": "`fastgate queue cancel` named this run, or its project. A waiting run left the queue without running anything. A live launcher retires its processes, and an orphaned slice is retired through its systemd invocation. A cancel that arrives before launch prevents the command from starting.",
+      "next": "fastgate queue"
+    },
+    {
+      "code": "FG8006",
+      "exit_class": "usage",
+      "exit_code": 2,
+      "title": "the run asks for more than fastgate may ever use",
+      "explain": "The run asks for more threads, memory or slots than fastgate's whole budget: the machine minus the reserve that `[reserve]` in the global config keeps free, and for a project with `[share]` its own cap. It would wait forever, so it does not wait at all. Ask for less, with fewer threads or a smaller `--memory`, or lower the reserve or raise the project's share.",
+      "next": "fastgate queue"
+    },
+    {
+      "code": "FG8007",
+      "exit_class": "usage",
+      "exit_code": 2,
+      "title": "no run in the queue has this ID",
+      "explain": "`fastgate queue why`, `hold`, `release` and `cancel` take the ID of a run that waits or runs now, as `fastgate queue` lists it, or `--project` with a project ID. No run in the queue has this ID: it may have finished already.",
+      "next": "fastgate queue"
+    },
+    {
+      "code": "FG8008",
+      "exit_class": "usage",
+      "exit_code": 2,
+      "title": "a run ID is not valid",
+      "explain": "A run ID names the run's files in the queue, so it is 1 to 64 ASCII letters, digits, `-`, `_` and `.`, and starts with a letter or a digit.",
+      "next": "fastgate queue"
+    },
+    {
+      "code": "FG8009",
+      "exit_class": "usage",
+      "exit_code": 2,
+      "title": "a running run cannot be held",
+      "explain": "A hold keeps a waiting run from starting. This run already holds its lease and runs, and fastgate never pauses work it has started. Use `fastgate queue cancel` with its ID to end it.",
+      "next": "fastgate queue"
+    },
+    {
+      "code": "FG8010",
+      "exit_class": "failed",
+      "exit_code": 1,
+      "title": "the command under the lease failed",
+      "explain": "`fastgate queue exec` ran the command once its lease was granted, and the command exited with a code other than 0. Its own output says why. The lease was held until every process the command started had exited.",
+      "next": "fastgate queue"
+    },
+    {
+      "code": "FG8011",
+      "exit_class": "could-not-run",
+      "exit_code": 3,
+      "title": "the command under the lease could not run to its end",
+      "explain": "`fastgate queue exec` was granted its lease, but the command could not be started, or a signal ended it before it exited on its own, so nothing it checks is known. The message names the command and the reason.",
+      "next": "fastgate queue"
+    },
+    {
+      "code": "FG8012",
+      "exit_class": "could-not-run",
+      "exit_code": 3,
+      "title": "the run's memory was not measured",
+      "explain": "fastgate measures a run's peak memory and CPU time in a cgroup scope of its own, made with `systemd-run --user --scope`. No scope could be made here, often because no user systemd runs, so the run went ahead unmeasured: its estimate for next time is not corrected, and while it runs the queue counts its full grant. This is a warning; the run's result stands.",
+      "next": "fastgate queue"
+    },
+    {
+      "code": "FG8013",
+      "exit_class": "usage",
+      "exit_code": 2,
+      "title": "a share of the machine is not written as one",
+      "explain": "A thread count is a whole number, such as `8`, or a percentage of the machine, such as `25%`. A memory size is a number with a unit, `KiB`, `MiB`, `GiB` or `TiB`, such as `16GiB` or `1.5GiB`, or a percentage, such as `20%`. A percentage is a whole number from 0 to 100. The message names the key and what is wrong with the value.",
+      "next": "fastgate config schema --global"
+    },
+    {
+      "code": "FG8014",
+      "exit_class": "usage",
+      "exit_code": 2,
+      "title": "the reserve leaves fastgate nothing to run with",
+      "explain": "`[reserve]` in the global config keeps so much of the machine free that no thread or no memory is left for fastgate's own runs, or gives the whole budget to the edit lane, so some run would wait forever. Lower `reserve.cpu` or `reserve.memory`. A percentage always leaves fastgate one thread and suites one thread; a count is taken as written. `fastgate queue` shows the machine's size and the budget the reserve leaves.",
+      "next": "fastgate queue"
+    },
+    {
+      "code": "FG8015",
+      "exit_class": "could-not-run",
+      "exit_code": 3,
+      "title": "a cancelled run's processes could not be stopped",
+      "explain": "`fastgate queue cancel` marks the run cancelled, then wakes its launcher or retires its verified systemd invocation. This failed because the launcher, its recorded processes, or the invocation could not be reached. A live launcher still ends its run when it reads the mark. The lease remains held until retirement can be verified.",
+      "next": "fastgate queue"
+    },
+    {
+      "code": "FG8016",
+      "exit_class": "usage",
+      "exit_code": 2,
+      "title": "a run with this ID is already in the queue",
+      "explain": "Each run in the queue has its own ID, because its ticket and lease files are named by it. A run with this ID already waits or runs. Leave `--run` out to get a new ID, or wait until that run ends.",
+      "next": "fastgate queue"
+    },
+    {
+      "code": "FG8017",
+      "exit_class": "usage",
+      "exit_code": 2,
+      "title": "a connection pool's name or count is malformed",
+      "explain": "A run claims database connections from a pool named by its server's identity, which must be letters, digits and `._:-`, because the grant is listed in `FASTGATE_LEASE_SLOTS` as `name=count` joined by commas. A run claims at least one connection per thread.",
+      "next": "fastgate queue"
+    },
+    {
+      "code": "FG8018",
+      "exit_class": "usage",
+      "exit_code": 2,
+      "title": "a run's ask is malformed",
+      "explain": "A run asks for a range of threads and an amount of memory. The least it takes must be at least one thread and no more than the most, and its memory must be above zero. The message names what is wrong. Nothing was started.",
+      "next": "fastgate queue exec --help"
+    },
+    {
+      "code": "FG8019",
+      "exit_class": "usage",
+      "exit_code": 2,
+      "title": "a run inside another run asks for more than that run holds",
+      "explain": "A run started inside another run's lease shares that run's threads and memory; it takes no second share, because two shares for one process tree would let it wait on itself. It asked for more threads or memory than the enclosing run holds, so it could never get them. Ask for less, or give the enclosing run more. Named slots and locks the enclosing run does not hold are claimed for it in the queue instead.",
+      "next": "fastgate queue"
+    },
+    {
+      "code": "FG8020",
+      "exit_class": "failed",
+      "exit_code": 1,
+      "title": "the command left processes running, and they were stopped",
+      "explain": "A run's command runs in a systemd slice of its own, and the run's lease lasts while the slice holds a process. When the command exited, processes it started were still running a few seconds later, so fastgate stopped the slice, which ended them. A server or build daemon meant to outlive one run must be started outside fastgate's process tree. This is a warning; the run's result stands.",
+      "next": "fastgate queue exec --help"
+    },
+    {
+      "code": "FG8021",
+      "exit_class": "failed",
+      "exit_code": 1,
+      "title": "the default memory cap exceeds what the run can be granted",
+      "explain": "The run's default hard cap is above fastgate's budget, the project's share, or a cgroup limit. The cap is lowered to what those limits allow. Ordinary suites wait to run alone at the lower cap. Gates and edit runs keep their requested sharing policy. Free memory under those limits can change how long the run waits. This is a warning.",
+      "next": "fastgate queue"
+    },
+    {
+      "code": "FG8022",
+      "exit_class": "could-not-run",
+      "exit_code": 3,
+      "title": "the queue requires a proven local filesystem",
+      "explain": "The machine queue uses file locks and kernel boot IDs to track runs on one host. Ext4, XFS, Btrfs, tmpfs, F2FS and bcachefs can hold the queue. Every other filesystem kind is refused. `FASTGATE_HOME` does not move the machine queue.",
+      "next": "fastgate queue --help"
+    },
+    {
+      "code": "FG8023",
+      "exit_class": "could-not-run",
+      "exit_code": 3,
+      "title": "the user's queue folder could not be located",
+      "explain": "The machine queue lives in `.fastgate-queue/` under the account's home from the system password database. That home could not be resolved, or an isolated test queue has no usable `XDG_RUNTIME_DIR`. Check the path named in the message.",
+      "next": "fastgate queue --help"
+    },
+    {
+      "code": "FG8024",
+      "exit_class": "could-not-run",
+      "exit_code": 3,
+      "title": "the run was stopped for memory",
+      "explain": "Fastgate reads available memory while work runs and stops its newest owned run when the machine crosses the strictest live hard floor, or the reading is lost. It checks memory again after that run has stopped before choosing another. A cap hit in the run's slice or launcher scope can also make its verdict unjudged, even if the wrapper exits zero. The message names the reason. `fastgate queue` shows the machine's memory now.",
+      "next": "fastgate queue"
+    },
+    {
+      "code": "FG8025",
+      "exit_class": "could-not-run",
+      "exit_code": 3,
+      "title": "systemd did not take the run's CPU weight",
+      "explain": "fastgate gives each run's slice a CPU weight before the run starts, so on a busy CPU an edit run goes first and a suite yields to it and to work outside fastgate. systemd refused it here, so the run went ahead sharing the CPU evenly with everything beside it. The run's own result holds. `systemctl --user status` shows whether the user manager works.",
+      "next": "fastgate queue"
+    },
+    {
+      "code": "FG8026",
+      "exit_class": "usage",
+      "exit_code": 2,
+      "title": "the configured share was clamped",
+      "explain": "The project share can only reduce the machine's budget. A checkout's local share can only reduce its project ceiling. Values above either limit use the enclosing limit.",
+      "next": "fastgate help config-files"
+    },
+    {
+      "code": "FG8027",
+      "exit_class": "failed",
+      "exit_code": 1,
+      "title": "a failed job hit its own memory cap",
+      "explain": "The job recorded a cap hit, reached the limit, and reported ENOMEM. These observations cannot tell whether the cap caused the failure. The failure stands. To check the cap, rerun with a larger grant using `fastgate queue exec --memory`.",
+      "next": "fastgate queue exec --help"
+    },
+    {
+      "code": "FG8029",
+      "exit_class": "usage",
+      "exit_code": 2,
+      "title": "a nested run belongs to a different project",
+      "explain": "A nested run can only use a lease charged to its own project. Use the same project config for both runs, or remove a conflicting explicit `project.id` so both can derive the ID from the same Git repository.",
+      "next": "fastgate help config-files"
+    },
+    {
+      "code": "FG8031",
+      "exit_class": "could-not-run",
+      "exit_code": 3,
+      "title": "the queue admission deadline expired",
+      "explain": "Fastgate reached its admission deadline before granting the request. No command was launched. The cause includes the last known reason for waiting when one was recorded.",
+      "next": "fastgate queue"
+    },
+    {
+      "code": "FG9001",
+      "exit_class": "failed",
+      "exit_code": 1,
+      "title": "a lint, format or typecheck tool found problems",
+      "explain": "The tools ran and reported findings that fail the check: a lint error, a file the formatter would change, or a type error. Each finding names its file, line, column, rule and tool. Each tool's safe fixes and its formatter clear some of them; the rest need a person.",
+      "next": "fastgate config show"
+    },
+    {
+      "code": "FG9002",
+      "exit_class": "could-not-run",
+      "exit_code": 3,
+      "title": "a tool's program could not be started",
+      "explain": "fastgate runs each unit's tool from the unit's `tool` launcher, in the unit's root folder. The program was not found or could not start, so the unit was not checked. Install the project's tools, such as with its own setup command, and run again.",
+      "next": "fastgate config show"
+    },
+    {
+      "code": "FG9003",
+      "exit_class": "could-not-run",
+      "exit_code": 3,
+      "title": "a tool's version is not the one the unit pins",
+      "explain": "A linter upgrade changes findings, so each unit pins the version it accepts, and fastgate reads the tool's own version before it runs it. The version found differs from the pin, or could not be read, so the unit was not checked: fastgate never falls back to another version. Install the pinned version, or change the pin on purpose.",
+      "next": "fastgate config show"
+    },
+    {
+      "code": "FG9004",
+      "exit_class": "could-not-run",
+      "exit_code": 3,
+      "title": "a tool's output could not be read",
+      "explain": "fastgate reads each tool's report, its JSON where it has one, and judges the unit from it. The tool printed something fastgate could not read, or exited with a code its report does not explain, such as a crash, a bad config or a failure with no finding. The unit is reported as not checked. The message gives the exit code or the part of the report that failed validation.",
+      "next": "fastgate config show"
+    },
+    {
+      "code": "FG9005",
+      "exit_class": "could-not-run",
+      "exit_code": 3,
+      "title": "a tool ran past its time limit and was stopped",
+      "explain": "Each tool run has a time limit, so a hung tool cannot hold the gate. The tool was stopped before it finished, so the unit was not checked.",
+      "next": "fastgate config show"
+    },
+    {
+      "code": "FG9007",
+      "exit_class": "could-not-run",
+      "exit_code": 3,
+      "title": "a unit's paths hold no file its tool checks",
+      "explain": "A unit names the folders or globs its tool checks. None of them holds a file of a kind the tool reads, so the unit would check nothing, and a check of nothing is not a pass. Fix the unit's `paths` or `root`.",
+      "next": "fastgate check"
+    },
+    {
+      "code": "FG9008",
+      "exit_class": "usage",
+      "exit_code": 2,
+      "title": "a unit's settings are not valid",
+      "explain": "A lint, format or typecheck unit names its tool, the folder it runs in, the paths it checks, its launcher and the version it pins. One of them is wrong, such as a glob that does not compile or an empty launcher. The message names the unit and the setting.",
+      "next": "fastgate check"
+    },
+    {
+      "code": "FG9009",
+      "exit_class": "usage",
+      "exit_code": 2,
+      "title": "a check unit is shaped so selection could take it for a test, or a test target follows one",
+      "explain": "A lint, format or typecheck unit is selected by `follows`: it runs when the changes reach a target or group it names, as Studio maps each selected test target to its check target, or when its own `reads` match a changed path. The test plan is made without check units, so adding one never changes which tests run. A rule that gives a check unit a path, or a `reaches` or `selects` that names one, would put it in the test plan, so each is refused; a default unit with no `follows` and no `reads` could never be selected, so it is refused too. A test target is selected by its rules, so it has no `follows`.",
+      "next": "fastgate check"
+    },
+    {
+      "code": "FG9013",
+      "exit_class": "could-not-run",
+      "exit_code": 3,
+      "title": "a file the check read changed while it ran",
+      "explain": "fastgate compares file metadata before and after a check. A tracked file, selected untracked file, or checker configuration changed during the run, so the check has no verdict for the current files. Stop the edits and run the check again.",
+      "next": "fastgate config show"
+    },
+    {
+      "code": "FG9014",
+      "exit_class": "could-not-run",
+      "exit_code": 3,
+      "title": "a check rung has no unit to follow the changes",
+      "explain": "A lint, format or typecheck rung is planned from the units that `follows` the targets the changes reach. The project's config loads no unit with `follows` for this rung, so no change could select one, and an empty plan would read as a pass. Give the rung's units `follows`, naming the test targets or groups whose changes they check.",
+      "next": "fastgate config show"
+    },
+    {
+      "code": "FG9015",
+      "exit_class": "could-not-run",
+      "exit_code": 3,
+      "title": "lint reports exceeded their combined limit",
+      "explain": "Lint uses an allowance for the bytes native tools report and the findings it collects. The reports did not fit, so fastgate cannot give a complete verdict. Run smaller groups of checks.",
+      "next": "fastgate lint --help"
+    },
+    {
+      "code": "FG9016",
+      "exit_class": "could-not-run",
+      "exit_code": 3,
+      "title": "changed source was not covered by a native gate check",
+      "explain": "The gate requires verified coverage of changed source. Configure a unit that checks the file and follows the targets its changes reach.",
+      "next": "fastgate check"
+    }
+  ],
+  "diagnostics": [],
+  "next": [
+    "fastgate explain FG1001"
+  ]
+}
+--- stderr
+
+$ fastgate explain FG0000
+exit: Some(2)
+--- stdout
+--- stderr
+error[FG1005]: no error code is `FG0000`
+  = note: the closest match is `FG9009`
+  hint: run fastgate explain FG9009
+
+$ fastgate explain FG0000 --json
+exit: Some(2)
+--- stdout
+{
+  "schema_version": 1,
+  "command": "explain",
+  "ok": false,
+  "exit_code": 2,
+  "diagnostics": [
+    {
+      "code": "FG1005",
+      "severity": "error",
+      "exit_class": "usage",
+      "title": "no error code has this id",
+      "cause": "no error code is `FG0000`",
+      "location": null,
+      "next": "fastgate explain FG9009",
+      "notes": [
+        "the closest match is `FG9009`"
+      ],
+      "rendered": "error[FG1005]: no error code is `FG0000`\n  = note: the closest match is `FG9009`\n  hint: run fastgate explain FG9009\n"
+    }
+  ],
+  "next": []
+}
+--- stderr
+

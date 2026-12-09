@@ -1,0 +1,238 @@
+slice: app-qqmj6r7pkubo.slice
+scope: lcfr4n9gbf3t.scope
+
+== busctl: create, edit weight, no high line
+program: busctl
+word: --user
+word: --timeout=<remaining>us
+word: call
+word: org.freedesktop.systemd1
+word: /org/freedesktop/systemd1
+word: org.freedesktop.systemd1.Manager
+word: StartTransientUnit
+word: ssa(sv)a(sa(sv))
+word: app-qqmj6r7pkubo.slice
+word: fail
+word: 9
+word: Description
+word: s
+word: fast-gate launch fixture+1.ack
+word: CPUWeight
+word: t
+word: 100
+word: MemoryMax
+word: t
+word: 1073741824
+word: MemoryHigh
+word: t
+word: 18446744073709551615
+word: MemorySwapMax
+word: t
+word: 0
+word: MemoryAccounting
+word: b
+word: true
+word: TasksAccounting
+word: b
+word: true
+word: ManagedOOMMemoryPressure
+word: s
+word: kill
+word: ManagedOOMMemoryPressureLimit
+word: u
+word: 1717986918
+word: 0
+env: XDG_RUNTIME_DIR=<manager runtime>
+env: DBUS_SESSION_BUS_ADDRESS unset
+env: LC_ALL=C
+env: SYSTEMD_COLORS=0
+env: SYSTEMD_BUS_TIMEOUT=<remaining>us
+env: SYSTEMD_LOG_LEVEL unset
+env: SYSTEMD_LOG_TARGET unset
+env: SYSTEMD_LOG_LOCATION unset
+env: SYSTEMD_LOG_TIME unset
+env: SYSTEMD_LOG_TID unset
+env: SYSTEMD_LOG_COLOR unset
+env: SYSTEMD_LOG_RATELIMIT_KMSG unset
+env: SYSTEMD_EXEC_PID unset
+env: DEBUG_INVOCATION unset
+
+== busctl: create, suite weight, no high line
+program: busctl
+word: --user
+word: --timeout=<remaining>us
+word: call
+word: org.freedesktop.systemd1
+word: /org/freedesktop/systemd1
+word: org.freedesktop.systemd1.Manager
+word: StartTransientUnit
+word: ssa(sv)a(sa(sv))
+word: app-qqmj6r7pkubo.slice
+word: fail
+word: 9
+word: Description
+word: s
+word: fast-gate launch fixture+1.ack
+word: CPUWeight
+word: t
+word: 10
+word: MemoryMax
+word: t
+word: 1073741824
+word: MemoryHigh
+word: t
+word: 18446744073709551615
+word: MemorySwapMax
+word: t
+word: 0
+word: MemoryAccounting
+word: b
+word: true
+word: TasksAccounting
+word: b
+word: true
+word: ManagedOOMMemoryPressure
+word: s
+word: kill
+word: ManagedOOMMemoryPressureLimit
+word: u
+word: 1717986918
+word: 0
+env: XDG_RUNTIME_DIR=<manager runtime>
+env: DBUS_SESSION_BUS_ADDRESS unset
+env: LC_ALL=C
+env: SYSTEMD_COLORS=0
+env: SYSTEMD_BUS_TIMEOUT=<remaining>us
+env: SYSTEMD_LOG_LEVEL unset
+env: SYSTEMD_LOG_TARGET unset
+env: SYSTEMD_LOG_LOCATION unset
+env: SYSTEMD_LOG_TIME unset
+env: SYSTEMD_LOG_TID unset
+env: SYSTEMD_LOG_COLOR unset
+env: SYSTEMD_LOG_RATELIMIT_KMSG unset
+env: SYSTEMD_EXEC_PID unset
+env: DEBUG_INVOCATION unset
+
+== busctl: create, edit weight, gate high line
+program: busctl
+word: --user
+word: --timeout=<remaining>us
+word: call
+word: org.freedesktop.systemd1
+word: /org/freedesktop/systemd1
+word: org.freedesktop.systemd1.Manager
+word: StartTransientUnit
+word: ssa(sv)a(sa(sv))
+word: app-qqmj6r7pkubo.slice
+word: fail
+word: 9
+word: Description
+word: s
+word: fast-gate launch fixture+1.ack
+word: CPUWeight
+word: t
+word: 100
+word: MemoryMax
+word: t
+word: 3221225472
+word: MemoryHigh
+word: t
+word: 2899099648
+word: MemorySwapMax
+word: t
+word: 0
+word: MemoryAccounting
+word: b
+word: true
+word: TasksAccounting
+word: b
+word: true
+word: ManagedOOMMemoryPressure
+word: s
+word: kill
+word: ManagedOOMMemoryPressureLimit
+word: u
+word: 1717986918
+word: 0
+env: XDG_RUNTIME_DIR=<manager runtime>
+env: DBUS_SESSION_BUS_ADDRESS unset
+env: LC_ALL=C
+env: SYSTEMD_COLORS=0
+env: SYSTEMD_BUS_TIMEOUT=<remaining>us
+env: SYSTEMD_LOG_LEVEL unset
+env: SYSTEMD_LOG_TARGET unset
+env: SYSTEMD_LOG_LOCATION unset
+env: SYSTEMD_LOG_TIME unset
+env: SYSTEMD_LOG_TID unset
+env: SYSTEMD_LOG_COLOR unset
+env: SYSTEMD_LOG_RATELIMIT_KMSG unset
+env: SYSTEMD_EXEC_PID unset
+env: DEBUG_INVOCATION unset
+
+== systemd-run: scope, memory cap, no write cap
+program: systemd-run
+word: --user
+word: --scope
+word: --quiet
+word: --expand-environment=no
+word: --slice=app-qqmj6r7pkubo.slice
+word: --unit=lcfr4n9gbf3t.scope
+word: -p
+word: MemorySwapMax=0
+word: -p
+word: TimeoutStopSec=10s
+word: -p
+word: OOMPolicy=kill
+word: -p
+word: MemoryMax=1073741824
+word: --description=fast-gate launch fixture+1.ack
+word: --
+word: /fixture/fastgate
+word: __launch
+word: --fixture
+env: XDG_RUNTIME_DIR=<manager runtime>
+
+== systemd-run: scope, memory cap, write cap
+program: systemd-run
+word: --user
+word: --scope
+word: --quiet
+word: --expand-environment=no
+word: --slice=app-qqmj6r7pkubo.slice
+word: --unit=lcfr4n9gbf3t.scope
+word: -p
+word: MemorySwapMax=0
+word: -p
+word: TimeoutStopSec=10s
+word: -p
+word: OOMPolicy=kill
+word: -p
+word: MemoryMax=1073741824
+word: --description=fast-gate launch fixture+1.ack
+word: --
+word: /fixture/fastgate
+word: __launch
+word: --fixture
+env: XDG_RUNTIME_DIR=<manager runtime>
+
+== systemd-run: scope, no memory cap
+program: systemd-run
+word: --user
+word: --scope
+word: --quiet
+word: --expand-environment=no
+word: --slice=app-qqmj6r7pkubo.slice
+word: --unit=lcfr4n9gbf3t.scope
+word: -p
+word: MemorySwapMax=0
+word: -p
+word: TimeoutStopSec=10s
+word: -p
+word: OOMPolicy=kill
+word: --description=fast-gate launch fixture+1.ack
+word: --
+word: /fixture/fastgate
+word: __launch
+word: --fixture
+env: XDG_RUNTIME_DIR=<manager runtime>
+

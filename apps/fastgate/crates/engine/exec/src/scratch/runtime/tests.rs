@@ -6,7 +6,7 @@ use crate::scratch::{RootLock, Scratch, lock::lock_file};
 /// The account's two real scratch roots: the runtime one and the temporary folder's fallback.
 fn account_roots() -> [PathBuf; 2] {
     [
-        crate::cgroup::manager::runtime_dir().join("fastgate/scratch"),
+        crate::isolation::systemd::cgroup::manager::runtime_dir().join("fastgate/scratch"),
         std::env::temp_dir().join(tools_folder()).join("scratch"),
     ]
 }
@@ -82,7 +82,7 @@ fn a_fixture_runtime_that_is_an_account_folder_is_refused_before_it_is_made() {
     let alias = place.path().join("temporary");
     std::os::unix::fs::symlink(std::env::temp_dir(), &alias).expect("alias");
     for refused in [
-        crate::cgroup::manager::runtime_dir(),
+        crate::isolation::systemd::cgroup::manager::runtime_dir(),
         std::env::temp_dir(),
         alias,
     ] {

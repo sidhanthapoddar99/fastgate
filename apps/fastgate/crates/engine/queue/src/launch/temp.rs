@@ -14,6 +14,7 @@ pub use usage::TempUsage;
 use crate::machine::{self, procs};
 use crate::store::{Presence, populated};
 use fastgate_base::env::TMPFS_DIR_ENV;
+use fastgate_base::kernel_files;
 use fastgate_schedule::model::{FORMAT, Registration, TempLimits};
 use rustix::fd::OwnedFd;
 use rustix::fs::{self, Dir, FileType, Mode, OFlags};
@@ -50,8 +51,8 @@ impl Owner {
 
     fn shmem(&self) -> Option<u64> {
         let Self::Slice(path) = self else { return None };
-        let stat = crate::bounded_io::text(&path.join("memory.stat")).ok()?;
-        machine::parse::keyed(&stat, "shmem")
+        let stat = fastgate_base::bounded_io::text(&path.join("memory.stat")).ok()?;
+        kernel_files::keyed(&stat, "shmem")
     }
 }
 
@@ -329,7 +330,8 @@ fn measure_registered(
     let Some(file) = open_small(registry, name)? else {
         return Ok(());
     };
-    let bytes = crate::bounded_io::bytes(file, 4096, crate::bounded_io::READ_TIMEOUT)?;
+    let bytes =
+        fastgate_base::bounded_io::bytes(file, 4096, fastgate_base::bounded_io::READ_TIMEOUT)?;
     let path = Path::new(OsStr::from_bytes(&bytes));
     if !path.is_absolute() || path.file_name() != Some(name) {
         return Ok(());

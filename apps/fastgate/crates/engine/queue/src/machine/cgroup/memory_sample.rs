@@ -1,8 +1,9 @@
 //! Read a cgroup's working memory from one pinned directory.
 
-use super::{CgroupMemory, parse};
-use crate::bounded_io;
-use fastgate_exec::cgroup::unlinked;
+use fastgate_base::bounded_io;
+use fastgate_base::kernel_files;
+use fastgate_exec::isolation::systemd::cgroup::unlinked;
+use fastgate_exec::isolation::types::MemoryReading;
 use rustix::fd::OwnedFd;
 use rustix::fs::{self, Mode, OFlags, ResolveFlags};
 use std::io;
@@ -10,7 +11,7 @@ use std::path::Path;
 
 mod cache;
 
-pub(super) fn read(path: &Path) -> io::Result<Option<CgroupMemory>> {
+pub(super) fn read(path: &Path) -> io::Result<Option<MemoryReading>> {
     let dir = match open(path) {
         Ok(dir) => dir,
         Err(rustix::io::Errno::NOENT) => return Ok(None),
@@ -23,7 +24,7 @@ pub(super) fn read(path: &Path) -> io::Result<Option<CgroupMemory>> {
     Ok(sample)
 }
 
-pub(super) fn read_at(dir: &OwnedFd) -> io::Result<Option<CgroupMemory>> {
+pub(super) fn read_at(dir: &OwnedFd) -> io::Result<Option<MemoryReading>> {
     let Some(max) = maximum(dir)? else {
         return Ok(None);
     };
@@ -37,13 +38,13 @@ pub(super) fn read_at(dir: &OwnedFd) -> io::Result<Option<CgroupMemory>> {
         ));
     }
 
-    Ok(Some(CgroupMemory {
+    Ok(Some(MemoryReading {
         max,
         used: before.max(after),
     }))
 }
 
-pub(super) fn estimate(path: &Path) -> io::Result<Option<(CgroupMemory, u64)>> {
+pub(super) fn estimate(path: &Path) -> io::Result<Option<(MemoryReading, u64)>> {
     let dir = open(path)?;
     let Some(memory) = read_at(&dir)? else {
         return Ok(None);
@@ -137,7 +138,10 @@ fn owned_charge(parent: &OwnedFd, relative: &Path) -> u64 {
         let stats = field(&scope, "memory.stat").ok()??;
         // The owning slice has swap disabled. These counters exclude reclaimable file
         // cache. Unknown attribution cannot reduce the upper bound for a refusal.
-        Some(parse::keyed(&stats, "anon")?.saturating_add(parse::keyed(&stats, "shmem")?))
+        Some(
+            kernel_files::keyed(&stats, "anon")?
+                .saturating_add(kernel_files::keyed(&stats, "shmem")?),
+        )
     };
     read().unwrap_or(0)
 }
@@ -159,14 +163,16 @@ fn identity(dir: &OwnedFd) -> io::Result<(u64, u64)> {
 
 fn maximum(dir: &OwnedFd) -> io::Result<Option<u64>> {
     field(dir, "memory.max")?
-        .map(|text| parse::limit(&text).ok_or_else(|| io::Error::other("invalid memory.max")))
+        .map(|text| {
+            kernel_files::limit(&text).ok_or_else(|| io::Error::other("invalid memory.max"))
+        })
         .transpose()
         .map(Option::flatten)
 }
 
 pub(super) fn current(dir: &OwnedFd) -> io::Result<u64> {
     field(dir, "memory.current")?
-        .and_then(|text| parse::count(&text))
+        .and_then(|text| kernel_files::count(&text))
         .ok_or_else(|| {
             io::Error::other("missing or invalid memory.current beside finite memory.max")
         })

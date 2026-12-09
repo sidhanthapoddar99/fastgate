@@ -2,12 +2,7 @@
 
 pub mod affinity;
 pub mod capabilities;
-#[cfg(target_os = "linux")]
-pub mod cgroup;
-#[cfg(target_os = "linux")]
-pub mod client;
-pub mod deadline;
-pub mod io_pool;
+pub mod isolation;
 pub mod process;
 #[cfg_attr(not(target_os = "linux"), path = "scratch_portable.rs")]
 pub mod scratch;

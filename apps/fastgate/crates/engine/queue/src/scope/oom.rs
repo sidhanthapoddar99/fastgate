@@ -2,9 +2,10 @@
 
 use super::{Slice, SliceOwnership, client};
 use crate::machine;
-use fastgate_exec::cgroup;
-use fastgate_exec::cgroup::manager::user_command;
-use fastgate_exec::client::{property, valid_invocation};
+use fastgate_base::kernel_files;
+use fastgate_exec::isolation::systemd::cgroup;
+use fastgate_exec::isolation::systemd::cgroup::manager::user_command;
+use fastgate_exec::isolation::systemd::client::{property, valid_invocation};
 use rustix::fd::OwnedFd;
 use rustix::fs::{Mode, OFlags, fgetxattr, open};
 use rustix::io::Errno;
@@ -45,7 +46,10 @@ pub(crate) struct FailedScope(String);
 impl FailedScope {
     pub(crate) fn reset(self) {
         // Collection is best effort. The verdict and cgroup retirement have their own evidence.
-        let _ = fastgate_exec::process::scope::reset_failed_invocation(&self.0, client::deadline());
+        let _ = fastgate_exec::isolation::systemd::scope::reset_failed_invocation(
+            &self.0,
+            client::deadline(),
+        );
     }
 }
 
@@ -83,7 +87,8 @@ impl Slice {
     }
 
     pub(crate) fn settled_peak(&self, owner: &SliceOwnership, pin: &OwnedFd) -> Option<u64> {
-        use crate::bounded_io::{MonotonicDeadline, remaining, within_cutoff};
+        use fastgate_base::bounded_io::{remaining, within_cutoff};
+        use fastgate_base::deadline::MonotonicDeadline;
         const WINDOW: Duration = Duration::from_millis(100);
         // A missing terminal peak is advisory. Leave the retirement proof its own time.
         if remaining(2 * WINDOW) < 2 * WINDOW {
@@ -199,8 +204,8 @@ pub(crate) struct CapBaseline {
 }
 
 fn counter(pin: &OwnedFd, file: &str) -> Option<u64> {
-    let text = crate::bounded_io::text_at(pin, Path::new(file)).ok()?;
-    machine::parse::count(&text)
+    let text = fastgate_base::bounded_io::text_at(pin, Path::new(file)).ok()?;
+    kernel_files::count(&text)
 }
 
 fn read_kernel_peak(pin: &OwnedFd) -> Option<u64> {
@@ -222,7 +227,8 @@ fn read_cap_advice<T: Send + 'static>(
 ) -> Option<T> {
     // Advisory sampling must leave the existing launch or settlement checks their budget.
     const WINDOW: Duration = Duration::from_millis(50);
-    use crate::bounded_io::{MonotonicDeadline, call_cutoff, read_before};
+    use fastgate_base::bounded_io::{call_cutoff, read_before};
+    use fastgate_base::deadline::MonotonicDeadline;
     if call_cutoff().is_some_and(|cutoff| cutoff.remaining() <= 2 * WINDOW) {
         return None;
     }
@@ -239,8 +245,8 @@ fn local_cap_events(
 ) -> Result<CapEvents, String> {
     const FILE: &str = "memory.events.local";
     let read_pin = pin.try_clone().map_err(|e| e.to_string())?;
-    let events = crate::bounded_io::with_deadline(move || {
-        crate::bounded_io::retirement_file(&read_pin, FILE)?
+    let events = fastgate_base::bounded_io::with_deadline(move || {
+        crate::machine::retirement_file(&read_pin, FILE)?
             .ok_or_else(|| io::Error::other("the original cgroup was removed"))
     })
     .map_err(|e| {
@@ -250,7 +256,7 @@ fn local_cap_events(
         )
     })?;
     let count = |key| {
-        machine::parse::keyed(&events, key)
+        kernel_files::keyed(&events, key)
             .ok_or_else(|| format!("{} has no readable {key} counter", dir.join(FILE).display()))
     };
     let (max, oom, kills) = (count("max")?, count("oom")?, count("oom_kill")?);
@@ -281,11 +287,12 @@ impl HeldUnit {
     pub(crate) fn write_bytes(&self) -> Option<u64> {
         read_cap_advice(&self.fd, |pin| {
             let control =
-                crate::bounded_io::text_at(pin, Path::new("cgroup.subtree_control")).ok()?;
+                fastgate_base::bounded_io::text_at(pin, Path::new("cgroup.subtree_control"))
+                    .ok()?;
             if !control.split_whitespace().any(|name| name == "io") {
                 return None;
             }
-            let stats = crate::bounded_io::text_at(pin, Path::new("io.stat")).ok()?;
+            let stats = fastgate_base::bounded_io::text_at(pin, Path::new("io.stat")).ok()?;
             fastgate_exec::process::writes::cgroup_bytes(&stats)
         })
     }
@@ -309,8 +316,9 @@ impl HeldUnit {
     pub(crate) fn cap_baseline(&self) -> Option<CapBaseline> {
         read_cap_advice(&self.fd, |pin| {
             let (limit, _) = cap_and_peak(pin).filter(|(limit, peak)| peak < limit)?;
-            let events = crate::bounded_io::text_at(pin, Path::new("memory.events.local")).ok()?;
-            let max = machine::parse::keyed(&events, "max")?;
+            let events =
+                fastgate_base::bounded_io::text_at(pin, Path::new("memory.events.local")).ok()?;
+            let max = kernel_files::keyed(&events, "max")?;
             Some(CapBaseline { max, limit })
         })
     }
@@ -331,9 +339,9 @@ impl HeldUnit {
         deadline: Option<Instant>,
         cancelled: impl Fn() -> Result<bool, String>,
     ) -> Result<Option<Self>, String> {
-        crate::bounded_io::within(deadline, || {
+        fastgate_base::bounded_io::within(deadline, || {
             let end = client::deadline();
-            crate::bounded_io::within(Some(end), || Self::pin(dir, end, cancelled))
+            fastgate_base::bounded_io::within(Some(end), || Self::pin(dir, end, cancelled))
         })
     }
 
@@ -347,7 +355,7 @@ impl HeldUnit {
             .and_then(|u| u.to_str())
             .ok_or("invalid systemd unit name")?;
         let path = dir.to_path_buf();
-        let fd = crate::bounded_io::with_deadline(move || {
+        let fd = fastgate_base::bounded_io::with_deadline(move || {
             open(
                 path,
                 OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
@@ -426,8 +434,8 @@ fn await_scope_invocation(
     cancelled: impl Fn() -> Result<bool, String>,
 ) -> Result<Option<String>, String> {
     let pin = Arc::clone(fd);
-    let policy = crate::bounded_io::with_deadline(move || {
-        crate::bounded_io::retirement_file(&pin, "memory.oom.group")
+    let policy = fastgate_base::bounded_io::with_deadline(move || {
+        crate::machine::retirement_file(&pin, "memory.oom.group")
     })
     .map_err(|e| format!("could not read OOMPolicy for {unit}: {e}"))?;
     if !policy.is_some_and(|policy| policy.trim() == "1") {
@@ -465,7 +473,7 @@ fn scope_identity(
     let id = property(shown, "ControlGroupId").filter(|id| !id.is_empty() && *id != "0");
     let pin = Arc::clone(fd);
     let manager_id = id.map(str::to_owned);
-    crate::bounded_io::with_deadline(move || match manager_id {
+    fastgate_base::bounded_io::with_deadline(move || match manager_id {
         Some(id) => cgroup::verify_id(&pin, Some(&id))
             .map(drop)
             .map_err(io::Error::other),
@@ -481,7 +489,7 @@ fn scope_identity(
 }
 
 pub(super) fn properties(unit: &str, names: &[&str]) -> Result<String, String> {
-    fastgate_exec::client::properties(
+    fastgate_exec::isolation::systemd::client::properties(
         &mut user_command("systemctl"),
         unit,
         names,

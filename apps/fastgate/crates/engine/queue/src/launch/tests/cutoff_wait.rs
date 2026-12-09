@@ -1,9 +1,9 @@
 //! A wait bounded by its caller's cutoff and interrupt retires the run's tree before it returns.
 
 use super::{Ended, Finished, Interrupt, Launch, Lease, StartWait, planned};
-use crate::bounded_io::MonotonicDeadline;
 use crate::machine::procs;
 use crate::scope::Slice;
+use fastgate_base::deadline::MonotonicDeadline;
 use std::ffi::OsString;
 use std::path::Path;
 use std::sync::atomic::Ordering;

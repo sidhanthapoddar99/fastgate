@@ -402,7 +402,7 @@ pub(super) fn list_where(
     include: impl Fn(&Path) -> bool + Send + 'static,
 ) -> fastgate_diag::Result<Vec<PathBuf>> {
     let path = dir.to_path_buf();
-    crate::bounded_io::with_deadline(move || list_now(&path, include))
+    fastgate_base::bounded_io::with_deadline(move || list_now(&path, include))
         .map_err(|e| io(dir, "listed", &e))
 }
 

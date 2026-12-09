@@ -16,8 +16,6 @@ mod portable;
 #[cfg(not(target_os = "linux"))]
 pub use portable::admit;
 #[cfg(target_os = "linux")]
-mod bounded_io;
-#[cfg(target_os = "linux")]
 pub mod builds;
 #[cfg(not(target_os = "linux"))]
 pub use portable::builds;
@@ -45,9 +43,13 @@ pub mod machine;
 pub use portable::machine;
 #[cfg(target_os = "linux")]
 mod mountinfo;
+#[cfg(all(test, target_os = "linux"))]
+mod pool_tests;
 #[cfg(target_os = "linux")]
 pub mod scope;
 mod sizing;
+#[cfg(all(test, target_os = "linux"))]
+mod stalls;
 #[cfg(not(target_os = "linux"))]
 pub use portable::scope;
 #[cfg(target_os = "linux")]

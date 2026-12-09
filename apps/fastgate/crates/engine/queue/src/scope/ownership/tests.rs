@@ -181,7 +181,8 @@ fn a_replacement_after_the_stop_pin_keeps_its_payload() {
             // Simulate an independent stop and name reuse after production has pinned the old tree.
             let (active, mut payload) = replace_for_stop_test(&slice);
             let old_invocation_absent =
-                fastgate_exec::process::scope::retire_invocation(invocation, deadline).is_err();
+                fastgate_exec::isolation::systemd::scope::retire_invocation(invocation, deadline)
+                    .is_err();
             let retired = retire::pinned(pin, invocation, deadline, wait);
             let alive = payload.try_wait().expect("payload status").is_none();
             let stopped = slice.stop_owned(&active, false);
@@ -311,7 +312,7 @@ fn replace_for_stop_test(slice: &Slice) -> (SliceOwnership, std::process::Child)
 }
 
 fn fixture_command(slice: &Slice, action: &str) {
-    use fastgate_exec::client::{Capture, run};
+    use fastgate_exec::isolation::systemd::client::{Capture, run};
     let (status, _) = run(
         user_command("systemctl").args(["--user", action, "--", &slice.name]),
         Capture::None,

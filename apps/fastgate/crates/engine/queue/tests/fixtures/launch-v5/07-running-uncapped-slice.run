@@ -1,0 +1,1 @@
+{"format":1,"stage":"running","boot_id":"0123456789abcdef0123456789abcdef","registered":7,"slice":"app-qfixture00000.slice","slice_dir":"/sys/fs/cgroup/user.slice/user-1000.slice/user@1000.service/app.slice/app-qfixture00000.slice","scope":"lfixture00000.scope","supervisor":[4194305,123456],"group":null}

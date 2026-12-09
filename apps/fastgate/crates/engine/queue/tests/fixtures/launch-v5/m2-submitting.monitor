@@ -1,0 +1,1 @@
+{"registration":{"run":"fixture","seq":7,"ledger_root":"/fixture/queue/v5"},"pending":{"slice":"app-qfixture00000.slice","dir":"/sys/fs/cgroup/user.slice/user-1000.slice/user@1000.service/app.slice/app-qfixture00000.slice","boot_id":"0123456789abcdef0123456789abcdef","ownership":{"kind":"submitting","claim":"fast-gate launch fixture+abc.ack"}}}

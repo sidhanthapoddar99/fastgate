@@ -1,0 +1,207 @@
+//! The one normalizer of the golden corpus. It masks only what changes between two runs of the
+//! same code on the same or another Linux machine: the fixture's own paths and names, run IDs,
+//! clocks, durations, sizes and shares measured live, process IDs, Git object names, the product
+//! version and the facts of the host. Everything else, every word, key, field order, exit code
+//! and stable value, stays as the command printed it.
+
+use crate::common::Sample;
+use regex::{Captures, Regex};
+use std::path::PathBuf;
+use std::sync::OnceLock;
+
+/// JSON keys whose value is measured live or names one run, never a decision of the code.
+const LIVE_KEYS: &[&str] = &[
+    "elapsed_ms",
+    "time_ms",
+    "finish_ms",
+    "started_ms",
+    "at_ms",
+    "read_at_ms",
+    "wall_ms",
+    "waiting_ms",
+    "running_ms",
+    "waited_ms",
+    "memory_now",
+    "cpu_threads",
+    "last_ms",
+    "previous_ms",
+    "p50_ms",
+    "p95_ms",
+    "median_run_ms",
+    "load_max",
+    // Whether the host's load or pressure crossed the over-full line while the run lasted.
+    "over_full",
+    "effective_width",
+    "waiting_share",
+    "pid",
+    "millis",
+    "duration_ms",
+    "run_ms",
+    "tmpdir_peak_bytes",
+    "scratch_peak_bytes",
+    "shmem_peak_bytes",
+    "peak_bytes",
+    "cpu_ms",
+    "commit",
+    "boot_id",
+];
+
+/// Keys that describe the host itself: its size, load, pressure, disks and name. Only the
+/// machine-wide documents print them.
+pub(super) const HOST_KEYS: &[&str] = &[
+    "host",
+    "threads",
+    "busy_threads",
+    "load1",
+    "memory",
+    "memory_total",
+    "memory_available",
+    "swap_total",
+    "swap_free",
+    "cpu_some10",
+    "memory_some10",
+    "memory_full10",
+    "io_some10",
+    "io_full10",
+    "reserve_threads",
+    "reserve_memory",
+    "floor",
+    "fast_gate_cpu",
+    "fast_gate_memory",
+    "filesystem_device",
+    "total",
+    "available",
+    "allocated_bytes",
+];
+
+fn keyed(keys: &[&str]) -> Regex {
+    let keys = keys.join("|");
+    Regex::new(&format!(
+        r#""({keys})": ?(-?[0-9]+(\.[0-9]+)?([eE][-+]?[0-9]+)?|true|false|"[^"]*"|\[[^\]]*\])"#
+    ))
+    .expect("a valid key mask")
+}
+
+fn text_masks() -> &'static [(Regex, &'static str)] {
+    static ALL: OnceLock<Vec<(Regex, &'static str)>> = OnceLock::new();
+    ALL.get_or_init(|| {
+        [
+            // Run IDs: a millisecond clock and a process ID.
+            (r"\b1[0-9]{12}-[0-9]+\b", "<run>"),
+            // Millisecond clocks on their own.
+            (r"\b1[0-9]{12}\b", "<ms>"),
+            // Durations as the formatters print them, alone or in pairs such as `1m 5s`.
+            (
+                r"\b[0-9]+(\.[0-9]+)?(ms|µs|s|m|h)\b( [0-9]+(\.[0-9]+)?(ms|s))?",
+                "<dur>",
+            ),
+            // The gate's run and lease IDs: a hex clock, a hex process ID and a sequence.
+            (r"\b[0-9a-f]{11}-[0-9a-f]{4,8}-[0-9]+\b", "<gate-run>"),
+            // Seconds a rung took, as the gate prints them.
+            (r"\([0-9]+\.[0-9]{3} s\)", "(<secs> s)"),
+            // Milliseconds a native check took, as its summary line prints them.
+            (r"\b[0-9]+ ms\b", "<n> ms"),
+            // Memory a live run uses or used at its peak.
+            (
+                r"\b(using|peak) [0-9]+(\.[0-9]+)? [KMGT]?i?B\b",
+                "$1 <bytes>",
+            ),
+            // systemd unit names, which carry a hash of the run's process and clock.
+            (r"\b[A-Za-z0-9_-]+\.(slice|scope)\b", "<unit>.$1"),
+            // A run's measured width and waiting share in its verdict line.
+            (r"\bwidth [0-9]+\.[0-9]+ of", "width <share> of"),
+            (r"\bwaiting [0-9]+%", "waiting <share>%"),
+            // Free space of the host's disks.
+            (
+                r"[0-9]+(\.[0-9]+)? [KMGT]?i?B free of [0-9]+(\.[0-9]+)? [KMGT]?i?B",
+                "<free> free of <size>",
+            ),
+        ]
+        .into_iter()
+        .map(|(pattern, mask)| (Regex::new(pattern).expect("a valid mask"), mask))
+        .collect()
+    })
+}
+
+/// Git object names, digests and the 12-digit hex names of projects, but never a decimal number.
+fn hex() -> &'static Regex {
+    static HEX: OnceLock<Regex> = OnceLock::new();
+    HEX.get_or_init(|| Regex::new(r"\b[0-9a-f]{12}([0-9a-f]{28,52})?\b").expect("a valid mask"))
+}
+
+pub(super) struct Masks {
+    literals: Vec<(String, String)>,
+    keys: Regex,
+}
+
+impl Masks {
+    pub(super) fn new(sample: &Sample, host: bool) -> Self {
+        let mut literals: Vec<(String, String)> = [
+            (sample.dir.path().to_path_buf(), "<project>"),
+            (sample.home.path().to_path_buf(), "<home>"),
+            (sample.views.path().to_path_buf(), "<views>"),
+            (PathBuf::from(env!("CARGO_TARGET_TMPDIR")), "<target-tmp>"),
+            (PathBuf::from(env!("CARGO_BIN_EXE_fastgate")), "<fastgate>"),
+            (std::env::temp_dir(), "<tmp>"),
+        ]
+        .into_iter()
+        .flat_map(|(path, name)| {
+            let real = path.canonicalize().unwrap_or_else(|_| path.clone());
+            [
+                (path.to_string_lossy().into_owned(), name.to_owned()),
+                (real.to_string_lossy().into_owned(), name.to_owned()),
+            ]
+        })
+        .filter(|(path, _)| path.len() > 1)
+        .collect();
+        // The project ID starts with the fixture folder's random name without its leading dot, as
+        // typed and lowercased.
+        if let Some(name) = sample.dir.path().file_name() {
+            let name = name.to_string_lossy().trim_start_matches('.').to_owned();
+            literals.push((name.to_lowercase(), "<project-name>".into()));
+            literals.push((name, "<project-name>".into()));
+        }
+        literals.push((crate::common::product_version(), "<version>".into()));
+        let uid = std::os::unix::fs::MetadataExt::uid(
+            &std::fs::metadata("/proc/self").expect("this process"),
+        );
+        literals.push((format!("user@{uid}."), "user@<uid>.".into()));
+        literals.push((format!("user-{uid}."), "user-<uid>.".into()));
+        // The longest first, so a folder inside another keeps its own name.
+        literals.sort_by_key(|(literal, _)| std::cmp::Reverse(literal.len()));
+        literals.dedup();
+        let mut keys = LIVE_KEYS.to_vec();
+        if host {
+            keys.extend_from_slice(HOST_KEYS);
+        }
+        Self {
+            literals,
+            keys: keyed(&keys),
+        }
+    }
+
+    pub(super) fn apply(&self, text: &str) -> String {
+        let mut out = text.to_owned();
+        for (literal, name) in &self.literals {
+            out = out.replace(literal.as_str(), name);
+        }
+        out = self
+            .keys
+            .replace_all(&out, |c: &Captures<'_>| format!("\"{}\": <live>", &c[1]))
+            .into_owned();
+        out = hex()
+            .replace_all(&out, |c: &Captures<'_>| {
+                let found = &c[0];
+                if found.bytes().all(|b| b.is_ascii_digit()) {
+                    found.to_owned()
+                } else {
+                    "<hex>".to_owned()
+                }
+            })
+            .into_owned();
+        for (re, mask) in text_masks() {
+            out = re.replace_all(&out, *mask).into_owned();
+        }
+        out
+    }
+}

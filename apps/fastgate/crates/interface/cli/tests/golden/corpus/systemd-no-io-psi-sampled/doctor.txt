@@ -1,0 +1,77 @@
+$ fastgate doctor
+exit: Some(0)
+--- stdout
+Write accounting: getrusage
+the live user manager does not expose io
+Create /etc/systemd/system/user@<uid>.service.d/60-fastgate-io-accounting.conf with these contents:
+[Service]
+Delegate=cpu io memory pids
+
+Run sudo systemctl daemon-reload. After the next clean start of the user manager.
+RAM build cache: disk
+  0 B occupied
+provide a measured full-run kernel memory peak and retained target size, or use a recent verified cache observation
+Disk space for known output locations
+  <free> free of <size> · floor 0 B · <project>
+  4.0 KiB · fastgate home (includes results cache) · <home>/fastgate
+--- stderr
+
+$ fastgate doctor --json
+exit: Some(0)
+--- stdout
+{
+  "schema_version": 1,
+  "command": "doctor",
+  "ok": true,
+  "exit_code": 0,
+  "io": {
+    "source": "getrusage",
+    "reason": "the live user manager does not expose io",
+    "proposal": {
+      "path": "/etc/systemd/system/user@<uid>.service.d/60-fastgate-io-accounting.conf",
+      "content": "[Service]\nDelegate=cpu io memory pids\n",
+      "reload": "sudo systemctl daemon-reload",
+      "takes_effect": "After the next clean start of the user manager."
+    },
+    "applied": false
+  },
+  "ram_builds": {
+    "mode": "disk",
+    "configured_bytes": null,
+    "effective_bytes": 0,
+    "budget_source": null,
+    "occupied_bytes": 0,
+    "checkouts": [],
+    "retained_per_checkout_bytes": null,
+    "active_grant_bytes": null,
+    "requested_checkouts": 1,
+    "proposed_checkouts": 0,
+    "proposed_bytes": null,
+    "config": null,
+    "source": null,
+    "note": "provide a measured full-run kernel memory peak and retained target size, or use a recent verified cache observation"
+  },
+  "disk": {
+    "filesystems": [
+      {
+        "path": "<project>",
+        "filesystem_device": <live>,
+        "total": <live>,
+        "available": <live>,
+        "floor": <live>
+      }
+    ],
+    "holders": [
+      {
+        "kind": "fastgate home (includes results cache)",
+        "path": "<home>/fastgate",
+        "allocated_bytes": <live>
+      }
+    ],
+    "unknown": []
+  },
+  "diagnostics": [],
+  "next": []
+}
+--- stderr
+

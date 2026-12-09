@@ -1,7 +1,7 @@
 //! Read-only process membership of a cgroup tree.
 
-use crate::bounded_io;
-use fastgate_exec::cgroup::unlink::{self, proved_unlinked};
+use fastgate_base::bounded_io;
+use fastgate_exec::isolation::systemd::cgroup::unlink::{self, proved_unlinked};
 use rustix::fd::{AsFd, BorrowedFd, OwnedFd};
 use rustix::fs::{self, AtFlags, CWD, Dir, FileType, Mode, OFlags};
 use rustix::io::Errno;
@@ -132,7 +132,7 @@ fn walk_children(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use bounded_io::MonotonicDeadline;
+    use fastgate_base::deadline::MonotonicDeadline;
     use std::time::Duration;
 
     #[test]

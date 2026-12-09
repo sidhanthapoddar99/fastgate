@@ -168,7 +168,8 @@ PATH="$FG_REAL_PATH" exec busctl "$@"
 }
 
 fn await_empty_linked_slice(dir: &Path) {
-    use fastgate_exec::{cgroup::retirement_file, deadline::MonotonicDeadline};
+    use fastgate_base::deadline::MonotonicDeadline;
+    use fastgate_exec::isolation::systemd::cgroup::retirement_file;
     use rustix::fs::{Mode, OFlags};
 
     let pin = rustix::fs::open(
@@ -185,7 +186,8 @@ fn await_empty_linked_slice(dir: &Path) {
             .expect("read refused slice population")
             .expect("refused slice remains linked");
         if events.lines().any(|line| line == "populated 0") {
-            let gone = fastgate_exec::cgroup::unlinked(&pin).expect("unlink probe");
+            let gone =
+                fastgate_exec::isolation::systemd::cgroup::unlinked(&pin).expect("unlink probe");
             assert!(!gone, "the refused slice stays linked");
             return;
         }

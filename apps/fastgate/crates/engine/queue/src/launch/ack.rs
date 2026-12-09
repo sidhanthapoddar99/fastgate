@@ -2,9 +2,10 @@
 //! invocation and its enclosing lease registration.
 
 use super::{PayloadTiming, ack_name};
-use crate::bounded_io::{self, MonotonicDeadline};
 use crate::scope::SliceMemory;
 use crate::store::Store;
+use fastgate_base::bounded_io;
+use fastgate_base::deadline::MonotonicDeadline;
 use fastgate_base::fs::flock::FileLock;
 use fastgate_schedule::model::Registration;
 use serde::{Deserialize, Serialize};
@@ -59,8 +60,8 @@ pub(super) fn reserve_ack(
         .map_err(|e| crate::store::io(store.root(), "resolved", &e))?;
     let uuid = Path::new("/proc/sys/kernel/random/uuid");
     loop {
-        let nonce =
-            crate::bounded_io::text(uuid).map_err(|e| crate::store::io(uuid, "read", &e))?;
+        let nonce = fastgate_base::bounded_io::text(uuid)
+            .map_err(|e| crate::store::io(uuid, "read", &e))?;
         let nonce = nonce.trim();
         if nonce.len() != 36 || !nonce.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-') {
             return Err(crate::store::io(
@@ -158,10 +159,10 @@ impl AckFile {
             Ok(true)
         };
         #[cfg(test)]
-        let stall = bounded_io::stalls::take(bounded_io::stalls::Point::StartupAck);
+        let stall = crate::stalls::take(crate::stalls::Point::StartupAck);
         bounded_io::write_before(deadline, move || {
             #[cfg(test)]
-            bounded_io::stalls::hold(stall);
+            crate::stalls::hold(stall);
             authorize()
         })
     }
@@ -217,8 +218,11 @@ impl AckFile {
         let owner = owner(path, seq).map_err(|d| std::io::Error::other(d.cause))?;
         let pending = format!("{owner}\n");
         let ready = format!("{pending}authorized\n");
-        let bytes =
-            crate::bounded_io::bytes(lock.file(), ready.len(), crate::bounded_io::READ_TIMEOUT)?;
+        let bytes = fastgate_base::bounded_io::bytes(
+            lock.file(),
+            ready.len(),
+            fastgate_base::bounded_io::READ_TIMEOUT,
+        )?;
         if phase == StartupPhase::Authorized && bytes == pending.as_bytes() {
             return Ok(None);
         }
@@ -377,10 +381,10 @@ pub(super) fn launcher_ready(path: &Path, seq: u64) -> Result<bool, String> {
 fn read_receipt(path: &Path) -> Result<Option<String>, String> {
     let owned = path.to_path_buf();
     #[cfg(test)]
-    let stall = bounded_io::stalls::take(bounded_io::stalls::Point::StartupAckRead);
+    let stall = crate::stalls::take(crate::stalls::Point::StartupAckRead);
     let text = bounded_io::with_deadline(move || {
         #[cfg(test)]
-        bounded_io::stalls::hold(stall);
+        crate::stalls::hold(stall);
         bounded_io::text_now(&owned)
     });
     match text {
@@ -428,7 +432,9 @@ fn parse_started(rest: &str) -> Option<(Start, Option<String>)> {
     let pid = fields.next()?.parse().ok()?;
     let birth = fields.next()?.parse().ok()?;
     let invocation = match fields.next() {
-        Some(id) if fastgate_exec::client::valid_invocation(id) => Some(id.to_owned()),
+        Some(id) if fastgate_exec::isolation::systemd::client::valid_invocation(id) => {
+            Some(id.to_owned())
+        }
         Some(_) => return None,
         None => None,
     };

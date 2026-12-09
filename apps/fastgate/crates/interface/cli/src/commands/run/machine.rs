@@ -93,7 +93,7 @@ impl Reserved {
     pub(super) fn build_cache(
         &self,
         home: &Path,
-        deadline: fastgate_exec::deadline::MonotonicDeadline,
+        deadline: fastgate_base::deadline::MonotonicDeadline,
     ) -> Result<fastgate_queue::builds::Cache, String> {
         let global = fastgate_workspace::config::load_global(home).map_err(|faults| {
             faults.first().map_or_else(
@@ -133,7 +133,7 @@ struct ShareOf {
     width: u32,
     gate_memory: Option<u64>,
     lease_env: Vec<(String, String)>,
-    slice: Option<PathBuf>,
+    unit: Option<fastgate_exec::isolation::Unit>,
     work_check: fastgate_run::machine::WorkCheck,
 }
 
@@ -159,7 +159,10 @@ impl Machine for Reserved {
             width,
             gate_memory: self.gate_memory,
             lease_env: env,
-            slice: self.slice.clone(),
+            unit: self
+                .slice
+                .clone()
+                .map(|dir| fastgate_exec::isolation::Unit::enclosing_slice(dir, hold_evidence)),
             work_check: std::sync::Arc::new(move |phase, deadline, allow| {
                 check(phase == WorkPhase::Preflight, deadline, allow)
             }),
@@ -188,28 +191,30 @@ impl Share for ShareOf {
         Some(self.work_check.clone())
     }
 
-    fn hold_unit(&self) -> Option<fastgate_run::machine::HoldUnit> {
-        self.slice.as_ref()?;
-        Some(|dir, deadline, _memory| {
-            use fastgate_queue::scope::HeldUnit;
-            let unit = HeldUnit::hold_until(dir, deadline)?;
-            let name = dir.display().to_string();
-            Ok(Box::new(move || {
-                if unit.killed()? {
-                    return Err(format!("systemd recorded an OOM kill in {name}"));
-                }
-                Ok(())
-            }))
-        })
-    }
-
-    fn slice(&self) -> Option<&Path> {
-        self.slice.as_deref()
+    fn unit(&self) -> Option<&fastgate_exec::isolation::Unit> {
+        self.unit.as_ref()
     }
 
     fn staging_logs(&self) -> std::io::Result<Option<PathBuf>> {
         fastgate_queue::launch::TempDirectories::staging_logs()
     }
+}
+
+/// Pins a unit made below the lease's slice, and reads after its retirement whether systemd
+/// recorded an OOM kill in it.
+fn hold_evidence(
+    dir: &Path,
+    deadline: Option<std::time::Instant>,
+) -> Result<fastgate_exec::isolation::UnitCheck, String> {
+    use fastgate_queue::scope::HeldUnit;
+    let unit = HeldUnit::hold_until(dir, deadline)?;
+    let name = dir.display().to_string();
+    Ok(Box::new(move || {
+        if unit.killed()? {
+            return Err(format!("systemd recorded an OOM kill in {name}"));
+        }
+        Ok(())
+    }))
 }
 
 pub(super) struct Work<'a> {
@@ -741,8 +746,12 @@ fn sample_peaks(slice: &Path, work: &Work<'_>, peaks: &mut [Option<u64>]) {
             Some(RunKind::Parts(parts)) => parts.len(),
             _ => 0,
         };
-        let reading =
-            fastgate_exec::process::scope::leased_target_peak(slice, work.run_id, index, parts);
+        let reading = fastgate_exec::isolation::systemd::scope::leased_target_peak(
+            slice,
+            work.run_id,
+            index,
+            parts,
+        );
         *peak = (*peak).max(reading);
     }
 }

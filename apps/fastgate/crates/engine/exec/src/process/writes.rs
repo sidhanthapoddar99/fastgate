@@ -89,7 +89,7 @@ fn usage() -> Option<u64> {
     u64::try_from(usage.as_ref().ru_oublock).ok()
 }
 
-pub(super) fn reaping<T, E>(wait: impl FnOnce() -> Result<Option<T>, E>) -> Result<Option<T>, E> {
+pub(crate) fn reaping<T, E>(wait: impl FnOnce() -> Result<Option<T>, E>) -> Result<Option<T>, E> {
     let mut waited = super::lock(&WAITED);
     let before = usage();
     let result = wait();
@@ -114,7 +114,7 @@ pub fn sampling_available() -> bool {
         .is_some()
 }
 
-pub(super) fn proc_bytes(rows: &str) -> Option<u64> {
+pub(crate) fn proc_bytes(rows: &str) -> Option<u64> {
     let mut writes = rows
         .lines()
         .filter_map(|line| line.strip_prefix("write_bytes:"));
@@ -130,6 +130,11 @@ pub struct Reading {
 }
 
 impl Reading {
+    /// The write counter of the cgroup whose folder is `dir`, from its `io.stat`.
+    pub fn of_cgroup(dir: &Path) -> Option<Self> {
+        Self::read(&dir.join("io.stat"))
+    }
+
     pub fn read(path: &Path) -> Option<Self> {
         let mut stat = File::open(path).ok()?;
         let info = stat.metadata().ok()?;

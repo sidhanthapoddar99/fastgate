@@ -8,12 +8,12 @@
 //! version adds survive a rewrite by this one. A file that cannot be read, or is in another format,
 //! is an error and stays as it is: only a missing one starts a history afresh.
 
-#[cfg(target_os = "linux")]
-use crate::bounded_io::MAX_BYTES;
 use crate::launch::{Ended, Finished, TempUsage};
 #[cfg(not(target_os = "linux"))]
 use crate::store::MAX_BYTES;
 use crate::store::{Store, io, make_dir, read_small};
+#[cfg(target_os = "linux")]
+use fastgate_base::bounded_io::MAX_BYTES;
 use fastgate_diag::{Diagnostic, codes::queue as code};
 use fastgate_schedule::Request;
 use fastgate_schedule::model::{Class, FORMAT, TempLimits};

@@ -1,0 +1,553 @@
+$ FG_TEST_COLD_MEMORY_MIB=512 fastgate gate --all
+exit: Some(0)
+--- stdout
+lint: passed (<secs> s)
+typecheck: passed (<secs> s)
+test: passed (<secs> s)
+check: passed (<secs> s)
+warning[FG4012]: 2 tracked files at the project root match no rule, such as `.gitignore`, so a change to one runs every default target
+  --> .gitignore
+  hint: run fastgate help selection
+fastgate gate passed (exit 0)
+--- stderr
+
+$ FG_TEST_COLD_MEMORY_MIB=512 fastgate gate --all --json
+exit: Some(0)
+--- stdout
+{
+  "schema_version": 1,
+  "command": "gate",
+  "ok": true,
+  "exit_code": 0,
+  "diagnostics": [],
+  "next": [],
+  "mode": "all",
+  "base_ref": null,
+  "base": null,
+  "root": "<project>",
+  "lease": "<gate-run>",
+  "rungs": [
+    {
+      "name": "lint",
+      "status": "passed",
+      "exit_code": 0,
+      "elapsed_ms": <live>,
+      "details": {
+        "schema_version": 1,
+        "command": "lint",
+        "ok": true,
+        "exit_code": 0,
+        "base_ref": "all",
+        "base": "",
+        "root": "<project>",
+        "outcome": "checked",
+        "summary": {
+          "units": 1,
+          "passed": 1,
+          "failed": 0,
+          "not_run": 0,
+          "errors": 0,
+          "warnings": 0,
+          "files": 1
+        },
+        "units": [
+          {
+            "name": "app-lint",
+            "tool": "ruff",
+            "status": "passed",
+            "version": "0.17.6",
+            "findings": [],
+            "files": 1,
+            "checked": 1,
+            "millis": <live>
+          }
+        ],
+        "skipped_units": [],
+        "lease": "<gate-run>",
+        "threads": 2,
+        "memory_bytes": 805306368,
+        "diagnostics": [],
+        "next": []
+      }
+    },
+    {
+      "name": "typecheck",
+      "status": "passed",
+      "exit_code": 0,
+      "elapsed_ms": <live>,
+      "details": {
+        "schema_version": 1,
+        "command": "typecheck",
+        "ok": true,
+        "exit_code": 0,
+        "base_ref": "all",
+        "base": "",
+        "root": "<project>",
+        "outcome": "checked",
+        "summary": {
+          "units": 1,
+          "passed": 1,
+          "failed": 0,
+          "not_run": 0,
+          "errors": 0,
+          "warnings": 0,
+          "files": 1
+        },
+        "units": [
+          {
+            "name": "app-types",
+            "tool": "tsc",
+            "status": "passed",
+            "version": "7.0.2",
+            "findings": [],
+            "files": 1,
+            "checked": 1,
+            "millis": <live>
+          }
+        ],
+        "skipped_units": [],
+        "lease": "<gate-run>",
+        "threads": 2,
+        "memory_bytes": 805306368,
+        "diagnostics": [],
+        "next": []
+      }
+    },
+    {
+      "name": "test",
+      "status": "passed",
+      "exit_code": 0,
+      "elapsed_ms": <live>,
+      "details": {
+        "schema_version": 1,
+        "command": "run",
+        "ok": true,
+        "exit_code": 0,
+        "run_id": "<gate-run>",
+        "run_dir": "<home>/fastgate/logs/<project-name>-<hex>-<hex>/<gate-run>",
+        "base": null,
+        "no_work": null,
+        "stopped": null,
+        "queue": "machine",
+        "width": 2,
+        "machine": {
+          "load_max": <live>,
+          "over_full": <live>
+        },
+        "targets": [
+          {
+            "name": "app-tests",
+            "status": "passed",
+            "tool": null,
+            "wall_ms": <live>,
+            "peak_bytes": <live>,
+            "peak_scope": "cgroup slice",
+            "write_bytes": 0,
+            "write_source": "getrusage",
+            "write_reason": null,
+            "build_placement": "disk",
+            "build_placement_reason": "this runner has no managed native Cargo entry",
+            "log": "<home>/fastgate/logs/<project-name>-<hex>-<hex>/<gate-run>/app-tests.log",
+            "cases": {
+              "selected": 1,
+              "passed": 1,
+              "failed": 0,
+              "not_run": 0,
+              "unjudged": 0,
+              "skipped": 0
+            },
+            "cpu_ms": <live>,
+            "waiting_ms": <live>,
+            "effective_width": <live>,
+            "waiting_share": <live>
+          }
+        ],
+        "steps": [],
+        "left_out": [],
+        "cases": {
+          "selected": 1,
+          "passed": 1,
+          "failed": 0,
+          "not_run": 0,
+          "unjudged": 0,
+          "skipped": 0
+        },
+        "failures": [],
+        "truncated": false,
+        "root": "<project>",
+        "diagnostics": [],
+        "next": [
+          "fastgate times --slowest 10"
+        ],
+        "tmpfs": {
+          "tmpdir_peak_bytes": <live>,
+          "scratch_peak_bytes": <live>,
+          "shmem_peak_bytes": <live>,
+          "tmpdir_limit_bytes": 201326592,
+          "scratch_limit_bytes": 80530636
+        }
+      }
+    },
+    {
+      "name": "check",
+      "status": "passed",
+      "exit_code": 0,
+      "elapsed_ms": <live>,
+      "details": {
+        "schema_version": 1,
+        "command": "check",
+        "ok": true,
+        "exit_code": 0,
+        "summary": {
+          "file": "<project>/fastgate.toml",
+          "targets": 3,
+          "groups": 0,
+          "rules": 1
+        },
+        "diagnostics": [
+          {
+            "code": "FG4012",
+            "severity": "warning",
+            "exit_class": "usage",
+            "title": "a tracked file matches no rule",
+            "cause": "2 tracked files at the project root match no rule, such as `.gitignore`, so a change to one runs every default target",
+            "location": {
+              "file": ".gitignore",
+              "line": null,
+              "column": null,
+              "key": null
+            },
+            "next": "fastgate help selection",
+            "notes": [],
+            "rendered": "warning[FG4012]: 2 tracked files at the project root match no rule, such as `.gitignore`, so a change to one runs every default target\n  --> .gitignore\n  hint: run fastgate help selection\n"
+          }
+        ],
+        "next": [
+          "fastgate config show"
+        ]
+      }
+    }
+  ]
+}
+--- stderr
+
+$ FG_TEST_COLD_MEMORY_MIB=512 fastgate gate --all
+exit: Some(1)
+--- stdout
+lint: passed (<secs> s)
+typecheck: passed (<secs> s)
+test: failed (<secs> s)
+  failed case app-tests / app-tests
+  log: <home>/fastgate/logs/<project-name>-<hex>-<hex>/<gate-run>/app-tests.log
+error[FG6010]: target `app-tests`: 1 case(s) failed
+  hint: run fastgate run --max-output 100
+check: not-run
+fastgate gate failed (exit 1)
+--- stderr
+
+$ FG_TEST_COLD_MEMORY_MIB=512 fastgate gate --all --json
+exit: Some(1)
+--- stdout
+{
+  "schema_version": 1,
+  "command": "gate",
+  "ok": false,
+  "exit_code": 1,
+  "diagnostics": [],
+  "next": [],
+  "mode": "all",
+  "base_ref": null,
+  "base": null,
+  "root": "<project>",
+  "lease": "<gate-run>",
+  "rungs": [
+    {
+      "name": "lint",
+      "status": "passed",
+      "exit_code": 0,
+      "elapsed_ms": <live>,
+      "details": {
+        "schema_version": 1,
+        "command": "lint",
+        "ok": true,
+        "exit_code": 0,
+        "base_ref": "all",
+        "base": "",
+        "root": "<project>",
+        "outcome": "checked",
+        "summary": {
+          "units": 1,
+          "passed": 1,
+          "failed": 0,
+          "not_run": 0,
+          "errors": 0,
+          "warnings": 0,
+          "files": 1
+        },
+        "units": [
+          {
+            "name": "app-lint",
+            "tool": "ruff",
+            "status": "passed",
+            "version": "0.17.6",
+            "findings": [],
+            "files": 1,
+            "checked": 1,
+            "millis": <live>
+          }
+        ],
+        "skipped_units": [],
+        "lease": "<gate-run>",
+        "threads": 2,
+        "memory_bytes": 805306368,
+        "diagnostics": [],
+        "next": []
+      }
+    },
+    {
+      "name": "typecheck",
+      "status": "passed",
+      "exit_code": 0,
+      "elapsed_ms": <live>,
+      "details": {
+        "schema_version": 1,
+        "command": "typecheck",
+        "ok": true,
+        "exit_code": 0,
+        "base_ref": "all",
+        "base": "",
+        "root": "<project>",
+        "outcome": "checked",
+        "summary": {
+          "units": 1,
+          "passed": 1,
+          "failed": 0,
+          "not_run": 0,
+          "errors": 0,
+          "warnings": 0,
+          "files": 1
+        },
+        "units": [
+          {
+            "name": "app-types",
+            "tool": "tsc",
+            "status": "passed",
+            "version": "7.0.2",
+            "findings": [],
+            "files": 1,
+            "checked": 1,
+            "millis": <live>
+          }
+        ],
+        "skipped_units": [],
+        "lease": "<gate-run>",
+        "threads": 2,
+        "memory_bytes": 805306368,
+        "diagnostics": [],
+        "next": []
+      }
+    },
+    {
+      "name": "test",
+      "status": "failed",
+      "exit_code": 1,
+      "elapsed_ms": <live>,
+      "details": {
+        "schema_version": 1,
+        "command": "run",
+        "ok": false,
+        "exit_code": 1,
+        "run_id": "<gate-run>",
+        "run_dir": "<home>/fastgate/logs/<project-name>-<hex>-<hex>/<gate-run>",
+        "base": null,
+        "no_work": null,
+        "stopped": {
+          "target": "app-tests",
+          "first_case": "app-tests",
+          "neighbourhood": [],
+          "not_run": [],
+          "untouched_targets": [],
+          "rerun": null
+        },
+        "queue": "machine",
+        "width": 2,
+        "machine": {
+          "load_max": <live>,
+          "over_full": <live>
+        },
+        "targets": [
+          {
+            "name": "app-tests",
+            "status": "failed",
+            "tool": null,
+            "wall_ms": <live>,
+            "peak_bytes": <live>,
+            "peak_scope": "cgroup slice",
+            "write_bytes": 0,
+            "write_source": "getrusage",
+            "write_reason": null,
+            "build_placement": "disk",
+            "build_placement_reason": "this runner has no managed native Cargo entry",
+            "log": "<home>/fastgate/logs/<project-name>-<hex>-<hex>/<gate-run>/app-tests.log",
+            "cases": {
+              "selected": 1,
+              "passed": 0,
+              "failed": 1,
+              "not_run": 0,
+              "unjudged": 0,
+              "skipped": 0
+            },
+            "cpu_ms": <live>,
+            "waiting_ms": <live>,
+            "effective_width": <live>,
+            "waiting_share": <live>
+          }
+        ],
+        "steps": [],
+        "left_out": [],
+        "cases": {
+          "selected": 1,
+          "passed": 0,
+          "failed": 1,
+          "not_run": 0,
+          "unjudged": 0,
+          "skipped": 0
+        },
+        "failures": [
+          {
+            "target": "app-tests",
+            "case": "app-tests",
+            "status": "failed",
+            "why": "failed",
+            "duration_ms": <live>,
+            "location": null,
+            "cause": [
+              "the command exited 1"
+            ],
+            "cause_cut": false,
+            "same_cause": [],
+            "same_cause_count": 0,
+            "rerun": "fastgate run app-tests",
+            "log": "<home>/fastgate/logs/<project-name>-<hex>-<hex>/<gate-run>/app-tests.log"
+          }
+        ],
+        "truncated": false,
+        "failure_output": {
+          "cases": [
+            {
+              "target": "app-tests",
+              "case": "app-tests",
+              "text": "the command exited 1"
+            }
+          ],
+          "bytes_dropped": 0
+        },
+        "root": "<project>",
+        "diagnostics": [
+          {
+            "code": "FG6010",
+            "severity": "error",
+            "exit_class": "failed",
+            "title": "a test case failed",
+            "cause": "target `app-tests`: 1 case(s) failed",
+            "location": null,
+            "next": "fastgate run --max-output 100",
+            "notes": [],
+            "rendered": "error[FG6010]: target `app-tests`: 1 case(s) failed\n  hint: run fastgate run --max-output 100\n"
+          }
+        ],
+        "next": [
+          "fastgate run app-tests"
+        ],
+        "tmpfs": {
+          "tmpdir_peak_bytes": <live>,
+          "scratch_peak_bytes": <live>,
+          "shmem_peak_bytes": <live>,
+          "tmpdir_limit_bytes": 201326592,
+          "scratch_limit_bytes": 80530636
+        }
+      }
+    },
+    {
+      "name": "check",
+      "status": "not-run",
+      "exit_code": null,
+      "elapsed_ms": null,
+      "details": null
+    }
+  ]
+}
+--- stderr
+
+$ FG_TEST_COLD_MEMORY_MIB=512 PATH=<home>/plain-tools fastgate gate --all
+exit: Some(3)
+--- stdout
+lint: not-run
+typecheck: not-run
+test: not-run
+check: not-run
+fastgate gate could not run in full (exit 3)
+--- stderr
+error[FG8011]: the ladder needs a user systemd scope
+  hint: run fastgate queue
+
+$ FG_TEST_COLD_MEMORY_MIB=512 PATH=<home>/plain-tools fastgate gate --all --json
+exit: Some(3)
+--- stdout
+{
+  "schema_version": 1,
+  "command": "gate",
+  "ok": false,
+  "exit_code": 3,
+  "diagnostics": [
+    {
+      "code": "FG8011",
+      "severity": "error",
+      "exit_class": "could-not-run",
+      "title": "the command under the lease could not run to its end",
+      "cause": "the ladder needs a user systemd scope",
+      "location": null,
+      "next": "fastgate queue",
+      "notes": [],
+      "rendered": "error[FG8011]: the ladder needs a user systemd scope\n  hint: run fastgate queue\n"
+    }
+  ],
+  "next": [],
+  "mode": "all",
+  "base_ref": null,
+  "base": null,
+  "root": "<project>",
+  "lease": null,
+  "rungs": [
+    {
+      "name": "lint",
+      "status": "not-run",
+      "exit_code": null,
+      "elapsed_ms": null,
+      "details": null
+    },
+    {
+      "name": "typecheck",
+      "status": "not-run",
+      "exit_code": null,
+      "elapsed_ms": null,
+      "details": null
+    },
+    {
+      "name": "test",
+      "status": "not-run",
+      "exit_code": null,
+      "elapsed_ms": null,
+      "details": null
+    },
+    {
+      "name": "check",
+      "status": "not-run",
+      "exit_code": null,
+      "elapsed_ms": null,
+      "details": null
+    }
+  ]
+}
+--- stderr
+

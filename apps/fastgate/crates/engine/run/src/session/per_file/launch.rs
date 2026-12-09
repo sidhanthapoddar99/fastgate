@@ -8,7 +8,7 @@ use crate::folder::Folder;
 use crate::process::{FileLog, redact::Redactor};
 use fastgate_diag::{Diagnostic, codes::run as code};
 #[cfg(target_os = "linux")]
-use fastgate_exec::process::scope::Slice;
+use fastgate_exec::isolation::systemd::scope::Slice;
 use fastgate_workspace::config::PerFile;
 use std::cmp::Reverse;
 use std::collections::BTreeMap;
@@ -229,8 +229,8 @@ impl<'a, 'r> Group<'a, 'r> {
             .with_work_check(self.t.share.work_check());
         #[cfg(target_os = "linux")]
         let launcher = launcher
-            .with_unit_evidence(self.t.share.hold_unit())
-            .with_lease_slice(self.req.queue_job.then(|| self.t.share.slice()).flatten());
+            .with_unit_evidence(self.t.share.unit())
+            .with_lease_slice(self.req.queue_job.then(|| self.t.share.unit()).flatten());
         Ok(Launch {
             root: self.req.root,
             settings: self.settings,

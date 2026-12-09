@@ -1,0 +1,408 @@
+$ fastgate queue
+exit: Some(0)
+--- stdout
+machine: 16 threads, 0.0 busy; 128.0 GiB (128.0 GiB available)
+budget: 16 threads and 128.0 GiB; the reserve keeps 0 threads and 0 B free; floor 1.0 MiB
+process containment: systemd user scopes
+
+nothing runs or waits
+--- stderr
+
+$ fastgate queue --json
+exit: Some(0)
+--- stdout
+{
+  "schema_version": 1,
+  "command": "queue",
+  "ok": true,
+  "exit_code": 0,
+  "queue": {
+    "containment": "systemd",
+    "machine": {
+      "threads": 16,
+      "memory_total": 137438953472,
+      "memory_available": 137438953472,
+      "load1": 0.0,
+      "busy_threads": 0.0,
+      "memory_full10": null
+    },
+    "budget": {
+      "threads": 16,
+      "memory": 137438953472,
+      "reserve_threads": 0,
+      "reserve_memory": 0,
+      "floor": 1048576,
+      "starve_after_ms": 600000
+    },
+    "running": [],
+    "waiting": [],
+    "damaged": []
+  },
+  "diagnostics": [],
+  "next": []
+}
+--- stderr
+
+$ fastgate queue why absent
+exit: Some(2)
+--- stdout
+--- stderr
+error[FG8007]: no run in the queue has the ID `absent`
+  hint: run fastgate queue
+
+$ fastgate queue why absent --json
+exit: Some(2)
+--- stdout
+{
+  "schema_version": 1,
+  "command": "queue why",
+  "ok": false,
+  "exit_code": 2,
+  "diagnostics": [
+    {
+      "code": "FG8007",
+      "severity": "error",
+      "exit_class": "usage",
+      "title": "no run in the queue has this ID",
+      "cause": "no run in the queue has the ID `absent`",
+      "location": null,
+      "next": "fastgate queue",
+      "notes": [],
+      "rendered": "error[FG8007]: no run in the queue has the ID `absent`\n  hint: run fastgate queue\n"
+    }
+  ],
+  "next": []
+}
+--- stderr
+
+$ fastgate queue cancel absent
+exit: Some(2)
+--- stdout
+--- stderr
+error[FG8007]: no run in the queue has the ID `absent`
+  hint: run fastgate queue
+
+$ fastgate queue cancel absent --json
+exit: Some(2)
+--- stdout
+{
+  "schema_version": 1,
+  "command": "queue cancel",
+  "ok": false,
+  "exit_code": 2,
+  "diagnostics": [
+    {
+      "code": "FG8007",
+      "severity": "error",
+      "exit_class": "usage",
+      "title": "no run in the queue has this ID",
+      "cause": "no run in the queue has the ID `absent`",
+      "location": null,
+      "next": "fastgate queue",
+      "notes": [],
+      "rendered": "error[FG8007]: no run in the queue has the ID `absent`\n  hint: run fastgate queue\n"
+    }
+  ],
+  "next": []
+}
+--- stderr
+
+$ fastgate queue
+exit: Some(0)
+--- stdout
+machine: 16 threads, 0.0 busy; 128.0 GiB (128.0 GiB available)
+budget: 16 threads and 128.0 GiB; the reserve keeps 0 threads and 0 B free; floor 1.0 MiB
+process containment: systemd user scopes
+
+running (1):
+  full  <project-name>-<hex>  .<project-name>  exec (edit)  16 threads, 32.0 MiB, using <bytes>  for <dur>
+
+waiting (1):
+  1. next  <project-name>-<hex>  .<project-name>  exec (edit)  waited <dur>: it needs 2 threads and 0 are free
+next: fastgate queue why
+--- stderr
+
+$ fastgate queue --json
+exit: Some(0)
+--- stdout
+{
+  "schema_version": 1,
+  "command": "queue",
+  "ok": true,
+  "exit_code": 0,
+  "queue": {
+    "containment": "systemd",
+    "machine": {
+      "threads": 16,
+      "memory_total": 137438953472,
+      "memory_available": 137438953472,
+      "load1": 0.0,
+      "busy_threads": 0.0,
+      "memory_full10": null
+    },
+    "budget": {
+      "threads": 16,
+      "memory": 137438953472,
+      "reserve_threads": 0,
+      "reserve_memory": 0,
+      "floor": 1048576,
+      "starve_after_ms": 600000
+    },
+    "running": [
+      {
+        "run": "full",
+        "project": "<project-name>-<hex>",
+        "worktree": "<project>",
+        "target": "exec",
+        "class": "edit",
+        "priority": "normal",
+        "threads": 16,
+        "memory": 33554432,
+        "memory_now": <live>,
+        "cpu_threads": null,
+        "running_ms": <live>,
+        "pid": <live>,
+        "holder_alive": true
+      }
+    ],
+    "waiting": [
+      {
+        "run": "next",
+        "project": "<project-name>-<hex>",
+        "worktree": "<project>",
+        "target": "exec",
+        "class": "edit",
+        "priority": "normal",
+        "threads_min": 2,
+        "threads_max": 2,
+        "memory": 33554432,
+        "waited_ms": <live>,
+        "place": 1,
+        "reason": {
+          "kind": "threads",
+          "need": 2,
+          "free": 0
+        },
+        "why": "it needs 2 threads and 0 are free",
+        "holding": [
+          "full"
+        ],
+        "estimate_ms": null
+      }
+    ],
+    "damaged": []
+  },
+  "diagnostics": [],
+  "next": [
+    "fastgate queue why"
+  ]
+}
+--- stderr
+
+$ fastgate queue why next
+exit: Some(0)
+--- stdout
+run next waits at place 1: it needs 2 threads and 0 are free · related grants full
+next: fastgate queue
+--- stderr
+
+$ fastgate queue why next --json
+exit: Some(0)
+--- stdout
+{
+  "schema_version": 1,
+  "command": "queue why",
+  "ok": true,
+  "exit_code": 0,
+  "why": [
+    {
+      "run": "next",
+      "state": "waiting",
+      "ahead": [],
+      "waiting": {
+        "run": "next",
+        "project": "<project-name>-<hex>",
+        "worktree": "<project>",
+        "target": "exec",
+        "class": "edit",
+        "priority": "normal",
+        "threads_min": 2,
+        "threads_max": 2,
+        "memory": 33554432,
+        "waited_ms": <live>,
+        "place": 1,
+        "reason": {
+          "kind": "threads",
+          "need": 2,
+          "free": 0
+        },
+        "why": "it needs 2 threads and 0 are free",
+        "holding": [
+          "full"
+        ],
+        "estimate_ms": null
+      },
+      "running": null
+    }
+  ],
+  "diagnostics": [],
+  "next": [
+    "fastgate queue"
+  ]
+}
+--- stderr
+
+$ fastgate queue why full
+exit: Some(0)
+--- stdout
+run full runs: 16 threads and 32.0 MiB, for <dur>
+next: fastgate queue
+--- stderr
+
+$ fastgate queue why full --json
+exit: Some(0)
+--- stdout
+{
+  "schema_version": 1,
+  "command": "queue why",
+  "ok": true,
+  "exit_code": 0,
+  "why": [
+    {
+      "run": "full",
+      "state": "running",
+      "ahead": [],
+      "waiting": null,
+      "running": {
+        "run": "full",
+        "project": "<project-name>-<hex>",
+        "worktree": "<project>",
+        "target": "exec",
+        "class": "edit",
+        "priority": "normal",
+        "threads": 16,
+        "memory": 33554432,
+        "memory_now": <live>,
+        "cpu_threads": null,
+        "running_ms": <live>,
+        "pid": <live>,
+        "holder_alive": true
+      }
+    }
+  ],
+  "diagnostics": [],
+  "next": [
+    "fastgate queue"
+  ]
+}
+--- stderr
+
+$ fastgate queue cancel full --json
+exit: Some(0)
+--- stdout
+{
+  "schema_version": 1,
+  "command": "queue cancel",
+  "ok": true,
+  "exit_code": 0,
+  "cancel": [
+    {
+      "run": "full",
+      "state": "running",
+      "reached": {
+        "kind": "scope",
+        "name": "<unit>.slice"
+      }
+    }
+  ],
+  "diagnostics": [],
+  "next": [
+    "fastgate queue"
+  ]
+}
+--- stderr
+
+$ queue exec --run full (cancelled)
+exit: Some(3)
+--- stdout
+run full ran `sleep` with 16 threads and 32.0 MiB after waiting <dur>: was cancelled in <dur>
+--- stderr
+error[FG8005]: run full was cancelled
+  hint: run fastgate queue
+
+$ queue exec --run next (after the cancel)
+exit: Some(0)
+--- stdout
+run next ran `true` with 2 threads and 32.0 MiB after waiting <dur>: exited 0 in <dur>, peak <bytes>
+next: fastgate queue
+--- stderr
+fastgate: run next waiting (place 1): it needs 2 threads and 0 are free
+
+$ fastgate queue cancel --project fixture
+exit: Some(0)
+--- stdout
+nothing of the project waits or runs
+next: fastgate queue
+--- stderr
+
+$ fastgate queue cancel --project fixture --json
+exit: Some(0)
+--- stdout
+{
+  "schema_version": 1,
+  "command": "queue cancel",
+  "ok": true,
+  "exit_code": 0,
+  "cancel": [],
+  "diagnostics": [],
+  "next": [
+    "fastgate queue"
+  ]
+}
+--- stderr
+
+$ fastgate queue
+exit: Some(0)
+--- stdout
+machine: 16 threads, 0.0 busy; 128.0 GiB (128.0 GiB available)
+budget: 16 threads and 128.0 GiB; the reserve keeps 0 threads and 0 B free; floor 1.0 MiB
+process containment: systemd user scopes
+
+nothing runs or waits
+--- stderr
+
+$ fastgate queue --json
+exit: Some(0)
+--- stdout
+{
+  "schema_version": 1,
+  "command": "queue",
+  "ok": true,
+  "exit_code": 0,
+  "queue": {
+    "containment": "systemd",
+    "machine": {
+      "threads": 16,
+      "memory_total": 137438953472,
+      "memory_available": 137438953472,
+      "load1": 0.0,
+      "busy_threads": 0.0,
+      "memory_full10": null
+    },
+    "budget": {
+      "threads": 16,
+      "memory": 137438953472,
+      "reserve_threads": 0,
+      "reserve_memory": 0,
+      "floor": 1048576,
+      "starve_after_ms": 600000
+    },
+    "running": [],
+    "waiting": [],
+    "damaged": []
+  },
+  "diagnostics": [],
+  "next": []
+}
+--- stderr
+

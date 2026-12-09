@@ -1,7 +1,7 @@
 //! Observe a live command's exit independently of the queue's resource checks.
 
-use crate::bounded_io::MonotonicDeadline;
 use crate::machine::{group, members, procs};
+use fastgate_base::deadline::MonotonicDeadline;
 use rustix::fd::OwnedFd;
 use rustix::process::{Signal, pidfd_send_signal};
 use std::path::{Path, PathBuf};

@@ -88,9 +88,10 @@ impl Queue {
         }
         let slice = match parent {
             Some(_) => None,
-            None => crate::bounded_io::within(deadline, || self.choose_slice(&req.run))?,
+            None => fastgate_base::bounded_io::within(deadline, || self.choose_slice(&req.run))?,
         };
-        let mut own = crate::bounded_io::within(deadline, || self.ticket(req, slice.as_ref()))?;
+        let mut own =
+            fastgate_base::bounded_io::within(deadline, || self.ticket(req, slice.as_ref()))?;
         own.parent = parent;
         if !own.ask.claims_only() {
             let mode = if self.application != super::Application::Explicit || self.parent.is_some()
@@ -113,7 +114,7 @@ impl Queue {
         }
         let disk_reader = crate::disk::ProbeReader::default();
         if let Some(policy) = &own.disk {
-            crate::bounded_io::within(deadline, || {
+            fastgate_base::bounded_io::within(deadline, || {
                 crate::disk::reclaim(policy, &self.store, &disk_reader)
             });
         }
@@ -169,11 +170,12 @@ impl Queue {
         // Probe disk outside the admission transaction.
         waiting_for.check(run)?;
         let (disk, recovery_due) =
-            crate::bounded_io::within(deadline, || self.probe_waiter(pending))?;
+            fastgate_base::bounded_io::within(deadline, || self.probe_waiter(pending))?;
         disk.check(pending.ticket.disk.iter())?;
         waiting_for.check(run)?;
-        let step =
-            crate::bounded_io::within(deadline, || self.commit_offer(pending, waiting_for, &disk));
+        let step = fastgate_base::bounded_io::within(deadline, || {
+            self.commit_offer(pending, waiting_for, &disk)
+        });
         if recovery_due || matches!(&step, Ok(Step::Granted(_))) {
             let store = self.store.clone();
             let _ = std::thread::Builder::new().spawn(move || store.cleanup());

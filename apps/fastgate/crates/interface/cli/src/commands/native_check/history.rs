@@ -23,10 +23,7 @@ impl Forecast {
         loaded: &Loaded,
         pick: &Pick,
     ) -> Result<Option<Self>, Failure> {
-        if queue.child_memory_budget().is_some()
-            || !queue.scopes
-            || !fastgate_queue::scope::available()
-        {
+        if queue.child_memory_budget().is_some() || !exact_peaks(queue.scopes) {
             return Ok(None);
         }
         let (threads, _) = queue.stable_capacity(req)?;
@@ -55,6 +52,13 @@ impl Forecast {
             run: MeasuredRun::exited_with(finished, success_exit)?,
         })
     }
+}
+
+/// Whether this host measures each run's exact memory peak, which a forecast learns from.
+fn exact_peaks(scopes: bool) -> bool {
+    use fastgate_exec::capabilities::Measure;
+    let declared = fastgate_exec::isolation::host::declared(scopes);
+    matches!(declared.peak, (Measure::Exact, _))
 }
 
 fn key(loaded: &Loaded, pick: &Pick, width: u32) -> Result<String, Failure> {

@@ -32,7 +32,7 @@ impl Claim {
         registration: Registration,
         owner: Owner,
     ) -> io::Result<(Self, FileLock)> {
-        let uuid = crate::bounded_io::text(Path::new("/proc/sys/kernel/random/uuid"))?;
+        let uuid = fastgate_base::bounded_io::text(Path::new("/proc/sys/kernel/random/uuid"))?;
         let uuid = uuid.trim();
         if !valid_uuid(uuid) {
             return Err(io::Error::other("invalid temporary claim nonce"));
@@ -168,7 +168,8 @@ pub(super) fn read(root: &OwnedFd, marker: &OsStr) -> io::Result<Option<(File, C
     let Some(file) = open_small(root, marker)? else {
         return Ok(None);
     };
-    let bytes = crate::bounded_io::bytes(&file, 4096, crate::bounded_io::READ_TIMEOUT)?;
+    let bytes =
+        fastgate_base::bounded_io::bytes(&file, 4096, fastgate_base::bounded_io::READ_TIMEOUT)?;
     let Ok(claim) = serde_json::from_slice::<Claim>(&bytes) else {
         return Ok(None);
     };

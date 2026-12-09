@@ -1,0 +1,384 @@
+== target scope, no variables
+| systemd-run
+--
+| --user
+--
+| --scope
+--
+| --quiet
+--
+| -p
+--
+| OOMPolicy=kill
+--
+| --expand-environment=no
+--
+| --unit=wnlphaufr6m9
+--
+| --description=fastgate 20261210-0000-fixture/3
+--
+| --slice=app-qfixture-rnr27raun0c1-tbsmtbhlg0q1.slice
+--
+| --
+--
+| bash
+--
+| -p
+--
+| -c
+--
+| check_scope() {
+|   local root=$1 want=$2 cg limit
+|   cg=$(sed -n 's/^0:://p' /proc/self/cgroup 2>/dev/null)
+|   case "$cg/" in
+|     "$want"/*) ;;
+|     *) echo "fastgate: this child is in cgroup ${cg:-(unreadable)}, not under $want" >&2; return 1 ;;
+|   esac
+|   limit=$(cat "$root${want%/*}/memory.swap.max" 2>/dev/null)
+|   if [ "$limit" != 0 ]; then
+|     echo "fastgate: the run's slice ${want%/*} reads memory.swap.max ${limit:-(unreadable)}, not 0" >&2
+|     return 1
+|   fi
+| }
+| check_scope "$2" "$3" || exit 125
+| set -- "$1" "${@:4}"
+| acknowledge() {
+|   local reply
+|   IFS= read -r reply
+| }
+| acknowledge || exit 125
+| check_name() {
+|   local attrs
+|   if attrs=$(declare -p "$1" 2>/dev/null); then
+|     attrs=${attrs#declare -}; attrs=${attrs%% *}
+|     case "$attrs" in *[raA]*) echo "fastgate: cannot export target variable $1" >&2; return 1;; esac
+|   fi
+| }
+| shopt -s execfail || exit 125
+| unset -v INVOCATION_ID || exit 125
+| printf ready > "$1" || exit 125
+| exec -- "${@:2}"
+| # Only a failed exec returns. Truncating the existing marker needs no new space.
+| : >| "$1" || kill -KILL "$$"
+| exit 125
+--
+| fastgate-guard
+--
+| /fixture/marker
+--
+| /sys/fs/cgroup
+--
+| /fixture-manager/app.slice/app-qfixture.slice/app-qfixture-rnr27raun0c1.slice/app-qfixture-rnr27raun0c1-tbsmtbhlg0q1.slice
+--
+
+== target scope, two variables
+| systemd-run
+--
+| --user
+--
+| --scope
+--
+| --quiet
+--
+| -p
+--
+| OOMPolicy=kill
+--
+| --expand-environment=no
+--
+| --unit=w1d8qgeid4dr
+--
+| --description=fastgate 20261210-0000-fixture/3
+--
+| --slice=app-qfixture-rnr27raun0c1-tbsmtbhlg0q1.slice
+--
+| --
+--
+| bash
+--
+| -p
+--
+| -c
+--
+| check_scope() {
+|   local root=$1 want=$2 cg limit
+|   cg=$(sed -n 's/^0:://p' /proc/self/cgroup 2>/dev/null)
+|   case "$cg/" in
+|     "$want"/*) ;;
+|     *) echo "fastgate: this child is in cgroup ${cg:-(unreadable)}, not under $want" >&2; return 1 ;;
+|   esac
+|   limit=$(cat "$root${want%/*}/memory.swap.max" 2>/dev/null)
+|   if [ "$limit" != 0 ]; then
+|     echo "fastgate: the run's slice ${want%/*} reads memory.swap.max ${limit:-(unreadable)}, not 0" >&2
+|     return 1
+|   fi
+| }
+| check_scope "$2" "$3" || exit 125
+| set -- "$1" "${@:4}"
+| acknowledge() {
+|   local reply
+|   IFS= read -r reply
+| }
+| acknowledge || exit 125
+| export -n FASTGATE_GUARD_V_0 || exit 125
+| export -n FASTGATE_GUARD_V_1 || exit 125
+| check_name() {
+|   local attrs
+|   if attrs=$(declare -p "$1" 2>/dev/null); then
+|     attrs=${attrs#declare -}; attrs=${attrs%% *}
+|     case "$attrs" in *[raA]*) echo "fastgate: cannot export target variable $1" >&2; return 1;; esac
+|   fi
+| }
+| shopt -s execfail || exit 125
+| check_name CARGO_TARGET_DIR || exit 125
+| check_name RUSTFLAGS || exit 125
+| unset -v INVOCATION_ID || exit 125
+| printf ready > "$1" || exit 125
+| CARGO_TARGET_DIR=${FASTGATE_GUARD_V_0} RUSTFLAGS=${FASTGATE_GUARD_V_1} exec -- "${@:2}"
+| # Only a failed exec returns. Truncating the existing marker needs no new space.
+| : >| "$1" || kill -KILL "$$"
+| exit 125
+--
+| fastgate-guard
+--
+| /fixture/marker
+--
+| /sys/fs/cgroup
+--
+| /fixture-manager/app.slice/app-qfixture.slice/app-qfixture-rnr27raun0c1.slice/app-qfixture-rnr27raun0c1-tbsmtbhlg0q1.slice
+--
+
+== start in a slice
+| systemd-run
+--
+| --user
+--
+| --scope
+--
+| --quiet
+--
+| --collect
+--
+| -p
+--
+| OOMPolicy=kill
+--
+| --expand-environment=no
+--
+| --unit=w997mdtibcj3
+--
+| --description=fastgate 20261210-0000-fixture/4
+--
+| --slice=app-qfixture-rnr27raun0c1-t6u7qdavenj8.slice
+--
+| --
+--
+| bash
+--
+| -p
+--
+| -c
+--
+| check_scope() {
+|   local root=$1 want=$2 cg limit
+|   cg=$(sed -n 's/^0:://p' /proc/self/cgroup 2>/dev/null)
+|   case "$cg/" in
+|     "$want"/*) ;;
+|     *) echo "fastgate: this child is in cgroup ${cg:-(unreadable)}, not under $want" >&2; return 1 ;;
+|   esac
+|   limit=$(cat "$root${want%/*}/memory.swap.max" 2>/dev/null)
+|   if [ "$limit" != 0 ]; then
+|     echo "fastgate: the run's slice ${want%/*} reads memory.swap.max ${limit:-(unreadable)}, not 0" >&2
+|     return 1
+|   fi
+| }
+| check_scope "$2" "$3" || exit 125
+| set -- "$1" "${@:4}"
+| acknowledge() {
+|   local reply
+|   IFS= read -r reply
+| }
+| acknowledge || exit 125
+| export -n FASTGATE_GUARD_V_0 || exit 125
+| export -n FASTGATE_GUARD_V_1 || exit 125
+| check_name() {
+|   local attrs
+|   if attrs=$(declare -p "$1" 2>/dev/null); then
+|     attrs=${attrs#declare -}; attrs=${attrs%% *}
+|     case "$attrs" in *[raA]*) echo "fastgate: cannot export target variable $1" >&2; return 1;; esac
+|   fi
+| }
+| shopt -s execfail || exit 125
+| check_name CARGO_TARGET_DIR || exit 125
+| check_name RUSTFLAGS || exit 125
+| unset -v INVOCATION_ID || exit 125
+| printf ready > "$1" || exit 125
+| CARGO_TARGET_DIR=${FASTGATE_GUARD_V_0} RUSTFLAGS=${FASTGATE_GUARD_V_1} exec -- "${@:2}"
+| # Only a failed exec returns. Truncating the existing marker needs no new space.
+| : >| "$1" || kill -KILL "$$"
+| exit 125
+--
+| fastgate-guard
+--
+| /fixture/marker
+--
+| /sys/fs/cgroup
+--
+| /fixture-manager/app.slice/app-qfixture.slice/app-qfixture-rnr27raun0c1.slice/app-qfixture-rnr27raun0c1-t6u7qdavenj8.slice
+--
+
+== isolated start in a slice
+| systemd-run
+--
+| --user
+--
+| --scope
+--
+| --quiet
+--
+| --collect
+--
+| -p
+--
+| OOMPolicy=kill
+--
+| --expand-environment=no
+--
+| --unit=wlttsdfcculq
+--
+| --description=fastgate 20261210-0000-fixture/4
+--
+| --slice=app-qfixture-rnr27raun0c1-t6u7qdavenj8.slice
+--
+| --
+--
+| bash
+--
+| -p
+--
+| -c
+--
+| check_scope() {
+|   local root=$1 want=$2 cg limit
+|   cg=$(sed -n 's/^0:://p' /proc/self/cgroup 2>/dev/null)
+|   case "$cg/" in
+|     "$want"/*) ;;
+|     *) echo "fastgate: this child is in cgroup ${cg:-(unreadable)}, not under $want" >&2; return 1 ;;
+|   esac
+|   limit=$(cat "$root${want%/*}/memory.swap.max" 2>/dev/null)
+|   if [ "$limit" != 0 ]; then
+|     echo "fastgate: the run's slice ${want%/*} reads memory.swap.max ${limit:-(unreadable)}, not 0" >&2
+|     return 1
+|   fi
+| }
+| check_scope "$2" "$3" || exit 125
+| set -- "$1" "${@:4}"
+| acknowledge() {
+|   local reply
+|   IFS= read -r reply
+| }
+| acknowledge || exit 125
+| export -n FASTGATE_GUARD_V_0 || exit 125
+| export -n FASTGATE_GUARD_V_1 || exit 125
+| check_name() {
+|   local attrs
+|   if attrs=$(declare -p "$1" 2>/dev/null); then
+|     attrs=${attrs#declare -}; attrs=${attrs%% *}
+|     case "$attrs" in *[raA]*) echo "fastgate: cannot export target variable $1" >&2; return 1;; esac
+|   fi
+| }
+| shopt -s execfail || exit 125
+| check_name CARGO_TARGET_DIR || exit 125
+| check_name RUSTFLAGS || exit 125
+| names=$(compgen -e) || exit 125
+| for name in $names; do export -n "$name"; done
+| unset -v INVOCATION_ID || exit 125
+| printf ready > "$1" || exit 125
+| CARGO_TARGET_DIR=${FASTGATE_GUARD_V_0} RUSTFLAGS=${FASTGATE_GUARD_V_1} exec -- "${@:2}"
+| # Only a failed exec returns. Truncating the existing marker needs no new space.
+| : >| "$1" || kill -KILL "$$"
+| exit 125
+--
+| fastgate-guard
+--
+| /fixture/marker
+--
+| /sys/fs/cgroup
+--
+| /fixture-manager/app.slice/app-qfixture.slice/app-qfixture-rnr27raun0c1.slice/app-qfixture-rnr27raun0c1-t6u7qdavenj8.slice
+--
+
+== start without a slice
+| /bin/bash
+--
+| -p
+--
+| -c
+--
+| acknowledge() {
+|   local reply
+|   IFS= read -r reply
+| }
+| acknowledge || exit 125
+| export -n FASTGATE_GUARD_V_0 || exit 125
+| export -n FASTGATE_GUARD_V_1 || exit 125
+| check_name() {
+|   local attrs
+|   if attrs=$(declare -p "$1" 2>/dev/null); then
+|     attrs=${attrs#declare -}; attrs=${attrs%% *}
+|     case "$attrs" in *[raA]*) echo "fastgate: cannot export target variable $1" >&2; return 1;; esac
+|   fi
+| }
+| shopt -s execfail || exit 125
+| check_name CARGO_TARGET_DIR || exit 125
+| check_name RUSTFLAGS || exit 125
+| unset -v INVOCATION_ID || exit 125
+| printf ready > "$1" || exit 125
+| CARGO_TARGET_DIR=${FASTGATE_GUARD_V_0} RUSTFLAGS=${FASTGATE_GUARD_V_1} exec -- "${@:2}"
+| # Only a failed exec returns. Truncating the existing marker needs no new space.
+| : >| "$1" || kill -KILL "$$"
+| exit 125
+--
+| fastgate-start
+--
+| /fixture/marker
+--
+
+== isolated start without a slice
+| /bin/bash
+--
+| -p
+--
+| -c
+--
+| acknowledge() {
+|   local reply
+|   IFS= read -r reply
+| }
+| acknowledge || exit 125
+| export -n FASTGATE_GUARD_V_0 || exit 125
+| export -n FASTGATE_GUARD_V_1 || exit 125
+| check_name() {
+|   local attrs
+|   if attrs=$(declare -p "$1" 2>/dev/null); then
+|     attrs=${attrs#declare -}; attrs=${attrs%% *}
+|     case "$attrs" in *[raA]*) echo "fastgate: cannot export target variable $1" >&2; return 1;; esac
+|   fi
+| }
+| shopt -s execfail || exit 125
+| check_name CARGO_TARGET_DIR || exit 125
+| check_name RUSTFLAGS || exit 125
+| names=$(compgen -e) || exit 125
+| for name in $names; do export -n "$name"; done
+| unset -v INVOCATION_ID || exit 125
+| printf ready > "$1" || exit 125
+| CARGO_TARGET_DIR=${FASTGATE_GUARD_V_0} RUSTFLAGS=${FASTGATE_GUARD_V_1} exec -- "${@:2}"
+| # Only a failed exec returns. Truncating the existing marker needs no new space.
+| : >| "$1" || kill -KILL "$$"
+| exit 125
+--
+| fastgate-start
+--
+| /fixture/marker
+--
+

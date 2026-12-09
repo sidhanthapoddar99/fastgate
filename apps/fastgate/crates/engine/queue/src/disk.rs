@@ -192,7 +192,7 @@ pub(crate) fn policies_for<'a>(
 }
 
 fn disk_deadline() -> Instant {
-    Instant::now() + crate::bounded_io::remaining(crate::bounded_io::READ_TIMEOUT)
+    Instant::now() + fastgate_base::bounded_io::remaining(fastgate_base::bounded_io::READ_TIMEOUT)
 }
 
 #[derive(Default)]
@@ -239,7 +239,7 @@ impl DiskProbes {
 /// operation blocked, but it cannot consume readers for a different caller or for memory records.
 #[derive(Default)]
 pub(crate) struct ProbeReader {
-    workers: crate::bounded_io::DiskWorkers,
+    workers: fastgate_base::bounded_io::DiskWorkers,
     jobs: Mutex<BTreeMap<PathBuf, Weak<Pending>>>,
 }
 
@@ -494,7 +494,7 @@ mod tests {
         let probes = DiskProbes::default();
         let soon = || Some(Instant::now() + Duration::from_millis(200));
         for _ in 0..2 {
-            crate::bounded_io::within(soon(), || probes.reader().observe([&policy]));
+            fastgate_base::bounded_io::within(soon(), || probes.reader().observe([&policy]));
         }
         assert_eq!(
             reads.load(Ordering::SeqCst),

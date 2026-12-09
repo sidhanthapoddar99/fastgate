@@ -59,6 +59,7 @@ fastgate-exec = { workspace = true, features = ["test-scratch"] }
 fastgate-queue = { workspace = true, features = ["test-machine", "test-queue"] }
 fastgate-run = { workspace = true, features = ["test-retirement", "test-scratch"] }
 jsonschema.workspace = true
+regex.workspace = true
 serde_json.workspace = true
 
 [lints]

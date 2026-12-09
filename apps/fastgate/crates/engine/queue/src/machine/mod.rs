@@ -5,11 +5,9 @@
 pub mod cgroup;
 pub(crate) mod group;
 pub mod members;
-pub(crate) mod parse;
 pub mod procs;
 
-pub use parse::CpuTicks;
-
+use fastgate_base::kernel_files::{self, CpuTicks};
 use fastgate_diag::{Diagnostic, codes::queue as code};
 use fastgate_schedule::model::Machine;
 use serde::Serialize;
@@ -27,7 +25,7 @@ pub const IO_PSI: &str = "/proc/pressure/io";
 pub fn probe() -> fastgate_diag::Result<Machine> {
     let meminfo = read(Path::new(MEMINFO))?;
     let field = |name: &str| {
-        parse::meminfo(&meminfo, name)
+        kernel_files::meminfo(&meminfo, name)
             .ok_or_else(|| unreadable(Path::new(MEMINFO), &format!("no `{name}` in kB")))
     };
     let loadavg = read(Path::new(LOADAVG))?;
@@ -35,7 +33,7 @@ pub fn probe() -> fastgate_diag::Result<Machine> {
         threads: cpu_ticks()?.cpus,
         memory_total: field("MemTotal")?,
         memory_available: field("MemAvailable")?,
-        load1: parse::load1(&loadavg)
+        load1: kernel_files::load1(&loadavg)
             .ok_or_else(|| unreadable(Path::new(LOADAVG), "no load average"))?,
         busy_threads: 0.0,
         memory_full10: memory_pressure()?,
@@ -46,7 +44,7 @@ pub fn probe() -> fastgate_diag::Result<Machine> {
 pub fn swap() -> fastgate_diag::Result<(u64, u64)> {
     let meminfo = read(Path::new(MEMINFO))?;
     let field = |name: &str| {
-        parse::meminfo(&meminfo, name)
+        kernel_files::meminfo(&meminfo, name)
             .ok_or_else(|| unreadable(Path::new(MEMINFO), &format!("no `{name}` in kB")))
     };
     Ok((field("SwapTotal")?, field("SwapFree")?))
@@ -75,7 +73,8 @@ pub fn own_threads() -> fastgate_diag::Result<u32> {
 /// The machine's CPU time so far, from `/proc/stat`.
 pub fn cpu_ticks() -> fastgate_diag::Result<CpuTicks> {
     let text = read(Path::new(STAT))?;
-    parse::cpu_stat(&text).ok_or_else(|| unreadable(Path::new(STAT), "no `cpu` line with 8 fields"))
+    kernel_files::cpu_stat(&text)
+        .ok_or_else(|| unreadable(Path::new(STAT), "no `cpu` line with 8 fields"))
 }
 
 pub(crate) fn memory_pressure() -> fastgate_diag::Result<Option<f64>> {
@@ -85,17 +84,17 @@ pub(crate) fn memory_pressure() -> fastgate_diag::Result<Option<f64>> {
 /// A pressure reading, or `None` on a kernel built without pressure accounting. A file that is
 /// there but cannot be read or understood is an error: the pressure stop would be off unseen.
 pub fn pressure(file: &Path, line: &str) -> fastgate_diag::Result<Option<f64>> {
-    let text = match crate::bounded_io::text(file) {
+    let text = match fastgate_base::bounded_io::text(file) {
         Ok(t) => t,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(e) => return Err(unreadable(file, &e.to_string())),
     };
-    parse::pressure_avg10(&text, line)
+    kernel_files::pressure_avg10(&text, line)
         .map(Some)
         .ok_or_else(|| unreadable(file, &format!("no `{line}` line with `avg10`")))
 }
 
-pub(crate) use fastgate_exec::cgroup::ROOT as CGROUP_ROOT;
+pub(crate) use fastgate_exec::isolation::systemd::cgroup::ROOT as CGROUP_ROOT;
 
 /// The folder of a cgroup path such as `/user.slice/x.scope`.
 pub fn cgroup_dir(rel: &str) -> PathBuf {
@@ -116,17 +115,25 @@ pub struct Usage {
 
 /// Reads the usage of the cgroup at `dir`.
 pub fn usage(dir: &Path) -> Option<Usage> {
-    usage_with(|name| crate::bounded_io::text(&dir.join(name)).ok())
+    usage_with(|name| fastgate_base::bounded_io::text(&dir.join(name)).ok())
+}
+
+/// Read a counter while the worker is inside the queue's existing filesystem cutoff.
+pub(crate) fn retirement_file(
+    group: &rustix::fd::OwnedFd,
+    name: &str,
+) -> std::io::Result<Option<String>> {
+    let cutoff = fastgate_base::bounded_io::call_cutoff()
+        .ok_or_else(fastgate_base::bounded_io::read_timeout)?;
+    fastgate_exec::isolation::systemd::cgroup::retirement_file(group, name, cutoff)
 }
 
 /// The caller holds the cgroup identity. A lost optional sample is discarded.
 pub(crate) fn usage_from_pin(group: &rustix::fd::OwnedFd) -> Option<Usage> {
     let group = group.try_clone().ok()?;
-    crate::bounded_io::with_deadline(move || {
+    fastgate_base::bounded_io::with_deadline(move || {
         Ok(usage_with(|name| {
-            crate::bounded_io::retirement_file(&group, name)
-                .ok()
-                .flatten()
+            crate::machine::retirement_file(&group, name).ok().flatten()
         }))
     })
     .ok()
@@ -134,13 +141,13 @@ pub(crate) fn usage_from_pin(group: &rustix::fd::OwnedFd) -> Option<Usage> {
 }
 
 fn usage_with(read: impl Fn(&str) -> Option<String>) -> Option<Usage> {
-    let before = parse::count(&read("memory.current")?)?;
-    let inactive = parse::keyed(&read("memory.stat")?, "inactive_file")?;
-    let after = parse::count(&read("memory.current")?)?;
+    let before = kernel_files::count(&read("memory.current")?)?;
+    let inactive = kernel_files::keyed(&read("memory.stat")?, "inactive_file")?;
+    let after = kernel_files::count(&read("memory.current")?)?;
     // If memory grew or shrank while reading the cache, keep the larger observation.
     let memory = before.max(after).saturating_sub(inactive);
-    let peak = read("memory.peak").and_then(|t| parse::count(&t));
-    let cpu_usec = read("cpu.stat").and_then(|t| parse::cpu_usage_usec(&t));
+    let peak = read("memory.peak").and_then(|t| kernel_files::count(&t));
+    let cpu_usec = read("cpu.stat").and_then(|t| kernel_files::cpu_usage_usec(&t));
     Some(Usage {
         memory,
         peak,
@@ -149,13 +156,13 @@ fn usage_with(read: impl Fn(&str) -> Option<String>) -> Option<Usage> {
 }
 
 pub(crate) fn cpu_usage(dir: &Path) -> Option<u64> {
-    crate::bounded_io::text(&dir.join("cpu.stat"))
+    fastgate_base::bounded_io::text(&dir.join("cpu.stat"))
         .ok()
-        .and_then(|t| parse::cpu_usage_usec(&t))
+        .and_then(|t| kernel_files::cpu_usage_usec(&t))
 }
 
 fn read(file: &Path) -> fastgate_diag::Result<String> {
-    crate::bounded_io::text(file).map_err(|e| unreadable(file, &e.to_string()))
+    fastgate_base::bounded_io::text(file).map_err(|e| unreadable(file, &e.to_string()))
 }
 
 pub(crate) fn unreadable(file: &Path, why: &str) -> Box<Diagnostic> {

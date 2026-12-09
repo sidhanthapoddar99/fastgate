@@ -210,7 +210,7 @@ pub enum Presence {
 pub fn populated(dir: &Path) -> Result<bool, String> {
     let name = dir.to_path_buf();
     let path = dir.join("cgroup.events");
-    let text = crate::bounded_io::with_deadline(move || named_population_file(&name))
+    let text = fastgate_base::bounded_io::with_deadline(move || named_population_file(&name))
         .map_err(|e| format!("{} cannot be read: {e}", path.display()))?;
     text.map(|text| parse_population(&path, &text))
         .transpose()
@@ -224,7 +224,7 @@ fn named_population_file(dir: &Path) -> std::io::Result<Option<String>> {
         Err(Errno::NOENT) => return Ok(None),
         Err(e) => return Err(e.into()),
     };
-    let events = crate::bounded_io::retirement_file(&pin, "cgroup.events")?;
+    let events = crate::machine::retirement_file(&pin, "cgroup.events")?;
     if events.is_none() {
         // Legacy callers ask about the current name. Unlink of our pin cannot
         // account for a successor at that name.
@@ -258,8 +258,8 @@ fn owned_population(dir: &Path, pin: &OwnedFd) -> Result<Option<bool>, String> {
     let path = dir.join("cgroup.events");
     let error = |e| format!("{} cannot be read: {e}", path.display());
     let pin = pin.try_clone().map_err(error)?;
-    crate::bounded_io::with_deadline(move || {
-        crate::bounded_io::retirement_file(&pin, "cgroup.events")
+    fastgate_base::bounded_io::with_deadline(move || {
+        crate::machine::retirement_file(&pin, "cgroup.events")
     })
     .map_err(error)?
     .map(|text| parse_population(&path, &text))

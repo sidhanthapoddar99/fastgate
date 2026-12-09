@@ -2,17 +2,23 @@
 //! still be the one it created before fastgate reads it as evidence or acts on it.
 
 use super::{MemoryHigh, Slice, client};
-use fastgate_exec::cgroup;
-use fastgate_exec::cgroup::manager::user_command;
-use fastgate_exec::cgroup::transient;
-use fastgate_exec::client::{Capture, RunError, property, run_tracked_until, valid_invocation};
-use fastgate_exec::process::scope::{RetirementError, RetirementStage, inactive_without_job};
+use fastgate_exec::isolation::systemd::cgroup;
+use fastgate_exec::isolation::systemd::cgroup::manager::user_command;
+use fastgate_exec::isolation::systemd::cgroup::transient;
+use fastgate_exec::isolation::systemd::client::{
+    Capture, RunError, property, run_tracked_until, valid_invocation,
+};
+use fastgate_exec::isolation::systemd::scope::{
+    RetirementError, RetirementStage, inactive_without_job,
+};
 use rustix::fd::OwnedFd;
 use serde::{Deserialize, Serialize};
 use std::io;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
+#[cfg(test)]
+mod argv_snapshot;
 mod monitor;
 mod pin;
 mod retire;
@@ -189,7 +195,7 @@ impl Slice {
             ["ManagedOOMMemoryPressureLimit", "u", &pressure],
         ];
         // Use the same manager runtime as systemd-run. The caller's bus belongs to the payload.
-        fastgate_exec::client::plain_busctl_stderr(&mut cmd);
+        fastgate_exec::isolation::systemd::client::plain_busctl_stderr(&mut cmd);
         cmd.env_remove("DBUS_SESSION_BUS_ADDRESS");
         transient::call(&mut cmd, deadline, &self.name, &properties);
         let (status, stderr) = run_tracked_until(&mut cmd, Capture::Stderr, deadline)?;
@@ -231,7 +237,7 @@ impl Slice {
             return self.bind_ownership(owned).map(Some);
         };
         let deadline = client::deadline();
-        crate::bounded_io::within(Some(deadline), || {
+        fastgate_base::bounded_io::within(Some(deadline), || {
             let mut fields = CREATED_PROPERTIES.to_vec();
             fields.extend(["LoadState", "ActiveState", "Job"]);
             loop {
@@ -351,7 +357,7 @@ impl Slice {
             return Ok(());
         }
         let deadline = client::deadline();
-        crate::bounded_io::within(Some(deadline), || {
+        fastgate_base::bounded_io::within(Some(deadline), || {
             let output = self
                 .retirement_properties()
                 .map_err(|why| RetirementError::new(RetirementStage::ManagerQuery, why))?;
@@ -408,7 +414,7 @@ impl Slice {
     }
 
     fn cgroup_missing(&self) -> Result<bool, RetirementError> {
-        crate::bounded_io::missing(&self.dir)
+        fastgate_base::bounded_io::missing(&self.dir)
             .map_err(|why| RetirementError::new(RetirementStage::UnlinkRead, why.to_string()))
     }
 

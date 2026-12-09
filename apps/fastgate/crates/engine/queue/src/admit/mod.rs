@@ -5,6 +5,8 @@ mod child;
 mod estimate;
 mod pending;
 mod plan;
+#[cfg(test)]
+mod plan_sequence;
 mod validate;
 mod wait;
 mod within;
@@ -349,7 +351,11 @@ impl Queue {
             self.store.observe_pressure(machine.memory_full10)?;
         }
         scan.require_complete()?;
+        #[cfg(test)]
+        let recorded = tickets.clone();
         let plan = plan::plan_for(&self.limits, &machine, &scan, tickets, Some(&own.run), disk)?;
+        #[cfg(test)]
+        plan_sequence::record(&self.limits, &machine, &scan, &recorded, &plan);
         Ok((scan, plan, machine))
     }
 

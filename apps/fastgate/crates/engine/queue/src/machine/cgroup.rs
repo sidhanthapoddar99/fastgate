@@ -2,7 +2,8 @@
 //! limits a run's scope must carry when its slice sits outside them. A limit file that cannot be
 //! read is an error, never "no limit": admission would then pass on evidence it does not have.
 
-use super::{CGROUP_ROOT, cgroup_dir, parse, unreadable};
+use super::{CGROUP_ROOT, cgroup_dir, unreadable};
+use fastgate_base::kernel_files;
 use fastgate_schedule::model::CgroupMemory;
 use std::path::{Path, PathBuf};
 
@@ -16,24 +17,33 @@ pub(crate) fn memory_max(dir: &Path) -> fastgate_diag::Result<Option<u64>> {
     let Some(text) = read_opt(&file)? else {
         return Ok(None);
     };
-    parse::limit(&text).ok_or_else(|| unreadable(&file, "not a limit"))
+    kernel_files::limit(&text).ok_or_else(|| unreadable(&file, "not a limit"))
 }
 
 /// The memory limit of the cgroup at `dir` and its use now. `None` when it sets no limit, has no
 /// memory controller, or is gone.
 pub fn memory(dir: &Path) -> fastgate_diag::Result<Option<CgroupMemory>> {
     let path = dir.to_owned();
-    crate::bounded_io::with_deadline(move || memory_sample::read(&path))
+    fastgate_base::bounded_io::with_deadline(move || memory_sample::read(&path))
+        .map(|reading| reading.map(limit_and_use))
         .map_err(|why| unreadable(dir, &why.to_string()))
 }
 
 pub(crate) fn pinned_memory(dir: rustix::fd::OwnedFd) -> std::io::Result<Option<CgroupMemory>> {
-    crate::bounded_io::with_deadline(move || memory_sample::read_at(&dir))
+    fastgate_base::bounded_io::with_deadline(move || memory_sample::read_at(&dir))
+        .map(|reading| reading.map(limit_and_use))
+}
+
+fn limit_and_use(reading: fastgate_exec::isolation::types::MemoryReading) -> CgroupMemory {
+    CgroupMemory {
+        max: reading.max,
+        used: reading.used,
+    }
 }
 
 pub(crate) fn cache_estimate(dir: &Path) -> Option<u64> {
     let path = dir.to_owned();
-    crate::bounded_io::with_deadline(move || memory_sample::estimate(&path))
+    fastgate_base::bounded_io::with_deadline(move || memory_sample::estimate(&path))
         .ok()
         .flatten()
         .map(|(_, credit)| credit)
@@ -44,7 +54,9 @@ pub(crate) fn child_capacity(
     grant: u64,
     children: Vec<(rustix::fd::OwnedFd, u64, usize)>,
 ) -> std::io::Result<u64> {
-    crate::bounded_io::with_deadline(move || memory_sample::capacity(&parent, grant, &children))
+    fastgate_base::bounded_io::with_deadline(move || {
+        memory_sample::capacity(&parent, grant, &children)
+    })
 }
 
 /// The largest independent request the parent can fit after sibling grants retire.
@@ -54,7 +66,7 @@ pub(crate) fn child_upper_bound(
     caller: Option<PathBuf>,
     supervisor_scope: Option<PathBuf>,
 ) -> std::io::Result<u64> {
-    crate::bounded_io::with_deadline(move || {
+    fastgate_base::bounded_io::with_deadline(move || {
         memory_sample::upper_bound(
             &parent,
             grant,
@@ -114,8 +126,10 @@ pub(crate) fn process(pid: u32) -> fastgate_diag::Result<PathBuf> {
 }
 
 fn process_file(file: &Path) -> fastgate_diag::Result<PathBuf> {
-    let text = crate::bounded_io::text(file).map_err(|e| unreadable(file, &e.to_string()))?;
-    let rel = parse::cgroup_path(&text).ok_or_else(|| unreadable(file, "no cgroup v2 line"))?;
+    let text =
+        fastgate_base::bounded_io::text(file).map_err(|e| unreadable(file, &e.to_string()))?;
+    let rel =
+        kernel_files::cgroup_path(&text).ok_or_else(|| unreadable(file, "no cgroup v2 line"))?;
     Ok(cgroup_dir(rel))
 }
 
@@ -160,7 +174,7 @@ fn lost_limit(ancestors: Vec<PathBuf>, slice: &Path) -> fastgate_diag::Result<Op
 
 /// A file's text, or `None` when it is not there.
 fn read_opt(file: &Path) -> fastgate_diag::Result<Option<String>> {
-    match crate::bounded_io::text(file) {
+    match fastgate_base::bounded_io::text(file) {
         Ok(t) => Ok(Some(t)),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
         Err(e) => Err(unreadable(file, &e.to_string())),

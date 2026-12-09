@@ -1,8 +1,8 @@
 //! nix is built with only the modules this workspace calls. Each extra feature compiles another
 //! module, such as sockets or ptrace, that nothing here uses.
 
-/// fcntl and stat, wait and prctl, getrusage, kill, and the user database.
-const CALLED: [&str; 5] = ["fs", "process", "resource", "signal", "user"];
+/// kqueue, fcntl and stat, wait and prctl, getrusage, kill, and the user database.
+const CALLED: [&str; 6] = ["event", "fs", "process", "resource", "signal", "user"];
 
 #[test]
 fn nix_builds_only_the_modules_the_workspace_calls() {

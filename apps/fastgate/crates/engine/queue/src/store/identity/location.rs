@@ -3,7 +3,6 @@ use fastgate_diag::{Diagnostic, Result, codes::queue as code};
 #[cfg(not(feature = "test-queue"))]
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
 
 pub(in crate::store) fn queue_path() -> Result<PathBuf> {
     choose_path(private_runtime(), account_home)
@@ -62,7 +61,7 @@ fn account_home() -> Result<PathBuf> {
 #[cfg(not(feature = "test-queue"))]
 fn account_home() -> Result<PathBuf> {
     let uid = rustix::process::geteuid().as_raw();
-    crate::bounded_io::with_deadline(move || {
+    fastgate_base::bounded_io::with_deadline(move || {
         let output = fastgate_base::reaper::output(
             std::process::Command::new("/usr/bin/getent").args(["passwd", &uid.to_string()]),
         )?;
@@ -84,50 +83,13 @@ fn unavailable(cause: &str) -> Box<Diagnostic> {
 
 /// The kernel boot ID is constant for the process lifetime.
 pub fn boot_id() -> Result<&'static str> {
-    static ID: OnceLock<String> = OnceLock::new();
-    let path = Path::new(fastgate_base::proc::BOOT_ID);
-    cached_boot_id(&ID, || {
-        let id = crate::bounded_io::text(path)?.trim().to_owned();
-        if fastgate_base::proc::is_loose_boot_id(&id) {
-            Ok(id)
-        } else {
-            Err(std::io::Error::other("invalid kernel boot ID"))
-        }
-    })
-    .map_err(|e| io(path, "read", &e))
-}
-
-fn cached_boot_id(
-    cache: &OnceLock<String>,
-    read: impl FnOnce() -> std::io::Result<String>,
-) -> std::io::Result<&str> {
-    if let Some(id) = cache.get() {
-        return Ok(id);
-    }
-    // Optional observers use shorter read deadlines than admission. Share the
-    // stable value only, so a timed-out observer cannot poison a later read.
-    let id = read()?;
-    Ok(cache.get_or_init(|| id))
+    fastgate_base::process::linux::boot_id()
+        .map_err(|e| io(Path::new(fastgate_base::proc::BOOT_ID), "read", &e))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn a_timed_out_boot_id_read_leaves_the_cache_available() {
-        let cache = OnceLock::new();
-        let timeout = || Err(std::io::Error::from(std::io::ErrorKind::TimedOut));
-        assert_eq!(
-            cached_boot_id(&cache, timeout).unwrap_err().kind(),
-            std::io::ErrorKind::TimedOut
-        );
-        assert_eq!(
-            cached_boot_id(&cache, || Ok("boot".into())).unwrap(),
-            "boot"
-        );
-        assert_eq!(cached_boot_id(&cache, timeout).unwrap(), "boot");
-    }
 
     #[test]
     fn a_test_build_without_a_private_queue_refuses_the_account_home() {

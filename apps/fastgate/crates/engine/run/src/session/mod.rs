@@ -23,11 +23,12 @@ use crate::contract::{CasePriority, Filter};
 use crate::driver::Event;
 use crate::folder::Folder;
 use crate::machine::{LoadWatch, Machine, Need, Seen, Share};
+#[cfg(not(target_os = "linux"))]
 use crate::process::scope;
 use crate::verdict::{Judged, TargetStatus};
 use fastgate_diag::{Diagnostic, codes::run as code};
 #[cfg(target_os = "linux")]
-use fastgate_exec::client;
+use fastgate_exec::isolation::systemd::client;
 use fastgate_exec::process::guard::{self, Guard};
 use fastgate_exec::process::owned;
 use fastgate_workspace::config::Config;
@@ -223,7 +224,7 @@ pub fn run_with_verdict_cache(
     };
     // Targets and their prepare steps are serialized in this supervisor.
     #[cfg(target_os = "linux")]
-    let _reaper = fastgate_exec::process::reaper::Reaper::start()
+    let _reaper = fastgate_exec::isolation::group::reaper::Reaper::start()
         .map_err(|why| Diagnostic::error(&code::CANNOT_START, why))?;
     let share = req.machine.reserve(&Need {
         threads: req.threads,
@@ -392,48 +393,24 @@ fn guarded(
     req: &Request<'_>,
     share: &dyn Share,
     diagnostics: &mut Vec<Diagnostic>,
-) -> fastgate_diag::Result<Option<OwnedSlice>> {
+) -> fastgate_diag::Result<Option<RunUnit>> {
+    use fastgate_exec::isolation::{Backend, Claim, spec::UnitSpec, systemd};
     match req.guard {
         Guard::Required => {
             let deadline = client::deadline_after(start_budget(req.config, req.targets))
                 .map_err(|e| guard::unavailable(&e.to_string()))?;
-            let slice = owned::prepare_slice(|| {
-                scope::RunSlice::start_until(req.run_id, share.slice(), deadline, |name| {
-                    req.scratch.record_slice(name).map_err(|d| d.cause)
-                })
-                .map_err(|failure| match failure {
-                    scope::StartFailure::Unsubmitted(why) | scope::StartFailure::Retired(why) => {
-                        guard::unavailable(&why)
-                    }
-                    scope::StartFailure::Uncertain(why) => {
-                        req.scratch.retain_for_recovery();
-                        owned::block_launches();
-                        guard::unavailable(&why)
-                    }
-                })
-            })?;
-            let evidence = match share
-                .hold_unit()
-                .map(|hold| {
-                    hold(
-                        &slice.dir,
-                        Some(deadline),
-                        crate::machine::ScopeMemory::KillOnOom,
-                    )
-                })
-                .transpose()
-            {
-                Ok(evidence) => evidence,
-                Err(why) => {
-                    if slice.stop_until(deadline).is_ok() {
-                        owned::release();
-                    } else {
-                        req.scratch.retain_for_recovery();
-                    }
-                    return Err(guard::unavailable(&why));
-                }
+            let record = |claim: &Claim<'_>| match claim {
+                Claim::Slice(claim) => req.scratch.record_slice(claim).map_err(|d| d.cause),
             };
-            Ok(Some(OwnedSlice(Some(slice), evidence)))
+            Backend::Systemd(systemd::Driver)
+                .create(share.unit(), &UnitSpec::run(req.run_id, deadline), &record)
+                .map(Some)
+                .map_err(|fault| {
+                    if fault.leaves_unit() {
+                        req.scratch.retain_for_recovery();
+                    }
+                    guard::unavailable(fault.why())
+                })
         }
         Guard::Off => {
             let verified = guard::verify_no_swap()?;
@@ -454,51 +431,21 @@ pub fn start_budget(config: &Config, targets: &[String]) -> Duration {
         })
 }
 
-/// The run's slice, stopped when the run ends on any path.
+/// The run's own unit, stopped when the run ends on any path.
 #[cfg(target_os = "linux")]
-pub(crate) struct OwnedSlice(Option<scope::RunSlice>, Option<crate::machine::UnitCheck>);
+pub(crate) use fastgate_exec::isolation::Unit as RunUnit;
 
-#[cfg(target_os = "linux")]
-impl OwnedSlice {
-    fn close(mut self) -> Result<(), String> {
-        let evidence = self.1.take().map_or(Ok(()), |check| check());
-        let out = self.0.take().expect("owned slice").stop();
-        if out.is_ok() {
-            owned::release();
-        }
-        out.and(evidence)
-    }
-}
-
-#[cfg(target_os = "linux")]
-impl std::ops::Deref for OwnedSlice {
-    type Target = scope::RunSlice;
-    fn deref(&self) -> &scope::RunSlice {
-        self.0.as_ref().expect("owned slice")
-    }
-}
-
-#[cfg(target_os = "linux")]
-impl Drop for OwnedSlice {
-    fn drop(&mut self) {
-        if let Some(slice) = self.0.take()
-            && slice.stop().is_ok()
-        {
-            owned::release();
-        }
-    }
-}
-
+/// Only Linux makes a run unit; elsewhere the portable supervisors own the trees.
 #[cfg(not(target_os = "linux"))]
 #[derive(Clone, Copy)]
-pub(crate) enum OwnedSlice {}
+pub(crate) enum RunUnit {}
 
 #[cfg(not(target_os = "linux"))]
-impl OwnedSlice {
-    fn target(&self, _index: usize) -> scope::Slice {
+impl RunUnit {
+    fn target(&self, _index: usize) -> Option<scope::Slice> {
         match *self {}
     }
-    fn part(&self, _target: usize, _part: usize) -> scope::Slice {
+    fn part(&self, _target: usize, _part: usize) -> Option<scope::Slice> {
         match *self {}
     }
 }
@@ -508,7 +455,7 @@ fn guarded(
     req: &Request<'_>,
     share: &dyn Share,
     diagnostics: &mut Vec<Diagnostic>,
-) -> fastgate_diag::Result<Option<OwnedSlice>> {
+) -> fastgate_diag::Result<Option<RunUnit>> {
     match req.guard {
         Guard::Required if share.work_check().is_none() => Err(guard::unavailable(
             "a verified portable queue allocation is required",
@@ -546,7 +493,7 @@ fn pressure(
 fn each_target(
     req: &Request<'_>,
     share: &dyn Share,
-    slice: Option<&OwnedSlice>,
+    slice: Option<&RunUnit>,
     watch: &LoadWatch,
     done: &mut steps::Done,
     progress: &mut dyn FnMut(Event<'_>),

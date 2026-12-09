@@ -1,5 +1,5 @@
 use super::*;
-use crate::bounded_io::stalls;
+use crate::stalls;
 
 #[test]
 fn a_late_startup_receipt_never_authorizes_the_launcher() {

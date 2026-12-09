@@ -2,7 +2,7 @@
 //! ended. A tree that had to be killed, or that could not be seen to end, is a fault in the
 //! target's evidence, so the target does not pass.
 
-use super::{OwnedSlice, Phase, Request, TargetReport, around, faulted, parts::StopReason};
+use super::{Phase, Request, RunUnit, TargetReport, around, faulted, parts::StopReason};
 use crate::CaseId;
 use crate::command::CommandRunner;
 use crate::contract::{Filter, Listing, RunCtx, Schedule};
@@ -28,7 +28,7 @@ pub(super) struct In<'a> {
     pub run: &'a Run,
     pub index: usize,
     pub share: &'a dyn crate::machine::Share,
-    pub slice: Option<&'a OwnedSlice>,
+    pub slice: Option<&'a RunUnit>,
     pub dir: &'a Folder,
     pub filter: Option<&'a Filter>,
     pub part: Option<Part<'a>>,
@@ -342,7 +342,7 @@ pub(super) fn judged(
 }
 
 pub(super) fn target_slice(t: &In<'_>) -> Option<crate::process::scope::Slice> {
-    t.slice.map(|s| match t.part {
+    t.slice.and_then(|s| match t.part {
         Some(part) => s.part(t.index, part.index),
         None => s.target(t.index),
     })
@@ -374,8 +374,8 @@ fn launcher(
         .with_work_check(t.share.work_check());
     #[cfg(target_os = "linux")]
     let launcher = launcher
-        .with_lease_slice(t.share.slice())
-        .with_unit_evidence(t.share.hold_unit());
+        .with_lease_slice(t.share.unit())
+        .with_unit_evidence(t.share.unit());
     Ok((folder, launcher))
 }
 

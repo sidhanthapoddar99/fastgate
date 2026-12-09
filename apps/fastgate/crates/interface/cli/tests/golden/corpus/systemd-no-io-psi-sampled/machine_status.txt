@@ -1,0 +1,510 @@
+$ fastgate status --machine --json
+exit: Some(0)
+--- stdout
+{
+  "schema_version": 1,
+  "command": "status",
+  "ok": true,
+  "exit_code": 0,
+  "status": {
+    "format": 1,
+    "at_ms": <live>,
+    "fast_gate": "<version>",
+    "host": <live>,
+    "folder": "<project>",
+    "machine": {
+      "state": "read",
+      "threads": <live>,
+      "busy_threads": <live>,
+      "load1": <live>,
+      "memory_total": <live>,
+      "memory_available": <live>,
+      "swap_total": <live>,
+      "swap_free": <live>,
+      "pressure": {
+        "cpu_some10": <live>,
+        "memory_some10": <live>,
+        "memory_full10": <live>,
+        "io_some10": <live>,
+        "io_full10": <live>
+      },
+      "notes": []
+    },
+    "queue": {
+      "state": "read",
+      "read_at_ms": <live>,
+      "every_ms": 1000,
+      "containment": "systemd",
+      "budget": {
+        "threads": <live>,
+        "memory": <live>,
+        "reserve_threads": <live>,
+        "reserve_memory": <live>,
+        "floor": <live>
+      },
+      "running": [],
+      "waiting": [],
+      "held_projects": [],
+      "held_runs": [],
+      "damaged": [],
+      "memory_start_block": null
+    },
+    "share": {
+      "state": "read",
+      "read_at_ms": <live>,
+      "every_ms": 1000,
+      "runs": 0,
+      "unmeasured": 0,
+      "unreadable_leases": 0,
+      "threads_granted": 0,
+      "memory_granted": 0,
+      "cpu_threads": <live>,
+      "memory": <live>,
+      "cpu_threads_measured": 0.0,
+      "memory_measured": 0,
+      "projects": []
+    },
+    "history": {
+      "state": "read",
+      "runs": [
+        {
+          "id": "<run>",
+          "project": "<project-name>-<hex>",
+          "worktree": "<project>",
+          "started_ms": <live>,
+          "commit": <live>,
+          "filter": null,
+          "fast_gate": "<version>",
+          "targets": [
+            {
+              "target": "pass",
+              "status": "passed",
+              "complete": true,
+              "wall_ms": <live>,
+              "peak_bytes": <live>,
+              "log": "<home>/fastgate/logs/<project-name>-<hex>-<hex>/<run>/pass.log"
+            }
+          ],
+          "failures": []
+        }
+      ],
+      "read_at_ms": <live>
+    },
+    "timings": {
+      "state": "read",
+      "targets": [
+        {
+          "project": "<project-name>-<hex>",
+          "target": "pass",
+          "runs": 1,
+          "last_ms": <live>,
+          "previous_ms": null,
+          "p50_ms": <live>,
+          "p95_ms": <live>
+        }
+      ],
+      "cases": {
+        "state": "read",
+        "slowest": [
+          {
+            "project": "<project-name>-<hex>",
+            "target": "pass",
+            "case_id": "(the whole command)",
+            "runs": 1,
+            "last_ms": <live>,
+            "previous_ms": null,
+            "p50_ms": <live>,
+            "p95_ms": <live>,
+            "last_status": "passed"
+          }
+        ],
+        "slowing": [],
+        "read_at_ms": <live>
+      },
+      "read_at_ms": <live>
+    },
+    "analytics": {
+      "state": "read",
+      "projects": [
+        {
+          "project": "<project-name>-<hex>",
+          "runs": 1,
+          "passed": 1,
+          "failed": 0,
+          "run_ms": <live>,
+          "median_run_ms": <live>,
+          "cpu_threads": <live>,
+          "memory": <live>,
+          "charged_runs": 0,
+          "counted_in": []
+        }
+      ],
+      "builds": {
+        "state": "none",
+        "why": "not measured: `fastgate status --machine --disk` measures them"
+      },
+      "read_at_ms": <live>
+    },
+    "insights": {
+      "state": "read",
+      "projects": [
+        {
+          "project": "<project-name>-<hex>",
+          "read_at_ms": <live>,
+          "suggestions": []
+        }
+      ],
+      "read_at_ms": <live>
+    },
+    "config": {
+      "state": "read",
+      "root": "<project>",
+      "file": "<project>/fastgate.toml",
+      "rows": [
+        {
+          "key": "beta.intelligence.enabled",
+          "value": "false",
+          "source": "built-in default",
+          "overrides": 0
+        },
+        {
+          "key": "cache.default-excludes",
+          "value": "true",
+          "source": "built-in default",
+          "overrides": 0
+        },
+        {
+          "key": "cache.exclude",
+          "value": "[]",
+          "source": "built-in default",
+          "overrides": 0
+        },
+        {
+          "key": "cache.git-ignore",
+          "value": "true",
+          "source": "built-in default",
+          "overrides": 0
+        },
+        {
+          "key": "cache.include-ignored",
+          "value": "[]",
+          "source": "built-in default",
+          "overrides": 0
+        },
+        {
+          "key": "cache.strip-session-env",
+          "value": "[]",
+          "source": "built-in default",
+          "overrides": 0
+        },
+        {
+          "key": "defaults.budget",
+          "value": "<dur>",
+          "source": "built-in default",
+          "overrides": 0
+        },
+        {
+          "key": "defaults.fail_fast",
+          "value": "true",
+          "source": "built-in default",
+          "overrides": 0
+        },
+        {
+          "key": "defaults.tier",
+          "value": "fast",
+          "source": "built-in default",
+          "overrides": 0
+        },
+        {
+          "key": "log.enabled",
+          "value": "true",
+          "source": "built-in default",
+          "overrides": 0
+        },
+        {
+          "key": "project.include",
+          "value": "[]",
+          "source": "built-in default",
+          "overrides": 0
+        },
+        {
+          "key": "rule",
+          "value": "[]",
+          "source": "built-in default",
+          "overrides": 0
+        },
+        {
+          "key": "selection.ignore-untracked",
+          "value": "[]",
+          "source": "built-in default",
+          "overrides": 0
+        },
+        {
+          "key": "target.fail.args",
+          "value": "[]",
+          "source": "built-in default",
+          "overrides": 0
+        },
+        {
+          "key": "target.fail.command[0]",
+          "value": "/bin/sh",
+          "source": "fastgate.toml:7:12",
+          "overrides": 0
+        },
+        {
+          "key": "target.fail.command[1]",
+          "value": "-c",
+          "source": "fastgate.toml:7:23",
+          "overrides": 0
+        },
+        {
+          "key": "target.fail.command[2]",
+          "value": "echo out; echo err >&2; exit 1",
+          "source": "fastgate.toml:7:29",
+          "overrides": 0
+        },
+        {
+          "key": "target.fail.covered-by",
+          "value": "[]",
+          "source": "built-in default",
+          "overrides": 0
+        },
+        {
+          "key": "target.fail.features",
+          "value": "[]",
+          "source": "built-in default",
+          "overrides": 0
+        },
+        {
+          "key": "target.fail.follows",
+          "value": "[]",
+          "source": "built-in default",
+          "overrides": 0
+        },
+        {
+          "key": "target.fail.include-ignored",
+          "value": "[]",
+          "source": "built-in default",
+          "overrides": 0
+        },
+        {
+          "key": "target.fail.launcher",
+          "value": "[]",
+          "source": "built-in default",
+          "overrides": 0
+        },
+        {
+          "key": "target.fail.needs",
+          "value": "[]",
+          "source": "built-in default",
+          "overrides": 0
+        },
+        {
+          "key": "target.fail.packages",
+          "value": "[]",
+          "source": "built-in default",
+          "overrides": 0
+        },
+        {
+          "key": "target.fail.paths",
+          "value": "[]",
+          "source": "built-in default",
+          "overrides": 0
+        },
+        {
+          "key": "target.fail.reaches",
+          "value": "[]",
+          "source": "built-in default",
+          "overrides": 0
+        },
+        {
+          "key": "target.fail.reads",
+          "value": "[]",
+          "source": "built-in default",
+          "overrides": 0
+        },
+        {
+          "key": "target.fail.rung",
+          "value": "test",
+          "source": "built-in default",
+          "overrides": 0
+        },
+        {
+          "key": "target.fail.runner",
+          "value": "command",
+          "source": "fastgate.toml:6:10",
+          "overrides": 0
+        },
+        {
+          "key": "target.fail.selection",
+          "value": "default",
+          "source": "built-in default",
+          "overrides": 0
+        },
+        {
+          "key": "target.fail.test",
+          "value": "[]",
+          "source": "built-in default",
+          "overrides": 0
+        },
+        {
+          "key": "target.fail.tier",
+          "value": "fast",
+          "source": "built-in default",
+          "overrides": 0
+        },
+        {
+          "key": "target.pass.args",
+          "value": "[]",
+          "source": "built-in default",
+          "overrides": 0
+        },
+        {
+          "key": "target.pass.command[0]",
+          "value": "true",
+          "source": "fastgate.toml:3:12",
+          "overrides": 0
+        },
+        {
+          "key": "target.pass.covered-by",
+          "value": "[]",
+          "source": "built-in default",
+          "overrides": 0
+        },
+        {
+          "key": "target.pass.features",
+          "value": "[]",
+          "source": "built-in default",
+          "overrides": 0
+        },
+        {
+          "key": "target.pass.follows",
+          "value": "[]",
+          "source": "built-in default",
+          "overrides": 0
+        },
+        {
+          "key": "target.pass.include-ignored",
+          "value": "[]",
+          "source": "built-in default",
+          "overrides": 0
+        },
+        {
+          "key": "target.pass.launcher",
+          "value": "[]",
+          "source": "built-in default",
+          "overrides": 0
+        },
+        {
+          "key": "target.pass.needs",
+          "value": "[]",
+          "source": "built-in default",
+          "overrides": 0
+        },
+        {
+          "key": "target.pass.packages",
+          "value": "[]",
+          "source": "built-in default",
+          "overrides": 0
+        },
+        {
+          "key": "target.pass.paths",
+          "value": "[]",
+          "source": "built-in default",
+          "overrides": 0
+        },
+        {
+          "key": "target.pass.reaches",
+          "value": "[]",
+          "source": "built-in default",
+          "overrides": 0
+        },
+        {
+          "key": "target.pass.reads",
+          "value": "[]",
+          "source": "built-in default",
+          "overrides": 0
+        },
+        {
+          "key": "target.pass.rung",
+          "value": "test",
+          "source": "built-in default",
+          "overrides": 0
+        },
+        {
+          "key": "target.pass.runner",
+          "value": "command",
+          "source": "fastgate.toml:2:10",
+          "overrides": 0
+        },
+        {
+          "key": "target.pass.selection",
+          "value": "default",
+          "source": "built-in default",
+          "overrides": 0
+        },
+        {
+          "key": "target.pass.test",
+          "value": "[]",
+          "source": "built-in default",
+          "overrides": 0
+        },
+        {
+          "key": "target.pass.tier",
+          "value": "fast",
+          "source": "built-in default",
+          "overrides": 0
+        }
+      ],
+      "warnings": [],
+      "read_at_ms": <live>
+    },
+    "capabilities": [
+      {
+        "name": "systemd-scopes",
+        "title": "Runs in systemd user scopes",
+        "state": "on",
+        "detail": "each run's processes live in a scope of their own, measured by its cgroup",
+        "enable": null
+      },
+      {
+        "name": "io-accounting",
+        "title": "Bytes written, from the cgroup",
+        "state": "off",
+        "detail": "the user manager does not expose `io`: measured with the per-tree counter",
+        "enable": "fastgate doctor --fix io-accounting"
+      },
+      {
+        "name": "pressure",
+        "title": "Memory pressure stop",
+        "state": "on",
+        "detail": "the queue starts nothing while memory pressure is high",
+        "enable": null
+      },
+      {
+        "name": "write-cap",
+        "title": "write cap: sampled (may miss short-lived reaped children)",
+        "state": "on",
+        "detail": "A run reports enforced after verifying delegated I/O accounting in its own cgroup.",
+        "enable": null
+      }
+    ],
+    "remote": {
+      "state": "none-configured",
+      "hosts": []
+    },
+    "recent": [
+      {
+        "at_ms": <live>,
+        "busy_threads": <live>,
+        "memory_available": <live>,
+        "fast_gate_cpu": <live>,
+        "fast_gate_memory": <live>
+      }
+    ]
+  },
+  "diagnostics": [],
+  "next": []
+}
+--- stderr
+

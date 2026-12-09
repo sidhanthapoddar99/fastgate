@@ -598,6 +598,7 @@ dependencies = [
  "fastgate-tui",
  "fastgate-workspace",
  "jsonschema",
+ "regex",
  "rustix",
  "serde",
  "serde_json",
@@ -627,11 +628,14 @@ dependencies = [
  "fastgate-diag",
  "globset",
  "libc",
+ "libproc",
+ "nix",
  "regex",
  "rustix",
  "serde",
  "tempfile",
  "winapi-util",
+ "winsafe",
 ]
 
 [[package]]

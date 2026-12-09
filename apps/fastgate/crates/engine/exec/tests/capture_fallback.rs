@@ -1,7 +1,8 @@
 //! Run each fallback fixture in a separate test process because the subreaper owns all children.
 
+use fastgate_exec::isolation::group::tree;
+use fastgate_exec::isolation::systemd::scope;
 use fastgate_exec::process::capture::{Failed, Output, Session};
-use fastgate_exec::process::{scope, tree};
 use nix::sys::signal::{Signal, kill};
 use nix::sys::stat::Mode;
 use nix::sys::wait::{Id, WaitPidFlag, waitid, waitpid};

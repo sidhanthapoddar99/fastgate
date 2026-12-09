@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 /// The folder scratch roots live under: the account's runtime folder.
 #[cfg(not(any(test, feature = "test-scratch")))]
 pub(super) fn scratch_runtime() -> io::Result<PathBuf> {
-    Ok(crate::cgroup::manager::runtime_dir())
+    Ok(crate::isolation::systemd::cgroup::manager::runtime_dir())
 }
 
 /// In a test build, the fixture's runtime folder from `FG_TEST_RUNTIME`, so no test ever sweeps,
@@ -105,7 +105,10 @@ pub(super) fn runtime_root(path: &Path) -> io::Result<PathBuf> {
 /// account's scratch. It runs before the folder is made, so a wrong value writes nothing.
 #[cfg(any(test, feature = "test-scratch"))]
 fn fixture_only(runtime: &Path) -> io::Result<()> {
-    for real in [crate::cgroup::manager::runtime_dir(), std::env::temp_dir()] {
+    for real in [
+        crate::isolation::systemd::cgroup::manager::runtime_dir(),
+        std::env::temp_dir(),
+    ] {
         if same_folder(runtime, &real)? {
             return Err(io::Error::other(format!(
                 "the fixture runtime {} is the account's own folder {}",
@@ -125,7 +128,7 @@ pub(super) fn outside_account(path: &Path) -> io::Result<()> {
     outside(
         path,
         &[
-            crate::cgroup::manager::runtime_dir().join("fastgate"),
+            crate::isolation::systemd::cgroup::manager::runtime_dir().join("fastgate"),
             std::env::temp_dir().join(tools_folder()),
         ],
     )

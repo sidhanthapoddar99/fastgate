@@ -1,6 +1,6 @@
 //! Verify membership through the kernel hierarchy and the owning launch's namespaces.
 
-use crate::bounded_io;
+use fastgate_base::bounded_io;
 use rustix::fd::OwnedFd;
 use rustix::fs::{self, Mode, OFlags, ResolveFlags};
 use std::io;
@@ -80,7 +80,9 @@ pub(super) fn under(mut current: OwnedFd, anchor: &OwnedFd, levels: usize) -> io
     let parent = fs::fstat(anchor)?;
     for _ in 0..levels {
         let here = fs::fstat(&current)?;
-        if here.st_dev != parent.st_dev || fastgate_exec::cgroup::unlinked(&current)? {
+        if here.st_dev != parent.st_dev
+            || fastgate_exec::isolation::systemd::cgroup::unlinked(&current)?
+        {
             return Ok(false);
         }
         if here.st_ino == parent.st_ino {

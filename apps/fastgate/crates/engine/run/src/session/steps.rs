@@ -2,7 +2,7 @@
 //! A step passes only when its command exits 0 inside its time limit and its whole tree ends by
 //! itself, because a target that reads a step's output must not start while the step still writes.
 
-use super::{OwnedSlice, Request, StepReport, TargetReport, faulted, target};
+use super::{Request, RunUnit, StepReport, TargetReport, faulted, target};
 use crate::case::CaseId;
 use crate::command::whole_end;
 use crate::contract::Listing;
@@ -34,7 +34,7 @@ pub(super) fn run_needed(
     req: &Request<'_>,
     run: &Run,
     done: &mut Done,
-    slice: Option<&OwnedSlice>,
+    slice: Option<&RunUnit>,
     share: &dyn crate::machine::Share,
 ) -> Option<(String, Option<String>)> {
     for name in &run.needs {
@@ -56,11 +56,11 @@ fn run_one(
     req: &Request<'_>,
     name: &str,
     done: &mut Done,
-    slice: Option<&OwnedSlice>,
+    slice: Option<&RunUnit>,
     share: &dyn crate::machine::Share,
 ) -> bool {
     let index = FIRST_STEP_SLICE + done.reports.len();
-    let report = one(req, name, slice.map(|s| s.target(index)), share);
+    let report = one(req, name, slice.and_then(|s| s.target(index)), share);
     let passed = report.passed;
     done.reports.push(report);
     passed
@@ -116,7 +116,7 @@ fn one(
         Err(d) => return failed(log, d.cause.clone()),
     };
     #[cfg(target_os = "linux")]
-    let launcher = launcher.with_unit_evidence(share.hold_unit());
+    let launcher = launcher.with_unit_evidence(share.unit());
     let ended = launcher.run(&step.argv, &[], Some(step.timeout), &mut |_| true);
     let finished = launcher.finish();
     let id = format!("step.{name}");

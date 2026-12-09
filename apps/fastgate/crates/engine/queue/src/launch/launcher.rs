@@ -20,9 +20,9 @@ use crate::machine::procs;
 use crate::scope::{HeldUnit, MemoryHigh, Slice};
 use crate::store::{Admission, LaunchRecord, Stage, Store, reservation::Move};
 use fastgate_base::RunId;
+use fastgate_base::deadline::MonotonicDeadline;
 use fastgate_diag::{Diagnostic, codes::queue as code};
-use fastgate_exec::deadline::MonotonicDeadline;
-use fastgate_exec::process::reaper::Reaper;
+use fastgate_exec::isolation::group::reaper::Reaper;
 use fastgate_schedule::model::Registration;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -306,7 +306,7 @@ pub fn launcher(args: &[OsString]) -> i32 {
             return 3;
         }
     }
-    let Ok(mut ack) = crate::bounded_io::within_cutoff(Some(call.startup.opening), || {
+    let Ok(mut ack) = fastgate_base::bounded_io::within_cutoff(Some(call.startup.opening), || {
         AckFile::claim(&call.ack, call.registration.seq, None)
     }) else {
         return 3;
@@ -453,7 +453,7 @@ impl Call {
     ) -> Result<Option<Attached>, String> {
         let opening = self.startup.opening_deadline().map_err(|d| d.cause)?;
         let deadline = self.startup.memory.deadline().map_err(|d| d.cause)?;
-        let prepared = crate::bounded_io::within_cutoff(Some(self.startup.opening), || {
+        let prepared = fastgate_base::bounded_io::within_cutoff(Some(self.startup.opening), || {
             self.prepare(store, asked, temp_root, opening)
         });
         let Some(resources) = prepared.map_err(|why| timed_why(Some(opening), why))? else {
@@ -464,7 +464,7 @@ impl Call {
         }
         let (child, pending) = self.spawn_gate(&resources, Some(opening))?;
         let mut notes = StartNotes::new(ack, &self.ack);
-        let grant = crate::bounded_io::within_cutoff(self.startup.memory.cutoff(), || {
+        let grant = fastgate_base::bounded_io::within_cutoff(self.startup.memory.cutoff(), || {
             self.grant(
                 store,
                 asked,

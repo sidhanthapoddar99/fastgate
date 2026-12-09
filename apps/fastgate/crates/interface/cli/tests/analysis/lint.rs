@@ -205,7 +205,7 @@ fi
         if let Some(stem) = name.strip_suffix(".slice") {
             let component = stem.rsplit('-').next().unwrap();
             assert!(
-                !fastgate_exec::process::scope::name::is_component(component, 'r')
+                !fastgate_exec::isolation::systemd::scope::name::is_component(component, 'r')
                     && !component.starts_with("fastgate_tool_"),
                 "{scope:?} adds a capture slice beyond {caller:?}"
             );

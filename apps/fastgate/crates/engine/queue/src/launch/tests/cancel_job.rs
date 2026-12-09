@@ -37,7 +37,7 @@ fn a_cancel_after_manager_acceptance_retires_the_slice_before_releasing_the_leas
 
 #[test]
 fn a_failed_unstarted_stop_keeps_the_slice_charged() {
-    use fastgate_exec::process::scope::RetirementStage;
+    use fastgate_exec::isolation::systemd::scope::RetirementStage;
 
     let root = tempfile::tempdir().unwrap();
     let (store, lease, slice) = planned(root.path());

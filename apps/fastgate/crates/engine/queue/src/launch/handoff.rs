@@ -1,9 +1,9 @@
 //! A little gate process waits for the final admission decision. Its close-on-exec socket
 //! tells the launcher when executable lookup and exec have finished.
 
-use fastgate_exec::client;
-pub(super) use fastgate_exec::client::stop;
-use fastgate_exec::deadline::MonotonicDeadline;
+use fastgate_base::deadline::MonotonicDeadline;
+use fastgate_exec::isolation::systemd::client;
+pub(super) use fastgate_exec::isolation::systemd::client::stop;
 use std::ffi::{OsStr, OsString};
 use std::io::{self, Read, Write};
 use std::os::linux::net::SocketAddrExt;

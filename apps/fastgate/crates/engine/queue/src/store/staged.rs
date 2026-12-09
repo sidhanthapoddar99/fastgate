@@ -1,6 +1,8 @@
 //! Flush immutable record bytes before the admission transaction. Its only write is a rename.
 
-use crate::bounded_io::{self, MonotonicDeadline};
+use fastgate_base::bounded_io;
+
+use fastgate_base::deadline::MonotonicDeadline;
 use fastgate_diag::Result;
 use rustix::fs::{self, Mode, OFlags, ResolveFlags};
 use std::fs::File;
@@ -31,7 +33,7 @@ impl Prepared {
             .map_err(|e| fault(&path, "staged durably before admission", &e))?;
         let name = path.clone();
         #[cfg(test)]
-        let stall = bounded_io::stalls::take(bounded_io::stalls::Point::StageFlush);
+        let stall = crate::stalls::take(crate::stalls::Point::StageFlush);
         bounded_io::write_before(deadline, move || {
             let folder = name
                 .parent()
@@ -48,7 +50,7 @@ impl Prepared {
                 .tempfile_in(format!("/proc/self/fd/{}", parent.as_raw_fd()))?;
             temp.write_all(&bytes)?;
             #[cfg(test)]
-            bounded_io::stalls::hold(stall);
+            crate::stalls::hold(stall);
             temp.as_file().sync_all()?;
             Ok(Self {
                 temp,
@@ -120,13 +122,13 @@ fn sync_before(dir: &File, path: &Path, deadline: MonotonicDeadline) -> Result<(
     let stall = if path.parent().and_then(Path::file_name) == Some(std::ffi::OsStr::new("leases"))
         && path.extension() == Some(std::ffi::OsStr::new("json"))
     {
-        bounded_io::stalls::take(bounded_io::stalls::Point::GrantDirFlush)
+        crate::stalls::take(crate::stalls::Point::GrantDirFlush)
     } else {
         None
     };
     bounded_io::write_before(deadline, move || {
         #[cfg(test)]
-        bounded_io::stalls::hold(stall);
+        crate::stalls::hold(stall);
         dir.sync_all()
     })
     .map_err(|e| fault(path, "synced after admission", &e))

@@ -14,9 +14,11 @@ pub mod redact;
 use charges::Charges;
 // The scope module is the platform's: the supervisor's on Linux, and a stand-in with no slice
 // elsewhere, so the session names it the same way on every platform.
-pub(crate) use fastgate_exec::process::scope;
-use fastgate_exec::process::{Retire, owned, tree};
-use fastgate_exec::process::{capture::ByteBudget, drain, retire, writes::Usage};
+use fastgate_exec::isolation::group::{retire, tree};
+pub(crate) use fastgate_exec::isolation::systemd::scope;
+use fastgate_exec::isolation::{HoldEvidence, Unit, UnitCheck};
+use fastgate_exec::process::{Retire, owned};
+use fastgate_exec::process::{capture::ByteBudget, drain, writes::Usage};
 
 use crate::folder::Folder;
 use fastgate_diag::{Diagnostic, codes::run as code};
@@ -74,8 +76,8 @@ pub struct Launcher {
     faults: Mutex<Vec<Diagnostic>>,
     work_check: Option<crate::machine::WorkCheck>,
     lease_slice: Option<PathBuf>,
-    hold_unit: Option<crate::machine::HoldUnit>,
-    unit_checks: Mutex<Vec<crate::machine::UnitCheck>>,
+    hold_unit: Option<HoldEvidence>,
+    unit_checks: Mutex<Vec<UnitCheck>>,
     /// A log write failed, so the log the output points at is not whole.
     log_failed: AtomicBool,
     /// The children that exited, not yet reaped.
@@ -222,13 +224,15 @@ impl Launcher {
         self
     }
 
-    pub(crate) fn with_lease_slice(mut self, slice: Option<&Path>) -> Self {
-        self.lease_slice = slice.map(Path::to_path_buf);
+    /// Cases run under the lease's own unit when it is given.
+    pub(crate) fn with_lease_slice(mut self, lease: Option<&Unit>) -> Self {
+        self.lease_slice = lease.and_then(Unit::dir).map(Path::to_path_buf);
         self
     }
 
-    pub fn with_unit_evidence(mut self, hold: Option<crate::machine::HoldUnit>) -> Self {
-        self.hold_unit = hold;
+    /// Each producer's units hold their kill evidence through the lease's unit.
+    pub fn with_unit_evidence(mut self, lease: Option<&Unit>) -> Self {
+        self.hold_unit = lease.and_then(Unit::evidence);
         self
     }
 

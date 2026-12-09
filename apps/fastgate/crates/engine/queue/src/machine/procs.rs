@@ -2,6 +2,7 @@
 //! without systemd.
 
 use fastgate_base::proc;
+use fastgate_base::process::linux as process;
 
 /// This process's ID and start time, as a record names its holder. A start time that cannot be
 /// read is an error, because without it the record could name a later process with its ID.
@@ -14,8 +15,7 @@ pub fn this_process() -> fastgate_diag::Result<(u32, u64)> {
 
 /// A process's start time in clock ticks since boot, or `None` when it is gone.
 pub fn start_of(pid: u32) -> Option<u64> {
-    let stat = crate::bounded_io::text(&proc::stat_path(pid)).ok()?;
-    proc::Stat::parse(&stat)?.start_time()
+    process::start_ticks(pid)
 }
 
 /// Whether process `pid` is alive and is the one that started at `start`.
@@ -56,9 +56,7 @@ pub fn group_has_live_members(group: u32) -> Result<bool, String> {
 
 /// A pidfd for process `pid`, which names that process and no other for as long as it is open.
 pub fn pin(pid: u32) -> Result<rustix::fd::OwnedFd, String> {
-    let p = rustix::process::Pid::from_raw(pid as i32).ok_or(format!("{pid} is no process ID"))?;
-    rustix::process::pidfd_open(p, rustix::process::PidfdFlags::empty())
-        .map_err(|e| format!("process {pid} cannot be pinned: {e}"))
+    process::pin(pid)
 }
 
 /// Waits up to `wait` for the pinned process to exit, without reaping it, and says whether it has.
@@ -66,17 +64,7 @@ pub fn exited_within(
     pidfd: &rustix::fd::OwnedFd,
     wait: std::time::Duration,
 ) -> Result<bool, String> {
-    use rustix::event::{PollFd, PollFlags, Timespec};
-    let mut fds = [PollFd::new(pidfd, PollFlags::IN)];
-    let timeout = Timespec {
-        tv_sec: wait.as_secs() as i64,
-        tv_nsec: i64::from(wait.subsec_nanos()),
-    };
-    match rustix::event::poll(&mut fds, Some(&timeout)) {
-        Ok(n) => Ok(n > 0),
-        Err(rustix::io::Errno::INTR) => Ok(false),
-        Err(e) => Err(format!("a pinned process could not be waited for: {e}")),
-    }
+    process::exited_within(pidfd, wait)
 }
 
 /// Sends SIGTERM to the process `pid` that started at `start`, through a pidfd, so a process ID

@@ -42,8 +42,8 @@ use crate::scope::{self, MemoryHigh, Slice, SliceOwnership};
 use crate::store::{Stage, Store};
 use fastgate_base::RunId;
 use fastgate_diag::{Diagnostic, codes::queue as code};
-use fastgate_exec::client::RunError;
-use fastgate_exec::process::scope::RetirementError;
+use fastgate_exec::isolation::systemd::client::RunError;
+use fastgate_exec::isolation::systemd::scope::RetirementError;
 use fastgate_schedule::model::Registration;
 use std::ffi::OsString;
 use std::os::unix::process::CommandExt;
@@ -53,6 +53,15 @@ use std::time::{Duration, Instant};
 
 /// Why a fallback run is unmeasured and what its process group cannot retain on launcher loss.
 pub const FALLBACK_WARNING: &str = "process-group containment is in use without systemd. A detached process can outlive a killed launcher";
+
+/// The CPU class a run's slice is weighted for.
+fn cpu_class(class: fastgate_schedule::model::Class) -> fastgate_exec::isolation::types::CpuClass {
+    use fastgate_exec::isolation::types::CpuClass;
+    match class {
+        fastgate_schedule::model::Class::Edit => CpuClass::Edit,
+        fastgate_schedule::model::Class::Suite => CpuClass::Suite,
+    }
+}
 
 /// A caller that needs to wait for its command to retire after interruption.
 pub struct Interrupt {
@@ -285,7 +294,7 @@ impl Lease {
             )
             .into());
         }
-        crate::bounded_io::within_cutoff(wait.cutoff(), || {
+        fastgate_base::bounded_io::within_cutoff(wait.cutoff(), || {
             self.launch_in_window(argv, wait, setup, create, binding)
         })
     }
@@ -330,7 +339,7 @@ impl Lease {
                             slice,
                             ack_name,
                             cap,
-                            scope::weight(self.record().ticket.who.class),
+                            scope::weight(cpu_class(self.record().ticket.who.class)),
                         )
                     })?
                 else {
@@ -461,7 +470,7 @@ impl Lease {
             Err(e) => return Err(not_started(&program, &e)),
         };
         let flag = interrupt.map(|interrupt| interrupt.asked.clone());
-        match crate::bounded_io::within_cutoff(Some(startup.opening), || {
+        match fastgate_base::bounded_io::within_cutoff(Some(startup.opening), || {
             AckFile::authorize_if(ack, self.record().ticket.seq, None, move || {
                 flag.is_none_or(|flag| !flag.load(std::sync::atomic::Ordering::Relaxed))
             })
@@ -473,7 +482,7 @@ impl Lease {
                 Ok(None)
             }
             Err(e) => {
-                fastgate_exec::client::stop(child);
+                fastgate_exec::isolation::systemd::client::stop(child);
                 Err(crate::store::io(ack, "authorized", &e))
             }
         }
@@ -487,7 +496,7 @@ impl Lease {
         submitted: Option<(&Slice, &SliceOwnership)>,
     ) -> fastgate_diag::Result<Launch> {
         if !self.is_inherited() {
-            crate::bounded_io::within(deadline, || {
+            fastgate_base::bounded_io::within(deadline, || {
                 if let Some((slice, ownership)) = submitted {
                     self.retire_unstarted_slice(
                         slice,
@@ -679,7 +688,7 @@ impl Lease {
 fn start_write_deadline(deadline: Option<Instant>) -> Instant {
     let bound = crate::store::staged::deadline();
     deadline.map_or(bound, |end| {
-        crate::bounded_io::call_deadline().map_or(end, |cap| end.min(cap))
+        fastgate_base::bounded_io::call_deadline().map_or(end, |cap| end.min(cap))
     })
 }
 
@@ -782,5 +791,7 @@ fn not_started(program: &std::ffi::OsStr, e: &std::io::Error) -> Box<Diagnostic>
     ))
 }
 
+#[cfg(test)]
+mod pinned;
 #[cfg(test)]
 pub(crate) mod tests;

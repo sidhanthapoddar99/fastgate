@@ -568,7 +568,7 @@ fn with_blocked_pin<T>(work: impl FnOnce(Instant) -> T) -> T {
     crate::scope::with_stalled_pin(|| {
         let began = Instant::now();
         let end = began + Duration::from_millis(350);
-        let result = crate::bounded_io::within(Some(end), || work(end));
+        let result = fastgate_base::bounded_io::within(Some(end), || work(end));
         assert!(began.elapsed() < Duration::from_secs(2));
         result
     })

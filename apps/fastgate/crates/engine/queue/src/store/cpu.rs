@@ -6,7 +6,8 @@
 
 use super::{Admission, Store, io};
 use crate::clock::boot_ms;
-use crate::machine::{self, CpuTicks};
+use crate::machine;
+use fastgate_base::kernel_files::CpuTicks;
 use fastgate_schedule::schedule::Live;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;

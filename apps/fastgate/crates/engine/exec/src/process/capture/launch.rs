@@ -1,7 +1,7 @@
 //! Start a captured workload under the scope and startup guard.
 
 use super::Failed;
-use crate::process::scope;
+use crate::isolation::systemd::scope;
 use std::ffi::OsStr;
 use std::os::unix::process::CommandExt;
 use std::path::Path;

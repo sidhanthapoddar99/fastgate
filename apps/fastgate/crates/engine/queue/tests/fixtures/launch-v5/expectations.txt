@@ -1,0 +1,89 @@
+01-admitted.run
+  round trip: identical
+  stage Admitted, before launch true, awaiting attachment false, pending creation false
+  presence as recorded: Absent
+  presence on this boot: Absent
+02-admitted-child-reserved.run
+  round trip: identical
+  stage Admitted, before launch true, awaiting attachment false, pending creation false
+  presence as recorded: Absent
+  presence on this boot: Absent
+03-launching-claimed.run
+  round trip: identical
+  stage Launching, before launch false, awaiting attachment true, pending creation false
+  presence as recorded: Absent
+  presence on this boot: Absent
+04-launching-submitting.run
+  round trip: identical
+  stage Launching, before launch false, awaiting attachment true, pending creation true
+  presence as recorded: Absent
+  presence on this boot: Retiring
+05-launching-created.run
+  round trip: identical
+  stage Launching, before launch false, awaiting attachment true, pending creation true
+  presence as recorded: Absent
+  presence on this boot: Retiring
+06-running-owned.run
+  round trip: identical
+  stage Running, before launch false, awaiting attachment false, pending creation false
+  presence as recorded: Absent
+  presence on this boot: Absent
+07-running-uncapped-slice.run
+  round trip: identical
+  stage Running, before launch false, awaiting attachment false, pending creation false
+  presence as recorded: Absent
+  presence on this boot: Absent
+08-running-group.run
+  round trip: identical
+  stage Running, before launch false, awaiting attachment false, pending creation false
+  presence as recorded: Absent
+  presence on this boot: Absent
+09-ended-owned.run
+  round trip: identical
+  stage Ended, before launch false, awaiting attachment false, pending creation false
+  presence as recorded: Absent
+  presence on this boot: Absent
+10-ended-plain.run
+  round trip: identical
+  stage Ended, before launch false, awaiting attachment false, pending creation false
+  presence as recorded: Absent
+  presence on this boot: Absent
+11-launching-child-authorized.run
+  round trip: identical
+  stage Launching, before launch false, awaiting attachment false, pending creation false
+  presence as recorded: Absent
+  presence on this boot: Unknown("its command may be running, but its launch record is at Launching and names no slice or process group")
+12-launching-child-returned.run
+  round trip: identical
+  stage Launching, before launch false, awaiting attachment true, pending creation false
+  presence as recorded: Absent
+  presence on this boot: Absent
+13-running-child.run
+  round trip: identical
+  stage Running, before launch false, awaiting attachment false, pending creation false
+  presence as recorded: Absent
+  presence on this boot: Absent
+14-launching-no-ack.run
+  round trip: identical
+  stage Launching, before launch false, awaiting attachment true, pending creation false
+  presence as recorded: Absent
+  presence on this boot: Unknown("its command may be running, but its launch record is at Launching and names no slice or process group")
+15-other-boot-running.run
+  round trip: identical
+  stage Running, before launch false, awaiting attachment false, pending creation false
+  presence as recorded: Absent
+  presence on this boot: Absent
+90-later-stage.run
+  round trip: rewritten as {"format":1,"stage":"unknown","boot_id":"0123456789abcdef0123456789abcdef","registered":7,"slice":null,"slice_dir":null,"scope":null,"group":null}
+  stage Unknown, before launch false, awaiting attachment false, pending creation false
+  presence as recorded: Absent
+  presence on this boot: Unknown("its command may be running, but its launch record is at Unknown and names no slice or process group")
+91-no-boot.run
+  round trip: identical
+  stage Running, before launch false, awaiting attachment false, pending creation false
+  presence as recorded: Unknown("a launch record names no boot, so where its command runs is unknown")
+  presence on this boot: Unknown("a launch record names no boot, so where its command runs is unknown")
+m1-claimed.monitor
+  round trip: identical
+m2-submitting.monitor
+  round trip: identical

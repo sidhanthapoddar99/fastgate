@@ -5,8 +5,9 @@
 
 use crate::machine::{self, Usage};
 use fastgate_base::RunId;
-use fastgate_exec::cgroup::manager::{self, keep_runtime, user_command};
-use fastgate_exec::process::scope::name as units;
+use fastgate_exec::isolation::systemd::cgroup::manager::{self, keep_runtime, user_command};
+use fastgate_exec::isolation::systemd::scope::name as units;
+use fastgate_exec::isolation::types::CpuClass;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -21,10 +22,10 @@ pub const EDIT_WEIGHT: u32 = 100;
 pub const SUITE_WEIGHT: u32 = 10;
 
 /// The CPU weight of a run of `class`.
-pub fn weight(class: fastgate_schedule::model::Class) -> u32 {
+pub fn weight(class: CpuClass) -> u32 {
     match class {
-        fastgate_schedule::model::Class::Edit => EDIT_WEIGHT,
-        fastgate_schedule::model::Class::Suite => SUITE_WEIGHT,
+        CpuClass::Edit => EDIT_WEIGHT,
+        CpuClass::Suite => SUITE_WEIGHT,
     }
 }
 
@@ -136,7 +137,7 @@ impl Slice {
                 "-p",
                 "OOMPolicy=kill",
             ]);
-        if write_cap && fastgate_exec::process::scope::io_available() {
+        if write_cap && fastgate_exec::isolation::systemd::scope::io_available() {
             cmd.args(["-p", "IOAccounting=yes"]);
         }
         if let Some(bytes) = memory_max {
@@ -263,11 +264,12 @@ fn read_memory_limit(dir: &Path, field: &str) -> Result<u64, String> {
 
 fn read_memory_field(dir: &Path, field: &str) -> Result<String, String> {
     let path = dir.join(field);
-    crate::bounded_io::text(&path).map_err(|e| format!("{} could not be read: {e}", path.display()))
+    fastgate_base::bounded_io::text(&path)
+        .map_err(|e| format!("{} could not be read: {e}", path.display()))
 }
 
 fn missing(path: &Path) -> bool {
-    crate::bounded_io::missing(path).unwrap_or(false)
+    fastgate_base::bounded_io::missing(path).unwrap_or(false)
 }
 
 fn run_placement(own: Option<&Path>, unit: &str) -> (String, String) {
@@ -333,7 +335,7 @@ fn quiet(cmd: &mut Command) -> bool {
 
 #[cfg(test)]
 fn quiet_until(cmd: &mut Command, deadline: Instant) -> bool {
-    use fastgate_exec::client::{Capture, run_until};
+    use fastgate_exec::isolation::systemd::client::{Capture, run_until};
 
     run_until(cmd, Capture::None, deadline).is_ok_and(|(status, _)| status.success())
 }

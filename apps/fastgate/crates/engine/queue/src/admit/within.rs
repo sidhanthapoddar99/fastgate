@@ -101,7 +101,7 @@ impl Queue {
         run: &RunId,
         wait: Wait,
     ) -> fastgate_diag::Result<Vec<Ask>> {
-        crate::bounded_io::within(wait.deadline(), || {
+        fastgate_base::bounded_io::within(wait.deadline(), || {
             let _a = WaitFor(wait, None, &code::COMMAND_NOT_RUN).admission(&self.store, run)?;
             let scan = self.store.scan()?;
             enclosing(&scan, parent)?;

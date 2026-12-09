@@ -8,6 +8,8 @@ mod common;
 #[cfg(target_os = "linux")]
 mod execution;
 #[cfg(target_os = "linux")]
+mod golden;
+#[cfg(target_os = "linux")]
 mod queue;
 #[cfg(target_os = "linux")]
 mod runners;
@@ -26,4 +28,30 @@ fn the_unsupported_db_broker_refuses_before_opening_the_home() {
     let doc: serde_json::Value = serde_json::from_slice(&output.stdout).expect("JSON diagnostic");
     assert_eq!(doc["diagnostics"][0]["code"], "FG7021");
     assert!(!home.exists());
+}
+
+/// The write cap's refusal off Linux keeps its words, so the plan that replaces it says the same.
+#[cfg(not(target_os = "linux"))]
+#[test]
+fn a_write_cap_off_linux_is_refused_with_its_pinned_words() {
+    let base = tempfile::tempdir().expect("test directory");
+    let project = base.path().join("project");
+    std::fs::create_dir(&project).expect("project folder");
+    std::fs::write(
+        project.join("fastgate.toml"),
+        "[project]\nid = \"fixture\"\n[target.t]\nrunner = \"command\"\ncommand = [\"true\"]\n",
+    )
+    .expect("fixture config");
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_fastgate"))
+        .args(["run", "t", "--write-cap", "1", "--json"])
+        .current_dir(&project)
+        .env("FASTGATE_HOME", base.path().join("home"))
+        .output()
+        .expect("fastgate starts");
+    assert_eq!(output.status.code(), Some(3));
+    let doc: serde_json::Value = serde_json::from_slice(&output.stdout).expect("JSON diagnostic");
+    assert_eq!(
+        doc["diagnostics"][0]["cause"],
+        "the write cap is unsupported on this platform"
+    );
 }

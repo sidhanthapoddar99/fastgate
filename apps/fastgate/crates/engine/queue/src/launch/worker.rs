@@ -29,8 +29,9 @@ impl Lease {
         let me = procs::this_process()?;
         let end = Instant::now() + Duration::from_secs(5);
         loop {
-            let found = crate::bounded_io::within(Some(end), || read_ack(&path, registration.seq))
-                .map_err(|why| refused(&why))?;
+            let found =
+                fastgate_base::bounded_io::within(Some(end), || read_ack(&path, registration.seq))
+                    .map_err(|why| refused(&why))?;
             match found.map(|ack| ack.start) {
                 Some(Start::Started(pid, start)) if (pid, start) == me => return Ok(()),
                 None | Some(Start::Authorizing) if Instant::now() < end => {

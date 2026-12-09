@@ -1,76 +1,338 @@
-//! Guarantees offered by an execution backend before a workload starts.
+//! What an isolation backend can enforce and measure, as values read from the host, and the one
+//! rule that turns a request and the guard into a refusal or a plan.
+//!
+//! A host's `Declared` set comes from its probes, so a reading that failed is `Unread`, never the
+//! best value. Every refusal that depends on the platform goes through [`plan`], and every report
+//! of a degraded limit goes through [`describe`], so the two never disagree.
 
-/// How a process-tree memory limit is applied.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum AggregateMemoryCap {
-    Enforced,
-    Advisory,
-    None,
+mod describe;
+mod plan;
+
+pub use describe::{Described, describe};
+pub use plan::{Asked, Planned, Refusal, plan};
+
+use std::time::Duration;
+
+/// How a limit is held.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Enforcement {
+    /// The kernel holds it.
+    Kernel,
+    /// fastgate measures at this interval and stops the work that crosses it.
+    Policed { every: Duration },
+    /// Nothing holds it on this host.
+    Absent,
 }
 
-/// Whether the backend can prove retirement of the entire workload.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum RetirementProof {
-    Proved,
-    Unknown,
+/// A value read from the host, or why it could not be read. A decision treats `Unread` as
+/// `Absent`; a report prints it as unknown.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Probed<T> {
+    Known(T),
+    Unread(String),
 }
 
-/// The guarantees for a workload and the resources its supervisor can observe.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct Capabilities {
-    pub kill_tree: bool,
-    pub cpu_and_peak_rss: bool,
-    pub aggregate_memory_cap: AggregateMemoryCap,
-    pub contain_session_escape: bool,
-    pub retirement_proof: RetirementProof,
+/// How a number is measured.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Measure {
+    Exact,
+    /// Samples that can miss what ran between them, so the true value is at least this.
+    LowerBound,
+    Absent,
 }
 
-/// The backend has either a verified managed allocation or a local case supervisor.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum Allocation {
-    Managed,
-    Local,
+/// What a memory peak counts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PeakKind {
+    /// The pages a cgroup is charged for.
+    ChargedPages,
+    /// Committed private memory.
+    Commit,
+    /// The sum of each process's own footprint.
+    Footprint,
 }
 
-/// Capabilities of the case backend in the verified allocation.
-#[cfg(target_os = "linux")]
-pub const fn for_allocation(allocation: Allocation) -> Capabilities {
-    Capabilities {
-        kill_tree: true,
-        cpu_and_peak_rss: true,
-        aggregate_memory_cap: match allocation {
-            Allocation::Managed => AggregateMemoryCap::Enforced,
-            Allocation::Local => AggregateMemoryCap::None,
-        },
-        contain_session_escape: true,
-        retirement_proof: RetirementProof::Proved,
+/// What a hard stop reaches.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Reach {
+    /// The whole unit, whatever its processes did.
+    Unit,
+    /// Every member fastgate has seen.
+    Tracked,
+}
+
+/// What can leave a unit's tree.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Escape {
+    /// Only work handed to a service outside the unit.
+    BrokerOnly,
+    /// Also a process that starts a session of its own.
+    SetsidPossible,
+}
+
+/// What happens to the tree when its launcher dies.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OwnerDeath {
+    /// The kernel ends it.
+    KernelKill,
+    /// The next admission scan ends it.
+    Sweep,
+    /// It runs on until it ends by itself.
+    RunsOn,
+}
+
+/// How an empty unit is shown to be empty.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Proof {
+    Kernel,
+    Observed,
+}
+
+impl Proof {
+    /// Whether this proof is at least as strong as `bar`: a kernel proof meets every bar, an
+    /// observed one meets only an observed bar.
+    pub const fn meets(self, bar: Proof) -> bool {
+        matches!(
+            (self, bar),
+            (Proof::Kernel, _) | (Proof::Observed, Proof::Observed)
+        )
     }
 }
 
-#[cfg(target_os = "macos")]
-pub const fn for_allocation(allocation: Allocation) -> Capabilities {
-    Capabilities {
-        kill_tree: true,
-        cpu_and_peak_rss: true,
-        aggregate_memory_cap: match allocation {
-            Allocation::Managed => AggregateMemoryCap::Advisory,
-            Allocation::Local => AggregateMemoryCap::None,
-        },
-        contain_session_escape: false,
-        retirement_proof: RetirementProof::Unknown,
+/// How fastgate learns that a memory limit acted.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CapEvidence {
+    KernelEvents,
+    Inferred,
+    OwnKill,
+    Absent,
+}
+
+/// The backend a host runs its units with.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    Systemd,
+    Group,
+    Job,
+    Darwin,
+}
+
+impl Kind {
+    /// The units a hard stop reaches.
+    pub const fn kill(self) -> Reach {
+        match self {
+            Self::Systemd | Self::Job => Reach::Unit,
+            Self::Group | Self::Darwin => Reach::Tracked,
+        }
+    }
+
+    /// How a unit's retirement is shown.
+    pub const fn retirement(self) -> Proof {
+        match self {
+            Self::Systemd | Self::Job => Proof::Kernel,
+            Self::Group | Self::Darwin => Proof::Observed,
+        }
+    }
+
+    /// What can leave a unit's tree.
+    pub const fn escape(self) -> Escape {
+        match self {
+            Self::Systemd | Self::Job => Escape::BrokerOnly,
+            Self::Group | Self::Darwin => Escape::SetsidPossible,
+        }
+    }
+
+    /// Whether a stop can ask the tree to end before it kills it.
+    pub const fn polite_stop(self) -> bool {
+        !matches!(self, Self::Job)
     }
 }
 
-#[cfg(windows)]
-pub const fn for_allocation(allocation: Allocation) -> Capabilities {
-    Capabilities {
-        kill_tree: true,
-        cpu_and_peak_rss: true,
-        aggregate_memory_cap: match allocation {
-            Allocation::Managed => AggregateMemoryCap::Enforced,
-            Allocation::Local => AggregateMemoryCap::None,
-        },
-        contain_session_escape: true,
-        retirement_proof: RetirementProof::Proved,
+/// What this host's backend can do.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Declared {
+    pub backend: Kind,
+    pub memory_cap: Probed<Enforcement>,
+    /// The gate's memory high line.
+    pub memory_soft: Probed<Enforcement>,
+    pub swap_off: Probed<Enforcement>,
+    pub cpu_weight: Probed<Enforcement>,
+    pub write_cap: Probed<Enforcement>,
+    pub polite_stop: bool,
+    pub kill: Reach,
+    pub escape: Escape,
+    pub owner_death: OwnerDeath,
+    pub retirement: Proof,
+    pub peak: (Measure, PeakKind),
+    pub cpu_time: Measure,
+    pub writes: Probed<Measure>,
+    pub cap_evidence: CapEvidence,
+    /// Whether a target unit's retirement can be told apart from its siblings', so targets can
+    /// run side by side.
+    pub parallel: bool,
+}
+
+/// The Linux host readings a `Declared` set is made from.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Readings {
+    /// Whether a user systemd manager can make scopes for this queue, or why that is unread.
+    pub manager: Result<bool, String>,
+    /// Whether that manager delegates the `io` controller, or why that is unread.
+    pub io: Result<bool, String>,
+    /// Whether the per-process write counters can be read.
+    pub write_sampling: bool,
+}
+
+/// How often the launcher checks a running lease's write counter against its cap.
+const LAUNCHER_POLL: Duration = Duration::from_millis(100);
+/// How often the macOS case supervisor samples its tree's memory.
+const MACOS_SUPERVISOR_TICK: Duration = Duration::from_millis(25);
+
+impl Declared {
+    /// A Linux host from its readings: the `systemd` backend when the manager can make scopes,
+    /// else the `group` backend.
+    pub fn linux(readings: Readings) -> Self {
+        // The launcher measures the write cap at its start and stops a run whose counter it
+        // cannot read, so an unread counter here is reported and left to that check.
+        let write_cap = if readings.write_sampling {
+            Probed::Known(Enforcement::Policed {
+                every: LAUNCHER_POLL,
+            })
+        } else {
+            Probed::Unread("process-tree write sampling is unavailable".into())
+        };
+        let manager = match readings.manager {
+            Ok(true) => return Self::systemd(write_cap, readings.io),
+            Ok(false) => Probed::Known(Enforcement::Absent),
+            Err(why) => Probed::Unread(why),
+        };
+        let writes = if readings.write_sampling {
+            Probed::Known(Measure::LowerBound)
+        } else {
+            Probed::Unread("process-tree write sampling is unavailable".into())
+        };
+        Self {
+            memory_cap: manager,
+            write_cap,
+            writes,
+            ..Self::absent(Kind::Group)
+        }
+    }
+
+    fn systemd(write_cap: Probed<Enforcement>, io: Result<bool, String>) -> Self {
+        let kernel = Probed::Known(Enforcement::Kernel);
+        Self {
+            memory_cap: kernel.clone(),
+            memory_soft: kernel.clone(),
+            swap_off: kernel.clone(),
+            cpu_weight: kernel,
+            write_cap,
+            peak: (Measure::Exact, PeakKind::ChargedPages),
+            cpu_time: Measure::Exact,
+            writes: match io {
+                Ok(true) => Probed::Known(Measure::Exact),
+                Ok(false) => Probed::Known(Measure::LowerBound),
+                Err(why) => Probed::Unread(why),
+            },
+            cap_evidence: CapEvidence::KernelEvents,
+            parallel: true,
+            ..Self::absent(Kind::Systemd)
+        }
+    }
+
+    /// The Windows case supervisor that runs off Linux today: one Job per tree with
+    /// kill-on-close and the declared memory as its commit limit.
+    pub fn windows_supervisor() -> Self {
+        Self {
+            memory_cap: Probed::Known(Enforcement::Kernel),
+            owner_death: OwnerDeath::KernelKill,
+            peak: (Measure::Exact, PeakKind::Commit),
+            cpu_time: Measure::Exact,
+            cap_evidence: CapEvidence::Inferred,
+            ..Self::absent(Kind::Job)
+        }
+    }
+
+    /// The macOS case supervisor that runs off Linux today: process groups whose summed resident
+    /// memory it samples, stopping the tree at its declared limit.
+    pub fn macos_supervisor() -> Self {
+        Self {
+            memory_cap: Probed::Known(Enforcement::Policed {
+                every: MACOS_SUPERVISOR_TICK,
+            }),
+            peak: (Measure::LowerBound, PeakKind::Footprint),
+            cpu_time: Measure::LowerBound,
+            cap_evidence: CapEvidence::OwnKill,
+            ..Self::absent(Kind::Darwin)
+        }
+    }
+
+    /// A `backend` that holds no limit and measures nothing, with its fixed stop and proof.
+    fn absent(backend: Kind) -> Self {
+        let absent = Probed::Known(Enforcement::Absent);
+        Self {
+            backend,
+            memory_cap: absent.clone(),
+            memory_soft: absent.clone(),
+            swap_off: absent.clone(),
+            cpu_weight: absent.clone(),
+            write_cap: absent,
+            polite_stop: backend.polite_stop(),
+            kill: backend.kill(),
+            escape: backend.escape(),
+            owner_death: OwnerDeath::RunsOn,
+            retirement: backend.retirement(),
+            peak: (Measure::Absent, PeakKind::ChargedPages),
+            cpu_time: Measure::Absent,
+            writes: Probed::Known(Measure::Absent),
+            cap_evidence: CapEvidence::Absent,
+            parallel: false,
+        }
     }
 }
+
+/// What one unit really got, read back from the OS after it was made, never copied from the ask.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Applied {
+    pub memory: Limit<u64>,
+    pub memory_soft: Limit<u64>,
+    pub swap_off: Limit<()>,
+    pub cpu_weight: Limit<u16>,
+    pub write_cap: Limit<u64>,
+}
+
+impl Applied {
+    /// A unit with no limit of its own asked for.
+    pub fn not_asked() -> Self {
+        Self {
+            memory: Limit::NotAsked,
+            memory_soft: Limit::NotAsked,
+            swap_off: Limit::NotAsked,
+            cpu_weight: Limit::NotAsked,
+            write_cap: Limit::NotAsked,
+        }
+    }
+}
+
+/// One limit as it stands.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Limit<T> {
+    NotAsked,
+    Kernel(T),
+    Policed { value: T, every: Duration },
+    NotApplied { asked: T, why: NotApplied },
+}
+
+/// Why an asked limit does not hold.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum NotApplied {
+    /// The host declares the limit absent.
+    HostLacks,
+    /// The OS refused to set it.
+    Refused { os: String },
+    /// It was set, but reading it back failed or disagreed.
+    Unverified { why: String },
+}
+
+#[cfg(test)]
+mod tests;

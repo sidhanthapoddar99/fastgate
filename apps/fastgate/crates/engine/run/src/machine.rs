@@ -4,6 +4,7 @@
 //! until every target's process tree has retired, not only until its top process exits. The
 //! CLI supplies a machine-queue implementation of [`Machine`].
 
+use fastgate_exec::isolation::host;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -33,16 +34,6 @@ pub type WorkCheck = Arc<
         + Sync,
 >;
 
-/// Pin a unit before allowing work, then read its kill evidence after retirement.
-pub type UnitCheck = Box<dyn FnOnce() -> Result<(), String> + Send>;
-pub type HoldUnit =
-    fn(&std::path::Path, Option<std::time::Instant>, ScopeMemory) -> Result<UnitCheck, String>;
-
-#[derive(Clone, Copy)]
-pub enum ScopeMemory {
-    KillOnOom,
-}
-
 /// A held share. The run drops it only after its process trees retire.
 pub trait Share {
     /// How many test processes the run may start at once.
@@ -61,18 +52,14 @@ pub trait Share {
     fn work_check(&self) -> Option<WorkCheck> {
         None
     }
-    /// The evidence collector for the run's own systemd units.
-    fn hold_unit(&self) -> Option<HoldUnit> {
-        None
-    }
-    /// The cgroup the queue owns around the runner and all of its producer slices.
-    fn slice(&self) -> Option<&std::path::Path> {
+    /// The unit the queue owns around the runner and all of its producer units, which also holds
+    /// the kill evidence of the units made below it.
+    fn unit(&self) -> Option<&fastgate_exec::isolation::Unit> {
         None
     }
     /// The private folder where the run's logs are written first, so they count toward the
     /// grant's runner scratch limit, or `None` when the grant has no temporary claim. Every
     /// share answers, because a log staged outside the claim escapes that limit.
-    #[cfg(target_os = "linux")]
     fn staging_logs(&self) -> std::io::Result<Option<std::path::PathBuf>>;
 }
 
@@ -254,10 +241,10 @@ fn add_sample(s: &mut Records, value: Result<(f64, bool), ()>) {
 
 fn sample(files: &mut PressureFiles) -> Result<(f64, bool), ()> {
     let cpus = std::thread::available_parallelism().map_err(|_| ())?.get() as f64;
-    let load = loadavg().ok_or(())? / cpus;
-    let memory = available_memory_share().ok_or(())?;
-    let cpu = pressure("cpu", "some", &mut files.cpu);
-    let mem = pressure("memory", "full", &mut files.memory);
+    let load = host::loadavg().ok_or(())? / cpus;
+    let memory = host::available_memory_share().ok_or(())?;
+    let cpu = host::pressure("cpu", "some", &mut files.cpu);
+    let mem = host::pressure("memory", "full", &mut files.memory);
     let (cpu, mem) = (cpu?, mem?);
     let over = over_full(Some(load), Some(memory), cpu, mem);
     Ok((load, over))
@@ -282,56 +269,6 @@ fn over_full(
         || memory.is_some_and(|m| m < OVER_FULL_MEMORY)
         || cpu_pressure.is_some_and(|p| p >= OVER_FULL_CPU_PRESSURE)
         || memory_pressure.is_some_and(|p| p >= OVER_FULL_MEMORY_PRESSURE)
-}
-
-/// The `avg10` of one line of `/proc/pressure/<resource>`, as a percentage: `Ok(None)` on a kernel
-/// that keeps no pressure, which the load average and memory then stand for, and an error when
-/// the file is there but cannot be read.
-fn pressure(resource: &str, line: &str, seen: &mut bool) -> Result<Option<f64>, ()> {
-    match std::fs::read_to_string(format!("/proc/pressure/{resource}")) {
-        Ok(text) => {
-            *seen = true;
-            avg10(&text, line).map(Some).ok_or(())
-        }
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound && !*seen => Ok(None),
-        Err(_) => Err(()),
-    }
-}
-
-fn avg10(text: &str, line: &str) -> Option<f64> {
-    let value: f64 = text
-        .lines()
-        .find(|l| l.starts_with(line))?
-        .split_whitespace()
-        .find_map(|f| f.strip_prefix("avg10="))?
-        .parse()
-        .ok()?;
-    (0.0..=100.0).contains(&value).then_some(value)
-}
-
-fn loadavg() -> Option<f64> {
-    let value: f64 = std::fs::read_to_string("/proc/loadavg")
-        .ok()?
-        .split_whitespace()
-        .next()?
-        .parse()
-        .ok()?;
-    (value.is_finite() && value >= 0.0).then_some(value)
-}
-
-fn available_memory_share() -> Option<f64> {
-    let text = std::fs::read_to_string("/proc/meminfo").ok()?;
-    let field = |name: &str| -> Option<f64> {
-        text.lines()
-            .find(|l| l.starts_with(name))?
-            .split_whitespace()
-            .nth(1)?
-            .parse()
-            .ok()
-    };
-    let (available, total) = (field("MemAvailable:")?, field("MemTotal:")?);
-    let share = available / total;
-    (total.is_finite() && total > 0.0 && (0.0..=1.0).contains(&share)).then_some(share)
 }
 
 #[cfg(test)]

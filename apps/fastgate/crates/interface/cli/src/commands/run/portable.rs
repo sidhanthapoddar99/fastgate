@@ -66,6 +66,10 @@ impl Share for Reserved {
     fn queue(&self) -> &str {
         "machine"
     }
+
+    fn staging_logs(&self) -> std::io::Result<Option<std::path::PathBuf>> {
+        Ok(None)
+    }
 }
 
 pub(super) fn unleased() -> Failure {

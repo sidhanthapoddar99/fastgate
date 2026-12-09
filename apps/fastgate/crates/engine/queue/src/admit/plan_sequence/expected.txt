@@ -1,0 +1,116 @@
+> admit e1 edit 2 4 1024
+  granted 4 threads 1073741824 bytes
+  plan:
+  budget: 16 threads, 64424509440 bytes; reserve 0 threads, 4294967296 bytes; floor 268435456
+  machine: 16 threads, 68719476736 bytes, 68719476736 available
+  waiter e1: Edit Normal, ask 2-4 threads 1073741824 bytes
+  verdict e1: {"verdict":"granted","threads":4,"memory":1073741824}
+> admit s1 suite 4 8 4096
+  granted 8 threads 4294967296 bytes
+  plan:
+  budget: 16 threads, 64424509440 bytes; reserve 0 threads, 4294967296 bytes; floor 268435456
+  machine: 16 threads, 68719476736 bytes, 68719476736 available
+  lease e1: Edit Normal, granted 4 threads 1073741824 bytes
+  waiter s1: Suite Normal, ask 4-8 threads 4294967296 bytes
+  verdict s1: {"verdict":"granted","threads":8,"memory":4294967296}
+> admit s2 suite 4 8 8192
+  granted 4 threads 8589934592 bytes
+  plan:
+  budget: 16 threads, 64424509440 bytes; reserve 0 threads, 4294967296 bytes; floor 268435456
+  machine: 16 threads, 68719476736 bytes, 68719476736 available
+  lease e1: Edit Normal, granted 4 threads 1073741824 bytes
+  lease s1: Suite Normal, granted 8 threads 4294967296 bytes
+  waiter s2: Suite Normal, ask 4-8 threads 8589934592 bytes
+  verdict s2: {"verdict":"granted","threads":4,"memory":8589934592}
+> admit e2 edit 1 2 512
+  refused FG8004: run e2 would wait, at place 1 in the queue: it needs 1 threads and 0 are free
+  plan:
+  budget: 16 threads, 64424509440 bytes; reserve 0 threads, 4294967296 bytes; floor 268435456
+  machine: 16 threads, 68719476736 bytes, 68719476736 available
+  lease e1: Edit Normal, granted 4 threads 1073741824 bytes
+  lease s1: Suite Normal, granted 8 threads 4294967296 bytes
+  lease s2: Suite Normal, granted 4 threads 8589934592 bytes
+  waiter e2: Edit Normal, ask 1-2 threads 536870912 bytes
+  verdict e2: {"verdict":"waits","reason":{"kind":"threads","need":1,"free":0},"place":1}
+> admit wide suite 8 16 1024
+  refused FG8004: run wide would wait, at place 1 in the queue: it needs 8 threads and 0 are free
+  plan:
+  budget: 16 threads, 64424509440 bytes; reserve 0 threads, 4294967296 bytes; floor 268435456
+  machine: 16 threads, 68719476736 bytes, 68719476736 available
+  lease e1: Edit Normal, granted 4 threads 1073741824 bytes
+  lease s1: Suite Normal, granted 8 threads 4294967296 bytes
+  lease s2: Suite Normal, granted 4 threads 8589934592 bytes
+  waiter wide: Suite Normal, ask 8-16 threads 1073741824 bytes
+  verdict wide: {"verdict":"waits","reason":{"kind":"threads","need":8,"free":0},"place":1}
+> release s1
+> admit wide suite 8 16 1024
+  granted 8 threads 1073741824 bytes
+  plan:
+  budget: 16 threads, 64424509440 bytes; reserve 0 threads, 4294967296 bytes; floor 268435456
+  machine: 16 threads, 68719476736 bytes, 68719476736 available
+  lease e1: Edit Normal, granted 4 threads 1073741824 bytes
+  lease s2: Suite Normal, granted 4 threads 8589934592 bytes
+  waiter wide: Suite Normal, ask 8-16 threads 1073741824 bytes
+  verdict wide: {"verdict":"granted","threads":8,"memory":1073741824}
+> admit big suite 1 1 61440
+  refused FG8004: run big would wait, at place 1 in the queue: waiting for memory: need 74.0 GiB, available 64.0 GiB, reserve 4.0 GiB (job 60.0 GiB, existing charges 10.0 GiB, effective floor 4.0 GiB)
+  plan:
+  budget: 16 threads, 64424509440 bytes; reserve 0 threads, 4294967296 bytes; floor 268435456
+  machine: 16 threads, 68719476736 bytes, 68719476736 available
+  lease e1: Edit Normal, granted 4 threads 1073741824 bytes
+  lease s2: Suite Normal, granted 4 threads 8589934592 bytes
+  lease wide: Suite Normal, granted 8 threads 1073741824 bytes
+  waiter big: Suite Normal, ask 1-1 threads 64424509440 bytes
+  verdict big: {"verdict":"waits","reason":{"kind":"floor","available":57982058496,"floor":4294967296,"need":64424509440,"machine_available":68719476736,"charged":10737418240,"reserve":4294967296},"place":1}
+> release e1
+> release s2
+> release e2
+  holds no lease
+> release wide
+> admit big suite 1 1 61440
+  granted 1 threads 64424509440 bytes
+  plan:
+  budget: 16 threads, 64424509440 bytes; reserve 0 threads, 4294967296 bytes; floor 268435456
+  machine: 16 threads, 68719476736 bytes, 68719476736 available
+  waiter big: Suite Normal, ask 1-1 threads 64424509440 bytes
+  verdict big: {"verdict":"granted","threads":1,"memory":64424509440}
+> admit e3 edit 1 1 64
+  refused FG8004: run e3 would wait, at place 1 in the queue: waiting for memory: need 64.1 GiB, available 64.0 GiB, reserve 4.0 GiB (job 64.0 MiB, existing charges 60.0 GiB, effective floor 4.0 GiB)
+  plan:
+  budget: 16 threads, 64424509440 bytes; reserve 0 threads, 4294967296 bytes; floor 268435456
+  machine: 16 threads, 68719476736 bytes, 68719476736 available
+  lease big: Suite Normal, granted 1 threads 64424509440 bytes
+  waiter e3: Edit Normal, ask 1-1 threads 67108864 bytes
+  verdict e3: {"verdict":"waits","reason":{"kind":"floor","available":4294967296,"floor":4294967296,"need":67108864,"machine_available":68719476736,"charged":64424509440,"reserve":4294967296},"place":1}
+> release big
+> admit solo suite 1 2 1024 alone
+  granted 2 threads 1073741824 bytes
+  plan:
+  budget: 16 threads, 64424509440 bytes; reserve 0 threads, 4294967296 bytes; floor 268435456
+  machine: 16 threads, 68719476736 bytes, 68719476736 available
+  waiter solo: Suite Normal, ask 1-2 threads 1073741824 bytes, alone
+  verdict solo: {"verdict":"granted","threads":2,"memory":1073741824}
+> admit e4 edit 1 1 64
+  refused FG8004: run e4 would wait, at place 1 in the queue: run solo runs alone, and nothing starts beside it
+  plan:
+  budget: 16 threads, 64424509440 bytes; reserve 0 threads, 4294967296 bytes; floor 268435456
+  machine: 16 threads, 68719476736 bytes, 68719476736 available
+  lease solo: Suite Normal, granted 2 threads 1073741824 bytes
+  waiter e4: Edit Normal, ask 1-1 threads 67108864 bytes
+  verdict e4: {"verdict":"waits","reason":{"kind":"behind-alone","run":"solo"},"place":1}
+> release solo
+> admit pg suite 2 2 512 connections 2
+  granted 2 threads 536870912 bytes
+  plan:
+  budget: 16 threads, 64424509440 bytes; reserve 0 threads, 4294967296 bytes; floor 268435456
+  machine: 16 threads, 68719476736 bytes, 68719476736 available
+  waiter pg: Suite Normal, ask 2-2 threads 536870912 bytes, slots {"db:pg": Slot { count: 2, capacity: 5, per_thread: true }}
+  verdict pg: {"verdict":"granted","threads":2,"memory":536870912}
+> admit pg2 suite 2 2 512 connections 2
+  refused FG8004: run pg2 would wait, at place 1 in the queue: it needs 4 of `db:pg` and 1 are free
+  plan:
+  budget: 16 threads, 64424509440 bytes; reserve 0 threads, 4294967296 bytes; floor 268435456
+  machine: 16 threads, 68719476736 bytes, 68719476736 available
+  lease pg: Suite Normal, granted 2 threads 536870912 bytes
+  waiter pg2: Suite Normal, ask 2-2 threads 536870912 bytes, slots {"db:pg": Slot { count: 2, capacity: 5, per_thread: true }}
+  verdict pg2: {"verdict":"waits","reason":{"kind":"slot","name":"db:pg","need":4,"free":1},"place":1}

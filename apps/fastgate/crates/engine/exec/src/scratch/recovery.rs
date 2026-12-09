@@ -1,6 +1,7 @@
 //! Retiring scratch identities only on the boot in which they were recorded.
 
-use crate::process::{scope, tree};
+use crate::isolation::group::tree;
+use crate::isolation::systemd::scope;
 use fastgate_base::proc;
 use std::fs::{self, DirEntry};
 use std::io;

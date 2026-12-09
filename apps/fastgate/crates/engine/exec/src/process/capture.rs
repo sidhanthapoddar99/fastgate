@@ -1,7 +1,9 @@
 //! Captures complete native reports privately, within the runner's process supervisor.
 
-use super::{Retire, drain, guard, lock, owned, retire, scope, tree};
-use crate::cgroup::manager;
+use super::{Retire, drain, guard, lock, owned};
+use crate::isolation::group::{retire, tree};
+use crate::isolation::systemd::cgroup::manager;
+use crate::isolation::systemd::scope;
 use crate::scratch::Scratch;
 use fastgate_diag::{Diagnostic, codes};
 use std::collections::BTreeMap;

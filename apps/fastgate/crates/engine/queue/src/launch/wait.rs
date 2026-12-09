@@ -3,14 +3,15 @@
 //! and ends the tree on a cancel, so this side only reads what it wrote.
 
 use super::{Ack, Ended, Finished, GRACE, POLL, Start, Started, ack_name, read_ack};
-use crate::bounded_io::{self, MonotonicDeadline};
 use crate::history::Measured;
 use crate::machine;
 use crate::scope::{FailedScope, LauncherOom, Slice, SliceMemory, SliceOwnership};
 use crate::store::{Presence, io};
+use fastgate_base::bounded_io;
+use fastgate_base::deadline::MonotonicDeadline;
 use fastgate_base::time::now_ms;
 use fastgate_diag::{Diagnostic, codes::queue as code};
-use fastgate_exec::process::scope::{RetirementError, RetirementStage};
+use fastgate_exec::isolation::systemd::scope::{RetirementError, RetirementStage};
 use rustix::fd::OwnedFd;
 use std::path::Path;
 use std::time::{Duration, Instant};
@@ -286,7 +287,7 @@ impl Started {
             (Some(caller), Some(startup)) => Some(caller.min(startup)),
             (caller, startup) => caller.or(startup),
         };
-        crate::bounded_io::within(deadline, || {
+        fastgate_base::bounded_io::within(deadline, || {
             self.finish(status, sampled, ack, deadline, receipt, &interrupted)
         })
     }

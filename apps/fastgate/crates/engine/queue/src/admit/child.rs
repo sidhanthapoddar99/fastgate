@@ -48,7 +48,7 @@ impl Queue {
             let deadline = StartWait::deadline_after(budget)?;
             return Ok((Wait::Until(deadline), StartWait::Unlimited));
         }
-        let (cutoff, deadline) = fastgate_exec::deadline::MonotonicDeadline::after(budget)
+        let (cutoff, deadline) = fastgate_base::deadline::MonotonicDeadline::after(budget)
             .and_then(|cutoff| cutoff.instant().map(|deadline| (cutoff, deadline)))
             .ok_or_else(|| {
                 Diagnostic::error(

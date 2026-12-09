@@ -507,7 +507,7 @@ mod tests {
             let (notify, first_poll) = mpsc::sync_channel(1);
             let admit = thread.spawn(|| {
                 let mut notify = Some(notify);
-                crate::bounded_io::within(
+                fastgate_base::bounded_io::within(
                     Some(Instant::now() + Duration::from_millis(1500)),
                     || {
                         healthy.admit(

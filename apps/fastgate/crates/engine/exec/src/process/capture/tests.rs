@@ -205,7 +205,10 @@ fn a_direct_capture_timeout_leaves_an_unrelated_group_member_alive() {
             .expect("fixture sibling in the producer's group");
         let output = worker.wait_with_output().unwrap();
         let survived = unrelated.try_wait().unwrap().is_none();
-        let _ = crate::client::signal_child(&unrelated, rustix::process::Signal::KILL);
+        let _ = crate::isolation::systemd::client::signal_child(
+            &unrelated,
+            rustix::process::Signal::KILL,
+        );
         let _ = unrelated.wait();
         assert!(
             output.status.success(),

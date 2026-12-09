@@ -1,8 +1,9 @@
 //! The live memory and PSI readings the queue uses for admission and to choose memory retirements.
 
-use crate::machine::{self, parse};
+use crate::machine;
+use fastgate_base::deadline::MonotonicDeadline;
+use fastgate_base::kernel_files;
 use fastgate_diag::{Diagnostic, Result as GateResult, codes::queue as code};
-use fastgate_exec::deadline::MonotonicDeadline;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
@@ -130,7 +131,7 @@ pub(crate) fn check_start<T>(
     let mut notify = Some(notify);
     loop {
         check_time(deadline, why.as_deref())?;
-        let result = crate::bounded_io::within(deadline, || check(deadline));
+        let result = fastgate_base::bounded_io::within(deadline, || check(deadline));
         if let Err(d) = &result
             && d.code.id == code::WOULD_WAIT.id
         {
@@ -219,9 +220,9 @@ impl Watch {
 
     pub(crate) fn available(&self) -> Result<u64, String> {
         let file = self.meminfo.display();
-        let text = crate::bounded_io::text(&self.meminfo)
+        let text = fastgate_base::bounded_io::text(&self.meminfo)
             .map_err(|e| format!("available memory could not be read from {file}: {e}"))?;
-        parse::meminfo(&text, "MemAvailable").ok_or_else(|| {
+        kernel_files::meminfo(&text, "MemAvailable").ok_or_else(|| {
             format!("available memory could not be read: {file} has no `MemAvailable`")
         })
     }

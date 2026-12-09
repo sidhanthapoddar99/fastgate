@@ -3,7 +3,7 @@
 //! processes may still run is always named on its own, in a warning of its own, first; only the
 //! kinds that hold no process fastgate can stop are counted.
 
-use crate::process::scope::fault::{Fault, Kind};
+use crate::isolation::systemd::scope::fault::{Fault, Kind};
 use fastgate_diag::Diagnostic;
 use std::collections::BTreeMap;
 use std::io;

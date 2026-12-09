@@ -141,7 +141,7 @@ impl Store {
         let tmp = folder.join(&tmp_name);
         let path = folder.join(&entry);
         let text = crate::records::encode(&path, value, "written")?;
-        if text.len() > crate::bounded_io::MAX_BYTES {
+        if text.len() > fastgate_base::bounded_io::MAX_BYTES {
             return Err(io(
                 &path,
                 "created",

@@ -12,7 +12,7 @@ pub(super) fn inspect<T: Send + 'static>(
     let path = dir.to_path_buf();
     #[cfg(test)]
     let stall = test_hook::take();
-    crate::bounded_io::with_deadline(move || {
+    fastgate_base::bounded_io::with_deadline(move || {
         #[cfg(test)]
         test_hook::stall_probe(stall);
         let fd = match rustix::fs::open(
@@ -55,7 +55,7 @@ mod test_hook {
     }
 
     pub(crate) fn with_stalled_pin<T>(work: impl FnOnce() -> T) -> T {
-        let _serial = crate::bounded_io::stalls::serial();
+        let _serial = crate::stalls::serial();
         let (entered, seen) = mpsc::channel();
         let (release, released) = mpsc::channel();
         PIN.replace(Some((entered, released)));

@@ -1,7 +1,7 @@
 //! Runtime write accounting for a single owned launcher.
 
 use crate::scope::HeldUnit;
-use fastgate_exec::process::tree;
+use fastgate_exec::isolation::group::tree;
 
 pub const EXCEEDED: &str = "write cap exceeded";
 
@@ -58,8 +58,10 @@ impl Meter {
 }
 
 fn process_writes() -> Result<u64, String> {
-    crate::bounded_io::with_deadline(|| tree::sample_writes().map_err(std::io::Error::other))
-        .map_err(unavailable)
+    fastgate_base::bounded_io::with_deadline(|| {
+        tree::sample_writes().map_err(std::io::Error::other)
+    })
+    .map_err(unavailable)
 }
 
 fn unavailable(why: impl std::fmt::Display) -> String {

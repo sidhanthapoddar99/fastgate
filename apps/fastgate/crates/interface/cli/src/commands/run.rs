@@ -337,16 +337,26 @@ fn verify_worker_recipe(
     Ok(())
 }
 
-fn execute(ctx: &Ctx, m: &ArgMatches, (guard, loaded): &Prepared) -> Result<Outcome, Failure> {
-    let guard = *guard;
-    let write_cap = m.get_one::<u64>("write-cap").copied();
-    #[cfg(not(target_os = "linux"))]
-    if write_cap.is_some() {
-        return Err(Diagnostic::error(
+/// Refuses a write cap on a host that has no way to hold one.
+fn refuse_write_cap(guard: Guard) -> Result<(), Failure> {
+    use fastgate_exec::capabilities::{Asked, Refusal, plan};
+    let declared = fastgate_exec::isolation::host::declared(true);
+    match plan(&declared, &Asked::write_cap(), guard) {
+        Ok(_) => Ok(()),
+        Err(Refusal::WriteCap) => Err(Diagnostic::error(
             &code::CANNOT_START,
             "the write cap is unsupported on this platform",
         )
-        .into());
+        .into()),
+        Err(other) => Err(Diagnostic::error(&code::CANNOT_START, other.to_string()).into()),
+    }
+}
+
+fn execute(ctx: &Ctx, m: &ArgMatches, (guard, loaded): &Prepared) -> Result<Outcome, Failure> {
+    let guard = *guard;
+    let write_cap = m.get_one::<u64>("write-cap").copied();
+    if write_cap.is_some() {
+        refuse_write_cap(guard)?;
     }
     let mut picked = runview::pick(loaded, m)?;
     let filter = filter_of(m);
@@ -779,7 +789,7 @@ fn targets(
         && targets_use_cargo(&run.loaded.config, &picked.targets)
     {
         let budget = session::start_budget(&run.loaded.config, &picked.targets);
-        fastgate_exec::deadline::MonotonicDeadline::after(budget)
+        fastgate_base::deadline::MonotonicDeadline::after(budget)
             .ok_or_else(|| "the RAM placement deadline does not fit the clock".to_owned())
             .and_then(|deadline| run.machine.build_cache(run.home.root(), deadline))
     } else {

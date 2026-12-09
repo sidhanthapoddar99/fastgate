@@ -43,7 +43,7 @@ impl GroupWitness {
             members: now,
         };
         let data = serde_json::to_vec(&witness).map_err(|e| e.to_string())?;
-        if data.len() > crate::bounded_io::MAX_BYTES {
+        if data.len() > fastgate_base::bounded_io::MAX_BYTES {
             return Err("the fallback group identity exceeds 1 MiB".into());
         }
         std::fs::write(&tmp, data)

@@ -1,7 +1,7 @@
 //! Reclaim unpinned RAM while admission still owns the decision to grant a waiting run.
 
 use super::{Entry, State, Store, disk, state};
-use crate::bounded_io;
+use fastgate_base::bounded_io;
 use std::io;
 use std::path::{Path, PathBuf};
 

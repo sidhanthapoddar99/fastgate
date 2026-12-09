@@ -133,7 +133,7 @@ mod tests {
     fn case_cannot_pass_when_its_timeout_kill_fails_then_it_exits_zero() {
         // A fallback capture in a concurrent test owns every child it did not start, so this
         // case's shell lives under the shared child lease.
-        let result = crate::process::tree::with_parallel_children(|| {
+        let result = crate::isolation::group::tree::with_parallel_children(|| {
             let mut child = Command::new("/bin/sh")
                 .args(["-ec", "read release; exit 0"])
                 .stdin(Stdio::piped())

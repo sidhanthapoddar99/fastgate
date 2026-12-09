@@ -156,13 +156,13 @@ struct Task {
 }
 
 fn processes() -> Result<BTreeMap<u32, Task>, String> {
-    crate::bounded_io::with_deadline(|| processes_now().map_err(io::Error::other))
+    fastgate_base::bounded_io::with_deadline(|| processes_now().map_err(io::Error::other))
         .map_err(|e| format!("process group listing could not finish: {e}"))
 }
 
 fn processes_now() -> Result<BTreeMap<u32, Task>, String> {
     let mut out = BTreeMap::new();
-    let end = Instant::now() + crate::bounded_io::READ_TIMEOUT;
+    let end = Instant::now() + fastgate_base::bounded_io::READ_TIMEOUT;
     for entry in std::fs::read_dir("/proc").map_err(|e| format!("/proc: {e}"))? {
         if Instant::now() >= end {
             return Err("process group listing deadline elapsed".into());
@@ -175,7 +175,7 @@ fn processes_now() -> Result<BTreeMap<u32, Task>, String> {
         else {
             continue;
         };
-        if let Some(task) = task_with(pid, crate::bounded_io::text_now)? {
+        if let Some(task) = task_with(pid, fastgate_base::bounded_io::text_now)? {
             out.insert(pid, task);
         }
     }
@@ -183,19 +183,17 @@ fn processes_now() -> Result<BTreeMap<u32, Task>, String> {
 }
 
 fn task_of(pid: u32) -> Result<Option<Task>, String> {
-    task_with(pid, crate::bounded_io::text)
+    task_with(pid, fastgate_base::bounded_io::text)
 }
 
 fn task_with(
     pid: u32,
     read: impl FnOnce(&Path) -> io::Result<String>,
 ) -> Result<Option<Task>, String> {
-    let path = proc::stat_path(pid);
-    let stat = match read(&path) {
-        Ok(stat) => stat,
-        Err(e) if proc::vanished(&e) => return Ok(None),
-        Err(e) => return Err(format!("{}: {e}", path.display())),
+    let Some(stat) = fastgate_base::process::linux::stat_text(pid, read)? else {
+        return Ok(None);
     };
+    let path = proc::stat_path(pid);
     let parse = || {
         let fields = proc::Stat::parse(&stat)?;
         Some(Task {
