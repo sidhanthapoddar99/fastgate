@@ -2,12 +2,13 @@
 
 use super::{argv, argv_with_report};
 use crate::case::{CaseId, CaseResult, Reported};
-use crate::command::{JUNIT_ENV, REPORT, capture_whole, read_report};
+use crate::command::{REPORT, capture_whole, read_report};
 use crate::contract::{Listing, Report, RunEnd};
 use crate::folder::{Folder, Producer, Scratch};
 use crate::judge::evidence::Evidence;
 use crate::process::{Launcher, Retire};
 use crate::verdict::{self, TargetStatus};
+use fastgate_base::env::JUNIT_ENV;
 use fastgate_diag::{Diagnostic, codes::run as code};
 use fastgate_exec::process::writes::Usage;
 use fastgate_workspace::config::PerFile;

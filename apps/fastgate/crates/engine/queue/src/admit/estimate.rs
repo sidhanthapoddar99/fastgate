@@ -122,8 +122,9 @@ mod tests {
     use super::super::Probe;
     use super::*;
     use crate::machine::Machine;
-    use crate::model::{Limits, RunId};
+    use crate::model::Limits;
     use crate::{Store, Wait};
+    use fastgate_base::RunId;
 
     const GIB: u64 = 1 << 30;
 

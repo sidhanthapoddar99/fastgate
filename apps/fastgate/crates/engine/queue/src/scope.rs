@@ -4,7 +4,7 @@
 //! command until it is stopped, so its CPU time is read whole after the command exits.
 
 use crate::machine::{self, Usage};
-use crate::model::RunId;
+use fastgate_base::RunId;
 use fastgate_exec::process::scope::name as units;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -68,7 +68,7 @@ impl Slice {
         let key = format!(
             "{run}/{}/{}/{n}",
             std::process::id(),
-            crate::model::now_ms()
+            fastgate_base::time::now_ms()
         );
         let unit = units::component('q', &key);
         let (name, rel) = run_placement(own, &unit);

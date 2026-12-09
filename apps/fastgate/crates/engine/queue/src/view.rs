@@ -6,9 +6,11 @@ use crate::admit::plan_observed;
 use crate::machine::Machine;
 #[cfg(target_os = "linux")]
 use crate::machine::procs;
-use crate::model::{Budget, Class, Priority, RunId, Ticket, now_ms};
+use crate::model::{Budget, Class, Priority, Ticket};
 use crate::schedule::{Live, Plan, Reason, Verdict};
 use crate::store::{CpuWindow, Damaged};
+use fastgate_base::RunId;
+use fastgate_base::time::now_ms;
 use serde::Serialize;
 use std::path::PathBuf;
 

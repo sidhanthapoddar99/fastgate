@@ -8,10 +8,11 @@ use crate::runview::Picked;
 mod forecast;
 mod jobs;
 
+use fastgate_base::RunId;
 use fastgate_diag::{Diagnostic, codes::queue as code};
 use fastgate_queue::builds::Budget;
 use fastgate_queue::launch::StartWait;
-use fastgate_queue::{Ask, Class, Ended, Launch, Lease, Priority, Queue, Request, RunId, Wait};
+use fastgate_queue::{Ask, Class, Ended, Launch, Lease, Priority, Queue, Request, Wait};
 use fastgate_run::contract::Filter;
 use fastgate_run::machine::{Machine, Need, Share};
 use fastgate_store::{Home, ProjectId};
@@ -100,8 +101,8 @@ impl Reserved {
             )
         })?;
         let machine = fastgate_queue::machine::probe().map_err(|d| d.cause)?;
-        let bytes = global.global.builds.budget_bytes(machine.memory_total);
-        let budget = Budget::from_bytes(bytes.map_err(|d| d.cause)?);
+        let budget =
+            crate::commands::queue::ram_budget(&global.global.builds, machine.memory_total)?;
         match budget {
             Budget::Configured(0) => Err("the configured machine RAM build budget is zero".into()),
             Budget::Unconfigured => Err("RAM builds require an explicit positive budget".into()),
@@ -145,8 +146,8 @@ impl Machine for Reserved {
             .env()
             .into_iter()
             .map(|(name, mut value)| {
-                if name == fastgate_queue::THREADS_ENV
-                    || fastgate_queue::TOOL_WIDTH_ENV_NAMES.contains(&name.as_str())
+                if name == fastgate_base::env::THREADS_ENV
+                    || fastgate_base::env::TOOL_WIDTH_ENV_NAMES.contains(&name.as_str())
                 {
                     value = width.to_string();
                 }

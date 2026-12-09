@@ -7,6 +7,7 @@ use crate::fault;
 use crate::home::Home;
 use crate::layout::Area;
 use fastgate_base::fs::atomic;
+use fastgate_base::fs::io_fault;
 use fastgate_base::fs::regular::{self, Refused};
 use fastgate_diag::{Diagnostic, Location, codes::home as code};
 use std::path::{Path, PathBuf};
@@ -54,7 +55,7 @@ fn read(path: &Path) -> fastgate_diag::Result<Option<toml_edit::DocumentMut>> {
             let why = format!("it is longer than {} KiB", MAX_BYTES / 1024);
             return Err(unusable(path, &why));
         }
-        Err(Refused::Failed(e)) => return Err(fault::io(path, "read", &e)),
+        Err(Refused::Failed(e)) => return Err(io_fault(path, "read", &e)),
     };
     let text = String::from_utf8(bytes).map_err(|_| unusable(path, "it is not UTF-8"))?;
     text.parse()

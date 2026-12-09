@@ -86,7 +86,7 @@ pub fn key(db: &Database, identity: &Identity) -> fastgate_diag::Result<String> 
         part(10, &word);
         part(9, &hash);
     }
-    Ok(ident::hex(&h.finalize())[..KEY_LEN].to_owned())
+    Ok(fastgate_base::hex::encode(h.finalize())[..KEY_LEN].to_owned())
 }
 
 /// What `ensure` did.
@@ -139,7 +139,7 @@ pub fn ensure(
     build::seal(&mut mgmt, &build, name, &server.password)?;
     Ok(Ready {
         name: name.to_owned(),
-        built_ms: Some(started.elapsed().as_millis() as u64),
+        built_ms: Some(fastgate_base::time::millis(started.elapsed())),
     })
 }
 

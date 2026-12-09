@@ -40,7 +40,7 @@ impl Measured {
     pub fn at_kernel_peak(finished: &Finished) -> Option<Self> {
         let peak = finished.kernel_memory_peak?;
         let mut sample = finished.measured.unwrap_or_else(|| Self {
-            at_ms: crate::model::now_ms(),
+            at_ms: fastgate_base::time::now_ms(),
             peak,
             cpu_usec: None,
             wall_ms: finished.wall_ms,

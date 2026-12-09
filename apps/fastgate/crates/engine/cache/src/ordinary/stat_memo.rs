@@ -1,6 +1,7 @@
 //! A checkout's stat memo can supply the file stats of the same receipt's verified content.
 
-use super::{InputStamp, Results, feed, hex, read};
+use super::{InputStamp, Results, feed, read};
+use fastgate_base::hex;
 use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
 
@@ -32,6 +33,6 @@ impl Results {
             root.as_os_str().as_encoded_bytes(),
         );
         self.folder
-            .join(format!("stat-{}.json", hex(&hash.finalize())))
+            .join(format!("stat-{}.json", hex::encode(hash.finalize())))
     }
 }

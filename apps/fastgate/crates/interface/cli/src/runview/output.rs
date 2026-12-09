@@ -5,6 +5,7 @@
 use super::Picked;
 use super::failures::{self, Failure};
 use crate::frame::spec::Outcome;
+use fastgate_base::time::millis;
 use fastgate_run::session::{PartReport, Report, TargetReport};
 use fastgate_run::{CaseStatus, TargetStatus};
 use serde::Serialize;
@@ -326,13 +327,8 @@ fn target_json(shown: &Shown<'_>, t: &TargetReport) -> Value {
     {
         doc["build_cache"] = json!(detail);
     }
-    let cpu = t.busy.map(|b| whole_ms(b.cpu));
-    busy_fields(
-        &mut doc,
-        cpu,
-        t.busy.map(|b| whole_ms(b.waiting)),
-        ms(t.wall),
-    );
+    let cpu = t.busy.map(|b| millis(b.cpu));
+    busy_fields(&mut doc, cpu, t.busy.map(|b| millis(b.waiting)), ms(t.wall));
     if !t.parts.is_empty() {
         doc["parts"] = json!(
             t.parts
@@ -357,10 +353,6 @@ pub fn busy_fields(doc: &mut Value, cpu_ms: Option<u64>, waiting_ms: Option<u64>
             .and_then(of_wall)
             .map(|w| round_to(w.min(1.0), 100.0))
     );
-}
-
-fn whole_ms(d: std::time::Duration) -> u64 {
-    u64::try_from(d.as_millis()).unwrap_or(u64::MAX)
 }
 
 fn round_to(x: f64, per: f64) -> f64 {

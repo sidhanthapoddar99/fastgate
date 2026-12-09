@@ -118,7 +118,7 @@ pub fn preview(home: &Path, project: &ProjectId) -> io::Result<Option<Snapshot>>
     }
     let suggestions = cache::suggestions(&evidence);
     Ok(Some(Snapshot {
-        read_at_ms: crate::now_ms(),
+        read_at_ms: fastgate_base::time::now_ms(),
         suggestions,
         new_or_worse: Vec::new(),
     }))

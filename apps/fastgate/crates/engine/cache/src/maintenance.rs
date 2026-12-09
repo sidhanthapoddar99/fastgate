@@ -89,7 +89,7 @@ pub(crate) enum LockMode {
 pub(crate) fn target_marker(folder: &Path, target: &str) -> PathBuf {
     folder.join(format!(
         "disabled-{}",
-        crate::ordinary::hex(&Sha256::digest(target.as_bytes()))
+        fastgate_base::hex::encode(Sha256::digest(target.as_bytes()))
     ))
 }
 

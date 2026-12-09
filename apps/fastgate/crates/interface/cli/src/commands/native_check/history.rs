@@ -81,7 +81,7 @@ fn key(loaded: &Loaded, pick: &Pick, width: u32) -> Result<String, Failure> {
     ))
     .map_err(|error| Diagnostic::error(&code::COMMAND_NOT_RUN, error.to_string()))?;
     let digest = Sha256::digest(config);
-    let hash: String = digest.iter().map(|byte| format!("{byte:02x}")).collect();
+    let hash = fastgate_base::hex::encode(digest);
     Ok(format!("native-check-v2:{}:{hash}", pick.kind.name()))
 }
 

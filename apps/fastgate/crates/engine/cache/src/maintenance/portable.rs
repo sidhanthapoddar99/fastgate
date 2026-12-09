@@ -1,8 +1,9 @@
 //! Ordinary pass records use file locking on platforms without directory locking.
 
 use super::{Disable, Enable, LockMode, Policy, Pruned, Status};
+use fastgate_base::fs::file;
 use fastgate_base::fs::{atomic, regular};
-use fastgate_store::{Home, ProjectId, file};
+use fastgate_store::{Home, ProjectId};
 use std::{
     collections::BTreeMap,
     io,

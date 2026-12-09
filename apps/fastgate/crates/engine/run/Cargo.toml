@@ -16,7 +16,6 @@ fastgate-workspace.workspace = true
 fastgate-diag.workspace = true
 fastgate-store.workspace = true
 fastgate-exec.workspace = true
-fastgate-queue.workspace = true
 quick-xml.workspace = true
 rustc-stable-hash.workspace = true
 serde.workspace = true
@@ -31,6 +30,10 @@ tempfile.workspace = true
 libc.workspace = true
 nix.workspace = true
 rustix.workspace = true
+
+# Only Linux stages the queue's logs in its private temporary folder.
+[target.'cfg(target_os = "linux")'.dependencies]
+fastgate-queue.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 winapi-util.workspace = true

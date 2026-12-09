@@ -1,10 +1,9 @@
 //! A granted lease, as its holder sees it: what it may use, and the variables that tell its tools.
 
-use crate::model::{self, RunId};
+use crate::model;
 use crate::store::{LeaseFile, Liveness, Store};
+use fastgate_base::RunId;
 use std::time::Duration;
-
-pub use crate::lease_env::*;
 
 /// A share of the machine. Its starter holds it while this value lives; the run's command, launched
 /// through [`Lease::launch`], holds it while any process of the run's slice, or without systemd of
@@ -100,8 +99,8 @@ impl Lease {
     /// A native case can request the lease it already holds. The caller still has to
     /// verify the nearest scoped grant and check the nested request's limits.
     pub(crate) fn case_shares_grant(&self) -> bool {
-        use fastgate_exec::process::capture::CASE_LEASE_ENV;
-        std::env::var(CASE_LEASE_ENV).is_ok_and(|run| run == self.run().as_str())
+        std::env::var(fastgate_base::env::CASE_LEASE_ENV)
+            .is_ok_and(|run| run == self.run().as_str())
     }
 
     /// This grant is independently charged to a verified enclosing application grant.
@@ -271,7 +270,7 @@ fn verify_capture_scope(
 /// this fastgate does not read is FG8003, never taken on trust.
 pub(crate) fn inherited(queue: &crate::Queue) -> fastgate_diag::Result<Option<Lease>> {
     let store = &queue.store;
-    let Some(run) = std::env::var(LEASE_ENV)
+    let Some(run) = std::env::var(fastgate_base::env::LEASE_ENV)
         .ok()
         .and_then(|r| RunId::new(&r).ok())
     else {
@@ -333,7 +332,7 @@ pub(crate) fn inherited(queue: &crate::Queue) -> fastgate_diag::Result<Option<Le
 
 impl crate::Queue {
     /// Verify a broker setup process belongs to this registration's owned tree.
-    pub fn owns_current_process(&self, run: &crate::RunId) -> fastgate_diag::Result<bool> {
+    pub fn owns_current_process(&self, run: &fastgate_base::RunId) -> fastgate_diag::Result<bool> {
         let Some(lease) = self.enclosing()? else {
             return Ok(false);
         };
@@ -341,7 +340,7 @@ impl crate::Queue {
     }
 
     /// Identify a peer inside the caller's verified enclosing scope.
-    pub fn inherited_peer(&self, pid: u32) -> fastgate_diag::Result<Option<crate::RunId>> {
+    pub fn inherited_peer(&self, pid: u32) -> fastgate_diag::Result<Option<fastgate_base::RunId>> {
         let Some(parent) = self.enclosing()? else {
             return Ok(None);
         };

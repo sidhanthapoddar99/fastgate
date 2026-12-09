@@ -6,8 +6,8 @@ use serde::Serialize;
 use std::ffi::OsString;
 use std::path::PathBuf;
 
-/// The variable that moves the home.
-pub const HOME_ENV: &str = "FASTGATE_HOME";
+/// The variable that moves the home, for callers that name it through this crate.
+pub const HOME_ENV: &str = fastgate_base::env::HOME_ENV;
 
 /// The home's folder name under `$HOME` when `FASTGATE_HOME` is unset.
 pub const DEFAULT_DIR: &str = ".fastgate";
@@ -37,7 +37,7 @@ pub struct Located {
 /// process with no `HOME` still finds it.
 pub fn locate() -> fastgate_diag::Result<Located> {
     locate_from(
-        std::env::var_os(HOME_ENV),
+        std::env::var_os(fastgate_base::env::HOME_ENV),
         account_home().map(PathBuf::into_os_string),
     )
 }

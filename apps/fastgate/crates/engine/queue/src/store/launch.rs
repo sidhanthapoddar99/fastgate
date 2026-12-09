@@ -5,7 +5,8 @@
 use super::open::read_small;
 use super::reservation::Reservation;
 use super::{Admission, Store, io, staged};
-use crate::model::{FORMAT, Registration, RunId};
+use crate::model::{FORMAT, Registration};
+use fastgate_base::RunId;
 use fastgate_diag::{Diagnostic, codes::queue as code};
 use rustix::fd::OwnedFd;
 use rustix::fs::{self, AtFlags, CWD, Mode, OFlags};

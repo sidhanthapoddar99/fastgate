@@ -12,6 +12,8 @@ mod windows;
 
 #[cfg(target_os = "linux")]
 use super::{capture::ByteBudget, drain};
+#[cfg(unix)]
+use fastgate_base::env::NATIVE_CASE_ENV_PREFIX;
 #[cfg(target_os = "linux")]
 use fastgate_base::reaper;
 use std::io;
@@ -30,8 +32,6 @@ const HELPER: &str = "__fastgate-native-case";
 #[cfg(unix)]
 const REPORT: &str = "process-outcome";
 const CLEANUP: Duration = Duration::from_secs(6);
-#[cfg(unix)]
-const CARRIED: &str = "FASTGATE_NATIVE_CASE_ENV_";
 
 pub struct Finished {
     pub exit: Option<i32>,
@@ -155,7 +155,7 @@ fn supervisor_command(request: &Request<'_>, report: &Path) -> io::Result<Comman
             request
                 .environment
                 .iter()
-                .map(|(key, value)| (format!("{CARRIED}{key}"), value)),
+                .map(|(key, value)| (format!("{NATIVE_CASE_ENV_PREFIX}{key}"), value)),
         )
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -244,7 +244,7 @@ fn supervise(mut args: impl Iterator<Item = std::ffi::OsString>) -> io::Result<(
         .stdin(Stdio::null())
         .envs(std::env::vars_os().filter_map(|(key, value)| {
             key.to_str()?
-                .strip_prefix(CARRIED)
+                .strip_prefix(NATIVE_CASE_ENV_PREFIX)
                 .map(|key| (key.to_owned(), value))
         }));
     let outcome = unix::supervise(&mut command, cap, grace)?;

@@ -1,6 +1,6 @@
 //! A glob's directory walk and the directory state it observed.
 
-use fastgate_diag::file::{self, FileId};
+use fastgate_base::fs::file::{self, FileId};
 use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::fs::{self, FileType};

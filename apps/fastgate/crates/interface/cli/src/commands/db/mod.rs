@@ -27,12 +27,12 @@ fn maintain_borrower(
 }
 
 const RUN_FILE_VAR: EnvVar = EnvVar {
-    name: fastgate_db::RUN_FILE_ENV,
+    name: fastgate_base::env::DB_RUN_FILE_ENV,
     meaning: "the run file `fastgate db session` wrote; set for every process of a database run",
     default: None,
 };
 const HOME_VARS: &[EnvVar] = &[EnvVar {
-    name: fastgate_store::HOME_ENV,
+    name: fastgate_base::env::HOME_ENV,
     meaning: "the home folder, which holds each server's record",
     default: Some(fastgate_store::DEFAULT_TEXT),
 }];
@@ -171,13 +171,13 @@ fn run(ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
 /// The run file this process's run set, for `copy`, `drop` and `wrap-db`.
 #[cfg(target_os = "linux")]
 pub(crate) fn run_file() -> Result<std::path::PathBuf, Failure> {
-    std::env::var_os(fastgate_db::RUN_FILE_ENV)
+    std::env::var_os(fastgate_base::env::DB_RUN_FILE_ENV)
         .filter(|v| !v.is_empty())
         .map(std::path::PathBuf::from)
         .ok_or_else(|| {
             Diagnostic::error(
                 &fastgate_diag::codes::db::NO_RUN_FILE,
-                format!("{} is not set", fastgate_db::RUN_FILE_ENV),
+                format!("{} is not set", fastgate_base::env::DB_RUN_FILE_ENV),
             )
             .into()
         })

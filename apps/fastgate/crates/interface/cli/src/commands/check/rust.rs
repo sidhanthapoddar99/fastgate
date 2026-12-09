@@ -259,15 +259,15 @@ impl ProjectFiles {
 
     #[cfg(not(target_os = "linux"))]
     fn regular(&self, path: &Path) -> Option<File> {
-        use fastgate_diag::{file, findings::input};
+        use fastgate_base::fs::{file, inspect};
 
-        if !input::regular(&self.root, path).ok()? {
+        if !inspect::regular(&self.root, path).ok()? {
             return None;
         }
         let full = self.root.join(path);
         let opened = fastgate_base::fs::regular::open(&full).ok()??;
         let same_root = file::id_at(&self.root).ok()? == file::id_from_file(&self.folder).ok()?;
         let same_file = file::id_at(&full).ok()? == file::id_from_file(&opened).ok()?;
-        (same_root && same_file && input::regular(&self.root, path).ok()?).then_some(opened)
+        (same_root && same_file && inspect::regular(&self.root, path).ok()?).then_some(opened)
     }
 }

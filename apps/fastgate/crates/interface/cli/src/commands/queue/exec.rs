@@ -20,6 +20,7 @@ use super::show::duration;
 use crate::commands::load_args::config_file_arg;
 use crate::frame::spec::{Ctx, Exit, Failure, Outcome};
 use clap::{Arg, ArgAction, ArgMatches, Command};
+use fastgate_base::RunId;
 use fastgate_diag::{Diagnostic, codes::queue as code};
 #[cfg(target_os = "linux")]
 use fastgate_queue::Finished;
@@ -29,7 +30,7 @@ use fastgate_queue::history::Measured;
 use fastgate_queue::launch::Interrupt;
 #[cfg(target_os = "linux")]
 use fastgate_queue::launch::StartWait;
-use fastgate_queue::{Ask, Class, Ended, Priority, RunId, bytes};
+use fastgate_queue::{Ask, Class, Ended, Priority, bytes};
 #[cfg(not(target_os = "linux"))]
 use fastgate_store::logs::TextLog;
 use fastgate_store::{Area, logs::Activity};

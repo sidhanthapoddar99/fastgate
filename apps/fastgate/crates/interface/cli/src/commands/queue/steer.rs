@@ -3,8 +3,9 @@
 use super::open;
 use crate::frame::spec::{Failure, Outcome};
 use clap::ArgMatches;
+use fastgate_base::RunId;
 use fastgate_diag::Diagnostic;
-use fastgate_queue::{Cancelled, Reached, RunId};
+use fastgate_queue::{Cancelled, Reached};
 use fastgate_store::ProjectId;
 pub fn cancel(m: &ArgMatches) -> Result<Outcome, Failure> {
     let (_home, queue, warnings) = open()?;

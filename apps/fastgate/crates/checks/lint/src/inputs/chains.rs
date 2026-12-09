@@ -277,7 +277,7 @@ fn typescript_path(
     let absolute = path
         .strip_prefix("/")
         .map_err(|_| "TypeScript config path is not absolute")?;
-    match fastgate_diag::findings::input::metadata(Path::new("/"), absolute) {
+    match fastgate_base::fs::inspect::metadata(Path::new("/"), absolute) {
         Ok(Some(meta)) if meta.is_file() => Ok(path),
         Ok(None) if !path.as_os_str().as_encoded_bytes().ends_with(b".json") => {
             if !missing.contains(&path) {

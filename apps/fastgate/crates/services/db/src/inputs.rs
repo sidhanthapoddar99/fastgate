@@ -82,7 +82,7 @@ fn hash_files(files: Vec<(String, PathBuf)>) -> fastgate_diag::Result<Vec<(Strin
         .into_iter()
         .map(|(name, path)| {
             let bytes = std::fs::read(&path).map_err(|e| io(&path, &e))?;
-            Ok((name, crate::ident::hex(&Sha256::digest(&bytes))))
+            Ok((name, fastgate_base::hex::encode(Sha256::digest(&bytes))))
         })
         .collect()
 }

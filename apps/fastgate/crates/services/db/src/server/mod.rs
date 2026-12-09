@@ -145,7 +145,8 @@ pub fn management(port: u16, password: &str) -> Result<Conn, crate::wire::PgErro
 /// A short tag of the home's path, so two homes on one machine name their containers apart.
 pub fn home_tag(db_dir: &Path) -> String {
     use sha2::{Digest, Sha256};
-    ident::hex(&Sha256::digest(db_dir.as_os_str().as_encoded_bytes()))[..8].to_owned()
+    fastgate_base::hex::encode(Sha256::digest(db_dir.as_os_str().as_encoded_bytes()))[..8]
+        .to_owned()
 }
 
 /// How long a run waits for the exclusive lock to start or replace a server, which other runs hold

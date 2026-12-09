@@ -338,10 +338,8 @@ fn workspace_hash(workspace: &Path) -> String {
     let mut hasher = StableSipHasher128::new();
     path.hash(&mut hasher);
     let digest = Hasher::finish(&hasher).to_le_bytes();
-    let mut value = format!("{:02x}/", digest[0]);
-    for byte in &digest[1..] {
-        use std::fmt::Write;
-        let _ = write!(value, "{byte:02x}");
-    }
+    let mut value = fastgate_base::hex::encode(&digest[..1]);
+    value.push('/');
+    fastgate_base::hex::push(&mut value, &digest[1..]);
     value
 }

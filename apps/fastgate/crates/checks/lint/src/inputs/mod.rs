@@ -22,7 +22,7 @@ use crate::tool::Discovery;
 use crate::unit::Unit;
 pub use baseline::typescript_source;
 pub use configs::javascript_typecheck;
-use fastgate_diag::findings::input;
+use fastgate_base::fs::inspect;
 use fastgate_workspace::check::paths::{Entry, entries, glob};
 pub use fastgate_workspace::check::paths::{is_glob, normalize, within_operands, word};
 pub use listed::listed;
@@ -108,7 +108,7 @@ pub fn working_dir(unit: &Unit, root: &Path) -> Result<(), String> {
     if unit.root.is_empty() {
         return Ok(());
     }
-    match input::metadata(root, Path::new(&unit.root)) {
+    match inspect::metadata(root, Path::new(&unit.root)) {
         Ok(Some(entry)) if entry.is_dir() => Ok(()),
         Ok(_) => Err(format!("`{}` is not a project directory", unit.root)),
         Err(e) => Err(format!("`{}` could not be inspected: {e}", unit.root)),
@@ -119,7 +119,7 @@ fn present(root: &Path, path: &str) -> Result<bool, String> {
     if path.contains(['\n', '\r']) {
         return Err("a newline in a selected filename cannot be passed to this tool safely".into());
     }
-    input::regular(root, Path::new(path)).map_err(|e| format!("`{path}`: {e}"))
+    inspect::regular(root, Path::new(path)).map_err(|e| format!("`{path}`: {e}"))
 }
 
 /// The configured paths against the project's files. Native listers check the eligible set later.
@@ -205,7 +205,7 @@ fn native_path(unit: &Unit, root: &Path, path: &str, discovery: Discovery) -> Re
     if relative.as_os_str().is_empty() {
         return Ok(true);
     }
-    match input::metadata(root, relative) {
+    match inspect::metadata(root, relative) {
         Ok(Some(entry)) if entry.is_dir() => Ok(true),
         Ok(Some(entry)) if entry.is_file() => Ok(discovery != Discovery::Walks),
         Ok(Some(_)) => Err(format!("`{path}` is a link or a special file")),

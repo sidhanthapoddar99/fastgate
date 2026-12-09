@@ -2,9 +2,9 @@
 
 use super::{Admission, Close, Invocation, Phase, Store, boot_id, read_small, refused};
 use crate::jobs::lifecycle::{Job, Move, Phase as JobPhase, Recovery};
-use crate::model::RunId;
 use crate::records::{encode, publish_new};
 use crate::store::{Liveness, entries};
+use fastgate_base::RunId;
 use fastgate_diag::Result;
 
 impl Store {

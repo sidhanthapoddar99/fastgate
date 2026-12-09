@@ -8,9 +8,9 @@
 //! is opened, never through a link and never blocking on a pipe; at most a few bytes are read; and a
 //! diagnostic never quotes the contents.
 
-use crate::fault;
 use crate::layout::VERSION_FILE;
 use fastgate_base::fs::atomic::{self, Written};
+use fastgate_base::fs::io_fault;
 use fastgate_base::fs::regular::{self, Refused};
 use fastgate_diag::{Diagnostic, Location, Result, codes::home as code};
 use std::io::ErrorKind;
@@ -74,7 +74,7 @@ fn refusal(path: &Path, refused: Refused) -> Box<Diagnostic> {
         .at(Location::file(path))
         .boxed(),
         Refused::TooLong => malformed(path),
-        Refused::Failed(e) => fault::io(path, "read", &e),
+        Refused::Failed(e) => io_fault(path, "read", &e),
     }
 }
 
@@ -125,13 +125,13 @@ pub fn raise(root: &Path, ours: Version) -> Result<(Version, Option<Written>)> {
     for _ in 0..100 {
         let file = match regular::open(&path) {
             Ok(Some(f)) => f,
-            Ok(None) => return Err(fault::io(&path, "raised", &ErrorKind::NotFound.into())),
+            Ok(None) => return Err(io_fault(&path, "raised", &ErrorKind::NotFound.into())),
             Err(refused) => return Err(refusal(&path, refused)),
         };
         let lock = fastgate_base::fs::flock::FileLock::exclusive(file)
-            .map_err(|e| fault::io(&path, "locked", &e))?;
+            .map_err(|e| io_fault(&path, "locked", &e))?;
         let file = lock.file();
-        if !still_at(file, &path).map_err(|e| fault::io(&path, "read", &e))? {
+        if !still_at(file, &path).map_err(|e| io_fault(&path, "read", &e))? {
             continue;
         }
         let bytes = regular::read_from(file, MAX_BYTES).map_err(|r| refusal(&path, r))?;
@@ -146,7 +146,7 @@ pub fn raise(root: &Path, ours: Version) -> Result<(Version, Option<Written>)> {
         let written = atomic::write(&path, next.text().as_bytes())?;
         return Ok((next, Some(written)));
     }
-    Err(fault::io(
+    Err(io_fault(
         &path,
         "raised",
         &std::io::Error::other("other processes kept replacing it"),
@@ -155,8 +155,8 @@ pub fn raise(root: &Path, ours: Version) -> Result<(Version, Option<Written>)> {
 
 /// Whether `path` still names the open `file`.
 fn still_at(file: &std::fs::File, path: &Path) -> std::io::Result<bool> {
-    let open = crate::file::id_from_file(file)?;
-    match crate::file::id_at(path) {
+    let open = fastgate_base::fs::file::id_from_file(file)?;
+    match fastgate_base::fs::file::id_at(path) {
         Ok(now) => Ok(now == open),
         Err(e) if e.kind() == ErrorKind::NotFound => Ok(false),
         Err(e) => Err(e),

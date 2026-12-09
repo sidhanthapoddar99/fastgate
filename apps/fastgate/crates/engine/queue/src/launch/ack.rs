@@ -300,11 +300,7 @@ impl Retries {
     fn report(self, now: Instant) -> Option<HandoffWait> {
         self.0.map(|(since, retries, reason)| HandoffWait {
             retries,
-            wait_ms: now
-                .duration_since(since)
-                .as_millis()
-                .try_into()
-                .unwrap_or(u64::MAX),
+            wait_ms: fastgate_base::time::millis(now.duration_since(since)),
             reason,
         })
     }
@@ -578,7 +574,7 @@ mod tests {
         let dir = tempfile::tempdir().expect("temp");
         let store = Store::at(dir.path()).expect("queue");
         let reg = Registration {
-            run: crate::RunId::new("reserve-wait").expect("id"),
+            run: fastgate_base::RunId::new("reserve-wait").expect("id"),
             seq: 1,
             ledger_root: None,
         };
@@ -606,7 +602,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let store = Store::at(dir.path()).unwrap();
         let reg = Registration {
-            run: crate::RunId::new("retry").unwrap(),
+            run: fastgate_base::RunId::new("retry").unwrap(),
             seq: 1,
             ledger_root: None,
         };
@@ -653,7 +649,7 @@ mod tests {
         let dir = tempfile::tempdir().expect("temp");
         let store = Store::at(dir.path()).expect("queue");
         let reg = Registration {
-            run: crate::model::RunId::new("outer").expect("id"),
+            run: fastgate_base::RunId::new("outer").expect("id"),
             seq: 19,
             ledger_root: None,
         };
@@ -679,7 +675,7 @@ mod tests {
         let dir = tempfile::tempdir().expect("temp");
         let store = Store::at(dir.path()).expect("queue");
         let reg = Registration {
-            run: crate::model::RunId::new("contended").expect("id"),
+            run: fastgate_base::RunId::new("contended").expect("id"),
             seq: 20,
             ledger_root: None,
         };
@@ -716,7 +712,7 @@ mod tests {
         let dir = tempfile::tempdir().expect("temp");
         let store = Store::at(dir.path()).expect("queue");
         let reg = Registration {
-            run: crate::model::RunId::new("last-writer").expect("id"),
+            run: fastgate_base::RunId::new("last-writer").expect("id"),
             seq: 21,
             ledger_root: None,
         };

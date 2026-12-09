@@ -171,11 +171,7 @@ fn namespace_key(workspace: &Path, output: &Path) -> String {
     digest.update(workspace.as_os_str().as_encoded_bytes());
     digest.update([0]);
     digest.update(output.as_os_str().as_encoded_bytes());
-    digest
-        .finalize()
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect()
+    fastgate_base::hex::encode(digest.finalize())
 }
 
 #[cfg(test)]

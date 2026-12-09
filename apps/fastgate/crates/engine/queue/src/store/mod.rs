@@ -45,15 +45,15 @@ mod retention;
 pub use cpu::CpuWindow;
 pub use entries::{Damaged, Liveness, STALL_MS, Scan, liveness};
 pub use files::{LeaseFile, TicketFile};
+pub use identity::Admission;
 pub use identity::boot_id;
-pub use identity::{Admission, PRIVATE_QUEUE_ENV};
 use identity::{private_runtime, queue_path};
 #[cfg(test)]
 pub(crate) use launch::owned_presence;
 pub(crate) use launch::populated_owned;
 pub use launch::{LaunchRecord, Presence, Stage, populated};
 
-use crate::model::RunId;
+use fastgate_base::RunId;
 use fastgate_diag::{Diagnostic, codes::queue as code};
 use fastgate_store::{Area, Home};
 use std::fs::File;

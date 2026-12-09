@@ -4,6 +4,7 @@
 use super::{Entry, State, as_warning};
 use crate::fault;
 use crate::layout::{Area, Kind};
+use fastgate_base::fs::io_fault;
 use fastgate_diag::Diagnostic;
 use std::io::ErrorKind;
 use std::path::Path;
@@ -51,7 +52,7 @@ fn probe(path: &Path, want: Kind) -> (State, Option<Diagnostic>) {
         Err(e) => {
             return (
                 State::Unreadable,
-                Some(as_warning(*fault::io(path, "read", &e))),
+                Some(as_warning(*io_fault(path, "read", &e))),
             );
         }
     };

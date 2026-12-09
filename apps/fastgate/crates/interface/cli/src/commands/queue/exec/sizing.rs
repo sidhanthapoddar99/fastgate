@@ -43,11 +43,7 @@ impl Sizing {
         digest.update([0]);
         digest.update(req.ask.threads_min.to_le_bytes());
         digest.update(width.to_le_bytes());
-        let hash: String = digest
-            .finalize()
-            .iter()
-            .map(|byte| format!("{byte:02x}"))
-            .collect();
+        let hash = fastgate_base::hex::encode(digest.finalize());
         let target = format!("exec:{key}:{hash}");
         let history = queue
             .store

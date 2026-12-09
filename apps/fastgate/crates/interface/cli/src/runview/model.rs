@@ -6,6 +6,7 @@
 
 pub mod human;
 
+use fastgate_base::time::millis;
 use fastgate_status::wait::QueueWait;
 use serde::Serialize;
 use std::time::{Duration, Instant};
@@ -207,15 +208,15 @@ impl Model {
                 failed: t.failed,
                 expected: t.plan.cases,
                 spent_ms: t.started.map_or(0, |started| {
-                    ms(t.ended.unwrap_or(now).saturating_duration_since(started))
+                    millis(t.ended.unwrap_or(now).saturating_duration_since(started))
                 }),
-                left_ms: Self::target_left(t, now).map(ms),
+                left_ms: Self::target_left(t, now).map(millis),
             })
             .collect();
         Snapshot {
-            spent_ms: ms(now.saturating_duration_since(self.origin)),
-            left_ms: self.left(now).map(ms),
-            finish_ms: self.finish_in(now).map(ms),
+            spent_ms: millis(now.saturating_duration_since(self.origin)),
+            left_ms: self.left(now).map(millis),
+            finish_ms: self.finish_in(now).map(millis),
             targets_total: targets.len(),
             targets_ended: targets.iter().filter(|t| t.state.ended()).count(),
             cases: Cases {
@@ -225,7 +226,7 @@ impl Model {
             },
             queue: self.queue.as_ref().map(|(wait, _)| QueueSnapshot {
                 wait: wait.clone(),
-                start_ms: self.queue_left(now).map(ms),
+                start_ms: self.queue_left(now).map(millis),
             }),
             targets,
         }
@@ -245,10 +246,6 @@ fn by_rate(t: &Target, now: Instant) -> Option<Duration> {
     let per_case = now.saturating_duration_since(first) / measured;
     let left = u32::try_from(total - t.done).unwrap_or(u32::MAX);
     Some(per_case.saturating_mul(left))
-}
-
-fn ms(d: Duration) -> u64 {
-    u64::try_from(d.as_millis()).unwrap_or(u64::MAX)
 }
 
 /// The model at one moment, as `--json`, the log and every view read it.

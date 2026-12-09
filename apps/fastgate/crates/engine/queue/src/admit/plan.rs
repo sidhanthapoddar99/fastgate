@@ -206,8 +206,8 @@ fn check_planning_bounds(
 mod tests {
     use super::super::{Probe, Queue, Request};
     use crate::machine::Machine;
-    use crate::model::RunId;
     use crate::{Store, Wait};
+    use fastgate_base::RunId;
     use fastgate_base::amount::Amount;
     use fastgate_diag::codes::queue as code;
     use std::path::Path;
@@ -472,7 +472,7 @@ mod tests {
             .expect("peer ticket");
         ticket.seq = peer.store.next_seq(&lock).expect("sequence");
         ticket.registered_tick = Some(crate::model::boot_ms());
-        ticket.asked_at_ms = crate::model::now_ms();
+        ticket.asked_at_ms = fastgate_base::time::now_ms();
         let _ticket = peer.store.write_ticket(&lock, &ticket).expect("live peer");
         drop(lock);
 

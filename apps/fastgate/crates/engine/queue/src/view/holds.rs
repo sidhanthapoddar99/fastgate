@@ -1,5 +1,6 @@
-use crate::model::{LockMode, RunId, Ticket};
+use crate::model::{LockMode, Ticket};
 use crate::schedule::{Live, Reason, machine_charge};
+use fastgate_base::RunId;
 
 /// Live grants using the named resource. The plan can also offer room to
 /// earlier tickets, and the reserve can protect some of what these grants use.

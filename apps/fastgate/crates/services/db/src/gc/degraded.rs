@@ -6,8 +6,9 @@ use crate::ident;
 use crate::records::{self, RunRow};
 use crate::runfile::{CLOSING_EXTENSION, RunFile};
 use crate::server::{self, Record, sql_error};
+use fastgate_base::RunId;
 use fastgate_diag::{Diagnostic, codes::db as code};
-use fastgate_queue::{RunId, TreeState};
+use fastgate_queue::TreeState;
 use std::collections::BTreeMap;
 use std::path::Path;
 

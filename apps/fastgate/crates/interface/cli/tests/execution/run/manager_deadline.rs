@@ -207,7 +207,8 @@ PATH="$FG_REAL_PATH" exec systemctl "$@"
 
 #[test]
 fn a_refused_empty_slice_keeps_its_charge_until_unlink_is_proved() {
-    use fastgate_queue::{RunId, TreeState};
+    use fastgate_base::RunId;
+    use fastgate_queue::TreeState;
 
     if guard_off() {
         return;
@@ -302,7 +303,7 @@ fn a_refused_empty_slice_keeps_its_charge_until_unlink_is_proved() {
 
 #[test]
 fn a_user_interrupt_reports_unproved_retirement_with_exit_130() {
-    use fastgate_queue::RunId;
+    use fastgate_base::RunId;
 
     if guard_off() {
         return;

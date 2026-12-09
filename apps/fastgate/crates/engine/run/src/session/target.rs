@@ -17,8 +17,8 @@ use crate::process::{Launcher, Retire};
 use crate::rust::RustRunner;
 use crate::verdict;
 use crate::verdict::TargetStatus;
+use fastgate_base::env::{THREADS_ENV, TOOL_WIDTH_ENV_NAMES};
 use fastgate_diag::{Diagnostic, codes::run as code};
-use fastgate_queue::{THREADS_ENV, TOOL_WIDTH_ENV_NAMES};
 use fastgate_workspace::config::{Run, RunKind};
 use std::{collections::BTreeMap, time::Instant};
 

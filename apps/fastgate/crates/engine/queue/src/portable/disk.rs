@@ -116,7 +116,7 @@ impl Space {
                 Err(error) => return Err(error),
             }
         };
-        let id = fastgate_store::file::id_following(&canonical)?;
+        let id = fastgate_base::fs::file::id_following(&canonical)?;
         let disk = disks
             .iter()
             .filter_map(|disk| {

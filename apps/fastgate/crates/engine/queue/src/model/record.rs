@@ -5,7 +5,7 @@
 //! record any later one writes. A change that cannot be made by adding goes in a new folder
 //! in a fresh queue generation.
 
-use crate::model::RunId;
+use fastgate_base::RunId;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::PathBuf;

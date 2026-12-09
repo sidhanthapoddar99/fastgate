@@ -153,7 +153,7 @@ impl Checkout {
 
     #[cfg(windows)]
     fn regular(&self, path: &Path) -> io::Result<Option<bool>> {
-        use fastgate_diag::{file, findings::input};
+        use fastgate_base::fs::{file, inspect};
 
         let expected = file::id_from_file(&self.folder)?;
         let check = || {
@@ -164,7 +164,7 @@ impl Checkout {
             }
         };
         check()?;
-        let Some(meta) = input::metadata(&self.root, path)? else {
+        let Some(meta) = inspect::metadata(&self.root, path)? else {
             check()?;
             return Ok(None);
         };
@@ -177,7 +177,7 @@ impl Checkout {
         if !observed.is_file()
             || file::is_link(&observed)
             || file::id_from_file(&opened)? != file::id_at(&full)?
-            || !input::regular(&self.root, path)?
+            || !inspect::regular(&self.root, path)?
         {
             return Err(io::Error::other(
                 "the checkout file changed while it was inspected",

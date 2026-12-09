@@ -139,7 +139,7 @@ PATH="$FG_REAL_PATH" exec busctl "$@"
         active_store(&self.sample.runtime().join("fastgate/queue"))
     }
 
-    pub fn assert_retirement_pending(&self, run: &fastgate_queue::RunId) -> u32 {
+    pub fn assert_retirement_pending(&self, run: &fastgate_base::RunId) -> u32 {
         use fastgate_queue::TreeState;
 
         let store = self.store();

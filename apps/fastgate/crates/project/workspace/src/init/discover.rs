@@ -271,7 +271,7 @@ fn read(path: &Path) -> Result<Option<String>, Vec<Diagnostic>> {
         Err(e) => return Err(vec![unreadable(path, e)]),
     };
     let metadata = file.metadata().map_err(|e| vec![unreadable(path, e)])?;
-    if !metadata.is_file() || fastgate_diag::file::is_link(&metadata) {
+    if !metadata.is_file() || fastgate_base::fs::file::is_link(&metadata) {
         return Err(vec![unreadable(path, "manifest is not a regular file")]);
     }
     let mut text = String::new();
@@ -295,5 +295,5 @@ fn open_manifest(path: &Path) -> io::Result<File> {
 
 #[cfg(windows)]
 fn open_manifest(path: &Path) -> io::Result<File> {
-    fastgate_diag::file::open_windows(path, true, false)
+    fastgate_base::fs::file::open_windows(path, true, false)
 }

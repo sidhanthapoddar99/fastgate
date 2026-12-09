@@ -3,8 +3,9 @@
 use super::{Admission, Liveness, Store};
 use super::{boot_id, io, read_small, staged};
 use crate::jobs::lifecycle::{Job, Move, Phase, Recovery};
-use crate::model::{self, Registration, RunId};
+use crate::model::{self, Registration};
 use crate::records::{durable, encode, read};
+use fastgate_base::RunId;
 use fastgate_base::fs::atomic;
 use fastgate_diag::{Diagnostic, Result, codes::queue as code};
 use std::path::{Path, PathBuf};

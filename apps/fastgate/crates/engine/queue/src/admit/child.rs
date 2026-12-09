@@ -379,7 +379,11 @@ impl Store {
     }
 }
 
-fn impossible(registration: &Registration, run: &crate::RunId, why: &str) -> Box<Diagnostic> {
+fn impossible(
+    registration: &Registration,
+    run: &fastgate_base::RunId,
+    why: &str,
+) -> Box<Diagnostic> {
     Diagnostic::error(
         &code::NEVER_FITS,
         format!(
@@ -412,7 +416,7 @@ mod tests {
         for (threads, share) in [(1, 1), (4, 1), (7, 1), (8, 2), (12, 3), (16, 4), (32, 8)] {
             queue.parent = Some(Parent {
                 registration: Registration {
-                    run: crate::RunId::new("parent").unwrap(),
+                    run: fastgate_base::RunId::new("parent").unwrap(),
                     seq: 1,
                     ledger_root: None,
                 },
@@ -453,7 +457,7 @@ mod tests {
                 "admit::child::tests::a_private_fixture_keeps_its_queue_under_a_foreign_scope",
             ])
             .env(FIXTURE, fixture.path())
-            .env(crate::store::PRIVATE_QUEUE_ENV, fixture.path())
+            .env(fastgate_base::env::PRIVATE_QUEUE_ENV, fixture.path())
             .output()
             .expect("run under an isolated test environment");
         assert!(
@@ -472,7 +476,7 @@ mod tests {
                     "--exact",
                     "admit::child::tests::a_named_fastgate_ancestor_without_a_verified_grant_is_an_error",
                 ])
-                .env_remove(crate::store::PRIVATE_QUEUE_ENV)
+                .env_remove(fastgate_base::env::PRIVATE_QUEUE_ENV)
                 .output()
                 .expect("run without the surrounding suite's private queue");
             assert!(

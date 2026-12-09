@@ -147,8 +147,9 @@ impl Identity {
     }
 }
 
+/// The boot ID as the kernel wrote it. It is only compared with an earlier read, so it is kept raw.
 fn boot_id() -> io::Result<String> {
-    std::fs::read_to_string("/proc/sys/kernel/random/boot_id")
+    std::fs::read_to_string(fastgate_base::proc::BOOT_ID)
 }
 
 fn socket_id(path: &Path) -> io::Result<(u64, u64)> {

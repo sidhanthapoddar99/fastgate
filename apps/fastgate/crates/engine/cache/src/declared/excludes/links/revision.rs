@@ -70,7 +70,7 @@ pub(super) fn verify_consulted(store: &Path, consulted: &Revisions) -> Result<()
 #[cfg(not(target_os = "linux"))]
 impl Revision {
     pub(super) fn at(path: &Path, meta: &Metadata) -> Result<Self, Unkeyable> {
-        use fastgate_store::file;
+        use fastgate_base::fs::file;
         let id = file::id_with_metadata(path, meta).map_err(|_| unreadable(path))?;
         Ok(Self {
             device: id.device,

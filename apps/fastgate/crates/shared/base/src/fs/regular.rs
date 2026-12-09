@@ -1,8 +1,8 @@
-//! Opening a file the home owns, with care, because the home is shared and may hold anything: only a
+//! Opening a file in a shared folder with care, because such a folder may hold anything: only a
 //! regular file is opened, never through a link and never blocking on a pipe, and at most a bounded
 //! number of bytes is read.
 
-use fastgate_diag::file;
+use super::file;
 use std::fs::File;
 use std::io::{self, ErrorKind, Read};
 use std::path::Path;
@@ -50,7 +50,7 @@ pub fn read(path: &Path, max: usize) -> Result<Option<Vec<u8>>, Refused> {
 /// At most `max` bytes from `file`; a longer file is [`Refused::TooLong`].
 pub fn read_from(file: impl Read, max: usize) -> Result<Vec<u8>, Refused> {
     let mut bytes = Vec::new();
-    file.take(max as u64 + 1)
+    file.take((max as u64).saturating_add(1))
         .read_to_end(&mut bytes)
         .map_err(Refused::Failed)?;
     if bytes.len() > max {
@@ -132,6 +132,12 @@ mod tests {
         assert_eq!(read(&path, 4).expect("read"), Some(b"abcd".to_vec()));
         assert!(matches!(read(&path, 3), Err(Refused::TooLong)));
         assert!(read(&dir.path().join("none"), 4).expect("absent").is_none());
+    }
+
+    #[test]
+    fn the_largest_limit_reads_everything() {
+        let bytes = read_from(&b"whole"[..], usize::MAX).expect("no overflow");
+        assert_eq!(bytes, b"whole");
     }
 
     #[cfg(unix)]

@@ -53,7 +53,7 @@ pub(in crate::run) fn supplied_operands(
             if name.is_empty() {
                 return Ok(Operand::Directory(name));
             }
-            let metadata = fastgate_diag::findings::input::metadata(ctx.root, relative)
+            let metadata = fastgate_base::fs::inspect::metadata(ctx.root, relative)
                 .map_err(|_| invoke::unreadable(unit, "an operand could not be inspected"))?;
             match metadata {
                 Some(entry) if entry.is_file() => Ok(Operand::File(name)),

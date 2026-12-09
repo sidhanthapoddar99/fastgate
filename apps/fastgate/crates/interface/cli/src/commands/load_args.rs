@@ -3,12 +3,13 @@
 
 use crate::frame::spec::{EnvVar, Failure};
 use clap::{Arg, ArgMatches};
+use fastgate_base::env::CONFIG_ENV;
 use fastgate_diag::{Diagnostic, codes};
-use fastgate_workspace::config::{CONFIG_DIR, CONFIG_ENV, FlagValue, LoadOptions, OPTIONS};
+use fastgate_workspace::config::{CONFIG_DIR, FlagValue, LoadOptions, OPTIONS};
 use std::{ffi::OsString, path::PathBuf};
 
 pub const HOME_VAR: EnvVar = EnvVar {
-    name: fastgate_store::HOME_ENV,
+    name: fastgate_base::env::HOME_ENV,
     meaning: "the home folder, which holds the global fastgate.toml",
     default: Some(fastgate_store::DEFAULT_TEXT),
 };

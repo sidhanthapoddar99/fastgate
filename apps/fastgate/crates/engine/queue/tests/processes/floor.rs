@@ -2,7 +2,8 @@
 //! or cannot be read, after the run was admitted.
 
 use super::{held, helper, serial};
-use fastgate_queue::{Class, Ended, Finished, Launch, Lease, Queue, RunId, Started, Wait};
+use fastgate_base::RunId;
+use fastgate_queue::{Class, Ended, Finished, Launch, Lease, Queue, Started, Wait};
 use std::path::Path;
 use std::time::{Duration, Instant};
 

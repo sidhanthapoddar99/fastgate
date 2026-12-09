@@ -1,8 +1,8 @@
 //! A cold, immutable SQLite read can overlap a checkpoint. Compare only a stable file image.
 
-use crate::file;
+use fastgate_base::fs::file;
+use fastgate_base::fs::inspect::Identity;
 use fastgate_base::fs::regular;
-use fastgate_diag::findings::input::Identity;
 use std::fs::{self, File};
 use std::io;
 use std::path::Path;

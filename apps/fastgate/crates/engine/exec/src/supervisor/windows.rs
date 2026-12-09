@@ -161,13 +161,10 @@ impl Tree {
 }
 
 fn job_name() -> io::Result<String> {
-    use std::fmt::Write as _;
     let mut nonce = [0u8; 16];
     getrandom::fill(&mut nonce).map_err(|error| io::Error::other(error.to_string()))?;
     let mut name = JOB_PREFIX.to_owned();
-    for byte in nonce {
-        write!(name, "{byte:02x}").expect("formatting a Job name into a string");
-    }
+    fastgate_base::hex::push(&mut name, nonce);
     Ok(name)
 }
 

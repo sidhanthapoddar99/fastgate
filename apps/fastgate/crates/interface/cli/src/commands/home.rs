@@ -51,7 +51,7 @@ pub const SPEC: Spec = Spec {
         },
     ],
     env: &[EnvVar {
-        name: fastgate_store::HOME_ENV,
+        name: fastgate_base::env::HOME_ENV,
         meaning: "the home folder, an absolute path; an empty, relative or `~` value is an error",
         default: Some(fastgate_store::DEFAULT_TEXT),
     }],
@@ -95,7 +95,7 @@ fn status() -> Result<Outcome, Failure> {
 
 fn text(s: &Status) -> String {
     let source = match s.source {
-        fastgate_store::Source::Variable => "FASTGATE_HOME",
+        fastgate_store::Source::Variable => fastgate_base::env::HOME_ENV,
         fastgate_store::Source::Default => "the default, ~/.fastgate",
     };
     let state = match (s.exists, s.version_state, s.version) {

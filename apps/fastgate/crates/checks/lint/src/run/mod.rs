@@ -119,7 +119,7 @@ pub(crate) fn scoped(unit: &Unit, ctx: Ctx<'_>, scope: Scope<'_>) -> Option<Unit
             )),
         };
     if let Some(result) = &mut result {
-        result.millis = u64::try_from(start.elapsed().as_millis()).unwrap_or(u64::MAX);
+        result.millis = fastgate_base::time::millis(start.elapsed());
     }
     result
 }

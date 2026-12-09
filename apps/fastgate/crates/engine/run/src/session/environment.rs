@@ -25,7 +25,7 @@ pub(super) fn run(
     let mut env: BTreeMap<_, _> = share.lease_env().iter().cloned().collect();
     env.extend(configured.clone());
     env.insert(
-        "FASTGATE_RUN_DIR".into(),
+        fastgate_base::env::RUN_DIR_ENV.into(),
         req.scratch.staging().to_string_lossy().into_owned(),
     );
     env

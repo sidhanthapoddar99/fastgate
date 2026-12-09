@@ -3,7 +3,7 @@
 use super::job_record::refused;
 use super::{Liveness, Presence, Store, entries};
 use crate::jobs::lifecycle::{Job, Move, OwnedGrant, Phase, Recovery};
-use crate::model::RunId;
+use fastgate_base::RunId;
 use fastgate_diag::Result;
 use std::path::Path;
 use std::time::Instant;

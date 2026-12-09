@@ -108,7 +108,7 @@ fn text(view: &Worktree<'_>) -> String {
 }
 
 fn age(started_ms: i64) -> String {
-    let seconds = fastgate_status::now_ms()
+    let seconds = fastgate_base::time::now_ms()
         .checked_sub(u64::try_from(started_ms).unwrap_or(0))
         .map(|ms| ms / 1000);
     match seconds {

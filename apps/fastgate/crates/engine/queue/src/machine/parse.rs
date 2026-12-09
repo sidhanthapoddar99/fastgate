@@ -104,13 +104,6 @@ pub fn keyed(text: &str, name: &str) -> Option<u64> {
         .ok()
 }
 
-/// A process's start time from `/proc/<pid>/stat`, in clock ticks since boot: field 22, counted
-/// after the command name, which is in parentheses and may itself hold spaces and parentheses.
-pub fn start_time(stat: &str) -> Option<u64> {
-    let after = &stat[stat.rfind(')')? + 1..];
-    after.split_whitespace().nth(19)?.parse().ok()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -147,14 +140,6 @@ mod tests {
             cpu_usage_usec("usage_usec 1234\nuser_usec 1000\n"),
             Some(1234)
         );
-    }
-
-    #[test]
-    fn a_start_time_survives_spaces_and_parentheses_in_the_name() {
-        let stat = "4242 (a) b (c) S 1 4242 4242 0 -1 4194560 100 0 0 0 1 2 0 0 20 0 1 0 987654 \
-                    1000 100";
-        assert_eq!(start_time(stat), Some(987_654));
-        assert_eq!(start_time("garbage"), None);
     }
 
     #[test]

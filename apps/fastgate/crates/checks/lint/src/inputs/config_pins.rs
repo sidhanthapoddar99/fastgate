@@ -1,7 +1,7 @@
 //! Pin native config candidates before admission and check them without reopening any path.
 
 use super::snapshot::Snapshot;
-use fastgate_diag::findings::input::Identity;
+use fastgate_base::fs::inspect::Identity;
 use fastgate_exec::io_pool::IoPool;
 #[cfg(target_os = "linux")]
 use rustix::fd::OwnedFd;
@@ -184,9 +184,9 @@ impl Pin {
     }
 
     fn verify(&self) -> io::Result<()> {
-        use fastgate_diag::{file, findings::input};
+        use fastgate_base::fs::{file, inspect};
 
-        match (&self.file, &self.expected, input::absolute(&self.path)?) {
+        match (&self.file, &self.expected, inspect::absolute(&self.path)?) {
             (None, None, None) => Ok(()),
             (Some(pin), Some(expected), Some(meta))
                 if meta.is_file()

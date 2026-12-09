@@ -74,11 +74,8 @@ pub const SPEC: Spec = Spec {
     env: &[HOME_VAR, CONFIG_VAR, CONFIG_DIR_VAR, TIER_VAR, BUDGET_VAR],
 };
 
-/// Set to anything but empty or `0`, bare `fastgate` prints its help and never opens the view.
-pub const NO_TUI_ENV: &str = "FASTGATE_NO_TUI";
-
 pub const NO_TUI_VAR: EnvVar = EnvVar {
-    name: NO_TUI_ENV,
+    name: fastgate_base::env::NO_TUI_ENV,
     meaning: "set to 1, bare `fastgate` prints its help instead of opening the live view, as an \
               agent whose shell is a terminal needs; `fastgate tui` still opens it",
     default: None,
@@ -148,7 +145,7 @@ pub fn here(json: bool) -> bool {
 #[cfg(unix)]
 pub fn invited(json: bool) -> bool {
     here(json)
-        && !opted_out(std::env::var_os(NO_TUI_ENV).as_deref())
+        && !opted_out(std::env::var_os(fastgate_base::env::NO_TUI_ENV).as_deref())
         && leads(
             rustix::process::getpid().as_raw_nonzero().get(),
             rustix::process::getpgrp().as_raw_nonzero().get(),

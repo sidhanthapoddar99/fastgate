@@ -147,7 +147,7 @@ fn start_with(
 ) -> Box<super::Started> {
     lease.launcher = Some(helper());
     match lease.launch_observed(&argv, wait, interrupt, |cmd| {
-        cmd.env(crate::store::PRIVATE_QUEUE_ENV, root);
+        cmd.env(fastgate_base::env::PRIVATE_QUEUE_ENV, root);
     }) {
         Ok(Launch::Started(started)) => started,
         other => panic!("the payload did not start: {other:?}"),

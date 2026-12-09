@@ -9,9 +9,10 @@
 
 use crate::admit::Queue;
 use crate::machine::procs;
-use crate::model::{Registration, RunId};
+use crate::model::Registration;
 use crate::scope::Slice;
 use crate::store::{Admission, Liveness, Presence, RunState, Stage};
+use fastgate_base::RunId;
 use fastgate_diag::{Diagnostic, codes::queue as code};
 use serde::Serialize;
 

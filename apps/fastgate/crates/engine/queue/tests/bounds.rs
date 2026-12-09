@@ -2,12 +2,11 @@
 //! after a run asked still counts the runs under it, and one lowered below the ask, or that cannot
 //! be read, ends the wait.
 
+use fastgate_base::RunId;
 use fastgate_base::amount::Amount;
 use fastgate_diag::codes::queue as code;
 use fastgate_queue::machine::Machine;
-use fastgate_queue::{
-    Ask, Cap, Class, Limits, Priority, Probe, Queue, Request, RunId, Store, Wait,
-};
+use fastgate_queue::{Ask, Cap, Class, Limits, Priority, Probe, Queue, Request, Store, Wait};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 

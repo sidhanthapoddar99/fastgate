@@ -14,6 +14,7 @@ pub use usage::TempUsage;
 use crate::machine::{self, procs};
 use crate::model::{FORMAT, Registration, TempLimits};
 use crate::store::{Presence, populated};
+use fastgate_base::env::TMPFS_DIR_ENV;
 use rustix::fd::OwnedFd;
 use rustix::fs::{self, Dir, FileType, Mode, OFlags};
 use serde::{Deserialize, Serialize};
@@ -29,7 +30,6 @@ const SCRATCH: &str = "scratch";
 const LOGS: &str = "logs";
 const PREFIX: &str = "run-";
 pub(crate) const CONTROL_ENV: &str = "FG_TEMP_CONTROL";
-pub const TMPFS_DIR_ENV: &str = "FASTGATE_TMPFS_DIR";
 #[cfg(test)]
 const MIB: u64 = 1 << 20;
 

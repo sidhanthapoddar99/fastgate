@@ -1,9 +1,8 @@
 //! Opaque case identity. Only the home keeps the random key; history keeps the digest.
 
-use crate::{Home, fault};
-use fastgate_base::fs::{atomic, regular};
+use crate::Home;
+use fastgate_base::fs::{atomic, io_fault, regular};
 use sha2::{Digest, Sha256};
-use std::fmt::Write as _;
 use std::fs::File;
 use std::io::{self, Read};
 use std::path::Path;
@@ -27,10 +26,10 @@ impl Home {
         let mut bytes = [0; KEY_LEN];
         File::open("/dev/urandom")
             .and_then(|mut file| file.read_exact(&mut bytes))
-            .map_err(|e| fault::io(&path, "seeded from the system random source", &e))?;
+            .map_err(|e| io_fault(&path, "seeded from the system random source", &e))?;
         let _ = atomic::create_new(&path, &bytes)?;
         read_key(&path)?.ok_or_else(|| {
-            fault::io(
+            io_fault(
                 &path,
                 "read",
                 &io::Error::other("the case key disappeared during setup"),
@@ -42,7 +41,7 @@ impl Home {
 impl CaseKeys {
     /// HMAC-SHA256, with the private full ID as the message.
     pub fn for_case(&self, id: &str) -> String {
-        hex(self.case_digest(id))
+        fastgate_base::hex::encode(self.case_digest(id))
     }
 
     /// The same opaque case identity in its fixed-width storage form.
@@ -75,16 +74,8 @@ impl CaseKeys {
     }
 }
 
-pub(crate) fn hex(bytes: [u8; 32]) -> String {
-    let mut hex = String::with_capacity(64);
-    for byte in bytes {
-        write!(hex, "{byte:02x}").expect("writing to a string");
-    }
-    hex
-}
-
 fn read_key(path: &Path) -> fastgate_diag::Result<Option<CaseKeys>> {
-    let refuse = |why: String| fault::io(path, "read", &io::Error::other(why));
+    let refuse = |why: String| io_fault(path, "read", &io::Error::other(why));
     let file = regular::open(path).map_err(|why| refuse(format!("{why:?}")))?;
     let Some(file) = file else { return Ok(None) };
     #[cfg(unix)]
@@ -92,7 +83,7 @@ fn read_key(path: &Path) -> fastgate_diag::Result<Option<CaseKeys>> {
         use std::os::unix::fs::PermissionsExt;
         let mode = file
             .metadata()
-            .map_err(|e| fault::io(path, "checked", &e))?
+            .map_err(|e| io_fault(path, "checked", &e))?
             .permissions()
             .mode();
         if mode & 0o777 != 0o600 {

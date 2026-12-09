@@ -8,6 +8,7 @@
 //! must not escape by it. A process table that cannot be read whole gives no answer, never an
 //! empty tree.
 
+use fastgate_base::proc::{Stat, stat_path, vanished};
 use nix::sys::wait::{Id, WaitPidFlag, waitid};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::RwLock;
@@ -203,7 +204,7 @@ fn sample_process_writes(pid: i32, expected: &Proc) -> Result<Option<u64>, Strin
         Ok(still_owned()?.then_some(bytes))
     };
     match read() {
-        Err(e) if gone(&e) => Ok(None),
+        Err(e) if vanished(&e) => Ok(None),
         other => other.map_err(|e| format!("process {pid} write counter could not be read: {e}")),
     }
 }
@@ -247,7 +248,7 @@ fn signal(process: Live) -> Result<(), String> {
         Err(rustix::io::Errno::SRCH) => return Ok(()),
         Err(e) => return Err(format!("process {} could not be opened: {e}", process.pid)),
     };
-    let path = std::path::PathBuf::from(format!("/proc/{}/stat", process.pid));
+    let path = stat_path(process.pid);
     if read_stat(&path)?.is_none_or(|current| current.started != process.started) {
         return Ok(());
     }
@@ -258,8 +259,7 @@ fn signal(process: Live) -> Result<(), String> {
 }
 
 pub(crate) fn group_start(pid: i32) -> Result<Option<(i32, u64)>, String> {
-    let stat = std::path::PathBuf::from(format!("/proc/{pid}/stat"));
-    Ok(read_stat(&stat)?.map(|process| (process.group, process.started)))
+    Ok(read_stat(&stat_path(pid))?.map(|process| (process.group, process.started)))
 }
 
 /// Recover a previously recorded group only when the leader still has the same identity.
@@ -420,7 +420,7 @@ fn threads_run(dir: &std::path::Path) -> Result<bool, String> {
     let tasks = dir.join("task");
     let listing = match std::fs::read_dir(&tasks) {
         Ok(l) => l,
-        Err(e) if gone(&e) => return Ok(false),
+        Err(e) if vanished(&e) => return Ok(false),
         Err(e) => return Err(format!("{} could not be listed: {e}", tasks.display())),
     };
     for entry in listing {
@@ -438,33 +438,23 @@ fn read_stat(path: &std::path::Path) -> Result<Option<Proc>, String> {
         Ok(bytes) => parse_stat(&bytes)
             .map(Some)
             .ok_or_else(|| format!("{} has malformed process fields", path.display())),
-        Err(e) if gone(&e) => Ok(None),
+        Err(e) if vanished(&e) => Ok(None),
         Err(e) => Err(format!("{} could not be read: {e}", path.display())),
     }
 }
 
-/// Whether a read failed because the process ended: its folder is gone, or the kernel says no
-/// such process.
-pub(super) fn gone(e: &std::io::Error) -> bool {
-    e.kind() == std::io::ErrorKind::NotFound
-        || e.raw_os_error() == Some(nix::errno::Errno::ESRCH as i32)
-}
-
-/// The fields after the command name, which may hold spaces and parentheses, so the text is cut at
-/// the last `)`: state, parent, process group.
+/// The state, parent, process group and start time. Nothing reads the session, but a line whose
+/// session is not a number is still refused.
 fn parse_stat(bytes: &[u8]) -> Option<Proc> {
-    let end = bytes.iter().rposition(|b| *b == b')')?;
-    let rest = std::str::from_utf8(&bytes[end + 1..]).ok()?;
-    let mut f = rest.split_whitespace();
-    let state = f.next()?;
-    let parent = f.next()?.parse().ok()?;
-    let group = f.next()?.parse().ok()?;
-    // Nothing reads the session, but a line whose session is not a number is still refused.
-    f.next()?.parse::<i32>().ok()?;
+    let stat = Stat::parse_bytes(bytes)?;
+    let state = stat.state()?;
+    let parent = stat.parent()?;
+    let group = stat.group()?;
+    stat.session::<i32>()?;
     Some(Proc {
         parent,
         group,
-        started: f.nth(15)?.parse().ok()?,
+        started: stat.start_time()?,
         zombie: state == "Z",
         dead: state == "X",
     })

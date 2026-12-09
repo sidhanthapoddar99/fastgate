@@ -1,16 +1,24 @@
 # fastgate-base
 
-Small helpers that two or more fastgate crates need, with no domain types: nothing here knows a config section, a queue, a run or a cargo project.
+Small helpers that two or more fastgate crates need, with no domain types beyond the run ID: nothing here knows a config section, a queue or a cargo project.
 
 ## Public API
 
 | Module | What it gives |
 |---|---|
+| `fs` | `io_fault`: the `FG5005` diagnostic for a filesystem step that failed |
 | `fs::regular` | `open`, `read`, `read_from`, `absent_or_regular`, `open_plain_dir` and `Refused`: open only a regular file, never through a link and never blocking on a pipe, and read at most a bounded number of bytes |
 | `fs::atomic` | `write`, `write_with`, `create_new`, `create_dir`, `write_before` (Linux), `Written`, `TEMP_PREFIX`, `temp_prefix`, `made_by_another`: replace a file atomically and flush its folder; a failure is `FG5005` |
 | `fs::flock` | `FileLock`: an advisory lock released when its owner is done, even while another descriptor is open |
+| `fs::file` | `FileId`, `id_from_file`, `id_at`, `id_following`, `id_with_metadata`, `is_link`, `modified`, `changed`, `attributes`, `id_from_metadata` (Unix), `open_windows` (Windows): the identity of an opened file or folder, with no bytes read |
+| `fs::inspect` | `metadata`, `absolute`, `split_absolute`, `regular`, `identity`, `Identity`, `directories`, `DirectoryIdentity`: inspect a path without following a link in any component, and record a file's or folder's revision |
 | `launch` | `spawn`, `output`, `status`, `replace` (Unix), `replace_current` (Linux): start a child; on Linux every spawn registers with `reaper` |
 | `reaper` (Linux) | the process-wide register of direct children: `spawn`, `spawn_with`, `output`, `reap_unregistered`, `retired`, `WAIT_EXIT`, `OBSERVE_EXIT`. The background reaper that uses it lives in `fastgate-exec` |
+| `proc` (Linux) | `Stat` (`parse`, `parse_bytes`, `field`, `number`, `state`, `parent`, `group`, `session`, `threads`, `start_time`), `stat_path`, `vanished`, `BOOT_ID`, `is_boot_id`, `boot_id`: `/proc/<pid>/stat` fields past a command name that may hold spaces and parentheses, and the kernel boot ID |
+| `RunId` | one run's ID: a safe file name, `new` validates it (`FG8008`), `generate` makes a unique one; serialized as a string |
+| `hex` | `encode`, `push`: lowercase hex, two digits per byte |
+| `time` | `now_ms`, `millis`: milliseconds since the Unix epoch, and a duration in whole milliseconds, saturating |
+| `env` | the `FASTGATE_*` variable names and the lease's names: `LEASE_ENV`, `THREADS_ENV`, `TOOL_WIDTH_ENV_NAMES`, `LEASE_ENV_NAMES` and the rest, with `ALL` and `PREFIX` |
 | `forbidden` | `forbidden(path)`: whether a path names a credential file (`.env`, `.env.*` but `.env.template`, `.cswap`) |
 | `executable` | `candidates`, `is_executable`: the `PATH` lookup order and the executable check |
 | `amount` | `Amount`, `Unit`, `parse` and the `THREADS_PATTERN`, `MEMORY_PATTERN` and `PERCENT_PATTERN` schema patterns: thread counts, memory sizes and percentages written as text |
@@ -18,11 +26,12 @@ Small helpers that two or more fastgate crates need, with no domain types: nothi
 
 ## Depends on
 
-- `fastgate-diag`, because an atomic write fails with a `Diagnostic` (`FG5005`) and the regular-file checks use its file identity helpers.
-- `serde`, because `Amount` keeps the serialize and deserialize forms it had in the config crate.
+- `fastgate-diag`, because an atomic write fails with a `Diagnostic` (`FG5005`) and a bad run ID is one too.
+- `serde`, because `Amount` and `RunId` keep their serialize and deserialize forms, and file identities serialize into receipts.
 - `tempfile`, for the temporary file an atomic write renames into place.
 - `libc` (Unix), for the no-follow and non-blocking open flags.
-- `rustix` (Linux), for the pidfd and `waitid` calls of the child register.
+- `rustix` (Linux), for the pidfd and `waitid` calls of the child register and the no-such-process error number.
+- `winapi-util` (Windows), for a handle's volume serial number and file index.
 
 ## Used by
 

@@ -2,7 +2,8 @@
 //! so no reader ever sees a file that is half written or not yet locked.
 
 use super::{Admission, Store, io};
-use crate::model::{Lease, RunId, Ticket};
+use crate::model::{Lease, Ticket};
+use fastgate_base::RunId;
 use fastgate_base::fs::flock::FileLock;
 use rustix::fs::{AtFlags, Mode, OFlags, RenameFlags, openat, renameat_with, statat, unlinkat};
 use std::fs::File;

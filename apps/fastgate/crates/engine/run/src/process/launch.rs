@@ -30,7 +30,7 @@ impl Launcher {
         if !self.isolated_environment
             && let Some(slice) = lock(&self.slice).as_ref()
         {
-            env.push((scope::SLICE_ENV.to_owned(), slice.name.clone()));
+            env.push((fastgate_base::env::SLICE_ENV.to_owned(), slice.name.clone()));
         }
         if self.queue_controls_tmpdir() {
             env.retain(|(name, _)| !matches!(name.as_str(), "TMPDIR" | "FG_TEMP_CONTROL"));

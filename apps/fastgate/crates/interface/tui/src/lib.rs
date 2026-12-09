@@ -108,7 +108,7 @@ fn screen_loop(
     let mut drawn = Instant::now();
     let mut cases_shown = false;
     loop {
-        app.now_ms = fastgate_status::now_ms();
+        app.now_ms = fastgate_base::time::now_ms();
         // A new document redraws at once; the clock alone ("updated 3s ago") redraws at most once
         // a second, so the screen is drawn about once a second, not once per document and tick.
         if dirty || drawn.elapsed() >= EVERY {

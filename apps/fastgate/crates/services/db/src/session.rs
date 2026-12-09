@@ -5,7 +5,6 @@
 use crate::hook_worker::Worker;
 use crate::ident;
 use crate::lock::{self, Mode};
-use crate::procs;
 use crate::records::{self, RunRow};
 use crate::runfile::{FORMAT, RunFile};
 use crate::server::{self, Server, sql_error};
@@ -13,6 +12,7 @@ use crate::spec::Database;
 use crate::template;
 use crate::wire::literal;
 use crate::{BorrowerMaintenance, Borrowers};
+use fastgate_base::env;
 use fastgate_queue::{Lease, Queue, Request, TreeState, Wait};
 use std::path::{Path, PathBuf};
 
@@ -175,7 +175,7 @@ impl Session {
         options: &SessionOptions,
         server: Server,
         reservation: Reservation,
-        worker: (Option<Worker>, Option<fastgate_queue::RunId>),
+        worker: (Option<Worker>, Option<fastgate_base::RunId>),
     ) -> fastgate_diag::Result<Session> {
         let Reservation {
             lease,
@@ -252,10 +252,10 @@ impl Session {
     pub fn env(&self) -> [(&'static str, String); 2] {
         [
             (
-                crate::runfile::RUN_FILE_ENV,
+                env::DB_RUN_FILE_ENV,
                 self.opened.run_file.display().to_string(),
             ),
-            (procs::RUN_MARKER, self.opened.run.clone()),
+            (env::DB_RUN_ENV, self.opened.run.clone()),
         ]
     }
 

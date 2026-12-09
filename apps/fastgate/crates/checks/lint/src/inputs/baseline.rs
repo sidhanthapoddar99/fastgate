@@ -106,7 +106,7 @@ fn listing_inputs(
             dirs.push(root.to_path_buf());
             continue;
         }
-        let entry = fastgate_diag::findings::input::metadata(root, relative)
+        let entry = fastgate_base::fs::inspect::metadata(root, relative)
             .map_err(|_| "could not verify a native operand")?;
         match entry {
             Some(entry) if entry.is_dir() => dirs.push(absolute),

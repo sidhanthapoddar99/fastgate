@@ -1,10 +1,9 @@
 //! Admission under stricter live reserves, exclusive grants and future queue rules.
 
+use fastgate_base::RunId;
 use fastgate_base::amount::Amount;
 use fastgate_queue::machine::Machine;
-use fastgate_queue::{
-    Ask, Cap, Class, Limits, Priority, Probe, Queue, Request, RunId, Store, Wait,
-};
+use fastgate_queue::{Ask, Cap, Class, Limits, Priority, Probe, Queue, Request, Store, Wait};
 use std::path::Path;
 use std::time::Duration;
 

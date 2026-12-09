@@ -2,11 +2,10 @@
 //! plays one run of another worktree. It signals each step by writing a file in the test's folder.
 
 use super::held;
+use fastgate_base::RunId;
 use fastgate_base::amount::Amount;
 use fastgate_queue::machine::Machine;
-use fastgate_queue::{
-    Ask, Cap, Class, Limits, Priority, Probe, Queue, Request, RunId, Store, Wait,
-};
+use fastgate_queue::{Ask, Cap, Class, Limits, Priority, Probe, Queue, Request, Store, Wait};
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command};
@@ -25,7 +24,7 @@ pub fn queue(root: &Path) -> Queue {
     };
     let mut q = Queue::new(Store::at(&root.join("queue")).expect("store"), limits);
     q.probe = Probe::Fixed(Machine::fixed(8, 64 * GIB, 64 * GIB));
-    let mut private_probe = OsString::from(fastgate_queue::store::PRIVATE_QUEUE_ENV);
+    let mut private_probe = OsString::from(fastgate_base::env::PRIVATE_QUEUE_ENV);
     private_probe.push("=");
     private_probe.push(root.as_os_str());
     q.launcher = Some(
@@ -152,7 +151,7 @@ fn held_command(root: &Path, mode: Mode, run: &str, threads: u32, plain: bool) -
     command
         .args(&argv[1..])
         .envs(vars)
-        .env(fastgate_queue::store::PRIVATE_QUEUE_ENV, root)
+        .env(fastgate_base::env::PRIVATE_QUEUE_ENV, root)
         .stdin(input);
     if plain {
         command.env("FGQ_PLAIN", "1");

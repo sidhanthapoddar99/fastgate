@@ -8,6 +8,7 @@ use crate::locate::Located;
 use crate::project::{self, ProjectId};
 use crate::version::{self, Version};
 use fastgate_base::fs::atomic::{self, Written};
+use fastgate_base::fs::io_fault;
 use fastgate_base::fs::regular;
 use fastgate_diag::{Diagnostic, Location, codes::home as code};
 use std::path::{Path, PathBuf};
@@ -31,7 +32,7 @@ impl Home {
         let root = match std::fs::canonicalize(&located.path) {
             Ok(root) => root,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-            Err(e) => return Err(fault::io(&located.path, "resolved", &e)),
+            Err(e) => return Err(io_fault(&located.path, "resolved", &e)),
         };
         let Some(found) = version::read(&root)? else {
             return Ok(None);
@@ -51,7 +52,7 @@ impl Home {
     pub fn open_as(located: &Located, ours: Version) -> fastgate_diag::Result<Self> {
         let mut written = atomic::create_dir(&located.path)?;
         let root = std::fs::canonicalize(&located.path)
-            .map_err(|e| fault::io(&located.path, "resolved", &e))?;
+            .map_err(|e| io_fault(&located.path, "resolved", &e))?;
         let found = match version::read(&root)? {
             Some(v) => v,
             None => {
@@ -117,7 +118,7 @@ impl Home {
         tempfile::Builder::new()
             .prefix("run-")
             .tempdir_in(&parent)
-            .map_err(|e| fault::io(&parent, "used to create a run directory", &e))
+            .map_err(|e| io_fault(&parent, "used to create a run directory", &e))
     }
 
     /// One owner's subfolder of the project's cache folder, created when missing, with how durable
@@ -139,7 +140,7 @@ impl Home {
 fn publish_first(root: &Path, ours: Version) -> fastgate_diag::Result<(Version, Written)> {
     let (_, written) = atomic::create_new(&root.join(VERSION_FILE), ours.text().as_bytes())?;
     let found = version::read(root)?.ok_or_else(|| {
-        fault::io(
+        io_fault(
             root,
             "read",
             &std::io::Error::other("VERSION vanished after it was published"),
@@ -182,7 +183,7 @@ fn claim(dir: &Path, project: &ProjectId) -> fastgate_diag::Result<Written> {
                 return Ok(written);
             }
             let found = read_claim(&file)?
-                .ok_or_else(|| fault::io(&file, "read", &std::io::ErrorKind::NotFound.into()))?;
+                .ok_or_else(|| io_fault(&file, "read", &std::io::ErrorKind::NotFound.into()))?;
             (found, written)
         }
     };
@@ -207,7 +208,7 @@ fn read_claim(file: &Path) -> fastgate_diag::Result<Option<Vec<u8>>> {
         Ok(found) => Ok(found),
         Err(regular::Refused::NotRegular(what)) => Err(fault::wrong_kind(file, what)),
         Err(regular::Refused::TooLong) => Ok(Some(Vec::new())),
-        Err(regular::Refused::Failed(e)) => Err(fault::io(file, "read", &e)),
+        Err(regular::Refused::Failed(e)) => Err(io_fault(file, "read", &e)),
     }
 }
 
@@ -216,7 +217,7 @@ fn read_claim(file: &Path) -> fastgate_diag::Result<Option<Vec<u8>>> {
 /// its own folders below its area through this, at every level.
 pub fn entry_dir(dir: &Path) -> fastgate_diag::Result<Written> {
     match std::fs::symlink_metadata(dir) {
-        Ok(m) if crate::file::is_link(&m) => Err(fault::wrong_kind(
+        Ok(m) if fastgate_base::fs::file::is_link(&m) => Err(fault::wrong_kind(
             dir,
             "a link; entries below the home's root may not be links",
         )),
@@ -224,10 +225,10 @@ pub fn entry_dir(dir: &Path) -> fastgate_diag::Result<Written> {
         Ok(_) => Err(fault::wrong_kind(dir, "not a folder")),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
             let written = atomic::create_dir(dir)?;
-            regular::open_plain_dir(dir).map_err(|e| fault::io(dir, "verified", &e))?;
+            regular::open_plain_dir(dir).map_err(|e| io_fault(dir, "verified", &e))?;
             Ok(written)
         }
-        Err(e) => Err(fault::io(dir, "read", &e)),
+        Err(e) => Err(io_fault(dir, "read", &e)),
     }
 }
 

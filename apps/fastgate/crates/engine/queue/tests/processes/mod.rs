@@ -11,8 +11,9 @@ mod jobs;
 mod nested;
 mod supervise;
 
+use fastgate_base::RunId;
 use fastgate_diag::codes::queue as code;
-use fastgate_queue::{Class, RunId, TreeState, Wait};
+use fastgate_queue::{Class, TreeState, Wait};
 use helper::{Mode, appears, await_file, kill9, queue, request, spawn, spawn_env};
 use std::sync::Mutex;
 use std::time::Duration;
@@ -328,7 +329,7 @@ fn a_run_inside_a_lease_takes_no_second_share() {
         fastgate_queue::Ended::Exited(exit_status(11)),
         "the launched command is part of the outer run"
     );
-    let env = [(fastgate_queue::LEASE_ENV, "outer")];
+    let env = [(fastgate_base::env::LEASE_ENV, "outer")];
     let mut stranger = spawn_env(root, Mode::NoWait, "stranger", "p", Class::Suite, 6, &env);
     assert_eq!(
         stranger.code(),

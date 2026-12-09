@@ -946,7 +946,7 @@ command = ["sh", "-c", 'test -f "$LEDGER/$FASTGATE_LEASE.json"']
     let ledger = crate::common::interrupt::active_store(&root);
     assert_eq!(
         ledger
-            .state(&fastgate_queue::RunId::new(run).unwrap())
+            .state(&fastgate_base::RunId::new(run).unwrap())
             .unwrap(),
         None
     );
@@ -1180,7 +1180,7 @@ timeout = "30s"
         .stderr(Stdio::null())
         .spawn()
         .unwrap();
-    let holder_lease = ledger.lease_path(&fastgate_queue::RunId::new("holder").unwrap());
+    let holder_lease = ledger.lease_path(&fastgate_base::RunId::new("holder").unwrap());
     while !holder_lease.exists() {
         assert!(
             holder.try_wait().unwrap().is_none(),
@@ -1234,7 +1234,7 @@ timeout = "30s"
     assert!(was_prompt, "interrupt was deferred until the holder left");
     assert_eq!(code(&out), 130, "{}", stdout(&out));
     assert!(!root.join("leaf-ran").exists());
-    let run = fastgate_queue::RunId::new(&run).unwrap();
+    let run = fastgate_base::RunId::new(&run).unwrap();
     assert_eq!(ledger.state(&run).unwrap(), None);
     assert!(!ledger.root().join(format!("job-{run}.json")).exists());
 }

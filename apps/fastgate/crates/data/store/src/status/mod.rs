@@ -16,6 +16,7 @@ use crate::layout::Kind;
 use crate::locate::{Located, Source};
 use crate::store::Schema;
 use crate::version::{self, Version};
+use fastgate_base::fs::io_fault;
 #[cfg(unix)]
 use fastgate_diag::Location;
 #[cfg(unix)]
@@ -155,7 +156,7 @@ pub fn status(located: &Located) -> Result<Status> {
 fn root_exists(root: &Path) -> Result<bool> {
     match std::fs::metadata(root) {
         Ok(m) if m.is_dir() => {
-            std::fs::read_dir(root).map_err(|e| fault::io(root, "listed", &e))?;
+            std::fs::read_dir(root).map_err(|e| io_fault(root, "listed", &e))?;
             Ok(true)
         }
         Ok(_) => Err(fault::wrong_kind(
@@ -165,9 +166,9 @@ fn root_exists(root: &Path) -> Result<bool> {
         Err(e) if e.kind() == ErrorKind::NotFound => match std::fs::symlink_metadata(root) {
             Ok(_) => Err(fault::wrong_kind(root, "a link that points nowhere")),
             Err(e) if e.kind() == ErrorKind::NotFound => Ok(false),
-            Err(e) => Err(fault::io(root, "read", &e)),
+            Err(e) => Err(io_fault(root, "read", &e)),
         },
-        Err(e) => Err(fault::io(root, "read", &e)),
+        Err(e) => Err(io_fault(root, "read", &e)),
     }
 }
 

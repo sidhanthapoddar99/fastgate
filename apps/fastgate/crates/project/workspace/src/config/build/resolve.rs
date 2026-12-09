@@ -185,7 +185,7 @@ fn log_of(
 fn check_lease_env(env: &BTreeMap<String, Sourced<String>>, faults: &mut Vec<Diagnostic>) {
     for (name, value) in env
         .iter()
-        .filter(|(name, _)| name.starts_with("FASTGATE_LEASE"))
+        .filter(|(name, _)| name.starts_with(fastgate_base::env::LEASE_ENV))
     {
         faults.push(value.diagnostic(
             &codes::config::BAD_VALUE,

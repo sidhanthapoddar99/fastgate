@@ -3,7 +3,7 @@
 use super::*;
 use crate::common::interrupt::RefusedStop;
 use crate::common::{assert_json_exit, code, stderr, stdout};
-use fastgate_queue::RunId;
+use fastgate_base::RunId;
 use serde_json::Value;
 use std::time::Duration;
 

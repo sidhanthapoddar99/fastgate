@@ -19,7 +19,7 @@ pub(crate) fn defer(run: &RunFile, opened: &Opened) -> fastgate_diag::Result<Opt
     }
     let started = Instant::now();
     finish_hook(run, opened, &mut lease)?;
-    let hook_ms = started.elapsed().as_millis() as u64;
+    let hook_ms = fastgate_base::time::millis(started.elapsed());
     fence(run, &mut lease)?;
     Ok(Some(hook_ms))
 }

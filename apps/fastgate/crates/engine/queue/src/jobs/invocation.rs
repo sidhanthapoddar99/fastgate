@@ -1,6 +1,7 @@
 //! The durable close fence shared by every job in one invocation.
 
-use crate::model::{Registration, RunId};
+use crate::model::Registration;
+use fastgate_base::RunId;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 use std::path::PathBuf;

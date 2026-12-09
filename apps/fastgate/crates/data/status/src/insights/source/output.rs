@@ -162,7 +162,7 @@ fn read_report(root: &Path, id: &str) -> Option<Vec<CapturedCase>> {
 }
 
 fn safe_run(id: &str) -> Option<&str> {
-    fastgate_queue::RunId::new(id).ok()?;
+    fastgate_base::RunId::new(id).ok()?;
     Some(id)
 }
 

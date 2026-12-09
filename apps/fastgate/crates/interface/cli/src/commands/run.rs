@@ -11,10 +11,11 @@ use crate::runview::output::{self, Shown};
 use crate::runview::progress::Progress;
 use crate::runview::{self, Picked, record};
 use clap::{Arg, ArgAction, ArgMatches, Command};
+use fastgate_base::env::{GUARD_ENV, PYTEST_PRELOAD_ENV};
 use fastgate_diag::{Diagnostic, codes::run as code};
 use fastgate_run::contract::Filter;
 use fastgate_run::folder::Folder;
-use fastgate_run::guard::{GUARD_ENV, Guard};
+use fastgate_run::guard::Guard;
 use fastgate_store::{Area, Home, ProjectId};
 use fastgate_workspace::config::Loaded;
 mod disks;
@@ -119,7 +120,7 @@ pub(super) const RUN_VARS: &[EnvVar] = &[
         default: Some("required"),
     },
     EnvVar {
-        name: "FASTGATE_PYTEST_PRELOAD",
+        name: PYTEST_PRELOAD_ENV,
         meaning: "space-separated installed modules to import in the pytest parent",
         default: None,
     },

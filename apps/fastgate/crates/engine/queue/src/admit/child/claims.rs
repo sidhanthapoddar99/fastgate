@@ -1,7 +1,8 @@
 //! Immutable claims made by ancestors that cannot retire before their child.
 
-use crate::model::{Ask, Lease, LockMode, Registration, RunId};
+use crate::model::{Ask, Lease, LockMode, Registration};
 use crate::store::Scan;
+use fastgate_base::RunId;
 use fastgate_diag::Result;
 
 pub(super) fn check(scan: &Scan, ask: &Ask, parent: &Registration, run: &RunId) -> Result<()> {

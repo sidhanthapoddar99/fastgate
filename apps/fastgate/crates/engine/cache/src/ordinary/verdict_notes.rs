@@ -1,7 +1,8 @@
 //! The latest cache decision in a checkout. A note cannot authorize reuse.
 
-use super::{Results, VerdictKey, feed, hex, read, write_ordinary};
+use super::{Results, VerdictKey, feed, read, write_ordinary};
 use crate::Unkeyable;
+use fastgate_base::hex;
 use fastgate_store::{Home, ProjectId};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -81,7 +82,7 @@ impl Results {
     fn note_path(&self, root: &Path, target: &str) -> PathBuf {
         let mut hash = Sha256::new();
         feed(&mut hash, b"verdict note v1", target.as_bytes());
-        let key = hex(&self.keys.for_result(&hash.finalize().into()));
+        let key = hex::encode(self.keys.for_result(&hash.finalize().into()));
         self.memo_path(root, &key)
     }
 }

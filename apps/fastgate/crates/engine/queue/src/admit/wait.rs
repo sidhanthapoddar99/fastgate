@@ -1,8 +1,8 @@
 //! Admission deadline and foreground interruption.
 
-use crate::model::RunId;
 use crate::request::Wait;
 use crate::store::{Admission, Store};
+use fastgate_base::RunId;
 use fastgate_diag::{Diagnostic, codes::queue as code};
 use std::time::{Duration, Instant};
 

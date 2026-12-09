@@ -7,9 +7,9 @@
 //! until the slice is removed.
 
 #[cfg(target_os = "linux")]
-use crate::model::RunId;
-#[cfg(target_os = "linux")]
 use crate::store::{Liveness, Store};
+#[cfg(target_os = "linux")]
+use fastgate_base::RunId;
 use serde::Serialize;
 
 /// What is known about a run's process tree.

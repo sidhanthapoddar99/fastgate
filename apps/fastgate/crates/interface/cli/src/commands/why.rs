@@ -73,7 +73,7 @@ fn run(_ctx: &Ctx<'_>, m: &ArgMatches) -> Result<Outcome, Failure> {
     let source = if run.is_some() { "recorded" } else { "current" };
     let target = match run {
         Some(run) => {
-            fastgate_queue::RunId::new(run)?;
+            fastgate_base::RunId::new(run)?;
             let project = runview::project_id(&loaded)?;
             explain::recorded(&loaded.root, &project, run, name)
         }

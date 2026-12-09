@@ -91,7 +91,7 @@ impl Row {
     ) -> Self {
         Self {
             status,
-            elapsed_ms: Some(elapsed.as_millis().try_into().unwrap_or(u64::MAX)),
+            elapsed_ms: Some(fastgate_base::time::millis(elapsed)),
             details,
             text,
         }

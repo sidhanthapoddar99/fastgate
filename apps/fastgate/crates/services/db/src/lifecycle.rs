@@ -20,6 +20,7 @@ use crate::runfile::RunFile;
 use crate::spec::Urls;
 use crate::timing::{CopyTimings, DropTimings, elapsed};
 use crate::wire::Conn;
+use fastgate_base::env;
 use fastgate_diag::{Diagnostic, codes::db as code};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -69,7 +70,7 @@ pub(crate) fn open_with_stop(
     let started = Instant::now();
     let mut copy_timings = CopyTimings::default();
     let mut lease = lease_and_create(rf, case, by, owner_pid, &mut copy_timings)?;
-    let copy_ms = started.elapsed().as_millis() as u64;
+    let copy_ms = fastgate_base::time::millis(started.elapsed());
     let urls = urls(rf, &lease);
     let bound = match bound_for(rf, &urls, &lease) {
         Ok(b) => b,
@@ -93,7 +94,7 @@ pub(crate) fn open_with_stop(
         bound,
         copy_ms,
         copy_timings,
-        after_copy_ms: hooks.elapsed().as_millis() as u64,
+        after_copy_ms: fastgate_base::time::millis(hooks.elapsed()),
     })
 }
 
@@ -397,7 +398,7 @@ fn clean_locked(
                 drop(width);
                 drop(mgmt);
                 let before = before_drop(rf, &urls, bound, &mut lease, hook, stop);
-                before_drop_ms = started.elapsed().as_millis() as u64;
+                before_drop_ms = fastgate_base::time::millis(started.elapsed());
                 before?;
                 mgmt = elapsed(&mut drop_timings.management_connect_us, || {
                     management(rf, lease.shard)
@@ -593,10 +594,10 @@ fn run_hook_command(
     log: &Path,
 ) -> fastgate_diag::Result<()> {
     let extra = [
-        ("FASTGATE_DB_CASE", lease.case.clone().unwrap_or_default()),
-        ("FASTGATE_DB_WRAPPER_PID", lease.owner_pid.to_string()),
-        ("FASTGATE_DB_HOOK", which.to_owned()),
-        (crate::procs::RUN_MARKER, rf.run.clone()),
+        (env::DB_CASE_ENV, lease.case.clone().unwrap_or_default()),
+        (env::DB_WRAPPER_PID_ENV, lease.owner_pid.to_string()),
+        (env::DB_HOOK_ENV, which.to_owned()),
+        (env::DB_RUN_ENV, rf.run.clone()),
     ];
     let copy = lease.copy(rf);
     let run = crate::hook::Run {

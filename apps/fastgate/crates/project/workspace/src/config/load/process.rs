@@ -1,7 +1,8 @@
 //! Load options from this process: its `FASTGATE_*` variables, `--config` and the flags.
 
 use super::{Find, LoadOptions};
-use crate::config::keys::options::{CONFIG_ENV, FlagValue, OPTIONS};
+use crate::config::keys::options::{FlagValue, OPTIONS};
+use fastgate_base::env::CONFIG_ENV;
 use fastgate_diag::{Diagnostic, Severity, codes};
 use std::collections::BTreeMap;
 use std::ffi::OsString;
@@ -70,7 +71,7 @@ fn unknown_vars(names: impl Iterator<Item = OsString>, known: &[&str]) -> Vec<Di
     let ours = env_vars();
     names
         .filter_map(|n| n.into_string().ok())
-        .filter(|n| n.starts_with("FASTGATE_"))
+        .filter(|n| n.starts_with(fastgate_base::env::PREFIX))
         .filter(|n| !ours.contains(&n.as_str()) && !known.contains(&n.as_str()))
         .map(|n| {
             let mut w = Diagnostic::error(

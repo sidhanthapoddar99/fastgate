@@ -9,6 +9,7 @@
 //! device a lock line prints is the file system's own, which on btrfs differs from the
 //! subvolume's device that `stat` reports, so that field is never compared.
 
+use fastgate_base::proc;
 use std::io;
 use std::os::unix::fs::MetadataExt;
 use std::path::Path;
@@ -39,11 +40,9 @@ pub(super) fn holds(lock: &Path) -> io::Result<bool> {
 }
 
 fn parent(pid: u32) -> io::Result<u32> {
-    let stat = std::fs::read_to_string(format!("/proc/{pid}/stat"))?;
-    // The name in parentheses may hold spaces or parentheses, so read after the last one.
-    stat.rsplit_once(')')
-        .and_then(|(_, rest)| rest.split_whitespace().nth(1))
-        .and_then(|ppid| ppid.parse().ok())
+    let stat = std::fs::read_to_string(proc::stat_path(pid))?;
+    proc::Stat::parse(&stat)
+        .and_then(|stat| stat.parent())
         .ok_or_else(|| io::Error::other(format!("/proc/{pid}/stat has no parent")))
 }
 

@@ -124,10 +124,7 @@ fn case_seen(case: &CaseEvent<'_>, rerun: &str, failures: bool) -> CaseSeen {
         part: case.part.map(str::to_owned),
         case: case.result.id.0.clone(),
         outcome,
-        ms: case
-            .result
-            .duration
-            .map(|d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX)),
+        ms: case.result.duration.map(fastgate_base::time::millis),
         failure: failures
             .then(|| crate::runview::failures::observed(case, rerun))
             .flatten(),

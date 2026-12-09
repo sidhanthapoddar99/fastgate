@@ -5,6 +5,7 @@
 //! reaches the log. When a hook fails, the last lines it wrote in this run come back as notes.
 
 use crate::spec::Urls;
+use fastgate_base::env;
 use std::collections::BTreeMap;
 use std::fs::OpenOptions;
 use std::io::{self, Read, Seek, SeekFrom, Write};
@@ -121,16 +122,16 @@ fn command(r: &Run<'_>, program: &str, args: &[String]) -> Result<Command, Vec<S
     }
     let urls = r.urls;
     cmd.env(
-        "FASTGATE_DB_URL",
+        env::DB_URL_ENV,
         urls.schema_url(0).unwrap_or_else(|| urls.base()),
     );
     let every: Vec<String> = (0..urls.schemas.len())
         .filter_map(|i| urls.schema_url(i))
         .collect();
-    cmd.env("FASTGATE_DB_URLS", every.join(" "));
-    cmd.env("FASTGATE_DB_BASE_URL", urls.base());
-    cmd.env("FASTGATE_DB_NAME", &urls.database);
-    cmd.env("FASTGATE_DB_SCHEMAS", urls.schemas.join(" "));
+    cmd.env(env::DB_URLS_ENV, every.join(" "));
+    cmd.env(env::DB_BASE_URL_ENV, urls.base());
+    cmd.env(env::DB_NAME_ENV, &urls.database);
+    cmd.env(env::DB_SCHEMAS_ENV, urls.schemas.join(" "));
     for (k, v) in r.extra {
         cmd.env(k, v);
     }

@@ -43,7 +43,7 @@ impl Identity {
             h.update([3]);
             h.update(part);
         }
-        Self(hex(&h.finalize())[..IDENTITY_LEN].to_owned())
+        Self(fastgate_base::hex::encode(h.finalize())[..IDENTITY_LEN].to_owned())
     }
 
     /// An identity read back from a name, checked for its form.
@@ -118,11 +118,6 @@ pub fn is_run(text: &str) -> bool {
 /// A template's name from its key; see the template module for what the key hashes.
 pub fn template_name(key: &str) -> String {
     format!("{TEMPLATE_PREFIX}{key}")
-}
-
-/// Lowercase hex of `bytes`.
-pub fn hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
 #[cfg(test)]

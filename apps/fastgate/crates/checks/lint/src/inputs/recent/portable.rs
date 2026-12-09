@@ -1,7 +1,7 @@
 //! Filesystem change checks for native inputs on macOS and Windows.
 
 use super::{Roots, changed, invalid};
-use fastgate_diag::file::{self, FileId};
+use fastgate_base::fs::file::{self, FileId};
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 use std::fs::Metadata;

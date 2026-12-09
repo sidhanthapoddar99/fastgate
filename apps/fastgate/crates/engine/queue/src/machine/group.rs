@@ -1,6 +1,7 @@
 //! Process-group fallback. The live launcher acts as a subreaper, so an orphan that starts a
 //! new session returns to the launcher.
 
+use fastgate_base::proc;
 use rustix::process::{Pid, PidfdFlags, Signal, pidfd_open, pidfd_send_signal};
 use std::collections::BTreeMap;
 use std::io;
@@ -189,22 +190,20 @@ fn task_with(
     pid: u32,
     read: impl FnOnce(&Path) -> io::Result<String>,
 ) -> Result<Option<Task>, String> {
-    let path = PathBuf::from(format!("/proc/{pid}/stat"));
+    let path = proc::stat_path(pid);
     let stat = match read(&path) {
         Ok(stat) => stat,
-        Err(e) if super::procs::vanished(&e) => return Ok(None),
+        Err(e) if proc::vanished(&e) => return Ok(None),
         Err(e) => return Err(format!("{}: {e}", path.display())),
     };
     let parse = || {
-        let (_, fields) = stat.rsplit_once(") ")?;
-        let mut fields = fields.split_whitespace();
+        let fields = proc::Stat::parse(&stat)?;
         Some(Task {
-            zombie: matches!(fields.next()?, "Z" | "X"),
-            parent: fields.next()?.parse().ok()?,
-            group: fields.next()?.parse().ok()?,
-            // Fields 6-19 precede the thread count. The start time follows field 21.
-            threads: fields.nth(14)?.parse().ok()?,
-            started: fields.nth(1)?.parse().ok()?,
+            zombie: matches!(fields.state()?, "Z" | "X"),
+            parent: fields.parent()?,
+            group: fields.group()?,
+            threads: fields.threads()?,
+            started: fields.start_time()?,
         })
     };
     parse()

@@ -6,7 +6,7 @@ use super::{
     unreadable,
 };
 use crate::{Unkeyable, declared::excludes::Store};
-use fastgate_store::file;
+use fastgate_base::fs::file;
 use std::{
     collections::{BTreeMap, BTreeSet},
     path::Path,

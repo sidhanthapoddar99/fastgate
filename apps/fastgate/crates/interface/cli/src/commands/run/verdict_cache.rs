@@ -4,6 +4,7 @@ mod proof;
 
 use super::Started;
 use clap::ArgMatches;
+use fastgate_base::env::{JUNIT_ENV, LEASE_ENV, RUN_DIR_ENV};
 use fastgate_cache::{
     Unkeyable,
     declared::{self, RunInputs},
@@ -355,7 +356,7 @@ fn effective_environment(environment: &BTreeMap<String, String>) -> Vec<(OsStrin
         .iter()
         .filter(|(name, _)| match name.as_str() {
             "TMPDIR" | "FG_TEMP_CONTROL" => !metered_tmpdir,
-            "FASTGATE_RUN_DIR" | "FASTGATE_JUNIT" | fastgate_queue::LEASE_ENV => false,
+            RUN_DIR_ENV | JUNIT_ENV | LEASE_ENV => false,
             _ => true,
         })
         .map(|(name, value)| (name.into(), value.into()))

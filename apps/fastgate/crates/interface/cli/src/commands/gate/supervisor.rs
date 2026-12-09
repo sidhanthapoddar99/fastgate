@@ -9,10 +9,11 @@ use crate::commands::{queue, run};
 use crate::frame::spec::{Ctx, Failure};
 use crate::runview::{self, Picked};
 use clap::ArgMatches;
+use fastgate_base::RunId;
 use fastgate_base::fs::flock::FileLock;
 use fastgate_diag::{Diagnostic, codes};
 use fastgate_queue::{
-    Cap, Class, Launch, Lease, Queue, RunId, Wait,
+    Cap, Class, Launch, Lease, Queue, Wait,
     launch::{Interrupt, StartWait},
 };
 use fastgate_store::{Home, ProjectId};

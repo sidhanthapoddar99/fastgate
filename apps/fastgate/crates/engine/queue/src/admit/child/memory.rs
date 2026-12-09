@@ -136,7 +136,7 @@ impl Store {
 
 pub(super) fn check_request(
     parent: &Registration,
-    run: &crate::RunId,
+    run: &fastgate_base::RunId,
     need: u64,
     room: u64,
 ) -> Result<()> {
@@ -382,12 +382,12 @@ mod tests {
     #[test]
     fn four_full_grant_requests_cannot_wait_for_memory_their_parent_holds() {
         let parent = Registration {
-            run: crate::RunId::new("parent").unwrap(),
+            run: fastgate_base::RunId::new("parent").unwrap(),
             seq: 1,
             ledger_root: None,
         };
         for n in 0..4 {
-            let run = crate::RunId::new(&format!("typecheck-{n}")).unwrap();
+            let run = fastgate_base::RunId::new(&format!("typecheck-{n}")).unwrap();
             let error = check_request(&parent, &run, 4 << 30, (4 << 30) - (315 << 20)).unwrap_err();
             assert_eq!(error.code.id, fastgate_diag::codes::queue::NEVER_FITS.id);
             assert!(

@@ -3,7 +3,8 @@
 
 use super::room::Room;
 use super::{Live, Reason, Verdict, Waiter};
-use crate::model::{LockMode, RunId, Ticket};
+use crate::model::{LockMode, Ticket};
+use fastgate_base::RunId;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 

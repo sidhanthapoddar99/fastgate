@@ -7,8 +7,8 @@ use super::{
     WorkPhase, WorkerPlan, capture_fault, code, fault, output_fault, reports,
 };
 use crate::frame::LogDirectory;
+use fastgate_base::RunId;
 use fastgate_diag::Diagnostic;
-use fastgate_queue::RunId;
 use fastgate_run::session::{
     StopReason,
     graph::{Completion, Graph, Observation, State},

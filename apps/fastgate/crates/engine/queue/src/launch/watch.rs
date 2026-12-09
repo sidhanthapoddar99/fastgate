@@ -31,7 +31,7 @@ pub(super) const OPENING_TIMEOUT: Duration = Duration::from_secs(20);
 
 fn opening_timeout() -> Duration {
     #[cfg(feature = "test-queue")]
-    if std::env::var_os("FASTGATE_PRIVATE_QUEUE").is_some_and(|value| value == "1")
+    if std::env::var_os(fastgate_base::env::PRIVATE_QUEUE_ENV).is_some_and(|value| value == "1")
         && std::env::var_os("FG_TEST_SHORT_OPENING").is_some_and(|value| value == "1")
     {
         return Duration::from_secs(3);

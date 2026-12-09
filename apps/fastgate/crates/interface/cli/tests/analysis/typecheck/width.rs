@@ -175,7 +175,7 @@ fn assert_four_nested_typechecks_overlap(source_files: usize) {
         assert!(overlap.contains(lease), "{child}");
         assert_tool_cpu_policy(&parent, lease, "preflight", 1, &mask);
         assert_tool_cpu_policy(&parent, lease, "compile", 1, &mask);
-        let run = fastgate_queue::RunId::new(lease).unwrap();
+        let run = fastgate_base::RunId::new(lease).unwrap();
         assert_eq!(
             store.tree(&run).expect("verifiable retirement"),
             fastgate_queue::TreeState::Exited,

@@ -20,7 +20,7 @@ struct Reason<'a> {
 }
 
 fn target_hash(target: &str) -> String {
-    crate::ordinary::hex(&Sha256::digest(target.as_bytes()))
+    fastgate_base::hex::encode(Sha256::digest(target.as_bytes()))
 }
 
 pub fn record_disable(path: &Path, name: Option<&str>, reason: &str) -> io::Result<()> {

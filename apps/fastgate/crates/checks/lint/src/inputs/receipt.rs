@@ -1,7 +1,7 @@
 //! Bind native inventory paths to the identity of the file and every link used to reach it.
 
 use super::recent::{Ancestors, Roots, Window};
-use fastgate_diag::{file, findings::input};
+use fastgate_base::fs::{file, inspect};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
@@ -189,7 +189,7 @@ fn identify(name: &Path, kind: Kind) -> io::Result<[u8; 32]> {
     {
         return Err(invalid("an invalid native input path"));
     }
-    let mut at = input::split_absolute(name)?.0.to_path_buf();
+    let mut at = inspect::split_absolute(name)?.0.to_path_buf();
     let mut remaining: VecDeque<_> = parts(name).collect();
     let mut digest = Sha256::new();
     let mut links = 0;
@@ -229,7 +229,7 @@ fn identify(name: &Path, kind: Kind) -> io::Result<[u8; 32]> {
             digest.update(bytes);
             at.pop();
             if target.is_absolute() {
-                at = input::split_absolute(&target)?.0.to_path_buf();
+                at = inspect::split_absolute(&target)?.0.to_path_buf();
             }
             for part in parts(&target).rev() {
                 remaining.push_front(part);

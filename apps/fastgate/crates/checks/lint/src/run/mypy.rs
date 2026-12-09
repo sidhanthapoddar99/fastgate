@@ -9,8 +9,8 @@ use crate::inputs::{self, Paths};
 use crate::result::{Evidence, UnitResult};
 use crate::tool::Argv;
 use crate::unit::Unit;
+use fastgate_base::fs::inspect::{self, Identity};
 use fastgate_diag::codes::lint as code;
-use fastgate_diag::findings::input::{self, Identity};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::Metadata;
 use std::io;
@@ -137,5 +137,5 @@ fn local_metadata(root: &Path, path: &Path) -> io::Result<Option<Metadata>> {
     if path.as_os_str().is_empty() {
         return root.symlink_metadata().map(Some);
     }
-    input::metadata(root, path)
+    inspect::metadata(root, path)
 }

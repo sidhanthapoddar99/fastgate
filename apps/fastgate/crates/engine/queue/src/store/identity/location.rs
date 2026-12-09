@@ -5,9 +5,6 @@ use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
-/// Isolate a test queue beneath its supplied runtime folder.
-pub const PRIVATE_QUEUE_ENV: &str = "FASTGATE_PRIVATE_QUEUE";
-
 pub(in crate::store) fn queue_path() -> Result<PathBuf> {
     choose_path(private_runtime(), account_home)
 }
@@ -23,7 +20,7 @@ fn fixture_runtime(
     if !enabled {
         return None;
     }
-    let selected = env(PRIVATE_QUEUE_ENV)?;
+    let selected = env(fastgate_base::env::PRIVATE_QUEUE_ENV)?;
     if selected == "1" {
         Some(env("XDG_RUNTIME_DIR").unwrap_or_default())
     } else {
@@ -87,9 +84,8 @@ fn unavailable(cause: &str) -> Box<Diagnostic> {
 
 /// The kernel boot ID is constant for the process lifetime.
 pub fn boot_id() -> Result<&'static str> {
-    const FILE: &str = "/proc/sys/kernel/random/boot_id";
     static ID: OnceLock<String> = OnceLock::new();
-    let path = Path::new(FILE);
+    let path = Path::new(fastgate_base::proc::BOOT_ID);
     cached_boot_id(&ID, || {
         let id = crate::bounded_io::text(path)?.trim().to_owned();
         if id.len() == 36 && id.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-') {
@@ -138,7 +134,10 @@ mod tests {
         let runtime = fixture_runtime(true, |_| None);
         let error = choose_path(runtime, account_home).expect_err("the account home is fenced");
         assert_eq!(error.code.id, code::QUEUE_LOCATION.id);
-        assert!(error.cause.contains(PRIVATE_QUEUE_ENV), "{error:?}");
+        assert!(
+            error.cause.contains(fastgate_base::env::PRIVATE_QUEUE_ENV),
+            "{error:?}"
+        );
     }
 
     #[test]
@@ -149,8 +148,8 @@ mod tests {
         let expected = account.path().join(".fastgate-queue");
         for switch in ["1".into(), runtime.path().as_os_str().to_owned()] {
             let variables = |name: &str| match name {
-                PRIVATE_QUEUE_ENV => Some(switch.clone()),
-                "HOME" | "FASTGATE_HOME" => Some(home.path().as_os_str().to_owned()),
+                fastgate_base::env::PRIVATE_QUEUE_ENV => Some(switch.clone()),
+                "HOME" | fastgate_base::env::HOME_ENV => Some(home.path().as_os_str().to_owned()),
                 "XDG_RUNTIME_DIR" => Some(runtime.path().as_os_str().to_owned()),
                 _ => None,
             };

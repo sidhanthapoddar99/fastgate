@@ -18,6 +18,24 @@ pub struct Limits {
 }
 
 impl Limits {
+    /// The limits the global config's `[reserve]` sets, in its parsed form. The caller parses it,
+    /// so the queue never reads config.
+    pub fn new(
+        reserve_cpu: Amount,
+        reserve_memory: Option<Amount>,
+        memory_floor: Amount,
+        disk_floor: Amount,
+        starve_after: Duration,
+    ) -> Self {
+        Self {
+            reserve_cpu,
+            reserve_memory,
+            memory_floor,
+            disk_floor,
+            starve_after,
+        }
+    }
+
     /// The limits an empty `[reserve]` gives, for tests that need no config.
     #[cfg(any(test, feature = "test-queue"))]
     pub fn test_defaults() -> Self {

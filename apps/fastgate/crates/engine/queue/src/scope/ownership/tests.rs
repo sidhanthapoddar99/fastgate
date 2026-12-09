@@ -18,7 +18,7 @@ fn a_legacy_claim_without_the_submission_boundary_remains_uncertain() {
 
 #[test]
 fn an_absent_unit_cannot_settle_an_unproved_submission() {
-    let id = crate::model::RunId::new("unproved-create").expect("run ID");
+    let id = fastgate_base::RunId::new("unproved-create").expect("run ID");
     let slice = Slice::for_run(&id);
     let mut record = crate::store::LaunchRecord::admitted();
     record.slice_dir = Some(slice.dir());
@@ -39,7 +39,7 @@ fn an_absent_unit_cannot_settle_an_unproved_submission() {
 #[test]
 fn stale_slice_metadata_does_not_keep_an_unlinked_owned_cgroup() {
     let root = tempfile::tempdir().expect("fixture");
-    let mut slice = Slice::for_run(&crate::model::RunId::new("stale-slice").expect("run ID"));
+    let mut slice = Slice::for_run(&fastgate_base::RunId::new("stale-slice").expect("run ID"));
     slice.dir = root.path().join("owned.slice");
     std::fs::create_dir(&slice.dir).expect("owned cgroup");
     let stat = rustix::fs::stat(&slice.dir).expect("cgroup identity");
@@ -69,7 +69,7 @@ fn stale_slice_metadata_does_not_keep_a_confirmed_create_charged() {
     let runtime = std::env::var_os("FG_TEST_RUNTIME").expect("fixture runtime");
     std::fs::create_dir_all(&runtime).unwrap();
     let root = tempfile::tempdir_in(runtime).expect("fixture");
-    let id = crate::model::RunId::new("stale-create").expect("run ID");
+    let id = fastgate_base::RunId::new("stale-create").expect("run ID");
     let mut slice = Slice::for_run(&id);
     slice.dir = root.path().join("absent.slice");
     let ack = "stale-create+1.ack";
@@ -122,7 +122,7 @@ fn first_bind_refuses_a_replacement_after_reading_manager_properties() {
     if !super::super::available() {
         return;
     }
-    let slice = Slice::for_run(&crate::model::RunId::new("monitor-replaced").expect("run ID"));
+    let slice = Slice::for_run(&fastgate_base::RunId::new("monitor-replaced").expect("run ID"));
     let first = slice.create("first", 256 << 20, 100).expect("first unit");
     let first_bound = bind_live(&slice, &first);
     let _old = first_bound.pin(&slice.dir).expect("hold the first inode");
@@ -171,7 +171,8 @@ fn a_replacement_after_the_stop_pin_keeps_its_payload() {
     if !super::super::available() {
         return;
     }
-    let slice = Slice::for_run(&crate::model::RunId::new("monitor-stop-replaced").expect("run ID"));
+    let slice =
+        Slice::for_run(&fastgate_base::RunId::new("monitor-stop-replaced").expect("run ID"));
     let old = slice
         .create("before-stop", 256 << 20, 100)
         .expect("first unit");
@@ -202,7 +203,7 @@ fn a_replacement_after_the_stop_pin_keeps_its_payload() {
 
 #[test]
 fn a_restart_on_the_same_inode_refuses_stale_stop_and_memory_orphan_recovery() {
-    let slice = Slice::for_run(&crate::model::RunId::new("monitor-live-restart").expect("run ID"));
+    let slice = Slice::for_run(&fastgate_base::RunId::new("monitor-live-restart").expect("run ID"));
     let created = slice
         .create("keep-inode", 256 << 20, 100)
         .expect("start original");
@@ -210,7 +211,7 @@ fn a_restart_on_the_same_inode_refuses_stale_stop_and_memory_orphan_recovery() {
     let dir = tempfile::tempdir().expect("orphan store");
     let store = crate::store::Store::at(dir.path()).expect("orphan store");
     let victim = crate::model::Registration {
-        run: crate::model::RunId::new("monitor-live-restart").expect("run ID"),
+        run: fastgate_base::RunId::new("monitor-live-restart").expect("run ID"),
         seq: 1,
         ledger_root: None,
     };
@@ -340,7 +341,7 @@ fn a_collision_leaves_the_preexisting_slice_policy_and_identity_intact() {
     if !super::super::available() {
         return;
     }
-    let slice = Slice::for_run(&crate::model::RunId::new("monitor-collision").expect("run ID"));
+    let slice = Slice::for_run(&fastgate_base::RunId::new("monitor-collision").expect("run ID"));
     let first = slice
         .create("first-creation", 256 << 20, 100)
         .expect("first unit");

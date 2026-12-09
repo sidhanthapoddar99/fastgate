@@ -14,11 +14,10 @@ use crate::contract::{
 use crate::folder::Producer;
 use crate::junit;
 use crate::process::{Ended, Launcher};
+use fastgate_base::env::JUNIT_ENV;
 use fastgate_diag::{Diagnostic, codes::run as code};
 use fastgate_workspace::config::RunKind;
 
-/// The variable that tells a command where to write its JUnit report.
-pub const JUNIT_ENV: &str = "FASTGATE_JUNIT";
 /// The argument text a command's report path replaces.
 pub const JUNIT_PLACEHOLDER: &str = "{junit}";
 /// The report's name in the target's folder.

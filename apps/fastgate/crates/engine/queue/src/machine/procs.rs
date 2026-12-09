@@ -1,28 +1,21 @@
 //! Processes: a process's start time, whether it holds a file open, and ending a process group
 //! without systemd.
 
-use super::parse;
-use std::path::Path;
+use fastgate_base::proc;
 
 /// This process's ID and start time, as a record names its holder. A start time that cannot be
 /// read is an error, because without it the record could name a later process with its ID.
 pub fn this_process() -> fastgate_diag::Result<(u32, u64)> {
     let pid = std::process::id();
     let start = start_of(pid)
-        .ok_or_else(|| super::unreadable(Path::new("/proc/self/stat"), "no start time"))?;
+        .ok_or_else(|| super::unreadable(&proc::stat_path("self"), "no start time"))?;
     Ok((pid, start))
-}
-
-/// Procfs can report ENOENT before opening or ESRCH when a process vanishes during read.
-pub(crate) fn vanished(e: &std::io::Error) -> bool {
-    e.kind() == std::io::ErrorKind::NotFound
-        || e.raw_os_error() == Some(rustix::io::Errno::SRCH.raw_os_error())
 }
 
 /// A process's start time in clock ticks since boot, or `None` when it is gone.
 pub fn start_of(pid: u32) -> Option<u64> {
-    let stat = crate::bounded_io::text(Path::new(&format!("/proc/{pid}/stat"))).ok()?;
-    parse::start_time(&stat)
+    let stat = crate::bounded_io::text(&proc::stat_path(pid)).ok()?;
+    proc::Stat::parse(&stat)?.start_time()
 }
 
 /// Whether process `pid` is alive and is the one that started at `start`.

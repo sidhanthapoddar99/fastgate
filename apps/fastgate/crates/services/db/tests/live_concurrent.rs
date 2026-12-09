@@ -677,7 +677,7 @@ fn sized_runs_reserve_capacity_until_cleanup(root: &Path) {
     );
     let queue = common::queue_store(&db_dir);
     let slot = fastgate_queue::connection_pool(&a.opened.identity);
-    let granted = |run: &fastgate_queue::RunId| {
+    let granted = |run: &fastgate_base::RunId| {
         queue
             .scan()
             .expect("queue")

@@ -1,12 +1,13 @@
 //! Remove inherited session state before either the coordinator or a child can observe it.
 
 use crate::frame::spec::Failure;
+use fastgate_base::env::RETIRED_SEED_ENV;
 #[cfg(target_os = "linux")]
 use fastgate_diag::codes::run::CANNOT_START;
 use fastgate_diag::{Diagnostic, codes::config::BAD_VALUE};
+use fastgate_workspace::config::Loaded;
 #[cfg(target_os = "linux")]
 use fastgate_workspace::config::{Config, session_environment};
-use fastgate_workspace::config::{Loaded, RETIRED_SEED_ENV};
 
 pub(crate) fn load(args: &clap::ArgMatches) -> Result<Loaded, Failure> {
     let loaded = crate::selection::load(args)?;

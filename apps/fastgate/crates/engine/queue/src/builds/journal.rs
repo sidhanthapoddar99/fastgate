@@ -52,7 +52,7 @@ pub(super) fn retirement_name(bucket: &Path) -> io::Result<String> {
         ".retiring.{}.{}-{}",
         key(bucket)?,
         std::process::id(),
-        crate::model::now_ms()
+        fastgate_base::time::now_ms()
     ))
 }
 

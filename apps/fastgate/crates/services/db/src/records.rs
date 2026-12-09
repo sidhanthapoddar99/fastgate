@@ -30,7 +30,7 @@ pub struct RunRow {
     pub run: String,
     pub database: String,
     pub project_root: String,
-    pub queue_run: fastgate_queue::RunId,
+    pub queue_run: fastgate_base::RunId,
     pub pid: u32,
     pub started_at: String,
 }
@@ -85,7 +85,7 @@ pub fn forget_run(conn: &mut Conn, run: &str) -> Result<(), PgError> {
 pub(crate) fn has_registration(
     conn: &mut Conn,
     run: &str,
-    queue_run: &fastgate_queue::RunId,
+    queue_run: &fastgate_base::RunId,
 ) -> Result<bool, PgError> {
     conn.query(&format!(
         "SELECT 1 FROM fastgate_runs WHERE run = {} AND queue_run = {}",
@@ -116,7 +116,7 @@ fn run_row(r: &[Option<String>]) -> Result<RunRow, PgError> {
         run: text(0)?,
         database: text(1)?,
         project_root: text(2)?,
-        queue_run: fastgate_queue::RunId::new(&text(3)?).map_err(|d| PgError::Protocol(d.cause))?,
+        queue_run: fastgate_base::RunId::new(&text(3)?).map_err(|d| PgError::Protocol(d.cause))?,
         pid: text(4)?
             .parse()
             .map_err(|_| PgError::Protocol("a run's pid is not a number".into()))?,

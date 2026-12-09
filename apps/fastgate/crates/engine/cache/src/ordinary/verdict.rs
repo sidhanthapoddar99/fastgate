@@ -2,11 +2,12 @@
 
 use super::{
     Attempt, BoundLookup, Lookup, PassCounts, PassEvidence, Receipt, Results, SampleRate,
-    VerdictEvidence, feed, hex, lookup, recipe,
+    VerdictEvidence, feed, lookup, recipe,
 };
 use crate::Unkeyable;
 use crate::input::{InputKind, InputStamp};
 use crate::maintenance::{LockMode, record_disable_locked, reset_generation, with_ordinary};
+use fastgate_base::hex;
 use fastgate_store::{Home, ProjectId};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -101,7 +102,7 @@ impl Results {
         for case in cases {
             feed(&mut hash, b"case", case.as_bytes());
         }
-        hex(&self.keys.for_result(&hash.finalize().into()))
+        hex::encode(self.keys.for_result(&hash.finalize().into()))
     }
 
     pub fn disable_verdict(&self, attempt: &Attempt, reason: &str) -> Result<bool, Unkeyable> {
@@ -152,7 +153,7 @@ impl Results {
         feed(&mut hash, b"format", FORMAT.as_bytes());
         feed(&mut hash, b"target", target.as_bytes());
         feed(&mut hash, b"Git tree", tree.as_bytes());
-        hex(&self.keys.for_result(&hash.finalize().into()))
+        hex::encode(self.keys.for_result(&hash.finalize().into()))
     }
 
     pub fn verdict_key(
@@ -165,7 +166,7 @@ impl Results {
         inputs: &[InputStamp],
     ) -> VerdictKey {
         let root = scope.root;
-        let hash = |h: Sha256| hex(&self.keys.for_result(&h.finalize().into()));
+        let hash = |h: Sha256| hex::encode(self.keys.for_result(&h.finalize().into()));
         let mut parts: BTreeMap<String, String> = BTreeMap::new();
         let mut repository = Sha256::new();
         feed(

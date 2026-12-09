@@ -39,7 +39,7 @@ pub(crate) fn engine_memory() -> fastgate_diag::Result<(String, u64)> {
     if id.is_empty() {
         return Err(state("the Docker engine's identity is unknown"));
     }
-    Ok((crate::ident::hex(&Sha256::digest(id)), total))
+    Ok((fastgate_base::hex::encode(Sha256::digest(id)), total))
 }
 
 fn charged_memory() -> fastgate_diag::Result<u64> {

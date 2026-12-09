@@ -10,7 +10,8 @@ use std::time::Duration;
 /// It exits 0 when it acquires them, 3 when it would wait, or holds until cancelled in stay mode.
 #[test]
 fn claim_helper() {
-    use fastgate_queue::{Ask, Cap, Class, Priority, Request, RunId, Wait};
+    use fastgate_base::RunId;
+    use fastgate_queue::{Ask, Cap, Class, Priority, Request, Wait};
     let Some(mode) = std::env::var_os("FGQ_CLAIM") else {
         return;
     };

@@ -113,7 +113,7 @@ pub(super) fn launch(
         Cap::default(),
         &mut warnings,
     )?;
-    request.run = fastgate_queue::RunId::new(run_id)?;
+    request.run = fastgate_base::RunId::new(run_id)?;
     let _checkout = crate::commands::run::ordinary_cache::hold(&loaded.root)?;
     let plan = WorkerPlan::Run {
         targets: picked.targets.clone(),
@@ -169,7 +169,7 @@ pub(in crate::commands) fn gate_tests(
     project: &ProjectId,
     lease: &Lease,
 ) -> Result<(Outcome, Option<record::Pending>), Failure> {
-    let id = fastgate_queue::RunId::generate();
+    let id = fastgate_base::RunId::generate();
     let run_id = id.as_str();
     let folder = run_dir(home, project, run_id)?;
     let mut diagnostics = Vec::new();

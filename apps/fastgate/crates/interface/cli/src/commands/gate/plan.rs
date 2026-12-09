@@ -244,10 +244,7 @@ impl Inputs {
             tests.map(|picked| (&picked.targets, &picked.rust_scopes)),
         ))
         .map_err(|error| super::supervisor::fault(error.to_string()))?;
-        Ok(Sha256::digest(bytes)
-            .iter()
-            .map(|byte| format!("{byte:02x}"))
-            .collect())
+        Ok(fastgate_base::hex::encode(Sha256::digest(bytes)))
     }
 
     fn snapshot(&self, changed: Option<&Changed>) -> Result<Snapshot, Failure> {

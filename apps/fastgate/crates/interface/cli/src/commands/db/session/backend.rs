@@ -4,16 +4,16 @@ use super::super::resolve;
 use crate::commands::load_args::load_options;
 use crate::frame::spec::{Ctx, Failure, Outcome};
 use clap::ArgMatches;
-use fastgate_db::control::{Control, SOCKET_ENV};
+use fastgate_base::RunId;
+use fastgate_base::env::{DB_CONTROL_SOCKET_ENV, DB_SETUP_FILE_ENV, DB_WORKER_URLS_ENV};
+use fastgate_db::control::Control;
 use fastgate_db::{Capacity, Database, RunFile, Session, SessionOptions};
 use fastgate_diag::{Diagnostic, codes::db as code};
-use fastgate_queue::{Ask, Class, Ended, Launch, Priority, Queue, Request, RunId};
+use fastgate_queue::{Ask, Class, Ended, Launch, Priority, Queue, Request};
 use fastgate_store::{Area, Home};
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
-const WORKER_URLS: &str = "FASTGATE_DB_WORKER_URLS";
-const SETUP_FILE: &str = "FASTGATE_DB_SETUP_FILE";
 const BUILD_TIMINGS: &str = "template-build.receipt";
 
 pub fn run(_ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
@@ -31,7 +31,7 @@ pub fn run(_ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
     let home = Home::open(&fastgate_store::locate()?)?;
     let (queue, warnings) = crate::commands::queue::open_for(&home)?;
     diagnostics.extend(warnings);
-    if let Some(file) = std::env::var_os(SETUP_FILE) {
+    if let Some(file) = std::env::var_os(DB_SETUP_FILE_ENV) {
         return scoped_command(Path::new(&file), &db, &queue, &argv, m);
     }
     let options = session_options(m);
@@ -203,18 +203,18 @@ fn child(
     let mut cmd = std::process::Command::new(program);
     cmd.args(args);
     fastgate_db::bind::clear_inherited(&mut cmd);
-    cmd.env_remove(SETUP_FILE);
+    cmd.env_remove(DB_SETUP_FILE_ENV);
     cmd.env(fastgate_db::procs::RUN_MARKER, &run.run);
-    cmd.env(fastgate_queue::LEASE_ENV, run.queue_run.as_str());
-    cmd.env_remove(SOCKET_ENV);
-    cmd.env_remove(WORKER_URLS);
+    cmd.env(fastgate_base::env::LEASE_ENV, run.queue_run.as_str());
+    cmd.env_remove(DB_CONTROL_SOCKET_ENV);
+    cmd.env_remove(DB_WORKER_URLS_ENV);
     if let Some(socket) = socket {
-        cmd.env(SOCKET_ENV, socket);
+        cmd.env(DB_CONTROL_SOCKET_ENV, socket);
     } else {
-        cmd.env(fastgate_db::RUN_FILE_ENV, path);
+        cmd.env(fastgate_base::env::DB_RUN_FILE_ENV, path);
     }
     if let Some(urls) = worker_urls {
-        cmd.env(WORKER_URLS, urls);
+        cmd.env(DB_WORKER_URLS_ENV, urls);
     }
     fastgate_base::launch::status(&mut cmd)
         .map_err(|e| launch_failed(format!("could not run the database command: {e}")))
@@ -232,7 +232,7 @@ fn supervised_child(session: &mut Session) -> Result<std::process::ExitStatus, F
         fastgate_queue::launch::StartWait::No,
         &interrupt,
         |cmd| {
-            cmd.env(SETUP_FILE, run_file);
+            cmd.env(DB_SETUP_FILE_ENV, run_file);
         },
     )?;
     let Launch::Started(started) = launch else {

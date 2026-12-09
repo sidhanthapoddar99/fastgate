@@ -5,15 +5,14 @@
 
 #![allow(dead_code)]
 
+use fastgate_base::RunId;
 use fastgate_base::amount::Amount;
 use fastgate_db::gc::{self, Stop};
 use fastgate_db::test_fixture::wait_until;
 use fastgate_db::wire::{Conn, Endpoint, Target};
 use fastgate_db::{BorrowerAction, Borrowers, Database, Session, SessionOptions};
 use fastgate_queue::machine::Machine;
-use fastgate_queue::{
-    Ask, Cap, Class, Lease, Limits, Priority, Queue, Request, RunId, Store, Wait,
-};
+use fastgate_queue::{Ask, Cap, Class, Lease, Limits, Priority, Queue, Request, Store, Wait};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -33,7 +32,7 @@ pub fn in_fixture_queue(case: &str) -> bool {
         .env(CHILD, case)
         .env(TEST_HOME, fixture.path())
         .env(TEST_LABEL, fixture.label())
-        .env(fastgate_queue::store::PRIVATE_QUEUE_ENV, runtime)
+        .env(fastgate_base::env::PRIVATE_QUEUE_ENV, runtime)
         .status()
         .expect("private fixture process");
     drop(fixture);

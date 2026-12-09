@@ -6,7 +6,8 @@
 //! process ID and a random part, so readers skip it and a later prune can tell whether its owner
 //! still runs.
 
-use fastgate_diag::{Diagnostic, Location, codes::home as code, file};
+use super::{file, io_fault};
+use fastgate_diag::Diagnostic;
 use std::fs::File;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
@@ -20,7 +21,7 @@ pub use fenced::write_before;
 pub const TEMP_PREFIX: &str = ".fg-tmp-";
 
 /// The start of a temporary name this process writes: [`TEMP_PREFIX`] and the process ID, so a
-/// later prune can tell whether the writer still runs. Every writer in the home uses it.
+/// later prune can tell whether the writer still runs. Every atomic writer uses it.
 pub fn temp_prefix() -> String {
     format!("{TEMP_PREFIX}{}-", std::process::id())
 }
@@ -56,7 +57,7 @@ pub fn write(path: &Path, bytes: &[u8]) -> fastgate_diag::Result<Written> {
 
 /// Replaces `path` with what `fill` writes. The new file keeps the old one's permissions, or is
 /// private to its owner when new. A link at `path` is refused, never replaced, because replacing
-/// it would move the entry out of the home's control.
+/// it would move the entry out of its folder's control.
 pub fn write_with(
     path: &Path,
     fill: impl FnOnce(&mut File) -> io::Result<()>,
@@ -146,9 +147,7 @@ fn flushed(dir: &Path, sync: Sync) -> Written {
 
 /// `FG5005`: `path` could not be `what`, with the system's reason.
 fn fail(path: &Path, what: &str, e: io::Error) -> Box<Diagnostic> {
-    Diagnostic::io(&code::HOME_IO, path, what, &e)
-        .at(Location::file(path))
-        .boxed()
+    io_fault(path, what, &e)
 }
 
 #[cfg(unix)]
@@ -211,6 +210,7 @@ fn private_dir_builder() -> std::fs::DirBuilder {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use fastgate_diag::codes::home as code;
 
     fn landed(w: fastgate_diag::Result<Written>) {
         assert!(matches!(w.expect("write"), Written::Durable));

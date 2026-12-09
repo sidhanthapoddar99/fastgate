@@ -35,7 +35,7 @@ pub struct TargetJob {
     pub part: Option<String>,
     pub registration: Registration,
     pub coordinator: Coordinator,
-    pub run: fastgate_queue::RunId,
+    pub run: fastgate_base::RunId,
     pub threads: u32,
     pub logs: LogDirectory,
 }
@@ -43,13 +43,13 @@ pub struct TargetJob {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Coordinator {
-    pub run: fastgate_queue::RunId,
+    pub run: fastgate_base::RunId,
     pub supervisor: (u32, u64),
 }
 
 #[cfg(target_os = "linux")]
 impl Coordinator {
-    pub fn current(run: fastgate_queue::RunId) -> fastgate_diag::Result<Self> {
+    pub fn current(run: fastgate_base::RunId) -> fastgate_diag::Result<Self> {
         Ok(Self {
             run,
             supervisor: fastgate_queue::machine::procs::this_process()?,
@@ -202,15 +202,15 @@ mod tests {
             target: "second".into(),
             part: None,
             registration: Registration {
-                run: fastgate_queue::RunId::new("test").unwrap(),
+                run: fastgate_base::RunId::new("test").unwrap(),
                 seq: 1,
                 ledger_root: None,
             },
             coordinator: Coordinator {
-                run: fastgate_queue::RunId::new("coordinator").unwrap(),
+                run: fastgate_base::RunId::new("coordinator").unwrap(),
                 supervisor: (1, 2),
             },
-            run: fastgate_queue::RunId::new("leaf").unwrap(),
+            run: fastgate_base::RunId::new("leaf").unwrap(),
             threads: 1,
             logs: LogDirectory::Invocation((5, 8)),
         };

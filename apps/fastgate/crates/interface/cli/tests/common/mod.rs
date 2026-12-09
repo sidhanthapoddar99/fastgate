@@ -437,11 +437,9 @@ impl Sample {
 }
 
 pub fn alive(pid: i32) -> bool {
-    std::fs::read_to_string(format!("/proc/{pid}/stat")).is_ok_and(|s| {
-        s.rsplit(')')
-            .next()
-            .is_some_and(|r| !r.trim_start().starts_with('Z'))
-    })
+    use fastgate_base::proc::{Stat, stat_path};
+    std::fs::read_to_string(stat_path(pid))
+        .is_ok_and(|s| Stat::parse(&s).is_none_or(|stat| stat.state() != Some("Z")))
 }
 
 /// Kills a process the test started, whatever the run did with it.
@@ -453,8 +451,5 @@ pub fn tidy(pid: i32) {
 
 pub(crate) fn digest(bytes: &[u8]) -> String {
     use sha2::{Digest, Sha256};
-    Sha256::digest(bytes)
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect()
+    fastgate_base::hex::encode(Sha256::digest(bytes))
 }

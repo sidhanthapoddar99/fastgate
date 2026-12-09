@@ -17,7 +17,7 @@ pub(crate) struct Ownership {
 
 pub(crate) fn marker(copy: &Copy) -> String {
     let digest = crate::wire::scram::hmac(copy.password.as_bytes(), b"fast-gate copy ownership v1");
-    format!("fast-gate copy {}", crate::ident::hex(&digest))
+    format!("fast-gate copy {}", fastgate_base::hex::encode(digest))
 }
 
 pub(crate) fn create_role(conn: &mut Conn, copy: &Copy) -> Result<(), PgError> {

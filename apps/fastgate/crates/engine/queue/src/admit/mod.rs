@@ -20,9 +20,11 @@ use crate::lease::{self, Lease};
 use crate::machine::{self, Machine};
 #[cfg(test)]
 use crate::model::Ask;
-use crate::model::{self, Limits, RunId, Ticket, now_ms};
+use crate::model::{self, Limits, Ticket};
 use crate::schedule::{Bound, Plan, Verdict, Waiter};
 use crate::store::{Admission, Scan, Store};
+use fastgate_base::RunId;
+use fastgate_base::time::now_ms;
 use fastgate_diag::{Diagnostic, codes::queue as code};
 use std::path::PathBuf;
 use std::time::Instant;
@@ -49,7 +51,7 @@ fn cache_shortfall(verdict: &Verdict) -> u64 {
 impl Probe {
     pub(crate) fn configured() -> Self {
         #[cfg(feature = "test-machine")]
-        if std::env::var_os(crate::store::PRIVATE_QUEUE_ENV)
+        if std::env::var_os(fastgate_base::env::PRIVATE_QUEUE_ENV)
             .is_some_and(|value| value == "1" || std::path::Path::new(&value).is_absolute())
             && std::env::var_os("FG_TEST_LIVE_MACHINE").is_none()
         {
@@ -303,7 +305,7 @@ impl Queue {
             std::env::temp_dir(),
         ]
         .into_iter()
-        .chain(std::env::var_os(crate::launch::TMPFS_DIR_ENV).map(PathBuf::from))
+        .chain(std::env::var_os(fastgate_base::env::TMPFS_DIR_ENV).map(PathBuf::from))
         .chain(self.disk_paths.iter().cloned());
         crate::disk::Policy::new(self.limits.disk_floor, paths)
             .map_err(|error| Diagnostic::error(&code::MACHINE_UNREADABLE, error.to_string()).into())

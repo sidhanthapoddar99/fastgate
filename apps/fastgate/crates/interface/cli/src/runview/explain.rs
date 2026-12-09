@@ -197,7 +197,7 @@ pub fn recorded(root: &Path, project: &ProjectId, run: &str, target: &str) -> Op
 }
 
 fn directory(project: &ProjectId, run: &str, area: Area) -> Option<PathBuf> {
-    let run = fastgate_queue::RunId::new(run).ok()?;
+    let run = fastgate_base::RunId::new(run).ok()?;
     let home = fastgate_store::locate().ok()?;
     Some(
         area.path(&home.path)

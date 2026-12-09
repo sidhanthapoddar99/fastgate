@@ -3,7 +3,7 @@
 use crate::frame::spec::{Doc, EnvVar, Example};
 
 const HOME: EnvVar = EnvVar {
-    name: fastgate_store::HOME_ENV,
+    name: fastgate_base::env::HOME_ENV,
     meaning: "the home folder, which holds the global fastgate.toml and the peaks and output runs leave",
     default: Some(fastgate_store::DEFAULT_TEXT),
 };
@@ -15,13 +15,13 @@ const RUNTIME: EnvVar = EnvVar {
 };
 
 const PRIVATE: EnvVar = EnvVar {
-    name: fastgate_queue::PRIVATE_QUEUE_ENV,
+    name: fastgate_base::env::PRIVATE_QUEUE_ENV,
     meaning: "in test builds, 1 puts an isolated queue under XDG_RUNTIME_DIR. An absolute path selects a test runtime directly. Release builds use the account home from the password database",
     default: None,
 };
 
 const LEASE: EnvVar = EnvVar {
-    name: fastgate_queue::LEASE_ENV,
+    name: fastgate_base::env::LEASE_ENV,
     meaning: "set by fastgate in every process of a run: the run's ID, so a fastgate started inside the run takes no second share",
     default: None,
 };
@@ -36,17 +36,17 @@ pub const ENV: &[EnvVar] = &[
     PRIVATE,
     LEASE,
     EnvVar {
-        name: fastgate_queue::THREADS_ENV,
+        name: fastgate_base::env::THREADS_ENV,
         meaning: "set by fastgate in a run: the threads its lease grants",
         default: None,
     },
     EnvVar {
-        name: fastgate_queue::MEMORY_ENV,
+        name: fastgate_base::env::MEMORY_ENV,
         meaning: "set by fastgate in a run: the memory its lease grants, in bytes",
         default: None,
     },
     EnvVar {
-        name: fastgate_queue::SLOTS_ENV,
+        name: fastgate_base::env::SLOTS_ENV,
         meaning: "set by fastgate in a run: the slots its lease holds, as name=count joined by commas",
         default: None,
     },

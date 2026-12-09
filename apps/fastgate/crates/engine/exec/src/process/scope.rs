@@ -16,10 +16,6 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
-/// The variable that names the target's slice to every child, so a wrapper can put its own scope
-/// in it.
-pub const SLICE_ENV: &str = "FASTGATE_SLICE";
-
 mod claim;
 pub(crate) mod fault;
 mod invocation_path;

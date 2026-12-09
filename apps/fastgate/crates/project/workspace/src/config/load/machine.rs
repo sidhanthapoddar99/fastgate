@@ -84,9 +84,9 @@ fn verify_choice(mut choice: MachineFolder, found: &mut Found) -> Option<Machine
             return None;
         }
         Err(error) => {
-            found.faults.push(problem(
-                &choice.source,
-                format!("{} could not be read: {error}", file.display()),
+            found.faults.push(choice.source.place(
+                Diagnostic::io(&codes::config::BAD_CONFIG_DIR, &file, "read", &error),
+                CONFIG_DIR.key,
             ));
             return None;
         }

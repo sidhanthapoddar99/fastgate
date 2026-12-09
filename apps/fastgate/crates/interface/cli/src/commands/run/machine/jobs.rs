@@ -6,12 +6,12 @@ mod reports;
 use super::{Ctx, Failure, Home, Lease, Outcome, Work, fault, output_fault};
 use crate::frame::events::worker::{Channel, Client};
 use crate::frame::{TargetJob, WorkerPlan, worker::Recipe};
+use fastgate_base::RunId;
 use fastgate_diag::{Diagnostic, codes::queue as code};
 use fastgate_exec::process::{
     capture::{Failed, ObservedExit, Session},
     owned::WorkPhase,
 };
-use fastgate_queue::RunId;
 use fastgate_queue::launch::Interrupt;
 use fastgate_run::session::graph::Graph;
 use fastgate_workspace::config::{JobId, RunKind};

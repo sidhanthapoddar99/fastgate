@@ -191,16 +191,13 @@ fn a_previous_boot_record_cannot_signal_an_identical_live_process_identity() {
         .spawn()
         .expect("live group");
     let pid = child.id();
-    let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).expect("stat");
-    let started = stat
-        .rsplit_once(')')
+    let stat = std::fs::read_to_string(fastgate_base::proc::stat_path(pid)).expect("stat");
+    let started = fastgate_base::proc::Stat::parse(&stat)
         .expect("name")
-        .1
-        .split_whitespace()
-        .nth(19)
+        .field(22)
         .expect("start");
-    let this_boot = std::fs::read_to_string("/proc/sys/kernel/random/boot_id").expect("boot ID");
-    let prior_boot = if this_boot.trim().starts_with('1') {
+    let this_boot = fastgate_base::proc::boot_id().expect("boot ID");
+    let prior_boot = if this_boot.starts_with('1') {
         "22222222-2222-2222-2222-222222222222"
     } else {
         "11111111-1111-1111-1111-111111111111"
@@ -260,11 +257,10 @@ fn orphan(root: &Path, name: &str) -> PathBuf {
 fn an_unretirable_scope_record_warns_and_both_guard_modes_start() {
     let sample = Sample::new();
     let path = orphan(&scratch_root(&sample), "unretirable-scope");
-    let boot = std::fs::read_to_string("/proc/sys/kernel/random/boot_id").expect("boot ID");
+    let boot = fastgate_base::proc::boot_id().expect("boot ID");
     let scope = path.join("scope");
     // A record that cannot identify its unit must fail retirement, even on a working manager.
-    std::fs::write(&scope, format!("boot {}\nwrong-unit.slice", boot.trim()))
-        .expect("write scope record");
+    std::fs::write(&scope, format!("boot {boot}\nwrong-unit.slice")).expect("write scope record");
     let guards = if common::guard_off() {
         &["off"][..]
     } else {

@@ -1,8 +1,9 @@
 //! Durable retirement witnesses for resource owners whose cleanup can outlast the queue archive.
 
 use super::{Liveness, Store, check_dir, io, make_dir, unknown};
+use crate::TreeState;
 use crate::model::Registration;
-use crate::{RunId, TreeState};
+use fastgate_base::RunId;
 use fastgate_base::fs::atomic::{self, Written};
 use fastgate_diag::Result;
 use std::path::{Path, PathBuf};

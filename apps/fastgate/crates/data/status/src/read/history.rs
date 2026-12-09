@@ -2,11 +2,12 @@
 //! and every target's times; the case lists are a separate read, because they walk every case
 //! row the store keeps.
 
-use super::{count, millis};
+use super::count;
 use crate::doc::{
     Analytics, Builds, CaseFailure, CaseLists, CaseTimes, History, Part, ProjectStats, RunResult,
     Share, ShareRow, TargetResult, TargetTimes,
 };
+use fastgate_base::time::millis;
 use fastgate_store::Reader;
 use fastgate_store::timings::{CaseStats, KnownFailures, RecentRun, Stats};
 use std::collections::{BTreeMap, BTreeSet};

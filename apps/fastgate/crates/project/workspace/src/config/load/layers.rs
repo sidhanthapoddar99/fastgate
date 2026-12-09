@@ -271,7 +271,8 @@ pub(super) fn check_roles(layers: &[Layer], found: &mut Found) {
     let mut seen = BTreeMap::new();
     for file in layers.iter().filter_map(|layer| layer.file.as_deref()) {
         let Some(identity) = found.keep(
-            fastgate_diag::file::id_following(file).map_err(|error| vec![unreadable(file, &error)]),
+            fastgate_base::fs::file::id_following(file)
+                .map_err(|error| vec![unreadable(file, &error)]),
         ) else {
             continue;
         };

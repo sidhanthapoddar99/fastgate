@@ -2,8 +2,10 @@
 
 use super::entries::{list, remove};
 use super::{Store, io};
-use crate::model::{Registration, RunId, now_ms};
+use crate::model::Registration;
 use crate::records::{encode, read};
+use fastgate_base::RunId;
+use fastgate_base::time::now_ms;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 use std::path::PathBuf;

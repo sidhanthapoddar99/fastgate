@@ -1,6 +1,7 @@
 //! Older job records and their recovery transitions.
 
-use crate::model::{Grant, Registration, RunId, boot_ms};
+use crate::model::{Grant, Registration, boot_ms};
+use fastgate_base::RunId;
 use serde::{Deserialize, Serialize};
 
 /// One job in a frozen invocation. The identity belongs to the immutable input view.

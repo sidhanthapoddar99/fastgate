@@ -20,7 +20,7 @@ fn budget(grant: u64) -> TempBudget {
 
 fn registration() -> Registration {
     Registration {
-        run: crate::RunId::new("fixture").expect("ID"),
+        run: fastgate_base::RunId::new("fixture").expect("ID"),
         seq: 1,
         ledger_root: None,
     }

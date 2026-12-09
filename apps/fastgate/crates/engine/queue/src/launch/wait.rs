@@ -6,9 +6,9 @@ use super::{Ack, Ended, Finished, GRACE, POLL, Start, Started, ack_name, read_ac
 use crate::bounded_io::{self, MonotonicDeadline};
 use crate::history::Measured;
 use crate::machine;
-use crate::model::now_ms;
 use crate::scope::{FailedScope, LauncherOom, Slice, SliceMemory, SliceOwnership};
 use crate::store::{Presence, io};
+use fastgate_base::time::now_ms;
 use fastgate_diag::{Diagnostic, codes::queue as code};
 use fastgate_exec::process::scope::{RetirementError, RetirementStage};
 use rustix::fd::OwnedFd;
@@ -273,7 +273,7 @@ impl Started {
             _ => Some(startup_end),
         };
         if startup_deadline.is_some_and(|end| Instant::now() >= end) {
-            let wall_ms = self.began.elapsed().as_millis() as u64;
+            let wall_ms = fastgate_base::time::millis(self.began.elapsed());
             let outcome = ended(ack.as_ref(), status, |why| self.unknown(why))?;
             // The terminal receipt proves the command did not start. Leave retirement and
             // removal of the receipt to recovery, which has its own budget.
@@ -300,7 +300,7 @@ impl Started {
         receipt: ReceiptOwner,
         asked: &dyn Fn() -> bool,
     ) -> fastgate_diag::Result<Finished> {
-        let wall_ms = self.began.elapsed().as_millis() as u64;
+        let wall_ms = fastgate_base::time::millis(self.began.elapsed());
         let peak = sampled.as_ref().and_then(|sample| sample.peak);
         let recorder = sampled.as_ref().map(|sample| sample.recorder);
         let mut retired = self.settle(

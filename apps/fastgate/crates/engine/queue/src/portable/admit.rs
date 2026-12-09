@@ -1,13 +1,14 @@
 //! Portable admission uses the shared scheduler and the declared grant ledger.
 
-use crate::RunId;
 use crate::disk::Policy;
 use crate::launch::Interrupt;
 use crate::lease::Lease;
 use crate::machine::Machine;
-use crate::model::{self, Grant, Limits, Ticket, now_ms};
+use crate::model::{self, Grant, Limits, Ticket};
 use crate::schedule::{self, Plan, Reason, Verdict, Waiter};
 use crate::store::{self, Active, Phase, Scan, Store};
+use fastgate_base::RunId;
+use fastgate_base::time::now_ms;
 use fastgate_diag::{Diagnostic, Result, codes::queue as code};
 use std::{
     path::{Path, PathBuf},

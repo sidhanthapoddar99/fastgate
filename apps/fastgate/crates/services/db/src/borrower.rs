@@ -1,6 +1,7 @@
 //! The broker reads queue proof. Its caller owns queue maintenance.
 
-use fastgate_queue::{RunId, Store, TreeState};
+use fastgate_base::RunId;
+use fastgate_queue::{Store, TreeState};
 
 /// Maintenance requested by the broker for one borrower.
 pub enum BorrowerAction<'a> {

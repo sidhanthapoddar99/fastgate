@@ -4,8 +4,9 @@
 //! own and stops its server at the end.
 
 use crate::common::Sample;
+use fastgate_base::RunId;
 use fastgate_db::test_fixture::{Fixture, Starter, wait_until};
-use fastgate_queue::{RunId, Store, TreeState};
+use fastgate_queue::{Store, TreeState};
 use std::os::unix::process::ExitStatusExt;
 use std::path::Path;
 use std::time::Duration;

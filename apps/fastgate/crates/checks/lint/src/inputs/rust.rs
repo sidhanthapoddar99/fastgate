@@ -63,7 +63,7 @@ fn regular(path: &Path) -> Result<bool, String> {
     if fastgate_base::forbidden(path) {
         return Err(format!("refused Rust config {}", path.display()));
     }
-    match fastgate_diag::findings::input::absolute(path) {
+    match fastgate_base::fs::inspect::absolute(path) {
         Ok(Some(meta)) if meta.is_file() => Ok(true),
         Ok(None) => Ok(false),
         _ => Err(format!("could not verify Rust config {}", path.display())),

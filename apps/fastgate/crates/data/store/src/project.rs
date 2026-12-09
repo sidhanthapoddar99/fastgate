@@ -83,11 +83,7 @@ impl ProjectId {
 }
 
 fn hex12(bytes: &[u8]) -> String {
-    Sha256::digest(bytes)
-        .iter()
-        .take(6)
-        .map(|b| format!("{b:02x}"))
-        .collect()
+    fastgate_base::hex::encode(&Sha256::digest(bytes)[..6])
 }
 
 impl fmt::Display for ProjectId {

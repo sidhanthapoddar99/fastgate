@@ -152,7 +152,7 @@ impl Verdict {
         let before = reset_generation(&marker).unwrap();
         let mut generation = [0; 16];
         getrandom::fill(&mut generation).unwrap();
-        let generation = hex(&generation).into_bytes();
+        let generation = hex::encode(generation).into_bytes();
         let name = marker.file_name().unwrap().to_str().unwrap();
         let record = marker.with_file_name(format!("reset-{name}"));
         with_ordinary(&marker, LockMode::Exclusive, |marker| {
@@ -380,8 +380,8 @@ fn a_declared_miss_names_the_first_changed_input_and_both_fingerprints() {
         why,
         format!(
             "input \"first\" (Content) changed (old fingerprint {}, new fingerprint {})",
-            hex(old[0].digest()),
-            hex(new[0].digest()),
+            hex::encode(old[0].digest()),
+            hex::encode(new[0].digest()),
         ),
     );
 }

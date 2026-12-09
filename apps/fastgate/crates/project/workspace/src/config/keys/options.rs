@@ -3,6 +3,7 @@
 
 use crate::config::tree::source::Source;
 use crate::config::tree::{Entry, Node, Table, Value};
+use fastgate_base::env;
 use fastgate_diag::{Diagnostic, codes};
 use std::collections::BTreeMap;
 
@@ -20,26 +21,27 @@ pub struct OptionDef {
 /// The machine settings directory, resolved before the machine file is read.
 pub const CONFIG_DIR: OptionDef = OptionDef {
     key: "config-dir",
-    env: "FASTGATE_CONFIG_DIR",
+    env: env::CONFIG_DIR_ENV,
     flag: "--config-dir",
 };
 
 pub const OPTIONS: &[OptionDef] = &[
     OptionDef {
         key: "defaults.tier",
-        env: "FASTGATE_TIER",
+        env: env::TIER_ENV,
         flag: "--tier",
     },
     OptionDef {
         key: "defaults.budget",
-        env: "FASTGATE_BUDGET",
+        env: env::BUDGET_ENV,
         flag: "--budget",
     },
     CONFIG_DIR,
 ];
 
-/// The variable that names the project file, as `--config` does.
-pub const CONFIG_ENV: &str = "FASTGATE_CONFIG";
+/// The variable that names the project file, as `--config` does, for callers that name it through
+/// this crate.
+pub const CONFIG_ENV: &str = env::CONFIG_ENV;
 
 /// The option with this dotted key.
 pub fn option(key: &str) -> Option<&'static OptionDef> {

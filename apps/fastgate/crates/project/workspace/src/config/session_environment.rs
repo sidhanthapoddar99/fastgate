@@ -21,7 +21,7 @@ const BUILTIN: &[&str] = &[
 
 const NAME: &str = r"^[A-Za-z_][A-Za-z0-9_]*$";
 const RESERVED: &[&str] = &["HOME", "PATH"];
-const RESERVED_PREFIXES: &[&str] = &["FASTGATE_", "FG_", "GIT_", "LD_", "XDG_"];
+const RESERVED_PREFIXES: &[&str] = &[fastgate_base::env::PREFIX, "FG_", "GIT_", "LD_", "XDG_"];
 
 pub fn strips(name: &OsStr, extra: &[String]) -> bool {
     name.to_str()

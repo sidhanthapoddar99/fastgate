@@ -1,5 +1,5 @@
 use super::*;
-use fastgate_store::{file, file::FileId};
+use fastgate_base::fs::{file, file::FileId};
 use sha1::Sha1;
 use std::time::Duration;
 
@@ -511,11 +511,7 @@ mod tests {
         let mut blob = Blob::new(3);
         blob.update(b"abc");
         assert_eq!(
-            blob.0
-                .finalize()
-                .iter()
-                .map(|byte| format!("{byte:02x}"))
-                .collect::<String>(),
+            fastgate_base::hex::encode(blob.0.finalize()),
             "f2ba8f84ab5c1bce84a7b441cb1959cfc7093b7f"
         );
     }

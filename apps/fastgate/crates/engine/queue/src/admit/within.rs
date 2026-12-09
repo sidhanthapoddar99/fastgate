@@ -8,9 +8,10 @@
 use super::{Queue, Request, Wait, WaitFor};
 use crate::disk::Policy;
 use crate::lease::Lease;
-use crate::model::{self, Ask, Cap, Registration, RunId, Ticket};
+use crate::model::{self, Ask, Cap, Registration, Ticket};
 use crate::schedule::Verdict;
 use crate::store::Scan;
+use fastgate_base::RunId;
 use fastgate_diag::{Diagnostic, codes::queue as code};
 use std::path::Path;
 

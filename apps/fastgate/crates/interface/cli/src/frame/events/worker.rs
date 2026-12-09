@@ -84,7 +84,7 @@ impl<'a> Channel<'a> {
         failure: impl FnMut() + Send + 'a,
     ) -> io::Result<Self> {
         let address = Address {
-            name: format!("fastgate-event-{}", fastgate_queue::RunId::generate()),
+            name: format!("fastgate-event-{}", fastgate_base::RunId::generate()),
             coordinator: std::process::id(),
         };
         let listener = UnixListener::bind_addr(&address.socket()?)?;

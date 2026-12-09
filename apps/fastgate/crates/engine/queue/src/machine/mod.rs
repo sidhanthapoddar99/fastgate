@@ -8,7 +8,7 @@ pub mod members;
 pub(crate) mod parse;
 pub mod procs;
 
-pub use parse::{CpuTicks, start_time};
+pub use parse::CpuTicks;
 
 use fastgate_diag::{Diagnostic, codes::queue as code};
 use serde::Serialize;

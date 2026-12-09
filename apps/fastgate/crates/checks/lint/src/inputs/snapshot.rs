@@ -1,7 +1,7 @@
 //! Records each project's input metadata before and after a check.
 
-use fastgate_diag::file;
-use fastgate_diag::findings::input::{self, Identity};
+use fastgate_base::fs::file;
+use fastgate_base::fs::inspect::{self, Identity};
 #[cfg(target_os = "linux")]
 use rustix::fs::{Mode, OFlags, ResolveFlags, open, openat2};
 #[cfg(target_os = "linux")]
@@ -154,14 +154,14 @@ impl<'a> MetadataReader<'a> {
             Err(Errno::LOOP | Errno::NOTDIR) => Err(io::Error::other(
                 "an ancestor is a link or is not a directory",
             )),
-            Err(Errno::NOSYS) => input::metadata(self.root, path),
+            Err(Errno::NOSYS) => inspect::metadata(self.root, path),
             Err(e) => Err(e.into()),
         }
     }
 
     #[cfg(not(target_os = "linux"))]
     fn read_relative(&self, path: &Path) -> io::Result<Option<Metadata>> {
-        input::metadata(self.root, path)
+        inspect::metadata(self.root, path)
     }
 
     fn verify(&self) -> Result<(), String> {

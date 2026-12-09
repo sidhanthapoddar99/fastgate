@@ -1,7 +1,6 @@
 use super::{InputStamp, fingerprint::missing_digest, forbidden, recheck_input_at};
 use std::{
     cmp::Ordering,
-    fmt::Write as _,
     path::Path,
     time::{Instant, SystemTime},
 };
@@ -63,9 +62,7 @@ fn state(stamp: &InputStamp) -> String {
         return "missing".into();
     }
     let mut description = String::from("fingerprint ");
-    for byte in stamp.digest {
-        let _ = write!(description, "{byte:02x}");
-    }
+    fastgate_base::hex::push(&mut description, stamp.digest);
     description
 }
 

@@ -1,6 +1,6 @@
 //! Check inputs have plain directory ancestors and a regular file at the last component.
 
-use crate::file::{self, FileId};
+use super::file::{self, FileId};
 use std::fs::{File, Metadata, symlink_metadata};
 use std::io::{self, ErrorKind};
 use std::path::{Component, Path};
@@ -173,4 +173,49 @@ pub fn directories<'a>(
             ))
         })
         .collect()
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_link_in_any_component_is_refused_and_a_missing_one_is_absent() {
+        let dir = tempfile::tempdir().expect("temp");
+        let root = dir.path();
+        std::fs::create_dir(root.join("real")).expect("dir");
+        std::fs::write(root.join("real/f"), "x").expect("file");
+        std::os::unix::fs::symlink(root.join("real"), root.join("link")).expect("link");
+        assert!(regular(root, Path::new("real/f")).expect("regular"));
+        assert!(!regular(root, Path::new("real/none")).expect("absent"));
+        assert!(
+            metadata(root, Path::new("none/f"))
+                .expect("absent")
+                .is_none()
+        );
+        assert!(regular(root, Path::new("link/f")).is_err());
+        assert!(regular(root, Path::new("real")).is_err());
+        assert!(metadata(root, Path::new("../x")).is_err());
+        assert!(absolute(&root.join("real/f")).expect("abs").is_some());
+    }
+
+    #[test]
+    fn an_identity_changes_when_the_file_is_replaced() {
+        let dir = tempfile::tempdir().expect("temp");
+        let root = dir.path();
+        std::fs::write(root.join("f"), "one").expect("file");
+        let before = identity(root, Path::new("f"))
+            .expect("read")
+            .expect("there");
+        std::fs::write(root.join("g"), "two!").expect("file");
+        std::fs::rename(root.join("g"), root.join("f")).expect("replace");
+        let after = identity(root, Path::new("f"))
+            .expect("read")
+            .expect("there");
+        assert_ne!(before, after);
+        let opened = File::open(root.join("f")).expect("open");
+        assert_eq!(Identity::from_file(&opened).expect("identity"), after);
+        let dirs = directories(root, [&"f".to_owned()]).expect("dirs");
+        assert!(dirs.get(".").is_some_and(Option::is_some));
+    }
 }

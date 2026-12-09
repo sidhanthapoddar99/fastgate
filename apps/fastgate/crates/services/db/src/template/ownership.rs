@@ -34,7 +34,7 @@ impl Artifact {
         let account = rustix::process::geteuid().as_raw();
         let message = format!("fast-gate artifact v1:{account}:{}:{prefix}", self.oid);
         let signature = crate::wire::scram::hmac(password.as_bytes(), message.as_bytes());
-        format!("{prefix} {}", crate::ident::hex(&signature))
+        format!("{prefix} {}", fastgate_base::hex::encode(signature))
     }
 }
 

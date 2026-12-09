@@ -1,6 +1,7 @@
 use super::*;
 use crate::machine::Machine;
-use crate::{Limits, Probe, Queue, Request, RunId, Wait};
+use crate::{Limits, Probe, Queue, Request, Wait};
+use fastgate_base::RunId;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 

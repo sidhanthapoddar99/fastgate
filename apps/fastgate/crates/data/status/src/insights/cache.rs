@@ -85,7 +85,7 @@ fn update(
     deadline: Instant,
     old: Option<Saved>,
 ) -> Option<Saved> {
-    let now = crate::now_ms();
+    let now = fastgate_base::time::now_ms();
     let (previous, mut observations) = old
         .map(|old| (old.snapshot, old.observations))
         .unwrap_or_default();

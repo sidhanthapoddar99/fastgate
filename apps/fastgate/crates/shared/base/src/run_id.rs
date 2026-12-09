@@ -1,4 +1,4 @@
-//! A run's ID: the name of its ticket and lease files in the queue, so it is one safe file name.
+//! A run's ID: one safe file name, unique on the machine, that every crate names a run by.
 
 use fastgate_diag::{Diagnostic, codes::queue as code};
 use serde::{Deserialize, Serialize};
@@ -37,7 +37,7 @@ impl RunId {
         let n = NEXT.fetch_add(1, Ordering::Relaxed);
         Self(format!(
             "{:x}-{:x}-{n}",
-            crate::model::now_ms(),
+            crate::time::now_ms(),
             std::process::id()
         ))
     }

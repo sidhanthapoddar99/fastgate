@@ -298,12 +298,7 @@ impl Pick {
                         self.kind.name()
                     ))
                 })?;
-        use std::fmt::Write as _;
-        let mut binding = String::with_capacity(64);
-        for byte in Sha256::digest(content) {
-            write!(binding, "{byte:02x}").expect("writing to a string");
-        }
-        Ok(binding)
+        Ok(fastgate_base::hex::encode(Sha256::digest(content)))
     }
 }
 

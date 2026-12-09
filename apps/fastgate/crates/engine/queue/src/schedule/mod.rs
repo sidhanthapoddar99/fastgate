@@ -25,7 +25,8 @@ pub(crate) fn build_memory_room(
 
 use crate::machine::Machine;
 use crate::machine::cgroup::CgroupMemory;
-use crate::model::{Ask, Budget, Lease, Registration, RunId, Ticket};
+use crate::model::{Ask, Budget, Lease, Registration, Ticket};
+use fastgate_base::RunId;
 use room::Room;
 use serde::Serialize;
 use std::collections::BTreeMap;

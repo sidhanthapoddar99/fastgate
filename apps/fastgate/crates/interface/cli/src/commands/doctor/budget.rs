@@ -93,8 +93,7 @@ impl Report {
     ) -> Result<(), String> {
         let seen = machine::probe().map_err(|d| d.cause)?;
         let limits = crate::commands::queue::limits(&global.reserve).map_err(|d| d.cause)?;
-        let bytes = global.builds.budget_bytes(seen.memory_total);
-        let budget = Budget::from_bytes(bytes.map_err(|d| d.cause)?);
+        let budget = crate::commands::queue::ram_budget(&global.builds, seen.memory_total)?;
         self.record_budget(budget);
         let store = Store::existing(&Area::Queue.path(home)).map_err(|d| d.cause)?;
         let mut inventory = builds::inventory(store.as_ref()).map_err(|e| e.to_string())?;

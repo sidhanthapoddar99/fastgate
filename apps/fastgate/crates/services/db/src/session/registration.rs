@@ -10,7 +10,7 @@ pub(super) fn write_run_file(
     row: &RunRow,
     options: &SessionOptions,
     grant: crate::capacity::Grant,
-    (worker, worker_scope): (Option<Worker>, Option<fastgate_queue::RunId>),
+    (worker, worker_scope): (Option<Worker>, Option<fastgate_base::RunId>),
 ) -> fastgate_diag::Result<(RunFile, std::path::PathBuf)> {
     let runs = server.dir.join("runs");
     let cases_dir = runs.join(&row.run);

@@ -16,6 +16,7 @@ use crate::child::Guard;
 use crate::lease::By;
 use crate::lifecycle::{self, Opened};
 use crate::runfile::RunFile;
+use fastgate_base::env;
 use fastgate_diag::{Diagnostic, Severity, codes::db as code};
 use std::ffi::OsString;
 use std::path::Path;
@@ -216,8 +217,8 @@ fn run_child(
     let mut cmd = Command::new(program);
     cmd.args(args);
     opened.bound.apply(&mut cmd);
-    cmd.env("FASTGATE_DB_COPY", &opened.lease.name);
-    cmd.env(crate::procs::RUN_MARKER, &rf.run);
+    cmd.env(env::DB_COPY_ENV, &opened.lease.name);
+    cmd.env(env::DB_RUN_ENV, &rf.run);
     let started = Instant::now();
     let status = guard.run(cmd).map_err(|e| {
         Diagnostic::error(
@@ -226,7 +227,7 @@ fn run_child(
         )
         .boxed()
     })?;
-    rec.child_ms = started.elapsed().as_millis() as u64;
+    rec.child_ms = fastgate_base::time::millis(started.elapsed());
     status.ok_or_else(|| {
         Diagnostic::error(
             &code::CASE_NOT_RUN,

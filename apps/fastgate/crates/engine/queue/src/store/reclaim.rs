@@ -6,8 +6,10 @@
 
 use super::entries::{is_json, remove};
 use super::{Admission, LaunchRecord, Store, io};
-use crate::model::{Registration, RunId, now_ms};
+use crate::model::Registration;
 use crate::scope::{Slice, SliceOwnership};
+use fastgate_base::RunId;
+use fastgate_base::time::now_ms;
 use fastgate_diag::{Diagnostic, codes::queue as code};
 use fastgate_exec::process::scope::name;
 use rustix::fs::{AtFlags, Mode, OFlags};

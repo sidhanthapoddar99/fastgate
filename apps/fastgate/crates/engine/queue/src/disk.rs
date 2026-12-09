@@ -188,7 +188,7 @@ pub(crate) fn registered_policies<'a>(
 pub(crate) fn policies_for<'a>(
     leases: &'a [crate::schedule::Live],
     registration: &'a crate::model::Registration,
-    includes_claim: impl Fn(&crate::model::RunId) -> bool + 'a,
+    includes_claim: impl Fn(&fastgate_base::RunId) -> bool + 'a,
 ) -> impl Iterator<Item = &'a Policy> {
     leases.iter().filter_map(move |live| {
         let ticket = &live.lease.ticket;

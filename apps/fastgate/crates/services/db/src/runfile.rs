@@ -11,8 +11,6 @@ use std::collections::BTreeMap;
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
-pub use crate::RUN_FILE_ENV;
-
 /// The run file's format. A reader refuses any other.
 pub const FORMAT: u32 = 2;
 pub(crate) const CLOSING_EXTENSION: &str = "closing";
@@ -22,7 +20,7 @@ pub(crate) const CLOSING_EXTENSION: &str = "closing";
 pub struct RunFile {
     pub format: u32,
     pub run: String,
-    pub queue_run: fastgate_queue::RunId,
+    pub queue_run: fastgate_base::RunId,
     pub database: String,
     pub project_root: PathBuf,
     pub identity: String,
@@ -55,7 +53,7 @@ pub struct RunFile {
     #[serde(default)]
     pub(crate) hook_socket: Option<crate::hook_worker::Worker>,
     #[serde(default)]
-    pub(crate) worker_scope: Option<fastgate_queue::RunId>,
+    pub(crate) worker_scope: Option<fastgate_base::RunId>,
     /// Where each case writes its record and its hooks' logs.
     pub cases_dir: PathBuf,
 }
@@ -108,7 +106,7 @@ impl RunFile {
     pub(crate) fn copy_password(&self, name: &str) -> String {
         let domain = format!("fast-gate copy password v1:{name}");
         let hash = crate::wire::scram::hmac(self.password.as_bytes(), domain.as_bytes());
-        crate::ident::hex(&hash)
+        fastgate_base::hex::encode(hash)
     }
 
     pub fn target(&self, shard: usize, database: &str) -> crate::wire::Target {

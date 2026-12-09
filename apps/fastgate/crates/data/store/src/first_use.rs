@@ -3,9 +3,9 @@
 //! at the same moment is fine too. Anything else is state in an unknown format, which no build may
 //! stamp with its own.
 
-use crate::fault;
 use crate::layout::{Area, VERSION_FILE};
 use fastgate_base::fs::atomic::TEMP_PREFIX;
+use fastgate_base::fs::io_fault;
 use fastgate_diag::{Diagnostic, Location, Result, codes::home as code};
 use std::path::Path;
 
@@ -29,11 +29,11 @@ impl Scan {
 /// error is an error, never a clean home.
 pub fn scan(root: &Path) -> Result<Scan> {
     let mut found = Scan::default();
-    for entry in std::fs::read_dir(root).map_err(|e| fault::io(root, "listed", &e))? {
-        let entry = entry.map_err(|e| fault::io(root, "listed", &e))?;
+    for entry in std::fs::read_dir(root).map_err(|e| io_fault(root, "listed", &e))? {
+        let entry = entry.map_err(|e| io_fault(root, "listed", &e))?;
         let kind = entry
             .file_type()
-            .map_err(|e| fault::io(&entry.path(), "read", &e))?;
+            .map_err(|e| io_fault(&entry.path(), "read", &e))?;
         let name = entry.file_name().to_string_lossy().into_owned();
         let may_hold = name == Area::Config.name()
             || name == Area::Tui.name()

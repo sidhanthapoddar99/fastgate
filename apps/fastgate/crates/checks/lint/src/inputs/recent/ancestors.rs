@@ -1,7 +1,7 @@
 //! Bind the directories and names used to resolve scanned inputs.
 
 use super::{Roots, Window, changed, invalid};
-use fastgate_diag::file;
+use fastgate_base::fs::file;
 #[cfg(target_os = "linux")]
 use rustix::fs::{AtFlags, CWD, FileType, Stat, statat};
 #[cfg(target_os = "linux")]

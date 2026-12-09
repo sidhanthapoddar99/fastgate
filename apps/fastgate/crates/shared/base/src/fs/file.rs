@@ -162,3 +162,26 @@ pub fn attributes(meta: &Metadata) -> u32 {
         meta.file_attributes()
     }
 }
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_link_has_its_own_identity_and_following_it_reaches_the_target() {
+        let dir = tempfile::tempdir().expect("temp");
+        let target = dir.path().join("target");
+        std::fs::write(&target, "x").expect("file");
+        let link = dir.path().join("link");
+        std::os::unix::fs::symlink(&target, &link).expect("link");
+        let file_id = id_at(&target).expect("target");
+        assert_eq!(id_following(&link).expect("followed"), file_id);
+        assert_ne!(id_at(&link).expect("link itself"), file_id);
+        assert_eq!(
+            id_from_file(&File::open(&target).expect("open")).expect("handle"),
+            file_id
+        );
+        assert!(is_link(&fs::symlink_metadata(&link).expect("meta")));
+        assert!(!is_link(&fs::symlink_metadata(&target).expect("meta")));
+    }
+}

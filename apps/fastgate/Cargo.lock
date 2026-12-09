@@ -613,6 +613,7 @@ dependencies = [
  "rustix",
  "serde",
  "tempfile",
+ "winapi-util",
 ]
 
 [[package]]
@@ -660,7 +661,6 @@ dependencies = [
  "jsonschema",
  "serde",
  "serde_json",
- "winapi-util",
 ]
 
 [[package]]
@@ -791,6 +791,7 @@ dependencies = [
 name = "fastgate-tui"
 version = "0.0.0"
 dependencies = [
+ "fastgate-base",
  "fastgate-status",
  "ratatui",
  "serde_json",

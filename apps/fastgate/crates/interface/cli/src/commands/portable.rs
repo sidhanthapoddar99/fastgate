@@ -5,10 +5,9 @@ use crate::frame::{
     emit::Printed,
     spec::{Ctx, Failure, Outcome},
 };
+use fastgate_base::RunId;
 use fastgate_diag::{Diagnostic, codes::run::CANNOT_START};
-use fastgate_queue::{
-    Cap, Class, Ended, Lease, Priority, Queue, Request, RunId, Wait, launch::Interrupt,
-};
+use fastgate_queue::{Cap, Class, Ended, Lease, Priority, Queue, Request, Wait, launch::Interrupt};
 use fastgate_store::ProjectId;
 use fastgate_workspace::config::{Loaded, session_environment};
 use std::collections::BTreeMap;
@@ -67,7 +66,7 @@ pub(super) fn verify(
     loaded: &Loaded,
     scopes: Option<&BTreeMap<String, fastgate_workspace::config::RustScope>>,
 ) -> Result<Lease, Failure> {
-    let key = std::env::var(fastgate_queue::LEASE_ENV)
+    let key = std::env::var(fastgate_base::env::LEASE_ENV)
         .map_err(|_| fault("the worker has no queue lease"))?;
     let run = RunId::new(&key)?;
     let lease = queue.verify_worker(&run, Instant::now() + Duration::from_secs(10))?;

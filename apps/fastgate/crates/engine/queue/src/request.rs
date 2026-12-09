@@ -1,7 +1,7 @@
 use crate::machine::{self, Machine};
-use crate::model::{
-    Ask, Budget, Cap, Class, FORMAT, Limits, Priority, RunId, Ticket, WaitingPolicy, Who, now_ms,
-};
+use crate::model::{Ask, Budget, Cap, Class, FORMAT, Limits, Priority, Ticket, WaitingPolicy, Who};
+use fastgate_base::RunId;
+use fastgate_base::time::now_ms;
 use fastgate_diag::{Diagnostic, codes::queue as code};
 use std::path::PathBuf;
 use std::time::{Duration, Instant};

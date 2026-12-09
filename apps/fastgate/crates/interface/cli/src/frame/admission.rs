@@ -1,7 +1,7 @@
 //! The coordinator's admission evidence, copied from the same plan that made it wait.
 
 use super::emit::Printed;
-use fastgate_queue::RunId;
+use fastgate_base::RunId;
 use fastgate_queue::schedule::{Reason, Verdict};
 use serde::Serialize;
 use std::collections::BTreeMap;
@@ -109,7 +109,8 @@ impl Waits {
             let stats = fastgate_store::timings::target_stats(timings.as_ref()?, project, target);
             stats.ok().flatten().map(|s| s.p50_ms as u64)
         };
-        if let Ok(Some(wait)) = reader.read(queue, run.as_str(), &usual, fastgate_status::now_ms())
+        if let Ok(Some(wait)) =
+            reader.read(queue, run.as_str(), &usual, fastgate_base::time::now_ms())
         {
             live.queue(wait);
         }

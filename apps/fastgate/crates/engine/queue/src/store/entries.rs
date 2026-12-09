@@ -7,8 +7,10 @@
 
 use super::open::{Opened, locked, open, read};
 use super::{Presence, Store, io};
-use crate::model::{FORMAT, Lease, RunId, Ticket, now_ms};
+use crate::model::{FORMAT, Lease, Ticket};
 use crate::schedule::Live;
+use fastgate_base::RunId;
+use fastgate_base::time::now_ms;
 use fastgate_diag::{Diagnostic, codes::queue as code};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -278,7 +280,7 @@ impl Store {
             };
             let age = clock
                 .duration_since(touched)
-                .map_or(0, |d| d.as_millis() as u64);
+                .map_or(0, fastgate_base::time::millis);
             if age > STALL_MS {
                 scan.stalled.push(ticket);
             } else {

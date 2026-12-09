@@ -1,23 +1,18 @@
 //! Retiring scratch identities only on the boot in which they were recorded.
 
 use crate::process::{scope, tree};
+use fastgate_base::proc;
 use std::fs::{self, DirEntry};
 use std::io;
 use std::path::Path;
 
-const BOOT_ID: &str = "/proc/sys/kernel/random/boot_id";
 const PREFIX: &str = "boot ";
 
 pub(super) struct BootId(String);
 
 impl BootId {
     pub(super) fn current() -> io::Result<Self> {
-        let id = fs::read_to_string(BOOT_ID)?;
-        let id = id.trim();
-        if !valid_id(id) {
-            return Err(io::Error::other("the kernel boot ID is malformed"));
-        }
-        Ok(Self(id.to_owned()))
+        proc::boot_id().map(Self)
     }
 
     pub(super) fn stamp(&self, payload: &[u8]) -> Vec<u8> {
@@ -32,7 +27,7 @@ impl BootId {
         };
         let (id, payload) = stamped
             .split_once('\n')
-            .filter(|(id, _)| valid_id(id))
+            .filter(|(id, _)| proc::is_boot_id(id))
             .ok_or_else(|| io::Error::other("invalid boot ID in scratch record"))?;
         Ok(if id == self.0 {
             Record::Current(payload.trim())
@@ -40,17 +35,6 @@ impl BootId {
             Record::PreviousBoot
         })
     }
-}
-
-fn valid_id(id: &str) -> bool {
-    id.len() == 36
-        && id.bytes().enumerate().all(|(index, byte)| {
-            if [8, 13, 18, 23].contains(&index) {
-                byte == b'-'
-            } else {
-                byte.is_ascii_hexdigit()
-            }
-        })
 }
 
 enum Record<'a> {

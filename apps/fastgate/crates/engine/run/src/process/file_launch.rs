@@ -120,16 +120,19 @@ impl Launcher {
         cap: std::time::Duration,
         bytes: usize,
     ) -> fastgate_diag::Result<fastgate_exec::process::native_case::Finished> {
-        use fastgate_exec::process::{capture::CASE_LEASE_ENV, native_case};
+        #[cfg(target_os = "linux")]
+        use fastgate_base::env::SLICE_ENV;
+        use fastgate_base::env::{CASE_LEASE_ENV, LEASE_ENV};
+        use fastgate_exec::process::native_case;
         let args: Vec<_> = self.wrap.iter().chain(argv).cloned().collect();
         let mut env = self.child_env(extra_env);
         #[cfg(target_os = "linux")]
-        env.retain(|(key, _)| key != scope::SLICE_ENV);
+        env.retain(|(key, _)| key != SLICE_ENV);
         #[cfg(target_os = "linux")]
-        if let Some(slice) = std::env::var_os(scope::SLICE_ENV).and_then(|s| s.into_string().ok()) {
-            env.push((scope::SLICE_ENV.to_owned(), slice));
+        if let Some(slice) = std::env::var_os(SLICE_ENV).and_then(|s| s.into_string().ok()) {
+            env.push((SLICE_ENV.to_owned(), slice));
         }
-        if let Some(lease) = self.env.get(fastgate_queue::LEASE_ENV) {
+        if let Some(lease) = self.env.get(LEASE_ENV) {
             env.push((CASE_LEASE_ENV.to_owned(), lease.clone()));
         }
         let work = || {

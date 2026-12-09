@@ -68,12 +68,10 @@ pub use disk::DiskProbes;
 #[cfg(target_os = "linux")]
 pub use launch::LAUNCHER;
 pub use launch::{Ended, Finished, Launch, Started};
-pub use lease::{
-    LEASE_ENV, LEASE_ENV_NAMES, Lease, MEMORY_ENV, SLOTS_ENV, THREADS_ENV, TOOL_WIDTH_ENV_NAMES,
-};
-pub use model::{Ask, Cap, Class, Limits, POOL_PREFIX, Priority, RunId, Slot, connection_pool};
+pub use lease::Lease;
+pub use model::{Ask, Cap, Class, Limits, POOL_PREFIX, Priority, Slot, connection_pool};
 pub use steer::{Cancelled, Reached};
-pub use store::{CpuWindow, PRIVATE_QUEUE_ENV, RunState, Store};
+pub use store::{CpuWindow, RunState, Store};
 pub use tree::TreeState;
 pub use view::Snapshot;
 

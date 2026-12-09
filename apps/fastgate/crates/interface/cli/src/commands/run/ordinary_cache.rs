@@ -45,7 +45,7 @@ fn open_lock(path: &Path, exclusive: bool, wait: bool) -> io::Result<FileLock> {
             .open(path)?
     };
     let metadata = file.metadata()?;
-    if !metadata.is_file() || fastgate_store::file::is_link(&metadata) {
+    if !metadata.is_file() || fastgate_base::fs::file::is_link(&metadata) {
         return Err(io::Error::other("the checkout lock is not a regular file"));
     }
     match (exclusive, wait) {

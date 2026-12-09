@@ -13,8 +13,9 @@ pub use usage::TempUsage;
 
 use crate::history::Measured;
 use crate::lease::Lease;
-use crate::model::{Registration, now_ms};
+use crate::model::Registration;
 use crate::store::{Phase, Store, Worker};
+use fastgate_base::time::now_ms;
 use fastgate_diag::{Diagnostic, Result, codes::queue as code};
 pub(crate) use fastgate_exec::supervisor::identity;
 use fastgate_exec::supervisor::{Retirement, Tree};
@@ -226,12 +227,7 @@ impl Started {
         self.store
             .change(&self.registration, &self.phase, Phase::Retired)?;
         let usage = self.tree.usage();
-        let wall_ms = self
-            .began
-            .elapsed()
-            .as_millis()
-            .try_into()
-            .unwrap_or(u64::MAX);
+        let wall_ms = fastgate_base::time::millis(self.began.elapsed());
         let measured = usage
             .peak_bytes
             .filter(|peak| *peak > 0)

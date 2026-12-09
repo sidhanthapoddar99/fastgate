@@ -295,11 +295,9 @@ fn a_group_is_supervised_after_its_command_exits() {
     let pid = await_line(&dir.path().join("descendant"));
     let finished = started.wait().expect("group is gone");
     assert!(finished.left >= 1, "the remaining processes were counted");
-    if let Ok(stat) = std::fs::read_to_string(format!("/proc/{pid}/stat")) {
-        assert!(
-            stat.rsplit_once(") ")
-                .is_some_and(|(_, rest)| rest.starts_with("Z "))
-        );
+    if let Ok(stat) = std::fs::read_to_string(fastgate_base::proc::stat_path(pid)) {
+        let stat = fastgate_base::proc::Stat::parse(&stat);
+        assert_eq!(stat.and_then(|s| s.state()), Some("Z"));
     }
 }
 

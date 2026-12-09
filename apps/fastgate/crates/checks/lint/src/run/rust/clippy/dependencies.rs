@@ -147,8 +147,8 @@ fn legacy_build_script(path: &Path, build_dir: &Path) -> io::Result<Option<PathB
     let resolved = path.with_file_name(&stem);
     let original = resolved.symlink_metadata()?;
     if !original.is_file()
-        || fastgate_diag::file::id_following(path)?
-            != fastgate_diag::file::id_with_metadata(&resolved, &original)?
+        || fastgate_base::fs::file::id_following(path)?
+            != fastgate_base::fs::file::id_with_metadata(&resolved, &original)?
     {
         return Ok(None);
     }

@@ -110,7 +110,7 @@ fn inherited_connection(name: &OsStr, value: &OsStr) -> bool {
     name.starts_with("PG")
         || database_url_name(&name)
         || name.ends_with("_DATABASE_URLS")
-        || name == crate::runfile::RUN_FILE_ENV
+        || name == fastgate_base::env::DB_RUN_FILE_ENV
         || has_postgres_url(&value)
         || keyword_dsn(&value)
 }

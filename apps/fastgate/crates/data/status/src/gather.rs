@@ -10,15 +10,16 @@
 mod insights;
 
 use crate::doc::{Builds, Capability, CaseLists, FORMAT, Part, Point, Remote, Status};
-use crate::read::{self, history, millis};
+use crate::read::{self, history};
 use crate::stored::{Stored, stamp};
+use fastgate_base::time::{millis, now_ms};
 use fastgate_queue::{CpuWindow, Limits};
 use fastgate_workspace::config::LoadOptions;
 use std::collections::{BTreeMap, VecDeque};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant, SystemTime};
+use std::time::{Duration, Instant};
 
 /// The store's runs and target times are read again no sooner than this after its files change.
 const STORE_EVERY: Duration = Duration::from_secs(10);
@@ -267,13 +268,13 @@ impl Gatherer {
                     .join("; ")
             })?;
             let parsed = global.global.reserve.limits().map_err(|d| d.cause)?;
-            Ok(Limits {
-                reserve_cpu: parsed.cpu,
-                reserve_memory: parsed.memory,
-                memory_floor: parsed.memory_floor,
-                disk_floor: parsed.disk_floor,
-                starve_after: parsed.starve_after,
-            })
+            Ok(Limits::new(
+                parsed.cpu,
+                parsed.memory,
+                parsed.memory_floor,
+                parsed.disk_floor,
+                parsed.starve_after,
+            ))
         });
         let config = match &self.setup.config {
             Some(options) => read::config::read(options, at_ms),
@@ -448,13 +449,6 @@ fn roots(
 
 fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     m.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
-}
-
-/// Milliseconds since the Unix epoch.
-pub fn now_ms() -> u64 {
-    SystemTime::now()
-        .duration_since(SystemTime::UNIX_EPOCH)
-        .map_or(0, millis)
 }
 
 #[cfg(test)]

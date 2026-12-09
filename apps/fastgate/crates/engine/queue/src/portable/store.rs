@@ -3,13 +3,16 @@
 //! A lost owner unlocks an unused admission. A record that may already have started a tree
 //! continues to charge the queue until the owner records positive retirement evidence.
 
-use crate::model::{self, Registration, RunId, Ticket};
+use crate::model::{self, Registration, Ticket};
 use crate::records::encode;
 pub(crate) use crate::records::read;
 use crate::{schedule::Live, tree::TreeState};
+use fastgate_base::RunId;
+use fastgate_base::env;
+use fastgate_base::fs::file;
 use fastgate_base::fs::{atomic, flock::FileLock, regular};
 use fastgate_diag::{Diagnostic, Result, codes::queue as code};
-use fastgate_store::{Area, Home, file};
+use fastgate_store::{Area, Home};
 use serde::{Deserialize, Serialize};
 use std::{
     fs::{self, File, OpenOptions, TryLockError},
@@ -18,7 +21,6 @@ use std::{
     time::{Duration, Instant},
 };
 
-pub const PRIVATE_QUEUE_ENV: &str = "FASTGATE_PRIVATE_QUEUE";
 const GENERATION: &str = "portable-v1";
 const ROOT_DIRS: [&str; 6] = ["tickets", "leases", "retired", "owners", "holds", "cancel"];
 pub(crate) const MAX_BYTES: usize = 1 << 20;
@@ -385,7 +387,7 @@ impl Store {
             }
             return Ok(None);
         }
-        let age_ms = model::now_ms().saturating_sub(row.lease.grant.at_ms);
+        let age_ms = fastgate_base::time::now_ms().saturating_sub(row.lease.grant.at_ms);
         Ok(Some(Live {
             lease: row.lease,
             age_ms,
@@ -436,7 +438,7 @@ fn occupies(phase: &Phase, holder: bool) -> bool {
 
 fn private_runtime() -> Option<PathBuf> {
     #[cfg(feature = "test-queue")]
-    if let Some(runtime) = std::env::var_os(PRIVATE_QUEUE_ENV).map(PathBuf::from) {
+    if let Some(runtime) = std::env::var_os(env::PRIVATE_QUEUE_ENV).map(PathBuf::from) {
         return runtime.is_absolute().then_some(runtime);
     }
     None
@@ -450,7 +452,10 @@ fn queue_path() -> Result<PathBuf> {
     if cfg!(feature = "test-queue") {
         return Err(Diagnostic::error(
             &code::QUEUE_LOCATION,
-            format!("a test build requires an absolute {PRIVATE_QUEUE_ENV}"),
+            format!(
+                "a test build requires an absolute {}",
+                env::PRIVATE_QUEUE_ENV
+            ),
         )
         .into());
     }
@@ -507,7 +512,7 @@ fn directory(path: &Path) -> io::Result<File> {
 }
 
 fn key(id: &str) -> String {
-    id.bytes().map(|byte| format!("{byte:02x}")).collect()
+    fastgate_base::hex::encode(id)
 }
 
 fn label(path: &Path) -> String {

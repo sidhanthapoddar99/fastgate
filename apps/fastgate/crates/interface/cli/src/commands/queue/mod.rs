@@ -138,13 +138,23 @@ pub(crate) fn limits(
     reserve: &fastgate_workspace::config::global::Reserve,
 ) -> fastgate_diag::Result<Limits> {
     let parsed = reserve.limits()?;
-    Ok(Limits {
-        reserve_cpu: parsed.cpu,
-        reserve_memory: parsed.memory,
-        memory_floor: parsed.memory_floor,
-        disk_floor: parsed.disk_floor,
-        starve_after: parsed.starve_after,
-    })
+    Ok(Limits::new(
+        parsed.cpu,
+        parsed.memory,
+        parsed.memory_floor,
+        parsed.disk_floor,
+        parsed.starve_after,
+    ))
+}
+
+/// The RAM build budget the global config's `[builds]` sets on a machine with `memory_total` bytes.
+#[cfg(target_os = "linux")]
+pub(crate) fn ram_budget(
+    builds: &fastgate_workspace::config::global::Builds,
+    memory_total: u64,
+) -> Result<fastgate_queue::builds::Budget, String> {
+    let bytes = builds.budget_bytes(memory_total).map_err(|d| d.cause)?;
+    Ok(fastgate_queue::builds::Budget::from_bytes(bytes))
 }
 
 #[cfg(target_os = "linux")]

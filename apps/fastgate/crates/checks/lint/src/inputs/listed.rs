@@ -74,7 +74,7 @@ fn one(
     if !includes(&shown) {
         return Ok(None);
     }
-    match fastgate_diag::findings::input::metadata(place.root, relative) {
+    match fastgate_base::fs::inspect::metadata(place.root, relative) {
         Ok(Some(entry)) if entry.is_file() => Ok(Some(shown)),
         Ok(Some(_)) => Err(format!("`{}` is not a regular file", slashed(relative))),
         Err(e) if e.kind() == std::io::ErrorKind::Other => {
@@ -112,9 +112,7 @@ pub(crate) fn tsc_inventory<'a>(
             .ok()
             .filter(|p| !dependency(p));
         let regular = match source {
-            Some(path) => {
-                fastgate_diag::findings::input::regular(place.root, path).ok() == Some(true)
-            }
+            Some(path) => fastgate_base::fs::inspect::regular(place.root, path).ok() == Some(true),
             None => absolute.is_file(),
         };
         if !regular || !files.insert(absolute.to_string_lossy().into_owned()) {
@@ -141,9 +139,7 @@ pub(crate) fn diagnostic_paths(
     let mut verified = Vec::new();
     for file in findings.iter().filter_map(|finding| finding.file.as_ref()) {
         if candidates.contains(file) {
-            if fastgate_diag::findings::input::regular(place.root, Path::new(file)).ok()
-                != Some(true)
-            {
+            if fastgate_base::fs::inspect::regular(place.root, Path::new(file)).ok() != Some(true) {
                 return Err("a diagnostic names an unverified project file");
             }
             verified.push(file.clone());

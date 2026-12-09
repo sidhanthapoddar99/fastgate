@@ -3,9 +3,10 @@
 use super::above_bound;
 use super::{Queue, Request, WaitFor, cache_shortfall, cancelled, internal, within, would_wait};
 use crate::lease::Lease;
-use crate::model::{self, Grant, Registration, Ticket, now_ms};
+use crate::model::{self, Grant, Registration, Ticket};
 use crate::schedule::Verdict;
 use crate::store::{Admission, TicketFile};
+use fastgate_base::time::now_ms;
 use fastgate_diag::{Diagnostic, Result, codes::queue as code};
 use std::time::{Duration, Instant};
 

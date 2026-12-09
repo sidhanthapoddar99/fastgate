@@ -1,8 +1,9 @@
 //! The queue forecasts the whole run from complete results for the same selection.
 
 use super::{Failure, Queue, Request, RunKind, Work};
+use fastgate_base::env::TOOL_WIDTH_ENV_NAMES;
+use fastgate_queue::Finished;
 use fastgate_queue::history::{MeasuredRun, WorkloadHistory};
-use fastgate_queue::{Finished, TOOL_WIDTH_ENV_NAMES};
 use fastgate_run::contract::Filter;
 use sha2::{Digest, Sha256};
 
@@ -78,12 +79,9 @@ fn digest(work: &Work<'_>, value: &impl serde::Serialize) -> Option<String> {
     if contains_secret(&value, &|text| redactor.apply(text) != text) {
         return None;
     }
-    serde_json::to_vec(&value).ok().map(|bytes| {
-        Sha256::digest(bytes)
-            .iter()
-            .map(|byte| format!("{byte:02x}"))
-            .collect()
-    })
+    serde_json::to_vec(&value)
+        .ok()
+        .map(|bytes| fastgate_base::hex::encode(Sha256::digest(bytes)))
 }
 
 fn contains_secret(value: &serde_json::Value, hidden: &impl Fn(&str) -> bool) -> bool {
