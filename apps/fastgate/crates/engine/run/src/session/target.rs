@@ -361,7 +361,7 @@ fn launcher(
         });
         env.insert("CARGO_BUILD_JOBS".into(), jobs.to_string());
     }
-    let launcher = Launcher::new(cwd, &t.run.wrap, &env, t.dir, log_name, slice)?
+    let launcher = Launcher::new(cwd, &t.run.wrap, &env, t.dir, log_name, slice, t.share)?
         .with_isolated_environment(isolated)
         .with_redactor(super::run_redactor(req.config, req.filter))
         .with_work_check(t.share.work_check());

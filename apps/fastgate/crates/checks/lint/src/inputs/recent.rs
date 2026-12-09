@@ -96,7 +96,7 @@ impl Window {
                 break;
             }
         }
-        fastgate_diag::findings::pool::each(&tasks, lanes, |path| scanner.walk(path))
+        crate::pool::each(&tasks, lanes, |path| scanner.walk(path))
             .into_iter()
             .collect::<io::Result<()>>()?;
         Ok(scanner.fifo.into_inner())

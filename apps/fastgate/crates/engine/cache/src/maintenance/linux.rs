@@ -17,7 +17,7 @@ pub(crate) use disabled::record_disable_locked;
 pub use disabled::{record_disable, reset_generation};
 pub use runs::RunActivity;
 
-use super::{Disable, Enable, LockMode, ORDINARY, Policy, Pruned, Status};
+use super::{Disable, Enable, LockMode, ORDINARY, Policy, Pruned, QueueIdle, Status};
 use fastgate_base::fs::{atomic, regular};
 use fastgate_store::{Area, Home, MAX_PROJECT_ID_LEN, PROJECT_ID_FILE, ProjectId};
 use fs::Folder;
@@ -93,27 +93,54 @@ pub fn enable_with(
     disabled::enable(dirs.cache.as_ref(), name, prepare)
 }
 
+/// `idle` checks the queue before a run folder whose creator has exited is retired, because a
+/// dead coordinator can leave a guarded worker on its lease.
 pub fn prune(
     home: &Home,
     project: Option<&ProjectId>,
     policy: Policy,
     apply: bool,
     now: SystemTime,
+    idle: QueueIdle,
 ) -> io::Result<BTreeMap<String, Pruned>> {
-    let queue = home.path(Area::Queue);
+    let queue = Queue {
+        path: &home.path(Area::Queue),
+        idle,
+    };
     let mode = if apply { Mode::Apply } else { Mode::Preview };
     projects(home, project)?
         .into_iter()
         .map(|(id, dirs)| {
-            let pruned = prune_project(&dirs, &queue, &id, policy, mode, now, |_| Ok(()))?;
+            let pruned = prune_project(&dirs, queue, &id, policy, mode, now, |_| Ok(()))?;
             Ok((id, pruned))
         })
         .collect()
 }
 
+/// The queue's folder in the home and the caller's check of it.
+#[derive(Clone, Copy)]
+struct Queue<'a> {
+    path: &'a Path,
+    idle: QueueIdle,
+}
+
+impl Queue<'_> {
+    fn idle(self, id: &str, mode: Mode) -> io::Result<bool> {
+        let idle = self.idle;
+        if let Mode::Automatic(until) = mode {
+            // Only the read-only queue scan can continue after the caller's deadline.
+            let queue = self.path.to_owned();
+            let id = id.to_owned();
+            crate::probe::within(until, move || idle(&queue, &id))
+        } else {
+            Ok(idle(self.path, id))
+        }
+    }
+}
+
 fn prune_project(
     dirs: &Dirs,
-    queue: &Path,
+    queue: Queue<'_>,
     id: &str,
     policy: Policy,
     mode: Mode,
@@ -129,16 +156,7 @@ fn prune_project(
         mode,
         now,
         &mut pruned,
-        || {
-            if let Mode::Automatic(until) = mode {
-                // Only the read-only queue scan can continue after the caller's deadline.
-                let queue = queue.to_owned();
-                let id = id.to_owned();
-                fastgate_exec::probe::within(until, move || runs::queue_idle(&queue, &id))
-            } else {
-                Ok(runs::queue_idle(queue, id))
-            }
-        },
+        || queue.idle(id, mode),
     )?;
     Ok(pruned)
 }

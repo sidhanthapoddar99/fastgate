@@ -580,6 +580,7 @@ name = "fastgate"
 version = "0.0.0"
 dependencies = [
  "clap",
+ "fastgate-analytics",
  "fastgate-base",
  "fastgate-cache",
  "fastgate-db",
@@ -604,6 +605,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "fastgate-analytics"
+version = "0.0.0"
+dependencies = [
+ "fastgate-base",
+ "fastgate-diag",
+ "fastgate-store",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
 name = "fastgate-base"
 version = "0.0.0"
 dependencies = [
@@ -622,8 +636,6 @@ version = "0.0.0"
 dependencies = [
  "fastgate-base",
  "fastgate-diag",
- "fastgate-exec",
- "fastgate-queue",
  "fastgate-store",
  "fastgate-workspace",
  "getrandom 0.4.3",
@@ -738,9 +750,9 @@ name = "fastgate-run"
 version = "0.0.0"
 dependencies = [
  "fastgate-base",
+ "fastgate-cache",
  "fastgate-diag",
  "fastgate-exec",
- "fastgate-queue",
  "fastgate-store",
  "fastgate-workspace",
  "libc",
@@ -761,6 +773,7 @@ dependencies = [
 name = "fastgate-status"
 version = "0.0.0"
 dependencies = [
+ "fastgate-analytics",
  "fastgate-base",
  "fastgate-diag",
  "fastgate-exec",
@@ -780,11 +793,10 @@ dependencies = [
  "fastgate-base",
  "fastgate-diag",
  "libc",
- "rusqlite",
+ "rustix",
  "serde",
  "sha2",
  "tempfile",
- "toml_edit",
 ]
 
 [[package]]
@@ -795,6 +807,7 @@ dependencies = [
  "fastgate-status",
  "ratatui",
  "serde_json",
+ "toml_edit",
 ]
 
 [[package]]

@@ -204,7 +204,7 @@ fn child(
     cmd.args(args);
     fastgate_db::bind::clear_inherited(&mut cmd);
     cmd.env_remove(DB_SETUP_FILE_ENV);
-    cmd.env(fastgate_db::procs::RUN_MARKER, &run.run);
+    cmd.env(fastgate_base::env::DB_RUN_ENV, &run.run);
     cmd.env(fastgate_base::env::LEASE_ENV, run.queue_run.as_str());
     cmd.env_remove(DB_CONTROL_SOCKET_ENV);
     cmd.env_remove(DB_WORKER_URLS_ENV);

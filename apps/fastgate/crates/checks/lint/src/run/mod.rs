@@ -13,10 +13,11 @@ mod whole;
 
 use crate::inputs::{self, Paths, snapshot::Snapshot};
 use crate::result::UnitResult;
-use crate::tool::{Argv, Mode, Tool};
-use crate::unit::Unit;
+use crate::tool::Argv;
 use fastgate_diag::{Diagnostic, codes::lint as code};
 use fastgate_exec::process::capture::Session;
+use fastgate_workspace::check::Unit;
+use fastgate_workspace::check::{Mode, Tool};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::time::{Duration, Instant};
@@ -84,15 +85,6 @@ impl Scope<'_> {
     fn partial(&self) -> bool {
         matches!(self, Self::Changed(_))
     }
-}
-
-pub fn run(unit: &Unit, ctx: Ctx<'_>) -> UnitResult {
-    scoped(unit, ctx, Scope::Full).unwrap_or_else(|| {
-        UnitResult::new(&unit.name, unit.tool.name()).not_run(Diagnostic::error(
-            &code::NO_FILES,
-            format!("{}: the full unit checked no files", unit.name),
-        ))
-    })
 }
 
 /// A partial unit can establish that none of the changed paths is eligible.

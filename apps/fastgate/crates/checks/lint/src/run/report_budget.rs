@@ -1,9 +1,9 @@
 //! One allowance shared by the native reports of a lint invocation.
 
 use super::invoke;
-use crate::unit::Unit;
 use fastgate_diag::codes::lint as code;
 use fastgate_exec::process::capture::ByteBudget;
+use fastgate_workspace::check::Unit;
 use std::sync::Mutex;
 
 /// Bounds native output before parsing and findings before collecting them across jobs.

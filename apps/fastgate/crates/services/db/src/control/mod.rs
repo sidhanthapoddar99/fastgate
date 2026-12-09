@@ -15,9 +15,6 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
-/// The path the session sets for a worker that uses the control protocol.
-pub const SOCKET_ENV: &str = "FASTGATE_DB_CONTROL_SOCKET";
-
 #[derive(Debug)]
 pub struct Control {
     path: PathBuf,

@@ -505,7 +505,7 @@ fn writer_retired(store: &Store, entry: &Entry) -> bool {
     let Some(slice) = &entry.slice else {
         return false;
     };
-    slice.starts_with("/sys/fs/cgroup") && crate::store::populated(slice) == Ok(false)
+    slice.starts_with(fastgate_exec::cgroup::ROOT) && crate::store::populated(slice) == Ok(false)
 }
 
 #[cfg(test)]

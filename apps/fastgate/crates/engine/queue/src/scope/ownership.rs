@@ -1,11 +1,11 @@
 //! A planned name carries no authority. The manager must create the unit and the cgroup must
 //! still be the one it created before fastgate reads it as evidence or acts on it.
 
-use super::{MemoryHigh, Slice, client, user_command};
+use super::{MemoryHigh, Slice, client};
 use fastgate_exec::cgroup;
-use fastgate_exec::client::{
-    Capture, RunError, busctl_timeout, property, run_tracked_until, valid_invocation,
-};
+use fastgate_exec::cgroup::manager::user_command;
+use fastgate_exec::cgroup::transient;
+use fastgate_exec::client::{Capture, RunError, property, run_tracked_until, valid_invocation};
 use fastgate_exec::process::scope::{RetirementError, RetirementStage, inactive_without_job};
 use rustix::fd::OwnedFd;
 use serde::{Deserialize, Serialize};
@@ -16,7 +16,6 @@ use std::time::{Duration, Instant};
 mod monitor;
 mod pin;
 mod retire;
-mod submission;
 #[cfg(test)]
 pub(crate) use pin::with_stalled_pin;
 
@@ -192,24 +191,10 @@ impl Slice {
         ];
         // Use the same manager runtime as systemd-run. The caller's bus belongs to the payload.
         fastgate_exec::client::plain_busctl_stderr(&mut cmd);
-        cmd.env_remove("DBUS_SESSION_BUS_ADDRESS")
-            .args([
-                "--user",
-                &busctl_timeout(deadline),
-                "call",
-                "org.freedesktop.systemd1",
-                "/org/freedesktop/systemd1",
-                "org.freedesktop.systemd1.Manager",
-                "StartTransientUnit",
-                "ssa(sv)a(sa(sv))",
-                &self.name,
-                "fail",
-                &properties.len().to_string(),
-            ])
-            .args(properties.iter().flatten())
-            .arg("0");
+        cmd.env_remove("DBUS_SESSION_BUS_ADDRESS");
+        transient::call(&mut cmd, deadline, &self.name, &properties);
         let (status, stderr) = run_tracked_until(&mut cmd, Capture::Stderr, deadline)?;
-        submission::outcome(status, &stderr, &self.name, &properties)?;
+        transient::outcome(status, &stderr, &self.name, &properties)?;
         Ok(SliceOwnership::Created { claim })
     }
 

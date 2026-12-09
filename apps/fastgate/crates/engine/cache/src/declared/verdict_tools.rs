@@ -2,8 +2,8 @@
 
 use super::{Request, refusal, resolve};
 use crate::Unkeyable;
+use crate::probe;
 use fastgate_base::forbidden;
-use fastgate_exec::probe;
 use std::{collections::BTreeSet, path::PathBuf, time::Instant};
 
 pub(super) fn paths(request: &Request<'_>, until: Instant) -> Result<BTreeSet<PathBuf>, Unkeyable> {

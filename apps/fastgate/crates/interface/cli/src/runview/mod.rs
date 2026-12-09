@@ -20,10 +20,11 @@ pub mod verdict;
 use crate::frame::spec::Failure;
 use crate::selection::Times;
 use clap::ArgMatches;
+use fastgate_analytics::Reader;
 use fastgate_diag::{Diagnostic, Severity, codes::run as code};
 use fastgate_run::machine::Seen;
 use fastgate_run::session::Report;
-use fastgate_store::{Home, ProjectId, Reader};
+use fastgate_store::{Home, ProjectId};
 use fastgate_workspace::config::Loaded;
 use fastgate_workspace::select::{Plan, SelectionKind};
 use std::collections::BTreeMap;
@@ -166,7 +167,7 @@ pub(crate) fn project_id_with(
 /// is no history yet.
 pub fn history(loaded: &Loaded) -> Result<(ProjectId, Option<Reader>), Failure> {
     let located = fastgate_store::locate()?;
-    let reader = fastgate_store::timings::open_reader_at(&located.path)?;
+    let reader = fastgate_analytics::timings::open_reader_at(&located.path)?;
     Ok((project_id(loaded)?, reader))
 }
 
@@ -182,7 +183,8 @@ pub fn last_times<'a>(
             return Ok(());
         };
         for name in names {
-            if let Some(s) = fastgate_store::timings::target_stats(&reader, project.as_str(), name)?
+            if let Some(s) =
+                fastgate_analytics::timings::target_stats(&reader, project.as_str(), name)?
             {
                 times.insert(name.to_owned(), s);
             }
@@ -207,14 +209,17 @@ pub fn last_times<'a>(
 /// What the store expects of each target: its median time and its newest full run's case count.
 /// History is a help, never a need: what cannot be read is unknown.
 pub fn expected(home: &Home, project: &ProjectId, targets: &[String]) -> Vec<model::Planned> {
-    let reader = fastgate_store::timings::open_reader(home).ok().flatten();
+    let reader = fastgate_analytics::timings::open_reader(home)
+        .ok()
+        .flatten();
     targets
         .iter()
         .map(|name| {
             let read = |reader: &Reader| {
-                let stats = fastgate_store::timings::target_stats(reader, project.as_str(), name);
+                let stats =
+                    fastgate_analytics::timings::target_stats(reader, project.as_str(), name);
                 let cases =
-                    fastgate_store::timings::last_case_count(reader, project.as_str(), name);
+                    fastgate_analytics::timings::last_case_count(reader, project.as_str(), name);
                 (stats.ok().flatten(), cases.ok().flatten())
             };
             let (stats, cases) = reader.as_ref().map(read).unwrap_or_default();

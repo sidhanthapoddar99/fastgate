@@ -1,7 +1,8 @@
 //! Unit runs against stand-in tools, including repeat runs and launch failures.
 
 use crate::common::{Project, codes};
-use fastgate_lint::{Status, Tool};
+use fastgate_lint::Status;
+use fastgate_workspace::check::Tool;
 
 fn formatter() -> Project {
     Project::new(

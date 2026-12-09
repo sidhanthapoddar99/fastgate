@@ -1,8 +1,8 @@
 //! A foreground run gives maintenance a small, shared budget after it publishes its result.
 
-use super::{Dirs, Policy, projects, prune_project};
+use super::{Dirs, Policy, Queue, QueueIdle, projects, prune_project};
+use crate::probe;
 use fastgate_base::fs::flock::FileLock;
-use fastgate_exec::probe;
 use fastgate_store::{Area, Home, ProjectId};
 use std::fs::{File, TryLockError};
 use std::io::{self, Write};
@@ -39,6 +39,7 @@ impl Mode {
 pub fn prune_automatically(
     home: &Home,
     project: &ProjectId,
+    idle: QueueIdle,
     policy: impl FnOnce() -> io::Result<Policy> + Send + 'static,
     before_prune: impl FnOnce(Instant, SystemTime) -> io::Result<()>,
     after_passes: impl FnOnce(u64, Instant, SystemTime) -> io::Result<()>,
@@ -56,7 +57,10 @@ pub fn prune_automatically(
         let policy = probe::within(until, policy)??;
         prune_project(
             &dirs,
-            &home.path(Area::Queue),
+            Queue {
+                path: &home.path(Area::Queue),
+                idle,
+            },
             project.as_str(),
             policy,
             Mode::Automatic(until),

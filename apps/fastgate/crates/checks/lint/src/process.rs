@@ -1,30 +1,12 @@
 //! Launch native checkers with the current capture budget and granted CPU lanes.
 
-#[cfg(target_os = "linux")]
-mod affinity;
-#[cfg(not(target_os = "linux"))]
-mod affinity {
-    use super::Failed;
-
-    pub(super) fn within<T>(
-        _: usize,
-        run: impl FnOnce() -> Result<T, Failed>,
-    ) -> Result<T, Failed> {
-        run()
-    }
-
-    pub(crate) fn set_lane(_: usize, _: usize) -> std::io::Result<()> {
-        Ok(())
-    }
-}
-
 use crate::run::Control;
+use fastgate_exec::affinity;
 use fastgate_exec::process::capture::{ByteBudget, MAX_OUTPUT, Output, Session};
 use std::path::Path;
 use std::process::Command;
 use std::time::Duration;
 
-pub(crate) use affinity::set_lane;
 pub use fastgate_exec::process::capture::Failed;
 /// One child of a unit: what to start, where, and under which grant.
 pub(crate) struct Launch<'a> {

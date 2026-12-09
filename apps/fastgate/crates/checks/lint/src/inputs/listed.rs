@@ -1,7 +1,7 @@
 //! Validate each project source in a native file inventory.
 
 use crate::finding::{Place, lexical, slashed};
-use crate::tool::Tool;
+use fastgate_workspace::check::Tool;
 use std::collections::BTreeSet;
 use std::path::{Component, Path};
 

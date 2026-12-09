@@ -5,6 +5,7 @@
 
 use crate::machine::{self, Usage};
 use fastgate_base::RunId;
+use fastgate_exec::cgroup::manager::{self, keep_runtime, user_command};
 use fastgate_exec::process::scope::name as units;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -74,7 +75,7 @@ impl Slice {
         let (name, rel) = run_placement(own, &unit);
         Self {
             scope: scope_unit(&name),
-            dir: machine::cgroup_dir(&format!("{}/{rel}", manager_root())),
+            dir: machine::cgroup_dir(&format!("{}/{rel}", manager::manager_cgroup_path())),
             name,
         }
     }
@@ -269,12 +270,6 @@ fn missing(path: &Path) -> bool {
     crate::bounded_io::missing(path).unwrap_or(false)
 }
 
-/// The cgroup of this user's systemd manager, under which every slice it makes lives.
-fn manager_root() -> String {
-    let uid = rustix::process::getuid().as_raw();
-    format!("/user.slice/user-{uid}.slice/user@{uid}.service")
-}
-
 fn run_placement(own: Option<&Path>, unit: &str) -> (String, String) {
     let rel = own
         .and_then(|path| path.strip_prefix(machine::CGROUP_ROOT).ok())
@@ -321,20 +316,14 @@ fn scope_unit(slice: &str) -> String {
     }
 }
 
-/// Whether this user has a systemd user manager that can make scopes: `systemd-run` is on the
-/// path, and the manager's private socket exists.
+/// Whether this user has a systemd user manager that can make scopes.
 pub fn available() -> bool {
-    manager_dir().join("systemd/private").exists() && on_path("systemd-run")
+    manager::available()
 }
 
-/// As [`available`], or why the manager's socket could not be checked, for a reader that must
-/// not take an unread answer for "no".
+/// As [`available`], or why the manager's socket could not be checked.
 pub fn state() -> Result<bool, String> {
-    let socket = manager_dir().join("systemd/private");
-    let present = socket
-        .try_exists()
-        .map_err(|e| format!("{} could not be checked: {e}", socket.display()))?;
-    Ok(present && on_path("systemd-run"))
+    manager::state()
 }
 
 #[cfg(test)]
@@ -347,45 +336,6 @@ fn quiet_until(cmd: &mut Command, deadline: Instant) -> bool {
     use fastgate_exec::client::{Capture, run_until};
 
     run_until(cmd, Capture::None, deadline).is_ok_and(|(status, _)| status.success())
-}
-
-/// `program`, able to reach the user manager. systemd's tools find the manager only through
-/// `XDG_RUNTIME_DIR`, which a cleared environment lacks and a test points at a folder of its own.
-fn user_command(program: &str) -> Command {
-    let mut cmd = Command::new(program);
-    cmd.env("XDG_RUNTIME_DIR", manager_dir());
-    cmd
-}
-
-/// Gives a scope's command the caller's own `XDG_RUNTIME_DIR`, where the queue lives, when
-/// [`user_command`] replaced it for systemd.
-fn keep_runtime(cmd: &mut Command) {
-    if let Some(own) = std::env::var_os("XDG_RUNTIME_DIR")
-        && Path::new(&own) != manager_dir()
-    {
-        let mut set = OsString::from("--setenv=XDG_RUNTIME_DIR=");
-        set.push(own);
-        cmd.arg(set);
-    }
-}
-
-/// The runtime folder of this user's systemd manager: `XDG_RUNTIME_DIR` when the manager's socket
-/// is there, and systemd's own place for this user otherwise.
-pub fn manager_dir() -> PathBuf {
-    match std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from) {
-        Some(dir) if dir.join("systemd/private").exists() => dir,
-        _ => runtime_dir(),
-    }
-}
-
-/// Where systemd keeps this user's runtime files when `XDG_RUNTIME_DIR` is unset.
-pub(crate) fn runtime_dir() -> PathBuf {
-    PathBuf::from(format!("/run/user/{}", rustix::process::getuid().as_raw()))
-}
-
-fn on_path(program: &str) -> bool {
-    std::env::var_os("PATH")
-        .is_some_and(|paths| std::env::split_paths(&paths).any(|dir| dir.join(program).is_file()))
 }
 
 /// The usage of the cgroup at `dir` now.

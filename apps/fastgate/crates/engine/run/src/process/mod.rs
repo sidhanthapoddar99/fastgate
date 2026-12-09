@@ -125,8 +125,9 @@ impl Launcher {
         folder: &Folder,
         name: &str,
         slice: Option<Slice>,
+        share: &dyn crate::machine::Share,
     ) -> fastgate_diag::Result<Self> {
-        let log = file_launch::new_log(folder, name)?;
+        let log = file_launch::new_log(folder, name, share)?;
         Ok(Self::with_log(
             root,
             wrap,

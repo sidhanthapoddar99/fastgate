@@ -10,6 +10,7 @@ publish.workspace = true
 fastgate-base.workspace = true
 fastgate-status.workspace = true
 ratatui.workspace = true
+toml_edit.workspace = true
 
 [dev-dependencies]
 serde_json.workspace = true

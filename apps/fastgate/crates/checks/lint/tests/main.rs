@@ -6,7 +6,6 @@ mod common;
 mod evidence;
 #[cfg(unix)]
 mod inputs;
-mod parse;
 #[cfg(unix)]
 mod run;
 #[cfg(unix)]

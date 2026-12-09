@@ -10,6 +10,7 @@ mod fmt;
 mod overlay;
 mod pages;
 pub mod run;
+pub mod settings;
 mod theme;
 mod ui;
 mod widgets;

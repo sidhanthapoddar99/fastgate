@@ -1,12 +1,13 @@
 //! The public ladder verdict and the private report verified by the supervisor.
 
 use super::{plan::Mode, supervisor::fault};
+use crate::frame::render;
 use crate::frame::{
     emit::{self, Printed},
     spec::{Failure, Outcome},
 };
 use crate::runview::verdict;
-use fastgate_diag::{Diagnostic, render};
+use fastgate_diag::Diagnostic;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use std::{path::PathBuf, time::Duration};
@@ -59,11 +60,11 @@ pub(super) struct Report {
     failure: Option<u8>,
     diagnostics: Vec<Value>,
     #[serde(skip)]
-    insights: Option<fastgate_status::insights::Snapshot>,
+    insights: Option<fastgate_analytics::insights::Snapshot>,
     #[serde(skip)]
-    insight_memory: Vec<fastgate_status::insights::MemorySample>,
+    insight_memory: Vec<fastgate_analytics::insights::MemorySample>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub(super) leaf_insight_memory: Vec<fastgate_status::insights::MemorySample>,
+    pub(super) leaf_insight_memory: Vec<fastgate_analytics::insights::MemorySample>,
     #[cfg(not(target_os = "linux"))]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) pending_timings: Option<crate::runview::record::Pending>,

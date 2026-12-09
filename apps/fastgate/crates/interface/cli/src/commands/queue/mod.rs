@@ -15,17 +15,33 @@ use fastgate_diag::{Diagnostic, codes::cli as cli_code};
 use fastgate_queue::{Limits, Queue, Store};
 use fastgate_store::{Area, Home};
 
-/// Start with a resource-only request before a caller adds tool-specific claims.
-pub(crate) fn resource_ask(threads_max: u32, memory: u64) -> fastgate_queue::Ask {
-    fastgate_queue::Ask {
-        threads_min: 1,
-        threads_max,
-        memory,
-        temp: None,
-        slots: Default::default(),
-        locks: Default::default(),
-        alone: false,
-    }
+/// A dead coordinator can leave a guarded worker on its lease. Check the same ledger used
+/// for admission before retiring any process-owned folder whose creator has already exited.
+#[cfg(target_os = "linux")]
+pub(crate) fn project_idle(path: &std::path::Path, project: &str) -> bool {
+    let Ok(store) = Store::existing(path) else {
+        return false;
+    };
+    let Some(store) = store else { return true };
+    store.scan().is_ok_and(|scan| {
+        scan.damaged.is_empty()
+            && !scan
+                .leases
+                .iter()
+                .any(|lease| lease.lease.ticket.who.project == project)
+            && !scan
+                .tickets
+                .iter()
+                .chain(&scan.stalled)
+                .any(|ticket| ticket.who.project == project)
+    })
+}
+
+/// Only Linux retires run folders, so this answer is never read; it says the queue is busy,
+/// because it cannot be checked.
+#[cfg(not(target_os = "linux"))]
+pub(crate) fn project_idle(_: &std::path::Path, _: &str) -> bool {
+    false
 }
 
 pub const SPEC: Spec = Spec {
@@ -155,20 +171,6 @@ pub(crate) fn ram_budget(
 ) -> Result<fastgate_queue::builds::Budget, String> {
     let bytes = builds.budget_bytes(memory_total).map_err(|d| d.cause)?;
     Ok(fastgate_queue::builds::Budget::from_bytes(bytes))
-}
-
-#[cfg(target_os = "linux")]
-/// Private fixtures can give their small workload a cold estimate of its own.
-pub(super) fn fixture_memory(queue: &Queue, setting: &str, default: u64) -> u64 {
-    if !matches!(queue.probe, fastgate_queue::Probe::Fixed(_)) {
-        return default;
-    }
-    std::env::var(setting)
-        .ok()
-        .and_then(|value| value.parse::<u64>().ok())
-        .and_then(|mib| mib.checked_mul(1 << 20))
-        .filter(|bytes| *bytes >= 256 << 20)
-        .unwrap_or(default)
 }
 
 #[cfg(test)]

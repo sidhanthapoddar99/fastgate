@@ -40,7 +40,7 @@ impl<'a, 'r> Group<'a, 'r> {
     ) -> fastgate_diag::Result<Self> {
         let bad = |why| Diagnostic::error(&code::CANNOT_START, why);
         let folder = t.dir.claim_child(t.name).map_err(bad)?;
-        let log = FileLog::create(t.dir, log_name)?;
+        let log = FileLog::create(t.dir, log_name, t.share)?;
         let deadline = Instant::now()
             .checked_add(t.run.timeout)
             .ok_or_else(|| bad("the per-file target deadline overflowed".to_owned()))?;

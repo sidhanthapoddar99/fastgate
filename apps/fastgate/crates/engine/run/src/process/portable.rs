@@ -90,8 +90,9 @@ impl Launcher {
         folder: &Folder,
         name: &str,
         slice: Option<Slice>,
+        share: &dyn crate::machine::Share,
     ) -> fastgate_diag::Result<Self> {
-        Ok(FileLog::create(folder, name)?.launch(root, wrap, env, folder, slice))
+        Ok(FileLog::create(folder, name, share)?.launch(root, wrap, env, folder, slice))
     }
 
     fn with_shared_log(

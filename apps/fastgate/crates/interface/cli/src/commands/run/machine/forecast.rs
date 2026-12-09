@@ -16,13 +16,7 @@ pub(super) fn load(
         return Ok(None);
     };
     let key = format!("{}:{workload}", request.target);
-    let history = queue
-        .store
-        .workload_history(&request.project, &key, request.class)?;
-    if let Some(estimate) = history.estimate() {
-        estimate.apply(request, 0);
-    }
-    Ok(Some(history))
+    Ok(Some(queue.store.workload_for(request, &key)?))
 }
 
 pub(super) fn record(history: Option<WorkloadHistory>, finished: &Finished, exit: u8) {

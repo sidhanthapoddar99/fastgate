@@ -84,9 +84,6 @@ pub use session::{Closed, Opened, Session, SessionOptions, finish_run};
 #[cfg(target_os = "linux")]
 pub use spec::{Database, Hook};
 
-/// The variable that names the run file for every process of a run.
-pub const RUN_FILE_ENV: &str = "FASTGATE_DB_RUN_FILE";
-
 #[cfg(not(target_os = "linux"))]
 pub fn unavailable() -> fastgate_diag::Diagnostic {
     fastgate_diag::Diagnostic::error(

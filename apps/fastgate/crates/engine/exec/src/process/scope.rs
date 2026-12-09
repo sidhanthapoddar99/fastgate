@@ -7,8 +7,8 @@
 //! A target's slice gives the peak memory of its whole process tree, tells when the tree has
 //! retired, and kills it. Stopping the run's slice stops every slice below it.
 
-use super::manager::{self, command as manager_command};
 use crate::cgroup;
+use crate::cgroup::manager::{self, command as manager_command};
 use crate::client;
 use rustix::fd::OwnedFd;
 use std::path::{Path, PathBuf};
@@ -211,8 +211,7 @@ impl RunSlice {
     }
 }
 
-/// The root of the cgroup v2 tree.
-const CGROUP_ROOT: &str = "/sys/fs/cgroup";
+use crate::cgroup::ROOT as CGROUP_ROOT;
 
 /// The exit of a child that refused to start its work, because it could not see itself under its
 /// slice with swap off.

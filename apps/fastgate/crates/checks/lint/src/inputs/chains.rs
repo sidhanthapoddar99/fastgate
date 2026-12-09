@@ -1,6 +1,6 @@
 //! Native config inheritance, followed for input-change checks.
 
-use crate::tool::Tool;
+use fastgate_workspace::check::Tool;
 use std::path::{Component, Path, PathBuf};
 
 /// The longest config file read; a longer one is not a config.

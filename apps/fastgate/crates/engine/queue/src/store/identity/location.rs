@@ -88,7 +88,7 @@ pub fn boot_id() -> Result<&'static str> {
     let path = Path::new(fastgate_base::proc::BOOT_ID);
     cached_boot_id(&ID, || {
         let id = crate::bounded_io::text(path)?.trim().to_owned();
-        if id.len() == 36 && id.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-') {
+        if fastgate_base::proc::is_loose_boot_id(&id) {
             Ok(id)
         } else {
             Err(std::io::Error::other("invalid kernel boot ID"))

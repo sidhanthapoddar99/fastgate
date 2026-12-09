@@ -31,12 +31,7 @@ impl Forecast {
         let (threads, _) = queue.stable_capacity(req)?;
         let width = threads.min(req.ask.threads_max);
         let key = key(loaded, pick, width)?;
-        let history = queue
-            .store
-            .workload_history(&req.project, &key, req.class)?;
-        if let Some(estimate) = history.estimate() {
-            estimate.apply(req, 0);
-        }
+        let history = queue.store.workload_for(req, &key)?;
         Ok(Some(Self { history, width }))
     }
 

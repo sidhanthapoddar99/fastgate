@@ -123,6 +123,6 @@ fn a_repeat_that_is_the_start_of_a_longer_diagnostic_never_cuts_it() {
     ];
     drop_repeated(&mut packets).unwrap();
     let second = &packets[1].worker.diagnostics;
-    assert_eq!(*second, fastgate_diag::render::text(&long), "{second}");
+    assert_eq!(*second, crate::frame::render::text(&long), "{second}");
     assert_eq!(collect(&packets, "diagnostics").unwrap().len(), 2);
 }

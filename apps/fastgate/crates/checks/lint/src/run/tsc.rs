@@ -8,8 +8,8 @@ use crate::inputs::{self, receipt::FileReceipt};
 use crate::parse::Warnings;
 use crate::result::{Evidence, UnitResult};
 use crate::tool::Argv;
-use crate::unit::Unit;
 use fastgate_diag::codes::lint as code;
+use fastgate_workspace::check::Unit;
 use std::collections::BTreeSet;
 
 enum Preflight {

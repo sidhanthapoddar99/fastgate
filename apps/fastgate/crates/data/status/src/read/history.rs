@@ -7,9 +7,9 @@ use crate::doc::{
     Analytics, Builds, CaseFailure, CaseLists, CaseTimes, History, Part, ProjectStats, RunResult,
     Share, ShareRow, TargetResult, TargetTimes,
 };
+use fastgate_analytics::Reader;
+use fastgate_analytics::timings::{CaseStats, KnownFailures, RecentRun, Stats};
 use fastgate_base::time::millis;
-use fastgate_store::Reader;
-use fastgate_store::timings::{CaseStats, KnownFailures, RecentRun, Stats};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// How many finished runs the history shows.
@@ -42,8 +42,8 @@ fn read_now(
     now_ms: u64,
     known: &mut KnownFailures,
 ) -> fastgate_diag::Result<Read> {
-    let recent = fastgate_store::timings::recent_runs_known(reader, RUNS, known)?;
-    let targets = fastgate_store::timings::all_target_stats(reader)?;
+    let recent = fastgate_analytics::timings::recent_runs_known(reader, RUNS, known)?;
+    let targets = fastgate_analytics::timings::all_target_stats(reader)?;
     let hits = reader.cache_hits()?;
     Ok(Read {
         projects: project_stats(&recent, hits.as_ref()),
@@ -58,7 +58,7 @@ fn read_now(
 /// The slowest cases and the ones getting slower, across every project, in one pass over the
 /// store's case rows.
 pub fn read_cases(reader: &Reader, now_ms: u64) -> fastgate_diag::Result<CaseLists> {
-    let cases = fastgate_store::timings::all_case_stats(reader)?
+    let cases = fastgate_analytics::timings::all_case_stats(reader)?
         .iter()
         .map(|(project, case)| case_times(project, case))
         .collect();

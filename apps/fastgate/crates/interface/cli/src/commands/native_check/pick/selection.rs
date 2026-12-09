@@ -155,7 +155,7 @@ fn planned(
     let check = &loaded.config.checks[&unit.name].unit;
     let tool = check.tool;
     let full = kind.whole_unit()
-        || tool == fastgate_lint::Tool::Clippy
+        || tool == fastgate_workspace::check::Tool::Clippy
         || outside
         || unit.reasons.iter().any(|r| match r.why {
             Why::Unowned
@@ -166,7 +166,7 @@ fn planned(
             | Why::TrackedLinkChanged
             | Why::CargoGraphUnavailable => true,
             Why::ToolConfig => {
-                tool != fastgate_lint::Tool::Rustfmt
+                tool != fastgate_workspace::check::Tool::Rustfmt
                     || r.path.as_ref().is_some_and(|path| global.contains(path))
             }
             Why::Reads { .. } => r.path.as_deref().is_some_and(|path| {

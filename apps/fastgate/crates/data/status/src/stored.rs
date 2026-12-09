@@ -27,9 +27,9 @@ impl<T> Stored<T> {
         home: &Path,
         stamp: Stamp,
         now: Instant,
-        read: impl FnOnce(&fastgate_store::Reader) -> fastgate_diag::Result<T>,
+        read: impl FnOnce(&fastgate_analytics::Reader) -> fastgate_diag::Result<T>,
     ) -> Self {
-        let read = fastgate_store::timings::open_reader_at(home)
+        let read = fastgate_analytics::timings::open_reader_at(home)
             .and_then(|reader| reader.map(|r| read(&r)).transpose())
             .map_err(|d| d.cause.clone());
         Self {

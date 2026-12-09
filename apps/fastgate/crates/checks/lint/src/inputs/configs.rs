@@ -1,8 +1,8 @@
 //! Config files to watch for edits during a check, including known names and inherited settings.
 
 use super::chains;
-use crate::tool::Tool;
-use crate::unit::Unit;
+use fastgate_workspace::check::Tool;
+use fastgate_workspace::check::Unit;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 

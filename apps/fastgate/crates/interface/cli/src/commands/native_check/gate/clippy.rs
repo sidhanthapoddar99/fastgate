@@ -1,7 +1,8 @@
 //! Carry the verdict of an exact Clippy invocation between two rows of one gate run.
 
 use super::super::{pick::Pick, probe::Observation, worker::SharedCheck};
-use fastgate_lint::{Scope, Status, Tool, UnitResult, inputs::receipt::FileReceipt};
+use fastgate_lint::{Scope, Status, UnitResult, inputs::receipt::FileReceipt};
+use fastgate_workspace::check::Tool;
 use fastgate_workspace::config::Loaded;
 use fastgate_workspace::git::Repo;
 use std::collections::BTreeMap;

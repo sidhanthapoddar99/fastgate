@@ -4,6 +4,7 @@
 use super::{GRACE, retire, tree};
 use super::{Launcher, Retire, owned, redact::Redactor, scope};
 use crate::folder::Folder;
+use crate::machine::Share;
 use fastgate_diag::{Diagnostic, codes::run as code};
 #[cfg(target_os = "linux")]
 use fastgate_exec::capabilities::{Allocation, RetirementProof, for_allocation};
@@ -18,7 +19,11 @@ pub(crate) struct FileLog {
     path: PathBuf,
 }
 
-pub(super) fn new_log(folder: &Folder, name: &str) -> fastgate_diag::Result<TextLog> {
+pub(super) fn new_log(
+    folder: &Folder,
+    name: &str,
+    share: &dyn Share,
+) -> fastgate_diag::Result<TextLog> {
     let file = folder
         .new_file(name)
         .map_err(|why| Diagnostic::error(&code::CANNOT_START, why))?;
@@ -27,7 +32,7 @@ pub(super) fn new_log(folder: &Folder, name: &str) -> fastgate_diag::Result<Text
     let log = {
         let mut log = log;
         let prepare = || -> std::io::Result<_> {
-            if let Some(path) = fastgate_queue::launch::TempDirectories::staging_logs()? {
+            if let Some(path) = share.staging_logs()? {
                 log.stage(&path)?;
             }
             Ok(log)
@@ -39,13 +44,19 @@ pub(super) fn new_log(folder: &Folder, name: &str) -> fastgate_diag::Result<Text
             )
         })?
     };
+    #[cfg(not(target_os = "linux"))]
+    let _ = share;
     Ok(log)
 }
 
 impl FileLog {
-    pub(crate) fn create(folder: &Folder, name: &str) -> fastgate_diag::Result<Self> {
+    pub(crate) fn create(
+        folder: &Folder,
+        name: &str,
+        share: &dyn Share,
+    ) -> fastgate_diag::Result<Self> {
         Ok(Self {
-            file: Arc::new(Mutex::new(new_log(folder, name)?)),
+            file: Arc::new(Mutex::new(new_log(folder, name, share)?)),
             path: folder.path().join(name),
         })
     }

@@ -12,7 +12,7 @@ use std::path::Path;
 use std::process::Command;
 
 #[cfg(target_os = "linux")]
-const CGROUP: &str = "/sys/fs/cgroup";
+use fastgate_exec::cgroup::ROOT as CGROUP;
 #[cfg(target_os = "linux")]
 const DROP_IN: &str = "60-fastgate-io-accounting.conf";
 

@@ -1,7 +1,8 @@
 //! A unit uses its tool's eligible files and names any empty path entry.
 
 use crate::common::{Project, codes};
-use fastgate_lint::{Control, Ctx, Mode, ReportBudget, Status, Tool};
+use fastgate_lint::{Control, Ctx, ReportBudget, Status};
+use fastgate_workspace::check::{Mode, Tool};
 
 #[test]
 fn the_formatter_checks_every_kind_it_formats_not_a_fixed_list() {
@@ -109,7 +110,7 @@ fn each_tool_is_held_to_the_cores_it_was_given() {
     let p = Project::new(Tool::Ruff, &[("app/pkg/a.py", "x = 1\n")]);
     p.run_with(
         &p.unit(Tool::Ruff, &["pkg"], &[]),
-        fastgate_lint::Mode::Check,
+        fastgate_workspace::check::Mode::Check,
         3,
     );
     assert!(
@@ -118,7 +119,11 @@ fn each_tool_is_held_to_the_cores_it_was_given() {
         p.calls()
     );
     let t = Project::new(Tool::Tsc, &[("app/tsconfig.json", "{}"), ("app/a.ts", "")]);
-    t.run_with(&t.unit(Tool::Tsc, &[], &[]), fastgate_lint::Mode::Check, 3);
+    t.run_with(
+        &t.unit(Tool::Tsc, &[], &[]),
+        fastgate_workspace::check::Mode::Check,
+        3,
+    );
     assert!(
         t.calls().contains(&format!("--checkers {threads}")),
         "{}",
@@ -658,7 +663,7 @@ fn individually_small_oxlint_batches_can_exhaust_the_combined_report_budget() {
         p.put(&path, text);
     }
     let budget = ReportBudget::new(1 << 20, 2);
-    let result = fastgate_lint::run::run(
+    let result = crate::common::run_one(
         &p.unit(Tool::Oxlint, &["src/**/*.ts"], &[]),
         Ctx {
             root: p.root(),
@@ -672,6 +677,7 @@ fn individually_small_oxlint_batches_can_exhaust_the_combined_report_budget() {
                 ..Control::default()
             },
         },
+        1,
     );
     assert_eq!(result.status(), Status::NotRun, "{:?}", result.problems());
     assert_eq!(codes(&result), ["FG9015"]);

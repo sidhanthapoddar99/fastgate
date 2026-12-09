@@ -97,18 +97,9 @@ pub(crate) fn caps(
         return Ok((Cap::default(), Cap::default()));
     }
     let budget = queue.limits.budget(&queue.machine()?)?;
-    let machine = Cap {
-        threads: Some(budget.threads),
-        memory: Some(budget.memory),
-        ..Cap::default()
-    };
     let project = share(&project)?;
     let checkout = share(&checkout)?;
-    let project_ceiling = project.resolved(&budget);
-    let checkout_ceiling = checkout.resolved(&budget);
-    if exceeds(project_ceiling, machine)
-        || exceeds(checkout_ceiling, machine.strictest(project_ceiling))
-    {
+    if budget.clamps(project, checkout) {
         warnings.push(Diagnostic::warning(
             &code::SHARE_CLAMPED,
             "the configured project or checkout share was reduced to its enclosing budget",
@@ -118,29 +109,9 @@ pub(crate) fn caps(
 }
 
 fn share(share: &fastgate_workspace::config::project::ShareSection) -> Result<Cap, Failure> {
-    let mut cap = Cap::default();
-    match limit(share.cpu.as_ref(), Unit::Threads)? {
-        Some(Amount::Count(n)) => cap.threads = Some(u32::try_from(n).unwrap_or(u32::MAX)),
-        Some(Amount::Percent(n)) => cap.threads_percent = Some(n),
-        None => {}
-    }
-    match limit(share.memory.as_ref(), Unit::Memory)? {
-        Some(Amount::Count(n)) => cap.memory = Some(n),
-        Some(Amount::Percent(n)) => cap.memory_percent = Some(n),
-        None => {}
-    }
-    Ok(cap)
-}
-
-fn exceeds(request: Cap, ceiling: Cap) -> bool {
-    request
-        .threads
-        .zip(ceiling.threads)
-        .is_some_and(|(need, max)| need > max)
-        || request
-            .memory
-            .zip(ceiling.memory)
-            .is_some_and(|(need, max)| need > max)
+    let threads = limit(share.cpu.as_ref(), Unit::Threads)?;
+    let memory = limit(share.memory.as_ref(), Unit::Memory)?;
+    Ok(Cap::from_amounts(threads, memory))
 }
 
 /// One configured limit, in the units the user supplied.

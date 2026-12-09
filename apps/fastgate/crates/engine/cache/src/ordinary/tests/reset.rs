@@ -355,6 +355,7 @@ fn lookup_during_prune_uses_the_whole_open_receipt_or_misses() {
             policy,
             true,
             SystemTime::now(),
+            |_, _| true,
         )
         .unwrap();
         assert_eq!(removed[v.fixture.project.as_str()].passes, 1);

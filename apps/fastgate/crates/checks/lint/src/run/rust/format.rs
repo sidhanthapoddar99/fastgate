@@ -4,7 +4,7 @@ use super::super::{Ctx, Scope, Watch, by_file, invoke};
 use super::metadata::{self, Workspace};
 use crate::inputs::{self, Paths, rust as configs};
 use crate::result::{Evidence, Invocation, UnitResult};
-use crate::{Mode, Unit};
+use fastgate_workspace::check::{Mode, Unit};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
@@ -107,8 +107,12 @@ fn observe(
     batch: &[String],
     evidence: &mut Evidence,
 ) -> invoke::Result<()> {
-    let argv = crate::tool::Argv::new(crate::Tool::Rustfmt, Mode::Check, ctx.threads)
-        .expect("rustfmt checks files");
+    let argv = crate::tool::Argv::new(
+        fastgate_workspace::check::Tool::Rustfmt,
+        Mode::Check,
+        ctx.threads,
+    )
+    .expect("rustfmt checks files");
     let options: Vec<_> = edition
         .map(|value| format!("--edition={value}"))
         .into_iter()

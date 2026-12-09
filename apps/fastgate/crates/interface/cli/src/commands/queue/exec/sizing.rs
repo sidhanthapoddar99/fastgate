@@ -45,13 +45,7 @@ impl Sizing {
         digest.update(width.to_le_bytes());
         let hash = fastgate_base::hex::encode(digest.finalize());
         let target = format!("exec:{key}:{hash}");
-        let history = queue
-            .store
-            .workload_history(&req.project, &target, req.class)?;
-        if let Some(estimate) = history.estimate() {
-            estimate.apply(req, 0);
-        }
-        Ok(Self(history))
+        Ok(Self(queue.store.workload_for(req, &target)?))
     }
 
     pub(super) fn record(&self, finished: &Finished) -> Option<Diagnostic> {

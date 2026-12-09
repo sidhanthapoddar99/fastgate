@@ -3,7 +3,7 @@
 use super::Mode;
 use crate::commands::insights;
 use crate::runview::record::History;
-use fastgate_status::insights::{CurrentRun, Observation, refresh};
+use fastgate_analytics::insights::{CurrentRun, Observation, refresh};
 use serde_json::{Value, json};
 
 pub(super) fn after_work(

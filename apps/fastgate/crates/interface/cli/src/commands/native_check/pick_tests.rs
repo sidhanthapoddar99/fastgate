@@ -1,5 +1,5 @@
 use super::{ConfigInputs, Job, Kind, Scope, Tool, UnitScope, named, selected, short_capture_jobs};
-use fastgate_lint::Unit;
+use fastgate_workspace::check::Unit;
 use fastgate_workspace::config::{Find, LoadOptions, Loaded};
 use fastgate_workspace::git::Repo;
 use fastgate_workspace::select::Changes;

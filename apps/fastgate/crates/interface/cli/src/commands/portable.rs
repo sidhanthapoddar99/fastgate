@@ -45,7 +45,7 @@ pub(super) fn request(
         target: target.into(),
         class: Class::Suite,
         priority: Priority::Normal,
-        ask: super::queue::resource_ask(
+        ask: fastgate_queue::Ask::resources(
             ceiling.threads.unwrap_or(available.threads).max(1),
             ceiling.memory.unwrap_or(guessed).min(available.memory),
         ),
@@ -112,14 +112,7 @@ pub(super) fn supervise(
         std::env::consts::OS,
         request.ask.threads_max,
     );
-    let history = queue
-        .store
-        .workload_history(&request.project, &history_key, request.class);
-    if let Ok(history) = &history
-        && let Some(estimate) = history.estimate()
-    {
-        estimate.apply(&mut request, 0);
-    }
+    let history = queue.store.workload_for(&mut request, &history_key);
     let interrupt = Interrupt::catch().map_err(fault)?;
     let run = request.run.clone();
     let target = request.target.clone();

@@ -17,9 +17,6 @@ pub mod session_environment;
 pub mod tree;
 pub mod view;
 
-/// The removed Cargo seeder's environment key, for callers that name it through this crate.
-pub const RETIRED_SEED_ENV: &str = fastgate_base::env::RETIRED_SEED_ENV;
-
 pub use build::checks::Check;
 pub use build::graph::{JobId, RunGraph};
 pub use build::resolve::{Config, Log};
@@ -28,7 +25,7 @@ pub use build::runs::{
     Step, StepPath,
 };
 pub use keys::database;
-pub use keys::options::{CONFIG_DIR, CONFIG_ENV, FlagValue, OPTIONS, OptionDef};
+pub use keys::options::{CONFIG_DIR, FlagValue, OPTIONS, OptionDef};
 pub use keys::project::CacheSection;
 pub use keys::{global, options, project};
 pub use load::process::env_vars;

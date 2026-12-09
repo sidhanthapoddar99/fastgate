@@ -6,8 +6,8 @@ use crate::parse::{self, Output, Report, Warnings};
 use crate::process::{self, Failed};
 use crate::result::InvocationExit;
 use crate::tool::{Argv, Exit, meaning, version_in};
-use crate::unit::Unit;
 use fastgate_diag::{Diagnostic, codes::lint as code};
+use fastgate_workspace::check::Unit;
 use std::process::Command;
 
 pub type Result<T> = std::result::Result<T, Box<Diagnostic>>;
@@ -41,7 +41,7 @@ pub fn version(unit: &Unit, ctx: &Ctx<'_>) -> Result<String> {
 
 pub(super) fn version_words(unit: &Unit) -> Vec<String> {
     let mut words = Vec::new();
-    if unit.tool == crate::Tool::Clippy {
+    if unit.tool == fastgate_workspace::check::Tool::Clippy {
         words.push("clippy".into());
     }
     words.push("--version".into());
@@ -60,7 +60,13 @@ pub fn call(
 
 /// Metadata uses Cargo from the same pinned toolchain as the check.
 pub(super) fn cargo_metadata(unit: &Unit, ctx: &Ctx<'_>, words: &[String]) -> Result<Output> {
-    call_with(unit, ctx, words, &[], Some(crate::Tool::Clippy))
+    call_with(
+        unit,
+        ctx,
+        words,
+        &[],
+        Some(fastgate_workspace::check::Tool::Clippy),
+    )
 }
 
 fn call_with(
@@ -68,7 +74,7 @@ fn call_with(
     ctx: &Ctx<'_>,
     words: &[String],
     env: &[(String, String)],
-    program: Option<crate::Tool>,
+    program: Option<fastgate_workspace::check::Tool>,
 ) -> Result<Output> {
     let rust = unit
         .tool
@@ -95,7 +101,7 @@ fn call_with(
 pub(super) fn command_line(
     unit: &Unit,
     rust: Option<&super::rust::Launch>,
-    program: Option<crate::Tool>,
+    program: Option<fastgate_workspace::check::Tool>,
     words: &[String],
 ) -> Vec<String> {
     let mut argv = unit.launcher.clone();
@@ -127,19 +133,19 @@ pub(super) fn environment<'a>(
 
 fn configure_environment(
     command: &mut Command,
-    tool: crate::Tool,
+    tool: fastgate_workspace::check::Tool,
     ctx: &Ctx<'_>,
     env: &[(String, String)],
 ) {
     command.envs(env.iter().map(|(key, value)| (key, value)));
     match tool {
-        crate::Tool::Mypy => {
+        fastgate_workspace::check::Tool::Mypy => {
             command.env("PYTHONDONTWRITEBYTECODE", "1");
         }
-        crate::Tool::Tsc if ctx.control.inherit_affinity => {
+        fastgate_workspace::check::Tool::Tsc if ctx.control.inherit_affinity => {
             command.env("GOMAXPROCS", ctx.threads.max(1).to_string());
         }
-        crate::Tool::Ty => {
+        fastgate_workspace::check::Tool::Ty => {
             command
                 .env_remove("TY_LOG")
                 .env_remove("TY_LOG_PROFILE")

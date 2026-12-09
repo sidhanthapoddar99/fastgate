@@ -1,7 +1,7 @@
 //! rustfmt resolves configuration independently for each source operand.
 
 use super::{document, packages, regular};
-use crate::Unit;
+use fastgate_workspace::check::Unit;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 

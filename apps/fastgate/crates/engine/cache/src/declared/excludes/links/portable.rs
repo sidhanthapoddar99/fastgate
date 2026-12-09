@@ -51,7 +51,7 @@ pub(in super::super) fn inspect(
             return Err(unreadable(&folder));
         }
         for child in folder.read_dir().map_err(|_| unreadable(&folder))? {
-            fastgate_exec::probe::remaining(until).map_err(|_| unreadable(store))?;
+            crate::probe::remaining(until).map_err(|_| unreadable(store))?;
             remaining = remaining.checked_sub(1).ok_or_else(|| unreadable(store))?;
             let child = child.map_err(|_| unreadable(&folder))?.path();
             if private(&child) {

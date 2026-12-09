@@ -6,7 +6,7 @@ mod packages;
 
 pub(crate) use format::{format_configs, has_edition, manifest};
 
-use crate::{Tool, Unit};
+use fastgate_workspace::check::{Tool, Unit};
 use std::collections::BTreeSet;
 use std::path::{Component, Path, PathBuf};
 

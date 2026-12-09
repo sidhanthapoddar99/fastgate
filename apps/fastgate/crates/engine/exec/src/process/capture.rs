@@ -1,6 +1,7 @@
 //! Captures complete native reports privately, within the runner's process supervisor.
 
-use super::{Retire, drain, guard, lock, manager, owned, retire, scope, tree};
+use super::{Retire, drain, guard, lock, owned, retire, scope, tree};
+use crate::cgroup::manager;
 use crate::scratch::Scratch;
 use fastgate_diag::{Diagnostic, codes};
 use std::collections::BTreeMap;
@@ -17,7 +18,7 @@ mod case;
 mod launch;
 mod pipe;
 pub use budget::{ByteBudget, MAX_OUTPUT};
-pub use case::{CASE_LEASE_ENV, RawOutput, capture_case};
+pub use case::{RawOutput, capture_case};
 use launch::Launch;
 pub use pipe::OutputPipes;
 

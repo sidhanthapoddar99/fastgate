@@ -7,12 +7,10 @@
 //! cgroup or one above it holds `memory.swap.max` at 0. Otherwise the run stops before any
 //! target, exit 3, so an unguarded run on a normal machine is never silent.
 
+use fastgate_base::env::GUARD_ENV;
 use fastgate_diag::{Diagnostic, codes::run as code};
 #[cfg(any(target_os = "linux", test))]
 use std::path::{Path, PathBuf};
-
-/// The variable that sets the guard: `required`, the default, or `off`.
-pub const GUARD_ENV: &str = "FASTGATE_GUARD";
 
 /// The guard's setting.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

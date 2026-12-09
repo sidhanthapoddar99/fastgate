@@ -149,7 +149,7 @@ fn widen_tests(loaded: &Loaded, plan: &mut Plan, catalog: &mut Catalog<'_>, path
 
 fn widen_checks(loaded: &Loaded, plan: &mut Plan, catalog: &mut Catalog<'_>, path: &str) {
     for (name, check) in &loaded.config.checks {
-        if check.unit.tool != fastgate_lint::Tool::Clippy
+        if check.unit.tool != fastgate_workspace::check::Tool::Clippy
             || loaded.config.model.targets[name].selection == SelectionKind::OptIn
         {
             continue;

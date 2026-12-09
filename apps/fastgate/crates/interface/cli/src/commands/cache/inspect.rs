@@ -34,7 +34,16 @@ pub(super) fn prune(
     let global =
         fastgate_workspace::config::load_global(home.map_or(path, Home::root)).map_err(Failure)?;
     let projects = home
-        .map(|home| maintenance::prune(home, project, policy(&global), apply, SystemTime::now()))
+        .map(|home| {
+            maintenance::prune(
+                home,
+                project,
+                policy(&global),
+                apply,
+                SystemTime::now(),
+                crate::commands::queue::project_idle,
+            )
+        })
         .transpose()
         .map_err(|error| fault("prune", error))?
         .unwrap_or_default();

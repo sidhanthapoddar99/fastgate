@@ -26,7 +26,8 @@
 
 use super::{Output, Report};
 use crate::finding::{Finding, Fix, Level, Place};
-use crate::tool::{Exit, Mode};
+use crate::tool::Exit;
+use fastgate_workspace::check::Mode;
 
 const HEADER: &str = "Checking formatting...";
 const ALL_GOOD: &str = "All matched files use the correct format.";
@@ -238,8 +239,8 @@ fn placed(message: &str, at: &str, place: Place<'_>) -> Option<Finding> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::parse::read as check;
-    use crate::tool::Tool;
+    use crate::parse::report_tests::read as check;
+    use fastgate_workspace::check::Tool;
     use std::path::Path;
 
     fn place() -> Place<'static> {

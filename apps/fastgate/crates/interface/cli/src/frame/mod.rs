@@ -12,6 +12,7 @@ mod flood;
 mod outcome;
 mod panic;
 mod path;
+pub(crate) mod render;
 mod shorthand;
 pub(crate) mod skill;
 pub mod spec;

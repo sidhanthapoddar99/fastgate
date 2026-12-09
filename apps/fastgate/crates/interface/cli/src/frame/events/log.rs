@@ -4,8 +4,9 @@
 //! new and private, so no other run's file is ever written through it.
 
 use crate::frame::emit::Printed;
+use crate::frame::render;
 use crate::runview::retained::{LOCATION, LOG, Location, REPORT};
-use fastgate_diag::{Diagnostic, codes::home as code, render};
+use fastgate_diag::{Diagnostic, codes::home as code};
 use fastgate_store::logs::{Activity, TextLog, destination};
 use serde_json::{Value, json};
 use std::io::Write;

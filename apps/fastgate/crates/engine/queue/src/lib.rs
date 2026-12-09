@@ -50,6 +50,7 @@ mod mountinfo;
 pub mod schedule;
 #[cfg(target_os = "linux")]
 pub mod scope;
+mod sizing;
 #[cfg(not(target_os = "linux"))]
 pub use portable::scope;
 #[cfg(target_os = "linux")]

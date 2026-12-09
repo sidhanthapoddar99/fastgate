@@ -95,7 +95,7 @@ impl WorkerPlan {
 pub struct JobEvidence {
     pub reason: Option<fastgate_run::session::StopReason>,
     pub filter_missed: bool,
-    pub cases: Vec<fastgate_store::timings::CaseRow>,
+    pub cases: Vec<fastgate_analytics::timings::CaseRow>,
 }
 
 /// The effective recipe used for admission. It travels only in the worker's anonymous

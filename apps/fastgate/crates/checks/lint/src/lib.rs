@@ -9,11 +9,12 @@
 pub mod engine;
 pub mod inputs;
 pub mod parse;
+pub mod pool;
 mod process;
 pub mod run;
+pub mod tool;
 
-pub use engine::{Job, run_all, run_jobs};
+pub use engine::{Job, run_jobs};
 pub use fastgate_diag::findings::{Finding, Fix, Level, Status, Summary, UnitResult};
 pub use fastgate_diag::findings::{finding, report, result, sarif};
-pub use fastgate_workspace::check::{Mode, Tool, Unit, tool, unit};
 pub use run::{Control, Ctx, ReportBudget, Scope};

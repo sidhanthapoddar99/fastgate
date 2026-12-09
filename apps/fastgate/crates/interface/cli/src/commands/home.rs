@@ -2,8 +2,8 @@
 
 use crate::frame::spec::{Ctx, Doc, EnvVar, Example, Failure, Group, Outcome, Spec};
 use clap::{ArgMatches, Command};
+use fastgate_analytics::home_status::{State, Status, StoreState, VersionState};
 use fastgate_diag::{Diagnostic, codes::cli as cli_code};
-use fastgate_store::{State, Status, StoreState, VersionState};
 use std::fmt::Write;
 
 pub const SPEC: Spec = Spec {
@@ -85,7 +85,7 @@ fn run(_ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
 
 fn status() -> Result<Outcome, Failure> {
     let located = fastgate_store::locate()?;
-    let mut s = fastgate_store::status(&located)?;
+    let mut s = fastgate_analytics::home_status::status(&located)?;
     let findings = std::mem::take(&mut s.findings);
     Ok(Outcome::new()
         .text(text(&s))

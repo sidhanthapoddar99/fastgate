@@ -1,8 +1,8 @@
 //! Find files that native discovery could select before launching any tool process.
 
 use super::{Paths, snapshot::Snapshot};
-use crate::tool::Discovery;
-use crate::unit::Unit;
+use fastgate_workspace::check::Discovery;
+use fastgate_workspace::check::Unit;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
@@ -11,7 +11,7 @@ pub(crate) fn candidates(
     root: &Path,
     paths: &Paths,
 ) -> Result<BTreeSet<String>, String> {
-    if unit.tool == crate::Tool::Clippy {
+    if unit.tool == fastgate_workspace::check::Tool::Clippy {
         return Ok(BTreeSet::new());
     }
     let discovery = unit.tool.discovery();

@@ -1,0 +1,91 @@
+use crate::model::{Ask, Budget, Cap};
+use fastgate_base::amount::Amount;
+
+const GIB: u64 = 1 << 30;
+
+fn budget(threads: u32, memory: u64) -> Budget {
+    Budget {
+        threads,
+        memory,
+        reserve_threads: 0,
+        reserve_memory: 0,
+        floor: 0,
+        starve_after_ms: 0,
+    }
+}
+
+#[test]
+fn a_resource_ask_starts_at_one_thread_with_no_claims() {
+    let ask = Ask::resources(8, GIB);
+    assert_eq!((ask.threads_min, ask.threads_max, ask.memory), (1, 8, GIB));
+    assert!(ask.temp.is_none() && ask.slots.is_empty() && ask.locks.is_empty() && !ask.alone);
+}
+
+#[test]
+fn leaves_share_the_room_one_per_thread() {
+    let mut ask = Ask::resources(8, GIB);
+    ask.fund_leaves(3, 2, u64::MAX);
+    assert_eq!(ask.memory, 2 * GIB + (256 << 20));
+    let mut ask = Ask::resources(8, GIB);
+    ask.fund_leaves(0, 4, u64::MAX);
+    assert_eq!(ask.memory, GIB + (256 << 20));
+    let mut ask = Ask::resources(8, GIB);
+    ask.fund_leaves(4, 4, 3 * GIB);
+    assert_eq!(ask.memory, 3 * GIB);
+}
+
+#[test]
+fn amounts_become_absolute_or_relative_caps() {
+    let cap = Cap::from_amounts(Some(Amount::Count(4)), Some(Amount::Percent(50)));
+    assert_eq!(
+        cap,
+        Cap {
+            threads: Some(4),
+            memory_percent: Some(50),
+            ..Cap::default()
+        }
+    );
+    assert_eq!(Cap::from_amounts(None, None), Cap::default());
+    let huge = Cap::from_amounts(Some(Amount::Count(u64::MAX)), None);
+    assert_eq!(huge.threads, Some(u32::MAX));
+}
+
+#[test]
+fn a_share_above_its_enclosing_budget_is_clamped() {
+    let machine = budget(8, 16 * GIB);
+    let threads = |n| Cap {
+        threads: Some(n),
+        ..Cap::default()
+    };
+    assert!(!machine.clamps(threads(8), threads(4)));
+    assert!(machine.clamps(threads(9), Cap::default()));
+    assert!(machine.clamps(threads(4), threads(5)));
+    let percent = Cap {
+        memory_percent: Some(100),
+        ..Cap::default()
+    };
+    assert!(!machine.clamps(percent, percent));
+}
+
+#[test]
+fn the_memory_ceiling_takes_the_strictest_cap() {
+    let machine = budget(8, 16 * GIB);
+    let memory = |bytes| Cap {
+        memory: Some(bytes),
+        ..Cap::default()
+    };
+    assert_eq!(
+        machine.memory_ceiling(Cap::default(), Cap::default()),
+        u64::MAX
+    );
+    assert_eq!(
+        machine.memory_ceiling(memory(4 * GIB), memory(2 * GIB)),
+        2 * GIB
+    );
+    assert_eq!(machine.memory_ceiling(memory(0), Cap::default()), u64::MAX);
+    let half = Cap {
+        memory_percent: Some(50),
+        ..Cap::default()
+    };
+    assert_eq!(machine.memory_ceiling(half, Cap::default()), 8 * GIB);
+}

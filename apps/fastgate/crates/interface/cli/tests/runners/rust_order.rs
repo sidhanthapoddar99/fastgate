@@ -2,8 +2,9 @@
 
 use super::rust::project;
 use crate::common::{self, Sample, fixture};
-use fastgate_store::timings::{CaseRow, Completion, RunRow, TargetRow, record};
-use fastgate_store::{Home, Located, Source, Store};
+use fastgate_analytics::Store;
+use fastgate_analytics::timings::{CaseRow, Completion, RunRow, TargetRow, record};
+use fastgate_store::{Home, Located, Source};
 use serde_json::Value;
 use std::{fs, time::Duration};
 
@@ -113,7 +114,7 @@ fn seed_run(store: &mut Store, target: &str, now: Duration, index: usize, rows: 
         &run,
         &[target],
         rows,
-        fastgate_store::timings::KEEP_RUNS,
+        fastgate_analytics::timings::KEEP_RUNS,
     )
     .unwrap();
 }

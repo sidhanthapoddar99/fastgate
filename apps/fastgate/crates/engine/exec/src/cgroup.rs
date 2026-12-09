@@ -1,4 +1,5 @@
-//! Retirement evidence from a cgroup whose ownership the caller has already checked.
+//! cgroup and systemd unit control: the user manager and how to reach it, starting a transient
+//! unit, and retirement evidence from a cgroup whose ownership the caller has already checked.
 
 use crate::deadline::MonotonicDeadline;
 use rustix::fd::OwnedFd;
@@ -7,7 +8,12 @@ use rustix::io::Errno;
 use std::io::{self, Read};
 use std::time::Instant;
 
+pub mod manager;
+pub mod transient;
 pub mod unlink;
+
+/// The root of the cgroup v2 tree.
+pub const ROOT: &str = "/sys/fs/cgroup";
 
 static IO: crate::io_pool::IoPool = crate::io_pool::IoPool::new("fastgate-cgroup");
 

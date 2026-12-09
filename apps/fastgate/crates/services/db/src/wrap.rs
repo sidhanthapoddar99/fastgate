@@ -52,7 +52,10 @@ pub fn case_name(args: &[OsString]) -> Option<String> {
         .cloned()
 }
 
-/// Wrap `program args` as one case of the run whose file is `run_file`.
+/// Wrap `program args` as one case of the run whose file is `run_file`, in the calling process,
+/// without supervising the case's descendants. Only the live tests take this path, because
+/// [`wrap_scoped`] makes its caller reap every child it has, which a test process shares.
+#[cfg(feature = "test-fixtures")]
 pub fn wrap(
     run_file: &Path,
     program: &OsString,

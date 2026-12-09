@@ -161,14 +161,6 @@ mod tests {
     use std::collections::BTreeSet;
 
     #[test]
-    fn the_store_file_names_its_generation() {
-        assert_eq!(
-            Area::Store.name(),
-            format!("store-v{}.sqlite", crate::STORE_GENERATION)
-        );
-    }
-
-    #[test]
     fn every_entry_has_one_unique_name_an_owner_and_a_purpose() {
         let mut names = BTreeSet::new();
         for area in Area::ALL {

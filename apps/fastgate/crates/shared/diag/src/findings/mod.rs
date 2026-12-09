@@ -1,7 +1,6 @@
-//! Shared findings, unit verdicts, totals, text and SARIF reports, and the checker thread pool.
+//! Shared findings, unit verdicts, totals, text and SARIF reports.
 
 pub mod finding;
-pub mod pool;
 pub mod report;
 pub mod result;
 pub mod sarif;

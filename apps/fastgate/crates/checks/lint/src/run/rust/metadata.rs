@@ -1,7 +1,7 @@
 //! Cargo is the authority for which packages and target editions its manifest declares.
 
 use super::super::{Ctx, invoke};
-use crate::Unit;
+use fastgate_workspace::check::Unit;
 use serde::Deserialize;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};

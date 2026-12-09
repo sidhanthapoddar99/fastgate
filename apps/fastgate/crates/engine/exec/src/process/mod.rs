@@ -5,8 +5,6 @@ pub mod capture;
 #[cfg(target_os = "linux")]
 pub mod drain;
 pub mod guard;
-#[cfg(target_os = "linux")]
-pub mod manager;
 pub mod native_case;
 #[cfg_attr(not(target_os = "linux"), path = "portable/owned.rs")]
 pub mod owned;

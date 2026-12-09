@@ -6,11 +6,11 @@ use super::{
     unreadable,
 };
 use crate::input::declared_live_link;
+use crate::probe;
 use crate::{
     Unkeyable,
     declared::excludes::{Store, merge_evidence},
 };
-use fastgate_exec::probe;
 use rustix::fs::{FileType, Mode, OFlags, RawDir, open};
 use std::{
     collections::{BTreeMap, BTreeSet},

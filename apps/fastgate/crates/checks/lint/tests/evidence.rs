@@ -4,7 +4,8 @@
 
 use crate::common;
 use crate::common::{Project, codes};
-use fastgate_lint::{Mode, Status, Tool};
+use fastgate_lint::Status;
+use fastgate_workspace::check::{Mode, Tool};
 
 fn ruff_project() -> Project {
     Project::new(

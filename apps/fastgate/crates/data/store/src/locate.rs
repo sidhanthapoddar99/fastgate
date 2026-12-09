@@ -6,9 +6,6 @@ use serde::Serialize;
 use std::ffi::OsString;
 use std::path::PathBuf;
 
-/// The variable that moves the home, for callers that name it through this crate.
-pub const HOME_ENV: &str = fastgate_base::env::HOME_ENV;
-
 /// The home's folder name under `$HOME` when `FASTGATE_HOME` is unset.
 pub const DEFAULT_DIR: &str = ".fastgate";
 

@@ -13,6 +13,7 @@ use fastgate_db::wire::{Conn, Endpoint, Target};
 use fastgate_db::{BorrowerAction, Borrowers, Database, Session, SessionOptions};
 use fastgate_queue::machine::Machine;
 use fastgate_queue::{Ask, Cap, Class, Lease, Limits, Priority, Queue, Request, Store, Wait};
+use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -196,4 +197,95 @@ pub fn hold_case(marks: &Path) {
         std::fs::rename(pending, marks.join("running")).expect("publish the running child");
         wait_for(&marks.join("release"));
     }
+}
+
+const WRAP_RUN_FILE: &str = "FG_DB_WRAP_RUN_FILE";
+const WRAP_ARGV: &str = "FG_DB_WRAP_ARGV";
+const WRAP_REPORT: &str = "FG_DB_WRAP_REPORT";
+
+/// How one case ended under the wrapper, as the wrapper's own process reported it.
+#[derive(Debug)]
+pub struct Wrapped {
+    /// The wrapper's exit, which passes on the case's.
+    pub status: std::process::ExitStatus,
+    pub record: Record,
+    /// The causes of the wrapper's warnings, such as a cleanup that failed.
+    pub warnings: Vec<String>,
+}
+
+/// The parts of a case record the scenarios read.
+#[derive(Debug, serde::Deserialize)]
+pub struct Record {
+    pub attempt: String,
+    pub case: Option<String>,
+    pub copy: String,
+    pub copy_ms: u64,
+    pub child_ms: u64,
+    pub status: String,
+    pub cleanup: Option<String>,
+}
+
+#[derive(serde::Deserialize)]
+struct Report {
+    record: Option<Record>,
+    #[serde(default)]
+    warnings: Vec<String>,
+    error: Option<String>,
+}
+
+/// Wraps `program args` as one case of the run whose file is `run_file`, as `fastgate wrap-db`
+/// does: in a process of its own that supervises the case's descendants. An error is the code of
+/// the wrapper's diagnostic.
+pub fn wrap(run_file: &Path, program: &OsString, args: &[OsString]) -> Result<Wrapped, String> {
+    let report = tempfile::NamedTempFile::new().expect("the wrapper's report");
+    let argv: Vec<&str> = std::iter::once(program)
+        .chain(args)
+        .map(|word| word.to_str().expect("a UTF-8 argument"))
+        .collect();
+    let status = std::process::Command::new(std::env::current_exe().expect("test binary"))
+        .args(["common::wrapper", "--exact", "--ignored", "--nocapture"])
+        .env(WRAP_RUN_FILE, run_file)
+        .env(WRAP_ARGV, serde_json::to_string(&argv).expect("argv"))
+        .env(WRAP_REPORT, report.path())
+        .status()
+        .expect("the wrapper starts");
+    let text = std::fs::read(report.path()).expect("the wrapper reported");
+    let report: Report = serde_json::from_slice(&text)
+        .unwrap_or_else(|e| panic!("the wrapper's report does not read ({e}), exit {status}"));
+    if let Some(code) = report.error {
+        return Err(code);
+    }
+    Ok(Wrapped {
+        status,
+        record: report.record.expect("a record"),
+        warnings: report.warnings,
+    })
+}
+
+#[test]
+#[ignore = "run by common::wrap as the case wrapper"]
+fn wrapper() {
+    let Some(report) = std::env::var_os(WRAP_REPORT) else {
+        return;
+    };
+    let run_file = PathBuf::from(std::env::var_os(WRAP_RUN_FILE).expect("run file"));
+    let argv: Vec<OsString> =
+        serde_json::from_str::<Vec<String>>(&std::env::var(WRAP_ARGV).expect("argv"))
+            .expect("argv")
+            .into_iter()
+            .map(OsString::from)
+            .collect();
+    let (program, args) = argv.split_first().expect("a program");
+    let (text, code) = match fastgate_db::wrap::wrap_scoped(&run_file, program, args) {
+        Ok(ended) => (
+            serde_json::json!({
+                "record": ended.record,
+                "warnings": ended.warnings.iter().map(|w| &w.cause).collect::<Vec<_>>(),
+            }),
+            i32::from(fastgate_db::child::shell_code(&ended.status)),
+        ),
+        Err(e) => (serde_json::json!({ "error": e.code.id }), 3),
+    };
+    std::fs::write(report, text.to_string()).expect("write the report");
+    std::process::exit(code);
 }

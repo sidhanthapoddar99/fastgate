@@ -6,7 +6,6 @@
 
 pub mod codes;
 pub mod findings;
-pub mod render;
 
 /// The result every crate returns. A diagnostic is large and errors are the cold path, so it travels
 /// boxed; one alias means every crate answers clippy's `result_large_err` the same way.

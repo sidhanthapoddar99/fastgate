@@ -8,6 +8,7 @@
 use crate::common::Home;
 use fastgate_db::ident::{self, Identity};
 use fastgate_db::server::{self, Spec};
+use fastgate_db::test_fixture::copies;
 use fastgate_db::wire::{Conn, Endpoint, Target};
 use fastgate_db::{Database, copy, template};
 use std::collections::BTreeMap;
@@ -229,7 +230,7 @@ fn references_across_schemas_pass_and_a_pinned_procedure_is_repinned(s: &server:
         "the first scenario builds the template"
     );
     let mut mgmt = Conn::connect(&s.target(0, ident::MANAGEMENT_DB)).expect("signs in");
-    let made = copy::make(
+    let made = copies::make(
         &mut mgmt,
         &|d| s.target(0, d),
         &name,
@@ -309,10 +310,10 @@ fn a_taken_copy_name_is_left_alone_and_another_is_drawn(s: &server::Server) {
         .and_then(|mut c| c.execute("CREATE TABLE kept (id int)"))
         .expect("its data");
     let target = |d: &str| s.target(0, d);
-    let first = copy::create(&mut mgmt, &target, &template, &db.schemas, &planned);
+    let first = copies::create(&mut mgmt, &target, &template, &db.schemas, &planned);
     assert_eq!(first.expect("no error"), copy::Created::Taken);
     planned.name = ident::copy_name(run, &"b".repeat(ident::SUFFIX_LEN));
-    let second = copy::create(&mut mgmt, &target, &template, &db.schemas, &planned);
+    let second = copies::create(&mut mgmt, &target, &template, &db.schemas, &planned);
     assert_eq!(second.expect("no error"), copy::Created::Made);
     let made = planned;
     let rows = Conn::connect(&s.target(0, &taken))
@@ -335,7 +336,7 @@ fn a_case_signs_in_as_its_own_role_and_reaches_only_its_copy(s: &server::Server)
     let port = s.record.shards[0].port;
     let mut mgmt = Conn::connect(&s.target(0, ident::MANAGEMENT_DB)).expect("signs in");
     let make = |mgmt: &mut Conn| {
-        copy::make(
+        copies::make(
             mgmt,
             &|d| s.target(0, d),
             &template,

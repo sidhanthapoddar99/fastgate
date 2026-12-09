@@ -20,7 +20,6 @@ use std::{
 
 pub use budget::{ByteBudget, MAX_OUTPUT};
 pub const GRACE: Duration = Duration::from_secs(2);
-pub const CASE_LEASE_ENV: &str = "FASTGATE_LEASE_CASE";
 const POLL: Duration = Duration::from_millis(5);
 
 #[derive(Debug)]

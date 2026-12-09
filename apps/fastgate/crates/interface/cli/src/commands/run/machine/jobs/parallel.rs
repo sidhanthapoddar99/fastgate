@@ -13,7 +13,7 @@ use fastgate_run::session::{
     StopReason,
     graph::{Completion, Graph, Observation, State},
 };
-use fastgate_workspace::config::{JobId, RunKind};
+use fastgate_workspace::config::JobId;
 use serde_json::Value;
 use std::collections::BTreeMap;
 use std::sync::{
@@ -194,50 +194,17 @@ impl Driver<'_, '_> {
     }
 
     fn widths(&self, batch: &Batch) -> Result<BTreeMap<JobId, u32>, Failure> {
-        if !self.parallel && !batch.active.is_empty() {
-            return Ok(BTreeMap::new());
-        }
-        let mut spare = self
-            .width
-            .saturating_sub(batch.active.values().map(|(_, width)| *width).sum());
-        let mut widths = BTreeMap::new();
-        let mut limits = Vec::new();
-        for id in batch
+        let active: Vec<u32> = batch.active.values().map(|(_, width)| *width).collect();
+        let ready = batch
             .graph
             .nodes()
             .filter(|id| batch.graph.state(id) == Some(State::Ready))
-        {
-            let (target, part) = leaf(id)?;
-            let run = &self.work.loaded.config.runs[part.unwrap_or(target)];
-            let (min, max) = leaf_width(&run.kind);
-            let min = match &run.kind {
-                RunKind::Rust(test) if test.threads.is_some() => max.min(self.width),
-                _ => min,
-            };
-            if min > self.width {
-                return Err(fault(format!(
-                    "target `{}` needs {min} threads but the enclosing lease holds {}",
-                    part.unwrap_or(target),
-                    self.width
-                )));
-            }
-            if min > spare {
-                break;
-            }
-            spare -= min;
-            widths.insert(id.clone(), min);
-            limits.push((id, max));
-            if !self.parallel {
-                break;
-            }
-        }
-        for (id, max) in limits {
-            let width = widths.get_mut(id).expect("a selected width");
-            let extra = spare.min(max.saturating_sub(*width));
-            *width += extra;
-            spare -= extra;
-        }
-        Ok(widths)
+            .map(|id| {
+                let (target, part) = leaf(id)?;
+                let name = part.unwrap_or(target);
+                Ok((id.clone(), name, &self.work.loaded.config.runs[name].kind))
+            });
+        fastgate_run::width::split(self.width, &active, self.parallel, ready)
     }
 
     fn observe(&self, batch: &mut Batch, event: WorkerEvent) -> Result<(), Failure> {
@@ -391,26 +358,18 @@ impl Driver<'_, '_> {
     }
 }
 
+impl From<fastgate_run::width::TooWide> for Failure {
+    fn from(refused: fastgate_run::width::TooWide) -> Self {
+        fault(refused.to_string())
+    }
+}
+
 pub(super) fn leaf(id: &JobId) -> Result<(&str, Option<&str>), Failure> {
     match id {
         JobId::Target(name) => Ok((name, None)),
         JobId::Part { parent, name } => Ok((parent, Some(name))),
         _ => Err(fault("the graph selected an unsettled preparation")),
     }
-}
-
-pub(super) fn leaf_width(kind: &RunKind) -> (u32, u32) {
-    if let Some(width) = kind.command_width() {
-        return (width, width);
-    }
-    let max = match kind {
-        RunKind::Command { .. } => return (1, 1),
-        RunKind::PerFile(test) => test.threads,
-        RunKind::Rust(test) => test.threads,
-        RunKind::Go(test) => test.threads,
-        RunKind::Parts(_) => unreachable!("an assigned job is a leaf"),
-    };
-    (1, max.map_or(u32::MAX, std::num::NonZeroU32::get))
 }
 
 impl Batch {

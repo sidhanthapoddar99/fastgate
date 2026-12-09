@@ -107,7 +107,8 @@ fn one(
             req.scratch.staging().to_string_lossy().into_owned(),
         );
     }
-    let launcher = match Launcher::new(req.root, &step.wrap, &env, req.dir, &log_name, slice) {
+    let launcher = match Launcher::new(req.root, &step.wrap, &env, req.dir, &log_name, slice, share)
+    {
         Ok(l) => l
             .with_redactor(super::run_redactor(req.config, req.filter))
             .with_work_check(share.work_check()),

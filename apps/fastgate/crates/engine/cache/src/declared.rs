@@ -8,12 +8,12 @@ mod verdict_tools;
 pub use excludes::{default_excludes, ignored_hints};
 
 use crate::input::{InputKind, InputStamp, recheck_input};
+use crate::probe;
 use crate::{Unkeyable, inventory};
 use fastgate_base::{
     executable::{candidates, is_executable},
     forbidden,
 };
-use fastgate_exec::probe;
 use fastgate_workspace::select::Compiled;
 use std::{
     collections::{BTreeMap, BTreeSet},

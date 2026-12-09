@@ -6,8 +6,9 @@ use crate::commands::native_check::{
 };
 use crate::frame::spec::{Failure, Outcome};
 use fastgate_exec::process::{capture::Session, owned::WorkPhase};
-use fastgate_lint::{Control, Job, Tool, UnitResult, run_jobs};
+use fastgate_lint::{Control, Job, UnitResult, run_jobs};
 use fastgate_queue::Lease;
+use fastgate_workspace::check::Tool;
 use fastgate_workspace::config::Loaded;
 use fastgate_workspace::git::Repo;
 use std::{

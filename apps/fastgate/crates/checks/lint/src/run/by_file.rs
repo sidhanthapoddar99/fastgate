@@ -4,9 +4,10 @@ use super::{Ctx, Scope, invoke};
 use crate::finding::Finding;
 use crate::inputs::Paths;
 use crate::result::{Evidence, Invocation, InvocationExit, UnitResult, findings_fit};
-use crate::tool::{Argv, Mode};
-use crate::unit::Unit;
+use crate::tool::Argv;
 use fastgate_diag::codes::lint as code;
+use fastgate_workspace::check::Mode;
+use fastgate_workspace::check::Unit;
 
 const ARGV_BYTES: usize = 96 * 1024;
 

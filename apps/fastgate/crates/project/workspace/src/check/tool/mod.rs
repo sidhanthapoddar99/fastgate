@@ -1,17 +1,15 @@
-//! The tools fastgate runs, and what it knows about each: what its exit codes mean,
-//! how it prints its version and which arguments fastgate keeps for itself.
+//! The tools fastgate runs, and what a unit's config may say about each: which arguments fastgate
+//! keeps for itself and the shape of a pinned version.
 //!
 //! fastgate never checks code itself: each tool is the project's own, at the version the unit
 //! pins, and fastgate chooses what to give it and reads the report.
 
 mod args;
-mod exits;
 mod version;
 
 pub(in crate::check) use args::refused_launcher;
-pub use args::{Argv, refused, refused_unit_args};
-pub use exits::{Exit, meaning};
-pub use version::{is_version, version_in};
+pub use args::{refused, refused_unit_args};
+pub use version::is_version;
 
 use serde::Serialize;
 

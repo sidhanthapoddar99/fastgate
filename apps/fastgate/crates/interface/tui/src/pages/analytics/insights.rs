@@ -1,9 +1,7 @@
 use crate::app::App;
 use crate::fmt;
 use crate::widgets;
-use fastgate_status::insights::Insight;
-use fastgate_status::insights::speculation::Metrics;
-use fastgate_status::{InsightProject, Part, ProjectInsights};
+use fastgate_status::{Insight, InsightProject, Metrics, Part, ProjectInsights};
 use ratatui::Frame;
 use ratatui::layout::Rect;
 use ratatui::text::{Line, Span};

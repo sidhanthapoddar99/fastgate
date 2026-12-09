@@ -2,7 +2,8 @@
 //! nothing else. Admission progress is written separately to stderr.
 
 use super::spec::{Failure, Outcome};
-use fastgate_diag::{Diagnostic, codes::cli as code, render};
+use crate::frame::render;
+use fastgate_diag::{Diagnostic, codes::cli as code};
 use serde_json::{Map, Value, json};
 use std::io::{self, Seek, Write};
 

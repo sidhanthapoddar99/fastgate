@@ -1,5 +1,6 @@
 use crate::read::config::Read as Config;
-use crate::{InsightProject, Part, ProjectInsights, insights};
+use crate::{Insight, InsightProject, Part, ProjectInsights};
+use fastgate_analytics::insights;
 use fastgate_store::ProjectId;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -54,7 +55,11 @@ fn read(home: &Path, config: Option<&Config>, at_ms: u64) -> Part<ProjectInsight
             .map(|(project, snapshot)| InsightProject {
                 project,
                 read_at_ms: snapshot.read_at_ms,
-                suggestions: snapshot.suggestions,
+                suggestions: snapshot
+                    .suggestions
+                    .into_iter()
+                    .map(Insight::from)
+                    .collect(),
                 pregate: None,
                 cross_checkout: None,
             })

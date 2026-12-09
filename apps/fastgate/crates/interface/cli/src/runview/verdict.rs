@@ -1,12 +1,13 @@
 //! The public verdict comes from the settled report, after queue and runner reconciliation.
 
 use super::failures::Failure;
+use crate::frame::render;
 use crate::frame::{
     emit::{self, Printed},
     events::Mode,
 };
 use counts::Counts;
-use fastgate_diag::{Diagnostic, codes::cli as code, render};
+use fastgate_diag::{Diagnostic, codes::cli as code};
 use serde::Serialize;
 use serde_json::{Value, json};
 

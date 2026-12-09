@@ -40,7 +40,7 @@ pub(super) fn run(
     let repo = Repo::open(&loaded.root)?;
     let want_worker = ctx.run_worker.is_some();
     let _checkout = (!want_worker)
-        .then(|| run::ordinary_cache::checkout_lock(&repo.git_dir, true))
+        .then(|| fastgate_store::checkout_lock::exclusive(&repo.git_dir))
         .transpose()
         .map_err(fault)?;
     let selection = Selection::make(loaded, repo, mode)?;

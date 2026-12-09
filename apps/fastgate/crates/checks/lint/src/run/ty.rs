@@ -8,8 +8,8 @@ use crate::finding::Place;
 use crate::inputs::{self, Paths};
 use crate::result::{Evidence, UnitResult};
 use crate::tool::Argv;
-use crate::unit::Unit;
 use fastgate_diag::codes::lint as code;
+use fastgate_workspace::check::Unit;
 use std::path::{Path, PathBuf};
 
 pub(super) fn run(

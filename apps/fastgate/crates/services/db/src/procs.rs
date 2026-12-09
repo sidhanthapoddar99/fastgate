@@ -2,9 +2,6 @@
 
 use fastgate_base::proc;
 
-/// The broker run's ID for fixture metadata. The queue owns process-tree liveness.
-pub const RUN_MARKER: &str = "FASTGATE_DB_RUN";
-
 /// The start time of `pid`, or `None` when it does not run (or is a zombie).
 pub fn start_time(pid: u32) -> std::io::Result<Option<String>> {
     let text = match std::fs::read_to_string(proc::stat_path(pid)) {

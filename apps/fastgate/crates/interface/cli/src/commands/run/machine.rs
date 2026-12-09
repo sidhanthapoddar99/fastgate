@@ -1,7 +1,7 @@
 //! Start the runner inside the same owned tree as the lease. Only the starter can publish its
 //! final output, once the queue has confirmed the runner and all of its children have ended.
 
-use super::super::queue::{fixture_memory, project, resource_ask};
+use super::super::queue::project;
 use crate::frame::emit::{self, Printed};
 use crate::frame::spec::{Ctx, Failure, Outcome};
 use crate::runview::Picked;
@@ -205,6 +205,10 @@ impl Share for ShareOf {
     fn slice(&self) -> Option<&Path> {
         self.slice.as_deref()
     }
+
+    fn staging_logs(&self) -> std::io::Result<Option<PathBuf>> {
+        fastgate_queue::launch::TempDirectories::staging_logs()
+    }
 }
 
 pub(super) struct Work<'a> {
@@ -406,9 +410,9 @@ fn serial(
     if let Some(timing) = &mut timings
         && let [target] = work.picked.targets.as_slice()
     {
-        timing.memory = fastgate_status::insights::MemorySample::from_finished(
+        timing.memory = crate::commands::insights::memory_sample(
             target,
-            fastgate_status::insights::UnitKind::Test,
+            fastgate_analytics::insights::UnitKind::Test,
             lease.memory(),
             &finished.0,
         );
@@ -605,7 +609,9 @@ pub(super) fn request(
         }
     }
     let ceiling = memory_ceiling(queue, cap, checkout_cap)?;
-    let memory = fixture_memory(queue, FIXTURE_MEMORY, FIRST_MEMORY).min(ceiling);
+    let memory = queue
+        .fixture_memory(FIXTURE_MEMORY, FIRST_MEMORY)
+        .min(ceiling);
     let memory = queue.cold_memory_for_run(memory)?;
     Ok(Request {
         run: RunId::new(work.run_id)?,
@@ -614,7 +620,7 @@ pub(super) fn request(
         worktree: project::checkout_root(work.loaded)?,
         class,
         priority: Priority::Normal,
-        ask: resource_ask(u32::MAX, memory),
+        ask: Ask::resources(u32::MAX, memory),
         cap,
         expected_ms: None,
         memory_estimate: None,
@@ -631,8 +637,7 @@ pub(super) fn memory_ceiling(
         .limits
         .budget(&queue.machine()?)
         .map_err(queue_fault)?;
-    let limit = cap.strictest(checkout_cap).resolved(&budget);
-    Ok(limit.memory.filter(|room| *room != 0).unwrap_or(u64::MAX))
+    Ok(budget.memory_ceiling(cap, checkout_cap))
 }
 
 enum Supervised {
@@ -860,12 +865,11 @@ fn settled_run(
         let diagnostics = packet.document["diagnostics"]
             .as_array_mut()
             .ok_or_else(|| fault("the runner's report has no diagnostics"))?;
-        diagnostics.push(
-            serde_json::to_value(fastgate_diag::render::json(warning)).map_err(output_fault)?,
-        );
+        diagnostics
+            .push(serde_json::to_value(crate::frame::render::json(warning)).map_err(output_fault)?);
         packet
             .diagnostics
-            .push_str(&fastgate_diag::render::text(warning));
+            .push_str(&crate::frame::render::text(warning));
     }
     if let Some(usage) = finished.and_then(|f| f.temp.as_ref()) {
         packet.document["tmpfs"] = serde_json::to_value(usage).map_err(output_fault)?;
@@ -920,7 +924,7 @@ fn relay(
             printed.stdout.push_str(&usage.summary());
             printed.stdout.push('\n');
         }
-        printed.stderr = warnings.iter().map(fastgate_diag::render::text).collect();
+        printed.stderr = warnings.iter().map(crate::frame::render::text).collect();
         return Ok(printed);
     }
     let mut doc: serde_json::Value = serde_json::from_str(&printed.stdout).map_err(output_fault)?;
@@ -936,7 +940,7 @@ fn relay(
             .ok_or_else(|| fault("the runner's report has no diagnostics"))?;
         for warning in &warnings {
             entries.push(
-                serde_json::to_value(fastgate_diag::render::json(warning)).map_err(output_fault)?,
+                serde_json::to_value(crate::frame::render::json(warning)).map_err(output_fault)?,
             );
         }
     }

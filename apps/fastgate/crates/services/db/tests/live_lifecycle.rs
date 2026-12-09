@@ -12,6 +12,7 @@ use crate::common;
 
 use crate::common::{Home, connect};
 use fastgate_db::server::Spec;
+use fastgate_db::test_fixture::copies;
 use fastgate_db::test_fixture::{Starter, wait_until};
 use fastgate_db::wire::Conn;
 use fastgate_db::{Database, Hook, handout, ident, wrap};
@@ -153,7 +154,7 @@ fn planned_names_do_not_authorize_cleanup(root: &Path) {
     let planned = plan();
     let role = wire::ident(&planned.name);
     management.execute(&format!("CREATE ROLE {role}")).unwrap();
-    let result = copy::create(
+    let result = copies::create(
         &mut management,
         &|db| rf.target(0, db),
         &rf.template,
@@ -215,7 +216,7 @@ fn a_failed_cleanup_is_kept_apart_and_retried_at_the_end(root: &Path) {
     let session = common::open(&db_dir(), &db).expect("opens");
     std::fs::write(marks.join("fail-once"), "").expect("fail once");
     let ended =
-        wrap::wrap(&session.opened.run_file, &me().into(), &helper_args()).expect("the case ran");
+        common::wrap(&session.opened.run_file, &me().into(), &helper_args()).expect("the case ran");
     assert_eq!(ended.status.code(), Some(0), "the test's result stands");
     assert_eq!(ended.record.status, "passed");
     assert!(ended.record.cleanup.is_some(), "{:?}", ended.record);
@@ -236,7 +237,7 @@ fn a_cleanup_that_keeps_failing_remains_available_to_gc(root: &Path) {
     let session = common::open(&db_dir(), &db).expect("opens");
     std::fs::write(marks.join("fail-always"), "").expect("fail always");
     let ended =
-        wrap::wrap(&session.opened.run_file, &me().into(), &helper_args()).expect("the case ran");
+        common::wrap(&session.opened.run_file, &me().into(), &helper_args()).expect("the case ran");
     let rf = session.file.clone();
     let closed = session.close();
     assert_eq!(
@@ -410,9 +411,9 @@ fn a_filtered_hook_needs_the_case_name(root: &Path) {
     let (_marks, db) = scenario(root);
     let session = common::open(&db_dir(), &db).expect("opens");
     let unnamed = ["--list"].map(OsString::from).to_vec();
-    let e = wrap::wrap(&session.opened.run_file, &me().into(), &unnamed)
+    let e = common::wrap(&session.opened.run_file, &me().into(), &unnamed)
         .expect_err("no case name, and the hooks filter by case");
-    assert_eq!(e.code.id, "FG7009", "{e}");
+    assert_eq!(e, "FG7009");
     let failures = wrap::broker_failures(&session.file.cases_dir);
     assert_eq!(failures.len(), 1, "recorded as broker-failed: {failures:?}");
     let closed = session.close();
@@ -476,7 +477,8 @@ fn helper() {
         Ok("case") => case(),
         Ok("wrapper") => {
             let run_file = PathBuf::from(std::env::var("FG_RUN_FILE").expect("run file"));
-            let ended = wrap::wrap(&run_file, &me().into(), &helper_args()).expect("wrapped");
+            let ended =
+                wrap::wrap_scoped(&run_file, &me().into(), &helper_args()).expect("wrapped");
             std::process::exit(ended.status.code().unwrap_or(1));
         }
         _ => {}

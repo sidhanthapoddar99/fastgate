@@ -18,6 +18,8 @@ pub mod machine;
 pub mod process;
 pub mod rust;
 pub mod session;
+pub mod verdict_cache;
+pub mod width;
 
 pub use case::junit;
 pub use judge::{driver, verdict};

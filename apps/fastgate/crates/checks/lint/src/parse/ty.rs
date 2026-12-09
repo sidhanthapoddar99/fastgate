@@ -169,7 +169,7 @@ mod tests {
     use super::file_path;
     use crate::finding::{Level, Place};
     use crate::parse::{self, Output};
-    use crate::tool::{Mode, Tool};
+    use fastgate_workspace::check::{Mode, Tool};
     use std::path::Path;
 
     const INVENTORY: &str = "\
@@ -196,7 +196,7 @@ mod tests {
             root: Path::new("/p"),
             cwd: Path::new("/p"),
         };
-        parse::read(Tool::Ty, Mode::Check, &output, place)
+        parse::report_tests::read(Tool::Ty, Mode::Check, &output, place)
     }
 
     #[test]

@@ -1,5 +1,6 @@
 //! Starts and supervises the process trees of fastgate's producers.
 
+pub mod affinity;
 pub mod capabilities;
 pub mod cargo;
 #[cfg(target_os = "linux")]
@@ -8,7 +9,6 @@ pub mod cgroup;
 pub mod client;
 pub mod deadline;
 pub mod io_pool;
-pub mod probe;
 pub mod process;
 #[cfg_attr(not(target_os = "linux"), path = "scratch_portable.rs")]
 pub mod scratch;

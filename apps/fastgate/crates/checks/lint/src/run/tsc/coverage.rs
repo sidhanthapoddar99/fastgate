@@ -3,8 +3,8 @@
 use crate::{
     run::{Ctx, invoke},
     tool::Argv,
-    unit::Unit,
 };
+use fastgate_workspace::check::Unit;
 use serde::Deserialize;
 use std::path::Path;
 

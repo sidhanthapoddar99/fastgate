@@ -10,6 +10,7 @@ use fastgate_diag::Result;
 use std::fs;
 use std::path::{Component, Path, PathBuf};
 
+pub mod copies;
 mod starter;
 #[cfg(test)]
 mod tests;

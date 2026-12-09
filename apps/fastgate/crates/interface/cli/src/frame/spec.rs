@@ -149,7 +149,7 @@ pub struct Ctx<'a> {
     pub(crate) run_config: Option<&'a Result<crate::commands::run::Prepared, Failure>>,
     #[cfg(target_os = "linux")]
     pub(crate) insight_receipts:
-        Option<&'a std::sync::Mutex<Vec<fastgate_status::insights::MemorySample>>>,
+        Option<&'a std::sync::Mutex<Vec<fastgate_analytics::insights::MemorySample>>>,
     pub(crate) event_address: Option<&'a super::events::worker::Address>,
     /// `--json` was given: the frame prints one JSON document.
     pub json: bool,

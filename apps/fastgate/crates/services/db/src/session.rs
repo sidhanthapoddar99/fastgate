@@ -12,7 +12,6 @@ use crate::spec::Database;
 use crate::template;
 use crate::wire::literal;
 use crate::{BorrowerMaintenance, Borrowers};
-use fastgate_base::env;
 use fastgate_queue::{Lease, Queue, Request, TreeState, Wait};
 use std::path::{Path, PathBuf};
 
@@ -76,7 +75,10 @@ impl Prepared {
 }
 
 impl Session {
-    /// Open a run with a queue reservation for the server and an optional case width.
+    /// Open a run with a queue reservation for the server and an optional case width, and build
+    /// its templates in the calling process. Only the live tests take this path: a command builds
+    /// them in [`Session::prepare_scoped`], inside the run's own scope.
+    #[cfg(feature = "test-fixtures")]
     pub fn open_with(
         db_dir: &Path,
         db: &Database,
@@ -248,23 +250,8 @@ impl Session {
         &mut self.lease
     }
 
-    /// The variables every process of the run needs.
-    pub fn env(&self) -> [(&'static str, String); 2] {
-        [
-            (
-                env::DB_RUN_FILE_ENV,
-                self.opened.run_file.display().to_string(),
-            ),
-            (env::DB_RUN_ENV, self.opened.run.clone()),
-        ]
-    }
-
     /// Make one single-schema copy per reserved slot before a worker suite starts.
-    /// The session owns the leases, including any made before an error.
-    pub fn prepare_worker_slots(&self) -> fastgate_diag::Result<Vec<String>> {
-        Self::worker_slots(&self.file)
-    }
-
+    /// The run owns the leases, including any made before an error.
     pub fn worker_slots(file: &RunFile) -> fastgate_diag::Result<Vec<String>> {
         let Some(capacity) = file.capacity else {
             return Err(bad_worker_slots(

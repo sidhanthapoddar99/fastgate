@@ -1,7 +1,7 @@
 //! Find Clippy's package roots and local path dependencies before starting Cargo.
 
 use super::{document, regular, relative};
-use crate::Unit;
+use fastgate_workspace::check::Unit;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 

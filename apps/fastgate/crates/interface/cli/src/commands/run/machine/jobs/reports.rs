@@ -662,10 +662,9 @@ pub(super) fn append_warnings(
         .as_array_mut()
         .ok_or_else(|| fault("the leaf report has no diagnostics"))?;
     for warning in &warnings {
-        diagnostics.push(
-            serde_json::to_value(fastgate_diag::render::json(warning)).map_err(output_fault)?,
-        );
-        text.push_str(&fastgate_diag::render::text(warning));
+        diagnostics
+            .push(serde_json::to_value(crate::frame::render::json(warning)).map_err(output_fault)?);
+        text.push_str(&crate::frame::render::text(warning));
     }
     Ok(())
 }

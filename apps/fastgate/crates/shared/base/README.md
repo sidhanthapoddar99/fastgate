@@ -14,7 +14,7 @@ Small helpers that two or more fastgate crates need, with no domain types beyond
 | `fs::inspect` | `metadata`, `absolute`, `split_absolute`, `regular`, `identity`, `Identity`, `directories`, `DirectoryIdentity`: inspect a path without following a link in any component, and record a file's or folder's revision |
 | `launch` | `spawn`, `output`, `status`, `replace` (Unix), `replace_current` (Linux): start a child; on Linux every spawn registers with `reaper` |
 | `reaper` (Linux) | the process-wide register of direct children: `spawn`, `spawn_with`, `output`, `reap_unregistered`, `retired`, `WAIT_EXIT`, `OBSERVE_EXIT`. The background reaper that uses it lives in `fastgate-exec` |
-| `proc` (Linux) | `Stat` (`parse`, `parse_bytes`, `field`, `number`, `state`, `parent`, `group`, `session`, `threads`, `start_time`), `stat_path`, `vanished`, `BOOT_ID`, `is_boot_id`, `boot_id`: `/proc/<pid>/stat` fields past a command name that may hold spaces and parentheses, and the kernel boot ID |
+| `proc` (Linux) | `Stat` (`parse`, `parse_bytes`, `field`, `number`, `state`, `parent`, `group`, `session`, `threads`, `start_time`), `stat_path`, `vanished`, `BOOT_ID`, `is_boot_id`, `is_loose_boot_id`, `boot_id`: `/proc/<pid>/stat` fields past a command name that may hold spaces and parentheses, and the kernel boot ID with its strict and its looser shape check |
 | `RunId` | one run's ID: a safe file name, `new` validates it (`FG8008`), `generate` makes a unique one; serialized as a string |
 | `hex` | `encode`, `push`: lowercase hex, two digits per byte |
 | `time` | `now_ms`, `millis`: milliseconds since the Unix epoch, and a duration in whole milliseconds, saturating |

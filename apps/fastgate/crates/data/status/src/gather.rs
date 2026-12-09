@@ -77,7 +77,7 @@ pub struct Gatherer {
     slow: Option<Slow>,
     store: Option<Stored<history::Read>>,
     /// The failed cases of runs already read, so a store read looks only at new runs' cases.
-    failures: fastgate_store::timings::KnownFailures,
+    failures: fastgate_analytics::timings::KnownFailures,
     cases: Option<Stored<CaseLists>>,
     cases_wanted: bool,
     insights: insights::Reader,
@@ -109,7 +109,7 @@ impl Gatherer {
             machine_window: CpuWindow::default(),
             slow: None,
             store: None,
-            failures: fastgate_store::timings::KnownFailures::default(),
+            failures: fastgate_analytics::timings::KnownFailures::default(),
             cases: None,
             insights: insights::Reader::default(),
             builds: Arc::new(Mutex::new(None)),
@@ -125,7 +125,7 @@ impl Gatherer {
         self.last_look = None;
         self.slow = None;
         self.store = None;
-        self.failures = fastgate_store::timings::KnownFailures::default();
+        self.failures = fastgate_analytics::timings::KnownFailures::default();
         self.cases = None;
         self.insights = insights::Reader::default();
         // A walk already running answers this ask too.

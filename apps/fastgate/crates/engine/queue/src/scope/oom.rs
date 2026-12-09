@@ -1,8 +1,9 @@
 //! Collect the kill evidence while a run still owns the units that can receive it.
 
-use super::{Slice, SliceOwnership, client, user_command};
+use super::{Slice, SliceOwnership, client};
 use crate::machine;
 use fastgate_exec::cgroup;
+use fastgate_exec::cgroup::manager::user_command;
 use fastgate_exec::client::{property, valid_invocation};
 use rustix::fd::OwnedFd;
 use rustix::fs::{Mode, OFlags, fgetxattr, open};

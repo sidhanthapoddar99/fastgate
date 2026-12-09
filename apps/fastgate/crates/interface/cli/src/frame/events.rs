@@ -23,11 +23,12 @@ pub use log::{Place as LogPlace, report_text};
 pub use observe::Plan;
 
 use super::emit::{self, Printed};
+use crate::frame::render;
 use crate::runview::{
     failures::{self, Failure},
     verdict::{self, Action},
 };
-use fastgate_diag::{Diagnostic, codes::cli as code, render};
+use fastgate_diag::{Diagnostic, codes::cli as code};
 use serde_json::{Value, json};
 use std::{
     sync::{Arc, Mutex, mpsc},
@@ -424,7 +425,8 @@ fn retain(
     printed: &mut Printed,
     mode: Mode,
 ) {
-    use fastgate_diag::{Diagnostic, codes::home, render};
+    use crate::frame::render;
+    use fastgate_diag::{Diagnostic, codes::home};
     if let Err(error) = retention.save(doc) {
         let warning = Diagnostic::warning(
             &home::HOME_IO,

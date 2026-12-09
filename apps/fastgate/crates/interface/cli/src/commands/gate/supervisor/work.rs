@@ -134,7 +134,7 @@ impl Work<'_, '_> {
     fn test(
         &self,
         picked: Result<Picked, Failure>,
-        memory: &mut Vec<fastgate_status::insights::MemorySample>,
+        memory: &mut Vec<fastgate_analytics::insights::MemorySample>,
     ) -> Result<Outcome, Failure> {
         let picked = picked?;
         run_selected_tests(&picked, || {

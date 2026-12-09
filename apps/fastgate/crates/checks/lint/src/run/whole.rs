@@ -7,9 +7,10 @@ use crate::finding::{Level, Place};
 use crate::inputs::{self, Paths};
 use crate::parse::{Report, Warnings};
 use crate::result::{Evidence, Invocation, InvocationExit, UnitResult, findings_fit};
-use crate::tool::{Argv, Discovery, Mode, Tool};
-use crate::unit::Unit;
+use crate::tool::Argv;
 use fastgate_diag::codes::lint as code;
+use fastgate_workspace::check::Unit;
+use fastgate_workspace::check::{Discovery, Mode, Tool};
 
 pub(super) fn run(
     unit: &Unit,

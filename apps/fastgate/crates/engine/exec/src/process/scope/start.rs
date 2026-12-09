@@ -10,26 +10,15 @@ use std::time::Instant;
 pub(super) fn start_transient(claim: &SliceClaim, deadline: Instant) -> Result<(), StartFailure> {
     let mut cmd = manager_command("busctl");
     let description = claim.description();
-    cmd.args([
-        "--user",
-        &client::busctl_timeout(deadline),
-        "call",
-        "org.freedesktop.systemd1",
-        "/org/freedesktop/systemd1",
-        "org.freedesktop.systemd1.Manager",
-        "StartTransientUnit",
-        "ssa(sv)a(sa(sv))",
+    crate::cgroup::transient::call(
+        &mut cmd,
+        deadline,
         claim.name(),
-        "fail",
-        "2",
-        "Description",
-        "s",
-        &description,
-        "MemorySwapMax",
-        "t",
-        "0",
-        "0",
-    ]);
+        &[
+            ["Description", "s", &description],
+            ["MemorySwapMax", "t", "0"],
+        ],
+    );
     start_with(&mut cmd, claim.name(), deadline)
 }
 

@@ -1,7 +1,8 @@
 use super::{Kind, pick::Pick};
 use crate::frame::spec::Failure;
 use fastgate_diag::{Diagnostic, codes::lint};
-use fastgate_lint::{Status, Tool, UnitResult, inputs};
+use fastgate_lint::{Status, UnitResult, inputs};
+use fastgate_workspace::check::Tool;
 use fastgate_workspace::config::Loaded;
 use fastgate_workspace::select::Rung;
 use std::collections::BTreeSet;

@@ -128,7 +128,7 @@ pub fn pressure(file: &Path, line: &str) -> fastgate_diag::Result<Option<f64>> {
         .ok_or_else(|| unreadable(file, &format!("no `{line}` line with `avg10`")))
 }
 
-pub(crate) const CGROUP_ROOT: &str = "/sys/fs/cgroup";
+pub(crate) use fastgate_exec::cgroup::ROOT as CGROUP_ROOT;
 
 /// The folder of a cgroup path such as `/user.slice/x.scope`.
 pub fn cgroup_dir(rel: &str) -> PathBuf {

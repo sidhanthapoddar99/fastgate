@@ -39,10 +39,6 @@ pub const OPTIONS: &[OptionDef] = &[
     CONFIG_DIR,
 ];
 
-/// The variable that names the project file, as `--config` does, for callers that name it through
-/// this crate.
-pub const CONFIG_ENV: &str = env::CONFIG_ENV;
-
 /// The option with this dotted key.
 pub fn option(key: &str) -> Option<&'static OptionDef> {
     OPTIONS.iter().find(|o| o.key == key)

@@ -2,7 +2,7 @@
 
 use super::{Report, Row};
 use crate::commands::gate::TARGET;
-use fastgate_status::insights::{self, GateSample, NativeUnit, Observation, UnitKind};
+use fastgate_analytics::insights::{self, GateSample, NativeUnit, Observation, UnitKind};
 use fastgate_store::{Home, ProjectId};
 use fastgate_workspace::config::Loaded;
 use serde_json::Value;
@@ -23,12 +23,9 @@ impl Report {
             return;
         }
         self.measured_insight_work = true;
-        if let Some(sample) = fastgate_status::insights::MemorySample::from_finished(
-            TARGET,
-            UnitKind::Gate,
-            grant,
-            finished,
-        ) {
+        if let Some(sample) =
+            crate::commands::insights::memory_sample(TARGET, UnitKind::Gate, grant, finished)
+        {
             self.insight_memory.push(sample);
         }
     }

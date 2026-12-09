@@ -1,7 +1,7 @@
 //! Keeping a finished run in the home's store.
 
+use fastgate_analytics::timings::{CaseRow, Completion, KEEP_RUNS, RunRow, TargetRow};
 use fastgate_run::session::{PartReport, Report, Stopped, TargetCompletion, TargetReport};
-use fastgate_store::timings::{CaseRow, Completion, KEEP_RUNS, RunRow, TargetRow};
 use fastgate_store::{Home, ProjectId};
 use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -53,7 +53,7 @@ pub struct Pending {
     pub cases: Vec<CaseRow>,
     // Added only by the coordinator after it verifies the leaf's receipt.
     #[serde(skip)]
-    pub memory: Option<fastgate_status::insights::MemorySample>,
+    pub memory: Option<fastgate_analytics::insights::MemorySample>,
 }
 
 #[derive(Debug)]
@@ -197,7 +197,7 @@ pub fn save(
     cases: &[CaseRow],
 ) -> fastgate_diag::Result<()> {
     let started_ms =
-        epoch_ms(run.started).ok_or_else(|| fastgate_store::timings::no_start_time(run.id))?;
+        epoch_ms(run.started).ok_or_else(|| fastgate_analytics::timings::no_start_time(run.id))?;
     let run = RunRow {
         id: run.id.to_owned(),
         project: project.as_str().to_owned(),
@@ -210,8 +210,8 @@ pub fn save(
         fastgate: crate::version::shown().to_owned(),
         filter: run.filter,
     };
-    let mut store = fastgate_store::Store::open(home)?;
-    fastgate_store::timings::record(&mut store, &run, targets, cases, KEEP_RUNS)
+    let mut store = fastgate_analytics::Store::open(home)?;
+    fastgate_analytics::timings::record(&mut store, &run, targets, cases, KEEP_RUNS)
 }
 
 /// `at` in milliseconds since 1970, or `None` for a time not after 1970 or past what the store
@@ -340,10 +340,10 @@ mod tests {
     }
 
     fn kept(home: &Home) -> Vec<(String, i64)> {
-        let Some(reader) = fastgate_store::timings::open_reader(home).expect("reader") else {
+        let Some(reader) = fastgate_analytics::timings::open_reader(home).expect("reader") else {
             return Vec::new();
         };
-        fastgate_store::timings::recent_runs(&reader, 10)
+        fastgate_analytics::timings::recent_runs(&reader, 10)
             .expect("runs")
             .into_iter()
             .map(|run| (run.id, run.started_ms))

@@ -1,6 +1,6 @@
 //! Ordinary pass records use file locking on platforms without directory locking.
 
-use super::{Disable, Enable, LockMode, Policy, Pruned, Status};
+use super::{Disable, Enable, LockMode, Policy, Pruned, QueueIdle, Status};
 use fastgate_base::fs::file;
 use fastgate_base::fs::{atomic, regular};
 use fastgate_store::{Home, ProjectId};
@@ -47,6 +47,7 @@ pub fn prune(
     _: Policy,
     _: bool,
     _: SystemTime,
+    _: QueueIdle,
 ) -> io::Result<BTreeMap<String, Pruned>> {
     Err(unavailable())
 }
@@ -54,6 +55,7 @@ pub fn prune(
 pub fn prune_automatically(
     _: &Home,
     _: &ProjectId,
+    _: QueueIdle,
     _: impl FnOnce() -> io::Result<Policy> + Send + 'static,
     _: impl FnOnce(Instant, SystemTime) -> io::Result<()>,
     _: impl FnOnce(u64, Instant, SystemTime) -> io::Result<()>,

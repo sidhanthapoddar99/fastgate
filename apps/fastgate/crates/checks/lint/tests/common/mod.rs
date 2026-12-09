@@ -2,8 +2,8 @@
 //! from `tests/fakes/`, so each test states only its case.
 #![allow(dead_code)]
 
-use fastgate_lint::run::run;
-use fastgate_lint::{Ctx, Mode, Tool, Unit, UnitResult, run_all};
+use fastgate_lint::{Ctx, Job, Scope, UnitResult, run_jobs};
+use fastgate_workspace::check::{Mode, Tool, Unit};
 use std::fs;
 use std::path::Path;
 use std::time::Duration;
@@ -103,7 +103,7 @@ impl Project {
     }
 
     pub fn run_limit(&self, unit: &Unit, limit: Duration) -> UnitResult {
-        run(
+        run_one(
             unit,
             Ctx {
                 root: self.root(),
@@ -114,6 +114,7 @@ impl Project {
                 limit,
                 control: Default::default(),
             },
+            1,
         )
     }
 
@@ -127,8 +128,20 @@ impl Project {
             limit: Duration::from_secs(30),
             control: Default::default(),
         };
-        run_all(std::slice::from_ref(unit), ctx, cores).remove(0)
+        run_one(unit, ctx, cores)
     }
+}
+
+/// `unit` checked in full through the engine the commands use, on at most `cores` cores.
+pub fn run_one(unit: &Unit, ctx: Ctx<'_>, cores: usize) -> UnitResult {
+    let job = Job {
+        unit,
+        scope: Scope::Full,
+        limit: ctx.limit,
+    };
+    run_jobs(std::slice::from_ref(&job), ctx, cores)
+        .remove(0)
+        .expect("a full unit ends with a result")
 }
 
 /// The ids of a result's problems, in order.

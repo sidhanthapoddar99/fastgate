@@ -1,7 +1,8 @@
 //! Discover the inputs checked before and after a native command.
 
 use super::{WatchPaths, invoke, normalized};
-use crate::{inputs, tool::Tool, unit::Unit};
+use crate::inputs;
+use fastgate_workspace::check::{Tool, Unit};
 use std::collections::BTreeSet;
 use std::path::Path;
 

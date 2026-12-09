@@ -40,7 +40,7 @@ pub(super) fn run(
     report.root = Some(loaded.root.clone());
     // Lock before any Git selection: a second gate in this checkout is refused before it selects,
     // and the worker runs the selection made under this lock.
-    let checkout = run::ordinary_cache::checkout_lock(&repo.git_dir, true)
+    let checkout = fastgate_store::checkout_lock::exclusive(&repo.git_dir)
         .map_err(|error| fault(format!("the gate could not lock the checkout ({error})")))?;
     let selection = Selection::make(loaded, repo, mode)?;
     let locked = Locked {

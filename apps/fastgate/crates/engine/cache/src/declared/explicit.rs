@@ -10,9 +10,9 @@ use super::{
     },
     refusal,
 };
+use crate::probe;
 use crate::{Unkeyable, inventory::map_paths};
 use fastgate_base::forbidden;
-use fastgate_exec::probe;
 use fastgate_workspace::git::Repo;
 use fastgate_workspace::select::{Compiled, Pattern, RuleAction, reach::reach};
 use std::{

@@ -1,7 +1,7 @@
 //! Bind the exact argv operands of a typechecker that walks directories.
 
 use crate::run::{Ctx, invoke};
-use crate::unit::Unit;
+use fastgate_workspace::check::Unit;
 
 pub(in crate::run) fn require_covered(
     unit: &Unit,

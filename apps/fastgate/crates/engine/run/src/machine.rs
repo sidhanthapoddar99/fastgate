@@ -69,6 +69,11 @@ pub trait Share {
     fn slice(&self) -> Option<&std::path::Path> {
         None
     }
+    /// The private folder where the run's logs are written first, so they count toward the
+    /// grant's runner scratch limit, or `None` when the grant has no temporary claim. Every
+    /// share answers, because a log staged outside the claim escapes that limit.
+    #[cfg(target_os = "linux")]
+    fn staging_logs(&self) -> std::io::Result<Option<std::path::PathBuf>>;
 }
 
 // Round twice the 736 MiB case-phase peak (including the runner) up to a multiple of 256 MiB.

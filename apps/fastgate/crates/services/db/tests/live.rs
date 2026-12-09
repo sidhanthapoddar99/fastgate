@@ -16,7 +16,7 @@ use fastgate_db::lease::By;
 use fastgate_db::records::{self, RunRow};
 use fastgate_db::server::Spec;
 use fastgate_db::wire::Conn;
-use fastgate_db::{Capacity, Database, Hook, Session, SessionOptions, ident, wrap};
+use fastgate_db::{Capacity, Database, Hook, Session, SessionOptions, ident};
 use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -185,7 +185,7 @@ fn cases_run_on_fresh_copies(session: &Session, marks: &Path) {
     let run_file = &session.opened.run_file;
     for expected in ["0", "101", "0"] {
         let (program, args) = helper_args(marks, expected);
-        let ended = wrap::wrap(run_file, &program, &args).expect("the case ran");
+        let ended = common::wrap(run_file, &program, &args).expect("the case ran");
         let code = fastgate_db::child::shell_code(&ended.status);
         assert_eq!(code.to_string(), expected, "{:?}", ended.record);
         assert!(ended.warnings.is_empty(), "{:?}", ended.warnings);
@@ -270,9 +270,16 @@ fn gc_drops_only_retired_runs(session: &Session, marks: &Path) {
     let target = |db: &str| session.file.target(0, db);
     let (template, schemas) = (&session.file.template, &session.file.schemas);
     let stray =
-        fastgate_db::copy::make(&mut mgmt, &target, template, unleased, schemas).expect("copy");
-    let live = fastgate_db::copy::make(&mut mgmt, &target, template, &session.file.run, schemas)
-        .expect("copy");
+        fastgate_db::test_fixture::copies::make(&mut mgmt, &target, template, unleased, schemas)
+            .expect("copy");
+    let live = fastgate_db::test_fixture::copies::make(
+        &mut mgmt,
+        &target,
+        template,
+        &session.file.run,
+        schemas,
+    )
+    .expect("copy");
     let report =
         common::collect(&db_dir(), Stop::IdleFor(Duration::from_secs(86_400))).expect("gc runs");
     assert_eq!(report.dropped_copies, vec![orphan.name.clone()]);

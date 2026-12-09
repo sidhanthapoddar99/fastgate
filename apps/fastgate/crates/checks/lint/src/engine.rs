@@ -2,26 +2,10 @@
 
 use crate::result::UnitResult;
 use crate::run::{Ctx, Scope, scoped};
-use crate::tool::Tool;
-use crate::unit::Unit;
 use fastgate_diag::{Diagnostic, codes::lint as code};
+use fastgate_workspace::check::Tool;
+use fastgate_workspace::check::Unit;
 use std::sync::Mutex;
-
-pub fn run_all(units: &[Unit], ctx: Ctx<'_>, cores: usize) -> Vec<UnitResult> {
-    let jobs: Vec<_> = units
-        .iter()
-        .map(|unit| Job {
-            unit,
-            scope: Scope::Full,
-            limit: ctx.limit,
-        })
-        .collect();
-    run_jobs(&jobs, ctx, cores)
-        .into_iter()
-        .zip(units)
-        .map(|(result, unit)| result.unwrap_or_else(|| lost(unit)))
-        .collect()
-}
 
 /// An individual unit's scope and time limit.
 pub struct Job<'a> {
@@ -41,8 +25,7 @@ pub fn run_jobs(jobs: &[Job<'_>], ctx: Ctx<'_>, cores: usize) -> Vec<Option<Unit
         next: Mutex::new(0),
         results: Mutex::new(vec![Publication::Pending; jobs.len()]),
     };
-    let _ =
-        fastgate_diag::findings::pool::workers(lanes, &|lane| work.lane(ctx, lane * share, share));
+    let _ = crate::pool::workers(lanes, &|lane| work.lane(ctx, lane * share, share));
     work.results
         .into_inner()
         .unwrap_or_else(|p| p.into_inner())
@@ -72,7 +55,7 @@ impl Work<'_> {
         let affinity = if ctx.control.inherit_affinity {
             Ok(())
         } else {
-            crate::process::set_lane(offset, share)
+            fastgate_exec::affinity::set_lane(offset, share)
         };
         while let Some(index) = self.take() {
             let job = &self.jobs[index];

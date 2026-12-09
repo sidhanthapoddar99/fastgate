@@ -32,9 +32,8 @@ pub(super) use portable::gate_tests;
 pub(crate) mod per_file;
 #[cfg(target_os = "linux")]
 pub(super) use gate::{gate_request, gate_tests};
-pub(crate) mod ordinary_cache;
+mod checkout;
 pub(crate) mod session_environment;
-mod verdict_cache;
 use fastgate_run::session::{self, Report, Request};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -475,7 +474,7 @@ fn execute(ctx: &Ctx, m: &ArgMatches, (guard, loaded): &Prepared) -> Result<Outc
             }
             None if ctx.run_worker.is_some() => return Err(machine::unleased()),
             None => {
-                let _hold = ordinary_cache::hold(&loaded.root)?;
+                let _hold = checkout::hold(&loaded.root)?;
                 let work = machine::Work {
                     loaded,
                     project: &project,
@@ -652,7 +651,7 @@ fn prepare_stream(ctx: &Ctx<'_>, s: Stream<'_>, fresh: bool) {
         // The live view draws in the theme `fastgate tui` saved; one it cannot read draws violet,
         // because a run's look never stops a run.
         let theme = live.draws().then(|| {
-            fastgate_store::tui_file::saved_theme(s.home.root())
+            super::tui::settings::saved_theme(s.home.root())
                 .ok()
                 .flatten()
                 .and_then(|name| fastgate_tui::Scheme::named(&name))
@@ -750,7 +749,14 @@ fn targets(
     guard: Guard,
     progress: &mut Progress,
     diags: &mut Vec<Diagnostic>,
-) -> Result<(Report, Option<record::Pending>, verdict_cache::Notes), Failure> {
+) -> Result<
+    (
+        Report,
+        Option<record::Pending>,
+        fastgate_run::verdict_cache::Notes,
+    ),
+    Failure,
+> {
     let warn = |d: Box<Diagnostic>| Diagnostic {
         severity: fastgate_diag::Severity::Warning,
         ..*d
@@ -820,9 +826,19 @@ fn targets(
         #[cfg(not(target_os = "linux"))]
         close_on_failure: None,
     };
-    let mut verdicts = run
-        .verdict_args
-        .and_then(|args| verdict_cache::Run::new(run, args));
+    let mut verdicts = run.verdict_args.and_then(|args| {
+        let scope = fastgate_run::verdict_cache::Scope {
+            loaded: run.loaded,
+            home: run.home,
+            project: run.project,
+            run_id: run.run_id,
+            dir: run.run_dir,
+        };
+        fastgate_run::verdict_cache::Run::new(
+            scope,
+            Box::new(move || crate::selection::load(args).ok()),
+        )
+    });
     let observer = verdicts
         .as_mut()
         .map(|store| store as &mut dyn session::VerdictCache);

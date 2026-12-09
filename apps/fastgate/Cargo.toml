@@ -8,6 +8,7 @@ members = [
   "crates/checks/drift",
   "crates/project/workspace",
   "crates/data/store",
+  "crates/data/analytics",
   "crates/engine/exec",
   "crates/services/db",
   "crates/checks/lint",
@@ -40,13 +41,14 @@ abistr = { version = "=0.2.0-rc3", features = ["widestring"] }
 clap = "4.6.10"
 ctrlc = "=3.5.4"
 dirs-sys = "=0.5.0"
+fastgate-analytics = { path = "crates/data/analytics", default-features = false }
 fastgate-base = { path = "crates/shared/base" }
 fastgate-cache = { path = "crates/engine/cache" }
 fastgate-db = { path = "crates/services/db" }
 fastgate-diag = { path = "crates/shared/diag" }
 fastgate-drift = { path = "crates/checks/drift" }
 fastgate-exec = { path = "crates/engine/exec" }
-fastgate-store = { path = "crates/data/store", default-features = false }
+fastgate-store = { path = "crates/data/store" }
 fastgate-workspace = { path = "crates/project/workspace" }
 fastgate-lint = { path = "crates/checks/lint" }
 fastgate-queue = { path = "crates/engine/queue" }

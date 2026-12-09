@@ -120,9 +120,7 @@ fn a_run_prepares_one_copy_for_each_worker_slot(root: &Path) {
     };
     let session = common::open_with(&home().db_dir(), &database(root, &home().marks()), &options)
         .expect("two worker slots");
-    let urls = session
-        .prepare_worker_slots()
-        .expect("prepare the two slots");
+    let urls = Session::worker_slots(&session.file).expect("prepare the two slots");
     let [left, right] = urls.as_slice() else {
         panic!("expected exactly two slots")
     };
@@ -134,7 +132,7 @@ fn a_run_prepares_one_copy_for_each_worker_slot(root: &Path) {
     );
     assert!(left.execute("CREATE DATABASE unprivileged_worker").is_err());
     assert!(
-        session.prepare_worker_slots().is_err(),
+        Session::worker_slots(&session.file).is_err(),
         "a group cannot allocate a second set"
     );
     let closed = session.close();
@@ -818,7 +816,7 @@ fn cases_at_once_each_get_a_copy_of_their_own(root: &Path) {
     let cases: Vec<_> = (0..CASES_AT_ONCE)
         .map(|_| {
             let run_file = session.opened.run_file.clone();
-            std::thread::spawn(move || wrap::wrap(&run_file, &me().into(), &helper_args()))
+            std::thread::spawn(move || common::wrap(&run_file, &me().into(), &helper_args()))
         })
         .collect();
     let mut copies = Vec::new();
@@ -914,7 +912,8 @@ fn helper() {
         }
         Ok("wrapper") => {
             let run_file = PathBuf::from(var("FG_RUN_FILE"));
-            let ended = wrap::wrap(&run_file, &me().into(), &helper_args()).expect("wrapped");
+            let ended =
+                wrap::wrap_scoped(&run_file, &me().into(), &helper_args()).expect("wrapped");
             std::process::exit(ended.status.code().unwrap_or(1));
         }
         _ => {}
@@ -985,7 +984,13 @@ fn session() {
     std::fs::write(marks.join("run"), &s.opened.run).expect("run");
     let cases = s.file.cases_dir.display().to_string();
     std::fs::write(marks.join("cases"), cases).expect("cases");
-    let env = s.env();
+    let env = [
+        (
+            fastgate_base::env::DB_RUN_FILE_ENV,
+            s.opened.run_file.display().to_string(),
+        ),
+        (fastgate_base::env::DB_RUN_ENV, s.opened.run.clone()),
+    ];
     let file = s.opened.run_file.clone();
     let interrupt = fastgate_queue::launch::Interrupt::catch().expect("watch fixture interrupts");
     let fastgate_queue::Launch::Started(started) = s

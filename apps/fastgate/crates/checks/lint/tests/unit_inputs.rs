@@ -2,7 +2,8 @@
 
 use crate::common;
 use crate::common::{Project, codes};
-use fastgate_lint::{Status, Tool};
+use fastgate_lint::Status;
+use fastgate_workspace::check::Tool;
 
 #[test]
 fn whole_unit_tools_refuse_even_a_single_extra_argument_before_launch() {
@@ -230,7 +231,8 @@ fn change_during_mypy_authorization(
     name: &str,
 ) -> (Project, fastgate_lint::UnitResult) {
     use fastgate_exec::process::owned::WorkPhase;
-    use fastgate_lint::{Control, Ctx, Mode, run::run};
+    use fastgate_lint::{Control, Ctx};
+    use fastgate_workspace::check::Mode;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     let p = Project::new(Tool::Mypy, &[("app/pkg/a.py", "")]);
@@ -251,7 +253,7 @@ fn change_during_mypy_authorization(
         }
         allow()
     };
-    let result = run(
+    let result = common::run_one(
         &p.unit(Tool::Mypy, &["pkg"], &[]),
         Ctx {
             root: p.root(),
@@ -265,6 +267,7 @@ fn change_during_mypy_authorization(
                 ..Control::default()
             },
         },
+        1,
     );
     assert_eq!(handoffs.into_inner(), 2);
     (p, result)

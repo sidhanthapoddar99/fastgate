@@ -8,7 +8,6 @@ use rustix::fs::{AtFlags, RenameFlags, Stat, renameat_with};
 use rustix::io::Errno;
 use std::ffi::{CStr, CString};
 use std::io;
-use std::path::Path;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 #[derive(Debug)]
@@ -27,27 +26,6 @@ impl RunActivity {
             _locked: folder.locked(),
         })
     }
-}
-
-/// A dead coordinator can leave a guarded worker on its lease. Check the same ledger used
-/// for admission before retiring any process-owned folder whose creator has already exited.
-pub(super) fn queue_idle(path: &Path, project: &str) -> bool {
-    let Ok(store) = fastgate_queue::Store::existing(path) else {
-        return false;
-    };
-    let Some(store) = store else { return true };
-    store.scan().is_ok_and(|scan| {
-        scan.damaged.is_empty()
-            && !scan
-                .leases
-                .iter()
-                .any(|lease| lease.lease.ticket.who.project == project)
-            && !scan
-                .tickets
-                .iter()
-                .chain(&scan.stalled)
-                .any(|ticket| ticket.who.project == project)
-    })
 }
 
 pub(super) fn size(project: Option<&Folder>) -> io::Result<u64> {

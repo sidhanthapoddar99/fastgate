@@ -75,37 +75,12 @@ pub(crate) fn plan_with(
     })
 }
 
-/// What [`create`] did.
+/// What creating a planned copy did.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Created {
     Made,
     /// The name was taken. Nothing was made and nothing was dropped.
     Taken,
-}
-
-/// Make the planned copy `planned` of `template`, over the open management connection `mgmt`: the
-/// database, its renamed schemas and its own role. `copy_target` gives the superuser's sign-in to a
-/// database by name. A failure after the create drops what was made.
-pub fn create(
-    mgmt: &mut Conn,
-    copy_target: &dyn Fn(&str) -> Target,
-    template: &str,
-    template_schemas: &[String],
-    planned: &Copy,
-) -> fastgate_diag::Result<Created> {
-    let result = create_with_options(
-        mgmt,
-        copy_target,
-        template,
-        template_schemas,
-        planned,
-        Options::default(),
-        &mut CopyTimings::default(),
-    );
-    if result.is_err() {
-        let _ = drop_copy(mgmt, planned);
-    }
-    result
 }
 
 #[derive(Default)]
@@ -177,24 +152,6 @@ pub(crate) fn create_with_options(
         .map_err(|e| failed(name, "seal it for the pool", &e))?;
     }
     Ok(Created::Made)
-}
-
-/// Plan and create a copy for `run`, drawing a new plan when a name is taken. Nothing records it:
-/// a run's cases go through the lifecycle, which writes a lease before each create.
-pub fn make(
-    mgmt: &mut Conn,
-    copy_target: &dyn Fn(&str) -> Target,
-    template: &str,
-    run: &str,
-    template_schemas: &[String],
-) -> fastgate_diag::Result<Copy> {
-    for _ in 0..DRAWS {
-        let planned = plan(run, template_schemas.len())?;
-        if create(mgmt, copy_target, template, template_schemas, &planned)? == Created::Made {
-            return Ok(planned);
-        }
-    }
-    Err(all_taken())
 }
 
 /// The error when every drawn name was taken.

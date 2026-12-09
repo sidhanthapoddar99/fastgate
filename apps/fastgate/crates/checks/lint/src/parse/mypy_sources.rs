@@ -104,7 +104,7 @@ fn progress(words: &str) -> bool {
     if let Some((label, value)) = words.split_once(':') {
         let value = value.trim_start();
         return match label {
-            "Mypy Version" => crate::tool::is_version(value),
+            "Mypy Version" => fastgate_workspace::check::tool::is_version(value),
             "Compiled" => matches!(value, "True" | "False"),
             "Exclude" => value.starts_with('[') && value.ends_with(']'),
             "Could not load plugins snapshot" => value.ends_with("plugins_snapshot.json"),

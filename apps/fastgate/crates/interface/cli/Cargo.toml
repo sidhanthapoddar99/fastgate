@@ -17,9 +17,10 @@ path = "src/main.rs"
 
 [features]
 default = ["bundled-sqlite"]
-bundled-sqlite = ["fastgate-store/bundled-sqlite"]
+bundled-sqlite = ["fastgate-analytics/bundled-sqlite"]
 
 [dependencies]
+fastgate-analytics.workspace = true
 fastgate-base.workspace = true
 clap.workspace = true
 fastgate-cache.workspace = true

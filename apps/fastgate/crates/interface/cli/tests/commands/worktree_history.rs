@@ -1,8 +1,9 @@
 mod timing_history;
 
 use crate::common::{Sample, code, git, stderr, stdout};
-use fastgate_store::timings::{Completion, RunRow, TargetRow};
-use fastgate_store::{Home, Located, ProjectId, Source, Store};
+use fastgate_analytics::Store;
+use fastgate_analytics::timings::{Completion, RunRow, TargetRow};
+use fastgate_store::{Home, Located, ProjectId, Source};
 use serde_json::Value;
 use std::path::Path;
 use std::time::Duration;
@@ -299,12 +300,12 @@ fn record(
         peak_scope: None,
         log: None,
     };
-    fastgate_store::timings::record(
+    fastgate_analytics::timings::record(
         store,
         &run,
         &[target],
         &[],
-        fastgate_store::timings::KEEP_RUNS,
+        fastgate_analytics::timings::KEEP_RUNS,
     )
     .unwrap();
 }

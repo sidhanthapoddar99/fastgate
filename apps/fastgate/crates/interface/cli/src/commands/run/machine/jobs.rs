@@ -79,7 +79,7 @@ pub(super) fn max_width(work: &Work<'_>, graph: &Graph<RunId>) -> u32 {
         .filter_map(|id| {
             let (target, part) = parallel::leaf(id).ok()?;
             let run = &work.loaded.config.runs[part.unwrap_or(target)];
-            Some(parallel::leaf_width(&run.kind).1)
+            Some(fastgate_run::width::leaf_width(&run.kind).1)
         })
         .fold(0, u32::saturating_add)
 }

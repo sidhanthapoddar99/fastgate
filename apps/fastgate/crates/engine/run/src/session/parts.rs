@@ -70,7 +70,15 @@ pub(super) fn run(
             );
         }
     };
-    let logger = match Launcher::new(req.root, &[], &BTreeMap::new(), req.dir, &log_name, None) {
+    let logger = match Launcher::new(
+        req.root,
+        &[],
+        &BTreeMap::new(),
+        req.dir,
+        &log_name,
+        None,
+        parent.share,
+    ) {
         Ok(logger) => logger,
         Err(d) => return faulted(parent.name, log, *d),
     };

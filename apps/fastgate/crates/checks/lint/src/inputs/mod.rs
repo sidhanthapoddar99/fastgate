@@ -18,11 +18,11 @@ pub mod snapshot;
 pub(crate) mod verified;
 pub mod writes;
 
-use crate::tool::Discovery;
-use crate::unit::Unit;
 pub use baseline::typescript_source;
 pub use configs::javascript_typecheck;
 use fastgate_base::fs::inspect;
+use fastgate_workspace::check::Discovery;
+use fastgate_workspace::check::Unit;
 use fastgate_workspace::check::paths::{Entry, entries, glob};
 pub use fastgate_workspace::check::paths::{is_glob, normalize, within_operands, word};
 pub use listed::listed;
@@ -225,7 +225,7 @@ fn shown(root: &str) -> &str {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::tool::Tool;
+    use fastgate_workspace::check::Tool;
 
     fn unit(tool: Tool, root: &str, paths: &[&str]) -> Unit {
         Unit {

@@ -11,9 +11,9 @@ use crate::frame::emit::Printed;
 use crate::frame::spec::{Ctx, Exit, Failure, Outcome};
 use fastgate_base::RunId;
 use fastgate_diag::{Diagnostic, codes::queue as code};
-use fastgate_lint::{Tool, Unit};
 use fastgate_queue::launch::{Interrupt, StartWait};
 use fastgate_queue::{Class, Ended, Finished, Launch, Priority, Queue, Request, Wait};
+use fastgate_workspace::check::{Tool, Unit};
 use fastgate_workspace::config::Loaded;
 use fastgate_workspace::git::Repo;
 pub(super) use report::publish;
@@ -70,7 +70,7 @@ pub(super) fn run(
             };
             let initial = planned.initial_memory();
             let estimate = if queue.child_memory_budget().is_none() {
-                queue::fixture_memory(&queue, "FG_TEST_NATIVE_MEMORY_MIB", initial)
+                queue.fixture_memory("FG_TEST_NATIVE_MEMORY_MIB", initial)
             } else {
                 initial
             };
@@ -92,7 +92,7 @@ pub(super) fn run(
                 expected_ms: None,
                 memory_estimate: None,
                 checkout_cap,
-                ask: queue::resource_ask(threads_max, memory),
+                ask: fastgate_queue::Ask::resources(threads_max, memory),
             };
             let wait = jobs
                 .iter()
@@ -341,7 +341,7 @@ pub(super) fn warnings(
 
 fn append_text_warnings(printed: &mut Printed, warnings: &[Diagnostic]) -> Result<(), Failure> {
     for warning in warnings {
-        let text = fastgate_diag::render::text(warning);
+        let text = crate::frame::render::text(warning);
         if printed.stderr.len().saturating_add(text.len()) >= report::LIMIT {
             return Err(report::too_large().into());
         }
@@ -361,7 +361,7 @@ fn append_json_warnings(
             .ok_or_else(|| fault("the native check worker's report has no diagnostics"))?;
         for warning in warnings {
             diagnostics.push(
-                serde_json::to_value(fastgate_diag::render::json(warning)).map_err(report_fault)?,
+                serde_json::to_value(crate::frame::render::json(warning)).map_err(report_fault)?,
             );
         }
         printed.stdout = crate::frame::emit::bounded_json(doc, report::LIMIT)

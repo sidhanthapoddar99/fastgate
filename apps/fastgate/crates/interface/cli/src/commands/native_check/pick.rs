@@ -3,9 +3,9 @@
 use super::Kind;
 use crate::frame::spec::Failure;
 use fastgate_diag::{Diagnostic, codes::lint as code};
-#[cfg(any(test, target_os = "linux"))]
-use fastgate_lint::Tool;
 use fastgate_lint::{Job, Scope};
+#[cfg(any(test, target_os = "linux"))]
+use fastgate_workspace::check::Tool;
 use fastgate_workspace::config::{EXTRA_FILE, Loaded};
 use fastgate_workspace::git::{Changed, Inventory, Repo};
 use fastgate_workspace::select::{Changes, Outcome, SelectionKind, UnverifiedInput, select_checks};
@@ -336,7 +336,8 @@ fn named(
     let full = !changes.outside.is_empty()
         || tracked_link
         || !configs.global.is_empty()
-        || (tool != fastgate_lint::Tool::Rustfmt && configs.changed.contains_key(target))
+        || (tool != fastgate_workspace::check::Tool::Rustfmt
+            && configs.changed.contains_key(target))
         || unverified
             .iter()
             .any(|input| input.targets.contains(target))
@@ -349,7 +350,7 @@ fn named(
     }
     Ok(vec![UnitPick::new(
         target.to_owned(),
-        full || kind.whole_unit() || tool == fastgate_lint::Tool::Clippy,
+        full || kind.whole_unit() || tool == fastgate_workspace::check::Tool::Clippy,
     )])
 }
 
@@ -428,10 +429,13 @@ fn changed_configs<const N: usize>(
     }))
 }
 
-type ConfigDiscovery<'a> = Vec<(&'a fastgate_lint::Unit, Result<BTreeSet<String>, String>)>;
+type ConfigDiscovery<'a> = Vec<(
+    &'a fastgate_workspace::check::Unit,
+    Result<BTreeSet<String>, String>,
+)>;
 
 fn config_units<'a>(
-    units: impl Iterator<Item = (&'a String, &'a fastgate_lint::Unit)>,
+    units: impl Iterator<Item = (&'a String, &'a fastgate_workspace::check::Unit)>,
     loaded: &'a Loaded,
     changed: &Changed,
     files: &[String],
@@ -474,7 +478,7 @@ fn watched_configs(loaded: &Loaded) -> BTreeSet<String> {
 
 fn native_configs(
     loaded: &Loaded,
-    unit: &fastgate_lint::Unit,
+    unit: &fastgate_workspace::check::Unit,
     files: &[String],
     changes: &[String],
 ) -> Result<BTreeSet<String>, String> {
@@ -483,7 +487,9 @@ fn native_configs(
     let covered: Vec<_> = files
         .iter()
         .chain(changes)
-        .filter(|file| unit.tool == fastgate_lint::Tool::Clippy || unit.from_root(file).is_some())
+        .filter(|file| {
+            unit.tool == fastgate_workspace::check::Tool::Clippy || unit.from_root(file).is_some()
+        })
         .cloned()
         .collect();
     fastgate_lint::inputs::configs::resolve(&unit, &loaded.root, &covered)

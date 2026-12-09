@@ -27,6 +27,12 @@ pub(crate) use portable::{record_disable_locked, with_ordinary, write_ordinary};
 
 pub(crate) const ORDINARY: &str = "ordinary-v2";
 
+/// Answers whether the machine queue whose files sit at the path holds no lease or ticket for
+/// the project, so a run folder whose creator has exited may be retired. The caller owns the
+/// queue and answers `false` whenever it cannot be sure. An automatic prune may run the check
+/// on a probe worker past its own deadline, so it is a plain function.
+pub type QueueIdle = fn(&Path, &str) -> bool;
+
 #[derive(Clone, Copy)]
 pub struct Policy {
     pub keep_days: u32,

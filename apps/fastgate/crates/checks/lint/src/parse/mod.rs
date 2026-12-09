@@ -9,6 +9,8 @@ mod mypy;
 mod mypy_sources;
 mod oxfmt;
 mod oxlint;
+#[cfg(test)]
+mod report_tests;
 mod ruff;
 mod ruff_progress;
 mod rust {
@@ -19,7 +21,8 @@ mod tsc;
 mod ty;
 
 use crate::finding::{Finding, Level, Place};
-use crate::tool::{Exit, Mode, Tool, meaning};
+use crate::tool::{Exit, meaning};
+use fastgate_workspace::check::{Mode, Tool};
 
 pub use fastgate_exec::process::capture::Output;
 pub(crate) use rust::clippy::Artifact as ClippyArtifact;
@@ -127,22 +130,6 @@ impl Warnings {
             )
         })
     }
-}
-
-/// The report in a tool's output, or why it cannot be trusted.
-pub fn read(tool: Tool, mode: Mode, out: &Output, place: Place<'_>) -> Result<Report, String> {
-    read_with(tool, mode, out, place, Warnings::of(tool, &[]))
-}
-
-/// As [`read`], with the project's warning limit.
-pub fn read_with(
-    tool: Tool,
-    mode: Mode,
-    out: &Output,
-    place: Place<'_>,
-    warnings: Warnings,
-) -> Result<Report, String> {
-    read_native(tool, mode, out, place)?.finish(warnings)
 }
 
 pub(crate) struct NativeReport {
@@ -291,6 +278,6 @@ mod tests {
             root: std::path::Path::new("/p"),
             cwd: std::path::Path::new("/p"),
         };
-        assert!(read(Tool::Ruff, Mode::Check, &out, place).is_err());
+        assert!(report_tests::read(Tool::Ruff, Mode::Check, &out, place).is_err());
     }
 }

@@ -9,7 +9,7 @@ pub use clippy::target_dir as clippy_target_dir;
 pub(super) use format::run as format;
 
 use super::invoke;
-use crate::{Tool, Unit};
+use fastgate_workspace::check::{Tool, Unit};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 

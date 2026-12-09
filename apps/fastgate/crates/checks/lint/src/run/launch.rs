@@ -6,9 +6,9 @@ mod python;
 
 use super::{Ctx, Watch, invoke};
 use crate::inputs::{Roots, config_pins::ConfigPins, receipt::FileReceipt};
-use crate::unit::Unit;
 use fastgate_diag::{Diagnostic, codes::lint as code};
 use fastgate_exec::process::owned::WorkPhase;
+use fastgate_workspace::check::Unit;
 #[cfg(unix)]
 use rustix::fs::{Access, AtFlags, CWD, accessat};
 use std::collections::BTreeSet;
@@ -97,7 +97,7 @@ pub(super) fn guard<'a>(
         if handoff {
             inputs.verify(unit, ctx)?;
         }
-        let configs = if handoff && unit.tool == crate::Tool::Mypy {
+        let configs = if handoff && unit.tool == fastgate_workspace::check::Tool::Mypy {
             let limit = deadline.ok_or_else(|| config_changed(unit))?;
             let pins = ConfigPins::take(ctx.root, &watch.configs, &watch.before, limit)
                 .map_err(|_| config_changed(unit))?;
@@ -196,7 +196,7 @@ impl InputPaths {
         for file in &self.files {
             roots.anchor(PathBuf::from(file));
         }
-        if unit.tool == crate::Tool::Mypy {
+        if unit.tool == fastgate_workspace::check::Tool::Mypy {
             python::observe(&mut roots, self, &entries.tool, cwd)?;
         }
         Ok(roots)

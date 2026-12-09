@@ -8,9 +8,6 @@ use std::os::unix::process::CommandExt;
 use std::process::{Child, Command, ExitStatus, Stdio};
 use std::time::{Duration, Instant};
 
-/// Names the enclosing grant that a case may reuse after queue verification.
-pub const CASE_LEASE_ENV: &str = "FASTGATE_LEASE_CASE";
-
 pub struct RawOutput {
     pub status: ExitStatus,
     pub stdout: Vec<u8>,

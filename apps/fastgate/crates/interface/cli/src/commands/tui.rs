@@ -2,6 +2,8 @@
 //! `fastgate` opens it too for a person who typed it at a terminal. `fastgate tui theme`: its
 //! colour theme, saved in `tui.toml` in fastgate's home.
 
+pub(crate) mod settings;
+
 use super::load_args::{
     BUDGET_VAR, CONFIG_DIR_VAR, CONFIG_VAR, HOME_VAR, TIER_VAR, process_options,
 };
@@ -188,7 +190,7 @@ pub fn open(json: bool) -> Result<Outcome, Failure> {
         .map(|l| l.path.clone())
         .map_err(Clone::clone);
     let folder = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
-    let (scheme, note) = match home.as_ref().map(|h| saved(h)) {
+    let (scheme, note) = match home.as_ref().map(|h| settings::saved_theme(h)) {
         Ok(Ok(name)) => (name.as_deref().and_then(Scheme::named), None),
         Ok(Err(why)) => (
             None,
@@ -215,16 +217,11 @@ pub fn open(json: bool) -> Result<Outcome, Failure> {
     Ok(Outcome::new().diagnostics(warnings))
 }
 
-/// The theme name saved in the home's `tui.toml`, if any.
-fn saved(home: &Path) -> fastgate_diag::Result<Option<String>> {
-    fastgate_store::tui_file::saved_theme(home)
-}
-
 fn theme(name: Option<&str>) -> Result<Outcome, Failure> {
     let located = fastgate_store::locate()?;
     let themes: Vec<&str> = Scheme::ALL.iter().map(|s| s.name()).collect();
     let Some(name) = name else {
-        let saved = saved(&located.path)?;
+        let saved = settings::saved_theme(&located.path)?;
         let draws = saved
             .as_deref()
             .and_then(Scheme::named)
@@ -253,7 +250,7 @@ fn theme(name: Option<&str>) -> Result<Outcome, Failure> {
 /// Saves `name` as the theme in the home's `tui.toml`, creating the home on first use.
 fn save(located: &fastgate_store::Located, name: &str) -> fastgate_diag::Result<PathBuf> {
     let home = fastgate_store::Home::open(located)?;
-    fastgate_store::tui_file::save_theme(&home, name)
+    settings::save_theme(&home, name)
 }
 
 /// The gatherer, on the view's reader thread.

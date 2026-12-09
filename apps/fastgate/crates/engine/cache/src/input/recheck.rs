@@ -82,7 +82,7 @@ pub fn verify_inputs_at(
     }
     let mut updated = false;
     for input in inputs {
-        let current = fastgate_exec::probe::remaining(until)
+        let current = crate::probe::remaining(until)
             .and_then(|_| {
                 recheck_input_at(&root, root.join(&input.path), input.kind, Some(input), now)
             })

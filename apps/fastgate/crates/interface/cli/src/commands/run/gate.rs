@@ -56,12 +56,7 @@ fn size_suite(
         request.ask.memory = memory;
         return Ok(());
     }
-    let parallel = (count as u64).min(u64::from(threads)).max(1);
-    let ordinary = request.ask.memory;
-    request.ask.memory = ordinary
-        .saturating_mul(parallel)
-        .saturating_add(256 << 20)
-        .min(memory);
+    request.ask.fund_leaves(count, threads, memory);
     Ok(())
 }
 

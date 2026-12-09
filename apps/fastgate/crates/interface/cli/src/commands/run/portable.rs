@@ -114,7 +114,7 @@ pub(super) fn launch(
         &mut warnings,
     )?;
     request.run = fastgate_base::RunId::new(run_id)?;
-    let _checkout = crate::commands::run::ordinary_cache::hold(&loaded.root)?;
+    let _checkout = crate::commands::run::checkout::hold(&loaded.root)?;
     let plan = WorkerPlan::Run {
         targets: picked.targets.clone(),
         coordinator: None,
