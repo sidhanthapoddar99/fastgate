@@ -115,6 +115,7 @@ pub fn declared(probe: &ReadBack, asked_memory: u64, asked_weight: u16) -> Decla
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::capabilities::CapEvidence;
     use std::time::Instant;
 
     const GIB: u64 = 1 << 30;
@@ -217,15 +218,18 @@ mod tests {
         );
         let lost = declared(&read(None, Some(5)), GIB, 5);
         assert!(matches!(lost.memory_cap, Probed::Unread(_)));
+        assert_eq!(kept.cap_evidence, CapEvidence::Absent);
     }
 
     #[cfg(target_os = "linux")]
     #[test]
-    fn the_declared_job_backend_is_the_one_the_fake_imitates() {
+    fn the_declared_job_backend_is_the_one_the_fake_imitates_but_for_cap_evidence() {
         use crate::isolation::fake::profile::Profile;
-        assert_eq!(
-            declared(&read(Some(GIB), Some(5)), GIB, 5),
-            Profile::Windows.declared()
-        );
+        let mut fake = Profile::Windows.declared();
+        // The fake still declares inferred cap evidence, which its pinned doctor output shows;
+        // it changes together with that output.
+        assert_eq!(fake.cap_evidence, CapEvidence::Inferred);
+        fake.cap_evidence = CapEvidence::Absent;
+        assert_eq!(declared(&read(Some(GIB), Some(5)), GIB, 5), fake);
     }
 }

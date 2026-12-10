@@ -1,7 +1,7 @@
 //! The Windows calls behind a start in a Job, through firehazard's safe wrappers.
 
 use super::super::os::{Job, os_error};
-use super::{RUN_JOB_ENV, Var, command_line, environment_block, merged, read_gate};
+use super::{Output, RUN_JOB_ENV, Var, command_line, environment_block, merged, read_gate};
 use fastgate_base::process::Identity;
 use firehazard::{handle, io as fio, job, process, security, thread};
 use std::io;
@@ -28,8 +28,8 @@ pub struct JobChild {
     process: process::OwnedHandle,
     thread: Option<thread::OwnedHandle>,
     identity: Identity,
-    pub stdout: Option<fio::ReadPipe>,
-    pub stderr: Option<fio::ReadPipe>,
+    pub stdout: Option<Output<fio::ReadPipe>>,
+    pub stderr: Option<Output<fio::ReadPipe>>,
 }
 
 impl JobChild {
@@ -180,8 +180,8 @@ pub(crate) fn spawn_in(jobs: &[&Job], plan: &Plan<'_>) -> io::Result<JobChild> {
         process: started.process,
         thread: Some(started.thread),
         identity,
-        stdout: Some(stdout),
-        stderr: Some(stderr),
+        stdout: Some(Output(stdout)),
+        stderr: Some(Output(stderr)),
     })
 }
 

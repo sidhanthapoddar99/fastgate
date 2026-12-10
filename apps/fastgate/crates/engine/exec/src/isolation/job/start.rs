@@ -139,6 +139,20 @@ pub fn read_gate(mut input: impl Read) -> io::Result<()> {
     Ok(())
 }
 
+/// A tool's output pipe, read to its end. A Windows pipe whose writer has closed answers a read
+/// with a broken-pipe error instead of zero bytes, so that error is read as the end.
+#[derive(Debug)]
+pub struct Output<R>(pub R);
+
+impl<R: Read> Read for Output<R> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        match self.0.read(buf) {
+            Err(error) if error.kind() == io::ErrorKind::BrokenPipe => Ok(0),
+            other => other,
+        }
+    }
+}
+
 #[cfg(windows)]
 mod windows;
 #[cfg(all(windows, test))]

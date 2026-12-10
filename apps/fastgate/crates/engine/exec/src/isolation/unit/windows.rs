@@ -246,7 +246,7 @@ impl Unit {
         let unit = self.job_unit();
         let cap = match &unit.run {
             Some(run) => match run.sample() {
-                Ok(watch) => watch.attribute(unit.started, Instant::now(), Ended::Failed),
+                Ok(watch) => watch.shown(unit.started, Instant::now(), Ended::Failed),
                 Err(why) => CapEvent::Unknown(format!("the run's commit cap: {why}")),
             },
             None => CapEvent::Unknown("no run Job is known for this unit".into()),

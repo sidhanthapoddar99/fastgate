@@ -82,19 +82,22 @@ fn output_and_exit_code_come_back() {
     assert!(err.join().expect("stderr").contains("err-line"));
 }
 
-/// The first line of a role's output.
-fn first_line(child: &mut JobChild) -> String {
-    let out = child.stdout.take().expect("stdout");
-    let mut line = String::new();
-    BufReader::new(out).read_line(&mut line).expect("a line");
-    line
+/// The text after `word` on the first line of `output` that holds it. A role runs inside its own
+/// copy of the test harness, which prints its own lines before and around the role's.
+fn after(output: impl Read, word: &str) -> String {
+    for line in BufReader::new(output).lines() {
+        let line = line.expect("a line");
+        if let Some((_, rest)) = line.split_once(word) {
+            return rest.trim().to_owned();
+        }
+    }
+    panic!("no {word} in the output");
 }
 
-fn pid_after(line: &str, word: &str) -> u32 {
-    line.trim()
-        .strip_prefix(word)
-        .and_then(|rest| rest.trim().parse().ok())
-        .unwrap_or_else(|| panic!("no {word} in {line:?}"))
+fn pid_after(output: impl Read, word: &str) -> u32 {
+    let rest = after(output, word);
+    rest.parse()
+        .unwrap_or_else(|_| panic!("no ID after {word}: {rest:?}"))
 }
 
 #[test]
@@ -102,7 +105,7 @@ fn closing_the_only_handle_ends_the_tree_with_its_grandchildren() {
     let (job, _) = Job::create(None, Asked::default()).expect("a Job");
     let mut child = start(&[&job], "spawn-sleeper", "");
     child.resume().expect("resumed");
-    let grandchild = pid_after(&first_line(&mut child), "sleeper");
+    let grandchild = pid_after(child.stdout.take().expect("stdout"), "sleeper");
     let grandchild = Identity::of(grandchild).expect("read").expect("running");
     let parent = child.identity().clone();
     let closed = Instant::now();
@@ -126,11 +129,7 @@ fn a_dead_launchers_run_job_retires_then_reads_absent() {
         .stdout(std::process::Stdio::piped())
         .spawn()
         .expect("a holder");
-    let mut line = String::new();
-    BufReader::new(holder.stdout.take().expect("stdout"))
-        .read_line(&mut line)
-        .expect("its sleeper");
-    let sleeper = Identity::of(pid_after(&line, "sleeper"))
+    let sleeper = Identity::of(pid_after(holder.stdout.take().expect("stdout"), "sleeper"))
         .expect("read")
         .expect("running");
     let launcher = Identity::of(holder.id()).expect("read").expect("running");
@@ -224,7 +223,7 @@ fn run_target_and_case_jobs_nest_and_cargo_runs_inside() {
 }
 
 #[test]
-fn a_tool_over_the_commit_cap_fails_and_the_job_shows_the_cap_reached() {
+fn a_commit_over_the_cap_is_refused_and_leaves_the_violation_flag_clear() {
     const CAP: u64 = 64 << 20;
     let asked = Asked {
         memory: Some(CAP),
@@ -245,14 +244,41 @@ fn a_tool_over_the_commit_cap_fails_and_the_job_shows_the_cap_reached() {
     let words = out.join().expect("output");
     measured(
         "commit-cap",
-        format!("exit {code:#x}, said {:?}, flag {reached:?}", words.trim()),
+        format!(
+            "exit {code:#x}, refused {}, flag {reached:?}",
+            words.contains("refused")
+        ),
     );
-    assert_ne!(code, 0, "a tool over the cap does not pass");
-    assert_eq!(reached, Some(CAP), "the Job shows its commit cap reached");
-    assert_eq!(
-        watch.attribute(began, Instant::now(), Ended::Failed),
-        CapEvent::ReachedDuring { bytes: CAP }
+    assert_eq!(code, 3, "the commit over the cap is refused");
+    assert!(words.contains("refused"), "{words}");
+    assert_eq!(reached, None, "a refused commit sets no violation flag");
+    assert!(matches!(
+        watch.shown(began, Instant::now(), Ended::Failed),
+        CapEvent::Unknown(_)
+    ));
+}
+
+#[test]
+fn a_tool_creeping_up_to_the_cap_is_refused_and_the_flag_is_measured() {
+    const CAP: u64 = 64 << 20;
+    let asked = Asked {
+        memory: Some(CAP),
+        weight: None,
+    };
+    let (job, _) = Job::create(None, asked).expect("a capped Job");
+    let mut child = start(&[&job], "creep", "");
+    let out = child.stdout.take().expect("stdout");
+    child.resume().expect("resumed");
+    let out = std::thread::spawn(move || read_all(out));
+    let code = child.wait().expect("exited");
+    let reached = job.reached().expect("flags");
+    let words = out.join().expect("output");
+    let said = words.lines().find(|line| line.contains("refused"));
+    measured(
+        "commit-cap-creep",
+        format!("exit {code:#x}, said {said:?}, flag {reached:?}"),
     );
+    assert_eq!(code, 3, "a commit past the cap is refused");
 }
 
 #[test]
@@ -287,11 +313,7 @@ fn a_dead_holders_file_lock_is_released_and_its_lag_is_measured() {
         .stdout(std::process::Stdio::piped())
         .spawn()
         .expect("a lock holder");
-    let mut line = String::new();
-    BufReader::new(holder.stdout.take().expect("stdout"))
-        .read_line(&mut line)
-        .expect("locked");
-    assert_eq!(line.trim(), "locked");
+    after(holder.stdout.take().expect("stdout"), "locked");
     let file = std::fs::OpenOptions::new()
         .read(true)
         .write(true)

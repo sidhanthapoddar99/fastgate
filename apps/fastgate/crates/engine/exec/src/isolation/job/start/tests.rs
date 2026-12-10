@@ -91,3 +91,39 @@ fn a_starter_that_ends_or_says_something_else_keeps_the_gate_shut() {
     let other = read_gate(&b"stop\n"[..]).expect_err("another line");
     assert_eq!(other.kind(), io::ErrorKind::InvalidData);
 }
+
+/// A reader that gives `data`, then fails every later read with `end`.
+struct Ends {
+    data: &'static [u8],
+    end: io::ErrorKind,
+}
+
+impl Read for Ends {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        if self.data.is_empty() {
+            return Err(io::Error::from(self.end));
+        }
+        let n = buf.len().min(self.data.len());
+        buf[..n].copy_from_slice(&self.data[..n]);
+        self.data = &self.data[n..];
+        Ok(n)
+    }
+}
+
+#[test]
+fn a_pipe_whose_writer_closed_reads_to_its_end_and_other_errors_stay_errors() {
+    let mut text = String::new();
+    Output(Ends {
+        data: b"out-line",
+        end: io::ErrorKind::BrokenPipe,
+    })
+    .read_to_string(&mut text)
+    .expect("the end");
+    assert_eq!(text, "out-line");
+    let mut other = Output(Ends {
+        data: b"",
+        end: io::ErrorKind::PermissionDenied,
+    });
+    let error = other.read(&mut [0; 4]).expect_err("an error");
+    assert_eq!(error.kind(), io::ErrorKind::PermissionDenied);
+}

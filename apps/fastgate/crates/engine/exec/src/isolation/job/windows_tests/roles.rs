@@ -51,6 +51,7 @@ fn role() {
         }
         "spawn-sleeper" => spawn_sleeper(),
         "alloc" => alloc(),
+        "creep" => creep(),
         "gated" => gated(),
         "lock" => lock(),
         "exit" => std::process::exit(0),
@@ -87,6 +88,21 @@ fn alloc() {
     held.resize(bytes, 1);
     println!("committed {}", held.len());
     std::process::exit(0);
+}
+
+/// Commits one MiB at a time, touching every page, until a commit is refused, then exits 3.
+fn creep() {
+    let mut held: Vec<Vec<u8>> = Vec::new();
+    loop {
+        let mut chunk: Vec<u8> = Vec::new();
+        if chunk.try_reserve_exact(1 << 20).is_err() {
+            println!("refused after {} MiB", held.len());
+            let _ = std::io::stdout().flush();
+            std::process::exit(3);
+        }
+        chunk.resize(1 << 20, 1);
+        held.push(chunk);
+    }
 }
 
 /// Enters the run Job its starter named and waits for the start line, as a fastgate process does

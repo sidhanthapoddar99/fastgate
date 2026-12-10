@@ -339,7 +339,8 @@ impl Declared {
     }
 
     /// The `job` backend: Job Objects nested from a run Job its launcher holds, with
-    /// `memory_cap` and `cpu_weight` as a test Job on this host kept them.
+    /// `memory_cap` and `cpu_weight` as a test Job on this host kept them. A commit the cap
+    /// refuses leaves the Job's violation flags clear, so it cannot show that its cap acted.
     pub fn job(memory_cap: Probed<Enforcement>, cpu_weight: Probed<Enforcement>) -> Self {
         Self {
             memory_cap,
@@ -347,7 +348,6 @@ impl Declared {
             owner_death: OwnerDeath::KernelKill,
             peak: (Measure::Exact, PeakKind::Commit),
             cpu_time: Measure::Exact,
-            cap_evidence: CapEvidence::Inferred,
             parallel: true,
             ..Self::absent(Kind::Job)
         }

@@ -2,6 +2,8 @@
 //! its limit-violation information only shows that the cap was reached, and the flag stays set
 //! once it is. So the coordinator samples it, and each target is judged by whether it ran inside
 //! the span where the flag first turned on: after the last clear sample, up to the first set one.
+//! A commit the cap refuses leaves the flag clear, so a clear flag never shows that a failed
+//! target was untouched by the cap.
 
 use crate::capabilities::CapEvent;
 use std::time::Instant;
@@ -57,6 +59,18 @@ impl ViolationWatch {
                 "the run's commit cap was already reached before this target started".into(),
             ),
             _ => CapEvent::None,
+        }
+    }
+
+    /// What a Job can show about the cap and a target judged by [`Self::attribute`]. A failed
+    /// target the flag does not mark is unknown, not untouched, because a refused commit leaves
+    /// the flag clear.
+    pub fn shown(&self, start: Instant, end: Instant, ended: Ended) -> CapEvent {
+        match (self.attribute(start, end, ended), ended) {
+            (CapEvent::None, Ended::Failed) => CapEvent::Unknown(
+                "a Job does not show whether its commit cap refused this target a commit".into(),
+            ),
+            (event, _) => event,
         }
     }
 }
@@ -142,6 +156,22 @@ mod tests {
         watch.note(at(base, 3), Some(LIMIT));
         assert_eq!(
             watch.attribute(at(base, 0), at(base, 1), Ended::Failed),
+            CapEvent::ReachedDuring { bytes: LIMIT }
+        );
+    }
+
+    #[test]
+    fn a_failed_target_the_flag_does_not_mark_is_unknown_and_a_passed_one_untouched() {
+        let base = Instant::now();
+        let watch = watch(base);
+        let failed = watch.shown(at(base, 0), at(base, 4), Ended::Failed);
+        assert!(matches!(failed, CapEvent::Unknown(why) if why.contains("refused")));
+        assert_eq!(
+            watch.shown(at(base, 0), at(base, 4), Ended::Passed),
+            CapEvent::None
+        );
+        assert_eq!(
+            watch.shown(at(base, 1), at(base, 5), Ended::Failed),
             CapEvent::ReachedDuring { bytes: LIMIT }
         );
     }
