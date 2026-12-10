@@ -94,8 +94,9 @@ pub struct TargetReport {
     pub writes: Result<fastgate_exec::process::writes::Usage, &'static str>,
     /// What the peak covers: `cgroup slice`, or `none` when no cgroup measured it.
     pub peak_scope: &'static str,
-    /// How a memory limit acted on the target's unit, when the unit's backend names it in a
-    /// report.
+    /// How a memory limit acted on the target's unit, when the unit's backend names its limits in
+    /// a report. No backend a shipped build picks names them, so every target report leaves it
+    /// out, and the isolation layer's tests fail once a shipped backend starts to.
     pub memory_note: Option<String>,
     /// The CPU its processes used and the time none of them ran, when a cgroup measured them.
     pub busy: Option<crate::process::busy::Busy>,

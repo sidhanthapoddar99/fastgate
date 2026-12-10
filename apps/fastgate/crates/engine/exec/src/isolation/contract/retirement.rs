@@ -59,14 +59,36 @@ fn i5_a_dead_supervisor_frees_no_room_while_its_tree_may_run() {
     );
 }
 
+#[test]
+fn i5_a_dead_supervisor_frees_no_room_while_a_leaf_that_left_its_group_runs() {
+    harness::each(
+        module_path!(),
+        "i5_a_dead_supervisor_frees_no_room_while_a_leaf_that_left_its_group_runs",
+        &SUBJECTS,
+        leaf_outlives_its_parent,
+    );
+}
+
 /// Where the supervisor child writes its unit's name and its grandchild's process ID.
 const SHARED_ENV: &str = "FG_TEST_CONTRACT_SHARED";
+
+/// Which workload the supervisor child starts: unset for a grandchild beside a running parent,
+/// or [`LEFT`] for one that left the unit's process group and whose parent then exited.
+const WORKLOAD_ENV: &str = "FG_TEST_CONTRACT_WORKLOAD";
+const LEFT: &str = "left";
+
+/// A grandchild in a session, and so a process group, of its own, whose parent waits for the
+/// file `$2` and then exits, so nothing in the unit's group is its ancestor any more.
+const LEAVES_ITS_GROUP: &str =
+    "setsid sleep 30 & echo $! > \"$1\"; while [ ! -e \"$2\" ]; do sleep 0.02; done; exit 0";
 
 /// A lease whose supervisor was killed with SIGKILL while its tree ran.
 pub(super) struct Orphaned {
     pub(super) handle: Handle,
     pub(super) supervisor: Identity,
     pub(super) grandchild: u32,
+    /// The ledger the supervisor kept of its tree's members.
+    pub(super) ledger: PathBuf,
     /// Keeps the folder the supervisor shared its names in.
     _shared: tempfile::TempDir,
 }
@@ -90,15 +112,21 @@ impl Orphaned {
 /// a target and starts a workload with a grandchild, then kills the child with SIGKILL. The test
 /// must call [`supervise`] when [`ROLE_ENV`] is set.
 pub(super) fn orphaned(subject: Subject, test: &str) -> Orphaned {
+    orphaned_running(subject, test, None)
+}
+
+/// As [`orphaned`], with the supervisor child starting the workload `workload` names.
+fn orphaned_running(subject: Subject, test: &str, workload: Option<&str>) -> Orphaned {
     let shared = folder();
     let path = shared.path().to_path_buf();
     let test = test.to_owned();
+    let workload = workload.map(PathBuf::from);
     let runner = std::thread::spawn(move || {
-        harness::run_child(
-            &test,
-            subject,
-            &[(ROLE_ENV, Path::new("supervisor")), (SHARED_ENV, &path)],
-        )
+        let mut env = vec![(ROLE_ENV, Path::new("supervisor")), (SHARED_ENV, &path)];
+        if let Some(workload) = &workload {
+            env.push((WORKLOAD_ENV, workload));
+        }
+        harness::run_child(&test, subject, &env)
     });
     let grandchild = pid_in(&shared.path().join("grandchild"));
     let supervisor = pid_in(&shared.path().join("supervisor"));
@@ -119,6 +147,7 @@ pub(super) fn orphaned(subject: Subject, test: &str) -> Orphaned {
         handle,
         supervisor: identity,
         grandchild,
+        ledger: crate::isolation::group::ledger::file_in(&shared.path().join("ledger")),
         _shared: shared,
     }
 }
@@ -148,7 +177,26 @@ fn supervisor_dies(subject: Subject) {
         module_path!(),
         "i5_a_dead_supervisor_frees_no_room_while_its_tree_may_run",
     );
-    let orphan = orphaned(subject, &test);
+    freed_only_once_gone(subject, &orphaned(subject, &test));
+}
+
+/// As I5, with a grandchild that left the unit's process group and whose parent then exited, so
+/// nothing in the group is its ancestor: a group unit still finds it through its supervisor's
+/// ledger, and every other unit through what holds its tree.
+fn leaf_outlives_its_parent(subject: Subject) {
+    if std::env::var_os(ROLE_ENV).is_some() {
+        return supervise(subject);
+    }
+    let test = harness::test_name(
+        module_path!(),
+        "i5_a_dead_supervisor_frees_no_room_while_a_leaf_that_left_its_group_runs",
+    );
+    freed_only_once_gone(subject, &orphaned_running(subject, &test, Some(LEFT)));
+}
+
+/// The rest of I5 for `orphan`: a sweep ends its tree or refuses, and no answer frees its room
+/// while the grandchild runs.
+fn freed_only_once_gone(subject: Subject, orphan: &Orphaned) {
     let (handle, grandchild) = (&orphan.handle, orphan.grandchild);
     let backend = subject.backend(&[]);
     let declared = backend.declared();
@@ -162,7 +210,7 @@ fn supervisor_dies(subject: Subject) {
         assert!(alive(grandchild), "the tree runs on until it is swept");
     }
     // Every subject is asked: one that cannot sweep must refuse and send nothing.
-    let swept = backend.sweep(handle, &orphan.supervisor);
+    let swept = backend.sweep(handle, &orphan.supervisor, Some(&orphan.ledger));
     let ended_by_sweep = match (&swept, sweep_refusal(subject)) {
         (Err(why), Some(reason)) => {
             assert!(why.contains(reason), "{subject:?}: {why}");
@@ -178,7 +226,7 @@ fn supervisor_dies(subject: Subject) {
     // Every answer until the tree is gone keeps the room, and the one after it frees it.
     let mut answers = Vec::new();
     let freed = crate::isolation::poll::wait(Duration::from_secs(10), || {
-        let presence = backend.presence(handle, Some(&orphan.supervisor));
+        let presence = backend.presence_in(handle, Some(&orphan.supervisor), Some(&orphan.ledger));
         let live = alive(grandchild);
         answers.push((presence.clone(), live));
         if live && declared.owner_death != OwnerDeath::KernelKill && !ended_by_sweep {
@@ -201,12 +249,26 @@ fn supervisor_dies(subject: Subject) {
 pub(super) fn supervise(subject: Subject) {
     let shared = PathBuf::from(std::env::var_os(SHARED_ENV).expect("the shared folder"));
     let made = made(subject, &[]);
-    let _running = made.run(
-        &shared,
-        "sleep 30 & echo $! > \"$1\"; exec sleep 30",
-        &[&shared.join("grandchild.tmp")],
-    );
+    let left = std::env::var_os(WORKLOAD_ENV).is_some_and(|w| w == LEFT);
+    let (script, go) = if left {
+        (LEAVES_ITS_GROUP, shared.join("go"))
+    } else {
+        (
+            "sleep 30 & echo $! > \"$1\"; exec sleep 30",
+            shared.join("unused"),
+        )
+    };
+    let mut running = made.run(&shared, script, &[&shared.join("grandchild.tmp"), &go]);
     let _ = pid_in(&shared.join("grandchild.tmp"));
+    let ledger = shared.join("ledger");
+    std::fs::create_dir(&ledger).expect("the ledger's folder");
+    crate::isolation::group::ledger::Ledger::new(&ledger)
+        .refresh(running.child.id())
+        .expect("the ledger");
+    if left {
+        std::fs::write(&go, "").expect("let the parent exit");
+        assert!(running.child.wait().expect("the parent exits").success());
+    }
     std::fs::write(shared.join("handle"), write_handle(made.lease.handle())).expect("name it");
     std::fs::rename(shared.join("grandchild.tmp"), shared.join("grandchild")).expect("publish");
     std::fs::write(shared.join("supervisor"), std::process::id().to_string()).expect("me");

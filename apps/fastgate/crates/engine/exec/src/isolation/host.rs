@@ -17,6 +17,8 @@ pub fn readings(scopes: bool) -> Readings {
             Ok(false)
         },
         io: crate::isolation::systemd::scope::io_state(),
+        cpu: crate::isolation::systemd::scope::cpu_state(),
+        swap: crate::isolation::systemd::scope::swap_state(),
         write_sampling: crate::process::writes::sampling_available(),
     }
 }

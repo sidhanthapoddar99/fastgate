@@ -38,6 +38,18 @@ pub fn open(path: &Path) -> Result<Option<File>, Refused> {
     }
 }
 
+/// Opens whatever is at `path` for reading, without following a link at its last name and without
+/// blocking on a pipe; the caller checks its type. `None` means nothing is there, and a link is
+/// [`Refused::NotRegular`].
+pub fn open_unfollowed(path: &Path) -> Result<Option<File>, Refused> {
+    match open_no_follow(path) {
+        Ok(file) => Ok(Some(file)),
+        Err(e) if e.kind() == ErrorKind::NotFound => Ok(None),
+        Err(e) if is_link_error(&e) => Err(Refused::NotRegular("a symbolic link")),
+        Err(e) => Err(Refused::Failed(e)),
+    }
+}
+
 /// The bytes of the regular file at `path`, at most `max` of them; a longer file is
 /// [`Refused::TooLong`]. `None` means nothing is there.
 pub fn read(path: &Path, max: usize) -> Result<Option<Vec<u8>>, Refused> {

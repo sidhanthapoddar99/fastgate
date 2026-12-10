@@ -34,9 +34,20 @@ pub(crate) struct Cell {
     pub(crate) declared: Declared,
     pub(crate) limits: Option<Described>,
     pub(crate) note: Option<String>,
+    /// What the memory limit did to the target.
+    pub(crate) cap: CapEvent,
 }
 
 impl Cell {
+    /// How the target settles: one that fastgate killed over its memory budget did not run to
+    /// its end, so it is not run, never passed.
+    pub(crate) fn status(&self) -> TargetStatus {
+        match self.cap {
+            CapEvent::Policed { .. } => TargetStatus::NotRun,
+            _ => TargetStatus::Passed,
+        }
+    }
+
     pub(crate) fn name(&self) -> String {
         format!("{} {} {:?}", self.profile.name(), self.ask, self.guard)
     }
@@ -129,6 +140,7 @@ pub(crate) fn cell(
         limits: kind.limits(&applied, evidence),
         note: kind.memory_note(evidence),
         declared,
+        cap,
     })
 }
 
@@ -218,7 +230,7 @@ fn target(cell: &Cell, note: Option<String>) -> TargetReport {
     TargetReport {
         reused: None,
         name: "api".into(),
-        status: TargetStatus::Passed,
+        status: cell.status(),
         cases: Vec::new(),
         skipped: 0,
         diagnostics: Vec::new(),
@@ -272,14 +284,15 @@ fn render(cell: &Cell, limits: Option<&Described>, note: Option<String>) -> Rend
         rerun: "fastgate run",
     })
     .field("root", "/repo");
+    let exit = outcome.exit_code(true);
     let (text, fields, next) = outcome.parts();
-    let mut doc: Value = serde_json::from_str(&emit::document("run", 0, fields, &[], next))
+    let mut doc: Value = serde_json::from_str(&emit::document("run", exit, fields, &[], next))
         .expect("the frame emits valid JSON");
     let mut printed = Printed {
         run_document: None,
         stdout: text.to_owned(),
         stderr: String::new(),
-        exit: 0,
+        exit,
         signal: None,
     };
     verdict::add(&mut printed, &mut doc, 1_250, None, Mode::Agent);
@@ -321,17 +334,20 @@ fn lines_come_before_the_verdict(cell: &Cell, shown: &Rendered) {
     let name = cell.name();
     let mut before: Vec<String> = cell.limits.iter().map(|l| l.line.clone()).collect();
     before.extend(cell.note.iter().map(|note| format!("note: api: {note}")));
+    let green = cell.status() == TargetStatus::Passed;
     let agent: Vec<&str> = shown.agent.lines().collect();
     assert_eq!(agent[..before.len()], before, "{name}: {}", shown.agent);
     assert!(
-        agent[before.len()].starts_with("fastgate run: green"),
+        agent[before.len()].starts_with("fastgate run: ")
+            && agent[before.len()].starts_with("fastgate run: green") == green,
         "{name}: {}",
         shown.agent
     );
     let log: Vec<&str> = shown.log.lines().collect();
     assert_eq!(log[1..=before.len()], before, "{name}: {}", shown.log);
     assert!(
-        log[before.len() + 1].starts_with("verdict: green"),
+        log[before.len() + 1].starts_with("verdict: ")
+            && log[before.len() + 1].starts_with("verdict: green") == green,
         "{name}: {}",
         shown.log
     );

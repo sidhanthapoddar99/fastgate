@@ -194,6 +194,42 @@ fn a_fake_refuses_what_the_real_backend_refuses() {
     );
 }
 
+/// The systemd fake refuses a run's own unit exactly where the real slice's creation does, with
+/// its words, over one table of specs: the real slice's creation is asked each refused spec and
+/// refuses it before it records or submits anything.
+#[test]
+fn a_systemd_fake_refuses_a_run_slice_as_the_real_creation_does() {
+    use crate::isolation::spec::Level;
+    let driver = Driver::new(Profile::LinuxSystemd, &[]).expect("driver");
+    let run = || UnitSpec::run("fixture", Instant::now());
+    let mut specs = vec![("a plain run", run()), ("swap on", run().swap_inherited())];
+    let mut ask = |what: &'static str, change: fn(&mut UnitSpec)| {
+        let mut spec = run();
+        change(&mut spec);
+        specs.push((what, spec));
+    };
+    ask("a memory cap", |s| s.memory = Some(1 << 30));
+    ask("a soft line", |s| s.memory_soft = Some(1 << 29));
+    ask("a CPU weight", |s| s.cpu = Some(CpuClass::Suite));
+    ask("I/O accounting", |s| s.io_accounting = true);
+    ask("a target's level", |s| s.name.level = Level::Target(0));
+    let words = |fault: Option<crate::isolation::CreateFault>| fault.map(|f| f.why().to_owned());
+    for (what, spec) in &specs {
+        let real = words(crate::isolation::unit::refuse_slice(spec).err());
+        assert_eq!(words(driver.refusal(false, spec)), real, "{what}");
+        if real.is_some() {
+            let recorded = std::cell::Cell::new(false);
+            let made = crate::isolation::unit::create_slice(None, spec, &|_| {
+                recorded.set(true);
+                Ok(())
+            });
+            assert_eq!(words(made.err()), real, "{what}: the real creation");
+            assert!(!recorded.get(), "{what}: nothing was recorded");
+        }
+    }
+    assert_eq!(words(driver.refusal(false, &run())), None);
+}
+
 #[test]
 fn a_tag_names_its_own_unit_and_every_unit_it_nests_in() {
     assert!(scan::names("/3/17", 3));

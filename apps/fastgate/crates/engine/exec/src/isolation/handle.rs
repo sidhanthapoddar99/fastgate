@@ -3,19 +3,18 @@
 
 use crate::capabilities::Proof;
 use fastgate_base::process::Identity;
-#[cfg(target_os = "linux")]
 use std::path::PathBuf;
 
 /// The name of a unit.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Handle {
     /// A systemd slice: its unit name, its cgroup folder, and what proves the manager made it for
-    /// this run, as far as that was recorded.
-    #[cfg(target_os = "linux")]
+    /// this run, as far as that was recorded. Only the `systemd` backend acts on it, but a record
+    /// that names one reads the same on every platform.
     Slice {
         unit: String,
         dir: PathBuf,
-        ownership: super::systemd::lease::SliceOwnership,
+        ownership: super::ownership::SliceOwnership,
     },
     /// A process group, named by its leader.
     Group { leader: Identity },

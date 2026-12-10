@@ -57,15 +57,20 @@ fn assert_observed_capture_stops() {
     let mut command = Command::new("sleep");
     command.arg("30");
     let check = |_, _, authorize: &mut dyn FnMut() -> fastgate_diag::Result<()>| authorize();
-    let (exit, elapsed) = session.run_redirected_observed(
+    let run = session.run_redirected_observed(
         &command,
         Duration::from_secs(10),
         [Stdio::null(), Stdio::null()],
         &check,
         &mut |pid| pid.is_some(),
     );
-    assert_eq!(exit.unwrap(), ObservedExit::Stopped);
-    assert!(elapsed.is_some());
+    assert_eq!(run.exit.unwrap(), ObservedExit::Stopped);
+    assert!(run.wall.is_some());
+    assert_eq!(
+        run.retired,
+        Retired::Proved,
+        "a stopped tree is shown retired"
+    );
 }
 
 #[test]

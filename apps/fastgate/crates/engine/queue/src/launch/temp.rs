@@ -45,7 +45,9 @@ impl Owner {
     fn ended(&self) -> bool {
         match self {
             Self::Slice(path) => populated(path) == Ok(false),
-            Self::Group(pid, birth) => procs::group_presence(*pid, *birth) == Presence::Absent,
+            Self::Group(pid, birth) => {
+                procs::group_presence(*pid, *birth, None) == Presence::Absent
+            }
         }
     }
 
@@ -128,8 +130,12 @@ impl TempRun {
         let tmpdir = self.sample_tmpdir();
         let scratch = registered_usage(&self.directory, self.usage.scratch_limit_bytes)?;
         self.usage.shmem_peak_bytes = self.usage.shmem_peak_bytes.max(self.claim.owner.shmem());
-        let tmp_over = self.usage.record(Root::Tmpdir, tmpdir);
-        let scratch_over = self.usage.record(Root::RunnerScratch, scratch);
+        let tmp_over = self
+            .usage
+            .record(Root::Tmpdir, tmpdir.bytes, tmpdir.incomplete);
+        let scratch_over =
+            self.usage
+                .record(Root::RunnerScratch, scratch.bytes, scratch.incomplete);
         Ok(tmp_over.or(scratch_over))
     }
 

@@ -99,7 +99,29 @@ impl<'a> Recorder<'a> {
 /// The host facts that change what Linux prints: whether runs get systemd scopes, whether the
 /// user manager delegates `io`, whether the kernel keeps memory pressure, and whether process-tree
 /// write sampling works. Each combination has its own corpus folder, recorded on such a host.
+/// Where a user manager runs, `doctor` also prints whether it delegates `cpu` and whether its
+/// memory controller can turn swap off; a host where either is not so, or cannot be read, adds
+/// that to its folder's name, so it never compares against a host where both hold.
 fn facts() -> String {
+    format!("{}{}", base_facts(), held_facts())
+}
+
+/// The suffix for what a user manager does not hold: empty where there is no manager, because
+/// `doctor` then declares no systemd backend, or where the manager holds both.
+fn held_facts() -> String {
+    use fastgate_exec::isolation::systemd::scope::{cpu_state, swap_state};
+    if !fastgate_queue::scope::available() {
+        return String::new();
+    }
+    let fact = |state: Result<bool, String>, name: &str| match state {
+        Ok(true) => String::new(),
+        Ok(false) => format!("-no-{name}"),
+        Err(_) => format!("-{name}-unread"),
+    };
+    fact(cpu_state(), "cpu") + &fact(swap_state(), "swap")
+}
+
+fn base_facts() -> String {
     let scopes = if crate::common::guard_off() || !fastgate_queue::scope::available() {
         "plain"
     } else {

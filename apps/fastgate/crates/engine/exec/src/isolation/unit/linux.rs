@@ -173,7 +173,7 @@ pub(in crate::isolation) fn membership(handle: &Handle, who: &Identity) -> Membe
 /// What a process that has only `handle` can tell about whether its unit still holds work. A
 /// slice answers from its ownership claim and its cgroup tree's `populated` flag; a group is
 /// present while its leader's group ID is still the run's and holds one.
-pub(in crate::isolation) fn presence(handle: &Handle) -> Presence {
+pub(in crate::isolation) fn presence(handle: &Handle, ledger: Option<&Path>) -> Presence {
     match handle {
         Handle::Slice { dir, ownership, .. } => systemd::lease::presence::of(dir, ownership),
         Handle::Group { leader } => {
@@ -181,7 +181,7 @@ pub(in crate::isolation) fn presence(handle: &Handle) -> Presence {
                 Birth::LinuxTicks { ticks, .. } => *ticks,
                 _ => return Presence::Unknown("the group's leader has no Linux birth".into()),
             };
-            group::members::presence(leader.pid, start)
+            group::members::presence(leader.pid, start, ledger)
         }
         #[cfg(any(test, feature = "test-isolation"))]
         Handle::Fake { .. } => Presence::Unknown("a fake unit is answered by its driver".into()),

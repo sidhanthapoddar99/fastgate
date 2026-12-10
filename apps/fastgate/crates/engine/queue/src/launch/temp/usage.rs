@@ -1,5 +1,3 @@
-#[cfg(target_os = "linux")]
-use super::tree;
 use fastgate_schedule::model::TempLimits;
 use serde::{Deserialize, Serialize};
 
@@ -38,7 +36,7 @@ impl Root {
 }
 
 impl TempUsage {
-    #[cfg(target_os = "linux")]
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
     pub(super) fn new(tmpdir_limit_bytes: u64, scratch_limit_bytes: u64) -> Self {
         Self {
             tmpdir_peak_bytes: 0,
@@ -50,21 +48,21 @@ impl TempUsage {
         }
     }
 
-    #[cfg(target_os = "linux")]
-    pub(super) fn record(&mut self, kind: Root, sample: tree::Sample) -> Option<String> {
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+    pub(super) fn record(&mut self, kind: Root, bytes: u64, incomplete: bool) -> Option<String> {
         let (peak, cap) = match kind {
             Root::Tmpdir => (&mut self.tmpdir_peak_bytes, self.tmpdir_limit_bytes),
             Root::RunnerScratch => (&mut self.scratch_peak_bytes, self.scratch_limit_bytes),
         };
-        *peak = (*peak).max(sample.bytes);
-        if sample.incomplete && !self.unmeasured.iter().any(|note| note.kind == kind) {
+        *peak = (*peak).max(bytes);
+        if incomplete && !self.unmeasured.iter().any(|note| note.kind == kind) {
             self.unmeasured.push(Unmeasured { kind });
         }
-        (sample.bytes > cap).then(|| {
+        (bytes > cap).then(|| {
             format!(
                 "{} memory cap exceeded: sampled {} against {}",
                 kind.name(),
-                fastgate_base::format::bytes(sample.bytes),
+                fastgate_base::format::bytes(bytes),
                 fastgate_base::format::bytes(cap)
             )
         })
@@ -82,7 +80,7 @@ impl TempUsage {
         })
     }
 
-    #[cfg(any(test, target_os = "linux"))]
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
     pub(crate) fn from_line(rest: &str) -> Option<Self> {
         let (counts, notes) = rest
             .find(" [")
@@ -107,8 +105,8 @@ impl TempUsage {
         })
     }
 
-    #[cfg(target_os = "linux")]
-    pub(in crate::launch) fn line(&self) -> Option<String> {
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+    pub(crate) fn line(&self) -> Option<String> {
         // An optional absent sample is understood by older same-generation readers. A partial
         // sample without the historical trace fields would either misstate usage or break replay.
         if self.has_unmeasured_root() {

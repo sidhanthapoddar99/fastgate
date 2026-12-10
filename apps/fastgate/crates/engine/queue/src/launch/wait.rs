@@ -683,7 +683,7 @@ impl Started {
         if self.owns {
             let a = self.store.admission_for_start(deadline)?;
             let record = self.store.registered_launch(&self.registration)?;
-            let presence = record.presence();
+            let presence = self.store.launch_presence(&record);
             drop(a);
             match presence {
                 Presence::Absent => {}

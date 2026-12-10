@@ -24,6 +24,7 @@ pub mod name;
 mod recover;
 mod retire_unit;
 mod target_io;
+pub use crate::isolation::outcome::{RetirementError, RetirementStage};
 pub use claim::SliceClaim;
 use claim::{Identity, Observed};
 pub(crate) use recover::recover;
@@ -31,8 +32,8 @@ pub(crate) use recover::recover;
 use recover::recover_with;
 use retire_unit::stop_object;
 pub use retire_unit::{
-    RetirementError, RetirementStage, StopSubmitted, inactive_without_job, reset_failed_invocation,
-    retire_invocation, retire_invocation_unless, stop_outcome,
+    StopSubmitted, inactive_without_job, reset_failed_invocation, retire_invocation,
+    retire_invocation_unless, stop_outcome,
 };
 
 /// The run's own slice, the parent of every target's.
@@ -389,11 +390,36 @@ pub fn io_available() -> bool {
 /// Whether the user manager's cgroup delegates `io`, or why that could not be read, for a reader
 /// that must not take an unread answer for "no".
 pub fn io_state() -> Result<bool, String> {
+    delegates("io")
+}
+
+/// Whether the user manager's cgroup delegates `cpu`, which holds a slice's CPU weight, or why
+/// that could not be read.
+pub fn cpu_state() -> Result<bool, String> {
+    delegates("cpu")
+}
+
+/// Whether the user manager's memory controller can turn a slice's swap off: its cgroup has
+/// `memory.swap.max` only when the kernel accounts swap. Why not, when that could not be read.
+pub fn swap_state() -> Result<bool, String> {
+    let path = manager::manager_dir()?.join("memory.swap.max");
+    match std::fs::symlink_metadata(&path) {
+        Ok(_) => Ok(true),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(e) => Err(format!("{} could not be read: {e}", path.display())),
+    }
+}
+
+/// Whether the user manager's cgroup lists `controller` as one it has, or why that could not be
+/// read.
+fn delegates(controller: &str) -> Result<bool, String> {
     let dir = manager::manager_dir()?;
     let path = dir.join("cgroup.controllers");
     let controllers = std::fs::read_to_string(&path)
         .map_err(|e| format!("{} could not be read: {e}", path.display()))?;
-    Ok(controllers.split_whitespace().any(|name| name == "io"))
+    Ok(controllers
+        .split_whitespace()
+        .any(|name| name == controller))
 }
 
 fn target_unit(run: &str, suffix: &str) -> String {

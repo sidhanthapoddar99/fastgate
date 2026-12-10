@@ -2,6 +2,32 @@
 
 use std::fs::{File, TryLockError};
 use std::io;
+use std::path::Path;
+
+/// Opens the lock file at `path` for locking, made if missing and never truncated, without
+/// following a link at its last name. Nobody reads its bytes, so a whole-file lock on it never
+/// stops a reader.
+pub fn open_lock_file(path: &Path) -> io::Result<File> {
+    let mut options = File::options();
+    options.read(true).write(true).create(true).truncate(false);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NOFOLLOW);
+        options.open(path)
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
+        let file = options
+            .custom_flags(super::windows_rules::FILE_FLAG_OPEN_REPARSE_POINT)
+            .open(path)?;
+        if !super::windows_rules::plain_file(file.metadata()?.file_attributes()) {
+            return Err(io::Error::other("a lock must be a plain file"));
+        }
+        Ok(file)
+    }
+}
 
 #[derive(Debug)]
 pub struct FileLock(Option<File>);

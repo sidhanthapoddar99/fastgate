@@ -4,8 +4,8 @@ mod report;
 
 use super::share::{ShareMove, TargetShare};
 use super::{
-    Channel, Command, Driver, Failed, Failure, ObservedExit, Recipe, Stdio, TargetJob, WorkPhase,
-    WorkerPlan, capture_fault, code, fault, output_fault, reports,
+    Channel, Command, Driver, Failed, Failure, ObservedExit, ObservedRun, Recipe, Retired, Stdio,
+    TargetJob, WorkPhase, WorkerPlan, capture_fault, code, fault, output_fault, reports,
 };
 use crate::frame::LogDirectory;
 use fastgate_base::RunId;
@@ -351,14 +351,15 @@ impl Driver<'_, '_> {
         };
         let out = Stdio::from(report.try_clone().map_err(output_fault)?);
         let limit = self.work.loaded.config.runs[job.part.as_ref().unwrap_or(&job.target)].timeout;
-        let (result, _) = self.capture.run_redirected_observed(
+        let run = self.capture.run_redirected_observed(
             &command,
             limit,
             [out, Stdio::null()],
             &check,
             &mut observe,
         );
-        match result {
+        unretired.set(strand_reason(&run));
+        match run.exit {
             Ok(ObservedExit::Exited(Some(exit))) => self
                 .packet(job, report, u8::try_from(exit).map_err(output_fault)?)
                 .map(|packet| Settled::Judged(Box::new(packet))),
@@ -377,14 +378,19 @@ impl Driver<'_, '_> {
             Err(Failed::Timeout(_)) => {
                 Ok(Settled::Expired("the worker start deadline expired".into()))
             }
-            Err(Failed::Incomplete(why)) => {
-                // The capture returns before its tree is shown gone only with this failure.
-                unretired.set(Some(why.clone()));
-                Err(capture_fault(Failed::Incomplete(why)))
-            }
             Err(error) => Err(capture_fault(error)),
             Ok(ObservedExit::Exited(None)) => Err(fault("the worker supplied no observed exit")),
         }
+    }
+}
+
+/// Why a leaf's capture left its tree not shown retired, when it did: only an incomplete capture
+/// that returned before its retirement proof. One that failed after the proof, on an unread
+/// stream or bytes that are not text, returns its width as usual.
+fn strand_reason(run: &ObservedRun) -> Option<String> {
+    match (&run.exit, run.retired) {
+        (Err(Failed::Incomplete(why)), Retired::Unproved) => Some(why.clone()),
+        _ => None,
     }
 }
 

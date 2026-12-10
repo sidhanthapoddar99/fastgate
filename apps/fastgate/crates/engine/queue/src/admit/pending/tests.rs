@@ -47,3 +47,37 @@ fn a_grant_records_the_reserve_of_the_machine_reading_it_planned_on() {
         })
     );
 }
+
+/// A waiter sweeps the trees earlier scans claimed before it reads the machine, so a waiter that
+/// then finds its own disk below its floor has still ended them.
+#[test]
+fn a_waiter_whose_disk_check_fails_still_sweeps_the_claimed_orphans() {
+    let dir = tempfile::tempdir().expect("temp");
+    let limits = Limits {
+        reserve_cpu: Amount::Count(0),
+        reserve_memory: None,
+        memory_floor: Amount::Count(0),
+        disk_floor: Amount::Count(u64::MAX >> 1),
+        starve_after: Duration::from_secs(600),
+    };
+    let mut queue = Queue::new(Store::at(&dir.path().join("queue")).expect("store"), limits);
+    queue.scopes = false;
+    queue.cgroups.clear();
+    queue.probe = Probe::Fixed(Machine::fixed(8, 64 * GIB, 64 * GIB));
+    // The root filesystem is measured, where a temporary folder may be in memory and is not.
+    queue.disk_paths = vec![std::path::PathBuf::from("/")];
+    let run = RunId::new("short-of-disk").expect("id");
+    let request = crate::ticket::fixture(run, dir.path(), "p", "t", 1, GIB);
+    let sweeps = || crate::store::SWEEPS.with(Cell::get);
+    let before = sweeps();
+    let refused = queue
+        .admit(request, Wait::No, &mut |_| {})
+        .expect_err("its disk is below the floor");
+    assert_eq!(
+        refused.code.id,
+        fastgate_diag::codes::queue::NEVER_FITS.id,
+        "{}",
+        refused.cause
+    );
+    assert_eq!(sweeps() - before, 1, "the claimed trees were swept first");
+}

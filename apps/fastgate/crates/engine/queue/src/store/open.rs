@@ -6,8 +6,9 @@
 
 use super::io;
 use fastgate_base::bounded_io::MAX_BYTES;
-use rustix::fs::{Mode, OFlags};
-use std::fs::{File, TryLockError};
+use fastgate_base::fs::record_lock::{self, ProbeFault};
+use fastgate_base::fs::regular::{self, Refused};
+use std::fs::File;
 use std::path::Path;
 use std::time::SystemTime;
 
@@ -26,16 +27,17 @@ pub(crate) fn open(path: &Path) -> fastgate_diag::Result<Option<Opened>> {
 }
 
 fn open_now(path: &Path) -> fastgate_diag::Result<Option<Opened>> {
-    let flags = OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC;
-    let fd = match rustix::fs::open(path, flags, Mode::empty()) {
-        Ok(fd) => fd,
-        Err(rustix::io::Errno::NOENT) => return Ok(None),
-        Err(rustix::io::Errno::LOOP) => return Err(io(path, "opened", &not_regular("a link"))),
-        Err(e) => return Err(io(path, "opened", &e.into())),
+    let file = match regular::open_unfollowed(path) {
+        Ok(Some(file)) => file,
+        Ok(None) => return Ok(None),
+        Err(Refused::NotRegular(_)) => {
+            return Err(io(path, "opened", &not_regular("a link")));
+        }
+        Err(Refused::Failed(e)) => return Err(io(path, "opened", &e)),
+        Err(Refused::TooLong) => unreachable!("an open reads nothing"),
     };
-    let file = File::from(fd);
     let meta = file.metadata().map_err(|e| io(path, "read", &e))?;
-    if !meta.is_file() {
+    if !meta.is_file() || fastgate_base::fs::file::is_link(&meta) {
         return Err(io(path, "opened", &not_regular("not a regular file")));
     }
     let modified = meta.modified().map_err(|e| io(path, "read", &e))?;
@@ -44,14 +46,15 @@ fn open_now(path: &Path) -> fastgate_diag::Result<Option<Opened>> {
 
 /// Whether someone holds the lock of an opened entry.
 pub(crate) fn locked(opened: &Opened, path: &Path) -> fastgate_diag::Result<bool> {
-    match opened.file.try_lock_shared() {
-        Ok(()) => {
-            opened.file.unlock().map_err(|e| io(path, "unlocked", &e))?;
-            Ok(false)
-        }
-        Err(TryLockError::WouldBlock) => Ok(true),
-        Err(TryLockError::Error(e)) => Err(io(path, "locked", &e)),
-    }
+    record_lock::held_by_another(&opened.file, path).map_err(|fault| match fault {
+        ProbeFault::Unlock(e) => io(path, "unlocked", &e),
+        ProbeFault::Lock(e) => io(path, "locked", &e),
+    })
+}
+
+/// Opens the lock file at `path`, made if missing, never through a link.
+pub(crate) fn open_lock(path: &Path) -> fastgate_diag::Result<File> {
+    fastgate_base::fs::flock::open_lock_file(path).map_err(|e| io(path, "opened", &e))
 }
 
 /// The bytes of an opened entry, at most [`MAX_BYTES`].
@@ -87,7 +90,7 @@ fn not_regular(what: &str) -> std::io::Error {
     std::io::Error::new(std::io::ErrorKind::InvalidData, what.to_owned())
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
 
@@ -104,7 +107,7 @@ mod tests {
             rustix::fs::CWD,
             &fifo,
             rustix::fs::FileType::Fifo,
-            Mode::RUSR | Mode::WUSR,
+            rustix::fs::Mode::RUSR | rustix::fs::Mode::WUSR,
             0,
         )
         .expect("fifo");

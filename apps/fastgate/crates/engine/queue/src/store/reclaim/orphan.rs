@@ -167,6 +167,15 @@ pub(crate) fn swept(result: Result<Swept, String>) -> Seen {
     }
 }
 
+/// What ends one claimed tree: given its unit, its dead supervisor and its launcher's ledger.
+pub(crate) type Sweep<'a> = dyn Fn(&Handle, &Identity, Option<&Path>) -> Result<Swept, String> + 'a;
+
+#[cfg(test)]
+thread_local! {
+    /// How many times this thread began a sweep of the claimed leases.
+    pub(crate) static SWEEPS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 /// `cleanup/<run>.orphan`: the run's lease as its record named it when it was claimed, and where
 /// it stands.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -215,7 +224,7 @@ impl Store {
             liveness(&self.lease_path(run)),
             phase.as_ref().map_err(Clone::clone),
             || match &record {
-                Ok(record) => record.presence(),
+                Ok(record) => self.launch_presence(record),
                 Err(why) => Presence::Unknown(why.clone()),
             },
             |unit, supervisor| Backend::naming(unit)?.sweepable(unit, supervisor),
@@ -245,22 +254,27 @@ impl Store {
 
     /// Ends the tree of every claimed lease, outside the admission lock. A lease is swept only if
     /// its lock is still free and its record still names the run the claim was made for; the
-    /// backend checks its launcher's death again before it stops anything.
+    /// backend checks its launcher's death again before it stops anything. Once the caller's
+    /// deadline has passed no further lease is swept, and its claim waits for a later attempt.
     pub(crate) fn sweep_orphans(&self) {
-        self.sweep_orphans_with(&|unit, supervisor| {
-            Backend::naming(unit).and_then(|backend| backend.sweep(unit, supervisor))
+        self.sweep_orphans_with(&|unit, supervisor, ledger| {
+            Backend::naming(unit).and_then(|backend| backend.sweep(unit, supervisor, ledger))
         });
     }
 
-    /// As [`sweep_orphans`](Self::sweep_orphans), ending each tree with `sweep`.
-    pub(crate) fn sweep_orphans_with(
-        &self,
-        sweep: &dyn Fn(&Handle, &Identity) -> Result<Swept, String>,
-    ) {
+    /// As [`sweep_orphans`](Self::sweep_orphans), ending each tree with `sweep`, which is given
+    /// the unit, its dead supervisor and its launcher's ledger.
+    pub(crate) fn sweep_orphans_with(&self, sweep: &Sweep<'_>) {
+        #[cfg(test)]
+        SWEEPS.with(|n| n.set(n.get() + 1));
         let Ok(claims) = self.orphan_claims() else {
             return;
         };
+        let deadline = fastgate_base::bounded_io::call_deadline();
         for path in claims {
+            if deadline.is_some_and(|end| std::time::Instant::now() >= end) {
+                return;
+            }
             let Some(run) = run_of(&path) else { continue };
             let Some(claim) = self.read_claim(&run) else {
                 continue;
@@ -284,12 +298,7 @@ impl Store {
         }
     }
 
-    fn sweep_one(
-        &self,
-        run: &RunId,
-        claim: &Claim,
-        sweep: &dyn Fn(&Handle, &Identity) -> Result<Swept, String>,
-    ) -> Seen {
+    fn sweep_one(&self, run: &RunId, claim: &Claim, sweep: &Sweep<'_>) -> Seen {
         match liveness(&self.lease_path(run)) {
             Liveness::Dead => {}
             Liveness::Gone => return Seen::Empty,
@@ -305,7 +314,11 @@ impl Store {
             LaunchPhase::Started {
                 supervisor: Some(supervisor),
                 unit: Some(unit),
-            } => swept(sweep(&unit, &supervisor)),
+            } => swept(sweep(
+                &unit,
+                &supervisor,
+                self.ledger_of(&record).as_deref(),
+            )),
             _ => Seen::Watched,
         }
     }

@@ -4,6 +4,8 @@
 
 pub mod handle;
 pub mod host;
+pub mod outcome;
+pub mod ownership;
 pub mod phase;
 pub mod poll;
 pub mod spec;
@@ -23,9 +25,15 @@ pub mod signal;
 pub mod sweep;
 #[cfg(target_os = "linux")]
 pub mod systemd;
+#[cfg(not(target_os = "linux"))]
+mod unbuilt;
+#[cfg(not(target_os = "linux"))]
+pub use unbuilt::sweep;
 
 #[cfg(all(test, target_os = "linux"))]
 mod contract;
+#[cfg(test)]
+mod shipped_tests;
 
 #[cfg(target_os = "linux")]
 pub use held::{Held, Running};
@@ -38,6 +46,7 @@ use crate::capabilities::{Declared, Kind};
 use fastgate_base::process::Identity;
 #[cfg(target_os = "linux")]
 use handle::{Handle, Membership, Presence};
+
 #[cfg(target_os = "linux")]
 use spec::{Level, UnitSpec};
 
@@ -144,6 +153,18 @@ impl Backend {
     /// its supervisor's when it has one, can tell.
     #[cfg(target_os = "linux")]
     pub fn presence(&self, handle: &Handle, supervisor: Option<&Identity>) -> Presence {
+        self.presence_in(handle, supervisor, None)
+    }
+
+    /// As [`presence`](Self::presence), with the `ledger` the unit's supervisor kept of its
+    /// members, which finds a process group's members that left it after their parents died.
+    #[cfg(target_os = "linux")]
+    pub fn presence_in(
+        &self,
+        handle: &Handle,
+        supervisor: Option<&Identity>,
+        ledger: Option<&std::path::Path>,
+    ) -> Presence {
         if !self.names(handle) {
             return Presence::Unknown("the unit belongs to another backend".into());
         }
@@ -151,7 +172,7 @@ impl Backend {
             (Self::Systemd(_), Handle::Slice { .. }) | (Self::Group(_), Handle::Group { .. }) => {
                 // A real unit is read from the kernel, which a dead supervisor does not change.
                 let _ = supervisor;
-                unit::presence(handle)
+                unit::presence(handle, ledger)
             }
             #[cfg(any(test, feature = "test-isolation"))]
             (Self::Fake(driver), Handle::Fake { id }) => {
@@ -273,5 +294,5 @@ fn pick() -> Result<Backend, String> {
 
 #[cfg(not(target_os = "linux"))]
 fn pick() -> Result<Backend, String> {
-    Err("no isolation backend is built for this platform yet".into())
+    Err(unbuilt::NOT_BUILT.into())
 }

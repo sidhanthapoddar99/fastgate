@@ -1,7 +1,5 @@
 use super::super::{check_dir, io, local};
 use fastgate_diag::{Diagnostic, Result, codes::queue as code};
-#[cfg(not(feature = "test-queue"))]
-use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 
 pub(in crate::store) fn queue_path() -> Result<PathBuf> {
@@ -60,21 +58,7 @@ fn account_home() -> Result<PathBuf> {
 
 #[cfg(not(feature = "test-queue"))]
 fn account_home() -> Result<PathBuf> {
-    let uid = rustix::process::geteuid().as_raw();
-    fastgate_base::bounded_io::with_deadline(move || {
-        let output = fastgate_base::reaper::output(
-            std::process::Command::new("/usr/bin/getent").args(["passwd", &uid.to_string()]),
-        )?;
-        let home = output.stdout.split(|&b| b == b':').nth(5);
-        let home = home.map(|bytes| Path::new(std::ffi::OsStr::from_bytes(bytes)));
-        match home {
-            Some(path) if output.status.success() && path.is_absolute() => path.canonicalize(),
-            _ => Err(std::io::Error::other(
-                "the account has no absolute home directory",
-            )),
-        }
-    })
-    .map_err(|e| unavailable(&format!("the password-database home for UID {uid}: {e}")))
+    crate::machine::account_home().map_err(|cause| unavailable(&cause))
 }
 
 fn unavailable(cause: &str) -> Box<Diagnostic> {

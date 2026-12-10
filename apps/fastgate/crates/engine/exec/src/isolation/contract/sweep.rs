@@ -38,7 +38,11 @@ fn supervisor_lives(subject: Subject) {
     };
     let refused = made
         .backend
-        .sweep(made.lease.handle(), &supervisor)
+        .sweep(
+            made.lease.handle(),
+            &supervisor,
+            Some(&dir.path().join("ledger")),
+        )
         .expect_err("its supervisor lives");
     // A group named with its own leader passes every check but the death one.
     let reason = match made.lease.handle() {
@@ -55,7 +59,13 @@ fn supervisor_lives(subject: Subject) {
         ..supervisor
     };
     assert!(
-        made.backend.sweep(made.lease.handle(), &unread).is_err(),
+        made.backend
+            .sweep(
+                made.lease.handle(),
+                &unread,
+                Some(&dir.path().join("ledger"))
+            )
+            .is_err(),
         "{subject:?}: an unread start proves nothing"
     );
     std::thread::sleep(Duration::from_millis(100));
@@ -98,8 +108,8 @@ fn racing_sweepers(subject: Subject) {
     .expect("a bystander");
     let sweepers = [0, 1].map(|_| {
         let (backend, handle) = (backend.clone(), orphan.handle.clone());
-        let supervisor = orphan.supervisor.clone();
-        std::thread::spawn(move || backend.sweep(&handle, &supervisor))
+        let (supervisor, ledger) = (orphan.supervisor.clone(), orphan.ledger.clone());
+        std::thread::spawn(move || backend.sweep(&handle, &supervisor, Some(&ledger)))
     });
     let results = sweepers.map(|sweeper| sweeper.join().expect("a sweeper"));
     // Checked before the clean-up below, which kills every descendant of this process.
@@ -113,7 +123,11 @@ fn racing_sweepers(subject: Subject) {
     sweeps_end_the_tree_once(subject, &results, &orphan, kernel_kills);
     assert!(
         crate::isolation::poll::wait(Duration::from_secs(10), || {
-            backend.presence(&orphan.handle, Some(&orphan.supervisor)) == Presence::Absent
+            backend.presence_in(
+                &orphan.handle,
+                Some(&orphan.supervisor),
+                Some(&orphan.ledger),
+            ) == Presence::Absent
         }),
         "{subject:?}: the room comes back once the tree is gone"
     );

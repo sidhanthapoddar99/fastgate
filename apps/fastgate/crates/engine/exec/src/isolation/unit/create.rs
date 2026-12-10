@@ -18,12 +18,7 @@ pub(in crate::isolation) fn create_slice(
     spec: &UnitSpec,
     record: &dyn Fn(&Claim<'_>) -> Result<(), String>,
 ) -> Result<Unit, CreateFault> {
-    refuse_beyond_run(spec, "a systemd run slice")?;
-    if !spec.swap_off {
-        return Err(CreateFault::Unsubmitted(
-            "a systemd run slice always turns swap off, so it cannot leave swap on".into(),
-        ));
-    }
+    refuse_slice(spec)?;
     let deadline = spec.deadline;
     let slice = owned::prepare_slice(|| {
         RunSlice::start_until(
@@ -211,6 +206,18 @@ pub(in crate::isolation) fn create_target(
         },
         os: Os::Target { slice },
     })
+}
+
+/// Refuses a spec a systemd run slice cannot hold: anything beyond a run's own unit, whose limits
+/// its parent holds, or swap left on.
+pub(in crate::isolation) fn refuse_slice(spec: &UnitSpec) -> Result<(), CreateFault> {
+    refuse_beyond_run(spec, "a systemd run slice")?;
+    if !spec.swap_off {
+        return Err(CreateFault::Unsubmitted(
+            "a systemd run slice always turns swap off, so it cannot leave swap on".into(),
+        ));
+    }
+    Ok(())
 }
 
 /// Refuses a nested spec for a lease, or one that asks a limit of its own, which a nested unit

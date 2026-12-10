@@ -86,6 +86,24 @@ pub enum ObservedExit {
     Stopped,
 }
 
+/// Whether a capture showed its process tree retired before it returned. A capture that fails
+/// after the proof, on an unread stream or bytes that are not text, still proved it; one that
+/// fails before the proof, or because the proof could not be made, did not.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Retired {
+    Proved,
+    Unproved,
+}
+
+/// What an observed, redirected capture gives: how it ended, the workload's wall time when it
+/// started, and whether its tree was shown retired.
+#[derive(Debug)]
+pub struct ObservedRun {
+    pub exit: Result<ObservedExit, Failed>,
+    pub wall: Option<Duration>,
+    pub retired: Retired,
+}
+
 type InputWriter = JoinHandle<io::Result<()>>;
 
 static SLICES: Mutex<BTreeMap<String, scope::RunSlice>> = Mutex::new(BTreeMap::new());
@@ -174,6 +192,7 @@ impl Session {
             limit,
             CaptureOutput::Bounded(bytes.into()),
             check,
+            &std::cell::Cell::new(false),
         )
     }
 
@@ -187,8 +206,11 @@ impl Session {
         streams: [Stdio; 2],
         check: WorkCheck<'_>,
         observe: &mut dyn FnMut(Option<u32>) -> bool,
-    ) -> (Result<ObservedExit, Failed>, Option<Duration>) {
-        self.redirect(command, startup_limit, streams, check, Some(observe))
+    ) -> ObservedRun {
+        let run = self.redirect(command, startup_limit, streams, check, Some(observe));
+        #[cfg(feature = "test-isolation")]
+        let run = unproved_for_test(command, run);
+        run
     }
 
     fn redirect(
@@ -198,10 +220,11 @@ impl Session {
         streams: [Stdio; 2],
         check: WorkCheck<'_>,
         observe: Option<Observer<'_>>,
-    ) -> (Result<ObservedExit, Failed>, Option<Duration>) {
+    ) -> ObservedRun {
         let wall = std::cell::Cell::new(None);
         let stopped = std::cell::Cell::new(false);
-        let result = self
+        let proved = std::cell::Cell::new(false);
+        let exit = self
             .run_with_gate(
                 command,
                 Launch::inherited(),
@@ -213,6 +236,7 @@ impl Session {
                     observe,
                 }),
                 Some(check),
+                &proved,
             )
             .map(|output| {
                 if stopped.get() {
@@ -221,7 +245,15 @@ impl Session {
                     ObservedExit::Exited(output.code)
                 }
             });
-        (result, wall.into_inner())
+        ObservedRun {
+            exit,
+            wall: wall.into_inner(),
+            retired: if proved.get() {
+                Retired::Proved
+            } else {
+                Retired::Unproved
+            },
+        }
     }
 
     fn run_with_gate(
@@ -231,8 +263,9 @@ impl Session {
         limit: Duration,
         output: CaptureOutput<'_, '_>,
         check: Option<WorkCheck<'_>>,
+        proved: &std::cell::Cell<bool>,
     ) -> Result<Output, Failed> {
-        let run = || self.run_owned(command, launch, limit, output, check);
+        let run = || self.run_owned(command, launch, limit, output, check, proved);
         if self.slice.is_some() {
             tree::with_parallel_children(run).map_err(Failed::Start)?
         } else {
@@ -247,6 +280,7 @@ impl Session {
         limit: Duration,
         output: CaptureOutput<'_, '_>,
         check: Option<WorkCheck<'_>>,
+        proved: &std::cell::Cell<bool>,
     ) -> Result<Output, Failed> {
         let index = self.index.fetch_add(1, Ordering::Relaxed);
         let slice = self.slice.as_ref().map(|scope| scope.target(index));
@@ -282,7 +316,7 @@ impl Session {
         let writer = match write_input(&mut child, launch.into_input(), deadline) {
             Ok(writer) => writer,
             Err(why) => {
-                self.retire(child, slice, true)?;
+                self.retire(child, slice, true, proved)?;
                 return Err(incomplete(why));
             }
         };
@@ -327,7 +361,7 @@ impl Session {
                 }
                 seen
             });
-        self.finish(captured, slice, &marker, writer, limit)
+        self.finish(captured, slice, &marker, writer, limit, proved)
     }
 
     fn start(
@@ -397,11 +431,12 @@ impl Session {
         marker: &Path,
         writer: Option<InputWriter>,
         limit: Duration,
+        proved: &std::cell::Cell<bool>,
     ) -> Result<Output, Failed> {
         let mut seen = match monitored {
             Ok(seen) => seen,
             Err(failure) => {
-                self.retire(failure.child, slice, true)?;
+                self.retire(failure.child, slice, true, proved)?;
                 return Err(Failed::Incomplete(failure.why));
             }
         };
@@ -419,7 +454,7 @@ impl Session {
         };
         let requested = seen.termination == drain::Termination::Stopped;
         let stopped = seen.termination != drain::Termination::Natural || seen.unread.is_some();
-        let retire = self.retire(child, slice, stopped);
+        let retire = self.retire(child, slice, stopped, proved);
         let ready = std::fs::read(marker);
         let _ = std::fs::remove_file(marker);
         let retire = retire?;
@@ -447,11 +482,14 @@ impl Session {
         })
     }
 
+    /// Retires the capture's tree, and sets `proved` once it is shown retired, whatever fault
+    /// follows.
     fn retire(
         &self,
         child: Child,
         slice: Option<scope::Slice>,
         stopped: bool,
+        proved: &std::cell::Cell<bool>,
     ) -> Result<Retire, Failed> {
         let pid = child.id() as i32;
         let grace = if stopped { Duration::ZERO } else { GRACE };
@@ -484,6 +522,7 @@ impl Session {
                 "process retirement could not be confirmed".into()
             })));
         }
+        proved.set(true);
         let record = self.scratch.path().join(format!("group-{pid}"));
         std::fs::remove_file(record).map_err(incomplete)?;
         fault.map_or(Ok(retired), |why| Err(Failed::Incomplete(why)))
@@ -507,6 +546,30 @@ impl Session {
             self.scratch.retain_for_recovery();
             Failed::Incomplete(why)
         })
+    }
+}
+
+/// In a test build, a capture with an argument that holds the text in
+/// `FG_TEST_UNPROVED_RETIREMENT` reports its retirement unproved, as a capture whose census could
+/// not be read does, so a caller's handling of that fault can be tested with a real process tree.
+#[cfg(feature = "test-isolation")]
+fn unproved_for_test(command: &Command, run: ObservedRun) -> ObservedRun {
+    let needle = std::env::var("FG_TEST_UNPROVED_RETIREMENT").ok();
+    let asked = std::env::var_os("FG_TEST_RUNTIME").is_some()
+        && needle.is_some_and(|needle| {
+            command
+                .get_args()
+                .any(|arg| arg.to_str().is_some_and(|arg| arg.contains(&needle)))
+        });
+    if !asked {
+        return run;
+    }
+    ObservedRun {
+        exit: Err(Failed::Incomplete(
+            "process retirement could not be confirmed".into(),
+        )),
+        retired: Retired::Unproved,
+        ..run
     }
 }
 

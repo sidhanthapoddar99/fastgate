@@ -1,20 +1,9 @@
 //! What a cgroup holds now: its memory, its peak and its CPU time.
 
 use fastgate_base::kernel_files;
-use serde::Serialize;
 use std::path::Path;
 
-/// What a cgroup holds now: its memory, its peak and its CPU time. `None` once the cgroup is gone.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-pub struct Usage {
-    /// Bytes in use that the kernel cannot simply drop: `memory.current` less the inactive page
-    /// cache, which it gives back on demand. A build that reads gigabytes of files is not charged
-    /// for keeping them cached.
-    pub memory: u64,
-    /// `memory.peak`, which counts cache too: an upper bound.
-    pub peak: Option<u64>,
-    pub cpu_usec: Option<u64>,
-}
+pub use crate::isolation::outcome::Usage;
 
 /// Reads the usage of the cgroup at `dir`.
 pub fn read(dir: &Path) -> Option<Usage> {

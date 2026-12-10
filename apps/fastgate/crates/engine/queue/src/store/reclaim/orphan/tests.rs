@@ -327,7 +327,7 @@ fn a_fake_units_orphaned_tree_is_swept_before_its_room_comes_back() {
             unreachable!()
         };
         state = state
-            .advance(swept(backend.sweep(unit, supervisor)))
+            .advance(swept(backend.sweep(unit, supervisor, None)))
             .expect("a move");
         assert_eq!(state, Orphan::Sent, "{profile:?}");
         let cleared = poll::wait(Duration::from_secs(10), || {
@@ -397,6 +397,7 @@ fn claimed_lease(dir: &Path, state: Orphan) -> (Store, RunId, LaunchRecord) {
     record.registered = Some(7);
     record.supervisor = Some((dead.pid, ticks));
     record.group = Some((dead.pid, ticks));
+    record.ack = Some("orphan+fixture.ack".into());
     std::fs::write(
         store.launch_path(&run),
         serde_json::to_vec(&record).expect("JSON"),
@@ -417,7 +418,7 @@ fn claimed_lease(dir: &Path, state: Orphan) -> (Store, RunId, LaunchRecord) {
 #[test]
 fn a_sweep_acts_only_on_a_claimed_lease_whose_lock_is_free_and_whose_record_is_the_claims() {
     let calls = Cell::new(0);
-    let sent = |_: &Handle, _: &Identity| {
+    let sent = |_: &Handle, _: &Identity, _: Option<&Path>| {
         calls.set(calls.get() + 1);
         Ok(Swept::Sent)
     };
@@ -426,9 +427,13 @@ fn a_sweep_acts_only_on_a_claimed_lease_whose_lock_is_free_and_whose_record_is_t
     let dir = tempfile::tempdir().expect("scratch");
     let (store, run, record) = claimed_lease(dir.path(), Orphan::Claimed);
     let seen = Cell::new(None);
-    store.sweep_orphans_with(&|unit, supervisor| {
-        seen.set(Some((unit.clone(), supervisor.clone())));
-        sent(unit, supervisor)
+    store.sweep_orphans_with(&|unit, supervisor, ledger| {
+        seen.set(Some((
+            unit.clone(),
+            supervisor.clone(),
+            ledger.map(Path::to_path_buf),
+        )));
+        sent(unit, supervisor, ledger)
     });
     assert_eq!(calls.get(), 1, "a claimed lease is swept");
     let LaunchPhase::Started {
@@ -438,7 +443,12 @@ fn a_sweep_acts_only_on_a_claimed_lease_whose_lock_is_free_and_whose_record_is_t
     else {
         panic!("a started record")
     };
-    assert_eq!(seen.take(), Some((unit, supervisor)), "the record's unit");
+    let ledger = store.ledger_of(&record);
+    assert_eq!(
+        seen.take(),
+        Some((unit, supervisor, ledger)),
+        "the record's unit and its launcher's ledger"
+    );
     assert_eq!(store.read_claim(&run).map(|c| c.state), Some(Orphan::Sent));
     // A claim that asks for no stop is never swept.
     store.sweep_orphans_with(&sent);
@@ -476,9 +486,9 @@ fn a_sweep_acts_only_on_a_claimed_lease_whose_lock_is_free_and_whose_record_is_t
         supervisor: record.supervisor,
         state: Orphan::Unknown("read again".into()),
     };
-    store.sweep_orphans_with(&|unit, supervisor| {
+    store.sweep_orphans_with(&|unit, supervisor, ledger| {
         store.keep_claim(&run, &later).expect("a later look");
-        sent(unit, supervisor)
+        sent(unit, supervisor, ledger)
     });
     assert_eq!(calls.get(), 2);
     assert_eq!(store.read_claim(&run), Some(later), "the later look stands");
@@ -486,9 +496,34 @@ fn a_sweep_acts_only_on_a_claimed_lease_whose_lock_is_free_and_whose_record_is_t
     // A sweep that fails leaves the claim unknown, to be looked at again.
     let dir = tempfile::tempdir().expect("scratch");
     let (store, run, _) = claimed_lease(dir.path(), Orphan::Claimed);
-    store.sweep_orphans_with(&|_, _| Err("refused".into()));
+    store.sweep_orphans_with(&|_, _, _| Err("refused".into()));
     assert_eq!(
         store.read_claim(&run).map(|c| c.state),
         Some(Orphan::Unknown("refused".into()))
     );
+}
+
+/// A sweep that begins after its caller's deadline sweeps nothing and leaves each claim as it
+/// was, for a later attempt; one with time left sweeps.
+#[test]
+fn a_sweep_past_its_callers_deadline_leaves_the_claim_for_later() {
+    let calls = Cell::new(0);
+    let sent = |_: &Handle, _: &Identity, _: Option<&Path>| {
+        calls.set(calls.get() + 1);
+        Ok(Swept::Sent)
+    };
+    let dir = tempfile::tempdir().expect("scratch");
+    let (store, run, _) = claimed_lease(dir.path(), Orphan::Claimed);
+    let past = std::time::Instant::now();
+    std::thread::sleep(std::time::Duration::from_millis(2));
+    fastgate_base::bounded_io::within(Some(past), || store.sweep_orphans_with(&sent));
+    assert_eq!(calls.get(), 0, "nothing is swept past the deadline");
+    assert_eq!(
+        store.read_claim(&run).map(|c| c.state),
+        Some(Orphan::Claimed)
+    );
+    let later = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    fastgate_base::bounded_io::within(Some(later), || store.sweep_orphans_with(&sent));
+    assert_eq!(calls.get(), 1);
+    assert_eq!(store.read_claim(&run).map(|c| c.state), Some(Orphan::Sent));
 }

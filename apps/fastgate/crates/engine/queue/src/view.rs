@@ -336,7 +336,9 @@ fn group_uncertainty(
     let Some((leader, start)) = record.group else {
         return Ok(None);
     };
-    if procs::running(leader, start)? || record.presence() != crate::store::Presence::Present {
+    if procs::running(leader, start)?
+        || store.launch_presence(&record) != crate::store::Presence::Present
+    {
         return Ok(None);
     }
     if let Some(name) = record.ack {

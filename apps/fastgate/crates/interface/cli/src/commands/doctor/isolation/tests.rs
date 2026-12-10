@@ -8,6 +8,8 @@ fn linux(manager: bool) -> Declared {
     Declared::linux(Readings {
         manager: Ok(manager),
         io: Ok(false),
+        cpu: Ok(true),
+        swap: Ok(true),
         write_sampling: true,
     })
 }
@@ -171,6 +173,8 @@ fn an_unread_probe_or_signal_shows_as_unknown() {
     let declared = Declared::linux(Readings {
         manager: Err("the socket could not be checked".into()),
         io: Err("cgroup.controllers could not be read".into()),
+        cpu: Err("cgroup.controllers could not be read".into()),
+        swap: Err("memory.swap.max could not be read".into()),
         write_sampling: false,
     });
     let signals = HostSignals {
@@ -244,7 +248,7 @@ fn signals_of(profile: Profile) -> HostSignals {
         Profile::LinuxSystemd | Profile::LinuxGroup => kept(),
         Profile::Macos => HostSignals {
             pressure: Signal::Absent,
-            load: Signal::Read {
+            load: Signal::Shown {
                 basis: "the kernel's load average",
             },
         },

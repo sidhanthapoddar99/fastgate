@@ -170,7 +170,7 @@ impl Store {
             if !matches!(
                 crate::store::LaunchPhase::read(&launch),
                 crate::store::LaunchPhase::Started { .. }
-            ) || launch.presence() == Presence::Absent
+            ) || self.launch_presence(&launch) == Presence::Absent
             {
                 continue;
             }
@@ -232,7 +232,7 @@ impl Store {
             return Ok(None);
         }
         let record = self.registered_launch(victim)?;
-        if record.presence() == Presence::Absent
+        if self.launch_presence(&record) == Presence::Absent
             && match crate::store::LaunchPhase::read(&record) {
                 crate::store::LaunchPhase::Ended { .. } => true,
                 phase => matches!(
@@ -338,7 +338,7 @@ impl Store {
                 for (pid, born) in known {
                     reached |= procs::signal_identity(pid, born, Signal::KILL)?;
                 }
-                Ok(match record.presence() {
+                Ok(match self.launch_presence(record) {
                     Presence::Absent if !reached => Orphan::Gone,
                     Presence::Present if !reached => {
                         if group::has_live_members(leader)? {

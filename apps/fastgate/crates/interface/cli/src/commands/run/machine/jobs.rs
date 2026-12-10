@@ -10,7 +10,7 @@ use crate::frame::{TargetJob, WorkerPlan, worker::Recipe};
 use fastgate_base::RunId;
 use fastgate_diag::{Diagnostic, codes::queue as code};
 use fastgate_exec::process::{
-    capture::{Failed, ObservedExit, Session},
+    capture::{Failed, ObservedExit, ObservedRun, Retired, Session},
     owned::WorkPhase,
 };
 use fastgate_queue::launch::Interrupt;

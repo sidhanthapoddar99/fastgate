@@ -119,7 +119,8 @@ fn number(digits: &[u8]) -> Option<u32> {
 ///
 /// The file is locked, read again and replaced while the lock is held, so two builds that raise at
 /// once never lower what the other wrote. The lock is on the file, which a replace swaps out, so a
-/// process that waited on the old file sees that the path names a new one and starts again.
+/// process that waited on the old file sees that the path names a new one and starts again. It is
+/// a record lock, so a reader of the file is never stopped by it.
 pub fn raise(root: &Path, ours: Version) -> Result<(Version, Option<Written>)> {
     let path = root.join(VERSION_FILE);
     for _ in 0..100 {
@@ -128,8 +129,12 @@ pub fn raise(root: &Path, ours: Version) -> Result<(Version, Option<Written>)> {
             Ok(None) => return Err(io_fault(&path, "raised", &ErrorKind::NotFound.into())),
             Err(refused) => return Err(refusal(&path, refused)),
         };
-        let lock = fastgate_base::fs::flock::FileLock::exclusive(file)
-            .map_err(|e| io_fault(&path, "locked", &e))?;
+        let lock = match fastgate_base::fs::record_lock::RecordLock::exclusive(file, &path) {
+            Ok(lock) => lock,
+            // Another process replaced the file after it was opened here: start again.
+            Err(e) if e.kind() == ErrorKind::NotFound => continue,
+            Err(e) => return Err(io_fault(&path, "locked", &e)),
+        };
         let file = lock.file();
         if !still_at(file, &path).map_err(|e| io_fault(&path, "read", &e))? {
             continue;

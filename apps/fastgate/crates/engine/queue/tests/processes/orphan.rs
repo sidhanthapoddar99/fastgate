@@ -93,3 +93,61 @@ fn an_orphaned_process_group_is_ended_before_its_room_comes_back() {
     let _one = serial();
     orphan_swept(true);
 }
+
+/// A launcher killed with SIGKILL while its command's leaf runs in a process group of its own:
+/// the next admission ends the leaf too, and the room comes back only once the leaf is gone.
+/// With `parent_dies`, the command is killed as well, so nothing in the launcher's group is left
+/// and only the launcher's ledger still names the leaf.
+fn leaf_swept(parent_dies: bool) {
+    let dir = tempfile::tempdir().expect("temp");
+    let q = helper::queue(dir.path());
+    let mut holder = helper::descendant_with_leaf(dir.path(), 2);
+    let proof = holder.gate.ready().duplicate();
+    assert!(
+        holder.slice.dir().is_none(),
+        "the fixture runs in a process group"
+    );
+    let leaf = helper::await_pid(&dir.path().join("leaf-pid"));
+    let leaf = procs::pin(leaf).expect("pin the leaf");
+    // Lets the launcher's ledger, written every 250 ms, name the leaf.
+    std::thread::sleep(Duration::from_millis(600));
+    proof.kill_launcher();
+    if parent_dies {
+        proof.kill_payload();
+    }
+    std::thread::sleep(Duration::from_millis(200));
+    assert_eq!(
+        procs::exited_within(&leaf, Duration::ZERO),
+        Ok(false),
+        "parent dies {parent_dies}: the leaf runs on until it is swept"
+    );
+    let full = || helper::request("next", "q", Class::Suite, 8);
+    let _lease = q
+        .admit(
+            full(),
+            Wait::Until(Instant::now() + Duration::from_secs(30)),
+            &mut |_| {},
+        )
+        .expect("the room comes back once the leaf is gone");
+    assert_eq!(
+        procs::exited_within(&leaf, Duration::ZERO),
+        Ok(true),
+        "parent dies {parent_dies}: the room came back while the leaf ran"
+    );
+    assert!(
+        !claim(&q).exists(),
+        "parent dies {parent_dies}: the claim is cleared"
+    );
+}
+
+#[test]
+fn an_orphaned_groups_leaf_in_a_group_of_its_own_is_ended_before_its_room_comes_back() {
+    let _one = serial();
+    leaf_swept(false);
+}
+
+#[test]
+fn a_leaf_whose_parent_died_is_found_by_the_ledger_and_ended_before_its_room_comes_back() {
+    let _one = serial();
+    leaf_swept(true);
+}

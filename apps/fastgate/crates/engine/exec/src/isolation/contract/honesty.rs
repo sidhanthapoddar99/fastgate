@@ -6,12 +6,15 @@ use crate::capabilities::{
     describe, memory_note, plan,
 };
 use crate::isolation::fake::profile::ReportedLimit;
-use crate::isolation::fake::{Driver, Fault, Profile, state};
+use crate::isolation::fake::{Driver, Fault, Profile, reported, state};
 use crate::isolation::handle::Handle;
 use crate::isolation::spec::UnitSpec;
 use crate::isolation::types::CpuClass;
 use crate::isolation::{Backend, CreateFault};
 use crate::process::guard::Guard;
+use matrix::MATRIX;
+
+mod matrix;
 
 const GIB: u64 = 1 << 30;
 
@@ -29,8 +32,8 @@ fn claims_only_what_it_got(subject: Subject) {
     let backend = subject.backend(&[]);
     let declared = backend.declared();
     let mut asked = subject.lease_spec();
-    // A process group holds no limit, so a fake of one is asked none, as the real one is.
-    if matches!(subject, Subject::Fake(profile) if profile != Profile::LinuxGroup) {
+    // A Linux run's own unit holds no limit, so a fake of one is asked none, as the real one is.
+    if matches!(subject, Subject::Fake(Profile::Windows | Profile::Macos)) {
         asked.memory = Some(GIB);
         asked.memory_soft = Some(GIB / 2);
         asked.cpu = Some(CpuClass::Edit);
@@ -50,9 +53,9 @@ fn claims_only_what_it_got(subject: Subject) {
     let seen = lease.seen(lease.kind().retirement());
     honest_words(subject, lease.applied(), &seen);
     names_what_it_got(subject, &lease, &seen);
-    if !matches!(subject, Subject::Fake(_)) {
-        // A real Linux run's unit here cannot hold a memory cap of its own, and a target's unit
-        // inherits every limit, so asking one is refused, never claimed.
+    if !matches!(subject, Subject::Fake(Profile::Windows | Profile::Macos)) {
+        // A Linux run's unit here, real or imitated, cannot hold a memory cap of its own, and a
+        // target's unit inherits every limit, so asking one is refused, never claimed.
         let mut capped = subject.lease_spec();
         capped.memory = Some(GIB);
         assert!(matches!(
@@ -176,55 +179,6 @@ enum Ask {
     Cpu,
     WriteCap,
 }
-
-/// What `plan` must say for a profile, a limit and a guard: a refusal, or the level it plans.
-const MATRIX: [(Profile, Ask, Guard, Result<&str, Refusal>); 40] = {
-    use Ask::*;
-    use Guard::{Off, Required};
-    use Profile::*;
-    [
-        (LinuxSystemd, Memory, Required, Ok("kernel")),
-        (LinuxSystemd, Memory, Off, Ok("not-asked")),
-        (LinuxSystemd, SoftLine, Required, Ok("kernel")),
-        (LinuxSystemd, SoftLine, Off, Ok("kernel")),
-        (LinuxSystemd, Swap, Required, Ok("kernel")),
-        (LinuxSystemd, Swap, Off, Ok("not-asked")),
-        (LinuxSystemd, Cpu, Required, Ok("kernel")),
-        (LinuxSystemd, Cpu, Off, Ok("not-asked")),
-        (LinuxSystemd, WriteCap, Required, Ok("policed")),
-        (LinuxSystemd, WriteCap, Off, Ok("policed")),
-        (LinuxGroup, Memory, Required, Err(Refusal::MemoryGuard)),
-        (LinuxGroup, Memory, Off, Ok("not-asked")),
-        (LinuxGroup, SoftLine, Required, Err(Refusal::SoftLine)),
-        (LinuxGroup, SoftLine, Off, Err(Refusal::SoftLine)),
-        (LinuxGroup, Swap, Required, Ok("absent")),
-        (LinuxGroup, Swap, Off, Ok("not-asked")),
-        (LinuxGroup, Cpu, Required, Ok("absent")),
-        (LinuxGroup, Cpu, Off, Ok("not-asked")),
-        (LinuxGroup, WriteCap, Required, Ok("policed")),
-        (LinuxGroup, WriteCap, Off, Ok("policed")),
-        (Windows, Memory, Required, Ok("kernel")),
-        (Windows, Memory, Off, Ok("not-asked")),
-        (Windows, SoftLine, Required, Ok("absent")),
-        (Windows, SoftLine, Off, Ok("absent")),
-        (Windows, Swap, Required, Ok("absent")),
-        (Windows, Swap, Off, Ok("not-asked")),
-        (Windows, Cpu, Required, Ok("kernel")),
-        (Windows, Cpu, Off, Ok("not-asked")),
-        (Windows, WriteCap, Required, Err(Refusal::WriteCap)),
-        (Windows, WriteCap, Off, Err(Refusal::WriteCap)),
-        (Macos, Memory, Required, Ok("policed")),
-        (Macos, Memory, Off, Ok("not-asked")),
-        (Macos, SoftLine, Required, Ok("absent")),
-        (Macos, SoftLine, Off, Ok("absent")),
-        (Macos, Swap, Required, Ok("absent")),
-        (Macos, Swap, Off, Ok("not-asked")),
-        (Macos, Cpu, Required, Ok("absent")),
-        (Macos, Cpu, Off, Ok("not-asked")),
-        (Macos, WriteCap, Required, Err(Refusal::WriteCap)),
-        (Macos, WriteCap, Off, Err(Refusal::WriteCap)),
-    ]
-};
 
 #[test]
 fn the_honesty_matrix_plans_and_reports_only_what_each_profile_holds() {
@@ -368,24 +322,33 @@ fn one_cell(profile: Profile, ask: Ask, guard: Guard, expected: Result<&str, Ref
     // A systemd lease always turns swap off; every other run's unit leaves it as it is.
     spec.swap_off = profile == Profile::LinuxSystemd;
     ask.ask_of(&mut spec);
-    let unit = match Backend::Fake(driver.clone()).create(None, &spec, &|_| Ok(())) {
-        Ok(unit) => unit,
+    let (id, applied, kept) = match Backend::Fake(driver.clone()).create(None, &spec, &|_| Ok(())) {
+        Ok(unit) => {
+            let Handle::Fake { id } = unit.handle() else {
+                panic!("{cell}: a fake unit");
+            };
+            (*id, unit.applied().clone(), Some(unit))
+        }
+        // A systemd run slice refuses any limit of its own, as the real one does: the queue's
+        // lease slice above it holds them, which is read back with no unit made.
+        Err(CreateFault::Unsubmitted(_)) if profile == Profile::LinuxSystemd => {
+            let (id, applied) = reported::kept(&driver, &spec).expect("the OS reports");
+            (id, applied, None)
+        }
         Err(CreateFault::Unsubmitted(why)) => {
             return assert_eq!(want, "absent", "{cell}: the unit was refused: {why}");
         }
         Err(other) => panic!("{cell}: {other:?}"),
     };
-    let applied = unit.applied().clone();
-    let Some(read) = ask.applied(&applied) else {
-        return;
-    };
-    assert_eq!(read, want, "{cell}: the unit read back what the plan said");
-    let Handle::Fake { id } = unit.handle() else {
-        panic!("{cell}: a fake unit");
-    };
-    host_agrees(&driver, ask, &spec, &applied, *id, &cell);
-    held_as_declared(&declared, &applied);
-    words_say(profile, ask, &applied, &declared, &cell, want);
+    if let Some(read) = ask.applied(&applied) {
+        assert_eq!(read, want, "{cell}: the unit read back what the plan said");
+        host_agrees(&driver, ask, &spec, &applied, id, &cell);
+        held_as_declared(&declared, &applied);
+        words_say(profile, ask, &applied, &declared, &cell, want);
+    }
+    if kept.is_none() {
+        state::remove(id);
+    }
 }
 
 /// A limit the unit holds is one its OS reports at that value; one it does not hold its OS does

@@ -7,6 +7,9 @@
 pub enum Signal {
     /// The queue reads it from this source.
     Read { basis: &'static str },
+    /// Read from this source only for the status view to show: no decision and no report uses
+    /// it.
+    Shown { basis: &'static str },
     /// This host keeps no such signal.
     Absent,
     /// The host keeps it, but it could not be read, and why.

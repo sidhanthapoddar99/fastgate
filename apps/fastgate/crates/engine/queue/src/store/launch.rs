@@ -154,9 +154,10 @@ impl LaunchRecord {
     }
 
     /// Whether the run's own processes are still there, apart from its lease's lock, as the
-    /// backend that names its unit tells: its slice holds a process, or without systemd its
-    /// process group still exists.
-    pub fn presence(&self) -> Presence {
+    /// backend that names its unit tells from the record alone, without the ledger a group's
+    /// launcher kept: [`Store::launch_presence`] reads that too.
+    #[cfg(test)]
+    pub(crate) fn presence(&self) -> Presence {
         self.presence_with(&|unit, supervisor| match Backend::naming(unit) {
             Ok(backend) => backend.presence(unit, supervisor),
             Err(why) => Presence::Unknown(why),
@@ -204,6 +205,26 @@ pub(crate) fn stop_recorded(unit: &Handle, step: StopStep) -> Result<(), String>
 }
 
 impl Store {
+    /// Whether the run `record` describes still has processes, apart from its lease's lock, as the
+    /// backend that names its unit tells: its slice holds a process, or without systemd its
+    /// process group, or a process its launcher's ledger named or one descended from them, still
+    /// runs.
+    pub fn launch_presence(&self, record: &LaunchRecord) -> Presence {
+        let ledger = self.ledger_of(record);
+        record.presence_with(&|unit, supervisor| match Backend::naming(unit) {
+            Ok(backend) => backend.presence_in(unit, supervisor, ledger.as_deref()),
+            Err(why) => Presence::Unknown(why),
+        })
+    }
+
+    /// The ledger the launcher of `record`'s run kept of its tree's members, where it has one.
+    pub(crate) fn ledger_of(&self, record: &LaunchRecord) -> Option<PathBuf> {
+        let ack = record.ack.as_deref()?;
+        Some(crate::machine::witness::witness_file(
+            &self.dir("launch").join(ack),
+        ))
+    }
+
     /// Where `run`'s launch record is.
     pub(crate) fn launch_path(&self, run: &RunId) -> PathBuf {
         self.dir("leases").join(format!("{run}.run"))
@@ -242,7 +263,7 @@ impl Store {
         };
         match self.launch_record(&run) {
             Ok(Some(record)) => {
-                let presence = record.presence();
+                let presence = self.launch_presence(&record);
                 let phase = LaunchPhase::read(&record);
                 // A lost reply can leave the monitor claim as the only evidence of submission.
                 if presence != Presence::Absent

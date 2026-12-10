@@ -317,7 +317,7 @@
                   },
                   "level": {
                     "type": "string",
-                    "description": "How the row holds: `kernel`, `policed`, `absent` or `unknown` for a limit; `exact`, `lower-bound` or `absent` for a measure; the value's own name for the rest."
+                    "description": "How the row holds: `kernel`, `policed`, `absent` or `unknown` for a limit; `exact`, `lower-bound` or `absent` for a measure; `read`, `shown` (only the status view uses it), `absent` or `unknown` for a host signal; the value's own name for the rest."
                   },
                   "basis": {
                     "type": [

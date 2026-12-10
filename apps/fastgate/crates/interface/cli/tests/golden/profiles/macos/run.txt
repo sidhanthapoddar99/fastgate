@@ -1,13 +1,16 @@
 --- text ---
 limits: memory budget 4.0 GiB enforced by measuring and killing every 100 ms; the gate's memory high line is not available here; only the budget applies; swap and CPU not controlled; processes that leave their group are tracked, not contained
 note: api: killed by fastgate: sampled footprint 5.0 GiB > budget 4.0 GiB
-fastgate run: green · 1 target · 0 cases · 1.2s · width unknown
+fastgate run: could not run · the run has no complete pass evidence · 1 target · 0 cases · 1.2s · 1 not run · width unknown
+next: fastgate --version
 --- log ---
 --- report ---
 limits: memory budget 4.0 GiB enforced by measuring and killing every 100 ms; the gate's memory high line is not available here; only the budget applies; swap and CPU not controlled; processes that leave their group are tracked, not contained
 note: api: killed by fastgate: sampled footprint 5.0 GiB > budget 4.0 GiB
-verdict: green  · width unknown
-target api passed · 0 cases, 0 passed, 0 failed, 0 not run · 1.2s · width unknown · log /runs/r/api.log
+verdict: could_not_run the run has no complete pass evidence · width unknown
+target api not_run · 0 cases, 0 passed, 0 failed, 0 not run · 1.2s · width unknown · log /runs/r/api.log
+error FG1999: the run has no complete pass evidence
+next: fastgate --version
 --- json ---
 {
   "limits": {

@@ -31,9 +31,14 @@ pub(crate) fn running(pid: u32, start: u64) -> Result<bool, String> {
 /// Linux never hands out a process ID that is still a group's ID, so while the group exists its ID
 /// is the run's; a leader alive under another start time means the group ended and the ID was
 /// reused. A probe that fails is unknown. A `start` of 0 is a start time that could not be read
-/// when the group was recorded, so the group's being there is all that can be told.
-pub fn group_presence(pid: u32, start: u64) -> fastgate_exec::isolation::handle::Presence {
-    fastgate_exec::isolation::group::members::presence(pid, start)
+/// when the group was recorded, so the group's being there is all that can be told. Once the group
+/// is gone, a process the launcher's `ledger` named, or one descended from it, still counts.
+pub fn group_presence(
+    pid: u32,
+    start: u64,
+    ledger: Option<&std::path::Path>,
+) -> fastgate_exec::isolation::handle::Presence {
+    fastgate_exec::isolation::group::members::presence(pid, start, ledger)
 }
 
 /// Check a process group for live members. Callers must hold the group's identity across the
@@ -101,7 +106,7 @@ mod tests {
             .process_group(0)
             .spawn()
             .expect("sleep");
-        let presence = group_presence(child.id(), 0);
+        let presence = group_presence(child.id(), 0, None);
         let _ = child.kill();
         let _ = child.wait();
         assert_eq!(presence, crate::store::Presence::Present);

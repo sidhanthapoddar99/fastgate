@@ -301,3 +301,50 @@ command = ["sh", "-c", 'touch held; sleep 12']
     assert!(doc["targets"][1]["cases"].is_null());
     assert_eq!(doc["cases"]["passed"], 1, "{doc}");
 }
+
+/// A leaf whose capture could not show its tree retired is reported as a capture fault, and the run
+/// stops before any other leaf starts, so no leaf runs on the width the unproved tree may still use.
+#[test]
+fn an_unretired_leaf_stops_the_run_before_the_next_leaf_starts() {
+    let sample = Sample::new();
+    let root = sample.dir.path();
+    std::fs::write(
+        root.join("fastgate.toml"),
+        r#"
+[share]
+cpu = "1"
+
+[target.unproved]
+runner = "command"
+timeout = "15s"
+command = ["touch", "unproved.ran"]
+
+[target.later]
+runner = "command"
+timeout = "15s"
+command = ["touch", "later.ran"]
+"#,
+    )
+    .unwrap();
+    let env = [
+        crate::common::LIGHT_JOBS,
+        ("FG_TEST_UNPROVED_RETIREMENT", r#""target":"unproved""#),
+    ];
+    let (doc, out) = sample.json_env(&["run", "--no-fail-fast", "unproved", "later"], &env);
+    assert_eq!(code(&out), 3, "{doc}");
+    assert!(root.join("unproved.ran").exists(), "the unproved leaf ran");
+    assert!(
+        !root.join("later.ran").exists(),
+        "the next leaf started: {doc}"
+    );
+    assert_eq!(doc["targets"][0]["name"], "unproved", "{doc}");
+    assert_eq!(doc["targets"][0]["state"], "unjudged", "{doc}");
+    assert_eq!(doc["targets"][1]["name"], "later", "{doc}");
+    assert_eq!(doc["targets"][1]["state"], "not_started", "{doc}");
+    assert!(
+        doc["verdict"]["reason"]
+            .as_str()
+            .is_some_and(|why| why.contains("process retirement could not be confirmed")),
+        "{doc}"
+    );
+}

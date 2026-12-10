@@ -16,7 +16,7 @@ Isolation: darwin
   writes: absent · the bytes written: not measured
   cap-evidence: own-kill · fastgate records each kill it made
   pressure: absent · the queue cannot pause on memory pressure
-  load: read (the kernel's load average) · a report says when the machine was over-full
+  load: shown (the kernel's load average) · the status view shows it, but a report cannot say whether the machine was over-full
 --- json ---
 {
   "backend": "darwin",
@@ -119,9 +119,9 @@ Isolation: darwin
     },
     {
       "name": "load",
-      "level": "read",
+      "level": "shown",
       "basis": "the kernel's load average",
-      "effect": "a report says when the machine was over-full"
+      "effect": "the status view shows it, but a report cannot say whether the machine was over-full"
     }
   ]
 }

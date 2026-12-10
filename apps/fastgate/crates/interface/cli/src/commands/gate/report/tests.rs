@@ -68,3 +68,46 @@ fn every_profile_reports_its_gate_limits_in_text_and_json() {
         limits::golden(profile, "gate.txt", &now);
     }
 }
+
+/// A worker's limits reach the supervisor's report: the worker's report, as written and read back
+/// across the process line, gives the supervisor the limits a profile that names them reported,
+/// which its text and JSON then show; a worker with none leaves the supervisor's report bare.
+#[cfg(target_os = "linux")]
+#[test]
+fn the_workers_limits_carry_to_the_supervisors_report() {
+    use crate::runview::limits::{field, tests as limits};
+    use fastgate_exec::isolation::fake::Profile;
+    let fixture = |limits: Option<Value>| {
+        let mut report = Report::new(&Mode::All);
+        report.root = Some(PathBuf::from("/repo"));
+        report.lease = Some("fixture".into());
+        report.rungs = std::array::from_fn(|_| {
+            Row::new(Status::Passed, Duration::from_secs(1), None, String::new())
+        });
+        report.limits = limits;
+        report
+    };
+    let carried = |limits: Option<Value>| {
+        let wire = serde_json::to_vec(&fixture(limits)).expect("the worker's report");
+        let worker: Report = serde_json::from_slice(&wire).expect("read back");
+        let mut supervisor = fixture(None);
+        supervisor
+            .complete_worker(worker, 0)
+            .expect("a consistent worker");
+        let json = supervisor.limits.clone();
+        let mut outcome = supervisor.publish(false, Vec::new());
+        let text = std::mem::take(&mut outcome.supervised_output().expect("printed").stdout);
+        (json, text)
+    };
+    let cell = limits::shown(Profile::Windows);
+    let words = cell.limits.as_ref().expect("Windows names its limits");
+    let (json, text) = carried(field(Some(words)));
+    assert_eq!(json, field(Some(words)));
+    assert!(
+        text.ends_with(&format!("{}\nfastgate gate passed (exit 0)\n", words.line)),
+        "{text}"
+    );
+    let (json, text) = carried(None);
+    assert_eq!(json, None);
+    assert_eq!(text, published(None).0);
+}

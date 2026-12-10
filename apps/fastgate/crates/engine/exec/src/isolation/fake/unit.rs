@@ -330,13 +330,13 @@ pub(crate) fn presence(driver: &Driver, id: u64, supervisor: Option<&Identity>) 
 /// start, and killed, in passes until none is left or the sweep's time is up. A profile whose
 /// kernel ends a dead owner's tree has nothing to sweep, so a tree still there is an error.
 pub(crate) fn sweep(driver: &Driver, id: u64) -> Result<Swept, String> {
-    use crate::isolation::sweep::{PASS_EVERY, SWEEP_FOR};
+    use crate::isolation::sweep::{PASS_EVERY, sweep_end};
     log::push(Call::Sweep(id));
     if driver.shows(Fault::RetireUnknown) {
         return Err("fake: the unit's census could not be read".into());
     }
     let declared = driver.declared();
-    let end = std::time::Instant::now() + SWEEP_FOR;
+    let end = sweep_end();
     let mut sent = false;
     loop {
         let found = scan::members(id)?;

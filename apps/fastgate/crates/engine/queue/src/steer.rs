@@ -239,7 +239,7 @@ impl Queue {
                 Target::Before
             }
             LaunchPhase::Ended { .. } | LaunchPhase::Started { .. }
-                if record.presence() == Presence::Absent =>
+                if self.store.launch_presence(&record) == Presence::Absent =>
             {
                 Target::Ended
             }
@@ -374,7 +374,10 @@ fn reach_group(
     if procs::signal_pinned(leader, started)? {
         return Ok(Reached::Group { leader });
     }
-    match procs::group_presence(leader, started) {
+    let ledger = registration.as_ref().map(|(_, name, store)| {
+        crate::machine::witness::witness_file(&store.dir("launch").join(name))
+    });
+    match procs::group_presence(leader, started, ledger.as_deref()) {
         Presence::Absent => return Ok(Reached::Ended),
         Presence::Unknown(why) => return Err(why),
         Presence::Retiring | Presence::Present => {}

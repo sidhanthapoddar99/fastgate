@@ -294,9 +294,17 @@ pub fn missing(path: &Path) -> io::Result<bool> {
 }
 
 pub fn text_now(path: &Path) -> io::Result<String> {
-    text_at(rustix::fs::CWD, path)
+    #[cfg(unix)]
+    {
+        text_at(rustix::fs::CWD, path)
+    }
+    #[cfg(windows)]
+    {
+        text_of(crate::fs::file::open_windows(path, true, false)?)
+    }
 }
 
+#[cfg(unix)]
 pub fn text_at(dir: impl std::os::fd::AsFd, path: &Path) -> io::Result<String> {
     let flags = rustix::fs::OFlags::RDONLY
         | rustix::fs::OFlags::NOFOLLOW
@@ -308,6 +316,11 @@ pub fn text_at(dir: impl std::os::fd::AsFd, path: &Path) -> io::Result<String> {
         flags,
         rustix::fs::Mode::empty(),
     )?);
+    text_of(file)
+}
+
+/// The text of an opened small regular file.
+fn text_of(file: File) -> io::Result<String> {
     if !file.metadata()?.is_file() {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,

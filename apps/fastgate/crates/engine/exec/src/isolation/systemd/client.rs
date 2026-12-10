@@ -1,5 +1,6 @@
 //! A user-manager client has one process and output deadline.
 
+pub use crate::isolation::outcome::RunError;
 use rustix::event::{PollFd, PollFlags, Timespec, poll};
 use rustix::process::{Pid, PidfdFlags, pidfd_open};
 use std::io::{self, Read};
@@ -62,23 +63,6 @@ pub fn run_until(
     end: Instant,
 ) -> io::Result<(ExitStatus, Vec<u8>)> {
     run_tracked_until(cmd, capture, end).map_err(RunError::into_io)
-}
-
-/// What a failed manager call proved about submission.
-#[derive(Debug)]
-pub enum RunError {
-    NotSpawned(io::Error),
-    /// The manager's reply proves that it refused the request before queuing a job.
-    Refused(io::Error),
-    Unconfirmed(io::Error),
-}
-
-impl RunError {
-    pub fn into_io(self) -> io::Error {
-        match self {
-            Self::NotSpawned(error) | Self::Refused(error) | Self::Unconfirmed(error) => error,
-        }
-    }
 }
 
 /// Keep the diagnostics of a busctl child on its default stderr format for reply matching.

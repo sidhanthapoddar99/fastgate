@@ -557,7 +557,7 @@
         },
         "memory_note": {
           "type": "string",
-          "description": "How a memory limit acted on the target's unit, when its backend names it. A Linux report never has it."
+          "description": "How a memory limit acted on the target's unit, when its backend names its limits in a report. No backend fastgate ships names them yet, so no report has it; a Linux report never will."
         },
         "write_bytes": {
           "type": [

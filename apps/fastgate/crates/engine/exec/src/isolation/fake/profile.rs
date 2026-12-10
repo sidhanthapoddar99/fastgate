@@ -96,6 +96,8 @@ impl Profile {
             Declared::linux(Readings {
                 manager: Ok(manager),
                 io: Ok(true),
+                cpu: Ok(true),
+                swap: Ok(true),
                 write_sampling: true,
             })
         };
@@ -283,9 +285,15 @@ impl Driver {
     /// Why the imitated backend refuses to make a unit for `spec`, nested in a unit when `nested`,
     /// in the words the real Linux backends give: a nested unit that asks a limit of its own, a
     /// lease nested in a process group, a process group asked for any limit or for swap off, and a
-    /// systemd lease asked to leave swap on.
+    /// systemd run slice asked for more than a run's own unit or to leave swap on, through the very
+    /// check the real slice's creation runs.
     pub(crate) fn refusal(&self, nested: bool, spec: &UnitSpec) -> Option<CreateFault> {
-        use crate::isolation::unit::{refuse_beyond_nested, refuse_beyond_run, refuse_limits};
+        use crate::isolation::unit::{
+            refuse_beyond_nested, refuse_beyond_run, refuse_limits, refuse_slice,
+        };
+        if !nested && self.profile == Profile::LinuxSystemd {
+            return refuse_slice(spec).err();
+        }
         let what = match self.profile {
             Profile::LinuxSystemd => "a systemd unit",
             Profile::LinuxGroup => "a process group",
@@ -305,9 +313,6 @@ impl Driver {
         match self.profile {
             Profile::LinuxGroup if spec.swap_off => Some(CreateFault::Unsubmitted(
                 "a process group cannot turn swap off".into(),
-            )),
-            Profile::LinuxSystemd if !nested && !spec.swap_off => Some(CreateFault::Unsubmitted(
-                "a systemd run slice always turns swap off, so it cannot leave swap on".into(),
             )),
             _ => None,
         }

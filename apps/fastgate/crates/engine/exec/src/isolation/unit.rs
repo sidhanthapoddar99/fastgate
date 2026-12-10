@@ -18,7 +18,7 @@ pub(super) use create::create_fake;
 #[cfg(target_os = "linux")]
 pub(super) use create::{create_group, create_slice, create_target, group_leader};
 #[cfg(all(target_os = "linux", any(test, feature = "test-isolation")))]
-pub(super) use create::{refuse_beyond_nested, refuse_beyond_run, refuse_limits};
+pub(super) use create::{refuse_beyond_nested, refuse_beyond_run, refuse_limits, refuse_slice};
 #[cfg(target_os = "linux")]
 pub(super) use linux::{membership, presence, reopen_slice};
 

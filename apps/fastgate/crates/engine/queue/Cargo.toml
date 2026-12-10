@@ -14,6 +14,8 @@ path = "tests/main.rs"
 [features]
 test-queue = ["fastgate-schedule/test-defaults"]
 test-machine = []
+# Builds the one-source queue as its own crate off Linux, while it is ported.
+one-source = []
 
 [dependencies]
 fastgate-base.workspace = true
@@ -25,7 +27,7 @@ serde.workspace = true
 serde_json.workspace = true
 tempfile.workspace = true
 
-[target.'cfg(target_os = "linux")'.dependencies]
+[target.'cfg(unix)'.dependencies]
 rustix.workspace = true
 signal-hook.workspace = true
 
@@ -34,11 +36,11 @@ sysinfo.workspace = true
 
 [target.'cfg(target_os = "macos")'.dependencies]
 nix.workspace = true
-signal-hook.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 ctrlc.workspace = true
 dirs-sys.workspace = true
+winsafe.workspace = true
 
 [dev-dependencies]
 fastgate-base = { workspace = true, features = ["test-pool"] }
@@ -49,3 +51,8 @@ fastgate-queue = { workspace = true, features = ["test-machine", "test-queue"] }
 
 [lints]
 workspace = true
+
+[[example]]
+name = "one_source"
+path = "src/one_source.rs"
+crate-type = ["rlib"]

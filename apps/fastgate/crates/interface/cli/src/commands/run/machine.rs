@@ -522,13 +522,11 @@ pub(super) fn gate_launch(
     let out = Stdio::from(report.try_clone().map_err(output_fault)?);
     let timeout = fastgate_run::session::start_budget(&work.loaded.config, &work.picked.targets);
     let interrupt = fastgate_queue::launch::Interrupt::catch().map_err(output_fault)?;
-    let (result, _) = capture.run_redirected_observed(
-        &command,
-        timeout,
-        [out, Stdio::null()],
-        &check,
-        &mut |_| interrupt.requested(),
-    );
+    let result = capture
+        .run_redirected_observed(&command, timeout, [out, Stdio::null()], &check, &mut |_| {
+            interrupt.requested()
+        })
+        .exit;
     let exit = match result.map_err(jobs::capture_fault)? {
         ObservedExit::Exited(Some(exit)) => u8::try_from(exit).map_err(output_fault)?,
         ObservedExit::Exited(None) if interrupt.requested() => 130,

@@ -10,7 +10,7 @@ use super::lease::presence::populated_owned;
 use super::members;
 use crate::capabilities::Proof;
 use crate::isolation::handle::Swept;
-use crate::isolation::sweep::{PASS_EVERY, SWEEP_FOR};
+use crate::isolation::sweep::{PASS_EVERY, sweep_end};
 use rustix::fd::OwnedFd;
 use rustix::fs::{AtFlags, CWD, Mode, OFlags};
 use rustix::process::{Pid, PidfdFlags, Signal, pidfd_open, pidfd_send_signal};
@@ -94,7 +94,7 @@ fn write_kill(dir: &Path, pin: OwnedFd) -> Result<(), String> {
 /// pass first checks that `dir` still names the pinned cgroup, because the processes are listed
 /// by its path.
 fn pidfd_loop(dir: &Path, pin: &OwnedFd) -> Result<(), String> {
-    let end = Instant::now() + SWEEP_FOR;
+    let end = sweep_end();
     loop {
         if !still_named(dir, pin)? || !populated_owned(dir, pin)? {
             return Ok(());

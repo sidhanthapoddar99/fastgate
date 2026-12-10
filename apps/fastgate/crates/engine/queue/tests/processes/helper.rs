@@ -94,6 +94,9 @@ pub(super) enum Mode {
     Hold,
     /// Take a lease, start `sleep` that inherits it, and exit.
     HoldChild,
+    /// As `HoldChild`, after the command starts a leaf in a session, and so a process group, of
+    /// its own, and writes the leaf's process ID to `leaf-pid`.
+    HoldLeaf,
     /// Wait for a lease, then exit at once.
     Wait,
     /// Ask once with `--no-wait`.
@@ -139,6 +142,27 @@ pub(super) struct Descendant {
 
 pub(super) fn descendant(root: &Path, threads: u32, plain: bool) -> Descendant {
     held_command(root, Mode::HoldChild, "h", threads, plain)
+}
+
+/// Waits up to 20 s for the process ID written to `file`.
+pub(super) fn await_pid(file: &Path) -> u32 {
+    let end = Instant::now() + Duration::from_secs(20);
+    loop {
+        if let Some(pid) = std::fs::read_to_string(file)
+            .ok()
+            .and_then(|text| text.trim().parse().ok())
+        {
+            return pid;
+        }
+        assert!(Instant::now() < end, "{} was never written", file.display());
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+/// As [`descendant`] with no systemd, its command having started a leaf in a process group of
+/// its own.
+pub(super) fn descendant_with_leaf(root: &Path, threads: u32) -> Descendant {
+    held_command(root, Mode::HoldLeaf, "h", threads, true)
 }
 
 pub(super) fn running_command(root: &Path, threads: u32) -> Descendant {
@@ -476,10 +500,20 @@ fn hold(q: &Queue, req: Request, mode: &str, root: &Path, run: &str, write: impl
             };
             write(&format!("child-{run}"), &command_pid(&started).to_string());
         }
-        "Run" | "HoldChild" => {
-            let argv = ["/bin/bash".into(), "-c".into(), held::hold_script().into()];
+        "Run" | "HoldChild" | "HoldLeaf" => {
+            let script = if mode == "HoldLeaf" {
+                let leaf = root.join("leaf-pid");
+                let leaf = leaf.to_str().expect("a UTF-8 fixture path");
+                format!(
+                    "setsid sleep 60 & echo $! > '{leaf}.tmp'; mv '{leaf}.tmp' '{leaf}'; {}",
+                    held::hold_script()
+                )
+            } else {
+                held::hold_script()
+            };
+            let argv = ["/bin/bash".into(), "-c".into(), script.into()];
             let started = launch_held(&mut lease, &argv);
-            if mode == "HoldChild" {
+            if mode != "Run" {
                 // The command must outlive this helper, so it is never waited on.
                 await_descendant(*started);
             } else {

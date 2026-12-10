@@ -155,9 +155,17 @@ fn sync_dir(dir: &Path) -> io::Result<()> {
     File::open(dir)?.sync_all()
 }
 
+/// A folder flush on Windows needs a handle that may write; one opened with no access is refused,
+/// and every write would then read as not durable.
 #[cfg(windows)]
 fn sync_dir(dir: &Path) -> io::Result<()> {
-    file::open_windows(dir, false, true)?.sync_all()
+    use std::os::windows::fs::OpenOptionsExt;
+    let open = super::windows_rules::folder_flush();
+    File::options()
+        .access_mode(open.access)
+        .custom_flags(open.flags)
+        .open(dir)?
+        .sync_all()
 }
 
 /// Creates `dir` and each missing folder above it, private to the owner (mode 0700 on Unix), and

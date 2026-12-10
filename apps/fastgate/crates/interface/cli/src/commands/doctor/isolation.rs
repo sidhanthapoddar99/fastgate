@@ -116,12 +116,14 @@ fn host(signals: &HostSignals) -> [Row; 2] {
             "pressure",
             &signals.pressure,
             "the queue starts nothing while memory pressure is high",
+            "the status view shows it, but the queue cannot pause on memory pressure",
             "the queue cannot pause on memory pressure",
         ),
         signal(
             "load",
             &signals.load,
             "a report says when the machine was over-full",
+            "the status view shows it, but a report cannot say whether the machine was over-full",
             "a report cannot say whether the machine was over-full",
         ),
     ]
@@ -350,9 +352,12 @@ fn peak_words(kind: PeakKind) -> &'static str {
     }
 }
 
-fn signal(name: &'static str, signal: &Signal, read: &str, absent: &str) -> Row {
+/// A host signal's row: `read` when a decision or a report uses it, `shown` when only the status
+/// view does, `absent` when the host keeps none.
+fn signal(name: &'static str, signal: &Signal, read: &str, shown: &str, absent: &str) -> Row {
     match signal {
         Signal::Read { basis } => Row::new(name, "read", Some((*basis).to_owned()), read),
+        Signal::Shown { basis } => Row::new(name, "shown", Some((*basis).to_owned()), shown),
         Signal::Absent => Row::new(name, "absent", None, absent),
         Signal::Unread(why) => unknown(name, why),
     }

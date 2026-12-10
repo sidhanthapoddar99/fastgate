@@ -2,9 +2,9 @@
 //! and what the unit shows names the cause.
 
 use super::harness::{self, FAKES, GRACE, ROLE_ENV, Subject, alive, folder, made, pid_in};
-use crate::capabilities::{CapEvent, Escape, Limit, NotApplied, Probed};
+use crate::capabilities::{CapEvent, Escape, Limit, NotApplied, Probed, Proof};
 use crate::isolation::CreateFault;
-use crate::isolation::fake::{Driver, Fault, Profile};
+use crate::isolation::fake::{Driver, Fault, Profile, reported};
 use crate::isolation::handle::{Presence, Retirement};
 use crate::isolation::stop::StopReason;
 use crate::isolation::types::CpuClass;
@@ -283,29 +283,39 @@ fn cpu_refused(subject: Subject) {
     );
 }
 
-/// A systemd slice whose manager does not delegate the CPU controller reads its weight back
+/// A systemd lease slice whose manager does not delegate the CPU controller reads its weight back
 /// unverified while its memory and swap still hold. The words say so, but a run's report names
-/// no limits on a Linux backend, so such a host adds no line to any run.
+/// no limits on a Linux backend, so such a host adds no line to any run. The lease slice is the
+/// queue's, above the run's own unit, which holds no limit, so it is read back with no unit made.
 fn cpu_undelegated(subject: Subject) {
-    let backend = subject.backend(&[Fault::CpuUndelegated]);
+    let Subject::Fake(profile) = subject else {
+        panic!("a fault shows only on a fake");
+    };
+    let driver = Driver::new(profile, &[Fault::CpuUndelegated]).expect("the fault");
     let mut spec = subject.lease_spec();
     spec.memory = Some(1 << 30);
     spec.cpu = Some(CpuClass::Suite);
-    let lease = backend.create(None, &spec, &|_| Ok(())).expect("a lease");
+    let applied = reported::applied(&driver, &spec).expect("the OS reports");
     assert!(matches!(
-        &lease.applied().cpu_weight,
+        &applied.cpu_weight,
         Limit::NotApplied { why: NotApplied::Unverified { why }, .. } if why.contains("cpu.weight")
     ));
-    assert_eq!(lease.applied().memory, Limit::Kernel(1 << 30));
-    assert_eq!(lease.applied().swap_off, Limit::Kernel(()));
-    let words = crate::capabilities::describe(lease.applied(), None).expect("degraded");
+    assert_eq!(applied.memory, Limit::Kernel(1 << 30));
+    assert_eq!(applied.swap_off, Limit::Kernel(()));
+    let words = crate::capabilities::describe(&applied, None).expect("degraded");
     assert!(
         words.line.contains("CPU weight unverified"),
         "{}",
         words.line
     );
-    assert_eq!(lease.limits(), None, "a Linux report names no limits");
-    assert_eq!(lease.memory_note(), None);
+    let kind = driver.declared().backend;
+    let evidence = || reported::evidence(&driver, Proof::Kernel, CapEvent::None, 0);
+    assert_eq!(
+        kind.limits(&applied, evidence),
+        None,
+        "a Linux report names no limits"
+    );
+    assert_eq!(kind.memory_note(evidence), None);
 }
 
 fn probe_unread(subject: Subject) {
@@ -314,13 +324,22 @@ fn probe_unread(subject: Subject) {
     let mut spec = subject.lease_spec();
     spec.memory = Some(1 << 30);
     let made = backend.create(None, &spec, &|_| Ok(()));
-    if subject == Subject::Fake(Profile::LinuxGroup) {
-        // A process group holds no cap, so asking one is refused before any probe matters.
-        return assert!(matches!(made, Err(CreateFault::Unsubmitted(_))));
-    }
-    let lease = made.expect("a lease");
+    let applied = match subject {
+        // A run's own unit on Linux holds no cap, so asking one is refused before any probe
+        // matters; a systemd lease's cap is held by the queue's slice above it, read back here
+        // with no unit made.
+        Subject::Fake(profile @ (Profile::LinuxGroup | Profile::LinuxSystemd)) => {
+            assert!(matches!(made, Err(CreateFault::Unsubmitted(_))));
+            if profile == Profile::LinuxGroup {
+                return;
+            }
+            let driver = Driver::new(profile, &[Fault::ProbeUnread]).expect("the fault");
+            reported::applied(&driver, &spec).expect("the OS reports")
+        }
+        _ => made.expect("a lease").applied().clone(),
+    };
     assert!(matches!(
-        lease.applied().memory,
+        applied.memory,
         Limit::NotApplied {
             why: NotApplied::Unverified { .. },
             ..

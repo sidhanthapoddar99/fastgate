@@ -1,10 +1,10 @@
 //! Retirement calls address a systemd activation, even if its unit name is reused.
 
 use super::{invocation_path, manager_command};
+use crate::isolation::outcome::{RetirementError, RetirementStage};
 use crate::isolation::systemd::client::{self, Capture, RunError, valid_invocation};
 use rustix::fd::OwnedFd;
 use serde::Deserialize;
-use std::fmt;
 use std::process::{Command, ExitStatus};
 use std::time::{Duration, Instant};
 
@@ -15,69 +15,6 @@ const UNIT: &str = "org.freedesktop.systemd1.Unit";
 const STOP_RETRY: Duration = Duration::from_millis(50);
 const STOP_RETRY_WINDOW: Duration = Duration::from_secs(2);
 const MIN_STOP_CALL: Duration = Duration::from_millis(100);
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum RetirementStage {
-    ManagerQuery,
-    InvocationLookup,
-    Pin,
-    Kill,
-    /// The manager refused Stop, or the request never left this process.
-    Stop,
-    /// A pending child unit start prevents the Stop transaction from being queued.
-    StopChildStarting,
-    /// The request may have reached the manager, which may have queued the Stop job. Every failure
-    /// that is not a known refusal is this one.
-    StopUnconfirmed,
-    PopulationRead,
-    UnlinkRead,
-    UnlinkWait,
-    Submission,
-}
-
-impl fmt::Display for RetirementStage {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(match self {
-            Self::ManagerQuery => "manager query",
-            Self::InvocationLookup => "invocation lookup",
-            Self::Pin => "ownership pin",
-            Self::Kill => "manager Kill",
-            Self::Stop => "manager Stop",
-            Self::StopChildStarting => "manager Stop while a child unit is starting",
-            Self::StopUnconfirmed => "manager Stop without a confirmed reply",
-            Self::PopulationRead => "cgroup population read",
-            Self::UnlinkRead => "pinned cgroup unlink read",
-            Self::UnlinkWait => "wait for the pinned cgroup to unlink",
-            Self::Submission => "manager submission",
-        })
-    }
-}
-
-#[derive(Debug, PartialEq, Eq)]
-pub struct RetirementError {
-    pub stage: RetirementStage,
-    pub detail: String,
-}
-
-impl RetirementError {
-    pub fn new(stage: RetirementStage, detail: impl Into<String>) -> Self {
-        Self {
-            stage,
-            detail: detail.into(),
-        }
-    }
-
-    /// A Stop job may be queued, so collection can still unlink the cgroup until the cutoff.
-    pub fn stop_may_be_queued(&self) -> bool {
-        self.stage == RetirementStage::StopUnconfirmed
-    }
-}
-
-impl fmt::Display for RetirementError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}: {}", self.stage, self.detail)
-    }
-}
 
 impl std::error::Error for RetirementError {}
 

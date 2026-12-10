@@ -2,6 +2,7 @@
 //! still be the one it created before fastgate reads it as evidence or acts on it.
 
 use super::{MemoryHigh, Slice, client};
+pub use crate::isolation::ownership::{SliceOwnership, description};
 use crate::isolation::systemd::cgroup;
 use crate::isolation::systemd::cgroup::manager::user_command;
 use crate::isolation::systemd::cgroup::transient;
@@ -10,7 +11,6 @@ use crate::isolation::systemd::client::{
 };
 use crate::isolation::systemd::scope::{RetirementError, RetirementStage, inactive_without_job};
 use rustix::fd::OwnedFd;
-use serde::{Deserialize, Serialize};
 use std::io;
 use std::path::Path;
 use std::time::{Duration, Instant};
@@ -30,47 +30,7 @@ const CREATED_PROPERTIES: &[&str] = &[
     "InvocationID",
 ];
 
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "kind", rename_all = "kebab-case")]
-pub enum SliceOwnership {
-    #[default]
-    Unverified,
-    /// Published before the manager client has permission to spawn.
-    #[serde(rename = "claimed-before-submit")]
-    Claimed {
-        claim: String,
-    },
-    /// Published before invoking the manager.
-    Submitting {
-        claim: String,
-    },
-    Created {
-        claim: String,
-    },
-    Owned {
-        device: u64,
-        inode: u64,
-        invocation: String,
-    },
-}
-
 impl SliceOwnership {
-    pub fn claim(ack: &str) -> Self {
-        Self::Claimed {
-            claim: description(ack),
-        }
-    }
-
-    pub fn submitting(ack: &str) -> Self {
-        Self::Submitting {
-            claim: description(ack),
-        }
-    }
-
-    pub fn unverified(&self) -> bool {
-        matches!(self, Self::Unverified)
-    }
-
     fn inactive_owned_record(&self, output: &str) -> bool {
         let Self::Owned {
             invocation, inode, ..
@@ -132,10 +92,6 @@ impl SliceOwnership {
         };
         retire::pinned_unless(group, invocation, client::deadline(), true, stopped)
     }
-}
-
-pub fn description(ack: &str) -> String {
-    format!("fast-gate launch {ack}")
 }
 
 impl Slice {

@@ -38,7 +38,7 @@ mod projects;
 pub(crate) mod reservation;
 pub(crate) mod staged;
 
-pub(crate) use open::read_small;
+pub(crate) use open::{open_lock, read_small};
 mod reclaim;
 mod retention;
 
@@ -51,6 +51,8 @@ pub use identity::boot_id;
 use identity::{private_runtime, queue_path};
 pub(crate) use launch::{AttachedTree, LaunchMove, illegal, stop_recorded};
 pub use launch::{LaunchPhase, LaunchRecord, Stage};
+#[cfg(test)]
+pub(crate) use reclaim::orphan::SWEEPS;
 
 use fastgate_base::RunId;
 use fastgate_diag::{Diagnostic, codes::queue as code};
@@ -376,25 +378,19 @@ fn unknown(run: &RunId, why: &str) -> Box<Diagnostic> {
 }
 
 /// The filesystem types allowed to hold the machine queue.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 const LOCAL_FS: [&[u8]; 6] = [b"ext4", b"xfs", b"btrfs", b"tmpfs", b"f2fs", b"bcachefs"];
 
 /// Prove the filesystem is local before any operation that relies on boot IDs or file locks.
 fn local(dir: &Path) -> fastgate_diag::Result<()> {
-    use rustix::fs::{AtFlags, CWD, StatxFlags, statx};
-
-    let mount = statx(CWD, dir, AtFlags::SYMLINK_NOFOLLOW, StatxFlags::MNT_ID)
-        .map_err(|e| filesystem_refused(dir, &format!("its mount ID could not be read: {e}")))?;
-    if mount.stx_mask & StatxFlags::MNT_ID.bits() == 0 {
-        return Err(filesystem_refused(dir, "its mount ID is unavailable"));
-    }
-    // A network filesystem can report the backing store's magic. Use the kernel's
-    // mount type for this directory's own mount ID.
-    let table = File::open("/proc/self/mountinfo").map_err(|e| {
-        filesystem_refused(dir, &format!("the mount table could not be opened: {e}"))
-    })?;
-    require_local_mount(dir, mount.stx_mnt_id, BufReader::new(table))
+    crate::machine::prove_local(
+        dir,
+        |mount, table| require_local_mount(dir, mount, BufReader::new(table)),
+        |cause| filesystem_refused(dir, cause),
+    )
 }
 
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 fn require_local_mount(dir: &Path, mount: u64, table: impl BufRead) -> fastgate_diag::Result<()> {
     let entry = crate::mountinfo::entry(mount, table)
         .map_err(|e| filesystem_refused(dir, &format!("the mount table could not be read: {e}")))?

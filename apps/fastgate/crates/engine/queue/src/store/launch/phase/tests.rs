@@ -139,8 +139,51 @@ fn rows() -> Vec<(&'static str, LaunchRecord, [bool; 6])> {
             [false, false, false, false, true, true],
         ),
         (
+            "started group with a supervisor",
+            record(Stage::Running, |r| {
+                r.group = Some(SUPERVISOR);
+                r.supervisor = Some(SUPERVISOR);
+            }),
+            [false, false, false, false, true, false],
+        ),
+        (
+            "started group with no supervisor",
+            record(Stage::Running, |r| r.group = Some(SUPERVISOR)),
+            [false, false, false, false, true, true],
+        ),
+        (
+            "started naming no unit",
+            record(Stage::Running, |r| r.supervisor = Some(SUPERVISOR)),
+            [false, false, false, false, true, false],
+        ),
+        (
+            "started naming nothing",
+            record(Stage::Running, |_| {}),
+            [false, false, false, false, true, true],
+        ),
+        (
+            "admitted naming a slice",
+            record(Stage::Admitted, with_slice),
+            [true, false, false, false, true, true],
+        ),
+        (
+            "admitted naming a group",
+            record(Stage::Admitted, |r| r.group = Some(SUPERVISOR)),
+            [true, false, false, false, true, true],
+        ),
+        (
             "ended",
             record(Stage::Ended, with_slice),
+            [false, false, false, false, true, true],
+        ),
+        (
+            "ended naming a group",
+            record(Stage::Ended, |r| r.group = Some(SUPERVISOR)),
+            [false, false, false, false, true, true],
+        ),
+        (
+            "ended naming no unit",
+            record(Stage::Ended, |_| {}),
             [false, false, false, false, true, true],
         ),
         (
@@ -148,12 +191,71 @@ fn rows() -> Vec<(&'static str, LaunchRecord, [bool; 6])> {
             record(Stage::Unknown, |_| {}),
             [false, false, false, false, true, true],
         ),
+        (
+            "unknown naming a slice",
+            record(Stage::Unknown, with_slice),
+            [false, false, false, false, true, true],
+        ),
+        (
+            "unknown naming a group",
+            record(Stage::Unknown, |r| r.group = Some(SUPERVISOR)),
+            [false, false, false, false, true, true],
+        ),
     ]
 }
 
-/// What a legal move leads to.
-fn expected_after(step: &LaunchMove) -> &'static str {
+/// A phase with what it names: the kind of unit, and for a started launch whether it names its
+/// launcher, because the moves a phase allows may differ by both.
+fn shape(phase: &LaunchPhase) -> String {
+    let unit = match phase.unit() {
+        None => "none",
+        Some(Handle::Slice { .. }) => "slice",
+        Some(Handle::Group { .. }) => "group",
+        Some(Handle::Fake { .. }) => "fake",
+    };
+    match phase {
+        LaunchPhase::Started { supervisor, .. } => {
+            format!(
+                "started/{unit}/{}",
+                if supervisor.is_some() {
+                    "launcher"
+                } else {
+                    "none"
+                }
+            )
+        }
+        _ => format!("{}/{unit}", phase_name(phase)),
+    }
+}
+
+/// Every shape a record can read as. A launch still launching that names no unit is the
+/// `launching` phase itself, and one that names a unit is `unit-recorded`.
+const SHAPES: [&str; 16] = [
+    "admitted/none",
+    "admitted/slice",
+    "admitted/group",
+    "launching/none",
+    "unit-recorded/slice",
+    "unit-recorded/group",
+    "started/none/none",
+    "started/none/launcher",
+    "started/slice/none",
+    "started/slice/launcher",
+    "started/group/none",
+    "started/group/launcher",
+    "ended/none",
+    "ended/slice",
+    "ended/group",
+    "unknown/none",
+];
+
+/// What a legal move leads to from `before`: marking a launch that already names a unit reads as
+/// that unit recorded.
+fn expected_after(before: &LaunchRecord, step: &LaunchMove) -> &'static str {
     match step {
+        LaunchMove::MarkLaunching { .. } if LaunchPhase::read(before).unit().is_some() => {
+            "unit-recorded"
+        }
         LaunchMove::MarkLaunching { .. } => "launching",
         LaunchMove::ConfirmUnit { .. } => "unit-recorded",
         LaunchMove::Attach { .. } => "started",
@@ -169,6 +271,16 @@ fn the_move_table_names_every_phase_and_move() {
             rows.iter()
                 .any(|(_, record, _)| phase_name(&LaunchPhase::read(record)) == phase),
             "the table has no row for {phase}"
+        );
+    }
+    let shapes: std::collections::BTreeSet<String> = rows
+        .iter()
+        .map(|(_, record, _)| shape(&LaunchPhase::read(record)))
+        .collect();
+    for wanted in SHAPES.iter().chain(&["unknown/slice", "unknown/group"]) {
+        assert!(
+            shapes.contains(*wanted),
+            "the table has no row for {wanted}"
         );
     }
     let names: Vec<_> = moves().iter().map(move_name).collect();
@@ -191,7 +303,7 @@ fn every_move_is_allowed_exactly_where_the_table_says() {
     for (label, before, allowed) in rows() {
         for (step, allowed) in moves().into_iter().zip(allowed) {
             let name = move_name(&step);
-            let after_name = expected_after(&step);
+            let after_name = expected_after(&before, &step);
             let mut after = before.clone();
             match after.advance(step) {
                 Ok(()) => {

@@ -679,6 +679,35 @@ mod tests {
         );
     }
 
+    /// Only a capture that returned before its retirement proof strands its leaf's width; a fault
+    /// after the proof, or any other ending, gives none.
+    #[test]
+    fn only_an_unproved_incomplete_capture_strands_its_leaf() {
+        use super::super::super::{Failed, ObservedExit, ObservedRun, Retired};
+        let run = |exit, retired| ObservedRun {
+            exit,
+            wall: None,
+            retired,
+        };
+        let incomplete = || Err(Failed::Incomplete("the census could not be read".into()));
+        assert_eq!(
+            super::super::strand_reason(&run(incomplete(), Retired::Unproved)).as_deref(),
+            Some("the census could not be read")
+        );
+        for ended in [
+            run(incomplete(), Retired::Proved),
+            run(Ok(ObservedExit::Exited(Some(0))), Retired::Proved),
+            run(Ok(ObservedExit::Stopped), Retired::Proved),
+            run(Err(Failed::Start("no launcher".into())), Retired::Unproved),
+            run(
+                Err(Failed::Timeout(std::time::Duration::ZERO)),
+                Retired::Unproved,
+            ),
+        ] {
+            assert_eq!(super::super::strand_reason(&ended), None, "{ended:?}");
+        }
+    }
+
     #[test]
     fn failure_output_can_make_room_for_a_judged_receipt() {
         let mut batch = report_batch();

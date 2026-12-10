@@ -11,7 +11,7 @@ pub struct PayloadTiming {
 }
 
 impl PayloadTiming {
-    #[cfg(target_os = "linux")]
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
     pub(super) fn new(released: MonotonicDeadline, exited: MonotonicDeadline) -> Self {
         Self { released, exited }
     }
@@ -24,7 +24,7 @@ impl PayloadTiming {
         self.exited < cutoff
     }
 
-    #[cfg(target_os = "linux")]
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
     pub(super) fn ordered(self) -> bool {
         self.released <= self.exited
     }

@@ -203,6 +203,8 @@ mod tests {
             Declared::linux(Readings {
                 manager,
                 io: Ok(true),
+                cpu: Ok(true),
+                swap: Ok(true),
                 write_sampling: sampled,
             })
         };

@@ -6,7 +6,6 @@
 //! stall, the environment names, and the run ID. Nothing here knows a config section or a queue.
 
 pub mod amount;
-#[cfg(target_os = "linux")]
 pub mod bounded_io;
 pub mod deadline;
 pub mod duration;

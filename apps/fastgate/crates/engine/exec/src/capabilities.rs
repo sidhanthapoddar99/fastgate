@@ -247,6 +247,12 @@ pub struct Readings {
     pub manager: Result<bool, String>,
     /// Whether that manager delegates the `io` controller, or why that is unread.
     pub io: Result<bool, String>,
+    /// Whether that manager delegates the `cpu` controller, which holds a unit's CPU weight, or
+    /// why that is unread.
+    pub cpu: Result<bool, String>,
+    /// Whether that manager's memory controller can turn a unit's swap off, which needs the
+    /// kernel's swap accounting, or why that is unread.
+    pub swap: Result<bool, String>,
     /// Whether the per-process write counters can be read.
     pub write_sampling: bool,
 }
@@ -270,7 +276,7 @@ impl Declared {
             Probed::Unread("process-tree write sampling is unavailable".into())
         };
         let manager = match readings.manager {
-            Ok(true) => return Self::systemd(write_cap, readings.io),
+            Ok(true) => return Self::systemd(write_cap, readings),
             Ok(false) => Probed::Known(Enforcement::Absent),
             Err(why) => Probed::Unread(why),
         };
@@ -288,13 +294,22 @@ impl Declared {
         }
     }
 
-    fn systemd(write_cap: Probed<Enforcement>, io: Result<bool, String>) -> Self {
+    /// The `systemd` backend, whose manager delegates the memory controller, so a slice holds its
+    /// memory cap and soft line; its CPU weight and swap hold only where the manager delegates
+    /// them too.
+    fn systemd(write_cap: Probed<Enforcement>, readings: Readings) -> Self {
         let kernel = Probed::Known(Enforcement::Kernel);
+        let held = |delegated: Result<bool, String>| match delegated {
+            Ok(true) => Probed::Known(Enforcement::Kernel),
+            Ok(false) => Probed::Known(Enforcement::Absent),
+            Err(why) => Probed::Unread(why),
+        };
+        let io = readings.io;
         Self {
             memory_cap: kernel.clone(),
-            memory_soft: kernel.clone(),
-            swap_off: kernel.clone(),
-            cpu_weight: kernel,
+            memory_soft: kernel,
+            swap_off: held(readings.swap),
+            cpu_weight: held(readings.cpu),
             write_cap,
             peak: (Measure::Exact, PeakKind::ChargedPages),
             cpu_time: Measure::Exact,

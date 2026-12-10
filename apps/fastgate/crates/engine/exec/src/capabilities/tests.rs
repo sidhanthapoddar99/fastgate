@@ -7,6 +7,8 @@ fn readings(manager: Result<bool, String>, io: Result<bool, String>, sampling: b
     Readings {
         manager,
         io,
+        cpu: Ok(true),
+        swap: Ok(true),
         write_sampling: sampling,
     }
 }
@@ -431,4 +433,39 @@ fn a_required_guard_inside_a_lease_needs_the_leases_own_memory_cap() {
         let lease = Declared::lease(Kind::Systemd, Probed::Known(held));
         assert!(plan(&lease, &Asked::memory(), Guard::Required).is_ok());
     }
+}
+
+/// A systemd host declares its CPU weight and its swap off held by the kernel only where its
+/// manager delegates them, and unknown where that could not be read; its memory cap and soft line
+/// hold either way, because the backend needs the memory controller.
+#[test]
+fn a_systemd_host_declares_cpu_weight_and_swap_only_where_its_manager_delegates_them() {
+    let host = |cpu: Result<bool, String>, swap: Result<bool, String>| {
+        Declared::linux(Readings {
+            cpu,
+            swap,
+            ..readings(Ok(true), Ok(true), true)
+        })
+    };
+    let kernel = Probed::Known(Enforcement::Kernel);
+    let absent = Probed::Known(Enforcement::Absent);
+    let held = host(Ok(true), Ok(true));
+    assert_eq!(
+        (held.cpu_weight, held.swap_off),
+        (kernel.clone(), kernel.clone())
+    );
+    let bare = host(Ok(false), Ok(false));
+    assert_eq!((bare.cpu_weight, bare.swap_off), (absent.clone(), absent));
+    assert_eq!(
+        (bare.memory_cap, bare.memory_soft),
+        (kernel.clone(), kernel)
+    );
+    let unread = host(Err("unread".into()), Err("unread".into()));
+    assert!(matches!(unread.cpu_weight, Probed::Unread(_)));
+    assert!(matches!(unread.swap_off, Probed::Unread(_)));
+    assert_eq!(
+        host(Ok(false), Ok(true)).backend,
+        Kind::Systemd,
+        "an undelegated weight keeps the backend"
+    );
 }
