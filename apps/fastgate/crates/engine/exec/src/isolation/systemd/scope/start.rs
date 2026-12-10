@@ -8,6 +8,12 @@ use std::time::Instant;
 /// Starts the transient slice `name` with swap off, in one D-Bus call, which leaves no drop-in
 /// file behind and goes away when the slice stops.
 pub(super) fn start_transient(claim: &SliceClaim, deadline: Instant) -> Result<(), StartFailure> {
+    let mut cmd = transient_command(claim, deadline);
+    start_with(&mut cmd, claim.name(), deadline)
+}
+
+/// The `busctl` call that starts the run's slice for `claim`, swap off.
+pub(super) fn transient_command(claim: &SliceClaim, deadline: Instant) -> Command {
     let mut cmd = manager_command("busctl");
     let description = claim.description();
     crate::isolation::systemd::cgroup::transient::call(
@@ -19,7 +25,7 @@ pub(super) fn start_transient(claim: &SliceClaim, deadline: Instant) -> Result<(
             ["MemorySwapMax", "t", "0"],
         ],
     );
-    start_with(&mut cmd, claim.name(), deadline)
+    cmd
 }
 
 pub(super) fn start_with(
@@ -188,7 +194,7 @@ mod tests {
         let mut line = String::new();
         reader.read_line(&mut line).expect("ready output");
         // The exec preserves stdout, so wait for the kernel to show its argv.
-        let after = super::super::wait(std::time::Duration::from_secs(1), || {
+        let after = crate::isolation::poll::wait(std::time::Duration::from_secs(1), || {
             workload_observed(control.id(), &marker)
         });
         control.kill().expect("stop workload");

@@ -128,6 +128,15 @@ fn independent_checkouts_pack_jobs_without_a_gate_wide_lease() {
 
 #[test]
 fn independent_targets_and_parts_share_one_ready_graph() {
+    targets_and_parts_share_one_ready_graph(None);
+}
+
+#[test]
+fn independent_targets_and_parts_share_one_ready_graph_over_the_portable_link() {
+    targets_and_parts_share_one_ready_graph(Some(crate::common::PORTABLE_LINK));
+}
+
+fn targets_and_parts_share_one_ready_graph(link: Option<(&str, &str)>) {
     let sample = Sample::new();
     let root = sample.dir.path();
     std::fs::write(
@@ -159,7 +168,10 @@ until test -f whole.live; do sleep .02; done
 "#,
     )
     .unwrap();
-    let (doc, out) = sample.json_env(&["run", "whole", "bundle"], &[crate::common::LIGHT_JOBS]);
+    let env: Vec<_> = std::iter::once(crate::common::LIGHT_JOBS)
+        .chain(link)
+        .collect();
+    let (doc, out) = sample.json_env(&["run", "whole", "bundle"], &env);
     assert_eq!(code(&out), 0, "{doc}");
     assert_eq!(doc["cases"]["passed"], 2, "{doc}");
     assert_eq!(doc["targets"][0]["name"], "whole", "{doc}");
@@ -176,6 +188,15 @@ until test -f whole.live; do sleep .02; done
 
 #[test]
 fn a_started_sibling_is_reported_separately_from_untouched_targets() {
+    started_sibling_is_reported_separately(None);
+}
+
+#[test]
+fn a_started_sibling_is_reported_separately_over_the_portable_link() {
+    started_sibling_is_reported_separately(Some(crate::common::PORTABLE_LINK));
+}
+
+fn started_sibling_is_reported_separately(link: Option<(&str, &str)>) {
     let sample = Sample::new();
     let root = sample.dir.path();
     std::fs::write(
@@ -201,10 +222,10 @@ command = ["touch", "untouched.ran"]
 "#,
     )
     .unwrap();
-    let (doc, out) = sample.json_env(
-        &["run", "fail", "peer", "untouched"],
-        &[crate::common::LIGHT_JOBS],
-    );
+    let env: Vec<_> = std::iter::once(crate::common::LIGHT_JOBS)
+        .chain(link)
+        .collect();
+    let (doc, out) = sample.json_env(&["run", "fail", "peer", "untouched"], &env);
     assert_eq!(code(&out), 1, "{doc}");
     assert_eq!(doc["cases"]["failed"], 1, "{doc}");
     assert_eq!(doc["stopped"]["target"], "fail", "{doc}");

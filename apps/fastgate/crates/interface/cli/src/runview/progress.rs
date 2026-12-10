@@ -3,7 +3,7 @@
 //! worker. This process prints nothing of its own while the targets run.
 
 #[cfg(target_os = "linux")]
-use crate::frame::events::worker::{Address, Client};
+use crate::frame::events::worker::Client;
 use crate::frame::events::{Live, seen::Seen};
 use crate::frame::spec::Ctx;
 use fastgate_run::driver::Event;
@@ -86,6 +86,10 @@ impl<'a> Progress<'a> {
 }
 
 #[cfg(target_os = "linux")]
-fn open<'a>(address: &Address, run_id: &str, part: Option<&str>) -> To<'a> {
+fn open<'a>(
+    address: &fastgate_exec::link::events::Endpoint,
+    run_id: &str,
+    part: Option<&str>,
+) -> To<'a> {
     Client::open(address, run_id, part).map_or(To::Nobody, To::Worker)
 }

@@ -2,13 +2,12 @@
 //! limits a run's scope must carry when its slice sits outside them. A limit file that cannot be
 //! read is an error, never "no limit": admission would then pass on evidence it does not have.
 
-use super::{CGROUP_ROOT, cgroup_dir, unreadable};
+use super::{CGROUP_ROOT, unreadable};
 use fastgate_base::kernel_files;
 use fastgate_schedule::model::CgroupMemory;
 use std::path::{Path, PathBuf};
 
-mod membership;
-mod memory_sample;
+use fastgate_exec::isolation::systemd::{membership, memory_sample};
 pub(crate) use membership::prove as prove_membership;
 
 /// The cgroup's configured limit, independent of current occupancy.
@@ -118,19 +117,17 @@ pub fn cpu_quota(dir: &Path) -> fastgate_diag::Result<Option<u64>> {
 
 /// The cgroup folder this process runs in.
 pub fn own() -> fastgate_diag::Result<PathBuf> {
-    process_file(Path::new("/proc/self/cgroup"))
+    fastgate_exec::isolation::systemd::cgroup::own().map_err(unread)
 }
 
 pub(crate) fn process(pid: u32) -> fastgate_diag::Result<PathBuf> {
-    process_file(&PathBuf::from(format!("/proc/{pid}/cgroup")))
+    fastgate_exec::isolation::systemd::cgroup::of_process(pid).map_err(unread)
 }
 
-fn process_file(file: &Path) -> fastgate_diag::Result<PathBuf> {
-    let text =
-        fastgate_base::bounded_io::text(file).map_err(|e| unreadable(file, &e.to_string()))?;
-    let rel =
-        kernel_files::cgroup_path(&text).ok_or_else(|| unreadable(file, "no cgroup v2 line"))?;
-    Ok(cgroup_dir(rel))
+/// A cgroup file's read failure, which names the file, as this module's diagnostic.
+fn unread(cause: String) -> Box<fastgate_diag::Diagnostic> {
+    fastgate_diag::Diagnostic::error(&fastgate_diag::codes::queue::MACHINE_UNREADABLE, cause)
+        .boxed()
 }
 
 /// `dir` and every cgroup above it, up to the root, deepest first.

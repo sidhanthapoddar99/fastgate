@@ -362,7 +362,7 @@ impl HeldStart {
     }
 
     fn submit(&self, slice: &Slice, ack: &str) -> SliceOwnership {
-        let claim = scope::description(ack);
+        let claim = fastgate_exec::isolation::systemd::lease::description(ack);
         let output = Command::new("busctl")
             .args([
                 "--user",

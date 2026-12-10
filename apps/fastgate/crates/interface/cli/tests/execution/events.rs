@@ -1,7 +1,7 @@
 mod review;
 mod stopped_output;
 
-use crate::common::{self, LIGHT_JOBS, Sample, code, fixture, stdout};
+use crate::common::{self, LIGHT_JOBS, PORTABLE_LINK, Sample, code, fixture, stdout};
 use serde_json::Value;
 use std::{
     fs,
@@ -14,6 +14,15 @@ use std::{
 
 #[test]
 fn first_failure_crosses_the_pipe_while_its_worker_and_a_sibling_are_held() {
+    first_failure_crosses_the_pipe(None);
+}
+
+#[test]
+fn first_failure_crosses_the_portable_link_while_its_worker_and_a_sibling_are_held() {
+    first_failure_crosses_the_pipe(Some(PORTABLE_LINK));
+}
+
+fn first_failure_crosses_the_pipe(link: Option<(&str, &str)>) {
     let sample = crate::queue::sample();
     fs::write(
         sample.home.path().join("fastgate/fastgate.toml"),
@@ -23,6 +32,7 @@ fn first_failure_crosses_the_pipe_while_its_worker_and_a_sibling_are_held() {
     let root = sample.dir.path();
     write_held_runners(root);
     let (mut cmd, _runtime) = fixture::command(root, &sample.home.path().join("fastgate"));
+    cmd.envs(link);
     let mut child = cmd
         .args(["run", "--events", "--no-fail-fast"])
         .env(LIGHT_JOBS.0, LIGHT_JOBS.1)

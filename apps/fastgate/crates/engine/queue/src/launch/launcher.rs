@@ -852,7 +852,7 @@ impl Call {
             temp.env(&mut cmd);
         }
         if self.tree == Tree::Group {
-            let path = crate::machine::group::witness_dir(&self.ack);
+            let path = crate::machine::witness::witness_dir(&self.ack);
             std::fs::create_dir(&path).map_err(|e| format!("group witness folder: {e}"))?;
         }
         let child = super::handoff::spawn(cmd, deadline).map_err(|e| timed_why(deadline, e))?;
@@ -869,7 +869,7 @@ impl Call {
         if let Some(dir) = &record.slice_dir {
             return Tree::Slice(dir.clone()).confirm();
         }
-        if crate::machine::group::within(record)? {
+        if fastgate_exec::isolation::group::members::within(record.group)? {
             return Ok(());
         }
         Err("the launcher is outside its enclosing run".into())

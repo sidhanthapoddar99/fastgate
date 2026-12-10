@@ -332,7 +332,7 @@ fn kill_unreaped(pid: i32) {
 pub fn reap(mut child: Child) -> Result<(), String> {
     let pid = child.id() as i32;
     let mut result = Ok(());
-    let gone = scope::wait(std::time::Duration::from_secs(5), || {
+    let gone = crate::isolation::poll::wait(std::time::Duration::from_secs(5), || {
         with_children(
             |children| match super::writes::reaping(|| child.try_wait()) {
                 Ok(Some(_)) => {

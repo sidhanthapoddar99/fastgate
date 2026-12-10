@@ -124,11 +124,11 @@ pub(super) fn supervise(
             ctx.admission.observe(&run, &target, verdict);
         },
     )?;
-    let stdout = tempfile::tempfile().map_err(fault)?;
+    let stdout = recipe(loaded, queue, scopes)
+        .report(c"fastgate-report")
+        .map_err(fault)?
+        .into_file();
     let stderr = tempfile::tempfile().map_err(fault)?;
-    recipe(loaded, queue, scopes)
-        .prepare_report(&stdout)
-        .map_err(fault)?;
     let argv = frame::worker_args(&plan).map_err(fault)?;
     let (exe, args) = argv.split_first().expect("worker has an executable");
     let mut command = std::process::Command::new(exe);

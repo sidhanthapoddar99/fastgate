@@ -34,7 +34,8 @@ pub(super) fn run(request: Request<'_>) -> io::Result<Finished> {
         .checked_add(request.cap)
         .and_then(|end| end.checked_add(request.grace + super::CLEANUP))
         .ok_or_else(|| io::Error::other("case deadline overflow"))?;
-    let mut child = super::supervisor_command(&request, &report)?.spawn()?;
+    let mut supervisor = super::supervisor_command(&request, &report)?;
+    let mut child = fastgate_base::launch::locked(|| supervisor.spawn())?;
     let _control = child
         .stdin
         .take()

@@ -149,7 +149,7 @@ impl RunSlice {
             cgroup::within(deadline, move || std::fs::read_to_string(path))
                 .map(|v| v.trim().to_owned())
         };
-        if wait_until(deadline, Duration::from_millis(2), || {
+        if crate::isolation::poll::wait_until(deadline, Duration::from_millis(2), || {
             read().is_ok_and(|v| v == "0")
         }) {
             return match self.claim.observe(&self.dir, deadline)? {
@@ -298,6 +298,11 @@ pub struct Slice {
 }
 
 impl Slice {
+    /// The slice's cgroup folder.
+    pub fn dir(&self) -> &Path {
+        &self.dir
+    }
+
     /// The prefix that starts a command in a new scope of this slice, behind the check that
     /// leaves `marker` only once the scope is seen under this slice with swap off. The prefix
     /// runs with fastgate's own environment, so no setting of the target's can change what the
@@ -363,7 +368,7 @@ impl Slice {
         };
         let mut placed = None;
         let deadline = deadline.unwrap_or_else(client::default_deadline);
-        wait_until(deadline, Duration::from_millis(2), || {
+        crate::isolation::poll::wait_until(deadline, Duration::from_millis(2), || {
             placed = read();
             placed.is_some()
         });
@@ -418,29 +423,6 @@ fn clean(run_id: &str) -> String {
         .chars()
         .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
         .collect()
-}
-
-/// Polls `done` every 20 ms until it holds or `limit` passes; whether it held.
-pub fn wait(limit: Duration, done: impl FnMut() -> bool) -> bool {
-    wait_until(Instant::now() + limit, Duration::from_millis(20), done)
-}
-
-/// Polls `done` every `step` until it holds or the deadline passes.
-pub(crate) fn wait_until(
-    deadline: Instant,
-    step: Duration,
-    mut done: impl FnMut() -> bool,
-) -> bool {
-    loop {
-        if done() {
-            return true;
-        }
-        let remaining = deadline.saturating_duration_since(Instant::now());
-        if remaining.is_zero() {
-            return false;
-        }
-        std::thread::sleep(step.min(remaining));
-    }
 }
 
 fn read_number(path: &Path) -> Option<u64> {

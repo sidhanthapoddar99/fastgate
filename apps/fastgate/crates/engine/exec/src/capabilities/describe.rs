@@ -1,6 +1,6 @@
 //! The words a report gives for limits that did not hold as fully as the kernel would hold them.
 
-use super::{Applied, Declared, Escape, Limit, NotApplied, PeakKind, Proof};
+use super::{Applied, Escape, Limit, NotApplied, PeakKind, Proof};
 use fastgate_base::format;
 use serde::Serialize;
 
@@ -18,17 +18,60 @@ pub struct Described {
     pub cpu_weight: &'static str,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub polite_stop: Option<&'static str>,
-    pub escape: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub escape: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub escaped: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub retirement: Option<&'static str>,
     #[serde(skip)]
     pub line: String,
 }
 
-/// What a report says about `applied` on a host that declares `declared`, or `None` when every
-/// asked limit is held by the kernel, so nothing was degraded. The write cap is left out: the
-/// launcher polices it on every host that accepts one, and its report already names its source.
-pub fn describe(declared: &Declared, applied: &Applied) -> Option<Described> {
+/// What a unit showed about how it held and ended its work, read from the unit while and after
+/// the work ran. A report reads this and the limits read back, never what the host declared.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Evidence {
+    /// What the unit's memory peak counted.
+    pub peak: PeakKind,
+    /// Whether a polite stop could be sent to the unit.
+    pub polite_stop: bool,
+    /// What could leave the unit's tree.
+    pub escape: Escape,
+    /// How the unit's retirement was proved.
+    pub retirement: Proof,
+    /// How a memory limit acted on the unit, as far as the unit showed it.
+    pub cap: CapEvent,
+    /// Processes seen leaving the unit's group, which a backend that tracks members still ended.
+    pub escaped: u32,
+}
+
+/// How a memory limit acted on a unit.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CapEvent {
+    None,
+    /// The kernel killed this many of the unit's processes at its cap.
+    KernelKill {
+        count: u64,
+    },
+    /// The run's cap was reached while this unit ran; it is not known which process met it.
+    ReachedDuring {
+        bytes: u64,
+    },
+    /// fastgate killed the unit after sampling `sampled` bytes over its `budget`.
+    Policed {
+        sampled: u64,
+        budget: u64,
+    },
+    /// It could not be read, and why.
+    Unknown(String),
+}
+
+/// What a report says about `applied`, with the unit's `evidence` when it was read, or `None`
+/// when every asked limit is held by the kernel, so nothing was degraded. The write cap is left
+/// out: the launcher polices it on every host that accepts one, and its report already names its
+/// source.
+pub fn describe(applied: &Applied, evidence: Option<&Evidence>) -> Option<Described> {
     if ![
         degraded(&applied.memory),
         degraded(&applied.memory_soft),
@@ -45,18 +88,25 @@ pub fn describe(declared: &Declared, applied: &Applied) -> Option<Described> {
     };
     Some(Described {
         memory: level(&applied.memory),
-        memory_kind: matches!(applied.memory, Limit::Kernel(_)).then(|| kind(declared.peak.1)),
+        memory_kind: evidence
+            .filter(|_| matches!(applied.memory, Limit::Kernel(_)))
+            .map(|seen| kind(seen.peak)),
         every_ms,
         budget_bytes,
         swap_off: level(&applied.swap_off),
         cpu_weight: level(&applied.cpu_weight),
-        polite_stop: (!declared.polite_stop).then_some("absent"),
-        escape: match declared.escape {
+        polite_stop: evidence.filter(|seen| !seen.polite_stop).map(|_| "absent"),
+        escape: evidence.map(|seen| match seen.escape {
             Escape::BrokerOnly => "broker-only",
             Escape::SetsidPossible => "setsid-possible",
-        },
-        retirement: (declared.retirement == Proof::Observed).then_some("observed"),
-        line: line(declared, applied),
+        }),
+        escaped: evidence
+            .filter(|seen| seen.escape == Escape::SetsidPossible)
+            .map(|seen| seen.escaped),
+        retirement: evidence
+            .filter(|seen| seen.retirement == Proof::Observed)
+            .map(|_| "observed"),
+        line: line(applied, evidence),
     })
 }
 
@@ -82,6 +132,7 @@ fn kind(peak: PeakKind) -> &'static str {
         PeakKind::ChargedPages => "charged pages",
         PeakKind::Commit => "commit",
         PeakKind::Footprint => "footprint",
+        PeakKind::Resident => "resident",
     }
 }
 
@@ -90,15 +141,18 @@ fn millis(every: std::time::Duration) -> u64 {
 }
 
 /// The text line: each limit that was asked, then how a stop and an escape behave.
-fn line(declared: &Declared, applied: &Applied) -> String {
+fn line(applied: &Applied, evidence: Option<&Evidence>) -> String {
     let mut parts = Vec::new();
     match &applied.memory {
         Limit::NotAsked => {}
-        Limit::Kernel(bytes) => parts.push(format!(
-            "memory capped by the kernel at {} of {}",
-            format::bytes(*bytes),
-            kind(declared.peak.1)
-        )),
+        Limit::Kernel(bytes) => parts.push(match evidence {
+            Some(seen) => format!(
+                "memory capped by the kernel at {} of {}",
+                format::bytes(*bytes),
+                kind(seen.peak)
+            ),
+            None => format!("memory capped by the kernel at {}", format::bytes(*bytes)),
+        }),
         Limit::Policed { value, every } => parts.push(format!(
             "memory budget {} enforced by measuring and killing every {} ms",
             format::bytes(*value),
@@ -119,10 +173,10 @@ fn line(declared: &Declared, applied: &Applied) -> String {
     } else {
         swap_and_cpu(applied, &mut parts);
     }
-    if !declared.polite_stop {
+    if evidence.is_some_and(|seen| !seen.polite_stop) {
         parts.push("stopped by kill only".into());
     }
-    if declared.escape == Escape::SetsidPossible {
+    if evidence.is_some_and(|seen| seen.escape == Escape::SetsidPossible) {
         parts.push("processes that leave their group are tracked, not contained".into());
     }
     format!("limits: {}", parts.join("; "))

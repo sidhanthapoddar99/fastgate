@@ -3,6 +3,11 @@
 
 pub mod cgroup;
 pub mod client;
+pub mod lease;
+pub mod members;
+pub mod membership;
+pub mod memory_sample;
+pub mod retire;
 pub mod scope;
 
 /// The `systemd` backend.

@@ -8,7 +8,7 @@
 mod describe;
 mod plan;
 
-pub use describe::{Described, describe};
+pub use describe::{CapEvent, Described, Evidence, describe};
 pub use plan::{Asked, Planned, Refusal, plan};
 
 use std::time::Duration;
@@ -50,6 +50,8 @@ pub enum PeakKind {
     Commit,
     /// The sum of each process's own footprint.
     Footprint,
+    /// The sum of each process's resident pages.
+    Resident,
 }
 
 /// What a hard stop reaches.
@@ -185,8 +187,8 @@ pub struct Readings {
 
 /// How often the launcher checks a running lease's write counter against its cap.
 const LAUNCHER_POLL: Duration = Duration::from_millis(100);
-/// How often the macOS case supervisor samples its tree's memory.
-const MACOS_SUPERVISOR_TICK: Duration = Duration::from_millis(25);
+/// How often the macOS supervisor samples its tree's resident memory and members.
+pub(crate) const MACOS_SAMPLE_EVERY: Duration = Duration::from_millis(100);
 
 impl Declared {
     /// A Linux host from its readings: the `systemd` backend when the manager can make scopes,
@@ -258,12 +260,22 @@ impl Declared {
     pub fn macos_supervisor() -> Self {
         Self {
             memory_cap: Probed::Known(Enforcement::Policed {
-                every: MACOS_SUPERVISOR_TICK,
+                every: MACOS_SAMPLE_EVERY,
             }),
-            peak: (Measure::LowerBound, PeakKind::Footprint),
+            peak: (Measure::LowerBound, PeakKind::Resident),
             cpu_time: Measure::LowerBound,
             cap_evidence: CapEvidence::OwnKill,
             ..Self::absent(Kind::Darwin)
+        }
+    }
+
+    /// The queue lease a command runs in, on a `backend` host, whose memory cap is what the
+    /// lease's own unit holds: the one fact that decides whether a required guard can be met
+    /// inside it. It reads nothing from the host.
+    pub fn lease(backend: Kind, memory_cap: Probed<Enforcement>) -> Self {
+        Self {
+            memory_cap,
+            ..Self::absent(backend)
         }
     }
 

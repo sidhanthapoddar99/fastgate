@@ -3,14 +3,13 @@
 //! plan alike; what binds one process alone, its affinity or a cgroup above it, bounds its own runs. Linux only: elsewhere the probe is an error, never a guess.
 
 pub mod cgroup;
-pub(crate) mod group;
-pub mod members;
 pub mod procs;
+pub(crate) mod witness;
 
 use fastgate_base::kernel_files::{self, CpuTicks};
 use fastgate_diag::{Diagnostic, codes::queue as code};
+use fastgate_exec::isolation::systemd::cgroup::usage::Usage;
 use fastgate_schedule::model::Machine;
-use serde::Serialize;
 use std::path::{Path, PathBuf};
 
 /// Where the kernel reports memory.
@@ -98,61 +97,12 @@ pub(crate) use fastgate_exec::isolation::systemd::cgroup::ROOT as CGROUP_ROOT;
 
 /// The folder of a cgroup path such as `/user.slice/x.scope`.
 pub fn cgroup_dir(rel: &str) -> PathBuf {
-    Path::new(CGROUP_ROOT).join(rel.trim_start_matches('/'))
-}
-
-/// What a cgroup holds now: its memory, its peak and its CPU time. `None` once the cgroup is gone.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-pub struct Usage {
-    /// Bytes in use that the kernel cannot simply drop: `memory.current` less the inactive page
-    /// cache, which it gives back on demand. A build that reads gigabytes of files is not charged
-    /// for keeping them cached.
-    pub memory: u64,
-    /// `memory.peak`, which counts cache too: an upper bound.
-    pub peak: Option<u64>,
-    pub cpu_usec: Option<u64>,
+    fastgate_exec::isolation::systemd::cgroup::dir(rel)
 }
 
 /// Reads the usage of the cgroup at `dir`.
 pub fn usage(dir: &Path) -> Option<Usage> {
-    usage_with(|name| fastgate_base::bounded_io::text(&dir.join(name)).ok())
-}
-
-/// Read a counter while the worker is inside the queue's existing filesystem cutoff.
-pub(crate) fn retirement_file(
-    group: &rustix::fd::OwnedFd,
-    name: &str,
-) -> std::io::Result<Option<String>> {
-    let cutoff = fastgate_base::bounded_io::call_cutoff()
-        .ok_or_else(fastgate_base::bounded_io::read_timeout)?;
-    fastgate_exec::isolation::systemd::cgroup::retirement_file(group, name, cutoff)
-}
-
-/// The caller holds the cgroup identity. A lost optional sample is discarded.
-pub(crate) fn usage_from_pin(group: &rustix::fd::OwnedFd) -> Option<Usage> {
-    let group = group.try_clone().ok()?;
-    fastgate_base::bounded_io::with_deadline(move || {
-        Ok(usage_with(|name| {
-            crate::machine::retirement_file(&group, name).ok().flatten()
-        }))
-    })
-    .ok()
-    .flatten()
-}
-
-fn usage_with(read: impl Fn(&str) -> Option<String>) -> Option<Usage> {
-    let before = kernel_files::count(&read("memory.current")?)?;
-    let inactive = kernel_files::keyed(&read("memory.stat")?, "inactive_file")?;
-    let after = kernel_files::count(&read("memory.current")?)?;
-    // If memory grew or shrank while reading the cache, keep the larger observation.
-    let memory = before.max(after).saturating_sub(inactive);
-    let peak = read("memory.peak").and_then(|t| kernel_files::count(&t));
-    let cpu_usec = read("cpu.stat").and_then(|t| kernel_files::cpu_usage_usec(&t));
-    Some(Usage {
-        memory,
-        peak,
-        cpu_usec,
-    })
+    fastgate_exec::isolation::systemd::cgroup::usage::read(dir)
 }
 
 pub(crate) fn cpu_usage(dir: &Path) -> Option<u64> {
@@ -172,21 +122,6 @@ pub(crate) fn unreadable(file: &Path, why: &str) -> Box<Diagnostic> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn a_memory_sample_needs_both_current_and_reclaimable_cache() {
-        let dir = tempfile::tempdir().expect("temp");
-        let current = dir.path().join("memory.current");
-        let stat = dir.path().join("memory.stat");
-        std::fs::write(&current, "1234").expect("current");
-        assert!(usage(dir.path()).is_none());
-        std::fs::write(&stat, "file 100").expect("incomplete cache stats");
-        assert!(usage(dir.path()).is_none());
-        std::fs::write(&stat, "inactive_file 100").expect("complete cache stats");
-        assert_eq!(usage(dir.path()).expect("sample").memory, 1134);
-        std::fs::remove_file(current).expect("gone");
-        assert!(usage(dir.path()).is_none());
-    }
 
     #[test]
     fn this_machine_probes() {

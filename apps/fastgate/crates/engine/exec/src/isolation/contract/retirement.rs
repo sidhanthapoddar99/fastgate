@@ -1,0 +1,294 @@
+//! I4, I5 and I6: room and width come back only once a unit is shown empty.
+
+use super::harness::{self, ROLE_ENV, SUBJECTS, Subject, alive, ends, folder, made, pid_in};
+use crate::capabilities::OwnerDeath;
+use crate::isolation::handle::{Census, Handle, Presence};
+use crate::isolation::phase::{UnitEvent, UnitPhase};
+use crate::isolation::stop::StopStep;
+use crate::isolation::{group, signal};
+use fastgate_base::process::Identity;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+/// A workload that leaves a grandchild behind and exits at once.
+const LEAVES_ONE: &str = "sleep 30 & echo $! > \"$1\"; exit 0";
+
+#[test]
+fn i4_a_unit_keeps_its_room_until_a_census_shows_it_empty() {
+    harness::each(
+        module_path!(),
+        "i4_a_unit_keeps_its_room_until_a_census_shows_it_empty",
+        &SUBJECTS,
+        charged_until_empty,
+    );
+}
+
+fn charged_until_empty(subject: Subject) {
+    let made = made(subject, &[]);
+    let dir = folder();
+    let left = dir.path().join("left");
+    let mut running = made.run(dir.path(), LEAVES_ONE, &[&left]);
+    assert!(running.child.wait().expect("the leader exits").success());
+    let pid = pid_in(&left);
+    assert!(alive(pid));
+    assert!(
+        matches!(made.target.census(), Census::Populated { .. }),
+        "an exited leader does not empty its unit"
+    );
+    let presence = made.backend.presence(made.lease.handle(), None);
+    assert_eq!(presence, Presence::Present, "the lease keeps its room");
+    made.retire_target();
+    assert!(ends(pid), "retirement ends the grandchild");
+    assert!(matches!(made.target.census(), Census::Empty(_)));
+    // A group is the group of its leader, this process, which still runs.
+    if subject != Subject::Group {
+        assert_eq!(
+            made.backend.presence(made.lease.handle(), None),
+            Presence::Absent
+        );
+    }
+}
+
+#[test]
+fn i5_a_dead_supervisor_frees_no_room_while_its_tree_may_run() {
+    harness::each(
+        module_path!(),
+        "i5_a_dead_supervisor_frees_no_room_while_its_tree_may_run",
+        &SUBJECTS,
+        supervisor_dies,
+    );
+}
+
+/// Where the supervisor child writes its unit's name and its grandchild's process ID.
+const SHARED_ENV: &str = "FG_TEST_CONTRACT_SHARED";
+
+fn supervisor_dies(subject: Subject) {
+    if std::env::var_os(ROLE_ENV).is_some() {
+        return supervise(subject);
+    }
+    let shared = folder();
+    let test = harness::test_name(
+        module_path!(),
+        "i5_a_dead_supervisor_frees_no_room_while_its_tree_may_run",
+    );
+    let path = shared.path().to_path_buf();
+    let runner = std::thread::spawn(move || {
+        harness::run_child(
+            &test,
+            subject,
+            &[(ROLE_ENV, Path::new("supervisor")), (SHARED_ENV, &path)],
+        )
+    });
+    let grandchild = pid_in(&shared.path().join("grandchild"));
+    let supervisor = pid_in(&shared.path().join("supervisor"));
+    let handle = read_handle(&shared.path().join("handle"), supervisor);
+    let identity = Identity::of(supervisor)
+        .expect("read")
+        .expect("the supervisor lives");
+    let killed = rustix::process::Pid::from_raw(supervisor as i32).expect("a process ID");
+    rustix::process::kill_process(killed, rustix::process::Signal::KILL).expect("kill it");
+    let ended = runner.join().expect("the supervisor's runner");
+    assert!(
+        ended
+            .as_ref()
+            .is_err_and(|why| why.starts_with("signal: 9")),
+        "it was killed: {ended:?}"
+    );
+    let backend = subject.backend(&[]);
+    let declared = backend.declared();
+    if declared.owner_death == OwnerDeath::KernelKill {
+        assert!(
+            crate::isolation::poll::wait(Duration::from_secs(10), || !alive(grandchild)),
+            "the kernel ends the tree of a dead owner"
+        );
+    } else {
+        std::thread::sleep(Duration::from_millis(300));
+        assert!(alive(grandchild), "the tree runs on");
+    }
+    // Every answer until the tree is gone keeps the room, and the one after it frees it.
+    let mut answers = Vec::new();
+    let freed = crate::isolation::poll::wait(Duration::from_secs(10), || {
+        let presence = backend.presence(&handle, Some(&identity));
+        let live = alive(grandchild);
+        answers.push((presence.clone(), live));
+        if live && declared.owner_death != OwnerDeath::KernelKill {
+            end_tree(&handle);
+        }
+        presence == Presence::Absent
+    });
+    for (presence, live) in &answers {
+        assert!(
+            !(*presence == Presence::Absent && *live),
+            "freed while it ran: {answers:?}"
+        );
+    }
+    assert!(freed, "the room was never freed: {answers:?}");
+    if let Handle::Slice { unit, .. } = &handle {
+        stop_orphaned_slice(unit);
+    }
+}
+
+/// The supervisor child: makes a lease and a target, starts a workload with a grandchild, names
+/// both, then waits to be killed.
+fn supervise(subject: Subject) {
+    let shared = PathBuf::from(std::env::var_os(SHARED_ENV).expect("the shared folder"));
+    let made = made(subject, &[]);
+    let _running = made.run(
+        &shared,
+        "sleep 30 & echo $! > \"$1\"; exec sleep 30",
+        &[&shared.join("grandchild.tmp")],
+    );
+    let _ = pid_in(&shared.join("grandchild.tmp"));
+    std::fs::write(shared.join("handle"), write_handle(made.lease.handle())).expect("name it");
+    std::fs::rename(shared.join("grandchild.tmp"), shared.join("grandchild")).expect("publish");
+    std::fs::write(shared.join("supervisor"), std::process::id().to_string()).expect("me");
+    std::thread::sleep(Duration::from_secs(60));
+    panic!("the supervisor was not killed");
+}
+
+fn write_handle(handle: &Handle) -> String {
+    match handle {
+        Handle::Slice { unit, dir } => format!("slice\n{unit}\n{}", dir.display()),
+        Handle::Group { leader } => format!("group\n{}", leader.pid),
+        Handle::Fake { id } => format!("fake\n{id}"),
+    }
+}
+
+/// The handle the supervisor wrote. A group's leader is the supervisor, named while it lives.
+fn read_handle(path: &Path, supervisor: u32) -> Handle {
+    let text = std::fs::read_to_string(path).expect("the handle");
+    let lines: Vec<&str> = text.lines().collect();
+    match lines[..] {
+        ["slice", unit, dir] => Handle::Slice {
+            unit: unit.into(),
+            dir: dir.into(),
+        },
+        ["group", pid] => {
+            assert_eq!(pid.parse::<u32>().ok(), Some(supervisor));
+            Handle::Group {
+                leader: Identity::of(supervisor)
+                    .expect("read")
+                    .expect("the leader lives"),
+            }
+        }
+        ["fake", id] => Handle::Fake {
+            id: id.parse().expect("a fake unit number"),
+        },
+        _ => panic!("a malformed handle: {text}"),
+    }
+}
+
+/// Kills what is left of a dead supervisor's tree, which this process now reaps.
+fn end_tree(handle: &Handle) {
+    let _ = match handle {
+        Handle::Slice { dir, .. } => signal::Tree::Slice(dir).signal(rustix::process::Signal::KILL),
+        Handle::Group { .. } | Handle::Fake { .. } => group::members::signal_descendants(
+            group::members::descendants().unwrap_or_default(),
+            rustix::process::Signal::KILL,
+        ),
+    };
+}
+
+/// Stops the run slice a killed supervisor left empty in the user manager.
+fn stop_orphaned_slice(unit: &str) {
+    let _ = std::process::Command::new("systemctl")
+        .args(["--user", "stop", unit])
+        .status();
+}
+
+#[test]
+fn i6_a_unit_is_retired_by_its_census_never_by_its_leaders_exit() {
+    harness::each(
+        module_path!(),
+        "i6_a_unit_is_retired_by_its_census_never_by_its_leaders_exit",
+        &SUBJECTS,
+        census_retires,
+    );
+}
+
+fn census_retires(subject: Subject) {
+    let made = made(subject, &[]);
+    let bar = made.target.kind().retirement();
+    let dir = folder();
+    let left = dir.path().join("left");
+    let mut phase = UnitPhase::Creating
+        .advance(UnitEvent::Created(made.target.applied().clone()))
+        .expect("armed");
+    let mut running = made.run(dir.path(), LEAVES_ONE, &[&left]);
+    phase = phase.advance(UnitEvent::Released).expect("populated");
+    running.child.wait().expect("the leader exits");
+    let pid = pid_in(&left);
+    phase = phase.advance(UnitEvent::LeaderExited).expect("draining");
+    let census = made.target.census();
+    phase = phase
+        .advance(UnitEvent::Census { census, bar })
+        .expect("a census");
+    assert_eq!(
+        phase,
+        UnitPhase::Draining,
+        "the leader's exit returned nothing"
+    );
+    made.target.stop(StopStep::Hard).expect("killed");
+    let retired = crate::isolation::poll::wait(Duration::from_secs(5), || {
+        let census = made.target.census();
+        phase = phase
+            .clone()
+            .advance(UnitEvent::Census { census, bar })
+            .expect("a census");
+        matches!(phase, UnitPhase::Retired(_))
+    });
+    assert!(retired, "the census shows the unit empty: {phase:?}");
+    assert!(ends(pid), "retirement ends the leftover process");
+}
+
+#[test]
+fn i6_side_by_side_targets_retire_apart_where_the_backend_allows_it() {
+    harness::each(
+        module_path!(),
+        "i6_side_by_side_targets_retire_apart_where_the_backend_allows_it",
+        &SUBJECTS,
+        retire_apart,
+    );
+}
+
+fn retire_apart(subject: Subject) {
+    let made = made(subject, &[]);
+    let parallel = made.lease.parallel();
+    assert_eq!(
+        parallel,
+        made.backend.declared().parallel,
+        "the unit and its backend agree"
+    );
+    if !parallel {
+        // A group cannot tell one target's tree from another's, so its targets run one by one.
+        assert_eq!(made.lease.kind(), crate::capabilities::Kind::Group);
+        return;
+    }
+    let other = made
+        .backend
+        .create(Some(&made.lease), &harness::target_spec(1), &|_| Ok(()))
+        .expect("a second target");
+    let dir = folder();
+    let mut first = made.run(dir.path(), "exec sleep 30", &[]);
+    let started = dir.path().join("other");
+    let mut command = std::process::Command::new("/bin/sh");
+    command
+        .args(["-c", "echo $$ > \"$1\"; exec sleep 30", "contract"])
+        .arg(&started);
+    let mut second = made
+        .backend
+        .spawn(&other, &command, &dir.path().join("marker-other"))
+        .expect("held")
+        .release()
+        .expect("released");
+    let pid = pid_in(&started);
+    made.retire_target();
+    first.child.wait().expect("reap the first target");
+    assert!(alive(pid), "retiring one target leaves its sibling running");
+    assert!(matches!(other.census(), Census::Populated { .. }));
+    assert!(matches!(
+        other.retire(crate::isolation::stop::StopReason::Cancel, harness::GRACE),
+        crate::isolation::handle::Retirement::Proved(_)
+    ));
+    second.child.wait().expect("reap the second target");
+}

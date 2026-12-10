@@ -94,7 +94,7 @@ pub(super) struct SampledSlice {
 
 impl SampledSlice {
     fn sample(&mut self) {
-        if let Some(used) = machine::usage_from_pin(&self.pin) {
+        if let Some(used) = fastgate_exec::isolation::systemd::cgroup::usage::from_pin(&self.pin) {
             self.peak = self.peak.max(Some(used.memory));
         }
     }
@@ -121,7 +121,7 @@ struct MemoryReport {
 pub(super) fn remove_receipt(ack: &Path, group: bool) {
     let _ = std::fs::remove_file(ack);
     if group {
-        let _ = std::fs::remove_dir_all(machine::group::witness_dir(ack));
+        let _ = std::fs::remove_dir_all(machine::witness::witness_dir(ack));
     }
 }
 

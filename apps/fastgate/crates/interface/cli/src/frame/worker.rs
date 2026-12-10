@@ -1,14 +1,12 @@
 //! The selected work a supervised worker may replay.
 
+use fastgate_exec::link::{Link, report::Report};
 use fastgate_schedule::model::Limits;
 use fastgate_schedule::model::Registration;
 use fastgate_workspace::config::Loaded;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use std::fs::File;
 use std::io;
-#[cfg(target_os = "linux")]
-use std::os::unix::fs::FileExt;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "worker", content = "plan", rename_all = "snake_case")]
@@ -52,14 +50,18 @@ impl Coordinator {
     pub(crate) fn current(run: fastgate_base::RunId) -> fastgate_diag::Result<Self> {
         Ok(Self {
             run,
-            supervisor: fastgate_queue::machine::procs::this_process()?,
+            supervisor: fastgate_exec::link::this_process().map_err(|e| {
+                fastgate_diag::Diagnostic::error(
+                    &fastgate_diag::codes::queue::MACHINE_UNREADABLE,
+                    format!("this process's birth could not be read: {e}"),
+                )
+            })?,
         })
     }
 
+    /// Whether the coordinator this plan names started this worker and still runs.
     pub(crate) fn is_parent(&self) -> bool {
-        let (pid, birth) = self.supervisor;
-        rustix::process::getppid().is_some_and(|parent| parent.as_raw_nonzero().get() as u32 == pid)
-            && fastgate_queue::machine::procs::same_process(pid, birth)
+        fastgate_exec::link::is_parent(self.supervisor)
     }
 }
 
@@ -135,59 +137,15 @@ impl Recipe {
         Ok(Self(digest.finalize().into()))
     }
 
-    #[cfg(target_os = "linux")]
-    pub(crate) fn prepare_report(&self, report: &File) -> io::Result<()> {
-        report.write_all_at(&self.0, 0)
+    /// A report sealed with this recipe, for a worker to take as its stdout. `name` tells the
+    /// reports apart where the link names them.
+    pub(crate) fn report(&self, name: &std::ffi::CStr) -> io::Result<Report> {
+        Report::create(Link::host(), name, &self.0)
     }
 
-    #[cfg(target_os = "linux")]
+    /// In the worker: checks that its stdout holds this recipe's seal, then empties it.
     pub(crate) fn verify_report(&self) -> io::Result<()> {
-        let stdout = io::stdout();
-        let mut expected = [0; 32];
-        let read = rustix::io::pread(&stdout, &mut expected, 0)?;
-        rustix::fs::ftruncate(stdout, 0)?;
-        if read != expected.len() || self.0 != expected {
-            return Err(io::Error::other(
-                "the execution recipe changed while the job waited",
-            ));
-        }
-        Ok(())
-    }
-
-    #[cfg(not(target_os = "linux"))]
-    pub(crate) fn prepare_report(&self, mut report: &File) -> io::Result<()> {
-        use std::io::{Seek, Write};
-        report.write_all(&self.0)?;
-        report.rewind()
-    }
-
-    #[cfg(not(target_os = "linux"))]
-    pub(crate) fn verify_report(&self) -> io::Result<()> {
-        use std::io::{Read, Seek};
-        let stdout = io::stdout();
-        #[cfg(unix)]
-        let handle = {
-            use std::os::fd::AsFd;
-            stdout.as_fd().try_clone_to_owned()?
-        };
-        #[cfg(windows)]
-        let handle = {
-            use std::os::windows::io::AsHandle;
-            stdout.as_handle().try_clone_to_owned()?
-        };
-        let mut report = File::from(handle);
-        report.rewind()?;
-        let mut expected = [0; 32];
-        report.read_exact(&mut expected)?;
-        report.set_len(0)?;
-        report.rewind()?;
-        if self.0 == expected {
-            Ok(())
-        } else {
-            Err(io::Error::other(
-                "the execution recipe changed while the job waited",
-            ))
-        }
+        fastgate_exec::link::report::verify_stdout(Link::host(), &self.0)
     }
 }
 

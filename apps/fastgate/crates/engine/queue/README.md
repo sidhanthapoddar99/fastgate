@@ -18,8 +18,8 @@ The Linux modules below read cgroups, `/proc` and pidfds. On macOS and Windows a
 | `view` | `Snapshot`, `Running`, `Waiting`, `Containment`, and `Queue::snapshot` and `Queue::glimpse`: what `fastgate queue` shows, read without changing anything |
 | `tree` | `TreeState` and `Store::tree`: whether a run's process tree has exited, for anything that reclaims what a run left |
 | `history` | `WorkloadHistory`, `Measured`, `MeasuredRun`, `Estimate`, `estimate` and `KEEP`: recent peaks and wall times per project, target and class, which size a run's memory ask and its expected length |
-| `machine` | `probe`, `swap`, `busy_threads`, `own_threads`, `cpu_ticks`, `pressure`, `usage`, `Usage`, `CpuTicks`, and the `cgroup`, `members` and `procs` submodules: the host's live threads, memory, load, pressure and the cgroup limits above a process |
-| `scope` | `Slice`, `HeldUnit`, `weight`, `EDIT_WEIGHT`, `SUITE_WEIGHT`, `available`, `state` and `usage`: a run's own systemd slice, which holds its whole process tree |
+| `machine` | `probe`, `swap`, `busy_threads`, `own_threads`, `cpu_ticks`, `pressure`, `usage`, `CpuTicks`, and the `cgroup` and `procs` submodules: the host's live threads, memory, load, pressure and the cgroup limits above a process. A launch's group witness stays here, because it lives in the queue's store |
+| `scope` | `available` and `state`: whether this user's manager can make the lease slices that `fastgate-exec`'s `isolation::systemd::lease` makes and retires |
 | `disk` | `DiskProbes`, `Space`, `blocked` and `needs_reclamation`: admission on the filesystems that receive a run's outputs |
 | `builds` | `Cache`, `Budget`, `Holding`, `Inventory`, `inventory`, `memory_room` and `Lease::ram_builds`: native build targets held under the queue's RAM budget |
 
@@ -32,7 +32,7 @@ The `test-queue` feature keeps a test build's queue in the fixture runtime and t
 - `fastgate-schedule`, for the ticket and lease records, the limits and budget, and the plan every waiter runs.
 - `fastgate-base`, for the run ID, file locks, atomic writes, the clock, `Amount`, the byte formatter and the `FASTGATE_*` variable names.
 - `fastgate-diag`, because every queue failure is a `Diagnostic` with a queue code.
-- `fastgate-exec`, for the monotonic deadline, the systemd client, scope names and the capture grace.
+- `fastgate-exec`, for the monotonic deadline, the capture grace and the whole of process isolation: the lease slice and its evidence, cgroup membership and memory samples, a tree's members and the signals that reach them. Its `test-lease` feature opens the lease slice's test hooks to this crate's tests.
 - `fastgate-store`, for the home and its areas and for project IDs.
 - `serde` and `serde_json`, because tickets, leases, launch records, history files and the snapshot are JSON.
 - `tempfile`, for staged files and the tests' folders.
@@ -42,6 +42,6 @@ The `test-queue` feature keeps a test build's queue in the fixture runtime and t
 
 ## Tests
 
-Unit tests sit beside the code, such as `src/launch/tests/`, `src/store/memory/tests.rs` and `src/scope/ownership/tests.rs`. The integration tests in `tests/` run on Linux only, with real cgroups, process groups and launcher receipts: `bounds.rs`, `budget.rs`, `liveness.rs`, and `processes/`, where the test binary starts itself again as several worktrees' runs.
+Unit tests sit beside the code, such as `src/launch/tests/`, `src/store/memory/tests.rs` and `src/scope/tests.rs`, which checks how launch records and orphan recovery read a lease slice that systemd replaced or restarted. The integration tests in `tests/` run on Linux only, with real cgroups, process groups and launcher receipts: `bounds.rs`, `budget.rs`, `liveness.rs`, and `processes/`, where the test binary starts itself again as several worktrees' runs.
 
 Run them with `./ctl test fastgate`, or from `apps/fastgate` with `../../scripts/common/memory-scope.sh -- cargo test -p fastgate-queue`.

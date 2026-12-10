@@ -3,6 +3,7 @@
 pub mod affinity;
 pub mod capabilities;
 pub mod isolation;
+pub mod link;
 pub mod process;
 #[cfg_attr(not(target_os = "linux"), path = "scratch_portable.rs")]
 pub mod scratch;

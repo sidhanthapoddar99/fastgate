@@ -55,7 +55,9 @@ use std::time::{Duration, Instant};
 pub const FALLBACK_WARNING: &str = "process-group containment is in use without systemd. A detached process can outlive a killed launcher";
 
 /// The CPU class a run's slice is weighted for.
-fn cpu_class(class: fastgate_schedule::model::Class) -> fastgate_exec::isolation::types::CpuClass {
+pub(crate) fn cpu_class(
+    class: fastgate_schedule::model::Class,
+) -> fastgate_exec::isolation::types::CpuClass {
     use fastgate_exec::isolation::types::CpuClass;
     match class {
         fastgate_schedule::model::Class::Edit => CpuClass::Edit,

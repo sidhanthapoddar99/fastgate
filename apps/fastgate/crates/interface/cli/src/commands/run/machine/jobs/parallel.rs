@@ -3,8 +3,8 @@
 mod report;
 
 use super::{
-    Channel, Command, Driver, Failed, Failure, File, ObservedExit, Recipe, Stdio, TargetJob,
-    WorkPhase, WorkerPlan, capture_fault, code, fault, output_fault, reports,
+    Channel, Command, Driver, Failed, Failure, ObservedExit, Recipe, Stdio, TargetJob, WorkPhase,
+    WorkerPlan, capture_fault, code, fault, output_fault, reports,
 };
 use crate::frame::LogDirectory;
 use fastgate_base::RunId;
@@ -247,15 +247,11 @@ impl Driver<'_, '_> {
         send: &mpsc::Sender<WorkerEvent>,
         abort: &AtomicBool,
     ) -> Result<Settled, Failure> {
-        let report =
-            rustix::fs::memfd_create(c"fastgate-job-report", rustix::fs::MemfdFlags::CLOEXEC)
-                .map(File::from)
-                .map_err(output_fault)?;
-        Recipe::new(self.work.loaded, self.limits, &self.work.picked.rust_scopes)
+        let report = Recipe::new(self.work.loaded, self.limits, &self.work.picked.rust_scopes)
             .bind(job)
+            .and_then(|recipe| recipe.report(c"fastgate-job-report"))
             .map_err(output_fault)?
-            .prepare_report(&report)
-            .map_err(output_fault)?;
+            .into_file();
         let publish = |seen| {
             if let Some(live) = self.ctx.live {
                 live.observe(Some(job.run.as_str()), seen);
@@ -274,6 +270,7 @@ impl Driver<'_, '_> {
             }
         };
         let mut channel = Channel::local(
+            fastgate_exec::link::Link::host(),
             job.run.as_str(),
             vec![job.target.clone()],
             job.part.clone(),
@@ -316,7 +313,7 @@ impl Driver<'_, '_> {
             if let Some(pid) = pid {
                 verified_exec = true;
                 if birth.is_none() {
-                    birth = fastgate_queue::machine::procs::start_of(pid);
+                    birth = fastgate_exec::link::birth_of(pid);
                 }
                 if let Some(tick) = birth {
                     channel.read(pid, tick);

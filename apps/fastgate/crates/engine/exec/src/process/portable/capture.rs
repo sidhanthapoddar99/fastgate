@@ -65,10 +65,10 @@ impl Session {
     }
 
     pub fn under(
-        slice: Option<&Path>,
+        parent: Option<&crate::isolation::Unit>,
         register: impl FnOnce(&Path) -> Result<(), String>,
     ) -> Result<Self, Failed> {
-        if slice.is_some() {
+        if parent.is_some() {
             return Err(Failed::Start("cgroup placement requires Linux".into()));
         }
         Self::in_lease_tree(register)

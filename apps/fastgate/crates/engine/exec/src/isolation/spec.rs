@@ -55,4 +55,10 @@ impl UnitSpec {
             deadline,
         }
     }
+
+    /// The same unit with swap left as the unit around it has it, for a run whose guard is off.
+    pub fn swap_inherited(mut self) -> Self {
+        self.swap_off = false;
+        self
+    }
 }

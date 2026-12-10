@@ -116,9 +116,10 @@ fn the_case_supervisors_off_linux_declare_what_they_hold() {
     assert_eq!(
         macos.memory_cap,
         Probed::Known(Enforcement::Policed {
-            every: Duration::from_millis(25)
+            every: Duration::from_millis(100)
         })
     );
+    assert_eq!(macos.peak, (Measure::LowerBound, PeakKind::Resident));
     assert_eq!(
         (macos.kill, macos.retirement, macos.escape),
         (Reach::Tracked, Proof::Observed, Escape::SetsidPossible)
@@ -253,6 +254,23 @@ fn plan_grades_each_limit_and_drops_what_the_guard_turned_off() {
 
 const GIB: u64 = 1 << 30;
 
+/// A unit's evidence: the Windows job's facts with `peak`, or the macOS supervisor's with
+/// `polite_stop` set, as each unit reads them.
+fn seen(peak: PeakKind, polite_stop: bool) -> Evidence {
+    let (escape, retirement) = match peak {
+        PeakKind::Resident | PeakKind::Footprint => (Escape::SetsidPossible, Proof::Observed),
+        PeakKind::ChargedPages | PeakKind::Commit => (Escape::BrokerOnly, Proof::Kernel),
+    };
+    Evidence {
+        peak,
+        polite_stop,
+        escape,
+        retirement,
+        cap: CapEvent::None,
+        escaped: 0,
+    }
+}
+
 fn applied(memory: Limit<u64>, swap: Limit<()>, cpu: Limit<u16>) -> Applied {
     Applied {
         memory,
@@ -275,20 +293,22 @@ fn describe_says_nothing_for_systemd_with_every_limit_applied() {
             every: POLL,
         },
     };
-    assert_eq!(describe(&systemd(), &all), None);
+    assert_eq!(
+        describe(&all, Some(&seen(PeakKind::ChargedPages, true))),
+        None
+    );
+    assert_eq!(describe(&all, None), None);
     let none = applied(Limit::NotAsked, Limit::NotAsked, Limit::NotAsked);
-    assert_eq!(describe(&group(), &none), None);
+    assert_eq!(
+        describe(&none, Some(&seen(PeakKind::ChargedPages, true))),
+        None
+    );
 }
 
 #[test]
 fn describe_names_each_degraded_limit_in_words() {
     let lacks = || NotApplied::HostLacks;
-    let job = Declared {
-        peak: (Measure::Exact, PeakKind::Commit),
-        ..Declared::windows_supervisor()
-    };
     let windows = describe(
-        &job,
         &applied(
             Limit::Kernel(4 * GIB),
             Limit::NotApplied {
@@ -297,6 +317,7 @@ fn describe_names_each_degraded_limit_in_words() {
             },
             Limit::Kernel(5),
         ),
+        Some(&seen(PeakKind::Commit, false)),
     )
     .expect("swap is not controlled");
     assert_eq!(
@@ -309,13 +330,8 @@ fn describe_names_each_degraded_limit_in_words() {
             r#"{"memory":"kernel","memory_kind":"commit","swap_off":"absent","cpu_weight":"kernel","polite_stop":"absent","escape":"broker-only"}"#
         )
     );
-    let darwin = Declared {
-        polite_stop: true,
-        ..Declared::macos_supervisor()
-    };
     let every = Duration::from_millis(100);
     let macos = describe(
-        &darwin,
         &applied(
             Limit::Policed {
                 value: 4 * GIB,
@@ -330,6 +346,7 @@ fn describe_names_each_degraded_limit_in_words() {
                 why: lacks(),
             },
         ),
+        Some(&seen(PeakKind::Resident, true)),
     )
     .expect("memory is policed");
     assert_eq!(
@@ -339,7 +356,7 @@ fn describe_names_each_degraded_limit_in_words() {
     assert_eq!(
         serde_json::to_string(&macos).ok().as_deref(),
         Some(
-            r#"{"memory":"policed","every_ms":100,"budget_bytes":4294967296,"swap_off":"absent","cpu_weight":"absent","escape":"setsid-possible","retirement":"observed"}"#
+            r#"{"memory":"policed","every_ms":100,"budget_bytes":4294967296,"swap_off":"absent","cpu_weight":"absent","escape":"setsid-possible","escaped":0,"retirement":"observed"}"#
         )
     );
 }
@@ -361,10 +378,55 @@ fn describe_reports_a_refusal_and_a_missing_memory_high_line() {
         },
         write_cap: Limit::NotAsked,
     };
-    let described = describe(&Declared::windows_supervisor(), &refused).expect("degraded");
+    let described = describe(&refused, Some(&seen(PeakKind::Commit, false))).expect("degraded");
     assert_eq!(described.cpu_weight, "refused");
     assert_eq!(
         described.line,
         "limits: memory capped by the kernel at 1.0 GiB of commit; the gate's memory high line is not available here; only the cap applies; CPU weight refused by the OS: error 50; stopped by kill only"
     );
+}
+
+#[test]
+fn describe_reads_no_host_declaration_and_says_only_what_the_unit_showed() {
+    let capped = applied(
+        Limit::Kernel(GIB),
+        Limit::NotApplied {
+            asked: (),
+            why: NotApplied::HostLacks,
+        },
+        Limit::Kernel(5),
+    );
+    let unread = describe(&capped, None).expect("swap is not controlled");
+    assert_eq!(
+        unread.line,
+        "limits: memory capped by the kernel at 1.0 GiB; swap not controlled; CPU weight applied"
+    );
+    assert_eq!(
+        serde_json::to_string(&unread).ok().as_deref(),
+        Some(r#"{"memory":"kernel","swap_off":"absent","cpu_weight":"kernel"}"#)
+    );
+}
+
+#[test]
+fn a_required_guard_inside_a_lease_needs_the_leases_own_memory_cap() {
+    let absent = Declared::lease(Kind::Group, Probed::Known(Enforcement::Absent));
+    assert_eq!(
+        plan(&absent, &Asked::memory(), Guard::Required),
+        Err(Refusal::MemoryGuard)
+    );
+    assert!(plan(&absent, &Asked::memory(), Guard::Off).is_ok());
+    let unread = Declared::lease(Kind::Job, Probed::Unread("no job".into()));
+    assert_eq!(
+        plan(&unread, &Asked::memory(), Guard::Required),
+        Err(Refusal::MemoryGuard)
+    );
+    for held in [
+        Enforcement::Kernel,
+        Enforcement::Policed {
+            every: MACOS_SAMPLE_EVERY,
+        },
+    ] {
+        let lease = Declared::lease(Kind::Systemd, Probed::Known(held));
+        assert!(plan(&lease, &Asked::memory(), Guard::Required).is_ok());
+    }
 }

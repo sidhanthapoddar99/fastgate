@@ -39,14 +39,14 @@ pub(crate) fn worker_args(plan: &WorkerPlan) -> std::io::Result<Vec<OsString>> {
 
 pub(crate) fn worker_args_with(
     plan: &WorkerPlan,
-    live: Option<&events::worker::Address>,
+    live: Option<&fastgate_exec::link::events::Endpoint>,
 ) -> std::io::Result<Vec<OsString>> {
     worker_args_for(plan, live, crate::commands::gate::replay_args())
 }
 
 pub(crate) fn worker_args_for(
     plan: &WorkerPlan,
-    live: Option<&events::worker::Address>,
+    live: Option<&fastgate_exec::link::events::Endpoint>,
     args: impl IntoIterator<Item = OsString>,
 ) -> std::io::Result<Vec<OsString>> {
     let exe = std::env::current_exe()?;
@@ -120,7 +120,7 @@ pub(crate) fn main() -> std::process::ExitCode {
     std::process::ExitCode::from(exit)
 }
 
-fn worker_channel(args: &mut Vec<OsString>) -> Option<events::worker::Address> {
+fn worker_channel(args: &mut Vec<OsString>) -> Option<fastgate_exec::link::events::Endpoint> {
     if args.get(1)? != "__live" {
         return None;
     }
@@ -144,7 +144,7 @@ fn wants_json(args: &[OsString]) -> bool {
 fn invoke(
     args: &[OsString],
     run_worker: Option<WorkerPlan>,
-    address: Option<&events::worker::Address>,
+    address: Option<&fastgate_exec::link::events::Endpoint>,
     stream: &OnceCell<Foreground>,
 ) -> Printed {
     let root = tree::tree();
@@ -238,7 +238,7 @@ fn dispatch(
     m: &ArgMatches,
     json: bool,
     run_worker: Option<WorkerPlan>,
-    address: Option<&events::worker::Address>,
+    address: Option<&fastgate_exec::link::events::Endpoint>,
     stream: &OnceCell<Foreground>,
 ) -> Printed {
     let Some((name, sub)) = m.subcommand() else {

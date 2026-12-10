@@ -4,9 +4,10 @@
 use super::open::read_small;
 use super::{LaunchRecord, Presence, Stage, Store};
 use crate::launch::Watch;
-use crate::machine::{group, procs};
+use crate::machine::{procs, witness};
 use fastgate_base::RunId;
 use fastgate_diag::{Diagnostic, Result, codes::queue as code};
+use fastgate_exec::isolation::group::members as group;
 use fastgate_schedule::model::{Lease, Registration};
 use rustix::process::Signal;
 use serde::{Deserialize, Serialize};
@@ -270,7 +271,7 @@ impl Store {
             .as_deref()
             .ok_or("the launch has no acknowledgement")?;
         let child = crate::launch::acknowledged_process(self, victim, ack)?;
-        let mut known = group::anchors(&self.dir("launch").join(ack))?;
+        let mut known = witness::anchors(&self.dir("launch").join(ack))?;
         known.extend(child);
         Ok(known)
     }

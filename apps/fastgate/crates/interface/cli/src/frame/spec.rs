@@ -150,7 +150,7 @@ pub(crate) struct Ctx<'a> {
     #[cfg(target_os = "linux")]
     pub(crate) insight_receipts:
         Option<&'a std::sync::Mutex<Vec<fastgate_analytics::insights::MemorySample>>>,
-    pub(crate) event_address: Option<&'a super::events::worker::Address>,
+    pub(crate) event_address: Option<&'a fastgate_exec::link::events::Endpoint>,
     /// `--json` was given: the frame prints one JSON document.
     pub json: bool,
     /// This invocation is the worker of an outer run; it must already be inside a lease.

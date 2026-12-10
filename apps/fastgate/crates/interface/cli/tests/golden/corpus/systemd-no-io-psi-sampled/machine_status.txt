@@ -36,11 +36,11 @@ exit: Some(0)
       "every_ms": 1000,
       "containment": "systemd",
       "budget": {
-        "threads": <live>,
-        "memory": <live>,
-        "reserve_threads": <live>,
-        "reserve_memory": <live>,
-        "floor": <live>
+        "threads": 12,
+        "memory": 128849018880,
+        "reserve_threads": 4,
+        "reserve_memory": 8589934592,
+        "floor": 1610612736
       },
       "running": [],
       "waiting": [],
@@ -199,7 +199,7 @@ exit: Some(0)
         },
         {
           "key": "defaults.budget",
-          "value": "<dur>",
+          "value": "30s",
           "source": "built-in default",
           "overrides": 0
         },

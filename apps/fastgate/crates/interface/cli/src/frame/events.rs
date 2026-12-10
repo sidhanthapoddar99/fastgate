@@ -13,11 +13,6 @@ pub(crate) mod seen;
 mod wire;
 #[cfg(target_os = "linux")]
 pub(crate) mod worker;
-#[cfg(not(target_os = "linux"))]
-pub(crate) mod worker {
-    #[derive(Clone, Debug, serde::Deserialize, serde::Serialize)]
-    pub(crate) struct Address;
-}
 pub(super) use foreground::Foreground;
 pub(crate) use log::{Place as LogPlace, report_text};
 pub(crate) use observe::Plan;

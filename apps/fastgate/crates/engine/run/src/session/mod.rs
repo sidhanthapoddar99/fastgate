@@ -386,21 +386,22 @@ fn no_queue(share: &dyn Share) -> Option<Diagnostic> {
     })
 }
 
-/// The run's slice with swap off, or with the guard off none, after making fastgate the reaper of
-/// its children's trees. Either way the run's processes are recorded for a signal to stop.
+/// The run's slice with swap off, or with the guard off this process's own group, after making
+/// fastgate the reaper of its children's trees. Either way the run's processes are recorded for a signal to stop.
 #[cfg(target_os = "linux")]
 fn guarded(
     req: &Request<'_>,
     share: &dyn Share,
     diagnostics: &mut Vec<Diagnostic>,
 ) -> fastgate_diag::Result<Option<RunUnit>> {
-    use fastgate_exec::isolation::{Backend, Claim, spec::UnitSpec, systemd};
+    use fastgate_exec::isolation::{Backend, Claim, group, spec::UnitSpec, systemd};
     match req.guard {
         Guard::Required => {
             let deadline = client::deadline_after(start_budget(req.config, req.targets))
                 .map_err(|e| guard::unavailable(&e.to_string()))?;
             let record = |claim: &Claim<'_>| match claim {
                 Claim::Slice(claim) => req.scratch.record_slice(claim).map_err(|d| d.cause),
+                Claim::Handle(_) => Err("a guarded run records only its slice's claim".into()),
             };
             Backend::Systemd(systemd::Driver)
                 .create(share.unit(), &UnitSpec::run(req.run_id, deadline), &record)
@@ -414,9 +415,13 @@ fn guarded(
         }
         Guard::Off => {
             let verified = guard::verify_no_swap()?;
-            owned::own(None);
+            // A group is made at once, so its deadline is now.
+            let spec = UnitSpec::run(req.run_id, std::time::Instant::now()).swap_inherited();
+            let unit = Backend::Group(group::Driver)
+                .create(None, &spec, &|_| Ok(()))
+                .map_err(|fault| guard::unavailable(fault.why()))?;
             diagnostics.push(guard::off_warning(&verified));
-            Ok(None)
+            Ok(Some(unit))
         }
     }
 }
@@ -456,10 +461,27 @@ fn guarded(
     share: &dyn Share,
     diagnostics: &mut Vec<Diagnostic>,
 ) -> fastgate_diag::Result<Option<RunUnit>> {
+    use fastgate_exec::capabilities::{Asked, Declared, Enforcement, Probed, Refusal, plan};
+    let host = fastgate_exec::isolation::host::declared(true);
+    // Only a verified queue allocation holds the run's memory here.
+    let held = match share.work_check() {
+        Some(_) => host.memory_cap,
+        None => Probed::Known(Enforcement::Absent),
+    };
+    match plan(
+        &Declared::lease(host.backend, held),
+        &Asked::memory(),
+        req.guard,
+    ) {
+        Err(Refusal::MemoryGuard) => {
+            return Err(guard::unavailable(
+                "a verified portable queue allocation is required",
+            ));
+        }
+        Err(other) => return Err(guard::unavailable(&other.to_string())),
+        Ok(_) => {}
+    }
     match req.guard {
-        Guard::Required if share.work_check().is_none() => Err(guard::unavailable(
-            "a verified portable queue allocation is required",
-        )),
         Guard::Off => {
             diagnostics.push(Diagnostic::warning(
                 &code::NO_GUARD,

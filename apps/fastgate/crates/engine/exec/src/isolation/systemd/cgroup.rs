@@ -6,14 +6,41 @@ use rustix::fd::OwnedFd;
 use rustix::fs::{Mode, OFlags, fstat, openat};
 use rustix::io::Errno;
 use std::io::{self, Read};
+use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 pub mod manager;
 pub mod transient;
 pub mod unlink;
+pub mod usage;
 
 /// The root of the cgroup v2 tree.
 pub const ROOT: &str = "/sys/fs/cgroup";
+
+/// The folder of a cgroup path such as `/user.slice/x.scope`.
+pub fn dir(rel: &str) -> PathBuf {
+    Path::new(ROOT).join(rel.trim_start_matches('/'))
+}
+
+/// The cgroup folder this process runs in.
+pub fn own() -> Result<PathBuf, String> {
+    of_file(Path::new("/proc/self/cgroup"))
+}
+
+/// The cgroup folder process `pid` runs in.
+pub fn of_process(pid: u32) -> Result<PathBuf, String> {
+    of_file(&PathBuf::from(format!("/proc/{pid}/cgroup")))
+}
+
+/// The cgroup v2 folder a `/proc/<pid>/cgroup` file names, or why it could not be read.
+fn of_file(file: &Path) -> Result<PathBuf, String> {
+    let unreadable =
+        |why: &dyn std::fmt::Display| format!("{} could not be read: {why}", file.display());
+    let text = fastgate_base::bounded_io::text(file).map_err(|e| unreadable(&e))?;
+    let rel = fastgate_base::kernel_files::cgroup_path(&text)
+        .ok_or_else(|| unreadable(&"no cgroup v2 line"))?;
+    Ok(dir(rel))
+}
 
 static IO: fastgate_base::io_pool::IoPool = fastgate_base::io_pool::IoPool::new("fastgate-cgroup");
 
@@ -73,6 +100,13 @@ pub fn retirement_file(
             .read_to_string(&mut text)?;
         Ok(text)
     })
+}
+
+/// As [`retirement_file`], inside the cutoff of the bounded read the caller already runs in.
+pub fn retirement_file_now(group: &OwnedFd, name: &str) -> io::Result<Option<String>> {
+    let cutoff = fastgate_base::bounded_io::call_cutoff()
+        .ok_or_else(fastgate_base::bounded_io::read_timeout)?;
+    retirement_file(group, name, cutoff)
 }
 
 pub(crate) fn retirement_read<T>(

@@ -113,6 +113,15 @@ impl Lease {
         self.record.ticket.explicit_share()
     }
 
+    /// The limits the lease's own slice at `root` holds, read back against what the lease asked.
+    pub fn slice_applied(&self, root: &std::path::Path) -> fastgate_exec::capabilities::Applied {
+        fastgate_exec::isolation::systemd::lease::applied(
+            root,
+            self.memory(),
+            crate::scope::weight(crate::launch::cpu_class(self.record.ticket.who.class)),
+        )
+    }
+
     /// The slice of the verified enclosing registration, when it has one.
     pub fn enclosing_slice(&self) -> fastgate_diag::Result<Option<std::path::PathBuf>> {
         if !self.is_inherited() {
@@ -299,9 +308,10 @@ pub(crate) fn inherited(queue: &crate::Queue) -> fastgate_diag::Result<Option<Le
         Some(dir) => crate::machine::cgroup::own()?.starts_with(dir),
         None => false,
     };
-    let in_group = crate::machine::group::within(&launch).map_err(|why| {
-        fastgate_diag::Diagnostic::error(&fastgate_diag::codes::queue::UNREADABLE_ENTRY, why)
-    })?;
+    let in_group =
+        fastgate_exec::isolation::group::members::within(launch.group).map_err(|why| {
+            fastgate_diag::Diagnostic::error(&fastgate_diag::codes::queue::UNREADABLE_ENTRY, why)
+        })?;
     if !in_slice && !in_group {
         let pgid = rustix::process::getpgrp().as_raw_nonzero().get() as u32;
         if launch.group.is_some_and(|(group, _)| group == pgid) {

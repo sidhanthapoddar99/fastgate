@@ -23,6 +23,9 @@ pub(crate) fn product_version() -> String {
 }
 
 pub(crate) const LIGHT_JOBS: (&str, &str) = ("FG_TEST_COLD_MEMORY_MIB", "512");
+/// Takes the portable worker link: the report in a temporary file and each worker's events in an
+/// append-only file, as on every platform but Linux.
+pub(crate) const PORTABLE_LINK: (&str, &str) = ("FG_TEST_LINK", "portable");
 pub(crate) const NATIVE_MEMORY: &str = "FG_TEST_NATIVE_MEMORY_MIB";
 pub(crate) const ADMISSION_TIMEOUT: &str = "FG_TEST_ADMISSION_TIMEOUT_MS";
 

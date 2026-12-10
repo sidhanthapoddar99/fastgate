@@ -318,7 +318,8 @@ fn group_uncertainty(
     store: &crate::Store,
     ticket: &fastgate_schedule::model::Ticket,
 ) -> Result<Option<String>, String> {
-    use crate::machine::group;
+    use crate::machine::witness;
+    use fastgate_exec::isolation::group::members as group;
     let Some(record) = store.launch_record(&ticket.run).map_err(|d| d.cause)? else {
         return Ok(None);
     };
@@ -330,7 +331,7 @@ fn group_uncertainty(
     }
     if let Some(name) = record.ack {
         let command = crate::launch::acknowledged_process(store, &ticket.registration(), &name)?;
-        let members = group::anchors(&store.dir("launch").join(&name))?;
+        let members = witness::anchors(&store.dir("launch").join(&name))?;
         for anchor in command.into_iter().chain(members) {
             if group::anchor_alive(leader, anchor)? {
                 return Ok(None);

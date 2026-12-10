@@ -1,5 +1,6 @@
 use super::start::start_with;
 use super::*;
+use crate::isolation::poll::wait;
 use crate::isolation::systemd::client::Capture;
 use std::io;
 use std::process::{Command, Stdio};

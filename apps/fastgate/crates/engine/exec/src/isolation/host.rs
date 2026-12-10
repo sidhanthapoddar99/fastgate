@@ -42,17 +42,20 @@ pub fn declared(_scopes: bool) -> Declared {
 /// that keeps no pressure, which the load average and memory then stand for, and an error when
 /// the file is there but cannot be read. `seen` remembers that the file was once there, so a
 /// file that later goes missing is an error.
-#[allow(clippy::result_unit_err)]
-pub fn pressure(resource: &str, line: &str, seen: &mut bool) -> Result<Option<f64>, ()> {
+pub fn pressure(resource: &str, line: &str, seen: &mut bool) -> Result<Option<f64>, Unreadable> {
     match std::fs::read_to_string(format!("/proc/pressure/{resource}")) {
         Ok(text) => {
             *seen = true;
-            avg10(&text, line).map(Some).ok_or(())
+            avg10(&text, line).map(Some).ok_or(Unreadable)
         }
         Err(e) if e.kind() == std::io::ErrorKind::NotFound && !*seen => Ok(None),
-        Err(_) => Err(()),
+        Err(_) => Err(Unreadable),
     }
 }
+
+/// A pressure file that is there, or once was, but could not be read or parsed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Unreadable;
 
 /// The `avg10` field of the pressure line that starts with `line`, when it is a percentage.
 pub fn avg10(text: &str, line: &str) -> Option<f64> {

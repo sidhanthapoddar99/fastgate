@@ -24,7 +24,7 @@ pub fn same_process(pid: u32, start: u64) -> bool {
 }
 
 pub(crate) fn running(pid: u32, start: u64) -> Result<bool, String> {
-    super::group::leader_running(pid, start)
+    fastgate_exec::isolation::group::members::leader_running(pid, start)
 }
 
 /// Whether the process group a run's launcher led, `pid` started at `start`, still has a process.
@@ -34,24 +34,19 @@ pub(crate) fn running(pid: u32, start: u64) -> Result<bool, String> {
 /// when the group was recorded, so the group's being there is all that can be told.
 pub fn group_presence(pid: u32, start: u64) -> crate::store::Presence {
     use crate::store::Presence;
-    let Some(p) = rustix::process::Pid::from_raw(pid as i32) else {
-        return Presence::Unknown(format!("{pid} is no process ID"));
-    };
-    match rustix::process::test_kill_process_group(p) {
-        Err(rustix::io::Errno::SRCH) => Presence::Absent,
-        Err(e) => Presence::Unknown(format!("process group {pid} cannot be probed: {e}")),
-        Ok(()) => match super::group::leader_reused(pid, start) {
-            Ok(true) => Presence::Absent,
-            Ok(false) => Presence::Present,
-            Err(why) => Presence::Unknown(why),
-        },
+    use fastgate_exec::isolation::handle::Presence as Unit;
+    match fastgate_exec::isolation::group::members::presence(pid, start) {
+        Unit::Present => Presence::Present,
+        Unit::Retiring => Presence::Retiring,
+        Unit::Absent => Presence::Absent,
+        Unit::Unknown(why) => Presence::Unknown(why),
     }
 }
 
 /// Check a process group for live members. Callers must hold the group's identity across the
 /// check. An unreaped group leader keeps its ID reserved even after it exits.
 pub fn group_has_live_members(group: u32) -> Result<bool, String> {
-    super::group::has_live_members(group)
+    fastgate_exec::isolation::group::members::has_live_members(group)
 }
 
 /// A pidfd for process `pid`, which names that process and no other for as long as it is open.
@@ -84,7 +79,7 @@ pub(crate) fn signal_identity(
         Err(rustix::io::Errno::SRCH) => return Ok(false),
         Err(e) => return Err(format!("process {pid} cannot be pinned: {e}")),
     };
-    if !super::group::leader_running(pid, start)? || start == 0 {
+    if !fastgate_exec::isolation::group::members::leader_running(pid, start)? || start == 0 {
         return Ok(false);
     }
     match rustix::process::pidfd_send_signal(&pinned, sig) {

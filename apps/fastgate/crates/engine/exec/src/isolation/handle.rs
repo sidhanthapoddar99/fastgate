@@ -12,6 +12,28 @@ pub enum Handle {
     Slice { unit: String, dir: PathBuf },
     /// A process group, named by its leader.
     Group { leader: Identity },
+    /// A fake backend's unit, named by its number.
+    #[cfg(all(target_os = "linux", any(test, feature = "test-isolation")))]
+    Fake { id: u64 },
+}
+
+/// What a process that has only a unit's name can tell about whether the unit still holds work.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Presence {
+    Present,
+    /// Its processes are being ended, or it may still be made; its room stays charged.
+    Retiring,
+    Absent,
+    /// It could not be told, and why; its room stays charged.
+    Unknown(String),
+}
+
+/// Whether a process belongs to a unit, by its name.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Membership {
+    Member,
+    NotMember,
+    Unknown(String),
 }
 
 /// Whether a unit holds a process.

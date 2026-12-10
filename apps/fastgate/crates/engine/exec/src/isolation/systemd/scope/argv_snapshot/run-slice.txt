@@ -1,0 +1,20 @@
+== run slice start
+program busctl
+| --user
+| --timeout=<remaining>
+| call
+| org.freedesktop.systemd1
+| /org/freedesktop/systemd1
+| org.freedesktop.systemd1.Manager
+| StartTransientUnit
+| ssa(sv)a(sa(sv))
+| app-qfixture-rnr27raun0c1.slice
+| fail
+| 2
+| Description
+| s
+| fast-gate runner <nonce> 20261210-0000-fixture
+| MemorySwapMax
+| t
+| 0
+| 0

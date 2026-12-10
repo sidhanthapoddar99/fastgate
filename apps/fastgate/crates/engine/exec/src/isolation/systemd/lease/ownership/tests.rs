@@ -1,0 +1,199 @@
+use super::super::testing::{bind_live, fixture_command, start_payload};
+use super::*;
+
+#[test]
+fn a_claim_reads_back_as_written_and_the_old_claimed_kind_is_refused() {
+    let old = serde_json::json!({"kind": "claimed", "claim": description("old")});
+    assert!(serde_json::from_value::<SliceOwnership>(old).is_err());
+    let claim = SliceOwnership::claim("new");
+    assert_eq!(
+        serde_json::from_value::<SliceOwnership>(serde_json::to_value(&claim).expect("write"))
+            .expect("current claim"),
+        claim
+    );
+}
+
+#[test]
+fn an_absent_unit_cannot_settle_an_unproved_submission() {
+    let id = fastgate_base::RunId::new("unproved-create").expect("run ID");
+    let slice = Slice::for_run(&id);
+    let error = slice
+        .stop_from(
+            &SliceOwnership::submitting("lost-reply"),
+            "LoadState=not-found\nJob=\n",
+            client::deadline(),
+            true,
+            |_, _, _, _| panic!("no verified invocation to signal"),
+        )
+        .expect_err("the absent unit does not prove the create never took effect");
+    assert_eq!(error.stage, RetirementStage::Submission);
+}
+
+#[test]
+fn stale_slice_metadata_does_not_keep_an_unlinked_owned_cgroup() {
+    let root = tempfile::tempdir().expect("fixture");
+    let mut slice = Slice::for_run(&fastgate_base::RunId::new("stale-slice").expect("run ID"));
+    slice.dir = root.path().join("owned.slice");
+    std::fs::create_dir(&slice.dir).expect("owned cgroup");
+    let stat = rustix::fs::stat(&slice.dir).expect("cgroup identity");
+    let invocation = "0123456789abcdef0123456789abcdef";
+    let owner = SliceOwnership::Owned {
+        device: stat.st_dev,
+        inode: stat.st_ino,
+        invocation: invocation.to_owned(),
+    };
+    std::fs::remove_dir(&slice.dir).expect("retired cgroup");
+    let fields = format!(
+        "LoadState=loaded\nActiveState=inactive\nJob=\nInvocationID={invocation}\nControlGroupId={}\n",
+        stat.st_ino
+    );
+    let stop = |owner: &SliceOwnership, fields: &str| {
+        slice.stop_from(owner, fields, client::deadline(), true, |_, _, _, _| {
+            panic!("an unlinked cgroup needs no manager call")
+        })
+    };
+    assert!(stop(&SliceOwnership::submitting("lost-reply"), &fields).is_err());
+    assert!(stop(&owner, &fields.replace("Job=\n", "Job=17\n")).is_err());
+    assert_eq!(stop(&owner, &fields), Ok(()));
+}
+
+#[test]
+fn stale_slice_metadata_does_not_keep_a_confirmed_create_charged() {
+    let runtime = std::env::var_os("FG_TEST_RUNTIME").expect("fixture runtime");
+    std::fs::create_dir_all(&runtime).unwrap();
+    let root = tempfile::tempdir_in(runtime).expect("fixture");
+    let id = fastgate_base::RunId::new("stale-create").expect("run ID");
+    let mut slice = Slice::for_run(&id);
+    slice.dir = root.path().join("absent.slice");
+    let ack = "stale-create+1.ack";
+    let claim = description(ack);
+    let owner = SliceOwnership::Created {
+        claim: claim.clone(),
+    };
+    let fields = format!(
+        "LoadState=loaded\nActiveState=inactive\nJob=\nDescription={claim}\n\
+         ControlGroup=\nControlGroupId=317\nInvocationID=0123456789abcdef0123456789abcdef\n"
+    );
+    let stop = |owner: &SliceOwnership, fields: &str| {
+        slice.stop_from(owner, fields, client::deadline(), true, |_, _, _, _| {
+            panic!("no manager request is needed or authorized")
+        })
+    };
+    assert_eq!(stop(&owner, &fields), Ok(()));
+    assert!(stop(&SliceOwnership::submitting(ack), &fields).is_err());
+    assert!(stop(&owner, &fields.replace(&claim, "foreign claim")).is_err());
+    assert!(stop(&owner, &fields.replace("Job=\n", "Job=17\n")).is_err());
+    assert!(
+        stop(
+            &owner,
+            &fields.replace("ControlGroup=\n", "ControlGroup=/active\n")
+        )
+        .is_err()
+    );
+    std::fs::create_dir(&slice.dir).expect("the same cgroup name is visible");
+    assert!(stop(&owner, &fields).is_err());
+}
+
+#[test]
+fn first_bind_refuses_a_replacement_after_reading_manager_properties() {
+    if !super::super::available() {
+        return;
+    }
+    let slice = Slice::for_run(&fastgate_base::RunId::new("monitor-replaced").expect("run ID"));
+    let first = slice.create("first", 256 << 20, 100).expect("first unit");
+    let first_bound = bind_live(&slice, &first);
+    let _old = first_bound.pin(&slice.dir).expect("hold the first inode");
+    let stale = slice
+        .launcher_properties()
+        .expect("original manager fields");
+    let verified = slice.bind_launcher_from(&first, &stale);
+    let bad_pressure = slice.bind_launcher_from(
+        &first,
+        &stale.replace(
+            "ManagedOOMMemoryPressure=kill",
+            "ManagedOOMMemoryPressure=auto",
+        ),
+    );
+    slice
+        .stop_owned(&first_bound, false)
+        .expect("retire first unit");
+    let second = slice.create("second", 256 << 20, 100).expect("replacement");
+    let second_bound = bind_live(&slice, &second);
+    let result = slice.bind_launcher_from(&first, &stale);
+    slice
+        .stop_owned(&second_bound, false)
+        .expect("retire replacement");
+
+    assert_eq!(
+        verified.expect("verified ownership and pressure").0,
+        first_bound
+    );
+    assert!(matches!(
+        bad_pressure,
+        Err(why) if why.contains("did not apply ManagedOOMMemoryPressure=kill")
+    ));
+    assert!(matches!(result, Err(why) if why.contains("changed before pinning")));
+}
+
+#[test]
+fn a_replacement_after_the_stop_pin_keeps_its_payload() {
+    if !super::super::available() {
+        return;
+    }
+    let slice =
+        Slice::for_run(&fastgate_base::RunId::new("monitor-stop-replaced").expect("run ID"));
+    let old = slice
+        .create("before-stop", 256 << 20, 100)
+        .expect("first unit");
+    let old = bind_live(&slice, &old);
+    slice
+        .stop_with(&old, false, |pin, invocation, deadline, wait| {
+            // Simulate an independent stop and name reuse after production has pinned the old tree.
+            let (active, mut payload) = replace_for_stop_test(&slice);
+            let old_invocation_absent =
+                crate::isolation::systemd::scope::retire_invocation(invocation, deadline).is_err();
+            let retired = retire::pinned(pin, invocation, deadline, wait);
+            let alive = payload.try_wait().expect("payload status").is_none();
+            let stopped = slice.stop_owned(&active, false);
+            if stopped.is_err() {
+                let _ = payload.kill();
+            }
+            let _ = payload.wait();
+            assert!(
+                old_invocation_absent,
+                "the old invocation must not address the replacement"
+            );
+            assert!(alive, "the stale stop left the replacement running");
+            stopped.expect("the verified replacement can retire normally");
+            retired
+        })
+        .expect("the stale invocation's original cgroup retired");
+}
+
+fn replace_for_stop_test(slice: &Slice) -> (SliceOwnership, std::process::Child) {
+    fixture_command(slice, "stop");
+    let new = slice
+        .create("after-stop", 256 << 20, 100)
+        .expect("replacement");
+    (bind_live(slice, &new), start_payload(slice))
+}
+
+#[test]
+fn a_collision_leaves_the_preexisting_slice_policy_and_identity_intact() {
+    if !super::super::available() {
+        return;
+    }
+    let slice = Slice::for_run(&fastgate_base::RunId::new("monitor-collision").expect("run ID"));
+    let first = slice
+        .create("first-creation", 256 << 20, 100)
+        .expect("first unit");
+    let newer = slice.create("conflicting-creation", 64 << 20, 10);
+    let initial = bind_live(&slice, &first);
+    let after = slice.bind_ownership(&first);
+    let max = super::super::read_memory_limit(&slice.dir, "memory.max");
+    let stopped = slice.stop_owned(&first, false);
+    assert!(newer.is_err(), "duplicate creation succeeded");
+    assert_eq!(after.expect("original owner"), initial);
+    assert_eq!(max, Ok(256 << 20));
+    stopped.expect("the original unit can be stopped");
+}

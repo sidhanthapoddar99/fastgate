@@ -7,11 +7,21 @@ use std::path::Path;
 use std::time::Instant;
 
 #[cfg(target_os = "linux")]
-use super::spec::{Level, UnitSpec};
+mod create;
 #[cfg(target_os = "linux")]
-use super::systemd::scope::{RunSlice, Slice, SliceClaim, StartFailure};
+mod linux;
 #[cfg(target_os = "linux")]
-use crate::capabilities::Limit;
+mod retire;
+
+#[cfg(all(target_os = "linux", any(test, feature = "test-isolation")))]
+pub(super) use create::create_fake;
+#[cfg(target_os = "linux")]
+pub(super) use create::{create_group, create_slice, create_target};
+#[cfg(target_os = "linux")]
+pub(super) use linux::{membership, presence};
+
+#[cfg(target_os = "linux")]
+use super::systemd::scope::{RunSlice, Slice, SliceClaim};
 #[cfg(target_os = "linux")]
 use crate::process::owned;
 #[cfg(target_os = "linux")]
@@ -28,7 +38,11 @@ pub type HoldEvidence = fn(&Path, Option<Instant>) -> Result<UnitCheck, String>;
 /// What names a unit before anything can run in it, for the caller to record.
 #[cfg(target_os = "linux")]
 pub enum Claim<'a> {
+    /// A slice's ownership claim, recorded before the manager is asked for it and again once the
+    /// manager made it.
     Slice(&'a SliceClaim),
+    /// The name of a unit that is whole once it exists.
+    Handle(&'a Handle),
 }
 
 /// Why a unit could not be made, and whether something may be left of it.
@@ -79,22 +93,29 @@ enum Os {
         slice: Option<RunSlice>,
         evidence: Option<UnitCheck>,
     },
+    /// A target's slice inside a run's slice this process made, which stops it with the run's.
+    #[cfg(target_os = "linux")]
+    Target { slice: Slice },
     /// This process's own group, whose trees it reaps as their subreaper.
     #[cfg(target_os = "linux")]
     Group,
+    /// A fake backend's unit.
+    #[cfg(all(target_os = "linux", any(test, feature = "test-isolation")))]
+    Fake(super::fake::unit::FakeUnit),
 }
 
 impl Unit {
-    /// The slice this process runs inside, which its lease's launcher made and owns.
+    /// The slice this process runs inside, which its lease's launcher made and owns, with the
+    /// limits read back from the lease's slice.
     #[cfg(target_os = "linux")]
-    pub fn enclosing_slice(dir: PathBuf, hold: HoldEvidence) -> Self {
+    pub fn enclosing_slice(dir: PathBuf, applied: Applied, hold: HoldEvidence) -> Self {
         let unit = dir
             .file_name()
             .map(|name| name.to_string_lossy().into_owned())
             .unwrap_or_default();
         Self {
             handle: Handle::Slice { unit, dir },
-            applied: Applied::not_asked(),
+            applied,
             os: Os::Enclosing { hold },
         }
     }
@@ -103,8 +124,8 @@ impl Unit {
         &self.handle
     }
 
-    /// The limits read back from the unit after it was made. A unit this process did not make has
-    /// no limit of its own here; its owner read them.
+    /// The limits read back from the unit after it was made, or for a slice this process runs
+    /// inside, from the lease's slice that holds them.
     pub fn applied(&self) -> &Applied {
         &self.applied
     }
@@ -112,9 +133,11 @@ impl Unit {
     pub fn kind(&self) -> Kind {
         match self.os {
             #[cfg(target_os = "linux")]
-            Os::Enclosing { .. } | Os::Slice { .. } => Kind::Systemd,
+            Os::Enclosing { .. } | Os::Slice { .. } | Os::Target { .. } => Kind::Systemd,
             #[cfg(target_os = "linux")]
             Os::Group => Kind::Group,
+            #[cfg(all(target_os = "linux", any(test, feature = "test-isolation")))]
+            Os::Fake(ref fake) => fake.profile().kind(),
         }
     }
 
@@ -131,7 +154,7 @@ impl Unit {
     pub fn dir(&self) -> Option<&Path> {
         match &self.handle {
             Handle::Slice { dir, .. } => Some(dir),
-            Handle::Group { .. } => None,
+            _ => None,
         }
     }
 
@@ -140,8 +163,7 @@ impl Unit {
         match self.os {
             #[cfg(target_os = "linux")]
             Os::Enclosing { hold } => Some(hold),
-            #[cfg(target_os = "linux")]
-            Os::Slice { .. } | Os::Group => None,
+            _ => None,
         }
     }
 
@@ -161,12 +183,12 @@ impl Unit {
     fn run_slice(&self) -> Option<&RunSlice> {
         match &self.os {
             Os::Slice { slice, .. } => slice.as_ref(),
-            Os::Enclosing { .. } | Os::Group => None,
+            _ => None,
         }
     }
 
     /// Ends a unit this process made: reads its kill evidence, stops it and waits for it to retire.
-    /// A unit this process only runs inside is left to its owner.
+    /// A unit this process only runs inside, or one its parent ends, is left to its owner.
     pub fn close(self) -> Result<(), String> {
         #[cfg(target_os = "linux")]
         {
@@ -196,104 +218,6 @@ impl Drop for Unit {
             owned::release();
         }
     }
-}
-
-/// A run's own slice, nested in `parent` when given, with swap off read back. It is recorded for a
-/// signal to stop before the manager accepts it, and its kill evidence is held through `parent`
-/// before anything runs in it.
-#[cfg(target_os = "linux")]
-pub(super) fn create_slice(
-    parent: Option<&Unit>,
-    spec: &UnitSpec,
-    record: &dyn Fn(&Claim<'_>) -> Result<(), String>,
-) -> Result<Unit, CreateFault> {
-    refuse_beyond_run(spec, "a systemd run slice")?;
-    let deadline = spec.deadline;
-    let slice = owned::prepare_slice(|| {
-        RunSlice::start_until(
-            &spec.name.registration,
-            parent.and_then(Unit::dir),
-            deadline,
-            |claim| record(&Claim::Slice(claim)),
-        )
-        .map_err(|failure| match failure {
-            StartFailure::Unsubmitted(why) => CreateFault::Unsubmitted(why),
-            StartFailure::Retired(why) => CreateFault::Retired(why),
-            StartFailure::Uncertain(why) => {
-                owned::block_launches();
-                CreateFault::Uncertain(why)
-            }
-        })
-    })?;
-    let evidence = match parent.and_then(Unit::evidence) {
-        Some(hold) => match hold(&slice.dir, Some(deadline)) {
-            Ok(check) => Some(check),
-            Err(why) => {
-                let stopped = slice.stop_until(deadline).is_ok();
-                if stopped {
-                    owned::release();
-                }
-                return Err(CreateFault::Evidence { why, stopped });
-            }
-        },
-        None => None,
-    };
-    Ok(Unit {
-        handle: Handle::Slice {
-            unit: slice.name.clone(),
-            dir: slice.dir.clone(),
-        },
-        applied: Applied {
-            // The slice is confirmed only once its `memory.swap.max` reads 0.
-            swap_off: Limit::Kernel(()),
-            ..Applied::not_asked()
-        },
-        os: Os::Slice {
-            slice: Some(slice),
-            evidence,
-        },
-    })
-}
-
-/// This process's own group as a run's unit: it reaps the run's trees as their subreaper and holds
-/// no limit, so a spec that asks one is refused.
-#[cfg(target_os = "linux")]
-pub(super) fn create_group(parent: Option<&Unit>, spec: &UnitSpec) -> Result<Unit, CreateFault> {
-    refuse_beyond_run(spec, "a process group")?;
-    if spec.swap_off {
-        return Err(CreateFault::Unsubmitted(
-            "a process group cannot turn swap off".into(),
-        ));
-    }
-    if parent.is_some() {
-        return Err(CreateFault::Unsubmitted(
-            "a process group cannot be made inside another unit".into(),
-        ));
-    }
-    let leader = fastgate_base::process::Identity::this()
-        .map_err(|e| CreateFault::Unsubmitted(format!("this process could not be named: {e}")))?;
-    owned::own(None);
-    Ok(Unit {
-        handle: Handle::Group { leader },
-        applied: Applied::not_asked(),
-        os: Os::Group,
-    })
-}
-
-/// Refuses a spec beyond a run's own unit, which inherits every limit but swap from its parent.
-#[cfg(target_os = "linux")]
-fn refuse_beyond_run(spec: &UnitSpec, what: &str) -> Result<(), CreateFault> {
-    let beyond = spec.name.level != Level::Lease
-        || spec.memory.is_some()
-        || spec.memory_soft.is_some()
-        || spec.cpu.is_some()
-        || spec.io_accounting;
-    if beyond {
-        return Err(CreateFault::Unsubmitted(format!(
-            "{what} here takes only a run's own unit with every limit but swap inherited"
-        )));
-    }
-    Ok(())
 }
 
 #[cfg(all(test, target_os = "linux"))]

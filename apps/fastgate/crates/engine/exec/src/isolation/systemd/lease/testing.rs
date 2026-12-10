@@ -1,0 +1,146 @@
+//! Hooks for tests of the queue that drive a lease's slice: built only for tests, never shipped.
+
+use super::client;
+use super::{Slice, SliceOwnership};
+use crate::isolation::systemd::cgroup::manager::user_command;
+use crate::isolation::systemd::client::{Capture, run};
+use crate::isolation::systemd::scope::RetirementError;
+use rustix::fd::OwnedFd;
+use std::cell::RefCell;
+use std::path::{Path, PathBuf};
+use std::sync::mpsc::{self, Receiver, Sender};
+use std::time::{Duration, Instant};
+
+/// What a stalled pin reports when it blocks, and what lets it go on.
+type Stall = (Sender<()>, Receiver<()>);
+
+thread_local! {
+    static PIN: RefCell<Option<Stall>> = const { RefCell::new(None) };
+}
+
+pub(super) fn take_pin_stall() -> Option<Stall> {
+    PIN.take()
+}
+
+pub(super) fn stall_probe(stall: Option<Stall>) {
+    if let Some((entered, released)) = stall {
+        entered.send(()).expect("report a blocked probe");
+        let _ = released.recv_timeout(std::time::Duration::from_secs(3));
+    }
+}
+
+/// Runs `work` with the next cgroup pin on this thread blocked in the bounded reader, and checks
+/// that `work` reached it. Every reader shares one pool, so a caller stalls one worker at a time.
+pub fn with_stalled_pin<T>(work: impl FnOnce() -> T) -> T {
+    let (entered, seen) = mpsc::channel();
+    let (release, released) = mpsc::channel();
+    PIN.replace(Some((entered, released)));
+    let result = work();
+    assert!(
+        take_pin_stall().is_none(),
+        "the operation attempted a probe"
+    );
+    seen.try_recv().expect("the worker entered the probe");
+    release.send(()).expect("the worker is still blocked");
+    result
+}
+
+/// Whether the cgroup at `dir` holds a process, or `None` when its events cannot be read.
+pub fn populated(dir: &Path) -> Option<bool> {
+    std::fs::read_to_string(dir.join("cgroup.events"))
+        .ok()
+        .map(|text| text.lines().any(|line| line == "populated 1"))
+}
+
+/// The verified ownership of `created` once the manager has realized it.
+pub fn bind_live(slice: &Slice, created: &SliceOwnership) -> SliceOwnership {
+    let end = client::deadline();
+    loop {
+        if let Ok(bound) = slice.bind_ownership(created) {
+            return bound;
+        }
+        assert!(Instant::now() < end, "the unit did not become active");
+        std::thread::sleep(Duration::from_millis(25));
+    }
+}
+
+/// Runs `systemctl --user <action>` on the slice, as another tool would.
+pub fn fixture_command(slice: &Slice, action: &str) {
+    let (status, _) = run(
+        user_command("systemctl").args(["--user", action, "--", &slice.name]),
+        Capture::None,
+        Duration::from_secs(5),
+    )
+    .expect("stop fixture's first unit");
+    assert!(status.success());
+}
+
+/// A sleeping payload in the slice's scope, started once the scope holds it.
+pub fn start_payload(slice: &Slice) -> std::process::Child {
+    let payload = slice
+        .command(&["/bin/sleep".into(), "30".into()], None)
+        .spawn()
+        .expect("replacement payload");
+    let end = Instant::now() + Duration::from_secs(5);
+    let scope = slice.dir().join(&slice.scope);
+    while populated(&scope) != Some(true) {
+        assert!(Instant::now() < end, "replacement never started");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    payload
+}
+
+/// A process kept in a cgroup below the slice that systemd does not know about, so a restart of
+/// the slice keeps its inode.
+pub struct CgroupKeeper {
+    child: std::process::Child,
+    subtree: PathBuf,
+}
+
+impl CgroupKeeper {
+    pub fn new(dir: &Path) -> Self {
+        // A process outside systemd's unit membership makes trimming fail on restart.
+        let subtree = dir.join("keep-during-restart");
+        std::fs::create_dir(&subtree).expect("fixture subtree");
+        let child = std::process::Command::new("/bin/sleep")
+            .arg("30")
+            .spawn()
+            .expect("fixture keeper");
+        let keeper = Self { child, subtree };
+        std::fs::write(
+            keeper.subtree.join("cgroup.procs"),
+            keeper.child.id().to_string(),
+        )
+        .expect("hold the original cgroup busy");
+        keeper
+    }
+}
+
+impl Drop for CgroupKeeper {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+        let _ = std::fs::remove_dir(&self.subtree);
+    }
+}
+
+/// Stops the slice as [`Slice::stop_owned`] does, handing the pinned cgroup to `retire` in place
+/// of the real retirement, so a test can act between the pin and the stop.
+pub fn stop_with(
+    slice: &Slice,
+    owned: &SliceOwnership,
+    now: bool,
+    retire: impl FnOnce(OwnedFd, &str, Instant, bool) -> Result<(), RetirementError>,
+) -> Result<(), RetirementError> {
+    slice.stop_with(owned, now, retire)
+}
+
+/// The real retirement of a pinned cgroup, for a test's [`stop_with`] to call.
+pub fn retire_pinned(
+    group: OwnedFd,
+    invocation: &str,
+    deadline: Instant,
+    wait: bool,
+) -> Result<(), RetirementError> {
+    super::ownership::retire_pinned(group, invocation, deadline, wait)
+}

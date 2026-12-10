@@ -13,6 +13,14 @@ path = "tests/main.rs"
 
 [features]
 test-scratch = []
+# Test hooks of a lease's slice for the queue's own tests. Only test builds turn it on.
+test-lease = []
+# The fake isolation backend, which runs real processes under any platform's declared profile and
+# faults. Only test builds turn it on; a test checks that no shipped build does.
+test-isolation = []
+# `FG_TEST_LINK=portable` takes the portable worker link on Linux, so its code runs there too. Only
+# test builds turn it on; a test checks that no shipped build does.
+test-link = []
 
 [dependencies]
 fastgate-base.workspace = true

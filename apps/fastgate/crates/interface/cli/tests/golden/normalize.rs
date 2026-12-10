@@ -47,7 +47,8 @@ const LIVE_KEYS: &[&str] = &[
 ];
 
 /// Keys that describe the host itself: its size, load, pressure, disks and name. Only the
-/// machine-wide documents print them.
+/// machine-wide documents print them. The queue's `budget` object is left as printed, because
+/// the fixed fixture machine pins its threads, memory, reserve and floor.
 pub(super) const HOST_KEYS: &[&str] = &[
     "host",
     "threads",
@@ -90,10 +91,12 @@ fn text_masks() -> &'static [(Regex, &'static str)] {
             (r"\b1[0-9]{12}-[0-9]+\b", "<run>"),
             // Millisecond clocks on their own.
             (r"\b1[0-9]{12}\b", "<ms>"),
-            // Durations as the formatters print them, alone or in pairs such as `1m 5s`.
+            // Durations measured live, as the formatters print them, alone or in pairs such as
+            // `1m 5s`: a run's wall time and estimate, a wait, a command's time and a run's age.
+            // A duration the code sets, such as a grace, a timeout or a default, stays as printed.
             (
-                r"\b[0-9]+(\.[0-9]+)?(ms|µs|s|m|h)\b( [0-9]+(\.[0-9]+)?(ms|s))?",
-                "<dur>",
+                r"(· |about |waiting |waited |in |for |started )[0-9]+(\.[0-9]+)?(ms|µs|s|m|h)\b( [0-9]+(\.[0-9]+)?(ms|s)\b)?",
+                "$1<dur>",
             ),
             // The gate's run and lease IDs: a hex clock, a hex process ID and a sequence.
             (r"\b[0-9a-f]{11}-[0-9a-f]{4,8}-[0-9]+\b", "<gate-run>"),
@@ -180,15 +183,33 @@ impl Masks {
         }
     }
 
+    /// Masks the live keys everywhere but inside the fixed machine's `budget` objects.
+    fn mask_keys(&self, text: &str) -> String {
+        static BUDGET: OnceLock<Regex> = OnceLock::new();
+        let budget = BUDGET
+            .get_or_init(|| Regex::new(r#""budget": \{[^{}]*\}"#).expect("a valid budget span"));
+        let mask = |part: &str| {
+            self.keys
+                .replace_all(part, |c: &Captures<'_>| format!("\"{}\": <live>", &c[1]))
+                .into_owned()
+        };
+        let mut out = String::with_capacity(text.len());
+        let mut at = 0;
+        for kept in budget.find_iter(text) {
+            out.push_str(&mask(&text[at..kept.start()]));
+            out.push_str(kept.as_str());
+            at = kept.end();
+        }
+        out.push_str(&mask(&text[at..]));
+        out
+    }
+
     pub(super) fn apply(&self, text: &str) -> String {
         let mut out = text.to_owned();
         for (literal, name) in &self.literals {
             out = out.replace(literal.as_str(), name);
         }
-        out = self
-            .keys
-            .replace_all(&out, |c: &Captures<'_>| format!("\"{}\": <live>", &c[1]))
-            .into_owned();
+        out = self.mask_keys(&out);
         out = hex()
             .replace_all(&out, |c: &Captures<'_>| {
                 let found = &c[0];

@@ -3,6 +3,7 @@ use crate::frame::events::seen::{CaseSeen, Outcome};
 use crate::frame::events::{Mode, Plan, Stream};
 use crate::runview::failures::Failure;
 use crate::runview::model::Planned;
+use fastgate_exec::link::events::{LINE_LIMIT, write_raw};
 
 fn failed_case(target: &str) -> Seen {
     case_in(target, None)
@@ -70,111 +71,123 @@ fn done(stream: &Stream) -> usize {
     model.snapshot(std::time::Instant::now()).cases.done
 }
 
+fn me() -> (u32, u64) {
+    fastgate_exec::link::this_process().unwrap()
+}
+
+fn channel_on(link: Link, stream: &Stream, part: Option<&str>) -> Channel<'static> {
+    let targets = vec!["target".into()];
+    Channel::on(
+        link,
+        Some(&stream.live),
+        "run-1",
+        targets,
+        part.map(Into::into),
+    )
+    .unwrap()
+}
+
 #[test]
 fn foreign_peers_and_unowned_frames_never_reach_the_presentation() {
-    let stream = planned();
-    let (pid, birth) = fastgate_queue::machine::procs::this_process().unwrap();
-    let channel =
-        || Channel::new(Some(&stream.live), "run-1", vec!["target".into()], None).unwrap();
-    let line = |run: &str, seen| serde_json::to_vec(&notice(run, seen)).unwrap();
+    for &link in Link::every() {
+        let stream = planned();
+        let (pid, birth) = me();
+        let channel = || channel_on(link, &stream, None);
+        let line = |run: &str, seen| serde_json::to_vec(&notice(run, seen)).unwrap();
 
-    let mut foreign = channel();
-    send(&foreign, &line("run-1", failed_case("target")));
-    assert!(!foreign.read(pid.wrapping_add(1), birth));
-    assert!(first(&stream).is_none());
+        if link == Link::Native {
+            let mut foreign = channel();
+            send(&foreign, &line("run-1", failed_case("target")));
+            assert!(!foreign.read(pid.wrapping_add(1), birth));
+            assert!(first(&stream).is_none());
+        }
 
-    let mut wrong_run = channel();
-    send(&wrong_run, &line("run-2", failed_case("target")));
-    assert!(wrong_run.read(pid, birth));
-    let mut wrong_target = channel();
-    send(&wrong_target, &line("run-1", failed_case("other")));
-    assert!(wrong_target.read(pid, birth));
-    let mut malformed = channel();
-    send(&malformed, b"{bad json");
-    assert!(malformed.read(pid, birth));
-    let mut too_big = channel();
-    send(&too_big, &vec![b'a'; FRAME_LIMIT + 1]);
-    assert!(too_big.read(pid, birth));
-    assert!(first(&stream).is_none());
-    assert_eq!(done(&stream), 0);
+        let mut wrong_run = channel();
+        send(&wrong_run, &line("run-2", failed_case("target")));
+        assert!(wrong_run.read(pid, birth), "{link:?}");
+        let mut wrong_target = channel();
+        send(&wrong_target, &line("run-1", failed_case("other")));
+        assert!(wrong_target.read(pid, birth), "{link:?}");
+        let mut malformed = channel();
+        send(&malformed, b"{bad json");
+        assert!(malformed.read(pid, birth), "{link:?}");
+        let mut too_big = channel();
+        send(&too_big, &vec![b'a'; LINE_LIMIT + 1]);
+        assert!(too_big.read(pid, birth), "{link:?}");
+        assert!(first(&stream).is_none(), "{link:?}");
+        assert_eq!(done(&stream), 0, "{link:?}");
 
-    let mut valid = channel();
-    send(&valid, &line("run-1", failed_case("target")));
-    assert!(valid.read(pid, birth));
-    assert_eq!(first(&stream).as_deref(), Some("case"));
-    assert_eq!(done(&stream), 1);
-}
-
-#[test]
-fn the_foreground_acknowledges_a_verified_peer_with_buffered_events() {
-    let stream = planned();
-    let (pid, birth) = fastgate_queue::machine::procs::this_process().unwrap();
-    let mut channel =
-        Channel::new(Some(&stream.live), "run-1", vec!["target".into()], None).unwrap();
-    let mut client = Client::open(channel.address(), "run-1", None).unwrap();
-    client.send(failed_case("target"));
-    let mut probe = [0];
-    assert_eq!(
-        client.stream.read(&mut probe).unwrap_err().kind(),
-        io::ErrorKind::WouldBlock
-    );
-
-    assert!(!channel.read(pid, birth));
-    assert_eq!(done(&stream), 1);
-    assert_eq!(client.stream.read(&mut probe).unwrap(), 0);
-}
-
-#[test]
-fn a_finishing_worker_keeps_its_connection_open_until_the_foreground_accepts() {
-    use rustix::event::{PollFd, PollFlags, Timespec, poll};
-
-    let stream = planned();
-    let channel = Channel::new(Some(&stream.live), "run-1", vec!["target".into()], None).unwrap();
-    let mut client = Client::open(channel.address(), "run-1", None).unwrap();
-    client.send(failed_case("target"));
-    assert!(
-        client.pending.is_empty(),
-        "the socket already has the event"
-    );
-    let (mut peer, _) = channel.listener.accept().unwrap();
-    peer.set_read_timeout(Some(FLUSH_WAIT)).unwrap();
-    let worker = std::thread::spawn(move || drop(client));
-
-    let mut buffered = Vec::new();
-    peer.read_to_end(&mut buffered).unwrap();
-    assert!(!buffered.is_empty());
-    let mut sockets = [PollFd::new(&peer, PollFlags::HUP)];
-    poll(&mut sockets, Some(&Timespec::default())).unwrap();
-    assert!(!sockets[0].revents().contains(PollFlags::HUP));
-    peer.shutdown(Shutdown::Write).unwrap();
-    worker.join().unwrap();
+        let mut valid = channel();
+        send(&valid, &line("run-1", failed_case("target")));
+        assert!(valid.read(pid, birth), "{link:?}");
+        assert_eq!(first(&stream).as_deref(), Some("case"), "{link:?}");
+        assert_eq!(done(&stream), 1, "{link:?}");
+    }
 }
 
 #[test]
 fn a_worker_streams_many_lines_and_the_foreground_takes_each_whole() {
-    let stream = planned();
-    let (pid, birth) = fastgate_queue::machine::procs::this_process().unwrap();
-    let mut channel =
-        Channel::new(Some(&stream.live), "run-1", vec!["target".into()], None).unwrap();
-    let mut client = Client::open(channel.address(), "run-1", None).unwrap();
-    // More than a socket holds, so the worker keeps the rest until the foreground reads.
-    let worker = std::thread::spawn(move || {
-        client.send(Seen::Start {
-            target: "target".into(),
-            part: None,
+    for &link in Link::every() {
+        let stream = planned();
+        let (pid, birth) = me();
+        let mut channel = channel_on(link, &stream, None);
+        let mut client = Client::open(channel.address(), "run-1", None).unwrap();
+        // More than a socket holds, so the worker keeps the rest until the foreground reads.
+        let worker = std::thread::spawn(move || {
+            client.send(Seen::Start {
+                target: "target".into(),
+                part: None,
+            });
+            for _ in 0..500 {
+                client.send(failed_case("target"));
+            }
+            client.send(Seen::End {
+                target: "target".into(),
+                status: super::super::seen::Ended::Failed,
+            });
         });
-        for _ in 0..500 {
-            client.send(failed_case("target"));
-        }
-        client.send(Seen::End {
-            target: "target".into(),
-            status: super::super::seen::Ended::Failed,
-        });
-    });
-    while !channel.read(pid, birth) {}
-    worker.join().unwrap();
-    assert_eq!(done(&stream), 500, "every case arrived, none twice");
-    assert_eq!(first(&stream).as_deref(), Some("case"));
+        while !channel.read(pid, birth) {}
+        worker.join().unwrap();
+        assert_eq!(
+            done(&stream),
+            500,
+            "{link:?}: every case arrived, none twice"
+        );
+        assert_eq!(first(&stream).as_deref(), Some("case"), "{link:?}");
+    }
+}
+
+/// A leaf's case failure stops the run's other leaves only through its own coordinator's
+/// channel: another leaf's channel never acts on it.
+#[test]
+fn a_fail_fast_forward_acts_only_on_the_leafs_own_stream() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    for &link in Link::every() {
+        let (pid, birth) = me();
+        let failed = [AtomicUsize::new(0), AtomicUsize::new(0)];
+        let leaf = |i: usize| {
+            let failed = &failed[i];
+            Channel::local(
+                link,
+                "run-1",
+                vec!["target".into()],
+                Some(format!("p{i}")),
+                |_| {},
+                move || {
+                    failed.fetch_add(1, Ordering::SeqCst);
+                },
+            )
+            .unwrap()
+        };
+        let (mut first_leaf, mut second_leaf) = (leaf(0), leaf(1));
+        let mut client = Client::open(first_leaf.address(), "run-1", Some("p0")).unwrap();
+        let worker = std::thread::spawn(move || client.case_failed());
+        while !first_leaf.read(pid, birth) {}
+        worker.join().unwrap().unwrap();
+        assert!(!second_leaf.read(pid, birth), "{link:?}");
+        assert_eq!(failed[0].load(Ordering::SeqCst), 1, "{link:?}");
+        assert_eq!(failed[1].load(Ordering::SeqCst), 0, "{link:?}");
+    }
 }
 
 fn started(stream: &Stream) -> bool {
@@ -212,12 +225,15 @@ fn from_job(part: Option<&str>, seen: Seen) -> Vec<u8> {
 
 #[test]
 fn a_worker_cannot_move_a_target_or_part_its_job_does_not_run() {
+    for &link in Link::every() {
+        cannot_move_foreign_work(link);
+    }
+}
+
+fn cannot_move_foreign_work(link: Link) {
     let stream = planned();
-    let (pid, birth) = fastgate_queue::machine::procs::this_process().unwrap();
-    let job = |part: Option<&str>| {
-        let targets = vec!["target".into()];
-        Channel::new(Some(&stream.live), "run-1", targets, part.map(Into::into)).unwrap()
-    };
+    let (pid, birth) = me();
+    let job = |part: Option<&str>| channel_on(link, &stream, part);
     let refused = [
         (None, from_job(None, start("other", None))),
         (None, from_job(None, around("other", None))),
@@ -254,10 +270,7 @@ fn a_worker_cannot_move_a_target_or_part_its_job_does_not_run() {
 }
 
 fn send_raw(channel: &Channel, bytes: &[u8]) {
-    let mut peer = UnixStream::connect_addr(&channel.address().socket().unwrap()).unwrap();
-    peer.write_all(bytes).unwrap();
-    // A parallel fixture can fork before this peer's descriptor is closed.
-    peer.shutdown(Shutdown::Write).unwrap();
+    write_raw(channel.address(), bytes).unwrap();
 }
 
 fn send(channel: &Channel, bytes: &[u8]) {

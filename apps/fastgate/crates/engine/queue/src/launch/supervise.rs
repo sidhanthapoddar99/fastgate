@@ -7,7 +7,7 @@ mod pressure;
 use super::ack::AckFile;
 use super::launcher::{Call, Resources, Tree};
 use super::{GRACE, POLL, PayloadTiming};
-use crate::machine::{group, group::GroupWitness, members, procs};
+use crate::machine::{procs, witness::GroupWitness};
 use crate::scope::{FailedScope, Slice, SliceMemory};
 use crate::store::Store;
 use fastgate_base::deadline::MonotonicDeadline;
@@ -338,13 +338,24 @@ impl Supervisor<'_> {
         Ok(false)
     }
 
+    /// The run's tree, when this launcher leads one; a command inside an enclosing run has none.
+    fn tree(&self) -> Option<fastgate_exec::isolation::signal::Tree<'_>> {
+        use fastgate_exec::isolation::signal::Tree as Held;
+        match &self.call.tree {
+            Tree::Slice(dir) => Some(Held::Slice(dir)),
+            Tree::Group => Some(Held::Group {
+                direct: self.child.id(),
+            }),
+            Tree::Child => None,
+        }
+    }
+
     /// How many live processes of the run are left besides the launcher and its exited command.
     fn others(&self) -> Result<usize, String> {
-        let ours = match &self.call.tree {
-            Tree::Slice(dir) => members::members(dir)?,
-            Tree::Group => group::members(self.child.id())?.into_keys().collect(),
-            Tree::Child => return Ok(0),
+        let Some(tree) = self.tree() else {
+            return Ok(0);
         };
+        let ours = tree.members()?;
         let me = std::process::id();
         let child = self.child.id();
         Ok(ours.into_iter().filter(|p| *p != me && *p != child).count())
@@ -352,10 +363,9 @@ impl Supervisor<'_> {
 
     /// Signals the verified tree. Signal failures take precedence over later exit status.
     fn signal(&mut self, sig: Signal) {
-        let sent = match &self.call.tree {
-            Tree::Slice(dir) => live::signal_slice(dir, sig),
-            Tree::Group => group::signal(self.child.id(), sig),
-            Tree::Child => match self.child.try_wait() {
+        let sent = match self.tree() {
+            Some(tree) => tree.signal(sig),
+            None => match self.child.try_wait() {
                 Ok(Some(_)) => Ok(()),
                 Ok(None) => {
                     fastgate_exec::isolation::systemd::client::signal_child(self.child, sig)

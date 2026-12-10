@@ -1,15 +1,17 @@
 //! The queue's store keeps working while the shared bounded-read pools are stalled.
 
-use fastgate_base::bounded_io::{READ_TIMEOUT, read_before, with_deadline, within, write_before};
+use fastgate_base::bounded_io::testing::queue_read;
+use fastgate_base::bounded_io::{READ_TIMEOUT, with_deadline, within, write_before};
 use fastgate_base::deadline::MonotonicDeadline;
-use fastgate_base::io_pool::WORKER_THREADS;
+use fastgate_base::io_pool::{WORKER_BACKLOG, WORKER_THREADS};
 use std::io;
+use std::sync::Arc;
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 #[test]
 fn a_full_reader_queue_preserves_concurrent_peak_samples() {
-    // Occupy only this fixture's process-wide pool. Other tests keep their own readers.
+    // Saturate only this fixture's process-wide pool. Other tests keep their own readers.
     const CHILD: &str = "FG_READER_LOAD_TEST_CHILD";
     if std::env::var_os(CHILD).is_none() {
         let output = std::process::Command::new(std::env::current_exe().expect("test program"))
@@ -32,27 +34,21 @@ fn a_full_reader_queue_preserves_concurrent_peak_samples() {
     let dir = tempfile::tempdir().expect("private store");
     let store = crate::Store::at(dir.path()).expect("store");
     use fastgate_schedule::model::Class;
-    let (entered, occupied) = mpsc::channel();
-    let mut held = Vec::new();
+    let release = Arc::new(std::sync::Barrier::new(WORKER_THREADS + 1));
+    let (ready, started) = mpsc::sync_channel(WORKER_THREADS);
     for _ in 0..WORKER_THREADS {
-        let entered = entered.clone();
-        let (release, hold) = mpsc::channel::<()>();
-        let reader = std::thread::spawn(move || {
-            read_before(
-                MonotonicDeadline::after(Duration::from_secs(10)).expect("reader window"),
-                move || {
-                    entered.send(()).expect("started receiver");
-                    hold.recv_timeout(Duration::from_secs(10))
-                        .map_err(io::Error::other)
-                },
-            )
-        });
-        held.push((release, reader));
+        let (blocked, ready) = (Arc::clone(&release), ready.clone());
+        queue_read(Box::new(move || {
+            ready.send(()).expect("started receiver");
+            blocked.wait();
+        }))
+        .expect("occupy a reader");
     }
     for _ in 0..WORKER_THREADS {
-        occupied
-            .recv_timeout(READ_TIMEOUT)
-            .expect("reader occupied");
+        started.recv_timeout(READ_TIMEOUT).expect("reader occupied");
+    }
+    for _ in 0..WORKER_BACKLOG {
+        queue_read(Box::new(|| {})).expect("fill the queue");
     }
     let ready = std::sync::Barrier::new(5);
     std::thread::scope(|scope| {
@@ -81,18 +77,15 @@ fn a_full_reader_queue_preserves_concurrent_peak_samples() {
                 panic!("a read past the deadline must never start")
             })
         });
-        for (release, reader) in held {
-            release.send(()).expect("the readers are still held");
-            reader.join().expect("reader").expect("released read");
-        }
+        release.wait();
         for writer in writers {
             writer
                 .join()
                 .expect("writer")
-                .expect("save peak despite the occupied readers");
+                .expect("save peak despite the full reader queue");
         }
         assert_eq!(
-            expired.expect_err("the readers stayed occupied").kind(),
+            expired.expect_err("the queue stayed full").kind(),
             io::ErrorKind::TimedOut
         );
     });

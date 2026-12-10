@@ -44,7 +44,7 @@ pub(super) struct Tree {
 impl Tree {
     pub(super) fn spawn(command: &mut Command, cap: Option<u64>) -> io::Result<(Self, Streams)> {
         let session = getsid(None).map_err(io::Error::from)?;
-        let mut child = command.process_group(0).spawn()?;
+        let mut child = fastgate_base::launch::locked(|| command.process_group(0).spawn())?;
         let pid = child.id();
         let identity = match identity(pid) {
             Ok(identity) => identity,
@@ -174,7 +174,7 @@ impl Tree {
     }
 
     fn sample(&mut self) -> io::Result<()> {
-        self.next_sample = Instant::now() + TICK;
+        self.next_sample = Instant::now() + crate::capabilities::MACOS_SAMPLE_EVERY;
         let (processes, incomplete) = snapshot(self.identity.pid, &self.observed)?;
         self.incomplete |= incomplete;
         let mut resident = 0u64;

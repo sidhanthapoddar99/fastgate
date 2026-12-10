@@ -1,7 +1,6 @@
 //! Run each fallback fixture in a separate test process because the subreaper owns all children.
 
 use fastgate_exec::isolation::group::tree;
-use fastgate_exec::isolation::systemd::scope;
 use fastgate_exec::process::capture::{Failed, Output, Session};
 use nix::sys::signal::{Signal, kill};
 use nix::sys::stat::Mode;
@@ -128,7 +127,7 @@ fn fallback_captures_in_separate_sessions_never_overlap() {
                     capture(&first, r#": > "$1"; read -r line < "$2""#, &[&ready, &fifo])
                 });
                 assert!(
-                    scope::wait(DEADLINE, || ready.is_file()),
+                    fastgate_exec::isolation::poll::wait(DEADLINE, || ready.is_file()),
                     "first child started"
                 );
                 let (send, receive) = mpsc::sync_channel(1);

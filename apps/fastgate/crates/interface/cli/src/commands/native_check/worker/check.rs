@@ -68,8 +68,10 @@ pub(in crate::commands::native_check) fn check(
     let session = if serial {
         Session::in_lease_tree(register)
     } else {
-        let slice = lease.enclosing_slice()?;
-        Session::under(slice.as_deref(), register)
+        let parent = lease
+            .enclosing_slice()?
+            .map(|root| crate::commands::run::lease_unit(lease, &root, root.clone()));
+        Session::under(parent.as_ref(), register)
     }
     .map_err(|error| {
         fault(format!(

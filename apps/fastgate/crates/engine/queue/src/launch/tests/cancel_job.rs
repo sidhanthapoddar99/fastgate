@@ -52,7 +52,12 @@ fn a_failed_unstarted_stop_keeps_the_slice_charged() {
     let mut monitor = None;
     lease
         .submit_slice(&slice, &registration, ack, None, || {
-            let accepted = Monitor::accepted(&slice, ack, lease.memory(), scope::EDIT_WEIGHT);
+            let accepted = Monitor::accepted(
+                &slice,
+                ack,
+                lease.memory(),
+                fastgate_exec::isolation::systemd::lease::EDIT_WEIGHT,
+            );
             let owner = accepted.owner.clone();
             monitor = Some(accepted);
             Ok(owner)

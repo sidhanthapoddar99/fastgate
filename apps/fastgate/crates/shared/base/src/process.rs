@@ -102,9 +102,36 @@ impl Identity {
         Ok(os::birth_of(pid)?.map(|birth| Identity { pid, birth }))
     }
 
-    /// This process's parent. `None` when the parent is gone: its ID now names no process, or a
-    /// process born after this one, which cannot be the parent.
+    /// This process's parent: the process that started it, recorded at the first call, while it
+    /// still runs. `None` once that parent is gone, even after a reaper adopted this process,
+    /// because the reaper was born earlier too and would pass a birth check. Ask once at start,
+    /// while the parent surely lives: a first call after it died would record the reaper.
     pub fn parent() -> io::Result<Option<Identity>> {
+        static RECORDED: std::sync::OnceLock<Option<Identity>> = std::sync::OnceLock::new();
+        let recorded = match RECORDED.get() {
+            Some(recorded) => recorded,
+            None => {
+                let now = Self::started_by()?;
+                RECORDED.get_or_init(|| now)
+            }
+        };
+        let Some(parent) = recorded else {
+            return Ok(None);
+        };
+        if os::parent_pid()? != Some(parent.pid) {
+            return Ok(None);
+        }
+        match parent.alive() {
+            Alive::Yes => Ok(Some(parent.clone())),
+            Alive::No => Ok(None),
+            Alive::Unknown(why) => Err(io::Error::other(why)),
+        }
+    }
+
+    /// The process the platform names as this one's parent now, unless it was born after this
+    /// one, which a parent cannot be. Linux counts births in clock ticks, so a parent that started
+    /// this process at once can share its tick.
+    fn started_by() -> io::Result<Option<Identity>> {
         let me = Self::this()?;
         let Some(pid) = os::parent_pid()? else {
             return Ok(None);
@@ -112,9 +139,9 @@ impl Identity {
         let Some(parent) = Self::of(pid)? else {
             return Ok(None);
         };
-        match parent.birth.before(&me.birth) {
-            Some(true) => Ok(Some(parent)),
-            Some(false) => Ok(None),
+        match me.birth.before(&parent.birth) {
+            Some(false) => Ok(Some(parent)),
+            Some(true) => Ok(None),
             None => Err(io::Error::other(format!(
                 "the birth of parent {pid} cannot be ordered against this process's"
             ))),

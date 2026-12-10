@@ -48,7 +48,8 @@ pub(super) fn unleased() -> Failure {
 
 pub(super) struct Reserved {
     lease: Lease,
-    slice: Option<PathBuf>,
+    /// The lease's slice and the worker's subtree inside it.
+    slice: Option<(PathBuf, PathBuf)>,
     borrowed: bool,
     width: u32,
     gate_memory: Option<u64>,
@@ -61,12 +62,20 @@ impl Reserved {
         worker: bool,
         width: Option<u32>,
     ) -> Result<Self, Failure> {
-        let slice = worker_slice(&lease)?;
-        if guard == fastgate_exec::process::guard::Guard::Required && slice.is_none() {
-            return Err(fastgate_exec::process::guard::unavailable(
-                "the machine queue has no user systemd slice",
-            )
-            .into());
+        use fastgate_exec::capabilities::{Asked, Declared, Enforcement, Kind, Probed, plan};
+        let slice = worker_dirs(&lease)?;
+        let held = match slice {
+            Some(_) => Declared::lease(Kind::Systemd, Probed::Known(Enforcement::Kernel)),
+            None => Declared::lease(Kind::Group, Probed::Known(Enforcement::Absent)),
+        };
+        if let Err(refusal) = plan(&held, &Asked::memory(), guard) {
+            return Err(
+                fastgate_exec::process::guard::unavailable(&refused_in_lease(
+                    refusal,
+                    "the machine queue has no user systemd slice",
+                ))
+                .into(),
+            );
         }
         // A supervisor can receive its own grant through the same inheritance handshake.
         let borrowed = !worker
@@ -116,8 +125,34 @@ impl Reserved {
     }
 }
 
-/// Keep a worker's tools inside its own capture subtree, which is nested in the verified lease.
-pub(super) fn worker_slice(lease: &Lease) -> Result<Option<PathBuf>, Failure> {
+/// The worker's capture subtree as the unit its captures nest in.
+pub(super) fn worker_unit(
+    lease: &Lease,
+) -> Result<Option<fastgate_exec::isolation::Unit>, Failure> {
+    Ok(worker_dirs(lease)?.map(|(root, dir)| lease_unit(lease, &root, dir)))
+}
+
+/// `dir`, inside `lease`'s slice at `root`, as a unit with the limits read back from `root`.
+pub(crate) fn lease_unit(
+    lease: &Lease,
+    root: &Path,
+    dir: PathBuf,
+) -> fastgate_exec::isolation::Unit {
+    fastgate_exec::isolation::Unit::enclosing_slice(dir, lease.slice_applied(root), hold_evidence)
+}
+
+/// The words for a refusal of a command inside its lease: `guard` for a required guard the lease
+/// cannot hold, else the refusal's own words.
+fn refused_in_lease(refusal: fastgate_exec::capabilities::Refusal, guard: &str) -> String {
+    match refusal {
+        fastgate_exec::capabilities::Refusal::MemoryGuard => guard.to_owned(),
+        other => other.to_string(),
+    }
+}
+
+/// Keep a worker's tools inside its own capture subtree, which is nested in the verified lease:
+/// the lease's slice and that subtree.
+fn worker_dirs(lease: &Lease) -> Result<Option<(PathBuf, PathBuf)>, Failure> {
     let Some(root) = lease.enclosing_slice()? else {
         return Ok(None);
     };
@@ -125,8 +160,9 @@ pub(super) fn worker_slice(lease: &Lease) -> Result<Option<PathBuf>, Failure> {
     let parent = own
         .parent()
         .filter(|dir| dir.starts_with(&root))
-        .ok_or_else(|| fault("the worker is outside its verified run slice"))?;
-    Ok(Some(parent.to_owned()))
+        .ok_or_else(|| fault("the worker is outside its verified run slice"))?
+        .to_owned();
+    Ok(Some((root, parent)))
 }
 
 struct ShareOf {
@@ -162,7 +198,7 @@ impl Machine for Reserved {
             unit: self
                 .slice
                 .clone()
-                .map(|dir| fastgate_exec::isolation::Unit::enclosing_slice(dir, hold_evidence)),
+                .map(|(root, dir)| lease_unit(&self.lease, &root, dir)),
             work_check: std::sync::Arc::new(move |phase, deadline, allow| {
                 check(phase == WorkPhase::Preflight, deadline, allow)
             }),
@@ -206,7 +242,7 @@ fn hold_evidence(
     dir: &Path,
     deadline: Option<std::time::Instant>,
 ) -> Result<fastgate_exec::isolation::UnitCheck, String> {
-    use fastgate_queue::scope::HeldUnit;
+    use fastgate_exec::isolation::systemd::lease::HeldUnit;
     let unit = HeldUnit::hold_until(dir, deadline)?;
     let name = dir.display().to_string();
     Ok(Box::new(move || {
@@ -239,7 +275,7 @@ impl Work<'_> {
     fn worker_args(
         &self,
         plan: &crate::frame::WorkerPlan,
-        channel: Option<&crate::frame::events::worker::Address>,
+        channel: Option<&fastgate_exec::link::events::Endpoint>,
     ) -> std::io::Result<Vec<std::ffi::OsString>> {
         match self.worker_command {
             Some(args) => crate::frame::worker_args_for(plan, channel, args.iter().cloned()),
@@ -378,17 +414,16 @@ fn serial(
         )));
     }
     let mut lease = admitted.map_err(queue_fault)?;
-    let output = rustix::fs::memfd_create(c"fastgate-report", rustix::fs::MemfdFlags::CLOEXEC)
-        .map(File::from)
-        .map_err(output_fault)?;
     let plan = crate::frame::WorkerPlan::Run {
         targets: work.picked.targets.clone(),
         coordinator: None,
     };
-    crate::frame::worker::Recipe::new(work.loaded, &queue.limits, &work.picked.rust_scopes)
-        .bind(&plan)
-        .and_then(|recipe| recipe.prepare_report(&output))
-        .map_err(output_fault)?;
+    let output =
+        crate::frame::worker::Recipe::new(work.loaded, &queue.limits, &work.picked.rust_scopes)
+            .bind(&plan)
+            .and_then(|recipe| recipe.report(c"fastgate-report"))
+            .map_err(output_fault)?
+            .into_file();
     let mut peaks = vec![None; work.picked.targets.len()];
     let finished = match supervised(
         ctx, &mut lease, &output, work, &plan, &interrupt, &mut peaks,
@@ -453,8 +488,8 @@ pub(super) fn gate_launch(
     };
     use std::process::{Command, Stdio};
 
-    let parent = worker_slice(lease)?;
-    let capture = Session::under(parent.as_deref(), |path| {
+    let parent = worker_unit(lease)?;
+    let capture = Session::under(parent.as_ref(), |path| {
         lease.register_scratch(path).map_err(|fault| fault.cause)
     })
     .map_err(jobs::capture_fault)?;
@@ -464,13 +499,12 @@ pub(super) fn gate_launch(
             work.run_id,
         )?)?),
     };
-    let report = rustix::fs::memfd_create(c"fastgate-gate-tests", rustix::fs::MemfdFlags::CLOEXEC)
-        .map(File::from)
-        .map_err(output_fault)?;
-    crate::frame::worker::Recipe::new(work.loaded, &queue.limits, &work.picked.rust_scopes)
-        .bind(&plan)
-        .and_then(|recipe| recipe.prepare_report(&report))
-        .map_err(output_fault)?;
+    let report =
+        crate::frame::worker::Recipe::new(work.loaded, &queue.limits, &work.picked.rust_scopes)
+            .bind(&plan)
+            .and_then(|recipe| recipe.report(c"fastgate-gate-tests"))
+            .map_err(output_fault)?
+            .into_file();
     let words = work.worker_args(&plan, None).map_err(output_fault)?;
     let mut command = Command::new(&words[0]);
     command.args(&words[1..]);

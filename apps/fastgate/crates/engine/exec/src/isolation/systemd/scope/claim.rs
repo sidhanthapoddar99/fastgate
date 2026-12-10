@@ -1,7 +1,8 @@
 //! A runner slice can be reclaimed only through the claim submitted with its creation.
 
 use super::fault::{Fault, Kind};
-use super::{CGROUP_ROOT, invocation_path, manager_command, missing, wait_until};
+use super::{CGROUP_ROOT, invocation_path, manager_command, missing};
+use crate::isolation::poll::wait_until;
 use crate::isolation::systemd::cgroup;
 use crate::isolation::systemd::client::{properties, property, valid_invocation};
 use rustix::fd::OwnedFd;
@@ -72,7 +73,7 @@ impl SliceClaim {
         }
     }
 
-    pub(super) fn name(&self) -> &str {
+    pub(crate) fn name(&self) -> &str {
         &self.name
     }
 

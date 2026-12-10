@@ -1,0 +1,224 @@
+//! Each fault a fake profile can show: the lease stays charged until its retirement is proved,
+//! and what the unit shows names the cause.
+
+use super::harness::{self, GRACE, Subject, alive, folder, made, pid_in};
+use crate::capabilities::{CapEvent, Escape, Limit, NotApplied, Probed};
+use crate::isolation::CreateFault;
+use crate::isolation::fake::{Driver, Fault, Profile};
+use crate::isolation::handle::{Presence, Retirement};
+use crate::isolation::stop::StopReason;
+use crate::isolation::types::CpuClass;
+use fastgate_base::process::Identity;
+use std::time::Duration;
+
+const FAKES: [Subject; 4] = [
+    Subject::Fake(Profile::LinuxSystemd),
+    Subject::Fake(Profile::LinuxGroup),
+    Subject::Fake(Profile::Windows),
+    Subject::Fake(Profile::Macos),
+];
+
+#[test]
+fn every_fault_keeps_the_lease_charged_and_names_its_cause() {
+    harness::each(
+        module_path!(),
+        "every_fault_keeps_the_lease_charged_and_names_its_cause",
+        &FAKES,
+        each_fault,
+    );
+}
+
+fn each_fault(subject: Subject) {
+    let Subject::Fake(profile) = subject else {
+        panic!("only a fake shows faults");
+    };
+    let mut shown = 0;
+    for fault in Fault::ALL {
+        if Driver::new(profile, &[fault]).is_err() {
+            continue;
+        }
+        shown += 1;
+        match fault {
+            Fault::RefuseCreate => refused(subject),
+            Fault::LostCreateReply => lost_reply(subject),
+            Fault::CapKill | Fault::PolicedOver | Fault::CapReached => cap(subject, fault),
+            Fault::RetireUnknown => retire_unknown(subject),
+            Fault::EscapeOne => escape(subject, profile),
+            Fault::SupervisorCrash => crash(subject, profile),
+            Fault::SessionMismatch => session(subject),
+            Fault::CpuRefused => cpu_refused(subject),
+            Fault::ProbeUnread => probe_unread(subject),
+        }
+    }
+    assert!(shown >= 6, "{profile:?} showed only {shown} faults");
+}
+
+fn refused(subject: Subject) {
+    let backend = subject.backend(&[Fault::RefuseCreate]);
+    let recorded = std::cell::Cell::new(false);
+    let made = backend.create(None, &subject.lease_spec(), &|_| {
+        recorded.set(true);
+        Ok(())
+    });
+    assert!(matches!(made, Err(CreateFault::Unsubmitted(_))));
+    assert!(!recorded.get(), "a refused unit records nothing");
+}
+
+/// A unit whose maker heard no reply may exist, so its name keeps the room.
+fn lost_reply(subject: Subject) {
+    let backend = subject.backend(&[Fault::LostCreateReply]);
+    let named = std::cell::RefCell::new(None);
+    let made = backend.create(None, &subject.lease_spec(), &|claim| {
+        if let crate::isolation::Claim::Handle(handle) = claim {
+            named.replace(Some((*handle).clone()));
+        }
+        Ok(())
+    });
+    let fault = made.err().expect("no reply");
+    assert!(fault.leaves_unit(), "{fault:?}");
+    let handle = named
+        .take()
+        .expect("the unit was recorded before it was made");
+    assert_eq!(backend.presence(&handle, None), Presence::Retiring);
+}
+
+fn cap(subject: Subject, fault: Fault) {
+    let made = made(subject, &[fault]);
+    let dir = folder();
+    let mut running = made.run(dir.path(), "exec sleep 30", &[]);
+    let retired = made.target.retire(StopReason::Cancel, GRACE);
+    assert!(matches!(retired, Retirement::Proved(_)), "{retired:?}");
+    let status = running.child.wait().expect("the workload ended");
+    let seen = made.target.seen(made.target.kind().retirement());
+    match fault {
+        Fault::CapKill => {
+            assert!(!status.success(), "a capped workload never passes");
+            assert!(matches!(seen.cap, CapEvent::KernelKill { count } if count > 0));
+        }
+        Fault::PolicedOver => {
+            assert!(!status.success(), "a policed workload never passes");
+            assert!(
+                matches!(seen.cap, CapEvent::Policed { .. }),
+                "{:?}",
+                seen.cap
+            );
+        }
+        Fault::CapReached => {
+            assert!(
+                matches!(seen.cap, CapEvent::ReachedDuring { .. }),
+                "{:?}",
+                seen.cap
+            );
+        }
+        _ => unreachable!("a cap fault"),
+    }
+}
+
+/// A census that cannot be read never proves retirement, and the room stays charged.
+fn retire_unknown(subject: Subject) {
+    let made = made(subject, &[Fault::RetireUnknown]);
+    let dir = folder();
+    let mut running = made.run(dir.path(), "exec sleep 30", &[]);
+    match made.target.retire(StopReason::Cancel, GRACE) {
+        Retirement::Unknown(why) => assert!(why.contains("census"), "{why}"),
+        proved => panic!("an unreadable census proved {proved:?}"),
+    }
+    assert!(matches!(
+        made.backend.presence(made.lease.handle(), None),
+        Presence::Unknown(_)
+    ));
+    let _ = running.child.wait();
+}
+
+/// A grandchild that starts its own session is still ended, and a backend that tracks members
+/// counts it.
+fn escape(subject: Subject, profile: Profile) {
+    let made = made(subject, &[Fault::EscapeOne]);
+    let dir = folder();
+    let mut running = made.run(dir.path(), "exec sleep 30", &[]);
+    let found = crate::isolation::poll::wait(Duration::from_secs(5), || {
+        matches!(
+            made.target.census(),
+            crate::isolation::handle::Census::Populated { members: Some(n) } if n >= 2
+        )
+    });
+    assert!(found, "the escapee is a member");
+    made.retire_target();
+    let seen = made.target.seen(made.target.kind().retirement());
+    match profile.declared().escape {
+        Escape::SetsidPossible => assert!(seen.escaped >= 1, "{seen:?}"),
+        Escape::BrokerOnly => assert_eq!(seen.escaped, 0, "a contained tree has no escapes"),
+    }
+    let _ = running.child.wait();
+}
+
+/// An owner cut off at release: a backend whose kernel ends a dead owner's tree ends it, and any
+/// other keeps the room while the tree runs.
+fn crash(subject: Subject, profile: Profile) {
+    let made = made(subject, &[Fault::SupervisorCrash]);
+    let dir = folder();
+    let left = dir.path().join("left");
+    let mut running = made.run(dir.path(), "sleep 30 & echo $! > \"$1\"; wait", &[&left]);
+    let pid = pid_in(&left);
+    if profile.declared().owner_death == crate::capabilities::OwnerDeath::KernelKill {
+        assert!(
+            crate::isolation::poll::wait(Duration::from_secs(10), || !alive(pid)),
+            "the dead owner's tree is ended"
+        );
+    } else {
+        std::thread::sleep(Duration::from_millis(300));
+        assert!(alive(pid), "the tree runs on");
+        assert_eq!(
+            made.backend.presence(made.lease.handle(), None),
+            Presence::Present
+        );
+    }
+    made.retire_target();
+    let _ = running.child.wait();
+}
+
+/// A prober that cannot see the unit keeps its room while the supervisor lives and after.
+fn session(subject: Subject) {
+    let made = made(subject, &[Fault::SessionMismatch]);
+    let me = Identity::this().expect("this process");
+    assert_eq!(
+        made.backend.presence(made.lease.handle(), Some(&me)),
+        Presence::Present
+    );
+    assert_eq!(
+        made.backend.presence(made.lease.handle(), None),
+        Presence::Retiring
+    );
+}
+
+fn cpu_refused(subject: Subject) {
+    let backend = subject.backend(&[Fault::CpuRefused]);
+    let mut spec = subject.lease_spec();
+    spec.cpu = Some(CpuClass::Suite);
+    let lease = backend.create(None, &spec, &|_| Ok(())).expect("a lease");
+    assert!(matches!(
+        &lease.applied().cpu_weight,
+        Limit::NotApplied { why: NotApplied::Refused { os }, .. } if !os.is_empty()
+    ));
+    let words = crate::capabilities::describe(lease.applied(), None).expect("degraded");
+    assert!(
+        words.line.contains("CPU weight refused by the OS"),
+        "{}",
+        words.line
+    );
+}
+
+fn probe_unread(subject: Subject) {
+    let backend = subject.backend(&[Fault::ProbeUnread]);
+    assert!(matches!(backend.declared().memory_cap, Probed::Unread(_)));
+    let mut spec = subject.lease_spec();
+    spec.memory = Some(1 << 30);
+    let lease = backend.create(None, &spec, &|_| Ok(())).expect("a lease");
+    assert!(matches!(
+        lease.applied().memory,
+        Limit::NotApplied {
+            why: NotApplied::Unverified { .. },
+            ..
+        }
+    ));
+}

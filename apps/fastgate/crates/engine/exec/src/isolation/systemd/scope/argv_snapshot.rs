@@ -1,7 +1,9 @@
 //! The exact words a target's scope start hands to `systemd-run`, and the startup shell a child
 //! runs without a slice, pinned for a fixed run in `argv_snapshot/<io>.txt`: one file per answer
 //! of "does the manager delegate `io`", because that answer adds a property.
-//! `FASTGATE_WRITE_GOLDEN=1` writes the file again after a deliberate change.
+//! The `busctl` call that makes a run's slice is pinned in `argv_snapshot/run-slice.txt`, with its
+//! live values masked: the call's remaining timeout and the claim's random nonce. Its environment
+//! is the manager's, which the lease slice's snapshot pins. `FASTGATE_WRITE_GOLDEN=1` writes the files again after a deliberate change.
 
 use super::*;
 use std::fmt::Write as _;
@@ -91,6 +93,51 @@ fn a_target_scope_starts_with_the_pinned_words() {
     assert!(
         committed == now,
         "the words a target scope starts with changed from {}:\n{now}",
+        path.display()
+    );
+}
+
+/// The run slice's start call as words, with its live values masked.
+fn run_slice_snapshot() -> String {
+    let run = fixed_run();
+    let deadline = Instant::now() + std::time::Duration::from_secs(30);
+    let cmd = super::start::transient_command(&run.claim, deadline);
+    let mut out = String::from("== run slice start\n");
+    let _ = writeln!(out, "program {}", cmd.get_program().to_string_lossy());
+    for arg in cmd.get_args() {
+        let arg = arg.to_string_lossy();
+        let word = if arg.starts_with("--timeout=") {
+            "--timeout=<remaining>".to_owned()
+        } else if let Some(rest) = arg.strip_prefix("fast-gate runner ") {
+            let logical = rest.split_once(' ').map_or("", |(_, logical)| logical);
+            format!("fast-gate runner <nonce> {logical}")
+        } else {
+            arg.into_owned()
+        };
+        let _ = writeln!(out, "| {word}");
+    }
+    out
+}
+
+#[test]
+fn the_run_slice_starts_with_the_pinned_busctl_call() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("src/isolation/systemd/scope/argv_snapshot/run-slice.txt");
+    let now = run_slice_snapshot();
+    if std::env::var_os("FASTGATE_WRITE_GOLDEN").is_some() {
+        std::fs::write(&path, &now).expect("write the snapshot");
+        return;
+    }
+    let committed = std::fs::read_to_string(&path).unwrap_or_else(|why| {
+        panic!(
+            "no run slice argv snapshot ({}): {why}. Record it on unchanged code with \
+             FASTGATE_WRITE_GOLDEN=1",
+            path.display()
+        )
+    });
+    assert!(
+        committed == now,
+        "the run slice start call changed from {}:\n{now}",
         path.display()
     );
 }

@@ -235,7 +235,7 @@ fn time_out_direct_capture(root: &Path) {
 fn wait_for_pid(path: &Path) -> i32 {
     let mut pid = None;
     assert!(
-        scope::wait(Duration::from_secs(7), || {
+        crate::isolation::poll::wait(Duration::from_secs(7), || {
             pid = std::fs::read_to_string(path)
                 .ok()
                 .and_then(|s| s.trim().parse().ok());

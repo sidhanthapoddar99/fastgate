@@ -364,7 +364,7 @@ fn reach_group(
         let mut reached = false;
         for anchor in ack
             .into_iter()
-            .chain(crate::machine::group::anchors(&path)?)
+            .chain(crate::machine::witness::anchors(&path)?)
         {
             reached |= procs::signal_identity(anchor.0, anchor.1, rustix::process::Signal::KILL)?;
         }

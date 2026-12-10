@@ -13,12 +13,72 @@ mod linux {
     }
 
     #[test]
-    fn this_process_is_alive_and_its_parent_was_born_first() {
+    fn this_process_is_alive_and_its_parent_was_not_born_after_it() {
         let me = Identity::this().expect("itself");
         assert_eq!(me.pid, std::process::id());
         assert_eq!(me.alive(), Alive::Yes);
         let parent = Identity::parent().expect("read").expect("a live parent");
-        assert_eq!(parent.birth.before(&me.birth), Some(true));
+        assert_eq!(me.birth.before(&parent.birth), Some(false));
+    }
+
+    /// Where the orphan probe writes its answers, when this test binary runs as that probe.
+    const ORPHAN_PROBE: &str = "FG_TEST_ORPHAN_PROBE";
+
+    #[test]
+    fn a_parent_that_died_is_not_the_parent_even_after_a_reaper_adopts_the_child() {
+        if let Some(dir) = std::env::var_os(ORPHAN_PROBE) {
+            return orphan_probe(std::path::Path::new(&dir));
+        }
+        let dir = tempfile::tempdir().expect("answers folder");
+        // The shell starts this binary as the probe in the background, then waits for its stdin to
+        // close and exits, so the probe outlives the parent it recorded.
+        let mut shell = std::process::Command::new("sh")
+            .args(["-c", "\"$0\" --exact \"$1\" >/dev/null 2>&1 & read -r _"])
+            .arg(std::env::current_exe().expect("this test binary"))
+            .arg("process::tests::linux::a_parent_that_died_is_not_the_parent_even_after_a_reaper_adopts_the_child")
+            .env(ORPHAN_PROBE, dir.path())
+            .stdin(std::process::Stdio::piped())
+            .spawn()
+            .expect("sh");
+        let recorded = await_file(&dir.path().join("recorded"));
+        assert_eq!(
+            recorded,
+            shell.id().to_string(),
+            "the probe recorded its shell"
+        );
+        drop(shell.stdin.take());
+        shell.wait().expect("the shell exits");
+        assert_eq!(await_file(&dir.path().join("after")), "none");
+    }
+
+    fn orphan_probe(dir: &std::path::Path) {
+        let parent = Identity::parent().expect("read").expect("the shell runs");
+        std::fs::write(dir.join("recorded"), parent.pid.to_string()).expect("answer");
+        let end = Instant::now() + Duration::from_secs(20);
+        while rustix::process::getppid().map(|pid| pid.as_raw_nonzero().get() as u32)
+            == Some(parent.pid)
+        {
+            assert!(Instant::now() < end, "the shell never exited");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let after = match Identity::parent().expect("read") {
+            None => "none".to_owned(),
+            Some(other) => other.pid.to_string(),
+        };
+        std::fs::write(dir.join("after"), after).expect("answer");
+    }
+
+    fn await_file(path: &std::path::Path) -> String {
+        let end = Instant::now() + Duration::from_secs(20);
+        loop {
+            if let Ok(text) = std::fs::read_to_string(path)
+                && !text.is_empty()
+            {
+                return text;
+            }
+            assert!(Instant::now() < end, "{} never came", path.display());
+            std::thread::sleep(Duration::from_millis(10));
+        }
     }
 
     #[test]

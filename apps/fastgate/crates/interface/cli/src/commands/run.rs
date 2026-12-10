@@ -24,6 +24,8 @@ mod disks;
 mod gate;
 #[cfg(target_os = "linux")]
 mod machine;
+#[cfg(target_os = "linux")]
+pub(crate) use machine::lease_unit;
 #[cfg(not(target_os = "linux"))]
 mod portable;
 #[cfg(not(target_os = "linux"))]

@@ -245,7 +245,7 @@ fn sample(files: &mut PressureFiles) -> Result<(f64, bool), ()> {
     let memory = host::available_memory_share().ok_or(())?;
     let cpu = host::pressure("cpu", "some", &mut files.cpu);
     let mem = host::pressure("memory", "full", &mut files.memory);
-    let (cpu, mem) = (cpu?, mem?);
+    let (cpu, mem) = (cpu.map_err(drop)?, mem.map_err(drop)?);
     let over = over_full(Some(load), Some(memory), cpu, mem);
     Ok((load, over))
 }

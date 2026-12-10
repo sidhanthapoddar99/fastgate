@@ -103,13 +103,12 @@ pub(super) fn dispatch(
     graph: Graph<RunId>,
 ) -> Result<Outcome, Failure> {
     let interrupt = Interrupt::catch_coordinator().map_err(output_fault)?;
-    let parent = super::worker_slice(lease)?;
+    let parent = super::worker_unit(lease)?;
     // Targets run side by side only in a unit whose nested units retire apart.
-    let parallel = parent.as_ref().is_some_and(|dir| {
-        fastgate_exec::isolation::Unit::enclosing_slice(dir.clone(), super::hold_evidence)
-            .parallel()
-    });
-    let capture = Session::under(parent.as_deref(), |path| {
+    let parallel = parent
+        .as_ref()
+        .is_some_and(fastgate_exec::isolation::Unit::parallel);
+    let capture = Session::under(parent.as_ref(), |path| {
         lease.register_scratch(path).map_err(|fault| fault.cause)
     })
     .map_err(capture_fault)?;

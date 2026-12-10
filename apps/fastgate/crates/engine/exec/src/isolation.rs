@@ -5,55 +5,181 @@
 pub mod handle;
 pub mod host;
 pub mod phase;
+pub mod poll;
 pub mod spec;
 pub mod stop;
 pub mod types;
 mod unit;
 
+#[cfg(all(target_os = "linux", any(test, feature = "test-isolation")))]
+pub mod fake;
 #[cfg(target_os = "linux")]
 pub mod group;
 #[cfg(target_os = "linux")]
+mod held;
+#[cfg(target_os = "linux")]
+pub mod signal;
+#[cfg(target_os = "linux")]
 pub mod systemd;
 
+#[cfg(all(test, target_os = "linux"))]
+mod contract;
+
+#[cfg(target_os = "linux")]
+pub use held::{Held, Running};
 #[cfg(target_os = "linux")]
 pub use unit::Claim;
 pub use unit::{CreateFault, HoldEvidence, Unit, UnitCheck};
 
-use crate::capabilities::Kind;
+use crate::capabilities::{Declared, Kind};
 #[cfg(target_os = "linux")]
-use spec::UnitSpec;
+use fastgate_base::process::Identity;
+#[cfg(target_os = "linux")]
+use handle::{Handle, Membership, Presence};
+#[cfg(target_os = "linux")]
+use spec::{Level, UnitSpec};
 
 /// The closed set of backends. A match that misses one fails to compile.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Backend {
     #[cfg(target_os = "linux")]
     Systemd(systemd::Driver),
     #[cfg(target_os = "linux")]
     Group(group::Driver),
+    /// A fake of any platform's backend, for tests.
+    #[cfg(all(target_os = "linux", any(test, feature = "test-isolation")))]
+    Fake(fake::Driver),
 }
 
 impl Backend {
-    pub const fn kind(&self) -> Kind {
+    /// This host's backend, picked once per process: on Linux `systemd` when the user manager can
+    /// make units, else `group`. A test build takes the fake that `FG_TEST_ISOLATION` names.
+    pub fn host() -> Result<&'static Backend, String> {
+        static HOST: std::sync::OnceLock<Result<Backend, String>> = std::sync::OnceLock::new();
+        HOST.get_or_init(pick).as_ref().map_err(Clone::clone)
+    }
+
+    pub fn kind(&self) -> Kind {
         match *self {
             #[cfg(target_os = "linux")]
             Self::Systemd(_) => Kind::Systemd,
             #[cfg(target_os = "linux")]
             Self::Group(_) => Kind::Group,
+            #[cfg(all(target_os = "linux", any(test, feature = "test-isolation")))]
+            Self::Fake(ref driver) => driver.profile().kind(),
         }
     }
 
-    #[cfg(target_os = "linux")]
+    /// What this backend can enforce and measure, read from the host now.
+    pub fn declared(&self) -> Declared {
+        match *self {
+            #[cfg(target_os = "linux")]
+            Self::Systemd(_) => host::declared(true),
+            #[cfg(target_os = "linux")]
+            Self::Group(_) => host::declared(false),
+            #[cfg(all(target_os = "linux", any(test, feature = "test-isolation")))]
+            Self::Fake(ref driver) => driver.declared(),
+        }
+    }
+
     /// Makes a unit, inside `parent` when given, and calls `record` with what names it before
-    /// anything can run in it. A spec part the backend cannot apply refuses the unit.
+    /// anything can run in it. A spec part the backend cannot apply refuses the unit, or reads
+    /// back as not applied; a unit never claims a limit it did not get.
+    #[cfg(target_os = "linux")]
     pub fn create(
         &self,
         parent: Option<&Unit>,
         spec: &UnitSpec,
         record: &dyn Fn(&Claim<'_>) -> Result<(), String>,
     ) -> Result<Unit, CreateFault> {
-        match *self {
-            Self::Systemd(_) => unit::create_slice(parent, spec, record),
-            Self::Group(_) => unit::create_group(parent, spec),
+        match self {
+            Self::Systemd(_) => match (spec.name.level, parent) {
+                (Level::Lease, _) => unit::create_slice(parent, spec, record),
+                (_, Some(parent)) => unit::create_target(parent, spec, record),
+                (_, None) => Err(CreateFault::Unsubmitted(
+                    "a target, part or case unit needs the unit it nests in".into(),
+                )),
+            },
+            Self::Group(_) => unit::create_group(parent, spec, record),
+            #[cfg(any(test, feature = "test-isolation"))]
+            Self::Fake(driver) => unit::create_fake(driver, parent, spec, record),
         }
     }
+
+    /// Starts `command` in `unit`, held so that none of its workload runs before
+    /// [`Held::release`]. The startup shell writes `marker` just before the workload's exec.
+    #[cfg(target_os = "linux")]
+    pub fn spawn(
+        &self,
+        unit: &Unit,
+        command: &std::process::Command,
+        marker: &std::path::Path,
+    ) -> std::io::Result<Held> {
+        if !self.names(unit.handle()) {
+            return Err(std::io::Error::other("the unit belongs to another backend"));
+        }
+        unit.spawn(command, marker)
+    }
+
+    /// Whether `who` belongs to the unit `handle` names, or to one nested in it.
+    #[cfg(target_os = "linux")]
+    pub fn membership(&self, handle: &Handle, who: &Identity) -> Membership {
+        if !self.names(handle) {
+            return Membership::Unknown("the unit belongs to another backend".into());
+        }
+        unit::membership(handle, who)
+    }
+
+    /// Whether the unit `handle` names still holds work, as a process that has only its name, and
+    /// its supervisor's when it has one, can tell.
+    #[cfg(target_os = "linux")]
+    pub fn presence(&self, handle: &Handle, supervisor: Option<&Identity>) -> Presence {
+        if !self.names(handle) {
+            return Presence::Unknown("the unit belongs to another backend".into());
+        }
+        match (self, handle) {
+            #[cfg(any(test, feature = "test-isolation"))]
+            (Self::Fake(driver), Handle::Fake { id }) => {
+                fake::unit::presence(driver, *id, supervisor)
+            }
+            _ => {
+                let _ = supervisor;
+                unit::presence(handle)
+            }
+        }
+    }
+
+    /// Whether `handle` names a unit of this backend.
+    #[cfg(target_os = "linux")]
+    fn names(&self, handle: &Handle) -> bool {
+        match (self, handle) {
+            (Self::Systemd(_), Handle::Slice { .. }) | (Self::Group(_), Handle::Group { .. }) => {
+                true
+            }
+            #[cfg(any(test, feature = "test-isolation"))]
+            (Self::Fake(_), Handle::Fake { .. }) => true,
+            _ => false,
+        }
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn pick() -> Result<Backend, String> {
+    #[cfg(any(test, feature = "test-isolation"))]
+    if let Some(selection) = std::env::var_os(fake::SELECT_ENV) {
+        let selection = selection
+            .into_string()
+            .map_err(|_| format!("{} is not text", fake::SELECT_ENV))?;
+        return fake::Driver::parse(&selection).map(Backend::Fake);
+    }
+    match host::readings(true).manager {
+        Ok(true) => Ok(Backend::Systemd(systemd::Driver)),
+        Ok(false) => Ok(Backend::Group(group::Driver)),
+        Err(why) => Err(format!("the user manager could not be checked: {why}")),
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+fn pick() -> Result<Backend, String> {
+    Err("no isolation backend is built for this platform yet".into())
 }

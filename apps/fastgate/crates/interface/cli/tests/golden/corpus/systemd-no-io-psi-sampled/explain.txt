@@ -456,7 +456,7 @@ exit: Some(0)
       "exit_class": "usage",
       "exit_code": 2,
       "title": "a duration is not valid",
-      "explain": "A duration is one or more whole numbers, each with a unit: `ms`, `s`, `m` or `h`, such as `<dur>`, `<dur>` or `1m30s`. It must be more than zero.",
+      "explain": "A duration is one or more whole numbers, each with a unit: `ms`, `s`, `m` or `h`, such as `30s`, `500ms` or `1m30s`. It must be more than zero.",
       "next": "fastgate help config-files"
     },
     {
@@ -968,7 +968,7 @@ exit: Some(0)
       "exit_class": "usage",
       "exit_code": 2,
       "title": "a heavy-tier target sets no budget",
-      "explain": "A fast-tier target takes `defaults.budget` for each test case. A heavy-tier target holds slow cases on purpose, such as sweeps and real limits, so the fast budget would fail them and no other number is written down. Set `budget` on the target, such as `budget = \"<dur>\"`; raising a budget is a recorded decision.",
+      "explain": "A fast-tier target takes `defaults.budget` for each test case. A heavy-tier target holds slow cases on purpose, such as sweeps and real limits, so the fast budget would fail them and no other number is written down. Set `budget` on the target, such as `budget = \"5m\"`; raising a budget is a recorded decision.",
       "next": "fastgate config explain defaults.budget"
     },
     {

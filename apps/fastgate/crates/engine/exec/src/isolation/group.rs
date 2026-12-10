@@ -1,6 +1,7 @@
 //! The `group` backend: a run's trees are the processes below fastgate, which makes itself their
 //! subreaper, found by walking `/proc` and shown empty by that walk.
 
+pub mod members;
 pub mod reaper;
 pub mod retire;
 pub mod tree;

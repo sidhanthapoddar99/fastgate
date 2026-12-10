@@ -44,6 +44,21 @@ fn readers() -> io::Result<&'static Workers> {
     pool(&READERS, "fastgate-read", Some(&QUEUE_SPACE))
 }
 
+/// Test hooks over the queue readers, for the queue's own tests. Only test builds turn them on.
+#[cfg(feature = "test-pool")]
+pub mod testing {
+    use crate::io_pool::Work;
+    use std::io;
+
+    /// Puts `job` straight on the queue readers' channel, as a read that a caller already
+    /// submitted would sit there, or fails when the channel is full.
+    pub fn queue_read(job: Work) -> io::Result<()> {
+        super::readers()?
+            .try_send(job)
+            .map_err(|e| io::Error::other(format!("the queue readers took no job: {e}")))
+    }
+}
+
 /// A bounded pool owned by one disk observer. Admission never shares these workers with peers.
 #[derive(Default)]
 pub struct DiskWorkers(OnceLock<io::Result<Workers>>);

@@ -6,6 +6,10 @@ rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
 
+[features]
+# Test hooks over the queue readers for the queue's own tests. Only test builds turn it on.
+test-pool = []
+
 [dependencies]
 fastgate-diag.workspace = true
 globset.workspace = true

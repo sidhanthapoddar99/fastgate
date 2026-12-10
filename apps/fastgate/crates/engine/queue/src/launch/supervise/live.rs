@@ -1,6 +1,6 @@
 //! Observe a live command's exit independently of the queue's resource checks.
 
-use crate::machine::{group, members, procs};
+use crate::machine::procs;
 use fastgate_base::deadline::MonotonicDeadline;
 use rustix::fd::OwnedFd;
 use rustix::process::{Signal, pidfd_send_signal};
@@ -69,6 +69,6 @@ fn observe_until(
     }
 }
 
-pub(super) fn signal_slice(dir: &Path, signal: Signal) -> Result<(), String> {
-    members::members(dir).and_then(|candidates| group::signal_descendants(candidates, signal))
+fn signal_slice(dir: &Path, signal: Signal) -> Result<(), String> {
+    fastgate_exec::isolation::signal::Tree::Slice(dir).signal(signal)
 }

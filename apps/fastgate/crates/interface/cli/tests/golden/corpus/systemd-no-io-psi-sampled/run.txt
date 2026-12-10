@@ -605,3 +605,242 @@ exit: Some(2)
 }
 --- stderr
 
+$ FG_TEST_COLD_MEMORY_MIB=512 fastgate run pass --write-cap 1073741824
+exit: Some(0)
+--- stdout
+fastgate run: 1 target · about 1 case · about <dur>
+fastgate run: green · 1 target · 1 case · <dur> · width <share> of 12 · waiting <share>%
+log: <home>/fastgate/logs/<project-name>-<hex>-<hex>/logs/<run>/run.log
+--- stderr
+
+$ FG_TEST_COLD_MEMORY_MIB=512 fastgate run pass --write-cap 1073741824 --json
+exit: Some(0)
+--- stdout
+{
+  "schema_version": 1,
+  "command": "run",
+  "ok": true,
+  "exit_code": 0,
+  "run_id": "<run>",
+  "run_dir": "<home>/fastgate/logs/<project-name>-<hex>-<hex>/<run>",
+  "base": null,
+  "no_work": null,
+  "stopped": null,
+  "queue": "machine",
+  "width": 12,
+  "machine": {
+    "load_max": <live>,
+    "over_full": <live>
+  },
+  "targets": [
+    {
+      "name": "pass",
+      "status": "passed",
+      "tool": null,
+      "wall_ms": <live>,
+      "peak_bytes": <live>,
+      "peak_scope": "cgroup slice",
+      "write_bytes": 0,
+      "write_source": "getrusage",
+      "write_reason": null,
+      "build_placement": "disk",
+      "build_placement_reason": "this runner has no managed native Cargo entry",
+      "log": "<home>/fastgate/logs/<project-name>-<hex>-<hex>/<run>/pass.log",
+      "cases": {
+        "selected": 1,
+        "passed": 1,
+        "failed": 0,
+        "not_run": 0,
+        "unjudged": 0,
+        "skipped": 0
+      },
+      "cpu_ms": <live>,
+      "waiting_ms": <live>,
+      "effective_width": <live>,
+      "waiting_share": <live>
+    }
+  ],
+  "steps": [],
+  "left_out": [
+    {
+      "target": "fail",
+      "why": "not named"
+    }
+  ],
+  "cases": {
+    "selected": 1,
+    "passed": 1,
+    "failed": 0,
+    "not_run": 0,
+    "unjudged": 0,
+    "skipped": 0
+  },
+  "failures": [],
+  "truncated": false,
+  "root": "<project>",
+  "diagnostics": [],
+  "next": [
+    "fastgate times --slowest 10"
+  ],
+  "tmpfs": {
+    "tmpdir_peak_bytes": <live>,
+    "scratch_peak_bytes": <live>,
+    "shmem_peak_bytes": <live>,
+    "tmpdir_limit_bytes": 134217728,
+    "scratch_limit_bytes": 53687091
+  },
+  "write_cap": "sampled",
+  "verdict": {
+    "state": "green",
+    "reason": "",
+    "targets": {
+      "selected": 1,
+      "passed": 1,
+      "failed": 0,
+      "not_run": 0,
+      "no_tests": 0
+    },
+    "elapsed_ms": <live>,
+    "first_failure": null
+  },
+  "estimate": {
+    "targets": 1,
+    "cases": 1,
+    "time_ms": <live>,
+    "finish_ms": <live>,
+    "queue": null
+  },
+  "effective_width": <live>,
+  "waiting_share": <live>,
+  "log": {
+    "path": "<home>/fastgate/logs/<project-name>-<hex>-<hex>/logs/<run>/run.log",
+    "report": "<home>/fastgate/logs/<project-name>-<hex>-<hex>/logs/<run>/report.json"
+  }
+}
+--- stderr
+
+$ FG_TEST_COLD_MEMORY_MIB=512 FASTGATE_GUARD=off fastgate run pass
+exit: Some(0)
+--- stdout
+fastgate run: 1 target · about 1 case · about <dur>
+fastgate run: green · 1 target · 1 case · <dur> · width unknown
+log: <home>/fastgate/logs/<project-name>-<hex>-<hex>/logs/<run>/run.log
+--- stderr
+
+$ FG_TEST_COLD_MEMORY_MIB=512 FASTGATE_GUARD=off fastgate run pass --json
+exit: Some(0)
+--- stdout
+{
+  "schema_version": 1,
+  "command": "run",
+  "ok": true,
+  "exit_code": 0,
+  "run_id": "<run>",
+  "run_dir": "<home>/fastgate/logs/<project-name>-<hex>-<hex>/<run>",
+  "base": null,
+  "no_work": null,
+  "stopped": null,
+  "queue": "machine",
+  "width": 12,
+  "machine": {
+    "load_max": <live>,
+    "over_full": <live>
+  },
+  "targets": [
+    {
+      "name": "pass",
+      "status": "passed",
+      "tool": null,
+      "wall_ms": <live>,
+      "peak_bytes": null,
+      "peak_scope": "none",
+      "write_bytes": 0,
+      "write_source": "getrusage",
+      "write_reason": null,
+      "build_placement": "disk",
+      "build_placement_reason": "this runner has no managed native Cargo entry",
+      "log": "<home>/fastgate/logs/<project-name>-<hex>-<hex>/<run>/pass.log",
+      "cases": {
+        "selected": 1,
+        "passed": 1,
+        "failed": 0,
+        "not_run": 0,
+        "unjudged": 0,
+        "skipped": 0
+      },
+      "cpu_ms": null,
+      "waiting_ms": null,
+      "effective_width": null,
+      "waiting_share": null
+    }
+  ],
+  "steps": [],
+  "left_out": [
+    {
+      "target": "fail",
+      "why": "not named"
+    }
+  ],
+  "cases": {
+    "selected": 1,
+    "passed": 1,
+    "failed": 0,
+    "not_run": 0,
+    "unjudged": 0,
+    "skipped": 0
+  },
+  "failures": [],
+  "truncated": false,
+  "root": "<project>",
+  "diagnostics": [
+    {
+      "code": "FG6031",
+      "severity": "warning",
+      "exit_class": "could-not-run",
+      "title": "the memory guard is required but cannot start here",
+      "cause": "FASTGATE_GUARD=off: children run with no memory guard, and no peak memory is measured; no swap: the machine has no swap (SwapTotal 0 kB)",
+      "location": null,
+      "next": "fastgate help run",
+      "notes": [],
+      "rendered": "warning[FG6031]: FASTGATE_GUARD=off: children run with no memory guard, and no peak memory is measured; no swap: the machine has no swap (SwapTotal 0 kB)\n  hint: run fastgate help run\n"
+    }
+  ],
+  "next": [
+    "fastgate times --slowest 10"
+  ],
+  "tmpfs": {
+    "tmpdir_peak_bytes": <live>,
+    "scratch_peak_bytes": <live>,
+    "shmem_peak_bytes": <live>,
+    "tmpdir_limit_bytes": 134217728,
+    "scratch_limit_bytes": 53687091
+  },
+  "verdict": {
+    "state": "green",
+    "reason": "",
+    "targets": {
+      "selected": 1,
+      "passed": 1,
+      "failed": 0,
+      "not_run": 0,
+      "no_tests": 0
+    },
+    "elapsed_ms": <live>,
+    "first_failure": null
+  },
+  "estimate": {
+    "targets": 1,
+    "cases": 1,
+    "time_ms": <live>,
+    "finish_ms": <live>,
+    "queue": null
+  },
+  "effective_width": null,
+  "waiting_share": null,
+  "log": {
+    "path": "<home>/fastgate/logs/<project-name>-<hex>-<hex>/logs/<run>/run.log",
+    "report": "<home>/fastgate/logs/<project-name>-<hex>-<hex>/logs/<run>/report.json"
+  }
+}
+--- stderr
+

@@ -3,6 +3,7 @@
 use super::{Retire, drain, guard, lock, owned};
 use crate::isolation::group::{retire, tree};
 use crate::isolation::systemd::cgroup::manager;
+use crate::isolation::systemd::retire as slice_retire;
 use crate::isolation::systemd::scope;
 use crate::scratch::Scratch;
 use fastgate_diag::{Diagnostic, codes};
@@ -95,12 +96,15 @@ impl Session {
             .map_err(Failed::Start)?
     }
 
-    /// Use a verified enclosing lease. A fallback lease keeps each capture in its tree.
+    /// Use a verified enclosing lease's unit. A fallback lease keeps each capture in its tree.
     pub fn under(
-        parent: Option<&Path>,
+        parent: Option<&crate::isolation::Unit>,
         register: impl FnOnce(&Path) -> Result<(), String>,
     ) -> Result<Self, Failed> {
-        Self::registered(Placement::Leased(parent), register)
+        Self::registered(
+            Placement::Leased(parent.and_then(crate::isolation::Unit::dir)),
+            register,
+        )
     }
 
     /// Serialize captures in this process under an already verified queue lease.
@@ -304,7 +308,7 @@ impl Session {
         let mut kill = || {
             let observed = scope::workload_observed(pid as u32, &marker);
             if let Some(slice) = &slice {
-                retire::kill_capture(pid, slice);
+                slice_retire::kill_capture(pid, slice);
             } else {
                 let _ = tree::kill_all();
             }
@@ -454,11 +458,11 @@ impl Session {
         let (retired, fault) = match slice {
             Some(slice) => {
                 if stopped {
-                    retire::kill_capture(pid, &slice);
+                    slice_retire::kill_capture(pid, &slice);
                 }
                 // The kernel still counts the waitable leader in the scope until it is reaped.
                 self.reap(child)?;
-                retire::slice(&slice, grace)
+                slice_retire::slice(&slice, grace)
             }
             None if !stopped => {
                 self.reap(child)?;

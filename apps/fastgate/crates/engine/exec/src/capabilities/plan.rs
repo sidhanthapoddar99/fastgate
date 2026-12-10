@@ -24,6 +24,14 @@ impl Asked {
         }
     }
 
+    /// Only the grant as a memory cap, for the check a command makes inside its queue lease.
+    pub fn memory() -> Self {
+        Self {
+            memory: true,
+            ..Self::default()
+        }
+    }
+
     /// Only the gate's memory high line, for the check the gate makes before its ladder.
     pub fn memory_soft() -> Self {
         Self {

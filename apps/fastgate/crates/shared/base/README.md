@@ -12,7 +12,7 @@ Small helpers that two or more fastgate crates need, with no domain types beyond
 | `fs::flock` | `FileLock`: an advisory lock released when its owner is done, even while another descriptor is open |
 | `fs::file` | `FileId`, `id_from_file`, `id_at`, `id_following`, `id_with_metadata`, `is_link`, `modified`, `changed`, `attributes`, `id_from_metadata` (Unix), `open_windows` (Windows): the identity of an opened file or folder, with no bytes read |
 | `fs::inspect` | `metadata`, `absolute`, `split_absolute`, `regular`, `identity`, `Identity`, `directories`, `DirectoryIdentity`: inspect a path without following a link in any component, and record a file's or folder's revision |
-| `launch` | `spawn`, `output`, `status`, `replace` (Unix), `replace_current` (Linux): start a child; on Linux every spawn registers with `reaper` |
+| `launch` | `spawn`, `output`, `status`, `replace` (Unix), `replace_current` (Linux): start a child; on Linux every spawn registers with `reaper`. `locked` runs a spawn under the process-wide spawn lock on macOS, where a pipe is made before it is marked close-on-exec and a parallel spawn could inherit it; Linux and Windows take no lock |
 | `reaper` (Linux) | the process-wide register of direct children: `spawn`, `spawn_with`, `output`, `reap_unregistered`, `retired`, `WAIT_EXIT`, `OBSERVE_EXIT`. The background reaper that uses it lives in `fastgate-exec` |
 | `proc` (Linux) | `Stat` (`parse`, `parse_bytes`, `field`, `number`, `state`, `parent`, `group`, `session`, `threads`, `start_time`), `stat_path`, `vanished`, `BOOT_ID`, `is_boot_id`, `is_loose_boot_id`, `boot_id`: `/proc/<pid>/stat` fields past a command name that may hold spaces and parentheses, and the kernel boot ID with its strict and its looser shape check |
 | `RunId` | one run's ID: a safe file name, `new` validates it (`FG8008`), `generate` makes a unique one; serialized as a string |
@@ -26,6 +26,10 @@ Small helpers that two or more fastgate crates need, with no domain types beyond
 | `executable` | `candidates`, `is_executable`: the `PATH` lookup order and the executable check |
 | `amount` | `Amount`, `Unit`, `parse` and the `THREADS_PATTERN`, `MEMORY_PATTERN` and `PERCENT_PATTERN` schema patterns: thread counts, memory sizes and percentages written as text |
 | `duration` | `parse` and `PATTERN`: durations such as `1m30s` |
+| `process` | `Identity` (`this`, `of`, `parent`, `alive`), `Birth`, `Alive`, `same_boot` and `ExitWaiter`: a process named by its ID and its start, so a reused ID never passes for it. `parent` gives the parent recorded at its first call, and `None` once that parent has died, even after another process adopts this one |
+| `bounded_io`, `io_pool`, `deadline` | bounded reads and writes of small local files on worker pools that a stalled kernel call cannot block (`read_before`, `write_before`, `within`, `READ_TIMEOUT`), the pools themselves (`WORKER_THREADS`, `WORKER_BACKLOG`) and `MonotonicDeadline` |
+
+The `test-pool` feature adds `bounded_io::testing::queue_read`, which puts a job straight on the queue readers' channel so a test can fill its backlog. Only the queue's test build turns it on.
 
 ## Depends on
 

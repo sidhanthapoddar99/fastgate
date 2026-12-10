@@ -17,10 +17,34 @@ command = ["/bin/sh", "-c", "echo out; echo err >&2; exit 1"]
 "#;
 
 fn targets() -> Sample {
-    let sample = Sample::new();
+    with_targets(Sample::new())
+}
+
+fn with_targets(sample: Sample) -> Sample {
     let root = sample.dir.path();
     fs::write(root.join("fastgate.toml"), TARGETS).expect("fixture config");
     git(root, &["commit", "-qam", "two targets"]);
+    sample
+}
+
+/// A fixture whose checkout sits on the slot's own build disk, whatever filesystem `TMPDIR` is.
+/// `doctor` lists the free space of the checkout's filesystem and skips a RAM-backed one, so a
+/// checkout in a tmpfs `TMPDIR` would drop that line and the case would test the host instead of
+/// the code.
+fn targets_on_disk() -> Sample {
+    let sample = with_targets(Sample::in_target_dir());
+    let kind = rustix::fs::statfs(sample.dir.path())
+        .expect("the fixture checkout's filesystem")
+        .f_type;
+    // The type tmpfs reports through `statfs`, typed as this target's `f_type`.
+    let tmpfs = 0x0102_1994;
+    assert_ne!(
+        kind,
+        tmpfs,
+        "the build folder {} is on tmpfs, so doctor would list no disk for the checkout; put the \
+         target folder on a disk",
+        env!("CARGO_TARGET_TMPDIR")
+    );
     sample
 }
 
@@ -33,6 +57,8 @@ fn run() {
     r.both(&["run", "--no-fail-fast"], &[LIGHT_JOBS]);
     r.both(&["run", "missing"], &[]);
     r.both(&["run", "pass"], &[("FASTGATE_GUARD", "bogus")]);
+    r.both(&["run", "pass", "--write-cap", "1073741824"], &[LIGHT_JOBS]);
+    r.both(&["run", "pass"], &[LIGHT_JOBS, ("FASTGATE_GUARD", "off")]);
     check("run", &r);
 }
 
@@ -161,7 +187,7 @@ fn machine_status() {
 
 #[test]
 fn doctor() {
-    let sample = targets();
+    let sample = targets_on_disk();
     let mut r = Recorder::new(&sample);
     r.host();
     r.both(&["doctor"], &[]);

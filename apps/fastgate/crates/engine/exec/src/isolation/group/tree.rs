@@ -276,7 +276,7 @@ pub(crate) fn recover_group(pid: i32, group: i32, start: u64) -> Result<(), Stri
 
 fn retire_verified_group(pid: i32, start: u64) -> Result<(), String> {
     let mut fault = None;
-    let gone = crate::isolation::systemd::scope::wait(std::time::Duration::from_secs(5), || {
+    let gone = crate::isolation::poll::wait(std::time::Duration::from_secs(5), || {
         let seen = scan();
         if let Some(why) = seen.errors.first() {
             fault.get_or_insert_with(|| why.clone());
@@ -332,7 +332,7 @@ pub fn kill_all() -> Result<bool, String> {
             scan()
         },
         &mut signal,
-        &mut |pass| crate::isolation::systemd::scope::wait(std::time::Duration::from_secs(5), pass),
+        &mut |pass| crate::isolation::poll::wait(std::time::Duration::from_secs(5), pass),
     )
 }
 

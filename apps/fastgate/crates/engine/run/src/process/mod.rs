@@ -15,6 +15,7 @@ use charges::Charges;
 // The scope module is the platform's: the supervisor's on Linux, and a stand-in with no slice
 // elsewhere, so the session names it the same way on every platform.
 use fastgate_exec::isolation::group::{retire, tree};
+use fastgate_exec::isolation::systemd::retire as slice_retire;
 pub(crate) use fastgate_exec::isolation::systemd::scope;
 use fastgate_exec::isolation::{HoldEvidence, Unit, UnitCheck};
 use fastgate_exec::process::{Retire, owned};
@@ -533,13 +534,15 @@ impl Launcher {
         let (mut retired, fault) = if let Some(slice) = slice.as_ref() {
             reap();
             if separate_case {
-                retire::slice(slice, self.grace)
+                slice_retire::slice(slice, self.grace)
             } else {
                 lock(&self.charges)
                     .if_exclusive(|| {
-                        retire::slice_reaping(slice, self.grace, || tree::no_children().map(|_| ()))
+                        slice_retire::slice_reaping(slice, self.grace, || {
+                            tree::no_children().map(|_| ())
+                        })
                     })
-                    .unwrap_or_else(|| retire::slice(slice, self.grace))
+                    .unwrap_or_else(|| slice_retire::slice(slice, self.grace))
             }
         } else {
             let mut reap = Some(reap);
