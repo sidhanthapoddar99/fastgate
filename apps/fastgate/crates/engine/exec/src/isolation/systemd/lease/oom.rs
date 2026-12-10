@@ -612,10 +612,14 @@ mod tests {
         write("memory.events.local", "max 2\noom 0\noom_kill 0\n");
         let unit = HeldUnit::from_slice(dir.path(), pin);
         let before = unit.cap_baseline();
+        // The advisory read has a 50 ms window. It runs on this thread, so it never waits behind
+        // the shared readers that other tests keep busy.
         let sampled = || {
-            local_cap_events(&unit.fd, dir.path(), before)
-                .unwrap()
-                .cap_at_peak
+            fastgate_base::bounded_io::testing::inline(|| {
+                local_cap_events(&unit.fd, dir.path(), before)
+                    .unwrap()
+                    .cap_at_peak
+            })
         };
         write("memory.events", "max 99\noom 0\noom_kill 0\n");
 

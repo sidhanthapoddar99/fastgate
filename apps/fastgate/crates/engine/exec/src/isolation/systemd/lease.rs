@@ -38,8 +38,10 @@ mod client;
 mod memory_high;
 mod oom;
 mod ownership;
+mod read_back;
 pub use memory_high::MemoryHigh;
 pub use oom::{CapBaseline, FailedScope, HeldUnit, LauncherOom, SliceMemory};
+pub use read_back::{Asked, applied, read_back};
 #[cfg(any(test, feature = "test-lease"))]
 pub mod testing;
 pub use ownership::{SliceOwnership, description};
@@ -254,66 +256,7 @@ pub fn verify_memory_cap(dir: &Path, bytes: u64) -> Result<u64, String> {
     ))
 }
 
-/// The limits a lease's slice at `dir` holds, read back against what it asked: a memory cap of
-/// `memory` bytes with swap off, and a CPU weight of `weight`. A limit that reads back other than
-/// asked, or cannot be read, is unverified.
-pub fn applied(dir: &Path, memory: u64, weight: u32) -> crate::capabilities::Applied {
-    use crate::capabilities::{Applied, Limit, NotApplied};
-    let unverified = |why: String| NotApplied::Unverified { why };
-    let max = read_memory_limit(dir, "memory.max").and_then(|max| {
-        (0 < max && max <= memory).then_some(max).ok_or_else(|| {
-            format!(
-                "{} reads {max}, not at most {memory}",
-                dir.join("memory.max").display()
-            )
-        })
-    });
-    let swap = read_memory_limit(dir, "memory.swap.max").and_then(|swap| {
-        (swap == 0).then_some(()).ok_or_else(|| {
-            format!(
-                "{} reads {swap}, not 0",
-                dir.join("memory.swap.max").display()
-            )
-        })
-    });
-    let asked_weight = u16::try_from(weight).unwrap_or(u16::MAX);
-    let cpu = read_memory_limit(dir, "cpu.weight").and_then(|read| {
-        (read == u64::from(weight))
-            .then_some(asked_weight)
-            .ok_or_else(|| {
-                format!(
-                    "{} reads {read}, not {weight}",
-                    dir.join("cpu.weight").display()
-                )
-            })
-    });
-    Applied {
-        memory: max.map_or_else(
-            |why| Limit::NotApplied {
-                asked: memory,
-                why: unverified(why),
-            },
-            Limit::Kernel,
-        ),
-        swap_off: swap.map_or_else(
-            |why| Limit::NotApplied {
-                asked: (),
-                why: unverified(why),
-            },
-            Limit::Kernel,
-        ),
-        cpu_weight: cpu.map_or_else(
-            |why| Limit::NotApplied {
-                asked: asked_weight,
-                why: unverified(why),
-            },
-            Limit::Kernel,
-        ),
-        ..Applied::not_asked()
-    }
-}
-
-fn read_memory_limit(dir: &Path, field: &str) -> Result<u64, String> {
+pub(super) fn read_memory_limit(dir: &Path, field: &str) -> Result<u64, String> {
     read_memory_field(dir, field)?
         .trim()
         .parse()

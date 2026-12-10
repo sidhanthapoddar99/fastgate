@@ -6,6 +6,7 @@ use super::keeper::{self, Keeper, OwnerEnd};
 use super::log::{self, Call};
 use super::profile::{Driver, Fault, Profile};
 use super::scan::{self, Member, TAG};
+use super::state;
 use crate::capabilities::{Applied, CapEvent, Escape, Evidence, Proof};
 use crate::isolation::handle::{Census, Handle, Membership, Presence};
 use crate::isolation::held::{self, Held, Then};
@@ -19,9 +20,6 @@ use std::path::Path;
 use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
-
-/// Units whose maker heard no reply: they may exist with nothing in them yet.
-static LOST: Mutex<BTreeSet<u64>> = Mutex::new(BTreeSet::new());
 
 /// What a unit learned while its work ran.
 #[derive(Debug, Default)]
@@ -37,8 +35,9 @@ pub(crate) struct FakeUnit {
     asked_memory: Option<u64>,
     seen: Arc<Mutex<Seen>>,
     owner: Option<OwnerEnd>,
-    /// Kept last, so it is dropped once everything else of the unit is.
-    _keeper: Option<Keeper>,
+    keeper: Option<Keeper>,
+    /// Whether the unit's maker heard no reply, so its folder outlives it.
+    lost: bool,
 }
 
 fn next_id() -> u64 {
@@ -46,7 +45,9 @@ fn next_id() -> u64 {
     (u64::from(std::process::id()) << 24) | (NEXT.fetch_add(1, Ordering::Relaxed) & 0xff_ffff)
 }
 
-/// Makes a unit, inside `parent` when given, and records its name before returning it.
+/// Makes a unit, inside `parent` when given, and records its name before returning it. A unit
+/// with no parent nests in the fake unit this process runs in, if any, so a lease made by a
+/// process that runs inside another unit keeps that unit's chain.
 pub(crate) fn create(
     driver: &Driver,
     parent: Option<&FakeUnit>,
@@ -65,34 +66,73 @@ pub(crate) fn create(
             "a target, part or case unit needs the unit it nests in".into(),
         ));
     }
+    if let Some(refused) = driver.refusal(parent.is_some(), spec) {
+        return Err(refused);
+    }
     if parent.is_none() {
         crate::isolation::group::tree::become_subreaper().map_err(CreateFault::Unsubmitted)?;
     }
     let handle = Handle::Fake { id };
     record(&Claim::Handle(&handle)).map_err(CreateFault::Unsubmitted)?;
     log::push(Call::Record(id));
-    let keeper = match driver.profile() {
-        Profile::Windows => Some(Keeper::start(id).map_err(|e| {
-            CreateFault::Unsubmitted(format!("fake: the unit's keeper did not start: {e}"))
-        })?),
-        Profile::LinuxSystemd | Profile::LinuxGroup | Profile::Macos => None,
+    let unmade = |what: &str, e: std::io::Error| {
+        CreateFault::Unsubmitted(format!("fake: the unit's {what}: {e}"))
     };
-    let unit = FakeUnit {
+    let dir = state::make(id).map_err(|e| unmade("folder could not be made", e))?;
+    let mut unit = FakeUnit {
         driver: driver.clone(),
         id,
-        tag: format!("{}/{id}", parent.map_or("", |p| p.tag.as_str())),
+        tag: format!(
+            "{}/{id}",
+            parent.map_or_else(enclosing_tag, |p| p.tag.clone())
+        ),
         asked_memory: spec.memory,
         seen: Arc::default(),
-        owner: keeper.as_ref().map(Keeper::owner),
-        _keeper: keeper,
+        owner: None,
+        keeper: None,
+        lost: false,
     };
+    state::write_chain(id, &unit.tag).map_err(|e| unmade("tag could not be written", e))?;
+    driver
+        .report(id, spec)
+        .map_err(|e| unmade("limits could not be set", e))?;
+    if driver.profile() == Profile::Windows {
+        let ledger = state::ledger_path(id).map_err(|e| unmade("ledger", e))?;
+        let keeper = Keeper::start(id, &ledger).map_err(|e| unmade("keeper did not start", e))?;
+        unit.owner = Some(keeper.owner());
+        unit.keeper = Some(keeper);
+    }
     if driver.shows(Fault::LostCreateReply) {
-        lock(&LOST).insert(id);
+        unit.lost = true;
+        state::mark_lost(id).map_err(|e| unmade("lost reply could not be marked", e))?;
         return Err(CreateFault::Uncertain(
             "fake: the unit was made, but the reply to its maker was lost".into(),
         ));
     }
-    Ok((unit, driver.applied(spec)))
+    let applied = driver.read_back(spec, &dir);
+    Ok((unit, applied))
+}
+
+/// The tag of the fake unit this process runs in, or none outside one.
+fn enclosing_tag() -> String {
+    std::env::var(TAG).unwrap_or_default()
+}
+
+/// The fake unit this process runs in: the innermost its tag names.
+pub(crate) fn current() -> Option<u64> {
+    scan::chain(&enclosing_tag()).last().copied()
+}
+
+impl Drop for FakeUnit {
+    /// Ends the unit's keeper, which kills what the unit still holds, then removes the unit's
+    /// folder. A unit whose maker heard no reply keeps its folder, so a prober in any process
+    /// still finds it; a maker that dies without dropping its unit leaves the folder too.
+    fn drop(&mut self) {
+        drop(self.keeper.take());
+        if !self.lost {
+            state::remove(self.id);
+        }
+    }
 }
 
 impl FakeUnit {
@@ -122,7 +162,17 @@ impl FakeUnit {
             command
         };
         let child = held::launch(prefix, command, &[(TAG.into(), self.tag.clone())], true)?;
-        held::hold(child, Some(self.then()))
+        let held = held::hold(child, Some(self.then()))?;
+        if let fastgate_base::process::Birth::LinuxTicks { ticks, .. } = held.identity().birth {
+            let started = [(held.identity().pid, ticks)];
+            if let Err(e) = state::record(&scan::chain(&self.tag), &started) {
+                held.abandon();
+                return Err(std::io::Error::other(format!(
+                    "fake: the unit's ledger could not be written: {e}"
+                )));
+            }
+        }
+        Ok(held)
     }
 
     /// What happens once a workload is let run: the faults that act on running work.
@@ -269,8 +319,11 @@ pub(crate) fn presence(driver: &Driver, id: u64, supervisor: Option<&Identity>) 
     }
     match scan::members(id) {
         Ok(found) if !found.is_empty() => Presence::Present,
-        Ok(_) if lock(&LOST).contains(&id) => Presence::Retiring,
-        Ok(_) => Presence::Absent,
+        Ok(_) => match state::lost(id) {
+            Ok(true) => Presence::Retiring,
+            Ok(false) => Presence::Absent,
+            Err(e) => Presence::Unknown(format!("the unit's folder could not be read: {e}")),
+        },
         Err(why) => Presence::Unknown(why),
     }
 }

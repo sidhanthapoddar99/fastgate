@@ -10,6 +10,16 @@
 //! - I7: no unit claims a limit it did not get.
 //! - I8: an unknown answer carries its reason and is read again at the next ask.
 //!
+//! The scenario tests run the run model's unit-level scenarios on every backend: leaves run apart
+//! except in a process group, and a failing leaf stops its siblings. A dead supervisor, an
+//! escaped process and a cap are the I5 and fault tests.
+//!
+//! The tracking tests check that a unit keeps a process that cleared its environment or whose
+//! parent exited, and that a lease made inside a unit by another process stays inside it. The
+//! fake finds a process by a variable, a ledger and its ancestry, so it misses one whose
+//! environment was cleared and whose parent exited before any census saw it; only the real
+//! backends, which the kernel tracks, are held to that case.
+//!
 //! A sweeper that ends an orphaned tree does not exist yet, so the invariant that it never
 //! touches a supervised lease has no test here. Each backend runs in a fresh process of this test
 //! binary, because a backend takes this process's children and its reaper.
@@ -20,4 +30,6 @@ mod honesty;
 mod nesting;
 mod placement;
 mod retirement;
+mod scenarios;
+mod tracking;
 mod unknown;

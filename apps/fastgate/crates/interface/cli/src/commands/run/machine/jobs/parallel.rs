@@ -270,7 +270,7 @@ impl Driver<'_, '_> {
             }
         };
         let mut channel = Channel::local(
-            fastgate_exec::link::Link::host(),
+            fastgate_link::Link::host(),
             job.run.as_str(),
             vec![job.target.clone()],
             job.part.clone(),
@@ -313,7 +313,7 @@ impl Driver<'_, '_> {
             if let Some(pid) = pid {
                 verified_exec = true;
                 if birth.is_none() {
-                    birth = fastgate_exec::link::birth_of(pid);
+                    birth = fastgate_link::birth_of(pid);
                 }
                 if let Some(tick) = birth {
                     channel.read(pid, tick);

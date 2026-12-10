@@ -86,10 +86,6 @@ impl<'a> Progress<'a> {
 }
 
 #[cfg(target_os = "linux")]
-fn open<'a>(
-    address: &fastgate_exec::link::events::Endpoint,
-    run_id: &str,
-    part: Option<&str>,
-) -> To<'a> {
+fn open<'a>(address: &fastgate_link::events::Endpoint, run_id: &str, part: Option<&str>) -> To<'a> {
     Client::open(address, run_id, part).map_or(To::Nobody, To::Worker)
 }

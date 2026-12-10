@@ -798,11 +798,11 @@ exit: Some(0)
       "severity": "warning",
       "exit_class": "could-not-run",
       "title": "the memory guard is required but cannot start here",
-      "cause": "FASTGATE_GUARD=off: children run with no memory guard, and no peak memory is measured; no swap: the machine has no swap (SwapTotal 0 kB)",
+      "cause": "FASTGATE_GUARD=off: children run with no memory guard, and no peak memory is measured; no swap: <host swap proof>",
       "location": null,
       "next": "fastgate help run",
       "notes": [],
-      "rendered": "warning[FG6031]: FASTGATE_GUARD=off: children run with no memory guard, and no peak memory is measured; no swap: the machine has no swap (SwapTotal 0 kB)\n  hint: run fastgate help run\n"
+      "rendered": "warning[FG6031]: FASTGATE_GUARD=off: children run with no memory guard, and no peak memory is measured; no swap: <host swap proof>\n  hint: run fastgate help run\n"
     }
   ],
   "next": [

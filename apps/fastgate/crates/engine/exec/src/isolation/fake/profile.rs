@@ -6,9 +6,11 @@ use crate::capabilities::{
     Applied, CapEvidence, Declared, Enforcement, Escape, Kind, Limit, Measure, NotApplied,
     OwnerDeath, PeakKind, Probed, Proof, Reach, Readings,
 };
-use crate::isolation::spec::UnitSpec;
+use crate::isolation::spec::{Level, UnitSpec};
 use crate::isolation::systemd::lease;
 use crate::isolation::types::CpuClass;
+use crate::isolation::unit::CreateFault;
+use std::path::Path;
 use std::time::Duration;
 
 /// The variable that selects the fake backend in a test build: `fake:<profile>[,<fault>…]`.
@@ -273,48 +275,202 @@ impl Driver {
         declared
     }
 
-    /// The limits a unit made for `spec` reads back: each asked limit as the declared set holds
-    /// it, a refused CPU weight as refused, and nothing a declared set does not hold.
-    pub fn applied(&self, spec: &UnitSpec) -> Applied {
+    /// Why the imitated backend refuses to make a unit for `spec`, nested in a unit when `nested`,
+    /// in the words the real Linux backends give: a nested unit that asks a limit of its own, a
+    /// lease nested in a process group, a process group asked for any limit or for swap off, and a
+    /// systemd lease asked to leave swap on.
+    pub(crate) fn refusal(&self, nested: bool, spec: &UnitSpec) -> Option<CreateFault> {
+        use crate::isolation::unit::{refuse_beyond_nested, refuse_beyond_run, refuse_limits};
+        let what = match self.profile {
+            Profile::LinuxSystemd => "a systemd unit",
+            Profile::LinuxGroup => "a process group",
+            Profile::Windows => "a Job",
+            Profile::Macos => "a process group in a session",
+        };
+        let refused = match (nested, spec.name.level, self.profile) {
+            (true, _, Profile::LinuxGroup) => refuse_beyond_nested(spec, what),
+            (true, Level::Lease, _) => Ok(()),
+            (true, _, _) => refuse_limits(spec, what),
+            (false, _, Profile::LinuxGroup) => refuse_beyond_run(spec, what),
+            (false, _, _) => Ok(()),
+        };
+        if let Err(fault) = refused {
+            return Some(fault);
+        }
+        match self.profile {
+            Profile::LinuxGroup if spec.swap_off => Some(CreateFault::Unsubmitted(
+                "a process group cannot turn swap off".into(),
+            )),
+            Profile::LinuxSystemd if !nested && !spec.swap_off => Some(CreateFault::Unsubmitted(
+                "a systemd run slice always turns swap off, so it cannot leave swap on".into(),
+            )),
+            _ => None,
+        }
+    }
+
+    /// Writes into unit `id`'s folder what the imitated OS reports once it set the limits `spec`
+    /// asks: a cgroup's files on `linux-systemd`, a Job's limits on `windows`, the policer's budget
+    /// on `macos`, and nothing for a limit the backend cannot hold. With `probe-unread` the OS
+    /// reports nothing, and with `cpu-refused` it reports the refusal instead of the weight.
+    pub(crate) fn report(&self, id: u64, spec: &UnitSpec) -> std::io::Result<()> {
+        if self.shows(Fault::ProbeUnread) {
+            return Ok(());
+        }
+        let mut files: Vec<(&str, String)> = Vec::new();
+        let weight = spec.cpu.map(|class| self.profile.weight(class));
+        match self.profile {
+            Profile::LinuxSystemd => {
+                files.extend(spec.memory.map(|bytes| ("memory.max", bytes.to_string())));
+                files.extend(
+                    spec.memory_soft
+                        .map(|bytes| ("memory.high", bytes.to_string())),
+                );
+                files.extend(spec.swap_off.then(|| ("memory.swap.max", "0".to_owned())));
+                files.extend(weight.map(|weight| ("cpu.weight", weight.to_string())));
+            }
+            Profile::LinuxGroup => {}
+            Profile::Windows => {
+                files.extend(spec.memory.map(|bytes| (JOB_MEMORY, bytes.to_string())));
+                files.extend(weight.map(|weight| {
+                    if self.shows(Fault::CpuRefused) {
+                        (JOB_CPU_REFUSED, CPU_REFUSED.to_owned())
+                    } else {
+                        (JOB_CPU, weight.to_string())
+                    }
+                }));
+            }
+            Profile::Macos => {
+                files.extend(spec.memory.map(|bytes| (POLICER_BUDGET, bytes.to_string())));
+            }
+        }
+        for (file, value) in files {
+            super::state::write(id, file, &value)?;
+        }
+        Ok(())
+    }
+
+    /// The limits a unit made for `spec` holds, read back from what its OS reports in `dir`, never
+    /// copied from the ask: the `linux-systemd` profile reads its cgroup files as the real backend
+    /// reads a lease's slice; the others read the Job's limits or the policer's budget. A limit
+    /// the declared set lacks reads back as the host lacking it.
+    pub fn read_back(&self, spec: &UnitSpec, dir: &Path) -> Applied {
         let declared = self.declared();
-        let cpu_weight = match spec.cpu.map(|class| self.profile.weight(class)) {
-            Some(weight) if self.shows(Fault::CpuRefused) => Limit::NotApplied {
-                asked: weight,
-                why: NotApplied::Refused {
-                    os: "fake: the CPU rate was refused under fair share scheduling (error 50)"
-                        .into(),
+        let weight = spec.cpu.map(|class| self.profile.weight(class));
+        if self.profile == Profile::LinuxSystemd {
+            let mut applied = lease::read_back(
+                dir,
+                &lease::Asked {
+                    memory: spec.memory,
+                    memory_high: spec.memory_soft,
+                    swap_off: spec.swap_off,
+                    weight: weight.map(u32::from),
                 },
+            );
+            applied.write_cap = Limit::NotAsked;
+            return applied;
+        }
+        let read = |file: &str| std::fs::read_to_string(dir.join(file));
+        let cpu_weight = match (weight, read(JOB_CPU_REFUSED)) {
+            (Some(asked), Ok(os)) => Limit::NotApplied {
+                asked,
+                why: NotApplied::Refused { os },
             },
-            weight => held(weight, &declared.cpu_weight),
+            (weight, _) => reported(weight, &declared.cpu_weight, dir, JOB_CPU),
+        };
+        let memory_file = match self.profile {
+            Profile::Macos => POLICER_BUDGET,
+            _ => JOB_MEMORY,
         };
         Applied {
-            memory: held(spec.memory, &declared.memory_cap),
-            memory_soft: held(spec.memory_soft, &declared.memory_soft),
-            swap_off: held(spec.swap_off.then_some(()), &declared.swap_off),
+            memory: reported(spec.memory, &declared.memory_cap, dir, memory_file),
+            memory_soft: reported(spec.memory_soft, &declared.memory_soft, dir, "memory.high"),
+            swap_off: swap_reported(spec.swap_off, &declared.swap_off, dir),
             cpu_weight,
             write_cap: Limit::NotAsked,
         }
     }
+
+    /// The file in which a unit's OS reports how it holds `limit`, where this profile has one.
+    pub fn report_file(&self, limit: ReportedLimit) -> Option<&'static str> {
+        match (self.profile, limit) {
+            (Profile::LinuxSystemd, ReportedLimit::Memory) => Some("memory.max"),
+            (Profile::LinuxSystemd, ReportedLimit::SoftLine) => Some("memory.high"),
+            (Profile::LinuxSystemd, ReportedLimit::Swap) => Some("memory.swap.max"),
+            (Profile::LinuxSystemd, ReportedLimit::Cpu) => Some("cpu.weight"),
+            (Profile::Windows, ReportedLimit::Memory) => Some(JOB_MEMORY),
+            (Profile::Windows, ReportedLimit::Cpu) => Some(JOB_CPU),
+            (Profile::Macos, ReportedLimit::Memory) => Some(POLICER_BUDGET),
+            _ => None,
+        }
+    }
 }
 
-/// How an asked value holds on a host that declares `probed` for it.
-fn held<T>(asked: Option<T>, probed: &Probed<Enforcement>) -> Limit<T> {
+/// A limit a unit's OS can report.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReportedLimit {
+    Memory,
+    SoftLine,
+    Swap,
+    Cpu,
+}
+
+/// The `windows` profile's Job memory limit, in bytes of commit.
+const JOB_MEMORY: &str = "job.memory";
+/// The `windows` profile's Job CPU rate weight.
+const JOB_CPU: &str = "job.cpu";
+/// The words the `windows` profile's OS gave when it refused the CPU rate.
+const JOB_CPU_REFUSED: &str = "job.cpu.refused";
+/// The `macos` profile's policed memory budget, in bytes.
+const POLICER_BUDGET: &str = "policer.budget";
+const CPU_REFUSED: &str = "fake: the CPU rate was refused under fair share scheduling (error 50)";
+
+/// How swap off holds, read back as a swap limit of 0, which only a cgroup's file reports.
+fn swap_reported(asked: bool, probed: &Probed<Enforcement>, dir: &Path) -> Limit<()> {
+    if !asked {
+        return Limit::NotAsked;
+    }
+    match reported(Some(0u64), probed, dir, "memory.swap.max") {
+        Limit::NotAsked => Limit::NotAsked,
+        Limit::Kernel(_) => Limit::Kernel(()),
+        Limit::Policed { every, .. } => Limit::Policed { value: (), every },
+        Limit::NotApplied { why, .. } => Limit::NotApplied { asked: (), why },
+    }
+}
+
+/// How an asked value holds on a host that declares `probed` for it, read back from `file` in
+/// `dir`: held only when the file reads the asked value.
+fn reported<T: Copy + PartialEq + std::fmt::Display + std::str::FromStr>(
+    asked: Option<T>,
+    probed: &Probed<Enforcement>,
+    dir: &Path,
+    file: &str,
+) -> Limit<T> {
     let Some(value) = asked else {
         return Limit::NotAsked;
     };
-    match probed {
-        Probed::Known(Enforcement::Kernel) => Limit::Kernel(value),
-        Probed::Known(Enforcement::Policed { every }) => Limit::Policed {
-            value,
-            every: *every,
+    let unverified = |why: String| Limit::NotApplied {
+        asked: value,
+        why: NotApplied::Unverified { why },
+    };
+    let every = match probed {
+        Probed::Known(Enforcement::Absent) => {
+            return Limit::NotApplied {
+                asked: value,
+                why: NotApplied::HostLacks,
+            };
+        }
+        Probed::Unread(why) => return unverified(why.clone()),
+        Probed::Known(Enforcement::Kernel) => None,
+        Probed::Known(Enforcement::Policed { every }) => Some(*every),
+    };
+    let path = dir.join(file);
+    match std::fs::read_to_string(&path).map(|text| text.trim().parse::<T>()) {
+        Ok(Ok(read)) if read == value => match every {
+            None => Limit::Kernel(value),
+            Some(every) => Limit::Policed { value, every },
         },
-        Probed::Known(Enforcement::Absent) => Limit::NotApplied {
-            asked: value,
-            why: NotApplied::HostLacks,
-        },
-        Probed::Unread(why) => Limit::NotApplied {
-            asked: value,
-            why: NotApplied::Unverified { why: why.clone() },
-        },
+        Ok(Ok(read)) => unverified(format!("{} reads {read}, not {value}", path.display())),
+        Ok(Err(_)) => unverified(format!("{} holds no number", path.display())),
+        Err(e) => unverified(format!("{} could not be read: {e}", path.display())),
     }
 }

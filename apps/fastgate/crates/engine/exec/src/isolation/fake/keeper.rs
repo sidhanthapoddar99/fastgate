@@ -1,24 +1,49 @@
 //! The kill-on-close of a fake unit that imitates a backend whose kernel ends a tree when its
 //! owner dies. A keeper process waits on a pipe whose other end only the owner holds; when the
-//! owner closes it, or dies, the keeper kills every process tagged for the unit until none is
-//! left.
+//! owner closes it, or dies, the keeper kills the unit's members until none is left: every process
+//! tagged for the unit, every process its ledger names by ID and start, and every descendant of
+//! one, found in one pass before any is killed, so a process that cleared its environment is not
+//! lost when its parent dies first.
 
 use super::scan::TAG;
 use std::io;
+use std::path::Path;
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::{Arc, Mutex};
 
-/// Waits for the owner's end, then kills the unit's processes, looking again until a look finds
-/// none, at most 200 times 50 ms.
+/// Waits for the owner's end, then kills the unit's members, looking again until a look finds
+/// none, at most 200 times 50 ms. `$1` is the tag variable, `$2` the unit's number and `$3` its
+/// ledger.
 const SCRIPT: &str = r#"read -r _ || :
+seeds() {
+  grep -l -z -e "^$1=.*/$2\(/.*\)\?\$" /proc/[0-9]*/environ 2>/dev/null |
+    sed -n 's#^/proc/\([0-9]*\)/environ$#\1#p'
+  [ -f "$3" ] && while read -r p s; do
+    t=$(sed 's/.*) //' "/proc/$p/stat" 2>/dev/null | cut -d' ' -f20)
+    [ "$t" = "$s" ] && echo "$p"
+  done < "$3"
+}
+members() {
+  s=$(seeds "$@" | tr '\n' ' ')
+  for f in /proc/[0-9]*/stat; do
+    sed -n 's/^\([0-9]*\) .*) [^Z] \([0-9]*\) .*/\1 \2/p' "$f" 2>/dev/null
+  done | awk -v seeds="$s" '
+    BEGIN { n = split(seeds, list, " "); for (i = 1; i <= n; i++) in_unit[list[i]] = 1 }
+    { parent[$1] = $2 }
+    END {
+      changed = 1
+      while (changed) {
+        changed = 0
+        for (p in parent) if (!(p in in_unit) && (parent[p] in in_unit)) { in_unit[p] = 1; changed = 1 }
+      }
+      for (p in in_unit) if (p in parent) print p
+    }'
+}
 n=0
 while [ "$n" -lt 200 ]; do
-  found=
-  for f in $(grep -l -z -e "^$1=.*/$2\(/.*\)\?\$" /proc/[0-9]*/environ 2>/dev/null); do
-    p=${f#/proc/}; p=${p%/environ}
-    kill -KILL "$p" 2>/dev/null && found=1
-  done
+  found=$(members "$@")
   [ -z "$found" ] && exit 0
+  kill -KILL $found 2>/dev/null
   sleep 0.05
   n=$((n + 1))
 done
@@ -34,10 +59,11 @@ pub(super) struct Keeper {
 }
 
 impl Keeper {
-    pub(super) fn start(id: u64) -> io::Result<Self> {
+    pub(super) fn start(id: u64, ledger: &Path) -> io::Result<Self> {
         let mut command = Command::new("/bin/sh");
         command
             .args(["-c", SCRIPT, "fastgate-fake-keeper", TAG, &id.to_string()])
+            .arg(ledger)
             .env_remove(TAG)
             .stdin(Stdio::piped())
             .stdout(Stdio::null())

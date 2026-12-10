@@ -1,7 +1,7 @@
 //! Each fault a fake profile can show: the lease stays charged until its retirement is proved,
 //! and what the unit shows names the cause.
 
-use super::harness::{self, GRACE, Subject, alive, folder, made, pid_in};
+use super::harness::{self, FAKES, GRACE, ROLE_ENV, Subject, alive, folder, made, pid_in};
 use crate::capabilities::{CapEvent, Escape, Limit, NotApplied, Probed};
 use crate::isolation::CreateFault;
 use crate::isolation::fake::{Driver, Fault, Profile};
@@ -10,13 +10,6 @@ use crate::isolation::stop::StopReason;
 use crate::isolation::types::CpuClass;
 use fastgate_base::process::Identity;
 use std::time::Duration;
-
-const FAKES: [Subject; 4] = [
-    Subject::Fake(Profile::LinuxSystemd),
-    Subject::Fake(Profile::LinuxGroup),
-    Subject::Fake(Profile::Windows),
-    Subject::Fake(Profile::Macos),
-];
 
 #[test]
 fn every_fault_keeps_the_lease_charged_and_names_its_cause() {
@@ -80,6 +73,69 @@ fn lost_reply(subject: Subject) {
         .take()
         .expect("the unit was recorded before it was made");
     assert_eq!(backend.presence(&handle, None), Presence::Retiring);
+    if let crate::isolation::handle::Handle::Fake { id } = handle {
+        crate::isolation::fake::state::remove(id);
+    }
+}
+
+/// Where the maker of a unit with no reply names it for the process that probes it.
+const LOST_ENV: &str = "FG_TEST_CONTRACT_LOST";
+
+#[test]
+fn a_unit_with_no_reply_keeps_its_room_for_every_process() {
+    harness::each(
+        module_path!(),
+        "a_unit_with_no_reply_keeps_its_room_for_every_process",
+        &FAKES,
+        lost_for_everyone,
+    );
+}
+
+/// The maker hears no reply; another process that has only the unit's name finds it retiring.
+fn lost_for_everyone(subject: Subject) {
+    let probe = |id: u64| {
+        let handle = crate::isolation::handle::Handle::Fake { id };
+        subject.backend(&[]).presence(&handle, None)
+    };
+    if std::env::var_os(ROLE_ENV).is_some() {
+        let id = std::env::var(LOST_ENV).expect("the unit's number");
+        return assert_eq!(probe(id.parse().expect("a number")), Presence::Retiring);
+    }
+    let named = std::cell::Cell::new(None);
+    let made =
+        subject
+            .backend(&[Fault::LostCreateReply])
+            .create(None, &subject.lease_spec(), &|claim| {
+                if let crate::isolation::Claim::Handle(crate::isolation::handle::Handle::Fake {
+                    id,
+                }) = claim
+                {
+                    named.set(Some(*id));
+                }
+                Ok(())
+            });
+    assert!(made.is_err_and(|fault| fault.leaves_unit()));
+    let id = named.get().expect("the unit was recorded");
+    let test = harness::test_name(
+        module_path!(),
+        "a_unit_with_no_reply_keeps_its_room_for_every_process",
+    );
+    let number = id.to_string();
+    let probed = harness::run_child(
+        &test,
+        subject,
+        &[
+            (ROLE_ENV, std::path::Path::new("prober")),
+            (LOST_ENV, std::path::Path::new(&number)),
+        ],
+    );
+    crate::isolation::fake::state::remove(id);
+    probed.expect("another process finds the unit retiring");
+    assert_eq!(
+        probe(id),
+        Presence::Absent,
+        "a forgotten unit holds nothing"
+    );
 }
 
 fn cap(subject: Subject, fault: Fault) {
@@ -213,7 +269,12 @@ fn probe_unread(subject: Subject) {
     assert!(matches!(backend.declared().memory_cap, Probed::Unread(_)));
     let mut spec = subject.lease_spec();
     spec.memory = Some(1 << 30);
-    let lease = backend.create(None, &spec, &|_| Ok(())).expect("a lease");
+    let made = backend.create(None, &spec, &|_| Ok(()));
+    if subject == Subject::Fake(Profile::LinuxGroup) {
+        // A process group holds no cap, so asking one is refused before any probe matters.
+        return assert!(matches!(made, Err(CreateFault::Unsubmitted(_))));
+    }
+    let lease = made.expect("a lease");
     assert!(matches!(
         lease.applied().memory,
         Limit::NotApplied {

@@ -46,7 +46,7 @@ impl Tail {
     fn accept(&self, (pid, birth): (u32, u64)) -> Option<UnixStream> {
         for _ in 0..ACCEPT_LIMIT {
             let (peer, _) = self.listener.accept().ok()?;
-            if exact_peer(&peer, pid) && crate::link::same_process(pid, birth) {
+            if exact_peer(&peer, pid) && crate::same_process(pid, birth) {
                 peer.set_nonblocking(true).ok()?;
                 // EOF on the unused direction releases the worker once its identity is proved.
                 let _ = peer.shutdown(Shutdown::Write);

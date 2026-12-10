@@ -588,6 +588,7 @@ dependencies = [
  "fastgate-exec",
  "fastgate-lang-go",
  "fastgate-lang-rust",
+ "fastgate-link",
  "fastgate-lint",
  "fastgate-queue",
  "fastgate-run",
@@ -744,6 +745,17 @@ dependencies = [
  "syn 2.0.119",
  "tempfile",
  "toml",
+]
+
+[[package]]
+name = "fastgate-link"
+version = "0.0.0"
+dependencies = [
+ "fastgate-base",
+ "rustix",
+ "serde",
+ "serde_json",
+ "tempfile",
 ]
 
 [[package]]

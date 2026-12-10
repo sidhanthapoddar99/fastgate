@@ -1,5 +1,5 @@
 use super::*;
-use crate::link::this_process;
+use crate::this_process;
 
 fn me() -> (u32, u64) {
     this_process().unwrap()

@@ -18,9 +18,6 @@ test-lease = []
 # The fake isolation backend, which runs real processes under any platform's declared profile and
 # faults. Only test builds turn it on; a test checks that no shipped build does.
 test-isolation = []
-# `FG_TEST_LINK=portable` takes the portable worker link on Linux, so its code runs there too. Only
-# test builds turn it on; a test checks that no shipped build does.
-test-link = []
 
 [dependencies]
 fastgate-base.workspace = true
@@ -48,6 +45,8 @@ getrandom.workspace = true
 winsafe.workspace = true
 
 [dev-dependencies]
+# The bounded readers' test hooks, so a test that holds a short deadline reads on its own thread.
+fastgate-base = { workspace = true, features = ["test-pool"] }
 toml.workspace = true
 
 [lints]

@@ -144,3 +144,48 @@ pub fn retire_pinned(
 ) -> Result<(), RetirementError> {
     super::ownership::retire_pinned(group, invocation, deadline, wait)
 }
+
+/// A lease slice made as the launcher makes it, with a process placed in it, read back, then
+/// retired: what it held and what its cgroup files reported.
+#[derive(Debug)]
+pub struct LiveSlice {
+    pub applied: crate::capabilities::Applied,
+    /// `memory.max`, `memory.swap.max` and `cpu.weight`, as the kernel reported them.
+    pub reported: [String; 3],
+    pub memory_high: String,
+}
+
+/// Makes a gated lease slice for `run` with a cap of `bytes` and CPU weight `weight`, places a
+/// sleeping process in it, reads its limits back, and retires it.
+pub fn live_slice(run: &fastgate_base::RunId, bytes: u64, weight: u32) -> LiveSlice {
+    let slice = Slice::for_run(run);
+    let created = slice
+        .create_gate(run.as_str(), bytes, weight)
+        .expect("the lease's slice");
+    let bound = bind_live(&slice, &created);
+    let mut payload = start_payload(&slice);
+    let dir = slice.dir();
+    let asked = super::Asked {
+        memory: Some(bytes),
+        memory_high: None,
+        swap_off: true,
+        weight: Some(weight),
+    };
+    let applied = super::read_back(&dir, &asked);
+    let file = |name: &str| {
+        std::fs::read_to_string(dir.join(name))
+            .unwrap_or_else(|e| panic!("{name} could not be read: {e}"))
+            .trim()
+            .to_owned()
+    };
+    let reported = ["memory.max", "memory.swap.max", "cpu.weight"].map(file);
+    let memory_high = file("memory.high");
+    let _ = payload.kill();
+    let _ = payload.wait();
+    slice.stop_owned(&bound, false).expect("retire the slice");
+    LiveSlice {
+        applied,
+        reported,
+        memory_high,
+    }
+}

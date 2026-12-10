@@ -7,9 +7,12 @@ mod keeper;
 pub mod log;
 pub mod profile;
 pub mod scan;
+pub mod state;
 pub(crate) mod unit;
 
 pub use profile::{Driver, Fault, Profile, SELECT_ENV};
 
+#[cfg(test)]
+mod shipped;
 #[cfg(test)]
 mod tests;

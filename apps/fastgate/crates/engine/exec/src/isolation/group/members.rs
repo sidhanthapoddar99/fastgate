@@ -66,10 +66,28 @@ pub fn descendants() -> Result<std::collections::BTreeSet<u32>, String> {
         .collect())
 }
 
-/// Whether process `pid` descends from process `root`, read through each ancestor's start, so a
-/// reused ID is never taken for an ancestor.
-pub fn descends(pid: u32, root: u32) -> Result<bool, String> {
-    has_ancestor(pid, root)
+/// Whether process `pid`, or one of its ancestors read through each one's start, runs in process
+/// group `group`: what a group unit holds, the processes that run in its group and the trees they
+/// start, even those that left it for a group of their own.
+pub fn in_group_tree(mut pid: u32, group: u32) -> Result<bool, String> {
+    let mut birth = u64::MAX;
+    let mut seen = std::collections::BTreeSet::new();
+    while seen.insert(pid)
+        && let Some(task) = task_of(pid)?
+    {
+        if task.started > birth {
+            break;
+        }
+        if task.group == group as i32 {
+            return Ok(true);
+        }
+        if task.parent < 2 {
+            break;
+        }
+        birth = task.started;
+        pid = task.parent;
+    }
+    Ok(false)
 }
 
 /// Whether the process group a launcher leads, named by its leader's ID and start, still holds a

@@ -3,7 +3,7 @@ use crate::frame::events::seen::{CaseSeen, Outcome};
 use crate::frame::events::{Mode, Plan, Stream};
 use crate::runview::failures::Failure;
 use crate::runview::model::Planned;
-use fastgate_exec::link::events::{LINE_LIMIT, write_raw};
+use fastgate_link::events::{LINE_LIMIT, write_raw};
 
 fn failed_case(target: &str) -> Seen {
     case_in(target, None)
@@ -72,7 +72,7 @@ fn done(stream: &Stream) -> usize {
 }
 
 fn me() -> (u32, u64) {
-    fastgate_exec::link::this_process().unwrap()
+    fastgate_link::this_process().unwrap()
 }
 
 fn channel_on(link: Link, stream: &Stream, part: Option<&str>) -> Channel<'static> {

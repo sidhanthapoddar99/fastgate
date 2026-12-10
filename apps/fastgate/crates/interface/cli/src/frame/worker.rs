@@ -1,6 +1,6 @@
 //! The selected work a supervised worker may replay.
 
-use fastgate_exec::link::{Link, report::Report};
+use fastgate_link::{Link, report::Report};
 use fastgate_schedule::model::Limits;
 use fastgate_schedule::model::Registration;
 use fastgate_workspace::config::Loaded;
@@ -48,21 +48,27 @@ pub(crate) struct Coordinator {
 #[cfg(target_os = "linux")]
 impl Coordinator {
     pub(crate) fn current(run: fastgate_base::RunId) -> fastgate_diag::Result<Self> {
-        Ok(Self {
-            run,
-            supervisor: fastgate_exec::link::this_process().map_err(|e| {
-                fastgate_diag::Diagnostic::error(
-                    &fastgate_diag::codes::queue::MACHINE_UNREADABLE,
-                    format!("this process's birth could not be read: {e}"),
-                )
-            })?,
-        })
+        let supervisor = fastgate_link::this_process().map_err(|_| no_start_time())?;
+        Ok(Self { run, supervisor })
     }
 
     /// Whether the coordinator this plan names started this worker and still runs.
     pub(crate) fn is_parent(&self) -> bool {
-        fastgate_exec::link::is_parent(self.supervisor)
+        fastgate_link::is_parent(self.supervisor)
     }
+}
+
+/// Why a coordinator could not name itself, in the words and code the queue gives for its own
+/// start time.
+#[cfg(target_os = "linux")]
+fn no_start_time() -> Box<fastgate_diag::Diagnostic> {
+    fastgate_diag::Diagnostic::io(
+        &fastgate_diag::codes::queue::MACHINE_UNREADABLE,
+        &fastgate_base::proc::stat_path("self"),
+        "read",
+        &"no start time",
+    )
+    .boxed()
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize)]
@@ -145,7 +151,7 @@ impl Recipe {
 
     /// In the worker: checks that its stdout holds this recipe's seal, then empties it.
     pub(crate) fn verify_report(&self) -> io::Result<()> {
-        fastgate_exec::link::report::verify_stdout(Link::host(), &self.0)
+        fastgate_link::report::verify_stdout(Link::host(), &self.0)
     }
 }
 
@@ -189,5 +195,21 @@ mod tests {
         assert!(decoded.matches_run_selection(&current));
         assert!(!decoded.matches_run_selection(&current[..1]));
         assert!(serde_json::from_str::<WorkerPlan>(r#"["first","second"]"#).is_err());
+    }
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod start_time_tests {
+    #[test]
+    fn a_coordinator_that_cannot_name_itself_says_so_in_the_queues_words() {
+        let diagnostic = super::no_start_time();
+        assert_eq!(
+            diagnostic.cause,
+            "/proc/self/stat could not be read: no start time"
+        );
+        assert_eq!(
+            diagnostic.code.id,
+            fastgate_diag::codes::queue::MACHINE_UNREADABLE.id
+        );
     }
 }

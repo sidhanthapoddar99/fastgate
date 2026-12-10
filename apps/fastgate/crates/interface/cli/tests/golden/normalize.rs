@@ -114,6 +114,12 @@ fn text_masks() -> &'static [(Regex, &'static str)] {
             // A run's measured width and waiting share in its verdict line.
             (r"\bwidth [0-9]+\.[0-9]+ of", "width <share> of"),
             (r"\bwaiting [0-9]+%", "waiting <share>%"),
+            // How the guard proved there is no swap, which only the host decides: a machine with no
+            // swap, or the swap limit of the cgroup the run sits in.
+            (
+                r"no swap: (the machine has no swap \(SwapTotal 0 kB\)|/[^ \x22\\]+ reads 0)",
+                "no swap: <host swap proof>",
+            ),
             // Free space of the host's disks.
             (
                 r"[0-9]+(\.[0-9]+)? [KMGT]?i?B free of [0-9]+(\.[0-9]+)? [KMGT]?i?B",

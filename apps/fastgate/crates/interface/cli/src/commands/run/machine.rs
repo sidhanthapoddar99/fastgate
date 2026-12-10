@@ -275,7 +275,7 @@ impl Work<'_> {
     fn worker_args(
         &self,
         plan: &crate::frame::WorkerPlan,
-        channel: Option<&fastgate_exec::link::events::Endpoint>,
+        channel: Option<&fastgate_link::events::Endpoint>,
     ) -> std::io::Result<Vec<std::ffi::OsString>> {
         match self.worker_command {
             Some(args) => crate::frame::worker_args_for(plan, channel, args.iter().cloned()),

@@ -11,7 +11,7 @@ use std::process::Command;
 use std::time::{Duration, Instant};
 
 /// Names the backend a child process of this test binary runs a test against.
-const SUBJECT_ENV: &str = "FG_TEST_CONTRACT_SUBJECT";
+pub(super) const SUBJECT_ENV: &str = "FG_TEST_CONTRACT_SUBJECT";
 /// Names what a child does inside a test that needs a second process.
 pub(super) const ROLE_ENV: &str = "FG_TEST_CONTRACT_ROLE";
 /// How long one backend's run of one test may take.
@@ -19,17 +19,29 @@ const CHILD_DEADLINE: Duration = Duration::from_secs(120);
 /// The grace a contract test's stop allows before it turns hard.
 pub(super) const GRACE: Duration = Duration::from_millis(500);
 
+/// The fakes alone, for a test of what each imitated platform holds.
+pub(super) const FAKES: [Subject; 4] = [
+    Subject::Fake(Profile::LinuxSystemd),
+    Subject::Fake(Profile::LinuxGroup),
+    Subject::Fake(Profile::Windows),
+    Subject::Fake(Profile::Macos),
+];
+
 /// A backend a contract test runs against.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Subject {
     Systemd,
     Group,
+    /// The group backend in a process that does not lead the group it runs in, as a command
+    /// started in a shell's job or a launcher's group does.
+    GroupFollower,
     Fake(Profile),
 }
 
-pub(super) const SUBJECTS: [Subject; 6] = [
+pub(super) const SUBJECTS: [Subject; 7] = [
     Subject::Systemd,
     Subject::Group,
+    Subject::GroupFollower,
     Subject::Fake(Profile::LinuxSystemd),
     Subject::Fake(Profile::LinuxGroup),
     Subject::Fake(Profile::Windows),
@@ -41,6 +53,7 @@ impl Subject {
         match self {
             Self::Systemd => "systemd".into(),
             Self::Group => "group".into(),
+            Self::GroupFollower => "group-follower".into(),
             Self::Fake(profile) => format!("fake:{}", profile.name()),
         }
     }
@@ -56,7 +69,7 @@ impl Subject {
     pub(super) fn backend(self, faults: &[Fault]) -> Backend {
         match self {
             Self::Systemd => Backend::Systemd(systemd::Driver),
-            Self::Group => Backend::Group(group::Driver),
+            Self::Group | Self::GroupFollower => Backend::Group(group::Driver),
             Self::Fake(profile) => {
                 Backend::Fake(Driver::new(profile, faults).expect("a fault the profile shows"))
             }
@@ -67,7 +80,9 @@ impl Subject {
     pub(super) fn lease_spec(self) -> UnitSpec {
         let spec = UnitSpec::run(&registration(), Instant::now() + Duration::from_secs(20));
         match self {
-            Self::Group => spec.swap_inherited(),
+            Self::Group | Self::GroupFollower | Self::Fake(Profile::LinuxGroup) => {
+                spec.swap_inherited()
+            }
             Self::Systemd | Self::Fake(_) => spec,
         }
     }
@@ -203,6 +218,10 @@ pub(super) fn each(module: &str, name: &str, subjects: &[Subject], body: fn(Subj
     let test = test_name(module, name);
     let mut failed = Vec::new();
     for subject in subjects {
+        if let Some(why) = unavailable(*subject) {
+            eprintln!("{test}: skipped for {}: {why}", subject.name());
+            continue;
+        }
         if let Err(why) = run_child(&test, *subject, &[]) {
             failed.push(format!("{}: {why}", subject.name()));
         }
@@ -221,8 +240,29 @@ pub(super) fn run_child(test: &str, subject: Subject, env: &[(&str, &Path)]) -> 
     for (name, value) in env {
         command.env(name, value);
     }
-    std::os::unix::process::CommandExt::process_group(&mut command, 0);
-    let output = group::tree::with_parallel_children(|| output_within(command))
+    // A follower joins a group a sleeping process leads, so it does not lead its own.
+    let leader = match subject {
+        Subject::GroupFollower => {
+            let mut sleeper = Command::new("/bin/sleep");
+            sleeper.arg("600");
+            std::os::unix::process::CommandExt::process_group(&mut sleeper, 0);
+            let sleeper = fastgate_base::reaper::spawn(&mut sleeper)
+                .map_err(|e| format!("the group's leader could not start: {e}"))?;
+            let pgid = i32::try_from(sleeper.id()).expect("a process ID");
+            std::os::unix::process::CommandExt::process_group(&mut command, pgid);
+            Some(sleeper)
+        }
+        _ => {
+            std::os::unix::process::CommandExt::process_group(&mut command, 0);
+            None
+        }
+    };
+    let output = group::tree::with_parallel_children(|| output_within(command));
+    if let Some(mut leader) = leader {
+        let _ = leader.kill();
+        let _ = leader.wait();
+    }
+    let output = output
         .map_err(|why| format!("the child could not run: {why}"))?
         .map_err(|why| format!("the child could not run: {why}"))?;
     let stdout = String::from_utf8_lossy(&output.stdout);
@@ -275,12 +315,25 @@ fn output_within(mut command: Command) -> std::io::Result<std::process::Output> 
 fn prepare(subject: Subject) {
     let reaper = group::reaper::Reaper::start().expect("this process reaps its children's trees");
     std::mem::forget(reaper);
-    if subject == Subject::Systemd {
-        let manager = systemd::cgroup::manager::state();
-        assert_eq!(
-            manager,
-            Ok(true),
-            "the systemd backend needs a user manager that can make units"
+    if subject == Subject::GroupFollower {
+        let group = rustix::process::getpgid(None).expect("this process's group");
+        assert_ne!(
+            u32::try_from(group.as_raw_nonzero().get()).ok(),
+            Some(std::process::id()),
+            "the follower does not lead its group"
         );
+    }
+}
+
+/// Why `subject` cannot run on this host, so its tests are skipped with the reason printed: the
+/// real `systemd` backend needs a user manager that can make units.
+fn unavailable(subject: Subject) -> Option<String> {
+    if subject != Subject::Systemd {
+        return None;
+    }
+    match systemd::cgroup::manager::state() {
+        Ok(true) => None,
+        Ok(false) => Some("no user manager here can make units".into()),
+        Err(why) => Some(format!("the user manager could not be checked: {why}")),
     }
 }

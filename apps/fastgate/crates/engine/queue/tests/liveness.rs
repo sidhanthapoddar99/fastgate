@@ -176,3 +176,47 @@ fn a_previous_boot_lease_is_dead_even_if_its_slice_path_is_populated() {
         "an old boot's slice path is never queued for stop"
     );
 }
+
+/// A lease whose slice cannot be read is never taken for an ended one: the admission scan shows it
+/// damaged with the reason, which holds every other run, and each later scan reads the slice
+/// again, so once it reads empty the lease's room is free.
+#[test]
+fn an_unreadable_slice_is_damaged_at_every_scan_until_it_reads_again() {
+    let dir = tempfile::tempdir().expect("temp");
+    let q = queue(dir.path());
+    let slice = dir.path().join("app-fastgate_blind.slice");
+    std::fs::create_dir(&slice).expect("fixture slice");
+    // A folder where the events file should be cannot be read as one.
+    std::fs::create_dir(slice.join("cgroup.events")).expect("unreadable events");
+    let mut record = LaunchRecord::admitted();
+    record.stage = Stage::Running;
+    record.slice = Some("app-fastgate_blind.slice".to_owned());
+    record.slice_dir = Some(slice.clone());
+    orphan(&q, "blind", 6, &record);
+    for _ in 0..2 {
+        let scan = q.store.scan().expect("the scan carries on");
+        let blind: Vec<_> = scan
+            .damaged
+            .iter()
+            .filter(|d| d.run.as_str() == "blind")
+            .collect();
+        assert_eq!(blind.len(), 1, "{:?}", scan.damaged);
+        assert!(
+            format!("{:?}", blind[0]).contains("cgroup.events"),
+            "the reason names what could not be read: {:?}",
+            blind[0]
+        );
+        q.admit(request("next", 1), Wait::No, &mut |_| {})
+            .expect_err("an unreadable lease holds everyone");
+    }
+    std::fs::remove_dir(slice.join("cgroup.events")).expect("readable again");
+    std::fs::write(slice.join("cgroup.events"), "populated 0\n").expect("empty");
+    let scan = q.store.scan().expect("a scan");
+    assert!(
+        scan.damaged.iter().all(|d| d.run.as_str() != "blind"),
+        "{:?}",
+        scan.damaged
+    );
+    q.admit(request("next", 6), Wait::No, &mut |_| {})
+        .expect("the slice reads empty, so its room is free");
+}

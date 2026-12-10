@@ -29,7 +29,7 @@ Small helpers that two or more fastgate crates need, with no domain types beyond
 | `process` | `Identity` (`this`, `of`, `parent`, `alive`), `Birth`, `Alive`, `same_boot` and `ExitWaiter`: a process named by its ID and its start, so a reused ID never passes for it. `parent` gives the parent recorded at its first call, and `None` once that parent has died, even after another process adopts this one |
 | `bounded_io`, `io_pool`, `deadline` | bounded reads and writes of small local files on worker pools that a stalled kernel call cannot block (`read_before`, `write_before`, `within`, `READ_TIMEOUT`), the pools themselves (`WORKER_THREADS`, `WORKER_BACKLOG`) and `MonotonicDeadline` |
 
-The `test-pool` feature adds `bounded_io::testing::queue_read`, which puts a job straight on the queue readers' channel so a test can fill its backlog. Only the queue's test build turns it on.
+The `test-pool` feature adds `bounded_io::testing::queue_read`, which puts a job straight on the queue readers' channel so a test can fill its backlog, and `bounded_io::testing::inline`, which runs a test's bounded reads on its own thread so a short deadline never waits behind readers other tests keep busy. Only the queue's and exec's test builds turn it on.
 
 ## Depends on
 

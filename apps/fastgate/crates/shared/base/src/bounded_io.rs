@@ -57,6 +57,20 @@ pub mod testing {
             .try_send(job)
             .map_err(|e| io::Error::other(format!("the queue readers took no job: {e}")))
     }
+
+    /// Runs `work` with every bounded read it makes on this thread done on this thread, as a read
+    /// already inside a reader is, so a test that holds a short deadline never waits behind
+    /// readers that other tests keep busy. Each read still checks its deadline.
+    pub fn inline<T>(work: impl FnOnce() -> T) -> T {
+        struct Restore(bool);
+        impl Drop for Restore {
+            fn drop(&mut self) {
+                super::IN_READER.set(self.0);
+            }
+        }
+        let _restore = Restore(super::IN_READER.replace(true));
+        work()
+    }
 }
 
 /// A bounded pool owned by one disk observer. Admission never shares these workers with peers.

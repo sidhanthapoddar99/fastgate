@@ -11,6 +11,7 @@ members = [
   "crates/data/store",
   "crates/data/analytics",
   "crates/engine/exec",
+  "crates/engine/link",
   "crates/services/db",
   "crates/checks/lint",
   "crates/engine/run",
@@ -55,6 +56,7 @@ fastgate-cache = { path = "crates/engine/cache" }
 fastgate-db = { path = "crates/services/db" }
 fastgate-diag = { path = "crates/shared/diag" }
 fastgate-exec = { path = "crates/engine/exec" }
+fastgate-link = { path = "crates/engine/link" }
 fastgate-store = { path = "crates/data/store" }
 fastgate-workspace = { path = "crates/project/workspace", default-features = false }
 fastgate-lint = { path = "crates/checks/lint" }

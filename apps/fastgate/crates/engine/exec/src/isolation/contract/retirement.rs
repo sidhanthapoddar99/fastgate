@@ -40,8 +40,8 @@ fn charged_until_empty(subject: Subject) {
     made.retire_target();
     assert!(ends(pid), "retirement ends the grandchild");
     assert!(matches!(made.target.census(), Census::Empty(_)));
-    // A group is the group of its leader, this process, which still runs.
-    if subject != Subject::Group {
+    // A group is the one this process runs in, which still runs.
+    if !matches!(subject, Subject::Group | Subject::GroupFollower) {
         assert_eq!(
             made.backend.presence(made.lease.handle(), None),
             Presence::Absent
@@ -81,7 +81,7 @@ fn supervisor_dies(subject: Subject) {
     });
     let grandchild = pid_in(&shared.path().join("grandchild"));
     let supervisor = pid_in(&shared.path().join("supervisor"));
-    let handle = read_handle(&shared.path().join("handle"), supervisor);
+    let handle = read_handle(&shared.path().join("handle"), supervisor, subject);
     let identity = Identity::of(supervisor)
         .expect("read")
         .expect("the supervisor lives");
@@ -123,8 +123,15 @@ fn supervisor_dies(subject: Subject) {
         );
     }
     assert!(freed, "the room was never freed: {answers:?}");
-    if let Handle::Slice { unit, .. } = &handle {
-        stop_orphaned_slice(unit);
+    match &handle {
+        Handle::Slice { unit, .. } => stop_orphaned_slice(unit),
+        // The killed supervisor never dropped its lease or its target, numbered next after it,
+        // so their folders are cleared here.
+        Handle::Fake { id } => {
+            crate::isolation::fake::state::remove(*id);
+            crate::isolation::fake::state::remove(id + 1);
+        }
+        Handle::Group { .. } => {}
     }
 }
 
@@ -154,8 +161,9 @@ fn write_handle(handle: &Handle) -> String {
     }
 }
 
-/// The handle the supervisor wrote. A group's leader is the supervisor, named while it lives.
-fn read_handle(path: &Path, supervisor: u32) -> Handle {
+/// The handle the supervisor wrote. A group's leader, named while it lives, is the supervisor
+/// when it leads its group, and the process that leads the group when it does not.
+fn read_handle(path: &Path, supervisor: u32, subject: Subject) -> Handle {
     let text = std::fs::read_to_string(path).expect("the handle");
     let lines: Vec<&str> = text.lines().collect();
     match lines[..] {
@@ -164,11 +172,10 @@ fn read_handle(path: &Path, supervisor: u32) -> Handle {
             dir: dir.into(),
         },
         ["group", pid] => {
-            assert_eq!(pid.parse::<u32>().ok(), Some(supervisor));
+            let pid = pid.parse::<u32>().expect("a process ID");
+            assert_eq!(pid == supervisor, subject == Subject::Group, "{subject:?}");
             Handle::Group {
-                leader: Identity::of(supervisor)
-                    .expect("read")
-                    .expect("the leader lives"),
+                leader: Identity::of(pid).expect("read").expect("the leader lives"),
             }
         }
         ["fake", id] => Handle::Fake {

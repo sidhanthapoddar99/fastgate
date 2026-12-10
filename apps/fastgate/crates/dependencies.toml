@@ -16,6 +16,7 @@
 
 fastgate-diag = []
 fastgate-base = ["fastgate-diag"]
+fastgate-link = ["fastgate-base"]
 fastgate-workspace = ["fastgate-diag", "fastgate-base"]
 fastgate-store = ["fastgate-diag", "fastgate-base"]
 fastgate-analytics = ["fastgate-diag", "fastgate-base", "fastgate-store"]

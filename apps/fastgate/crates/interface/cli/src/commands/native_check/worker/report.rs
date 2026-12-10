@@ -7,11 +7,11 @@ use crate::frame::{
     spec::{Failure, Outcome},
 };
 use fastgate_diag::{Diagnostic, codes::lint as code};
-use fastgate_exec::link::{
+use fastgate_exec::process::capture::MAX_OUTPUT;
+use fastgate_link::{
     Link,
     report::{self as link, Taken},
 };
-use fastgate_exec::process::capture::MAX_OUTPUT;
 use fastgate_lint::inputs::receipt::FileReceipt;
 use std::fs::File;
 

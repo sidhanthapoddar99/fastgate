@@ -7,6 +7,7 @@ use crate::isolation::handle::Handle;
 use crate::isolation::spec::{Level, UnitSpec};
 use crate::isolation::systemd::scope::{RunSlice, StartFailure};
 use crate::process::owned;
+use fastgate_base::process::{Birth, Identity};
 
 /// A run's own slice, nested in `parent` when given, with swap off read back. A spec that leaves
 /// swap on is refused, because the slice cannot be made without turning it off. It is recorded for a
@@ -70,10 +71,19 @@ pub(in crate::isolation) fn create_slice(
     })
 }
 
-/// This process's own group as a run's unit: it reaps the run's trees as their subreaper and holds
-/// no limit, so a spec that asks one, swap off included, is refused. It is the unit of a run whose
-/// guard is off. Its name, this process, is recorded before it is returned. Inside a group, a
-/// target's unit is the same group, because a group cannot hold a tree apart from its siblings.
+/// The process group this process runs in as a run's unit: this process reaps the run's trees as
+/// their subreaper, and the group holds no limit, so a spec that asks one, swap off included, is
+/// refused. It is the unit of a run whose guard is off. Inside a group, a target's unit is the same
+/// group, because a group cannot hold a tree apart from its siblings.
+///
+/// The unit is named by the group's leader, read from the kernel, so a process that asks whether
+/// the group still holds work probes the group this process really runs in. When this process
+/// leads its group, that is this process. When it does not, as for a coordinator in its
+/// launcher's group or a command in a shell's job, the leader is the process whose ID is the
+/// group's; leaving that group instead would take this process out of its launcher's group and
+/// out of its terminal's foreground job. A leader that has exited is named by the group's ID with
+/// an unread start, so the group's being there is all that can be told. A group whose ID cannot
+/// be read is refused. The name is recorded before this process takes the run's trees as its own.
 pub(in crate::isolation) fn create_group(
     parent: Option<&Unit>,
     spec: &UnitSpec,
@@ -88,8 +98,7 @@ pub(in crate::isolation) fn create_group(
             "a process group cannot turn swap off".into(),
         ));
     }
-    let leader = fastgate_base::process::Identity::this()
-        .map_err(|e| CreateFault::Unsubmitted(format!("this process could not be named: {e}")))?;
+    let leader = group_leader()?;
     let handle = Handle::Group { leader };
     record(&Claim::Handle(&handle)).map_err(CreateFault::Unsubmitted)?;
     owned::own(None);
@@ -98,6 +107,40 @@ pub(in crate::isolation) fn create_group(
         applied: Applied::not_asked(),
         os: Os::Group,
     })
+}
+
+/// The leader of the process group this process runs in.
+pub(in crate::isolation) fn group_leader() -> Result<Identity, CreateFault> {
+    let unnamed = |e: std::io::Error| {
+        CreateFault::Unsubmitted(format!("this process's group could not be named: {e}"))
+    };
+    let me = Identity::this().map_err(unnamed)?;
+    let group = rustix::process::getpgid(None)
+        .map_err(|e| unnamed(e.into()))?
+        .as_raw_nonzero()
+        .get();
+    let group = u32::try_from(group)
+        .map_err(|_| CreateFault::Unsubmitted(format!("process group {group} is no process ID")))?;
+    if group == me.pid {
+        return Ok(me);
+    }
+    match Identity::of(group).map_err(unnamed)? {
+        Some(leader) => Ok(leader),
+        None => {
+            let boot = match me.birth {
+                Birth::LinuxTicks { boot, .. } => boot,
+                other => {
+                    return Err(CreateFault::Unsubmitted(format!(
+                        "this process has no Linux birth: {other:?}"
+                    )));
+                }
+            };
+            Ok(Identity {
+                pid: group,
+                birth: Birth::LinuxTicks { ticks: 0, boot },
+            })
+        }
+    }
 }
 
 /// A target's, part's or case's unit inside a group: the group itself.
@@ -168,23 +211,41 @@ pub(in crate::isolation) fn create_target(
     })
 }
 
-/// Refuses a nested spec that asks a limit of its own, which a nested unit here cannot hold.
-fn refuse_beyond_nested(spec: &UnitSpec, what: &str) -> Result<(), CreateFault> {
-    let beyond = spec.name.level == Level::Lease
-        || spec.memory.is_some()
+/// Refuses a nested spec for a lease, or one that asks a limit of its own, which a nested unit
+/// here cannot hold.
+pub(in crate::isolation) fn refuse_beyond_nested(
+    spec: &UnitSpec,
+    what: &str,
+) -> Result<(), CreateFault> {
+    if spec.name.level == Level::Lease {
+        return Err(nested_refusal(what));
+    }
+    refuse_limits(spec, what)
+}
+
+/// Refuses a nested spec that asks a limit of its own: every limit of a nested unit is inherited.
+pub(in crate::isolation) fn refuse_limits(spec: &UnitSpec, what: &str) -> Result<(), CreateFault> {
+    let beyond = spec.memory.is_some()
         || spec.memory_soft.is_some()
         || spec.cpu.is_some()
         || spec.io_accounting;
     if beyond {
-        return Err(CreateFault::Unsubmitted(format!(
-            "{what} inside another unit takes only a target, part or case with every limit inherited"
-        )));
+        return Err(nested_refusal(what));
     }
     Ok(())
 }
 
+fn nested_refusal(what: &str) -> CreateFault {
+    CreateFault::Unsubmitted(format!(
+        "{what} inside another unit takes only a target, part or case with every limit inherited"
+    ))
+}
+
 /// Refuses a spec beyond a run's own unit, which inherits every limit but swap from its parent.
-fn refuse_beyond_run(spec: &UnitSpec, what: &str) -> Result<(), CreateFault> {
+pub(in crate::isolation) fn refuse_beyond_run(
+    spec: &UnitSpec,
+    what: &str,
+) -> Result<(), CreateFault> {
     let beyond = spec.name.level != Level::Lease
         || spec.memory.is_some()
         || spec.memory_soft.is_some()

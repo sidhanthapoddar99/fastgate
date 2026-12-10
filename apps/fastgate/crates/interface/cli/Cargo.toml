@@ -35,6 +35,7 @@ fastgate-lang-rust.workspace = true
 fastgate-lang-go.workspace = true
 fastgate-lint.workspace = true
 fastgate-exec.workspace = true
+fastgate-link.workspace = true
 fastgate-queue.workspace = true
 fastgate-run.workspace = true
 fastgate-schedule.workspace = true
@@ -55,7 +56,8 @@ rustix.workspace = true
 [dev-dependencies]
 fastgate-db = { workspace = true, features = ["test-fixtures"] }
 # A test build takes its scratch from the fixture runtime, never the account's.
-fastgate-exec = { workspace = true, features = ["test-scratch", "test-link"] }
+fastgate-exec = { workspace = true, features = ["test-scratch"] }
+fastgate-link = { workspace = true, features = ["test-link"] }
 fastgate-queue = { workspace = true, features = ["test-machine", "test-queue"] }
 fastgate-run = { workspace = true, features = ["test-retirement", "test-scratch"] }
 jsonschema.workspace = true

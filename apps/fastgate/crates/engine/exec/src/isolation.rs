@@ -138,14 +138,52 @@ impl Backend {
             return Presence::Unknown("the unit belongs to another backend".into());
         }
         match (self, handle) {
+            (Self::Systemd(_), Handle::Slice { .. }) | (Self::Group(_), Handle::Group { .. }) => {
+                // A real unit is read from the kernel, which a dead supervisor does not change.
+                let _ = supervisor;
+                unit::presence(handle)
+            }
             #[cfg(any(test, feature = "test-isolation"))]
             (Self::Fake(driver), Handle::Fake { id }) => {
                 fake::unit::presence(driver, *id, supervisor)
             }
-            _ => {
-                let _ = supervisor;
-                unit::presence(handle)
+            (Self::Systemd(_), Handle::Group { .. }) | (Self::Group(_), Handle::Slice { .. }) => {
+                Presence::Unknown("the unit belongs to another backend".into())
             }
+            #[cfg(any(test, feature = "test-isolation"))]
+            (Self::Systemd(_) | Self::Group(_), Handle::Fake { .. })
+            | (Self::Fake(_), Handle::Slice { .. } | Handle::Group { .. }) => {
+                Presence::Unknown("the unit belongs to another backend".into())
+            }
+        }
+    }
+
+    /// The unit this process runs in, as this backend names it: the innermost systemd slice that
+    /// holds it, the process group it runs in, or the innermost fake unit its tag names. `None`
+    /// when it runs in no unit of this backend.
+    #[cfg(target_os = "linux")]
+    pub fn current(&self) -> Result<Option<Handle>, String> {
+        match self {
+            Self::Systemd(_) => Ok(systemd::cgroup::own()?
+                .ancestors()
+                .find(|dir| {
+                    dir.file_name()
+                        .and_then(|name| name.to_str())
+                        .is_some_and(|name| name.ends_with(".slice"))
+                })
+                .map(|dir| Handle::Slice {
+                    unit: dir
+                        .file_name()
+                        .and_then(|name| name.to_str())
+                        .unwrap_or_default()
+                        .to_owned(),
+                    dir: dir.to_path_buf(),
+                })),
+            Self::Group(_) => unit::group_leader()
+                .map(|leader| Some(Handle::Group { leader }))
+                .map_err(|fault| fault.why().to_owned()),
+            #[cfg(any(test, feature = "test-isolation"))]
+            Self::Fake(_) => Ok(fake::unit::current().map(|id| Handle::Fake { id })),
         }
     }
 

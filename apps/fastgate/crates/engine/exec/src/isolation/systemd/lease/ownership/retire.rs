@@ -183,20 +183,24 @@ mod tests {
         RetirementError::new(RetirementStage::Stop, "manager refused Stop")
     }
 
+    /// The reads run on the test's own thread, because the shared readers can be busy with other
+    /// tests' reads for longer than the shortest deadline here, and this test times the stop alone.
     #[test]
     fn a_refused_stop_keeps_a_linked_pin_and_returns_within_the_grace() {
         for given in [Duration::from_millis(80), Duration::from_secs(60)] {
             let (_root, path, pin) = fixture();
             let began = Instant::now();
-            let error = pinned_with(
-                pin,
-                INVOCATION,
-                began + given,
-                true,
-                &|| false,
-                |_, _| Err(refused_stop()),
-                unlinked,
-            )
+            let error = bounded_io::testing::inline(|| {
+                pinned_with(
+                    pin,
+                    INVOCATION,
+                    began + given,
+                    true,
+                    &|| false,
+                    |_, _| Err(refused_stop()),
+                    unlinked,
+                )
+            })
             .expect_err("a refused Stop with a linked pin stays unproved");
             assert_eq!(error.stage, RetirementStage::Stop);
             assert!(error.detail.starts_with("manager refused Stop"));

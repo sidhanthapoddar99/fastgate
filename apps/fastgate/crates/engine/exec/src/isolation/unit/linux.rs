@@ -135,14 +135,14 @@ fn kernel_kills(dir: &Path) -> CapEvent {
     }
 }
 
-/// Whether `who` belongs to the unit `handle` names: under its cgroup folder, or below its group's
-/// leader. `who` must still be alive after the read, so a reused process ID never answers.
+/// Whether `who` belongs to the unit `handle` names: under its cgroup folder, or in its group or
+/// started by a process in it. `who` must still be alive after the read, so a reused process ID never answers.
 pub(in crate::isolation) fn membership(handle: &Handle, who: &Identity) -> Membership {
     let placed = match handle {
         Handle::Slice { dir, .. } => {
             systemd::cgroup::of_process(who.pid).map(|placed| placed.starts_with(dir))
         }
-        Handle::Group { leader } => group::members::descends(who.pid, leader.pid),
+        Handle::Group { leader } => group::members::in_group_tree(who.pid, leader.pid),
         #[cfg(any(test, feature = "test-isolation"))]
         Handle::Fake { id } => return crate::isolation::fake::unit::membership(*id, who),
     };

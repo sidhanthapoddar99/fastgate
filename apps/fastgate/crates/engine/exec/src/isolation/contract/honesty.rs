@@ -5,11 +5,12 @@ use crate::capabilities::{
     Applied, Asked, CapEvent, Declared, Enforcement, Evidence, Limit, Planned, Probed, Refusal,
     describe, plan,
 };
-use crate::isolation::CreateFault;
-use crate::isolation::fake::{Driver, Fault, Profile};
+use crate::isolation::fake::profile::ReportedLimit;
+use crate::isolation::fake::{Driver, Fault, Profile, state};
 use crate::isolation::handle::Handle;
 use crate::isolation::spec::UnitSpec;
 use crate::isolation::types::CpuClass;
+use crate::isolation::{Backend, CreateFault};
 use crate::process::guard::Guard;
 
 const GIB: u64 = 1 << 30;
@@ -28,7 +29,8 @@ fn claims_only_what_it_got(subject: Subject) {
     let backend = subject.backend(&[]);
     let declared = backend.declared();
     let mut asked = subject.lease_spec();
-    if matches!(subject, Subject::Fake(_)) {
+    // A process group holds no limit, so a fake of one is asked none, as the real one is.
+    if matches!(subject, Subject::Fake(profile) if profile != Profile::LinuxGroup) {
         asked.memory = Some(GIB);
         asked.memory_soft = Some(GIB / 2);
         asked.cpu = Some(CpuClass::Edit);
@@ -48,15 +50,55 @@ fn claims_only_what_it_got(subject: Subject) {
     let seen = lease.seen(lease.kind().retirement());
     honest_words(subject, lease.applied(), &seen);
     if !matches!(subject, Subject::Fake(_)) {
-        // A real Linux lease here cannot hold a memory cap of its own, so asking one is refused,
-        // never claimed.
+        // A real Linux run's unit here cannot hold a memory cap of its own, and a target's unit
+        // inherits every limit, so asking one is refused, never claimed.
         let mut capped = subject.lease_spec();
         capped.memory = Some(GIB);
         assert!(matches!(
             backend.create(None, &capped, &|_| Ok(())),
             Err(CreateFault::Unsubmitted(_))
         ));
+        for ask in [Ask::Memory, Ask::Cpu] {
+            let mut capped = harness::target_spec(1);
+            ask.ask_of(&mut capped);
+            assert!(
+                matches!(
+                    backend.create(Some(&lease), &capped, &|_| Ok(())),
+                    Err(CreateFault::Unsubmitted(_))
+                ),
+                "a target's unit took {ask:?}"
+            );
+        }
     }
+    if subject == Subject::Systemd {
+        lease_slice_holds_what_it_declares(&declared);
+    }
+}
+
+/// The systemd backend declares a kernel memory cap, swap off and CPU weight because a queue
+/// lease's slice holds them: one is made as the launcher makes it, with a process in it, and each
+/// limit is read back from the cgroup files the kernel reports.
+fn lease_slice_holds_what_it_declares(declared: &Declared) {
+    use crate::isolation::systemd::lease::{self, testing};
+    let run = fastgate_base::RunId::new(&harness::registration()).expect("a run ID");
+    let (bytes, weight) = (256 << 20, lease::weight(CpuClass::Suite));
+    let live = testing::live_slice(&run, bytes, weight);
+    assert_eq!(live.applied.memory, Limit::Kernel(bytes), "{live:?}");
+    assert_eq!(live.applied.swap_off, Limit::Kernel(()), "{live:?}");
+    let held = u16::try_from(weight).expect("a weight");
+    assert_eq!(live.applied.cpu_weight, Limit::Kernel(held), "{live:?}");
+    assert_eq!(
+        live.reported,
+        [bytes.to_string(), "0".into(), weight.to_string()],
+        "memory.max, memory.swap.max and cpu.weight"
+    );
+    assert!(
+        live.memory_high
+            .parse::<u64>()
+            .is_ok_and(|high| high <= bytes),
+        "memory.high is a line at or below the cap: {live:?}"
+    );
+    held_as_declared(declared, &live.applied);
 }
 
 /// Every limit a unit reads back is one its backend declares it can hold, held the same way.
@@ -176,27 +218,66 @@ const MATRIX: [(Profile, Ask, Guard, Result<&str, Refusal>); 40] = {
 
 #[test]
 fn the_honesty_matrix_plans_and_reports_only_what_each_profile_holds() {
-    for profile in Profile::ALL {
-        for ask in [
-            Ask::Memory,
-            Ask::SoftLine,
-            Ask::Swap,
-            Ask::Cpu,
-            Ask::WriteCap,
-        ] {
-            for guard in [Guard::Required, Guard::Off] {
-                let expected = MATRIX
-                    .iter()
-                    .find(|(p, a, g, _)| *p == profile && *a == ask && *g == guard)
-                    .map(|row| row.3)
-                    .unwrap_or_else(|| panic!("no row for {profile:?} {ask:?} {guard:?}"));
-                one_cell(profile, ask, guard, expected);
+    harness::each(
+        module_path!(),
+        "the_honesty_matrix_plans_and_reports_only_what_each_profile_holds",
+        &harness::FAKES,
+        |subject| {
+            let Subject::Fake(profile) = subject else {
+                panic!("the matrix runs only on fakes");
+            };
+            for ask in Ask::ALL {
+                for guard in [Guard::Required, Guard::Off] {
+                    let expected = MATRIX
+                        .iter()
+                        .find(|(p, a, g, _)| *p == profile && *a == ask && *g == guard)
+                        .map(|row| row.3)
+                        .unwrap_or_else(|| panic!("no row for {profile:?} {ask:?} {guard:?}"));
+                    one_cell(profile, ask, guard, expected);
+                }
             }
-        }
-    }
+        },
+    );
 }
 
 impl Ask {
+    const ALL: [Ask; 5] = [
+        Ask::Memory,
+        Ask::SoftLine,
+        Ask::Swap,
+        Ask::Cpu,
+        Ask::WriteCap,
+    ];
+
+    /// The limit whose report this ask reads, where a unit holds it.
+    fn reported(self) -> Option<ReportedLimit> {
+        match self {
+            Self::Memory => Some(ReportedLimit::Memory),
+            Self::SoftLine => Some(ReportedLimit::SoftLine),
+            Self::Swap => Some(ReportedLimit::Swap),
+            Self::Cpu => Some(ReportedLimit::Cpu),
+            Self::WriteCap => None,
+        }
+    }
+
+    /// The value this limit holds at, as its report writes it, when `applied` holds it.
+    fn held(self, applied: &Applied) -> Option<String> {
+        fn value<T: ToString>(limit: &Limit<T>) -> Option<String> {
+            match limit {
+                Limit::Kernel(value) | Limit::Policed { value, .. } => Some(value.to_string()),
+                Limit::NotAsked | Limit::NotApplied { .. } => None,
+            }
+        }
+        match self {
+            Self::Memory => value(&applied.memory),
+            Self::SoftLine => value(&applied.memory_soft),
+            Self::Swap => matches!(applied.swap_off, Limit::Kernel(()) | Limit::Policed { .. })
+                .then(|| "0".to_owned()),
+            Self::Cpu => value(&applied.cpu_weight),
+            Self::WriteCap => None,
+        }
+    }
+
     /// A request that asks only this limit.
     fn asked(self) -> Asked {
         let mut asked = Asked::default();
@@ -255,8 +336,10 @@ impl Ask {
     }
 }
 
-/// One cell: `plan` decides as the row says; a planned limit is asked of a unit, which reads back
-/// at that level; and the words a report gives say that level and nothing stronger.
+/// One cell: `plan` decides as the row says; a planned limit is asked of a unit the fake backend
+/// makes, which reads it back from what its imitated OS reports and never from the ask; and the
+/// words a report gives say that level and nothing stronger. A unit the backend refuses holds
+/// nothing, which only a limit planned absent allows.
 fn one_cell(profile: Profile, ask: Ask, guard: Guard, expected: Result<&str, Refusal>) {
     let driver = Driver::new(profile, &[]).expect("driver");
     let declared = driver.declared();
@@ -268,18 +351,70 @@ fn one_cell(profile: Profile, ask: Ask, guard: Guard, expected: Result<&str, Ref
     };
     let level = ask.planned(&planned);
     assert_eq!(name(level), want, "{cell}");
-    let mut spec = UnitSpec::run("matrix", std::time::Instant::now());
-    spec.swap_off = false;
-    if !matches!(level, Limit::NotAsked) {
-        ask.ask_of(&mut spec);
+    if matches!(level, Limit::NotAsked) {
+        return;
     }
-    let applied = driver.applied(&spec);
+    let mut spec = UnitSpec::run("matrix", std::time::Instant::now());
+    // A systemd lease always turns swap off; every other run's unit leaves it as it is.
+    spec.swap_off = profile == Profile::LinuxSystemd;
+    ask.ask_of(&mut spec);
+    let unit = match Backend::Fake(driver.clone()).create(None, &spec, &|_| Ok(())) {
+        Ok(unit) => unit,
+        Err(CreateFault::Unsubmitted(why)) => {
+            return assert_eq!(want, "absent", "{cell}: the unit was refused: {why}");
+        }
+        Err(other) => panic!("{cell}: {other:?}"),
+    };
+    let applied = unit.applied().clone();
     let Some(read) = ask.applied(&applied) else {
         return;
     };
     assert_eq!(read, want, "{cell}: the unit read back what the plan said");
+    let Handle::Fake { id } = unit.handle() else {
+        panic!("{cell}: a fake unit");
+    };
+    host_agrees(&driver, ask, &spec, &applied, *id, &cell);
     held_as_declared(&declared, &applied);
     words_say(profile, ask, &applied, &declared, &cell, want);
+}
+
+/// A limit the unit holds is one its OS reports at that value; one it does not hold its OS does
+/// not report at the asked value. A report changed under the unit reads back unverified, so the
+/// level comes from the report and not from the ask.
+fn host_agrees(driver: &Driver, ask: Ask, spec: &UnitSpec, applied: &Applied, id: u64, cell: &str) {
+    let Some(limit) = ask.reported() else {
+        return;
+    };
+    let file = driver.report_file(limit);
+    let reported = file.map(|file| state::reported(id, file).expect("read the report"));
+    let reported = reported.flatten().map(|text| text.trim().to_owned());
+    match ask.held(applied) {
+        Some(held) => {
+            assert_eq!(
+                reported.as_deref(),
+                Some(held.as_str()),
+                "{cell}: {applied:?}"
+            );
+            let file = file.expect("a held limit has a report");
+            // One above what it held: a cap may read back tighter than asked, never looser.
+            let changed = held.parse::<u64>().expect("a number") + 1;
+            std::fs::write(
+                state::dir(id).expect("folder").join(file),
+                changed.to_string(),
+            )
+            .expect("change the report");
+            let reread = driver.read_back(spec, &state::dir(id).expect("folder"));
+            assert_eq!(
+                ask.applied(&reread),
+                Some("absent"),
+                "{cell}: a changed report reads back unverified"
+            );
+        }
+        None => assert!(
+            reported.is_none(),
+            "{cell}: an OS that reports a limit holds it: {reported:?} {applied:?}"
+        ),
+    }
 }
 
 /// The report's words for `applied` give `want` for the limit asked, and a policed budget is
@@ -343,7 +478,8 @@ fn an_unread_probe_plans_nothing_stronger_than_absent() {
         let mut spec = UnitSpec::run("matrix", std::time::Instant::now());
         spec.memory = Some(GIB);
         spec.cpu = Some(CpuClass::Edit);
-        let applied = driver.applied(&spec);
+        let folder = harness::folder();
+        let applied = driver.read_back(&spec, folder.path());
         held_as_declared(&declared, &applied);
         let words = describe(&applied, Some(&evidence(&declared))).expect("degraded");
         assert!(!words.line.contains("capped"), "{}", words.line);

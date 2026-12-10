@@ -126,7 +126,7 @@ fn a_slice_asked_to_leave_swap_on_is_refused_before_anything_is_submitted() {
 const GROUP_CHILD: &str = "FG_TEST_GROUP_UNIT";
 
 #[test]
-fn the_group_backend_makes_this_processs_own_group_for_a_run_with_swap_inherited() {
+fn the_group_backend_names_the_group_this_process_runs_in_for_a_run_with_swap_inherited() {
     if std::env::var_os(GROUP_CHILD).is_some() {
         let recorded = std::cell::RefCell::new(None);
         let made = crate::isolation::Backend::Group(crate::isolation::group::Driver).create(
@@ -141,8 +141,15 @@ fn the_group_backend_makes_this_processs_own_group_for_a_run_with_swap_inherited
             },
         );
         let unit = made.expect("a group with swap inherited is made");
-        let this = fastgate_base::process::Identity::this().expect("this process");
-        assert_eq!(unit.handle(), &Handle::Group { leader: this });
+        let group = rustix::process::getpgid(None).expect("this process's group");
+        let Handle::Group { leader } = unit.handle() else {
+            panic!("a group's handle");
+        };
+        assert_eq!(
+            leader.pid as i32,
+            group.as_raw_nonzero().get(),
+            "named by the group's leader"
+        );
         assert_eq!(
             recorded.take().as_ref(),
             Some(unit.handle()),
@@ -159,7 +166,7 @@ fn the_group_backend_makes_this_processs_own_group_for_a_run_with_swap_inherited
     }
     let test = concat!(
         module_path!(),
-        "::the_group_backend_makes_this_processs_own_group_for_a_run_with_swap_inherited"
+        "::the_group_backend_names_the_group_this_process_runs_in_for_a_run_with_swap_inherited"
     )
     .trim_start_matches("fastgate_exec::");
     let output = std::process::Command::new(std::env::current_exe().expect("test binary"))

@@ -4,7 +4,7 @@
 //! affect the verdict.
 
 use super::{Live, seen::Seen};
-use fastgate_exec::link::{
+use fastgate_link::{
     Link,
     events::{Endpoint, EventSink, EventTail},
 };

@@ -2,7 +2,6 @@ use super::*;
 use crate::capabilities::{Enforcement, Kind, Limit, NotApplied, Probed};
 use crate::isolation::spec::UnitSpec;
 use crate::isolation::types::CpuClass;
-use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 #[test]
@@ -82,7 +81,7 @@ fn an_unread_probe_is_never_the_best_value() {
     let mut spec = UnitSpec::run("fixture", Instant::now());
     spec.memory = Some(1 << 30);
     assert!(matches!(
-        driver.applied(&spec).memory,
+        reads_back(&driver, &spec).memory,
         Limit::NotApplied {
             why: NotApplied::Unverified { .. },
             ..
@@ -95,12 +94,104 @@ fn a_refused_cpu_weight_reads_back_refused_with_the_os_words() {
     let mut spec = UnitSpec::run("fixture", Instant::now());
     spec.cpu = Some(CpuClass::Edit);
     let plain = Driver::new(Profile::Windows, &[]).expect("driver");
-    assert_eq!(plain.applied(&spec).cpu_weight, Limit::Kernel(5));
+    assert_eq!(reads_back(&plain, &spec).cpu_weight, Limit::Kernel(5));
     let refused = Driver::new(Profile::Windows, &[Fault::CpuRefused]).expect("driver");
     assert!(matches!(
-        refused.applied(&spec).cpu_weight,
+        reads_back(&refused, &spec).cpu_weight,
         Limit::NotApplied { asked: 5, why: NotApplied::Refused { os } } if os.contains("error 50")
     ));
+}
+
+/// What a unit made by `driver` for `spec` reads back from what its OS reports.
+fn reads_back(driver: &Driver, spec: &UnitSpec) -> crate::capabilities::Applied {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let id =
+        (1 << 63) | (u64::from(std::process::id()) << 16) | NEXT.fetch_add(1, Ordering::Relaxed);
+    let dir = state::make(id).expect("the unit's folder");
+    driver.report(id, spec).expect("the OS reports its limits");
+    let applied = driver.read_back(spec, &dir);
+    state::remove(id);
+    applied
+}
+
+/// The `linux-systemd` fake reads its CPU weight back from `cpu.weight` as the real lease read
+/// does, so a cgroup with no CPU controller, which has no such file, leaves the weight unverified
+/// while the memory cap and swap still hold.
+#[test]
+fn a_systemd_fake_without_cpu_weight_reads_the_weight_back_unverified() {
+    let driver = Driver::new(Profile::LinuxSystemd, &[]).expect("driver");
+    let mut spec = UnitSpec::run("fixture", Instant::now());
+    spec.memory = Some(1 << 30);
+    spec.cpu = Some(CpuClass::Suite);
+    let id = (1 << 62) | u64::from(std::process::id());
+    let dir = state::make(id).expect("the unit's folder");
+    driver.report(id, &spec).expect("the OS reports its limits");
+    assert!(matches!(
+        driver.read_back(&spec, &dir).cpu_weight,
+        Limit::Kernel(_)
+    ));
+    std::fs::remove_file(dir.join("cpu.weight")).expect("no CPU controller");
+    let applied = driver.read_back(&spec, &dir);
+    state::remove(id);
+    assert!(
+        matches!(
+            &applied.cpu_weight,
+            Limit::NotApplied { why: NotApplied::Unverified { why }, .. } if why.contains("cpu.weight")
+        ),
+        "{applied:?}"
+    );
+    assert_eq!(applied.memory, Limit::Kernel(1 << 30));
+    assert_eq!(applied.swap_off, Limit::Kernel(()));
+}
+
+/// The fake refuses what the real Linux backends refuse.
+#[test]
+fn a_fake_refuses_what_the_real_backend_refuses() {
+    let run = || UnitSpec::run("fixture", Instant::now());
+    let systemd = Driver::new(Profile::LinuxSystemd, &[]).expect("driver");
+    let group = Driver::new(Profile::LinuxGroup, &[]).expect("driver");
+    let refused = |driver: &Driver, nested: bool, spec: &UnitSpec| {
+        matches!(
+            driver.refusal(nested, spec),
+            Some(crate::isolation::CreateFault::Unsubmitted(_))
+        )
+    };
+    let mut target = run();
+    target.name.level = crate::isolation::spec::Level::Target(0);
+    target.swap_off = false;
+    assert!(!refused(&systemd, true, &target));
+    assert!(!refused(&group, true, &target));
+    for profile in Profile::ALL {
+        let driver = Driver::new(profile, &[]).expect("driver");
+        let mut capped = target.clone();
+        capped.memory = Some(1 << 30);
+        assert!(refused(&driver, true, &capped), "{profile:?} nested a cap");
+        let mut weighted = target.clone();
+        weighted.cpu = Some(CpuClass::Edit);
+        assert!(
+            refused(&driver, true, &weighted),
+            "{profile:?} nested a weight"
+        );
+    }
+    assert!(
+        refused(&group, true, &run().swap_inherited()),
+        "a lease in a group"
+    );
+    assert!(refused(&group, false, &run()), "a group with swap off");
+    assert!(!refused(&group, false, &run().swap_inherited()));
+    let mut capped = run().swap_inherited();
+    capped.memory = Some(1 << 30);
+    assert!(refused(&group, false, &capped), "a group with a cap");
+    assert!(
+        refused(&systemd, false, &run().swap_inherited()),
+        "a slice with swap on"
+    );
+    assert!(!refused(&systemd, false, &run()));
+    assert!(
+        !refused(&systemd, true, &run()),
+        "a lease nested in a slice"
+    );
 }
 
 #[test]
@@ -110,69 +201,6 @@ fn a_tag_names_its_own_unit_and_every_unit_it_nests_in() {
     assert!(!scan::names("/3/17", 7));
     assert!(!scan::names("/3/17", 1));
     assert!(!scan::names("", 3));
-}
-
-/// A crate tested alone builds this one with only its own features, and a shipped build must
-/// never hold a test switch: no crate takes `test-isolation`, which adds the fake backend, or
-/// `test-link`, which lets the environment pick the worker link, outside its dev-dependencies, and
-/// no crate turns either on by default.
-#[test]
-fn no_shipped_build_turns_a_test_switch_on() {
-    let crates = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .ancestors()
-        .nth(2)
-        .expect("crates folder");
-    let manifests: Vec<PathBuf> = std::fs::read_dir(crates)
-        .expect("crates")
-        .map(|group| group.expect("group").path())
-        .filter(|group| group.is_dir())
-        .flat_map(|group| std::fs::read_dir(group).expect("group folder"))
-        .map(|entry| entry.expect("crate").path().join("Cargo.toml"))
-        .filter(|manifest| manifest.is_file())
-        .collect();
-    assert!(
-        manifests.len() > 10,
-        "read too few manifests: {manifests:?}"
-    );
-    for manifest in manifests {
-        let text = std::fs::read_to_string(&manifest).expect("manifest");
-        let doc: toml::Table = toml::from_str(&text).expect("a TOML manifest");
-        let shipped: Vec<String> = ["dependencies", "build-dependencies"]
-            .iter()
-            .filter_map(|table| doc.get(*table).and_then(|deps| deps.as_table()))
-            .chain(
-                doc.get("target")
-                    .and_then(|targets| targets.as_table())
-                    .into_iter()
-                    .flat_map(|targets| targets.values())
-                    .filter_map(|target| target.get("dependencies"))
-                    .filter_map(|deps| deps.as_table()),
-            )
-            .flat_map(|deps| deps.values())
-            .map(text_of)
-            .collect::<Vec<_>>();
-        let default = doc
-            .get("features")
-            .and_then(|features| features.get("default"))
-            .map(text_of)
-            .unwrap_or_default();
-        for switch in ["test-isolation", "test-link"] {
-            assert!(
-                !shipped.iter().any(|dep| dep.contains(switch)),
-                "{} ships {switch}",
-                manifest.display()
-            );
-            assert!(
-                !default.contains(switch),
-                "{} turns {switch} on by default",
-                manifest.display()
-            );
-        }
-    }
-}
-
-fn text_of(value: &toml::Value) -> String {
-    value.to_string()
 }
 
 /// Set in the child that picks its host backend, because the pick is made once per process.

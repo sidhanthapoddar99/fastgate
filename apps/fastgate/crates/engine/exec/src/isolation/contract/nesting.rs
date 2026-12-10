@@ -3,6 +3,7 @@
 
 use super::harness::{self, SUBJECTS, Subject, folder, made, pid_in};
 use crate::isolation::CreateFault;
+use crate::isolation::fake::Profile;
 use crate::isolation::handle::{Handle, Membership};
 
 #[test]
@@ -43,8 +44,13 @@ fn nested(subject: Subject) {
         .create(Some(&made.target), &subject.lease_spec(), &|_| Ok(()));
     match (subject, inner) {
         // A process group cannot hold a lease apart from the group it runs in.
-        (Subject::Group, Err(CreateFault::Unsubmitted(_))) => {}
-        (Subject::Group, other) => panic!("a group nested a lease: {:?}", other.err()),
+        (
+            Subject::Group | Subject::GroupFollower | Subject::Fake(Profile::LinuxGroup),
+            Err(CreateFault::Unsubmitted(_)),
+        ) => {}
+        (Subject::Group | Subject::GroupFollower | Subject::Fake(Profile::LinuxGroup), other) => {
+            panic!("a group nested a lease: {:?}", other.err())
+        }
         (_, Ok(inner)) => {
             match (inner.handle(), made.target.handle()) {
                 (Handle::Slice { dir: inner, .. }, Handle::Slice { dir: outer, .. }) => {
