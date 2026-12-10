@@ -223,13 +223,11 @@ mod tests {
 
     #[cfg(target_os = "linux")]
     #[test]
-    fn the_declared_job_backend_is_the_one_the_fake_imitates_but_for_cap_evidence() {
+    fn the_declared_job_backend_is_the_one_the_fake_imitates() {
         use crate::isolation::fake::profile::Profile;
-        let mut fake = Profile::Windows.declared();
-        // The fake still declares inferred cap evidence, which its pinned doctor output shows;
-        // it changes together with that output.
-        assert_eq!(fake.cap_evidence, CapEvidence::Inferred);
-        fake.cap_evidence = CapEvidence::Absent;
-        assert_eq!(declared(&read(Some(GIB), Some(5)), GIB, 5), fake);
+        assert_eq!(
+            declared(&read(Some(GIB), Some(5)), GIB, 5),
+            Profile::Windows.declared()
+        );
     }
 }

@@ -114,6 +114,7 @@ fn the_case_supervisors_off_linux_declare_what_they_hold() {
         (Reach::Unit, Proof::Kernel, OwnerDeath::KernelKill)
     );
     assert_eq!(windows.write_cap, Probed::Known(Enforcement::Absent));
+    assert_eq!(windows.cap_evidence, CapEvidence::Absent);
     let macos = Declared::macos_supervisor();
     assert_eq!(
         macos.memory_cap,

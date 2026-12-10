@@ -119,7 +119,7 @@ impl Profile {
                 peak: (Measure::Exact, PeakKind::Commit),
                 cpu_time: Measure::Exact,
                 writes: Probed::Known(Measure::Absent),
-                cap_evidence: CapEvidence::Inferred,
+                cap_evidence: CapEvidence::Absent,
                 parallel: true,
             },
             Self::Macos => Declared {

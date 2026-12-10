@@ -14,7 +14,7 @@ Isolation: job
   peak: exact (commit) · the memory peak: measured
   cpu-time: exact · the CPU time: measured
   writes: absent · the bytes written: not measured
-  cap-evidence: inferred · a target that ran while the run's cap was reached is noted, not which process met it
+  cap-evidence: absent · fastgate cannot tell whether a memory limit acted
   pressure: absent · the queue cannot pause on memory pressure
   load: absent · a report cannot say whether the machine was over-full
 --- json ---
@@ -107,9 +107,9 @@ Isolation: job
     },
     {
       "name": "cap-evidence",
-      "level": "inferred",
+      "level": "absent",
       "basis": null,
-      "effect": "a target that ran while the run's cap was reached is noted, not which process met it"
+      "effect": "fastgate cannot tell whether a memory limit acted"
     },
     {
       "name": "pressure",

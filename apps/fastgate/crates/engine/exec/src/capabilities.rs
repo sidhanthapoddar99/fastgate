@@ -326,14 +326,14 @@ impl Declared {
     }
 
     /// The Windows case supervisor that runs off Linux today: one Job per tree with
-    /// kill-on-close and the declared memory as its commit limit.
+    /// kill-on-close and the declared memory as its commit limit. A commit the limit refuses
+    /// leaves the Job's violation flags clear, so it cannot show that its limit acted.
     pub fn windows_supervisor() -> Self {
         Self {
             memory_cap: Probed::Known(Enforcement::Kernel),
             owner_death: OwnerDeath::KernelKill,
             peak: (Measure::Exact, PeakKind::Commit),
             cpu_time: Measure::Exact,
-            cap_evidence: CapEvidence::Inferred,
             ..Self::absent(Kind::Job)
         }
     }
