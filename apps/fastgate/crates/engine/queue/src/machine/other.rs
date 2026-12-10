@@ -111,13 +111,7 @@ fn unread(why: impl std::fmt::Display) -> Box<Diagnostic> {
     Diagnostic::error(&code::MACHINE_UNREADABLE, why.to_string()).into()
 }
 
-/// These platforms name no boot the queue can read, so nothing can be bound to one.
+/// The token of this boot, or the error that it could not be read, naming what was read.
 pub fn boot_id() -> std::result::Result<&'static str, (&'static std::path::Path, std::io::Error)> {
-    Err((
-        std::path::Path::new("the boot ID"),
-        std::io::Error::new(
-            std::io::ErrorKind::Unsupported,
-            "this platform keeps no boot ID the queue can read",
-        ),
-    ))
+    fastgate_base::process::boot_id().map_err(|e| (std::path::Path::new("the boot ID"), e))
 }

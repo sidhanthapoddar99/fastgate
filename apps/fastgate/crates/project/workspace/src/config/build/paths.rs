@@ -29,7 +29,7 @@ impl<'a> Paths<'a> {
         project: &ProjectFile,
         faults: &mut Vec<Diagnostic>,
     ) -> Self {
-        let root = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
+        let root = fastgate_base::path::canonical(root).unwrap_or_else(|_| root.to_path_buf());
         let external = project
             .external
             .iter()
@@ -111,10 +111,9 @@ impl<'a> Paths<'a> {
         } else {
             parent.join(suffix)
         };
-        pattern
-            .into_os_string()
-            .into_string()
-            .map_err(|_| "a glob needs a UTF-8 folder".into())
+        // The resolved folder is written with the platform's separator; the glob dialect and the
+        // checks on a glob read `/`.
+        fastgate_base::path::slashes(&pattern).ok_or_else(|| "a glob needs a UTF-8 folder".into())
     }
 
     fn checked_path(&self, path: &Path) -> Result<PathBuf, String> {
@@ -143,7 +142,7 @@ pub(super) fn verify_step(
 ) -> fastgate_diag::Result<()> {
     let home = std::env::home_dir();
     let paths = Paths {
-        root: root.canonicalize().map_err(|error| {
+        root: fastgate_base::path::canonical(root).map_err(|error| {
             Diagnostic::error(
                 &codes::config::UNREADABLE,
                 format!("the project root could not be verified: {error}"),
@@ -186,7 +185,7 @@ fn external(
     let path = &item.value.root;
     let folder = match expand(root, home, &path.value)
         .map_err(str::to_owned)
-        .and_then(|p| p.canonicalize().map_err(|e| e.to_string()))
+        .and_then(|p| fastgate_base::path::canonical(p).map_err(|e| e.to_string()))
     {
         Ok(folder) if folder.is_dir() => folder,
         result => {
@@ -251,7 +250,7 @@ fn by_spelling(path: &Path) -> PathBuf {
 /// A file or build directory need not exist yet. Resolve its existing prefix and keep the suffix,
 /// but treat a dangling symlink as an error instead of treating it as a missing output.
 fn canonical_prefix(path: &Path) -> std::io::Result<PathBuf> {
-    match path.canonicalize() {
+    match fastgate_base::path::canonical(path) {
         Ok(real) => Ok(real),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
             match path.symlink_metadata() {

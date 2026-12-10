@@ -60,7 +60,7 @@ fn interpreter_roots(
     sites: &mut BTreeSet<PathBuf>,
     interpreter: &Path,
 ) -> io::Result<()> {
-    let installed = interpreter.canonicalize()?;
+    let installed = fastgate_base::path::canonical(interpreter)?;
     let prefix = interpreter
         .parent()
         .and_then(Path::parent)
@@ -129,7 +129,7 @@ fn observe_site(roots: &mut Roots, site: &Path) -> io::Result<()> {
 }
 
 fn observe_pth(roots: &mut Roots, site: &Path, path: &Path) -> io::Result<()> {
-    let physical = path.canonicalize()?;
+    let physical = fastgate_base::path::canonical(path)?;
     if fastgate_base::forbidden(&physical) {
         return Err(invalid());
     }

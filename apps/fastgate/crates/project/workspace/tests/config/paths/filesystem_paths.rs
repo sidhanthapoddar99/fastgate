@@ -73,15 +73,15 @@ fn variables_and_named_home_syntax_do_not_become_filesystem_or_selection_paths()
 #[test]
 fn step_paths_keep_internal_globs_relative_and_shared_globs_absolute() {
     let external = tempfile::tempdir().expect("outside");
+    let root = external.path().to_str().unwrap();
     let p = Setup::new(
         &[(
             "fastgate.toml",
             &format!(
                 "{TARGET}needs = [\"prep\"]\n\
-                 [step.prep]\ncommand = [\"true\"]\ninputs = [\"src/**\"]\noutputs = [\"{}/generated/**\"]\n\
-                 [external.registry]\nroot = {:?}\ntargets = [\"t\"]\n",
-                external.path().display(),
-                external.path().to_str().unwrap()
+                 [step.prep]\ncommand = [\"true\"]\ninputs = [\"src/**\"]\noutputs = [{:?}]\n\
+                 [external.registry]\nroot = {root:?}\ntargets = [\"t\"]\n",
+                format!("{root}/generated/**"),
             ),
         )],
         &[],
@@ -92,7 +92,7 @@ fn step_paths_keep_internal_globs_relative_and_shared_globs_absolute() {
     assert_eq!(prep.inputs[0].glob, "src/**");
     assert_eq!(
         prep.outputs[0].glob,
-        format!("{}/generated/**", external.path().display())
+        format!("{}/generated/**", slashes(external.path()))
     );
 }
 
@@ -177,8 +177,14 @@ fn a_step_output_can_name_a_sibling_folder_relative_to_the_project() {
         .expect("a fixed relative prefix may leave the project");
     assert_eq!(
         loaded.config.steps["prep"].outputs[0].glob,
-        format!("{}/generated/*", p.project.path().display())
+        format!("{}/generated/*", slashes(p.project.path()))
     );
+}
+
+/// A resolved folder as a step glob writes it: with `/` between its names on every platform.
+fn slashes(folder: &std::path::Path) -> String {
+    let real = fastgate_base::path::canonical(folder).expect("an existing folder");
+    fastgate_base::path::slashes(&real).expect("a UTF-8 folder")
 }
 
 #[cfg(unix)]

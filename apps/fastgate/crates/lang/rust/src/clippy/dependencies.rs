@@ -96,7 +96,7 @@ fn sidecar(build_dir: &Path, output: &str) -> io::Result<Option<PathBuf>> {
             "Cargo reported an artifact outside its build directory",
         ));
     }
-    let path = path.canonicalize()?;
+    let path = fastgate_base::path::canonical(path)?;
     if !path.starts_with(build_dir) {
         return Err(io::Error::other(
             "Cargo artifact resolved outside its build directory",
@@ -121,7 +121,7 @@ fn sidecar(build_dir: &Path, output: &str) -> io::Result<Option<PathBuf>> {
 }
 
 fn rooted_sidecar(build_dir: &Path, candidate: &Path) -> io::Result<Option<PathBuf>> {
-    match candidate.canonicalize() {
+    match fastgate_base::path::canonical(candidate) {
         Ok(path) if path.starts_with(build_dir) => Ok(Some(path)),
         Ok(_) => Err(io::Error::other(
             "dep-info resolved outside the build directory",

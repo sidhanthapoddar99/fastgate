@@ -1,9 +1,10 @@
 //! Small helpers that two or more fastgate crates need: safe file access, bounded reads of small
 //! local files, process launch, a process named by its ID and birth, the credential-name rule, the
 //! secret-name rule, the executable lookup, the amount and duration parsers, the path glob dialect,
-//! process facts from `/proc`, parsers for the kernel's text files, hex, the byte and duration
-//! formatters, the clock and monotonic deadlines, bounded waits for filesystem calls that can
-//! stall, the environment names, and the run ID. Nothing here knows a config section or a queue.
+//! one spelling for a resolved path, process facts from `/proc`, parsers for the kernel's text
+//! files, hex, the byte and duration formatters, the clock and monotonic deadlines, bounded waits
+//! for filesystem calls that can stall, the environment names, and the run ID. Nothing here knows a
+//! config section or a queue.
 
 pub mod amount;
 pub mod bounded_io;
@@ -20,6 +21,7 @@ pub mod hex;
 pub mod io_pool;
 pub mod kernel_files;
 pub mod launch;
+pub mod path;
 #[cfg(target_os = "linux")]
 pub mod proc;
 pub mod process;

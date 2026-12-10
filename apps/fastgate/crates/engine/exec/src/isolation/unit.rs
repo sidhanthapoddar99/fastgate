@@ -10,8 +10,12 @@ use std::time::Instant;
 mod create;
 #[cfg(target_os = "linux")]
 mod linux;
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", windows))]
 mod retire;
+#[cfg(windows)]
+mod windows;
+#[cfg(windows)]
+pub(super) use windows::create_job;
 
 #[cfg(all(target_os = "linux", any(test, feature = "test-isolation")))]
 pub(super) use create::create_fake;
@@ -111,6 +115,9 @@ enum Os {
     /// A fake backend's unit.
     #[cfg(all(target_os = "linux", any(test, feature = "test-isolation")))]
     Fake(super::fake::unit::FakeUnit),
+    /// A Job, made by this process or the run Job it runs inside.
+    #[cfg(windows)]
+    Job(windows::JobUnit),
 }
 
 impl Unit {
@@ -153,6 +160,8 @@ impl Unit {
             Os::Group => Kind::Group,
             #[cfg(all(target_os = "linux", any(test, feature = "test-isolation")))]
             Os::Fake(ref fake) => fake.profile().kind(),
+            #[cfg(windows)]
+            Os::Job(_) => Kind::Job,
         }
     }
 
@@ -173,9 +182,9 @@ impl Unit {
 
     /// The unit's evidence, read to its backend's retirement bar.
     fn shown(&self, kind: Kind) -> crate::capabilities::Evidence {
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", windows))]
         return self.seen(kind.retirement());
-        #[cfg(not(target_os = "linux"))]
+        #[cfg(not(any(target_os = "linux", windows)))]
         {
             let _ = kind;
             match self.os {}
@@ -245,13 +254,15 @@ impl Unit {
             }
             Ok(())
         }
-        #[cfg(not(target_os = "linux"))]
+        #[cfg(windows)]
+        return self.close_job();
+        #[cfg(not(any(target_os = "linux", windows)))]
         match self.os {}
     }
 }
 
 /// No unit can be made where no backend is built, so no stop can reach one.
-#[cfg(not(target_os = "linux"))]
+#[cfg(not(any(target_os = "linux", windows)))]
 impl Unit {
     pub fn stop(&self, step: super::stop::StopStep) -> Result<super::stop::StopSent, String> {
         let _ = step;

@@ -30,7 +30,7 @@ impl Ancestors {
         for dir in roots.ancestry() {
             if !self.directories.contains_key(dir) {
                 self.record_chain(dir)?;
-                let physical = dir.canonicalize()?;
+                let physical = fastgate_base::path::canonical(dir)?;
                 if physical != dir {
                     self.record_chain(&physical)?;
                 }
@@ -142,7 +142,7 @@ fn observe(path: &Path, window: Option<&Window>) -> io::Result<Option<Name>> {
         Err(error) => return Err(error.into()),
     };
     let target = if FileType::from_raw_mode(entry.st_mode) == FileType::Symlink {
-        match path.canonicalize() {
+        match fastgate_base::path::canonical(path) {
             Ok(physical) => {
                 safe(&physical)?;
                 Some(stamp(
@@ -190,7 +190,7 @@ fn observe(path: &Path, window: Option<&Window>) -> io::Result<Option<Name>> {
         Err(error) => return Err(error),
     };
     let target = if file::is_link(&meta) {
-        match path.canonicalize() {
+        match fastgate_base::path::canonical(path) {
             Ok(physical) => {
                 safe(&physical)?;
                 let target = physical.symlink_metadata()?;

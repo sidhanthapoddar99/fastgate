@@ -30,7 +30,7 @@ fn slots() -> tempfile::TempDir {
 }
 
 fn real(path: &Path) -> PathBuf {
-    fs::canonicalize(path).unwrap()
+    fastgate_base::path::canonical(path).unwrap()
 }
 
 fn worktree(from: &Path, name: &str) -> PathBuf {

@@ -154,7 +154,10 @@ fn file_path(uri: &str) -> Result<String, String> {
         };
         bytes.push(byte);
     }
-    let path = String::from_utf8(bytes).map_err(|_| invalid())?;
+    let path = drive_path(
+        String::from_utf8(bytes).map_err(|_| invalid())?,
+        cfg!(windows),
+    );
     if path.contains(['\0', '\n', '\r'])
         || Path::new(&path)
             .components()
@@ -165,19 +168,37 @@ fn file_path(uri: &str) -> Result<String, String> {
     Ok(path)
 }
 
+/// A Windows file URI writes a drive path after the slash that ends its empty authority, as in
+/// `file:///C:/p/a.py`; the path on Windows is `C:/p/a.py`.
+fn drive_path(path: String, windows: bool) -> String {
+    match path.as_bytes() {
+        [b'/', drive, b':', ..] if windows && drive.is_ascii_alphabetic() => path[1..].to_owned(),
+        _ => path,
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::file_path;
+    use super::{drive_path, file_path};
     use crate::parse;
     use fastgate_diag::findings::finding::{Level, Place};
     use fastgate_exec::process::capture::Output;
     use fastgate_workspace::check::{Mode, Tool};
     use std::path::Path;
 
-    const INVENTORY: &str = "\
-2026-01-01 12:00:00.000 INFO Indexed 1 file(s) in 0.001s\n\
-2026-01-01 12:00:00.000 DEBUG Checking file '/p/a.py'\n\
-2026-01-01 12:00:00.000 DEBUG Checking all files took 0.001s\n";
+    /// ty's inventory of one checked file, named by an absolute path on this platform.
+    fn inventory() -> String {
+        let file = if cfg!(windows) {
+            "C:/p/a.py"
+        } else {
+            "/p/a.py"
+        };
+        format!(
+            "2026-01-01 12:00:00.000 INFO Indexed 1 file(s) in 0.001s\n\
+             2026-01-01 12:00:00.000 DEBUG Checking file '{file}'\n\
+             2026-01-01 12:00:00.000 DEBUG Checking all files took 0.001s\n"
+        )
+    }
 
     fn report(code: i32, level: &str, stderr: &str) -> Result<parse::Report, String> {
         let item = serde_json::json!({
@@ -203,25 +224,28 @@ mod tests {
 
     #[test]
     fn a_ty_warning_fails_and_a_note_keeps_its_severity() {
-        let warning = report(1, "warning", INVENTORY).expect("warnings fail");
+        let warning = report(1, "warning", &inventory()).expect("warnings fail");
         assert_eq!(warning.findings[0].level, Level::Warning);
         assert_eq!(warning.findings[1].level, Level::Error);
         assert_eq!(
             warning.findings[1].message,
             "1 ty warning(s) fail this check"
         );
-        assert!(report(0, "warning", INVENTORY).is_err());
+        assert!(report(0, "warning", &inventory()).is_err());
 
-        let note = report(0, "note", INVENTORY).expect("a note does not fail");
+        let note = report(0, "note", &inventory()).expect("a note does not fail");
         assert_eq!(note.findings[0].level, Level::Note);
     }
 
     #[test]
     fn ty_refuses_runtime_failures_and_stderr_warnings() {
         for exit in [2, 101] {
-            assert!(report(exit, "error", INVENTORY).is_err());
+            assert!(report(exit, "error", &inventory()).is_err());
         }
-        let stderr = format!("{INVENTORY}2026-01-01 12:00:00.000 WARN unexpected stderr\n");
+        let stderr = format!(
+            "{}2026-01-01 12:00:00.000 WARN unexpected stderr\n",
+            inventory()
+        );
         assert!(report(0, "note", &stderr).is_err());
     }
 
@@ -241,5 +265,13 @@ mod tests {
         ] {
             assert!(file_path(foreign).is_err(), "{foreign}");
         }
+    }
+
+    #[test]
+    fn a_windows_file_uri_names_its_drive_path() {
+        assert_eq!(drive_path("/C:/p/a.py".into(), true), "C:/p/a.py");
+        assert_eq!(drive_path("/C:/p/a.py".into(), false), "/C:/p/a.py");
+        assert_eq!(drive_path("/p/a.py".into(), true), "/p/a.py");
+        assert_eq!(drive_path("/1:/p".into(), true), "/1:/p");
     }
 }

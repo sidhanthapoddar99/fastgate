@@ -65,12 +65,15 @@ fn folders(root: &Path, cwd: &Path, files: &[String]) -> BTreeSet<PathBuf> {
     out
 }
 
-/// A path relative to the project root when it is inside it, else absolute.
+/// A path relative to the project root when it is inside it, written with `/` as Git writes a
+/// changed path, so the two compare; else the absolute path as the platform writes it.
 pub fn shown(root: &Path, path: &Path) -> String {
-    path.strip_prefix(root)
-        .unwrap_or(path)
-        .components()
-        .collect::<PathBuf>()
-        .to_string_lossy()
-        .into_owned()
+    match path.strip_prefix(root) {
+        Ok(relative) => fastgate_diag::findings::finding::slashed(relative),
+        Err(_) => path
+            .components()
+            .collect::<PathBuf>()
+            .to_string_lossy()
+            .into_owned(),
+    }
 }

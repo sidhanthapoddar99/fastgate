@@ -39,7 +39,7 @@ fn in_node_modules(path: &Path) -> bool {
 }
 
 pub(crate) fn inputs(entry: &Path, paths: &mut InputPaths) -> io::Result<()> {
-    let physical = entry.canonicalize()?;
+    let physical = fastgate_base::path::canonical(entry)?;
     if !in_node_modules(&physical) {
         return Ok(());
     }
@@ -47,7 +47,7 @@ pub(crate) fn inputs(entry: &Path, paths: &mut InputPaths) -> io::Result<()> {
     let mut pending = vec![package.to_owned()];
     let mut visited = BTreeSet::new();
     while let Some(package) = pending.pop() {
-        if !visited.insert(package.canonicalize()?) {
+        if !visited.insert(fastgate_base::path::canonical(&package)?) {
             continue;
         }
         collect_tree(&package, &mut paths.files, &mut paths.dirs)?;
@@ -58,7 +58,7 @@ pub(crate) fn inputs(entry: &Path, paths: &mut InputPaths) -> io::Result<()> {
 }
 
 fn manifest(path: &Path) -> io::Result<Manifest> {
-    let path = path.canonicalize()?;
+    let path = fastgate_base::path::canonical(path)?;
     if fastgate_base::forbidden(&path) {
         return Err(invalid());
     }
@@ -114,7 +114,10 @@ fn resolve(
         {
             continue;
         }
-        let path = ancestor.join("node_modules").join(name);
+        // One name at a time, so a scoped `@scope/name` is written with the platform's separator.
+        let path = name
+            .components()
+            .fold(ancestor.join("node_modules"), |path, part| path.join(part));
         let manifest = path.join("package.json");
         match manifest.metadata() {
             Ok(meta) if meta.is_file() => return Ok(Some(path)),
@@ -145,7 +148,7 @@ fn collect_tree(
         } else if meta.is_dir() {
             dirs.insert(utf8(&path)?);
             if path.file_name().is_some_and(|name| name == "node_modules")
-                || !seen.insert(path.canonicalize()?)
+                || !seen.insert(fastgate_base::path::canonical(&path)?)
             {
                 continue;
             }
@@ -242,9 +245,13 @@ mod tests {
     #[test]
     fn a_resolved_installed_payload_and_its_namespace_are_observed() {
         let tmp = tempfile::tempdir().unwrap();
-        let root = tmp.path();
-        let app = root.join("node_modules/tool");
-        let dependency = root.join("node_modules/@test/payload");
+        // Resolved, then joined one name at a time, so each path is written as the observed
+        // inputs write a resolved one.
+        let modules = fastgate_base::path::canonical(tmp.path())
+            .unwrap()
+            .join("node_modules");
+        let app = modules.join("tool");
+        let dependency = modules.join("@test").join("payload");
         for folder in [&app, &dependency] {
             std::fs::create_dir_all(folder).unwrap();
         }

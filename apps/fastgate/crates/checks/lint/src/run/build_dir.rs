@@ -36,7 +36,7 @@ pub fn build_dir(ctx: &Ctx<'_>, name: &str) -> Result<PathBuf, BuildDirFault> {
         .join(CacheShare::Lint.name())
         .join(name);
     let _ = fastgate_store::entry_dir(&dir)?;
-    let dir = dir.canonicalize().map_err(|_| BuildDirFault::Unresolved)?;
+    let dir = fastgate_base::path::canonical(&dir).map_err(|_| BuildDirFault::Unresolved)?;
     if dir.starts_with(ctx.root) {
         return Err(BuildDirFault::InsideCheckout);
     }

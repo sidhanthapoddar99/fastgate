@@ -13,7 +13,7 @@ fn artifact(output: &Path, test: bool) -> ClippyArtifact {
 #[test]
 fn a_library_and_its_test_build_parse_their_shared_modules_once() {
     let dir = tempfile::tempdir().unwrap();
-    let root = dir.path().canonicalize().unwrap();
+    let root = fastgate_base::path::canonical(dir.path()).unwrap();
     let build = root.join("target");
     fs::create_dir_all(root.join("src")).unwrap();
     fs::create_dir_all(&build).unwrap();

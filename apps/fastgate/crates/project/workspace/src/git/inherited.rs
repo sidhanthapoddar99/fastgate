@@ -49,9 +49,9 @@ impl Inherited {
         // `git commit` gives its hooks `.git/index`.
         let file = place(value, Some(top));
         let owned = file.as_deref().and_then(|f| {
-            let dir = f.parent()?.canonicalize().ok()?;
+            let dir = fastgate_base::path::canonical(f.parent()?).ok()?;
             let name = f.file_name()?;
-            (dir == git_dir.canonicalize().ok()?).then(|| dir.join(name))
+            (dir == fastgate_base::path::canonical(git_dir).ok()?).then(|| dir.join(name))
         });
         owned
             .map(Some)
@@ -79,7 +79,10 @@ fn place(value: &OsString, base: Option<&Path>) -> Option<PathBuf> {
 
 /// Both paths exist and are one folder. A path that cannot be resolved is not the same.
 fn same(a: Option<&Path>, b: &Path) -> bool {
-    match (a.map(Path::canonicalize), b.canonicalize()) {
+    match (
+        a.map(fastgate_base::path::canonical),
+        fastgate_base::path::canonical(b),
+    ) {
         (Some(Ok(a)), Ok(b)) => a == b,
         _ => false,
     }

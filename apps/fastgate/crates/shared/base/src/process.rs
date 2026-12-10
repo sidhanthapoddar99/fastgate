@@ -177,6 +177,19 @@ pub fn same_boot(token: &BootToken) -> Option<bool> {
     os::same_boot(token)
 }
 
+/// A token that names this boot and no other, which any process can compute, so a record written
+/// on one boot never reads as written on another. Linux: the kernel's boot ID. Windows: the boot
+/// counter the session manager raises at each start. A token that cannot be read is an error,
+/// never a value made from the clock, because boot times follow wall-clock steps.
+pub fn boot_id() -> io::Result<&'static str> {
+    os::boot_id()
+}
+
+/// The boot token for the value of a counter the system raises once per boot.
+pub fn counted_boot(counter: u32) -> String {
+    format!("boot-{counter}")
+}
+
 /// Wakes when one process exits: a pidfd on Linux, a kqueue `NOTE_EXIT` on macOS, and a process
 /// handle on Windows. It pins the process it names, so a reused ID never answers for it.
 pub struct ExitWaiter(os::Waiter);

@@ -83,3 +83,17 @@ fn linux_reads_a_lock_only_as_held_or_free() {
     assert_eq!(LockState::of(true), LockState::Held);
     assert_eq!(LockState::of(false), LockState::Free);
 }
+
+#[test]
+fn a_held_lock_whose_holder_exited_is_releasing_and_still_occupies() {
+    let lock = LockState::lagging(true, || true);
+    assert_eq!(lock, LockState::Releasing);
+    assert_eq!(occupies(lock, unread), Liveness::Alive);
+    assert_eq!(LockState::lagging(true, || false), LockState::Held);
+}
+
+#[test]
+fn a_free_lock_never_reads_its_holder() {
+    let lock = LockState::lagging(false, || panic!("a free lock has no holder to read"));
+    assert_eq!(lock, LockState::Free);
+}

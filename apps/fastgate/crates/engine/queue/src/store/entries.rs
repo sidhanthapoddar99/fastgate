@@ -54,6 +54,22 @@ impl LockState {
     pub(crate) fn of(held: bool) -> Self {
         if held { Self::Held } else { Self::Free }
     }
+
+    /// The state a lock check read on a platform whose OS releases a lock some time after its
+    /// holder ends: a held lock whose holder `exited` is releasing. The holder is read only for a
+    /// held lock, and a releasing lock still occupies, so a lag never frees room early; once the
+    /// OS releases the lock, the next scan reads it free.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "Linux releases a lock as its holder ends")
+    )]
+    pub(crate) fn lagging(held: bool, exited: impl FnOnce() -> bool) -> Self {
+        match (held, held && exited()) {
+            (true, true) => Self::Releasing,
+            (true, false) => Self::Held,
+            (false, _) => Self::Free,
+        }
+    }
 }
 
 /// Whether a lease occupies its room, from its lock and, only when the lock is free, what its run's

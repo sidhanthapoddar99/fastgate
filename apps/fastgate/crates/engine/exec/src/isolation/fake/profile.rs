@@ -148,10 +148,7 @@ impl Profile {
     /// The CPU weight the imitated backend sets for a lease of `class`.
     fn weight(self, class: CpuClass) -> u16 {
         match self {
-            Self::Windows => match class {
-                CpuClass::Edit => 5,
-                CpuClass::Suite => 1,
-            },
+            Self::Windows => crate::isolation::job::limits::weight(class),
             Self::LinuxSystemd | Self::LinuxGroup | Self::Macos => {
                 u16::try_from(lease::weight(class)).unwrap_or(u16::MAX)
             }

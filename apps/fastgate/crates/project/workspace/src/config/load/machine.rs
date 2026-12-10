@@ -91,7 +91,7 @@ fn verify_choice(mut choice: MachineFolder, found: &mut Found) -> Option<Machine
             return None;
         }
     }
-    if let Ok(path) = choice.path.canonicalize() {
+    if let Ok(path) = fastgate_base::path::canonical(&choice.path) {
         choice.path = path;
     }
     Some(choice)

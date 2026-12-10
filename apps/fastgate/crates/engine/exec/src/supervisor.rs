@@ -68,13 +68,46 @@ impl Tree {
     /// On Windows, use the current fastgate executable or the trusted command
     /// returned by the command builder. Startup waits for membership in this exact Job.
     pub fn spawn(command: &mut Command, memory: Option<u64>) -> io::Result<Self> {
-        let (inner, streams) = platform::Tree::spawn(command, memory)?;
+        #[cfg(windows)]
+        {
+            let mut tree = Self::spawn_held(command, "exec", memory)?;
+            tree.release()?;
+            Ok(tree)
+        }
+        #[cfg(target_os = "macos")]
+        {
+            let (inner, streams) = platform::Tree::spawn(command, memory)?;
+            Ok(Self {
+                inner,
+                stdin: streams.stdin,
+                stdout: streams.stdout,
+                stderr: streams.stderr,
+            })
+        }
+    }
+
+    /// Starts `command` in a run Job named for `registration`, and holds it before it runs
+    /// anything until [`Tree::release`], so the caller can record the tree first.
+    #[cfg(windows)]
+    pub fn spawn_held(
+        command: &mut Command,
+        registration: &str,
+        memory: Option<u64>,
+    ) -> io::Result<Self> {
+        let (inner, streams) = platform::Tree::spawn(command, registration, memory)?;
         Ok(Self {
             inner,
-            stdin: streams.stdin,
+            stdin: None,
             stdout: streams.stdout,
             stderr: streams.stderr,
         })
+    }
+
+    /// Lets a held tree run, and gives its standard input to the caller.
+    #[cfg(windows)]
+    pub fn release(&mut self) -> io::Result<()> {
+        self.stdin = self.inner.release()?;
+        Ok(())
     }
 
     pub fn id(&self) -> u32 {

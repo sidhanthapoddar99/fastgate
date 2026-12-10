@@ -196,7 +196,7 @@ fn matches_spec(package: &Package, spec: &str) -> bool {
 
 fn normalize_paths(inventory: &mut Metadata) {
     fn canonicalize(path: &mut PathBuf) {
-        if let Ok(normalized) = path.canonicalize() {
+        if let Ok(normalized) = fastgate_base::path::canonical(&path) {
             *path = normalized;
         }
     }

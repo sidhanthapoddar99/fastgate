@@ -177,7 +177,7 @@ impl InputPaths {
     fn roots(&self, unit: &Unit, entries: &Entries, root: &Path, cwd: &Path) -> io::Result<Roots> {
         let mut roots = Roots::default();
         for entry in entries.launcher.iter().chain([&entries.tool]) {
-            let physical = entry.canonicalize()?;
+            let physical = fastgate_base::path::canonical(entry)?;
             packages::roots(&mut roots, root, entry, &physical)?;
             roots.anchor(entry.to_owned());
             roots.anchor(physical);
@@ -290,7 +290,7 @@ fn program_inputs(
         if !files.insert(utf8(&path)?) {
             continue;
         }
-        let physical = path.canonicalize()?;
+        let physical = fastgate_base::path::canonical(&path)?;
         if fastgate_base::forbidden(&physical) {
             return Err(invalid());
         }

@@ -22,7 +22,7 @@ use fastgate_schedule::model::Registration;
 use serde::Serialize;
 use std::{
     io,
-    process::Command,
+    process::{Command, ExitStatus},
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
@@ -83,6 +83,14 @@ impl Interrupt {
         Ok(Self {
             console: Some(console::Watch::start()?),
             ..Self::manual()
+        })
+    }
+
+    /// Also asks for a stop once the run `registration` names is marked cancelled in `store`,
+    /// for a coordinator that no console event reaches.
+    pub fn watch_cancel(&self, store: Store, registration: Registration) -> io::Result<()> {
+        crate::cancel_mark::watch(&self.asked, crate::cancel_mark::EVERY, move || {
+            store.cancelled(&registration).unwrap_or(false)
         })
     }
 
@@ -153,6 +161,14 @@ impl Lease {
             command.env(name, value);
         }
         let began = Instant::now();
+        #[cfg(windows)]
+        let mut tree = Tree::spawn_held(
+            command,
+            &format!("{}-{}", registration.run, registration.seq),
+            Some(self.memory()),
+        )
+        .map_err(fault)?;
+        #[cfg(not(windows))]
         let mut tree = Tree::spawn(command, Some(self.memory())).map_err(fault)?;
         let observed = tree.identity();
         let published = tree
@@ -181,6 +197,12 @@ impl Lease {
                 return Err(error);
             }
         };
+        // The tree is recorded, so its command may run now. A gate that cannot be opened is
+        // closed instead, which ends the held command; its wait then reports that end.
+        #[cfg(windows)]
+        if tree.release().is_err() {
+            let _ = tree.stop();
+        }
         Ok(Started {
             tree,
             store: self.store().clone(),
@@ -207,8 +229,9 @@ impl Started {
     ) -> Result<Finished> {
         let status = loop {
             if interrupt.requested() || self.store.cancelled(&self.registration)? {
+                let settled = self.settle()?;
                 self.tree.stop().map_err(fault)?;
-                break Ended::Cancelled(None);
+                break Ended::Cancelled(settled);
             }
             if deadline.is_some_and(|end| Instant::now() >= end) {
                 self.tree.stop().map_err(fault)?;
@@ -269,6 +292,27 @@ impl Started {
                 .is_none()
                 .then(|| "the process supervisor reported no peak memory".to_owned()),
         })
+    }
+
+    /// Marks the run cancelled and gives a tree no console event reaches one grace to settle its
+    /// partial results and exit by itself, with its exit status if it did.
+    #[cfg(windows)]
+    fn settle(&mut self) -> Result<Option<ExitStatus>> {
+        self.store.mark_cancel(&self.registration)?;
+        let end = Instant::now() + GRACE;
+        while Instant::now() < end {
+            if let Some(status) = self.tree.try_wait().map_err(fault)? {
+                return Ok(Some(status));
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        Ok(None)
+    }
+
+    /// A tree here gets the stop signal itself, so it is not waited for.
+    #[cfg(not(windows))]
+    fn settle(&mut self) -> Result<Option<ExitStatus>> {
+        Ok(None)
     }
 
     fn retire(&mut self, status: &Ended) -> Result<bool> {

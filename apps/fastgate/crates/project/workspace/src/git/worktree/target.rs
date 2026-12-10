@@ -176,7 +176,7 @@ fn at_path(
     listed: &[Worktree],
 ) -> fastgate_diag::Result<Target> {
     let joined = from.join(given);
-    let real = match joined.canonicalize() {
+    let real = match fastgate_base::path::canonical(&joined) {
         Ok(real) => real,
         Err(e) if e.kind() == ErrorKind::NotFound => {
             return Err(unknown(
@@ -189,7 +189,7 @@ fn at_path(
     let tops: Vec<PathBuf> = listed
         .iter()
         .filter(|w| !w.bare)
-        .filter_map(|w| w.path.canonicalize().ok())
+        .filter_map(|w| fastgate_base::path::canonical(&w.path).ok())
         .collect();
     if tops.contains(&real) {
         return Ok(Target::Worktree(real));
@@ -219,7 +219,7 @@ fn foreign(name: &str, real: &Path, tops: &[PathBuf]) -> Box<Diagnostic> {
 
 /// A listed worktree's folder, canonical and absolute.
 fn top(name: &str, worktree: &Worktree) -> fastgate_diag::Result<PathBuf> {
-    worktree.path.canonicalize().map_err(|e| match e.kind() {
+    fastgate_base::path::canonical(&worktree.path).map_err(|e| match e.kind() {
         ErrorKind::NotFound => unknown(
             name,
             &format!(

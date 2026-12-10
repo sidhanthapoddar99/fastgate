@@ -127,7 +127,7 @@ const CREDITED: &[&str] = &[
 
 fn crate_tree(lib: &str, files: &[(&str, &str, bool)]) -> (tempfile::TempDir, BTreeSet<PathBuf>) {
     let dir = tempfile::tempdir().unwrap();
-    let root = dir.path().canonicalize().unwrap();
+    let root = fastgate_base::path::canonical(dir.path()).unwrap();
     let mut loaded = BTreeSet::from([root.join("src/lib.rs")]);
     for (path, text, read) in [("src/lib.rs", lib, true)].iter().chain(files) {
         let path = root.join(path);
@@ -141,7 +141,7 @@ fn crate_tree(lib: &str, files: &[(&str, &str, bool)]) -> (tempfile::TempDir, BT
 }
 
 fn walk(dir: &tempfile::TempDir, loaded: &BTreeSet<PathBuf>, test: bool) -> Vec<String> {
-    let root = dir.path().canonicalize().unwrap();
+    let root = fastgate_base::path::canonical(dir.path()).unwrap();
     let features = BTreeSet::from(["on".to_owned()]);
     let facts = Facts {
         features: &features,
@@ -179,7 +179,7 @@ fn a_crate_root_that_may_not_compile_credits_nothing() {
 #[test]
 fn a_linked_module_file_earns_no_credit() {
     let (dir, loaded) = crate_tree("mod alias;\nmod real;\n", &[("src/real.rs", "", true)]);
-    let root = dir.path().canonicalize().unwrap();
+    let root = fastgate_base::path::canonical(dir.path()).unwrap();
     std::os::unix::fs::symlink(root.join("src/real.rs"), root.join("src/alias.rs")).unwrap();
     let mut loaded = loaded;
     loaded.insert(root.join("src/alias.rs"));
@@ -189,7 +189,7 @@ fn a_linked_module_file_earns_no_credit() {
 #[test]
 fn artifacts_of_one_read_parse_each_module_file_once() {
     let (dir, loaded) = crate_tree(LIB, FILES);
-    let root = dir.path().canonicalize().unwrap();
+    let root = fastgate_base::path::canonical(dir.path()).unwrap();
     let features = BTreeSet::from(["on".to_owned()]);
     let facts = |test| Facts {
         features: &features,

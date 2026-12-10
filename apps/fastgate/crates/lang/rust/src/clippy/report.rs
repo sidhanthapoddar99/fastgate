@@ -172,10 +172,20 @@ fn local_path(place: Place<'_>, path: &str) -> Option<String> {
 mod tests {
     use super::*;
 
+    /// What starts an absolute path on this platform: Cargo writes a drive on Windows.
+    const ROOT: &str = if cfg!(windows) { "C:/" } else { "/" };
+
     fn place() -> Place<'static> {
-        Place {
-            root: Path::new("/checkout"),
-            cwd: Path::new("/checkout/workspace"),
+        if cfg!(windows) {
+            Place {
+                root: Path::new("C:/checkout"),
+                cwd: Path::new("C:/checkout/workspace"),
+            }
+        } else {
+            Place {
+                root: Path::new("/checkout"),
+                cwd: Path::new("/checkout/workspace"),
+            }
         }
     }
 
@@ -197,8 +207,9 @@ mod tests {
             r#"{"reason":"build-script-executed","out_dir":"/checkout/workspace/target"}"#,
             "\n",
             r#"{"reason":"build-finished","success":true}"#,
-        );
-        let report = read(output, place(), &selected()).expect("Cargo report");
+        )
+        .replace(r#""src_path":"/"#, &format!(r#""src_path":"{ROOT}"#));
+        let report = read(&output, place(), &selected()).expect("Cargo report");
         assert!(report.success);
         assert_eq!(report.artifacts.len(), 2);
         assert_eq!(report.artifacts[0].source, "workspace/src/lib.rs");

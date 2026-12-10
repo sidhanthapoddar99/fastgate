@@ -82,7 +82,8 @@ pub(super) fn checked(
     facts: &Facts<'_>,
     sources: &mut Sources,
 ) -> BTreeSet<PathBuf> {
-    let (Some(dir), Ok(real_root)) = (crate_root.parent(), root.canonicalize()) else {
+    let (Some(dir), Ok(real_root)) = (crate_root.parent(), fastgate_base::path::canonical(root))
+    else {
         return BTreeSet::new();
     };
     let mut walk = Walk {
@@ -139,8 +140,8 @@ impl Walk<'_> {
     fn local(&self, file: &Path) -> Option<PathBuf> {
         let named = lexical(file);
         let local = named.strip_prefix(self.root).ok()?;
-        let real = file.canonicalize().ok()?;
-        let same = named.canonicalize().ok()? == real
+        let real = fastgate_base::path::canonical(file).ok()?;
+        let same = fastgate_base::path::canonical(&named).ok()? == real
             && real.starts_with(&self.real_root)
             && !fastgate_base::forbidden(&real);
         (same && local.extension()? == "rs").then(|| local.to_owned())

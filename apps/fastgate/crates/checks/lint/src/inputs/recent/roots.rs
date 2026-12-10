@@ -57,7 +57,7 @@ impl Roots {
         let path = if path.components().any(|part| part == Component::ParentDir) {
             // Retain a binding only when the spelling resolves without an ambiguous link hop.
             let plain = fastgate_diag::findings::finding::lexical(&path);
-            if path.canonicalize()? != plain {
+            if fastgate_base::path::canonical(&path)? != plain {
                 return Err(invalid());
             }
             plain

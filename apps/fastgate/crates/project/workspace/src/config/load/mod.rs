@@ -356,7 +356,8 @@ fn machine_layers(
         return Vec::new();
     };
     let is_home = home.is_some_and(|path| {
-        path == folder.path || path.canonicalize().ok().as_ref() == Some(&folder.path)
+        path == folder.path
+            || fastgate_base::path::canonical(path).ok().as_ref() == Some(&folder.path)
     });
     let role = if is_home {
         MachineRole::Home

@@ -23,6 +23,9 @@ pub use portable::builds;
 pub mod disk;
 #[cfg(not(target_os = "linux"))]
 pub use portable::disk;
+// Linux asks a coordinator to settle with a signal, so only other platforms read a mark.
+#[cfg(any(test, not(target_os = "linux")))]
+mod cancel_mark;
 mod clock;
 pub mod history;
 #[cfg(target_os = "linux")]

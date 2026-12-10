@@ -1,0 +1,403 @@
+//! The Job backend against a real Windows kernel. Each check that measures something prints one
+//! `measured:` line, which a real-machine run collects with `--nocapture`.
+
+mod roles;
+
+use super::evidence::{Ended, ViolationWatch};
+use super::os::{Asked, Job, OsQuery, probe};
+use super::presence::{Deaths, GRACE, Recorded, presence};
+use super::query::{JobQuery, Opened};
+use super::start::{JobChild, Plan, spawn_in};
+use super::{limits, run_job_name};
+use crate::capabilities::{CapEvent, Enforcement, Probed, Proof};
+use crate::isolation::handle::{Census, Handle, Presence, Retirement};
+use crate::isolation::spec::{Level, UnitSpec};
+use crate::isolation::stop::StopReason;
+use crate::isolation::{Backend, poll};
+use fastgate_base::process::{Alive, Identity};
+use std::io::{BufRead, BufReader, Read};
+use std::time::{Duration, Instant};
+
+fn nonce() -> String {
+    let mut bytes = [0u8; 16];
+    getrandom::fill(&mut bytes).expect("random");
+    let mut text = String::new();
+    fastgate_base::hex::push(&mut text, bytes);
+    text
+}
+
+/// Starts `role` with `arg` in `jobs`, suspended.
+fn start(jobs: &[&Job], role: &str, arg: &str) -> JobChild {
+    let (program, args) = roles::argv();
+    let env = roles::env(role, arg);
+    let plan = Plan {
+        program: &program,
+        args: &args,
+        env: &env,
+        cwd: None,
+    };
+    spawn_in(jobs, &plan).expect("started in its Jobs")
+}
+
+fn read_all(mut pipe: impl Read) -> String {
+    let mut text = String::new();
+    pipe.read_to_string(&mut text).expect("read");
+    text
+}
+
+/// How long until `who` is shown gone, or `None` if it outlives `limit`.
+fn gone_within(who: &Identity, limit: Duration) -> Option<Duration> {
+    let at = Instant::now();
+    poll::wait(limit, || who.alive() == Alive::No).then(|| at.elapsed())
+}
+
+fn measured(check: &str, what: impl std::fmt::Display) {
+    println!("measured: {check}: {what}");
+}
+
+#[test]
+fn a_tool_is_in_its_job_before_its_first_instruction() {
+    let (job, _) = Job::create(None, Asked::default()).expect("a Job");
+    let mut child = start(&[&job], "exit", "");
+    assert_eq!(job.members().expect("members"), vec![child.identity().pid]);
+    assert!(job.contains(child.identity()).expect("read"));
+    child.resume().expect("resumed");
+    assert_eq!(child.wait().expect("exited"), 0);
+    assert!(poll::wait(Duration::from_secs(5), || job
+        .active()
+        .is_ok_and(|n| n == 0)));
+}
+
+#[test]
+fn output_and_exit_code_come_back() {
+    let (job, _) = Job::create(None, Asked::default()).expect("a Job");
+    let mut child = start(&[&job], "print", "");
+    let out = child.stdout.take().expect("stdout");
+    let err = child.stderr.take().expect("stderr");
+    child.resume().expect("resumed");
+    let out = std::thread::spawn(move || read_all(out));
+    let err = std::thread::spawn(move || read_all(err));
+    assert_eq!(child.wait().expect("exited"), 7);
+    assert!(out.join().expect("stdout").contains("out-line"));
+    assert!(err.join().expect("stderr").contains("err-line"));
+}
+
+/// The first line of a role's output.
+fn first_line(child: &mut JobChild) -> String {
+    let out = child.stdout.take().expect("stdout");
+    let mut line = String::new();
+    BufReader::new(out).read_line(&mut line).expect("a line");
+    line
+}
+
+fn pid_after(line: &str, word: &str) -> u32 {
+    line.trim()
+        .strip_prefix(word)
+        .and_then(|rest| rest.trim().parse().ok())
+        .unwrap_or_else(|| panic!("no {word} in {line:?}"))
+}
+
+#[test]
+fn closing_the_only_handle_ends_the_tree_with_its_grandchildren() {
+    let (job, _) = Job::create(None, Asked::default()).expect("a Job");
+    let mut child = start(&[&job], "spawn-sleeper", "");
+    child.resume().expect("resumed");
+    let grandchild = pid_after(&first_line(&mut child), "sleeper");
+    let grandchild = Identity::of(grandchild).expect("read").expect("running");
+    let parent = child.identity().clone();
+    let closed = Instant::now();
+    drop(job);
+    let both = gone_within(&parent, Duration::from_secs(10))
+        .zip(gone_within(&grandchild, Duration::from_secs(10)));
+    assert!(both.is_some(), "kill-on-close ended the whole tree");
+    measured(
+        "kill-on-close",
+        format!("{:?} until the tree was gone", closed.elapsed()),
+    );
+}
+
+#[test]
+fn a_dead_launchers_run_job_retires_then_reads_absent() {
+    let name = run_job_name("r1", &nonce());
+    let (program, args) = roles::argv();
+    let mut holder = std::process::Command::new(program)
+        .args(args)
+        .envs(roles::env("holder", &name))
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .expect("a holder");
+    let mut line = String::new();
+    BufReader::new(holder.stdout.take().expect("stdout"))
+        .read_line(&mut line)
+        .expect("its sleeper");
+    let sleeper = Identity::of(pid_after(&line, "sleeper"))
+        .expect("read")
+        .expect("running");
+    let launcher = Identity::of(holder.id()).expect("read").expect("running");
+    let session = OsQuery.session().expect("this session");
+    let deaths = Deaths::default();
+    let job = Recorded {
+        name: &name,
+        launcher: &launcher,
+        session,
+    };
+    assert_eq!(
+        presence(&OsQuery, job, &deaths, Instant::now()),
+        Presence::Present
+    );
+    let killed = Instant::now();
+    holder.kill().expect("killed");
+    holder.wait().expect("reaped");
+    let vanished = poll::wait(Duration::from_secs(10), || {
+        matches!(OsQuery.open(&name), Ok(Opened::Unopenable(_)))
+    });
+    measured(
+        "run-job-name-vanished",
+        format!("{vanished} after {:?}", killed.elapsed()),
+    );
+    let ended = gone_within(&sleeper, Duration::from_secs(30));
+    measured(
+        "run-job-termination",
+        format!("{ended:?} after the launcher was killed"),
+    );
+    assert!(
+        ended.is_some_and(|took| took < GRACE),
+        "the grace covers termination"
+    );
+    let absent = poll::wait(GRACE + Duration::from_secs(5), || {
+        presence(&OsQuery, job, &deaths, Instant::now()) == Presence::Absent
+    });
+    assert!(
+        absent,
+        "a dead launcher's run Job reads absent once its processes are gone"
+    );
+}
+
+#[test]
+fn run_target_and_case_jobs_nest_and_cargo_runs_inside() {
+    let (run, _) = Job::create(Some(&run_job_name("r1", &nonce())), Asked::default()).expect("run");
+    let (target, _) = Job::create(None, Asked::default()).expect("target");
+    let (case, _) = Job::create(None, Asked::default()).expect("case");
+    let mut child = start(&[&run, &target, &case], "sleep", "");
+    child.resume().expect("resumed");
+    let pid = child.identity().pid;
+    for (level, job) in [("run", &run), ("target", &target), ("case", &case)] {
+        assert!(
+            job.members().expect("members").contains(&pid),
+            "in the {level} Job"
+        );
+    }
+    case.terminate().expect("case ended");
+    assert!(gone_within(child.identity(), Duration::from_secs(10)).is_some());
+    assert_eq!(
+        run.active().expect("count"),
+        0,
+        "ending a case Job ends only its tree"
+    );
+
+    let manifest = concat!(env!("CARGO_MANIFEST_DIR"), "\\Cargo.toml");
+    let args = [
+        "metadata",
+        "--format-version",
+        "1",
+        "--no-deps",
+        "--offline",
+        "--manifest-path",
+        manifest,
+    ]
+    .map(str::to_owned);
+    let plan = Plan {
+        program: std::path::Path::new("cargo"),
+        args: &args,
+        env: &[],
+        cwd: None,
+    };
+    let (case, _) = Job::create(None, Asked::default()).expect("a second case");
+    let mut cargo = spawn_in(&[&run, &target, &case], &plan).expect("cargo started");
+    let out = cargo.stdout.take().expect("stdout");
+    cargo.resume().expect("resumed");
+    let out = std::thread::spawn(move || read_all(out));
+    let code = cargo.wait().expect("cargo exited");
+    measured("cargo-in-nested-jobs", format!("exit {code}"));
+    assert_eq!(code, 0, "cargo makes its own Job inside the case Job");
+    assert!(out.join().expect("output").contains("\"packages\""));
+}
+
+#[test]
+fn a_tool_over_the_commit_cap_fails_and_the_job_shows_the_cap_reached() {
+    const CAP: u64 = 64 << 20;
+    let asked = Asked {
+        memory: Some(CAP),
+        weight: None,
+    };
+    let (job, read) = Job::create(None, asked).expect("a capped Job");
+    assert_eq!(read.memory, Ok(Some(CAP)));
+    let mut watch = ViolationWatch::default();
+    watch.note(Instant::now(), job.reached().expect("flags"));
+    let began = Instant::now();
+    let mut child = start(&[&job], "alloc", &(512u64 << 20).to_string());
+    let out = child.stdout.take().expect("stdout");
+    child.resume().expect("resumed");
+    let out = std::thread::spawn(move || read_all(out));
+    let code = child.wait().expect("exited");
+    let reached = job.reached().expect("flags");
+    watch.note(Instant::now(), reached);
+    let words = out.join().expect("output");
+    measured(
+        "commit-cap",
+        format!("exit {code:#x}, said {:?}, flag {reached:?}", words.trim()),
+    );
+    assert_ne!(code, 0, "a tool over the cap does not pass");
+    assert_eq!(reached, Some(CAP), "the Job shows its commit cap reached");
+    assert_eq!(
+        watch.attribute(began, Instant::now(), Ended::Failed),
+        CapEvent::ReachedDuring { bytes: CAP }
+    );
+}
+
+#[test]
+fn a_cpu_weight_is_held_or_refused_and_never_reported_held_unread() {
+    let asked = Asked {
+        memory: None,
+        weight: Some(limits::EDIT_WEIGHT),
+    };
+    let (_, read) = Job::create(None, asked).expect("a weighted Job");
+    match &read.cpu_refused {
+        Some(os) => {
+            measured("cpu-weight", format!("refused: {os}"));
+            assert_eq!(probe().cpu_weight, Probed::Known(Enforcement::Absent));
+        }
+        None => {
+            measured("cpu-weight", format!("read back {:?}", read.weight));
+            assert_eq!(read.weight, Ok(Some(limits::EDIT_WEIGHT)));
+            assert_eq!(probe().cpu_weight, Probed::Known(Enforcement::Kernel));
+        }
+    }
+    assert_eq!(probe().memory_cap, Probed::Known(Enforcement::Kernel));
+}
+
+#[test]
+fn a_dead_holders_file_lock_is_released_and_its_lag_is_measured() {
+    let dir = tempfile::tempdir().expect("a folder");
+    let path = dir.path().join("lease.lock");
+    let (program, args) = roles::argv();
+    let mut holder = std::process::Command::new(program)
+        .args(args)
+        .envs(roles::env("lock", path.to_str().expect("text")))
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .expect("a lock holder");
+    let mut line = String::new();
+    BufReader::new(holder.stdout.take().expect("stdout"))
+        .read_line(&mut line)
+        .expect("locked");
+    assert_eq!(line.trim(), "locked");
+    let file = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(&path)
+        .expect("the lock file");
+    assert!(file.try_lock().is_err(), "the holder has it");
+    holder.kill().expect("killed");
+    holder.wait().expect("reaped");
+    let exited = Instant::now();
+    let released = poll::wait_until(
+        exited + Duration::from_secs(10),
+        Duration::from_millis(1),
+        || file.try_lock().is_ok(),
+    );
+    measured(
+        "lock-release-lag",
+        format!("{released} after {:?}", exited.elapsed()),
+    );
+    assert!(released, "the OS releases a dead holder's lock");
+}
+
+#[test]
+fn the_cost_of_one_case_job_and_process_is_measured() {
+    const CASES: u32 = 30;
+    let began = Instant::now();
+    for _ in 0..CASES {
+        let (job, _) = Job::create(None, Asked::default()).expect("a case Job");
+        let mut child = start(&[&job], "exit", "");
+        child.resume().expect("resumed");
+        assert_eq!(child.wait().expect("exited"), 0);
+    }
+    measured(
+        "case-start-cost",
+        format!("{:?} per case", began.elapsed() / CASES),
+    );
+}
+
+#[test]
+fn a_held_fastgate_process_enters_its_run_job_and_waits_for_its_start() {
+    let (program, args) = roles::argv();
+    let mut command = std::process::Command::new(program);
+    command
+        .args(args)
+        .envs(roles::env("gated", ""))
+        .stdout(std::process::Stdio::piped());
+    let mut tree =
+        crate::supervisor::Tree::spawn_held(&mut command, "r1", Some(256 << 20)).expect("held");
+    let key = tree.membership_key().expect("a run Job").to_owned();
+    assert!(super::is_run_job_name(&key));
+    assert!(crate::supervisor::verify_member(&key, tree.identity()).expect("read"));
+    std::thread::sleep(Duration::from_millis(200));
+    assert!(
+        tree.try_wait().expect("read").is_none(),
+        "it waits for its start"
+    );
+    let out = tree.stdout.take().expect("stdout");
+    tree.release().expect("released");
+    let out = read_all(out);
+    assert!(out.contains("entered"), "{out}");
+}
+
+#[test]
+fn the_backend_makes_a_lease_unit_and_a_target_inside_it_and_retires_them() {
+    let backend = Backend::host().expect("the Job backend");
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let spec = UnitSpec::run("r1", deadline);
+    let recorded = std::cell::RefCell::new(None);
+    let lease = backend
+        .create(None, &spec, &|handle| {
+            recorded.replace(Some(handle.clone()));
+            Ok(())
+        })
+        .expect("a lease unit");
+    let Some(Handle::Job { name, .. }) = recorded.borrow().clone() else {
+        panic!("the name is recorded before anything runs");
+    };
+    assert!(super::is_run_job_name(&name));
+    assert_eq!(backend.presence(lease.handle(), None), Presence::Present);
+    let target_spec = UnitSpec {
+        name: crate::isolation::spec::UnitName {
+            registration: "r1".into(),
+            level: Level::Target(0),
+        },
+        swap_off: false,
+        ..UnitSpec::run("r1", deadline)
+    };
+    let target = backend
+        .create(Some(&lease), &target_spec, &|_| Ok(()))
+        .expect("a target");
+    let (program, args) = roles::argv();
+    let env = roles::env("spawn-sleeper", "");
+    let plan = Plan {
+        program: &program,
+        args: &args,
+        env: &env,
+        cwd: None,
+    };
+    let held = backend.spawn(&target, &plan).expect("held");
+    let running = held.release().expect("running");
+    assert!(matches!(target.census(), Census::Populated { .. }));
+    assert!(target.holds(&running.identity).expect("read"));
+    let at = Instant::now();
+    assert_eq!(
+        target.retire(StopReason::Cancel, Duration::from_secs(1)),
+        Retirement::Proved(Proof::Kernel)
+    );
+    measured("target-retire", format!("{:?}", at.elapsed()));
+    lease.close().expect("the lease unit closed");
+}

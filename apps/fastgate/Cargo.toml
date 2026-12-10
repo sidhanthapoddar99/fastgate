@@ -97,7 +97,7 @@ tempfile = "3.27.0"
 toml = "1.2.3"
 toml_edit = "0.25.21"
 winapi-util = "=0.1.11"
-winsafe = { version = "=0.0.29", default-features = false, features = ["kernel"] }
+winsafe = { version = "=0.0.29", default-features = false, features = ["advapi", "kernel"] }
 
 # Dev and test builds (the test profile inherits dev): line numbers for this workspace's own crates,
 # so a panic or a backtrace still names the file and line, and no debug info for dependencies. Each

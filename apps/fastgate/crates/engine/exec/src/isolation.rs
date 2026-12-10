@@ -4,6 +4,7 @@
 
 pub mod handle;
 pub mod host;
+pub mod job;
 pub mod outcome;
 pub mod ownership;
 pub mod phase;
@@ -26,9 +27,11 @@ pub mod signal;
 pub mod sweep;
 #[cfg(target_os = "linux")]
 pub mod systemd;
-#[cfg(not(target_os = "linux"))]
+#[cfg(not(any(target_os = "linux", windows)))]
 mod unbuilt;
-#[cfg(not(target_os = "linux"))]
+#[cfg(windows)]
+pub use job::backend::sweep;
+#[cfg(not(any(target_os = "linux", windows)))]
 pub use unbuilt::sweep;
 
 #[cfg(all(test, target_os = "linux"))]
@@ -38,6 +41,8 @@ mod shipped_tests;
 
 #[cfg(target_os = "linux")]
 pub use held::{Held, Running};
+#[cfg(windows)]
+pub use job::{Held, Running};
 #[cfg(target_os = "linux")]
 pub use unit::Claim;
 pub use unit::{CreateFault, HoldEvidence, Unit, UnitCheck};
@@ -69,6 +74,8 @@ pub enum Backend {
     /// A fake of any platform's backend, for tests.
     #[cfg(all(target_os = "linux", any(test, feature = "test-isolation")))]
     Fake(fake::Driver),
+    #[cfg(windows)]
+    Job(job::Driver),
 }
 
 impl Backend {
@@ -87,6 +94,8 @@ impl Backend {
             Self::Group(_) => Kind::Group,
             #[cfg(all(target_os = "linux", any(test, feature = "test-isolation")))]
             Self::Fake(ref driver) => driver.profile().kind(),
+            #[cfg(windows)]
+            Self::Job(_) => Kind::Job,
         }
     }
 
@@ -99,6 +108,8 @@ impl Backend {
             Self::Group(_) => host::declared(false),
             #[cfg(all(target_os = "linux", any(test, feature = "test-isolation")))]
             Self::Fake(ref driver) => driver.declared(),
+            #[cfg(windows)]
+            Self::Job(_) => job::backend::declared(),
         }
     }
 
@@ -293,7 +304,12 @@ fn pick() -> Result<Backend, String> {
     }
 }
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(windows)]
+fn pick() -> Result<Backend, String> {
+    Ok(Backend::Job(job::Driver))
+}
+
+#[cfg(not(any(target_os = "linux", windows)))]
 fn pick() -> Result<Backend, String> {
     Err(unbuilt::NOT_BUILT.into())
 }

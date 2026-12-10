@@ -222,10 +222,12 @@ fn tsc_extends(
         .into_iter()
         .map(|name| name.replace('\\', "/"))
         .collect();
-    if out
-        .iter()
-        .any(|name| !(name.starts_with("./") || name.starts_with("../") || name.starts_with('/')))
-    {
+    if out.iter().any(|name| {
+        !(name.starts_with("./")
+            || name.starts_with("../")
+            || name.starts_with('/')
+            || Path::new(name).is_absolute())
+    }) {
         return Err("a package-form TypeScript extends could not be verified".into());
     }
     out.iter()
@@ -375,10 +377,10 @@ fn typescript_path(
         return Err("TypeScript extends has a parent step after a named component".into());
     }
     let path = beside(config, name);
-    let absolute = path
-        .strip_prefix("/")
-        .map_err(|_| "TypeScript config path is not absolute")?;
-    match fastgate_base::fs::inspect::metadata(Path::new("/"), absolute) {
+    if !path.is_absolute() {
+        return Err("TypeScript config path is not absolute".into());
+    }
+    match fastgate_base::fs::inspect::absolute(&path) {
         Ok(Some(meta)) if meta.is_file() => Ok(path),
         Ok(None) if !path.as_os_str().as_encoded_bytes().ends_with(b".json") => {
             if !missing.contains(&path) {

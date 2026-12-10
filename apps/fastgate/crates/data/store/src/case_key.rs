@@ -3,8 +3,7 @@
 use crate::Home;
 use fastgate_base::fs::{atomic, io_fault, regular};
 use sha2::{Digest, Sha256};
-use std::fs::File;
-use std::io::{self, Read};
+use std::io;
 use std::path::Path;
 
 const CASE_KEY_FILE: &str = "case-key";
@@ -24,8 +23,8 @@ impl Home {
             return Ok(key);
         }
         let mut bytes = [0; KEY_LEN];
-        File::open("/dev/urandom")
-            .and_then(|mut file| file.read_exact(&mut bytes))
+        getrandom::fill(&mut bytes)
+            .map_err(io::Error::from)
             .map_err(|e| io_fault(&path, "seeded from the system random source", &e))?;
         let _ = atomic::create_new(&path, &bytes)?;
         read_key(&path)?.ok_or_else(|| {

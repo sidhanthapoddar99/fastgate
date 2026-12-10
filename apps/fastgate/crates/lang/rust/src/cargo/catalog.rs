@@ -60,7 +60,7 @@ impl<'a> Catalog<'a> {
         default_packages: bool,
     ) -> (Option<&Graph>, PathBuf) {
         let path = self.root.join(path);
-        let manifest = path.canonicalize().unwrap_or(path);
+        let manifest = fastgate_base::path::canonical(&path).unwrap_or(path);
         let cached = self
             .graphs
             .iter()

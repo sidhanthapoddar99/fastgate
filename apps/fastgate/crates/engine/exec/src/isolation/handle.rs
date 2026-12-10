@@ -21,6 +21,14 @@ pub enum Handle {
     /// A fake backend's unit, named by its number.
     #[cfg(all(target_os = "linux", any(test, feature = "test-isolation")))]
     Fake { id: u64 },
+    /// A Job: a run Job's name, which its creator's session finds it by, or a nested Job's label,
+    /// with the launcher that holds the run Job's only handle and the session it was made in.
+    #[cfg(windows)]
+    Job {
+        name: String,
+        launcher: Identity,
+        session: u32,
+    },
 }
 
 /// What a process that has only a unit's name can tell about whether the unit still holds work.

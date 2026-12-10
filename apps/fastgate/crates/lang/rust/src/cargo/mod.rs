@@ -247,7 +247,7 @@ fn changed_paths<'a>(
         }))
         .filter(|change| cargo_input(&change.absolute))
         .map(|mut change| {
-            if let Ok(path) = change.absolute.canonicalize() {
+            if let Ok(path) = fastgate_base::path::canonical(&change.absolute) {
                 change.absolute = path;
             }
             change

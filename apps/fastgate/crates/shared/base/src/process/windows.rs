@@ -50,6 +50,31 @@ pub(super) fn same_boot(_token: &BootToken) -> Option<bool> {
     None
 }
 
+/// The registry key whose `BootId` value the session manager raises once at each start.
+const BOOT_KEY: &str =
+    "SYSTEM\\CurrentControlSet\\Control\\Session Manager\\Memory Management\\PrefetchParameters";
+
+/// This boot's token, from the session manager's boot counter. A read that fails is not kept, so
+/// a later call can still succeed.
+pub(super) fn boot_id() -> io::Result<&'static str> {
+    static ID: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    if let Some(id) = ID.get() {
+        return Ok(id);
+    }
+    let value = winsafe::HKEY::LOCAL_MACHINE
+        .RegGetValue(Some(BOOT_KEY), Some("BootId"), co::RRF::RT_REG_DWORD)
+        .map_err(|e| {
+            io::Error::other(format!(
+                "the boot counter could not be read: {}",
+                win_error(e)
+            ))
+        })?;
+    let winsafe::RegistryValue::Dword(counter) = value else {
+        return Err(io::Error::other("the boot counter is not a number"));
+    };
+    Ok(ID.get_or_init(|| super::counted_boot(counter)))
+}
+
 /// An open handle to the recorded process, or nothing once it is gone.
 pub(super) struct Waiter(Option<CloseHandleGuard<HPROCESS>>);
 

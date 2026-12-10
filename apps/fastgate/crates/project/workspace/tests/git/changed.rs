@@ -167,7 +167,7 @@ child_tests! {
         fs::create_dir_all(top.join("sub\nproj")).unwrap();
         git(&top, &["init", "-q"]);
         let r = Repo::open(&top.join("sub\nproj")).unwrap();
-        assert_eq!(r.top, top.canonicalize().unwrap());
+        assert_eq!(r.top, fastgate_base::path::canonical(&top).unwrap());
         assert_eq!(r.prefix, "sub\nproj/");
     }
 
@@ -258,7 +258,7 @@ child_tests! {
         assert_eq!(changed.paths, ["README.md", "api/generated.py"]);
         // The value a plain `git commit` gives its hooks.
         let plain = Repo::open_with(d, &inherited(".git/index")).unwrap();
-        assert_eq!(plain.index, Some(d.canonicalize().unwrap().join(".git/index")));
+        assert_eq!(plain.index, Some(fastgate_base::path::canonical(d).unwrap().join(".git/index")));
     }
 
     fn a_checkout_git_cannot_read_is_a_git_failure_not_a_folder_outside_git() {

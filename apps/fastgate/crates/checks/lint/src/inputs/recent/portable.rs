@@ -119,7 +119,7 @@ impl Scan<'_> {
 
 fn physical(path: &Path) -> io::Result<PathBuf> {
     safe(path)?;
-    let physical = path.canonicalize()?;
+    let physical = fastgate_base::path::canonical(path)?;
     safe(&physical)?;
     Ok(physical)
 }

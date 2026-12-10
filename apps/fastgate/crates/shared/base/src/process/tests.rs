@@ -151,3 +151,32 @@ fn off_linux_no_boot_is_ever_called_different() {
     let me = Identity::this().expect("itself");
     assert_eq!(me.alive(), Alive::Yes);
 }
+
+#[test]
+fn a_boot_counter_names_its_boot_and_no_other() {
+    assert_eq!(counted_boot(41), "boot-41");
+    assert_ne!(counted_boot(41), counted_boot(42));
+    assert!(
+        !counted_boot(u32::MAX).contains(' '),
+        "an ack's owner line splits on spaces"
+    );
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn the_boot_token_is_the_kernels_boot_id() {
+    assert_eq!(
+        boot_id().expect("a boot token"),
+        super::linux::boot_id().expect("the kernel's boot ID")
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn the_boot_token_is_the_session_managers_counter_and_holds_still() {
+    let first = boot_id().expect("the boot counter");
+    let counter = first.strip_prefix("boot-").expect("a counted boot");
+    assert!(counter.parse::<u32>().is_ok(), "{first}");
+    assert_eq!(boot_id().expect("read again"), first);
+    println!("measured: boot-id: {first}");
+}

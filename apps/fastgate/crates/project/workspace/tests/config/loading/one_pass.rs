@@ -36,8 +36,10 @@ fn every_file_is_read_and_checked_whatever_another_holds() {
         ("FG2015", "parts/c.toml"),        // a rule with no action
         ("FG2013", "fastgate.extra.json"), // tier warm
     ] {
+        // A location names its file as the platform writes a path, so compare whole names.
         assert!(
-            got.iter().any(|(c, f)| *c == code && f.ends_with(file)),
+            got.iter()
+                .any(|(c, f)| *c == code && std::path::Path::new(f).ends_with(file)),
             "no {code} in {file}: {got:#?}"
         );
     }

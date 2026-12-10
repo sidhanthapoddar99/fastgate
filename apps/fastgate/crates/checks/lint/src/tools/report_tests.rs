@@ -227,7 +227,9 @@ fn mypy_rejects_bailouts_and_unstructured_progress_on_a_clean_exit() {
 #[test]
 fn typescript_progress_moves_from_diagnostics_to_inventory_once() {
     let first = "a.ts(1,1): error TS2322: bad type\n  More detail.\n";
-    let inventory = "/p/a.ts\n/p/lib.ts\n";
+    // tsc lists each source by its absolute path, which on Windows starts with a drive.
+    let drive = if cfg!(windows) { "C:" } else { "" };
+    let inventory = format!("{drive}/p/a.ts\n{drive}/p/lib.ts\n");
     let report = read(
         Tool::Tsc,
         Mode::Check,

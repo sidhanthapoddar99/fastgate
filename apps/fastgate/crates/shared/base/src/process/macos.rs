@@ -38,6 +38,14 @@ pub(super) fn same_boot(_token: &BootToken) -> Option<bool> {
     None
 }
 
+/// No boot token is read here yet, so nothing can be bound to a boot.
+pub(super) fn boot_id() -> io::Result<&'static str> {
+    Err(io::Error::new(
+        io::ErrorKind::Unsupported,
+        "this platform's boot session ID is not read yet",
+    ))
+}
+
 /// A kqueue with a `NOTE_EXIT` filter on the process, or nothing once it is gone.
 pub(super) struct Waiter(Option<Kqueue>);
 

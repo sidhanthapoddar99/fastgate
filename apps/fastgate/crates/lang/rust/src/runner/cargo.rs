@@ -168,20 +168,20 @@ impl Metadata {
     }
 
     fn member_manifest(&self, manifest: &Path) -> Option<&Package> {
-        let manifest = manifest.canonicalize().ok()?;
-        if self
-            .workspace_root
-            .join("Cargo.toml")
-            .canonicalize()
+        let manifest = fastgate_base::path::canonical(manifest).ok()?;
+        if fastgate_base::path::canonical(self.workspace_root.join("Cargo.toml"))
             .ok()
             .as_ref()
             == Some(&manifest)
         {
             return None;
         }
-        self.packages
-            .iter()
-            .find(|p| p.manifest_path.canonicalize().ok().as_ref() == Some(&manifest))
+        self.packages.iter().find(|p| {
+            fastgate_base::path::canonical(&p.manifest_path)
+                .ok()
+                .as_ref()
+                == Some(&manifest)
+        })
     }
 
     fn find(&self, id: &str) -> Option<&Package> {
@@ -465,12 +465,12 @@ impl BuildMessages {
         // Resolve both sides so a symlink under that tree cannot introduce a new search root.
         let approved: Vec<_> = profiles
             .iter()
-            .filter_map(|path| path.canonicalize().ok())
+            .filter_map(|path| fastgate_base::path::canonical(path).ok())
             .collect();
         build_paths.extend(
             self.linked
                 .into_iter()
-                .filter_map(|path| path.canonicalize().ok())
+                .filter_map(|path| fastgate_base::path::canonical(path).ok())
                 .filter(|path| approved.iter().any(|root| path.starts_with(root))),
         );
         build_paths.extend(runtime_libdir);

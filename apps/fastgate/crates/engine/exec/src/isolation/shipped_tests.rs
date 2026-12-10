@@ -11,6 +11,10 @@ fn shipped() -> Vec<Backend> {
         Backend::Systemd(_) | Backend::Group(_) => true,
         #[cfg(target_os = "linux")]
         Backend::Fake(_) => false,
+        // No command runs its targets through the Job backend yet; the runs a shipped Windows
+        // build makes still go through its case supervisor, whose reports name no limits.
+        #[cfg(windows)]
+        Backend::Job(_) => false,
     };
     let all: Vec<Backend> = vec![
         #[cfg(target_os = "linux")]

@@ -208,9 +208,8 @@ impl Config {
         doc: toml::Value,
         stack: &mut BTreeSet<PathBuf>,
     ) -> Result<(), String> {
-        let normalized = path
-            .canonicalize()
-            .map_err(|error| path_fault(path, error))?;
+        let normalized =
+            fastgate_base::path::canonical(path).map_err(|error| path_fault(path, error))?;
         if stack.len() >= 32 || !stack.insert(normalized.clone()) {
             return Err(format!(
                 "Cargo config includes a cycle or too many ancestors at {}",

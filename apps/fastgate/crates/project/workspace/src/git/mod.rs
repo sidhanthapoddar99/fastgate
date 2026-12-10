@@ -338,7 +338,7 @@ impl Repo {
                 PathBuf::from(value(common.stdout, "the common git directory's path")?)
             }
         };
-        path.canonicalize().map_err(|e| {
+        fastgate_base::path::canonical(&path).map_err(|e| {
             fail(
                 &codes::git::GIT_FAILED,
                 format!("could not verify the common git directory: {e}"),
@@ -499,6 +499,6 @@ fn confirm_missing(root: &std::path::Path, relative: &str) -> std::io::Result<()
 
 /// A `.git` file or folder at `root` or above it, read from the path alone.
 fn in_a_checkout(root: &Path) -> bool {
-    let root = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
+    let root = fastgate_base::path::canonical(root).unwrap_or_else(|_| root.to_path_buf());
     root.ancestors().any(|d| d.join(".git").exists())
 }
