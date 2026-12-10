@@ -95,14 +95,7 @@ impl<'a> Stat<'a> {
 /// Whether `id` has the boot ID's shape: a lowercase or uppercase UUID, 36 characters with dashes
 /// at 8, 13, 18 and 23.
 pub fn is_boot_id(id: &str) -> bool {
-    id.len() == 36
-        && id.bytes().enumerate().all(|(index, byte)| {
-            if [8, 13, 18, 23].contains(&index) {
-                byte == b'-'
-            } else {
-                byte.is_ascii_hexdigit()
-            }
-        })
+    crate::process::is_uuid(id)
 }
 
 /// The queue's looser boot ID check: 36 bytes, each a hex digit or a dash, with the dashes

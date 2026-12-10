@@ -21,6 +21,11 @@ pub enum Handle {
     /// A fake backend's unit, named by its number.
     #[cfg(all(target_os = "linux", any(test, feature = "test-isolation")))]
     Fake { id: u64 },
+    /// A session a launcher leads, named by its leader and the session's number, which is the
+    /// leader's ID. A target's or a case's process group inside it carries the same name, because
+    /// a record names only a lease's unit.
+    #[cfg(target_os = "macos")]
+    Session { leader: Identity, session: u32 },
     /// A Job: a run Job's name, which its creator's session finds it by, or a nested Job's label,
     /// with the launcher that holds the run Job's only handle and the session it was made in.
     #[cfg(windows)]

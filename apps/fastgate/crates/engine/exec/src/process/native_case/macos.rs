@@ -1,11 +1,10 @@
-//! A separate Darwin process group for each case, pinned until retirement.
-//! Share the Darwin queue backend's observed-descendant accounting and retirement fence.
+//! A separate Darwin process group for each case, pinned until retirement: the darwin backend's
+//! case group, whose tracker, footprint samples and census the case supervisor shares.
 
 use super::{Finished, Outcome, Request, pipes};
-use crate::{
-    process::owned,
-    supervisor::{Retirement, Tree},
-};
+use crate::isolation::darwin::group::Group;
+use crate::isolation::stop::StopStep;
+use crate::process::owned;
 use nix::errno::Errno;
 use nix::sys::signal::{self, Signal};
 use nix::unistd::Pid;
@@ -127,38 +126,39 @@ pub(super) fn supervise(
     if !super::parent_present()? {
         return Err(io::ErrorKind::Interrupted.into());
     }
-    let mut tree = Tree::spawn(command, None)?;
-    let ended = wait(&mut tree, deadline, &interrupted);
+    let mut group = Group::spawn(command, None)?;
+    let ended = wait(&mut group, deadline, &interrupted);
     let wall = started.elapsed();
     let needs_stop = match &ended {
-        Ok(false) => !drain(&mut tree, Instant::now() + grace, &interrupted)?,
+        Ok(false) => !drain(&mut group, Instant::now() + grace, &interrupted)?,
         Ok(true) | Err(_) => true,
     };
+    // Read the exit before the group is retired, because retiring it reaps the leader.
+    let mut status = group.try_wait()?;
     let survivors = if needs_stop {
-        tree.stop_local()?;
-        tree.retire(Instant::now() + super::CLEANUP)? != Retirement::Proved
+        group.stop(StopStep::Hard).map_err(io::Error::other)?;
+        status = status.or(group.try_wait()?);
+        group.retire(Instant::now() + super::CLEANUP)?.is_err()
     } else {
         false
     };
-    let raw_status = tree
-        .try_wait()?
+    let raw_status = status
         .ok_or_else(|| io::Error::other("the case has no verified exit status"))?
         .into_raw();
     let timed_out = ended?;
     let (cpu, peak) = super::unix_usage();
-    let usage = tree.usage();
     Ok(Outcome {
         raw_status,
         wall,
         timed_out,
         leaked: !timed_out && needs_stop,
         survivors,
-        cpu: cpu.or(usage.cpu),
-        peak_bytes: peak.max(usage.peak_bytes),
+        cpu,
+        peak_bytes: peak.max(group.watch().peak()),
     })
 }
 
-fn wait(tree: &mut Tree, deadline: Instant, flag: &AtomicBool) -> io::Result<bool> {
+fn wait(tree: &mut Group, deadline: Instant, flag: &AtomicBool) -> io::Result<bool> {
     loop {
         if interrupted(flag)? {
             return Err(io::ErrorKind::Interrupted.into());
@@ -173,13 +173,13 @@ fn wait(tree: &mut Tree, deadline: Instant, flag: &AtomicBool) -> io::Result<boo
     }
 }
 
-fn drain(tree: &mut Tree, deadline: Instant, flag: &AtomicBool) -> io::Result<bool> {
+fn drain(tree: &mut Group, deadline: Instant, flag: &AtomicBool) -> io::Result<bool> {
     let poll = Duration::from_millis(25);
     loop {
         if interrupted(flag)? {
             return Ok(false);
         }
-        if tree.retire((Instant::now() + poll).min(deadline))? == Retirement::Proved {
+        if tree.retire((Instant::now() + poll).min(deadline))?.is_ok() {
             return Ok(true);
         }
         if Instant::now() >= deadline {

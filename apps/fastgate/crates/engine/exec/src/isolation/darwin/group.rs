@@ -1,0 +1,220 @@
+//! A process group this process starts and holds: a target's or a case's unit. The leader is
+//! started in a group of its own, which places it there before it runs anything. Its exit is
+//! seen through a wait that does not reap it, so the group's number cannot be reused while the
+//! group is stopped and counted; it is reaped only once the census shows the group empty.
+
+use super::census::Leader;
+use super::source::{Native, Proc, ProcSource, Read, own_session};
+use super::stop::Kernel;
+use super::tracker::Tracker;
+use super::watch::Watch;
+use crate::capabilities::Proof;
+use crate::isolation::handle::Census;
+use crate::isolation::stop::StopStep;
+use fastgate_base::process::Identity;
+use rustix::process::{Pid as WaitPid, WaitId, WaitIdOptions, waitid};
+use std::io;
+use std::os::unix::process::{CommandExt, ExitStatusExt};
+use std::process::{Child, Command, ExitStatus};
+use std::time::{Duration, Instant};
+
+/// How often a retirement looks at the group again.
+const LOOK: Duration = Duration::from_millis(25);
+
+/// A started group and the watch that follows its members.
+pub struct Group {
+    child: Option<Child>,
+    leader: Identity,
+    watch: Watch,
+    ended: Option<ExitStatus>,
+}
+
+impl Group {
+    /// Starts `command` as the leader of a new process group, under the spawn lock. The leader's
+    /// standard streams stay on the returned child for the caller to take.
+    pub fn spawn(command: &mut Command, budget: Option<u64>) -> io::Result<Self> {
+        Self::spawn_with(command, budget, native_watch)
+    }
+
+    /// As [`spawn`](Self::spawn), with the watch `make` gives for the group's session and this
+    /// process.
+    pub fn spawn_with(
+        command: &mut Command,
+        budget: Option<u64>,
+        make: impl FnOnce(Tracker) -> Watch,
+    ) -> io::Result<Self> {
+        let session = own_session().map_err(io::Error::other)?;
+        let mut child = fastgate_base::launch::locked(|| command.process_group(0).spawn())?;
+        let mut watch = make(Tracker::new(session, false, std::process::id()));
+        watch.police(budget);
+        let leader = match watch.source().read(child.id()) {
+            Read::Live(proc) if proc.group == child.id() => proc,
+            other => {
+                let _ = nix::sys::signal::killpg(
+                    nix::unistd::Pid::from_raw(child.id() as i32),
+                    nix::sys::signal::Signal::SIGKILL,
+                );
+                let _ = child.wait();
+                return Err(io::Error::other(format!(
+                    "the group's leader could not be read at its start: {other:?}"
+                )));
+            }
+        };
+        let identity = leader.identity.clone();
+        if let Err(why) = watch.add_group(&leader) {
+            let _ = nix::sys::signal::killpg(
+                nix::unistd::Pid::from_raw(child.id() as i32),
+                nix::sys::signal::Signal::SIGKILL,
+            );
+            let _ = child.wait();
+            return Err(io::Error::other(why));
+        }
+        Ok(Self {
+            child: Some(child),
+            leader: identity,
+            watch,
+            ended: None,
+        })
+    }
+
+    /// The leader's process, while its streams are taken.
+    pub fn child_mut(&mut self) -> Option<&mut Child> {
+        self.child.as_mut()
+    }
+
+    pub fn leader(&self) -> &Identity {
+        &self.leader
+    }
+
+    /// The group's number, which is its leader's ID.
+    pub fn id(&self) -> u32 {
+        self.leader.pid
+    }
+
+    pub fn watch(&self) -> &Watch {
+        &self.watch
+    }
+
+    /// Follows the group, and gives the leader's exit status once it exited, without reaping it.
+    pub fn try_wait(&mut self) -> io::Result<Option<ExitStatus>> {
+        self.watch.tick(Instant::now());
+        self.poll_exit()?;
+        Ok(self.ended)
+    }
+
+    fn poll_exit(&mut self) -> io::Result<()> {
+        if self.ended.is_some() || self.child.is_none() {
+            return Ok(());
+        }
+        let pid = WaitPid::from_raw(self.leader.pid as i32)
+            .ok_or_else(|| io::Error::other("the leader has no process ID"))?;
+        let flags = WaitIdOptions::EXITED | WaitIdOptions::NOWAIT | WaitIdOptions::NOHANG;
+        self.ended = match waitid(WaitId::Pid(pid), flags) {
+            Ok(Some(status)) => status
+                .exit_status()
+                .map(|code| ExitStatus::from_raw(code << 8))
+                .or_else(|| {
+                    let signal = status.terminating_signal()?;
+                    Some(ExitStatus::from_raw(
+                        signal | (i32::from(status.dumped()) << 7),
+                    ))
+                }),
+            Ok(None) | Err(rustix::io::Errno::INTR) => None,
+            Err(error) => return Err(error.into()),
+        };
+        Ok(())
+    }
+
+    /// The leader as the census sees it. An exited leader is still held unreaped, so its ID names
+    /// no other process, though Darwin can no longer read its record.
+    fn held_leader(&mut self) -> io::Result<Leader> {
+        self.poll_exit()?;
+        Ok(Leader {
+            pid: self.leader.pid,
+            exited_unreaped: self.child.is_some() && self.ended.is_some(),
+        })
+    }
+
+    /// Whether the group holds a process. Once the leader is reaped, the group's number may name
+    /// other work, so only the census taken before that counts.
+    pub fn census(&mut self) -> Census {
+        if self.child.is_none() {
+            return Census::Empty(Proof::Observed);
+        }
+        match self.held_leader() {
+            Ok(leader) => self.watch.census(leader),
+            Err(e) => Census::Unreadable(format!("the leader's exit: {e}")),
+        }
+    }
+
+    /// Sends one step of a stop to every member.
+    pub fn stop(&mut self, step: StopStep) -> Result<(), String> {
+        if self.child.is_none() {
+            return Ok(());
+        }
+        self.watch.stop(step)
+    }
+
+    /// Waits until the census shows the group empty, then reaps the leader. The inner error when
+    /// `deadline` passed first, with the trouble that kept it in doubt.
+    pub fn retire(&mut self, deadline: Instant) -> io::Result<Result<(), String>> {
+        loop {
+            self.watch.tick(Instant::now());
+            match self.census() {
+                Census::Empty(_) => {
+                    if let Some(mut child) = self.child.take() {
+                        self.ended = Some(child.wait()?);
+                    }
+                    return Ok(Ok(()));
+                }
+                Census::Populated { .. } => {}
+                Census::Unreadable(why) if Instant::now() >= deadline => return Ok(Err(why)),
+                Census::Unreadable(_) => {}
+            }
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                return Ok(Err("the group still held a process".into()));
+            }
+            std::thread::sleep(remaining.min(LOOK));
+        }
+    }
+
+    /// Whether `who` is a live member of the group by its group number and birth.
+    pub fn holds(&self, who: &Identity) -> bool {
+        matches!(self.watch.source().read(who.pid),
+            Read::Live(proc) if proc.identity == *who && proc.group == self.leader.pid)
+    }
+}
+
+impl Drop for Group {
+    fn drop(&mut self) {
+        if let Some(mut child) = self.child.take() {
+            let _ = self.watch.stop(StopStep::Hard);
+            let _ = std::thread::Builder::new()
+                .name("fastgate-process-reap".into())
+                .spawn(move || child.wait());
+        }
+    }
+}
+
+/// This platform's watch: libproc and kqueue fork events on macOS, `/proc` on Linux.
+pub fn native_watch(tracker: Tracker) -> Watch {
+    #[cfg(target_os = "macos")]
+    let events = super::events::Kqueue::new()
+        .ok()
+        .map(|events| Box::new(events) as Box<dyn super::watch::ForkEvents>);
+    #[cfg(not(target_os = "macos"))]
+    let events = None;
+    Watch::new(Box::new(Native), Box::new(Kernel), events, tracker)
+}
+
+/// A live process by its ID, through this platform's reader.
+pub fn read(pid: u32) -> Option<Proc> {
+    match Native.read(pid) {
+        Read::Live(proc) => Some(proc),
+        Read::Exited | Read::Gone | Read::Unread(_) => None,
+    }
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod tests;

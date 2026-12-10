@@ -353,16 +353,50 @@ impl Declared {
         }
     }
 
-    /// The macOS case supervisor that runs off Linux today: process groups whose summed resident
-    /// memory it samples, stopping the tree at its declared limit.
+    /// The macOS case supervisor that runs off Linux today: process groups whose summed memory
+    /// footprint it samples, stopping the tree at its declared limit.
     pub fn macos_supervisor() -> Self {
         Self {
             memory_cap: Probed::Known(Enforcement::Policed {
                 every: MACOS_SAMPLE_EVERY,
             }),
-            peak: (Measure::LowerBound, PeakKind::Resident),
+            peak: (Measure::LowerBound, PeakKind::Footprint),
             cpu_time: Measure::LowerBound,
             cap_evidence: CapEvidence::OwnKill,
+            ..Self::absent(Kind::Darwin)
+        }
+    }
+
+    /// The `darwin` backend: a session and process groups that fastgate tracks itself, with a
+    /// memory budget it polices by sampling each member's footprint. `footprint` is this process's
+    /// own, read at the probe: only a footprint that could be read makes the budget and the peak
+    /// count, and only a budget that is policed can leave a kill of fastgate's own as evidence.
+    pub fn darwin(footprint: Result<u64, String>) -> Self {
+        let unread = match footprint {
+            Ok(bytes) if bytes > 0 => None,
+            Ok(_) => Some("this process's footprint reads as zero".to_owned()),
+            Err(why) => Some(format!("this process's footprint: {why}")),
+        };
+        let (memory_cap, peak, cap_evidence) = match unread {
+            None => (
+                Probed::Known(Enforcement::Policed {
+                    every: MACOS_SAMPLE_EVERY,
+                }),
+                (Measure::LowerBound, PeakKind::Footprint),
+                CapEvidence::OwnKill,
+            ),
+            Some(why) => (
+                Probed::Unread(why),
+                (Measure::Absent, PeakKind::Footprint),
+                CapEvidence::Absent,
+            ),
+        };
+        Self {
+            memory_cap,
+            peak,
+            cap_evidence,
+            owner_death: OwnerDeath::Sweep,
+            parallel: true,
             ..Self::absent(Kind::Darwin)
         }
     }

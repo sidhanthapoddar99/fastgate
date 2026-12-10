@@ -10,10 +10,14 @@ use std::time::Instant;
 mod create;
 #[cfg(target_os = "linux")]
 mod linux;
-#[cfg(any(target_os = "linux", windows))]
+#[cfg(target_os = "macos")]
+mod macos;
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 mod retire;
 #[cfg(windows)]
 mod windows;
+#[cfg(target_os = "macos")]
+pub(super) use macos::create_darwin;
 #[cfg(windows)]
 pub(super) use windows::create_job;
 
@@ -118,6 +122,9 @@ enum Os {
     /// A Job, made by this process or the run Job it runs inside.
     #[cfg(windows)]
     Job(windows::JobUnit),
+    /// A session this process leads, or a process group inside one.
+    #[cfg(target_os = "macos")]
+    Darwin(macos::DarwinUnit),
 }
 
 impl Unit {
@@ -162,6 +169,8 @@ impl Unit {
             Os::Fake(ref fake) => fake.profile().kind(),
             #[cfg(windows)]
             Os::Job(_) => Kind::Job,
+            #[cfg(target_os = "macos")]
+            Os::Darwin(_) => Kind::Darwin,
         }
     }
 
@@ -182,9 +191,9 @@ impl Unit {
 
     /// The unit's evidence, read to its backend's retirement bar.
     fn shown(&self, kind: Kind) -> crate::capabilities::Evidence {
-        #[cfg(any(target_os = "linux", windows))]
+        #[cfg(any(target_os = "linux", target_os = "macos", windows))]
         return self.seen(kind.retirement());
-        #[cfg(not(any(target_os = "linux", windows)))]
+        #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
         {
             let _ = kind;
             match self.os {}
@@ -256,13 +265,15 @@ impl Unit {
         }
         #[cfg(windows)]
         return self.close_job();
-        #[cfg(not(any(target_os = "linux", windows)))]
+        #[cfg(target_os = "macos")]
+        return self.close_darwin();
+        #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
         match self.os {}
     }
 }
 
 /// No unit can be made where no backend is built, so no stop can reach one.
-#[cfg(not(any(target_os = "linux", windows)))]
+#[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
 impl Unit {
     pub fn stop(&self, step: super::stop::StopStep) -> Result<super::stop::StopSent, String> {
         let _ = step;

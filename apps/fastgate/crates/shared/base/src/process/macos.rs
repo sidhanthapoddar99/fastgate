@@ -38,12 +38,23 @@ pub(super) fn same_boot(_token: &BootToken) -> Option<bool> {
     None
 }
 
-/// No boot token is read here yet, so nothing can be bound to a boot.
+/// The sysctl that holds the UUID the kernel makes for each boot.
+const BOOT_SESSION: &str = "kern.bootsessionuuid";
+
+/// This boot's token, from the kernel's boot session UUID. A read that fails is not kept, so a
+/// later call can still succeed.
 pub(super) fn boot_id() -> io::Result<&'static str> {
-    Err(io::Error::new(
-        io::ErrorKind::Unsupported,
-        "this platform's boot session ID is not read yet",
-    ))
+    use sysctl::Sysctl;
+    static ID: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    if let Some(id) = ID.get() {
+        return Ok(id);
+    }
+    let raw = sysctl::Ctl::new(BOOT_SESSION)
+        .and_then(|ctl| ctl.value_string())
+        .map_err(|e| io::Error::other(format!("{BOOT_SESSION} could not be read: {e}")))?;
+    let id = super::session_boot(&raw)
+        .ok_or_else(|| io::Error::other(format!("{BOOT_SESSION} is no UUID: {raw:?}")))?;
+    Ok(ID.get_or_init(|| id))
 }
 
 /// A kqueue with a `NOTE_EXIT` filter on the process, or nothing once it is gone.

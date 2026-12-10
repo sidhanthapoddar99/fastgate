@@ -15,6 +15,10 @@ fn shipped() -> Vec<Backend> {
         // build makes still go through its case supervisor, whose reports name no limits.
         #[cfg(windows)]
         Backend::Job(_) => false,
+        // No command runs its targets through the darwin backend yet; a shipped macOS build still
+        // runs them through its case supervisor, whose reports name no limits.
+        #[cfg(target_os = "macos")]
+        Backend::Darwin(_) => false,
     };
     let all: Vec<Backend> = vec![
         #[cfg(target_os = "linux")]

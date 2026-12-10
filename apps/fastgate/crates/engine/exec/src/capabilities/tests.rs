@@ -122,7 +122,7 @@ fn the_case_supervisors_off_linux_declare_what_they_hold() {
             every: Duration::from_millis(100)
         })
     );
-    assert_eq!(macos.peak, (Measure::LowerBound, PeakKind::Resident));
+    assert_eq!(macos.peak, (Measure::LowerBound, PeakKind::Footprint));
     assert_eq!(
         (macos.kill, macos.retirement, macos.escape),
         (Reach::Tracked, Proof::Observed, Escape::SetsidPossible)
@@ -481,4 +481,66 @@ fn a_systemd_host_declares_cpu_weight_and_swap_only_where_its_manager_delegates_
         Kind::Systemd,
         "an undelegated weight keeps the backend"
     );
+}
+
+/// The `darwin` row of the capability table, as a host whose own footprint reads declares it.
+#[test]
+fn the_darwin_backend_declares_its_row_of_the_table() {
+    let darwin = Declared::darwin(Ok(16 << 20));
+    assert_eq!(darwin.backend, Kind::Darwin);
+    assert_eq!(
+        darwin.memory_cap,
+        Probed::Known(Enforcement::Policed {
+            every: Duration::from_millis(100)
+        })
+    );
+    let absent = Probed::Known(Enforcement::Absent);
+    assert_eq!(
+        [
+            &darwin.memory_soft,
+            &darwin.swap_off,
+            &darwin.cpu_weight,
+            &darwin.write_cap
+        ],
+        [&absent, &absent, &absent, &absent]
+    );
+    assert!(darwin.polite_stop);
+    assert_eq!(
+        (
+            darwin.kill,
+            darwin.escape,
+            darwin.owner_death,
+            darwin.retirement
+        ),
+        (
+            Reach::Tracked,
+            Escape::SetsidPossible,
+            OwnerDeath::Sweep,
+            Proof::Observed
+        )
+    );
+    assert_eq!(darwin.peak, (Measure::LowerBound, PeakKind::Footprint));
+    assert_eq!(darwin.cpu_time, Measure::Absent);
+    assert_eq!(darwin.writes, Probed::Known(Measure::Absent));
+    assert_eq!(darwin.cap_evidence, CapEvidence::OwnKill);
+    assert!(darwin.parallel);
+}
+
+/// A footprint that cannot be read polices nothing: the budget is unread, the peak is not
+/// measured, and no kill of fastgate's own can be shown.
+#[test]
+fn a_darwin_host_whose_footprint_cannot_be_read_polices_nothing() {
+    for probe in [Err("denied".to_owned()), Ok(0)] {
+        let darwin = Declared::darwin(probe);
+        assert!(matches!(darwin.memory_cap, Probed::Unread(_)), "{darwin:?}");
+        assert_eq!(darwin.peak.0, Measure::Absent);
+        assert_eq!(darwin.cap_evidence, CapEvidence::Absent);
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn the_declared_darwin_backend_is_the_one_the_fake_imitates() {
+    use crate::isolation::fake::profile::Profile;
+    assert_eq!(Declared::darwin(Ok(16 << 20)), Profile::Macos.declared());
 }

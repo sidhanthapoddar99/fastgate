@@ -162,6 +162,47 @@ fn a_boot_counter_names_its_boot_and_no_other() {
     );
 }
 
+#[test]
+fn a_boot_session_uuid_is_the_token_in_one_case() {
+    let upper = "6E70DCF0-BFBC-4531-9772-4A4A45BC071A";
+    let token = session_boot(upper).expect("a UUID");
+    assert_eq!(token, "6e70dcf0-bfbc-4531-9772-4a4a45bc071a");
+    assert_eq!(session_boot(&format!("{upper}\n")), Some(token.clone()));
+    assert_eq!(session_boot(&token), Some(token));
+}
+
+#[test]
+fn a_value_that_is_no_boot_session_uuid_names_no_boot() {
+    for raw in [
+        "",
+        "  ",
+        "00000000-0000-0000-0000-000000000000",
+        "6E70DCF0BFBC45319772-4A4A45BC071A--",
+        "6E70DCF0-BFBC-4531-9772-4A4A45BC071",
+        "6E70DCF0-BFBC-4531-9772-4A4A45BC071AB",
+        "boot-41",
+        "1765000000",
+    ] {
+        assert_eq!(session_boot(raw), None, "{raw:?}");
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn the_boot_token_is_the_boot_session_uuid_and_holds_still() {
+    let first = boot_id().expect("the boot session UUID");
+    let shown = std::process::Command::new("/usr/sbin/sysctl")
+        .args(["-n", "kern.bootsessionuuid"])
+        .output()
+        .expect("sysctl runs");
+    let shown = String::from_utf8_lossy(&shown.stdout)
+        .trim()
+        .to_ascii_lowercase();
+    assert_eq!(first, shown);
+    assert_eq!(boot_id().expect("read again"), first);
+    println!("measured: boot-id: {first}");
+}
+
 #[cfg(target_os = "linux")]
 #[test]
 fn the_boot_token_is_the_kernels_boot_id() {

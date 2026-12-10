@@ -178,8 +178,9 @@ pub fn same_boot(token: &BootToken) -> Option<bool> {
 }
 
 /// A token that names this boot and no other, which any process can compute, so a record written
-/// on one boot never reads as written on another. Linux: the kernel's boot ID. Windows: the boot
-/// counter the session manager raises at each start. A token that cannot be read is an error,
+/// on one boot never reads as written on another. Linux: the kernel's boot ID. macOS: the
+/// `kern.bootsessionuuid` the kernel makes at each boot. Windows: the boot counter the session
+/// manager raises at each start. A token that cannot be read is an error,
 /// never a value made from the clock, because boot times follow wall-clock steps.
 pub fn boot_id() -> io::Result<&'static str> {
     os::boot_id()
@@ -188,6 +189,28 @@ pub fn boot_id() -> io::Result<&'static str> {
 /// The boot token for the value of a counter the system raises once per boot.
 pub fn counted_boot(counter: u32) -> String {
     format!("boot-{counter}")
+}
+
+/// The boot token for a boot session UUID as the system gave it, `None` when the value is not a
+/// UUID. Case is dropped, so one boot has one token however the value was spelled. An empty or
+/// malformed value names no boot, and nothing is made up in its place, because a wrong token would
+/// match records from another boot.
+pub fn session_boot(raw: &str) -> Option<String> {
+    let id = raw.trim().to_ascii_lowercase();
+    (is_uuid(&id) && id.bytes().any(|b| b != b'0' && b != b'-')).then_some(id)
+}
+
+/// Whether `id` has a UUID's shape: 36 characters, lowercase or uppercase hex digits, with dashes
+/// at 8, 13, 18 and 23.
+pub fn is_uuid(id: &str) -> bool {
+    id.len() == 36
+        && id.bytes().enumerate().all(|(index, byte)| {
+            if [8, 13, 18, 23].contains(&index) {
+                byte == b'-'
+            } else {
+                byte.is_ascii_hexdigit()
+            }
+        })
 }
 
 /// Wakes when one process exits: a pidfd on Linux, a kqueue `NOTE_EXIT` on macOS, and a process

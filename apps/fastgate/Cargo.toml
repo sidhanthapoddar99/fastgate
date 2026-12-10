@@ -90,6 +90,7 @@ sha1 = "=0.11.0"
 sha2 = "0.11.2"
 signal-hook = "=0.3.18"
 strsim = "0.11.1"
+sysctl = { version = "=0.7.1", default-features = false }
 sysinfo = { version = "=0.40.5", default-features = false, features = ["system", "disk"] }
 # Lint only parses Rust files and reads their module attributes; it never prints or derives.
 syn = { version = "2.0.119", default-features = false, features = ["full", "parsing"] }

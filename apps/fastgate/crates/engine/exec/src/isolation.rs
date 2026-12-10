@@ -15,6 +15,8 @@ pub mod types;
 mod unit;
 pub mod unit_name;
 
+#[cfg(unix)]
+pub mod darwin;
 #[cfg(all(target_os = "linux", any(test, feature = "test-isolation")))]
 pub mod fake;
 #[cfg(target_os = "linux")]
@@ -27,11 +29,13 @@ pub mod signal;
 pub mod sweep;
 #[cfg(target_os = "linux")]
 pub mod systemd;
-#[cfg(not(any(target_os = "linux", windows)))]
+#[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
 mod unbuilt;
+#[cfg(target_os = "macos")]
+pub use darwin::backend::sweep;
 #[cfg(windows)]
 pub use job::backend::sweep;
-#[cfg(not(any(target_os = "linux", windows)))]
+#[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
 pub use unbuilt::sweep;
 
 #[cfg(all(test, target_os = "linux"))]
@@ -39,6 +43,8 @@ mod contract;
 #[cfg(test)]
 mod shipped_tests;
 
+#[cfg(target_os = "macos")]
+pub use darwin::{Held, Running};
 #[cfg(target_os = "linux")]
 pub use held::{Held, Running};
 #[cfg(windows)]
@@ -76,6 +82,8 @@ pub enum Backend {
     Fake(fake::Driver),
     #[cfg(windows)]
     Job(job::Driver),
+    #[cfg(target_os = "macos")]
+    Darwin(darwin::Driver),
 }
 
 impl Backend {
@@ -96,6 +104,8 @@ impl Backend {
             Self::Fake(ref driver) => driver.profile().kind(),
             #[cfg(windows)]
             Self::Job(_) => Kind::Job,
+            #[cfg(target_os = "macos")]
+            Self::Darwin(_) => Kind::Darwin,
         }
     }
 
@@ -110,6 +120,8 @@ impl Backend {
             Self::Fake(ref driver) => driver.declared(),
             #[cfg(windows)]
             Self::Job(_) => job::backend::declared(),
+            #[cfg(target_os = "macos")]
+            Self::Darwin(_) => darwin::backend::declared(),
         }
     }
 
@@ -309,7 +321,12 @@ fn pick() -> Result<Backend, String> {
     Ok(Backend::Job(job::Driver))
 }
 
-#[cfg(not(any(target_os = "linux", windows)))]
+#[cfg(target_os = "macos")]
+fn pick() -> Result<Backend, String> {
+    Ok(Backend::Darwin(darwin::Driver))
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
 fn pick() -> Result<Backend, String> {
     Err(unbuilt::NOT_BUILT.into())
 }

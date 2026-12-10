@@ -424,7 +424,7 @@ mod tests {
         #[cfg(windows)]
         assert_eq!(name, format!("{}.edit.commit.json", safe("api")));
         #[cfg(target_os = "macos")]
-        assert_eq!(name, format!("{}.edit.resident.json", safe("api")));
+        assert_eq!(name, format!("{}.edit.footprint.json", safe("api")));
         assert_eq!(file.parent().unwrap(), store.dir("peaks").join(safe("p")));
     }
 
