@@ -29,7 +29,7 @@ impl Home {
     /// The home at `located` for a command that only reads, or `None` when no home is there yet.
     /// Nothing is created or raised: a home that exists must name a format this build can read.
     pub fn existing(located: &Located) -> fastgate_diag::Result<Option<Self>> {
-        let root = match std::fs::canonicalize(&located.path) {
+        let root = match fastgate_base::path::canonical(&located.path) {
             Ok(root) => root,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
             Err(e) => return Err(io_fault(&located.path, "resolved", &e)),
@@ -51,7 +51,7 @@ impl Home {
     /// agree on one format. A newer build then raises the format written to its own.
     pub fn open_as(located: &Located, ours: Version) -> fastgate_diag::Result<Self> {
         let mut written = atomic::create_dir(&located.path)?;
-        let root = std::fs::canonicalize(&located.path)
+        let root = fastgate_base::path::canonical(&located.path)
             .map_err(|e| io_fault(&located.path, "resolved", &e))?;
         let found = match version::read(&root)? {
             Some(v) => v,
@@ -449,6 +449,27 @@ mod tests {
         let d = Home::open(&located(dir.path())).expect_err("unknown state");
         assert_eq!(d.code.id, code::UNKNOWN_STATE.id);
         assert!(!root.join(VERSION_FILE).exists(), "nothing written");
+    }
+
+    /// Windows resolves a home to its verbatim form; the home keeps the plain form, so a home
+    /// named either way has one root, and it matches the path a user or tool writes.
+    #[cfg(windows)]
+    #[test]
+    fn a_verbatim_home_and_its_plain_form_open_the_same_root() {
+        let dir = tempfile::tempdir().expect("temp");
+        let plain = Home::open(&located(dir.path()))
+            .expect("plain")
+            .root()
+            .to_path_buf();
+        let verbatim = std::fs::canonicalize(dir.path()).expect("verbatim");
+        assert!(verbatim.to_string_lossy().starts_with(r"\\?\"));
+        let other = Home::open(&located(&verbatim)).expect("verbatim");
+        assert_eq!(other.root(), plain);
+        assert!(!plain.to_string_lossy().starts_with(r"\\?\"));
+        let read = Home::existing(&located(&verbatim))
+            .expect("read")
+            .expect("home");
+        assert_eq!(read.root(), plain);
     }
 
     #[cfg(unix)]

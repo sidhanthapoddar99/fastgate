@@ -429,14 +429,10 @@ mod tests {
 
     #[test]
     fn unmeasured_temporary_peaks_still_preserve_the_memory_forecast() {
-        #[cfg(unix)]
-        use std::os::unix::process::ExitStatusExt;
-        #[cfg(windows)]
-        use std::os::windows::process::ExitStatusExt;
         let dir = tempfile::tempdir().unwrap();
         let store = Store::at(dir.path()).unwrap();
         let finished = Finished {
-            ended: Ended::Exited(std::process::ExitStatus::from_raw(0)),
+            ended: Ended::Exited(crate::machine::procs::status_from_raw(0)),
             wall_ms: 2,
             payload_timing: None,
             measured: Some(m(64 << 20, 2)),

@@ -17,14 +17,7 @@ use std::time::{Duration, Instant};
 
 /// The error a startup step past its deadline gives: the system's own timed-out error.
 fn timed_out() -> std::io::Error {
-    #[cfg(unix)]
-    {
-        rustix::io::Errno::TIMEDOUT.into()
-    }
-    #[cfg(windows)]
-    {
-        std::io::ErrorKind::TimedOut.into()
-    }
+    crate::machine::procs::timed_out()
 }
 
 const AUTHORIZATION_TIMEOUT: Duration = Duration::from_secs(5);
@@ -126,16 +119,6 @@ impl AckFile {
         match self {
             Self::New(file) => file,
             Self::Locked(lock) => lock.file(),
-        }
-    }
-
-    /// A bounded writer can finish after the caller times out. Keep its share of the guard
-    /// until that write is over, so another writer cannot take the lock during it.
-    #[cfg(all(test, target_os = "linux"))]
-    fn share_writer(&self) -> std::io::Result<Self> {
-        match self {
-            Self::New(file) => file.try_clone().map(Self::New),
-            Self::Locked(lock) => Ok(Self::Locked(Arc::clone(lock))),
         }
     }
 
@@ -554,6 +537,15 @@ mod deadline_tests;
 mod tests {
     use super::*;
 
+    /// A bounded writer can finish after the caller times out. Keep its share of the guard
+    /// until that write is over, so another writer cannot take the lock during it.
+    fn share_writer(file: &AckFile) -> std::io::Result<AckFile> {
+        match file {
+            AckFile::New(file) => file.try_clone().map(AckFile::New),
+            AckFile::Locked(lock) => Ok(AckFile::Locked(Arc::clone(lock))),
+        }
+    }
+
     #[test]
     fn scoped_terminal_evidence_remains_readable_across_launcher_versions() {
         let old = concat!(
@@ -734,7 +726,7 @@ mod tests {
             .file()
             .try_clone()
             .expect("duplicate the receipt descriptor");
-        let mut writer = author.share_writer().expect("share with a bounded writer");
+        let mut writer = share_writer(&author).expect("share with a bounded writer");
         drop(author);
         assert!(
             open().expect("open").is_none(),

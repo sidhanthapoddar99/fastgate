@@ -42,7 +42,8 @@ pub(super) struct Progress {
 }
 
 impl Progress {
-    #[cfg(all(test, target_os = "linux"))]
+    #[cfg(test)]
+    #[allow(dead_code, reason = "only the Linux-only test modules read it")]
     pub(super) fn model(&self) -> Option<&Model> {
         self.model.as_ref()
     }

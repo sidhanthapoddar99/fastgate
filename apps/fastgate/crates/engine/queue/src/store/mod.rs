@@ -32,7 +32,7 @@ mod identity;
 use crate::records;
 mod launch;
 mod marks;
-mod memory;
+pub(crate) mod memory;
 mod open;
 mod projects;
 pub(crate) mod reservation;
@@ -60,8 +60,6 @@ use fastgate_diag::{Diagnostic, codes::queue as code};
 use fastgate_store::{Area, Home};
 use std::fs::File;
 use std::io::{BufRead, BufReader};
-#[cfg(unix)]
-use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
 /// The admission lock shared by every live queue writer.
@@ -302,45 +300,12 @@ fn make_format(live: &Path) -> fastgate_diag::Result<()> {
         &file,
         fastgate_base::fs::atomic::write(&file, value.as_bytes())?,
     )?;
-    rename_format(live, tmp.path(), &root).map_err(|e| io(&root, "created", &e))?;
+    crate::machine::filesystem::rename_format(live, tmp.path(), &root)
+        .map_err(|e| io(&root, "created", &e))?;
     File::open(live)
         .and_then(|dir| dir.sync_all())
         .map_err(|e| io(live, "flushed", &e))?;
     layout(&root)
-}
-
-/// Moves the built format folder `tmp` to `root`, both in `live`, never over one there. One
-/// another process put there first is kept, and is as good.
-#[cfg(unix)]
-fn rename_format(live: &Path, tmp: &Path, root: &Path) -> std::io::Result<()> {
-    let _ = live;
-    match rustix::fs::renameat_with(
-        rustix::fs::CWD,
-        tmp,
-        rustix::fs::CWD,
-        root,
-        rustix::fs::RenameFlags::NOREPLACE,
-    ) {
-        Ok(()) | Err(rustix::io::Errno::EXIST | rustix::io::Errno::NOTEMPTY) => Ok(()),
-        Err(e) => Err(e.into()),
-    }
-}
-
-/// Moves the built format folder `tmp` to `root`, both in `live`, never over one there. One
-/// another process put there first is kept, and is as good.
-#[cfg(windows)]
-fn rename_format(live: &Path, tmp: &Path, root: &Path) -> std::io::Result<()> {
-    let name = |p: &Path| {
-        p.file_name()
-            .and_then(|n| n.to_str())
-            .map(str::to_owned)
-            .ok_or_else(|| std::io::Error::other("the folder name is not Unicode"))
-    };
-    let dir = fastgate_base::fs::dir::Dir::open(live)?;
-    match dir.rename_new(&name(tmp)?, &name(root)?) {
-        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Ok(()),
-        other => other,
-    }
 }
 
 fn identify(root: &Path) -> fastgate_diag::Result<(String, Vec<FileId>)> {
@@ -449,15 +414,7 @@ fn filesystem_refused(dir: &Path, cause: &str) -> Box<Diagnostic> {
 /// Whether `dir` is a real folder of this user, never a link.
 fn check_dir(dir: &Path) -> fastgate_diag::Result<()> {
     let meta = std::fs::symlink_metadata(dir).map_err(|e| io(dir, "read", &e))?;
-    // On Windows the folder sits under the user's own profile, whose access list keeps other
-    // users out; the check there is that it is a plain folder, not a junction or other reparse
-    // point that could lead elsewhere.
-    #[cfg(unix)]
-    let own = meta.uid() == rustix::process::geteuid().as_raw();
-    #[cfg(windows)]
-    let own = fastgate_base::fs::windows_rules::plain_folder(
-        std::os::windows::fs::MetadataExt::file_attributes(&meta),
-    );
+    let own = crate::machine::filesystem::own_folder(&meta);
     if meta.file_type().is_symlink() || !meta.is_dir() || !own {
         let why = "it must be a folder of this user, not a link";
         return Err(io(dir, "used", &std::io::Error::other(why)));

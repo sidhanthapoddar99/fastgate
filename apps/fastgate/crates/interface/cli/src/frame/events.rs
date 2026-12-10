@@ -438,7 +438,8 @@ fn retain(
 
 /// The agent's end, for a test that renders a whole report the way an agent reads it. Those
 /// tests render every platform's profile through the fake backend, which runs on Linux.
-#[cfg(all(test, target_os = "linux"))]
+#[cfg(test)]
+#[allow(dead_code, reason = "only the Linux-only test modules read it")]
 pub(crate) fn agent_end(printed: &mut Printed, doc: &Value, max: usize, kept: Option<&str>) {
     agent::end(printed, doc, max, kept);
 }

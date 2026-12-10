@@ -95,6 +95,18 @@ pub(crate) fn status_raw(status: std::process::ExitStatus) -> i32 {
     }
 }
 
+/// The error a step past its deadline gives: the system's own timed-out error.
+pub(crate) fn timed_out() -> std::io::Error {
+    #[cfg(unix)]
+    {
+        rustix::io::Errno::TIMEDOUT.into()
+    }
+    #[cfg(windows)]
+    {
+        std::io::ErrorKind::TimedOut.into()
+    }
+}
+
 /// The exit status [`status_raw`] recorded.
 pub(crate) fn status_from_raw(raw: i32) -> std::process::ExitStatus {
     #[cfg(unix)]

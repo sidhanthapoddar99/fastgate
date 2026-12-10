@@ -92,12 +92,16 @@ platform_fork_scoped() {
   return 1
 }
 
-# Fails a line of scoped code that forks on the operating system. A comment does not fork, and a
-# test module gated to Linux with exactly `cfg(all(test, target_os = "linux"))` only drives Linux
-# backends from tests. The file $2 lists '<count> <path>' for forks not yet moved behind a backend;
-# a listed file must hold exactly its count, so the list only shrinks.
+# Fails a line of scoped code that forks on the platform: `target_os`, `target_family`, or a cfg
+# naming `unix` or `windows`, in any spelling. A comment does not fork. One form is test-only: a
+# test module gated with exactly `#[cfg(all(test, target_os = "linux"))]`, which drives Linux
+# backends from tests that need /proc and /bin/sh; that form on anything but a module declaration
+# fails. The file $2 lists '<count> <path>' for forks not yet moved behind a backend; a listed file
+# must hold exactly its count, so the list only shrinks.
 check_platform_forks() {
-  local output=$1 allowance=$2 file line rest count path
+  local output=$1 allowance=$2 file line rest count path next
+  local pattern='target_os|target_family|cfg(_attr)?!?\(.*\b(unix|windows)\b'
+  local module='^[[:blank:]]*(pub(\([a-z:_ ]+\))?[[:blank:]]+)?mod[[:blank:]]+[A-Za-z_][A-Za-z0-9_]*[[:blank:]]*[;{]'
   local -a scoped=()
   local -A allowed=() found=()
   if [[ -e $allowance ]]; then
@@ -114,7 +118,7 @@ check_platform_forks() {
   done
   if (( ${#scoped[@]} )); then
     if ! printf '%s\0' "${scoped[@]}" | xargs -0 -r bash -c \
-      'grep -nIHZ -- target_os "$@" || [[ $? == 1 ]]' platform-forks > "$output"; then
+      'grep -nIHZE -- "$0" "$@" || [[ $? == 1 ]]' "$pattern" > "$output"; then
       could_not_run "could not scan source for platform forks"; return
     fi
     while IFS= read -r -d '' file; do
@@ -122,19 +126,24 @@ check_platform_forks() {
         could_not_run "could not interpret the platform fork match for $file"; return
       fi
       [[ $rest =~ ^[[:blank:]]*// ]] && continue
-      [[ $rest =~ ^[[:blank:]]*\#\[cfg\(all\(test,\ target_os\ =\ \"linux\"\)\)\][[:blank:]]*$ ]] && continue
+      if [[ $rest =~ ^[[:blank:]]*\#\[cfg\(all\(test,\ target_os\ =\ \"linux\"\)\)\][[:blank:]]*$ ]]; then
+        next=$(sed -n "$((line + 1))p" -- "$file") || { could_not_run "could not read $file"; return; }
+        [[ $next =~ $module ]] && continue
+        fail "$file:$line gates something other than a test module with the Linux test form — that form is for test modules only"
+        continue
+      fi
       found[$file]=$(( ${found[$file]:-0} + 1 ))
       [[ -n ${allowed[$file]:-} ]] && continue
-      fail "$file:$line forks on target_os — reach the platform through exec's isolation backends or the queue's machine module"
+      fail "$file:$line forks on the platform — reach the platform through exec's isolation backends or the queue's machine module"
     done < "$output"
   fi
   for path in "${!allowed[@]}"; do
     count=${found[$path]:-0}
     if (( count > allowed[$path] )); then
-      fail "$path forks on target_os $count times, over its allowance of ${allowed[$path]} in $allowance"
+      fail "$path forks on the platform $count times, over its allowance of ${allowed[$path]} in $allowance"
     elif (( count < allowed[$path] )); then
-      fail "$path forks on target_os $count times, under its allowance of ${allowed[$path]} — lower it in $allowance"
+      fail "$path forks on the platform $count times, under its allowance of ${allowed[$path]} — lower it in $allowance"
     fi
   done
-  pass "no run, queue, command or frame code forks on target_os beyond its recorded allowance"
+  pass "no run, queue, command or frame code forks on the platform beyond its recorded allowance"
 }

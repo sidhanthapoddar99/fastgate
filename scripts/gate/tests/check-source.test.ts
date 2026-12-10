@@ -163,14 +163,15 @@ test("a target_os fork in scoped code fails with its line, and only there", asyn
     "apps/fastgate/crates/interface/cli/src/frame/mod.rs": fork,
     "apps/fastgate/crates/interface/cli/src/commands/run.rs": '#[cfg(all(test, target_os = "macos"))]\n',
     "apps/fastgate/crates/interface/cli/src/runview/model.rs": fork,
+    [`${queue}/lease.rs`]: '#[cfg(all(test, target_os = "linux"))]\npub(crate) mod tests;\n',
     "apps/fastgate/crates/engine/exec/src/isolation.rs": fork,
   });
   expect(result.code).toBe(1);
   expect(result.err.split("\n").filter(Boolean).sort()).toEqual([
-    expect.stringContaining(`${queue}/launch.rs:2 forks on target_os`),
-    expect.stringContaining("run/src/session/mod.rs:1 forks on target_os"),
-    expect.stringContaining("cli/src/commands/run.rs:1 forks on target_os"),
-    expect.stringContaining("cli/src/frame/mod.rs:1 forks on target_os"),
+    expect.stringContaining(`${queue}/launch.rs:2 forks on the platform`),
+    expect.stringContaining("run/src/session/mod.rs:1 forks on the platform"),
+    expect.stringContaining("cli/src/commands/run.rs:1 forks on the platform"),
+    expect.stringContaining("cli/src/frame/mod.rs:1 forks on the platform"),
   ]);
 });
 
@@ -198,4 +199,27 @@ test("a fork scan that cannot run, or an allowance it cannot read, never passes"
   const unreadable = await forks({ [`${queue}/lib.rs`]: "" }, "two apps/x.rs\n");
   expect(unreadable.code).toBe(3);
   expect(unreadable.err).toContain("could not interpret the platform fork allowance line");
+});
+
+test("every spelling of a platform fork counts, and the Linux test form gates only a module", async () => {
+  const run = "apps/fastgate/crates/engine/run/src";
+  const result = await forks({
+    [`${run}/a.rs`]: "#[cfg(unix)]\nuse x;\n",
+    [`${run}/b.rs`]: "#[cfg(not(windows))]\nfn b() {}\n",
+    [`${run}/c.rs`]: "let d = if cfg!(windows) { 1 } else { 2 };\n",
+    [`${run}/d.rs`]: '#[cfg(target_family = "wasm")]\nfn d() {}\n',
+    [`${run}/e.rs`]: '#[cfg_attr(windows, path = "e/windows.rs")]\nmod e;\n',
+    [`${run}/f.rs`]: "#[cfg(all(test, unix))]\nmod tests;\n",
+    [`${run}/g.rs`]: '#[cfg(all(test, target_os = "linux"))]\nfn helper() {}\n',
+    [`${run}/h.rs`]: '#[cfg(all(test, target_os = "linux"))]\nmod tests {\n}\n',
+    [`${run}/i.rs`]: "fn windows_path() {}\nlet unix = 1;\n",
+  });
+  expect(result.code).toBe(1);
+  const lines = result.err.split("\n").filter(Boolean);
+  for (const name of ["a", "b", "c", "d", "e", "f"]) {
+    expect(lines).toContainEqual(expect.stringContaining(`${run}/${name}.rs:1 forks on the platform`));
+  }
+  expect(lines).toContainEqual(expect.stringContaining(`${run}/g.rs:1 gates something other than a test module`));
+  expect(lines.filter((line) => line.includes("/h.rs") || line.includes("/i.rs"))).toEqual([]);
+  expect(lines).toHaveLength(7);
 });

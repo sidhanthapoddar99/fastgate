@@ -331,9 +331,15 @@ fn path_fault(path: &Path, cause: impl std::fmt::Display) -> String {
 }
 
 fn workspace_hash(workspace: &Path) -> String {
-    // Cargo hashes the position of the canonical workspace manifest with its stable Sip hasher.
+    // Cargo hashes the position of the canonical workspace manifest with its stable Sip hasher,
+    // in the plain form: on Windows a verbatim `\\?\` path would hash to another folder.
     let path = workspace.join("Cargo.toml");
-    let path = path.canonicalize().unwrap_or(path);
+    let path =
+        fastgate_base::path::canonical(&path).unwrap_or_else(|_| fastgate_base::path::plain(path));
+    manifest_hash(&path)
+}
+
+fn manifest_hash(path: &Path) -> String {
     let mut hasher = StableSipHasher128::new();
     path.hash(&mut hasher);
     let digest = Hasher::finish(&hasher).to_le_bytes();
@@ -341,4 +347,27 @@ fn workspace_hash(workspace: &Path) -> String {
     value.push('/');
     fastgate_base::hex::push(&mut value, &digest[1..]);
     value
+}
+
+#[cfg(test)]
+mod path_form_tests {
+    use super::*;
+
+    /// A workspace named by its verbatim path and by its plain form hashes alike, and the hash is
+    /// that of the plain manifest path, the one Cargo writes.
+    #[test]
+    fn a_verbatim_workspace_and_its_plain_form_hash_alike() {
+        let dir = tempfile::tempdir().expect("temp");
+        std::fs::write(dir.path().join("Cargo.toml"), "[workspace]\n").expect("manifest");
+        let resolved = std::fs::canonicalize(dir.path()).expect("resolved");
+        let plain = fastgate_base::path::plain(resolved.clone());
+        assert_eq!(workspace_hash(&resolved), workspace_hash(&plain));
+        assert_eq!(
+            workspace_hash(&resolved),
+            manifest_hash(&plain.join("Cargo.toml"))
+        );
+        let missing = plain.join("missing");
+        let verbatim_missing = resolved.join("missing");
+        assert_eq!(workspace_hash(&verbatim_missing), workspace_hash(&missing));
+    }
 }

@@ -9,7 +9,7 @@
 #[cfg_attr(not(target_os = "linux"), path = "builds/absent.rs")]
 pub mod builds;
 pub mod cgroup;
-mod filesystem;
+pub(crate) mod filesystem;
 // The payload gate. On Linux it is an abstract socket the gated payload connects to, checked by
 // its peer credentials; elsewhere the payload starts in the run's unit only once it is authorized.
 #[cfg_attr(not(target_os = "linux"), path = "handoff/held.rs")]

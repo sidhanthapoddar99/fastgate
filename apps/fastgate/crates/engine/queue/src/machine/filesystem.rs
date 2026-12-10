@@ -1,5 +1,6 @@
 //! Proving that the folder that holds the queue is on a local filesystem, before the queue relies
-//! on file locks and on the boot or process identities recorded there.
+//! on file locks and on the boot or process identities recorded there. It also holds the queue's
+//! folder steps that differ by platform: who owns a folder, and how a new format moves into place.
 
 use fastgate_diag::Diagnostic;
 use std::fs::File;
@@ -63,5 +64,56 @@ fn windows_local(dir: &Path) -> Result<(), String> {
     match winsafe::GetDriveType(Some(&root)) {
         winsafe::co::DRIVE::FIXED => Ok(()),
         _ => Err(format!("drive {root} is not a fixed local drive")),
+    }
+}
+
+/// Moves the built format folder `tmp` to `root`, both in `live`, never over one there. One
+/// another process put there first is kept, and is as good.
+#[cfg(unix)]
+pub(crate) fn rename_format(live: &Path, tmp: &Path, root: &Path) -> std::io::Result<()> {
+    let _ = live;
+    match rustix::fs::renameat_with(
+        rustix::fs::CWD,
+        tmp,
+        rustix::fs::CWD,
+        root,
+        rustix::fs::RenameFlags::NOREPLACE,
+    ) {
+        Ok(()) | Err(rustix::io::Errno::EXIST | rustix::io::Errno::NOTEMPTY) => Ok(()),
+        Err(e) => Err(e.into()),
+    }
+}
+
+/// Moves the built format folder `tmp` to `root`, both in `live`, never over one there. One
+/// another process put there first is kept, and is as good.
+#[cfg(windows)]
+pub(crate) fn rename_format(live: &Path, tmp: &Path, root: &Path) -> std::io::Result<()> {
+    let name = |p: &Path| {
+        p.file_name()
+            .and_then(|n| n.to_str())
+            .map(str::to_owned)
+            .ok_or_else(|| std::io::Error::other("the folder name is not Unicode"))
+    };
+    let dir = fastgate_base::fs::dir::Dir::open(live)?;
+    match dir.rename_new(&name(tmp)?, &name(root)?) {
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Ok(()),
+        other => other,
+    }
+}
+
+/// Whether `meta` is of a folder this user owns. On Windows the folder sits under the user's own
+/// profile, whose access list keeps other users out; the check there is that it is a plain folder,
+/// not a junction or other reparse point that could lead elsewhere.
+pub(crate) fn own_folder(meta: &std::fs::Metadata) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        meta.uid() == rustix::process::geteuid().as_raw()
+    }
+    #[cfg(windows)]
+    {
+        fastgate_base::fs::windows_rules::plain_folder(
+            std::os::windows::fs::MetadataExt::file_attributes(meta),
+        )
     }
 }

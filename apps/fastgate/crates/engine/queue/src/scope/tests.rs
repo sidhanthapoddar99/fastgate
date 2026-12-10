@@ -8,6 +8,22 @@ use fastgate_exec::isolation::systemd::lease::testing::{
     CgroupKeeper, bind_live, fixture_command, retire_pinned, start_payload, stop_with,
 };
 
+/// Whether retiring `victim`'s orphan leaves it retiring, with `after_pin` run once the slice's
+/// activation is pinned.
+fn orphan_retirement_pending(
+    store: &crate::store::Store,
+    victim: &fastgate_schedule::model::Registration,
+    record: &LaunchRecord,
+    after_pin: impl FnOnce(),
+) -> bool {
+    matches!(
+        store.retire_orphan_with(victim, record, |slice, owner| {
+            slice.stop_owned_after_pin(owner, after_pin).is_ok()
+        }),
+        Ok(crate::store::memory::Orphan::Retiring)
+    )
+}
+
 fn record_of(slice: &Slice, ownership: SliceOwnership) -> LaunchRecord {
     let mut record = LaunchRecord::admitted();
     record.boot_id = Some(crate::store::boot_id().expect("boot ID").to_owned());
@@ -67,7 +83,7 @@ fn a_restart_on_the_same_inode_refuses_stale_stop_and_memory_orphan_recovery() {
     let keeper = CgroupKeeper::new(&slice.dir());
     let retired = stop_with(&slice, &old, true, |pin, invocation, deadline, wait| {
         let mut replacement = None;
-        let pending = store.orphan_retirement_pending(&victim, &record, || {
+        let pending = orphan_retirement_pending(&store, &victim, &record, || {
             // Both stop paths have verified and pinned the original activation.
             fixture_command(&slice, "restart");
             let new = bind_live(&slice, &created);

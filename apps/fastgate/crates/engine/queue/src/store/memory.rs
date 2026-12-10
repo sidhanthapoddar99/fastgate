@@ -38,7 +38,7 @@ enum Retirement {
     },
 }
 
-enum Orphan {
+pub(crate) enum Orphan {
     Gone,
     Retiring,
     UnverifiedTree,
@@ -296,22 +296,7 @@ impl Store {
         })
     }
 
-    #[cfg(all(test, target_os = "linux"))]
-    pub(crate) fn orphan_retirement_pending(
-        &self,
-        victim: &Registration,
-        record: &LaunchRecord,
-        after_pin: impl FnOnce(),
-    ) -> bool {
-        matches!(
-            self.retire_orphan_with(victim, record, |slice, owner| {
-                slice.stop_owned_after_pin(owner, after_pin).is_ok()
-            }),
-            Ok(Orphan::Retiring)
-        )
-    }
-
-    fn retire_orphan_with(
+    pub(crate) fn retire_orphan_with(
         &self,
         victim: &Registration,
         record: &LaunchRecord,

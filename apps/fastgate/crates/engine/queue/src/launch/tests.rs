@@ -3,6 +3,13 @@ mod cutoff_wait;
 mod startup_ack;
 
 use super::*;
+
+/// Runs `work` with the next cgroup pin on this thread blocked in the shared reader pool, which
+/// the queue's other stalls also use, so only one of them holds a worker at a time.
+fn with_stalled_pin<T>(work: impl FnOnce() -> T) -> T {
+    let _serial = crate::stalls::serial();
+    crate::machine::units::systemd::lease::testing::with_stalled_pin(work)
+}
 use crate::store::{Liveness, liveness};
 use crate::{Probe, Queue};
 use fastgate_schedule::model::Machine;
@@ -565,7 +572,7 @@ fn a_stalled_pin_leaves_queue_liveness_and_settlement_unproved() {
 }
 
 fn with_blocked_pin<T>(work: impl FnOnce(Instant) -> T) -> T {
-    crate::scope::with_stalled_pin(|| {
+    with_stalled_pin(|| {
         let began = Instant::now();
         let end = began + Duration::from_millis(350);
         let result = fastgate_base::bounded_io::within(Some(end), || work(end));
