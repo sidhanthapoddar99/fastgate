@@ -852,6 +852,7 @@ dependencies = [
  "dirs-sys",
  "fastgate-base",
  "fastgate-diag",
+ "getrandom 0.4.3",
  "libc",
  "rustix",
  "serde",

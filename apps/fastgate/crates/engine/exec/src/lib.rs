@@ -2,6 +2,8 @@
 
 pub mod affinity;
 pub mod capabilities;
+#[cfg(any(target_os = "macos", test))]
+mod census;
 #[cfg(target_os = "linux")]
 pub mod cgroup;
 #[cfg(target_os = "linux")]

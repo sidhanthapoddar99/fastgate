@@ -1,8 +1,14 @@
 //! Darwin process groups with advisory memory accounting for observed descendants.
 
 use super::{Identity, Retirement, Streams, Usage};
+use crate::census::{Leader, NullSignal, Unread, unread_leaves_gap, unread_record};
 use libproc::{
-    libproc::{bsd_info::BSDInfo, proc_pid::pidinfo, task_info::TaskInfo},
+    libproc::{
+        bsd_info::BSDInfo,
+        pid_rusage::{RUsageInfoV2, pidrusage},
+        proc_pid::pidinfo,
+        task_info::TaskInfo,
+    },
     processes::{ProcFilter, pids_by_type},
 };
 use nix::{
@@ -93,26 +99,43 @@ impl Tree {
         if self.child.is_some() && Instant::now() >= self.next_sample {
             self.sample()?;
         }
-        if self.ended.is_none() {
-            // Keep the group leader unreaped until after the last group operation. Its
-            // reserved process identifier keeps the group number from being reused.
-            let pid = WaitPid::from_raw(self.group.as_raw()).expect("owned child identifier");
-            let flags = WaitIdOptions::EXITED | WaitIdOptions::NOWAIT | WaitIdOptions::NOHANG;
-            self.ended = match waitid(WaitId::Pid(pid), flags) {
-                Ok(Some(status)) => status
-                    .exit_status()
-                    .map(|code| ExitStatus::from_raw(code << 8))
-                    .or_else(|| {
-                        let signal = status.terminating_signal()?;
-                        Some(ExitStatus::from_raw(
-                            signal | (i32::from(status.dumped()) << 7),
-                        ))
-                    }),
-                Ok(None) | Err(rustix::io::Errno::INTR) => None,
-                Err(error) => return Err(error.into()),
-            };
-        }
+        self.poll_exit()?;
         Ok(self.ended)
+    }
+
+    /// Record the leader's exit without reaping it. Keep the group leader unreaped until
+    /// after the last group operation: its reserved process identifier keeps the group
+    /// number from being reused.
+    fn poll_exit(&mut self) -> io::Result<()> {
+        if self.ended.is_some() || self.child.is_none() {
+            return Ok(());
+        }
+        let pid = WaitPid::from_raw(self.group.as_raw()).expect("owned child identifier");
+        let flags = WaitIdOptions::EXITED | WaitIdOptions::NOWAIT | WaitIdOptions::NOHANG;
+        self.ended = match waitid(WaitId::Pid(pid), flags) {
+            Ok(Some(status)) => status
+                .exit_status()
+                .map(|code| ExitStatus::from_raw(code << 8))
+                .or_else(|| {
+                    let signal = status.terminating_signal()?;
+                    Some(ExitStatus::from_raw(
+                        signal | (i32::from(status.dumped()) << 7),
+                    ))
+                }),
+            Ok(None) | Err(rustix::io::Errno::INTR) => None,
+            Err(error) => return Err(error.into()),
+        };
+        Ok(())
+    }
+
+    /// The leader as the census sees it. A leader that exited is still held unreaped, so its
+    /// identifier names no other process, but Darwin can no longer read its record.
+    fn leader(&mut self) -> io::Result<Leader> {
+        self.poll_exit()?;
+        Ok(Leader {
+            pid: self.identity.pid,
+            exited_unreaped: self.child.is_some() && self.ended.is_some(),
+        })
     }
 
     pub(super) fn stop(&mut self) -> io::Result<()> {
@@ -175,8 +198,13 @@ impl Tree {
 
     fn sample(&mut self) -> io::Result<()> {
         self.next_sample = Instant::now() + TICK;
-        let (processes, incomplete) = snapshot(self.identity.pid, &self.observed)?;
-        self.incomplete |= incomplete;
+        let (processes, unread) = snapshot(self.identity.pid, &self.observed)?;
+        if !unread.is_empty() {
+            // Ask about the leader only after its read failed, so an exit that raced the
+            // read is seen.
+            let leader = self.leader()?;
+            self.incomplete |= unread_leaves_gap(&unread, leader);
+        }
         let mut resident = 0u64;
         let mut sampled = false;
         for info in processes {
@@ -248,7 +276,9 @@ impl Drop for Tree {
 
 /// Follow parent links as well as the owned group. Native case helpers create separate groups,
 /// and their processes must still count against the target's advisory memory limit.
-fn snapshot(group: u32, known: &BTreeMap<Identity, u64>) -> io::Result<(Vec<BSDInfo>, bool)> {
+///
+/// Also return the group members and observed descendants whose records could not be read.
+fn snapshot(group: u32, known: &BTreeMap<Identity, u64>) -> io::Result<(Vec<BSDInfo>, Vec<u32>)> {
     let members: BTreeSet<_> = group_members(group)?.into_iter().collect();
     let user = pids_by_type(ProcFilter::ByUID {
         uid: getuid().as_raw(),
@@ -260,14 +290,15 @@ fn snapshot(group: u32, known: &BTreeMap<Identity, u64>) -> io::Result<(Vec<BSDI
         .collect();
     let mut by_parent = BTreeMap::<u32, Vec<BSDInfo>>::new();
     let mut active = VecDeque::new();
-    let mut incomplete = false;
+    let mut unread = Vec::new();
     for pid in candidates {
         let info = match process_info(pid) {
             Ok(Some(info)) => info,
             Ok(None) => continue,
             Err(_) => {
-                incomplete |=
-                    members.contains(&pid) || known.keys().any(|member| member.pid == pid);
+                if members.contains(&pid) || known.keys().any(|member| member.pid == pid) {
+                    unread.push(pid);
+                }
                 continue;
             }
         };
@@ -284,7 +315,7 @@ fn snapshot(group: u32, known: &BTreeMap<Identity, u64>) -> io::Result<(Vec<BSDI
         }
         result.push(info);
     }
-    Ok((result, incomplete))
+    Ok((result, unread))
 }
 
 fn group_members(group: u32) -> io::Result<Vec<u32>> {
@@ -298,13 +329,27 @@ fn signal_group(group: Pid, signal: Signal) -> io::Result<()> {
     }
 }
 
+/// The BSD record of a live process, or `None` when no live process holds the identifier:
+/// none at all, or a zombie, whose exit Darwin stamps in its usage record.
 fn process_info(pid: u32) -> io::Result<Option<BSDInfo>> {
     let raw = i32::try_from(pid).ok().filter(|pid| *pid > 0);
     let Some(raw) = raw else { return Ok(None) };
-    match pidinfo::<BSDInfo>(raw, 0) {
-        Ok(info) => Ok(Some(info)),
-        Err(_) if kill(Pid::from_raw(raw), None) == Err(Errno::ESRCH) => Ok(None),
-        Err(error) => Err(io::Error::other(error)),
+    let error = match pidinfo::<BSDInfo>(raw, 0) {
+        Ok(info) => return Ok(Some(info)),
+        Err(error) => error,
+    };
+    let signal = match kill(Pid::from_raw(raw), None) {
+        Ok(()) => NullSignal::Delivered,
+        Err(Errno::ESRCH) => NullSignal::NoProcess,
+        Err(_) => NullSignal::Refused,
+    };
+    let exit_stamp = (signal == NullSignal::Delivered)
+        .then(|| pidrusage::<RUsageInfoV2>(raw).ok())
+        .flatten()
+        .map(|usage| usage.ri_proc_exit_abstime);
+    match unread_record(signal, exit_stamp) {
+        Unread::Gone | Unread::Exited => Ok(None),
+        Unread::Unknown => Err(io::Error::other(error)),
     }
 }
 

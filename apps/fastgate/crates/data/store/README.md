@@ -23,6 +23,7 @@ Owns fastgate's home folder (`$FASTGATE_HOME`, else `$HOME/.fastgate`): where it
 - `fastgate-diag`, because a home that cannot be opened, read or written is a `Diagnostic`.
 - `serde`, because the layout, the located home and project IDs serialize into `--json` documents.
 - `sha2`, for the digest in a derived project ID and the keyed case digests.
+- `getrandom`, for the operating system's random source that seeds the case key on every platform.
 - `tempfile`, for the private folder of one run.
 - `libc` and `rustix` (Unix), for the no-follow, non-blocking opens and the parent process ID.
 - `dirs-sys` (Windows), for the user's profile folder.
