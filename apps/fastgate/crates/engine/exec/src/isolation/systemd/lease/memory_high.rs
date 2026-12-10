@@ -3,12 +3,7 @@
 use super::{read_memory_field, read_memory_limit};
 use std::path::Path;
 
-#[derive(Clone, Copy, Default, PartialEq, Eq)]
-pub enum MemoryHigh {
-    #[default]
-    Unlimited,
-    Gate,
-}
+pub use crate::isolation::outcome::MemoryHigh;
 
 impl MemoryHigh {
     /// systemd expects `u64::MAX` for an unlimited high watermark.

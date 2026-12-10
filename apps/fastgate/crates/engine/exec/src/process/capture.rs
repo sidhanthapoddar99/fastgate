@@ -492,8 +492,21 @@ impl Session {
         proved: &std::cell::Cell<bool>,
     ) -> Result<Retire, Failed> {
         let pid = child.id() as i32;
+        settle(&self.scratch, pid, proved, || {
+            self.retire_unit(child, slice, stopped)
+        })
+    }
+
+    /// Ends the capture's tree and reads whether it is gone, with the fault seen on the way.
+    fn retire_unit(
+        &self,
+        child: Child,
+        slice: Option<scope::Slice>,
+        stopped: bool,
+    ) -> Result<(Retire, Option<String>), Failed> {
+        let pid = child.id() as i32;
         let grace = if stopped { Duration::ZERO } else { GRACE };
-        let (retired, fault) = match slice {
+        Ok(match slice {
             Some(slice) => {
                 if stopped {
                     slice_retire::kill_capture(pid, &slice);
@@ -515,17 +528,7 @@ impl Session {
                 }
             }
             None => self.retire_tree(grace, || owned::reap(child)),
-        };
-        if retired == Retire::Unknown {
-            self.scratch.retain_for_recovery();
-            return Err(Failed::Incomplete(fault.unwrap_or_else(|| {
-                "process retirement could not be confirmed".into()
-            })));
-        }
-        proved.set(true);
-        let record = self.scratch.path().join(format!("group-{pid}"));
-        std::fs::remove_file(record).map_err(incomplete)?;
-        fault.map_or(Ok(retired), |why| Err(Failed::Incomplete(why)))
+        })
     }
 
     fn retire_tree(
@@ -547,6 +550,29 @@ impl Session {
             Failed::Incomplete(why)
         })
     }
+}
+
+/// Runs `retirement` for the capture whose leader was `pid`, and sets `proved` only once it shows
+/// the tree retired: never before it runs, and never when it could not tell. A fault after the
+/// proof, such as a record that could not be removed, still fails the capture, but the tree is
+/// known to be gone.
+fn settle(
+    scratch: &Scratch,
+    pid: i32,
+    proved: &std::cell::Cell<bool>,
+    retirement: impl FnOnce() -> Result<(Retire, Option<String>), Failed>,
+) -> Result<Retire, Failed> {
+    let (retired, fault) = retirement()?;
+    if retired == Retire::Unknown {
+        scratch.retain_for_recovery();
+        return Err(Failed::Incomplete(fault.unwrap_or_else(|| {
+            "process retirement could not be confirmed".into()
+        })));
+    }
+    proved.set(true);
+    let record = scratch.path().join(format!("group-{pid}"));
+    std::fs::remove_file(record).map_err(incomplete)?;
+    fault.map_or(Ok(retired), |why| Err(Failed::Incomplete(why)))
 }
 
 /// In a test build, a capture with an argument that holds the text in

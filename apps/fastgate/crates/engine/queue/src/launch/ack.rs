@@ -432,7 +432,7 @@ fn parse_started(rest: &str) -> Option<(Start, Option<String>)> {
     let pid = fields.next()?.parse().ok()?;
     let birth = fields.next()?.parse().ok()?;
     let invocation = match fields.next() {
-        Some(id) if fastgate_exec::isolation::systemd::client::valid_invocation(id) => {
+        Some(id) if crate::machine::units::systemd::client::valid_invocation(id) => {
             Some(id.to_owned())
         }
         Some(_) => return None,

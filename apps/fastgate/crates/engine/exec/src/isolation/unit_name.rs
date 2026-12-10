@@ -1,4 +1,5 @@
-//! Systemd uses hyphens in a slice name to encode its ancestry.
+//! Systemd uses hyphens in a slice name to encode its ancestry. The rules are plain text, so
+//! every platform can read the unit names a record holds.
 
 use sha2::{Digest, Sha256};
 

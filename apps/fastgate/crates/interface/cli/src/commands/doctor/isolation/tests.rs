@@ -289,3 +289,34 @@ fn every_profile_block_passes_the_schema_and_the_others_keep_their_golden_words(
         }
     }
 }
+
+/// A systemd host whose manager cannot turn swap off makes no run slice, so doctor says that a
+/// guarded run is refused there, never that a run can swap. Where the manager can, the row is
+/// unchanged.
+#[test]
+fn a_systemd_host_without_swap_control_says_its_runs_are_refused_not_that_they_swap() {
+    let declared = |swap: Result<bool, String>| {
+        Declared::linux(Readings {
+            manager: Ok(true),
+            io: Ok(false),
+            cpu: Ok(true),
+            swap,
+            write_sampling: true,
+        })
+    };
+    let row = |swap| {
+        json_rows(&Block::of(&declared(swap), &kept()))
+            .into_iter()
+            .find(|row| row.starts_with("swap-off |"))
+            .expect("the swap row")
+    };
+    assert_eq!(
+        row(Ok(false)),
+        "swap-off | absent | - | a guarded run is refused, because its slice cannot turn swap \
+         off; a run with the guard off starts only where swap is already off"
+    );
+    assert_eq!(
+        row(Ok(true)),
+        "swap-off | kernel | the run slice's memory.swap.max | a run cannot swap"
+    );
+}

@@ -311,13 +311,19 @@ fn read_handle(path: &Path, supervisor: u32, subject: Subject) -> Handle {
 
 /// Kills what is left of a dead supervisor's tree, which this process now reaps.
 pub(super) fn end_tree(handle: &Handle) {
-    let _ = match handle {
+    let _ = try_end_tree(handle);
+}
+
+/// As [`end_tree`], or why the tree could not be read or signalled. Under load the bounded reads
+/// behind it can time out, and then nothing is sent.
+pub(super) fn try_end_tree(handle: &Handle) -> Result<(), String> {
+    match handle {
         Handle::Slice { dir, .. } => signal::Tree::Slice(dir).signal(rustix::process::Signal::KILL),
         Handle::Group { .. } | Handle::Fake { .. } => group::members::signal_descendants(
-            group::members::descendants().unwrap_or_default(),
+            group::members::descendants()?,
             rustix::process::Signal::KILL,
         ),
-    };
+    }
 }
 
 /// Stops the run slice a killed supervisor left empty in the user manager.

@@ -34,7 +34,7 @@ fn a_taken_name_is_told_apart_from_a_refused_rename() {
 }
 
 #[test]
-fn a_folder_is_flushed_through_a_handle_that_may_write() {
+fn a_folder_is_flushed_through_a_handle_that_may_write_past_a_link() {
     let open = folder_flush();
     assert_ne!(open.access, 0, "a handle with no access cannot flush");
     assert_eq!(open.access & GENERIC_WRITE, GENERIC_WRITE);
@@ -43,10 +43,10 @@ fn a_folder_is_flushed_through_a_handle_that_may_write() {
         0,
         "a folder opens only so"
     );
-    assert_ne!(
+    assert_eq!(
         open.flags & FILE_FLAG_OPEN_REPARSE_POINT,
         0,
-        "never through a link"
+        "a link or junction is followed to the folder it names, as on Unix"
     );
 }
 
@@ -95,8 +95,49 @@ fn a_verbatim_drive_or_share_path_compares_as_its_plain_form() {
     let volume = r"\\?\Volume{0b1c}\x";
     assert_eq!(comparable(volume), volume);
     assert_eq!(comparable(r"\\?\C:\a/b"), r"C:\a/b");
-    assert!(same_path(r"\\?\C:\FG\Home\", r"c:\fg\home"));
-    assert!(same_path(r"\\?\UNC\host\s\x", r"\\HOST\s\x"));
-    assert!(!same_path(r"\\?\C:\fg\home", r"D:\fg\home"));
-    assert!(!same_path(r"\\?\C:\fg\home", r"C:\fg\home2"));
+    assert_eq!(same_path(r"\\?\C:\FG\Home\", r"c:\fg\home"), Ok(true));
+    assert_eq!(same_path(r"\\?\UNC\host\s\x", r"\\HOST\s\x"), Ok(true));
+    assert_eq!(same_path(r"\\?\C:\fg\home", r"D:\fg\home"), Ok(false));
+    assert_eq!(same_path(r"\\?\C:\fg\home", r"C:\fg\home2"), Ok(false));
+}
+
+#[test]
+fn a_plain_path_takes_either_separator_and_a_verbatim_one_only_its_own() {
+    assert_eq!(same_path(r"C:/fg/home", r"c:\FG\Home"), Ok(true));
+    assert_eq!(same_path(r"C:\fg/home\", r"\\?\C:\fg\home"), Ok(true));
+    assert_eq!(same_path(r"//host/share/x", r"\\HOST\Share\x"), Ok(true));
+    assert_eq!(same_path(r"C:\fg\\home", r"C:\fg\home"), Ok(true));
+    assert_eq!(same_path(r"C:/fg/home", r"C:/fg/other"), Ok(false));
+    // In a verbatim path `/` is part of a name, so `a/b` is one name there and two in C:\a\b.
+    assert_eq!(same_path(r"\\?\C:\a/b", r"C:\a\b"), Ok(false));
+}
+
+#[test]
+fn what_the_text_cannot_tell_is_undecided_never_a_yes_or_a_no() {
+    let undecided = [
+        (r"C:\Straße", r"C:\STRASSE", Undecided::CaseBeyondAscii),
+        (r"C:\café", r"C:\CAFÉ", Undecided::CaseBeyondAscii),
+        (
+            r"C:\PROGRA~1\x",
+            r"C:\Program Files\x",
+            Undecided::ShortName,
+        ),
+        (r"C:\a\..\b", r"C:\b", Undecided::Rewritten),
+        (r"C:\a.", r"C:\a", Undecided::Rewritten),
+        (r"fg\home", r"C:\fg\home", Undecided::NotAbsolute),
+        (r"C:fg", r"C:\fg", Undecided::NotAbsolute),
+        (r"\fg", r"C:\fg", Undecided::NotAbsolute),
+        (r"\\.\C:\fg", r"C:\fg", Undecided::NotAbsolute),
+        (r"\\?\Volume{0b1c}\x", r"C:\x", Undecided::NoPlainForm),
+        (r"\\host\C$\x", r"C:\x", Undecided::NoPlainForm),
+    ];
+    for (a, b, why) in undecided {
+        assert_eq!(same_path(a, b), Err(why), "{a} {b}");
+        assert_eq!(same_path(b, a), Err(why), "{b} {a}");
+    }
+    // Names that differ in plain ASCII, or in depth, are told apart even beside an unsure name.
+    assert_eq!(same_path(r"C:\café\a", r"C:\CAFÉ\b"), Ok(false));
+    assert_eq!(same_path(r"C:\PROGRA~1", r"C:\Program Files\x"), Ok(false));
+    // Non-ASCII letters that are the same bytes are the same name.
+    assert_eq!(same_path(r"C:\café", r"c:\café"), Ok(true));
 }

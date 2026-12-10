@@ -117,11 +117,57 @@ fn number(digits: &[u8]) -> Option<u32> {
 /// Raises the home's written format to `ours.written` when it is lower, and returns the version on
 /// disk afterwards, with how durable the write was when this call wrote. The second number is kept.
 ///
-/// The file is locked, read again and replaced while the lock is held, so two builds that raise at
-/// once never lower what the other wrote. The lock is on the file, which a replace swaps out, so a
-/// process that waited on the old file sees that the path names a new one and starts again. It is
-/// a record lock, so a reader of the file is never stopped by it.
+/// Two builds that raise at once never lower what the other wrote: each reads and replaces the
+/// file while it holds a lock that the other waits for. Where that lock is, is [`SERIALIZE`].
 pub fn raise(root: &Path, ours: Version) -> Result<(Version, Option<Written>)> {
+    raise_with(root, ours, SERIALIZE, &|path, bytes| {
+        atomic::write(path, bytes)
+    })
+}
+
+/// Where a raise holds the lock that keeps two raises apart. Both ways build on every platform, so
+/// the tests here run the one each platform takes; outside tests only that one is made.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(not(test), allow(dead_code))]
+enum Serialize {
+    /// On `VERSION` itself, replaced while the lock is held. The lock is on the file, which a
+    /// replace swaps out, so a process that waited on the old file sees that the path names a new
+    /// one and starts again. It is a record lock, so a reader of the file is never stopped by it.
+    OnTheFile,
+    /// On [`LOCK_FILE`] beside it, which is never replaced and never read, while no handle on
+    /// `VERSION` is held: Windows refuses to replace a file that is open in this process, so a
+    /// raise that kept `VERSION` open while it replaced it could never succeed there.
+    OnALockFile,
+}
+
+/// The lock file of [`Serialize::OnALockFile`].
+const LOCK_FILE: &str = "VERSION.lock";
+
+#[cfg(unix)]
+const SERIALIZE: Serialize = Serialize::OnTheFile;
+#[cfg(windows)]
+const SERIALIZE: Serialize = Serialize::OnALockFile;
+
+/// How a raise replaces `VERSION`: the atomic write, or a test's wrapper around it.
+type Replace<'a> = &'a dyn Fn(&Path, &[u8]) -> Result<Written>;
+
+fn raise_with(
+    root: &Path,
+    ours: Version,
+    serialize: Serialize,
+    replace: Replace<'_>,
+) -> Result<(Version, Option<Written>)> {
+    match serialize {
+        Serialize::OnTheFile => raise_on_the_file(root, ours, replace),
+        Serialize::OnALockFile => raise_on_a_lock_file(root, ours, replace),
+    }
+}
+
+fn raise_on_the_file(
+    root: &Path,
+    ours: Version,
+    replace: Replace<'_>,
+) -> Result<(Version, Option<Written>)> {
     let path = root.join(VERSION_FILE);
     for _ in 0..100 {
         let file = match regular::open(&path) {
@@ -140,22 +186,54 @@ pub fn raise(root: &Path, ours: Version) -> Result<(Version, Option<Written>)> {
             continue;
         }
         let bytes = regular::read_from(file, MAX_BYTES).map_err(|r| refusal(&path, r))?;
-        let found = parse(&bytes).ok_or_else(|| malformed(&path))?;
-        if found.written >= ours.written {
-            return Ok((found, None));
-        }
-        let next = Version {
-            written: ours.written,
-            oldest: found.oldest,
-        };
-        let written = atomic::write(&path, next.text().as_bytes())?;
-        return Ok((next, Some(written)));
+        return settle(&path, &bytes, ours, replace);
     }
     Err(io_fault(
         &path,
         "raised",
         &std::io::Error::other("other processes kept replacing it"),
     ))
+}
+
+fn raise_on_a_lock_file(
+    root: &Path,
+    ours: Version,
+    replace: Replace<'_>,
+) -> Result<(Version, Option<Written>)> {
+    let path = root.join(VERSION_FILE);
+    let lock_path = root.join(LOCK_FILE);
+    let lock = fastgate_base::fs::flock::open_lock_file(&lock_path)
+        .and_then(fastgate_base::fs::flock::FileLock::exclusive)
+        .map_err(|e| io_fault(&lock_path, "locked", &e))?;
+    // Read whole and closed again before the replace, so no handle on `VERSION` is held.
+    let bytes = match regular::read(&path, MAX_BYTES) {
+        Ok(Some(bytes)) => bytes,
+        Ok(None) => return Err(io_fault(&path, "raised", &ErrorKind::NotFound.into())),
+        Err(refused) => return Err(refusal(&path, refused)),
+    };
+    let raised = settle(&path, &bytes, ours, replace);
+    drop(lock);
+    raised
+}
+
+/// The version in `bytes`, read under the raise's lock, raised to `ours.written` through `replace`
+/// when it is lower.
+fn settle(
+    path: &Path,
+    bytes: &[u8],
+    ours: Version,
+    replace: Replace<'_>,
+) -> Result<(Version, Option<Written>)> {
+    let found = parse(bytes).ok_or_else(|| malformed(path))?;
+    if found.written >= ours.written {
+        return Ok((found, None));
+    }
+    let next = Version {
+        written: ours.written,
+        oldest: found.oldest,
+    };
+    let written = replace(path, next.text().as_bytes())?;
+    Ok((next, Some(written)))
 }
 
 /// Whether `path` still names the open `file`.
@@ -290,6 +368,75 @@ mod tests {
             .success();
         assert!(ok, "mkfifo failed");
         assert_eq!(read_err(dir.path()).code.id, code::VERSION_NOT_FILE.id);
+    }
+
+    fn home_at(dir: &Path, text: &str) {
+        std::fs::write(dir.join(VERSION_FILE), text).expect("write");
+    }
+
+    /// Both ways of keeping raises apart raise a lower home, keep a higher one, and never lower
+    /// what another raise wrote, however many race.
+    #[test]
+    fn racing_raises_end_at_the_highest_under_either_lock() {
+        for serialize in [Serialize::OnTheFile, Serialize::OnALockFile] {
+            let dir = tempfile::tempdir().expect("temp");
+            home_at(dir.path(), "1 1\n");
+            let write = |p: &Path, b: &[u8]| atomic::write(p, b);
+            let (v1, w) = raise_with(dir.path(), v(3, 1), serialize, &write).expect("raise");
+            assert_eq!((v1, w.is_some()), (v(3, 1), true), "{serialize:?}");
+            let (v2, w) = raise_with(dir.path(), v(2, 1), serialize, &write).expect("raise");
+            assert_eq!(
+                (v2, w.is_none()),
+                (v(3, 1), true),
+                "{serialize:?}: never lowered"
+            );
+            std::thread::scope(|scope| {
+                for n in 4..12 {
+                    let root = dir.path();
+                    scope.spawn(move || {
+                        raise_with(root, v(n, 1), serialize, &write).expect("raise");
+                    });
+                }
+            });
+            assert_eq!(
+                read(dir.path()).expect("read"),
+                Some(v(11, 1)),
+                "{serialize:?}"
+            );
+        }
+    }
+
+    /// Windows refuses to replace a file this process holds open, so the raise there holds no
+    /// handle on `VERSION` while it replaces it; only its own lock file stays open.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn the_lock_file_raise_holds_no_handle_on_version_while_it_replaces_it() {
+        let dir = tempfile::tempdir().expect("temp");
+        home_at(dir.path(), "1 1\n");
+        let path = dir.path().join(VERSION_FILE);
+        let held = std::cell::Cell::new(None);
+        let write = |p: &Path, b: &[u8]| {
+            held.set(Some(open_on(&path)));
+            atomic::write(p, b)
+        };
+        raise_with(dir.path(), v(2, 1), Serialize::OnALockFile, &write).expect("raise");
+        assert_eq!(held.get(), Some(0), "handles on VERSION during the replace");
+        assert_eq!(read(dir.path()).expect("read"), Some(v(2, 1)));
+        assert_eq!(
+            SERIALIZE,
+            Serialize::OnTheFile,
+            "Linux keeps its lock on the file"
+        );
+    }
+
+    /// How many of this process's descriptors name `path`.
+    #[cfg(target_os = "linux")]
+    fn open_on(path: &Path) -> usize {
+        std::fs::read_dir("/proc/self/fd")
+            .expect("descriptors")
+            .filter_map(|entry| std::fs::read_link(entry.ok()?.path()).ok())
+            .filter(|target| target == path)
+            .count()
     }
 
     #[test]

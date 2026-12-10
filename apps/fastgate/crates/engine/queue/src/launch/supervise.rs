@@ -339,8 +339,8 @@ impl Supervisor<'_> {
     }
 
     /// The run's tree, when this launcher leads one; a command inside an enclosing run has none.
-    fn tree(&self) -> Option<fastgate_exec::isolation::signal::Tree<'_>> {
-        use fastgate_exec::isolation::signal::Tree as Held;
+    fn tree(&self) -> Option<crate::machine::units::signal::Tree<'_>> {
+        use crate::machine::units::signal::Tree as Held;
         match &self.call.tree {
             Tree::Slice(dir) => Some(Held::Slice(dir)),
             Tree::Group => Some(Held::Group {
@@ -367,10 +367,8 @@ impl Supervisor<'_> {
             Some(tree) => tree.signal(sig),
             None => match self.child.try_wait() {
                 Ok(Some(_)) => Ok(()),
-                Ok(None) => {
-                    fastgate_exec::isolation::systemd::client::signal_child(self.child, sig)
-                        .map_err(|e| e.to_string())
-                }
+                Ok(None) => crate::machine::units::systemd::client::signal_child(self.child, sig)
+                    .map_err(|e| e.to_string()),
                 Err(e) => Err(e.to_string()),
             },
         };

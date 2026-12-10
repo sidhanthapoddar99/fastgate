@@ -53,23 +53,6 @@ impl Holder {
     }
 }
 
-pub(super) fn held_by_another(file: &File, path: &Path) -> io::Result<bool> {
-    let probe = open_same(file, path)?;
-    match probe.LockFile(rules::RECORD_LOCK_OFFSET, rules::RECORD_LOCK_LENGTH) {
-        Ok(guard) => {
-            drop(guard);
-            Ok(false)
-        }
-        Err(e) => {
-            let error = io::Error::from_raw_os_error(e.raw() as i32);
-            match rules::lock_failure(error.raw_os_error()) {
-                LockFailure::Held => Ok(true),
-                LockFailure::Failed => Err(error),
-            }
-        }
-    }
-}
-
 /// A second handle on the file `path` names, refused unless it is the same file as `file`.
 fn open_same(file: &File, path: &Path) -> io::Result<CloseHandleGuard<HFILE>> {
     let name = path

@@ -449,20 +449,32 @@ fn a_systemd_host_declares_cpu_weight_and_swap_only_where_its_manager_delegates_
     };
     let kernel = Probed::Known(Enforcement::Kernel);
     let absent = Probed::Known(Enforcement::Absent);
-    let held = host(Ok(true), Ok(true));
+    // Each reading differs from the other, so a CPU reading that lands in the swap field, or the
+    // other way round, fails.
+    let weight_only = host(Ok(true), Ok(false));
     assert_eq!(
-        (held.cpu_weight, held.swap_off),
+        (weight_only.cpu_weight, weight_only.swap_off),
+        (kernel.clone(), absent.clone())
+    );
+    let swap_only = host(Ok(false), Ok(true));
+    assert_eq!(
+        (swap_only.cpu_weight, swap_only.swap_off),
+        (absent.clone(), kernel.clone())
+    );
+    assert_eq!(
+        (swap_only.memory_cap, swap_only.memory_soft),
         (kernel.clone(), kernel.clone())
     );
-    let bare = host(Ok(false), Ok(false));
-    assert_eq!((bare.cpu_weight, bare.swap_off), (absent.clone(), absent));
+    let weight_unread = host(Err("cpu unread".into()), Ok(true));
     assert_eq!(
-        (bare.memory_cap, bare.memory_soft),
-        (kernel.clone(), kernel)
+        (weight_unread.cpu_weight, weight_unread.swap_off),
+        (Probed::Unread("cpu unread".into()), kernel.clone())
     );
-    let unread = host(Err("unread".into()), Err("unread".into()));
-    assert!(matches!(unread.cpu_weight, Probed::Unread(_)));
-    assert!(matches!(unread.swap_off, Probed::Unread(_)));
+    let swap_unread = host(Ok(false), Err("swap unread".into()));
+    assert_eq!(
+        (swap_unread.cpu_weight, swap_unread.swap_off),
+        (absent, Probed::Unread("swap unread".into()))
+    );
     assert_eq!(
         host(Ok(false), Ok(true)).backend,
         Kind::Systemd,

@@ -9,7 +9,6 @@ use fastgate_base::kernel_files;
 use rustix::fd::OwnedFd;
 use rustix::fs::{Mode, OFlags, fgetxattr, open};
 use rustix::io::Errno;
-use serde::{Deserialize, Serialize};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -17,28 +16,7 @@ use std::time::{Duration, Instant};
 
 mod final_evidence;
 
-/// Counters verified by the launcher before it leaves the otherwise empty slice.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct SliceMemory {
-    pub owner: SliceOwnership,
-    // Local OOM victims in the owned slice and direct launcher scope.
-    pub kills: u64,
-    // Sum of the local events from the owned slice and direct launcher scope.
-    pub local_oom: u64,
-    pub local_max: u64,
-    pub max: u64,
-    pub cpu_usec: Option<u64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub kernel_memory_peak: Option<u64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub cap_at_peak: Option<u64>,
-}
-
-#[derive(Debug)]
-pub enum LauncherOom {
-    SliceCap(u64),
-    Scope,
-}
+pub use crate::isolation::outcome::{LauncherOom, SliceMemory};
 
 #[derive(Debug)]
 pub struct FailedScope(String);

@@ -3,7 +3,7 @@
 //! lock is held is the queue's to read, so the locked half of I9 is tested with the queue's claim.
 
 use super::harness::{self, ROLE_ENV, SUBJECTS, Subject, alive, ends, folder, made, pid_in};
-use super::retirement::{Orphaned, end_tree, orphaned, supervise, sweep_refusal};
+use super::retirement::{Orphaned, orphaned, supervise, sweep_refusal, try_end_tree};
 use crate::capabilities::OwnerDeath;
 use crate::isolation::handle::{Census, Handle, Presence, Swept};
 use fastgate_base::process::{Birth, Identity};
@@ -165,7 +165,19 @@ fn sweeps_end_the_tree_once(
     }
     if !kernel_kills {
         assert!(alive(orphan.grandchild), "a refused sweep sends nothing");
-        end_tree(&orphan.handle);
-        assert!(ends(orphan.grandchild));
+        // The test's own kill is repeated while the tree lives, because a kill whose read timed
+        // out sends nothing; the tree must still end.
+        let mut sent = Err(String::from("never tried"));
+        let ended = crate::isolation::poll::wait(Duration::from_secs(10), || {
+            if !alive(orphan.grandchild) {
+                return true;
+            }
+            sent = try_end_tree(&orphan.handle);
+            false
+        });
+        assert!(
+            ended,
+            "{subject:?}: the test's own kill ends the tree: {sent:?}"
+        );
     }
 }

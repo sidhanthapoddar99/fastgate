@@ -70,5 +70,5 @@ fn observe_until(
 }
 
 fn signal_slice(dir: &Path, signal: Signal) -> Result<(), String> {
-    fastgate_exec::isolation::signal::Tree::Slice(dir).signal(signal)
+    crate::machine::units::signal::Tree::Slice(dir).signal(signal)
 }

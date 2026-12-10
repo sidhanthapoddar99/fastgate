@@ -46,7 +46,7 @@ fn open_now(path: &Path) -> fastgate_diag::Result<Option<Opened>> {
 
 /// Whether someone holds the lock of an opened entry.
 pub(crate) fn locked(opened: &Opened, path: &Path) -> fastgate_diag::Result<bool> {
-    record_lock::held_by_another(&opened.file, path).map_err(|fault| match fault {
+    record_lock::held_by_another(&opened.file).map_err(|fault| match fault {
         ProbeFault::Unlock(e) => io(path, "unlocked", &e),
         ProbeFault::Lock(e) => io(path, "locked", &e),
     })

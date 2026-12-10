@@ -5,13 +5,13 @@
 use super::{Ack, Ended, Finished, GRACE, POLL, Start, Started, ack_name, read_ack};
 use crate::history::Measured;
 use crate::machine;
+use crate::machine::units::systemd::scope::{RetirementError, RetirementStage};
 use crate::scope::{FailedScope, LauncherOom, Slice, SliceMemory, SliceOwnership};
 use crate::store::{Presence, io};
 use fastgate_base::bounded_io;
 use fastgate_base::deadline::MonotonicDeadline;
 use fastgate_base::time::now_ms;
 use fastgate_diag::{Diagnostic, codes::queue as code};
-use fastgate_exec::isolation::systemd::scope::{RetirementError, RetirementStage};
 use rustix::fd::OwnedFd;
 use std::path::Path;
 use std::time::{Duration, Instant};
@@ -94,7 +94,7 @@ pub(super) struct SampledSlice {
 
 impl SampledSlice {
     fn sample(&mut self) {
-        if let Some(used) = fastgate_exec::isolation::systemd::cgroup::usage::from_pin(&self.pin) {
+        if let Some(used) = crate::machine::units::systemd::cgroup::usage::from_pin(&self.pin) {
             self.peak = self.peak.max(Some(used.memory));
         }
     }
@@ -793,7 +793,7 @@ fn wait_for_empty(
     let end = deadline.map_or(grace, |end| end.min(grace));
     let mut observation_error = None;
     loop {
-        match fastgate_exec::isolation::systemd::lease::presence::populated_owned(dir, held) {
+        match crate::machine::units::systemd::lease::presence::populated_owned(dir, held) {
             Ok(false) => break,
             Ok(true) => {}
             Err(why) => {

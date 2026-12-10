@@ -6,28 +6,13 @@
 use super::cgroup;
 use super::cgroup::manager::{self, keep_runtime, user_command};
 use super::scope::name as units;
-use crate::isolation::types::CpuClass;
 use fastgate_base::RunId;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Instant;
 
-/// The CPU weight of an edit run's slice: systemd's default, so an edit run takes no CPU from work
-/// outside fastgate, which keeps the same default.
-pub const EDIT_WEIGHT: u32 = 100;
-
-/// The CPU weight of a suite's slice: a tenth of an edit run's, so on a busy CPU the edit loop runs
-/// first, and suites also yield to work outside fastgate.
-pub const SUITE_WEIGHT: u32 = 10;
-
-/// The CPU weight of a run of `class`.
-pub fn weight(class: CpuClass) -> u32 {
-    match class {
-        CpuClass::Edit => EDIT_WEIGHT,
-        CpuClass::Suite => SUITE_WEIGHT,
-    }
-}
+pub use crate::isolation::types::{EDIT_WEIGHT, SUITE_WEIGHT, weight};
 
 /// The prefix used by leases from earlier fastgate versions.
 const PREFIX: &str = "fastgate_";

@@ -24,7 +24,7 @@ pub fn same_process(pid: u32, start: u64) -> bool {
 }
 
 pub(crate) fn running(pid: u32, start: u64) -> Result<bool, String> {
-    fastgate_exec::isolation::group::members::leader_running(pid, start)
+    crate::machine::units::group::members::leader_running(pid, start)
 }
 
 /// Whether the process group a run's launcher led, `pid` started at `start`, still has a process.
@@ -38,13 +38,13 @@ pub fn group_presence(
     start: u64,
     ledger: Option<&std::path::Path>,
 ) -> fastgate_exec::isolation::handle::Presence {
-    fastgate_exec::isolation::group::members::presence(pid, start, ledger)
+    crate::machine::units::group::members::presence(pid, start, ledger)
 }
 
 /// Check a process group for live members. Callers must hold the group's identity across the
 /// check. An unreaped group leader keeps its ID reserved even after it exits.
 pub fn group_has_live_members(group: u32) -> Result<bool, String> {
-    fastgate_exec::isolation::group::members::has_live_members(group)
+    crate::machine::units::group::members::has_live_members(group)
 }
 
 /// A pidfd for process `pid`, which names that process and no other for as long as it is open.
@@ -77,7 +77,7 @@ pub(crate) fn signal_identity(
         Err(rustix::io::Errno::SRCH) => return Ok(false),
         Err(e) => return Err(format!("process {pid} cannot be pinned: {e}")),
     };
-    if !fastgate_exec::isolation::group::members::leader_running(pid, start)? || start == 0 {
+    if !crate::machine::units::group::members::leader_running(pid, start)? || start == 0 {
         return Ok(false);
     }
     match rustix::process::pidfd_send_signal(&pinned, sig) {

@@ -152,6 +152,11 @@ impl Scratch {
         self.retain.store(true, Ordering::Relaxed);
     }
 
+    #[cfg(test)]
+    pub(crate) fn retained(&self) -> bool {
+        self.retain.load(Ordering::Relaxed)
+    }
+
     pub fn producer(&self) -> io::Result<tempfile::TempDir> {
         tempfile::Builder::new()
             .prefix("producer-")

@@ -12,6 +12,7 @@ pub mod spec;
 pub mod stop;
 pub mod types;
 mod unit;
+pub mod unit_name;
 
 #[cfg(all(target_os = "linux", any(test, feature = "test-isolation")))]
 pub mod fake;

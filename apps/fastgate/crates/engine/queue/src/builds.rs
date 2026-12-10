@@ -497,8 +497,8 @@ fn writer_retired(store: &Store, entry: &Entry) -> bool {
     let Some(slice) = &entry.slice else {
         return false;
     };
-    slice.starts_with(fastgate_exec::isolation::systemd::cgroup::ROOT)
-        && fastgate_exec::isolation::systemd::lease::presence::populated(slice) == Ok(false)
+    slice.starts_with(crate::machine::units::systemd::cgroup::ROOT)
+        && crate::machine::units::systemd::lease::presence::populated(slice) == Ok(false)
 }
 
 #[cfg(test)]

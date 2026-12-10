@@ -20,7 +20,7 @@ mod claim;
 pub(crate) mod fault;
 mod invocation_path;
 pub mod io_accounting;
-pub mod name;
+pub use crate::isolation::unit_name as name;
 mod recover;
 mod retire_unit;
 mod target_io;

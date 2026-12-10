@@ -90,7 +90,7 @@ fn limits(declared: &Declared) -> [Row; 5] {
             &declared.swap_off,
             Some(basis(backend, "memory.swap.max", "")),
             "a run cannot swap",
-            "a run can swap",
+            swap_absent(backend),
         ),
         limit(
             "cpu-weight",
@@ -107,6 +107,19 @@ fn limits(declared: &Declared) -> [Row; 5] {
             "nothing limits a run's writes here, so a write cap is refused",
         ),
     ]
+}
+
+/// What happens to a run where nothing can turn its swap off. A `systemd` run slice is made only
+/// once its swap reads off, so there a guarded run is refused, and a run with the guard off starts
+/// only where swap is shown off already: no run swaps, and saying it can would be wrong.
+fn swap_absent(backend: Kind) -> &'static str {
+    match backend {
+        Kind::Systemd => {
+            "a guarded run is refused, because its slice cannot turn swap off; a run with the \
+             guard off starts only where swap is already off"
+        }
+        Kind::Group | Kind::Job | Kind::Darwin => "a run can swap",
+    }
 }
 
 /// The host signals the queue reads.

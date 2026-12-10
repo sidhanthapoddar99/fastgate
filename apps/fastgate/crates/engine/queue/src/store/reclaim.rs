@@ -6,13 +6,13 @@
 
 use super::entries::{is_json, remove};
 use super::{Admission, LaunchPhase, LaunchRecord, Store, io};
+use crate::machine::units::systemd::scope::name;
 use crate::scope::{Slice, SliceOwnership};
 use fastgate_base::RunId;
 use fastgate_base::time::now_ms;
 use fastgate_diag::{Diagnostic, codes::queue as code};
 use fastgate_exec::isolation::handle::Handle;
 use fastgate_exec::isolation::stop::StopStep;
-use fastgate_exec::isolation::systemd::scope::name;
 use fastgate_schedule::model::Registration;
 use rustix::fs::{AtFlags, Mode, OFlags};
 use serde::{Deserialize, Serialize};

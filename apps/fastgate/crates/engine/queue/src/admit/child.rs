@@ -327,7 +327,7 @@ impl Store {
         verify_nearest(scan, &own, registration, record.slice_dir.is_some())?;
         if let Some(dir) = &record.slice_dir {
             verify(self, registration, dir)?;
-        } else if !fastgate_exec::isolation::group::members::within(record.group)
+        } else if !crate::machine::units::group::members::within(record.group)
             .map_err(|why| refused(registration, &why))?
         {
             return Err(refused(

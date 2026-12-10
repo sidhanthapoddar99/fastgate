@@ -1,9 +1,9 @@
 //! Advisory activity from the native recorder below this exact admitted slice.
 
 use super::Ended;
+use crate::machine::units::systemd::scope::name;
 use fastgate_base::bounded_io;
 use fastgate_base::deadline::MonotonicDeadline;
-use fastgate_exec::isolation::systemd::scope::name;
 use rustix::fd::OwnedFd;
 use rustix::fs::{self, Dir, Mode, OFlags, ResolveFlags};
 use std::time::{Duration, Instant};

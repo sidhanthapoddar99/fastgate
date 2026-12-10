@@ -1,7 +1,7 @@
 //! A launcher records its own descendants while it can verify ancestry. Recovery can
 //! pin and signal those identities even after the original parent exits.
 
-use fastgate_exec::isolation::group::ledger::{self, Ledger};
+use crate::machine::units::group::ledger::{self, Ledger};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 

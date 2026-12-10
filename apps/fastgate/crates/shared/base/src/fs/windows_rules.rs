@@ -90,8 +90,10 @@ pub fn name_taken(raw_os_error: Option<i32>) -> bool {
     matches!(raw_os_error, Some(ERROR_FILE_EXISTS | ERROR_ALREADY_EXISTS))
 }
 
-/// How a folder is opened to flush it: with write access, as a folder, without following a
-/// reparse point at its last name.
+/// How a folder is opened to flush it: with write access, as a folder, following a link or a
+/// junction at its last name to the folder it names, as a Unix open does. Opened without
+/// following, the handle would be the link itself, and the flush would leave the folder that
+/// holds the new name unflushed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct FlushOpen {
     pub access: u32,
@@ -102,7 +104,7 @@ pub struct FlushOpen {
 pub const fn folder_flush() -> FlushOpen {
     FlushOpen {
         access: GENERIC_WRITE,
-        flags: FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT,
+        flags: FILE_FLAG_BACKUP_SEMANTICS,
     }
 }
 
@@ -133,12 +135,153 @@ pub fn comparable(path: &str) -> std::borrow::Cow<'_, str> {
     path.into()
 }
 
-/// Whether two Windows paths name the same place, letter case aside: Windows compares names
-/// without case on its default filesystems. Only their [`comparable`] forms are compared.
-pub fn same_path(a: &str, b: &str) -> bool {
-    let (a, b) = (comparable(a), comparable(b));
-    let trim = |s: &str| s.trim_end_matches('\\').to_owned();
-    trim(&a).eq_ignore_ascii_case(&trim(&b))
+/// Why two Windows paths could not be compared by their text alone.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Undecided {
+    /// A path is relative, drive-relative, or a device path, so what it names depends on more
+    /// than its text.
+    NotAbsolute,
+    /// A path is a verbatim path with no plain form, such as a volume GUID path, and the other is
+    /// not in the same form, so the two may name one file.
+    NoPlainForm,
+    /// A name holds `.` or `..`, a trailing dot or space, or an empty part, which Windows rewrites
+    /// before it looks the path up.
+    Rewritten,
+    /// Two names differ in letters beyond ASCII, which Windows may fold to the same name by its
+    /// own case table.
+    CaseBeyondAscii,
+    /// A name may be a short 8.3 name (`PROGRA~1`), which can name the same file as a long one.
+    ShortName,
+}
+
+impl std::fmt::Display for Undecided {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::NotAbsolute => "a path is not absolute",
+            Self::NoPlainForm => "a verbatim path has no plain form to compare",
+            Self::Rewritten => "a name is one Windows rewrites before it looks it up",
+            Self::CaseBeyondAscii => "names differ in letters beyond ASCII",
+            Self::ShortName => "a name may be a short 8.3 name",
+        })
+    }
+}
+
+/// Whether two Windows paths name the same place by their text, or why their text cannot tell.
+/// Each is first put in its [`comparable`] form. In a plain path both `\` and `/` separate names;
+/// in a verbatim one only `\` does. Names are compared with ASCII case ignored, as Windows does
+/// on its default filesystems. Where Windows could map two different texts to one file, the
+/// answer is [`Undecided`], never a guess. Links, junctions and substituted drives are not
+/// followed: a caller that must know whether two paths reach one file compares file identities.
+pub fn same_path(a: &str, b: &str) -> Result<bool, Undecided> {
+    let (a, b) = (Parsed::of(a)?, Parsed::of(b)?);
+    if a.plain != b.plain || (!a.plain && a.names[0] != b.names[0]) {
+        return Err(Undecided::NoPlainForm);
+    }
+    if a.names[0].starts_with("//") != b.names[0].starts_with("//") {
+        // A drive and a share can be one place, as `\\host\C$` is `C:` on that host.
+        return Err(Undecided::NoPlainForm);
+    }
+    if a.names.len() != b.names.len() {
+        // A short name stands for exactly one name, so depth alone tells them apart.
+        return Ok(false);
+    }
+    let mut unsure = None;
+    for (x, y) in a.names.iter().zip(&b.names) {
+        if x.eq_ignore_ascii_case(y) {
+            continue;
+        }
+        if maybe_short(x) || maybe_short(y) {
+            unsure.get_or_insert(Undecided::ShortName);
+        } else if !x.is_ascii() || !y.is_ascii() {
+            unsure.get_or_insert(Undecided::CaseBeyondAscii);
+        } else {
+            return Ok(false);
+        }
+    }
+    unsure.map_or(Ok(true), Err)
+}
+
+/// Whether `name` has the shape of a generated short name: a `~` followed by a digit.
+fn maybe_short(name: &str) -> bool {
+    name.as_bytes()
+        .windows(2)
+        .any(|pair| pair[0] == b'~' && pair[1].is_ascii_digit())
+}
+
+/// A path split into its names, the root first, with whether it has a plain form.
+struct Parsed {
+    plain: bool,
+    names: Vec<String>,
+}
+
+impl Parsed {
+    fn of(path: &str) -> Result<Self, Undecided> {
+        if path.starts_with(r"\\.\") || path.starts_with(r"\??\") {
+            return Err(Undecided::NotAbsolute);
+        }
+        // A verbatim path is taken as written: only `\` separates its names, and Windows rewrites
+        // none of them, so `/`, `.` and a trailing dot are part of a name there.
+        let verbatim = path.starts_with(r"\\?\");
+        let separators: &[char] = if verbatim { &['\\'] } else { &['\\', '/'] };
+        let form = comparable(path);
+        let plain = !form.starts_with(r"\\?\");
+        let (root, rest) = root_of(&form, separators)?;
+        let mut names = vec![root];
+        let rest = rest.trim_end_matches(separators);
+        for name in rest.split(separators).skip(1) {
+            let rewritten =
+                name == "." || name == ".." || name.ends_with(['.', ' ']) || name.is_empty();
+            if rewritten && !(name.is_empty() && !verbatim) {
+                return Err(Undecided::Rewritten);
+            }
+            if !name.is_empty() {
+                names.push(name.to_owned());
+            }
+        }
+        Ok(Self { plain, names })
+    }
+}
+
+/// The root of a path in its comparable form, in one spelling, and the rest after it: a drive
+/// (`c:`), a share (`//host/share`), or a verbatim path's first name.
+fn root_of<'a>(form: &'a str, separators: &[char]) -> Result<(String, &'a str), Undecided> {
+    if let Some(body) = form.strip_prefix(r"\\?\") {
+        let cut = body.find('\\').unwrap_or(body.len());
+        return Ok((
+            format!(r"\\?\{}", body[..cut].to_ascii_lowercase()),
+            &body[cut..],
+        ));
+    }
+    let bytes = form.as_bytes();
+    if bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' {
+        let rest = &form[2..];
+        if rest.is_empty() || rest.starts_with(separators) {
+            return Ok((form[..2].to_ascii_lowercase(), rest));
+        }
+        // `C:name` is relative to the drive's current folder.
+        return Err(Undecided::NotAbsolute);
+    }
+    let Some(body) = form
+        .strip_prefix(separators)
+        .and_then(|rest| rest.strip_prefix(separators))
+    else {
+        return Err(Undecided::NotAbsolute);
+    };
+    let mut parts = body.splitn(3, separators);
+    let (host, share) = (parts.next().unwrap_or(""), parts.next().unwrap_or(""));
+    if host.is_empty() || share.is_empty() {
+        return Err(Undecided::NotAbsolute);
+    }
+    let used = host.len() + 1 + share.len();
+    let rest = body.get(used..).unwrap_or("");
+    Ok((
+        format!(
+            "//{}/{}",
+            host.to_ascii_lowercase(),
+            share.to_ascii_lowercase()
+        ),
+        rest,
+    ))
 }
 
 fn is_drive_path(rest: &str) -> bool {

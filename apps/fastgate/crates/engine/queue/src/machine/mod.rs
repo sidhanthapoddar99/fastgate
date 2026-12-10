@@ -10,6 +10,7 @@ mod filesystem;
 #[cfg(not(feature = "test-queue"))]
 mod home;
 pub mod procs;
+pub(crate) mod units;
 pub(crate) mod witness;
 
 #[cfg(target_os = "linux")]

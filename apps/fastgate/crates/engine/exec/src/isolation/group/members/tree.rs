@@ -15,22 +15,22 @@ fn live(task: &Task) -> bool {
 }
 
 /// The live processes of the tree a launcher, `leader` started at `start`, led, by process ID and
-/// start: the members of its process group born no earlier than the leader, while the leader's ID
-/// is not another process's; the processes `known` names, still alive under the start it gives
-/// and born no earlier than the leader; and every live process that descends from one of them
-/// through parents each born no later than its child.
+/// start: the members of its process group born no earlier than the leader, while that group is
+/// bound to the launcher (see [`bound`]); the processes `known` names, still alive under the start
+/// it gives and born no earlier than the leader; and every live process that descends from one of
+/// them through parents each born no later than its child.
 pub(crate) fn tree(
     leader: u32,
     start: u64,
     known: &BTreeMap<u32, u64>,
 ) -> Result<BTreeMap<u32, u64>, String> {
     let tasks = processes()?;
-    let reused = tasks.get(&leader).is_some_and(|t| t.started != start);
+    let group = bound(leader, start, known, &tasks);
     let mut found: BTreeMap<u32, u64> = tasks
         .iter()
         .filter(|(_, t)| live(t) && t.started >= start)
         .filter(|&(pid, t)| {
-            (!reused && t.group == leader as i32) || known.get(pid) == Some(&t.started)
+            (group && t.group == leader as i32) || known.get(pid) == Some(&t.started)
         })
         .map(|(&pid, t)| (pid, t.started))
         .collect();
@@ -42,6 +42,35 @@ pub(crate) fn tree(
         .collect();
     found.extend(descended);
     Ok(found)
+}
+
+/// Whether the process group whose ID is `leader` is still the one the launcher born at `start`
+/// made. A group ID is the ID of the process that made the group, and the kernel never hands that
+/// ID to a new process while the group has a member, so a group with this ID is either wholly the
+/// launcher's or wholly one an unrelated process made after the launcher's group emptied. It is
+/// the launcher's while the leader's ID still names the launcher, alive or a zombie. Once the
+/// leader is gone, a ledger that names anything is what tells: some member of the group is named
+/// by it under its start, or was born in an earlier clock tick than the newest start it names, so
+/// was born while the launcher was still alive to write it, before its ID could be reused. A start
+/// in the same tick proves no order, so it binds nothing. A ledger that names members none of which
+/// ties the group to the run shows the group is not the run's. A launcher that wrote no ledger
+/// leaves only the group's members born no earlier than it, which a reused ID can also match.
+fn bound(leader: u32, start: u64, known: &BTreeMap<u32, u64>, tasks: &BTreeMap<u32, Task>) -> bool {
+    match tasks.get(&leader) {
+        Some(task) => task.started == start,
+        None if known.is_empty() => tasks
+            .values()
+            .any(|t| t.group == leader as i32 && t.started >= start),
+        None => {
+            let newest = known.values().copied().max();
+            tasks.iter().any(|(pid, t)| {
+                t.group == leader as i32
+                    && t.started >= start
+                    && (known.get(pid) == Some(&t.started)
+                        || newest.is_some_and(|newest| t.started < newest))
+            })
+        }
+    }
 }
 
 /// Whether `task` descends from a process in `roots`, read through parents each born no later
@@ -103,9 +132,12 @@ pub fn presence(pid: u32, start: u64, ledger: Option<&Path>) -> Presence {
 
 /// Ends the tree of the group unit a launcher, `leader` started at `start`, led until it died,
 /// from a process outside that tree: its process group, what its `ledger` names, and every
-/// process descended from them. With no ledger, the group and its descendants are the tree, so a
-/// process that left the group and lost every ancestor in it is missed. Each pass reads the
-/// leader's death and the tree again, then
+/// process descended from them. The group counts only while it is bound to the launcher: once
+/// the leader is gone, a group that its ledger does not tie to the run may be one an unrelated
+/// process made under the same ID, so its processes are left alone and the sweep fails. With no
+/// ledger, the group's members born no earlier than the leader count, and a process that left the
+/// group and lost every ancestor in it is missed. Each pass
+/// reads the leader's death and the tree again, then
 /// kills each member through its pidfd once it is read again alive under the start the pass
 /// found, so a reused process ID is never signalled. Passes run until the tree reads empty or
 /// the sweep's time is up. Gone means nothing was left to stop and the group is gone; a stop
@@ -136,6 +168,10 @@ pub fn sweep(leader: u32, start: u64, ledger: Option<&Path>) -> Result<Swept, St
             return match group_presence(leader, start) {
                 Presence::Absent if !sent => Ok(Swept::Gone(crate::capabilities::Proof::Observed)),
                 Presence::Unknown(why) => Err(why),
+                Presence::Present if !sent => Err(format!(
+                    "process group {leader} still holds processes, and nothing shows they are \
+                     the run's: its leader is gone and its ledger names none of them"
+                )),
                 _ => Ok(Swept::Sent),
             };
         }

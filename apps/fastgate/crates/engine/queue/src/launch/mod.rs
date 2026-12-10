@@ -38,12 +38,12 @@ pub(crate) use watch::{check_start, check_time};
 pub use write_cap::EXCEEDED as WRITE_CAP_EXCEEDED;
 
 use crate::lease::Lease;
+use crate::machine::units::systemd::client::RunError;
+use crate::machine::units::systemd::scope::RetirementError;
 use crate::scope::{self, MemoryHigh, Slice, SliceOwnership};
 use crate::store::{LaunchMove, Stage, Store};
 use fastgate_base::RunId;
 use fastgate_diag::{Diagnostic, codes::queue as code};
-use fastgate_exec::isolation::systemd::client::RunError;
-use fastgate_exec::isolation::systemd::scope::RetirementError;
 use fastgate_schedule::model::Registration;
 use std::ffi::OsString;
 use std::os::unix::process::CommandExt;
@@ -484,7 +484,7 @@ impl Lease {
                 Ok(None)
             }
             Err(e) => {
-                fastgate_exec::isolation::systemd::client::stop(child);
+                crate::machine::units::systemd::client::stop(child);
                 Err(crate::store::io(ack, "authorized", &e))
             }
         }

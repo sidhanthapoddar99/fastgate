@@ -11,10 +11,10 @@ pub use read::{FreshTemp, TempDirectories};
 use usage::Root;
 pub use usage::TempUsage;
 
+use crate::machine::units::systemd::lease::presence::populated;
 use crate::machine::{self, procs};
 use crate::store::Presence;
 use fastgate_base::env::TMPFS_DIR_ENV;
-use fastgate_exec::isolation::systemd::lease::presence::populated;
 use fastgate_schedule::model::{FORMAT, Registration, TempLimits};
 use rustix::fd::OwnedFd;
 use rustix::fs::{self, Dir, FileType, Mode, OFlags};

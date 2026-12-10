@@ -1,5 +1,6 @@
 use super::tree::tree;
 use super::*;
+use crate::isolation::group::ledger;
 use crate::isolation::handle::{Presence, Swept};
 use std::os::unix::process::CommandExt;
 use std::process::Command;
@@ -36,6 +37,20 @@ fn orphaned_group(dir: &Path) -> (u32, u64, u32) {
     (pid, start, member.expect("the member's ID"))
 }
 
+/// Writes at `ledger` what a launcher's witness writes: the live `named` processes by ID and start.
+fn write_ledger(ledger: &Path, named: &[u32]) {
+    let boot = fastgate_base::process::linux::boot_id().expect("boot ID");
+    let members: serde_json::Map<String, serde_json::Value> = named
+        .iter()
+        .map(|&pid| {
+            let born = task_of(pid).expect("read").expect("it runs").started;
+            (pid.to_string(), born.into())
+        })
+        .collect();
+    let written = serde_json::json!({"boot_id": boot, "members": members});
+    std::fs::write(ledger, written.to_string()).expect("the ledger");
+}
+
 #[test]
 fn an_orphaned_group_is_swept_and_no_process_outside_it_is() {
     let dir = tempfile::tempdir().expect("scratch");
@@ -45,6 +60,7 @@ fn an_orphaned_group_is_swept_and_no_process_outside_it_is() {
             .expect("a bystander in a group of its own");
     assert!(runs(member));
     let ledger = dir.path().join("members.json");
+    write_ledger(&ledger, &[member]);
     assert_eq!(sweep(leader, start, Some(&ledger)), Ok(Swept::Sent));
     assert!(
         crate::isolation::poll::wait(Duration::from_secs(5), || !runs(member)),
@@ -116,7 +132,12 @@ fn a_member_in_a_session_of_its_own_is_swept_through_its_parent() {
     let (leader, start, leaf) = dead_leader(dir.path(), script);
     let ledger = dir.path().join("members.json");
     assert!(runs(leaf));
-    let found = tree(leader, start, &BTreeMap::new()).expect("the tree");
+    // The ledger names what the launcher saw: the leaf and its parent, which is still in the
+    // group, so it binds the group to the launcher.
+    let parent = task_of(leaf).expect("read").expect("it runs").parent;
+    write_ledger(&ledger, &[leaf, parent]);
+    let known = ledger::read(&ledger).expect("the ledger");
+    let found = tree(leader, start, &known).expect("the tree");
     assert!(found.contains_key(&leaf), "{found:?}");
     assert_eq!(presence(leader, start, Some(&ledger)), Presence::Present);
     assert_eq!(sweep(leader, start, Some(&ledger)), Ok(Swept::Sent));
@@ -177,4 +198,46 @@ fn a_ledger_entry_under_another_start_names_nobody() {
     let known = BTreeMap::from([(me, born)]);
     let found = tree(u32::MAX >> 2, 1, &known).expect("the tree");
     assert!(found.contains_key(&me), "{found:?}");
+}
+
+/// Once a group's leader is gone, a process group under the leader's ID may be one an unrelated
+/// process made after the ID was reused. A ledger that names none of its members and only a
+/// process born no later than them ties nothing to the run: the tree leaves the group out and the
+/// sweep refuses, so not one of its processes is ended.
+#[test]
+fn a_group_its_ledger_does_not_tie_to_the_run_is_never_swept() {
+    let dir = tempfile::tempdir().expect("scratch");
+    // Born before the group, in no relation to it.
+    let mut before = fastgate_base::reaper::spawn(Command::new("sleep").arg("30").process_group(0))
+        .expect("an older process");
+    let (leader, start, member) = orphaned_group(dir.path());
+    let older = dir.path().join("older.json");
+    write_ledger(&older, &[before.id()]);
+    // The ledger names a process that has ended since, as a launcher's last write can.
+    let _ = before.kill();
+    let _ = before.wait();
+    let known = ledger::read(&older).expect("the ledger");
+    let found = tree(leader, start, &known).expect("the tree");
+    assert!(!found.contains_key(&member), "{found:?}");
+    let refused =
+        sweep(leader, start, Some(&older)).expect_err("nothing ties the group to the run");
+    assert!(refused.contains("nothing shows"), "{refused}");
+    assert_eq!(
+        presence(leader, start, Some(&older)),
+        Presence::Present,
+        "its room stays charged"
+    );
+    std::thread::sleep(Duration::from_millis(100));
+    assert!(
+        runs(member),
+        "a process not shown to be the run's was ended"
+    );
+    // Once the ledger names the member, the group is the run's, and the sweep ends it.
+    let named = dir.path().join("named.json");
+    write_ledger(&named, &[member]);
+    assert_eq!(sweep(leader, start, Some(&named)), Ok(Swept::Sent));
+    assert!(
+        crate::isolation::poll::wait(Duration::from_secs(5), || !runs(member)),
+        "the member ended"
+    );
 }

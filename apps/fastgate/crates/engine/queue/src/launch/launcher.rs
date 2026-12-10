@@ -17,12 +17,12 @@ use super::handoff::{ExecProof, Handoff, Pending};
 use super::temp::{self, Owner, TempBudget, TempRun};
 use super::{StartTimers, StartWindow, Watch, ack_name};
 use crate::machine::procs;
+use crate::machine::units::group::reaper::Reaper;
 use crate::scope::{HeldUnit, MemoryHigh, Slice};
 use crate::store::{Admission, AttachedTree, LaunchMove, LaunchRecord, Store, reservation::Move};
 use fastgate_base::RunId;
 use fastgate_base::deadline::MonotonicDeadline;
 use fastgate_diag::{Diagnostic, codes::queue as code};
-use fastgate_exec::isolation::group::reaper::Reaper;
 use fastgate_schedule::model::Registration;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -871,7 +871,7 @@ impl Call {
         if let Some(dir) = &record.slice_dir {
             return Tree::Slice(dir.clone()).confirm();
         }
-        if fastgate_exec::isolation::group::members::within(record.group)? {
+        if crate::machine::units::group::members::within(record.group)? {
             return Ok(());
         }
         Err("the launcher is outside its enclosing run".into())

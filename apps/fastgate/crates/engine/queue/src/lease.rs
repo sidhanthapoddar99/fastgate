@@ -118,7 +118,7 @@ impl Lease {
 
     /// The limits the lease's own slice at `root` holds, read back against what the lease asked.
     pub fn slice_applied(&self, root: &std::path::Path) -> fastgate_exec::capabilities::Applied {
-        fastgate_exec::isolation::systemd::lease::applied(
+        crate::machine::units::systemd::lease::applied(
             root,
             self.memory(),
             crate::scope::weight(crate::launch::cpu_class(self.record.ticket.who.class)),
@@ -311,10 +311,9 @@ pub(crate) fn inherited(queue: &crate::Queue) -> fastgate_diag::Result<Option<Le
         Some(unit @ Handle::Slice { .. }) => member_of(unit)?,
         _ => false,
     };
-    let in_group =
-        fastgate_exec::isolation::group::members::within(launch.group).map_err(|why| {
-            fastgate_diag::Diagnostic::error(&fastgate_diag::codes::queue::UNREADABLE_ENTRY, why)
-        })?;
+    let in_group = crate::machine::units::group::members::within(launch.group).map_err(|why| {
+        fastgate_diag::Diagnostic::error(&fastgate_diag::codes::queue::UNREADABLE_ENTRY, why)
+    })?;
     if !in_slice && !in_group {
         let pgid = rustix::process::getpgrp().as_raw_nonzero().get() as u32;
         if launch.group.is_some_and(|(group, _)| group == pgid) {

@@ -7,7 +7,7 @@ use fastgate_base::kernel_files;
 use fastgate_schedule::model::CgroupMemory;
 use std::path::{Path, PathBuf};
 
-use fastgate_exec::isolation::systemd::{membership, memory_sample};
+use crate::machine::units::systemd::{membership, memory_sample};
 pub(crate) use membership::prove as prove_membership;
 
 /// The cgroup's configured limit, independent of current occupancy.
@@ -150,7 +150,7 @@ pub(crate) fn recorder_contained(
         && field(recorder, "memory.high").is_ok_and(|high| high.trim() == "max")
         && field(recorder, "memory.oom.group").is_ok_and(|group| group.trim() == "1")
         && field(verdict, "memory.oom.group").is_ok_and(|group| group.trim() == "1")
-        && fastgate_exec::isolation::systemd::cgroup::unlinked(recorder).is_ok_and(|gone| !gone)
+        && crate::machine::units::systemd::cgroup::unlinked(recorder).is_ok_and(|gone| !gone)
 }
 
 /// The full-stall line of the cgroup at `dir`'s memory pressure; `None` when it has no such file.
@@ -160,11 +160,11 @@ pub(crate) fn memory_pressure(dir: &Path) -> fastgate_diag::Result<Option<f64>> 
 
 /// The cgroup folder this process runs in.
 pub fn own() -> fastgate_diag::Result<PathBuf> {
-    fastgate_exec::isolation::systemd::cgroup::own().map_err(unread)
+    crate::machine::units::systemd::cgroup::own().map_err(unread)
 }
 
 pub(crate) fn process(pid: u32) -> fastgate_diag::Result<PathBuf> {
-    fastgate_exec::isolation::systemd::cgroup::of_process(pid).map_err(unread)
+    crate::machine::units::systemd::cgroup::of_process(pid).map_err(unread)
 }
 
 /// A cgroup file's read failure, which names the file, as this module's diagnostic.

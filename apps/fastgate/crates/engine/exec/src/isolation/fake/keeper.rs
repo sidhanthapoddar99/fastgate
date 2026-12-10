@@ -13,7 +13,9 @@ use std::sync::{Arc, Mutex};
 
 /// Waits for the owner's end, then kills the unit's members, looking again until a look finds
 /// none, at most 200 times 50 ms. `$1` is the tag variable, `$2` the unit's number and `$3` its
-/// ledger.
+/// ledger. A look reads every process's `stat` through one `cat`, not one process per file: with
+/// a thousand processes on a busy machine, a process per file made one look take longer than a
+/// test waits for the kernel's kill.
 const SCRIPT: &str = r#"read -r _ || :
 seeds() {
   grep -l -z -e "^$1=.*/$2\(/.*\)\?\$" /proc/[0-9]*/environ 2>/dev/null |
@@ -25,9 +27,8 @@ seeds() {
 }
 members() {
   s=$(seeds "$@" | tr '\n' ' ')
-  for f in /proc/[0-9]*/stat; do
-    sed -n 's/^\([0-9]*\) .*) [^Z] \([0-9]*\) .*/\1 \2/p' "$f" 2>/dev/null
-  done | awk -v seeds="$s" '
+  cat /proc/[0-9]*/stat 2>/dev/null |
+    sed -n 's/^\([0-9]*\) .*) [^Z] \([0-9]*\) .*/\1 \2/p' | awk -v seeds="$s" '
     BEGIN { n = split(seeds, list, " "); for (i = 1; i <= n; i++) in_unit[list[i]] = 1 }
     { parent[$1] = $2 }
     END {

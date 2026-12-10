@@ -73,6 +73,35 @@ pub fn memory_pressure() -> Result<Option<f64>> {
     Ok(None)
 }
 
+/// Where Linux keeps its memory counters. No such file exists here, so a reading taken from it
+/// fails with its path named, never a guessed amount.
+pub const MEMINFO: &str = "/proc/meminfo";
+
+/// Where Linux keeps its memory pressure. [`pressure`] reads every file here as absent.
+pub const MEMORY_PSI: &str = "/proc/pressure/memory";
+
+/// Where Linux mounts its cgroup tree. No path here starts with it, so no record that names a
+/// folder under it is taken as this host's.
+pub(crate) const CGROUP_ROOT: &str = "/sys/fs/cgroup";
+
+/// The machine's CPU time so far. This platform keeps no counters in the form a lease's share is
+/// measured against, so the reading fails rather than guess.
+pub fn cpu_ticks() -> Result<fastgate_base::kernel_files::CpuTicks> {
+    Err(unread(
+        "this platform keeps no machine CPU counters a lease is measured against",
+    ))
+}
+
+/// No cgroup exists here, so no usage is read for one.
+pub fn usage(_: &Path) -> Option<fastgate_exec::isolation::outcome::Usage> {
+    None
+}
+
+/// No cgroup exists here, so no CPU time is read for one.
+pub(crate) fn cpu_usage(_: &Path) -> Option<u64> {
+    None
+}
+
 /// The error for a machine fact `file` that could not be read.
 pub fn unreadable(file: &Path, why: &str) -> Box<Diagnostic> {
     Diagnostic::io(&code::MACHINE_UNREADABLE, file, "read", &why).boxed()

@@ -2,7 +2,7 @@
 //! names them alike: what a failed manager call proved, why a retirement failed and what a tree
 //! holds now.
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::{fmt, io};
 
 /// What a failed manager call proved about submission.
@@ -95,4 +95,36 @@ pub struct Usage {
     /// `memory.peak`, which counts cache too: an upper bound.
     pub peak: Option<u64>,
     pub cpu_usec: Option<u64>,
+}
+
+/// Counters verified by the launcher before it leaves the otherwise empty slice.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SliceMemory {
+    pub owner: super::ownership::SliceOwnership,
+    // Local OOM victims in the owned slice and direct launcher scope.
+    pub kills: u64,
+    // Sum of the local events from the owned slice and direct launcher scope.
+    pub local_oom: u64,
+    pub local_max: u64,
+    pub max: u64,
+    pub cpu_usec: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kernel_memory_peak: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cap_at_peak: Option<u64>,
+}
+
+/// Which memory limit killed in a launcher's units.
+#[derive(Debug)]
+pub enum LauncherOom {
+    SliceCap(u64),
+    Scope,
+}
+
+/// The memory-pressure policy a lease's slice is verified to hold before its payload starts.
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub enum MemoryHigh {
+    #[default]
+    Unlimited,
+    Gate,
 }
