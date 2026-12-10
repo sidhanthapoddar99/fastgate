@@ -1,10 +1,10 @@
 //! A parent's available child capacity keeps its own memory charge alongside every live claim.
 
 use crate::machine::cgroup;
+use crate::machine::units::Pin;
 use crate::store::{LaunchRecord, Scan, Store};
 use fastgate_diag::{Diagnostic, Result, codes::queue as code};
 use fastgate_schedule::model::{Registration, Ticket};
-use rustix::fd::OwnedFd;
 use std::path::{Path, PathBuf};
 
 mod capacity;
@@ -51,7 +51,7 @@ impl Store {
         &self,
         scan: &Scan,
         parent: &Registration,
-    ) -> Result<(u64, LaunchRecord, OwnedFd)> {
+    ) -> Result<(u64, LaunchRecord, Pin)> {
         let lease = live(scan, parent)
             .ok_or_else(|| super::refused(parent, "the enclosing grant is no longer live"))?;
         let launch = self.registered_launch(parent)?;
@@ -259,7 +259,8 @@ mod tests {
         let current =
             |used: u64| std::fs::write(group.join("memory.current"), used.to_string()).unwrap();
         current(100 * MIB);
-        let (device, inode) = crate::store::identity(&group).unwrap();
+        let fastgate_base::fs::file::FileId { device, inode } =
+            crate::store::identity(&group).unwrap();
         let parent = grant("parent", 1, 400 * MIB, None);
         let registration = parent.ticket.registration();
         let mut launch = crate::store::LaunchRecord::admitted();

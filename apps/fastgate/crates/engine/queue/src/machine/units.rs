@@ -8,7 +8,13 @@
 #[cfg(target_os = "linux")]
 pub(crate) use fastgate_exec::isolation::{group, signal, systemd};
 
+/// A slice's cgroup folder held open, so the folder it names cannot be swapped for another.
+#[cfg(target_os = "linux")]
+pub(crate) type Pin = rustix::fd::OwnedFd;
+#[cfg(not(target_os = "linux"))]
+pub(crate) use fastgate_exec::isolation::ownership::CgroupPin as Pin;
+
 #[cfg(not(target_os = "linux"))]
 mod absent;
 #[cfg(not(target_os = "linux"))]
-pub(crate) use absent::{group, signal, systemd};
+pub(crate) use absent::{ABSENT, group, signal, systemd};

@@ -117,7 +117,8 @@ mod tests {
         std::fs::create_dir(&group).unwrap();
         let cap = |bytes: u64| std::fs::write(group.join("memory.max"), bytes.to_string()).unwrap();
         cap(400 * MIB);
-        let (device, inode) = crate::store::identity(&group).unwrap();
+        let fastgate_base::fs::file::FileId { device, inode } =
+            crate::store::identity(&group).unwrap();
         let parent = grant("parent", 1, 400 * MIB, None);
         let child = grant("child", 2, 140 * MIB, Some(&parent.ticket.registration()));
         let peer = grant("peer", 3, 140 * MIB, Some(&parent.ticket.registration()));

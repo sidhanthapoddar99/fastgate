@@ -55,21 +55,12 @@ pub(crate) mod systemd {
     pub(crate) mod cgroup {
         use std::path::PathBuf;
 
-        pub(crate) use crate::machine::CGROUP_ROOT as ROOT;
-
         pub(crate) fn own() -> Result<PathBuf, String> {
             Err(super::super::ABSENT.to_owned())
         }
 
         pub(crate) fn of_process(_: u32) -> Result<PathBuf, String> {
             Err(super::super::ABSENT.to_owned())
-        }
-
-        pub(crate) fn unlinked<F>(_: &F) -> std::io::Result<bool> {
-            Err(std::io::Error::new(
-                std::io::ErrorKind::Unsupported,
-                super::super::ABSENT,
-            ))
         }
 
         pub(crate) mod manager {
@@ -85,8 +76,8 @@ pub(crate) mod systemd {
         pub(crate) mod usage {
             use fastgate_exec::isolation::outcome::Usage;
 
-            pub(crate) fn from_pin<F>(_: &F) -> Option<Usage> {
-                None
+            pub(crate) fn from_pin(pin: &crate::machine::units::Pin) -> Option<Usage> {
+                match *pin {}
             }
         }
     }
@@ -99,10 +90,17 @@ pub(crate) mod systemd {
         pub(crate) use fastgate_exec::isolation::ownership::SliceOwnership;
         pub(crate) use fastgate_exec::isolation::types::weight;
 
+        use crate::machine::units::Pin;
+        use fastgate_exec::isolation::outcome::{RetirementError, RunError};
+        use std::ffi::OsString;
+        use std::process::Command;
+        use std::time::Instant;
+
         /// A lease slice. None can be made here, so every method is unreachable.
         #[derive(Debug, Clone, PartialEq, Eq)]
         pub(crate) struct Slice {
             pub(crate) name: String,
+            pub(crate) scope: String,
             never: Never,
         }
 
@@ -112,6 +110,90 @@ pub(crate) mod systemd {
             }
 
             pub(crate) fn dir(&self) -> PathBuf {
+                match self.never {}
+            }
+
+            pub(crate) fn create(
+                &self,
+                _: &str,
+                _: u64,
+                _: u32,
+            ) -> Result<SliceOwnership, RunError> {
+                match self.never {}
+            }
+
+            pub(crate) fn create_gate(
+                &self,
+                _: &str,
+                _: u64,
+                _: u32,
+            ) -> Result<SliceOwnership, RunError> {
+                match self.never {}
+            }
+
+            pub(crate) fn command_owned(
+                &self,
+                _: &[OsString],
+                _: Option<u64>,
+                _: &str,
+                _: bool,
+            ) -> Command {
+                match self.never {}
+            }
+
+            pub(crate) fn bind_ownership(
+                &self,
+                _: &SliceOwnership,
+            ) -> Result<SliceOwnership, String> {
+                match self.never {}
+            }
+
+            pub(crate) fn bind_pinned(
+                &self,
+                _: &SliceOwnership,
+            ) -> Result<(SliceOwnership, Pin), String> {
+                match self.never {}
+            }
+
+            pub(crate) fn unstarted_ownership(
+                &self,
+                _: &SliceOwnership,
+            ) -> Result<Option<SliceOwnership>, String> {
+                match self.never {}
+            }
+
+            pub(crate) fn stop_owned(
+                &self,
+                _: &SliceOwnership,
+                _: bool,
+            ) -> Result<(), RetirementError> {
+                match self.never {}
+            }
+
+            pub(crate) fn created_gone(&self, _: &SliceOwnership, _: &str) -> bool {
+                match self.never {}
+            }
+
+            pub(crate) fn hold_launcher_units(
+                &self,
+                _: &SliceOwnership,
+                _: MemoryHigh,
+                _: Instant,
+                _: impl Fn() -> Result<bool, String>,
+            ) -> Result<Option<(SliceOwnership, [HeldUnit; 2])>, String> {
+                match self.never {}
+            }
+
+            pub(crate) fn launcher_oom(
+                &self,
+                _: &SliceOwnership,
+                _: &Pin,
+                _: Option<&str>,
+            ) -> Result<(Option<LauncherOom>, Option<FailedScope>), String> {
+                match self.never {}
+            }
+
+            pub(crate) fn settled_peak(&self, _: &SliceOwnership, _: &Pin) -> Option<u64> {
                 match self.never {}
             }
         }
@@ -125,11 +207,40 @@ pub(crate) mod systemd {
             }
         }
 
+        /// What a retired slice and its scope showed about memory and kills.
+        pub(crate) struct FinalEvidence {
+            pub(crate) memory: Result<SliceMemory, String>,
+            pub(crate) scope_kill: Result<bool, String>,
+            pub(crate) failed_scope: Option<FailedScope>,
+        }
+
         #[derive(Debug, Clone)]
         pub(crate) enum HeldUnit {}
 
         impl HeldUnit {
             pub(crate) fn write_bytes(&self) -> Option<u64> {
+                match *self {}
+            }
+
+            pub(crate) fn invocation(&self) -> Option<&str> {
+                match *self {}
+            }
+
+            pub(crate) fn cap_baseline(&self) -> Option<CapBaseline> {
+                match *self {}
+            }
+
+            pub(crate) fn killed(&self) -> Result<bool, String> {
+                match *self {}
+            }
+
+            pub(crate) fn final_evidence(
+                &self,
+                _: &Slice,
+                _: &SliceOwnership,
+                _: &Self,
+                _: [Option<CapBaseline>; 2],
+            ) -> FinalEvidence {
                 match *self {}
             }
         }
@@ -168,10 +279,6 @@ pub(crate) mod systemd {
         pub(crate) mod presence {
             use std::path::Path;
 
-            pub(crate) fn populated(_: &Path) -> Result<bool, String> {
-                Err(super::super::super::ABSENT.to_owned())
-            }
-
             pub(crate) fn populated_owned<F>(_: &Path, _: &F) -> Result<bool, String> {
                 Err(super::super::super::ABSENT.to_owned())
             }
@@ -179,14 +286,49 @@ pub(crate) mod systemd {
     }
 
     pub(crate) mod membership {
-        use std::path::Path;
+        use crate::machine::units::Pin;
 
-        pub(crate) fn prove(_: &Path, _: u32) -> Result<(), String> {
-            Err(super::super::ABSENT.to_owned())
+        pub(crate) fn prove(anchor: Pin, _: (u32, u64)) -> Result<Pin, String> {
+            match anchor {}
         }
     }
 
-    pub(crate) mod memory_sample {}
+    /// No cgroup holds memory here, so a cgroup's reading fails and a pinned one cannot exist.
+    pub(crate) mod memory_sample {
+        use crate::machine::units::Pin;
+        use fastgate_exec::isolation::types::MemoryReading;
+        use std::io;
+        use std::path::Path;
+
+        fn absent() -> io::Error {
+            io::Error::new(io::ErrorKind::Unsupported, super::super::ABSENT)
+        }
+
+        pub(crate) fn read(_: &Path) -> io::Result<Option<MemoryReading>> {
+            Err(absent())
+        }
+
+        pub(crate) fn read_at(dir: &Pin) -> io::Result<Option<MemoryReading>> {
+            match *dir {}
+        }
+
+        pub(crate) fn estimate(_: &Path) -> io::Result<Option<(MemoryReading, u64)>> {
+            Err(absent())
+        }
+
+        pub(crate) fn capacity(parent: &Pin, _: u64, _: &[(Pin, u64, usize)]) -> io::Result<u64> {
+            match *parent {}
+        }
+
+        pub(crate) fn upper_bound(
+            parent: &Pin,
+            _: u64,
+            _: Option<&Path>,
+            _: Option<&Path>,
+        ) -> io::Result<u64> {
+            match *parent {}
+        }
+    }
 }
 
 pub(crate) mod group {
@@ -246,8 +388,12 @@ pub(crate) mod group {
         pub(crate) struct Ledger;
 
         impl Ledger {
-            pub(crate) fn new(_: &Path) -> Self {
+            pub(crate) fn new(_: &Path, _: (u32, u64)) -> Self {
                 Self
+            }
+
+            pub(crate) fn begin(&mut self, _: u32) -> Result<(), String> {
+                Err(super::super::ABSENT.to_owned())
             }
 
             pub(crate) fn refresh(&mut self, _: u32) -> Result<(), String> {
@@ -264,14 +410,29 @@ pub(crate) mod group {
 pub(crate) mod signal {
     use std::path::Path;
 
-    /// The trees a launcher can signal. Only a slice is named off Linux, and none exists here.
+    use std::collections::BTreeSet;
+
+    /// The trees a launcher can signal. Neither a slice nor a subreaped group exists here, so
+    /// neither can be listed or signalled.
     pub(crate) enum Tree<'a> {
         Slice(&'a Path),
+        Group { direct: u32 },
     }
 
     impl Tree<'_> {
+        pub(crate) fn members(self) -> Result<BTreeSet<u32>, String> {
+            Err(self.absent())
+        }
+
         pub(crate) fn signal<S>(self, _: S) -> Result<(), String> {
-            Err(super::ABSENT.to_owned())
+            Err(self.absent())
+        }
+
+        fn absent(&self) -> String {
+            match self {
+                Tree::Slice(dir) => format!("{}: {}", dir.display(), super::ABSENT),
+                Tree::Group { direct } => format!("process group {direct}: {}", super::ABSENT),
+            }
         }
     }
 }

@@ -262,8 +262,11 @@ pub(super) fn supervise(subject: Subject) {
     let _ = pid_in(&shared.join("grandchild.tmp"));
     let ledger = shared.join("ledger");
     std::fs::create_dir(&ledger).expect("the ledger's folder");
-    crate::isolation::group::ledger::Ledger::new(&ledger)
-        .refresh(running.child.id())
+    // A group unit's launcher is this process, which leads the group, so it names itself.
+    let me = std::process::id();
+    let born = fastgate_base::process::linux::start_ticks(me).expect("this process's start");
+    crate::isolation::group::ledger::Ledger::new(&ledger, (me, born))
+        .begin(running.child.id())
         .expect("the ledger");
     if left {
         std::fs::write(&go, "").expect("let the parent exit");

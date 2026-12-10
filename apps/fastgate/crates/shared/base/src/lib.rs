@@ -23,6 +23,7 @@ pub mod launch;
 #[cfg(target_os = "linux")]
 pub mod proc;
 pub mod process;
+pub mod random;
 #[cfg(target_os = "linux")]
 pub mod reaper;
 mod run_id;

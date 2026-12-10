@@ -390,7 +390,7 @@ fn reach_group(
             .into_iter()
             .chain(crate::machine::witness::anchors(&path)?)
         {
-            reached |= procs::signal_identity(anchor.0, anchor.1, rustix::process::Signal::KILL)?;
+            reached |= procs::signal_identity(anchor.0, anchor.1, procs::Signal::KILL)?;
         }
         if reached {
             return Ok(Reached::Group { leader });

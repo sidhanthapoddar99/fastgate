@@ -1,11 +1,10 @@
 //! The machine-wide admission transaction.
 use super::super::{Store, io, read_small};
+use fastgate_base::fs::dir::Dir;
+use fastgate_base::fs::file::{self, FileId};
 use fastgate_base::fs::flock::FileLock;
 use fastgate_diag::{Diagnostic, codes::queue as code};
-use rustix::fs::OFlags;
 use std::fs::{File, TryLockError};
-use std::os::unix::fs::MetadataExt;
-use std::os::unix::fs::OpenOptionsExt;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
@@ -69,36 +68,32 @@ impl Store {
         check()?;
         let file = self.lock_file(end, check)?;
         let dir = self.open_admission_directory()?;
-        let dir = lock_until(dir.into(), &self.root, end, check)?;
+        let dir = lock_until(dir, &self.root, end, check)?;
         Ok(Admission { dir, file })
     }
 
-    fn open_admission_directory(&self) -> fastgate_diag::Result<rustix::fd::OwnedFd> {
-        let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
-        let dir = rustix::fs::open(&self.root, flags, rustix::fs::Mode::empty())
-            .map_err(|e| io(&self.root, "opened", &e.into()))?;
-        let stat = rustix::fs::fstat(&dir).map_err(|e| io(&self.root, "read", &e.into()))?;
-        if Some((stat.st_dev, stat.st_ino)) != self.pinned("") {
+    /// The format's folder, opened without following a link, and checked to be the folder the
+    /// queue pinned when it opened.
+    fn open_admission_directory(&self) -> fastgate_diag::Result<File> {
+        let dir = Dir::open(&self.root).map_err(|e| io(&self.root, "opened", &e))?;
+        let id = dir.id().map_err(|e| io(&self.root, "read", &e))?;
+        if Some(id) != self.pinned("") {
             let why = "it was moved or replaced since this fastgate opened the queue";
             return Err(io(&self.root, "locked", &std::io::Error::other(why)));
         }
-        Ok(dir)
+        Ok(dir.into_file())
     }
 
-    fn open_lock(&self) -> fastgate_diag::Result<(File, std::fs::Metadata)> {
+    fn open_lock(&self) -> fastgate_diag::Result<(File, FileId)> {
         let path = &self.lock;
-        let file = File::options()
-            .create(true)
-            .truncate(false)
-            .write(true)
-            .custom_flags((OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC).bits() as i32)
-            .open(path)
+        let file = fastgate_base::fs::flock::open_lock_file_nonblocking(path)
             .map_err(|e| io(path, "opened", &e))?;
         let held = file.metadata().map_err(|e| io(path, "read", &e))?;
         if !held.is_file() {
             return Err(io(path, "opened", &std::io::ErrorKind::InvalidInput.into()));
         }
-        Ok((file, held))
+        let id = file::id_from_file(&file).map_err(|e| io(path, "read", &e))?;
+        Ok((file, id))
     }
 
     /// The lock file, locked: the file that has the lock's name once it is held, so a waiter that
@@ -114,12 +109,12 @@ impl Store {
             let file = lock_until(file, path, end, check)?;
             // Gone or replaced since it was opened: take the file that has the name now. Any
             // other failure to look is an error, never a reason to try again forever.
-            let named = match std::fs::symlink_metadata(path) {
-                Ok(m) => Some(m),
+            let named = match file::id_at(path) {
+                Ok(id) => Some(id),
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
                 Err(e) => return Err(io(path, "read", &e)),
             };
-            if named.is_some_and(|m| m.dev() == held.dev() && m.ino() == held.ino()) {
+            if named == Some(held) {
                 return Ok(file);
             }
         }

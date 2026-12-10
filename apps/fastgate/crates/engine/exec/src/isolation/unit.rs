@@ -250,6 +250,15 @@ impl Unit {
     }
 }
 
+/// No unit can be made where no backend is built, so no stop can reach one.
+#[cfg(not(target_os = "linux"))]
+impl Unit {
+    pub fn stop(&self, step: super::stop::StopStep) -> Result<super::stop::StopSent, String> {
+        let _ = step;
+        match self.os {}
+    }
+}
+
 impl Drop for Unit {
     fn drop(&mut self) {
         #[cfg(target_os = "linux")]

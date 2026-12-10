@@ -3,11 +3,10 @@
 use fastgate_base::bounded_io;
 
 use fastgate_base::deadline::MonotonicDeadline;
+use fastgate_base::fs::dir::Dir;
+use fastgate_base::fs::file::{FileId, id_from_file};
 use fastgate_diag::Result;
-use rustix::fs::{self, Mode, OFlags, ResolveFlags};
-use std::fs::File;
 use std::io::{self, Write};
-use std::os::fd::AsRawFd;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -15,7 +14,7 @@ use super::io as fault;
 
 pub(crate) struct Prepared {
     temp: tempfile::NamedTempFile,
-    parent: File,
+    parent: Dir,
     path: PathBuf,
     deadline: MonotonicDeadline,
 }
@@ -38,16 +37,10 @@ impl Prepared {
             let folder = name
                 .parent()
                 .ok_or_else(|| io::Error::other("the record has no parent"))?;
-            let parent = File::from(fs::openat2(
-                fs::CWD,
-                folder,
-                OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC,
-                Mode::empty(),
-                ResolveFlags::NO_SYMLINKS | ResolveFlags::NO_MAGICLINKS,
-            )?);
+            let parent = Dir::open_unlinked(folder)?;
             let mut temp = tempfile::Builder::new()
                 .prefix(&fastgate_base::fs::atomic::temp_prefix())
-                .tempfile_in(format!("/proc/self/fd/{}", parent.as_raw_fd()))?;
+                .tempfile_in(parent.here()?)?;
             temp.write_all(&bytes)?;
             #[cfg(test)]
             crate::stalls::hold(stall);
@@ -62,13 +55,10 @@ impl Prepared {
         .map_err(|e| fault(&path, "staged durably before admission", &e))
     }
 
-    pub(super) fn check_parent(&self, expected: Option<(u64, u64)>) -> Result<()> {
-        use std::os::unix::fs::MetadataExt;
-        let meta = self
-            .parent
-            .metadata()
-            .map_err(|e| fault(&self.path, "identified", &e))?;
-        if expected != Some((meta.dev(), meta.ino())) {
+    pub(super) fn check_parent(&self, expected: Option<FileId>) -> Result<()> {
+        let id =
+            id_from_file(self.parent.file()).map_err(|e| fault(&self.path, "identified", &e))?;
+        if expected != Some(id) {
             return Err(fault(
                 &self.path,
                 "committed",
@@ -91,7 +81,10 @@ impl Prepared {
             return Err(fault(&path, "committed", &io::ErrorKind::TimedOut.into()));
         }
         let file_name = path.file_name().expect("a staged record has a name");
-        let name = PathBuf::from(format!("/proc/self/fd/{}", parent.as_raw_fd())).join(file_name);
+        let name = parent
+            .here()
+            .map_err(|e| fault(&path, "committed", &e))?
+            .join(file_name);
         temp.persist(name)
             .map_err(|e| fault(&path, "committed", &e.error))?;
         Ok(Installed {
@@ -103,7 +96,7 @@ impl Prepared {
 }
 
 pub(crate) struct Installed {
-    parent: File,
+    parent: Dir,
     path: PathBuf,
     deadline: MonotonicDeadline,
 }
@@ -114,8 +107,9 @@ impl Installed {
     }
 }
 
-fn sync_before(dir: &File, path: &Path, deadline: MonotonicDeadline) -> Result<()> {
+fn sync_before(dir: &Dir, path: &Path, deadline: MonotonicDeadline) -> Result<()> {
     let dir = dir
+        .file()
         .try_clone()
         .map_err(|e| fault(path, "pinned for flush", &e))?;
     #[cfg(test)]

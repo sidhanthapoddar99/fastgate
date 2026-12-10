@@ -158,14 +158,15 @@ fn a_lease_whose_lock_is_held_is_never_swept_even_when_its_launcher_is_dead() {
             .expect("boot ID")
             .to_owned(),
     );
-    // The dead launcher's ledger names its member, as its witness would have, which ties its
-    // process group to the run once its leader is gone.
+    // The dead launcher's ledger names itself and its member, as its witness would have, which
+    // ties its process group to the run once its leader is gone.
     record.ack = Some("held+fixture.ack".into());
     let members = q.store.root().join("launch/held+fixture.members");
     std::fs::create_dir_all(&members).expect("the ledger's folder");
     let ledger = serde_json::json!({
         "boot_id": fastgate_queue::store::boot_id().expect("boot ID"),
         "members": {member.to_string(): procs::start_of(member).expect("its start")},
+        "launcher": record.group.expect("the launcher"),
     });
     std::fs::write(members.join("members.json"), ledger.to_string()).expect("the ledger");
     let launch = q.store.lease_path(&run).with_extension("run");

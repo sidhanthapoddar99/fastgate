@@ -1,7 +1,6 @@
 //! Shared encoding and durable writes for queue records.
 
 use crate::store::{io, read_small};
-#[cfg(target_os = "linux")]
 use fastgate_base::fs::atomic::Written;
 use fastgate_diag::Result;
 use serde::{Serialize, de::DeserializeOwned};
@@ -19,7 +18,7 @@ pub(crate) fn encode(path: &Path, record: &impl Serialize, verb: &str) -> Result
     serde_json::to_vec(record).map_err(|e| io(path, verb, &e.into()))
 }
 
-#[cfg(target_os = "linux")]
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 pub(crate) fn durable(path: &Path, written: Written) -> Result<()> {
     match written {
         Written::Durable => Ok(()),

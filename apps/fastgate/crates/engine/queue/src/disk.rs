@@ -5,10 +5,12 @@ use fastgate_base::amount::Amount;
 use fastgate_diag::{Diagnostic, codes::queue as code};
 use fastgate_schedule::model::DiskPolicy;
 use fastgate_schedule::schedule::Reason;
+#[cfg(unix)]
 use rustix::fs;
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
 use std::io;
+#[cfg(unix)]
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex, OnceLock, Weak};
@@ -230,6 +232,8 @@ impl Pending {
 pub struct DiskProbes(ProbeReader);
 
 impl DiskProbes {
+    // The queue's snapshot view reads it, and the off-Linux build of this tree has no view yet.
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
     pub(crate) fn reader(&self) -> &ProbeReader {
         &self.0
     }
@@ -339,6 +343,7 @@ impl Space {
         Ok(space)
     }
 
+    #[cfg(unix)]
     fn read_now(path: &Path, floor: Amount) -> io::Result<Option<Self>> {
         #[cfg(test)]
         test_probe::before_read(path);
@@ -350,6 +355,40 @@ impl Space {
         Self::from_blocks(path, std::fs::metadata(probe)?.dev(), &stat, floor).map(Some)
     }
 
+    /// Windows reports a volume's capacity, not its blocks; the reserve kept from users is not
+    /// reported, so the user ceiling is the whole capacity.
+    #[cfg(windows)]
+    fn read_now(path: &Path, floor: Amount) -> io::Result<Option<Self>> {
+        let probe = existing(path)?;
+        let canonical = probe.canonicalize()?;
+        let id = fastgate_base::fs::file::id_following(&canonical)?;
+        let disks = sysinfo::Disks::new_with_refreshed_list().map_err(io::Error::other)?;
+        let disk = disks
+            .iter()
+            .filter_map(|disk| {
+                let mount = disk.mount_point().canonicalize().ok()?;
+                canonical
+                    .starts_with(&mount)
+                    .then_some((mount.components().count(), disk))
+            })
+            .max_by_key(|(depth, _)| *depth)
+            .map(|(_, disk)| disk)
+            .ok_or_else(|| io::Error::other("the system did not report this volume's capacity"))?;
+        let total = disk.total_space();
+        if total == 0 {
+            return Err(io::Error::other("the system returned zero volume capacity"));
+        }
+        Ok(Some(Self {
+            path: path.to_path_buf(),
+            filesystem_device: id.device,
+            total,
+            user_capacity_ceiling: total,
+            available: disk.available_space(),
+            floor: floor.of(total),
+        }))
+    }
+
+    #[cfg(unix)]
     fn from_blocks(
         path: &Path,
         device: u64,

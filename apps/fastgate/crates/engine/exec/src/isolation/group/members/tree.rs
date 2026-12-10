@@ -49,18 +49,16 @@ pub(crate) fn tree(
 /// ID to a new process while the group has a member, so a group with this ID is either wholly the
 /// launcher's or wholly one an unrelated process made after the launcher's group emptied. It is
 /// the launcher's while the leader's ID still names the launcher, alive or a zombie. Once the
-/// leader is gone, a ledger that names anything is what tells: some member of the group is named
-/// by it under its start, or was born in an earlier clock tick than the newest start it names, so
-/// was born while the launcher was still alive to write it, before its ID could be reused. A start
-/// in the same tick proves no order, so it binds nothing. A ledger that names members none of which
-/// ties the group to the run shows the group is not the run's. A launcher that wrote no ledger
-/// leaves only the group's members born no earlier than it, which a reused ID can also match.
+/// leader is gone, only the ledger can tell: some member of the group is named by it under its
+/// start, or was born in an earlier clock tick than the newest start it names, so was born while
+/// the launcher was still alive to write it, before its ID could be reused. A start in the same
+/// tick proves no order, so it binds nothing. A ledger that names nobody, or names members none of
+/// which ties the group to the run, leaves the group unbound, because members born after the
+/// launcher are what a group made under a reused ID holds too.
 fn bound(leader: u32, start: u64, known: &BTreeMap<u32, u64>, tasks: &BTreeMap<u32, Task>) -> bool {
     match tasks.get(&leader) {
         Some(task) => task.started == start,
-        None if known.is_empty() => tasks
-            .values()
-            .any(|t| t.group == leader as i32 && t.started >= start),
+        None if known.is_empty() => false,
         None => {
             let newest = known.values().copied().max();
             tasks.iter().any(|(pid, t)| {
@@ -132,11 +130,11 @@ pub fn presence(pid: u32, start: u64, ledger: Option<&Path>) -> Presence {
 
 /// Ends the tree of the group unit a launcher, `leader` started at `start`, led until it died,
 /// from a process outside that tree: its process group, what its `ledger` names, and every
-/// process descended from them. The group counts only while it is bound to the launcher: once
-/// the leader is gone, a group that its ledger does not tie to the run may be one an unrelated
-/// process made under the same ID, so its processes are left alone and the sweep fails. With no
-/// ledger, the group's members born no earlier than the leader count, and a process that left the
-/// group and lost every ancestor in it is missed. Each pass
+/// process descended from them. Only a ledger this launcher wrote in this boot ties anything to
+/// the run, so with none the sweep fails and nothing is ended: the unit's room stays held until
+/// its tree ends. The group counts only while it is bound to the launcher: once the leader is
+/// gone, a group that its ledger does not tie to the run may be one an unrelated process made
+/// under the same ID, so its processes are left alone and the sweep fails. Each pass
 /// reads the leader's death and the tree again, then
 /// kills each member through its pidfd once it is read again alive under the start the pass
 /// found, so a reused process ID is never signalled. Passes run until the tree reads empty or
@@ -157,8 +155,14 @@ pub fn sweep(leader: u32, start: u64, ledger: Option<&Path>) -> Result<Swept, St
             return Err(format!("the leader of process group {leader} still runs"));
         }
         let known = match ledger {
-            Some(ledger) => crate::isolation::group::ledger::read(ledger)?,
-            None => Default::default(),
+            Some(ledger) => crate::isolation::group::ledger::read_for(ledger, (leader, start))?,
+            None => None,
+        };
+        let Some(known) = known else {
+            return Err(format!(
+                "process group {leader} has no ledger its launcher wrote, so nothing ties it to \
+                 the run"
+            ));
         };
         let left = tree(leader, start, &known)?;
         if left.contains_key(&me) {

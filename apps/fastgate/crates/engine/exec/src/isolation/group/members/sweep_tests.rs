@@ -37,8 +37,9 @@ fn orphaned_group(dir: &Path) -> (u32, u64, u32) {
     (pid, start, member.expect("the member's ID"))
 }
 
-/// Writes at `ledger` what a launcher's witness writes: the live `named` processes by ID and start.
-fn write_ledger(ledger: &Path, named: &[u32]) {
+/// Writes at `ledger` what the witness of the launcher `leader`, born at `start`, writes: itself,
+/// and the live `named` processes by ID and start.
+fn write_ledger(ledger: &Path, (leader, start): (u32, u64), named: &[u32]) {
     let boot = fastgate_base::process::linux::boot_id().expect("boot ID");
     let members: serde_json::Map<String, serde_json::Value> = named
         .iter()
@@ -47,7 +48,8 @@ fn write_ledger(ledger: &Path, named: &[u32]) {
             (pid.to_string(), born.into())
         })
         .collect();
-    let written = serde_json::json!({"boot_id": boot, "members": members});
+    let written =
+        serde_json::json!({"boot_id": boot, "members": members, "launcher": [leader, start]});
     std::fs::write(ledger, written.to_string()).expect("the ledger");
 }
 
@@ -60,7 +62,7 @@ fn an_orphaned_group_is_swept_and_no_process_outside_it_is() {
             .expect("a bystander in a group of its own");
     assert!(runs(member));
     let ledger = dir.path().join("members.json");
-    write_ledger(&ledger, &[member]);
+    write_ledger(&ledger, (leader, start), &[member]);
     assert_eq!(sweep(leader, start, Some(&ledger)), Ok(Swept::Sent));
     assert!(
         crate::isolation::poll::wait(Duration::from_secs(5), || !runs(member)),
@@ -135,7 +137,7 @@ fn a_member_in_a_session_of_its_own_is_swept_through_its_parent() {
     // The ledger names what the launcher saw: the leaf and its parent, which is still in the
     // group, so it binds the group to the launcher.
     let parent = task_of(leaf).expect("read").expect("it runs").parent;
-    write_ledger(&ledger, &[leaf, parent]);
+    write_ledger(&ledger, (leader, start), &[leaf, parent]);
     let known = ledger::read(&ledger).expect("the ledger");
     let found = tree(leader, start, &known).expect("the tree");
     assert!(found.contains_key(&leaf), "{found:?}");
@@ -163,7 +165,11 @@ fn a_member_whose_parents_died_is_found_only_through_the_ledger() {
     assert_eq!(presence(leader, start, Some(&ledger)), Presence::Absent);
     let born = task_of(leaf).expect("read").expect("it runs").started;
     let boot = fastgate_base::process::linux::boot_id().expect("boot ID");
-    let written = serde_json::json!({"boot_id": boot, "members": {leaf.to_string(): born}});
+    let written = serde_json::json!({
+        "boot_id": boot,
+        "members": {leaf.to_string(): born},
+        "launcher": [leader, start],
+    });
     std::fs::write(&ledger, written.to_string()).expect("the ledger");
     assert_eq!(presence(leader, start, None), Presence::Absent);
     assert_eq!(presence(leader, start, Some(&ledger)), Presence::Present);
@@ -212,7 +218,7 @@ fn a_group_its_ledger_does_not_tie_to_the_run_is_never_swept() {
         .expect("an older process");
     let (leader, start, member) = orphaned_group(dir.path());
     let older = dir.path().join("older.json");
-    write_ledger(&older, &[before.id()]);
+    write_ledger(&older, (leader, start), &[before.id()]);
     // The ledger names a process that has ended since, as a launcher's last write can.
     let _ = before.kill();
     let _ = before.wait();
@@ -234,10 +240,81 @@ fn a_group_its_ledger_does_not_tie_to_the_run_is_never_swept() {
     );
     // Once the ledger names the member, the group is the run's, and the sweep ends it.
     let named = dir.path().join("named.json");
-    write_ledger(&named, &[member]);
+    write_ledger(&named, (leader, start), &[member]);
     assert_eq!(sweep(leader, start, Some(&named)), Ok(Swept::Sent));
     assert!(
         crate::isolation::poll::wait(Duration::from_secs(5), || !runs(member)),
         "the member ended"
     );
+}
+
+/// A sweep ends a group only through a ledger its own launcher wrote in this boot. With no
+/// ledger, with one that names no launcher, or with one another launcher wrote, the sweep refuses
+/// and not one process is ended, even in the run's own group: its room stays held until its tree
+/// ends.
+#[test]
+fn a_group_with_no_ledger_from_its_launcher_is_never_swept() {
+    let dir = tempfile::tempdir().expect("scratch");
+    let (leader, start, member) = orphaned_group(dir.path());
+    let missing = dir.path().join("never-written.json");
+    for refused in [
+        sweep(leader, start, None),
+        sweep(leader, start, Some(&missing)),
+    ] {
+        let why = refused.expect_err("no ledger ties the group to the run");
+        assert!(why.contains("no ledger its launcher wrote"), "{why}");
+    }
+    let boot = fastgate_base::process::linux::boot_id().expect("boot ID");
+    let born = task_of(member).expect("read").expect("it runs").started;
+    let unnamed = dir.path().join("unnamed.json");
+    let written = serde_json::json!({"boot_id": boot, "members": {member.to_string(): born}});
+    std::fs::write(&unnamed, written.to_string()).expect("a ledger naming no launcher");
+    assert!(sweep(leader, start, Some(&unnamed)).is_err());
+    let another = dir.path().join("another.json");
+    write_ledger(&another, (leader, start + 1), &[member]);
+    assert!(sweep(leader, start, Some(&another)).is_err());
+    std::thread::sleep(Duration::from_millis(100));
+    assert!(
+        runs(member),
+        "a group no ledger ties to the run was touched"
+    );
+    let own = dir.path().join("own.json");
+    write_ledger(&own, (leader, start), &[member]);
+    assert_eq!(sweep(leader, start, Some(&own)), Ok(Swept::Sent));
+    assert!(
+        crate::isolation::poll::wait(Duration::from_secs(5), || !runs(member)),
+        "its own launcher's ledger lets the sweep end it"
+    );
+}
+
+/// A process group under the ID of a launcher that died long ago, made by an unrelated process
+/// once that ID was free again. The old launcher's ledger names itself but no process alive now,
+/// so nothing ties this group to its run, and the sweep leaves every process in it alone.
+#[test]
+fn a_recycled_group_id_is_never_swept() {
+    let dir = tempfile::tempdir().expect("scratch");
+    // The group an unrelated process made under the ID; its leader has exited.
+    let (leader, start, member) = orphaned_group(dir.path());
+    // The run's launcher had the same ID and an earlier start.
+    let old_start = start.saturating_sub(1000).max(1);
+    let ledger = dir.path().join("members.json");
+    let boot = fastgate_base::process::linux::boot_id().expect("boot ID");
+    for members in [
+        serde_json::json!({}),
+        serde_json::json!({"4194303": old_start}),
+    ] {
+        let written = serde_json::json!({
+            "boot_id": boot,
+            "members": members,
+            "launcher": [leader, old_start],
+        });
+        std::fs::write(&ledger, written.to_string()).expect("the old launcher's ledger");
+        let refused = sweep(leader, old_start, Some(&ledger)).expect_err("a recycled group");
+        assert!(refused.contains("nothing shows"), "{refused}");
+    }
+    std::thread::sleep(Duration::from_millis(100));
+    assert!(runs(member), "a process in a recycled group was ended");
+    if let Some(pid) = rustix::process::Pid::from_raw(member as i32) {
+        let _ = rustix::process::kill_process(pid, rustix::process::Signal::KILL);
+    }
 }

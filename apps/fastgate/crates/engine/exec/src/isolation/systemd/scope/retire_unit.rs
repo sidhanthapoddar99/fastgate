@@ -16,8 +16,6 @@ const STOP_RETRY: Duration = Duration::from_millis(50);
 const STOP_RETRY_WINDOW: Duration = Duration::from_secs(2);
 const MIN_STOP_CALL: Duration = Duration::from_millis(100);
 
-impl std::error::Error for RetirementError {}
-
 /// The manager accepted Stop. Only a cgroup observation can prove it finished.
 #[derive(Debug)]
 pub struct StopSubmitted {

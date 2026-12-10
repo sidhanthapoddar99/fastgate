@@ -125,6 +125,13 @@ fn read(file: &Path) -> fastgate_diag::Result<String> {
     fastgate_base::bounded_io::text(file).map_err(|e| unreadable(file, &e.to_string()))
 }
 
+/// The kernel's boot ID, read once for the life of the process. A failure names the file it is
+/// read from.
+pub fn boot_id() -> Result<&'static str, (&'static Path, std::io::Error)> {
+    fastgate_base::process::linux::boot_id()
+        .map_err(|e| (Path::new(fastgate_base::proc::BOOT_ID), e))
+}
+
 pub(crate) fn unreadable(file: &Path, why: &str) -> Box<Diagnostic> {
     Diagnostic::io(&code::MACHINE_UNREADABLE, file, "read", &why).boxed()
 }

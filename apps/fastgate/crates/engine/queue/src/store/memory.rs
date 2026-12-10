@@ -4,12 +4,12 @@
 use super::open::read_small;
 use super::{LaunchRecord, Presence, Store};
 use crate::launch::Watch;
+use crate::machine::procs::Signal;
 use crate::machine::units::group::members as group;
 use crate::machine::{procs, witness};
 use fastgate_base::RunId;
 use fastgate_diag::{Diagnostic, Result, codes::queue as code};
 use fastgate_schedule::model::{Lease, Registration};
-use rustix::process::Signal;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 

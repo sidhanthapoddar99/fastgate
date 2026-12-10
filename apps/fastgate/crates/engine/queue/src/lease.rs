@@ -315,8 +315,8 @@ pub(crate) fn inherited(queue: &crate::Queue) -> fastgate_diag::Result<Option<Le
         fastgate_diag::Diagnostic::error(&fastgate_diag::codes::queue::UNREADABLE_ENTRY, why)
     })?;
     if !in_slice && !in_group {
-        let pgid = rustix::process::getpgrp().as_raw_nonzero().get() as u32;
-        if launch.group.is_some_and(|(group, _)| group == pgid) {
+        let pgid = crate::machine::procs::own_group();
+        if launch.group.is_some_and(|(group, _)| Some(group) == pgid) {
             return Err(Box::new(fastgate_diag::Diagnostic::error(
                 &fastgate_diag::codes::queue::UNREADABLE_ENTRY,
                 format!(

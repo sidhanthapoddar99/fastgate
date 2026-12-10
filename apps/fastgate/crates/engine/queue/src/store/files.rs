@@ -3,21 +3,20 @@
 
 use super::{Admission, Store, io};
 use fastgate_base::RunId;
-use fastgate_base::fs::flock::FileLock;
+use fastgate_base::fs::dir::Dir;
+use fastgate_base::fs::file::{FileId, id_from_file};
+use fastgate_base::fs::record_lock::RecordLock;
 use fastgate_schedule::model::{Lease, Ticket};
-use rustix::fs::{AtFlags, Mode, OFlags, RenameFlags, openat, renameat_with, statat, unlinkat};
-use std::fs::File;
 use std::io::{ErrorKind, Write};
-use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
 /// A waiting run's ticket, locked while this value lives. Dropping it removes the ticket.
 #[derive(Debug)]
 pub struct TicketFile {
     path: PathBuf,
-    file: FileLock,
-    dir: File,
-    identity: (u64, u64),
+    file: RecordLock,
+    dir: Dir,
+    identity: FileId,
     monotonic: bool,
 }
 
@@ -37,11 +36,10 @@ impl TicketFile {
     }
 
     pub(crate) fn remove(&self) {
-        if let Some(name) = self.path.file_name()
-            && statat(&self.dir, name, AtFlags::SYMLINK_NOFOLLOW)
-                .is_ok_and(|stat| (stat.st_dev, stat.st_ino) == self.identity)
+        if let Some(name) = self.path.file_name().and_then(|name| name.to_str())
+            && self.dir.entry_id(name).is_ok_and(|id| id == self.identity)
         {
-            let _ = unlinkat(&self.dir, name, AtFlags::empty());
+            let _ = self.dir.remove(name);
         }
     }
 }
@@ -57,7 +55,7 @@ impl Drop for TicketFile {
 #[derive(Debug)]
 pub struct LeaseFile {
     pub(super) path: PathBuf,
-    pub(super) file: FileLock,
+    pub(super) file: RecordLock,
 }
 
 impl LeaseFile {
@@ -79,12 +77,12 @@ impl Store {
     ) -> fastgate_diag::Result<TicketFile> {
         let dir = self.entry_dir("tickets")?;
         let (path, file) = self.place("tickets", &dir, &ticket.run, ticket)?;
-        let info = file.file().metadata().map_err(|e| io(&path, "read", &e))?;
+        let identity = id_from_file(file.file()).map_err(|e| io(&path, "read", &e))?;
         let held = TicketFile {
             path,
             file,
             dir,
-            identity: (info.dev(), info.ino()),
+            identity,
             monotonic: ticket.registered_tick.is_some(),
         };
         held.touch()?;
@@ -113,15 +111,11 @@ impl Store {
         Ok(LeaseFile { path, file })
     }
 
-    pub(super) fn entry_dir(&self, name: &str) -> fastgate_diag::Result<File> {
+    pub(super) fn entry_dir(&self, name: &str) -> fastgate_diag::Result<Dir> {
         let path = self.dir(name);
-        let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
-        let dir = File::from(
-            rustix::fs::open(&path, flags, Mode::empty())
-                .map_err(|e| io(&path, "opened", &e.into()))?,
-        );
-        let info = dir.metadata().map_err(|e| io(&path, "read", &e))?;
-        if Some((info.dev(), info.ino())) != self.pinned(name) {
+        let dir = Dir::open(&path).map_err(|e| io(&path, "opened", &e))?;
+        let id = dir.id().map_err(|e| io(&path, "read", &e))?;
+        if Some(id) != self.pinned(name) {
             return Err(io(&path, "opened", &ErrorKind::NotFound.into()));
         }
         Ok(dir)
@@ -131,10 +125,10 @@ impl Store {
     fn place(
         &self,
         name: &str,
-        dir: &File,
+        dir: &Dir,
         run: &RunId,
         value: &impl serde::Serialize,
-    ) -> fastgate_diag::Result<(PathBuf, FileLock)> {
+    ) -> fastgate_diag::Result<(PathBuf, RecordLock)> {
         let folder = self.dir(name);
         let tmp_name = format!(".new-{run}");
         let entry = format!("{run}.json");
@@ -148,27 +142,20 @@ impl Store {
                 &std::io::Error::other("the queue record is over 1 MiB"),
             ));
         }
-        let flags = OFlags::CREATE | OFlags::EXCL | OFlags::WRONLY | OFlags::CLOEXEC;
-        let mode = Mode::RUSR | Mode::WUSR;
-        let fd = openat(dir, tmp_name.as_str(), flags, mode)
-            .map_err(|e| io(&tmp, "created", &e.into()))?;
-        let result = (|| -> fastgate_diag::Result<FileLock> {
-            let lock = FileLock::exclusive(File::from(fd)).map_err(|e| io(&tmp, "locked", &e))?;
+        let file = dir
+            .create_new(&tmp_name)
+            .map_err(|e| io(&tmp, "created", &e))?;
+        let result = (|| -> fastgate_diag::Result<RecordLock> {
+            let lock = RecordLock::exclusive(file, &tmp).map_err(|e| io(&tmp, "locked", &e))?;
             lock.file()
                 .write_all(&text)
                 .map_err(|e| io(&tmp, "written", &e))?;
-            renameat_with(
-                dir,
-                tmp_name.as_str(),
-                dir,
-                entry.as_str(),
-                RenameFlags::NOREPLACE,
-            )
-            .map_err(|e| io(&path, "created", &e.into()))?;
+            dir.rename_new(&tmp_name, &entry)
+                .map_err(|e| io(&path, "created", &e))?;
             Ok(lock)
         })();
         if result.is_err() {
-            let _ = unlinkat(dir, tmp_name.as_str(), AtFlags::empty());
+            let _ = dir.remove(&tmp_name);
         }
         Ok((path, result?))
     }

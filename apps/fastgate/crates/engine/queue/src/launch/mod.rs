@@ -14,10 +14,16 @@
 //! run is left.
 
 mod ack;
+// The payload gate's abstract socket and its peer check are Linux calls; elsewhere the gate is
+// absent and every start through it fails.
+#[cfg_attr(not(target_os = "linux"), path = "handoff/absent.rs")]
 mod handoff;
 mod launcher;
 mod result;
 mod supervise;
+// A run's RAM-backed temporary folders need tmpfs and the Linux open calls that keep a walk
+// inside one mount; elsewhere none is made.
+#[cfg_attr(not(target_os = "linux"), path = "temp/absent.rs")]
 pub(crate) mod temp;
 mod worker;
 mod write_cap;
@@ -46,7 +52,6 @@ use fastgate_base::RunId;
 use fastgate_diag::{Diagnostic, codes::queue as code};
 use fastgate_schedule::model::Registration;
 use std::ffi::OsString;
-use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command};
 use std::time::{Duration, Instant};
@@ -68,22 +73,13 @@ pub(crate) fn cpu_class(
 /// A caller that needs to wait for its command to retire after interruption.
 pub struct Interrupt {
     asked: std::sync::Arc<std::sync::atomic::AtomicBool>,
-    signals: Vec<signal_hook::SigId>,
+    signals: Vec<crate::machine::interrupt::Caught>,
 }
-
-const STOP_SIGNALS: [std::ffi::c_int; 3] = [
-    signal_hook::consts::SIGTERM,
-    signal_hook::consts::SIGINT,
-    signal_hook::consts::SIGHUP,
-];
 
 impl Interrupt {
     pub fn catch() -> std::io::Result<Self> {
         let mut flag = Self::manual();
-        for signal in STOP_SIGNALS {
-            let id = signal_hook::flag::register(signal, flag.asked.clone())?;
-            flag.signals.push(id);
-        }
+        crate::machine::interrupt::on_stop(&flag.asked, &mut flag.signals)?;
         Ok(flag)
     }
 
@@ -91,8 +87,7 @@ impl Interrupt {
     /// remain connected to the process tree's emergency retirement watcher.
     pub fn catch_coordinator() -> std::io::Result<Self> {
         let mut flag = Self::catch()?;
-        let id = signal_hook::flag::register(signal_hook::consts::SIGUSR1, flag.asked.clone())?;
-        flag.signals.push(id);
+        crate::machine::interrupt::on_settle(&flag.asked, &mut flag.signals)?;
         Ok(flag)
     }
 
@@ -117,7 +112,7 @@ impl Interrupt {
 impl Drop for Interrupt {
     fn drop(&mut self) {
         for id in self.signals.drain(..) {
-            signal_hook::low_level::unregister(id);
+            crate::machine::interrupt::release(id);
         }
     }
 }
@@ -778,7 +773,7 @@ fn plain(launcher: &[OsString], own_group: bool) -> Command {
     let mut cmd = Command::new(&launcher[0]);
     cmd.args(&launcher[1..]);
     if own_group {
-        cmd.process_group(0);
+        crate::machine::procs::start_in_own_group(&mut cmd);
     }
     cmd
 }

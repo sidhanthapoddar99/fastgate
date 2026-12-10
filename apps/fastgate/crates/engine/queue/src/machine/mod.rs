@@ -9,6 +9,7 @@ mod filesystem;
 // A test build never looks up the account's home: it must name a private queue.
 #[cfg(not(feature = "test-queue"))]
 mod home;
+pub(crate) mod interrupt;
 pub mod procs;
 pub(crate) mod units;
 pub(crate) mod witness;

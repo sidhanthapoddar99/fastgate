@@ -84,7 +84,7 @@ impl LaunchRecord {
         let Some((pid, birth)) = self.supervisor else {
             return Ok(false);
         };
-        let parent = rustix::process::getppid().map(|pid| pid.as_raw_nonzero().get() as u32);
+        let parent = fastgate_base::process::Identity::parent_pid().map_err(|e| e.to_string())?;
         Ok(parent == Some(pid) && crate::machine::procs::running(pid, birth)?)
     }
 

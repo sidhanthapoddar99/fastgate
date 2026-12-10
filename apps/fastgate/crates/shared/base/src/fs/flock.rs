@@ -29,6 +29,27 @@ pub fn open_lock_file(path: &Path) -> io::Result<File> {
     }
 }
 
+/// Opens the lock file at `path` for reading and writing, made if missing and never truncated,
+/// without following a link at its last name and, on Unix, without blocking, so a pipe planted at
+/// that name fails at once instead of stalling the caller.
+pub fn open_lock_file_nonblocking(path: &Path) -> io::Result<File> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        File::options()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC)
+            .open(path)
+    }
+    #[cfg(windows)]
+    {
+        open_lock_file(path)
+    }
+}
+
 #[derive(Debug)]
 pub struct FileLock(Option<File>);
 

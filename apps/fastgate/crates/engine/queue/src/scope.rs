@@ -6,6 +6,28 @@ pub(crate) use crate::machine::units::systemd::lease::{
     SliceOwnership, verify_memory_cap, weight,
 };
 
+/// A new lease slice for `run`, below the cgroup `own` the caller runs in, so the caller's limits
+/// bind the run, with its unit names checked against the run.
+#[cfg(target_os = "linux")]
+pub(crate) fn slice_for(
+    run: &fastgate_base::RunId,
+    own: &std::path::Path,
+) -> Result<Slice, String> {
+    let slice = Slice::for_run_at(run, Some(own));
+    slice.validate(run)?;
+    Ok(slice)
+}
+
+/// No lease slice can be made on a platform with no systemd user manager.
+#[cfg(not(target_os = "linux"))]
+pub(crate) fn slice_for(
+    run: &fastgate_base::RunId,
+    own: &std::path::Path,
+) -> Result<Slice, String> {
+    let _ = (run, own);
+    Err(crate::machine::units::ABSENT.to_owned())
+}
+
 /// Whether this user has a systemd user manager that can make scopes.
 pub fn available() -> bool {
     crate::machine::units::systemd::cgroup::manager::available()

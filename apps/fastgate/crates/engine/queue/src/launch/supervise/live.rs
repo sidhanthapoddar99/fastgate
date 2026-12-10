@@ -1,9 +1,8 @@
 //! Observe a live command's exit independently of the queue's resource checks.
 
 use crate::machine::procs;
+use crate::machine::procs::{Pinned, Signal};
 use fastgate_base::deadline::MonotonicDeadline;
-use rustix::fd::OwnedFd;
-use rustix::process::{Signal, pidfd_send_signal};
 use std::path::{Path, PathBuf};
 use std::thread::{Builder, JoinHandle};
 use std::time::Duration;
@@ -33,7 +32,7 @@ impl LiveWatch {
     }
 }
 
-fn watch(pidfd: &OwnedFd, dir: &Path, cutoff: MonotonicDeadline) -> Observation {
+fn watch(pidfd: &Pinned, dir: &Path, cutoff: MonotonicDeadline) -> Observation {
     if let Some(exit) = observe_until(pidfd, cutoff)? {
         if exit >= cutoff {
             signal_slice(dir, Signal::KILL)?;
@@ -41,22 +40,20 @@ fn watch(pidfd: &OwnedFd, dir: &Path, cutoff: MonotonicDeadline) -> Observation 
         return Ok(exit);
     }
     // Stop the exact payload before any traversal or queue I/O, then stop its descendants.
-    let signal = pidfd_send_signal(pidfd, Signal::KILL);
+    let signal = procs::send(pidfd, Signal::KILL);
     let settled = observe_until(
         pidfd,
         MonotonicDeadline::after(fastgate_exec::process::capture::GRACE).expect("retirement clock"),
     );
     signal_slice(dir, Signal::KILL)?;
-    if let Err(error) = signal
-        && error != rustix::io::Errno::SRCH
-    {
+    if let Err(error) = signal {
         return Err(format!("the live payload could not be killed: {error}"));
     }
     settled?.ok_or_else(|| "the live payload exit could not be confirmed after SIGKILL".into())
 }
 
 fn observe_until(
-    pidfd: &OwnedFd,
+    pidfd: &Pinned,
     cutoff: MonotonicDeadline,
 ) -> Result<Option<MonotonicDeadline>, String> {
     loop {

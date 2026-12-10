@@ -7,15 +7,14 @@ mod pressure;
 use super::ack::AckFile;
 use super::launcher::{Call, Resources, Tree};
 use super::{GRACE, POLL, PayloadTiming};
-use crate::machine::{procs, witness::GroupWitness};
+use crate::machine::procs::{self, Signal};
+use crate::machine::witness::GroupWitness;
 use crate::scope::{FailedScope, Slice, SliceMemory};
 use crate::store::Store;
 use fastgate_base::deadline::MonotonicDeadline;
 use fastgate_exec::isolation::stop::{StopEvent, StopPlan, StopReason, StopSent, StopStep};
 pub(super) use live::LiveWatch;
 use pressure::SlicePressure;
-use rustix::process::Signal;
-use std::os::unix::process::ExitStatusExt;
 use std::process::{Child, ExitStatus};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
@@ -26,7 +25,7 @@ pub(super) fn run(
     child: &mut Child,
     ack: &mut AckFile,
     asked: &AtomicBool,
-    resources: Resources,
+    mut resources: Resources,
     (released, live, trouble): (
         MonotonicDeadline,
         Result<Option<LiveWatch>, String>,
@@ -37,6 +36,7 @@ pub(super) fn run(
         Ok(live) => (live, trouble),
         Err(error) => (None, trouble.or(Some(error))),
     };
+    let witness = resources.witness.take();
     let mut supervisor = Supervisor {
         call,
         store,
@@ -48,7 +48,7 @@ pub(super) fn run(
         live,
         troubled: false,
         pressure: SlicePressure::Clear,
-        witness: GroupWitness::new(&call.ack),
+        witness,
     };
     if let Some(why) = trouble {
         supervisor.trouble(&why);
@@ -73,7 +73,7 @@ struct Supervisor<'a> {
     live: Option<LiveWatch>,
     troubled: bool,
     pressure: SlicePressure,
-    witness: GroupWitness,
+    witness: Option<GroupWitness>,
 }
 
 impl Supervisor<'_> {
@@ -121,7 +121,7 @@ impl Supervisor<'_> {
     /// cutoff so the grace ends on time.
     fn wait_for_exit(
         &mut self,
-        pidfd: Option<&rustix::fd::OwnedFd>,
+        pidfd: Option<&procs::Pinned>,
         exited: &mut Option<(Instant, MonotonicDeadline)>,
         ending: &mut Option<StopPlan>,
         grace: Duration,
@@ -222,9 +222,14 @@ impl Supervisor<'_> {
     }
 
     fn refresh_group_identity(&mut self, ending: &mut Option<StopPlan>) {
-        if self.call.tree == Tree::Group
-            && let Err(why) = self.witness.refresh(self.child.id())
-        {
+        if self.call.tree != Tree::Group {
+            return;
+        }
+        let refreshed = match &mut self.witness {
+            Some(witness) => witness.refresh(self.child.id()),
+            None => Err("the group witness was never begun".into()),
+        };
+        if let Err(why) = refreshed {
             self.trouble(&why);
             if ending.is_none() {
                 self.end_now(ending, StopReason::Trouble);
@@ -232,7 +237,7 @@ impl Supervisor<'_> {
         }
     }
 
-    fn child_exited(&mut self, pidfd: Option<&rustix::fd::OwnedFd>) -> bool {
+    fn child_exited(&mut self, pidfd: Option<&procs::Pinned>) -> bool {
         if let Some(fd) = pidfd {
             match procs::exited_within(fd, POLL) {
                 Ok(exited) => return exited,
@@ -477,5 +482,5 @@ impl Supervisor<'_> {
 pub(super) fn exit_code(status: ExitStatus) -> i32 {
     status
         .code()
-        .unwrap_or_else(|| 128 + status.signal().unwrap_or(0))
+        .unwrap_or_else(|| 128 + crate::machine::procs::ending_signal(status).unwrap_or(0))
 }

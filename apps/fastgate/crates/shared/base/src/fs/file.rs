@@ -13,6 +13,27 @@ pub struct FileId {
     pub inode: u64,
 }
 
+/// Sets `options` to open the last name itself, never what a link there points at. With
+/// `nonblocking`, on Unix the open also never waits on a pipe planted at that name. These flags
+/// replace any custom flags set before.
+pub fn no_follow(
+    options: &mut std::fs::OpenOptions,
+    nonblocking: bool,
+) -> &mut std::fs::OpenOptions {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        let block = if nonblocking { libc::O_NONBLOCK } else { 0 };
+        options.custom_flags(libc::O_NOFOLLOW | block)
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        let _ = nonblocking;
+        options.custom_flags(super::windows_rules::FILE_FLAG_OPEN_REPARSE_POINT)
+    }
+}
+
 /// Identity of this exact open handle, even if its name has been replaced.
 #[cfg(unix)]
 pub fn id_from_file(file: &File) -> io::Result<FileId> {

@@ -55,11 +55,13 @@ pub use launch::{LaunchPhase, LaunchRecord, Stage};
 pub(crate) use reclaim::orphan::SWEEPS;
 
 use fastgate_base::RunId;
+use fastgate_base::fs::file::FileId;
 use fastgate_diag::{Diagnostic, codes::queue as code};
 use fastgate_store::{Area, Home};
 use std::fs::File;
 use std::io::{BufRead, BufReader};
-use std::os::unix::fs::{DirBuilderExt, MetadataExt};
+#[cfg(unix)]
+use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
 /// The admission lock shared by every live queue writer.
@@ -88,9 +90,9 @@ pub struct Store {
     /// The device and inode of the format's folder and of every live folder in it, in the order of
     /// [`LIVE`], when the queue was opened. A scan checks them again, so a folder moved or replaced
     /// since is an error, never an empty queue, and a prune works only in the folders pinned.
-    pinned: Vec<(u64, u64)>,
+    pinned: Vec<FileId>,
     /// The same for the kept folder, when the queue made it; `None` for a queue opened to read.
-    kept_pin: Option<(u64, u64)>,
+    kept_pin: Option<FileId>,
 }
 
 impl Store {
@@ -205,7 +207,7 @@ impl Store {
     }
 
     /// The pinned identity of the live folder `name`, or of the format's folder for `""`.
-    pub(crate) fn pinned(&self, name: &str) -> Option<(u64, u64)> {
+    pub(crate) fn pinned(&self, name: &str) -> Option<FileId> {
         if name.is_empty() {
             return self.pinned.first().copied();
         }
@@ -214,7 +216,7 @@ impl Store {
     }
 
     /// The pinned identity of the kept folder, when the queue made it.
-    pub(crate) fn kept_pinned(&self) -> Option<(u64, u64)> {
+    pub(crate) fn kept_pinned(&self) -> Option<FileId> {
         self.kept_pin
     }
 
@@ -267,7 +269,7 @@ impl Store {
 
 /// Creates `dir` if it is missing, and checks it is a real folder this user owns.
 pub(crate) fn make_dir(dir: &Path) -> fastgate_diag::Result<()> {
-    match std::fs::DirBuilder::new().mode(0o700).create(dir) {
+    match fastgate_base::fs::atomic::private_dir_builder().create(dir) {
         Ok(()) => {}
         Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
         Err(e) => return Err(io(dir, "created", &e)),
@@ -293,30 +295,55 @@ fn make_format(live: &Path) -> fastgate_diag::Result<()> {
     for dir in LIVE {
         make_dir(&tmp.path().join(dir))?;
     }
-    let id = Path::new("/proc/sys/kernel/random/uuid");
-    let value = std::fs::read_to_string(id).map_err(|e| io(id, "read", &e))?;
+    let id = Path::new(fastgate_base::random::SOURCE);
+    let value = fastgate_base::random::uuid().map_err(|e| io(id, "read", &e))?;
     let file = tmp.path().join(ID_FILE);
     records::durable(
         &file,
-        fastgate_base::fs::atomic::write(&file, value.trim().as_bytes())?,
+        fastgate_base::fs::atomic::write(&file, value.as_bytes())?,
     )?;
-    match rustix::fs::renameat_with(
-        rustix::fs::CWD,
-        tmp.path(),
-        rustix::fs::CWD,
-        &root,
-        rustix::fs::RenameFlags::NOREPLACE,
-    ) {
-        Ok(()) | Err(rustix::io::Errno::EXIST | rustix::io::Errno::NOTEMPTY) => {}
-        Err(e) => return Err(io(&root, "created", &e.into())),
-    }
+    rename_format(live, tmp.path(), &root).map_err(|e| io(&root, "created", &e))?;
     File::open(live)
         .and_then(|dir| dir.sync_all())
         .map_err(|e| io(live, "flushed", &e))?;
     layout(&root)
 }
 
-fn identify(root: &Path) -> fastgate_diag::Result<(String, Vec<(u64, u64)>)> {
+/// Moves the built format folder `tmp` to `root`, both in `live`, never over one there. One
+/// another process put there first is kept, and is as good.
+#[cfg(unix)]
+fn rename_format(live: &Path, tmp: &Path, root: &Path) -> std::io::Result<()> {
+    let _ = live;
+    match rustix::fs::renameat_with(
+        rustix::fs::CWD,
+        tmp,
+        rustix::fs::CWD,
+        root,
+        rustix::fs::RenameFlags::NOREPLACE,
+    ) {
+        Ok(()) | Err(rustix::io::Errno::EXIST | rustix::io::Errno::NOTEMPTY) => Ok(()),
+        Err(e) => Err(e.into()),
+    }
+}
+
+/// Moves the built format folder `tmp` to `root`, both in `live`, never over one there. One
+/// another process put there first is kept, and is as good.
+#[cfg(windows)]
+fn rename_format(live: &Path, tmp: &Path, root: &Path) -> std::io::Result<()> {
+    let name = |p: &Path| {
+        p.file_name()
+            .and_then(|n| n.to_str())
+            .map(str::to_owned)
+            .ok_or_else(|| std::io::Error::other("the folder name is not Unicode"))
+    };
+    let dir = fastgate_base::fs::dir::Dir::open(live)?;
+    match dir.rename_new(&name(tmp)?, &name(root)?) {
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Ok(()),
+        other => other,
+    }
+}
+
+fn identify(root: &Path) -> fastgate_diag::Result<(String, Vec<FileId>)> {
     let pinned = pin(root)?;
     let path = root.join(ID_FILE);
     let invalid = std::io::Error::new(std::io::ErrorKind::InvalidData, "invalid queue identity");
@@ -345,12 +372,12 @@ fn layout(root: &Path) -> fastgate_diag::Result<()> {
 
 /// The device and inode of the format's folder and of every live folder in it. Every live folder
 /// must be on the format folder's device, so a lease always moves to `retired/` by a rename.
-fn pin(root: &Path) -> fastgate_diag::Result<Vec<(u64, u64)>> {
+fn pin(root: &Path) -> fastgate_diag::Result<Vec<FileId>> {
     let mut out = vec![identity(root)?];
     for name in LIVE {
         let dir = root.join(name);
         let id = identity(&dir)?;
-        if id.0 != out[0].0 {
+        if id.device != out[0].device {
             let why = "it is on another filesystem than the queue's folder";
             return Err(io(&dir, "used", &std::io::Error::other(why)));
         }
@@ -360,13 +387,8 @@ fn pin(root: &Path) -> fastgate_diag::Result<Vec<(u64, u64)>> {
 }
 
 /// The device and inode of `dir`, never through a link.
-pub(crate) fn identity(dir: &Path) -> fastgate_diag::Result<(u64, u64)> {
-    identity_now(dir).map_err(|e| io(dir, "read", &e))
-}
-
-fn identity_now(dir: &Path) -> std::io::Result<(u64, u64)> {
-    let meta = dir.symlink_metadata()?;
-    Ok((meta.dev(), meta.ino()))
+pub(crate) fn identity(dir: &Path) -> fastgate_diag::Result<FileId> {
+    fastgate_base::fs::file::id_at(dir).map_err(|e| io(dir, "read", &e))
 }
 
 /// Whether `run` is still in the queue cannot be told.
@@ -429,7 +451,15 @@ fn filesystem_refused(dir: &Path, cause: &str) -> Box<Diagnostic> {
 /// Whether `dir` is a real folder of this user, never a link.
 fn check_dir(dir: &Path) -> fastgate_diag::Result<()> {
     let meta = std::fs::symlink_metadata(dir).map_err(|e| io(dir, "read", &e))?;
+    // On Windows the folder sits under the user's own profile, whose access list keeps other
+    // users out; the check there is that it is a plain folder, not a junction or other reparse
+    // point that could lead elsewhere.
+    #[cfg(unix)]
     let own = meta.uid() == rustix::process::geteuid().as_raw();
+    #[cfg(windows)]
+    let own = fastgate_base::fs::windows_rules::plain_folder(
+        std::os::windows::fs::MetadataExt::file_attributes(&meta),
+    );
     if meta.file_type().is_symlink() || !meta.is_dir() || !own {
         let why = "it must be a folder of this user, not a link";
         return Err(io(dir, "used", &std::io::Error::other(why)));

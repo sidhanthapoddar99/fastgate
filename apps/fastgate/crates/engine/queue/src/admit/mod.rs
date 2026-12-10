@@ -12,8 +12,11 @@ mod wait;
 mod within;
 
 use plan::above_bound;
+// The queue's snapshot view uses these, and the off-Linux build of this tree has no view yet.
+#[cfg_attr(not(target_os = "linux"), allow(unused_imports))]
 pub(crate) use plan::budget;
 pub use plan::plan;
+#[cfg_attr(not(target_os = "linux"), allow(unused_imports))]
 pub(crate) use plan::{plan_budget, plan_observed};
 use validate::{check_ask, never_starts};
 use wait::WaitFor;
@@ -171,9 +174,7 @@ impl Queue {
     fn choose_slice(&self, run: &RunId) -> fastgate_diag::Result<Option<crate::scope::Slice>> {
         if self.scopes && crate::scope::available() {
             let own = machine::cgroup::own()?;
-            let slice = crate::scope::Slice::for_run_at(run, Some(&own));
-            slice
-                .validate(run)
+            let slice = crate::scope::slice_for(run, &own)
                 .map_err(|why| Diagnostic::error(&code::COMMAND_NOT_RUN, why))?;
             Ok(Some(slice))
         } else {

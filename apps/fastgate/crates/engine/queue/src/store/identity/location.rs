@@ -67,8 +67,7 @@ fn unavailable(cause: &str) -> Box<Diagnostic> {
 
 /// The kernel boot ID is constant for the process lifetime.
 pub fn boot_id() -> Result<&'static str> {
-    fastgate_base::process::linux::boot_id()
-        .map_err(|e| io(Path::new(fastgate_base::proc::BOOT_ID), "read", &e))
+    crate::machine::boot_id().map_err(|(file, e)| io(file, "read", &e))
 }
 
 #[cfg(test)]

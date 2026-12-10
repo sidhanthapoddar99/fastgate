@@ -1,19 +1,27 @@
 //! Advisory activity from the native recorder below this exact admitted slice.
 
 use super::Ended;
+use crate::machine::units::Pin;
+#[cfg(target_os = "linux")]
 use crate::machine::units::systemd::scope::name;
 use fastgate_base::bounded_io;
 use fastgate_base::deadline::MonotonicDeadline;
+#[cfg(target_os = "linux")]
 use rustix::fd::OwnedFd;
+#[cfg(target_os = "linux")]
 use rustix::fs::{self, Dir, Mode, OFlags, ResolveFlags};
 use std::time::{Duration, Instant};
 
 const SAMPLE_INTERVAL: Duration = Duration::from_millis(250);
 const SAMPLE_WINDOW: Duration = Duration::from_millis(10);
 const RECENT: Duration = Duration::from_secs(1);
+#[cfg(target_os = "linux")]
 const MAX_DEPTH: usize = 8;
+#[cfg(target_os = "linux")]
 const MAX_ENTRIES: usize = 768;
+#[cfg(target_os = "linux")]
 const MAX_NATIVE_STARTS: u32 = 16;
+#[cfg(target_os = "linux")]
 const CGROUP2: i64 = 0x6367_7270;
 const NOTE: &str =
     "An optional Rust recorder was active shortly before retirement and may have contributed.";
@@ -26,7 +34,7 @@ pub(super) struct Activity {
 }
 
 impl Activity {
-    pub(super) fn sample(&mut self, pin: &OwnedFd, unit: &str) {
+    pub(super) fn sample(&mut self, pin: &Pin, unit: &str) {
         let now = Instant::now();
         if self
             .last_probe
@@ -81,12 +89,21 @@ fn memory_retirement(why: &str) -> bool {
         || (why.starts_with("the kernel recorded ") && why.contains(" OOM kill(s) in the run;"))
 }
 
+/// No cgroup tree holds a recorder on this platform.
+#[cfg(not(target_os = "linux"))]
+fn active_below(pin: &Pin, unit: &str) -> bool {
+    let _ = unit;
+    match *pin {}
+}
+
+#[cfg(target_os = "linux")]
 fn active_below(pin: &OwnedFd, unit: &str) -> bool {
     let mut left = MAX_ENTRIES;
     fs::fstatfs(pin).is_ok_and(|stat| stat.f_type == CGROUP2)
         && walk(pin, unit, Kind::Lease, &mut left, MAX_DEPTH)
 }
 
+#[cfg(target_os = "linux")]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Kind {
     Lease,
@@ -95,6 +112,7 @@ enum Kind {
     Scope,
 }
 
+#[cfg(target_os = "linux")]
 fn child_kind(parent: Kind, unit: &str, child: &str) -> Option<Kind> {
     if parent == Kind::Target {
         let stem = child.strip_suffix(".scope")?;
@@ -115,6 +133,7 @@ fn child_kind(parent: Kind, unit: &str, child: &str) -> Option<Kind> {
     }
 }
 
+#[cfg(target_os = "linux")]
 fn walk(dir: &OwnedFd, unit: &str, kind: Kind, left: &mut usize, depth: usize) -> bool {
     if kind == Kind::Scope {
         return recorder_active(dir);
@@ -144,6 +163,7 @@ fn walk(dir: &OwnedFd, unit: &str, kind: Kind, left: &mut usize, depth: usize) -
     false
 }
 
+#[cfg(target_os = "linux")]
 fn directory(dir: &OwnedFd, name: &str) -> rustix::io::Result<OwnedFd> {
     fs::openat2(
         dir,
@@ -154,6 +174,7 @@ fn directory(dir: &OwnedFd, name: &str) -> rustix::io::Result<OwnedFd> {
     )
 }
 
+#[cfg(target_os = "linux")]
 fn recorder_active(scope: &OwnedFd) -> bool {
     let (Ok(recorder), Ok(verdict)) = (
         directory(scope, "rust-recorder"),

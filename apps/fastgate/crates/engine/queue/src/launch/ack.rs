@@ -10,11 +10,22 @@ use fastgate_base::fs::flock::FileLock;
 use fastgate_schedule::model::Registration;
 use serde::{Deserialize, Serialize};
 use std::io::Write;
-use std::os::unix::process::ExitStatusExt;
 use std::path::{Path, PathBuf};
 use std::process::ExitStatus;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
+
+/// The error a startup step past its deadline gives: the system's own timed-out error.
+fn timed_out() -> std::io::Error {
+    #[cfg(unix)]
+    {
+        rustix::io::Errno::TIMEDOUT.into()
+    }
+    #[cfg(windows)]
+    {
+        std::io::ErrorKind::TimedOut.into()
+    }
+}
 
 const AUTHORIZATION_TIMEOUT: Duration = Duration::from_secs(5);
 const RECEIPT_POLL: Duration = Duration::from_millis(10);
@@ -104,11 +115,9 @@ pub(super) enum AckFile {
 
 impl AckFile {
     fn create(path: &Path) -> std::io::Result<Self> {
-        use std::os::unix::fs::OpenOptionsExt;
-        std::fs::OpenOptions::new()
-            .append(true)
-            .create_new(true)
-            .custom_flags(rustix::fs::OFlags::NOFOLLOW.bits() as i32)
+        let mut options = std::fs::OpenOptions::new();
+        options.append(true).create_new(true);
+        fastgate_base::fs::file::no_follow(&mut options, false)
             .open(path)
             .map(Self::New)
     }
@@ -150,7 +159,7 @@ impl AckFile {
         let mut file = Self::wait_reserved(path, seq, StartupPhase::Reserved, deadline)?;
         let authorize = move || {
             if deadline.remaining().is_zero() {
-                return Err(rustix::io::Errno::TIMEDOUT.into());
+                return Err(timed_out());
             }
             if !permitted() {
                 return Ok(false);
@@ -200,13 +209,9 @@ impl AckFile {
     }
 
     fn open_reserved(path: &Path, seq: u64, phase: StartupPhase) -> std::io::Result<Option<Self>> {
-        use std::os::unix::fs::OpenOptionsExt;
-        let flags = rustix::fs::OFlags::NOFOLLOW | rustix::fs::OFlags::NONBLOCK;
-        let file = std::fs::OpenOptions::new()
-            .read(true)
-            .append(true)
-            .custom_flags(flags.bits() as i32)
-            .open(path)?;
+        let mut options = std::fs::OpenOptions::new();
+        options.read(true).append(true);
+        let file = fastgate_base::fs::file::no_follow(&mut options, true).open(path)?;
         if !file.metadata()?.is_file() {
             return Err(std::io::Error::other("the acknowledgement is invalid"));
         }
@@ -250,7 +255,7 @@ impl AckFile {
         memory: Option<&SliceMemory>,
         payload_timing: Option<PayloadTiming>,
     ) -> std::io::Result<()> {
-        let raw = status.into_raw();
+        let raw = crate::machine::procs::status_raw(status);
         match memory {
             Some(memory) => {
                 let evidence = EndEvidence {
@@ -524,7 +529,7 @@ fn read_event(ack: &mut Ack, line: &str) -> Option<()> {
             let (raw, memory) = result
                 .split_once(' ')
                 .map_or((result, None), |(raw, memory)| (raw, Some(memory)));
-            ack.end = Some(ExitStatus::from_raw(raw.parse().ok()?));
+            ack.end = Some(crate::machine::procs::status_from_raw(raw.parse().ok()?));
             if let Some(data) = memory {
                 let evidence: EndEvidence = serde_json::from_str(data).ok()?;
                 if evidence

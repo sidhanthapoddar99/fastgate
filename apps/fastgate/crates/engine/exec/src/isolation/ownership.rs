@@ -49,3 +49,36 @@ impl SliceOwnership {
 pub fn description(ack: &str) -> String {
     format!("fast-gate launch {ack}")
 }
+
+/// A slice's cgroup folder held open. No platform but Linux has a cgroup tree, so none can be
+/// held there, and a value that would need one cannot be made.
+#[cfg(not(target_os = "linux"))]
+#[derive(Debug)]
+pub enum CgroupPin {}
+
+#[cfg(not(target_os = "linux"))]
+impl CgroupPin {
+    pub fn try_clone(&self) -> std::io::Result<Self> {
+        match *self {}
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+impl SliceOwnership {
+    /// No cgroup can be pinned on this platform.
+    pub fn pin(&self, dir: &std::path::Path) -> Result<CgroupPin, String> {
+        Err(format!(
+            "{} cannot be pinned: this platform has no cgroup tree",
+            dir.display()
+        ))
+    }
+
+    pub fn stop_pinned(
+        &self,
+        group: CgroupPin,
+        stopped: &dyn Fn() -> bool,
+    ) -> Result<(), super::outcome::RetirementError> {
+        let _ = stopped;
+        match group {}
+    }
+}

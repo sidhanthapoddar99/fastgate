@@ -73,13 +73,7 @@ impl Tree {
                     )),
                 }
             }
-            Tree::Group => {
-                let (group, me) = (rustix::process::getpgrp(), rustix::process::getpid());
-                match group == me {
-                    true => Ok(()),
-                    false => Err("the launcher does not lead a process group of its own".into()),
-                }
-            }
+            Tree::Group => crate::machine::procs::lead_own_group(),
             Tree::Child => Ok(()),
         }
     }
@@ -297,14 +291,9 @@ pub fn launcher(args: &[OsString]) -> i32 {
     // Caught, so a SIGTERM sent to the run's tree reaches the launcher as a request to end it. The
     // command starts with every signal at its default, because a caught signal is reset by exec.
     let asked = Arc::new(AtomicBool::new(false));
-    for sig in [
-        signal_hook::consts::SIGTERM,
-        signal_hook::consts::SIGINT,
-        signal_hook::consts::SIGHUP,
-    ] {
-        if signal_hook::flag::register(sig, Arc::clone(&asked)).is_err() {
-            return 3;
-        }
+    // Caught for the whole life of the launcher, so never released.
+    if crate::machine::interrupt::on_stop(&asked, &mut Vec::new()).is_err() {
+        return 3;
     }
     let Ok(mut ack) = fastgate_base::bounded_io::within_cutoff(Some(call.startup.opening), || {
         AckFile::claim(&call.ack, call.registration.seq, None)
@@ -430,6 +419,8 @@ pub(super) struct Resources {
     pub(super) cap_baseline: [Option<crate::scope::CapBaseline>; 2],
     pub(super) scope_owner: crate::scope::SliceOwnership,
     pub(super) write_cap: Option<super::write_cap::Meter>,
+    /// The ledger of a group unit's members, begun before the payload was let start.
+    pub(super) witness: Option<crate::machine::witness::GroupWitness>,
 }
 
 impl Resources {
@@ -456,13 +447,13 @@ impl Call {
         let prepared = fastgate_base::bounded_io::within_cutoff(Some(self.startup.opening), || {
             self.prepare(store, asked, temp_root, opening)
         });
-        let Some(resources) = prepared.map_err(|why| timed_why(Some(opening), why))? else {
+        let Some(mut resources) = prepared.map_err(|why| timed_why(Some(opening), why))? else {
             return Ok(None);
         };
         if asked.load(Ordering::Relaxed) {
             return Ok(None);
         }
-        let (child, pending) = self.spawn_gate(&resources, Some(opening))?;
+        let (child, pending) = self.spawn_gate(&mut resources, Some(opening))?;
         let mut notes = StartNotes::new(ack, &self.ack);
         let grant = fastgate_base::bounded_io::within_cutoff(self.startup.memory.cutoff(), || {
             self.grant(
@@ -559,6 +550,7 @@ impl Call {
             units,
             cap_baseline,
             scope_owner,
+            witness: None,
         }))
     }
 
@@ -842,9 +834,12 @@ impl Call {
         Ok(record)
     }
 
+    /// Starts the payload's gate, which holds the payload until it is authorized. For a group
+    /// unit, the witness is begun once the gate runs and before it can be authorized, so the
+    /// group is tied to the run by a ledger before any of the payload runs.
     fn spawn_gate(
         &self,
-        resources: &Resources,
+        resources: &mut Resources,
         deadline: Option<Instant>,
     ) -> Result<(Child, Pending), String> {
         super::check_time(deadline, None).map_err(|d| d.cause)?;
@@ -853,18 +848,29 @@ impl Call {
         if let Some(temp) = &resources.temp {
             temp.env(&mut cmd);
         }
+        let mut witness = None;
         if self.tree == Tree::Group {
             let path = crate::machine::witness::witness_dir(&self.ack);
             std::fs::create_dir(&path).map_err(|e| format!("group witness folder: {e}"))?;
+            let me = procs::this_process().map_err(|d| d.cause)?;
+            witness = Some(crate::machine::witness::GroupWitness::new(&self.ack, me));
         }
         let child = super::handoff::spawn(cmd, deadline).map_err(|e| timed_why(deadline, e))?;
-        match handoff.peer(child.id(), deadline) {
-            Ok(pending) => Ok((child, pending)),
+        let pending = match handoff.peer(child.id(), deadline) {
+            Ok(pending) => pending,
             Err(e) => {
                 super::handoff::stop(child);
-                Err(timed_why(deadline, e))
+                return Err(timed_why(deadline, e));
             }
+        };
+        if let Some(witness) = &mut witness
+            && let Err(why) = witness.begin(child.id())
+        {
+            super::handoff::stop(child);
+            return Err(format!("the group witness could not be written: {why}"));
         }
+        resources.witness = witness;
+        Ok((child, pending))
     }
 
     fn confirm_inherited(record: &crate::store::LaunchRecord) -> Result<(), String> {

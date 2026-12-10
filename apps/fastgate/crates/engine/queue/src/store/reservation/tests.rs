@@ -65,7 +65,7 @@ fn pin_parent(cgroup: &Path, parent: &Lease) -> LaunchRecord {
     std::fs::create_dir(cgroup).unwrap();
     std::fs::write(cgroup.join("memory.max"), (400 * MIB).to_string()).unwrap();
     std::fs::write(cgroup.join("memory.current"), (50 * MIB).to_string()).unwrap();
-    let (device, inode) = super::super::identity(cgroup).unwrap();
+    let fastgate_base::fs::file::FileId { device, inode } = super::super::identity(cgroup).unwrap();
     let mut launch = LaunchRecord::for_ticket(&parent.ticket);
     launch.stage = super::super::Stage::Running;
     launch.slice_dir = Some(cgroup.to_owned());

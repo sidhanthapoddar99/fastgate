@@ -5,6 +5,8 @@
 use super::{Ack, Ended, Finished, GRACE, POLL, Start, Started, ack_name, read_ack};
 use crate::history::Measured;
 use crate::machine;
+use crate::machine::procs::Pinned;
+use crate::machine::units::Pin;
 use crate::machine::units::systemd::scope::{RetirementError, RetirementStage};
 use crate::scope::{FailedScope, LauncherOom, Slice, SliceMemory, SliceOwnership};
 use crate::store::{Presence, io};
@@ -12,7 +14,6 @@ use fastgate_base::bounded_io;
 use fastgate_base::deadline::MonotonicDeadline;
 use fastgate_base::time::now_ms;
 use fastgate_diag::{Diagnostic, codes::queue as code};
-use rustix::fd::OwnedFd;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
@@ -87,7 +88,7 @@ impl ReceiptOwner {
 
 pub(super) struct SampledSlice {
     owner: SliceOwnership,
-    pin: OwnedFd,
+    pin: Pin,
     peak: Option<u64>,
     recorder: recorder::Activity,
 }
@@ -149,7 +150,7 @@ fn delegate_interrupt(command: Option<(u32, u64)>, grace: &mut Option<Instant>) 
     let Some((pid, birth)) = command else {
         return false;
     };
-    if machine::procs::signal_identity(pid, birth, rustix::process::Signal::USR1) == Ok(true) {
+    if machine::procs::signal_identity(pid, birth, machine::procs::Signal::USR1) == Ok(true) {
         *grace = Some(Instant::now() + GRACE);
         return true;
     }
@@ -447,7 +448,7 @@ impl Started {
 
     fn poll_launcher(
         &mut self,
-        pidfd: &OwnedFd,
+        pidfd: &Pinned,
         cutoff: impl Fn() -> Option<MonotonicDeadline>,
         interrupted: impl Fn() -> bool,
         mut observe: impl FnMut(&Path),
@@ -519,7 +520,7 @@ impl Started {
 
     fn ask_retirement(
         &self,
-        pidfd: &OwnedFd,
+        pidfd: &Pinned,
         cutoff: Option<MonotonicDeadline>,
     ) -> fastgate_diag::Result<bool> {
         bounded_io::within_cutoff(cutoff, || {
@@ -540,7 +541,7 @@ impl Started {
 
     fn launcher_exited(
         &self,
-        pidfd: &OwnedFd,
+        pidfd: &Pinned,
         cutoff: Option<MonotonicDeadline>,
     ) -> fastgate_diag::Result<bool> {
         self.check_poll_cutoff(cutoff)?;
@@ -599,7 +600,7 @@ impl Started {
 
     fn request_interrupt(
         &self,
-        pidfd: &OwnedFd,
+        pidfd: &Pinned,
         deadline: Option<Instant>,
     ) -> fastgate_diag::Result<()> {
         if !self.owns {
@@ -622,12 +623,10 @@ impl Started {
         Ok(())
     }
 
-    fn signal_launcher(&self, pidfd: &OwnedFd) -> fastgate_diag::Result<()> {
+    fn signal_launcher(&self, pidfd: &Pinned) -> fastgate_diag::Result<()> {
         // Let an attached supervisor stop its tree. Killing it could abandon the command.
-        match rustix::process::pidfd_send_signal(pidfd, rustix::process::Signal::TERM) {
-            Ok(()) | Err(rustix::io::Errno::SRCH) => Ok(()),
-            Err(e) => Err(self.unknown(&format!("its launcher could not be interrupted: {e}"))),
-        }
+        machine::procs::send(pidfd, machine::procs::Signal::TERM)
+            .map_err(|e| self.unknown(&format!("its launcher could not be interrupted: {e}")))
     }
 
     /// Gives the run's slice [`GRACE`] and then proves the pinned cgroup was removed.
@@ -784,11 +783,7 @@ fn interrupted(ack: Option<&Ack>, status: std::process::ExitStatus) -> Option<&A
     })
 }
 
-fn wait_for_empty(
-    dir: &Path,
-    held: &OwnedFd,
-    deadline: Option<Instant>,
-) -> Option<RetirementError> {
+fn wait_for_empty(dir: &Path, held: &Pin, deadline: Option<Instant>) -> Option<RetirementError> {
     let grace = Instant::now() + GRACE;
     let end = deadline.map_or(grace, |end| end.min(grace));
     let mut observation_error = None;
@@ -919,6 +914,7 @@ mod tests {
     use crate::launch::watch::OPENING_TIMEOUT;
     use crate::store::Store;
     use fastgate_schedule::model::Registration;
+    use rustix::fd::OwnedFd;
     use std::os::unix::process::ExitStatusExt;
     use std::path::PathBuf;
     use std::process::ExitStatus;

@@ -627,6 +627,7 @@ name = "fastgate-base"
 version = "0.0.0"
 dependencies = [
  "fastgate-diag",
+ "getrandom 0.4.3",
  "globset",
  "libc",
  "libproc",

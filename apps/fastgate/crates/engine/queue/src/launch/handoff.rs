@@ -36,7 +36,7 @@ pub(super) fn retire_unsubmitted(mut child: Child, deadline: Option<Instant>) ->
         SPAWN_TIMEOUT.min(end.saturating_duration_since(Instant::now()))
     });
     let pin = crate::machine::procs::pin(child.id()).map_err(io::Error::other)?;
-    client::signal_child(&child, rustix::process::Signal::KILL)?;
+    client::signal_child(&child, crate::machine::procs::Signal::KILL)?;
     if crate::machine::procs::exited_within(&pin, limit).map_err(io::Error::other)? {
         child.wait()?;
         Ok(())

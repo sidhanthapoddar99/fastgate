@@ -3,10 +3,13 @@
 //! `steer` off Linux map to the portable queue, so the same file paths cannot also be compiled
 //! there under those names. This root compiles them under their real names, so a cross check sees
 //! every line that will replace the portable queue. On Linux it is empty, because the library
-//! already builds these files. It is built only with the `one-source` feature until every module
-//! compiles on every platform.
-#![cfg(all(not(target_os = "linux"), feature = "one-source"))]
+//! already builds these files. Every check off Linux builds it, so no change can break a platform
+//! without that check failing.
+#![cfg(not(target_os = "linux"))]
 pub mod admit;
+// RAM build placement needs tmpfs, the Linux open calls that keep a walk inside one mount, and a
+// cgroup to charge a cache to; this platform has none, so its builds module is the absent half.
+#[path = "builds/absent.rs"]
 pub mod builds;
 mod clock;
 pub mod disk;

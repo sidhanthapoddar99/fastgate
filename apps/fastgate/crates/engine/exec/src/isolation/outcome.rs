@@ -85,6 +85,8 @@ impl fmt::Display for RetirementError {
     }
 }
 
+impl std::error::Error for RetirementError {}
+
 /// What a cgroup holds now: its memory, its peak and its CPU time. `None` once the cgroup is gone.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub struct Usage {

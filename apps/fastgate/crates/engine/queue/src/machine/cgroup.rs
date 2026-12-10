@@ -7,6 +7,7 @@ use fastgate_base::kernel_files;
 use fastgate_schedule::model::CgroupMemory;
 use std::path::{Path, PathBuf};
 
+use crate::machine::units::Pin;
 use crate::machine::units::systemd::{membership, memory_sample};
 pub(crate) use membership::prove as prove_membership;
 
@@ -28,7 +29,7 @@ pub fn memory(dir: &Path) -> fastgate_diag::Result<Option<CgroupMemory>> {
         .map_err(|why| unreadable(dir, &why.to_string()))
 }
 
-pub(crate) fn pinned_memory(dir: rustix::fd::OwnedFd) -> std::io::Result<Option<CgroupMemory>> {
+pub(crate) fn pinned_memory(dir: Pin) -> std::io::Result<Option<CgroupMemory>> {
     fastgate_base::bounded_io::with_deadline(move || memory_sample::read_at(&dir))
         .map(|reading| reading.map(limit_and_use))
 }
@@ -49,9 +50,9 @@ pub(crate) fn cache_estimate(dir: &Path) -> Option<u64> {
 }
 
 pub(crate) fn child_capacity(
-    parent: rustix::fd::OwnedFd,
+    parent: Pin,
     grant: u64,
-    children: Vec<(rustix::fd::OwnedFd, u64, usize)>,
+    children: Vec<(Pin, u64, usize)>,
 ) -> std::io::Result<u64> {
     fastgate_base::bounded_io::with_deadline(move || {
         memory_sample::capacity(&parent, grant, &children)
@@ -60,7 +61,7 @@ pub(crate) fn child_capacity(
 
 /// The largest independent request the parent can fit after sibling grants retire.
 pub(crate) fn child_upper_bound(
-    parent: rustix::fd::OwnedFd,
+    parent: Pin,
     grant: u64,
     caller: Option<PathBuf>,
     supervisor_scope: Option<PathBuf>,
@@ -116,6 +117,7 @@ pub fn cpu_quota(dir: &Path) -> fastgate_diag::Result<Option<u64>> {
 }
 
 /// The highest memory the cgroup at `dir` has held, from its `memory.peak`.
+#[cfg(target_os = "linux")]
 pub(crate) fn peak(dir: &Path) -> std::io::Result<u64> {
     std::fs::read_to_string(dir.join("memory.peak"))?
         .trim()
@@ -124,11 +126,13 @@ pub(crate) fn peak(dir: &Path) -> std::io::Result<u64> {
 }
 
 /// Whether the cgroup at `dir` reads `memory.swap.max` 0. A file that cannot be read is no.
+#[cfg(target_os = "linux")]
 pub(crate) fn swap_off(dir: &Path) -> bool {
     fastgate_base::bounded_io::text(&dir.join("memory.swap.max")).is_ok_and(|v| v.trim() == "0")
 }
 
 /// The shared memory the cgroup at `dir` holds, from its `memory.stat`, when it can be read.
+#[cfg(target_os = "linux")]
 pub(crate) fn shmem(dir: &Path) -> Option<u64> {
     let stat = fastgate_base::bounded_io::text(&dir.join("memory.stat")).ok()?;
     fastgate_base::kernel_files::keyed(&stat, "shmem")
@@ -136,13 +140,9 @@ pub(crate) fn shmem(dir: &Path) -> Option<u64> {
 
 /// Whether an open recorder cgroup runs, under a positive hard cap with no high line, and ends
 /// as one group with its verdict sibling on an OOM kill, while still linked in the tree.
-pub(crate) fn recorder_contained(
-    recorder: &rustix::fd::OwnedFd,
-    verdict: &rustix::fd::OwnedFd,
-) -> bool {
-    let field = |group: &rustix::fd::OwnedFd, file| {
-        fastgate_base::bounded_io::text_at(group, Path::new(file))
-    };
+#[cfg(target_os = "linux")]
+pub(crate) fn recorder_contained(recorder: &Pin, verdict: &Pin) -> bool {
+    let field = |group: &Pin, file| fastgate_base::bounded_io::text_at(group, Path::new(file));
     field(recorder, "cgroup.events")
         .is_ok_and(|events| fastgate_base::kernel_files::keyed(&events, "populated") == Some(1))
         && field(recorder, "memory.max")

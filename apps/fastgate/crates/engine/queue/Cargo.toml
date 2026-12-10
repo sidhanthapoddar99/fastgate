@@ -14,8 +14,6 @@ path = "tests/main.rs"
 [features]
 test-queue = ["fastgate-schedule/test-defaults"]
 test-machine = []
-# Builds the one-source queue as its own crate off Linux, while it is ported.
-one-source = []
 
 [dependencies]
 fastgate-base.workspace = true

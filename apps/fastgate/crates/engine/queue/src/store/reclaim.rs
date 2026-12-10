@@ -9,14 +9,14 @@ use super::{Admission, LaunchPhase, LaunchRecord, Store, io};
 use crate::machine::units::systemd::scope::name;
 use crate::scope::{Slice, SliceOwnership};
 use fastgate_base::RunId;
+use fastgate_base::fs::dir::Dir;
+use fastgate_base::fs::file::FileId;
 use fastgate_base::time::now_ms;
 use fastgate_diag::{Diagnostic, codes::queue as code};
 use fastgate_exec::isolation::handle::Handle;
 use fastgate_exec::isolation::stop::StopStep;
 use fastgate_schedule::model::Registration;
-use rustix::fs::{AtFlags, Mode, OFlags};
 use serde::{Deserialize, Serialize};
-use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 
 pub(crate) mod orphan;
@@ -596,15 +596,8 @@ impl Store {
     /// The `pruned` stamp, locked by this process, or `None` when another process cleans now or
     /// the stamp cannot be opened.
     fn cleaner(&self) -> Option<fastgate_base::fs::flock::FileLock> {
-        use std::os::unix::fs::OpenOptionsExt;
-        let file = std::fs::File::options()
-            .read(true)
-            .write(true)
-            .create(true)
-            .truncate(false)
-            .custom_flags((OFlags::NOFOLLOW | OFlags::NONBLOCK).bits() as i32)
-            .open(self.root.join("pruned"))
-            .ok()?;
+        let file =
+            fastgate_base::fs::flock::open_lock_file_nonblocking(&self.root.join("pruned")).ok()?;
         if !file.metadata().ok()?.is_file() {
             return None;
         }
@@ -616,10 +609,10 @@ impl Store {
     /// above it, never through a link, and must be the folder the queue pinned when it opened, so
     /// nothing outside the queue is ever removed.
     fn prune(&self) {
-        let Ok(root) = open_pinned(rustix::fs::CWD, &self.root, self.pinned("")) else {
+        let Ok(root) = open_pinned(None, &self.root, self.pinned("")) else {
             return;
         };
-        let leases = open_pinned(&root, Path::new("leases"), self.pinned("leases"));
+        let leases = open_pinned(Some(&root), Path::new("leases"), self.pinned("leases"));
         let run_gone = |name: &[u8]| {
             let Ok(leases) = &leases else { return false };
             let Some(run) = name
@@ -633,8 +626,8 @@ impl Store {
             let lease = format!("{}.json", String::from_utf8_lossy(run));
             // Only absence in the verified lease directory permits deleting evidence.
             matches!(
-                rustix::fs::statat(leases, lease.as_str(), AtFlags::SYMLINK_NOFOLLOW),
-                Err(rustix::io::Errno::NOENT)
+                leases.entry_id(&lease),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound
             )
         };
         for (dir, keep_json) in [
@@ -644,20 +637,20 @@ impl Store {
             ("cancel", true),
             ("cleanup", true),
         ] {
-            if let Ok(fd) = open_pinned(&root, Path::new(dir), self.pinned(dir)) {
+            if let Ok(fd) = open_pinned(Some(&root), Path::new(dir), self.pinned(dir)) {
                 let _ = prune_dir(&fd, keep_json, &|_| true);
             }
         }
-        if let Ok(fd) = open_pinned(&root, Path::new("launch"), self.pinned("launch")) {
+        if let Ok(fd) = open_pinned(Some(&root), Path::new("launch"), self.pinned("launch")) {
             let _ = prune_dir(&fd, false, &run_gone);
         }
-        let Ok(kept) = open_pinned(rustix::fs::CWD, self.kept(), self.kept_pinned()) else {
+        let Ok(kept) = open_pinned(None, self.kept(), self.kept_pinned()) else {
             return;
         };
-        if let Ok(fd) = open_pinned(&kept, Path::new("output"), None) {
+        if let Ok(fd) = open_pinned(Some(&kept), Path::new("output"), None) {
             let _ = prune_dir(&fd, false, &run_gone);
         }
-        if let Ok(fd) = open_pinned(&kept, Path::new("peaks"), None) {
+        if let Ok(fd) = open_pinned(Some(&kept), Path::new("peaks"), None) {
             let _ = prune_folders(&fd);
         }
     }
@@ -713,35 +706,28 @@ impl CleanState {
     }
 }
 
-/// Opens the folder `name` under `at`, never through a link, and checks it is `pin` when one is
-/// given: the folder the queue pinned when it opened.
-fn open_pinned<Fd: rustix::fd::AsFd>(
-    at: Fd,
-    name: &Path,
-    pin: Option<(u64, u64)>,
-) -> rustix::io::Result<rustix::fd::OwnedFd> {
-    let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
-    let fd = rustix::fs::openat(at, name, flags, Mode::empty())?;
-    let stat = rustix::fs::fstat(&fd)?;
+/// Opens the folder `name` under `at`, or at the path `name` with no `at`, never through a link,
+/// and checks it is `pin` when one is given: the folder the queue pinned when it opened.
+fn open_pinned(at: Option<&Dir>, name: &Path, pin: Option<FileId>) -> std::io::Result<Dir> {
+    let dir = match at {
+        Some(at) => at.open_in(name.to_str().ok_or_else(|| {
+            std::io::Error::new(std::io::ErrorKind::InvalidInput, "the name is not Unicode")
+        })?)?,
+        None => Dir::open(name)?,
+    };
     match pin {
-        Some((dev, ino)) if (stat.st_dev, stat.st_ino) != (dev, ino) => {
-            Err(rustix::io::Errno::STALE)
-        }
-        _ => Ok(fd),
+        Some(pin) if dir.id()? != pin => Err(std::io::Error::other(
+            "the folder is not the one the queue pinned",
+        )),
+        _ => Ok(dir),
     }
 }
 
 /// Prunes the hidden leftovers in each folder inside `dir`, such as one project's peaks, and
 /// keeps every record.
-fn prune_folders(dir: &rustix::fd::OwnedFd) -> rustix::io::Result<()> {
-    for entry in rustix::fs::Dir::read_from(dir)? {
-        let entry = entry?;
-        let bytes = entry.file_name().to_bytes();
-        if bytes == b"." || bytes == b".." {
-            continue;
-        }
-        let name = Path::new(std::ffi::OsStr::from_bytes(bytes));
-        if let Ok(fd) = open_pinned(dir, name, None) {
+fn prune_folders(dir: &Dir) -> std::io::Result<()> {
+    for name in dir.names()? {
+        if let Ok(fd) = open_pinned(Some(dir), Path::new(&name), None) {
             let _ = prune_dir(&fd, true, &|_| true);
         }
     }
@@ -751,20 +737,11 @@ fn prune_folders(dir: &rustix::fd::OwnedFd) -> rustix::io::Result<()> {
 /// Removes old files in the folder `fd`, each looked at and removed relative to it, so a link
 /// planted anywhere cannot point the prune outside the queue. With `keep_json`, only hidden
 /// leftovers go; otherwise a file goes when it is old and `may_go` allows it.
-fn prune_dir(
-    fd: &rustix::fd::OwnedFd,
-    keep_json: bool,
-    may_go: &dyn Fn(&[u8]) -> bool,
-) -> rustix::io::Result<()> {
+fn prune_dir(fd: &Dir, keep_json: bool, may_go: &dyn Fn(&[u8]) -> bool) -> std::io::Result<()> {
     let now = now_ms();
     let mut names = Vec::new();
-    for entry in rustix::fs::Dir::read_from(fd)? {
-        let entry = entry?;
-        let name = entry.file_name().to_owned();
-        let bytes = name.to_bytes();
-        if bytes == b"." || bytes == b".." {
-            continue;
-        }
+    for name in fd.names()? {
+        let bytes = name.as_bytes();
         let hidden = bytes.starts_with(b".");
         let keep_ms = if hidden {
             LEFTOVER_KEEP_MS
@@ -773,10 +750,9 @@ fn prune_dir(
         } else {
             RETIRED_KEEP_MS
         };
-        let stat = rustix::fs::statat(fd, &name, AtFlags::SYMLINK_NOFOLLOW)?;
-        let regular = rustix::fs::FileType::from_raw_mode(stat.st_mode).is_file();
-        let mtime_ms = (stat.st_mtime as u64).saturating_mul(1000);
-        if regular && now.saturating_sub(mtime_ms) > keep_ms {
+        let entry = fd.entry(&name)?;
+        let mtime_ms = (entry.modified_secs as u64).saturating_mul(1000);
+        if entry.plain_file && now.saturating_sub(mtime_ms) > keep_ms {
             names.push(name);
         }
         if names.len() >= REMOVALS_PER_FOLDER {
@@ -784,7 +760,7 @@ fn prune_dir(
         }
     }
     for name in names {
-        let _ = rustix::fs::unlinkat(fd, &name, AtFlags::empty());
+        let _ = fd.remove(&name);
     }
     Ok(())
 }
@@ -835,6 +811,16 @@ mod tests {
             record.exists() && !unfinished.exists(),
             "an unfinished write is swept"
         );
+
+        // A project's folder replaced by a link to a folder elsewhere, which no pin guards.
+        let outside = dir.path().join("outside");
+        std::fs::create_dir(&outside).expect("dir");
+        let kept = outside.join(".new-1-2");
+        std::fs::write(&kept, b"{}").expect("write");
+        age(&kept, LEFTOVER_KEEP_MS + 1_000);
+        std::os::unix::fs::symlink(&outside, store.dir("peaks").join("linked")).expect("link");
+        store.prune();
+        assert!(kept.exists(), "a linked project folder is refused");
 
         // `retired/` replaced by a link to a folder elsewhere.
         let elsewhere = dir.path().join("elsewhere");

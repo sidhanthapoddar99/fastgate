@@ -207,7 +207,9 @@ fn make_each<'a>(
     Ok(written)
 }
 
-fn private_dir_builder() -> std::fs::DirBuilder {
+/// A folder builder that makes each folder private to its owner: mode 0700 on Unix. On Windows a
+/// new folder takes the access list of the folder it is made in.
+pub fn private_dir_builder() -> std::fs::DirBuilder {
     #[allow(unused_mut)]
     let mut b = std::fs::DirBuilder::new();
     #[cfg(unix)]

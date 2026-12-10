@@ -1,11 +1,41 @@
 //! Processes: a process's start time, whether it holds a file open, and ending a process group
 //! without systemd.
+//!
+//! On Linux a start time is the clock ticks since boot that `/proc` gives, and a process is pinned
+//! and signalled through a pidfd. Elsewhere a start time is the birth the platform names, folded
+//! into one number, a process is pinned by a wait on its exit, and no signal can be sent through a
+//! pin, so a signal fails rather than risk a process that took a reused ID.
 
+#[cfg(target_os = "linux")]
 use fastgate_base::proc;
+#[cfg(target_os = "linux")]
 use fastgate_base::process::linux as process;
+
+/// A process held so that its ID cannot name another one while the hold lives: a pidfd on Linux,
+/// a wait on its exit elsewhere.
+#[cfg(target_os = "linux")]
+pub(crate) type Pinned = rustix::fd::OwnedFd;
+#[cfg(not(target_os = "linux"))]
+pub(crate) type Pinned = fastgate_base::process::ExitWaiter;
+
+#[cfg(target_os = "linux")]
+pub(crate) use rustix::process::Signal;
+
+/// The signals the queue sends. No platform but Linux can send one through a pin.
+#[cfg(not(target_os = "linux"))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Signal(&'static str);
+
+#[cfg(not(target_os = "linux"))]
+impl Signal {
+    pub(crate) const TERM: Self = Self("SIGTERM");
+    pub(crate) const KILL: Self = Self("SIGKILL");
+    pub(crate) const USR1: Self = Self("SIGUSR1");
+}
 
 /// This process's ID and start time, as a record names its holder. A start time that cannot be
 /// read is an error, because without it the record could name a later process with its ID.
+#[cfg(target_os = "linux")]
 pub fn this_process() -> fastgate_diag::Result<(u32, u64)> {
     let pid = std::process::id();
     let start = start_of(pid)
@@ -13,9 +43,145 @@ pub fn this_process() -> fastgate_diag::Result<(u32, u64)> {
     Ok((pid, start))
 }
 
+/// This process's ID and start time, as a record names its holder.
+#[cfg(not(target_os = "linux"))]
+pub fn this_process() -> fastgate_diag::Result<(u32, u64)> {
+    let me = fastgate_base::process::Identity::this()
+        .map_err(|e| super::unreadable(std::path::Path::new("this process"), &e.to_string()))?;
+    Ok((me.pid, stamp(&me.birth)))
+}
+
 /// A process's start time in clock ticks since boot, or `None` when it is gone.
+#[cfg(target_os = "linux")]
 pub fn start_of(pid: u32) -> Option<u64> {
     process::start_ticks(pid)
+}
+
+/// A process's birth as one number, or `None` when it is gone or cannot be read.
+#[cfg(not(target_os = "linux"))]
+pub fn start_of(pid: u32) -> Option<u64> {
+    let who = fastgate_base::process::Identity::of(pid).ok()??;
+    Some(stamp(&who.birth))
+}
+
+/// A birth as one number that changes when the ID passes to another process: the start in
+/// microseconds on macOS, the creation time in 100 ns units on Windows.
+#[cfg(not(target_os = "linux"))]
+fn stamp(birth: &fastgate_base::process::Birth) -> u64 {
+    use fastgate_base::process::Birth;
+    match birth {
+        Birth::LinuxTicks { ticks, .. } => *ticks,
+        Birth::Darwin {
+            start_sec,
+            start_usec,
+        } => start_sec
+            .saturating_mul(1_000_000)
+            .saturating_add(*start_usec),
+        Birth::Windows { creation } => *creation,
+    }
+}
+
+/// The exit status as one number, the way an acknowledgement records it: the raw wait status on
+/// Unix, the exit code on Windows.
+pub(crate) fn status_raw(status: std::process::ExitStatus) -> i32 {
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::ExitStatusExt;
+        status.into_raw()
+    }
+    #[cfg(windows)]
+    {
+        status.code().unwrap_or(-1)
+    }
+}
+
+/// The exit status [`status_raw`] recorded.
+pub(crate) fn status_from_raw(raw: i32) -> std::process::ExitStatus {
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::ExitStatusExt;
+        std::process::ExitStatus::from_raw(raw)
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::ExitStatusExt;
+        std::process::ExitStatus::from_raw(raw as u32)
+    }
+}
+
+/// The signal that ended a process, where the platform ends processes by signal.
+pub(crate) fn ending_signal(status: std::process::ExitStatus) -> Option<i32> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::ExitStatusExt;
+        status.signal()
+    }
+    #[cfg(windows)]
+    {
+        let _ = status;
+        None
+    }
+}
+
+/// The process group this process is in, where the platform has process groups.
+pub(crate) fn own_group() -> Option<u32> {
+    #[cfg(unix)]
+    {
+        Some(rustix::process::getpgrp().as_raw_nonzero().get() as u32)
+    }
+    #[cfg(windows)]
+    {
+        None
+    }
+}
+
+/// Makes `cmd` start a launcher that leads a process group of its own. On Linux the group is made
+/// at the start. On macOS the launcher makes a session of its own instead, because a process that
+/// already leads a group cannot. Windows has no process group a launcher can lead.
+pub(crate) fn start_in_own_group(cmd: &mut std::process::Command) {
+    #[cfg(target_os = "linux")]
+    {
+        use std::os::unix::process::CommandExt;
+        cmd.process_group(0);
+    }
+    #[cfg(not(target_os = "linux"))]
+    let _ = cmd;
+}
+
+/// Checks that this launcher leads a process group of its own, making it first where the start
+/// could not: on macOS a launcher makes a session of its own, which a group leader cannot.
+#[cfg(target_os = "linux")]
+pub(crate) fn lead_own_group() -> Result<(), String> {
+    let (group, me) = (rustix::process::getpgrp(), rustix::process::getpid());
+    match group == me {
+        true => Ok(()),
+        false => Err("the launcher does not lead a process group of its own".into()),
+    }
+}
+
+/// Checks that this launcher leads a process group of its own, making it first where the start
+/// could not: on macOS a launcher makes a session of its own, which a group leader cannot.
+#[cfg(target_os = "macos")]
+pub(crate) fn lead_own_group() -> Result<(), String> {
+    match rustix::process::setsid() {
+        Ok(_) | Err(rustix::io::Errno::PERM) => {}
+        Err(e) => {
+            return Err(format!(
+                "the launcher could not make a session of its own: {e}"
+            ));
+        }
+    }
+    let (group, me) = (rustix::process::getpgrp(), rustix::process::getpid());
+    match group == me {
+        true => Ok(()),
+        false => Err("the launcher does not lead a process group of its own".into()),
+    }
+}
+
+/// Windows has no process group a launcher can lead.
+#[cfg(windows)]
+pub(crate) fn lead_own_group() -> Result<(), String> {
+    Err("this platform has no process group for a launcher to lead".into())
 }
 
 /// Whether process `pid` is alive and is the one that started at `start`.
@@ -48,29 +214,75 @@ pub fn group_has_live_members(group: u32) -> Result<bool, String> {
 }
 
 /// A pidfd for process `pid`, which names that process and no other for as long as it is open.
-pub fn pin(pid: u32) -> Result<rustix::fd::OwnedFd, String> {
+#[cfg(target_os = "linux")]
+pub fn pin(pid: u32) -> Result<Pinned, String> {
     process::pin(pid)
 }
 
+/// A wait on the exit of the process that holds `pid` now, checked against its birth, so a
+/// process that took a reused ID never answers for it.
+#[cfg(not(target_os = "linux"))]
+pub fn pin(pid: u32) -> Result<Pinned, String> {
+    let who = fastgate_base::process::Identity::of(pid)
+        .map_err(|e| format!("process {pid} cannot be pinned: {e}"))?
+        .ok_or_else(|| format!("process {pid} cannot be pinned: it is gone"))?;
+    fastgate_base::process::ExitWaiter::new(&who)
+        .map_err(|e| format!("process {pid} cannot be pinned: {e}"))
+}
+
 /// Waits up to `wait` for the pinned process to exit, without reaping it, and says whether it has.
-pub fn exited_within(
-    pidfd: &rustix::fd::OwnedFd,
-    wait: std::time::Duration,
-) -> Result<bool, String> {
+#[cfg(target_os = "linux")]
+pub fn exited_within(pidfd: &Pinned, wait: std::time::Duration) -> Result<bool, String> {
     process::exited_within(pidfd, wait)
+}
+
+/// Waits up to `wait` for the pinned process to exit, without reaping it, and says whether it has.
+#[cfg(not(target_os = "linux"))]
+pub fn exited_within(pinned: &Pinned, wait: std::time::Duration) -> Result<bool, String> {
+    pinned
+        .wait(std::time::Instant::now() + wait)
+        .map_err(|e| format!("a pinned process could not be waited for: {e}"))
+}
+
+/// Sends `sig` to the pinned process. A process that is gone is not an error.
+#[cfg(target_os = "linux")]
+pub(crate) fn send(pidfd: &Pinned, sig: Signal) -> Result<(), String> {
+    match rustix::process::pidfd_send_signal(pidfd, sig) {
+        Ok(()) | Err(rustix::io::Errno::SRCH) => Ok(()),
+        Err(e) => Err(e.to_string()),
+    }
+}
+
+/// No signal can be sent through a pin on this platform.
+#[cfg(not(target_os = "linux"))]
+pub(crate) fn send(pinned: &Pinned, sig: Signal) -> Result<(), String> {
+    let _ = pinned;
+    Err(no_signal(sig))
+}
+
+#[cfg(not(target_os = "linux"))]
+fn no_signal(sig: Signal) -> String {
+    format!(
+        "{} cannot be sent to a pinned process on this platform",
+        sig.0
+    )
 }
 
 /// Sends SIGTERM to the process `pid` that started at `start`, through a pidfd, so a process ID
 /// reused since the record was written is never signalled. `Ok(false)` when it is gone.
 pub fn signal_pinned(pid: u32, start: u64) -> Result<bool, String> {
-    signal_identity(pid, start, rustix::process::Signal::TERM)
+    signal_identity(pid, start, Signal::TERM)
 }
 
-pub(crate) fn signal_identity(
-    pid: u32,
-    start: u64,
-    sig: rustix::process::Signal,
-) -> Result<bool, String> {
+/// No signal can be sent through a pin on this platform, so none reaches a recorded process.
+#[cfg(not(target_os = "linux"))]
+pub(crate) fn signal_identity(pid: u32, start: u64, sig: Signal) -> Result<bool, String> {
+    let _ = (pid, start);
+    Err(no_signal(sig))
+}
+
+#[cfg(target_os = "linux")]
+pub(crate) fn signal_identity(pid: u32, start: u64, sig: Signal) -> Result<bool, String> {
     let p = rustix::process::Pid::from_raw(pid as i32).ok_or(format!("{pid} is no process ID"))?;
     let pinned = match rustix::process::pidfd_open(p, rustix::process::PidfdFlags::empty()) {
         Ok(fd) => fd,

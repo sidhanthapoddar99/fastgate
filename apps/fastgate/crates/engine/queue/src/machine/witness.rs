@@ -18,8 +18,16 @@ pub(crate) fn witness_file(ack: &Path) -> PathBuf {
 pub(crate) struct GroupWitness(Ledger);
 
 impl GroupWitness {
-    pub(crate) fn new(ack: &Path) -> Self {
-        Self(Ledger::new(&witness_dir(ack)))
+    /// The witness of the launch whose acknowledgement is `ack`, kept by the launcher with process
+    /// ID and start `launcher`.
+    pub(crate) fn new(ack: &Path, launcher: (u32, u64)) -> Self {
+        Self(Ledger::new(&witness_dir(ack), launcher))
+    }
+
+    /// Writes the witness at once, naming the launcher and its direct child `child`, before the
+    /// payload is let start, so a group that could hold the run's processes always has one.
+    pub(crate) fn begin(&mut self, child: u32) -> Result<(), String> {
+        self.0.begin(child)
     }
 
     pub(crate) fn refresh(&mut self, child: u32) -> Result<(), String> {

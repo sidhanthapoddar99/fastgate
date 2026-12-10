@@ -102,6 +102,12 @@ impl Identity {
         Ok(os::birth_of(pid)?.map(|birth| Identity { pid, birth }))
     }
 
+    /// The ID of this process's parent now: whoever adopted it once the starter is gone. `None`
+    /// when the platform names no parent.
+    pub fn parent_pid() -> io::Result<Option<u32>> {
+        os::parent_pid()
+    }
+
     /// This process's parent: the process that started it, recorded at the first call, while it
     /// still runs. `None` once that parent is gone, even after a reaper adopted this process,
     /// because the reaper was born earlier too and would pass a birth check. Ask once at start,
