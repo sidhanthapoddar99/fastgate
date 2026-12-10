@@ -1,7 +1,6 @@
 //! Which layer wins: the global config, the project files, variables and flags, and that an
 //! override never hides a bad value below it.
 
-use crate::config::common;
 use crate::config::common::*;
 use fastgate_workspace::config::LayerKind;
 use fastgate_workspace::select::Tier;
@@ -237,9 +236,11 @@ fn a_bad_duration_from_a_variable_or_flag_names_it() {
     );
 }
 
+// Only Unix can make a named pipe at a path in a folder.
+#[cfg(unix)]
 #[test]
 fn a_local_config_fifo_is_refused_without_waiting_for_a_writer() {
-    let s = Setup::new(&[("fastgate.toml", common::TARGET)], &[]);
+    let s = Setup::new(&[("fastgate.toml", TARGET)], &[]);
     let local = s.project.path().join("fastgate.local.toml");
     let created = std::process::Command::new("mkfifo")
         .arg("-m")

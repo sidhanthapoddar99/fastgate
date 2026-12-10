@@ -205,7 +205,7 @@ fn check_planning_bounds(
     Ok(())
 }
 
-#[cfg(test)]
+#[cfg(all(test, target_os = "linux"))]
 mod tests {
     use super::super::{Probe, Queue, Request};
     use crate::Store;

@@ -3,7 +3,7 @@ use crate::Unkeyable;
 use std::{fs, io, path::Path};
 
 pub(super) fn children(root: &Path, dir: &Path) -> Result<Option<fs::ReadDir>, Unkeyable> {
-    match dir.canonicalize() {
+    match fastgate_base::path::canonical(dir) {
         Ok(path) if path == dir => {}
         Err(why) if why.kind() == io::ErrorKind::NotFound => return Ok(None),
         _ => {

@@ -135,7 +135,7 @@ pub(super) fn capture_at(
     if !path.is_absolute() || forbidden(path) {
         return Err(io::ErrorKind::PermissionDenied.into());
     }
-    let real = match fs::canonicalize(path) {
+    let real = match fastgate_base::path::canonical(path) {
         Ok(real) if !forbidden(&real) => real,
         Ok(_) => return Err(io::ErrorKind::PermissionDenied.into()),
         Err(why) if why.kind() == io::ErrorKind::NotFound => {
@@ -251,7 +251,7 @@ fn hash_present(
         (_, true, _) => revision.add_identity(&mut hash),
         _ => return Err(io::ErrorKind::Unsupported.into()),
     }
-    if fs::canonicalize(path)? != real
+    if fastgate_base::path::canonical(path)? != real
         || Revision::from_path(real, &fs::metadata(real)?)? != *revision
     {
         return Err(io::Error::other("input changed"));
@@ -390,6 +390,9 @@ mod tests {
         SystemTime::now() + QUIET_WINDOW * 5
     }
 
+    // Windows keeps no stat memo, because a last-write time alone does not vouch for bytes
+    // there, so this memo test has nothing to observe on Windows.
+    #[cfg(unix)]
     #[test]
     fn an_unchanged_stat_uses_the_memo_but_same_size_replacements_are_rehashed() {
         let fixture = tempfile::tempdir().unwrap();
@@ -415,6 +418,9 @@ mod tests {
         assert_ne!(changed, stamp.digest);
     }
 
+    // Windows keeps no stat memo, because a last-write time alone does not vouch for bytes
+    // there, so this memo test has nothing to observe on Windows.
+    #[cfg(unix)]
     #[test]
     fn a_freshly_written_file_keeps_no_memo_and_ignores_a_matching_hint() {
         let fixture = tempfile::tempdir().unwrap();
@@ -433,6 +439,9 @@ mod tests {
         assert_eq!(now.memo, None);
     }
 
+    // Windows keeps no stat memo, because a last-write time alone does not vouch for bytes
+    // there, so this memo test has nothing to observe on Windows.
+    #[cfg(unix)]
     #[test]
     fn a_same_size_rewrite_in_place_within_one_tick_is_seen_by_the_recheck() {
         let fixture = tempfile::tempdir().unwrap();
@@ -478,6 +487,9 @@ mod tests {
         assert_eq!(stamp.memo, None);
     }
 
+    // Windows keeps no stat memo, because a last-write time alone does not vouch for bytes
+    // there, so this memo test has nothing to observe on Windows.
+    #[cfg(unix)]
     #[test]
     fn a_memo_appearing_as_a_file_ages_does_not_count_as_a_change() {
         let fixture = tempfile::tempdir().unwrap();
@@ -488,6 +500,20 @@ mod tests {
         let aged = capture_at(&root, &path, InputKind::Content, None, later()).unwrap();
         assert_ne!(fresh.memo, aged.memo);
         assert!(fresh.same_input(&aged));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_keeps_no_memo_even_for_a_quiet_file() {
+        let fixture = tempfile::tempdir().unwrap();
+        let root = fastgate_base::path::canonical(fixture.path()).unwrap();
+        let path = root.join("input");
+        fs::write(&path, "steady").unwrap();
+        let fresh = capture(&root, &path, InputKind::Content).unwrap();
+        let aged = capture_at(&root, &path, InputKind::Content, None, later()).unwrap();
+        assert_eq!((fresh.hint(), aged.hint()), (None, None));
+        let again = capture_with_memo(&root, &path, InputKind::Content, None).unwrap();
+        assert!(fresh.same_input(&aged) && aged.same_input(&again));
     }
 
     #[cfg(unix)]

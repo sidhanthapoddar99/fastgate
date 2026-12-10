@@ -137,14 +137,22 @@ pub(crate) fn own_group() -> Option<u32> {
 
 /// Makes `cmd` start a launcher that leads a process group of its own. On Linux the group is made
 /// at the start. On macOS the launcher makes a session of its own instead, because a process that
-/// already leads a group cannot. Windows has no process group a launcher can lead.
+/// already leads a group cannot. On Windows the launcher starts in a console process group of its
+/// own, so the console's Ctrl-C reaches the starter, which asks the launcher to stop through the
+/// run's cancel mark, and never the launcher directly.
 pub(crate) fn start_in_own_group(cmd: &mut std::process::Command) {
     #[cfg(target_os = "linux")]
     {
         use std::os::unix::process::CommandExt;
         cmd.process_group(0);
     }
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
+        cmd.creation_flags(CREATE_NEW_PROCESS_GROUP);
+    }
+    #[cfg(target_os = "macos")]
     let _ = cmd;
 }
 
@@ -178,10 +186,11 @@ pub(crate) fn lead_own_group() -> Result<(), String> {
     }
 }
 
-/// Windows has no process group a launcher can lead.
+/// A Windows launcher leads no group: it stays outside the run Job it makes, and that Job holds
+/// the run's whole tree.
 #[cfg(windows)]
 pub(crate) fn lead_own_group() -> Result<(), String> {
-    Err("this platform has no process group for a launcher to lead".into())
+    Ok(())
 }
 
 /// Whether process `pid` is alive and is the one that started at `start`.
@@ -299,7 +308,7 @@ pub(crate) fn signal_identity(pid: u32, start: u64, sig: Signal) -> Result<bool,
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
 

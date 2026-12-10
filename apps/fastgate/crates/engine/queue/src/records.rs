@@ -18,7 +18,6 @@ pub(crate) fn encode(path: &Path, record: &impl Serialize, verb: &str) -> Result
     serde_json::to_vec(record).map_err(|e| io(path, verb, &e.into()))
 }
 
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 pub(crate) fn durable(path: &Path, written: Written) -> Result<()> {
     match written {
         Written::Durable => Ok(()),

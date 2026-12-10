@@ -378,7 +378,14 @@ mod tests {
     /// what another raise wrote, however many race.
     #[test]
     fn racing_raises_end_at_the_highest_under_either_lock() {
-        for serialize in [Serialize::OnTheFile, Serialize::OnALockFile] {
+        // Windows refuses to replace a file this process holds open, so a lock on `VERSION`
+        // itself can never raise there.
+        let ways: &[Serialize] = if cfg!(windows) {
+            &[Serialize::OnALockFile]
+        } else {
+            &[Serialize::OnTheFile, Serialize::OnALockFile]
+        };
+        for &serialize in ways {
             let dir = tempfile::tempdir().expect("temp");
             home_at(dir.path(), "1 1\n");
             let write = |p: &Path, b: &[u8]| atomic::write(p, b);

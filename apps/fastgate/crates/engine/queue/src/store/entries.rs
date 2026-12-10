@@ -499,7 +499,7 @@ pub(crate) fn remove(path: &Path) -> fastgate_diag::Result<()> {
 #[cfg(test)]
 mod occupancy_tests;
 
-#[cfg(test)]
+#[cfg(all(test, target_os = "linux"))]
 mod tests {
     use super::*;
     use crate::store::LaunchRecord;

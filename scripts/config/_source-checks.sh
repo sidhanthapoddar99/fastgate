@@ -79,3 +79,62 @@ check_doc_pointers() {
   fi
   pass "no code, script or compose file names a doc page or tracker issue"
 }
+
+# Whether $1 is code that must hold one execution path for every platform: the run engine, the
+# queue outside its machine layer and its disk probe, and the CLI's commands and frame. Each of
+# them reaches a platform only through exec's isolation backends or the queue's machine module.
+platform_fork_scoped() {
+  case "$1" in
+    apps/fastgate/crates/engine/queue/src/machine/*|apps/fastgate/crates/engine/queue/src/disk.rs) return 1 ;;
+    apps/fastgate/crates/engine/run/src/*.rs|apps/fastgate/crates/engine/queue/src/*.rs) return 0 ;;
+    apps/fastgate/crates/interface/cli/src/commands/*.rs|apps/fastgate/crates/interface/cli/src/frame/*.rs) return 0 ;;
+  esac
+  return 1
+}
+
+# Fails a line of scoped code that forks on the operating system. A comment does not fork, and a
+# test module gated to Linux with exactly `cfg(all(test, target_os = "linux"))` only drives Linux
+# backends from tests. The file $2 lists '<count> <path>' for forks not yet moved behind a backend;
+# a listed file must hold exactly its count, so the list only shrinks.
+check_platform_forks() {
+  local output=$1 allowance=$2 file line rest count path
+  local -a scoped=()
+  local -A allowed=() found=()
+  if [[ -e $allowance ]]; then
+    while read -r count path; do
+      [[ -z $count || $count == \#* ]] && continue
+      if [[ ! $count =~ ^[0-9]+$ || -z $path ]]; then
+        could_not_run "could not interpret the platform fork allowance line '$count $path'"; return
+      fi
+      allowed[$path]=$count
+    done < "$allowance"
+  fi
+  for file in "${source_candidates[@]}"; do
+    platform_fork_scoped "$file" && scoped+=("$file")
+  done
+  if (( ${#scoped[@]} )); then
+    if ! printf '%s\0' "${scoped[@]}" | xargs -0 -r bash -c \
+      'grep -nIHZ -- target_os "$@" || [[ $? == 1 ]]' platform-forks > "$output"; then
+      could_not_run "could not scan source for platform forks"; return
+    fi
+    while IFS= read -r -d '' file; do
+      if ! IFS=: read -r line rest || [[ ! $line =~ ^[0-9]+$ ]]; then
+        could_not_run "could not interpret the platform fork match for $file"; return
+      fi
+      [[ $rest =~ ^[[:blank:]]*// ]] && continue
+      [[ $rest =~ ^[[:blank:]]*\#\[cfg\(all\(test,\ target_os\ =\ \"linux\"\)\)\][[:blank:]]*$ ]] && continue
+      found[$file]=$(( ${found[$file]:-0} + 1 ))
+      [[ -n ${allowed[$file]:-} ]] && continue
+      fail "$file:$line forks on target_os — reach the platform through exec's isolation backends or the queue's machine module"
+    done < "$output"
+  fi
+  for path in "${!allowed[@]}"; do
+    count=${found[$path]:-0}
+    if (( count > allowed[$path] )); then
+      fail "$path forks on target_os $count times, over its allowance of ${allowed[$path]} in $allowance"
+    elif (( count < allowed[$path] )); then
+      fail "$path forks on target_os $count times, under its allowance of ${allowed[$path]} — lower it in $allowance"
+    fi
+  done
+  pass "no run, queue, command or frame code forks on target_os beyond its recorded allowance"
+}

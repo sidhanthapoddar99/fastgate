@@ -133,7 +133,7 @@ impl<'a> Exclusions<'a> {
             )));
         }
         let path = self.root.join(relative);
-        if !path.canonicalize().is_ok_and(|real| real == path) || !path.is_dir() {
+        if !fastgate_base::path::canonical(&path).is_ok_and(|real| real == path) || !path.is_dir() {
             return Err(refusal(&format!(
                 "the protected working directory {relative:?} could not be verified inside the project"
             )));

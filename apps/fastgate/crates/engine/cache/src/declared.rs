@@ -127,9 +127,7 @@ pub fn collect_verdict(
             "an ignored dependency store has no installed-content proof",
         ));
     }
-    let root = request
-        .root
-        .canonicalize()
+    let root = fastgate_base::path::canonical(request.root)
         .map_err(|_| refusal("the declared project root could not be resolved"))?;
     let executable_paths = verdict_tools::paths(request, until)?;
     let exact = executable_paths
@@ -145,9 +143,7 @@ fn collect_inputs(
     prior: &[InputStamp],
     until: Instant,
 ) -> Result<RunInputs, Unkeyable> {
-    let root = request
-        .root
-        .canonicalize()
+    let root = fastgate_base::path::canonical(request.root)
         .map_err(|_| refusal("the declared project root could not be resolved"))?;
     let (repo, inventory) = inventory::project_inventory(&root, request.repo)?;
     let (mut paths, stores) = explicit::paths(request, &root, until, &repo, &inventory)?;
@@ -276,8 +272,7 @@ fn resolve(
 }
 
 fn executable(inputs: &mut BTreeSet<(PathBuf, InputKind)>, path: PathBuf) -> Result<(), Unkeyable> {
-    let canonical = path
-        .canonicalize()
+    let canonical = fastgate_base::path::canonical(&path)
         .map_err(|_| refusal("a declared tool could not be resolved"))?;
     if forbidden(&canonical) {
         return Err(refusal("a declared tool resolves through a private path"));

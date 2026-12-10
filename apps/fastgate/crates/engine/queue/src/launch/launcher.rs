@@ -12,7 +12,7 @@
 //! last `end <wait status>`. A missing `end` means the command's end is not known.
 
 use super::ack::{AckFile, StartNote, StartNotes, started_line};
-use super::handoff::{ExecProof, Handoff, Pending};
+use super::handoff::{ExecProof, Handoff, LeaseUnit, Payload, Pending};
 
 use super::temp::{self, Owner, TempBudget, TempRun};
 use super::{StartTimers, StartWindow, Watch, ack_name};
@@ -26,7 +26,6 @@ use fastgate_diag::{Diagnostic, codes::queue as code};
 use fastgate_schedule::model::Registration;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
-use std::process::Child;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
@@ -310,7 +309,7 @@ pub fn launcher(args: &[OsString]) -> i32 {
             return 3;
         }
     };
-    let temp_root = if call.tree == Tree::Child {
+    let temp_root = if call.tree == Tree::Child || !temp::AVAILABLE {
         None
     } else {
         match TempRun::root().and_then(|p| temp::sweep(&p).map(|()| p)) {
@@ -407,7 +406,7 @@ pub fn launcher(args: &[OsString]) -> i32 {
 }
 
 struct Attached {
-    child: Child,
+    child: Payload,
     proof: ExecProof,
     resources: Resources,
     handoff_wait: Option<super::HandoffWait>,
@@ -421,6 +420,8 @@ pub(super) struct Resources {
     pub(super) write_cap: Option<super::write_cap::Meter>,
     /// The ledger of a group unit's members, begun before the payload was let start.
     pub(super) witness: Option<crate::machine::witness::GroupWitness>,
+    /// The run's unit, where the launcher makes it itself before the payload starts.
+    pub(super) unit: Option<LeaseUnit>,
 }
 
 impl Resources {
@@ -508,6 +509,8 @@ impl Call {
     ) -> Result<Option<Resources>, String> {
         let temp = match (owner, temp_root) {
             (None, None) => None,
+            // No RAM-backed temporary space exists here, so the run has none to own.
+            (Some(_), None) if !temp::AVAILABLE => None,
             (Some((owner, budget)), Some(root)) => Some(
                 TempRun::start(root, self.registration.clone(), owner, budget).map_err(|e| {
                     format!("private RAM temporary space could not be claimed: {e}")
@@ -544,6 +547,10 @@ impl Call {
             .write_cap
             .map(|cap| super::write_cap::Meter::start(cap, units.as_ref().map(|[slice, _]| slice)))
             .transpose()?;
+        let unit = match self.tree {
+            Tree::Group => crate::machine::handoff::lease_unit(|| self.lease_ask(store), opening)?,
+            Tree::Slice(_) | Tree::Child => None,
+        };
         Ok(Some(Resources {
             write_cap,
             temp,
@@ -551,7 +558,22 @@ impl Call {
             cap_baseline,
             scope_owner,
             witness: None,
+            unit,
         }))
+    }
+
+    /// What the run's unit is asked for, read from the run's lease.
+    fn lease_ask(&self, store: &Store) -> Result<crate::machine::units::LeaseAsk, String> {
+        let lease = store
+            .read_lease(&store.lease_path(&self.registration.run))
+            .map_err(|d| d.cause)?
+            .filter(|lease| lease.ticket.registration() == self.registration)
+            .ok_or("the launch lease disappeared")?;
+        Ok(crate::machine::units::LeaseAsk {
+            registration: format!("{}.{}", self.registration.run, self.registration.seq),
+            memory: lease.grant.memory,
+            class: super::cpu_class(lease.ticket.who.class),
+        })
     }
 
     fn grant(
@@ -824,7 +846,12 @@ impl Call {
                 let _owned = scope_owner.pin(dir).map_err(start_fault)?;
                 AttachedTree::Slice(scope_owner.clone())
             }
-            Tree::Group if record.slice_dir.is_none() => AttachedTree::Group,
+            Tree::Group if record.slice_dir.is_none() => {
+                match crate::machine::handoff::own_unit() {
+                    Some(unit) => AttachedTree::Unit(unit),
+                    None => AttachedTree::Group,
+                }
+            }
             _ => return Err(start_fault("the launch record names another tree".into())),
         };
         // Publish the verified tree before the gated child can start its command.
@@ -841,22 +868,25 @@ impl Call {
         &self,
         resources: &mut Resources,
         deadline: Option<Instant>,
-    ) -> Result<(Child, Pending), String> {
+    ) -> Result<(Payload, Pending), String> {
         super::check_time(deadline, None).map_err(|d| d.cause)?;
-        let handoff = Handoff::prepare(&self.ack).map_err(|e| e.to_string())?;
+        let handoff =
+            Handoff::prepare(&self.ack, resources.unit.clone()).map_err(|e| e.to_string())?;
         let mut cmd = handoff.command(&self.executable, &self.command);
         if let Some(temp) = &resources.temp {
             temp.env(&mut cmd);
         }
         let mut witness = None;
-        if self.tree == Tree::Group {
+        if self.tree == Tree::Group && super::handoff::GROUP_WITNESS {
             let path = crate::machine::witness::witness_dir(&self.ack);
             std::fs::create_dir(&path).map_err(|e| format!("group witness folder: {e}"))?;
             let me = procs::this_process().map_err(|d| d.cause)?;
             witness = Some(crate::machine::witness::GroupWitness::new(&self.ack, me));
         }
-        let child = super::handoff::spawn(cmd, deadline).map_err(|e| timed_why(deadline, e))?;
-        let pending = match handoff.peer(child.id(), deadline) {
+        let child = handoff
+            .spawn(cmd, deadline)
+            .map_err(|e| timed_why(deadline, e))?;
+        let pending = match handoff.peer(&child, deadline) {
             Ok(pending) => pending,
             Err(e) => {
                 super::handoff::stop(child);
@@ -906,7 +936,7 @@ fn timed_why(deadline: Option<Instant>, fault: impl std::fmt::Display) -> String
         .map_or_else(|| fault.to_string(), |d| d.cause)
 }
 
-#[cfg(test)]
+#[cfg(all(test, target_os = "linux"))]
 mod tests {
     use super::*;
 

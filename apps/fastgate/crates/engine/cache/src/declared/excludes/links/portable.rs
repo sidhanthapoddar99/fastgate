@@ -26,7 +26,7 @@ pub(in super::super) fn inspect(
         ));
     }
     let logical = root.join(store);
-    let real = logical.canonicalize().map_err(|_| unreadable(store))?;
+    let real = fastgate_base::path::canonical(&logical).map_err(|_| unreadable(store))?;
     let resolved = internal(root, &real).ok_or_else(|| unreadable(store))?;
     let entry = logical.symlink_metadata().map_err(|_| unreadable(store))?;
     let alias = file::is_link(&entry)
@@ -60,7 +60,8 @@ pub(in super::super) fn inspect(
             let meta = child.symlink_metadata().map_err(|_| unreadable(&child))?;
             if file::is_link(&meta) {
                 let id = Revision::at(&child, &meta)?;
-                let target = child.canonicalize().map_err(|_| unreadable(&child))?;
+                let target =
+                    fastgate_base::path::canonical(&child).map_err(|_| unreadable(&child))?;
                 let resolved = internal(root, &target).ok_or_else(|| unreadable(&child))?;
                 let relative = child.strip_prefix(&real).map_err(|_| unreadable(&child))?;
                 source_links.insert(store.join(relative), resolved.to_owned());
@@ -78,7 +79,7 @@ pub(in super::super) fn inspect(
         }
     }
     let now = logical.symlink_metadata().map_err(|_| unreadable(store))?;
-    if logical.canonicalize().map_err(|_| unreadable(store))? != real
+    if fastgate_base::path::canonical(&logical).map_err(|_| unreadable(store))? != real
         || alias
             .as_ref()
             .is_some_and(|old| !Revision::at(&logical, &now).is_ok_and(|new| new == *old))

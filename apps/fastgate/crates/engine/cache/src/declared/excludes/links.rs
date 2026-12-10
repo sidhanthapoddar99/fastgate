@@ -34,10 +34,7 @@ pub(in crate::declared) fn verify_workspace_file(
     root: &Path,
     link: &Path,
 ) -> Result<(), Unkeyable> {
-    let resolved = root
-        .join(link)
-        .canonicalize()
-        .map_err(|_| unreadable(link))?;
+    let resolved = fastgate_base::path::canonical(root.join(link)).map_err(|_| unreadable(link))?;
     if internal(root, &resolved).is_none() || !resolved.is_file() {
         return Err(refusal(&format!(
             "workspace link {link:?} does not resolve to a file inside the declared project"

@@ -6,8 +6,10 @@ use crate::frame::{
     spec::{Ctx, Failure, Outcome},
 };
 use fastgate_base::RunId;
+use fastgate_base::deadline::MonotonicDeadline;
 use fastgate_diag::{Diagnostic, codes::run::CANNOT_START};
-use fastgate_queue::{Ended, Lease, Queue, launch::Interrupt};
+use fastgate_queue::launch::{Interrupt, StartWait};
+use fastgate_queue::{Ended, Launch, Lease, Queue};
 use fastgate_schedule::{Cap, Class, Priority, Request, Wait};
 use fastgate_store::ProjectId;
 use fastgate_workspace::config::{Loaded, session_environment};
@@ -129,27 +131,43 @@ pub(super) fn supervise(
         .map_err(fault)?
         .into_file();
     let stderr = tempfile::tempfile().map_err(fault)?;
-    let argv = frame::worker_args(&plan).map_err(fault)?;
-    let (exe, args) = argv.split_first().expect("worker has an executable");
-    let mut command = std::process::Command::new(exe);
-    command
-        .args(crate::commands::gate::handoff_args())
-        .args(args)
-        .stdout(stdout.try_clone().map_err(fault)?)
-        .stderr(stderr.try_clone().map_err(fault)?);
-    for (name, _) in std::env::vars_os() {
-        if session_environment::strips(&name, &loaded.config.strip_session_env) {
-            command.env_remove(name);
-        }
-    }
+    let worker = frame::worker_args(&plan).map_err(fault)?;
+    let (exe, args) = worker.split_first().expect("worker has an executable");
+    let argv: Vec<std::ffi::OsString> = std::iter::once(exe.clone())
+        .chain(crate::commands::gate::handoff_args())
+        .chain(args.iter().cloned())
+        .collect();
+    let (out, err) = (
+        stdout.try_clone().map_err(fault)?,
+        stderr.try_clone().map_err(fault)?,
+    );
     let scratch = tempfile::Builder::new()
         .prefix("fastgate-worker-")
         .tempdir()
         .map_err(fault)?;
-    command.env(SCRATCH_ENV, scratch.path());
-    let finished = lease
-        .launch_command(&mut command, &interrupt)
-        .and_then(|started| started.wait_observed(&interrupt, execution_deadline(loaded)));
+    let strip = &loaded.config.strip_session_env;
+    let launched = lease.launch_observed(&argv, StartWait::No, &interrupt, |command| {
+        command.stdout(out).stderr(err);
+        for (name, _) in std::env::vars_os() {
+            if session_environment::strips(&name, strip) {
+                command.env_remove(name);
+            }
+        }
+        command.env(SCRATCH_ENV, scratch.path());
+    });
+    let finished = launched.and_then(|launched| match launched {
+        Launch::Started(started) => match execution_deadline(loaded) {
+            Some(cutoff) => started.wait_observed_until(cutoff, &interrupt, |_| {}),
+            None => started.wait_observed(&interrupt, |_| {}),
+        },
+        Launch::Cancelled => Err(Box::new(Diagnostic::error(
+            &fastgate_diag::codes::queue::CANCELLED,
+            format!(
+                "run {} was cancelled before its worker started",
+                lease.run()
+            ),
+        ))),
+    });
     let finished = match finished {
         Ok(finished) => finished,
         Err(error) => {
@@ -229,7 +247,7 @@ pub(super) fn relay(capture: Capture, ctx: &Ctx<'_>) -> Result<Outcome, Failure>
     }))
 }
 
-fn execution_deadline(loaded: &Loaded) -> Option<Instant> {
+fn execution_deadline(loaded: &Loaded) -> Option<MonotonicDeadline> {
     let config = &loaded.config;
     let budgets = config
         .runs
@@ -242,7 +260,7 @@ fn execution_deadline(loaded: &Loaded) -> Option<Instant> {
             .saturating_add(1),
     );
     let budget = budgets.fold(overhead, Duration::saturating_add);
-    Instant::now().checked_add(budget)
+    MonotonicDeadline::after(budget)
 }
 
 fn read_limited(mut file: File, limit: u64, text: &mut String) -> io::Result<()> {

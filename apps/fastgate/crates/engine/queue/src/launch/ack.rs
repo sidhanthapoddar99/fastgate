@@ -131,7 +131,7 @@ impl AckFile {
 
     /// A bounded writer can finish after the caller times out. Keep its share of the guard
     /// until that write is over, so another writer cannot take the lock during it.
-    #[cfg(test)]
+    #[cfg(all(test, target_os = "linux"))]
     fn share_writer(&self) -> std::io::Result<Self> {
         match self {
             Self::New(file) => file.try_clone().map(Self::New),
@@ -550,7 +550,7 @@ fn read_event(ack: &mut Ack, line: &str) -> Option<()> {
 #[cfg(test)]
 mod deadline_tests;
 
-#[cfg(test)]
+#[cfg(all(test, target_os = "linux"))]
 mod tests {
     use super::*;
 

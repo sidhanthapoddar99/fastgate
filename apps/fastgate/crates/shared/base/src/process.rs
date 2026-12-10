@@ -25,14 +25,15 @@ use macos as os;
 use windows as os;
 
 /// A process: its ID and its birth.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Identity {
     pub pid: u32,
     pub birth: Birth,
 }
 
 /// When a process started, as its platform names it.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "kebab-case")]
 pub enum Birth {
     /// Field 22 of `/proc/<pid>/stat`, in clock ticks since the boot named beside it.
     LinuxTicks { ticks: u64, boot: BootToken },
@@ -67,7 +68,7 @@ impl Birth {
 }
 
 /// The boot a Linux birth belongs to: the kernel's boot ID as it was read.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct BootToken(String);
 
 impl BootToken {

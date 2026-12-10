@@ -8,6 +8,9 @@ use std::{cmp::Reverse, collections::BTreeMap, fs, io, path::Path, time::Instant
 
 const DIRECTORY: &str = "insights";
 const SNAPSHOT: &str = "v1.json";
+/// The file a Windows publisher locks beside the snapshot; nothing reads its bytes.
+#[cfg(windows)]
+const LOCK: &str = "v1.lock";
 // Snapshots contain suggestions and recent observations, never logs or timing rows.
 const MAX_SNAPSHOT: usize = 256 << 10;
 const MAX_PROJECT_DIRS: usize = 256;
@@ -63,7 +66,7 @@ pub(super) fn refresh(
     deadline: Instant,
 ) -> Option<Snapshot> {
     let dir = project_directory(home, project).ok()?;
-    let _lock = FileLock::try_exclusive(fs::File::open(&dir).ok()?).ok()?;
+    let _lock = FileLock::try_exclusive(publisher_lock(&dir).ok()?).ok()?;
     let path = dir.join(SNAPSHOT);
     let old = read_saved(&path, &project.folder_name()).ok()?;
     let snapshot = update(home, project, observation, deadline, old)?;
@@ -76,6 +79,20 @@ pub(super) fn refresh(
     }
     let _ = atomic::write(&path, &bytes).ok()?;
     Some(snapshot.snapshot)
+}
+
+/// The file whose lock keeps two publishers of one project's snapshot apart. Unix locks the
+/// snapshot's folder itself. Windows cannot open a folder as a file to lock it, so there the lock
+/// is on a file beside the snapshot.
+fn publisher_lock(dir: &Path) -> io::Result<fs::File> {
+    #[cfg(unix)]
+    {
+        fs::File::open(dir)
+    }
+    #[cfg(windows)]
+    {
+        fastgate_base::fs::flock::open_lock_file(&dir.join(LOCK))
+    }
 }
 
 fn update(

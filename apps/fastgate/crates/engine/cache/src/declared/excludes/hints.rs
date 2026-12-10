@@ -33,9 +33,7 @@ pub fn ignored_hints(loaded: &Loaded) -> Result<Vec<String>, Unkeyable> {
     }
     let repo =
         Repo::open(&loaded.root).map_err(|_| refusal("Git could not identify the project"))?;
-    let root = loaded
-        .root
-        .canonicalize()
+    let root = fastgate_base::path::canonical(&loaded.root)
         .map_err(|_| refusal("the declared project root could not be resolved"))?;
     let entries = GitIgnored::entries(&repo)?;
     let mut shown = Hints::new();

@@ -14,8 +14,7 @@ pub(super) fn paths(request: &Request<'_>, until: Instant) -> Result<BTreeSet<Pa
             probe::remaining(until).map_err(|_| refusal("the executable check timed out"))?;
             let path = resolve(request.cwd, request.search, &name, &mut BTreeSet::new())
                 .ok_or_else(|| refusal("a required executable was not found"))?;
-            let real = path
-                .canonicalize()
+            let real = fastgate_base::path::canonical(&path)
                 .map_err(|_| refusal("an executable could not be resolved"))?;
             if forbidden(&real) {
                 return Err(refusal("an executable resolves through a private path"));

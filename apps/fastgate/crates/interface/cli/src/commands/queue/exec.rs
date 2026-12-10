@@ -25,11 +25,9 @@ use fastgate_diag::{Diagnostic, codes::queue as code};
 use fastgate_queue::Ended;
 #[cfg(target_os = "linux")]
 use fastgate_queue::Finished;
-#[cfg(target_os = "linux")]
 use fastgate_queue::Launch;
 use fastgate_queue::history::Measured;
 use fastgate_queue::launch::Interrupt;
-#[cfg(target_os = "linux")]
 use fastgate_queue::launch::StartWait;
 use fastgate_schedule::{Ask, Class, Priority};
 #[cfg(not(target_os = "linux"))]
@@ -269,7 +267,6 @@ pub(super) fn run(ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
     })
 }
 
-#[cfg(target_os = "linux")]
 fn interrupted_outcome(
     run: &RunId,
     warnings: Vec<Diagnostic>,
@@ -520,9 +517,6 @@ pub(super) fn run(ctx: &Ctx, args: &ArgMatches) -> Result<Outcome, Failure> {
         .expect("required")
         .cloned()
         .collect();
-    let (program, arguments) = argv.split_first().expect("a program");
-    let mut command =
-        fastgate_exec::supervisor::command(program, arguments).map_err(portable::fault)?;
     let wait = if args.get_flag("no-wait") {
         Wait::No
     } else {
@@ -533,25 +527,36 @@ pub(super) fn run(ctx: &Ctx, args: &ArgMatches) -> Result<Outcome, Failure> {
     let mut lease = queue.admit_observed(request, wait, &interrupt, &mut |verdict| {
         ctx.admission.observe(&run, &target, verdict);
     })?;
-    let (output, capture) = if let Some(activity) = activity {
+    let (output, capture, streams) = if let Some(activity) = activity {
         let (file, path) = log_file(&logs, lease.run())?;
         let (mut read, write) = std::io::pipe().map_err(log_fault)?;
-        command
-            .stdout(write.try_clone().map_err(log_fault)?)
-            .stderr(write);
+        let streams = (write.try_clone().map_err(log_fault)?, write);
         let capture = std::thread::Builder::new()
             .spawn(move || {
                 let _activity = activity;
                 std::io::copy(&mut read, &mut TextLog::new(file))
             })
             .map_err(log_fault)?;
-        (Some(path), Some(capture))
+        (Some(path), Some(capture), Some(streams))
     } else {
-        (None, None)
+        (None, None, None)
     };
-    let started = lease.launch_command(&mut command, &interrupt);
-    drop(command);
-    let finished = started?.wait_observed(&interrupt, None)?;
+    let launched = lease.launch_observed(&argv, StartWait::No, &interrupt, |cmd| {
+        if let Some((out, err)) = streams {
+            cmd.stdout(out).stderr(err);
+        }
+    });
+    let finished = match launched? {
+        Launch::Started(started) => started.wait_observed(&interrupt, |_| {})?,
+        Launch::Cancelled => {
+            return Ok(interrupted_outcome(
+                lease.run(),
+                warnings,
+                Failure(Vec::new()),
+                output,
+            ));
+        }
+    };
     if let Some(capture) = capture {
         capture
             .join()

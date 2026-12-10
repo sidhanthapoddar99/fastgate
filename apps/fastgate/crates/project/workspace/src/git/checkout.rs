@@ -102,16 +102,27 @@ fn in_a_work_tree(root: &Path) -> fastgate_diag::Result<()> {
 mod tests {
     use super::*;
 
+    /// An absolute path as Git prints it here: Git for Windows writes a drive before the slash.
+    fn absolute(path: &str) -> String {
+        if cfg!(windows) {
+            format!("C:{path}")
+        } else {
+            path.to_owned()
+        }
+    }
+
     #[test]
     fn checkout_paths_keep_empty_prefixes_and_spaces() {
-        let root = parse(b"true\n/work tree \n\n/git dir \n/common dir \n")
-            .expect("one line for each value");
-        assert_eq!(root.top, Path::new("/work tree "));
-        assert_eq!(root.git_dir, Path::new("/git dir "));
-        assert_eq!(root.common.as_deref(), Some(Path::new("/common dir ")));
+        let [work, git, common] = ["/work tree ", "/git dir ", "/common dir "].map(absolute);
+        let output = format!("true\n{work}\n\n{git}\n{common}\n");
+        let root = parse(output.as_bytes()).expect("one line for each value");
+        assert_eq!(root.top, Path::new(&work));
+        assert_eq!(root.git_dir, Path::new(&git));
+        assert_eq!(root.common.as_deref(), Some(Path::new(&common)));
         assert!(root.prefix.is_empty());
-        let nested =
-            parse(b"true\n/work tree\nsub dir/\n/git dir\n/common\n").expect("a nested checkout");
+        let [work, git, common] = ["/work tree", "/git dir", "/common"].map(absolute);
+        let output = format!("true\n{work}\nsub dir/\n{git}\n{common}\n");
+        let nested = parse(output.as_bytes()).expect("a nested checkout");
         assert_eq!(nested.prefix, b"sub dir/");
     }
 

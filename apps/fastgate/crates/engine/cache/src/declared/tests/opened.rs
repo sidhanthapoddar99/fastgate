@@ -18,7 +18,7 @@ fn stamps(request: &Request<'_>) -> Vec<InputStamp> {
 fn a_snapshot_reuses_the_opened_checkout_and_still_lists_new_files() {
     let fixture = Fixture::new("sub", "default", Some("test.sh"));
     let root = fixture.project.root.clone();
-    let tools = ["/bin/sh".to_owned()];
+    let tools = [shell()];
     let start = opens();
     let own = stamps(&fixture.request(&root, &tools));
     assert_eq!(opens(), start + 1);
@@ -44,7 +44,7 @@ fn a_checkout_opened_at_another_folder_is_not_used() {
     let fixture = Fixture::new("sub", "default", Some("test.sh"));
     let root = fixture.project.root.clone();
     let top = Repo::open(root.parent().unwrap()).unwrap();
-    let tools = ["/bin/sh".to_owned()];
+    let tools = [shell()];
     let own = stamps(&fixture.request(&root, &tools));
     let start = opens();
     let request = Request {

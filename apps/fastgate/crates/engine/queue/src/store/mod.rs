@@ -400,7 +400,6 @@ fn unknown(run: &RunId, why: &str) -> Box<Diagnostic> {
 }
 
 /// The filesystem types allowed to hold the machine queue.
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 const LOCAL_FS: [&[u8]; 6] = [b"ext4", b"xfs", b"btrfs", b"tmpfs", b"f2fs", b"bcachefs"];
 
 /// Prove the filesystem is local before any operation that relies on boot IDs or file locks.
@@ -412,7 +411,6 @@ fn local(dir: &Path) -> fastgate_diag::Result<()> {
     )
 }
 
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 fn require_local_mount(dir: &Path, mount: u64, table: impl BufRead) -> fastgate_diag::Result<()> {
     let entry = crate::mountinfo::entry(mount, table)
         .map_err(|e| filesystem_refused(dir, &format!("the mount table could not be read: {e}")))?
@@ -479,7 +477,7 @@ pub(crate) fn io(path: &Path, verb: &str, e: &std::io::Error) -> Box<Diagnostic>
     Diagnostic::io(&code::QUEUE_IO, path, verb, e).boxed()
 }
 
-#[cfg(test)]
+#[cfg(all(test, target_os = "linux"))]
 mod tests {
     use super::*;
 

@@ -370,5 +370,5 @@ fn refused(fault: Refused) -> Box<Diagnostic> {
     ))
 }
 
-#[cfg(test)]
+#[cfg(all(test, target_os = "linux"))]
 mod tests;

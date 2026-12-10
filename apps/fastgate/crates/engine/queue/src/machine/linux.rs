@@ -136,6 +136,14 @@ pub(crate) fn unreadable(file: &Path, why: &str) -> Box<Diagnostic> {
     Diagnostic::io(&code::MACHINE_UNREADABLE, file, "read", &why).boxed()
 }
 
+/// Milliseconds since boot, including suspend.
+pub(crate) fn boot_ms() -> u64 {
+    let now = rustix::time::clock_gettime(rustix::time::ClockId::Boottime);
+    (now.tv_sec as u64)
+        .saturating_mul(1_000)
+        .saturating_add((now.tv_nsec as u64) / 1_000_000)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

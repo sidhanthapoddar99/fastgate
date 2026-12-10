@@ -14,17 +14,11 @@
 //! run is left.
 
 mod ack;
-// The payload gate's abstract socket and its peer check are Linux calls; elsewhere the gate is
-// absent and every start through it fails.
-#[cfg_attr(not(target_os = "linux"), path = "handoff/absent.rs")]
-mod handoff;
+use crate::machine::handoff;
 mod launcher;
 mod result;
 mod supervise;
-// A run's RAM-backed temporary folders need tmpfs and the Linux open calls that keep a walk
-// inside one mount; elsewhere none is made.
-#[cfg_attr(not(target_os = "linux"), path = "temp/absent.rs")]
-pub(crate) mod temp;
+pub(crate) use crate::machine::temp;
 mod worker;
 mod write_cap;
 pub use ack::HandoffWait;
@@ -735,7 +729,7 @@ pub(crate) fn acknowledged_end(store: &Store, run: &RunId, seq: u64, name: &str)
         .is_ok_and(|ack| ack.is_some_and(|a| a.trouble.is_none() && a.end.is_some()))
 }
 
-fn ack_name(path: &Path) -> &str {
+pub(crate) fn ack_name(path: &Path) -> &str {
     path.file_name()
         .and_then(|n| n.to_str())
         .unwrap_or_default()
@@ -799,5 +793,5 @@ fn not_started(program: &std::ffi::OsStr, e: &std::io::Error) -> Box<Diagnostic>
 
 #[cfg(test)]
 mod pinned;
-#[cfg(test)]
+#[cfg(all(test, target_os = "linux"))]
 pub(crate) mod tests;

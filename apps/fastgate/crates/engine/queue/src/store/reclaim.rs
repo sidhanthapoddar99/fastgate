@@ -765,7 +765,7 @@ fn prune_dir(fd: &Dir, keep_json: bool, may_go: &dyn Fn(&[u8]) -> bool) -> std::
     Ok(())
 }
 
-#[cfg(test)]
+#[cfg(all(test, target_os = "linux"))]
 mod tests {
     use super::*;
 

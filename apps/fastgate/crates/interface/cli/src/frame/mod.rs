@@ -71,7 +71,6 @@ pub(crate) fn main() -> std::process::ExitCode {
         .collect();
     // The queue's launcher replaces itself with a run's command, so it prints nothing of its own and
     // runs before the parser, which would read the command's own arguments as fastgate's.
-    #[cfg(target_os = "linux")]
     if args.get(1).is_some_and(|a| a == fastgate_queue::LAUNCHER) {
         let code = fastgate_queue::launch::launcher(&args[2..]);
         return std::process::ExitCode::from(u8::try_from(code).unwrap_or(1));

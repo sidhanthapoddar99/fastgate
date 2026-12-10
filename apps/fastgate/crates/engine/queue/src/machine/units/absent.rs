@@ -11,29 +11,9 @@ pub(crate) enum Never {}
 
 pub(crate) mod systemd {
     pub(crate) mod client {
-        use std::io;
-        use std::process::{Child, Command};
-        use std::time::Instant;
+        use std::process::Child;
 
         pub(crate) use fastgate_exec::isolation::outcome::RunError;
-
-        pub(crate) fn spawn_if(
-            _: Command,
-            _: Instant,
-            _: impl FnOnce() -> bool + Send + 'static,
-        ) -> io::Result<Child> {
-            Err(io::Error::new(
-                io::ErrorKind::Unsupported,
-                super::super::ABSENT,
-            ))
-        }
-
-        pub(crate) fn signal_child<S>(_: &Child, _: S) -> io::Result<()> {
-            Err(io::Error::new(
-                io::ErrorKind::Unsupported,
-                super::super::ABSENT,
-            ))
-        }
 
         /// Ends a child that will never be used and reaps it on its own thread.
         pub(crate) fn stop(mut child: Child) {
@@ -359,13 +339,13 @@ pub(crate) mod group {
     }
 
     pub(crate) mod reaper {
-        use super::super::Never;
-
-        pub(crate) struct Reaper(Never);
+        /// Nothing for a launcher to reap here: the backend's unit holds and reaps the processes
+        /// it starts, and an orphan is never the launcher's child.
+        pub(crate) struct Reaper;
 
         impl Reaper {
             pub(crate) fn start() -> Result<Self, String> {
-                Err(super::super::ABSENT.to_owned())
+                Ok(Self)
             }
         }
     }
@@ -408,31 +388,51 @@ pub(crate) mod group {
 }
 
 pub(crate) mod signal {
+    use crate::machine::handoff::Payload;
+    use crate::machine::procs::Signal;
+    use fastgate_exec::isolation::Unit;
+    use fastgate_exec::isolation::stop::StopStep;
     use std::path::Path;
 
-    use std::collections::BTreeSet;
-
-    /// The trees a launcher can signal. Neither a slice nor a subreaped group exists here, so
-    /// neither can be listed or signalled.
+    /// The trees a launcher can signal. No slice exists here, so none can be listed or signalled;
+    /// a run's own tree is the unit the launcher made, which its backend stops.
     pub(crate) enum Tree<'a> {
         Slice(&'a Path),
-        Group { direct: u32 },
+        Unit(&'a Unit),
     }
 
-    impl Tree<'_> {
-        pub(crate) fn members(self) -> Result<BTreeSet<u32>, String> {
-            Err(self.absent())
-        }
+    /// The tree of a launcher that made its run's unit: the unit its payload runs in.
+    pub(crate) fn group_tree(payload: &Payload) -> Option<Tree<'_>> {
+        payload.unit().map(Tree::Unit)
+    }
 
-        pub(crate) fn signal<S>(self, _: S) -> Result<(), String> {
-            Err(self.absent())
+    /// How many of the tree's processes are left besides the launcher and its exited payload. A
+    /// unit counts its members itself and never holds the launcher.
+    pub(crate) fn others(tree: Tree<'_>, payload: u32) -> Result<usize, String> {
+        let _ = payload;
+        match tree {
+            Tree::Slice(dir) => Err(format!("{}: {}", dir.display(), super::ABSENT)),
+            Tree::Unit(unit) => crate::machine::handoff::members(unit),
         }
+    }
 
-        fn absent(&self) -> String {
-            match self {
-                Tree::Slice(dir) => format!("{}: {}", dir.display(), super::ABSENT),
-                Tree::Group { direct } => format!("process group {direct}: {}", super::ABSENT),
-            }
+    /// Sends one step of a stop to the whole tree.
+    pub(crate) fn send(tree: Tree<'_>, sig: Signal) -> Result<(), String> {
+        let step = if sig == Signal::KILL {
+            StopStep::Hard
+        } else {
+            StopStep::Polite
+        };
+        match tree {
+            Tree::Slice(dir) => Err(format!("{}: {}", dir.display(), super::ABSENT)),
+            Tree::Unit(unit) => unit.stop(step).map(|_| ()),
         }
+    }
+}
+
+pub(crate) mod recorder {
+    /// No cgroup tree holds a recorder on this platform.
+    pub(crate) fn active_below(pin: &crate::machine::units::Pin, _: &str) -> bool {
+        match *pin {}
     }
 }

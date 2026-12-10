@@ -1,9 +1,7 @@
 //! What `fastgate queue` shows: what runs, what waits and why, read without changing anything.
 
 use crate::admit::Queue;
-#[cfg(target_os = "linux")]
 use crate::admit::plan_observed;
-#[cfg(target_os = "linux")]
 use crate::machine::procs;
 use crate::store::{CpuWindow, Damaged};
 use fastgate_base::RunId;
@@ -51,20 +49,9 @@ impl Containment {
         }
     }
 
-    /// The backend a new run would use: on Linux a systemd slice when the queue uses scopes and a
-    /// user manager can make them, else a process group; elsewhere what the host declares.
-    #[cfg(target_os = "linux")]
+    /// The backend a new run would use.
     fn selected(scopes: bool) -> Self {
-        if scopes && crate::scope::available() {
-            Self::Systemd
-        } else {
-            Self::ProcessGroup
-        }
-    }
-
-    #[cfg(not(target_os = "linux"))]
-    fn selected(scopes: bool) -> Self {
-        Self::of(fastgate_exec::isolation::host::declared(scopes).backend)
+        Self::of(crate::machine::units::selected(scopes))
     }
 }
 
@@ -190,7 +177,6 @@ impl Snapshot {
     }
 }
 
-#[cfg(target_os = "linux")]
 impl Queue {
     /// The queue as it stands. Nothing is written but the CPU sampler's readings.
     pub fn snapshot(&self) -> fastgate_diag::Result<Snapshot> {
@@ -298,7 +284,6 @@ impl Queue {
     }
 }
 
-#[cfg(target_os = "linux")]
 fn running(
     store: &crate::Store,
     l: &Live,
@@ -323,13 +308,12 @@ fn running(
     }
 }
 
-#[cfg(target_os = "linux")]
 fn group_uncertainty(
     store: &crate::Store,
     ticket: &fastgate_schedule::model::Ticket,
 ) -> Result<Option<String>, String> {
+    use crate::machine::units::group::members as group;
     use crate::machine::witness;
-    use fastgate_exec::isolation::group::members as group;
     let Some(record) = store.launch_record(&ticket.run).map_err(|d| d.cause)? else {
         return Ok(None);
     };
@@ -416,7 +400,6 @@ fn add_ahead(waiting: &mut [Waiting]) {
 
 /// For each run that waits for threads or memory, the time until enough running leases end to
 /// make room for it and every run ahead of it. Unknown when a lease it needs has no history.
-#[cfg(target_os = "linux")]
 fn estimate_waits(waiting: &mut [Waiting], ends: &[(Option<u64>, u32, u64)]) {
     let mut ends: Vec<_> = ends.to_vec();
     ends.sort_by_key(|(left, ..)| left.unwrap_or(u64::MAX));
@@ -442,7 +425,6 @@ fn estimate_waits(waiting: &mut [Waiting], ends: &[(Option<u64>, u32, u64)]) {
 }
 
 /// When leases ending in order free `threads` and `memory`.
-#[cfg(target_os = "linux")]
 fn time_to_free(ends: &[(Option<u64>, u32, u64)], threads: u64, memory: u64) -> Option<u64> {
     let (mut t, mut m) = (0u64, 0u64);
     if threads == 0 && memory == 0 {
@@ -458,7 +440,7 @@ fn time_to_free(ends: &[(Option<u64>, u32, u64)], threads: u64, memory: u64) -> 
     None
 }
 
-#[cfg(all(test, target_os = "linux"))]
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -507,68 +489,5 @@ mod tests {
         let mut rows = [offered, row("next", Reason::Threads { need: 1, free: 0 })];
         add_ahead(&mut rows);
         assert_eq!(rows[1].ahead, vec![RunId::new("offered").unwrap()]);
-    }
-}
-
-#[cfg(not(target_os = "linux"))]
-impl Queue {
-    pub fn snapshot(&self) -> fastgate_diag::Result<Snapshot> {
-        self.portable_snapshot(None)
-    }
-
-    pub fn glimpse(
-        &self,
-        window: &mut CpuWindow,
-        _: &crate::disk::DiskProbes,
-    ) -> fastgate_diag::Result<Snapshot> {
-        self.portable_snapshot(Some(window))
-    }
-
-    fn portable_snapshot(&self, window: Option<&mut CpuWindow>) -> fastgate_diag::Result<Snapshot> {
-        let mut machine = self.machine()?;
-        if let Some(window) = window
-            && matches!(self.probe, crate::Probe::Live)
-        {
-            machine.busy_threads = window.machine()?;
-        }
-        let scan = self.store.scan(false)?;
-        let plan = self.plan(&machine, &scan)?;
-        let at = now_ms();
-        let running = scan
-            .leases
-            .iter()
-            .map(|live| self.portable_running(live, at))
-            .collect::<fastgate_diag::Result<_>>()?;
-        let tickets: std::collections::BTreeMap<_, _> = scan
-            .tickets
-            .iter()
-            .map(|ticket| (&ticket.run, ticket))
-            .collect();
-        let mut waiting = planned_waiting(&plan, |run| tickets.get(run).copied(), &scan.leases, at);
-        add_ahead(&mut waiting);
-        Ok(Snapshot {
-            containment: Containment::selected(false),
-            budget: self.limits.budget(&machine)?,
-            machine,
-            running,
-            waiting,
-            damaged: scan.damaged,
-        })
-    }
-
-    fn portable_running(&self, live: &Live, now: u64) -> fastgate_diag::Result<Running> {
-        let ticket = &live.lease.ticket;
-        let holder_alive = self.store.owner_alive(&ticket.run)?;
-        Ok(Running {
-            group_uncertainty: (!holder_alive)
-                .then(|| "the supervisor ended without a retirement proof".to_owned()),
-            disk_start_block: ticket
-                .disk
-                .as_ref()
-                .and_then(crate::disk::blocked)
-                .as_ref()
-                .map(reason_text),
-            ..Running::from_live(live, now, holder_alive)
-        })
     }
 }

@@ -7,6 +7,11 @@ use std::path::Path;
 use std::time::Duration;
 use sysinfo::System;
 
+/// This host's name, where the platform gives one.
+pub fn host() -> Option<String> {
+    System::host_name().ok()
+}
+
 pub fn probe() -> Result<Machine> {
     let system = memory_system()?;
     let total = system.total_memory();
@@ -114,4 +119,9 @@ fn unread(why: impl std::fmt::Display) -> Box<Diagnostic> {
 /// The token of this boot, or the error that it could not be read, naming what was read.
 pub fn boot_id() -> std::result::Result<&'static str, (&'static std::path::Path, std::io::Error)> {
     fastgate_base::process::boot_id().map_err(|e| (std::path::Path::new("the boot ID"), e))
+}
+
+/// Seconds since boot as the host reports them, in milliseconds.
+pub(crate) fn boot_ms() -> u64 {
+    sysinfo::System::uptime().unwrap_or(0).saturating_mul(1000)
 }

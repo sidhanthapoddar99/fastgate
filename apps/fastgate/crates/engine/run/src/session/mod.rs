@@ -472,26 +472,17 @@ fn guarded(
     share: &dyn Share,
     diagnostics: &mut Vec<Diagnostic>,
 ) -> fastgate_diag::Result<Option<RunUnit>> {
-    use fastgate_exec::capabilities::{Asked, Declared, Enforcement, Probed, Refusal, plan};
+    use fastgate_exec::capabilities::{Asked, Declared, plan};
+    let _ = share;
+    // The run's memory is held by the unit its launcher made for the lease, so the guard is met
+    // exactly where this host's backend can hold a memory cap, and refused where it cannot.
     let host = fastgate_exec::isolation::host::declared(true);
-    // Only a verified queue allocation holds the run's memory here.
-    let held = match share.work_check() {
-        Some(_) => host.memory_cap,
-        None => Probed::Known(Enforcement::Absent),
-    };
-    match plan(
-        &Declared::lease(host.backend, held),
+    plan(
+        &Declared::lease(host.backend, host.memory_cap),
         &Asked::memory(),
         req.guard,
-    ) {
-        Err(Refusal::MemoryGuard) => {
-            return Err(guard::unavailable(
-                "a verified portable queue allocation is required",
-            ));
-        }
-        Err(other) => return Err(guard::unavailable(&other.to_string())),
-        Ok(_) => {}
-    }
+    )
+    .map_err(|refusal| guard::unavailable(&refusal.to_string()))?;
     match req.guard {
         Guard::Off => {
             diagnostics.push(Diagnostic::warning(

@@ -115,17 +115,26 @@ mod tests {
         Some(OsString::from(s))
     }
 
+    /// `path` as an absolute path here: Windows needs a drive before the root.
+    fn absolute(path: &str) -> String {
+        if cfg!(windows) {
+            format!("C:{path}")
+        } else {
+            path.to_owned()
+        }
+    }
+
     #[test]
     fn the_variable_wins() {
-        let l = locate_from(os("/srv/fg"), os("/home/a")).expect("located");
-        assert_eq!(l.path, PathBuf::from("/srv/fg"));
+        let l = locate_from(os(&absolute("/srv/fg")), os(&absolute("/home/a"))).expect("located");
+        assert_eq!(l.path, PathBuf::from(absolute("/srv/fg")));
         assert_eq!(l.source, Source::Variable);
     }
 
     #[test]
     fn unset_falls_back_to_home() {
-        let l = locate_from(None, os("/home/a")).expect("located");
-        assert_eq!(l.path, PathBuf::from("/home/a/.fastgate"));
+        let l = locate_from(None, os(&absolute("/home/a"))).expect("located");
+        assert_eq!(l.path, PathBuf::from(absolute("/home/a/.fastgate")));
         assert_eq!(l.source, Source::Default);
     }
 

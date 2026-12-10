@@ -152,7 +152,11 @@ fn the_sample_with_every_key_loads_its_options() {
     let RunKind::Rust(n) = &c.runs["gateway-crates"].kind else {
         panic!("gateway-crates is a built-in Rust target");
     };
-    assert_eq!(n.build.manifest, "apps/agent-gateway/Cargo.toml");
+    // The runner gets the platform's own spelling; a path compares by its components.
+    assert_eq!(
+        Path::new(&n.build.manifest),
+        Path::new("apps/agent-gateway/Cargo.toml")
+    );
     assert_eq!(
         c.runs["gateway-crates"].budget,
         Some(Duration::from_secs(30))

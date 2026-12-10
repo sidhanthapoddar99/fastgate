@@ -1,11 +1,15 @@
 //! Changed paths and tracked files, read from real git repos in temporary folders.
 
 use crate::child_tests;
-use crate::git::common::{commit, git, hook_index, isolated, none, repo, write};
+#[cfg(unix)]
+use crate::git::common::isolated;
+use crate::git::common::{commit, git, hook_index, none, repo, write};
 use fastgate_workspace::git::Repo;
 use std::fs;
 use std::path::Path;
 
+// `env` is a Unix program; the child-side test below checks the same set on every platform.
+#[cfg(unix)]
 #[test]
 fn a_fixture_child_inherits_nothing_from_the_caller() {
     let tmp = tempfile::tempdir().unwrap();
@@ -161,6 +165,8 @@ child_tests! {
         assert_eq!(std::env::var("GIT_CONFIG_GLOBAL").unwrap(), "/dev/null");
     }
 
+    // A Windows file name cannot hold a newline.
+    #[cfg(unix)]
     fn a_newline_in_the_root_or_the_prefix_stays_in_the_path() {
         let tmp = tempfile::tempdir().unwrap();
         let top = tmp.path().join("repo\ncopy");

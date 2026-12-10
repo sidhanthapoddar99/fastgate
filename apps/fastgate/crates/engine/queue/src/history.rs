@@ -419,12 +419,11 @@ mod tests {
         let store = Store::at(dir.path()).unwrap();
         let file = store.peaks_file("p", "api", Class::Edit);
         let name = file.file_name().unwrap().to_str().unwrap();
-        #[cfg(target_os = "linux")]
-        assert_eq!(name, format!("{}.edit.json", safe("api")));
-        #[cfg(windows)]
-        assert_eq!(name, format!("{}.edit.commit.json", safe("api")));
-        #[cfg(target_os = "macos")]
-        assert_eq!(name, format!("{}.edit.footprint.json", safe("api")));
+        let expected = match fastgate_exec::isolation::host::peak_kind().history_key() {
+            None => format!("{}.edit.json", safe("api")),
+            Some(kind) => format!("{}.edit.{kind}.json", safe("api")),
+        };
+        assert_eq!(name, expected);
         assert_eq!(file.parent().unwrap(), store.dir("peaks").join(safe("p")));
     }
 

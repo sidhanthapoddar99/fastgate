@@ -2,27 +2,13 @@
 
 use super::Ended;
 use crate::machine::units::Pin;
-#[cfg(target_os = "linux")]
-use crate::machine::units::systemd::scope::name;
 use fastgate_base::bounded_io;
 use fastgate_base::deadline::MonotonicDeadline;
-#[cfg(target_os = "linux")]
-use rustix::fd::OwnedFd;
-#[cfg(target_os = "linux")]
-use rustix::fs::{self, Dir, Mode, OFlags, ResolveFlags};
 use std::time::{Duration, Instant};
 
 const SAMPLE_INTERVAL: Duration = Duration::from_millis(250);
 const SAMPLE_WINDOW: Duration = Duration::from_millis(10);
 const RECENT: Duration = Duration::from_secs(1);
-#[cfg(target_os = "linux")]
-const MAX_DEPTH: usize = 8;
-#[cfg(target_os = "linux")]
-const MAX_ENTRIES: usize = 768;
-#[cfg(target_os = "linux")]
-const MAX_NATIVE_STARTS: u32 = 16;
-#[cfg(target_os = "linux")]
-const CGROUP2: i64 = 0x6367_7270;
 const NOTE: &str =
     "An optional Rust recorder was active shortly before retirement and may have contributed.";
 
@@ -51,8 +37,10 @@ impl Activity {
         };
         let Ok(pin) = pin.try_clone() else { return };
         let unit = unit.to_owned();
-        if bounded_io::pressure_before(until, move || Ok(active_below(&pin, &unit)))
-            .unwrap_or(false)
+        if bounded_io::pressure_before(until, move || {
+            Ok(crate::machine::units::recorder::active_below(&pin, &unit))
+        })
+        .unwrap_or(false)
         {
             self.last_active = Some(now);
         }
@@ -89,101 +77,5 @@ fn memory_retirement(why: &str) -> bool {
         || (why.starts_with("the kernel recorded ") && why.contains(" OOM kill(s) in the run;"))
 }
 
-/// No cgroup tree holds a recorder on this platform.
-#[cfg(not(target_os = "linux"))]
-fn active_below(pin: &Pin, unit: &str) -> bool {
-    let _ = unit;
-    match *pin {}
-}
-
-#[cfg(target_os = "linux")]
-fn active_below(pin: &OwnedFd, unit: &str) -> bool {
-    let mut left = MAX_ENTRIES;
-    fs::fstatfs(pin).is_ok_and(|stat| stat.f_type == CGROUP2)
-        && walk(pin, unit, Kind::Lease, &mut left, MAX_DEPTH)
-}
-
-#[cfg(target_os = "linux")]
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Kind {
-    Lease,
-    Run,
-    Target,
-    Scope,
-}
-
-#[cfg(target_os = "linux")]
-fn child_kind(parent: Kind, unit: &str, child: &str) -> Option<Kind> {
-    if parent == Kind::Target {
-        let stem = child.strip_suffix(".scope")?;
-        return (name::is_component(stem, 'w')
-            && (0..MAX_NATIVE_STARTS)
-                .any(|serial| stem == name::component('w', &format!("{unit}/{serial}"))))
-        .then_some(Kind::Scope);
-    }
-    let name = child
-        .strip_prefix(unit.strip_suffix(".slice")?)?
-        .strip_prefix('-')?
-        .strip_suffix(".slice")?;
-    match parent {
-        Kind::Lease if name::is_component(name, 'q') => Some(Kind::Lease),
-        Kind::Lease if name::is_component(name, 'r') => Some(Kind::Run),
-        Kind::Run if name::is_component(name, 't') => Some(Kind::Target),
-        _ => None,
-    }
-}
-
-#[cfg(target_os = "linux")]
-fn walk(dir: &OwnedFd, unit: &str, kind: Kind, left: &mut usize, depth: usize) -> bool {
-    if kind == Kind::Scope {
-        return recorder_active(dir);
-    }
-    if depth == 0 {
-        return false;
-    }
-    let Ok(entries) = Dir::read_from(dir) else {
-        return false;
-    };
-    for item in entries {
-        if *left == 0 || bounded_io::call_cutoff().is_some_and(|until| until.expired()) {
-            break;
-        }
-        *left -= 1;
-        let Ok(item) = item else { break };
-        let Ok(label) = item.file_name().to_str() else {
-            continue;
-        };
-        if let Some(kind) = child_kind(kind, unit, label)
-            && let Ok(child) = directory(dir, label)
-            && walk(&child, label, kind, left, depth - 1)
-        {
-            return true;
-        }
-    }
-    false
-}
-
-#[cfg(target_os = "linux")]
-fn directory(dir: &OwnedFd, name: &str) -> rustix::io::Result<OwnedFd> {
-    fs::openat2(
-        dir,
-        name,
-        OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC,
-        Mode::empty(),
-        ResolveFlags::BENEATH | ResolveFlags::NO_SYMLINKS | ResolveFlags::NO_XDEV,
-    )
-}
-
-#[cfg(target_os = "linux")]
-fn recorder_active(scope: &OwnedFd) -> bool {
-    let (Ok(recorder), Ok(verdict)) = (
-        directory(scope, "rust-recorder"),
-        directory(scope, "verdict"),
-    ) else {
-        return false;
-    };
-    crate::machine::cgroup::recorder_contained(&recorder, &verdict)
-}
-
-#[cfg(test)]
+#[cfg(all(test, target_os = "linux"))]
 mod tests;

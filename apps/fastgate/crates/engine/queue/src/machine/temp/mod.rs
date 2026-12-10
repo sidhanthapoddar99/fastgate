@@ -34,9 +34,12 @@ pub(crate) const CONTROL_ENV: &str = "FG_TEMP_CONTROL";
 #[cfg(test)]
 const MIB: u64 = 1 << 20;
 
+/// Whether a run gets RAM-backed temporary folders of its own here.
+pub(crate) const AVAILABLE: bool = true;
+
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
-pub(super) enum Owner {
+pub(crate) enum Owner {
     Slice(PathBuf),
     Group(u32, u64),
 }
@@ -57,10 +60,10 @@ impl Owner {
     }
 }
 
-pub(super) struct TempBudget(TempLimits);
+pub(crate) struct TempBudget(TempLimits);
 
 impl TempBudget {
-    pub(super) fn new(limits: TempLimits, grant: u64, memory_max: Option<u64>) -> Self {
+    pub(crate) fn new(limits: TempLimits, grant: u64, memory_max: Option<u64>) -> Self {
         let ceiling = memory_max.unwrap_or(grant);
         Self(TempLimits {
             tmpdir: limits.tmpdir.min(ceiling),
@@ -69,7 +72,7 @@ impl TempBudget {
     }
 }
 
-pub(super) struct TempRun {
+pub(crate) struct TempRun {
     path: PathBuf,
     root: OwnedFd,
     directory: OwnedFd,
@@ -79,11 +82,11 @@ pub(super) struct TempRun {
 }
 
 impl TempRun {
-    pub(super) fn root() -> io::Result<PathBuf> {
+    pub(crate) fn root() -> io::Result<PathBuf> {
         open_root(true).map(|(path, _)| path)
     }
 
-    pub(super) fn start(
+    pub(crate) fn start(
         root: &Path,
         registration: Registration,
         owner: Owner,
@@ -120,13 +123,13 @@ impl TempRun {
         })
     }
 
-    pub(super) fn env(&self, command: &mut std::process::Command) {
+    pub(crate) fn env(&self, command: &mut std::process::Command) {
         command
             .env("TMPDIR", self.path.join(DATA))
             .env(CONTROL_ENV, &self.path);
     }
 
-    pub(super) fn sample(&mut self) -> io::Result<Option<String>> {
+    pub(crate) fn sample(&mut self) -> io::Result<Option<String>> {
         let tmpdir = self.sample_tmpdir();
         let scratch = registered_usage(&self.directory, self.usage.scratch_limit_bytes)?;
         self.usage.shmem_peak_bytes = self.usage.shmem_peak_bytes.max(self.claim.owner.shmem());
@@ -149,7 +152,7 @@ impl TempRun {
         sample
     }
 
-    pub(super) fn finish(self) -> io::Result<TempUsage> {
+    pub(crate) fn finish(self) -> io::Result<TempUsage> {
         self.claim.remove(&self.root)?;
         Ok(self.usage)
     }
@@ -210,7 +213,7 @@ fn is_tmpfs(fd: &OwnedFd) -> io::Result<bool> {
 }
 
 /// Called before a new run starts, never while the admission lock is held.
-pub(super) fn sweep(root: &Path) -> io::Result<()> {
+pub(crate) fn sweep(root: &Path) -> io::Result<()> {
     let root = tree::open_dir(root)?;
     check_private(&root)?;
     let boot = crate::store::boot_id().map_err(|d| io::Error::other(d.cause))?;

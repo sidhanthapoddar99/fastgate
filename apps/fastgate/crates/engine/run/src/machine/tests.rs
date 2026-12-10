@@ -75,7 +75,8 @@ fn a_window_reset_waits_for_a_sample_that_has_begun() {
 fn the_watch_reads_the_load() {
     let w = LoadWatch::start().expect("start watcher");
     std::thread::sleep(Duration::from_millis(50));
-    assert!(w.stop().load_max.is_some());
+    // Windows keeps no load average, so its watch reads none rather than a guess.
+    assert_eq!(w.stop().load_max.is_some(), !cfg!(windows));
 }
 
 #[test]

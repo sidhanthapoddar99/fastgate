@@ -177,6 +177,17 @@ mod tests {
     use std::collections::BTreeMap;
     use std::fs;
 
+    /// A folder on another filesystem than the checkout: Linux's shared-memory tmpfs. Other
+    /// platforms have no such mount ready, and the path rules under test do not read the mount,
+    /// so there it is an ordinary temporary folder.
+    pub(super) fn other_filesystem() -> std::io::Result<tempfile::TempDir> {
+        if cfg!(target_os = "linux") {
+            tempfile::tempdir_in("/dev/shm")
+        } else {
+            tempfile::tempdir()
+        }
+    }
+
     fn made(path: &Path) -> Result<(), String> {
         fs::create_dir_all(path).map_err(|error| error.to_string())
     }
@@ -211,7 +222,7 @@ mod tests {
     #[test]
     fn a_disk_fallback_probes_the_cargo_configured_output_filesystems() {
         let input = tempfile::tempdir().expect("checkout");
-        let external = tempfile::tempdir_in("/dev/shm").expect("another output mount");
+        let external = other_filesystem().expect("another output mount");
         let root = input.path();
         fs::write(root.join("Cargo.toml"), "[package]\nname = 'fixture'\n").expect("manifest");
         fs::create_dir(root.join(".cargo")).expect("Cargo config");
@@ -393,7 +404,7 @@ mod cargo_placement_tests {
 
     #[test]
     fn independent_nested_cargo_fixtures_keep_their_own_targets() {
-        let fixture = tempfile::tempdir_in("/dev/shm").expect("fixture tmpfs");
+        let fixture = super::tests::other_filesystem().expect("fixture tmpfs");
         let root = fixture.path();
         for (name, source) in [
             (

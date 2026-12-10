@@ -59,10 +59,7 @@ pub(in super::super) fn inspect(
     purpose: StorePurpose,
 ) -> Result<StoreScan, Unkeyable> {
     let revision = StoreRevision::read(root, store, kind)?;
-    let real = root
-        .join(store)
-        .canonicalize()
-        .map_err(|_| unreadable(store))?;
+    let real = fastgate_base::path::canonical(root.join(store)).map_err(|_| unreadable(store))?;
     let resolved = internal(root, &real).ok_or_else(|| outside(store))?;
     let mut scan = Scan {
         root,
@@ -158,7 +155,7 @@ impl Scan<'_> {
 
     fn link(&mut self, link: PathBuf) -> Result<(), Unkeyable> {
         let checkout_path = self.root.join(&link);
-        let resolution = checkout_path.canonicalize();
+        let resolution = fastgate_base::path::canonical(&checkout_path);
         if self.purpose == StorePurpose::Discover {
             if let Ok(resolved) = resolution {
                 self.source(&link, &resolved);

@@ -5,7 +5,6 @@ use crate::history::WorkloadHistory;
 use crate::store::Store;
 use fastgate_schedule::request::Request;
 
-#[cfg(target_os = "linux")]
 impl crate::Queue {
     /// Private fixtures can give their small workload a cold estimate of their own: on a fixed
     /// machine, `setting` names an environment variable that holds the estimate in MiB, at least

@@ -184,7 +184,7 @@ impl Results {
         if inputs.is_empty() {
             return Err(Unkeyable("the declared input set was empty".into()));
         }
-        let physical = root.canonicalize().map_err(unavailable)?;
+        let physical = fastgate_base::path::canonical(root).map_err(unavailable)?;
         let relative = |inputs: Vec<InputStamp>| -> Vec<InputStamp> {
             inputs
                 .into_iter()

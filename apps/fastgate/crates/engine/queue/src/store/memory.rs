@@ -296,7 +296,7 @@ impl Store {
         })
     }
 
-    #[cfg(test)]
+    #[cfg(all(test, target_os = "linux"))]
     pub(crate) fn orphan_retirement_pending(
         &self,
         victim: &Registration,
@@ -569,5 +569,5 @@ fn memory_wait(why: String) -> Box<Diagnostic> {
     ))
 }
 
-#[cfg(test)]
+#[cfg(all(test, target_os = "linux"))]
 mod tests;

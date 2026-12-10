@@ -9,7 +9,7 @@ The `fastgate` command-line program: one Cargo workspace, one crate per job.
 | `crates/project/workspace` | `fastgate-workspace` | config, project discovery, Git facts and selection |
 | `crates/data/store` | `fastgate-store` | home layout, version, project IDs, case keys, run logs and the checkout lock |
 | `crates/data/analytics` | `fastgate-analytics` | the SQLite store, timing history, home status and project insights |
-| `crates/engine/exec` | `fastgate-exec` | process launch, supervision, capture and retirement, and the user systemd manager and its transient units |
+| `crates/engine/exec` | `fastgate-exec` | process launch, supervision, capture and retirement, and the isolation backends that hold a run's tree on each platform: systemd slices and process groups on Linux, Job Objects on Windows, sessions on macOS |
 | `crates/engine/cache` | `fastgate-cache` | declared inputs and retained verdict records |
 | `crates/engine/schedule` | `fastgate-schedule` | the pure scheduling rules: queue records, budgets, requests and the admission plan |
 | `crates/engine/queue` | `fastgate-queue` | shared resource admission and lease lifecycle |
@@ -112,11 +112,25 @@ Cargo dependency units now build in the selected worktree. Remove any
 
 ### Platform capabilities
 
-Linux uses its systemd and process-tree proofs where available. macOS uses
-process groups and reports `memory cap: advisory`. It samples process RSS and
-tries to stop work that exceeds the declared limit. An observed session escape
-leaves retirement unknown and keeps the lease. Windows uses Job Objects for
-aggregate memory caps and process-tree accounting.
+Every platform runs one execution model. The queue starts each run through
+`fastgate __launch`, which holds the command until admission authorizes it and
+then supervises its whole tree. Exec's isolation layer is the only code that
+knows how a platform holds that tree, through a closed set of backends:
+
+- Linux: a systemd slice through the user manager, or a process group that
+  fastgate subreaps.
+- Windows: `job`, a run Job Object its launcher holds, which caps the run's
+  committed memory and accounts for every process in it.
+- macOS: `darwin`, a session its launcher leads, with process groups inside. It
+  reports `memory cap: advisory`: it samples each member's footprint and stops
+  work that exceeds the declared limit. An observed session escape leaves
+  retirement unknown and keeps the lease.
+
+A run's guard is refused only where the host's backend reports that it cannot
+hold the memory cap the run needs. The run engine and the CLI still keep a few
+platform forks, such as the per-target process path off Linux; `ctl check`
+counts them in `scripts/config/platform-forks.txt` and lets the count only
+fall.
 
 The macOS and Windows backends are cross-checked from Linux. Native runtime
 verification remains open. On those platforms, `fastgate db` and

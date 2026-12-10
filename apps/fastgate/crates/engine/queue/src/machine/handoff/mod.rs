@@ -2,7 +2,7 @@
 //! tells the launcher when executable lookup and exec have finished.
 
 use crate::machine::units::systemd::client;
-pub(super) use crate::machine::units::systemd::client::stop;
+pub(crate) use crate::machine::units::systemd::client::{signal_child, stop};
 use fastgate_base::deadline::MonotonicDeadline;
 use std::ffi::{OsStr, OsString};
 use std::io::{self, Read, Write};
@@ -13,15 +13,42 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
-pub(super) const PAYLOAD: &str = "--fastgate-payload";
+pub(crate) const PAYLOAD: &str = "--fastgate-payload";
+
+/// Whether a launcher that leads its own process group keeps a witness of its members: it
+/// reaps them itself, and recovery signals them by the witness after it dies.
+pub(crate) const GROUP_WITNESS: bool = true;
+
+/// The run's payload: the gate process, which execs the command once authorized.
+pub(crate) type Payload = Child;
+
+/// A run's unit the launcher makes itself. Here the starter makes the slice, or the launcher leads
+/// its process group, so the launcher never makes one.
+#[derive(Clone)]
+pub(crate) enum LeaseUnit {}
+
+/// The launcher makes no unit here, so `ask` is never read.
+pub(crate) fn lease_unit(
+    ask: impl FnOnce() -> Result<crate::machine::units::LeaseAsk, String>,
+    deadline: Instant,
+) -> Result<Option<LeaseUnit>, String> {
+    let _ = (ask, deadline);
+    Ok(None)
+}
+
+/// A launcher here names its tree by its slice or its process group, never by a unit handle.
+pub(crate) fn own_unit() -> Option<fastgate_exec::isolation::handle::Handle> {
+    None
+}
+
 pub(crate) const SPAWN_TIMEOUT: Duration = Duration::from_secs(3);
 const POLL: Duration = Duration::from_millis(5);
 
-pub(super) fn spawn(cmd: Command, deadline: Option<Instant>) -> io::Result<Child> {
+pub(crate) fn spawn(cmd: Command, deadline: Option<Instant>) -> io::Result<Child> {
     spawn_if(cmd, deadline, || true)
 }
 
-pub(super) fn spawn_if(
+pub(crate) fn spawn_if(
     cmd: Command,
     deadline: Option<Instant>,
     permitted: impl FnOnce() -> bool + Send + 'static,
@@ -31,7 +58,7 @@ pub(super) fn spawn_if(
 }
 
 /// A child that never received startup permission must exit before its slice is retired.
-pub(super) fn retire_unsubmitted(mut child: Child, deadline: Option<Instant>) -> io::Result<()> {
+pub(crate) fn retire_unsubmitted(mut child: Child, deadline: Option<Instant>) -> io::Result<()> {
     let limit = deadline.map_or(SPAWN_TIMEOUT, |end| {
         SPAWN_TIMEOUT.min(end.saturating_duration_since(Instant::now()))
     });
@@ -49,15 +76,15 @@ pub(super) fn retire_unsubmitted(mut child: Child, deadline: Option<Instant>) ->
 /// An observed launch obtains its last permission from the process that catches the user's
 /// interrupt. The per-receipt socket has no authority over an enclosing lease.
 #[derive(Debug)]
-pub(super) struct Foreground {
-    pub(super) name: String,
+pub(crate) struct Foreground {
+    pub(crate) name: String,
     listener: UnixListener,
     asked: Arc<AtomicBool>,
 }
 
 impl Foreground {
-    pub(super) fn listen(ack: &std::path::Path, asked: Arc<AtomicBool>) -> io::Result<Self> {
-        let (_, nonce) = super::ack_name(ack)
+    pub(crate) fn listen(ack: &std::path::Path, asked: Arc<AtomicBool>) -> io::Result<Self> {
+        let (_, nonce) = crate::launch::ack_name(ack)
             .split_once('+')
             .ok_or_else(|| io::Error::other("the receipt has no launch nonce"))?;
         let name = format!("fastgate-start-{}-{nonce}", std::process::id());
@@ -71,7 +98,7 @@ impl Foreground {
     }
 
     /// Returns true when the one launch decision has been delivered.
-    pub(super) fn answer(&self, launcher: u32) -> io::Result<bool> {
+    pub(crate) fn answer(&self, launcher: u32) -> io::Result<bool> {
         let mut stream = match self.listener.accept() {
             Ok((stream, _)) => stream,
             Err(e) if e.kind() == io::ErrorKind::WouldBlock => return Ok(false),
@@ -88,7 +115,7 @@ impl Foreground {
     }
 
     /// Wake on either the launcher's exit or its request for permission.
-    pub(super) fn exited_within(
+    pub(crate) fn exited_within(
         &self,
         pidfd: &rustix::fd::OwnedFd,
         wait: Duration,
@@ -107,9 +134,9 @@ impl Foreground {
     }
 }
 
-pub(super) const FOREGROUND: &str = "--fastgate-foreground";
+pub(crate) const FOREGROUND: &str = "--fastgate-foreground";
 
-pub(super) fn foreground_permits(name: &str, deadline: Option<Instant>) -> io::Result<bool> {
+pub(crate) fn foreground_permits(name: &str, deadline: Option<Instant>) -> io::Result<bool> {
     let starter = name
         .strip_prefix("fastgate-start-")
         .and_then(|suffix| suffix.split_once('-'))
@@ -142,14 +169,17 @@ fn verify_peer(stream: &UnixStream, expected: u32) -> io::Result<()> {
     Ok(())
 }
 
-pub(super) struct Handoff {
+pub(crate) struct Handoff {
     listener: UnixListener,
     name: String,
 }
 
 impl Handoff {
-    pub(super) fn prepare(receipt: &std::path::Path) -> io::Result<Self> {
-        let (_, name) = super::ack_name(receipt)
+    pub(crate) fn prepare(receipt: &std::path::Path, unit: Option<LeaseUnit>) -> io::Result<Self> {
+        if let Some(unit) = unit {
+            match unit {}
+        }
+        let (_, name) = crate::launch::ack_name(receipt)
             .split_once('+')
             .ok_or_else(|| io::Error::other("the receipt has no launch nonce"))?;
         let name = format!("fastgate-exec-{}-{name}", std::process::id());
@@ -158,7 +188,7 @@ impl Handoff {
         Ok(Self { listener, name })
     }
 
-    pub(super) fn command(&self, launcher: &[OsString], argv: &[OsString]) -> Command {
+    pub(crate) fn command(&self, launcher: &[OsString], argv: &[OsString]) -> Command {
         let mut cmd = Command::new(&launcher[0]);
         cmd.args(&launcher[1..])
             .arg(PAYLOAD)
@@ -167,7 +197,13 @@ impl Handoff {
         cmd
     }
 
-    pub(super) fn peer(self, expected: u32, deadline: Option<Instant>) -> io::Result<Pending> {
+    /// Starts the gate process.
+    pub(crate) fn spawn(&self, cmd: Command, deadline: Option<Instant>) -> io::Result<Payload> {
+        spawn(cmd, deadline)
+    }
+
+    pub(crate) fn peer(self, payload: &Payload, deadline: Option<Instant>) -> io::Result<Pending> {
+        let expected = payload.id();
         let limit = Instant::now() + SPAWN_TIMEOUT;
         let deadline = deadline.map_or(limit, |end| end.min(limit));
         let stream = loop {
@@ -188,19 +224,19 @@ impl Handoff {
 }
 
 /// The verified gate is still waiting for a byte. Dropping it revokes the start.
-pub(super) struct Pending(UnixStream);
+pub(crate) struct Pending(UnixStream);
 
 impl Pending {
-    pub(super) fn authorize(self) -> io::Result<ExecProof> {
+    pub(crate) fn authorize(self) -> io::Result<ExecProof> {
         let mut proof = ExecProof::new(self.0);
         proof.stream.write_all(b"y")?;
         Ok(proof)
     }
 }
 
-pub(super) struct ExecProof {
+pub(crate) struct ExecProof {
     stream: UnixStream,
-    pub(super) released: MonotonicDeadline,
+    pub(crate) released: MonotonicDeadline,
 }
 
 impl ExecProof {
@@ -209,7 +245,7 @@ impl ExecProof {
         Self { stream, released }
     }
 
-    pub(super) fn confirm(mut self) -> io::Result<bool> {
+    pub(crate) fn confirm(mut self) -> io::Result<bool> {
         let limit = self.stream.read_timeout()?.unwrap_or(SPAWN_TIMEOUT);
         confirm_exec(Instant::now() + limit, |left, state| {
             self.stream.set_read_timeout(Some(left))?;
@@ -238,7 +274,7 @@ fn confirm_exec(
     }
 }
 
-pub(super) fn run(args: &[OsString]) -> i32 {
+pub(crate) fn run(args: &[OsString]) -> i32 {
     let [name, executable, argv @ ..] = args else {
         return 3;
     };
@@ -294,7 +330,7 @@ mod tests {
     fn a_revoked_pending_handoff_cannot_execute_late() {
         let d = tempfile::tempdir().expect("temp");
         let ready = d.path().join("ran");
-        let gate = Handoff::prepare(&d.path().join("test+revoked.ack")).expect("handoff");
+        let gate = Handoff::prepare(&d.path().join("test+revoked.ack"), None).expect("handoff");
         let name = gate.name.clone().into();
         drop(gate);
         assert_eq!(

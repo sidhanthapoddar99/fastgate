@@ -74,8 +74,7 @@ pub fn verify_inputs_at(
     until: Instant,
     now: SystemTime,
 ) -> Result<bool, String> {
-    let root = root
-        .canonicalize()
+    let root = fastgate_base::path::canonical(root)
         .map_err(|error| format!("the input root could not be resolved ({error})"))?;
     if inputs.is_empty() {
         return Err("the pass recorded no inputs to verify".into());

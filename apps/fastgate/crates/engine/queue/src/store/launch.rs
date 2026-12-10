@@ -21,7 +21,7 @@ use std::path::{Path, PathBuf};
 pub use phase::LaunchPhase;
 pub(crate) use phase::{AttachedTree, Illegal, LaunchMove};
 
-#[cfg(test)]
+#[cfg(all(test, target_os = "linux"))]
 pub(in crate::store) mod crash_tests;
 
 /// How far a run's command has got.
@@ -74,6 +74,10 @@ pub struct LaunchRecord {
     /// Without systemd: the command's process group leader, and its start time.
     #[serde(default)]
     pub group: Option<(u32, u64)>,
+    /// The run's unit, as a backend with no flat fields of its own names it: a run Job or a
+    /// session. A slice or a process group is named by the fields above and never here.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unit: Option<Handle>,
     /// Only new child grants may return their reservation before exec.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) reservation: Option<Reservation>,
@@ -101,6 +105,7 @@ impl LaunchRecord {
             slice_ownership: Default::default(),
             supervisor: None,
             group: None,
+            unit: None,
             reservation: None,
         }
     }

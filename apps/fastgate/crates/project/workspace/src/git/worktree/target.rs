@@ -48,8 +48,10 @@ impl Target {
     }
 }
 
+/// A name written as a path: from a root, such as `/repo` or, on Windows, `C:\repo`, or relative
+/// to the current folder with a leading `.`.
 fn is_path(name: &str) -> bool {
-    name.starts_with('/') || name.starts_with('.')
+    Path::new(name).has_root() || name.starts_with('.')
 }
 
 fn worktree(from: &Path, name: &str, rest: &str) -> fastgate_diag::Result<Target> {

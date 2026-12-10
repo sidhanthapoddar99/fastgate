@@ -30,14 +30,16 @@ pub fn declared(scopes: bool) -> Declared {
     Declared::linux(readings(scopes))
 }
 
+/// What the `darwin` backend holds on this host, probed once per process.
 #[cfg(target_os = "macos")]
 pub fn declared(_scopes: bool) -> Declared {
-    Declared::macos_supervisor()
+    super::darwin::backend::declared()
 }
 
+/// What the `job` backend holds on this host, probed once per process.
 #[cfg(windows)]
 pub fn declared(_scopes: bool) -> Declared {
-    Declared::windows_supervisor()
+    super::job::backend::declared()
 }
 
 /// What this host's memory peaks count, fixed per platform, so it is known without a probe: a
@@ -47,9 +49,9 @@ pub fn peak_kind() -> PeakKind {
     #[cfg(target_os = "linux")]
     return PeakKind::ChargedPages;
     #[cfg(target_os = "macos")]
-    return Declared::macos_supervisor().peak.1;
+    return PeakKind::Footprint;
     #[cfg(windows)]
-    return Declared::windows_supervisor().peak.1;
+    return PeakKind::Commit;
 }
 
 /// The `avg10` of one line of `/proc/pressure/<resource>`, as a percentage: `Ok(None)` on a kernel

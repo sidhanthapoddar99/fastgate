@@ -13,10 +13,8 @@ mod within;
 
 use plan::above_bound;
 // The queue's snapshot view uses these, and the off-Linux build of this tree has no view yet.
-#[cfg_attr(not(target_os = "linux"), allow(unused_imports))]
 pub(crate) use plan::budget;
 pub use plan::plan;
-#[cfg_attr(not(target_os = "linux"), allow(unused_imports))]
 pub(crate) use plan::{plan_budget, plan_observed};
 use validate::{check_ask, never_starts};
 use wait::WaitFor;

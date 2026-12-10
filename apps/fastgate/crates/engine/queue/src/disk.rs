@@ -163,7 +163,7 @@ impl ProbeSet {
         }
     }
 
-    #[cfg(test)]
+    #[cfg(all(test, target_os = "linux"))]
     pub(crate) fn fixture(paths: impl IntoIterator<Item = (PathBuf, Reading)>) -> Self {
         Self {
             paths: paths.into_iter().collect(),
@@ -345,7 +345,7 @@ impl Space {
 
     #[cfg(unix)]
     fn read_now(path: &Path, floor: Amount) -> io::Result<Option<Self>> {
-        #[cfg(test)]
+        #[cfg(all(test, unix))]
         test_probe::before_read(path);
         let probe = existing(path)?;
         if fs::statfs(probe)?.f_type == 0x0102_1994 {
@@ -460,7 +460,7 @@ fn existing(path: &Path) -> io::Result<&Path> {
     ))
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 pub(crate) mod test_probe {
     use super::*;
 
@@ -504,7 +504,7 @@ pub(crate) mod test_probe {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
 

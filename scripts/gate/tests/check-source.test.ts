@@ -110,3 +110,92 @@ test("an incomplete Git listing fails even after it emits candidate paths", asyn
   expect(result.code).toBe(2);
   expect(result.out).toBe("");
 });
+
+const queue = "apps/fastgate/crates/engine/queue/src";
+const fork = '#[cfg(target_os = "linux")]\n';
+
+async function forks(files: Record<string, string>, allowance = "", mockedTools: Record<string, string> = {}) {
+  const logs = join(root, "logs");
+  await mkdir(logs, { recursive: true });
+  const fixture = await mkdtemp(join(logs, "fg-fork-check-"));
+  const bin = join(fixture, "bin");
+  try {
+    for (const [name, contents] of Object.entries(files)) {
+      const path = join(fixture, name);
+      await mkdir(dirname(path), { recursive: true });
+      await writeFile(path, contents);
+    }
+    await writeFile(join(fixture, "allowance.txt"), allowance);
+    await mkdir(bin);
+    for (const [tool, body] of Object.entries(mockedTools)) {
+      await writeFile(join(bin, tool), "#!/bin/bash\n" + body + "\n", { mode: 0o700 });
+    }
+    const result = Bun.spawnSync([
+      "bash", "-euo", "pipefail", "-c", `
+        source "$1"
+        exception_recorded() { return 1; }
+        rc=0; failed=0
+        fail() { printf '%s\\n' "$*" >&2; failed=1; rc=1; }
+        could_not_run() { printf '%s\\n' "$*" >&2; failed=1; if (( rc == 0 )); then rc=3; fi; }
+        pass() { if (( ! failed )); then printf '%s\\n' "$*"; fi; }
+        source_check_files > files
+        source_check_candidates files
+        check_platform_forks matches allowance.txt
+        exit "$rc"
+      `, "fixture", join(root, "scripts/config/_source-checks.sh"),
+    ], {
+      cwd: fixture,
+      env: { PATH: `${bin}:${process.env.PATH}`, HOME: fixture, GIT_CEILING_DIRECTORIES: logs },
+    });
+    return { code: result.exitCode, out: result.stdout.toString(), err: result.stderr.toString() };
+  } finally {
+    await rm(fixture, { recursive: true, force: true });
+  }
+}
+
+test("a target_os fork in scoped code fails with its line, and only there", async () => {
+  const result = await forks({
+    [`${queue}/launch.rs`]: "fn a() {}\n" + fork,
+    [`${queue}/store/mod.rs`]: '// target_os = "linux" in a comment\n#[cfg(all(test, target_os = "linux"))]\nmod tests;\n',
+    [`${queue}/machine/units.rs`]: fork,
+    [`${queue}/disk.rs`]: fork,
+    "apps/fastgate/crates/engine/run/src/session/mod.rs": fork,
+    "apps/fastgate/crates/interface/cli/src/frame/mod.rs": fork,
+    "apps/fastgate/crates/interface/cli/src/commands/run.rs": '#[cfg(all(test, target_os = "macos"))]\n',
+    "apps/fastgate/crates/interface/cli/src/runview/model.rs": fork,
+    "apps/fastgate/crates/engine/exec/src/isolation.rs": fork,
+  });
+  expect(result.code).toBe(1);
+  expect(result.err.split("\n").filter(Boolean).sort()).toEqual([
+    expect.stringContaining(`${queue}/launch.rs:2 forks on target_os`),
+    expect.stringContaining("run/src/session/mod.rs:1 forks on target_os"),
+    expect.stringContaining("cli/src/commands/run.rs:1 forks on target_os"),
+    expect.stringContaining("cli/src/frame/mod.rs:1 forks on target_os"),
+  ]);
+});
+
+test("a recorded allowance holds a file to exactly its count", async () => {
+  const run = "apps/fastgate/crates/engine/run/src/lib.rs";
+  const exact = await forks({ [run]: fork + fork }, `# forks left\n2 ${run}\n`);
+  expect(exact.code).toBe(0);
+  expect(exact.out).toContain("beyond its recorded allowance");
+  const over = await forks({ [run]: fork + fork + fork }, `2 ${run}\n`);
+  expect(over.code).toBe(1);
+  expect(over.err).toContain("3 times, over its allowance of 2");
+  const under = await forks({ [run]: fork }, `2 ${run}\n`);
+  expect(under.code).toBe(1);
+  expect(under.err).toContain("1 times, under its allowance of 2");
+  const gone = await forks({ "apps/other.rs": "" }, `2 ${run}\n`);
+  expect(gone.code).toBe(1);
+  expect(gone.err).toContain("0 times, under its allowance of 2");
+});
+
+test("a fork scan that cannot run, or an allowance it cannot read, never passes", async () => {
+  const failed = await forks({ [`${queue}/lib.rs`]: fork }, "", { grep: "exit 2" });
+  expect(failed.code).toBe(3);
+  expect(failed.err).toContain("could not scan source for platform forks");
+  expect(failed.out).toBe("");
+  const unreadable = await forks({ [`${queue}/lib.rs`]: "" }, "two apps/x.rs\n");
+  expect(unreadable.code).toBe(3);
+  expect(unreadable.err).toContain("could not interpret the platform fork allowance line");
+});

@@ -13,6 +13,9 @@ use std::fs::Metadata;
 use std::io;
 use std::path::{Path, PathBuf};
 
+/// Whether a run gets RAM-backed temporary folders of its own here.
+pub(crate) const AVAILABLE: bool = false;
+
 const ABSENT: &str = "this platform has no RAM-backed temporary folder the launcher can prove";
 
 fn absent() -> io::Error {
@@ -25,30 +28,30 @@ enum Never {}
 
 /// What owns a run's temporary folders.
 #[derive(Debug)]
-pub(super) enum Owner {
+pub(crate) enum Owner {
     Slice(PathBuf),
     Group(u32, u64),
 }
 
 /// The limits a run's temporary folders would have. None are applied here.
-pub(super) struct TempBudget;
+pub(crate) struct TempBudget;
 
 impl TempBudget {
-    pub(super) fn new(limits: TempLimits, grant: u64, memory_max: Option<u64>) -> Self {
+    pub(crate) fn new(limits: TempLimits, grant: u64, memory_max: Option<u64>) -> Self {
         let _ = (limits, grant, memory_max);
         Self
     }
 }
 
 /// A run's temporary folders. None can be made here.
-pub(super) struct TempRun(Never);
+pub(crate) struct TempRun(Never);
 
 impl TempRun {
-    pub(super) fn root() -> io::Result<PathBuf> {
+    pub(crate) fn root() -> io::Result<PathBuf> {
         Err(absent())
     }
 
-    pub(super) fn start(
+    pub(crate) fn start(
         root: &Path,
         registration: Registration,
         owner: Owner,
@@ -65,21 +68,21 @@ impl TempRun {
         ))
     }
 
-    pub(super) fn env(&self, command: &mut std::process::Command) {
+    pub(crate) fn env(&self, command: &mut std::process::Command) {
         let _ = command;
         match self.0 {}
     }
 
-    pub(super) fn sample(&mut self) -> io::Result<Option<String>> {
+    pub(crate) fn sample(&mut self) -> io::Result<Option<String>> {
         match self.0 {}
     }
 
-    pub(super) fn finish(self) -> io::Result<TempUsage> {
+    pub(crate) fn finish(self) -> io::Result<TempUsage> {
         match self.0 {}
     }
 }
 
-pub(super) fn sweep(root: &Path) -> io::Result<()> {
+pub(crate) fn sweep(root: &Path) -> io::Result<()> {
     let _ = root;
     Err(absent())
 }

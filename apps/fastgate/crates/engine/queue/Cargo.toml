@@ -49,8 +49,3 @@ fastgate-queue = { workspace = true, features = ["test-machine", "test-queue"] }
 
 [lints]
 workspace = true
-
-[[example]]
-name = "one_source"
-path = "src/one_source.rs"
-crate-type = ["rlib"]

@@ -44,6 +44,10 @@ fn move_name(step: &LaunchMove) -> &'static str {
             tree: AttachedTree::Group,
             ..
         } => "attach-group",
+        LaunchMove::Attach {
+            tree: AttachedTree::Unit(_),
+            ..
+        } => "attach-unit",
         LaunchMove::End => "end",
         LaunchMove::FinishUnstarted => "finish-unstarted",
     }
@@ -80,9 +84,24 @@ fn moves() -> Vec<LaunchMove> {
             supervisor: SUPERVISOR,
             tree: AttachedTree::Group,
         },
+        LaunchMove::Attach {
+            supervisor: SUPERVISOR,
+            tree: AttachedTree::Unit(kept()),
+        },
         LaunchMove::End,
         LaunchMove::FinishUnstarted,
     ]
+}
+
+/// A unit a record keeps whole, as a backend with no flat fields of its own names it. Any handle
+/// serves the move table; a process group is the one every platform has.
+fn kept() -> Handle {
+    Handle::Group {
+        leader: fastgate_base::process::Identity {
+            pid: SUPERVISOR.0,
+            birth: fastgate_base::process::Birth::Windows { creation: 7 },
+        },
+    }
 }
 
 fn record(stage: Stage, edit: impl FnOnce(&mut LaunchRecord)) -> LaunchRecord {
@@ -102,28 +121,28 @@ fn with_slice(record: &mut LaunchRecord) {
 }
 
 /// One record per row of the table: the phase it reads as, a label, and the moves it allows.
-fn rows() -> Vec<(&'static str, LaunchRecord, [bool; 6])> {
-    //                                    mark   confirm attach-s attach-g end   finish
+fn rows() -> Vec<(&'static str, LaunchRecord, [bool; 7])> {
+    //                                    mark   confirm attach-s attach-g attach-u end   finish
     vec![
         (
             "admitted",
             record(Stage::Admitted, |_| {}),
-            [true, false, false, false, true, true],
+            [true, false, false, false, false, true, true],
         ),
         (
             "launching",
             record(Stage::Launching, |r| r.ack = Some("fixture+abc.ack".into())),
-            [false, true, false, true, true, true],
+            [false, true, false, true, true, true, true],
         ),
         (
             "unit-recorded slice",
             record(Stage::Launching, with_slice),
-            [false, true, true, false, true, true],
+            [false, true, true, false, false, true, true],
         ),
         (
             "unit-recorded group",
             record(Stage::Launching, |r| r.group = Some(SUPERVISOR)),
-            [false, false, false, true, true, true],
+            [false, false, false, true, false, true, true],
         ),
         (
             "started with a supervisor",
@@ -131,12 +150,12 @@ fn rows() -> Vec<(&'static str, LaunchRecord, [bool; 6])> {
                 with_slice(r);
                 r.supervisor = Some(SUPERVISOR);
             }),
-            [false, false, false, false, true, false],
+            [false, false, false, false, false, true, false],
         ),
         (
             "started with no supervisor",
             record(Stage::Running, with_slice),
-            [false, false, false, false, true, true],
+            [false, false, false, false, false, true, true],
         ),
         (
             "started group with a supervisor",
@@ -144,62 +163,70 @@ fn rows() -> Vec<(&'static str, LaunchRecord, [bool; 6])> {
                 r.group = Some(SUPERVISOR);
                 r.supervisor = Some(SUPERVISOR);
             }),
-            [false, false, false, false, true, false],
+            [false, false, false, false, false, true, false],
         ),
         (
             "started group with no supervisor",
             record(Stage::Running, |r| r.group = Some(SUPERVISOR)),
-            [false, false, false, false, true, true],
+            [false, false, false, false, false, true, true],
         ),
         (
             "started naming no unit",
             record(Stage::Running, |r| r.supervisor = Some(SUPERVISOR)),
-            [false, false, false, false, true, false],
+            [false, false, false, false, false, true, false],
         ),
         (
             "started naming nothing",
             record(Stage::Running, |_| {}),
-            [false, false, false, false, true, true],
+            [false, false, false, false, false, true, true],
         ),
         (
             "admitted naming a slice",
             record(Stage::Admitted, with_slice),
-            [true, false, false, false, true, true],
+            [true, false, false, false, false, true, true],
         ),
         (
             "admitted naming a group",
             record(Stage::Admitted, |r| r.group = Some(SUPERVISOR)),
-            [true, false, false, false, true, true],
+            [true, false, false, false, false, true, true],
         ),
         (
             "ended",
             record(Stage::Ended, with_slice),
-            [false, false, false, false, true, true],
+            [false, false, false, false, false, true, true],
         ),
         (
             "ended naming a group",
             record(Stage::Ended, |r| r.group = Some(SUPERVISOR)),
-            [false, false, false, false, true, true],
+            [false, false, false, false, false, true, true],
         ),
         (
             "ended naming no unit",
             record(Stage::Ended, |_| {}),
-            [false, false, false, false, true, true],
+            [false, false, false, false, false, true, true],
         ),
         (
             "unknown",
             record(Stage::Unknown, |_| {}),
-            [false, false, false, false, true, true],
+            [false, false, false, false, false, true, true],
         ),
         (
             "unknown naming a slice",
             record(Stage::Unknown, with_slice),
-            [false, false, false, false, true, true],
+            [false, false, false, false, false, true, true],
+        ),
+        (
+            "started with a kept unit",
+            record(Stage::Running, |r| {
+                r.unit = Some(kept());
+                r.supervisor = Some(SUPERVISOR);
+            }),
+            [false, false, false, false, false, true, false],
         ),
         (
             "unknown naming a group",
             record(Stage::Unknown, |r| r.group = Some(SUPERVISOR)),
-            [false, false, false, false, true, true],
+            [false, false, false, false, false, true, true],
         ),
     ]
 }
@@ -211,7 +238,8 @@ fn shape(phase: &LaunchPhase) -> String {
         None => "none",
         Some(Handle::Slice { .. }) => "slice",
         Some(Handle::Group { .. }) => "group",
-        Some(Handle::Fake { .. }) => "fake",
+        // The test backend's handle, where the build has one.
+        Some(_) => "fake",
     };
     match phase {
         LaunchPhase::Started { supervisor, .. } => {
@@ -291,6 +319,7 @@ fn the_move_table_names_every_phase_and_move() {
             "confirm-unit",
             "attach-slice",
             "attach-group",
+            "attach-unit",
             "end",
             "finish-unstarted"
         ],
@@ -346,6 +375,35 @@ fn a_finished_unstarted_launch_names_no_unit_and_an_attached_group_is_its_launch
         phase.unit(),
         Some(Handle::Group { leader }) if leader.pid == SUPERVISOR.0
     ));
+}
+
+/// A launcher that made its run's unit attaches it whole: the record names the unit, and its
+/// supervisor is the unit's holder with the birth the unit gives, not one read from its fields.
+#[test]
+fn an_attached_unit_is_kept_whole_and_names_its_holder() {
+    let mut record = self::record(Stage::Launching, |r| r.ack = Some("a.ack".into()));
+    record
+        .advance(LaunchMove::Attach {
+            supervisor: SUPERVISOR,
+            tree: AttachedTree::Unit(kept()),
+        })
+        .expect("legal");
+    assert_eq!(record.group, None, "no flat group is written");
+    let phase = LaunchPhase::read(&record);
+    assert_eq!(phase.unit(), Some(&kept()));
+    let again: LaunchRecord =
+        serde_json::from_slice(&written(&record)).expect("a kept unit reads back");
+    assert_eq!(LaunchPhase::read(&again), phase);
+    let mut unattached = self::record(Stage::Launching, with_slice);
+    assert!(
+        unattached
+            .advance(LaunchMove::Attach {
+                supervisor: SUPERVISOR,
+                tree: AttachedTree::Unit(kept()),
+            })
+            .is_err(),
+        "a record naming a slice takes no kept unit"
+    );
 }
 
 fn fixtures() -> PathBuf {
@@ -414,7 +472,7 @@ fn the_launch_moves_write_the_next_fixtures_bytes() {
         (
             "04-launching-submitting.run",
             confirm(SliceOwnership::Created {
-                claim: fastgate_exec::isolation::systemd::lease::description("fixture+abc.ack"),
+                claim: fastgate_exec::isolation::ownership::description("fixture+abc.ack"),
             }),
             "05-launching-created.run",
         ),

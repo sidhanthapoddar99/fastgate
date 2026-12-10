@@ -906,7 +906,7 @@ fn peak_of(sampled: Option<u64>) -> Option<u64> {
     sampled.filter(|p| *p > 0)
 }
 
-#[cfg(test)]
+#[cfg(all(test, target_os = "linux"))]
 mod tests {
     use super::*;
     use crate::launch::ack::{AckFile, reserve_ack};

@@ -5,8 +5,10 @@ use crate::capabilities::Proof;
 use fastgate_base::process::Identity;
 use std::path::PathBuf;
 
-/// The name of a unit.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// The name of a unit. A launch record off Linux keeps it as written here; a Linux record keeps
+/// its flat fields and derives it.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "kebab-case")]
 pub enum Handle {
     /// A systemd slice: its unit name, its cgroup folder, and what proves the manager made it for
     /// this run, as far as that was recorded. Only the `systemd` backend acts on it, but a record
@@ -34,6 +36,21 @@ pub enum Handle {
         launcher: Identity,
         session: u32,
     },
+}
+
+impl Handle {
+    /// The process that holds this unit for its whole life and that a record names as its
+    /// supervisor: a run Job's launcher, or the leader of a session. A slice or a process group
+    /// names none here, because its record names its supervisor in fields of its own.
+    pub fn holder(&self) -> Option<&Identity> {
+        match self {
+            #[cfg(target_os = "macos")]
+            Self::Session { leader, .. } => Some(leader),
+            #[cfg(windows)]
+            Self::Job { launcher, .. } => Some(launcher),
+            _ => None,
+        }
+    }
 }
 
 /// What a process that has only a unit's name can tell about whether the unit still holds work.

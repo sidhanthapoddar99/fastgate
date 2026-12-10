@@ -84,7 +84,7 @@ pub(super) fn verified_receipt(
 ) -> Result<Receipt, String> {
     let mut receipt = receipt.ok_or("no previous pass for this command, tools and environment")?;
     if receipt.artifact_checkout.as_ref().is_some_and(|producer| {
-        root.canonicalize()
+        fastgate_base::path::canonical(root)
             .ok()
             .is_none_or(|root| checkout_id(&root) != *producer)
     }) {

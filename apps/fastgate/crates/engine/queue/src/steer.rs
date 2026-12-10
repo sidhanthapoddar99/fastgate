@@ -69,6 +69,8 @@ enum Target {
             crate::store::Store,
         )>,
     },
+    /// A unit the record keeps whole, held by its launcher for the run's whole life.
+    Kept(Handle),
     Ended,
     /// Where the run is cannot be told: why.
     Unknown(String),
@@ -266,6 +268,7 @@ impl Queue {
                         .zip(record.ack)
                         .map(|(registration, ack)| (registration, ack, self.store.clone())),
                 },
+                Some(unit) if unit.holder().is_some() => Target::Kept(unit.clone()),
                 // The starter records the group under the lock and then the launcher reads the
                 // cancel before it starts the command.
                 None if starting => Target::Before,
@@ -354,6 +357,7 @@ fn reach(m: Marked) -> fastgate_diag::Result<Cancelled> {
             started,
             registration,
         }) => reach_group(leader, started, registration).map_err(|why| unknown(&why))?,
+        Some(Target::Kept(unit)) => reach_kept(&unit).map_err(|why| unknown(&why))?,
     };
     Ok(Cancelled {
         run: m.run,
@@ -397,6 +401,28 @@ fn reach_group(
         }
     }
     Err("its process group is populated but no recorded member still identifies it".into())
+}
+
+/// Reaches a unit its launcher holds. A live launcher reads the mark and stops the unit itself;
+/// once it is gone, the unit is stopped here, or is shown to be gone already.
+fn reach_kept(unit: &Handle) -> Result<Reached, String> {
+    use fastgate_base::process::Alive;
+    let reached = crate::machine::units::reached(unit)
+        .ok_or("the launch record keeps a unit this platform cannot reach")?;
+    let holder = unit.holder().ok_or("the kept unit names no launcher")?;
+    match holder.alive() {
+        Alive::Yes => return Ok(reached),
+        Alive::No => {}
+        Alive::Unknown(why) => return Err(why),
+    }
+    match Backend::naming(unit).and_then(|backend| backend.reopen(unit))? {
+        Reopened::Gone(_) => Ok(Reached::Ended),
+        Reopened::Unit(kept) => {
+            kept.stop(StopStep::Hard)
+                .map_err(|why| format!("the kept unit could not be stopped: {why}"))?;
+            Ok(reached)
+        }
+    }
 }
 
 fn no_such_run(run: &RunId) -> Box<Diagnostic> {

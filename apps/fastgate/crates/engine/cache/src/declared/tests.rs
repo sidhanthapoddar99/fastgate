@@ -68,7 +68,7 @@ command = ["/bin/sh", "test.sh"]
     }
 
     fn collect_at(&self, root: &Path) -> Vec<InputStamp> {
-        collect_verdict(&self.request(root, &["/bin/sh".into()]), &[], deadline())
+        collect_verdict(&self.request(root, &[shell()]), &[], deadline())
             .unwrap()
             .into_stamps()
     }
@@ -139,16 +139,26 @@ fn deadline() -> Instant {
     Instant::now() + Duration::from_secs(2)
 }
 
+/// A tool every test machine has, as a declared command names it: the shell on Unix. Windows has
+/// no `/bin/sh`, so there this test binary stands in.
+fn shell() -> String {
+    if cfg!(windows) {
+        let exe = std::env::current_exe().unwrap();
+        exe.to_str().expect("a UTF-8 test binary path").to_owned()
+    } else {
+        "/bin/sh".to_owned()
+    }
+}
+
+/// Runs git with no variable from the caller, so a calling hook's `GIT_DIR` never reaches it.
+/// Windows has no fixed path for git, so there it is found on `PATH`, the one variable kept.
 fn git(root: &Path, args: &[&str]) {
-    assert!(
-        Command::new("/usr/bin/git")
-            .args(args)
-            .current_dir(root)
-            .env_clear()
-            .status()
-            .unwrap()
-            .success()
-    );
+    let mut command = Command::new(if cfg!(windows) { "git" } else { "/usr/bin/git" });
+    command.args(args).current_dir(root).env_clear();
+    if cfg!(windows) {
+        command.env("PATH", std::env::var_os("PATH").unwrap_or_default());
+    }
+    assert!(command.status().unwrap().success());
 }
 
 #[test]

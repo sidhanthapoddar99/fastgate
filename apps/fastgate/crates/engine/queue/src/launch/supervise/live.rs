@@ -67,5 +67,5 @@ fn observe_until(
 }
 
 fn signal_slice(dir: &Path, signal: Signal) -> Result<(), String> {
-    crate::machine::units::signal::Tree::Slice(dir).signal(signal)
+    crate::machine::units::signal::send(crate::machine::units::signal::Tree::Slice(dir), signal)
 }

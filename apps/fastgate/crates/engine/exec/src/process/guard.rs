@@ -177,10 +177,11 @@ mod tests {
             ("/sys/fs/cgroup/user.slice/memory.swap.max", "0\n"),
         ]);
         let shown = no_swap(Some("SwapTotal: 8 kB\n"), Some(OWN), &above);
+        let above = std::path::Path::new("user.slice").join("memory.swap.max");
         assert!(
             shown
                 .expect("a limit above")
-                .contains("user.slice/memory.swap.max")
+                .contains(&above.display().to_string())
         );
     }
 

@@ -5,7 +5,7 @@ use crate::Unkeyable;
 use crate::probe;
 use fastgate_base::forbidden;
 use std::{
-    fs, io,
+    io,
     path::{Path, PathBuf},
     time::Instant,
 };
@@ -106,7 +106,7 @@ fn canonical_file(root: &Path, path: &Path) -> io::Result<PathBuf> {
     if forbidden(path) {
         return Err(io::Error::other("a dependency input names a private path"));
     }
-    let path = fs::canonicalize(root.join(path))?;
+    let path = fastgate_base::path::canonical(root.join(path))?;
     if !path.starts_with(root) || forbidden(&path) || !path.metadata()?.is_file() {
         return Err(io::Error::other(
             "a dependency input is outside the project or is not a regular file",

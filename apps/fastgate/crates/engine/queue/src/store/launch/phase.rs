@@ -60,6 +60,9 @@ pub(crate) enum AttachedTree {
     Slice(SliceOwnership),
     /// The launcher's own process group, which it leads.
     Group,
+    /// A unit the launcher made through a backend that names it by a handle of its own: a run
+    /// Job it holds, or the session it leads.
+    Unit(Handle),
 }
 
 /// A move the phase does not allow.
@@ -163,6 +166,10 @@ impl LaunchMove {
                 tree: AttachedTree::Group,
                 ..
             } => "attach-group",
+            Self::Attach {
+                tree: AttachedTree::Unit(_),
+                ..
+            } => "attach-unit",
             Self::End => "end",
             Self::FinishUnstarted => "finish-unstarted",
         }
@@ -223,6 +230,17 @@ impl LaunchRecord {
                 self.stage = Stage::Running;
             }
             (
+                LaunchPhase::Launching,
+                LaunchMove::Attach {
+                    supervisor,
+                    tree: AttachedTree::Unit(unit),
+                },
+            ) => {
+                self.supervisor = Some(supervisor);
+                self.unit = Some(unit);
+                self.stage = Stage::Running;
+            }
+            (
                 LaunchPhase::Admitted { .. }
                 | LaunchPhase::Launching
                 | LaunchPhase::UnitRecorded(_)
@@ -254,8 +272,12 @@ impl LaunchRecord {
     }
 }
 
-/// The unit a record's flat fields name: its slice when it names one, else its process group.
+/// The unit a record names: the unit it keeps whole when it keeps one, else from its flat fields,
+/// its slice when it names one, else its process group.
 fn recorded_unit(record: &LaunchRecord) -> Option<Handle> {
+    if let Some(unit) = &record.unit {
+        return Some(unit.clone());
+    }
     if let Some(dir) = &record.slice_dir {
         return Some(Handle::Slice {
             unit: record.slice.clone().unwrap_or_default(),
@@ -268,8 +290,14 @@ fn recorded_unit(record: &LaunchRecord) -> Option<Handle> {
     })
 }
 
-/// A process the record names by its ID and start ticks on the boot it was written on.
+/// A process the record names by its ID and start ticks on the boot it was written on. A unit kept
+/// whole names its holder with the birth its platform gives, which wins for the same process.
 fn identity(record: &LaunchRecord, pid: u32, start: u64) -> Identity {
+    if let Some(holder) = record.unit.as_ref().and_then(Handle::holder)
+        && holder.pid == pid
+    {
+        return holder.clone();
+    }
     Identity {
         pid,
         birth: Birth::LinuxTicks {

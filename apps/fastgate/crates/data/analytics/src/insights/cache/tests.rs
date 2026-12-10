@@ -31,7 +31,7 @@ fn snapshots_are_project_scoped_and_busy_publishers_do_not_wait() {
     let b = ProjectId::explicit("b").unwrap();
     let deadline = Instant::now() + std::time::Duration::from_secs(2);
     let cache = project_directory(&home, &a).unwrap();
-    let lock = FileLock::exclusive(fs::File::open(&cache).unwrap()).unwrap();
+    let lock = FileLock::exclusive(publisher_lock(&cache).unwrap()).unwrap();
     assert!(refresh(&home, &a, Observation::default(), deadline).is_none());
     assert!(read(home.root(), &a).unwrap().is_none());
     drop(lock);

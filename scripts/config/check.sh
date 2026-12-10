@@ -264,6 +264,15 @@ step "doc pointers"
 if (( source_inventory_ok )); then check_doc_pointers "$manifest_list"
 else could_not_run "could not enumerate files for the doc pointer check"; fi
 
+step "platform forks"
+# The run engine, the queue outside its machine layer and disk probe, and the CLI's commands and
+# frame run one execution path on every platform, reaching the platform only through exec's
+# isolation backends or the queue's machine module, so a fork on target_os there is a second path
+# that only one platform tests. Forks not yet moved are listed with their count, which only shrinks.
+if (( source_inventory_ok )); then
+  check_platform_forks "$manifest_list" scripts/config/platform-forks.txt
+else could_not_run "could not enumerate files for the platform fork check"; fi
+
 # The crate layering: cargo metadata names every edge between workspace packages, of every kind and
 # on every platform, and apps/fastgate/crates/dependencies.toml lists the edges each one may have.
 step "crate dependencies"

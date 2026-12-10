@@ -143,7 +143,9 @@ child_tests! {
         let tmp = slots();
         let dir = tmp.path();
         git(dir, &["worktree", "add", "-q", "--detach", "slots/loose"]);
-        git(dir, &["worktree", "add", "-q", "-b", "odd", "slots/new\nline"]);
+        // A Windows file name cannot hold a newline, so there the odd worktree has a plain name.
+        let odd_name = if cfg!(unix) { "slots/new\nline" } else { "slots/odd" };
+        git(dir, &["worktree", "add", "-q", "-b", "odd", odd_name]);
         let listed = Worktree::list(dir).unwrap();
         let find = |path: &Path| {
             let wanted = real(path);
@@ -155,7 +157,7 @@ child_tests! {
         let loose = find(&dir.join("slots/loose"));
         assert!(loose.detached && loose.branch.is_none() && !loose.bare);
         assert_eq!(loose.head, Some(commit_of(dir, "main")));
-        let odd = dir.join("slots/new\nline");
+        let odd = dir.join(odd_name);
         assert_eq!(find(&odd).branch.as_deref(), Some("refs/heads/odd"));
         assert!(!find(&odd).detached);
         assert_eq!(listed.len(), 5);
