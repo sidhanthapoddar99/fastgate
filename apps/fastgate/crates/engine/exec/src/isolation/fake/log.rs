@@ -11,6 +11,8 @@ pub enum Call {
     Spawn(u64),
     Release(u64),
     Stop(u64),
+    /// A process that has only the unit's name ended its tree after its supervisor died.
+    Sweep(u64),
     Retire(u64),
     Evidence(u64),
 }
@@ -43,6 +45,7 @@ impl Call {
             | Self::Spawn(id)
             | Self::Release(id)
             | Self::Stop(id)
+            | Self::Sweep(id)
             | Self::Retire(id)
             | Self::Evidence(id) => id,
         }

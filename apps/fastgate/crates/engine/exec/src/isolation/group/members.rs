@@ -196,6 +196,72 @@ pub fn anchor_alive(group: u32, anchor: (u32, u64)) -> Result<bool, String> {
         .map(|t| t.is_some_and(|t| !t.zombie && t.group == group as i32 && t.started == start))
 }
 
+/// Ends the process group that a launcher, `leader` started at `start`, led until it died, from a
+/// process outside the group. Linux never hands out a process ID that is still a group's ID, so
+/// while the group exists its ID is the run's; each pass reads the group's presence and the
+/// leader's death again first. A member is killed through its pidfd, once it is read again in
+/// the group, alive, and born no earlier than its leader, so a reused process ID is never
+/// signalled. A process that left the group for a session of its own is not reached.
+pub fn sweep(leader: u32, start: u64) -> Result<crate::isolation::handle::Swept, String> {
+    use crate::isolation::handle::{Presence, Swept};
+    use crate::isolation::sweep::{PASS_EVERY, SWEEP_FOR};
+    if start == 0 {
+        return Err(format!(
+            "process group {leader} was named with no start time"
+        ));
+    }
+    let end = Instant::now() + SWEEP_FOR;
+    let mut sent = false;
+    loop {
+        match presence(leader, start) {
+            Presence::Absent if sent => return Ok(Swept::Sent),
+            Presence::Absent => return Ok(Swept::Gone(crate::capabilities::Proof::Observed)),
+            Presence::Unknown(why) => return Err(why),
+            Presence::Present | Presence::Retiring => {}
+        }
+        if leader_running(leader, start)? {
+            return Err(format!("the leader of process group {leader} still runs"));
+        }
+        let live: Vec<u32> = processes()?
+            .into_iter()
+            .filter(|(_, task)| task.group == leader as i32 && !task.zombie)
+            .map(|(pid, _)| pid)
+            .collect();
+        if live.is_empty() {
+            // Only exited members are left, which their reaper collects.
+            return Ok(Swept::Sent);
+        }
+        for pid in live {
+            kill_in_group(pid, leader, start)?;
+        }
+        sent = true;
+        if Instant::now() >= end {
+            return Ok(Swept::Sent);
+        }
+        std::thread::sleep(PASS_EVERY);
+    }
+}
+
+/// Sends SIGKILL to `pid` through its pidfd, once it is read again as a live member of process
+/// group `group` born no earlier than its leader's `start`.
+fn kill_in_group(pid: u32, group: u32, start: u64) -> Result<(), String> {
+    let p = Pid::from_raw(pid as i32).ok_or("no process ID")?;
+    let fd = match pidfd_open(p, PidfdFlags::empty()) {
+        Ok(fd) => fd,
+        Err(rustix::io::Errno::SRCH) => return Ok(()),
+        Err(e) => return Err(format!("process {pid} cannot be pinned: {e}")),
+    };
+    match task_of(pid)? {
+        Some(task) if !task.zombie && task.group == group as i32 && task.started >= start => {
+            match pidfd_send_signal(&fd, Signal::KILL) {
+                Ok(()) | Err(rustix::io::Errno::SRCH) => Ok(()),
+                Err(e) => Err(format!("process {pid} could not be killed: {e}")),
+            }
+        }
+        _ => Ok(()),
+    }
+}
+
 #[derive(Debug, Clone, Copy)]
 struct Task {
     parent: u32,
@@ -258,3 +324,6 @@ fn task_with(
         .map(Some)
         .ok_or_else(|| format!("{}: malformed process identity", path.display()))
 }
+
+#[cfg(test)]
+mod sweep_tests;

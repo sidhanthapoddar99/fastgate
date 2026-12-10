@@ -8,7 +8,7 @@
 mod describe;
 mod plan;
 
-pub use describe::{CapEvent, Described, Evidence, describe};
+pub use describe::{CapEvent, Described, Evidence, describe, memory_note};
 pub use plan::{Asked, Planned, Refusal, plan};
 
 use std::time::Duration;
@@ -54,6 +54,31 @@ pub enum PeakKind {
     Resident,
 }
 
+impl PeakKind {
+    /// What a report's `peak_scope` says a peak of this kind covers. A sampled sum is a lower
+    /// bound, because a process that ends between two samples is missed.
+    pub const fn scope(self) -> &'static str {
+        match self {
+            Self::ChargedPages => "cgroup slice",
+            Self::Commit => "job commit",
+            Self::Footprint => "footprint, sampled, at least",
+            Self::Resident => "resident, sampled, at least",
+        }
+    }
+
+    /// What a peak history's key adds for this kind, so peaks of different kinds never feed one
+    /// estimate. A cgroup's charged pages add nothing, so the keys already written keep their
+    /// names.
+    pub const fn history_key(self) -> Option<&'static str> {
+        match self {
+            Self::ChargedPages => None,
+            Self::Commit => Some("commit"),
+            Self::Footprint => Some("footprint"),
+            Self::Resident => Some("resident"),
+        }
+    }
+}
+
 /// What a hard stop reaches.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Reach {
@@ -77,7 +102,8 @@ pub enum Escape {
 pub enum OwnerDeath {
     /// The kernel ends it.
     KernelKill,
-    /// The next admission scan ends it.
+    /// The next admission scan ends it, once the launcher is proved dead and the lease's lock is
+    /// free.
     Sweep,
     /// It runs on until it ends by itself.
     RunsOn,
@@ -120,6 +146,46 @@ pub enum Kind {
 }
 
 impl Kind {
+    /// The backend's name in `doctor` and in a report.
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Systemd => "systemd",
+            Self::Group => "group",
+            Self::Job => "job",
+            Self::Darwin => "darwin",
+        }
+    }
+
+    /// Whether a run or gate report on this backend names its limits. A Linux report already
+    /// names what its unit holds in its own fields: the peak's scope, the write source and the
+    /// guard's refusal when no kernel cap can be held. A Linux host whose manager does not
+    /// delegate the CPU controller reads its CPU weight back unverified, and that alone must not
+    /// add a line to every run there, so the Linux backends name no limits.
+    pub const fn reports_limits(self) -> bool {
+        matches!(self, Self::Job | Self::Darwin)
+    }
+
+    /// What a report on this backend says about a unit's `applied` limits: `None` when every
+    /// asked limit is held by the kernel, or when this backend's reports name no limits, in which
+    /// case the unit's `evidence` is never read.
+    pub fn limits(
+        self,
+        applied: &Applied,
+        evidence: impl FnOnce() -> Evidence,
+    ) -> Option<Described> {
+        self.reports_limits()
+            .then(|| describe(applied, Some(&evidence())))
+            .flatten()
+    }
+
+    /// The note a report on this backend gives a target on how a memory limit acted on its unit,
+    /// or `None` when none acted or this backend's reports give no such note.
+    pub fn memory_note(self, evidence: impl FnOnce() -> Evidence) -> Option<String> {
+        self.reports_limits()
+            .then(|| memory_note(&evidence()))
+            .flatten()
+    }
+
     /// The units a hard stop reaches.
     pub const fn kill(self) -> Reach {
         match self {
@@ -217,6 +283,7 @@ impl Declared {
             memory_cap: manager,
             write_cap,
             writes,
+            owner_death: OwnerDeath::Sweep,
             ..Self::absent(Kind::Group)
         }
     }
@@ -237,6 +304,7 @@ impl Declared {
                 Err(why) => Probed::Unread(why),
             },
             cap_evidence: CapEvidence::KernelEvents,
+            owner_death: OwnerDeath::Sweep,
             parallel: true,
             ..Self::absent(Kind::Systemd)
         }

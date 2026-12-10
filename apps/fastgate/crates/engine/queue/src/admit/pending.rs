@@ -172,6 +172,8 @@ impl Queue {
         let (disk, recovery_due) =
             fastgate_base::bounded_io::within(deadline, || self.probe_waiter(pending))?;
         disk.check(pending.ticket.disk.iter())?;
+        // Ends the trees the last scan claimed, before this attempt takes the admission lock.
+        self.store.sweep_orphans();
         waiting_for.check(run)?;
         let step = fastgate_base::bounded_io::within(deadline, || {
             self.commit_offer(pending, waiting_for, &disk)

@@ -24,7 +24,8 @@ pub struct Described {
     pub escaped: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub retirement: Option<&'static str>,
-    #[serde(skip)]
+    /// The text line, which a report's text gives before its verdict.
+    #[serde(rename = "text")]
     pub line: String,
 }
 
@@ -110,6 +111,29 @@ pub fn describe(applied: &Applied, evidence: Option<&Evidence>) -> Option<Descri
     })
 }
 
+/// The note a report gives a target whose unit a memory limit acted on, read from the unit's
+/// evidence, or `None` when no limit acted.
+pub fn memory_note(evidence: &Evidence) -> Option<String> {
+    match &evidence.cap {
+        CapEvent::None => None,
+        CapEvent::KernelKill { count } => Some(format!(
+            "the kernel killed {count} process(es) at the memory cap"
+        )),
+        CapEvent::ReachedDuring { .. } => {
+            Some("the run's commit cap was reached while this target ran".into())
+        }
+        CapEvent::Policed { sampled, budget } => Some(format!(
+            "killed by fastgate: sampled {} {} > budget {}",
+            kind(evidence.peak),
+            format::bytes(*sampled),
+            format::bytes(*budget)
+        )),
+        CapEvent::Unknown(why) => Some(format!(
+            "whether a memory limit acted on this target is unknown: {why}"
+        )),
+    }
+}
+
 fn degraded<T>(limit: &Limit<T>) -> bool {
     matches!(limit, Limit::Policed { .. } | Limit::NotApplied { .. })
 }
@@ -162,9 +186,16 @@ fn line(applied: &Applied, evidence: Option<&Evidence>) -> String {
     }
     if let Limit::NotApplied { why, .. } = &applied.memory_soft {
         parts.push(match why {
-            NotApplied::HostLacks => {
-                "the gate's memory high line is not available here; only the cap applies".into()
-            }
+            // A policed budget is not a cap, so its words never call it one.
+            NotApplied::HostLacks => match applied.memory {
+                Limit::Policed { .. } => {
+                    "the gate's memory high line is not available here; only the budget applies"
+                        .into()
+                }
+                _ => {
+                    "the gate's memory high line is not available here; only the cap applies".into()
+                }
+            },
             why => not_applied("memory high line", why),
         });
     }
@@ -223,3 +254,6 @@ fn not_applied(what: &str, why: &NotApplied) -> String {
         NotApplied::Unverified { why } => format!("{what} unverified: {why}"),
     }
 }
+
+#[cfg(test)]
+mod tests;

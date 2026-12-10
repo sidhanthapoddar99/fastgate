@@ -13,6 +13,16 @@ pub enum Reached {
     Waiter,
     BeforeLaunch,
     Requested,
+    /// The run's Job Object, by its name: its launcher reads the mark and ends it, or the kernel
+    /// ended it when its last handle closed.
+    Job {
+        name: String,
+    },
+    /// The run's session, by its leader: its launcher was signalled, or the session's recorded
+    /// members were stopped.
+    Session {
+        leader: u32,
+    },
     Ended,
 }
 

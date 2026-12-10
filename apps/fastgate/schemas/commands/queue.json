@@ -20,7 +20,7 @@
           ],
           "properties": {
             "containment": {
-              "enum": ["systemd", "process-group", "job-object"]
+              "enum": ["systemd", "process-group", "job-object", "session"]
             },
             "machine": {
               "type": "object",

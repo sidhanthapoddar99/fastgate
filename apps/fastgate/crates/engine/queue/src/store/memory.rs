@@ -2,7 +2,7 @@
 //! another decision after retirement finishes or loses ownership proof, and memory is sampled again.
 
 use super::open::read_small;
-use super::{LaunchRecord, Presence, Stage, Store};
+use super::{LaunchRecord, Presence, Store};
 use crate::launch::Watch;
 use crate::machine::{procs, witness};
 use fastgate_base::RunId;
@@ -167,7 +167,11 @@ impl Store {
         for lease in eligible {
             let victim = lease.ticket.registration();
             let launch = self.registered_launch(&victim)?;
-            if launch.stage != Stage::Running || launch.presence() == Presence::Absent {
+            if !matches!(
+                crate::store::LaunchPhase::read(&launch),
+                crate::store::LaunchPhase::Started { .. }
+            ) || launch.presence() == Presence::Absent
+            {
                 continue;
             }
             let Some(ack) = launch.ack.as_deref() else {
@@ -229,7 +233,13 @@ impl Store {
         }
         let record = self.registered_launch(victim)?;
         if record.presence() == Presence::Absent
-            && (record.slice_dir.is_some() || record.stage == Stage::Ended)
+            && match crate::store::LaunchPhase::read(&record) {
+                crate::store::LaunchPhase::Ended { .. } => true,
+                phase => matches!(
+                    phase.unit(),
+                    Some(fastgate_exec::isolation::handle::Handle::Slice { .. })
+                ),
+            }
         {
             return Ok(None);
         }

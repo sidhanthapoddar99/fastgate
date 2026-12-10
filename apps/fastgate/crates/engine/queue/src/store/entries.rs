@@ -35,6 +35,50 @@ pub enum Liveness {
     Unknown(String),
 }
 
+/// The state of an entry's lock, as its reader sees it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum LockState {
+    Held,
+    /// Still held, but its holder's process is shown to have exited: an OS that releases a lock
+    /// after its holder ends may lag. It still occupies until the lock reads free.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "Linux reads a lock only as held or free")
+    )]
+    Releasing,
+    Free,
+}
+
+impl LockState {
+    /// The state a lock check read. A lock this platform reads only as held or free never lags.
+    pub(crate) fn of(held: bool) -> Self {
+        if held { Self::Held } else { Self::Free }
+    }
+}
+
+/// Whether a lease occupies its room, from its lock and, only when the lock is free, what its run's
+/// processes show. Only `Dead` frees the room. The one table every reader of a lease's liveness
+/// goes through:
+///
+/// | Lock | Presence | Liveness |
+/// |---|---|---|
+/// | held or releasing | not read | alive |
+/// | free | present | alive |
+/// | free | retiring | retiring: it keeps its room, and its retirement is scheduled |
+/// | free | unknown | unknown: it keeps its room |
+/// | free | absent | dead: it is set aside |
+pub(crate) fn occupies(lock: LockState, presence: impl FnOnce() -> Presence) -> Liveness {
+    match lock {
+        LockState::Held | LockState::Releasing => Liveness::Alive,
+        LockState::Free => match presence() {
+            Presence::Present => Liveness::Alive,
+            Presence::Retiring => Liveness::Retiring,
+            Presence::Absent => Liveness::Dead,
+            Presence::Unknown(why) => Liveness::Unknown(why),
+        },
+    }
+}
+
 /// Whether the file at `path` is locked by a live holder.
 pub fn liveness(path: &Path) -> Liveness {
     match open(path) {
@@ -82,6 +126,8 @@ pub struct Scan {
     pub dead: Vec<PathBuf>,
     /// Verified empty slices that still need to be collected.
     pub(crate) retiring: Vec<PathBuf>,
+    /// Leases whose lock is free while their unit still holds processes.
+    pub(crate) unattended: Vec<PathBuf>,
     pub(crate) child_rooms: std::collections::BTreeMap<
         fastgate_schedule::model::Registration,
         std::result::Result<u64, String>,
@@ -136,18 +182,9 @@ impl Store {
     /// Whether the lease at `path` is alive: its lock is held, or its run's slice holds a process.
     pub fn lease_liveness(&self, path: &Path) -> Liveness {
         match liveness(path) {
-            Liveness::Dead => self.unlocked(path),
+            Liveness::Alive => occupies(LockState::Held, || self.presence_of(path)),
+            Liveness::Dead => occupies(LockState::Free, || self.presence_of(path)),
             other => other,
-        }
-    }
-
-    /// The liveness of a lease no one holds the lock of: what its run's processes show.
-    fn unlocked(&self, path: &Path) -> Liveness {
-        match self.presence_of(path) {
-            Presence::Present => Liveness::Alive,
-            Presence::Retiring => Liveness::Retiring,
-            Presence::Absent => Liveness::Dead,
-            Presence::Unknown(why) => Liveness::Unknown(why),
         }
     }
 
@@ -241,14 +278,21 @@ impl Store {
                     continue;
                 }
             };
-            let alive = match locked(&opened, &path) {
-                Ok(true) => Liveness::Alive,
-                Ok(false) if leases && !is_new(&path) => self.unlocked(&path),
-                Ok(false) => Liveness::Dead,
+            let lock = locked(&opened, &path);
+            let alive = match &lock {
+                // A ticket, or a lease still being written, has no run whose processes could
+                // hold it once its lock is free.
+                Ok(held) if leases && !is_new(&path) => {
+                    occupies(LockState::of(*held), || self.presence_of(&path))
+                }
+                Ok(held) => occupies(LockState::of(*held), || Presence::Absent),
                 Err(d) => Liveness::Unknown(d.cause.clone()),
             };
             if alive == Liveness::Retiring {
                 scan.retiring.push(path.clone());
+            }
+            if leases && alive == Liveness::Alive && matches!(lock, Ok(false)) {
+                scan.unattended.push(path.clone());
             }
             match alive {
                 Liveness::Dead => scan.dead.push(path),
@@ -435,6 +479,9 @@ pub(crate) fn remove(path: &Path) -> fastgate_diag::Result<()> {
         Err(e) => Err(io(path, "removed", &e)),
     }
 }
+
+#[cfg(test)]
+mod occupancy_tests;
 
 #[cfg(test)]
 mod tests {

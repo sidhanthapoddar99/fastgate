@@ -33,7 +33,7 @@ impl Unit {
                     .map_err(io::Error::other)?;
                 held::hold(held::launch(prefix, command, &[], false)?, None)
             }
-            Os::Enclosing { .. } | Os::Slice { .. } => Err(io::Error::other(
+            Os::Enclosing { .. } | Os::Slice { .. } | Os::Recorded { .. } => Err(io::Error::other(
                 "a systemd unit takes work only in a target's slice",
             )),
             #[cfg(any(test, feature = "test-isolation"))]
@@ -44,7 +44,7 @@ impl Unit {
     /// Whether the unit holds a process now.
     pub fn census(&self) -> Census {
         match &self.os {
-            Os::Enclosing { .. } | Os::Slice { .. } | Os::Target { .. } => {
+            Os::Enclosing { .. } | Os::Slice { .. } | Os::Target { .. } | Os::Recorded { .. } => {
                 let dir = self.dir().expect("a slice unit has a folder");
                 match systemd::members::members(dir) {
                     Ok(found) if found.is_empty() => Census::Empty(Proof::Kernel),
@@ -68,12 +68,22 @@ impl Unit {
 
     /// Sends `step` to every process of the unit. Only a process that descends from this one is
     /// signalled, read after its pidfd is open, so a reused process ID is never signalled.
+    ///
+    /// A slice found again by its record is stopped by its manager instead, under the invocation
+    /// its ownership claim names, and the call returns once the slice is shown gone. A hard stop
+    /// gives up as soon as a manager call fails; a polite one also waits out a collection the
+    /// manager may already have begun.
     pub fn stop(&self, step: StopStep) -> Result<StopSent, String> {
         let signal = match step {
             StopStep::Polite => Signal::TERM,
             StopStep::Hard => Signal::KILL,
         };
         match &self.os {
+            Os::Recorded { slice, ownership } => {
+                slice
+                    .stop_owned(ownership, step == StopStep::Hard)
+                    .map_err(|error| error.to_string())?;
+            }
             Os::Enclosing { .. } | Os::Slice { .. } | Os::Target { .. } => {
                 let dir = self.dir().expect("a slice unit has a folder");
                 crate::isolation::signal::Tree::Slice(dir).signal(signal)?;
@@ -99,7 +109,7 @@ impl Unit {
             escaped: 0,
         };
         match &self.os {
-            Os::Enclosing { .. } | Os::Slice { .. } | Os::Target { .. } => {
+            Os::Enclosing { .. } | Os::Slice { .. } | Os::Target { .. } | Os::Recorded { .. } => {
                 base(kernel_kills(self.dir().expect("a slice unit has a folder")))
             }
             // A group holds no limit, so no limit can act on it.
@@ -140,7 +150,13 @@ fn kernel_kills(dir: &Path) -> CapEvent {
 pub(in crate::isolation) fn membership(handle: &Handle, who: &Identity) -> Membership {
     let placed = match handle {
         Handle::Slice { dir, .. } => {
-            systemd::cgroup::of_process(who.pid).map(|placed| placed.starts_with(dir))
+            // This process reads its own placement through `/proc/self`, which names no other.
+            let placed = if who.pid == std::process::id() {
+                systemd::cgroup::own()
+            } else {
+                systemd::cgroup::of_process(who.pid)
+            };
+            placed.map(|placed| placed.starts_with(dir))
         }
         Handle::Group { leader } => group::members::in_group_tree(who.pid, leader.pid),
         #[cfg(any(test, feature = "test-isolation"))]
@@ -155,15 +171,11 @@ pub(in crate::isolation) fn membership(handle: &Handle, who: &Identity) -> Membe
 }
 
 /// What a process that has only `handle` can tell about whether its unit still holds work. A
-/// slice is present while its cgroup tree holds a process; a group while its leader's group ID is
-/// still the run's and holds one.
+/// slice answers from its ownership claim and its cgroup tree's `populated` flag; a group is
+/// present while its leader's group ID is still the run's and holds one.
 pub(in crate::isolation) fn presence(handle: &Handle) -> Presence {
     match handle {
-        Handle::Slice { dir, .. } => match systemd::members::members(dir) {
-            Ok(found) if found.is_empty() => Presence::Absent,
-            Ok(_) => Presence::Present,
-            Err(why) => Presence::Unknown(why),
-        },
+        Handle::Slice { dir, ownership, .. } => systemd::lease::presence::of(dir, ownership),
         Handle::Group { leader } => {
             let start = match &leader.birth {
                 Birth::LinuxTicks { ticks, .. } => *ticks,
@@ -174,4 +186,28 @@ pub(in crate::isolation) fn presence(handle: &Handle) -> Presence {
         #[cfg(any(test, feature = "test-isolation"))]
         Handle::Fake { .. } => Presence::Unknown("a fake unit is answered by its driver".into()),
     }
+}
+
+/// The lease slice a launch record names, found again so it can be stopped. A folder that is not
+/// a fastgate slice of that name gives no unit, because a name alone carries no permission to stop.
+pub(in crate::isolation) fn reopen_slice(
+    unit: &str,
+    dir: &Path,
+    ownership: &systemd::lease::SliceOwnership,
+) -> Result<Unit, String> {
+    let slice = systemd::lease::Slice::from_dir(dir)
+        .filter(|slice| slice.name == unit)
+        .ok_or_else(|| format!("{} is not the run's slice", dir.display()))?;
+    Ok(Unit {
+        handle: Handle::Slice {
+            unit: unit.to_owned(),
+            dir: dir.to_path_buf(),
+            ownership: ownership.clone(),
+        },
+        applied: crate::capabilities::Applied::not_asked(),
+        os: Os::Recorded {
+            slice,
+            ownership: ownership.clone(),
+        },
+    })
 }

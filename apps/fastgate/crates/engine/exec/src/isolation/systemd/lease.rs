@@ -38,6 +38,7 @@ mod client;
 mod memory_high;
 mod oom;
 mod ownership;
+pub mod presence;
 mod read_back;
 pub use memory_high::MemoryHigh;
 pub use oom::{CapBaseline, FailedScope, HeldUnit, LauncherOom, SliceMemory};

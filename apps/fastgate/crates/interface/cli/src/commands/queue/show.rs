@@ -31,6 +31,20 @@ pub(crate) fn list() -> Result<Outcome, Failure> {
     Ok(out.field("queue", &snap))
 }
 
+/// How `fastgate queue` names the backend a new run would use.
+fn containment(containment: Containment) -> &'static str {
+    match containment {
+        Containment::Systemd => "systemd user scopes",
+        Containment::ProcessGroup => "process groups (no systemd user scope)",
+        Containment::JobObject => {
+            "Windows Job Objects (memory capped on commit, tree killed as one)"
+        }
+        Containment::Session => {
+            "macOS sessions and process groups (memory budget policed, escapes tracked)"
+        }
+    }
+}
+
 fn text(s: &Snapshot) -> String {
     let m = &s.machine;
     let b = &s.budget;
@@ -47,13 +61,7 @@ fn text(s: &Snapshot) -> String {
         bytes(b.reserve_memory),
         bytes(b.floor),
     );
-    let mode = match s.containment {
-        Containment::Systemd => "systemd user scopes",
-        Containment::ProcessGroup => "process groups (no systemd user scope)",
-        #[cfg(windows)]
-        Containment::JobObject => "Windows Job Objects",
-    };
-    let _ = writeln!(out, "process containment: {mode}");
+    let _ = writeln!(out, "process containment: {}", containment(s.containment));
     if s.running.is_empty() && s.waiting.is_empty() && s.damaged.is_empty() {
         out.push_str("\nnothing runs or waits\n");
     }
@@ -342,5 +350,41 @@ mod tests {
             why_text(&why),
             "run run-b waits at place 1: it needs 2 threads; about 400ms more\n"
         );
+    }
+
+    /// Every backend's line and JSON name: the Linux ones as they always read, and the Windows
+    /// and macOS ones kept in the second golden set. A macOS queue never says its memory is
+    /// capped.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn every_profile_names_its_containment_in_text_and_json() {
+        use crate::runview::limits::tests as limits;
+        use fastgate_exec::isolation::fake::Profile;
+        let schema = std::fs::read_to_string(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../../schemas/commands/queue.json"),
+        )
+        .expect("the queue schema");
+        for profile in Profile::ALL {
+            let named = Containment::of(profile.declared().backend);
+            let json = serde_json::to_value(named).expect("json");
+            assert!(schema.contains(&json.to_string()), "{json}");
+            let line = format!("process containment: {}\n", containment(named));
+            match profile {
+                Profile::LinuxSystemd => {
+                    assert_eq!(line, "process containment: systemd user scopes\n")
+                }
+                Profile::LinuxGroup => assert_eq!(
+                    line,
+                    "process containment: process groups (no systemd user scope)\n"
+                ),
+                Profile::Macos => assert!(!line.contains("capped"), "{line}"),
+                Profile::Windows => {}
+            }
+            if matches!(profile, Profile::Windows | Profile::Macos) {
+                let now = format!("--- text ---\n{line}--- json ---\n{{\"containment\":{json}}}\n");
+                limits::golden(profile, "queue.txt", &now);
+            }
+        }
     }
 }

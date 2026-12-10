@@ -55,8 +55,9 @@ rustix.workspace = true
 
 [dev-dependencies]
 fastgate-db = { workspace = true, features = ["test-fixtures"] }
-# A test build takes its scratch from the fixture runtime, never the account's.
-fastgate-exec = { workspace = true, features = ["test-scratch"] }
+# A test build takes its scratch from the fixture runtime, never the account's, and has the fake
+# isolation backend, which renders the reports of every platform's profile on Linux.
+fastgate-exec = { workspace = true, features = ["test-isolation", "test-scratch"] }
 fastgate-link = { workspace = true, features = ["test-link"] }
 fastgate-queue = { workspace = true, features = ["test-machine", "test-queue"] }
 fastgate-run = { workspace = true, features = ["test-retirement", "test-scratch"] }

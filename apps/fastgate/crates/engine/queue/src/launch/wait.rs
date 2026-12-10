@@ -793,7 +793,7 @@ fn wait_for_empty(
     let end = deadline.map_or(grace, |end| end.min(grace));
     let mut observation_error = None;
     loop {
-        match crate::store::populated_owned(dir, held) {
+        match fastgate_exec::isolation::systemd::lease::presence::populated_owned(dir, held) {
             Ok(false) => break,
             Ok(true) => {}
             Err(why) => {

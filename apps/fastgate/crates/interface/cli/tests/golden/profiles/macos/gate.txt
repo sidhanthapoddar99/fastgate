@@ -1,0 +1,19 @@
+--- text ---
+lint: passed (1.000 s)
+typecheck: passed (1.000 s)
+test: passed (1.000 s)
+check: passed (1.000 s)
+limits: memory budget 4.0 GiB enforced by measuring and killing every 100 ms; the gate's memory high line is not available here; only the budget applies; swap and CPU not controlled; processes that leave their group are tracked, not contained
+fastgate gate passed (exit 0)
+--- json ---
+{
+  "memory": "policed",
+  "every_ms": 100,
+  "budget_bytes": 4294967296,
+  "swap_off": "absent",
+  "cpu_weight": "absent",
+  "escape": "setsid-possible",
+  "escaped": 0,
+  "retirement": "observed",
+  "text": "limits: memory budget 4.0 GiB enforced by measuring and killing every 100 ms; the gate's memory high line is not available here; only the budget applies; swap and CPU not controlled; processes that leave their group are tracked, not contained"
+}

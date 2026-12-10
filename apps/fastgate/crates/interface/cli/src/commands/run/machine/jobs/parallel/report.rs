@@ -620,6 +620,7 @@ mod tests {
             timing_bytes: 0,
             spans: BTreeMap::new(),
             active: BTreeMap::new(),
+            shares: BTreeMap::new(),
             interrupted: false,
         }
     }
@@ -636,6 +637,46 @@ mod tests {
             Settled::Unjudged(_)
         ));
         assert_eq!(batch.report_bytes, JOB_REPORT_LIMIT);
+    }
+
+    /// A finished leaf whose processes were not shown retired keeps its width, and a leaf that
+    /// never started because of it settles as not run with the reason; a retired one gives its
+    /// width back.
+    #[test]
+    fn an_unretired_leaf_keeps_its_width_and_leaves_the_rest_not_run() {
+        use super::super::super::share::TargetShare;
+        let mut batch = report_batch();
+        let waiting = JobId::Target("t".into());
+        let retired = JobId::Target("retired".into());
+        let unretired = JobId::Target("unretired".into());
+        for id in [&retired, &unretired] {
+            batch
+                .shares
+                .insert(id.clone(), TargetShare::Started { width: 2 });
+        }
+        batch.settle_share(&retired, None).unwrap();
+        assert_eq!(batch.shares[&retired], TargetShare::Returned);
+        assert!(batch.stranded().is_none());
+        assert!(
+            batch.take(&waiting).is_err(),
+            "nothing explains a ready leaf yet"
+        );
+
+        batch
+            .settle_share(&unretired, Some("the slice stayed populated".into()))
+            .unwrap();
+        assert_eq!(batch.shares[&unretired].held(), Some(2));
+        let Ok(Some(Settled::NotRun(why))) = batch.take(&waiting) else {
+            panic!("a ready leaf behind a kept width settles as not run")
+        };
+        assert!(
+            why.contains("could not be shown retired") && why.contains("stayed populated"),
+            "{why}"
+        );
+        assert!(
+            batch.settle_share(&unretired, None).is_err(),
+            "a settled share cannot settle again"
+        );
     }
 
     #[test]

@@ -47,6 +47,7 @@ mod mountinfo;
 mod pool_tests;
 #[cfg(target_os = "linux")]
 pub mod scope;
+pub mod signals;
 mod sizing;
 #[cfg(all(test, target_os = "linux"))]
 mod stalls;

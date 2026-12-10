@@ -264,6 +264,76 @@
               ]
             }
           }
+        },
+        "isolation": {
+          "type": "object",
+          "description": "What this host's isolation backend can enforce and measure, one row per declared capability, then the host signals the queue reads. A probe that failed reads `unknown` with its reason.",
+          "required": [
+            "backend",
+            "rows"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "backend": {
+              "enum": [
+                "systemd",
+                "group",
+                "job",
+                "darwin"
+              ]
+            },
+            "rows": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": [
+                  "name",
+                  "level",
+                  "basis",
+                  "effect"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "name": {
+                    "enum": [
+                      "memory-cap",
+                      "memory-soft",
+                      "swap-off",
+                      "cpu-weight",
+                      "write-cap",
+                      "polite-stop",
+                      "kill",
+                      "escape",
+                      "owner-death",
+                      "retirement",
+                      "parallel",
+                      "peak",
+                      "cpu-time",
+                      "writes",
+                      "cap-evidence",
+                      "pressure",
+                      "load"
+                    ]
+                  },
+                  "level": {
+                    "type": "string",
+                    "description": "How the row holds: `kernel`, `policed`, `absent` or `unknown` for a limit; `exact`, `lower-bound` or `absent` for a measure; the value's own name for the rest."
+                  },
+                  "basis": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "description": "What the level is read from or held by; null when nothing holds it."
+                  },
+                  "effect": {
+                    "type": "string",
+                    "description": "What the level means for a run."
+                  }
+                }
+              }
+            }
+          }
         }
       }
     },

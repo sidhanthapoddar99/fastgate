@@ -181,6 +181,10 @@ pub(super) fn stamped(since: Duration, text: &str) -> String {
 /// The whole result as text: the verdict, each target, every failure with no cap, and `next`.
 pub(crate) fn report_text(doc: &Value) -> String {
     let mut out = String::from("--- report ---\n");
+    for line in crate::runview::limits::lines(doc) {
+        out.push_str(&line);
+        out.push('\n');
+    }
     let v = &doc["verdict"];
     out.push_str(&format!(
         "verdict: {} {} · {}\n",

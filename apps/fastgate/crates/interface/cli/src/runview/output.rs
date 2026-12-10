@@ -231,7 +231,7 @@ fn fields(
         .map(|target| target_json(s, target))
         .collect();
     let (steps, left_out) = steps_and_left_out(s);
-    vec![
+    let mut fields = vec![
         ("run_id", json!(s.run_id)),
         ("run_dir", json!(s.run_dir)),
         ("base", json!(s.picked.base)),
@@ -255,7 +255,15 @@ fn fields(
             "truncated",
             json!(truncated || fails.len() > failures::MAX_FAILURES),
         ),
-    ]
+    ];
+    if let Some(limits) = super::limits::field(s.report.limits.as_ref()) {
+        let at = fields
+            .iter()
+            .position(|(key, _)| *key == "machine")
+            .map_or(fields.len(), |at| at + 1);
+        fields.insert(at, ("limits", limits));
+    }
+    fields
 }
 
 /// The steps that ran, and the targets left out, each with why.
@@ -317,6 +325,9 @@ fn target_json(shown: &Shown<'_>, t: &TargetReport) -> Value {
         "log": t.log,
         "cases": counts(report, t),
     });
+    if let Some(note) = &t.memory_note {
+        doc["memory_note"] = json!(note);
+    }
     if let Some(reused) = &t.reused {
         doc["reused"] = json!(reused);
     }
@@ -424,6 +435,7 @@ mod tests {
             wall: std::time::Duration::from_millis(1_250),
             peak_bytes: Some(peak),
             build_placement: fastgate_run::placement::Placement::Disk("test fixture".into()),
+            memory_note: None,
             writes: Ok(Usage {
                 bytes: written,
                 source: "getrusage",

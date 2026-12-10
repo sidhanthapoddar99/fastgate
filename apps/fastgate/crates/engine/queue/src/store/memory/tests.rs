@@ -1,4 +1,5 @@
 use super::*;
+use crate::store::Stage;
 use crate::{Probe, Queue};
 use fastgate_base::RunId;
 use fastgate_schedule::model::Machine;

@@ -7,8 +7,8 @@ use super::log::{self, Call};
 use super::profile::{Driver, Fault, Profile};
 use super::scan::{self, Member, TAG};
 use super::state;
-use crate::capabilities::{Applied, CapEvent, Escape, Evidence, Proof};
-use crate::isolation::handle::{Census, Handle, Membership, Presence};
+use crate::capabilities::{Applied, CapEvent, Escape, Evidence, OwnerDeath, Proof};
+use crate::isolation::handle::{Census, Handle, Membership, Presence, Swept};
 use crate::isolation::held::{self, Held, Then};
 use crate::isolation::spec::{Level, UnitSpec};
 use crate::isolation::stop::{StopSent, StopStep};
@@ -40,7 +40,7 @@ pub(crate) struct FakeUnit {
     lost: bool,
 }
 
-fn next_id() -> u64 {
+pub(super) fn next_id() -> u64 {
     static NEXT: AtomicU64 = AtomicU64::new(1);
     (u64::from(std::process::id()) << 24) | (NEXT.fetch_add(1, Ordering::Relaxed) & 0xff_ffff)
 }
@@ -276,16 +276,13 @@ impl FakeUnit {
     /// What the unit showed about how it held and ended its work.
     pub(crate) fn evidence(&self, retirement: Proof) -> Evidence {
         log::push(Call::Evidence(self.id));
-        let declared = self.driver.declared();
         let seen = lock(&self.seen);
-        Evidence {
-            peak: declared.peak.1,
-            polite_stop: declared.polite_stop,
-            escape: declared.escape,
+        super::reported::evidence(
+            &self.driver,
             retirement,
-            cap: seen.cap.clone().unwrap_or(CapEvent::None),
-            escaped: u32::try_from(seen.escaped.len()).unwrap_or(u32::MAX),
-        }
+            seen.cap.clone().unwrap_or(CapEvent::None),
+            u32::try_from(seen.escaped.len()).unwrap_or(u32::MAX),
+        )
     }
 }
 
@@ -325,6 +322,63 @@ pub(crate) fn presence(driver: &Driver, id: u64, supervisor: Option<&Identity>) 
             Err(e) => Presence::Unknown(format!("the unit's folder could not be read: {e}")),
         },
         Err(why) => Presence::Unknown(why),
+    }
+}
+
+/// Ends what unit `id` still holds, from a process that has only its name, once its supervisor
+/// died: each process the unit's scan finds is pinned, found in the unit again under the same
+/// start, and killed, in passes until none is left or the sweep's time is up. A profile whose
+/// kernel ends a dead owner's tree has nothing to sweep, so a tree still there is an error.
+pub(crate) fn sweep(driver: &Driver, id: u64) -> Result<Swept, String> {
+    use crate::isolation::sweep::{PASS_EVERY, SWEEP_FOR};
+    log::push(Call::Sweep(id));
+    if driver.shows(Fault::RetireUnknown) {
+        return Err("fake: the unit's census could not be read".into());
+    }
+    let declared = driver.declared();
+    let end = std::time::Instant::now() + SWEEP_FOR;
+    let mut sent = false;
+    loop {
+        let found = scan::members(id)?;
+        if found.is_empty() {
+            return Ok(if sent {
+                Swept::Sent
+            } else {
+                Swept::Gone(declared.retirement)
+            });
+        }
+        if declared.owner_death == OwnerDeath::KernelKill {
+            return Err("fake: the imitated kernel ends a dead owner's tree itself".into());
+        }
+        for (pid, member) in found {
+            kill_member(id, pid, member.started)?;
+        }
+        sent = true;
+        if std::time::Instant::now() >= end {
+            return Ok(Swept::Sent);
+        }
+        std::thread::sleep(PASS_EVERY);
+    }
+}
+
+/// Sends SIGKILL to `pid` through its pidfd, once unit `id`'s scan finds it again under `started`.
+fn kill_member(id: u64, pid: u32, started: u64) -> Result<(), String> {
+    use rustix::process::{Pid, PidfdFlags, pidfd_open, pidfd_send_signal};
+    let p = i32::try_from(pid)
+        .ok()
+        .and_then(Pid::from_raw)
+        .ok_or_else(|| format!("{pid} is no process ID"))?;
+    let pinned = match pidfd_open(p, PidfdFlags::empty()) {
+        Ok(fd) => fd,
+        Err(rustix::io::Errno::SRCH) => return Ok(()),
+        Err(e) => return Err(format!("process {pid} cannot be pinned: {e}")),
+    };
+    if scan::member(pid, id)?.is_none_or(|again| again.started != started) {
+        return Ok(());
+    }
+    match pidfd_send_signal(&pinned, Signal::KILL) {
+        Ok(()) | Err(rustix::io::Errno::SRCH) => Ok(()),
+        Err(e) => Err(format!("process {pid} could not be killed: {e}")),
     }
 }
 

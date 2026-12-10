@@ -12,9 +12,9 @@ use usage::Root;
 pub use usage::TempUsage;
 
 use crate::machine::{self, procs};
-use crate::store::{Presence, populated};
+use crate::store::Presence;
 use fastgate_base::env::TMPFS_DIR_ENV;
-use fastgate_base::kernel_files;
+use fastgate_exec::isolation::systemd::lease::presence::populated;
 use fastgate_schedule::model::{FORMAT, Registration, TempLimits};
 use rustix::fd::OwnedFd;
 use rustix::fs::{self, Dir, FileType, Mode, OFlags};
@@ -51,8 +51,7 @@ impl Owner {
 
     fn shmem(&self) -> Option<u64> {
         let Self::Slice(path) = self else { return None };
-        let stat = fastgate_base::bounded_io::text(&path.join("memory.stat")).ok()?;
-        kernel_files::keyed(&stat, "shmem")
+        crate::machine::cgroup::shmem(path)
     }
 }
 

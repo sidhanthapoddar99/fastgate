@@ -2,7 +2,7 @@
 //! ends. A unit this process made is stopped when it drops, so it ends on every return path.
 
 use super::handle::Handle;
-use crate::capabilities::{Applied, Kind};
+use crate::capabilities::{Applied, Described, Kind};
 use std::path::Path;
 use std::time::Instant;
 
@@ -20,7 +20,7 @@ pub(super) use create::{create_group, create_slice, create_target, group_leader}
 #[cfg(all(target_os = "linux", any(test, feature = "test-isolation")))]
 pub(super) use create::{refuse_beyond_nested, refuse_beyond_run, refuse_limits};
 #[cfg(target_os = "linux")]
-pub(super) use linux::{membership, presence};
+pub(super) use linux::{membership, presence, reopen_slice};
 
 #[cfg(target_os = "linux")]
 use super::systemd::scope::{RunSlice, Slice, SliceClaim};
@@ -98,6 +98,13 @@ enum Os {
     /// A target's slice inside a run's slice this process made, which stops it with the run's.
     #[cfg(target_os = "linux")]
     Target { slice: Slice },
+    /// A lease slice another process made, found again by the name and ownership claim its
+    /// launch record holds. Its manager stops it; this process neither made nor owns it.
+    #[cfg(target_os = "linux")]
+    Recorded {
+        slice: super::systemd::lease::Slice,
+        ownership: super::systemd::lease::SliceOwnership,
+    },
     /// This process's own group, whose trees it reaps as their subreaper.
     #[cfg(target_os = "linux")]
     Group,
@@ -116,7 +123,11 @@ impl Unit {
             .map(|name| name.to_string_lossy().into_owned())
             .unwrap_or_default();
         Self {
-            handle: Handle::Slice { unit, dir },
+            handle: Handle::Slice {
+                unit,
+                dir,
+                ownership: Default::default(),
+            },
             applied,
             os: Os::Enclosing { hold },
         }
@@ -135,11 +146,39 @@ impl Unit {
     pub fn kind(&self) -> Kind {
         match self.os {
             #[cfg(target_os = "linux")]
-            Os::Enclosing { .. } | Os::Slice { .. } | Os::Target { .. } => Kind::Systemd,
+            Os::Enclosing { .. } | Os::Slice { .. } | Os::Target { .. } | Os::Recorded { .. } => {
+                Kind::Systemd
+            }
             #[cfg(target_os = "linux")]
             Os::Group => Kind::Group,
             #[cfg(all(target_os = "linux", any(test, feature = "test-isolation")))]
             Os::Fake(ref fake) => fake.profile().kind(),
+        }
+    }
+
+    /// What a run or gate report says about this unit's limits, from the limits read back and the
+    /// unit's evidence: `None` when every asked limit is held by the kernel, or when reports of
+    /// this backend name no limits. Nothing is read from the unit in either case.
+    pub fn limits(&self) -> Option<Described> {
+        let kind = self.kind();
+        kind.limits(&self.applied, || self.shown(kind))
+    }
+
+    /// The note a report gives the target whose unit this is, on how a memory limit acted on it,
+    /// or `None` when none acted or reports of this backend give no such note.
+    pub fn memory_note(&self) -> Option<String> {
+        let kind = self.kind();
+        kind.memory_note(|| self.shown(kind))
+    }
+
+    /// The unit's evidence, read to its backend's retirement bar.
+    fn shown(&self, kind: Kind) -> crate::capabilities::Evidence {
+        #[cfg(target_os = "linux")]
+        return self.seen(kind.retirement());
+        #[cfg(not(target_os = "linux"))]
+        {
+            let _ = kind;
+            match self.os {}
         }
     }
 
@@ -155,6 +194,7 @@ impl Unit {
     /// The folder of a slice unit, which a unit nested in it names as its parent.
     pub fn dir(&self) -> Option<&Path> {
         match &self.handle {
+            #[cfg(target_os = "linux")]
             Handle::Slice { dir, .. } => Some(dir),
             _ => None,
         }

@@ -261,9 +261,13 @@ impl Store {
             Class::Edit => "edit",
             Class::Suite => "suite",
         };
+        let kind = fastgate_exec::isolation::host::peak_kind()
+            .history_key()
+            .map(|kind| format!(".{kind}"))
+            .unwrap_or_default();
         self.dir("peaks")
             .join(safe(project))
-            .join(format!("{}.{class}.json", safe(target)))
+            .join(format!("{}.{class}{kind}.json", safe(target)))
     }
 }
 
@@ -423,6 +427,23 @@ mod tests {
             cpu_usec: None,
             wall_ms,
         }
+    }
+
+    /// A Linux peak keeps the file it always had; a peak another platform counts differently
+    /// gets a file of its own, so the two never mix in one forecast.
+    #[test]
+    fn a_peak_file_names_what_its_peaks_count_off_linux_only() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::at(dir.path()).unwrap();
+        let file = store.peaks_file("p", "api", Class::Edit);
+        let name = file.file_name().unwrap().to_str().unwrap();
+        #[cfg(target_os = "linux")]
+        assert_eq!(name, format!("{}.edit.json", safe("api")));
+        #[cfg(windows)]
+        assert_eq!(name, format!("{}.edit.commit.json", safe("api")));
+        #[cfg(target_os = "macos")]
+        assert_eq!(name, format!("{}.edit.resident.json", safe("api")));
+        assert_eq!(file.parent().unwrap(), store.dir("peaks").join(safe("p")));
     }
 
     #[test]

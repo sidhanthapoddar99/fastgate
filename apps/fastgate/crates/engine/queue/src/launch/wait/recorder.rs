@@ -3,11 +3,9 @@
 use super::Ended;
 use fastgate_base::bounded_io;
 use fastgate_base::deadline::MonotonicDeadline;
-use fastgate_base::kernel_files;
 use fastgate_exec::isolation::systemd::scope::name;
 use rustix::fd::OwnedFd;
 use rustix::fs::{self, Dir, Mode, OFlags, ResolveFlags};
-use std::path::Path;
 use std::time::{Duration, Instant};
 
 const SAMPLE_INTERVAL: Duration = Duration::from_millis(250);
@@ -163,15 +161,7 @@ fn recorder_active(scope: &OwnedFd) -> bool {
     ) else {
         return false;
     };
-    let field = |group: &OwnedFd, file| bounded_io::text_at(group, Path::new(file));
-    field(&recorder, "cgroup.events")
-        .is_ok_and(|events| kernel_files::keyed(&events, "populated") == Some(1))
-        && field(&recorder, "memory.max")
-            .is_ok_and(|limit| limit.trim().parse::<u64>().is_ok_and(|limit| limit > 0))
-        && field(&recorder, "memory.high").is_ok_and(|high| high.trim() == "max")
-        && field(&recorder, "memory.oom.group").is_ok_and(|group| group.trim() == "1")
-        && field(&verdict, "memory.oom.group").is_ok_and(|group| group.trim() == "1")
-        && fastgate_exec::isolation::systemd::cgroup::unlinked(&recorder).is_ok_and(|gone| !gone)
+    crate::machine::cgroup::recorder_contained(&recorder, &verdict)
 }
 
 #[cfg(test)]

@@ -9,6 +9,7 @@ pub mod membership;
 pub mod memory_sample;
 pub mod retire;
 pub mod scope;
+pub mod sweep;
 
 /// The `systemd` backend.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

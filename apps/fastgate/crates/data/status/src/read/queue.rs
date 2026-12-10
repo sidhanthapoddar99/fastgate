@@ -141,8 +141,8 @@ fn view(s: &Snapshot, running: Vec<Running>, clock: Clock) -> QueueView {
         containment: match s.containment {
             Containment::Systemd => "systemd",
             Containment::ProcessGroup => "process-group",
-            #[cfg(windows)]
             Containment::JobObject => "job-object",
+            Containment::Session => "session",
         }
         .into(),
         budget: Budget {

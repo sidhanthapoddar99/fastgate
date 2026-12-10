@@ -44,6 +44,12 @@ fn line(c: &Cancelled) -> String {
         Reached::Group { leader } => {
             format!("run {run}: retirement requested for process group {leader}\n")
         }
+        Reached::Job { name } => {
+            format!("run {run}: retirement requested for job object {name}\n")
+        }
+        Reached::Session { leader } => {
+            format!("run {run}: retirement requested for session {leader}\n")
+        }
         #[cfg(not(target_os = "linux"))]
         Reached::Requested => {
             format!("run {run}: cancellation requested, awaiting acknowledgement\n")

@@ -51,6 +51,8 @@ pub enum Fault {
     SessionMismatch,
     /// The OS refuses the unit's CPU weight.
     CpuRefused,
+    /// The user manager does not delegate the CPU controller, so a slice has no `cpu.weight`.
+    CpuUndelegated,
     /// Every host probe fails.
     ProbeUnread,
 }
@@ -130,7 +132,7 @@ impl Profile {
                 polite_stop: true,
                 kill: Reach::Tracked,
                 escape: Escape::SetsidPossible,
-                owner_death: OwnerDeath::RunsOn,
+                owner_death: OwnerDeath::Sweep,
                 retirement: Proof::Observed,
                 peak: (Measure::LowerBound, PeakKind::Footprint),
                 cpu_time: Measure::Absent,
@@ -162,6 +164,7 @@ impl Profile {
                 matches!(self, Self::Windows)
             }
             Fault::PolicedOver => matches!(self, Self::Macos),
+            Fault::CpuUndelegated => matches!(self, Self::LinuxSystemd),
             Fault::RefuseCreate
             | Fault::LostCreateReply
             | Fault::RetireUnknown
@@ -173,7 +176,7 @@ impl Profile {
 }
 
 impl Fault {
-    pub const ALL: [Fault; 11] = [
+    pub const ALL: [Fault; 12] = [
         Fault::RefuseCreate,
         Fault::LostCreateReply,
         Fault::CapKill,
@@ -184,6 +187,7 @@ impl Fault {
         Fault::SupervisorCrash,
         Fault::SessionMismatch,
         Fault::CpuRefused,
+        Fault::CpuUndelegated,
         Fault::ProbeUnread,
     ];
 
@@ -199,6 +203,7 @@ impl Fault {
             Self::SupervisorCrash => "supervisor-crash",
             Self::SessionMismatch => "session-mismatch",
             Self::CpuRefused => "cpu-refused",
+            Self::CpuUndelegated => "cpu-undelegated",
             Self::ProbeUnread => "probe-unread",
         }
     }
@@ -311,7 +316,8 @@ impl Driver {
     /// Writes into unit `id`'s folder what the imitated OS reports once it set the limits `spec`
     /// asks: a cgroup's files on `linux-systemd`, a Job's limits on `windows`, the policer's budget
     /// on `macos`, and nothing for a limit the backend cannot hold. With `probe-unread` the OS
-    /// reports nothing, and with `cpu-refused` it reports the refusal instead of the weight.
+    /// reports nothing, with `cpu-refused` it reports the refusal instead of the weight, and with
+    /// `cpu-undelegated` a slice has no `cpu.weight` file.
     pub(crate) fn report(&self, id: u64, spec: &UnitSpec) -> std::io::Result<()> {
         if self.shows(Fault::ProbeUnread) {
             return Ok(());
@@ -326,7 +332,9 @@ impl Driver {
                         .map(|bytes| ("memory.high", bytes.to_string())),
                 );
                 files.extend(spec.swap_off.then(|| ("memory.swap.max", "0".to_owned())));
-                files.extend(weight.map(|weight| ("cpu.weight", weight.to_string())));
+                if !self.shows(Fault::CpuUndelegated) {
+                    files.extend(weight.map(|weight| ("cpu.weight", weight.to_string())));
+                }
             }
             Profile::LinuxGroup => {}
             Profile::Windows => {

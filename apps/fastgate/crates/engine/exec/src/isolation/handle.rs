@@ -3,13 +3,20 @@
 
 use crate::capabilities::Proof;
 use fastgate_base::process::Identity;
+#[cfg(target_os = "linux")]
 use std::path::PathBuf;
 
 /// The name of a unit.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Handle {
-    /// A systemd slice: its unit name and its cgroup folder.
-    Slice { unit: String, dir: PathBuf },
+    /// A systemd slice: its unit name, its cgroup folder, and what proves the manager made it for
+    /// this run, as far as that was recorded.
+    #[cfg(target_os = "linux")]
+    Slice {
+        unit: String,
+        dir: PathBuf,
+        ownership: super::systemd::lease::SliceOwnership,
+    },
     /// A process group, named by its leader.
     Group { leader: Identity },
     /// A fake backend's unit, named by its number.
@@ -45,6 +52,16 @@ pub enum Census {
     /// Nothing is left, shown to this bar.
     Empty(Proof),
     Unreadable(String),
+}
+
+/// What a sweep of a unit whose supervisor died did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Swept {
+    /// A hard stop went to every process of the unit that the sweep could prove was the unit's.
+    /// Only a later census shows the unit empty.
+    Sent,
+    /// Nothing was left of the unit, shown to this bar, so no stop was sent.
+    Gone(Proof),
 }
 
 /// Whether a unit was shown to have ended.

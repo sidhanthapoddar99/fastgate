@@ -9,6 +9,7 @@
 //! v5/launch/<run>.ack    what the run's launcher did: started, failed to start, or cancelled
 //! v5/retired/<run>.json  a lease whose run has ended, kept a week for `tree`
 //! v5/cleanup/<slice>.json  a slice a dead run left, to stop
+//! v5/cleanup/<run>.orphan  a run whose launcher died while its tree ran, whose tree is to end
 //! v5/cancel/<run>.json   a run `fastgate queue cancel` named
 //! v5/.identity          the ID used to bind a registration to its queue
 //! v5/cpu.json            the CPU sampler's recent readings
@@ -43,14 +44,13 @@ mod retention;
 
 pub use cpu::CpuWindow;
 pub use entries::{Damaged, Liveness, STALL_MS, Scan, liveness};
+pub(crate) use fastgate_exec::isolation::handle::Presence;
 pub use files::{LeaseFile, TicketFile};
 pub use identity::Admission;
 pub use identity::boot_id;
 use identity::{private_runtime, queue_path};
-#[cfg(test)]
-pub(crate) use launch::owned_presence;
-pub(crate) use launch::populated_owned;
-pub use launch::{LaunchRecord, Presence, Stage, populated};
+pub(crate) use launch::{AttachedTree, LaunchMove, illegal, stop_recorded};
+pub use launch::{LaunchPhase, LaunchRecord, Stage};
 
 use fastgate_base::RunId;
 use fastgate_diag::{Diagnostic, codes::queue as code};

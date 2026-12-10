@@ -29,17 +29,30 @@ pub struct Snapshot {
     pub damaged: Vec<Damaged>,
 }
 
-/// The mode a new run would use on this host.
+/// The backend a new run would use on this host, as `fastgate queue` names it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Containment {
     Systemd,
     ProcessGroup,
-    #[cfg(windows)]
     JobObject,
+    Session,
 }
 
 impl Containment {
+    /// The name of the backend of `kind`.
+    pub const fn of(kind: fastgate_exec::capabilities::Kind) -> Self {
+        use fastgate_exec::capabilities::Kind;
+        match kind {
+            Kind::Systemd => Self::Systemd,
+            Kind::Group => Self::ProcessGroup,
+            Kind::Job => Self::JobObject,
+            Kind::Darwin => Self::Session,
+        }
+    }
+
+    /// The backend a new run would use: on Linux a systemd slice when the queue uses scopes and a
+    /// user manager can make them, else a process group; elsewhere what the host declares.
     #[cfg(target_os = "linux")]
     fn selected(scopes: bool) -> Self {
         if scopes && crate::scope::available() {
@@ -50,11 +63,8 @@ impl Containment {
     }
 
     #[cfg(not(target_os = "linux"))]
-    fn selected(_: bool) -> Self {
-        #[cfg(windows)]
-        return Self::JobObject;
-        #[cfg(target_os = "macos")]
-        Self::ProcessGroup
+    fn selected(scopes: bool) -> Self {
+        Self::of(fastgate_exec::isolation::host::declared(scopes).backend)
     }
 }
 

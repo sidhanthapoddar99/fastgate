@@ -42,7 +42,7 @@ fn the_systemd_backend_declares_the_pinned_set() {
             polite_stop: true,
             kill: Reach::Unit,
             escape: Escape::BrokerOnly,
-            owner_death: OwnerDeath::RunsOn,
+            owner_death: OwnerDeath::Sweep,
             retirement: Proof::Kernel,
             peak: (Measure::Exact, PeakKind::ChargedPages),
             cpu_time: Measure::Exact,
@@ -68,7 +68,7 @@ fn the_group_backend_declares_the_pinned_set() {
             polite_stop: true,
             kill: Reach::Tracked,
             escape: Escape::SetsidPossible,
-            owner_death: OwnerDeath::RunsOn,
+            owner_death: OwnerDeath::Sweep,
             retirement: Proof::Observed,
             peak: (Measure::Absent, PeakKind::ChargedPages),
             cpu_time: Measure::Absent,
@@ -327,7 +327,7 @@ fn describe_names_each_degraded_limit_in_words() {
     assert_eq!(
         serde_json::to_string(&windows).ok().as_deref(),
         Some(
-            r#"{"memory":"kernel","memory_kind":"commit","swap_off":"absent","cpu_weight":"kernel","polite_stop":"absent","escape":"broker-only"}"#
+            r#"{"memory":"kernel","memory_kind":"commit","swap_off":"absent","cpu_weight":"kernel","polite_stop":"absent","escape":"broker-only","text":"limits: memory capped by the kernel at 4.0 GiB of commit; swap not controlled; CPU weight applied; stopped by kill only"}"#
         )
     );
     let every = Duration::from_millis(100);
@@ -356,7 +356,7 @@ fn describe_names_each_degraded_limit_in_words() {
     assert_eq!(
         serde_json::to_string(&macos).ok().as_deref(),
         Some(
-            r#"{"memory":"policed","every_ms":100,"budget_bytes":4294967296,"swap_off":"absent","cpu_weight":"absent","escape":"setsid-possible","escaped":0,"retirement":"observed"}"#
+            r#"{"memory":"policed","every_ms":100,"budget_bytes":4294967296,"swap_off":"absent","cpu_weight":"absent","escape":"setsid-possible","escaped":0,"retirement":"observed","text":"limits: memory budget 4.0 GiB enforced by measuring and killing every 100 ms; swap and CPU not controlled; processes that leave their group are tracked, not contained"}"#
         )
     );
 }
@@ -403,7 +403,9 @@ fn describe_reads_no_host_declaration_and_says_only_what_the_unit_showed() {
     );
     assert_eq!(
         serde_json::to_string(&unread).ok().as_deref(),
-        Some(r#"{"memory":"kernel","swap_off":"absent","cpu_weight":"kernel"}"#)
+        Some(
+            r#"{"memory":"kernel","swap_off":"absent","cpu_weight":"kernel","text":"limits: memory capped by the kernel at 1.0 GiB; swap not controlled; CPU weight applied"}"#
+        )
     );
 }
 

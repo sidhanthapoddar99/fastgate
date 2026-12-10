@@ -58,6 +58,7 @@ pub(in crate::isolation) fn create_slice(
         handle: Handle::Slice {
             unit: slice.name.clone(),
             dir: slice.dir.clone(),
+            ownership: Default::default(),
         },
         applied: Applied {
             // The slice is confirmed only once its `memory.swap.max` reads 0.
@@ -194,6 +195,7 @@ pub(in crate::isolation) fn create_target(
     let handle = Handle::Slice {
         unit: slice.name.clone(),
         dir: slice.dir().to_path_buf(),
+        ownership: Default::default(),
     };
     record(&Claim::Handle(&handle)).map_err(CreateFault::Unsubmitted)?;
     let swap_off = if spec.swap_off {

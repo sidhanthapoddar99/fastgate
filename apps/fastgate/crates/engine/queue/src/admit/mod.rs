@@ -326,6 +326,8 @@ impl Queue {
         let mut scan = self.store.scan()?;
         self.store.reclaim(a, &scan.dead)?;
         self.store.schedule_retirement(a, &scan.retiring)?;
+        // A claim that cannot be written leaves the lease charged, as it was before the look.
+        let _ = self.store.claim_orphans(a, &scan.unattended);
         // Keep cancels for stalled waiters and unreadable entries until they check again.
         let mut present: std::collections::BTreeSet<RunId> = scan
             .tickets

@@ -13,8 +13,7 @@ pub(super) enum SlicePressure {
 
 impl SlicePressure {
     pub(super) fn sample(&mut self, dir: &Path) -> Result<Option<String>, String> {
-        let full =
-            crate::machine::pressure(&dir.join("memory.pressure"), "full").map_err(|d| d.cause)?;
+        let full = crate::machine::cgroup::memory_pressure(dir).map_err(|d| d.cause)?;
         Ok(self.observe(Instant::now(), full).map(|value| {
             format!(
                 "run memory pressure stayed above {LIMIT:.0}% for {}s (full avg10 {value:.2}%)",

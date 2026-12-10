@@ -3,7 +3,7 @@
 use super::harness::{self, SUBJECTS, Subject};
 use crate::capabilities::{
     Applied, Asked, CapEvent, Declared, Enforcement, Evidence, Limit, Planned, Probed, Refusal,
-    describe, plan,
+    describe, memory_note, plan,
 };
 use crate::isolation::fake::profile::ReportedLimit;
 use crate::isolation::fake::{Driver, Fault, Profile, state};
@@ -49,6 +49,7 @@ fn claims_only_what_it_got(subject: Subject) {
     }
     let seen = lease.seen(lease.kind().retirement());
     honest_words(subject, lease.applied(), &seen);
+    names_what_it_got(subject, &lease, &seen);
     if !matches!(subject, Subject::Fake(_)) {
         // A real Linux run's unit here cannot hold a memory cap of its own, and a target's unit
         // inherits every limit, so asking one is refused, never claimed.
@@ -73,6 +74,15 @@ fn claims_only_what_it_got(subject: Subject) {
     if subject == Subject::Systemd {
         lease_slice_holds_what_it_declares(&declared);
     }
+}
+
+/// A report names the unit's limits only on a backend whose reports do not already show what the
+/// unit holds, and then says exactly what the read-back limits and the evidence say.
+fn names_what_it_got(subject: Subject, lease: &crate::isolation::Unit, seen: &Evidence) {
+    let reports = lease.kind().reports_limits();
+    let named = describe(lease.applied(), Some(seen)).filter(|_| reports);
+    assert_eq!(lease.limits(), named, "{subject:?}");
+    assert_eq!(lease.memory_note(), memory_note(seen).filter(|_| reports));
 }
 
 /// The systemd backend declares a kernel memory cap, swap off and CPU weight because a queue

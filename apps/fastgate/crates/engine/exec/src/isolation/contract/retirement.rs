@@ -2,7 +2,7 @@
 
 use super::harness::{self, ROLE_ENV, SUBJECTS, Subject, alive, ends, folder, made, pid_in};
 use crate::capabilities::OwnerDeath;
-use crate::isolation::handle::{Census, Handle, Presence};
+use crate::isolation::handle::{Census, Handle, Presence, Swept};
 use crate::isolation::phase::{UnitEvent, UnitPhase};
 use crate::isolation::stop::StopStep;
 use crate::isolation::{group, signal};
@@ -62,16 +62,37 @@ fn i5_a_dead_supervisor_frees_no_room_while_its_tree_may_run() {
 /// Where the supervisor child writes its unit's name and its grandchild's process ID.
 const SHARED_ENV: &str = "FG_TEST_CONTRACT_SHARED";
 
-fn supervisor_dies(subject: Subject) {
-    if std::env::var_os(ROLE_ENV).is_some() {
-        return supervise(subject);
+/// A lease whose supervisor was killed with SIGKILL while its tree ran.
+pub(super) struct Orphaned {
+    pub(super) handle: Handle,
+    pub(super) supervisor: Identity,
+    pub(super) grandchild: u32,
+    /// Keeps the folder the supervisor shared its names in.
+    _shared: tempfile::TempDir,
+}
+
+impl Orphaned {
+    /// Clears what the killed supervisor left: the run slice it made in the user manager, or the
+    /// folders of the fake lease and target it never dropped, numbered next after each other.
+    pub(super) fn clear(&self) {
+        match &self.handle {
+            Handle::Slice { unit, .. } => stop_orphaned_slice(unit),
+            Handle::Fake { id } => {
+                crate::isolation::fake::state::remove(*id);
+                crate::isolation::fake::state::remove(id + 1);
+            }
+            Handle::Group { .. } => {}
+        }
     }
+}
+
+/// Runs this binary's test `test` against `subject` as a supervisor child, which makes a lease and
+/// a target and starts a workload with a grandchild, then kills the child with SIGKILL. The test
+/// must call [`supervise`] when [`ROLE_ENV`] is set.
+pub(super) fn orphaned(subject: Subject, test: &str) -> Orphaned {
     let shared = folder();
-    let test = harness::test_name(
-        module_path!(),
-        "i5_a_dead_supervisor_frees_no_room_while_its_tree_may_run",
-    );
     let path = shared.path().to_path_buf();
+    let test = test.to_owned();
     let runner = std::thread::spawn(move || {
         harness::run_child(
             &test,
@@ -94,6 +115,41 @@ fn supervisor_dies(subject: Subject) {
             .is_err_and(|why| why.starts_with("signal: 9")),
         "it was killed: {ended:?}"
     );
+    Orphaned {
+        handle,
+        supervisor: identity,
+        grandchild,
+        _shared: shared,
+    }
+}
+
+/// Whether `subject`'s sweep refuses any lease, and the reason it gives: the real systemd
+/// backend's run slice has no verified creation record, a follower's group is led by a process
+/// other than its supervisor, and where the kernel ends a dead owner's tree there is nothing to
+/// sweep.
+pub(super) fn sweep_refusal(subject: Subject) -> Option<&'static str> {
+    match subject {
+        Subject::Systemd => Some("no verified creation record"),
+        Subject::GroupFollower => Some("led by another process"),
+        Subject::Fake(profile) => match profile.declared().owner_death {
+            OwnerDeath::Sweep => None,
+            OwnerDeath::KernelKill => Some("the kernel ends a dead owner's tree"),
+            OwnerDeath::RunsOn => Some("cannot end a dead owner's tree"),
+        },
+        Subject::Group => None,
+    }
+}
+
+fn supervisor_dies(subject: Subject) {
+    if std::env::var_os(ROLE_ENV).is_some() {
+        return supervise(subject);
+    }
+    let test = harness::test_name(
+        module_path!(),
+        "i5_a_dead_supervisor_frees_no_room_while_its_tree_may_run",
+    );
+    let orphan = orphaned(subject, &test);
+    let (handle, grandchild) = (&orphan.handle, orphan.grandchild);
     let backend = subject.backend(&[]);
     let declared = backend.declared();
     if declared.owner_death == OwnerDeath::KernelKill {
@@ -103,16 +159,30 @@ fn supervisor_dies(subject: Subject) {
         );
     } else {
         std::thread::sleep(Duration::from_millis(300));
-        assert!(alive(grandchild), "the tree runs on");
+        assert!(alive(grandchild), "the tree runs on until it is swept");
     }
+    // Every subject is asked: one that cannot sweep must refuse and send nothing.
+    let swept = backend.sweep(handle, &orphan.supervisor);
+    let ended_by_sweep = match (&swept, sweep_refusal(subject)) {
+        (Err(why), Some(reason)) => {
+            assert!(why.contains(reason), "{subject:?}: {why}");
+            false
+        }
+        (result, Some(_)) => panic!("{subject:?} swept a lease it cannot prove: {result:?}"),
+        (result, None) => {
+            assert_eq!(result, &Ok(Swept::Sent), "{subject:?}");
+            assert!(ends(grandchild), "the sweep ends the tree");
+            true
+        }
+    };
     // Every answer until the tree is gone keeps the room, and the one after it frees it.
     let mut answers = Vec::new();
     let freed = crate::isolation::poll::wait(Duration::from_secs(10), || {
-        let presence = backend.presence(&handle, Some(&identity));
+        let presence = backend.presence(handle, Some(&orphan.supervisor));
         let live = alive(grandchild);
         answers.push((presence.clone(), live));
-        if live && declared.owner_death != OwnerDeath::KernelKill {
-            end_tree(&handle);
+        if live && declared.owner_death != OwnerDeath::KernelKill && !ended_by_sweep {
+            end_tree(handle);
         }
         presence == Presence::Absent
     });
@@ -123,21 +193,12 @@ fn supervisor_dies(subject: Subject) {
         );
     }
     assert!(freed, "the room was never freed: {answers:?}");
-    match &handle {
-        Handle::Slice { unit, .. } => stop_orphaned_slice(unit),
-        // The killed supervisor never dropped its lease or its target, numbered next after it,
-        // so their folders are cleared here.
-        Handle::Fake { id } => {
-            crate::isolation::fake::state::remove(*id);
-            crate::isolation::fake::state::remove(id + 1);
-        }
-        Handle::Group { .. } => {}
-    }
+    orphan.clear();
 }
 
 /// The supervisor child: makes a lease and a target, starts a workload with a grandchild, names
 /// both, then waits to be killed.
-fn supervise(subject: Subject) {
+pub(super) fn supervise(subject: Subject) {
     let shared = PathBuf::from(std::env::var_os(SHARED_ENV).expect("the shared folder"));
     let made = made(subject, &[]);
     let _running = made.run(
@@ -155,7 +216,7 @@ fn supervise(subject: Subject) {
 
 fn write_handle(handle: &Handle) -> String {
     match handle {
-        Handle::Slice { unit, dir } => format!("slice\n{unit}\n{}", dir.display()),
+        Handle::Slice { unit, dir, .. } => format!("slice\n{unit}\n{}", dir.display()),
         Handle::Group { leader } => format!("group\n{}", leader.pid),
         Handle::Fake { id } => format!("fake\n{id}"),
     }
@@ -170,6 +231,7 @@ fn read_handle(path: &Path, supervisor: u32, subject: Subject) -> Handle {
         ["slice", unit, dir] => Handle::Slice {
             unit: unit.into(),
             dir: dir.into(),
+            ownership: Default::default(),
         },
         ["group", pid] => {
             let pid = pid.parse::<u32>().expect("a process ID");
@@ -186,7 +248,7 @@ fn read_handle(path: &Path, supervisor: u32, subject: Subject) -> Handle {
 }
 
 /// Kills what is left of a dead supervisor's tree, which this process now reaps.
-fn end_tree(handle: &Handle) {
+pub(super) fn end_tree(handle: &Handle) {
     let _ = match handle {
         Handle::Slice { dir, .. } => signal::Tree::Slice(dir).signal(rustix::process::Signal::KILL),
         Handle::Group { .. } | Handle::Fake { .. } => group::members::signal_descendants(

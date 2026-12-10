@@ -1,0 +1,29 @@
+--- text ---
+limits: memory capped by the kernel at 4.0 GiB of commit; the gate's memory high line is not available here; only the cap applies; swap not controlled; CPU weight applied; stopped by kill only
+note: api: the run's commit cap was reached while this target ran
+fastgate run: green · 1 target · 0 cases · 1.2s · width unknown
+--- log ---
+--- report ---
+limits: memory capped by the kernel at 4.0 GiB of commit; the gate's memory high line is not available here; only the cap applies; swap not controlled; CPU weight applied; stopped by kill only
+note: api: the run's commit cap was reached while this target ran
+verdict: green  · width unknown
+target api passed · 0 cases, 0 passed, 0 failed, 0 not run · 1.2s · width unknown · log /runs/r/api.log
+--- json ---
+{
+  "limits": {
+    "memory": "kernel",
+    "memory_kind": "commit",
+    "swap_off": "absent",
+    "cpu_weight": "kernel",
+    "polite_stop": "absent",
+    "escape": "broker-only",
+    "text": "limits: memory capped by the kernel at 4.0 GiB of commit; the gate's memory high line is not available here; only the cap applies; swap not controlled; CPU weight applied; stopped by kill only"
+  },
+  "targets": [
+    {
+      "name": "api",
+      "peak_scope": "job commit",
+      "memory_note": "the run's commit cap was reached while this target ran"
+    }
+  ]
+}

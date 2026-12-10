@@ -24,7 +24,7 @@ fn read_again(subject: Subject) {
     }
 }
 
-/// A slice whose process list cannot be read is unknown; once it can be, the same name answers
+/// A slice whose `populated` flag cannot be read is unknown; once it can be, the same name answers
 /// from what it reads now, every time it is asked, and unknown again once it cannot.
 fn slice_read_again(subject: Subject) {
     let backend = subject.backend(&[]);
@@ -34,6 +34,7 @@ fn slice_read_again(subject: Subject) {
     let handle = Handle::Slice {
         unit: "fixture.slice".into(),
         dir: dir.clone(),
+        ownership: Default::default(),
     };
     let twice = || {
         [
@@ -42,11 +43,11 @@ fn slice_read_again(subject: Subject) {
         ]
     };
     twice().into_iter().for_each(assert_unknown);
-    std::fs::write(dir.join("cgroup.procs"), "").expect("no processes");
+    std::fs::write(dir.join("cgroup.events"), "populated 0\n").expect("no processes");
     assert_eq!(twice(), [Presence::Absent, Presence::Absent]);
-    std::fs::write(dir.join("cgroup.procs"), "1\n").expect("one process");
+    std::fs::write(dir.join("cgroup.events"), "populated 1\n").expect("one process");
     assert_eq!(twice(), [Presence::Present, Presence::Present]);
-    std::fs::remove_file(dir.join("cgroup.procs")).expect("unreadable again");
+    std::fs::remove_file(dir.join("cgroup.events")).expect("unreadable again");
     twice().into_iter().for_each(assert_unknown);
 }
 

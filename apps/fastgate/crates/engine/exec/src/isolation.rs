@@ -20,6 +20,8 @@ mod held;
 #[cfg(target_os = "linux")]
 pub mod signal;
 #[cfg(target_os = "linux")]
+pub mod sweep;
+#[cfg(target_os = "linux")]
 pub mod systemd;
 
 #[cfg(all(test, target_os = "linux"))]
@@ -38,6 +40,14 @@ use fastgate_base::process::Identity;
 use handle::{Handle, Membership, Presence};
 #[cfg(target_os = "linux")]
 use spec::{Level, UnitSpec};
+
+/// A unit found again by its recorded name.
+pub enum Reopened {
+    /// It may still hold work, and this process can stop it.
+    Unit(Box<Unit>),
+    /// It is gone, shown to this bar.
+    Gone(crate::capabilities::Proof),
+}
 
 /// The closed set of backends. A match that misses one fails to compile.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -178,12 +188,56 @@ impl Backend {
                         .unwrap_or_default()
                         .to_owned(),
                     dir: dir.to_path_buf(),
+                    ownership: Default::default(),
                 })),
             Self::Group(_) => unit::group_leader()
                 .map(|leader| Some(Handle::Group { leader }))
                 .map_err(|fault| fault.why().to_owned()),
             #[cfg(any(test, feature = "test-isolation"))]
             Self::Fake(_) => Ok(fake::unit::current().map(|id| Handle::Fake { id })),
+        }
+    }
+
+    /// The backend that names `handle`: a slice is the `systemd` backend's and a process group the
+    /// `group` backend's, whichever backend this host picked, because a record outlives the choice
+    /// that made it. A fake unit is the fake this test build selected.
+    #[cfg(target_os = "linux")]
+    pub fn naming(handle: &Handle) -> Result<Backend, String> {
+        match handle {
+            Handle::Slice { .. } => Ok(Self::Systemd(systemd::Driver)),
+            Handle::Group { .. } => Ok(Self::Group(group::Driver)),
+            #[cfg(any(test, feature = "test-isolation"))]
+            Handle::Fake { .. } => match Self::host()? {
+                fake @ Self::Fake(_) => Ok(fake.clone()),
+                _ => Err("a fake unit is named, but this process selected no fake backend".into()),
+            },
+        }
+    }
+
+    /// The unit `handle` names, found again by a process that did not make it, so it can be
+    /// stopped. A slice is found by its manager under its recorded ownership claim. Any other unit
+    /// can only be shown gone from its name alone; while it may hold work it is an error, so the
+    /// caller keeps its record.
+    #[cfg(target_os = "linux")]
+    pub fn reopen(&self, handle: &Handle) -> Result<Reopened, String> {
+        if !self.names(handle) {
+            return Err("the unit belongs to another backend".into());
+        }
+        match handle {
+            Handle::Slice {
+                unit,
+                dir,
+                ownership,
+            } => {
+                unit::reopen_slice(unit, dir, ownership).map(|unit| Reopened::Unit(Box::new(unit)))
+            }
+            _ => match self.presence(handle, None) {
+                Presence::Absent => Ok(Reopened::Gone(self.kind().retirement())),
+                Presence::Unknown(why) => Err(why),
+                Presence::Present | Presence::Retiring => {
+                    Err("only a slice can be stopped by a process that has only its name".into())
+                }
+            },
         }
     }
 

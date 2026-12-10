@@ -2,17 +2,27 @@
 //! scope or process group it runs in. A cancel reads it to reach the command and nothing else, and
 //! liveness reads it to follow the run's slice. It changes only under the admission lock.
 
+mod phase;
+
 use super::open::read_small;
 use super::reservation::Reservation;
-use super::{Admission, Store, io, staged};
+use super::{Admission, Presence, Store, io, staged};
+use crate::scope::SliceOwnership;
 use fastgate_base::RunId;
+use fastgate_base::process::Identity;
 use fastgate_diag::{Diagnostic, codes::queue as code};
+use fastgate_exec::isolation::handle::Handle;
+use fastgate_exec::isolation::stop::StopStep;
+use fastgate_exec::isolation::{Backend, Reopened};
 use fastgate_schedule::model::{FORMAT, Registration};
-use rustix::fd::OwnedFd;
-use rustix::fs::{self, AtFlags, CWD, Mode, OFlags};
-use rustix::io::Errno;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
+
+pub use phase::LaunchPhase;
+pub(crate) use phase::{AttachedTree, Illegal, LaunchMove};
+
+#[cfg(test)]
+pub(in crate::store) mod crash_tests;
 
 /// How far a run's command has got.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -103,11 +113,12 @@ impl LaunchRecord {
     }
 
     pub(crate) fn before_launch(&self) -> bool {
-        self.stage == Stage::Admitted && self.reservation.is_none_or(Reservation::is_initial)
+        matches!(LaunchPhase::read(self), LaunchPhase::Admitted { .. })
+            && self.reservation.is_none_or(Reservation::is_initial)
     }
 
     pub(crate) fn awaiting_attachment(&self) -> bool {
-        self.stage == Stage::Launching
+        LaunchPhase::read(self).starting()
             && self
                 .reservation
                 .is_none_or(|state| !state.has_exec_permission())
@@ -128,63 +139,53 @@ impl LaunchRecord {
     /// Stop the verified slice from this boot. A name alone carries no permission to stop it.
     pub fn stop_verified_slice(&self) -> bool {
         self.on_this_boot().is_ok_and(|same| same)
-            && self
-                .slice_dir
-                .as_deref()
-                .and_then(crate::scope::Slice::from_dir)
-                .filter(|slice| self.slice.as_deref() == Some(slice.name.as_str()))
-                .is_some_and(|slice| slice.stop_owned(&self.slice_ownership, false).is_ok())
+            && LaunchPhase::read(self)
+                .unit()
+                .filter(|unit| matches!(unit, Handle::Slice { .. }))
+                .is_some_and(|unit| stop_recorded(unit, StopStep::Polite).is_ok())
     }
 
+    /// Whether the record names a slice whose creation was submitted but not yet shown done.
     pub(crate) fn pending_creation(&self) -> bool {
         matches!(
-            self.slice_ownership,
-            crate::scope::SliceOwnership::Created { .. }
-                | crate::scope::SliceOwnership::Submitting { .. }
+            LaunchPhase::read(self).ownership(),
+            Some(SliceOwnership::Created { .. } | SliceOwnership::Submitting { .. })
         )
     }
 
-    /// Whether the run's own processes are still there, apart from its lease's lock: its slice
-    /// holds a process, or without systemd its process group still exists.
+    /// Whether the run's own processes are still there, apart from its lease's lock, as the
+    /// backend that names its unit tells: its slice holds a process, or without systemd its
+    /// process group still exists.
     pub fn presence(&self) -> Presence {
+        self.presence_with(&|unit, supervisor| match Backend::naming(unit) {
+            Ok(backend) => backend.presence(unit, supervisor),
+            Err(why) => Presence::Unknown(why),
+        })
+    }
+
+    /// As [`presence`](Self::presence), asking `ask` about the unit the record names.
+    pub(crate) fn presence_with(
+        &self,
+        ask: &dyn Fn(&Handle, Option<&Identity>) -> Presence,
+    ) -> Presence {
         match self.on_this_boot() {
             Ok(true) => {}
             Ok(false) => return Presence::Absent,
             Err(d) => return Presence::Unknown(d.cause),
         }
-        if self.pending_creation() {
-            return Presence::Retiring;
+        let phase = LaunchPhase::read(self);
+        if let Some(presence) = phase.unit_presence(ask) {
+            return presence;
         }
-        if matches!(
-            self.slice_ownership,
-            crate::scope::SliceOwnership::Claimed { .. }
-        ) {
-            return Presence::Absent;
-        }
-        if let Some(dir) = &self.slice_dir {
-            if matches!(
-                self.slice_ownership,
-                crate::scope::SliceOwnership::Owned { .. }
-            ) {
-                return owned_presence(dir, &self.slice_ownership);
-            }
-            // A slice started without a memory cap has no ownership claim: its cgroup tells.
-            return match populated(dir) {
-                Ok(true) => Presence::Present,
-                Ok(false) => Presence::Absent,
-                Err(why) => Presence::Unknown(why),
-            };
-        }
-        match (self.group, &self.stage) {
-            (Some((pid, start)), _) => crate::machine::procs::group_presence(pid, start),
-            (None, Stage::Admitted) if self.before_launch() => Presence::Absent,
-            (None, Stage::Ended) => Presence::Absent,
+        match phase {
+            LaunchPhase::Admitted { .. } if self.before_launch() => Presence::Absent,
+            LaunchPhase::Ended { .. } => Presence::Absent,
             // The launcher cannot start without acquiring the admission lock and finding the
             // starter's lease still locked. A handoff that has lost that lock is revocable.
-            (None, Stage::Launching) if self.awaiting_attachment() && self.ack.is_some() => {
+            LaunchPhase::Launching if self.awaiting_attachment() && self.ack.is_some() => {
                 Presence::Absent
             }
-            (None, _) => Presence::Unknown(format!(
+            _ => Presence::Unknown(format!(
                 "its command may be running, but its launch record is at {:?} and names no slice \
                  or process group",
                 self.stage
@@ -193,88 +194,12 @@ impl LaunchRecord {
     }
 }
 
-/// What is known about a run's own processes, apart from its lease's lock. Only `Absent` lets a
-/// lease go; a reading that fails is `Unknown`, which keeps it.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Presence {
-    Present,
-    /// A slice may still be created, or is empty and linked. Keep its grant until proved gone.
-    Retiring,
-    Absent,
-    Unknown(String),
-}
-
-/// Whether the cgroup at `dir` or any cgroup below it holds a process. A cgroup that is gone holds
-/// none, because the kernel removes only an empty one; a `cgroup.events` that cannot be read or
-/// says nothing about it is an error, never empty.
-pub fn populated(dir: &Path) -> Result<bool, String> {
-    let name = dir.to_path_buf();
-    let path = dir.join("cgroup.events");
-    let text = fastgate_base::bounded_io::with_deadline(move || named_population_file(&name))
-        .map_err(|e| format!("{} cannot be read: {e}", path.display()))?;
-    text.map(|text| parse_population(&path, &text))
-        .transpose()
-        .map(|populated| populated.unwrap_or(false))
-}
-
-fn named_population_file(dir: &Path) -> std::io::Result<Option<String>> {
-    let flags = OFlags::PATH | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
-    let pin = match fs::open(dir, flags, Mode::empty()) {
-        Ok(pin) => pin,
-        Err(Errno::NOENT) => return Ok(None),
-        Err(e) => return Err(e.into()),
-    };
-    let events =
-        fastgate_exec::isolation::systemd::cgroup::retirement_file_now(&pin, "cgroup.events")?;
-    if events.is_none() {
-        // Legacy callers ask about the current name. Unlink of our pin cannot
-        // account for a successor at that name.
-        match fs::statat(CWD, dir, AtFlags::SYMLINK_NOFOLLOW) {
-            Err(Errno::NOENT) => {}
-            Err(e) => return Err(e.into()),
-            Ok(_) => return Err(std::io::Error::other("another cgroup occupies the name")),
-        }
-    }
-    Ok(events)
-}
-
-pub(crate) fn populated_owned(dir: &Path, pin: &OwnedFd) -> Result<bool, String> {
-    Ok(owned_population(dir, pin)?.unwrap_or(false))
-}
-
-pub(crate) fn owned_presence(dir: &Path, ownership: &crate::scope::SliceOwnership) -> Presence {
-    match ownership.pin_if_present(dir) {
-        Ok(Some(pin)) => match owned_population(dir, &pin) {
-            Ok(Some(true)) => Presence::Present,
-            Ok(Some(false)) => Presence::Retiring,
-            Ok(None) => Presence::Absent,
-            Err(why) => Presence::Unknown(why),
-        },
-        Ok(None) => Presence::Absent,
-        Err(why) => Presence::Unknown(why.to_string()),
-    }
-}
-
-fn owned_population(dir: &Path, pin: &OwnedFd) -> Result<Option<bool>, String> {
-    let path = dir.join("cgroup.events");
-    let error = |e| format!("{} cannot be read: {e}", path.display());
-    let pin = pin.try_clone().map_err(error)?;
-    fastgate_base::bounded_io::with_deadline(move || {
-        fastgate_exec::isolation::systemd::cgroup::retirement_file_now(&pin, "cgroup.events")
-    })
-    .map_err(error)?
-    .map(|text| parse_population(&path, &text))
-    .transpose()
-}
-
-fn parse_population(file: &Path, text: &str) -> Result<bool, String> {
-    match text
-        .lines()
-        .find_map(|l| l.trim().strip_prefix("populated "))
-    {
-        Some("1") => Ok(true),
-        Some("0") => Ok(false),
-        _ => Err(format!("{} says nothing of `populated`", file.display())),
+/// Stops the unit a record names through the backend that names it, and returns once it is shown
+/// gone. A unit that cannot be found again from its name is an error, so the record is kept.
+pub(crate) fn stop_recorded(unit: &Handle, step: StopStep) -> Result<(), String> {
+    match Backend::naming(unit)?.reopen(unit)? {
+        Reopened::Unit(unit) => unit.stop(step).map(|_| ()),
+        Reopened::Gone(_) => Ok(()),
     }
 }
 
@@ -318,11 +243,12 @@ impl Store {
         match self.launch_record(&run) {
             Ok(Some(record)) => {
                 let presence = record.presence();
+                let phase = LaunchPhase::read(&record);
                 // A lost reply can leave the monitor claim as the only evidence of submission.
                 if presence != Presence::Absent
-                    || !record.slice_ownership.unverified()
+                    || phase.ownership().is_some_and(|owned| !owned.unverified())
                     || record.supervisor.is_some()
-                    || record.group.is_some()
+                    || matches!(phase.unit(), Some(Handle::Group { .. }))
                     || !matches!(record.on_this_boot(), Ok(true))
                 {
                     return presence;
@@ -426,7 +352,7 @@ impl Store {
         ack: &str,
     ) -> fastgate_diag::Result<()> {
         let mut record = self.launch_for_ack(registration, ack)?;
-        record.stage = Stage::Ended;
+        record.advance(LaunchMove::End).map_err(illegal)?;
         self.write_launch(a, &registration.run, &record)
     }
 
@@ -438,11 +364,9 @@ impl Store {
         ack: &str,
     ) -> fastgate_diag::Result<()> {
         let mut record = self.launch_for_ack(registration, ack)?;
-        record.stage = Stage::Ended;
-        record.slice = None;
-        record.slice_dir = None;
-        record.scope = None;
-        record.slice_ownership = Default::default();
+        record
+            .advance(LaunchMove::FinishUnstarted)
+            .map_err(illegal)?;
         self.write_launch(a, &registration.run, &record)?;
         self.confirm_monitor(a, ack)
     }
@@ -464,4 +388,12 @@ impl Store {
         }
         Ok(record)
     }
+}
+
+/// A move a writer asked for that the record's phase does not allow: the record changed under it.
+pub(crate) fn illegal(fault: Illegal) -> Box<Diagnostic> {
+    Box::new(Diagnostic::error(
+        &code::UNREADABLE_ENTRY,
+        format!("the launch record cannot change this way: {fault}"),
+    ))
 }

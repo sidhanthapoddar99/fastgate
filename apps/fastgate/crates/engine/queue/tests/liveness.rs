@@ -102,6 +102,86 @@ fn a_process_group_without_systemd_keeps_its_lease_until_it_ends() {
         .expect("its threads are free");
 }
 
+/// A process group whose leader, its launcher, has exited and been reaped while one `sleep` still
+/// runs in it, as a launcher killed with SIGKILL leaves it, and the launch record naming both.
+/// Gives the record and the running member's ID.
+fn abandoned_group(dir: &Path) -> (LaunchRecord, u32) {
+    let file = dir.join("member");
+    let mut leader = std::process::Command::new("/bin/sh")
+        .args(["-c", "sleep 30 & echo $! > \"$1\"", "orphan"])
+        .arg(&file)
+        .process_group(0)
+        .spawn()
+        .expect("the launcher");
+    let pid = leader.id();
+    let start = procs::start_of(pid).expect("its start");
+    assert!(leader.wait().expect("it exits").success());
+    let end = std::time::Instant::now() + Duration::from_secs(5);
+    let member = loop {
+        if let Some(pid) = std::fs::read_to_string(&file)
+            .ok()
+            .and_then(|text| text.trim().parse::<u32>().ok())
+        {
+            break pid;
+        }
+        assert!(std::time::Instant::now() < end, "the member wrote its ID");
+        std::thread::sleep(Duration::from_millis(10));
+    };
+    let mut record = LaunchRecord::admitted();
+    record.stage = Stage::Running;
+    record.registered = None;
+    record.group = Some((pid, start));
+    record.supervisor = Some((pid, start));
+    (record, member)
+}
+
+/// Whether `pid` runs: it exists and is no zombie.
+fn runs(pid: u32) -> bool {
+    std::fs::read_to_string(format!("/proc/{pid}/stat")).is_ok_and(|stat| {
+        stat.rsplit_once(')')
+            .and_then(|(_, rest)| rest.trim_start().chars().next())
+            .is_some_and(|state| !matches!(state, 'Z' | 'X'))
+    })
+}
+
+#[test]
+fn a_lease_whose_lock_is_held_is_never_swept_even_when_its_launcher_is_dead() {
+    let dir = tempfile::tempdir().expect("temp");
+    let q = queue(dir.path());
+    let (mut record, member) = abandoned_group(dir.path());
+    let held = q
+        .admit(request("held", 6), Wait::No, &mut |_| {})
+        .expect("a lease");
+    let run = RunId::new("held").expect("id");
+    record.boot_id = Some(
+        fastgate_queue::store::boot_id()
+            .expect("boot ID")
+            .to_owned(),
+    );
+    let launch = q.store.lease_path(&run).with_extension("run");
+    std::fs::write(&launch, serde_json::to_vec(&record).expect("JSON")).expect("its record");
+    let claim = q.store.root().join("cleanup/held.orphan");
+    for _ in 0..3 {
+        let blocked = q
+            .admit(request("next", 3), Wait::No, &mut |_| {})
+            .expect_err("the held lease keeps its threads");
+        assert_eq!(blocked.code.id, fastgate_diag::codes::queue::WOULD_WAIT.id);
+        assert!(!claim.exists(), "a locked lease was claimed");
+        assert!(runs(member), "a locked lease's tree was touched");
+    }
+    // Once its lock is free, the same lease is claimed and its tree ended.
+    held.release().expect("release the lock");
+    let _next = q
+        .admit(
+            request("next", 3),
+            Wait::Until(std::time::Instant::now() + Duration::from_secs(20)),
+            &mut |_| {},
+        )
+        .expect("the room comes back once the tree is gone");
+    assert!(!runs(member), "the room came back while the tree ran");
+    assert!(!claim.exists(), "the claim is cleared");
+}
+
 #[test]
 fn a_missing_or_replaced_leases_folder_is_an_error_never_an_empty_queue() {
     let dir = tempfile::tempdir().expect("temp");

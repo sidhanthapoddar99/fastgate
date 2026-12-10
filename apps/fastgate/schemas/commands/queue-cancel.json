@@ -39,6 +39,8 @@
                       "before-launch",
                       "scope",
                       "group",
+                      "job",
+                      "session",
                       "requested",
                       "ended"
                     ]

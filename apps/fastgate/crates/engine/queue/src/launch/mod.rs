@@ -39,7 +39,7 @@ pub use write_cap::EXCEEDED as WRITE_CAP_EXCEEDED;
 
 use crate::lease::Lease;
 use crate::scope::{self, MemoryHigh, Slice, SliceOwnership};
-use crate::store::{Stage, Store};
+use crate::store::{LaunchMove, Stage, Store};
 use fastgate_base::RunId;
 use fastgate_diag::{Diagnostic, codes::queue as code};
 use fastgate_exec::isolation::systemd::client::RunError;
@@ -628,8 +628,11 @@ impl Lease {
         }
         let end = start_write_deadline(deadline);
         let mut record = previous.clone();
-        record.stage = Stage::Launching;
-        record.ack = Some(ack.to_owned());
+        record
+            .advance(LaunchMove::MarkLaunching {
+                ack: ack.to_owned(),
+            })
+            .map_err(crate::store::illegal)?;
         let launch = self.store.stage_launch(self.run(), &record, end)?;
         let a = self.store.admission_for_start(deadline)?;
         check_time(deadline, None)?;
@@ -660,14 +663,20 @@ impl Lease {
         deadline: Option<Instant>,
     ) -> fastgate_diag::Result<bool> {
         let previous = self.store.registered_launch(registration)?;
-        if previous.stage != Stage::Launching || previous.ack.as_deref() != Some(ack) {
+        if !crate::store::LaunchPhase::read(&previous).starting()
+            || previous.ack.as_deref() != Some(ack)
+        {
             return Err(launched_already(self.run(), previous.stage));
         }
         let mut record = previous.clone();
-        record.slice = Some(slice.name.clone());
-        record.slice_dir = Some(slice.dir());
-        record.scope = Some(slice.scope.clone());
-        record.slice_ownership = owned.clone();
+        record
+            .advance(LaunchMove::ConfirmUnit {
+                slice: slice.name.clone(),
+                dir: slice.dir(),
+                scope: slice.scope.clone(),
+                ownership: owned.clone(),
+            })
+            .map_err(|_| launched_already(self.run(), previous.stage))?;
         let launch =
             self.store
                 .stage_launch(self.run(), &record, start_write_deadline(deadline))?;

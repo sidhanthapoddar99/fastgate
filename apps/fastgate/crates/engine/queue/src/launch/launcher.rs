@@ -18,7 +18,7 @@ use super::temp::{self, Owner, TempBudget, TempRun};
 use super::{StartTimers, StartWindow, Watch, ack_name};
 use crate::machine::procs;
 use crate::scope::{HeldUnit, MemoryHigh, Slice};
-use crate::store::{Admission, LaunchRecord, Stage, Store, reservation::Move};
+use crate::store::{Admission, AttachedTree, LaunchMove, LaunchRecord, Store, reservation::Move};
 use fastgate_base::RunId;
 use fastgate_base::deadline::MonotonicDeadline;
 use fastgate_diag::{Diagnostic, codes::queue as code};
@@ -777,9 +777,10 @@ impl Call {
     }
 
     fn check_starter(&self, store: &Store, record: &LaunchRecord) -> Result<(), String> {
-        let owns_attachment = record.stage == Stage::Running
+        let phase = crate::store::LaunchPhase::read(record);
+        let owns_attachment = matches!(phase, crate::store::LaunchPhase::Started { .. })
             && procs::this_process().is_ok_and(|here| record.supervisor == Some(here));
-        if !(record.stage == Stage::Launching || owns_attachment)
+        if !(phase.starting() || owns_attachment)
             || record.ack.as_deref() != Some(ack_name(&self.ack))
         {
             return Err("the registration does not own this launch".into());
@@ -809,7 +810,7 @@ impl Call {
         scope_owner: &crate::scope::SliceOwnership,
         deadline: Instant,
     ) -> fastgate_diag::Result<Option<crate::store::staged::Prepared>> {
-        if self.tree == Tree::Child || previous.stage != Stage::Launching {
+        if self.tree == Tree::Child || !crate::store::LaunchPhase::read(previous).starting() {
             return Ok(None);
         }
         let record = self.attach_record(store, previous.clone(), scope_owner)?;
@@ -826,17 +827,18 @@ impl Call {
     ) -> fastgate_diag::Result<LaunchRecord> {
         self.check_starter(store, &record).map_err(start_fault)?;
         let supervisor = procs::this_process()?;
-        record.supervisor = Some(supervisor);
-        match &self.tree {
+        let tree = match &self.tree {
             Tree::Slice(dir) if record.slice_dir.as_ref() == Some(dir) => {
                 let _owned = scope_owner.pin(dir).map_err(start_fault)?;
-                record.slice_ownership = scope_owner.clone();
+                AttachedTree::Slice(scope_owner.clone())
             }
-            Tree::Group if record.slice_dir.is_none() => record.group = Some(supervisor),
+            Tree::Group if record.slice_dir.is_none() => AttachedTree::Group,
             _ => return Err(start_fault("the launch record names another tree".into())),
-        }
+        };
         // Publish the verified tree before the gated child can start its command.
-        record.stage = Stage::Running;
+        record
+            .advance(LaunchMove::Attach { supervisor, tree })
+            .map_err(|fault| start_fault(fault.to_string()))?;
         Ok(record)
     }
 

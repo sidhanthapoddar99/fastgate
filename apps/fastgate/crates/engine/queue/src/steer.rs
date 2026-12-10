@@ -9,10 +9,13 @@
 
 use crate::admit::Queue;
 use crate::machine::procs;
-use crate::scope::Slice;
-use crate::store::{Admission, Liveness, Presence, RunState, Stage};
+use crate::store::{Admission, LaunchPhase, Liveness, Presence, RunState};
 use fastgate_base::RunId;
+use fastgate_base::process::Birth;
 use fastgate_diag::{Diagnostic, codes::queue as code};
+use fastgate_exec::isolation::handle::Handle;
+use fastgate_exec::isolation::stop::StopStep;
+use fastgate_exec::isolation::{Backend, Reopened};
 use fastgate_schedule::model::Registration;
 use serde::Serialize;
 
@@ -28,6 +31,12 @@ pub enum Reached {
     Scope { name: String },
     /// The launcher of a run without systemd, sent SIGTERM, which ends its process group.
     Group { leader: u32 },
+    /// The run's Job Object, by its name: its launcher reads the mark and ends it, or the kernel
+    /// ended it when its last handle closed.
+    Job { name: String },
+    /// The run's session, by its leader: its launcher was signalled, or the session's recorded
+    /// members were stopped.
+    Session { leader: u32 },
     /// A run whose command had already ended, or whose lease was dead and is set aside now.
     Ended,
 }
@@ -43,14 +52,13 @@ pub struct Cancelled {
 /// Where a running run's command is, as its launch record says.
 enum Target {
     Before,
-    /// The slice's folder and name, and whether the command was still starting: then a slice with
+    /// The slice the record names, and whether the command was still starting: then a slice with
     /// no process yet is fine, because the launcher reads the cancel before it starts the command.
     Slice {
-        dir: std::path::PathBuf,
+        unit: Handle,
         name: String,
         starting: bool,
         supervisor: Option<(u32, u64)>,
-        ownership: crate::scope::SliceOwnership,
     },
     Group {
         leader: u32,
@@ -219,35 +227,50 @@ impl Queue {
             return Some(Target::Ended);
         }
         let starting = record.awaiting_attachment();
-        Some(match record.stage {
-            Stage::Admitted if record.before_launch() => Target::Before,
-            Stage::Admitted => Target::Unknown("its reservation already left admission".into()),
-            Stage::Launching if starting && record.group.is_none() && record.ack.is_some() => {
+        let phase = LaunchPhase::read(&record);
+        Some(match phase {
+            LaunchPhase::Admitted { .. } if record.before_launch() => Target::Before,
+            LaunchPhase::Admitted { .. } => {
+                Target::Unknown("its reservation already left admission".into())
+            }
+            LaunchPhase::Launching | LaunchPhase::UnitRecorded(Handle::Slice { .. })
+                if starting && record.ack.is_some() =>
+            {
                 Target::Before
             }
-            Stage::Ended | Stage::Running if record.presence() == Presence::Absent => Target::Ended,
-            Stage::Ended | Stage::Launching | Stage::Running | Stage::Unknown => {
-                match (record.slice_dir, record.slice, record.group) {
-                    (Some(dir), Some(name), _) => Target::Slice {
-                        dir,
-                        name,
+            LaunchPhase::Ended { .. } | LaunchPhase::Started { .. }
+                if record.presence() == Presence::Absent =>
+            {
+                Target::Ended
+            }
+            LaunchPhase::Launching
+            | LaunchPhase::UnitRecorded(_)
+            | LaunchPhase::Started { .. }
+            | LaunchPhase::Ended { .. }
+            | LaunchPhase::Unknown { .. } => match phase.unit() {
+                Some(unit @ Handle::Slice { unit: name, .. }) if !name.is_empty() => {
+                    Target::Slice {
+                        name: name.clone(),
+                        unit: unit.clone(),
                         starting,
                         supervisor: record.supervisor,
-                        ownership: record.slice_ownership,
-                    },
-                    (None, _, Some((leader, started))) => Target::Group {
-                        leader,
-                        started,
-                        registration: registration
-                            .zip(record.ack)
-                            .map(|(registration, ack)| (registration, ack, self.store.clone())),
-                    },
-                    // The starter records the group under the lock and then the launcher reads
-                    // the cancel before it starts the command.
-                    (None, _, None) if starting => Target::Before,
-                    _ => Target::Unknown("its launch record names no slice or group".to_owned()),
+                    }
                 }
-            }
+                Some(Handle::Group { leader }) => Target::Group {
+                    leader: leader.pid,
+                    started: match leader.birth {
+                        Birth::LinuxTicks { ticks, .. } => ticks,
+                        _ => 0,
+                    },
+                    registration: registration
+                        .zip(record.ack)
+                        .map(|(registration, ack)| (registration, ack, self.store.clone())),
+                },
+                // The starter records the group under the lock and then the launcher reads the
+                // cancel before it starts the command.
+                None if starting => Target::Before,
+                _ => Target::Unknown("its launch record names no slice or group".to_owned()),
+            },
         })
     }
 
@@ -296,17 +319,15 @@ fn reach(m: Marked) -> fastgate_diag::Result<Cancelled> {
         Some(Target::Ended) => Reached::Ended,
         Some(Target::Unknown(why)) => return Err(unknown(&why)),
         Some(Target::Slice {
-            dir,
+            unit,
             name,
             starting,
             supervisor,
-            ownership,
         }) => {
-            let Some(slice) = Slice::from_dir(&dir).filter(|s| s.name == name) else {
-                return Err(unknown(&format!(
-                    "{} is not the run's slice",
-                    dir.display()
-                )));
+            let slice = match Backend::naming(&unit).and_then(|backend| backend.reopen(&unit)) {
+                Ok(Reopened::Unit(slice)) => Some(slice),
+                Ok(Reopened::Gone(_)) => None,
+                Err(why) => return Err(unknown(&why)),
             };
             if starting {
                 Reached::BeforeLaunch
@@ -317,8 +338,8 @@ fn reach(m: Marked) -> fastgate_diag::Result<Cancelled> {
                     }
                     None => false,
                 };
-                if !signalled {
-                    slice.stop_owned(&ownership, true).map_err(|error| {
+                if !signalled && let Some(slice) = slice {
+                    slice.stop(StopStep::Hard).map_err(|error| {
                         unknown(&format!(
                             "the recorded slice invocation could not be retired at {error}"
                         ))

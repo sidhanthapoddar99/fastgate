@@ -18,7 +18,8 @@ fn an_enclosing_slice_names_its_folder_and_lends_its_evidence() {
         unit.handle(),
         &Handle::Slice {
             unit: "w.slice".into(),
-            dir: dir.clone()
+            dir: dir.clone(),
+            ownership: Default::default(),
         }
     );
     assert_eq!(unit.dir(), Some(dir.as_path()));

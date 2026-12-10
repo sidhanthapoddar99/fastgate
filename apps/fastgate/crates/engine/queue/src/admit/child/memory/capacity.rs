@@ -3,7 +3,7 @@
 use super::super::refused;
 use super::{check_request, claims_for, live};
 use crate::machine::cgroup;
-use crate::store::{Scan, Stage, Store};
+use crate::store::{Scan, Store};
 use fastgate_diag::{Diagnostic, Result, codes::queue as code};
 use fastgate_schedule::model::Registration;
 use std::path::PathBuf;
@@ -44,10 +44,12 @@ impl Store {
         scan.require_complete()?;
         if matches!(check, Check::Held) {
             let launch = self.registered_launch(registration)?;
-            if launch.stage != Stage::Running
-                || !launch
-                    .reservation
-                    .is_some_and(|state| state.has_exec_permission())
+            if !matches!(
+                crate::store::LaunchPhase::read(&launch),
+                crate::store::LaunchPhase::Started { .. }
+            ) || !launch
+                .reservation
+                .is_some_and(|state| state.has_exec_permission())
                 || !scan
                     .charged_leases()
                     .any(|entry| entry.lease.ticket.registration() == *registration)
@@ -104,7 +106,7 @@ impl Store {
 mod tests {
     use super::super::tests::grant;
     use super::*;
-    use crate::store::LaunchRecord;
+    use crate::store::{LaunchRecord, Stage};
 
     #[test]
     fn a_later_producer_refuses_an_impossible_grant_without_waiting() {

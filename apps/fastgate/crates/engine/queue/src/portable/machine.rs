@@ -16,6 +16,25 @@ pub fn probe() -> Result<Machine> {
     Ok(machine)
 }
 
+/// This host's signals: no memory pressure is read here, and the load average only on macOS,
+/// where the kernel keeps one.
+pub fn signals() -> crate::signals::HostSignals {
+    use crate::signals::{HostSignals, Signal};
+    #[cfg(target_os = "macos")]
+    let load = match System::load_average() {
+        Ok(_) => Signal::Read {
+            basis: "the kernel's load average",
+        },
+        Err(why) => Signal::Unread(format!("the load average could not be read: {why}")),
+    };
+    #[cfg(not(target_os = "macos"))]
+    let load = Signal::Absent;
+    HostSignals {
+        pressure: Signal::Absent,
+        load,
+    }
+}
+
 fn memory_system() -> Result<System> {
     let mut system = System::new().map_err(unreadable)?;
     system.refresh_memory();

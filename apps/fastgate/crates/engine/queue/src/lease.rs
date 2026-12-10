@@ -2,6 +2,9 @@
 
 use crate::store::{LeaseFile, Liveness, Store};
 use fastgate_base::RunId;
+use fastgate_base::process::Identity;
+use fastgate_exec::isolation::Backend;
+use fastgate_exec::isolation::handle::{Handle, Membership};
 use fastgate_schedule::model;
 use std::time::Duration;
 
@@ -304,9 +307,9 @@ pub(crate) fn inherited(queue: &crate::Queue) -> fastgate_diag::Result<Option<Le
     };
     // Where this process runs must be read: a nested run that took itself for a new one would
     // wait on its own run's share.
-    let in_slice = match &launch.slice_dir {
-        Some(dir) => crate::machine::cgroup::own()?.starts_with(dir),
-        None => false,
+    let in_slice = match crate::store::LaunchPhase::read(&launch).unit() {
+        Some(unit @ Handle::Slice { .. }) => member_of(unit)?,
+        _ => false,
     };
     let in_group =
         fastgate_exec::isolation::group::members::within(launch.group).map_err(|why| {
@@ -338,6 +341,20 @@ pub(crate) fn inherited(queue: &crate::Queue) -> fastgate_diag::Result<Option<Le
         waited: Duration::ZERO,
         watch: None,
     }))
+}
+
+/// Whether this process runs in `unit`, as the backend that names it tells. A placement that
+/// cannot be read is an error, never a no.
+fn member_of(unit: &Handle) -> fastgate_diag::Result<bool> {
+    let unread = |why: String| {
+        fastgate_diag::Diagnostic::error(&fastgate_diag::codes::queue::MACHINE_UNREADABLE, why)
+    };
+    let me = Identity::this().map_err(|e| unread(format!("this process cannot be named: {e}")))?;
+    match Backend::naming(unit).map_err(unread)?.membership(unit, &me) {
+        Membership::Member => Ok(true),
+        Membership::NotMember => Ok(false),
+        Membership::Unknown(why) => Err(unread(why).into()),
+    }
 }
 
 impl crate::Queue {

@@ -94,6 +94,9 @@ pub struct TargetReport {
     pub writes: Result<fastgate_exec::process::writes::Usage, &'static str>,
     /// What the peak covers: `cgroup slice`, or `none` when no cgroup measured it.
     pub peak_scope: &'static str,
+    /// How a memory limit acted on the target's unit, when the unit's backend names it in a
+    /// report.
+    pub memory_note: Option<String>,
     /// The CPU its processes used and the time none of them ran, when a cgroup measured them.
     pub busy: Option<crate::process::busy::Busy>,
     pub log: PathBuf,
@@ -171,6 +174,9 @@ pub struct Report {
     /// Faults of the run itself, such as running with no queue.
     pub diagnostics: Vec<Diagnostic>,
     pub stopped: Option<Stopped>,
+    /// What the report says about the limits of the unit the run's share holds, when its
+    /// backend names them.
+    pub limits: Option<fastgate_exec::capabilities::Described>,
 }
 
 impl Report {
@@ -270,6 +276,9 @@ pub fn run_with_verdict_cache(
         req.scratch.retain_for_recovery();
     }
     let (queue, width) = (share.queue().to_owned(), share.width());
+    let limits = share
+        .unit()
+        .and_then(fastgate_exec::isolation::Unit::limits);
     drop(share);
     Ok(Report {
         no_work: None,
@@ -281,6 +290,7 @@ pub fn run_with_verdict_cache(
         seen,
         diagnostics,
         stopped,
+        limits,
     })
 }
 
@@ -625,6 +635,7 @@ fn reuse(
         wall: Duration::ZERO,
         peak_bytes: None,
         build_placement: crate::placement::Placement::Disk("reused verdict".into()),
+        memory_note: None,
         writes: Err("reused verdict"),
         peak_scope: "none",
         busy: None,
@@ -674,6 +685,7 @@ fn faulted(name: &str, log: PathBuf, d: Diagnostic) -> TargetReport {
         wall: Duration::ZERO,
         peak_bytes: None,
         build_placement: crate::placement::Placement::Disk("no workload started".into()),
+        memory_note: None,
         writes: Err("no workload started"),
         peak_scope: "none",
         busy: None,

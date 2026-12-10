@@ -115,6 +115,49 @@ pub fn cpu_quota(dir: &Path) -> fastgate_diag::Result<Option<u64>> {
     }
 }
 
+/// The highest memory the cgroup at `dir` has held, from its `memory.peak`.
+pub(crate) fn peak(dir: &Path) -> std::io::Result<u64> {
+    std::fs::read_to_string(dir.join("memory.peak"))?
+        .trim()
+        .parse::<u64>()
+        .map_err(std::io::Error::other)
+}
+
+/// Whether the cgroup at `dir` reads `memory.swap.max` 0. A file that cannot be read is no.
+pub(crate) fn swap_off(dir: &Path) -> bool {
+    fastgate_base::bounded_io::text(&dir.join("memory.swap.max")).is_ok_and(|v| v.trim() == "0")
+}
+
+/// The shared memory the cgroup at `dir` holds, from its `memory.stat`, when it can be read.
+pub(crate) fn shmem(dir: &Path) -> Option<u64> {
+    let stat = fastgate_base::bounded_io::text(&dir.join("memory.stat")).ok()?;
+    fastgate_base::kernel_files::keyed(&stat, "shmem")
+}
+
+/// Whether an open recorder cgroup runs, under a positive hard cap with no high line, and ends
+/// as one group with its verdict sibling on an OOM kill, while still linked in the tree.
+pub(crate) fn recorder_contained(
+    recorder: &rustix::fd::OwnedFd,
+    verdict: &rustix::fd::OwnedFd,
+) -> bool {
+    let field = |group: &rustix::fd::OwnedFd, file| {
+        fastgate_base::bounded_io::text_at(group, Path::new(file))
+    };
+    field(recorder, "cgroup.events")
+        .is_ok_and(|events| fastgate_base::kernel_files::keyed(&events, "populated") == Some(1))
+        && field(recorder, "memory.max")
+            .is_ok_and(|limit| limit.trim().parse::<u64>().is_ok_and(|limit| limit > 0))
+        && field(recorder, "memory.high").is_ok_and(|high| high.trim() == "max")
+        && field(recorder, "memory.oom.group").is_ok_and(|group| group.trim() == "1")
+        && field(verdict, "memory.oom.group").is_ok_and(|group| group.trim() == "1")
+        && fastgate_exec::isolation::systemd::cgroup::unlinked(recorder).is_ok_and(|gone| !gone)
+}
+
+/// The full-stall line of the cgroup at `dir`'s memory pressure; `None` when it has no such file.
+pub(crate) fn memory_pressure(dir: &Path) -> fastgate_diag::Result<Option<f64>> {
+    super::pressure(&dir.join("memory.pressure"), "full")
+}
+
 /// The cgroup folder this process runs in.
 pub fn own() -> fastgate_diag::Result<PathBuf> {
     fastgate_exec::isolation::systemd::cgroup::own().map_err(unread)

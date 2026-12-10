@@ -32,15 +32,8 @@ pub(crate) fn running(pid: u32, start: u64) -> Result<bool, String> {
 /// is the run's; a leader alive under another start time means the group ended and the ID was
 /// reused. A probe that fails is unknown. A `start` of 0 is a start time that could not be read
 /// when the group was recorded, so the group's being there is all that can be told.
-pub fn group_presence(pid: u32, start: u64) -> crate::store::Presence {
-    use crate::store::Presence;
-    use fastgate_exec::isolation::handle::Presence as Unit;
-    match fastgate_exec::isolation::group::members::presence(pid, start) {
-        Unit::Present => Presence::Present,
-        Unit::Retiring => Presence::Retiring,
-        Unit::Absent => Presence::Absent,
-        Unit::Unknown(why) => Presence::Unknown(why),
-    }
+pub fn group_presence(pid: u32, start: u64) -> fastgate_exec::isolation::handle::Presence {
+    fastgate_exec::isolation::group::members::presence(pid, start)
 }
 
 /// Check a process group for live members. Callers must hold the group's identity across the

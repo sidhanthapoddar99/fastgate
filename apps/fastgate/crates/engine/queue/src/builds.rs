@@ -89,10 +89,7 @@ impl Cache {
             .slice
             .as_ref()
             .ok_or_else(|| io::Error::other("missing cache writer slice"))?;
-        let peak = fs::read_to_string(scope.join("memory.peak"))?
-            .trim()
-            .parse::<u64>()
-            .map_err(io::Error::other)?;
+        let peak = crate::machine::cgroup::peak(scope)?;
         let retained = disk::allocated(&self.dir, entry.payload)?;
         if peak == 0 || retained == 0 {
             return Err(io::Error::other(
@@ -139,9 +136,7 @@ impl Lease {
             .map_err(|d| d.cause)?
             .ok_or("the build has no verified memory slice")?;
         let memory = cgroup::memory(&slice).map_err(|d| d.cause)?;
-        if memory.is_none_or(|m| m.max == 0 || m.max > self.memory())
-            || !bounded_io::text(&slice.join("memory.swap.max")).is_ok_and(|v| v.trim() == "0")
-        {
+        if memory.is_none_or(|m| m.max == 0 || m.max > self.memory()) || !cgroup::swap_off(&slice) {
             return Err("the build's slice does not prove a bounded no-swap grant".into());
         }
         let watch = crate::launch::Watch::for_lease(self.record());
@@ -503,7 +498,7 @@ fn writer_retired(store: &Store, entry: &Entry) -> bool {
         return false;
     };
     slice.starts_with(fastgate_exec::isolation::systemd::cgroup::ROOT)
-        && crate::store::populated(slice) == Ok(false)
+        && fastgate_exec::isolation::systemd::lease::presence::populated(slice) == Ok(false)
 }
 
 #[cfg(test)]

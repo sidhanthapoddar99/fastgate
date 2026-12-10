@@ -5,7 +5,7 @@ pub(super) mod memory;
 
 use super::{Queue, Request, Wait};
 use crate::launch::StartWait;
-use crate::store::{Liveness, Scan, Stage, Store};
+use crate::store::{Liveness, Scan, Store};
 use fastgate_diag::{Diagnostic, Result, codes::queue as code};
 use fastgate_schedule::model::{Grant, Registration, Ticket};
 use fastgate_schedule::schedule::Live;
@@ -252,10 +252,12 @@ fn verify(
     dir: &Path,
 ) -> Result<fastgate_schedule::model::Lease> {
     let launch = store.registered_launch(registration)?;
-    if launch.stage != Stage::Running
-        || launch
-            .reservation
-            .is_some_and(|state| !state.has_exec_permission())
+    if !matches!(
+        crate::store::LaunchPhase::read(&launch),
+        crate::store::LaunchPhase::Started { .. }
+    ) || launch
+        .reservation
+        .is_some_and(|state| !state.has_exec_permission())
         || launch.slice_dir.as_deref() != Some(dir)
         || launch.registered != Some(registration.seq)
         || launch.ack.is_none()

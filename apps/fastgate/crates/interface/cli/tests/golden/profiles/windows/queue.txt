@@ -1,0 +1,4 @@
+--- text ---
+process containment: Windows Job Objects (memory capped on commit, tree killed as one)
+--- json ---
+{"containment":"job-object"}

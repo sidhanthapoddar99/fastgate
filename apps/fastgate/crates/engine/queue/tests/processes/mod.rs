@@ -9,6 +9,7 @@ mod held;
 mod helper;
 mod jobs;
 mod nested;
+mod orphan;
 mod supervise;
 
 use fastgate_base::RunId;

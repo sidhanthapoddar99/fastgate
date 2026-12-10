@@ -1,0 +1,31 @@
+--- text ---
+limits: memory budget 4.0 GiB enforced by measuring and killing every 100 ms; the gate's memory high line is not available here; only the budget applies; swap and CPU not controlled; processes that leave their group are tracked, not contained
+note: api: killed by fastgate: sampled footprint 5.0 GiB > budget 4.0 GiB
+fastgate run: green · 1 target · 0 cases · 1.2s · width unknown
+--- log ---
+--- report ---
+limits: memory budget 4.0 GiB enforced by measuring and killing every 100 ms; the gate's memory high line is not available here; only the budget applies; swap and CPU not controlled; processes that leave their group are tracked, not contained
+note: api: killed by fastgate: sampled footprint 5.0 GiB > budget 4.0 GiB
+verdict: green  · width unknown
+target api passed · 0 cases, 0 passed, 0 failed, 0 not run · 1.2s · width unknown · log /runs/r/api.log
+--- json ---
+{
+  "limits": {
+    "memory": "policed",
+    "every_ms": 100,
+    "budget_bytes": 4294967296,
+    "swap_off": "absent",
+    "cpu_weight": "absent",
+    "escape": "setsid-possible",
+    "escaped": 0,
+    "retirement": "observed",
+    "text": "limits: memory budget 4.0 GiB enforced by measuring and killing every 100 ms; the gate's memory high line is not available here; only the budget applies; swap and CPU not controlled; processes that leave their group are tracked, not contained"
+  },
+  "targets": [
+    {
+      "name": "api",
+      "peak_scope": "footprint, sampled, at least",
+      "memory_note": "killed by fastgate: sampled footprint 5.0 GiB > budget 4.0 GiB"
+    }
+  ]
+}

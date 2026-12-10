@@ -2,6 +2,7 @@ use super::*;
 use std::fs as disk;
 use std::os::unix::fs::symlink;
 use std::os::unix::process::ExitStatusExt;
+use std::path::Path;
 use std::process::ExitStatus;
 
 #[test]

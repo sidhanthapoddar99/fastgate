@@ -17,6 +17,7 @@ use crate::verdict;
 use crate::verdict::TargetStatus;
 use fastgate_base::env::{THREADS_ENV, TOOL_WIDTH_ENV_NAMES};
 use fastgate_diag::{Diagnostic, codes::run as code};
+use fastgate_exec::capabilities::PeakKind;
 use fastgate_exec::process::Retire;
 use fastgate_workspace::config::Run;
 use std::{collections::BTreeMap, time::Instant};
@@ -244,7 +245,7 @@ pub(super) fn run(
         filterable: pass.filterable,
         wall: started.elapsed(),
         peak_scope: if peak_bytes.is_some() {
-            "cgroup slice"
+            PeakKind::ChargedPages.scope()
         } else {
             "none"
         },
@@ -252,6 +253,7 @@ pub(super) fn run(
         busy: pass.busy,
         writes: launcher.writes(),
         build_placement: placement,
+        memory_note: None,
         log,
         parts: Vec::new(),
     };

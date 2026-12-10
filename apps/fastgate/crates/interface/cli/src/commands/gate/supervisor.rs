@@ -106,6 +106,7 @@ fn work(
         .enclosing_for_run(true)?
         .ok_or_else(|| fault("the gate worker has no verified lease"))?;
     report.lease = Some(lease.run().to_string());
+    report.limits = run::lease_limits(&lease);
     let cap = limits::read(args);
     let binding = inputs.binding(tests.as_ref().ok())?;
     verify_worker(

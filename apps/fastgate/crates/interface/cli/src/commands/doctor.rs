@@ -3,6 +3,7 @@
 mod budget;
 mod disk;
 mod io_accounting;
+mod isolation;
 
 use crate::frame::confirm;
 use crate::frame::spec::{Ctx, Doc, Example, Failure, Group, Outcome, Spec};
@@ -98,9 +99,15 @@ fn run(ctx: &Ctx<'_>, args: &ArgMatches) -> Result<Outcome, Failure> {
     }
     text.push_str(&budget.text());
     text.push_str(&disk.text());
+    let isolation = isolation::Block::of(
+        &fastgate_exec::isolation::host::declared(true),
+        &fastgate_queue::signals::read(),
+    );
+    text.push_str(&isolation.text());
     Ok(Outcome::new()
         .text(text)
         .field("io", &report)
         .field("ram_builds", &budget)
-        .field("disk", &disk))
+        .field("disk", &disk)
+        .field("isolation", &isolation))
 }

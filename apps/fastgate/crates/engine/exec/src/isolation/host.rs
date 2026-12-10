@@ -2,9 +2,9 @@
 //! the manager, the controllers and the counters as they are now; and the host's load, memory and
 //! pressure, which a run samples while it lasts.
 
-use crate::capabilities::Declared;
 #[cfg(target_os = "linux")]
 use crate::capabilities::Readings;
+use crate::capabilities::{Declared, PeakKind};
 
 /// The Linux host readings. With `scopes` false the manager is not asked and reads as unable to
 /// make scopes, as for a queue that runs without them.
@@ -36,6 +36,18 @@ pub fn declared(_scopes: bool) -> Declared {
 #[cfg(windows)]
 pub fn declared(_scopes: bool) -> Declared {
     Declared::windows_supervisor()
+}
+
+/// What this host's memory peaks count, fixed per platform, so it is known without a probe: a
+/// cgroup's charged pages on Linux, whichever backend runs there, the Job's commit on Windows,
+/// and the summed resident memory the case supervisor samples on macOS.
+pub fn peak_kind() -> PeakKind {
+    #[cfg(target_os = "linux")]
+    return PeakKind::ChargedPages;
+    #[cfg(target_os = "macos")]
+    return Declared::macos_supervisor().peak.1;
+    #[cfg(windows)]
+    return Declared::windows_supervisor().peak.1;
 }
 
 /// The `avg10` of one line of `/proc/pressure/<resource>`, as a percentage: `Ok(None)` on a kernel

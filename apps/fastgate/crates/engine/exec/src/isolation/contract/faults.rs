@@ -40,6 +40,7 @@ fn each_fault(subject: Subject) {
             Fault::SupervisorCrash => crash(subject, profile),
             Fault::SessionMismatch => session(subject),
             Fault::CpuRefused => cpu_refused(subject),
+            Fault::CpuUndelegated => cpu_undelegated(subject),
             Fault::ProbeUnread => probe_unread(subject),
         }
     }
@@ -168,6 +169,24 @@ fn cap(subject: Subject, fault: Fault) {
         }
         _ => unreachable!("a cap fault"),
     }
+    noted(subject, made.target.memory_note());
+}
+
+/// The target's note says how the limit acted, on the backends whose reports name it, and a
+/// policed kill is never called a cap.
+fn noted(subject: Subject, note: Option<String>) {
+    match subject {
+        Subject::Fake(Profile::Windows) => assert_eq!(
+            note.as_deref(),
+            Some("the run's commit cap was reached while this target ran")
+        ),
+        Subject::Fake(Profile::Macos) => {
+            let note = note.expect("a policed kill is noted");
+            assert!(note.starts_with("killed by fastgate: sampled"), "{note}");
+            assert!(!note.contains("cap"), "{note}");
+        }
+        _ => assert_eq!(note, None, "a Linux report adds no note"),
+    }
 }
 
 /// A census that cannot be read never proves retirement, and the room stays charged.
@@ -262,6 +281,31 @@ fn cpu_refused(subject: Subject) {
         "{}",
         words.line
     );
+}
+
+/// A systemd slice whose manager does not delegate the CPU controller reads its weight back
+/// unverified while its memory and swap still hold. The words say so, but a run's report names
+/// no limits on a Linux backend, so such a host adds no line to any run.
+fn cpu_undelegated(subject: Subject) {
+    let backend = subject.backend(&[Fault::CpuUndelegated]);
+    let mut spec = subject.lease_spec();
+    spec.memory = Some(1 << 30);
+    spec.cpu = Some(CpuClass::Suite);
+    let lease = backend.create(None, &spec, &|_| Ok(())).expect("a lease");
+    assert!(matches!(
+        &lease.applied().cpu_weight,
+        Limit::NotApplied { why: NotApplied::Unverified { why }, .. } if why.contains("cpu.weight")
+    ));
+    assert_eq!(lease.applied().memory, Limit::Kernel(1 << 30));
+    assert_eq!(lease.applied().swap_off, Limit::Kernel(()));
+    let words = crate::capabilities::describe(lease.applied(), None).expect("degraded");
+    assert!(
+        words.line.contains("CPU weight unverified"),
+        "{}",
+        words.line
+    );
+    assert_eq!(lease.limits(), None, "a Linux report names no limits");
+    assert_eq!(lease.memory_note(), None);
 }
 
 fn probe_unread(subject: Subject) {

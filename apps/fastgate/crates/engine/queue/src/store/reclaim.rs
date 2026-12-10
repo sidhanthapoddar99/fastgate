@@ -5,11 +5,13 @@
 //! fails stays in `cleanup/` and is tried again.
 
 use super::entries::{is_json, remove};
-use super::{Admission, LaunchRecord, Store, io};
+use super::{Admission, LaunchPhase, LaunchRecord, Store, io};
 use crate::scope::{Slice, SliceOwnership};
 use fastgate_base::RunId;
 use fastgate_base::time::now_ms;
 use fastgate_diag::{Diagnostic, codes::queue as code};
+use fastgate_exec::isolation::handle::Handle;
+use fastgate_exec::isolation::stop::StopStep;
 use fastgate_exec::isolation::systemd::scope::name;
 use fastgate_schedule::model::Registration;
 use rustix::fs::{AtFlags, Mode, OFlags};
@@ -17,6 +19,7 @@ use serde::{Deserialize, Serialize};
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 
+pub(crate) mod orphan;
 #[cfg(test)]
 mod roundtrip;
 
@@ -27,7 +30,7 @@ const RETIRED_KEEP_MS: u64 = 7 * 24 * 3_600_000;
 /// How long a hidden file a writer left behind is kept: far longer than any write takes.
 const LEFTOVER_KEEP_MS: u64 = 3_600_000;
 
-/// A slice to stop, `cleanup/<slice>.json`.
+/// A slice to stop, `cleanup/<slice>.json`. Its fields are the slice's handle, written flat.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 struct Pending {
     slice: String,
@@ -35,6 +38,35 @@ struct Pending {
     boot_id: String,
     #[serde(default)]
     ownership: crate::scope::SliceOwnership,
+}
+
+impl Pending {
+    /// The cleanup entry for the slice `unit` names, on the boot `boot_id`; `None` for a unit that
+    /// is not a named slice, which no cleanup entry holds.
+    fn of(unit: &Handle, boot_id: String) -> Option<Self> {
+        match unit {
+            Handle::Slice {
+                unit,
+                dir,
+                ownership,
+            } if !unit.is_empty() => Some(Self {
+                slice: unit.clone(),
+                dir: dir.clone(),
+                boot_id,
+                ownership: ownership.clone(),
+            }),
+            _ => None,
+        }
+    }
+
+    /// The handle of the slice this entry names.
+    fn handle(&self) -> Handle {
+        Handle::Slice {
+            unit: self.slice.clone(),
+            dir: self.dir.clone(),
+            ownership: self.ownership.clone(),
+        }
+    }
 }
 
 /// Pre-submission claims use a sidecar that a format-1 cleaner leaves alone. The
@@ -161,14 +193,10 @@ impl Store {
 
     fn pend_record(&self, record: super::LaunchRecord) -> fastgate_diag::Result<()> {
         if record.on_this_boot()?
-            && let (Some(slice), Some(dir)) = (record.slice, record.slice_dir)
+            && let Some(unit) = LaunchPhase::read(&record).unit()
+            && let Some(pending) = Pending::of(unit, super::boot_id()?.to_owned())
         {
-            self.pend(&Pending {
-                slice,
-                dir,
-                boot_id: super::boot_id()?.to_owned(),
-                ownership: record.slice_ownership,
-            })?;
+            self.pend(&pending)?;
         }
         Ok(())
     }
@@ -555,10 +583,7 @@ impl Store {
         let Ok(boot) = super::boot_id() else {
             return false;
         };
-        pending.boot_id != boot
-            || Slice::from_dir(&pending.dir)
-                .filter(|slice| slice.name == pending.slice)
-                .is_some_and(|slice| slice.stop_owned(&pending.ownership, true).is_ok())
+        pending.boot_id != boot || super::stop_recorded(&pending.handle(), StopStep::Hard).is_ok()
     }
 
     /// Try the verified retention cleanup once before a disk-blocked run queues.

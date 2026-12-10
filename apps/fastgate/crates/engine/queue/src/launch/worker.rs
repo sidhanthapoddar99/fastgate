@@ -11,8 +11,10 @@ impl Lease {
     pub(crate) fn verify_worker(&self) -> Result<()> {
         let registration = self.record().ticket.registration();
         let launch = self.store.registered_launch(&registration)?;
-        if launch.stage != crate::store::Stage::Running
-            || !launch.owns_worker_parent().map_err(|why| refused(&why))?
+        if !matches!(
+            crate::store::LaunchPhase::read(&launch),
+            crate::store::LaunchPhase::Started { .. }
+        ) || !launch.owns_worker_parent().map_err(|why| refused(&why))?
         {
             return Err(refused("its parent is not the recorded launcher"));
         }

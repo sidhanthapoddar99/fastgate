@@ -9,6 +9,7 @@ pub(crate) mod cap;
 pub(crate) mod explain;
 pub(crate) mod failure_output;
 pub(crate) mod failures;
+pub(crate) mod limits;
 pub(crate) mod model;
 pub(crate) mod order;
 pub(crate) mod output;
@@ -398,6 +399,7 @@ pub(crate) fn early(picked: &Picked, empty: EmptyPlan, diags: &mut Vec<Diagnosti
         seen: Seen::default(),
         diagnostics: Vec::new(),
         stopped: None,
+        limits: None,
     }
 }
 

@@ -1,0 +1,127 @@
+--- text ---
+Isolation: darwin
+  memory-cap: policed (summed phys_footprint every 100 ms) · a run over its budget is killed by fastgate; it can overshoot by one sample interval
+  memory-soft: absent · nothing slows the gate's work before its memory limit acts
+  swap-off: absent · a run can swap
+  cpu-weight: absent · every run competes for CPU alike
+  write-cap: absent · nothing limits a run's writes here, so a write cap is refused
+  polite-stop: available · a cancel asks the tree to end before it kills it
+  kill: tracked · a hard stop ends every member fastgate has seen
+  escape: setsid-possible (session, group and parent links) · a process that leaves its group before it is seen can outlive a cancel
+  owner-death: sweep · the next admission ends the tree once its launcher is proved dead
+  retirement: observed · fastgate shows the unit empty once every member it saw is gone
+  parallel: yes · targets run side by side, each in its own unit
+  peak: lower-bound (phys_footprint) · the memory peak: at least the number shown
+  cpu-time: absent · the CPU time: not measured
+  writes: absent · the bytes written: not measured
+  cap-evidence: own-kill · fastgate records each kill it made
+  pressure: absent · the queue cannot pause on memory pressure
+  load: read (the kernel's load average) · a report says when the machine was over-full
+--- json ---
+{
+  "backend": "darwin",
+  "rows": [
+    {
+      "name": "memory-cap",
+      "level": "policed",
+      "basis": "summed phys_footprint every 100 ms",
+      "effect": "a run over its budget is killed by fastgate; it can overshoot by one sample interval"
+    },
+    {
+      "name": "memory-soft",
+      "level": "absent",
+      "basis": null,
+      "effect": "nothing slows the gate's work before its memory limit acts"
+    },
+    {
+      "name": "swap-off",
+      "level": "absent",
+      "basis": null,
+      "effect": "a run can swap"
+    },
+    {
+      "name": "cpu-weight",
+      "level": "absent",
+      "basis": null,
+      "effect": "every run competes for CPU alike"
+    },
+    {
+      "name": "write-cap",
+      "level": "absent",
+      "basis": null,
+      "effect": "nothing limits a run's writes here, so a write cap is refused"
+    },
+    {
+      "name": "polite-stop",
+      "level": "available",
+      "basis": null,
+      "effect": "a cancel asks the tree to end before it kills it"
+    },
+    {
+      "name": "kill",
+      "level": "tracked",
+      "basis": null,
+      "effect": "a hard stop ends every member fastgate has seen"
+    },
+    {
+      "name": "escape",
+      "level": "setsid-possible",
+      "basis": "session, group and parent links",
+      "effect": "a process that leaves its group before it is seen can outlive a cancel"
+    },
+    {
+      "name": "owner-death",
+      "level": "sweep",
+      "basis": null,
+      "effect": "the next admission ends the tree once its launcher is proved dead"
+    },
+    {
+      "name": "retirement",
+      "level": "observed",
+      "basis": null,
+      "effect": "fastgate shows the unit empty once every member it saw is gone"
+    },
+    {
+      "name": "parallel",
+      "level": "yes",
+      "basis": null,
+      "effect": "targets run side by side, each in its own unit"
+    },
+    {
+      "name": "peak",
+      "level": "lower-bound",
+      "basis": "phys_footprint",
+      "effect": "the memory peak: at least the number shown"
+    },
+    {
+      "name": "cpu-time",
+      "level": "absent",
+      "basis": null,
+      "effect": "the CPU time: not measured"
+    },
+    {
+      "name": "writes",
+      "level": "absent",
+      "basis": null,
+      "effect": "the bytes written: not measured"
+    },
+    {
+      "name": "cap-evidence",
+      "level": "own-kill",
+      "basis": null,
+      "effect": "fastgate records each kill it made"
+    },
+    {
+      "name": "pressure",
+      "level": "absent",
+      "basis": null,
+      "effect": "the queue cannot pause on memory pressure"
+    },
+    {
+      "name": "load",
+      "level": "read",
+      "basis": "the kernel's load average",
+      "effect": "a report says when the machine was over-full"
+    }
+  ]
+}

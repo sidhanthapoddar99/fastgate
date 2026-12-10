@@ -123,13 +123,13 @@ fn blocked_writers_keep_owned_cgroup_probes_available() {
         );
     }
     assert_eq!(
-        crate::store::owned_presence(dir.path(), &ownership),
+        fastgate_exec::isolation::systemd::lease::presence::owned(dir.path(), &ownership),
         crate::store::Presence::Retiring
     );
     std::fs::remove_file(dir.path().join("cgroup.events")).unwrap();
     std::fs::remove_dir(dir.path()).unwrap();
     assert_eq!(
-        crate::store::owned_presence(dir.path(), &ownership),
+        fastgate_exec::isolation::systemd::lease::presence::owned(dir.path(), &ownership),
         crate::store::Presence::Absent
     );
     for release in held {

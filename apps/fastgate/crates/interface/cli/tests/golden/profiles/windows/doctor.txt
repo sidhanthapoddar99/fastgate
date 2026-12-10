@@ -1,0 +1,127 @@
+--- text ---
+Isolation: job
+  memory-cap: kernel (the run Job's commit limit) · an allocation over the cap fails inside the tool
+  memory-soft: absent · nothing slows the gate's work before its memory limit acts
+  swap-off: absent · a run can swap
+  cpu-weight: kernel (the run Job's CPU rate weight) · an edit run gets more CPU than a suite run when the machine is busy
+  write-cap: absent · nothing limits a run's writes here, so a write cap is refused
+  polite-stop: absent · a cancel kills the tree at once
+  kill: unit · a hard stop ends every process in the unit
+  escape: broker-only (the Job Object) · only work handed to a service outside the unit can outlive a cancel
+  owner-death: kernel-kill · the kernel ends the tree when its launcher dies
+  retirement: kernel · the kernel shows the unit empty
+  parallel: yes · targets run side by side, each in its own unit
+  peak: exact (commit) · the memory peak: measured
+  cpu-time: exact · the CPU time: measured
+  writes: absent · the bytes written: not measured
+  cap-evidence: inferred · a target that ran while the run's cap was reached is noted, not which process met it
+  pressure: absent · the queue cannot pause on memory pressure
+  load: absent · a report cannot say whether the machine was over-full
+--- json ---
+{
+  "backend": "job",
+  "rows": [
+    {
+      "name": "memory-cap",
+      "level": "kernel",
+      "basis": "the run Job's commit limit",
+      "effect": "an allocation over the cap fails inside the tool"
+    },
+    {
+      "name": "memory-soft",
+      "level": "absent",
+      "basis": null,
+      "effect": "nothing slows the gate's work before its memory limit acts"
+    },
+    {
+      "name": "swap-off",
+      "level": "absent",
+      "basis": null,
+      "effect": "a run can swap"
+    },
+    {
+      "name": "cpu-weight",
+      "level": "kernel",
+      "basis": "the run Job's CPU rate weight",
+      "effect": "an edit run gets more CPU than a suite run when the machine is busy"
+    },
+    {
+      "name": "write-cap",
+      "level": "absent",
+      "basis": null,
+      "effect": "nothing limits a run's writes here, so a write cap is refused"
+    },
+    {
+      "name": "polite-stop",
+      "level": "absent",
+      "basis": null,
+      "effect": "a cancel kills the tree at once"
+    },
+    {
+      "name": "kill",
+      "level": "unit",
+      "basis": null,
+      "effect": "a hard stop ends every process in the unit"
+    },
+    {
+      "name": "escape",
+      "level": "broker-only",
+      "basis": "the Job Object",
+      "effect": "only work handed to a service outside the unit can outlive a cancel"
+    },
+    {
+      "name": "owner-death",
+      "level": "kernel-kill",
+      "basis": null,
+      "effect": "the kernel ends the tree when its launcher dies"
+    },
+    {
+      "name": "retirement",
+      "level": "kernel",
+      "basis": null,
+      "effect": "the kernel shows the unit empty"
+    },
+    {
+      "name": "parallel",
+      "level": "yes",
+      "basis": null,
+      "effect": "targets run side by side, each in its own unit"
+    },
+    {
+      "name": "peak",
+      "level": "exact",
+      "basis": "commit",
+      "effect": "the memory peak: measured"
+    },
+    {
+      "name": "cpu-time",
+      "level": "exact",
+      "basis": null,
+      "effect": "the CPU time: measured"
+    },
+    {
+      "name": "writes",
+      "level": "absent",
+      "basis": null,
+      "effect": "the bytes written: not measured"
+    },
+    {
+      "name": "cap-evidence",
+      "level": "inferred",
+      "basis": null,
+      "effect": "a target that ran while the run's cap was reached is noted, not which process met it"
+    },
+    {
+      "name": "pressure",
+      "level": "absent",
+      "basis": null,
+      "effect": "the queue cannot pause on memory pressure"
+    },
+    {
+      "name": "load",
+      "level": "absent",
+      "basis": null,
+      "effect": "a report cannot say whether the machine was over-full"
+    }
+  ]
+}

@@ -1,0 +1,4 @@
+--- text ---
+process containment: macOS sessions and process groups (memory budget policed, escapes tracked)
+--- json ---
+{"containment":"session"}

@@ -2,6 +2,7 @@
 
 mod report;
 
+use super::share::{ShareMove, TargetShare};
 use super::{
     Channel, Command, Driver, Failed, Failure, ObservedExit, Recipe, Stdio, TargetJob, WorkPhase,
     WorkerPlan, capture_fault, code, fault, output_fault, reports,
@@ -62,7 +63,10 @@ impl Settled {
 struct Batch {
     graph: Graph<RunId>,
     steps: Vec<Value>,
-    active: BTreeMap<JobId, (RunId, u32)>,
+    /// The leaves whose workers run.
+    active: BTreeMap<JobId, RunId>,
+    /// Every started leaf's share of the width, which goes back only once it is shown retired.
+    shares: BTreeMap<JobId, TargetShare>,
     results: BTreeMap<JobId, Settled>,
     report_bytes: usize,
     timing_bytes: usize,
@@ -72,7 +76,8 @@ struct Batch {
 
 enum WorkerEvent {
     CaseFailed(JobId, RunId),
-    Finished(JobId, RunId, Settled),
+    /// A leaf's result, and why its processes could not be shown retired when they could not.
+    Finished(JobId, RunId, Settled, Option<String>),
 }
 
 impl Driver<'_, '_> {
@@ -83,6 +88,7 @@ impl Driver<'_, '_> {
             graph,
             steps: Vec::new(),
             active: BTreeMap::new(),
+            shares: BTreeMap::new(),
             results: BTreeMap::new(),
             report_bytes: 0,
             timing_bytes: 0,
@@ -115,14 +121,23 @@ impl Driver<'_, '_> {
                             let abort = &abort;
                             thread::Builder::new()
                                 .spawn_scoped(scope, move || {
+                                    let unretired = std::cell::Cell::new(None);
                                     let result = std::panic::catch_unwind(
                                         std::panic::AssertUnwindSafe(|| {
-                                            self.run_leaf(&id, &job, &send, abort)
+                                            self.run_leaf(&id, &job, &send, abort, &unretired)
                                         }),
                                     )
-                                    .unwrap_or_else(|_| Err(fault("a local supervisor panicked")));
+                                    .unwrap_or_else(|_| {
+                                        unretired.set(Some("a local supervisor panicked".into()));
+                                        Err(fault("a local supervisor panicked"))
+                                    });
                                     let result = result.unwrap_or_else(Settled::Unjudged);
-                                    let _ = send.send(WorkerEvent::Finished(id, job.run, result));
+                                    let _ = send.send(WorkerEvent::Finished(
+                                        id,
+                                        job.run,
+                                        result,
+                                        unretired.take(),
+                                    ));
                                 })
                                 .map_err(output_fault)?;
                             Ok(())
@@ -176,8 +191,16 @@ impl Driver<'_, '_> {
                     logs,
                 };
                 let run = job.run.clone();
-                launch(id.clone(), job)?;
-                batch.active.insert(id.clone(), (run.clone(), threads));
+                let funded = share(TargetShare::Ready, ShareMove::Fund(threads))?;
+                batch.shares.insert(id.clone(), funded.clone());
+                let launched = launch(id.clone(), job);
+                let step = match launched {
+                    Ok(()) => ShareMove::Start,
+                    Err(_) => ShareMove::Unlaunched,
+                };
+                batch.shares.insert(id.clone(), share(funded, step)?);
+                launched?;
+                batch.active.insert(id.clone(), run.clone());
                 batch.spans.insert(id.clone(), (Instant::now(), None));
                 Ok::<_, Failure>(run)
             },
@@ -194,7 +217,11 @@ impl Driver<'_, '_> {
     }
 
     fn widths(&self, batch: &Batch) -> Result<BTreeMap<JobId, u32>, Failure> {
-        let active: Vec<u32> = batch.active.values().map(|(_, width)| *width).collect();
+        let active: Vec<u32> = batch
+            .shares
+            .values()
+            .filter_map(TargetShare::held)
+            .collect();
         let ready = batch
             .graph
             .nodes()
@@ -217,12 +244,12 @@ impl Driver<'_, '_> {
                         .map_err(|_| fault("the failure did not name an active worker"))?;
                 }
             }
-            WorkerEvent::Finished(id, run, result) => {
+            WorkerEvent::Finished(id, run, result, unretired) => {
                 let result = batch.retain_report(result);
-                let active = batch.active.remove(&id);
-                if active.as_ref().map(|o| &o.0) != Some(&run) {
+                if batch.active.remove(&id).as_ref() != Some(&run) {
                     return Err(fault("the report did not name an active worker"));
                 }
+                batch.settle_share(&id, unretired)?;
                 let completion = result.completion();
                 let stopped = batch
                     .graph
@@ -246,6 +273,7 @@ impl Driver<'_, '_> {
         job: &TargetJob,
         send: &mpsc::Sender<WorkerEvent>,
         abort: &AtomicBool,
+        unretired: &std::cell::Cell<Option<String>>,
     ) -> Result<Settled, Failure> {
         let report = Recipe::new(self.work.loaded, self.limits, &self.work.picked.rust_scopes)
             .bind(job)
@@ -349,6 +377,11 @@ impl Driver<'_, '_> {
             Err(Failed::Timeout(_)) => {
                 Ok(Settled::Expired("the worker start deadline expired".into()))
             }
+            Err(Failed::Incomplete(why)) => {
+                // The capture returns before its tree is shown gone only with this failure.
+                unretired.set(Some(why.clone()));
+                Err(capture_fault(Failed::Incomplete(why)))
+            }
             Err(error) => Err(capture_fault(error)),
             Ok(ObservedExit::Exited(None)) => Err(fault("the worker supplied no observed exit")),
         }
@@ -361,6 +394,12 @@ impl From<fastgate_run::width::TooWide> for Failure {
     }
 }
 
+/// The share after `step`, or a fault when the share does not allow it.
+fn share(from: TargetShare, step: ShareMove) -> Result<TargetShare, Failure> {
+    from.advance(step)
+        .map_err(|illegal| fault(illegal.to_string()))
+}
+
 pub(super) fn leaf(id: &JobId) -> Result<(&str, Option<&str>), Failure> {
     match id {
         JobId::Target(name) => Ok((name, None)),
@@ -370,6 +409,27 @@ pub(super) fn leaf(id: &JobId) -> Result<(&str, Option<&str>), Failure> {
 }
 
 impl Batch {
+    /// Moves a finished leaf's share to exited, then returns its width when its processes are
+    /// shown retired, or keeps it stranded when they are not.
+    fn settle_share(&mut self, id: &JobId, unretired: Option<String>) -> Result<(), Failure> {
+        let started = self
+            .shares
+            .remove(id)
+            .ok_or_else(|| fault("the report named a leaf that holds no share"))?;
+        let exited = share(started, ShareMove::Exit)?;
+        let settled = match unretired {
+            Some(why) => share(exited, ShareMove::Strand(why))?,
+            None => share(share(exited, ShareMove::Retire)?, ShareMove::Return)?,
+        };
+        self.shares.insert(id.clone(), settled);
+        Ok(())
+    }
+
+    /// Why a leaf kept its width, when one did.
+    fn stranded(&self) -> Option<&str> {
+        self.shares.values().find_map(TargetShare::stranded)
+    }
+
     fn retain_report(&mut self, mut result: Settled) -> Settled {
         if let Settled::Judged(packet) = &mut result {
             self.make_report_room(packet);
@@ -427,6 +487,12 @@ impl Batch {
             Some(State::Waiting | State::Ready) if self.interrupted => Ok(Some(Settled::NotRun(
                 "interrupted before submission".into(),
             ))),
+            Some(State::Waiting | State::Ready) if let Some(why) = self.stranded() => {
+                Ok(Some(Settled::NotRun(format!(
+                    "a started target's processes could not be shown retired, so its width was \
+                     kept: {why}"
+                ))))
+            }
             Some(_) => Err(fault(format!("there is no receipt for {id:?}"))),
         }
     }

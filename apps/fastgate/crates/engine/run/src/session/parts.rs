@@ -8,6 +8,7 @@ use crate::machine::LoadWatch;
 use crate::process::Launcher;
 use crate::verdict::TargetStatus;
 use fastgate_diag::{Diagnostic, codes::run as code};
+use fastgate_exec::capabilities::PeakKind;
 use serde::Serialize;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -252,6 +253,7 @@ fn report(parent: &target::In<'_>, records: Vec<Part>) -> TargetReport {
         wall: Duration::ZERO,
         peak_bytes: None,
         build_placement: crate::placement::Placement::Disk("no workload started".into()),
+        memory_note: None,
         writes: Err("no workload started"),
         peak_scope: "none",
         busy: None,
@@ -319,7 +321,7 @@ fn merge(
 ) -> PartReport {
     combined.peak_bytes = combined.peak_bytes.max(leaf.peak_bytes);
     if combined.peak_bytes.is_some() {
-        combined.peak_scope = "cgroup slice";
+        combined.peak_scope = PeakKind::ChargedPages.scope();
     }
     combined.skipped += leaf.skipped;
     combined.diagnostics.extend(leaf.diagnostics);

@@ -2,6 +2,7 @@
 
 mod parallel;
 mod reports;
+mod share;
 
 use super::{Ctx, Failure, Home, Lease, Outcome, Work, fault, output_fault};
 use crate::frame::events::worker::{Channel, Client};

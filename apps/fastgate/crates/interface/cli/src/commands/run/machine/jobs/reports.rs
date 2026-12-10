@@ -400,6 +400,16 @@ impl<'a> Reports<'a> {
             "next": [],
         });
         merge_measurements(&mut doc, &self.packets)?;
+        // Every leaf runs in the one lease, so the first leaf that names its limits names them
+        // for the run.
+        if let Some(limits) = self
+            .packets
+            .iter()
+            .map(|packet| &packet.worker.document["limits"])
+            .find(|limits| limits.is_object())
+        {
+            doc["limits"] = limits.clone();
+        }
         Ok(doc)
     }
 

@@ -39,6 +39,22 @@ pub fn probe() -> fastgate_diag::Result<Machine> {
     })
 }
 
+/// Whether this host keeps memory pressure and a load average, read from the kernel's files.
+pub fn signals() -> crate::signals::HostSignals {
+    use crate::signals::{HostSignals, Signal};
+    let pressure = match pressure(Path::new(MEMORY_PSI), "full") {
+        Ok(Some(_)) => Signal::Read { basis: MEMORY_PSI },
+        Ok(None) => Signal::Absent,
+        Err(d) => Signal::Unread(d.cause.clone()),
+    };
+    let load = match read(Path::new(LOADAVG)).map(|text| kernel_files::load1(&text)) {
+        Ok(Some(_)) => Signal::Read { basis: LOADAVG },
+        Ok(None) => Signal::Unread(format!("{LOADAVG} has no load average")),
+        Err(d) => Signal::Unread(d.cause.clone()),
+    };
+    HostSignals { pressure, load }
+}
+
 /// The machine's swap, `SwapTotal` and `SwapFree` in bytes. Both are 0 on a machine with no swap.
 pub fn swap() -> fastgate_diag::Result<(u64, u64)> {
     let meminfo = read(Path::new(MEMINFO))?;
