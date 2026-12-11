@@ -182,7 +182,7 @@ pub(crate) mod systemd {
                 match self.never {}
             }
 
-            pub(crate) fn launcher_lost_to_memory(&self, _: &Pin) -> bool {
+            pub(crate) fn launcher_lost_to_memory(&self, _: &Pin, _: Option<&Pin>) -> bool {
                 match self.never {}
             }
 

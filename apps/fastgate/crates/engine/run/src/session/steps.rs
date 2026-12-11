@@ -136,7 +136,8 @@ fn one(
         launcher.note(&d.to_string());
     }
     let passed = verdict.status == TargetStatus::Passed;
-    let why = ended.as_ref().err().map(|d| launcher.redact(&d.cause));
+    let why = why_failed(passed, ended.as_ref().err().map(|d| &**d), &evidence.faults)
+        .map(|why| launcher.redact(&why));
     StepReport {
         name: name.to_owned(),
         passed,
@@ -144,6 +145,18 @@ fn one(
         log,
         why,
     }
+}
+
+/// Why a step did not pass, which each target it blocks carries: the error that stopped it, then
+/// every fault met on the way, such as a process killed for memory, which a step that a signal
+/// ended shows only as a fault. A step that only exited nonzero has none, and its log says why.
+fn why_failed(passed: bool, stopped: Option<&Diagnostic>, faults: &[Diagnostic]) -> Option<String> {
+    let causes: Vec<&str> = stopped
+        .into_iter()
+        .chain(faults.iter().filter(|d| d.severity == Severity::Error))
+        .map(|d| d.cause.as_str())
+        .collect();
+    (!passed && !causes.is_empty()).then(|| causes.join("; "))
 }
 
 /// The evidence of a step that ran: its one whole case.
@@ -166,4 +179,30 @@ pub(super) fn blocked(
         format!("target `{name}` did not run: step `{step}` failed; {told}"),
     );
     faulted(name, log, d)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::why_failed;
+    use fastgate_diag::{Diagnostic, codes::run as code};
+
+    /// A step a signal ended has no error of its own, so a fault such as a memory kill is the only
+    /// reason the targets it blocks can carry.
+    #[test]
+    fn a_failed_step_keeps_its_faults_as_its_reason() {
+        let killed = Diagnostic::error(
+            &code::INTERRUPTED,
+            "a process in w0.scope or its slice was killed for memory",
+        );
+        let why = why_failed(false, None, std::slice::from_ref(&killed));
+        assert_eq!(why.as_deref(), Some(killed.cause.as_str()));
+        let stopped = Diagnostic::error(&code::INTERRUPTED, "the step ran past its time limit");
+        let why = why_failed(false, Some(&stopped), &[killed]).expect("a reason");
+        assert!(
+            why.starts_with("the step ran past") && why.contains("killed for memory"),
+            "{why}"
+        );
+        assert_eq!(why_failed(false, None, &[]), None, "its log says why");
+        assert_eq!(why_failed(true, None, &[]), None);
+    }
 }

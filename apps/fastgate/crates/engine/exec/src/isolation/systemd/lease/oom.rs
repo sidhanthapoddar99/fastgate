@@ -154,10 +154,19 @@ impl Slice {
         scope_kills::watch_pinned(&self.dir.join(&self.scope), launcher)
     }
 
-    /// Whether the launcher's proved scope shows a process killed for memory: a kernel kill
-    /// counted in it, which holds only this run's work, or a systemd-oomd mark. A count that can
-    /// no longer be read shows none, and the full judgment reads the slice's.
-    pub fn launcher_lost_to_memory(&self, launcher: &OwnedFd) -> bool {
+    /// Whether a lost launcher's run already shows a process killed for memory, so the rest of
+    /// its slice is stopped at once instead of given time to empty: a systemd-oomd mark or a
+    /// kernel kill in the launcher's proved scope, which holds only this run's work, or, for a
+    /// scope already collected or never pinned, an OOM at the slice's cap or a kill below the
+    /// slice that no remaining child holds. It only reads, and a count that cannot be read shows
+    /// none, so the full judgment after it is unchanged.
+    pub fn launcher_lost_to_memory(&self, slice: &OwnedFd, launcher: Option<&OwnedFd>) -> bool {
+        launcher.is_some_and(|launcher| self.scope_lost_to_memory(launcher))
+            || local_cap_events(slice, &self.dir, None).is_ok_and(|events| events.oom > 0)
+            || unaccounted_kills(slice, &self.scope).is_ok_and(|kills| kills > 0)
+    }
+
+    fn scope_lost_to_memory(&self, launcher: &OwnedFd) -> bool {
         let dir = self.dir.join(&self.scope);
         if oomd_marked(launcher, &dir) == Ok(true) {
             return true;
@@ -874,6 +883,45 @@ esac
         .expect("record a fixture mark");
         std::fs::remove_dir(&path).expect("collect the fixture path");
         assert_eq!(unit.killed(), Ok(true));
+    }
+
+    /// A launcher scope systemd already collected cannot show its kill, but the slice still
+    /// counts it, so a lost launcher's slice is stopped at once either way.
+    #[test]
+    fn a_lost_launchers_kill_shows_in_its_slice_after_its_scope_is_collected() {
+        let root = tempfile::tempdir().expect("fixture");
+        let slice = Slice {
+            name: "lease.slice".into(),
+            scope: "launcher.scope".into(),
+            dir: root.path().to_owned(),
+        };
+        let run = root.path().join("run.slice");
+        std::fs::create_dir(&run).expect("the run's slice, still populated");
+        let events = |dir: &Path, kills: u64| {
+            let text = format!("low 0\nhigh 0\nmax 0\noom 0\noom_kill {kills}\n");
+            std::fs::write(dir.join("memory.events"), &text).expect("counters");
+            std::fs::write(
+                dir.join("memory.events.local"),
+                "low 0\nhigh 0\nmax 0\noom 0\noom_kill 0\n",
+            )
+            .expect("local counters");
+        };
+        events(root.path(), 0);
+        events(&run, 0);
+        let pin = scope_kills::pin(root.path()).expect("pin the slice");
+        assert!(!slice.launcher_lost_to_memory(&pin, None));
+        events(root.path(), 1);
+        assert!(
+            slice.launcher_lost_to_memory(&pin, None),
+            "a kill no remaining child holds"
+        );
+        events(root.path(), 0);
+        std::fs::write(
+            root.path().join("memory.events.local"),
+            "max 3\noom 1\noom_kill 0\n",
+        )
+        .expect("a cap hit at the slice");
+        assert!(slice.launcher_lost_to_memory(&pin, None), "the slice's cap");
     }
 
     /// A mark stands over an identity conflict only because the pin is proved to be the

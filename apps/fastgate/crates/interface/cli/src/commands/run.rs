@@ -928,20 +928,26 @@ fn filter_of(m: &ArgMatches) -> Option<Filter> {
     }
 }
 
-/// Why no pass of the run may be stored, if one of its targets says a process was killed for
-/// memory: a test can pass with a killed child, and the kill a worker of the run saw is in its
-/// target's faults even after the unit it saw it in is gone.
+/// Why no pass of the run may be stored, if one of its targets or steps says a process was killed
+/// for memory: a test can pass with a killed child, and the kill a worker of the run saw is in its
+/// target's faults, or its step's reason, even after the unit it saw it in is gone.
 fn no_memory_kill(report: &session::Report) -> Result<(), String> {
-    let killed = report.targets.iter().find_map(|target| {
+    let targets = report.targets.iter().flat_map(|target| {
         target
             .diagnostics
             .iter()
-            .find(|diagnostic| fastgate_exec::isolation::killed_for_memory(&diagnostic.cause))
-            .map(|diagnostic| (&target.name, &diagnostic.cause))
+            .map(move |diagnostic| ("target", &target.name, &diagnostic.cause))
     });
-    match killed {
-        Some((target, why)) => Err(format!(
-            "target {target} reported a process killed for memory ({why}), so the run's pass is not stored"
+    let steps = report
+        .steps
+        .iter()
+        .filter_map(|step| Some(("step", &step.name, step.why.as_ref()?)));
+    match targets
+        .chain(steps)
+        .find(|(_, _, why)| fastgate_exec::isolation::killed_for_memory(why))
+    {
+        Some((kind, name, why)) => Err(format!(
+            "{kind} {name} reported a process killed for memory ({why}), so the run's pass is not stored"
         )),
         None => Ok(()),
     }

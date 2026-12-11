@@ -9,20 +9,22 @@
 //! once the kernel counts a kill in it or systemd-oomd marks it. systemd-oomd kills with a signal,
 //! which the kernel does not count, so its marks are read wherever a count is.
 
+mod tree;
+
+pub(crate) use tree::{counts_below, memory_kills_below};
+
 use crate::isolation::systemd::{cgroup, sweep};
 use fastgate_base::kernel_files;
 use rustix::fd::OwnedFd;
-use rustix::fs::{Dir, FileType, Mode, OFlags, fgetxattr, open, openat};
+use rustix::fs::{Mode, OFlags, fgetxattr, open, openat};
 use rustix::io::Errno;
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, PoisonError};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 const EVENTS: &str = "memory.events";
 const POLL: Duration = Duration::from_millis(20);
-/// The most cgroups a run's tree is searched through for systemd-oomd marks.
-const TREE_LIMIT: usize = 4096;
 
 /// Sets the scope at `dir` to end as a whole on an OOM kill, while its workload is still gated:
 /// asks the kernel to through the group bit, and has this process watch the scope and kill all
@@ -57,17 +59,33 @@ fn watch_from(dir: &Path, fd: OwnedFd, kills: u64) -> Result<(), String> {
             ending: false,
         }),
     });
-    lock(&SCOPES).push(scope);
+    lock(&SCOPES).push(Arc::clone(&scope));
     ADDED.notify_one();
-    running()
+    // The caller places no scope it cannot watch, so a scope no watch runs for is not kept.
+    running().inspect_err(|_| forget(&[scope]))
 }
 
 static SCOPES: Mutex<Vec<Arc<Watched>>> = Mutex::new(Vec::new());
 static ADDED: Condvar = Condvar::new();
 static RUNNING: Mutex<bool> = Mutex::new(false);
-/// Scopes the watch saw marked by systemd-oomd, kept after the scope is gone so the run they
-/// belong to can still refuse its passes.
-static MARKED: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
+/// What the watch read of systemd-oomd's marks on scopes it saw marked or removed, kept after the
+/// scope is gone so the run it belonged to can still refuse its passes.
+static LEFT: Mutex<Vec<Left>> = Mutex::new(Vec::new());
+
+#[derive(Clone)]
+enum Left {
+    Marked(PathBuf),
+    /// A removed scope whose marks could not be read, so a kill there cannot be ruled out.
+    Unread(PathBuf, String),
+}
+
+impl Left {
+    fn dir(&self) -> &Path {
+        match self {
+            Self::Marked(dir) | Self::Unread(dir, _) => dir,
+        }
+    }
+}
 
 /// Starts the process's one watch unless it runs. A start that fails is tried again by the next
 /// scope placed, and the caller places no scope it cannot watch.
@@ -110,14 +128,23 @@ fn watch() {
         // Poll outside the lock, so a scope being placed never waits on a read. A scope stays
         // listed until it is proved gone, so a run's final check still finds it.
         let gone: Vec<_> = polled.into_iter().filter(|scope| !scope.poll()).collect();
+        forget(&gone);
         scopes = lock(&SCOPES);
-        scopes.retain(|scope| !gone.iter().any(|done| Arc::ptr_eq(done, scope)));
         if !scopes.is_empty() {
             // A new scope ends the wait at once.
             scopes = ADDED
                 .wait_timeout(scopes, POLL)
                 .map_or_else(|e| e.into_inner().0, |(scopes, _)| scopes);
         }
+    }
+}
+
+/// Drops scopes from the list. A removed scope's marks are kept in [`LEFT`] by its last poll,
+/// before this, so a reader that lists the scopes first and reads [`LEFT`] second finds every
+/// scope in one or the other.
+fn forget(gone: &[Arc<Watched>]) {
+    if !gone.is_empty() {
+        lock(&SCOPES).retain(|scope| !gone.iter().any(|done| Arc::ptr_eq(done, scope)));
     }
 }
 
@@ -144,9 +171,13 @@ impl Watched {
         let kills = match read_now(&self.fd, EVENTS) {
             Ok(Some(events)) => kernel_files::keyed(&events, "oom_kill"),
             Ok(None) => {
-                // The marks stay readable through the pin after the scope is gone.
-                if oomd_marked(&self.fd, &self.dir) == Ok(true) {
-                    remember_marked(&self.dir);
+                // The marks stay readable through the pin after the scope is gone. What they say
+                // is kept before the scope leaves the list, and one that cannot be read is kept
+                // too, so the run's last check fails closed on it.
+                match oomd_marked(&self.fd, &self.dir) {
+                    Ok(true) => remember(Left::Marked(self.dir.clone())),
+                    Ok(false) => {}
+                    Err(why) => remember(Left::Unread(self.dir.clone(), why)),
                 }
                 return false;
             }
@@ -161,7 +192,7 @@ impl Watched {
         if marked && !seen.marked {
             seen.marked = true;
             seen.ending = true;
-            remember_marked(&self.dir);
+            remember(Left::Marked(self.dir.clone()));
         }
         // The kill is tried again on every poll until the scope reads empty, so one that fails
         // is never taken as done.
@@ -189,10 +220,15 @@ impl Watched {
     }
 }
 
-fn remember_marked(dir: &Path) {
-    let mut marked = lock(&MARKED);
-    if !marked.iter().any(|seen| seen == dir) {
-        marked.push(dir.to_owned());
+fn remember(left: Left) {
+    let mut kept = lock(&LEFT);
+    let same = |kept: &Left| match (kept, &left) {
+        (Left::Marked(a), Left::Marked(b)) => a == b,
+        (Left::Unread(a, x), Left::Unread(b, y)) => a == b && x == y,
+        _ => false,
+    };
+    if !kept.iter().any(same) {
+        kept.push(left);
     }
 }
 
@@ -388,110 +424,6 @@ fn unreadable(dir: &Path, e: &dyn std::fmt::Display) -> String {
     format!("{} could not be read: {e}", dir.join(EVENTS).display())
 }
 
-/// Why no pass of a run whose unit is the slice at `dir` may be stored, if a process anywhere
-/// below the slice was killed for memory: the kernel's count over the whole tree, the marks
-/// systemd-oomd left on the slice or on any cgroup still below it, and the marks this process's
-/// watch saw on scopes below it, which outlive those scopes. systemd-oomd marks only the cgroup it
-/// kills, so the slice's own marks alone would miss a scope it killed. An error where any of them
-/// cannot be read.
-pub(crate) fn memory_kills_below(dir: &Path) -> Result<Option<String>, String> {
-    counts_below()?;
-    let root = pin(dir)?;
-    let kills = {
-        let root = root.try_clone().map_err(|e| unreadable(dir, &e))?;
-        fastgate_base::bounded_io::with_deadline(move || kills_now(&root))
-            .map_err(|e| unreadable(dir, &e))?
-    };
-    if kills > 0 {
-        return Ok(Some(format!(
-            "the kernel killed {kills} process(es) for memory under {}",
-            dir.display()
-        )));
-    }
-    if let Some(marked) = marked_tree(dir, root)? {
-        return Ok(Some(oomd_killed(&marked)));
-    }
-    if let Some(marked) = marked_below(dir)? {
-        return Ok(Some(oomd_killed(&marked)));
-    }
-    Ok(None)
-}
-
-fn oomd_killed(dir: &Path) -> String {
-    format!("systemd-oomd killed processes in {}", dir.display())
-}
-
-/// The first cgroup at or below the pinned `root` that systemd-oomd marked. A cgroup removed
-/// while the tree is read is passed over: its marks went with it, and only a pin taken earlier,
-/// such as the watch's, could still show them.
-fn marked_tree(dir: &Path, root: OwnedFd) -> Result<Option<PathBuf>, String> {
-    let top = dir.to_owned();
-    fastgate_base::bounded_io::with_deadline(move || {
-        let mut queue = vec![(top, root)];
-        let mut seen = 0usize;
-        while let Some((dir, fd)) = queue.pop() {
-            seen += 1;
-            if seen > TREE_LIMIT {
-                return Err(io::Error::other(format!(
-                    "more than {TREE_LIMIT} cgroups are below the run's unit"
-                )));
-            }
-            if oomd_marked(&fd, &dir).map_err(io::Error::other)? {
-                return Ok(Some(dir));
-            }
-            let entries = match Dir::read_from(&fd) {
-                Ok(entries) => entries,
-                Err(_) if cgroup::unlinked(&fd)? => continue,
-                Err(e) => return Err(e.into()),
-            };
-            for entry in entries {
-                let entry = entry?;
-                let Ok(name) = entry.file_name().to_str() else {
-                    continue;
-                };
-                if !matches!(entry.file_type(), FileType::Directory | FileType::Unknown)
-                    || matches!(name, "." | "..")
-                {
-                    continue;
-                }
-                // Opened for reading, because its marks and entries are read through it.
-                let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
-                match openat(&fd, name, flags, Mode::empty()) {
-                    Ok(child) => queue.push((dir.join(name), child)),
-                    Err(Errno::NOENT | Errno::NODEV | Errno::NOTDIR) => {}
-                    Err(e) => return Err(e.into()),
-                }
-            }
-        }
-        Ok(None)
-    })
-    .map_err(|e| {
-        format!(
-            "the systemd-oomd marks below {} could not be read: {e}",
-            dir.display()
-        )
-    })
-}
-
-/// A scope below `dir` that this process's watch saw marked by systemd-oomd, read again now for
-/// each one it still watches.
-pub(crate) fn marked_below(dir: &Path) -> Result<Option<PathBuf>, String> {
-    if let Some(marked) = lock(&MARKED).iter().find(|marked| marked.starts_with(dir)) {
-        return Ok(Some(marked.clone()));
-    }
-    let watched: Vec<_> = lock(&SCOPES)
-        .iter()
-        .filter(|scope| scope.dir.starts_with(dir))
-        .cloned()
-        .collect();
-    for scope in watched {
-        if oomd_marked(&scope.fd, &scope.dir)? {
-            return Ok(Some(scope.dir.clone()));
-        }
-    }
-    Ok(None)
-}
-
 /// Pins a cgroup folder for its counters and marks, which stay readable through the pin.
 pub(crate) fn pin(dir: &Path) -> Result<OwnedFd, String> {
     let path = dir.to_path_buf();
@@ -530,46 +462,6 @@ fn marked(fd: &OwnedFd, dir: &Path, name: &str) -> Result<bool, String> {
         Err(Errno::NODATA) => Ok(false),
         Err(e) => Err(invalid(&e.to_string())),
     }
-}
-
-/// Fails unless a slice's `memory.events` counts the OOM kills in the cgroups below it, which is
-/// how a collected scope's kills are read. A cgroup2 mount with `memory_localevents` counts each
-/// cgroup's own only.
-pub(crate) fn counts_below() -> Result<(), String> {
-    static MOUNT: OnceLock<Result<(), String>> = OnceLock::new();
-    MOUNT
-        .get_or_init(|| {
-            let text = fastgate_base::bounded_io::text(Path::new("/proc/self/mountinfo"))
-                .map_err(|e| format!("/proc/self/mountinfo could not be read: {e}"))?;
-            hierarchical(&text)
-        })
-        .clone()
-}
-
-fn hierarchical(mountinfo: &str) -> Result<(), String> {
-    // The last mount at a point is the one in view.
-    let options = mountinfo
-        .lines()
-        .rev()
-        .find_map(|line| {
-            let (mount, filesystem) = line.split_once(" - ")?;
-            let point = mount.split(' ').nth(4)?;
-            let mut filesystem = filesystem.split(' ');
-            (point == cgroup::ROOT && filesystem.next()? == "cgroup2")
-                .then(|| filesystem.nth(1).unwrap_or_default())
-        })
-        .ok_or_else(|| format!("no cgroup2 mount was found at {}", cgroup::ROOT))?;
-    if options
-        .split(',')
-        .any(|option| option == "memory_localevents")
-    {
-        return Err(format!(
-            "the cgroup2 mount at {} counts memory events locally (memory_localevents), so a \
-             slice does not count the OOM kills of its scopes",
-            cgroup::ROOT
-        ));
-    }
-    Ok(())
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {

@@ -110,15 +110,20 @@ fn pidfd_loop(dir: &Path, pin: &OwnedFd) -> Result<(), String> {
 }
 
 /// Sends SIGKILL once to each process of the cgroup `pin` holds, read by its path `dir`, for a
-/// kernel without `cgroup.kill`. A process it forks meanwhile is left for the caller's next pass.
+/// kernel without `cgroup.kill`. A process it forks meanwhile, or a child cgroup still being
+/// removed, is left for the caller's next pass, which comes soon, so nothing here waits. Every
+/// process is tried; the first that could not be killed is the error.
 pub(crate) fn kill_members(dir: &Path, pin: &OwnedFd) -> Result<(), String> {
     if !still_named(dir, pin)? {
         return Ok(());
     }
-    for pid in members::members(dir)? {
-        kill_member(pid, dir)?;
+    let mut first = None;
+    for pid in members::members_without_waiting(dir)? {
+        if let Err(why) = kill_member(pid, dir) {
+            first.get_or_insert(why);
+        }
     }
-    Ok(())
+    first.map_or(Ok(()), Err)
 }
 
 /// Whether `dir` still names the cgroup `pin` holds.

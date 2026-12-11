@@ -1,5 +1,7 @@
+use super::tree::{hierarchical, marked_below, marked_below_after};
 use super::*;
 use crate::isolation::systemd::cgroup::manager;
+use rustix::fs::{XattrFlags, setxattr};
 use std::fs;
 
 fn kills(dir: &Path, count: u64) {
@@ -153,6 +155,62 @@ fn a_kill_the_watch_could_not_make_is_tried_again_until_the_scope_is_empty() {
         "",
         "no kill once it is empty"
     );
+}
+
+/// A scope on the watch's list that no thread polls unless one already runs, so the test decides
+/// when it is polled and dropped.
+fn listed(dir: &Path) -> Arc<Watched> {
+    let scope = Arc::new(Watched {
+        dir: dir.to_owned(),
+        fd: pin(dir).expect("pin"),
+        seen: Mutex::new(Seen {
+            kills: 0,
+            marked: false,
+            ending: false,
+        }),
+    });
+    lock(&SCOPES).push(Arc::clone(&scope));
+    scope
+}
+
+/// The run's last check lists the watched scopes before it reads what the watch kept of the
+/// scopes it dropped, and the watch keeps a removed scope's marks before it drops the scope, so a
+/// scope the watch drops between the two reads is still found. The watch's own poll and drop run
+/// between the reads here, so the order is checked without a race.
+#[test]
+fn a_scope_the_watch_drops_during_the_last_check_is_still_found() {
+    let root = tempfile::tempdir_in("/dev/shm").expect("fixture with user xattrs");
+    let slice = root.path().join("lease.slice");
+    let dir = slice.join("w0.scope");
+    fs::create_dir_all(&dir).expect("fixture scope");
+    kills(&dir, 0);
+    let scope = listed(&dir);
+    let found = marked_below_after(&slice, || {
+        // systemd-oomd kills in the scope and marks it, systemd collects it, the watch drops it.
+        setxattr(&dir, "user.oomd_kill", b"1", XattrFlags::empty()).expect("mark the scope");
+        collect(&dir);
+        assert!(!scope.poll(), "a removed scope leaves the watch");
+        forget(&[Arc::clone(&scope)]);
+    });
+    assert_eq!(found, Ok(Some(dir)));
+}
+
+/// A removed scope whose marks the watch could not read may have been killed in, so the run's
+/// last check fails closed on it after the scope has left the watch.
+#[test]
+fn a_dropped_scope_whose_marks_could_not_be_read_fails_the_last_check() {
+    let root = tempfile::tempdir_in("/dev/shm").expect("fixture with user xattrs");
+    let slice = root.path().join("lease.slice");
+    let dir = slice.join("w0.scope");
+    fs::create_dir_all(&dir).expect("fixture scope");
+    kills(&dir, 0);
+    setxattr(&dir, "user.oomd_ooms", b"x", XattrFlags::empty()).expect("an unreadable mark");
+    let scope = listed(&dir);
+    collect(&dir);
+    assert!(!scope.poll(), "a removed scope leaves the watch");
+    forget(&[scope]);
+    let why = marked_below(&slice).expect_err("an unread mark rules out no kill");
+    assert!(why.contains("user.oomd_ooms could not be read"), "{why}");
 }
 
 /// systemd-oomd marks only the cgroup it kills, and the kernel counts nothing for it, so the run's

@@ -681,8 +681,8 @@ impl Started {
         let launcher = self.launcher_scope.as_ref();
         // A launcher lost to an OOM kill already shows it: the rest of the slice is stopped at
         // once, not given the grace a slice that may still empty on its own gets.
-        let lost_to_memory = interrupted_receipt.is_some()
-            && launcher.is_some_and(|scope| slice.launcher_lost_to_memory(scope));
+        let lost_to_memory =
+            interrupted_receipt.is_some() && slice.launcher_lost_to_memory(&pin, launcher);
         let observation_error = if lost_to_memory {
             None
         } else {
