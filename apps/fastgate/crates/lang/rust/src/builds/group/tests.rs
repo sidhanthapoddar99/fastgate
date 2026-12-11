@@ -28,13 +28,15 @@ profile = "release"
 cwd = "nested"
 "#;
 
-fn config(rust: &str) -> Config {
+fn loaded(rust: &str, targets: &str) -> Loaded {
     let dir = tempfile::tempdir().expect("project");
     std::fs::create_dir(dir.path().join("nested")).expect("nested folder");
-    std::fs::write(dir.path().join("fastgate.toml"), format!("{rust}{TARGETS}")).expect("config");
-    load(&LoadOptions::files_only(Find::Upward(dir.path().into())))
-        .expect("loads")
-        .config
+    std::fs::write(dir.path().join("fastgate.toml"), format!("{rust}{targets}")).expect("config");
+    load(&LoadOptions::files_only(Find::Upward(dir.path().into()))).expect("loads")
+}
+
+fn config(rust: &str) -> Config {
+    loaded(rust, TARGETS).config
 }
 
 fn group_of<'a>(config: &'a Config, name: &str) -> Option<&'a RustGroup> {
@@ -52,8 +54,17 @@ fn names(list: &[&str]) -> Vec<String> {
 fn targets_that_agree_form_one_declared_group_with_every_package_once() {
     let groups = declared(&config(""));
     assert_eq!(groups.len(), 1, "{groups:?}");
-    assert_eq!(groups[0].members, names(&["alpha", "beta", "gamma"]));
-    assert_eq!(groups[0].packages, names(&["alpha", "beta", "gamma"]));
+    assert_eq!(
+        groups[0].members,
+        names(&["alpha", "beta", "featured", "gamma"])
+    );
+    assert_eq!(
+        groups[0].packages,
+        names(&["alpha", "beta", "delta", "gamma"])
+    );
+    assert_eq!(groups[0].features, names(&["delta/extra"]));
+    let shares: Vec<&str> = groups[0].shares.iter().map(|s| s.name.as_str()).collect();
+    assert_eq!(shares, ["alpha", "beta", "featured", "gamma"]);
 }
 
 #[test]
@@ -61,7 +72,8 @@ fn two_selected_members_build_the_whole_declared_group() {
     let config = config("");
     let planned = for_run(&config, &names(&["alpha", "beta"]));
     let group = group_of(&planned, "alpha").expect("alpha builds with its group");
-    assert_eq!(group.packages, names(&["alpha", "beta", "gamma"]));
+    assert_eq!(group.packages, names(&["alpha", "beta", "delta", "gamma"]));
+    assert_eq!(group.features, names(&["delta/extra"]));
     assert_eq!(group_of(&planned, "beta"), Some(group));
     assert_eq!(group_of(&planned, "gamma"), None, "gamma is not selected");
     assert_eq!(group_of(&planned, "featured"), None);
@@ -70,7 +82,7 @@ fn two_selected_members_build_the_whole_declared_group() {
 #[test]
 fn one_selected_member_builds_alone_unless_the_mode_is_group() {
     let alone = config("");
-    let planned = for_run(&alone, &names(&["alpha", "featured"]));
+    let planned = for_run(&alone, &names(&["alpha", "solo"]));
     assert!(matches!(planned, Cow::Borrowed(_)));
     assert_eq!(group_of(&planned, "alpha"), None);
 
@@ -83,7 +95,7 @@ fn one_selected_member_builds_alone_unless_the_mode_is_group() {
     let group = config("[rust]\none-target = \"group\"\n");
     let planned = for_run(&group, &names(&["alpha"]));
     let built = group_of(&planned, "alpha").expect("the whole group");
-    assert_eq!(built.packages, names(&["alpha", "beta", "gamma"]));
+    assert_eq!(built.packages, names(&["alpha", "beta", "delta", "gamma"]));
     assert_eq!(group_of(&planned, "solo"), None, "a group of one is alone");
 }
 
@@ -107,9 +119,191 @@ fn together_names_the_selected_members_of_each_group_that_builds_at_once() {
     let declared = config("");
     assert_eq!(
         together(&declared, &names(&["alpha", "gamma", "featured"])),
-        [names(&["alpha", "gamma"])]
+        [names(&["alpha", "featured", "gamma"])]
     );
-    assert!(together(&declared, &names(&["alpha", "featured"])).is_empty());
+    assert!(together(&declared, &names(&["alpha", "solo"])).is_empty());
     let one = config("[rust]\none-target = \"group\"\n");
     assert_eq!(together(&one, &names(&["alpha"])), [names(&["alpha"])]);
+}
+
+#[test]
+fn the_planned_project_carries_the_planned_config_and_only_when_a_group_builds() {
+    let project = loaded("", TARGETS);
+    let planned = loaded_for_run(&project, &names(&["alpha", "beta"]));
+    assert_eq!(
+        planned.config,
+        *for_run(&project.config, &names(&["alpha", "beta"]))
+    );
+    assert!(group_of(&planned.config, "alpha").is_some());
+    assert!(matches!(
+        loaded_for_run(&project, &names(&["alpha", "solo"])),
+        Cow::Borrowed(_)
+    ));
+}
+
+/// A featured target joins only where `package/feature` keeps each feature in its own package.
+#[test]
+fn a_featured_target_joins_when_its_features_can_be_named_by_its_package() {
+    let targets = r#"
+[target.plain]
+runner = "rust"
+packages = ["plain"]
+[target.spelled]
+runner = "rust"
+packages = ["mu"]
+features = ["mu/x", "y z,w"]
+[target.pair]
+runner = "rust"
+packages = ["eta", "theta"]
+features = ["x"]
+[target.versioned]
+runner = "rust"
+packages = ["iota@0.1.0"]
+features = ["x"]
+[target.foreign]
+runner = "rust"
+packages = ["kappa"]
+features = ["dep/x"]
+[target.implicit]
+runner = "rust"
+packages = ["lambda"]
+features = ["dep:x"]
+[target.weak]
+runner = "rust"
+packages = ["nu"]
+features = ["nu/dep?/x"]
+"#;
+    let groups = declared(&loaded("", targets).config);
+    assert_eq!(groups.len(), 1, "{groups:?}");
+    assert_eq!(groups[0].members, names(&["plain", "spelled"]));
+    assert_eq!(groups[0].features, names(&["mu/x", "mu/y", "mu/z", "mu/w"]));
+    assert!(groups[0].shares[0].features.is_empty());
+}
+
+/// Targets that name their kinds share one call with every kind any of them names; a target that
+/// takes Cargo's default kinds groups only with others that do.
+#[test]
+fn named_kinds_merge_and_default_kinds_stay_apart() {
+    let targets = r#"
+[target.lib-only]
+runner = "rust"
+packages = ["nu"]
+lib = true
+[target.lib-tests]
+runner = "rust"
+packages = ["xi"]
+lib = true
+test = ["named"]
+[target.bins]
+runner = "rust"
+packages = ["omicron"]
+bins = true
+test = ["named", "other"]
+features = ["x"]
+[target.default-one]
+runner = "rust"
+packages = ["pi"]
+[target.default-two]
+runner = "rust"
+packages = ["rho"]
+"#;
+    let groups = declared(&loaded("", targets).config);
+    assert_eq!(groups.len(), 2, "{groups:?}");
+    let named = groups
+        .iter()
+        .find(|group| group.members.contains(&"lib-only".to_owned()))
+        .expect("the named kinds' group");
+    assert_eq!(named.members, names(&["bins", "lib-only", "lib-tests"]));
+    assert_eq!(
+        named.targets,
+        RustTargets {
+            lib: true,
+            bins: true,
+            tests: false,
+            named: names(&["named", "other"]),
+        }
+    );
+    assert_eq!(named.features, names(&["omicron/x"]));
+    let lib_only = named.shares.iter().find(|s| s.name == "lib-only").unwrap();
+    assert!(lib_only.targets.lib && !lib_only.targets.bins && lib_only.targets.named.is_empty());
+    let default = groups
+        .iter()
+        .find(|group| group.members.contains(&"default-one".to_owned()))
+        .expect("the default kinds' group");
+    assert_eq!(default.members, names(&["default-one", "default-two"]));
+    assert!(default.targets.is_default());
+}
+
+/// One call builds a package once, with every feature any member asks of it, so a featured target
+/// joins only where every other member that names its package asks the same features of it.
+#[test]
+fn a_featured_target_builds_alone_where_another_member_asks_other_features_of_its_package() {
+    let targets = r#"
+[target.a-with-x]
+runner = "rust"
+packages = ["a"]
+features = ["x"]
+[target.a-plain]
+runner = "rust"
+packages = ["a"]
+[target.b-with-y]
+runner = "rust"
+packages = ["b"]
+features = ["y"]
+[target.b-also-y]
+runner = "rust"
+packages = ["b"]
+features = ["b/y", "y"]
+[target.c-and-d]
+runner = "rust"
+packages = ["c", "d"]
+[target.d-with-z]
+runner = "rust"
+packages = ["d"]
+features = ["z"]
+"#;
+    let groups = declared(&loaded("", targets).config);
+    assert_eq!(groups.len(), 1, "{groups:?}");
+    assert_eq!(
+        groups[0].members,
+        names(&["a-plain", "b-also-y", "b-with-y", "c-and-d"])
+    );
+    assert_eq!(groups[0].features, names(&["b/y"]));
+}
+
+/// A package named by `name@version` is that name's package; one named by a URL or a path could
+/// be any package, so no featured target joins its group.
+#[test]
+fn a_featured_target_builds_alone_beside_a_package_only_cargo_can_name() {
+    let versioned = r#"
+[target.e-with-x]
+runner = "rust"
+packages = ["e"]
+features = ["x"]
+[target.f-with-x]
+runner = "rust"
+packages = ["f"]
+features = ["x"]
+[target.e-versioned]
+runner = "rust"
+packages = ["e@0.1.0"]
+"#;
+    let groups = declared(&loaded("", versioned).config);
+    assert_eq!(groups.len(), 1, "{groups:?}");
+    assert_eq!(groups[0].members, names(&["e-versioned", "f-with-x"]));
+    let by_path = r#"
+[target.g-with-x]
+runner = "rust"
+packages = ["g"]
+features = ["x"]
+[target.h]
+runner = "rust"
+packages = ["h"]
+[target.somewhere]
+runner = "rust"
+packages = ["path+file:///w/somewhere#0.1.0"]
+"#;
+    let groups = declared(&loaded("", by_path).config);
+    assert_eq!(groups.len(), 1, "{groups:?}");
+    assert_eq!(groups[0].members, names(&["h", "somewhere"]));
 }

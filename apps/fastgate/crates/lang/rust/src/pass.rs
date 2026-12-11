@@ -55,6 +55,10 @@ pub fn inputs(
     for name in ["Cargo.toml", "Cargo.lock"] {
         found.file(&workspace.join(name), true)?;
     }
+    let group = match &test.build.group {
+        Some(group) => Some(group_inputs(&metadata, &manifest, group, &mut found)?),
+        None => None,
+    };
     settings(&cwd, env, &mut found)?;
     let compiler = env
         .get("RUSTC")
@@ -64,6 +68,7 @@ pub fn inputs(
         ("cargo".to_owned(), version(ask, "cargo", &cwd)?),
         ("rustc".to_owned(), version(ask, compiler, &cwd)?),
     ];
+    facts.extend(group.map(|targets| ("group targets".to_owned(), targets)));
     if !found.absent.is_empty() {
         let absent: Vec<_> = found.absent.iter().map(|p| p.to_string_lossy()).collect();
         facts.push(("absent settings".to_owned(), absent.join("\n")));
@@ -105,6 +110,25 @@ impl Found {
         }
         Ok(())
     }
+}
+
+/// What a target built in its group's one call reads beyond its own packages: the manifest of
+/// every local package the call reaches, because each sets features Cargo turns on for the whole
+/// call; and, as the returned fact, the build targets of the group's packages, which decide the
+/// harnesses the call's kind flags select and so which members share the call. The target's
+/// group itself, with every member's packages, features and kinds, is in its key's settings.
+fn group_inputs(
+    metadata: &Metadata,
+    manifest: &Path,
+    group: &fastgate_workspace::config::RustGroup,
+    found: &mut Found,
+) -> Result<String, String> {
+    let mut reached = BTreeSet::new();
+    local::packages(metadata, manifest, &group.packages, &mut reached)?;
+    for folder in reached {
+        found.file(&folder.join("Cargo.toml"), true)?;
+    }
+    local::targets(metadata, manifest, &group.packages)
 }
 
 /// Cargo's configs and rustup's toolchain files, from the target's folder up and in the Cargo home

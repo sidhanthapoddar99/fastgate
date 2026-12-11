@@ -18,15 +18,7 @@ pub(super) fn packages(
     folders: &mut BTreeSet<PathBuf>,
 ) -> Result<(), String> {
     let workspace = super::canonical(&metadata.workspace_root)?;
-    let mut members = BTreeMap::new();
-    for package in &metadata.packages {
-        if metadata.workspace_members.contains(&package.id) {
-            members.insert(folder(package)?, package);
-        }
-    }
-    if members.is_empty() {
-        return Err("Cargo metadata named no workspace member".into());
-    }
+    let members = members(metadata)?;
     let mut outside = BTreeMap::new();
     patches(&workspace, &mut outside)?;
     let mut pending = selected(metadata, &members, &workspace, manifest, specs)?;
@@ -66,6 +58,46 @@ pub(super) fn packages(
     }
     let names: Vec<&str> = placed.into_values().collect();
     locked(&workspace.join("Cargo.lock"), &names)
+}
+
+/// One line per build target of the packages `specs` name, `package target kinds`, sorted, apart
+/// from build scripts, which no kind flag selects. With the manifests, these decide which test
+/// harnesses a call's kind flags select in each package.
+pub(super) fn targets(
+    metadata: &Metadata,
+    manifest: &Path,
+    specs: &[String],
+) -> Result<String, String> {
+    let workspace = super::canonical(&metadata.workspace_root)?;
+    let members = members(metadata)?;
+    let mut lines: Vec<String> = selected(metadata, &members, &workspace, manifest, specs)?
+        .into_iter()
+        .flat_map(|package| {
+            package
+                .targets
+                .iter()
+                .filter(|target| target.kind.iter().all(|kind| kind != "custom-build"))
+                .map(move |target| {
+                    format!("{} {} {}", package.name, target.name, target.kind.join(","))
+                })
+        })
+        .collect();
+    lines.sort();
+    Ok(lines.join("\n"))
+}
+
+/// The workspace's members, by folder.
+fn members(metadata: &Metadata) -> Result<BTreeMap<PathBuf, &Package>, String> {
+    let mut members = BTreeMap::new();
+    for package in &metadata.packages {
+        if metadata.workspace_members.contains(&package.id) {
+            members.insert(folder(package)?, package);
+        }
+    }
+    if members.is_empty() {
+        return Err("Cargo metadata named no workspace member".into());
+    }
+    Ok(members)
 }
 
 /// The packages the target tests: those its specs name exactly, the default members of a root

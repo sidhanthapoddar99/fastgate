@@ -97,7 +97,9 @@ fn rust_run(group: bool) -> fastgate_workspace::config::Run {
                     Box::new(RustGroup {
                         members: vec!["a".into(), "b".into()],
                         packages: vec!["a".into(), "b".into()],
+                        features: Vec::new(),
                         targets: RustTargets::default(),
+                        shares: Vec::new(),
                     })
                 }),
             },

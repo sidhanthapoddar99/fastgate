@@ -8,6 +8,7 @@ mod runner_start;
 mod rust;
 mod rust_docs;
 mod rust_group;
+mod rust_one_call;
 mod rust_order;
 mod rust_pool;
 mod rust_workspace;

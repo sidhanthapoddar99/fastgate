@@ -247,8 +247,12 @@ pub struct ShareSection {
 }
 
 /// `[rust]`: how the Rust test targets of one Cargo workspace build. Targets build together when
-/// they agree on their folder, command wrapper, variables, steps, manifest, output folder, profile
-/// and target kinds, and each names its packages and sets no features.
+/// they agree on their folder, command wrapper, variables, steps, manifest, output folder and
+/// profile, and each names its packages. A target with features builds with them when it names one
+/// package by its name, each feature is that package's own, and every other such target that names
+/// that package asks the same features of it. Cargo then turns them on in that package, and in
+/// others only where its feature table carries them. Targets that name their kinds build with
+/// those that name theirs, and targets that take Cargo's default kinds with each other.
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields, rename_all = "kebab-case")]

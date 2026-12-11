@@ -57,6 +57,9 @@ struct Shared<'a> {
     keeps: fn(&Captured) -> bool,
     reused: Option<&'static str>,
     prune: bool,
+    /// The call is the target's build, so its time counts in the target's build phase; reading
+    /// another target's record back builds nothing and counts nothing.
+    build: bool,
 }
 
 /// Cargo's build output for `argv`: read back from an earlier target of this run when it is still
@@ -78,6 +81,7 @@ pub(super) fn build(
         keeps: |built| !built.end.killed,
         reused: Some("fastgate: reused this run's Cargo build of the target's group"),
         prune: true,
+        build: true,
     };
     shared(ctx, &call, (Some(member), stream), deadline)
 }
@@ -102,6 +106,7 @@ pub(super) fn metadata(
         keeps: |answer| answer.end.exit == Some(0) && !answer.end.killed,
         reused: None,
         prune: false,
+        build: false,
     };
     shared(ctx, &call, (None, None), deadline)
 }
@@ -115,8 +120,16 @@ fn shared(
     deadline: Instant,
 ) -> fastgate_diag::Result<Captured> {
     let argv = call.argv;
+    let cargo = |stream: Option<&Stream<'_>>| {
+        if call.build {
+            ctx.launcher
+                .building(|| fresh(ctx, argv, call.env, stream, deadline))
+        } else {
+            fresh(ctx, argv, call.env, stream, deadline)
+        }
+    };
     if ctx.invocation.is_empty() {
-        return fresh(ctx, argv, call.env, stream, deadline);
+        return cargo(stream);
     }
     let folder = &call.folder;
     if fastgate_base::fs::atomic::private_dir_builder()
@@ -124,7 +137,7 @@ fn shared(
         .create(folder)
         .is_err()
     {
-        return fresh(ctx, argv, call.env, stream, deadline);
+        return cargo(stream);
     }
     let cwd = ctx.run.cwd.as_deref().unwrap_or(ctx.root);
     let process = cargo_variables(std::env::vars_os(), |name| {
@@ -142,7 +155,7 @@ fn shared(
     let mut tail = stream.map(|stream| Tail::new(&live, &stream.watch));
     let lock = folder.join(format!("{name}.lock"));
     let Some(_held) = hold(ctx, &lock, member, tail.as_mut(), deadline)? else {
-        return fresh(ctx, argv, call.env, stream, deadline);
+        return cargo(stream);
     };
     let path = folder.join(format!("{name}.json"));
     if let Some(captured) = read(&path, argv, call.stamps) {
@@ -155,7 +168,7 @@ fn shared(
         watch: copied(&live, &stream.watch),
         quiet: stream.quiet,
     });
-    let made = fresh(ctx, argv, call.env, shown.as_ref(), deadline);
+    let made = cargo(shown.as_ref());
     if shown.is_some() {
         let _ = std::fs::remove_file(&live);
     }

@@ -1,6 +1,6 @@
 use super::*;
 use fastgate_workspace::config::keys::target::RunIgnored;
-use fastgate_workspace::config::{DEFAULT_TIMEOUT, RustBuild, RustTargets, RustTest};
+use fastgate_workspace::config::{DEFAULT_TIMEOUT, RustBuild, RustGroup, RustTargets, RustTest};
 use std::fs;
 
 /// A virtual workspace of `a`, `b` and `shared`, where `a` depends on `shared` by path.
@@ -40,6 +40,7 @@ impl Workspace {
     fn metadata(&self, extra: &[(&str, &str)]) -> String {
         let root = self.root();
         let package = |name: &str, deps: Vec<(String, PathBuf)>| {
+            let folder = root.join(name);
             let deps: Vec<_> = deps
                 .into_iter()
                 .map(|(name, path)| serde_json::json!({"name": name, "path": path}))
@@ -49,7 +50,13 @@ impl Workspace {
                 "id": format!("path+file://{}#{name}@0.1.0", root.join(name).display()),
                 "name": name, "version": "0.1.0", "source": null,
                 "manifest_path": root.join(name).join("Cargo.toml"),
-                "dependencies": deps, "targets": [],
+                "dependencies": deps,
+                // A build script is a target too, which no kind flag selects.
+                "targets": [
+                    {"name": name, "kind": ["lib"], "src_path": folder.join("src/lib.rs")},
+                    {"name": "build-script-build", "kind": ["custom-build"],
+                     "src_path": folder.join("build.rs")},
+                ],
             })
         };
         let mut a_deps = vec![("shared".to_owned(), root.join("shared"))];
@@ -73,6 +80,15 @@ impl Workspace {
         extra: &[(&str, &str)],
         env: &[(&str, &str)],
     ) -> Result<(PassInputs, Vec<ToolQuery>), String> {
+        self.inputs_of(&rust(packages), extra, env)
+    }
+
+    fn inputs_of(
+        &self,
+        run: &Run,
+        extra: &[(&str, &str)],
+        env: &[(&str, &str)],
+    ) -> Result<(PassInputs, Vec<ToolQuery>), String> {
         let metadata = self.metadata(extra);
         let mut asked = Vec::new();
         // A home inside the fixture, so the account's own Cargo config never joins a test.
@@ -82,7 +98,7 @@ impl Workspace {
             .chain(env)
             .map(|(k, v)| ((*k).into(), (*v).into()))
             .collect();
-        let found = inputs(&self.root(), &rust(packages), &env, &mut |query| {
+        let found = inputs(&self.root(), run, &env, &mut |query| {
             asked.push(query.clone());
             Ok(if query.program == "cargo" && query.args[0] == "metadata" {
                 metadata.clone()
@@ -147,6 +163,47 @@ fn a_package_keys_its_own_folder_and_its_local_dependencies_only() {
     );
     assert!(asked[0].args.contains(&"--no-deps".to_owned()), "{asked:?}");
     assert!(asked[0].args.contains(&"--offline".to_owned()), "{asked:?}");
+}
+
+/// A target built in its group's one call reads every manifest that call reaches, because each
+/// sets features Cargo turns on for the whole call, and the group's build targets, which decide
+/// what the call's kind flags select.
+#[test]
+fn a_grouped_target_reads_every_manifest_of_its_groups_call() {
+    let workspace = Workspace::new();
+    let root = workspace.root();
+    let (alone, _) = workspace.inputs(&["b"], &[], &[]).unwrap();
+    let mut run = rust(&["b"]);
+    if let RunKind::Rust(test) = &mut run.kind {
+        test.build.group = Some(Box::new(RustGroup {
+            members: vec!["a".into(), "b".into()],
+            packages: vec!["a".into(), "b".into()],
+            features: Vec::new(),
+            targets: RustTargets::default(),
+            shares: Vec::new(),
+        }));
+    }
+    let (grouped, _) = workspace.inputs_of(&run, &[], &[]).unwrap();
+    assert_eq!(
+        workspace.relative(&grouped.folders),
+        ["b"],
+        "its own folder alone"
+    );
+    for name in ["a", "b", "shared"] {
+        let manifest = root.join(name).join("Cargo.toml");
+        assert!(grouped.files.contains(&manifest), "{name}: {grouped:?}");
+    }
+    assert!(
+        !alone.files.contains(&root.join("a/Cargo.toml")),
+        "{alone:?}"
+    );
+    let targets = grouped
+        .facts
+        .iter()
+        .find(|(name, _)| name == "group targets")
+        .map(|(_, value)| value.as_str());
+    assert_eq!(targets, Some("a a lib\nb b lib"));
+    assert!(alone.facts.iter().all(|(name, _)| name != "group targets"));
 }
 
 #[test]

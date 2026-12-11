@@ -3,9 +3,15 @@
 //!
 //! `cargo test` stops starting new crates after the first that fails to compile, so a failed
 //! build says little about the crates it never reached. A target whose own package reported a
-//! compile error fails with the build error. A target with every test built takes them. Any
-//! other target of a failed build builds alone, so a broken crate of another target never fails
-//! it. A finished build that lacks a test Cargo always builds is an error, never a pass.
+//! compile error fails with the build error, unless the call also turned on other targets'
+//! features, which can reach that package through Cargo's feature rules; then it builds alone, so
+//! another target's feature never fails it. A target with every test built takes them. Any other
+//! target of a failed build builds alone, so a broken crate of another target never fails it. A
+//! finished build that lacks a test Cargo always builds, or that left off a feature the target
+//! asked for in one of its own tests, is an error, never a pass, and so is a call that turns
+//! another target's feature on in the target's own package.
+
+mod call;
 
 use super::cargo::{self, Artifact, Build, BuildMessages};
 use super::{incomplete, placed, shared};
@@ -17,8 +23,8 @@ use std::collections::BTreeSet;
 use std::path::PathBuf;
 use std::time::Instant;
 
-/// The target's test binaries from the group's build, or `None` when the build failed before it
-/// reached the target's own tests, so the target must build alone. `jobs` is the compiler job
+/// The target's test binaries from the group's build, or `None` when the target must build alone,
+/// with the reason written to its log. `jobs` is the compiler job
 /// count the run funds the build with, when it is wider than the target's own share.
 pub(super) fn build(
     ctx: &RunCtx<'_>,
@@ -32,7 +38,8 @@ pub(super) fn build(
     jobs: Option<u32>,
     deadline: Instant,
 ) -> fastgate_diag::Result<Option<Build>> {
-    let argv = placed(ctx, command(settings, group));
+    let call = call::of(ctx, metadata, group)?;
+    let argv = placed(ctx, command(settings, &call));
     let env = width(jobs, ctx.run.env.get(JOBS).map(String::as_str));
     let outputs = outputs(ctx, settings, metadata);
     // Asked before the build: Cargo's answer can need a command whose retirement proof covers
@@ -59,43 +66,126 @@ pub(super) fn build(
             ));
         }
     };
-    let missing = missing(metadata, &own, &settings.targets, &parsed);
+    match judge(
+        &call,
+        metadata,
+        &own,
+        &settings.targets,
+        finished,
+        &mut parsed,
+    ) {
+        Outcome::Take => parsed.ready(ctx, metadata, quiet, deadline).map(Some),
+        Outcome::Alone(why) => {
+            ctx.launcher.note(&why);
+            Ok(None)
+        }
+        Outcome::Failed(broken) => Ok(Some(failed(ctx, &broken))),
+        Outcome::Fault(why) => Err(incomplete(ctx, why)),
+    }
+}
+
+/// What the group's build gives the target.
+#[derive(Debug, PartialEq, Eq)]
+enum Outcome<'m> {
+    /// The target takes its tests from the build.
+    Take,
+    /// The target builds alone, for the reason the log is given.
+    Alone(String),
+    /// These of the target's own packages did not compile.
+    Failed(Vec<&'m str>),
+    /// The build cannot judge the target: an error, never a pass.
+    Fault(String),
+}
+
+/// What the group's build gives the target, from Cargo's report of it, and the target's own test
+/// artifacts kept in `parsed`. `finished` says whether Cargo finished the build.
+fn judge<'m>(
+    call: &call::Call<'_>,
+    metadata: &'m Metadata,
+    own: &BTreeSet<String>,
+    targets: &RustTargets,
+    finished: bool,
+    parsed: &mut BuildMessages,
+) -> Outcome<'m> {
+    if let Some(feature) = call::foreign(call, metadata, own) {
+        return Outcome::Fault(format!(
+            "Cargo's group build turned on `{feature}`, which another target asked for, in the \
+             target's own package"
+        ));
+    }
+    let missing = missing(metadata, own, targets, parsed);
     if finished {
         if let Some(unit) = missing.iter().find(|unit| unit.required) {
-            return Err(incomplete(
-                ctx,
-                format!(
-                    "Cargo's group build did not report the test `{}`",
-                    unit.name
-                ),
+            return Outcome::Fault(format!(
+                "Cargo's group build did not report the test `{}`",
+                unit.name
             ));
         }
-    } else {
-        let broken: Vec<&str> = parsed
-            .broken
-            .iter()
-            .filter(|package| own.contains(*package))
-            .filter_map(|id| metadata.find(id).map(|package| package.name.as_str()))
-            .collect();
-        if !broken.is_empty() {
-            return Ok(Some(failed(ctx, &broken)));
-        }
-        if !missing.is_empty() {
-            return Ok(None);
-        }
+    } else if let Some(outcome) = unfinished(call, metadata, own, &missing, parsed) {
+        return outcome;
     }
     parsed
         .artifacts
-        .retain(|artifact| !artifact.is_test() || takes(&own, &settings.targets, artifact));
-    parsed.ready(ctx, metadata, quiet, deadline).map(Some)
+        .retain(|artifact| !artifact.is_test() || takes(own, targets, artifact));
+    if let Some(feature) = call::left_off(call, metadata, own, &parsed.artifacts) {
+        return Outcome::Fault(format!(
+            "Cargo's group build left the target's feature `{feature}` off"
+        ));
+    }
+    Outcome::Take
 }
 
-/// The group's one Cargo command: the target's own settings with every member's packages and the
-/// target kinds the members declare.
-pub(super) fn command(settings: &RustBuild, group: &RustGroup) -> Vec<String> {
+/// What a build Cargo did not finish gives the target, or `None` when every test of the target
+/// was built, so it takes them.
+fn unfinished<'m>(
+    call: &call::Call<'_>,
+    metadata: &'m Metadata,
+    own: &BTreeSet<String>,
+    missing: &[Unit],
+    parsed: &BuildMessages,
+) -> Option<Outcome<'m>> {
+    let broken: Vec<&str> = parsed
+        .broken
+        .iter()
+        .filter(|package| own.contains(*package))
+        .filter_map(|id| metadata.find(id).map(|package| package.name.as_str()))
+        .collect();
+    let others = call.others();
+    if !broken.is_empty() && others.is_empty() {
+        return Some(Outcome::Failed(broken));
+    }
+    if !broken.is_empty() {
+        return Some(Outcome::Alone(format!(
+            "fastgate: Cargo's group build did not compile {} with other targets' features on \
+             ({}), which can reach it through Cargo's feature rules",
+            ticked(&broken),
+            ticked(&others)
+        )));
+    }
+    (!missing.is_empty()).then(|| {
+        Outcome::Alone(
+            "fastgate: the group's Cargo build failed before it reached this target's tests"
+                .to_owned(),
+        )
+    })
+}
+
+/// The names, each in backticks, joined by commas.
+fn ticked(names: &[&str]) -> String {
+    names
+        .iter()
+        .map(|name| format!("`{name}`"))
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+/// The group's one Cargo command: the target's own settings with the call's packages, features
+/// and target kinds.
+fn command(settings: &RustBuild, call: &call::Call<'_>) -> Vec<String> {
     let shared = RustBuild {
-        packages: group.packages.clone(),
-        targets: group.targets.clone(),
+        packages: call.packages.clone(),
+        features: call.features.clone(),
+        targets: call.targets.clone(),
         group: None,
         ..settings.clone()
     };
@@ -134,7 +224,7 @@ fn outputs(ctx: &RunCtx<'_>, settings: &RustBuild, metadata: &Metadata) -> PathB
 }
 
 /// One test harness the target's own build would make.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) struct Unit {
     pub package: String,
     pub name: String,
@@ -233,11 +323,7 @@ fn library(kind: &[String]) -> bool {
 
 /// The target's failure: Cargo reported a compile error in one of its own packages.
 fn failed(ctx: &RunCtx<'_>, broken: &[&str]) -> Build {
-    let names = broken
-        .iter()
-        .map(|name| format!("`{name}`"))
-        .collect::<Vec<_>>()
-        .join(", ");
+    let names = ticked(broken);
     Build::Failed(Diagnostic::error(
         &code::TARGET_FAILED,
         format!(
@@ -248,18 +334,4 @@ fn failed(ctx: &RunCtx<'_>, broken: &[&str]) -> Build {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::width;
-
-    #[test]
-    fn the_group_build_takes_the_funded_jobs_unless_the_target_asks_for_fewer() {
-        let jobs = |funded, configured| width(funded, configured).first().map(|(_, v)| v.clone());
-        assert_eq!(jobs(None, Some("2")), None);
-        assert_eq!(jobs(Some(8), None).as_deref(), Some("8"));
-        assert_eq!(jobs(Some(8), Some("3")).as_deref(), Some("3"));
-        assert_eq!(jobs(Some(4), Some("16")).as_deref(), Some("4"));
-        assert_eq!(jobs(Some(4), Some("0")).as_deref(), Some("4"));
-        assert_eq!(jobs(Some(4), Some("many")).as_deref(), Some("4"));
-        assert_eq!(width(Some(4), None)[0].0, "CARGO_BUILD_JOBS");
-    }
-}
+mod tests;

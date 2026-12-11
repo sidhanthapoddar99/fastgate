@@ -120,12 +120,7 @@ impl Metadata {
             }
         } else {
             for spec in &build.packages {
-                let mut candidates = self.packages.iter().filter(|package| {
-                    spec == &package.id
-                        || spec == &package.name
-                        || spec == &format!("{}@{}", package.name, package.version)
-                });
-                if let Some(package) = candidates.next().filter(|_| candidates.next().is_none()) {
+                if let Some(package) = self.exactly(spec) {
                     picked.insert(&package.id, package);
                 } else {
                     picked = self.tree_packages(ctx, build, deadline)?;
@@ -199,6 +194,16 @@ impl Metadata {
         })
     }
 
+    /// The one package `spec` names by its ID, its name or `name@version`, if exactly one.
+    pub(super) fn exactly(&self, spec: &str) -> Option<&Package> {
+        let mut candidates = self.packages.iter().filter(|package| {
+            spec == package.id
+                || spec == package.name
+                || spec == format!("{}@{}", package.name, package.version)
+        });
+        candidates.next().filter(|_| candidates.next().is_none())
+    }
+
     pub(super) fn find(&self, id: &str) -> Option<&Package> {
         self.packages.iter().find(|package| package.id == id)
     }
@@ -248,10 +253,8 @@ pub(super) fn build(
         if let Some(built) = built {
             return Ok((built, GROUP));
         }
-        ctx.launcher.note(
-            "fastgate: the group's Cargo build failed before it reached this target's tests; \
-             building the target alone, with its own packages' features",
-        );
+        ctx.launcher
+            .note("fastgate: building the target alone, with its own packages' features");
     }
     alone(ctx, settings, metadata, stream, deadline).map(|built| (built, ALONE))
 }
@@ -390,9 +393,17 @@ pub(super) struct Artifact {
     pub target: Target,
     profile: Profile,
     executable: Option<PathBuf>,
+    /// The features Cargo built the package with for this artifact.
+    #[serde(default)]
+    features: Vec<String>,
 }
 
 impl Artifact {
+    /// Whether Cargo built the artifact with `feature` on.
+    pub(super) fn has_feature(&self, feature: &str) -> bool {
+        self.features.iter().any(|on| on == feature)
+    }
+
     /// Whether the artifact is a test harness rather than a plain program or library.
     pub(super) fn is_test(&self) -> bool {
         self.profile.test || self.target.kind.first().is_some_and(|kind| kind == "test")

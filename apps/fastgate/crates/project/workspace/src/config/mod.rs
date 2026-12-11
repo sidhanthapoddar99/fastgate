@@ -21,8 +21,8 @@ pub use build::checks::Check;
 pub use build::graph::{JobId, RunGraph};
 pub use build::resolve::{Config, Log, RustBuilds};
 pub use build::runs::{
-    DEFAULT_TIMEOUT, GoTest, PerFile, Run, RunKind, RustBuild, RustGroup, RustScope, RustTargets,
-    RustTest, Step, StepPath,
+    DEFAULT_TIMEOUT, GoTest, PerFile, Run, RunKind, RustBuild, RustGroup, RustScope, RustShare,
+    RustTargets, RustTest, Step, StepPath,
 };
 pub use keys::database;
 pub use keys::options::{CONFIG_DIR, FlagValue, OPTIONS, OptionDef};

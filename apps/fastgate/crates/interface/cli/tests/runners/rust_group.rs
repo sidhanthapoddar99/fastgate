@@ -73,7 +73,7 @@ fn features() {
 
 /// A `cargo` that records each test build it is asked for, in `calls`, the compiler jobs each one
 /// ran with, in `jobs`, and each metadata question, in `metadata`.
-fn recording(tools: &Path) -> String {
+pub(super) fn recording(tools: &Path) -> String {
     let log = |name: &str| {
         let path = tools.join(name);
         fs::write(&path, "").expect("call log");
@@ -100,11 +100,11 @@ fi
     )
 }
 
-fn calls(tools: &Path) -> Vec<String> {
+pub(super) fn calls(tools: &Path) -> Vec<String> {
     logged(tools, "calls")
 }
 
-fn logged(tools: &Path, name: &str) -> Vec<String> {
+pub(super) fn logged(tools: &Path, name: &str) -> Vec<String> {
     fs::read_to_string(tools.join(name))
         .expect("call log")
         .lines()
@@ -113,7 +113,7 @@ fn logged(tools: &Path, name: &str) -> Vec<String> {
 }
 
 /// The packages one recorded call names with `-p`.
-fn packages(call: &str) -> Vec<&str> {
+pub(super) fn packages(call: &str) -> Vec<&str> {
     let words: Vec<&str> = call.split_whitespace().collect();
     words
         .windows(2)
@@ -123,7 +123,7 @@ fn packages(call: &str) -> Vec<&str> {
 }
 
 /// Runs `fastgate run` with `words`, its targets and any flags, as JSON without fail-fast.
-fn run(sample: &Sample, words: &[&str], path: &str) -> (Value, i32) {
+pub(super) fn run(sample: &Sample, words: &[&str], path: &str) -> (Value, i32) {
     let args: Vec<&str> = ["run"]
         .into_iter()
         .chain(words.iter().copied())
@@ -140,7 +140,7 @@ fn run(sample: &Sample, words: &[&str], path: &str) -> (Value, i32) {
     (doc, code(&out))
 }
 
-fn target<'a>(doc: &'a Value, name: &str) -> &'a Value {
+pub(super) fn target<'a>(doc: &'a Value, name: &str) -> &'a Value {
     doc["targets"]
         .as_array()
         .and_then(|rows| rows.iter().find(|row| row["name"] == name))
@@ -479,7 +479,8 @@ fn a_second_run_in_the_same_lease_builds_again_and_sees_the_edit() {
 }
 
 /// Holds `alpha`'s build back until `gamma`'s error has stopped the group's build.
-const SLOW_BUILD: &str = "fn main() { std::thread::sleep(std::time::Duration::from_secs(5)); }\n";
+pub(super) const SLOW_BUILD: &str =
+    "fn main() { std::thread::sleep(std::time::Duration::from_secs(5)); }\n";
 
 #[test]
 fn a_target_its_groups_failed_build_never_reached_reports_its_own_features() {

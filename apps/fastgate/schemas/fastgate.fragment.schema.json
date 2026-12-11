@@ -336,7 +336,7 @@
           "default": "alone"
         }
       },
-      "description": "`[rust]`: how the Rust test targets of one Cargo workspace build. Targets build together when\nthey agree on their folder, command wrapper, variables, steps, manifest, output folder, profile\nand target kinds, and each names its packages and sets no features."
+      "description": "`[rust]`: how the Rust test targets of one Cargo workspace build. Targets build together when\nthey agree on their folder, command wrapper, variables, steps, manifest, output folder and\nprofile, and each names its packages. A target with features builds with them when it names one\npackage by its name, each feature is that package's own, and every other such target that names\nthat package asks the same features of it. Cargo then turns them on in that package, and in\nothers only where its feature table carries them. Targets that name their kinds build with\nthose that name theirs, and targets that take Cargo's default kinds with each other."
     },
     "OneTarget": {
       "oneOf": [

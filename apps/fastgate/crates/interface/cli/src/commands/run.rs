@@ -793,9 +793,11 @@ fn targets(
     let part = run.job.and_then(|job| job.part.as_ref());
     let file_cases = per_file::for_run(run.loaded, &picked.targets, run.job)
         .map_err(|why| Diagnostic::error(&code::CANNOT_START, why))?;
-    // Rust targets of one group share one Cargo build, chosen from the whole run's selection.
+    // Rust targets of one group share one Cargo build, chosen from the whole run's selection. A
+    // reused pass is keyed by that plan, so the verdict cache reads the planned config too.
     let selection = run.job.map_or(&picked.targets, |job| &job.selection);
-    let config = fastgate_lang_rust::builds::group::for_run(&run.loaded.config, selection);
+    let planned = fastgate_lang_rust::builds::group::loaded_for_run(run.loaded, selection);
+    let config = &planned.config;
     let scoped = fastgate_lang_rust::cargo::scoped_runs(&config.runs, &picked.rust_scopes);
     let go_cache = || {
         run.home
@@ -812,7 +814,7 @@ fn targets(
     let languages = crate::languages::run(&go, &rust);
     let req = Request {
         root: &run.loaded.root,
-        config: &config,
+        config,
         targets: &picked.targets,
         part,
         file_cases: Some(&file_cases),
@@ -843,7 +845,7 @@ fn targets(
     };
     let mut verdicts = run.verdicts.and_then(|(mode, args)| {
         let scope = fastgate_run::verdict_cache::Scope {
-            loaded: run.loaded,
+            loaded: &planned,
             home: run.home,
             project: run.project,
             run_id: run.run_id,

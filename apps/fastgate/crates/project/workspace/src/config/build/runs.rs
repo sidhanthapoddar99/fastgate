@@ -123,15 +123,34 @@ pub struct RustBuild {
     pub group: Option<Box<RustGroup>>,
 }
 
-/// One Cargo build for several Rust targets that agree on everything but their packages.
+/// One Cargo build for several Rust targets that agree on everything but their packages, features
+/// and target kinds.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RustGroup {
     /// The group's targets, by name.
     pub members: Vec<String>,
     /// Every member's declared packages, each once, in the order the members name them.
     pub packages: Vec<String>,
-    /// The target kinds every member declares, which a narrower selection of one target in a
-    /// run does not change.
+    /// Every member's features, each once and written `package/feature`, so each turns on in its
+    /// own member's package; no other member names that package with other features.
+    pub features: Vec<String>,
+    /// Every target kind any member declares, which a narrower selection of one target in a run
+    /// does not change.
+    pub targets: RustTargets,
+    /// Each member's own share of the build, in member order.
+    pub shares: Vec<RustShare>,
+}
+
+/// What one member of a group asks of the group's build.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RustShare {
+    /// The member's target name.
+    pub name: String,
+    /// The packages the member declares, as it spells them.
+    pub packages: Vec<String>,
+    /// Its features, each written `package/feature`.
+    pub features: Vec<String>,
+    /// The target kinds the member declares, which are the tests it takes from the build.
     pub targets: RustTargets,
 }
 
