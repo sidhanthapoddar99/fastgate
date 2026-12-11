@@ -256,6 +256,7 @@ fn report(parent: &target::In<'_>, records: Vec<Part>) -> TargetReport {
         writes: Err("no workload started"),
         peak_scope: "none",
         busy: None,
+        phases: Default::default(),
         log: PathBuf::new(),
         parts: Vec::new(),
     };
@@ -302,6 +303,7 @@ fn merge_parts(combined: &mut TargetReport, records: Vec<Part>) -> Option<u8> {
                     None => leaf.busy,
                     Some(_) => crate::process::busy::both(combined.busy, leaf.busy),
                 };
+                combined.phases = combined.phases.and(leaf.phases);
                 exit = Some(exit.unwrap_or(0).max(leaf.exit()));
                 merge(combined, *leaf, reason)
             }

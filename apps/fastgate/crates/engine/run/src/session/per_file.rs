@@ -47,7 +47,7 @@ pub(super) fn execute(
     ));
     let selection = selection(target, plan);
     watch.begin_window();
-    let read = || busy::reading(group.slice.as_ref());
+    let read = || busy::Sample::from(busy::reading(group.slice.as_ref()));
     let (mut batch, measured) = busy::watched(&read, || group.collect(&selection, &log, progress));
     // The target's slice measures its peak where it has one; elsewhere each case's own home did.
     let peak = group
@@ -280,6 +280,7 @@ fn report(
         memory_note: None,
         writes: batch.writes.unwrap_or(Err("no file started")),
         busy: samples.busy,
+        phases: Default::default(),
         log,
         parts: Vec::new(),
     }

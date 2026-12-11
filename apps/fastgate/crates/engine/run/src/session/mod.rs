@@ -96,6 +96,8 @@ pub struct TargetReport {
     pub memory_note: Option<String>,
     /// The CPU its processes used and the time none of them ran, when a cgroup measured them.
     pub busy: Option<crate::process::busy::Busy>,
+    /// Where its time went: build calls, test processes and lock waits, as its runner timed them.
+    pub phases: crate::process::Phases,
     pub log: PathBuf,
     pub parts: Vec<PartReport>,
 }
@@ -556,6 +558,7 @@ fn reuse(
         writes: Err("reused verdict"),
         peak_scope: "none",
         busy: None,
+        phases: Default::default(),
         log: req.dir.path().join(log),
         parts: Vec::new(),
     })
@@ -606,6 +609,7 @@ fn faulted(name: &str, log: PathBuf, d: Diagnostic) -> TargetReport {
         writes: Err("no workload started"),
         peak_scope: "none",
         busy: None,
+        phases: Default::default(),
         log,
         parts: Vec::new(),
     }

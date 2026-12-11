@@ -5,6 +5,7 @@ mod cargo;
 mod docs;
 mod harness;
 pub mod ids;
+mod lock_wait;
 mod pool;
 mod pretty;
 

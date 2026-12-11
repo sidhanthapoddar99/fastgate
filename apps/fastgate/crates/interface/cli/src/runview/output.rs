@@ -341,6 +341,7 @@ fn target_json(shown: &Shown<'_>, t: &TargetReport) -> Value {
     }
     let cpu = t.busy.map(|b| millis(b.cpu));
     busy_fields(&mut doc, cpu, t.busy.map(|b| millis(b.waiting)), ms(t.wall));
+    doc["phases"] = super::phases::of(t);
     if !t.parts.is_empty() {
         doc["parts"] = json!(
             t.parts
@@ -442,6 +443,7 @@ mod tests {
             }),
             peak_scope: "none",
             busy: None,
+            phases: Default::default(),
             log: "/l".into(),
             parts: Vec::new(),
         }

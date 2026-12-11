@@ -212,7 +212,10 @@ pub(super) fn build(
     let mut args = words(&["cargo", "test", "--no-run", "--message-format=json"]);
     args.extend(super::args::cargo_args(settings, "--profile"));
     args.extend(super::args::cargo_target_args(&settings.targets));
-    let result = capture(ctx, &super::placed(ctx, args), deadline, MAX_OUTPUT)?;
+    let placed = super::placed(ctx, args);
+    let result = ctx
+        .launcher
+        .building(|| capture(ctx, &placed, deadline, MAX_OUTPUT))?;
     log_lines(ctx, &result.stderr);
     if result.end.killed {
         return Err(incomplete(ctx, "Cargo exceeded the Rust target deadline"));
@@ -547,9 +550,10 @@ fn capture(
     deadline: Instant,
     bytes: usize,
 ) -> fastgate_diag::Result<Captured> {
-    let result = ctx
-        .launcher
-        .run_bounded(args, &[], remaining(ctx, deadline)?, bytes)?;
+    let result = super::lock_wait::watched(ctx, |watch| {
+        ctx.launcher
+            .run_bounded_watched(args, &[], remaining(ctx, deadline)?, bytes, watch)
+    })?;
     if ctx.launcher.freeze()? != Retire::Clean {
         return Err(incomplete(ctx, "a Cargo command left a process running"));
     }

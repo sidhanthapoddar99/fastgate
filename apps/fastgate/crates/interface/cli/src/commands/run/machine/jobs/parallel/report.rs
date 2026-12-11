@@ -340,9 +340,15 @@ fn render(
 
 /// A split target's CPU time and effective width. Its parts run in separate cgroups at once, so
 /// no counter says when none of them ran: its waiting time and share stay unknown, while their
-/// CPU times add up.
+/// CPU times add up, and so do their phases. Its phases are `null`, unknown, when a part that
+/// started gave no report, because the sum would leave that part's time out.
 fn measured(target: &mut Value, merged: &Merge, wall: Duration) {
     crate::runview::output::busy_fields(target, merged.cpu(), None, wall.as_secs_f64() * 1000.0);
+    target["phases"] = if merged.incomplete {
+        Value::Null
+    } else {
+        crate::runview::phases::summed(&merged.phases)
+    };
 }
 
 /// A split target's own wall time: from its first part's grant to its last part's end, or to now
@@ -379,6 +385,8 @@ struct Merge {
     cpu_ms: u64,
     measured: bool,
     unmeasured: bool,
+    /// The `phases` of each part that ran, `null` for one that reported none.
+    phases: Vec<Value>,
 }
 
 impl Merge {
@@ -477,7 +485,9 @@ impl Merge {
     }
 
     fn measure(&mut self, packet: &reports::Packet) {
-        match packet.worker.document["targets"][0]["cpu_ms"].as_u64() {
+        let target = &packet.worker.document["targets"][0];
+        self.phases.push(target["phases"].clone());
+        match target["cpu_ms"].as_u64() {
             Some(ms) => {
                 self.cpu_ms = self.cpu_ms.saturating_add(ms);
                 self.measured = true;
@@ -738,6 +748,7 @@ mod tests {
             let target = &mut packet.worker.document["targets"][0];
             target["cpu_ms"] = json!(7_500);
             target["waiting_ms"] = json!(2_500);
+            target["phases"] = json!({"build_ms": 1_000, "build_cpu_ms": 3_000, "test_ms": 8_000, "lock_wait_ms": 250});
             packet
         };
         let mut merged = Merge::default();
@@ -750,16 +761,55 @@ mod tests {
         assert_eq!(target["effective_width"], 3.0);
         assert!(target["waiting_ms"].is_null(), "{target}");
         assert!(target["waiting_share"].is_null(), "not 100%: {target}");
+        assert_eq!(
+            target["phases"],
+            json!({"build_ms": 4_000, "build_cpu_ms": 12_000, "test_ms": 32_000, "lock_wait_ms": 1_000}),
+            "each part's phases add up: {target}"
+        );
 
-        // A fifth part stopped after it started: its CPU is missing from the sum.
+        // A fifth part stopped after it started: its CPU and its phases are missing from the sums.
         merged.incomplete = true;
         measured(&mut target, &merged, Duration::from_secs(10));
         assert!(target["cpu_ms"].is_null() && target["effective_width"].is_null());
-        // One part that ran unmeasured leaves the sum unknown too.
+        assert!(target["phases"].is_null(), "unknown, never low: {target}");
+        // One part that ran unmeasured, with no phases, leaves both sums unknown too.
         let mut merged = Merge::default();
         merged.judged(measured_part()).unwrap();
         merged.judged(part(0, false, 1)).unwrap();
         assert_eq!(merged.cpu(), None);
+        measured(&mut target, &merged, Duration::from_secs(10));
+        assert!(target["phases"].is_null(), "unknown, never low: {target}");
+    }
+
+    #[test]
+    fn a_part_that_settled_unjudged_leaves_the_split_targets_phases_unknown() {
+        let mut part_with_phases = part(0, false, 1);
+        part_with_phases.worker.document["targets"][0]["phases"] = json!({"build_ms": 1_000, "build_cpu_ms": 3_000, "test_ms": 8_000, "lock_wait_ms": 250});
+        let mut merged = Merge::default();
+        let mut warnings = Vec::new();
+        merged
+            .add(
+                "a",
+                Some(Settled::Judged(Box::new(part_with_phases))),
+                false,
+                None,
+                &mut warnings,
+            )
+            .unwrap();
+        let mut target = json!({});
+        measured(&mut target, &merged, Duration::from_secs(10));
+        assert_eq!(target["phases"]["build_ms"], 1_000, "{target}");
+        merged
+            .add(
+                "b",
+                Some(Settled::Unjudged(fault("the part's worker died"))),
+                false,
+                None,
+                &mut warnings,
+            )
+            .unwrap();
+        measured(&mut target, &merged, Duration::from_secs(10));
+        assert!(target["phases"].is_null(), "unknown, never low: {target}");
     }
 
     #[test]

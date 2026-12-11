@@ -1,0 +1,225 @@
+//! What one target's launcher did, by kind of work: the build calls a runner timed, the test
+//! processes it ran, the CPU its native cases used, and the time its tools said they waited on a
+//! lock. The CPU sampler reads it beside the target's cgroup counter, because native cases run
+//! outside that cgroup and report their CPU only when they end.
+
+use super::busy::Activity;
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
+
+/// Where a target's time went, as its launcher saw it. Each part is `None` when the target did
+/// no work of that kind, or no runner timed it.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Phases {
+    /// The build calls' wall time, summed.
+    pub build: Option<Duration>,
+    /// From the first test process's start to the last one's end.
+    pub test: Option<Duration>,
+    /// How long the build tool said it waited on a file lock, summed over the calls a runner
+    /// watched; zero when it watched and the tool never waited.
+    pub lock_wait: Option<Duration>,
+}
+
+impl Phases {
+    /// Two passes or parts of one target together: each part summed, and absent only when it
+    /// is absent from both.
+    pub fn and(self, other: Self) -> Self {
+        let add = |a: Option<Duration>, b: Option<Duration>| match (a, b) {
+            (Some(a), Some(b)) => Some(a + b),
+            (a, b) => a.or(b),
+        };
+        Self {
+            build: add(self.build, other.build),
+            test: add(self.test, other.test),
+            lock_wait: add(self.lock_wait, other.lock_wait),
+        }
+    }
+}
+
+impl super::Launcher {
+    /// Runs `build`, one build call of the target's runner, and counts its wall time and the
+    /// slice's CPU while it runs as the target's build.
+    pub fn building<T>(&self, build: impl FnOnce() -> T) -> T {
+        let started = Instant::now();
+        self.work.build_started();
+        let out = build();
+        self.work.build_ended(started.elapsed());
+        out
+    }
+
+    /// Runs `test`, test work the target's runner starts as a producer, and counts it in the
+    /// target's test span.
+    pub fn testing<T>(&self, test: impl FnOnce() -> T) -> T {
+        self.work.test_started(Instant::now());
+        let out = test();
+        self.work.test_ended(Instant::now());
+        out
+    }
+
+    /// The runner's tool said it waited this long on a file lock.
+    pub fn waited_on_lock(&self, wait: Duration) {
+        self.work.waited_on_lock(wait);
+    }
+
+    /// Where the target's time went so far, over every pass.
+    pub fn phases(&self) -> Phases {
+        self.work.phases()
+    }
+}
+
+/// The launcher's running record, shared with the CPU sampler.
+#[derive(Debug, Default)]
+pub(super) struct Work(Mutex<Record>);
+
+#[derive(Debug, Default)]
+struct Record {
+    activity: Activity,
+    build: Option<Duration>,
+    lock_wait: Option<Duration>,
+    first_test: Option<Instant>,
+    last_test: Option<Instant>,
+}
+
+impl Work {
+    fn record(&self) -> std::sync::MutexGuard<'_, Record> {
+        self.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    pub(super) fn activity(&self) -> Activity {
+        self.record().activity
+    }
+
+    pub(super) fn phases(&self) -> Phases {
+        let r = self.record();
+        Phases {
+            build: r.build,
+            test: r
+                .first_test
+                .zip(r.last_test)
+                .map(|(first, last)| last.saturating_duration_since(first)),
+            lock_wait: r.lock_wait,
+        }
+    }
+
+    pub(super) fn build_started(&self) {
+        let mut r = self.record();
+        r.activity.builds_started += 1;
+        r.activity.builds_live += 1;
+    }
+
+    pub(super) fn build_ended(&self, wall: Duration) {
+        let mut r = self.record();
+        r.activity.builds_live = r.activity.builds_live.saturating_sub(1);
+        r.build = Some(r.build.unwrap_or_default() + wall);
+    }
+
+    pub(super) fn waited_on_lock(&self, wait: Duration) {
+        let mut r = self.record();
+        r.lock_wait = Some(r.lock_wait.unwrap_or_default() + wait);
+    }
+
+    pub(super) fn test_started(&self, at: Instant) {
+        let mut r = self.record();
+        r.first_test = Some(r.first_test.map_or(at, |first| first.min(at)));
+    }
+
+    pub(super) fn test_ended(&self, at: Instant) {
+        let mut r = self.record();
+        r.last_test = Some(r.last_test.map_or(at, |last| last.max(at)));
+    }
+
+    pub(super) fn case_started(&self, at: Instant) {
+        self.test_started(at);
+        let mut r = self.record();
+        r.activity.cases_started += 1;
+        r.activity.cases_live += 1;
+    }
+
+    /// A native case ended, with the CPU its process tree used, or `None` when it could not be
+    /// read, which leaves every span that saw it end unmeasured.
+    pub(super) fn case_ended(&self, at: Instant, cpu: Option<Duration>) {
+        self.test_ended(at);
+        let mut r = self.record();
+        let a = &mut r.activity;
+        a.cases_live = a.cases_live.saturating_sub(1);
+        match cpu.and_then(|cpu| u64::try_from(cpu.as_micros()).ok()) {
+            Some(usec) => a.case_usec = a.case_usec.saturating_add(usec),
+            None => a.case_unknown += 1,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn ms(n: u64) -> Duration {
+        Duration::from_millis(n)
+    }
+
+    #[test]
+    fn a_launcher_that_did_nothing_reports_no_phase_never_zero() {
+        assert_eq!(Work::default().phases(), Phases::default());
+    }
+
+    #[test]
+    fn builds_and_lock_waits_sum_and_tests_span_first_start_to_last_end() {
+        let work = Work::default();
+        let t0 = Instant::now();
+        work.build_started();
+        assert_eq!(work.activity().builds_live, 1);
+        work.waited_on_lock(ms(300));
+        work.build_ended(ms(900));
+        work.build_started();
+        work.build_ended(ms(100));
+        work.case_started(t0);
+        work.case_started(t0 + ms(50));
+        work.case_ended(t0 + ms(1_000), Some(ms(1_000)));
+        work.case_ended(t0 + ms(1_200), Some(ms(950)));
+        let phases = work.phases();
+        assert_eq!(phases.build, Some(ms(1_000)));
+        assert_eq!(phases.lock_wait, Some(ms(300)));
+        assert_eq!(phases.test, Some(ms(1_200)));
+        let activity = work.activity();
+        assert_eq!(activity.builds_started, 2);
+        assert_eq!((activity.builds_live, activity.cases_live), (0, 0));
+        assert_eq!(activity.cases_started, 2);
+        assert_eq!(activity.case_usec, 1_950_000);
+        assert_eq!(activity.case_unknown, 0);
+    }
+
+    #[test]
+    fn a_case_with_no_cpu_reading_is_counted_as_unknown() {
+        let work = Work::default();
+        let t0 = Instant::now();
+        work.case_started(t0);
+        work.case_ended(t0 + ms(10), None);
+        assert_eq!(work.activity().case_unknown, 1);
+        assert_eq!(work.activity().case_usec, 0);
+    }
+
+    #[test]
+    fn parts_add_each_phase_and_keep_an_absent_one_absent() {
+        let a = Phases {
+            build: Some(ms(5)),
+            test: None,
+            lock_wait: Some(ms(1)),
+        };
+        let b = Phases {
+            build: Some(ms(7)),
+            test: Some(ms(3)),
+            lock_wait: None,
+        };
+        assert_eq!(
+            a.and(b),
+            Phases {
+                build: Some(ms(12)),
+                test: Some(ms(3)),
+                lock_wait: Some(ms(1)),
+            }
+        );
+        assert_eq!(Phases::default().and(Phases::default()), Phases::default());
+    }
+}

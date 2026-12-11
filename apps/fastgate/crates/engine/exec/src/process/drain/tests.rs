@@ -323,3 +323,44 @@ fn a_stream_that_ends_in_a_broken_pipe_is_whole_and_not_a_fault() {
         crate::producer::reap(d.child.take().expect("the exited leader")).expect("reap");
     }
 }
+
+#[test]
+fn a_watched_capture_sees_stderr_as_it_arrives_and_keeps_both_streams_whole() {
+    let child = producer("echo first >&2; echo out; sleep 0.4; echo second >&2");
+    let limits = Limits {
+        cap: Some(Duration::from_secs(30)),
+        grace: Duration::from_secs(5),
+    };
+    type Seen = Vec<(Vec<u8>, Instant)>;
+    let seen: Arc<Mutex<Seen>> = Arc::default();
+    let into = Arc::clone(&seen);
+    let watch: Watch = Arc::new(move |piece: &[u8]| {
+        into.lock().unwrap().push((piece.to_vec(), Instant::now()));
+    });
+    let mut d = capture_watched(
+        child,
+        &limits,
+        Instant::now(),
+        ByteBudget::new(1024),
+        &mut || true,
+        watch,
+    )
+    .expect("monitors start");
+    assert_eq!(d.termination, Termination::Natural);
+    let [out, err] = d.take_captured();
+    assert_eq!(out, b"out\n", "stdout is captured, never watched");
+    assert_eq!(err, b"first\nsecond\n");
+    let seen = seen.lock().unwrap();
+    let watched: Vec<u8> = seen.iter().flat_map(|(piece, _)| piece.clone()).collect();
+    assert_eq!(
+        watched, err,
+        "the watch saw every stderr byte once, in order"
+    );
+    let first = seen.first().expect("a first piece").1;
+    let last = seen.last().expect("a last piece").1;
+    assert!(
+        last.duration_since(first) >= Duration::from_millis(300),
+        "each piece was shown when it was read, not at the end"
+    );
+    crate::producer::reap(d.child.take().expect("the exited leader")).expect("reap");
+}

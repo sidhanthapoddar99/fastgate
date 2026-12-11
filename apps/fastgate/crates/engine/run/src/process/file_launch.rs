@@ -122,7 +122,8 @@ impl Launcher {
         if let Some(lease) = self.env.get(LEASE_ENV) {
             env.push((CASE_LEASE_ENV.to_owned(), lease.clone()));
         }
-        native_case::run_beside_siblings(native_case::Request {
+        self.work.case_started(Instant::now());
+        let finished = native_case::run_beside_siblings(native_case::Request {
             argv: &args,
             environment: &env,
             cwd,
@@ -131,8 +132,11 @@ impl Launcher {
             grace: self.grace,
             max_output: bytes,
             home: &self.home,
-        })
-        .map_err(|why| Diagnostic::error(&code::INTERRUPTED, self.redact(&why)).into())
+        });
+        // A supervisor that failed reports no CPU, so the target's CPU stays unknown.
+        let cpu = finished.as_ref().ok().and_then(|done| done.cpu);
+        self.work.case_ended(Instant::now(), cpu);
+        finished.map_err(|why| Diagnostic::error(&code::INTERRUPTED, self.redact(&why)).into())
     }
 
     /// A new folder of one native case, named for the runner and numbered by this launcher.

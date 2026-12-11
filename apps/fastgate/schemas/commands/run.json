@@ -187,13 +187,17 @@
         "effective_width": {
           "type": ["number", "null"],
           "minimum": 0,
-          "description": "The cores the run kept busy on average: its targets' cpu_ms, from each target's cgroup cpu.stat, over the run's elapsed time, to one decimal. Compare it with width. null when a target that ran had no cgroup to measure it, never 0."
+          "description": "The cores the run kept busy on average: its targets' cpu_ms, from each target's cgroup cpu.stat and its native cases, over the run's elapsed time, to one decimal. Compare it with width. null when a target that ran had no cgroup to measure it, never 0."
         },
         "waiting_share": {
           "type": ["number", "null"],
           "minimum": 0,
           "maximum": 1,
           "description": "The targets' waiting_ms over their summed wall_ms, to two decimals: at least this share of the time no process of a target used a CPU. null when a target that ran had no cgroup to measure it, never 0."
+        },
+        "phases": {
+          "oneOf": [{ "type": "null" }, { "$ref": "#/$defs/phases" }],
+          "description": "The phases of the targets that ran, summed key by key, in target time: targets that run at once each add their own, so a sum can exceed the run's elapsed time. A key is null when no target had it; build_cpu_ms is null too when a target that built has none. The whole object is null, unknown, when a target that ran has null phases, because every sum would leave its time out."
         },
         "log": {
           "oneOf": [
@@ -269,6 +273,33 @@
     }
   ],
   "$defs": {
+    "phases": {
+      "type": "object",
+      "required": ["build_ms", "build_cpu_ms", "test_ms", "lock_wait_ms"],
+      "additionalProperties": false,
+      "properties": {
+        "build_ms": {
+          "type": ["integer", "null"],
+          "minimum": 0,
+          "description": "The wall time of the runner's build calls, such as Rust's `cargo test --no-run`, summed; null when the target made none."
+        },
+        "build_cpu_ms": {
+          "type": ["integer", "null"],
+          "minimum": 0,
+          "description": "The CPU the target's cgroup charged in the 100 ms samples in which a build call ran; null when it made none or no cgroup measured it."
+        },
+        "test_ms": {
+          "type": ["integer", "null"],
+          "minimum": 0,
+          "description": "From the first test process's start to the last one's end: native cases, their listing calls and doctests; null when none ran."
+        },
+        "lock_wait_ms": {
+          "type": ["integer", "null"],
+          "minimum": 0,
+          "description": "How long Cargo said it waited on a file lock: from each `Blocking waiting for file lock` line on its stderr to its next line, summed over every Cargo call; 0 when it never waited, null when no Cargo call ran."
+        }
+      }
+    },
     "limits": {
       "type": "object",
       "description": "Present only when a limit the unit got is policed or not applied, on a backend whose reports name their limits. Read back from the unit, never copied from the ask. A Linux report never has it.",
@@ -612,12 +643,12 @@
         "cpu_ms": {
           "type": ["integer", "null"],
           "minimum": 0,
-          "description": "The CPU time the target's processes used, every core summed, from its cgroup's cpu.stat; null when no cgroup measured it."
+          "description": "The CPU time the target's processes used, every core summed: its cgroup's cpu.stat, plus the CPU each native case's process tree used, which runs outside that cgroup. null when no cgroup measured it or a case's CPU could not be read."
         },
         "waiting_ms": {
           "type": ["integer", "null"],
           "minimum": 0,
-          "description": "At least this long no process of the target used a CPU, from its cgroup's cpu.stat read every 100 ms; null when no cgroup measured it."
+          "description": "At least this long no process of the target used a CPU, from its cgroup's cpu.stat read every 100 ms; a sample in which a native case ran never counts. null when no cgroup measured it."
         },
         "effective_width": {
           "type": ["number", "null"],
@@ -629,6 +660,10 @@
           "minimum": 0,
           "maximum": 1,
           "description": "waiting_ms over wall_ms, to two decimals; null when no cgroup measured it or it had no wall time."
+        },
+        "phases": {
+          "oneOf": [{ "type": "null" }, { "$ref": "#/$defs/phases" }],
+          "description": "Where the target's time went, as its runner timed it. A split target sums its parts'. null, unknown, when a split target's part started and gave no report or no phases, because the sum would leave that part's time out."
         },
         "tmpfs": { "$ref": "envelope.json#/$defs/tmpfs" },
         "parts": {

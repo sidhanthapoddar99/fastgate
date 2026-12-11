@@ -61,8 +61,9 @@ impl Progress {
         self.theme.unwrap_or(fastgate_tui::Scheme::Violet)
     }
 
-    /// The run document's progress numbers: the estimate it started with, and from its targets'
-    /// cgroups its effective width, the CPU time over the run's wall time, and its waiting share.
+    /// The run document's progress numbers: the estimate it started with, from its targets'
+    /// cgroups its effective width, the CPU time over the run's wall time, and its waiting share,
+    /// and its targets' phases summed.
     pub(super) fn describe(&self, doc: &mut Value, elapsed_ms: u64) {
         if let Some(start) = &self.start {
             doc["estimate"] = estimate(start);
@@ -71,6 +72,7 @@ impl Progress {
             let (width, waiting) = run_busy(doc, elapsed_ms);
             doc["effective_width"] = json!(width);
             doc["waiting_share"] = json!(waiting);
+            doc["phases"] = crate::runview::phases::of_run(&doc["targets"]);
         }
     }
 }
