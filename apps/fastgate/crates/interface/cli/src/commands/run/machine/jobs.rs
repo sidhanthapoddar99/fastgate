@@ -1,6 +1,7 @@
 //! Dispatch selected targets inside the supervisor's one verified queue lease.
 
 mod build_width;
+mod folders;
 mod parallel;
 mod reports;
 mod share;

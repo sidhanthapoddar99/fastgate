@@ -1,4 +1,5 @@
-//! How wide a Rust group's one build may run. Every member of a group that starts together may
+//! How wide a Rust group's one build may run, for the parts and targets after steps whose
+//! output folder funds none of their builds. Every member of a group that starts together may
 //! wait for the one Cargo build the first of them makes, so that build may use the threads of
 //! every member started with it, not only the share of whichever member reaches it first.
 //!
@@ -22,20 +23,16 @@ pub(super) struct Pool {
 
 /// The pools among the leaves about to start: for each group building together in this run, its
 /// members in `ready` whose summed threads are more than their own share. `ready` holds the leaves
-/// about to start and their shares, and `groups` the members of each group, by the names their
-/// leaves run under.
-pub(super) fn pools(ready: &BTreeMap<JobId, u32>, groups: &[Vec<String>]) -> Vec<Pool> {
-    let group_of = |id: &JobId| {
-        let name = match id {
-            JobId::Target(name) | JobId::Part { name, .. } => name,
-            JobId::Step(_) | JobId::Prepare(_) => return None,
-        };
-        groups.iter().position(|members| members.contains(name))
-    };
-    let mut started: BTreeMap<usize, Pool> = BTreeMap::new();
+/// about to start and their shares, and `pool_of` names the group whose one build each leaf's
+/// threads fund, if any.
+pub(super) fn pools<K: Ord>(
+    ready: &BTreeMap<JobId, u32>,
+    pool_of: impl Fn(&JobId) -> Option<K>,
+) -> Vec<Pool> {
+    let mut started: BTreeMap<K, Pool> = BTreeMap::new();
     for (id, threads) in ready {
-        if let Some(group) = group_of(id) {
-            let pool = started.entry(group).or_insert_with(|| Pool {
+        if let Some(key) = pool_of(id) {
+            let pool = started.entry(key).or_insert_with(|| Pool {
                 members: BTreeSet::new(),
                 threads: 0,
             });
@@ -119,8 +116,19 @@ mod tests {
         list.iter().map(|name| (*name).to_owned()).collect()
     }
 
+    /// The pool of each leaf, by the group that names the name it runs under.
+    fn grouped(groups: &[Vec<String>]) -> impl Fn(&JobId) -> Option<usize> + '_ {
+        |id| {
+            let name = match id {
+                JobId::Target(name) | JobId::Part { name, .. } => name,
+                JobId::Step(_) | JobId::Prepare(_) => return None,
+            };
+            groups.iter().position(|members| members.contains(name))
+        }
+    }
+
     fn widths(ready: &BTreeMap<JobId, u32>, groups: &[Vec<String>]) -> BTreeMap<JobId, u32> {
-        let pools = pools(ready, groups);
+        let pools = pools(ready, grouped(groups));
         ready
             .keys()
             .filter_map(|id| Some((id.clone(), build_threads(&pools, id)?)))
@@ -161,7 +169,7 @@ mod tests {
             "go is in no group, and delta starts without epsilon"
         );
         assert_eq!(
-            pools(&ready, &groups).len(),
+            pools(&ready, grouped(&groups)).len(),
             1,
             "a lone member forms no pool"
         );

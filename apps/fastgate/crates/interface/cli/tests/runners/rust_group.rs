@@ -123,7 +123,7 @@ fn packages(call: &str) -> Vec<&str> {
 }
 
 /// Runs `fastgate run` with `words`, its targets and any flags, as JSON without fail-fast.
-fn run(sample: &Sample, words: &[&str], path: &str) -> (Value, i32) {
+pub(super) fn run(sample: &Sample, words: &[&str], path: &str) -> (Value, i32) {
     let args: Vec<&str> = ["run"]
         .into_iter()
         .chain(words.iter().copied())

@@ -69,6 +69,8 @@ struct Batch {
     shares: BTreeMap<JobId, TargetShare>,
     /// The members started together that fund their group's one build, until all are retired.
     pools: super::build_width::Pools,
+    /// The output folders whose builds the targets that write them fund.
+    folders: super::folders::Folders,
     results: BTreeMap<JobId, Settled>,
     report_bytes: usize,
     timing_bytes: usize,
@@ -92,6 +94,7 @@ impl Driver<'_, '_> {
             active: BTreeMap::new(),
             shares: BTreeMap::new(),
             pools: Default::default(),
+            folders: super::folders::Folders::new(dir.clone()),
             results: BTreeMap::new(),
             report_bytes: 0,
             timing_bytes: 0,
@@ -111,6 +114,7 @@ impl Driver<'_, '_> {
                     for event in receive.try_iter() {
                         self.observe(batch, event)?;
                     }
+                    batch.release_folders()?;
                     let interrupted = self.interrupt.requested();
                     if !interrupted
                         && self
@@ -168,8 +172,23 @@ impl Driver<'_, '_> {
         logs: LogDirectory,
         mut launch: impl FnMut(JobId, TargetJob) -> Result<(), Failure>,
     ) -> Result<(), Failure> {
+        use fastgate_lang_rust::builds::group::BuildPool;
         let ready = self.widths(batch)?;
-        let pools = super::build_width::pools(&ready, &self.groups);
+        let pools = super::build_width::pools(&ready, |id| match self.build_pool(id)? {
+            BuildPool::Group(group) => Some(group),
+            BuildPool::Folder(_) => None,
+        });
+        let runs: BTreeMap<JobId, RunId> = ready
+            .keys()
+            .map(|id| (id.clone(), RunId::generate()))
+            .collect();
+        // Every leaf joins its output folder's ledger before any of them starts, so the first build
+        // already counts the threads of those that wait for it.
+        for (id, threads) in &ready {
+            if let Some(BuildPool::Folder(key)) = self.build_pool(id) {
+                batch.folders.join(id, &key, runs[id].as_str(), *threads);
+            }
+        }
         let result = batch.graph.submit_ready_where(
             |id| ready.contains_key(id),
             |id| {
@@ -190,9 +209,10 @@ impl Driver<'_, '_> {
                     coordinator: crate::frame::worker::Coordinator::current(RunId::new(
                         self.work.run_id,
                     )?)?,
-                    run: RunId::generate(),
+                    run: runs[id].clone(),
                     threads,
-                    build_threads: super::build_width::build_threads(&pools, id),
+                    build_threads: super::build_width::build_threads(&pools, id)
+                        .or_else(|| batch.folders.build_threads(id)),
                     logs,
                 };
                 let run = job.run.clone();
@@ -201,7 +221,12 @@ impl Driver<'_, '_> {
                 let launched = launch(id.clone(), job);
                 let step = match launched {
                     Ok(()) => ShareMove::Start,
-                    Err(_) => ShareMove::Unlaunched,
+                    Err(_) => {
+                        // Nothing ran on its width, which goes back now, so no build may count it.
+                        batch.folders.leave_now(id).map_err(fault)?;
+                        batch.folders.returned(id);
+                        ShareMove::Unlaunched
+                    }
                 };
                 batch.shares.insert(id.clone(), share(funded, step)?);
                 launched?;
@@ -237,7 +262,27 @@ impl Driver<'_, '_> {
                 let name = part.unwrap_or(target);
                 Ok((id.clone(), name, &self.work.loaded.config.runs[name].kind))
             });
-        fastgate_run::width::split(self.width, &active, self.parallel, ready)
+        let folder = |id: &JobId| match self.build_pool(id) {
+            Some(fastgate_lang_rust::builds::group::BuildPool::Folder(key)) => Some(key),
+            _ => None,
+        };
+        // A leaf's output folder funds its builds when another leaf of the folder starts with it
+        // or still holds threads in the run.
+        let pooled = |id: &JobId, others: &[&JobId]| {
+            folder(id).is_some_and(|key| {
+                batch.folders.running(&key)
+                    || others
+                        .iter()
+                        .any(|other| folder(other).as_ref() == Some(&key))
+            })
+        };
+        fastgate_run::width::split(self.width, &active, self.parallel, ready, pooled)
+    }
+
+    /// The pool a leaf's Rust builds join, if any.
+    fn build_pool(&self, id: &JobId) -> Option<fastgate_lang_rust::builds::group::BuildPool> {
+        let (target, part) = leaf(id).ok()?;
+        crate::frame::worker::build_pool(&self.work.loaded.config, &self.groups, target, part)
     }
 
     fn observe(&self, batch: &mut Batch, event: WorkerEvent) -> Result<(), Failure> {
@@ -419,8 +464,10 @@ pub(super) fn leaf(id: &JobId) -> Result<(&str, Option<&str>), Failure> {
 
 impl Batch {
     /// Moves a finished leaf's share to exited, then returns its width when its processes are
-    /// shown retired, or keeps it stranded when they are not. A retired member of a pool keeps its
-    /// width until every member of its pool is retired, then the whole pool's goes back.
+    /// shown retired, or keeps it stranded when they are not. A retired member of a group's pool
+    /// keeps its width until every member of its pool is retired, then the whole pool's goes back;
+    /// one whose output folder funds builds keeps it until its folder's builds can no longer count
+    /// it.
     fn settle_share(&mut self, id: &JobId, unretired: Option<String>) -> Result<(), Failure> {
         let started = self
             .shares
@@ -428,14 +475,30 @@ impl Batch {
             .ok_or_else(|| fault("the report named a leaf that holds no share"))?;
         let exited = share(started, ShareMove::Exit)?;
         let settled = match unretired {
-            Some(why) => share(exited, ShareMove::Strand(why))?,
-            None if self.pools.holds(id) => {
+            Some(why) => {
+                // Its processes may still run, so no build may count its width.
+                self.folders.leave_now(id).map_err(fault)?;
+                share(exited, ShareMove::Strand(why))?
+            }
+            None if self.pools.holds(id) || self.folders.holds(id) => {
                 share(share(exited, ShareMove::Retire)?, ShareMove::Pool)?
             }
             None => share(share(exited, ShareMove::Retire)?, ShareMove::Return)?,
         };
         self.shares.insert(id.clone(), settled);
         for member in self.pools.drain(id, &self.shares) {
+            if let Some(pooled) = self.shares.remove(&member) {
+                self.shares
+                    .insert(member, share(pooled, ShareMove::Return)?);
+            }
+        }
+        self.release_folders()
+    }
+
+    /// Returns the width of each retired target whose output folder's builds can no longer count
+    /// it.
+    fn release_folders(&mut self) -> Result<(), Failure> {
+        for member in self.folders.release(&self.shares) {
             if let Some(pooled) = self.shares.remove(&member) {
                 self.shares
                     .insert(member, share(pooled, ShareMove::Return)?);

@@ -2,6 +2,7 @@
 //! a RAM directory the run was admitted to.
 
 mod cargo_config;
+pub mod funded;
 pub mod group;
 mod workspace;
 
