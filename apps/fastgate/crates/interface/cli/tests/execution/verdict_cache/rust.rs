@@ -1,6 +1,7 @@
 //! A Rust target that declares its inputs reuses its verified pass by default: an unchanged rerun
-//! runs nothing, while `--no-cache`, a changed variable, an edited source, an opted-out target, an
-//! undeclared target and a compiler that changed during the run each run fresh.
+//! runs nothing, even after the first run in a checkout, while `--no-cache`, a changed variable, an
+//! edited source, an opted-out target, an undeclared target and a compiler that changed during the
+//! run each run fresh.
 
 use crate::common::{self, Sample, fixture};
 use serde_json::Value;
@@ -160,6 +161,29 @@ fn an_unchanged_rust_target_reuses_its_pass_unless_told_not_to() {
     assert!(edited["targets"][0]["reused"].is_null(), "{edited}");
 }
 
+/// Cargo makes its output folder in the checkout during the first build, beside the absent
+/// optional configs, which are checked by their own paths, so that first run stores its pass.
+#[test]
+fn the_first_run_in_a_checkout_stores_its_pass() {
+    let fixture = project(TARGET);
+    let root = fixture.sample.dir.path();
+    assert!(!root.join("target").exists() && !root.join("fastgate.local.toml").exists());
+    let first = run(&fixture, &[]);
+    assert!(root.join("target").is_dir(), "{first}");
+    let why = first["targets"][0]["cache"]["why"]
+        .as_str()
+        .unwrap_or_default();
+    assert!(why.ends_with("a verified pass was stored"), "{first}");
+    // The next run reuses that pass, or draws it for a verification sample.
+    let next = run(&fixture, &[]);
+    let cache = &next["targets"][0]["cache"];
+    assert!(
+        matches!(cache["state"].as_str(), Some("reused" | "sampled")),
+        "{next}"
+    );
+    assert_eq!(cache["origin"], first["run_id"], "{next}");
+}
+
 #[test]
 fn a_rust_target_that_opts_out_always_runs_fresh() {
     let fixture = project(&format!("{TARGET}path-independent = false\n"));
@@ -215,20 +239,17 @@ fn a_compiler_that_changes_during_the_run_stores_no_pass() {
         ("RUSTC", rustc.to_str().unwrap()),
         ("FIXTURE_TOOLCHAIN_MARK", mark.to_str().unwrap()),
     ];
-    // The first build makes Cargo's output folder, which refuses that run's store on its own.
     fs::write(&mark, "mark: one\n").unwrap();
-    run_env(&fixture, &[], &env);
-    fs::write(&mark, "mark: one\n").unwrap();
-    let second = run_env(&fixture, &[], &env);
-    assert_eq!(count(&fixture), 2, "{second}");
-    let why = second["targets"][0]["cache"]["why"]
+    let first = run_env(&fixture, &[], &env);
+    assert_eq!(count(&fixture), 1, "{first}");
+    let why = first["targets"][0]["cache"]["why"]
         .as_str()
         .unwrap_or_default();
-    assert!(why.contains("toolchain changed"), "{second}");
+    assert!(why.contains("toolchain changed"), "{first}");
 
     // The compiler says what it said when that run looked up, so a stored pass would match.
     fs::write(&mark, "mark: one\n").unwrap();
-    let third = run_env(&fixture, &[], &env);
-    assert_eq!(count(&fixture), 3, "{third}");
-    assert!(third["targets"][0]["reused"].is_null(), "{third}");
+    let second = run_env(&fixture, &[], &env);
+    assert_eq!(count(&fixture), 2, "{second}");
+    assert!(second["targets"][0]["reused"].is_null(), "{second}");
 }

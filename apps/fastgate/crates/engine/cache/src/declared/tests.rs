@@ -3,6 +3,9 @@ use crate::input::compare_inputs;
 use fastgate_workspace::config::{Find, LoadOptions, load};
 use std::{cell::RefCell, fs, process::Command, time::Duration};
 
+// Its search path and the tool link it makes use Unix paths.
+#[cfg(unix)]
+mod absent;
 mod derived;
 mod exclusions;
 mod listing;

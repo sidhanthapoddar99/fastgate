@@ -1,5 +1,6 @@
 //! Plant changes through the real run command and count actual producer executions.
 
+mod absent;
 mod coordinator;
 mod environment;
 mod git_calls;
@@ -133,6 +134,32 @@ impl Fixture {
         panic!("the eligible target never reused its pass");
     }
 
+    /// Runs the target once with its command held until `change` is made, and returns the run's
+    /// report. The command waits for a file in `.git`, which no snapshot lists, so the change lands
+    /// between the run's first look at its inputs and its look after the command.
+    fn run_held(&self, change: impl FnOnce(&Self)) -> Value {
+        self.write(".git/hold", "");
+        let mut child = self
+            .command("one")
+            .args(["run", "--cache", "--json", "t"])
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let deadline = Instant::now() + Duration::from_secs(15);
+        while !self.root().join(".git/ready").is_file() {
+            assert!(child.try_wait().unwrap().is_none() && Instant::now() < deadline);
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        change(self);
+        self.write(".git/release", "");
+        let report = passed(child.wait_with_output().unwrap());
+        for mark in ["hold", "ready", "release"] {
+            fs::remove_file(self.root().join(".git").join(mark)).unwrap();
+        }
+        report
+    }
+
     fn changed(&self, change: impl FnOnce(&Self)) {
         self.prime();
         change(self);
@@ -217,25 +244,12 @@ fn changing_and_restoring_bytes_during_a_run_cannot_store_a_pass() {
 
 fn amended_during_run(restore: bool) {
     let f = Fixture::new();
-    f.write(".git/hold", "");
-    let mut child = f
-        .command("one")
-        .args(["run", "--cache", "--json", "t"])
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .unwrap();
-    let deadline = Instant::now() + Duration::from_secs(15);
-    while !f.root().join(".git/ready").is_file() {
-        assert!(child.try_wait().unwrap().is_none() && Instant::now() < deadline);
-        std::thread::sleep(Duration::from_millis(10));
-    }
-    f.write("fixture.in", "changed during run");
-    if restore {
-        f.write("fixture.in", "stable");
-    }
-    f.write(".git/release", "");
-    passed(child.wait_with_output().unwrap());
+    f.run_held(|f| {
+        f.write("fixture.in", "changed during run");
+        if restore {
+            f.write("fixture.in", "stable");
+        }
+    });
     f.run("one");
     assert_eq!(f.count(), 2);
 }
