@@ -8,6 +8,8 @@ use nix::unistd::Pid;
 use rustix::event::{PollFd, PollFlags, Timespec, poll};
 use rustix::process::{Pid as RustPid, PidfdFlags, pidfd_open};
 use std::io::{self, Read};
+use std::os::fd::{AsFd, BorrowedFd};
+use std::os::unix::net::UnixStream;
 use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::process::{Command, ExitStatus};
 use std::time::{Duration, Instant};
@@ -38,29 +40,104 @@ pub(super) fn cancel(pid: u32) -> bool {
     signal::kill(Pid::from_raw(pid as i32), Signal::SIGTERM).is_ok()
 }
 
+/// What a supervisor watches besides its case: a stop sent as SIGTERM, and its children's exits.
+/// Installed once per supervisor, which is then the subreaper of everything its cases leave.
+pub(super) struct Watch {
+    cancelled: UnixStream,
+    child_exited: UnixStream,
+}
+
+impl Watch {
+    pub(super) fn install() -> io::Result<Self> {
+        crate::isolation::group::tree::become_subreaper().map_err(io::Error::other)?;
+        let (cancelled, cancellation) = UnixStream::pair()?;
+        signal_hook::low_level::pipe::register(signal_hook::consts::SIGTERM, cancellation)?;
+        let (child_exited, notify_exit) = UnixStream::pair()?;
+        child_exited.set_nonblocking(true)?;
+        signal_hook::low_level::pipe::register(signal_hook::consts::SIGCHLD, notify_exit)?;
+        Ok(Self {
+            cancelled,
+            child_exited,
+        })
+    }
+
+    /// Waits between cases until the parent writes or closes its end. A stop that comes first is
+    /// an error, so the supervisor ends.
+    pub(super) fn idle(&self, control: BorrowedFd<'_>) -> io::Result<()> {
+        loop {
+            let mut fds = [
+                PollFd::new(&control, PollFlags::IN),
+                PollFd::new(&self.cancelled, PollFlags::IN),
+            ];
+            match poll(&mut fds, None) {
+                Ok(_) if !fds[1].revents().is_empty() => {
+                    return Err(io::Error::new(
+                        io::ErrorKind::Interrupted,
+                        "the case supervisor was cancelled",
+                    ));
+                }
+                Ok(_) if !fds[0].revents().is_empty() => return Ok(()),
+                Ok(_) | Err(rustix::io::Errno::INTR) => {}
+                Err(error) => return Err(error.into()),
+            }
+        }
+    }
+}
+
+/// The usage of every child this process has reaped so far, before a case starts.
+pub(super) type Usage = (Option<Duration>, Option<u64>);
+
 pub(super) fn supervise(
     command: &mut Command,
     cap: Duration,
     grace: Duration,
 ) -> io::Result<Outcome> {
-    crate::isolation::group::tree::become_subreaper().map_err(io::Error::other)?;
-    let (mut cancelled, cancellation) = std::os::unix::net::UnixStream::pair()?;
-    let _cancel =
-        signal_hook::low_level::pipe::register(signal_hook::consts::SIGTERM, cancellation)?;
-    let (mut child_exited, notify_exit) = std::os::unix::net::UnixStream::pair()?;
-    child_exited.set_nonblocking(true)?;
-    let _notify =
-        signal_hook::low_level::pipe::register(signal_hook::consts::SIGCHLD, notify_exit)?;
+    let mut watch = Watch::install()?;
+    let control = std::io::stdin();
+    let case = Limits { cap, grace };
+    run_case(
+        &mut watch,
+        control.as_fd(),
+        || command.process_group(0).spawn(),
+        case,
+        None,
+    )
+}
+
+/// The time a case may run, and how long its descendants may outlive its leader.
+pub(super) struct Limits {
+    pub(super) cap: Duration,
+    pub(super) grace: Duration,
+}
+
+/// Runs one case to its end and retires every process it left, so this process has no child when
+/// it returns `Ok`. `spawn` starts the case as the leader of its own process group. With `before`,
+/// this supervisor ran earlier cases: the CPU is what this case added, and the peak is known only
+/// where this case raised it.
+pub(super) fn run_case(
+    watch: &mut Watch,
+    control: BorrowedFd<'_>,
+    spawn: impl FnOnce() -> io::Result<std::process::Child>,
+    limits: Limits,
+    before: Option<Usage>,
+) -> io::Result<Outcome> {
+    let Limits { cap, grace } = limits;
     let started = Instant::now();
     let deadline = started
         .checked_add(cap)
         .ok_or_else(|| io::Error::other("case time limit overflow"))?;
-    if !super::parent_present()? {
+    if !super::parent_present_on(control)? {
         return Err(io::ErrorKind::Interrupted.into());
     }
-    let child = command.process_group(0).spawn()?;
+    let child = spawn()?;
     let pid = Pid::from_raw(child.id() as i32);
-    let ended = wait(pid, &cancelled, &mut child_exited, deadline);
+    let ended = wait(
+        pid,
+        control,
+        &watch.cancelled,
+        &mut watch.child_exited,
+        deadline,
+    );
     let wall = started.elapsed();
     let (timed_out, interrupted) = match ended {
         Ok(ended) => ended,
@@ -72,7 +149,7 @@ pub(super) fn supervise(
     let escaped = if timed_out || interrupted {
         false
     } else {
-        match retire(pid, &mut cancelled, grace) {
+        match retire(pid, control, &mut watch.cancelled, grace) {
             Ok(escaped) => escaped,
             Err(error) => {
                 finish(pid, true)?;
@@ -87,7 +164,7 @@ pub(super) fn supervise(
             "the case supervisor was cancelled",
         ));
     }
-    let (cpu, peak_bytes) = super::unix_usage();
+    let (cpu, peak_bytes) = usage_since(before);
     Ok(Outcome {
         cpu,
         peak_bytes,
@@ -99,10 +176,30 @@ pub(super) fn supervise(
     })
 }
 
+/// What the children reaped since `before` used. CPU time adds up, so its share is exact. The
+/// peak is a running maximum over every child ever reaped, so a case's own peak is known only
+/// when it rose past every earlier case's; otherwise it cannot be told apart and is unknown.
+fn usage_since(before: Option<Usage>) -> Usage {
+    share(super::unix_usage(), before)
+}
+
+fn share((cpu, peak): Usage, before: Option<Usage>) -> Usage {
+    let Some((cpu_before, peak_before)) = before else {
+        return (cpu, peak);
+    };
+    (
+        cpu.zip(cpu_before)
+            .and_then(|(now, then)| now.checked_sub(then)),
+        peak.zip(peak_before)
+            .and_then(|(now, then)| (now > then).then_some(now)),
+    )
+}
+
 fn wait(
     pid: Pid,
-    cancelled: &std::os::unix::net::UnixStream,
-    child_exited: &mut std::os::unix::net::UnixStream,
+    control: BorrowedFd<'_>,
+    cancelled: &UnixStream,
+    child_exited: &mut UnixStream,
     deadline: Instant,
 ) -> io::Result<(bool, bool)> {
     let fd = pidfd_open(
@@ -111,7 +208,6 @@ fn wait(
     )?;
     // A test may wait for one of its own daemon helpers to be reaped. Reap adopted
     // exits as they happen while leaving the direct child's status with wait_leader.
-    let control = std::io::stdin();
     loop {
         let mut fds = [
             PollFd::new(&fd, PollFlags::IN),
@@ -140,7 +236,8 @@ fn wait(
 
 fn retire(
     pid: Pid,
-    cancelled: &mut std::os::unix::net::UnixStream,
+    control: BorrowedFd<'_>,
+    cancelled: &mut UnixStream,
     grace: Duration,
 ) -> io::Result<bool> {
     let deadline = Instant::now() + grace;
@@ -153,7 +250,7 @@ fn retire(
         if Instant::now() >= deadline {
             return Ok(true);
         }
-        if cancelled.read(&mut [0]).is_ok() || !super::parent_present()? {
+        if cancelled.read(&mut [0]).is_ok() || !super::parent_present_on(control)? {
             return Err(io::Error::new(
                 io::ErrorKind::Interrupted,
                 "interrupted while retiring descendants",
@@ -235,5 +332,41 @@ fn kill_child(pid: Pid) -> io::Result<()> {
     match signal::kill(pid, Signal::SIGKILL) {
         Ok(()) | Err(Errno::ESRCH) => Ok(()),
         Err(error) => Err(error.into()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::share;
+    use std::time::Duration;
+
+    #[test]
+    fn a_later_case_keeps_its_cpu_and_a_peak_only_where_it_rose() {
+        let ms = Duration::from_millis;
+        assert_eq!(
+            share((Some(ms(7)), Some(900)), None),
+            (Some(ms(7)), Some(900)),
+            "a supervisor's only case keeps its whole usage"
+        );
+        assert_eq!(
+            share((Some(ms(7)), Some(900)), Some((Some(ms(0)), Some(0)))),
+            (Some(ms(7)), Some(900)),
+            "the first case on a fresh supervisor keeps its peak"
+        );
+        assert_eq!(
+            share((Some(ms(9)), Some(900)), Some((Some(ms(7)), Some(900)))),
+            (Some(ms(2)), None),
+            "a peak that did not rise may be an earlier case's"
+        );
+        assert_eq!(
+            share((Some(ms(9)), Some(1200)), Some((Some(ms(7)), Some(900)))),
+            (Some(ms(2)), Some(1200)),
+            "a peak that rose is this case's own"
+        );
+        assert_eq!(
+            share((None, Some(1200)), Some((Some(ms(7)), None))),
+            (None, None),
+            "an unread reading leaves both unknown"
+        );
     }
 }

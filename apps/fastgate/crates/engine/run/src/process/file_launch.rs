@@ -115,7 +115,55 @@ impl Launcher {
         bytes: usize,
         stop: Option<&dyn Fn() -> bool>,
     ) -> fastgate_diag::Result<fastgate_exec::process::native_case::Finished> {
+        let case = NativeCase {
+            cwd,
+            folder,
+            argv,
+            extra_env,
+            cap,
+            bytes,
+        };
+        self.run_native_case(case, stop, false)
+    }
+
+    /// Runs one case of a native case pool, which [`finish_case_group`] ends, on a supervisor
+    /// that runs one case after another where the host has one. The case keeps its own process
+    /// group, limits and capture.
+    pub fn native_pool_case(
+        &self,
+        cwd: &Path,
+        folder: &Folder,
+        argv: &[String],
+        extra_env: &[(String, String)],
+        cap: std::time::Duration,
+        bytes: usize,
+    ) -> fastgate_diag::Result<fastgate_exec::process::native_case::Finished> {
+        let case = NativeCase {
+            cwd,
+            folder,
+            argv,
+            extra_env,
+            cap,
+            bytes,
+        };
+        self.run_native_case(case, None, true)
+    }
+
+    fn run_native_case(
+        &self,
+        case: NativeCase<'_>,
+        stop: Option<&dyn Fn() -> bool>,
+        pooled: bool,
+    ) -> fastgate_diag::Result<fastgate_exec::process::native_case::Finished> {
         use fastgate_base::env::{CASE_LEASE_ENV, LEASE_ENV, SLICE_ENV};
+        let NativeCase {
+            cwd,
+            folder,
+            argv,
+            extra_env,
+            cap,
+            bytes,
+        } = case;
         use fastgate_exec::process::native_case;
         let args: Vec<_> = self.wrap.iter().chain(argv).cloned().collect();
         let mut env = self.child_env(extra_env);
@@ -137,6 +185,7 @@ impl Launcher {
             max_output: bytes,
             home: &self.home,
             stop,
+            pooled,
         });
         // A supervisor that failed reports no CPU, so the target's CPU stays unknown.
         let cpu = finished.as_ref().ok().and_then(|done| done.cpu);
@@ -159,6 +208,16 @@ impl Launcher {
     pub fn configured_environment(&self, key: &str) -> Option<&str> {
         self.env.get(key).map(String::as_str)
     }
+}
+
+/// One native case's launch: where it runs, what it runs, and its time and output limits.
+struct NativeCase<'a> {
+    cwd: &'a Path,
+    folder: &'a Folder,
+    argv: &'a [String],
+    extra_env: &'a [(String, String)],
+    cap: std::time::Duration,
+    bytes: usize,
 }
 
 /// Whether a case backend's stop reaches each case's whole tree and its retirement can be shown,

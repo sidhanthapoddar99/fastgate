@@ -80,7 +80,7 @@ pub(super) fn run(request: Request<'_>) -> io::Result<Finished> {
             "case supervisor ended with {exit}"
         )));
     }
-    let outcome = super::read_report(&report).inspect_err(|_| owned::block_launches())?;
+    let outcome = super::report::read(&report).inspect_err(|_| owned::block_launches())?;
     if outcome.survivors {
         owned::block_launches();
     }
