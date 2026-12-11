@@ -3,12 +3,20 @@
 #[cfg(target_os = "macos")]
 mod pipes;
 #[cfg(target_os = "linux")]
+mod pooled;
+#[cfg(unix)]
+mod report;
+#[cfg(target_os = "linux")]
+mod serve;
+#[cfg(target_os = "linux")]
 mod unix;
 #[cfg(target_os = "macos")]
 #[path = "native_case/macos.rs"]
 mod unix;
 #[cfg(windows)]
 mod windows;
+#[cfg(target_os = "linux")]
+mod wire;
 
 #[cfg(target_os = "linux")]
 use super::{capture::ByteBudget, drain};
@@ -29,6 +37,9 @@ use std::time::Instant;
 
 #[cfg(unix)]
 const HELPER: &str = "__fastgate-native-case";
+/// The long-lived supervisor that runs one case after another.
+#[cfg(target_os = "linux")]
+const WORKER: &str = "__fastgate-native-cases";
 #[cfg(unix)]
 const REPORT: &str = "process-outcome";
 #[cfg(unix)]
@@ -47,16 +58,7 @@ pub struct Finished {
 }
 
 #[cfg(unix)]
-#[derive(Clone, Copy)]
-struct Outcome {
-    cpu: Option<Duration>,
-    peak_bytes: Option<u64>,
-    raw_status: i32,
-    wall: Duration,
-    timed_out: bool,
-    leaked: bool,
-    survivors: bool,
-}
+use report::Outcome;
 
 pub struct Request<'a> {
     pub argv: &'a [String],
@@ -72,6 +74,10 @@ pub struct Request<'a> {
     /// Asked while the case runs, when given. Once it answers true the case is stopped with its
     /// whole tree, and the run gives an interrupted error, never a result.
     pub stop: Option<&'a dyn Fn() -> bool>,
+    /// Run on a long-lived supervisor that runs one case after another, where the platform has
+    /// one, instead of a supervisor started for this case alone. Such a supervisor lives until
+    /// [`finish_group`], so only a pool of cases that ends with it may ask for one.
+    pub pooled: bool,
 }
 
 /// A scoped worker may launch cases only while it is part of that verified allocation.
@@ -82,9 +88,20 @@ pub fn verify_allocation(path: Option<&Path>) -> io::Result<()> {
     return windows::verify_allocation(path);
 }
 
-/// Starts the case supervisor in the caller's allocation. A supervisor error provides no verdict.
+/// Runs the case under a supervisor in the caller's allocation. A supervisor error provides no
+/// verdict.
 #[cfg(target_os = "linux")]
 pub fn run(request: Request<'_>) -> io::Result<Finished> {
+    if request.pooled {
+        pooled::run(request)
+    } else {
+        run_alone(request)
+    }
+}
+
+/// Starts a case supervisor for this case alone.
+#[cfg(target_os = "linux")]
+fn run_alone(request: Request<'_>) -> io::Result<Finished> {
     let started = Instant::now();
     let limits = drain::Limits {
         cap: Some(
@@ -144,9 +161,14 @@ pub fn run(request: Request<'_>) -> io::Result<Finished> {
             String::from_utf8_lossy(&stderr)
         )));
     }
-    let outcome = read_report(&report)?;
+    let outcome = report::read(&report)?;
     let [stdout, stderr] = observed.take_captured();
-    Ok(Finished {
+    Ok(finished(outcome, stdout, stderr))
+}
+
+#[cfg(target_os = "linux")]
+fn finished(outcome: Outcome, stdout: Vec<u8>, stderr: Vec<u8>) -> Finished {
+    Finished {
         exit: unix::exit_code(outcome.raw_status),
         wall: outcome.wall,
         timed_out: outcome.timed_out,
@@ -156,7 +178,7 @@ pub fn run(request: Request<'_>) -> io::Result<Finished> {
         stderr,
         cpu: outcome.cpu,
         peak_bytes: outcome.peak_bytes,
-    })
+    }
 }
 
 /// Turns a stop check into what the drain asks while the case runs: nothing changes until the
@@ -203,58 +225,22 @@ fn supervisor_command(request: &Request<'_>, report: &Path) -> io::Result<Comman
     Ok(supervisor)
 }
 
-#[cfg(unix)]
-fn read_report(path: &Path) -> io::Result<Outcome> {
-    use rustix::fs::{Mode, OFlags, open};
-    use std::io::Read;
-    const LIMIT: u64 = 128;
-    let file = std::fs::File::from(open(
-        path,
-        OFlags::RDONLY | OFlags::NONBLOCK | OFlags::NOFOLLOW | OFlags::CLOEXEC,
-        Mode::empty(),
-    )?);
-    if !file.metadata()?.is_file() {
-        return Err(io::Error::other("the case receipt is not a regular file"));
-    }
-    let mut bytes = Vec::new();
-    file.take(LIMIT + 1).read_to_end(&mut bytes)?;
-    std::fs::remove_file(path)?;
-    if bytes.len() as u64 > LIMIT {
-        return Err(io::Error::other("the case receipt exceeds its size limit"));
-    }
-    let [a, b, c, d, e, cpu, rss] = std::str::from_utf8(&bytes)
-        .ok()
-        .and_then(|text| text.strip_suffix('\n'))
-        .filter(|text| !text.contains(['\r', '\n']))
-        .map(|text| text.split(' ').collect::<Vec<_>>())
-        .and_then(|parts| <[_; 7]>::try_from(parts).ok())
-        .ok_or_else(|| io::Error::other("invalid case supervisor report"))?;
-    let bad = || io::Error::other("invalid case supervisor report field");
-    let bit = |text| match text {
-        "0" => Ok(false),
-        "1" => Ok(true),
-        _ => Err(bad()),
-    };
-    let quantity = |text: &str| match text {
-        "-" => Ok(None),
-        value => value.parse::<u64>().map(Some).map_err(|_| bad()),
-    };
-    Ok(Outcome {
-        cpu: quantity(cpu)?.map(Duration::from_nanos),
-        peak_bytes: quantity(rss)?,
-        raw_status: a.parse().map_err(|_| bad())?,
-        wall: Duration::from_nanos(b.parse().map_err(|_| bad())?),
-        timed_out: bit(c)?,
-        leaked: bit(d)?,
-        survivors: bit(e)?,
-    })
-}
-
 /// The worker itself stays alive until any case descendants have retired.
 #[cfg(unix)]
 pub fn dispatch() -> Option<ExitCode> {
     let mut args = std::env::args_os().skip(1);
-    if args.next()? != HELPER {
+    let helper = args.next()?;
+    #[cfg(target_os = "linux")]
+    if helper == WORKER {
+        return Some(match serve::serve() {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) => {
+                eprintln!("fastgate: case supervision failed: {error}");
+                ExitCode::from(125)
+            }
+        });
+    }
+    if helper != HELPER {
         return None;
     }
     Some(match supervise(args) {
@@ -288,30 +274,7 @@ fn supervise(mut args: impl Iterator<Item = std::ffi::OsString>) -> io::Result<(
                 .map(|key| (key.to_owned(), value))
         }));
     let outcome = unix::supervise(&mut command, cap, grace)?;
-    use std::io::Write;
-    use std::os::unix::fs::OpenOptionsExt;
-    std::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(0o600)
-        .open(report)?
-        .write_all(
-            format!(
-                "{} {} {} {} {} {} {}\n",
-                outcome.raw_status,
-                outcome.wall.as_nanos(),
-                u8::from(outcome.timed_out),
-                u8::from(outcome.leaked),
-                u8::from(outcome.survivors),
-                outcome
-                    .cpu
-                    .map_or("-".into(), |time| time.as_nanos().to_string()),
-                outcome
-                    .peak_bytes
-                    .map_or("-".into(), |bytes| bytes.to_string()),
-            )
-            .as_bytes(),
-        )
+    report::write(&report, &outcome)
 }
 
 #[cfg(windows)]
@@ -352,10 +315,16 @@ fn unix_usage() -> (Option<Duration>, Option<u64>) {
     (cpu, bytes)
 }
 
-#[cfg(unix)]
+#[cfg(target_os = "macos")]
 fn parent_present() -> io::Result<bool> {
+    parent_present_on(std::os::fd::AsFd::as_fd(&std::io::stdin()))
+}
+
+/// Whether the parent's end of the control channel is still open and quiet: the parent sends
+/// nothing while a case runs, so anything readable there, its end closing included, is a stop.
+#[cfg(unix)]
+fn parent_present_on(control: std::os::fd::BorrowedFd<'_>) -> io::Result<bool> {
     use rustix::event::{PollFd, PollFlags, Timespec, poll};
-    let control = std::io::stdin();
     let mut pipes = [PollFd::new(&control, PollFlags::IN)];
     loop {
         match poll(&mut pipes, Some(&Timespec::default())) {
@@ -383,6 +352,10 @@ pub fn finish_group(grace: Duration) -> (super::Retire, Option<String>) {
     #[cfg(target_os = "linux")]
     {
         use crate::isolation::group::{retire, tree};
+        if let Err(why) = pooled::close_idle() {
+            owned::block_launches();
+            return (Retire::Unknown, Some(why));
+        }
         if owned::children().is_empty() && tree::no_children() == Ok(true) {
             return (Retire::Clean, None);
         }

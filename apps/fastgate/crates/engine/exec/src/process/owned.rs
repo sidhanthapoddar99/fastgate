@@ -177,23 +177,30 @@ pub fn children() -> BTreeSet<i32> {
 }
 
 /// Reaps a known leader. Direct-child signalling and releasing the PID share the same lock.
-pub fn reap(mut child: Child) -> Result<(), String> {
+pub fn reap(child: Child) -> Result<(), String> {
+    reap_status(child).map(drop)
+}
+
+/// [`reap`], giving the status the leader ended with.
+pub fn reap_status(mut child: Child) -> Result<std::process::ExitStatus, String> {
     let pid = child.id() as i32;
-    let mut result = Ok(());
+    let mut failure = None;
+    let mut status = None;
     let gone = crate::isolation::poll::wait(std::time::Duration::from_secs(5), || {
         with_children(|children| match os::try_wait(&mut child) {
-            Ok(Some(_)) => {
+            Ok(Some(ended)) => {
                 children.remove(&pid);
+                status = Some(ended);
                 true
             }
             Ok(None) => {
                 if let Err(e) = os::kill_leader(&mut child) {
-                    result = Err(format!("child {pid} could not be stopped: {e}"));
+                    failure = Some(format!("child {pid} could not be stopped: {e}"));
                 }
                 false
             }
             Err(e) => {
-                result = Err(format!("child {pid} could not be reaped: {e}"));
+                failure = Some(format!("child {pid} could not be reaped: {e}"));
                 true
             }
         })
@@ -203,7 +210,11 @@ pub fn reap(mut child: Child) -> Result<(), String> {
             "child {pid} was still alive after the reap deadline"
         ));
     }
-    result
+    match (failure, status) {
+        (Some(why), _) => Err(why),
+        (None, Some(status)) => Ok(status),
+        (None, None) => Err(format!("child {pid} ended with no status")),
+    }
 }
 
 pub(super) fn with_children<T>(f: impl FnOnce(&mut BTreeSet<i32>) -> T) -> T {

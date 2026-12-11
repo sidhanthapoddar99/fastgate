@@ -322,14 +322,13 @@ impl Case {
         args.extend(["--".into(), self.name.clone()]);
         let mut environment = self.binary.env.clone();
         environment.push(("RUST_TEST_NOCAPTURE".into(), "0".into()));
-        let output = launcher.native_case(
+        let output = launcher.native_pool_case(
             &self.binary.cwd,
             &folder,
             &args,
             &environment,
             cap,
             CASE_CAPTURE,
-            None,
         )?;
         let forced = output.leaked || output.survivors;
         let captures = Captured {
