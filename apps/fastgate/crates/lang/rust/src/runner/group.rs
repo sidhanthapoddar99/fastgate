@@ -15,6 +15,7 @@ mod call;
 
 use super::cargo::{self, Artifact, Build, BuildMessages};
 use super::{incomplete, placed, shared};
+use crate::jobs::Funding;
 use crate::metadata::runner::{Metadata, Target};
 use fastgate_diag::{Diagnostic, codes::run as code};
 use fastgate_run::contract::RunCtx;
@@ -35,10 +36,11 @@ pub(super) fn build(
         &super::pool::slots::Member,
         Option<&super::cargo::Stream<'_>>,
     ),
-    funding: Option<&crate::jobs::Funding>,
+    funding: Option<&Funding>,
     deadline: Instant,
 ) -> fastgate_diag::Result<Option<Build>> {
     let call = call::of(ctx, metadata, group)?;
+    let funding = funded(&call, funding);
     let argv = placed(ctx, command(settings, &call));
     let outputs = outputs(ctx, settings, metadata);
     // Asked before the build: Cargo's answer can need a command whose retirement proof covers
@@ -80,6 +82,18 @@ pub(super) fn build(
         }
         Outcome::Failed(broken) => Ok(Some(failed(ctx, &broken))),
         Outcome::Fault(why) => Err(incomplete(ctx, why)),
+    }
+}
+
+/// What funds the target's call beyond its own share. The run funds a group's one build with every
+/// member's threads, and a split group makes no such build: each of its calls takes a lock of its
+/// own, so they could run side by side, each as wide as the whole group. Only what funds a build
+/// outside the group stays, an output folder's, whose ledger keeps its builds one at a time.
+fn funded<'f>(call: &call::Call<'_>, funding: Option<&'f Funding>) -> Option<&'f Funding> {
+    if call.split {
+        funding.and_then(Funding::outside_group)
+    } else {
+        funding
     }
 }
 

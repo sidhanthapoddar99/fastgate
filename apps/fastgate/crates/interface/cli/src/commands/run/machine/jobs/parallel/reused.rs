@@ -17,7 +17,7 @@ use fastgate_run::folder::Folder;
 use fastgate_run::session::graph::{Observation, State};
 use fastgate_run::session::{self, Report, TargetReport};
 use fastgate_run::verdict_cache::{self, Notes};
-use fastgate_workspace::config::{JobId, RunKind};
+use fastgate_workspace::config::{Config, JobId, RunKind};
 use std::collections::BTreeMap;
 use std::path::Path;
 
@@ -66,19 +66,23 @@ impl Driver<'_, '_> {
                 .map(|(options, _)| options)
         });
         match verdict_cache::Run::new(scope, reload) {
-            Some(verdicts) => self.settle_decided(batch, (dir, max_output(args)), verdicts),
+            Some(verdicts) => {
+                let decided = (&planned.config, verdicts);
+                self.settle_decided(batch, (dir, max_output(args)), decided)
+            }
             None => Ok(()),
         }
     }
 
     /// Decides every ready target `verdicts` may reuse, then settles each that reuses its pass.
+    /// `planned` is the run's config with its Cargo plan, which `verdicts` keys passes by.
     fn settle_decided(
         &self,
         batch: &mut Batch,
         (dir, max_output): (&Folder, usize),
-        mut verdicts: verdict_cache::Run<'_>,
+        (planned, mut verdicts): (&Config, verdict_cache::Run<'_>),
     ) -> Result<(), Failure> {
-        let asked = self.asked(batch, &verdicts);
+        let asked = self.asked(batch, planned, &verdicts);
         if asked.is_empty() {
             return Ok(());
         }
@@ -100,16 +104,13 @@ impl Driver<'_, '_> {
         Ok(())
     }
 
-    /// Each ready whole Rust target that may reuse a pass, with the environment its worker would
-    /// key it by: the lease's variables and the target's own over fastgate's.
-    fn asked(&self, batch: &Batch, verdicts: &verdict_cache::Run<'_>) -> Asked {
+    /// Each ready whole Rust target of the planned `config` that may reuse a pass, with the
+    /// environment its worker would key it by: the lease's variables and the target's own over
+    /// fastgate's.
+    fn asked(&self, batch: &Batch, config: &Config, verdicts: &verdict_cache::Run<'_>) -> Asked {
         if self.work.filter.is_some() {
             return Vec::new();
         }
-        let config = fastgate_lang_rust::builds::group::for_run(
-            &self.work.loaded.config,
-            &self.work.picked.targets,
-        );
         let lease = self.lease.env();
         let ready = batch
             .graph

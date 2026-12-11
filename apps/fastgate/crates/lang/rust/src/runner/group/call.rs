@@ -24,6 +24,9 @@ pub(super) struct Call<'g> {
     pub targets: RustTargets,
     /// The share of the target that makes the call.
     pub share: &'g RustShare,
+    /// The group builds in one call for each set of kinds its members name, so this call is not
+    /// the group's one build.
+    pub split: bool,
 }
 
 /// The call the target `ctx.target` of `group` makes.
@@ -45,6 +48,7 @@ pub(super) fn of<'g>(
             features: group.features.clone(),
             targets: group.targets.clone(),
             share,
+            split: false,
         });
     }
     ctx.launcher.note(
@@ -56,6 +60,7 @@ pub(super) fn of<'g>(
         features: Vec::new(),
         targets: share.targets.clone(),
         share,
+        split: true,
     };
     for other in group
         .shares

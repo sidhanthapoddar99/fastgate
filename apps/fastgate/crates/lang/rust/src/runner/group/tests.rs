@@ -65,6 +65,7 @@ pub(super) fn call(group: &RustGroup, index: usize) -> call::Call<'_> {
         features: group.features.clone(),
         targets: group.targets.clone(),
         share: &group.shares[index],
+        split: false,
     }
 }
 
@@ -201,4 +202,26 @@ fn a_call_that_turns_another_targets_feature_on_in_the_targets_package_is_an_err
     let built = vec![artifact("a-id", "a", &["w", "x"])];
     let why = fault(judged(&group, &metadata, &mut messages(true, built, &[])));
     assert!(why.contains("`a/w`"), "{why}");
+}
+
+/// Only the group's one build takes the group's threads; a call of a split group keeps what funds
+/// it outside the group, an output folder's ledger, and runs on its own share otherwise.
+#[test]
+fn a_call_of_a_split_group_drops_the_groups_funding_and_keeps_a_folders() {
+    use crate::jobs::{Funding, Ledgered};
+    let group = group(vec![share("a", "a", kinds(true, false), &[])]);
+    let whole = call(&group, 0);
+    let split = call::Call {
+        split: true,
+        ..call(&group, 0)
+    };
+    let pooled = Funding::Group(8);
+    let folder = Funding::Folder(Ledgered {
+        member: "run".into(),
+        memory: None,
+    });
+    assert_eq!(funded(&whole, Some(&pooled)), Some(&pooled));
+    assert_eq!(funded(&split, Some(&pooled)), None);
+    assert_eq!(funded(&split, Some(&folder)), Some(&folder));
+    assert_eq!(funded(&split, None), None);
 }

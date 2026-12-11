@@ -379,6 +379,51 @@ fn a_capped_target_nobody_funds_builds_on_its_whole_cap() {
     );
 }
 
+/// Two parts of one group, 4 threads each on an 8-thread share, whose group's kinds would give
+/// `alpha` an integration test it does not run, so the group builds in one call per set of kinds.
+/// Parts write their own logs, so their output folder funds none of their builds, and the run
+/// funds only the group's one build. Two calls are not that build: each runs on its part's own
+/// share, so the two together never take more than the share.
+#[test]
+fn a_group_split_by_its_kinds_builds_each_call_on_its_own_share() {
+    let sample = workspace(
+        "[share]\ncpu = '8'\n\
+         [target.suite]\nrunner = 'parts'\nparts = ['alpha', 'beta']\n\
+         [target.alpha]\nselection = 'opt-in'\nrunner = 'rust'\npackages = ['a']\nlib = true\n\
+         threads = 4\n\
+         [target.beta]\nselection = 'opt-in'\nrunner = 'rust'\npackages = ['b']\nlib = true\n\
+         tests = true\nthreads = 4\n",
+        &[("a", "#[test] fn a() {}\n"), ("b", "#[test] fn b() {}\n")],
+    );
+    let tests = sample.dir.path().join("a/tests");
+    fs::create_dir_all(&tests).expect("a's tests");
+    fs::write(
+        tests.join("it.rs"),
+        "#[test]\nfn it() { panic!(\"alpha names only its library\"); }\n",
+    )
+    .expect("an integration test alpha does not run");
+    let tools = tempfile::tempdir().expect("tools");
+    let path = compiles(tools.path());
+    let (doc, exit) = run(&sample, &["suite"], &path);
+    assert_eq!(exit, 0, "{doc}");
+    let (spans, shown) = recorded(&sample, tools.path());
+    let mut builds: Vec<&Span> = spans.iter().filter(|span| span.kind == "build").collect();
+    builds.sort_by(|a, b| a.packages.cmp(&b.packages));
+    let packages: Vec<&[String]> = builds.iter().map(|span| span.packages.as_slice()).collect();
+    assert_eq!(
+        packages,
+        [["a".to_owned()], ["b".to_owned()]],
+        "one call per set of kinds:\n{shown}"
+    );
+    for build in builds {
+        assert!(
+            build.threads <= 4,
+            "a call of the split group took {} jobs on a 4-thread part:\n{shown}",
+            build.threads
+        );
+    }
+}
+
 /// On a 2-thread share, `a` and `b` start and `c` waits. `b` ends at once, and `a`'s case ends only
 /// once `c`'s case runs. `c` can start only on the thread `b` gave back, so the run passes only
 /// when a retired target's threads go back while another target of its output folder still
