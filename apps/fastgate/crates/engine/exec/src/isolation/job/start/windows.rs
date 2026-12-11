@@ -74,10 +74,10 @@ impl JobChild {
         let access = co::PROCESS::TERMINATE | co::PROCESS::SYNCHRONIZE;
         let opened = HPROCESS::OpenProcess(access, false, self.identity.pid)
             .map_err(|e| io::Error::other(e.to_string()))?;
-        if let Err(e) = opened.TerminateProcess(super::super::os::ENDED) {
-            if process::is_process_running(&self.process) {
-                return Err(io::Error::other(e.to_string()));
-            }
+        if let Err(e) = opened.TerminateProcess(super::super::os::ENDED)
+            && process::is_process_running(&self.process)
+        {
+            return Err(io::Error::other(e.to_string()));
         }
         match opened.WaitForSingleObject(Some(DISCARD_WAIT_MS)) {
             Ok(co::WAIT::OBJECT_0) => Ok(()),

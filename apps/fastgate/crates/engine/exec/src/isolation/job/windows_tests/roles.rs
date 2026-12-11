@@ -71,7 +71,6 @@ fn role() {
 fn orphan() {
     let (program, args) = argv();
     // The sleeper is ended with this process's Job, which is what the check watches.
-    #[expect(clippy::zombie_processes, reason = "its Job ends it")]
     let child = std::process::Command::new(program)
         .args(args)
         .envs(env("sleep", ""))
