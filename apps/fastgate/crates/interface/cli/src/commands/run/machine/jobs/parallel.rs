@@ -67,6 +67,8 @@ struct Batch {
     active: BTreeMap<JobId, RunId>,
     /// Every started leaf's share of the width, which goes back only once it is shown retired.
     shares: BTreeMap<JobId, TargetShare>,
+    /// The members started together that fund their group's one build, until all are retired.
+    pools: super::build_width::Pools,
     results: BTreeMap<JobId, Settled>,
     report_bytes: usize,
     timing_bytes: usize,
@@ -89,6 +91,7 @@ impl Driver<'_, '_> {
             steps: Vec::new(),
             active: BTreeMap::new(),
             shares: BTreeMap::new(),
+            pools: Default::default(),
             results: BTreeMap::new(),
             report_bytes: 0,
             timing_bytes: 0,
@@ -166,6 +169,7 @@ impl Driver<'_, '_> {
         mut launch: impl FnMut(JobId, TargetJob) -> Result<(), Failure>,
     ) -> Result<(), Failure> {
         let ready = self.widths(batch)?;
+        let pools = super::build_width::pools(&ready, &self.groups);
         let result = batch.graph.submit_ready_where(
             |id| ready.contains_key(id),
             |id| {
@@ -188,6 +192,7 @@ impl Driver<'_, '_> {
                     )?)?,
                     run: RunId::generate(),
                     threads,
+                    build_threads: super::build_width::build_threads(&pools, id),
                     logs,
                 };
                 let run = job.run.clone();
@@ -213,6 +218,7 @@ impl Driver<'_, '_> {
             batch.results.insert(id, Settled::Unjudged(failure));
             return Err(fault("the local target queue could not start a supervisor"));
         }
+        batch.pools.open(pools);
         Ok(())
     }
 
@@ -413,7 +419,8 @@ pub(super) fn leaf(id: &JobId) -> Result<(&str, Option<&str>), Failure> {
 
 impl Batch {
     /// Moves a finished leaf's share to exited, then returns its width when its processes are
-    /// shown retired, or keeps it stranded when they are not.
+    /// shown retired, or keeps it stranded when they are not. A retired member of a pool keeps its
+    /// width until every member of its pool is retired, then the whole pool's goes back.
     fn settle_share(&mut self, id: &JobId, unretired: Option<String>) -> Result<(), Failure> {
         let started = self
             .shares
@@ -422,9 +429,18 @@ impl Batch {
         let exited = share(started, ShareMove::Exit)?;
         let settled = match unretired {
             Some(why) => share(exited, ShareMove::Strand(why))?,
+            None if self.pools.holds(id) => {
+                share(share(exited, ShareMove::Retire)?, ShareMove::Pool)?
+            }
             None => share(share(exited, ShareMove::Retire)?, ShareMove::Return)?,
         };
         self.shares.insert(id.clone(), settled);
+        for member in self.pools.drain(id, &self.shares) {
+            if let Some(pooled) = self.shares.remove(&member) {
+                self.shares
+                    .insert(member, share(pooled, ShareMove::Return)?);
+            }
+        }
         Ok(())
     }
 

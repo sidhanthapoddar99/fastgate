@@ -1,14 +1,19 @@
-//! One Cargo build that the targets of a group share within one run. The first target to reach it
-//! runs Cargo and keeps what Cargo printed beside Cargo's own outputs. Each later target of the
-//! same run reads that back instead of calling Cargo again, as long as every executable Cargo
-//! named is still the file it was. Anything unsure runs Cargo again.
+//! Cargo calls that the targets of one run share. The first target to reach one runs Cargo and
+//! keeps what Cargo printed in a record. Each later target of the same run reads that back instead
+//! of calling Cargo again, as long as every file the record names is still the file it was.
+//! Anything unsure runs Cargo again.
 //!
-//! The record is keyed by the run's own ID, which every worker of one run shares and no other run
+//! Two calls are shared: a group's one test build, whose record sits beside Cargo's own outputs
+//! and names every executable Cargo made, and `cargo metadata`, whose record sits in the run's own
+//! folder and names every manifest Cargo read.
+//!
+//! A record is keyed by the run's own ID, which every worker of one run shares and no other run
 //! has, even one started inside the same queue lease, and by the exact command, folder, wrapper,
 //! configured variables and the variables Cargo and rustc read from the process. So a record never
 //! crosses runs or settings: a later run always asks Cargo, which sees every source edit.
 
 use super::cargo::{Stream, capture_streamed};
+use super::pool::slots::Member;
 use fastgate_exec::process::capture::MAX_OUTPUT;
 use fastgate_exec::process::drain::Watch;
 use fastgate_run::contract::RunCtx;
@@ -21,8 +26,11 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime};
 
-/// The folder beside Cargo's outputs that holds the records.
+/// The folder beside Cargo's outputs that holds the build records.
 const FOLDER: &str = ".fastgate-build-once";
+/// The folder in the run's own folder that holds the metadata records. A target's name never
+/// starts with a dot, so it never meets a target's own folder.
+const METADATA: &str = ".fastgate-cargo-metadata";
 /// A record older than this belongs to a run that has ended.
 const STALE: Duration = Duration::from_secs(24 * 60 * 60);
 /// How often a target waiting for another target's build looks again.
@@ -38,26 +46,85 @@ struct Record {
     files: BTreeMap<PathBuf, Value>,
 }
 
-/// Cargo's output for `argv`: read back from an earlier target of this run when it is still sure,
-/// else from a new Cargo call, which the next target of the run can read back. `outputs` is the
-/// folder Cargo writes to.
+/// One shared Cargo call: where its record goes, the files that must be unchanged before the
+/// record is read back, which results are kept, and what the target's log says on a reuse.
+struct Shared<'a> {
+    folder: PathBuf,
+    argv: &'a [String],
+    /// Variables for this call alone, such as the width; never part of the record's key.
+    env: &'a [(String, String)],
+    stamps: fn(&str) -> Option<BTreeMap<PathBuf, Value>>,
+    keeps: fn(&Captured) -> bool,
+    reused: Option<&'static str>,
+    prune: bool,
+}
+
+/// Cargo's build output for `argv`: read back from an earlier target of this run when it is still
+/// sure, else from a new Cargo call with `env` added, which the next target of the run can read
+/// back. `outputs` is the folder Cargo writes to.
 pub(super) fn build(
     ctx: &RunCtx<'_>,
     argv: &[String],
+    env: &[(String, String)],
     outputs: &Path,
-    (member, stream): (&super::pool::slots::Member, Option<&Stream<'_>>),
+    (member, stream): (&Member, Option<&Stream<'_>>),
     deadline: Instant,
 ) -> fastgate_diag::Result<Captured> {
+    let call = Shared {
+        folder: outputs.join(FOLDER),
+        argv,
+        env,
+        stamps: executables,
+        keeps: |built| !built.end.killed,
+        reused: Some("fastgate: reused this run's Cargo build of the target's group"),
+        prune: true,
+    };
+    shared(ctx, &call, (Some(member), stream), deadline)
+}
+
+/// Cargo's metadata answer for `argv`: read back from an earlier target of this run while every
+/// manifest it names is unchanged, else from a new call. Only an answer Cargo gave in full is
+/// kept, so a target never inherits another target's failed call. The record sits in the run's
+/// own folder, which holds every target's own folder.
+pub(super) fn metadata(
+    ctx: &RunCtx<'_>,
+    argv: &[String],
+    deadline: Instant,
+) -> fastgate_diag::Result<Captured> {
+    let Some(run) = ctx.folder.path().parent() else {
+        return fresh(ctx, argv, &[], None, deadline);
+    };
+    let call = Shared {
+        folder: run.join(METADATA),
+        argv,
+        env: &[],
+        stamps: manifests,
+        keeps: |answer| answer.end.exit == Some(0) && !answer.end.killed,
+        reused: None,
+        prune: false,
+    };
+    shared(ctx, &call, (None, None), deadline)
+}
+
+/// `call`, shared through its record. `member` is the target's place in the run's case pool, whose
+/// slots are lent while another target makes the record; `stream` sees Cargo's output as it comes.
+fn shared(
+    ctx: &RunCtx<'_>,
+    call: &Shared<'_>,
+    (member, stream): (Option<&Member>, Option<&Stream<'_>>),
+    deadline: Instant,
+) -> fastgate_diag::Result<Captured> {
+    let argv = call.argv;
     if ctx.invocation.is_empty() {
-        return capture_streamed(ctx, argv, deadline, MAX_OUTPUT, stream);
+        return fresh(ctx, argv, call.env, stream, deadline);
     }
-    let folder = outputs.join(FOLDER);
+    let folder = &call.folder;
     if fastgate_base::fs::atomic::private_dir_builder()
         .recursive(true)
-        .create(&folder)
+        .create(folder)
         .is_err()
     {
-        return capture_streamed(ctx, argv, deadline, MAX_OUTPUT, stream);
+        return fresh(ctx, argv, call.env, stream, deadline);
     }
     let cwd = ctx.run.cwd.as_deref().unwrap_or(ctx.root);
     let process = cargo_variables(std::env::vars_os(), |name| {
@@ -75,26 +142,31 @@ pub(super) fn build(
     let mut tail = stream.map(|stream| Tail::new(&live, &stream.watch));
     let lock = folder.join(format!("{name}.lock"));
     let Some(_held) = hold(ctx, &lock, member, tail.as_mut(), deadline)? else {
-        return capture_streamed(ctx, argv, deadline, MAX_OUTPUT, stream);
+        return fresh(ctx, argv, call.env, stream, deadline);
     };
     let path = folder.join(format!("{name}.json"));
-    if let Some(captured) = read(&path, argv) {
-        ctx.launcher
-            .note("fastgate: reused this run's Cargo build of the target's group");
+    if let Some(captured) = read(&path, argv, call.stamps) {
+        if let Some(note) = call.reused {
+            ctx.launcher.note(note);
+        }
         return Ok(captured);
     }
     let shown = stream.map(|stream| Stream {
         watch: copied(&live, &stream.watch),
         quiet: stream.quiet,
     });
-    let built = capture_streamed(ctx, argv, deadline, MAX_OUTPUT, shown.as_ref());
-    let _ = std::fs::remove_file(&live);
-    let built = built?;
-    if !built.end.killed {
-        keep(&path, argv, &built);
-        prune(&folder);
+    let made = fresh(ctx, argv, call.env, shown.as_ref(), deadline);
+    if shown.is_some() {
+        let _ = std::fs::remove_file(&live);
     }
-    Ok(built)
+    let made = made?;
+    if (call.keeps)(&made) {
+        keep(&path, argv, &made, call.stamps);
+        if call.prune {
+            prune(folder);
+        }
+    }
+    Ok(made)
 }
 
 /// `stream`, with each piece also appended to the live copy at `live` that the run's other
@@ -164,24 +236,37 @@ impl<'w> Tail<'w> {
     }
 }
 
+fn fresh(
+    ctx: &RunCtx<'_>,
+    argv: &[String],
+    env: &[(String, String)],
+    stream: Option<&Stream<'_>>,
+    deadline: Instant,
+) -> fastgate_diag::Result<Captured> {
+    capture_streamed(ctx, argv, env, deadline, MAX_OUTPUT, stream)
+}
+
 /// Waits for the record's lock until the target's own deadline; `None` when the lock file cannot
-/// be opened, so the target builds without sharing. While another target holds it, this target's
-/// test slots are lent to the run, and they are taken back before it builds or reads the record.
+/// be opened, so the target builds without sharing. While another target holds it, a pool
+/// member's test slots are lent to the run, and they are taken back before it builds or reads the
+/// record.
 fn hold(
     ctx: &RunCtx<'_>,
     path: &Path,
-    member: &super::pool::slots::Member,
+    member: Option<&Member>,
     tail: Option<&mut Tail<'_>>,
     deadline: Instant,
 ) -> fastgate_diag::Result<Option<fastgate_base::fs::flock::FileLock>> {
     let held = wait_for(ctx, path, member, tail, deadline);
-    member.reclaim();
-    if !member.take_all() {
-        super::remaining(ctx, deadline)?;
-        return Err(super::incomplete(
-            ctx,
-            "could not take back the target's own test slots",
-        ));
+    if let Some(member) = member {
+        member.reclaim();
+        if !member.take_all() {
+            super::remaining(ctx, deadline)?;
+            return Err(super::incomplete(
+                ctx,
+                "could not take back the target's own test slots",
+            ));
+        }
     }
     held
 }
@@ -189,7 +274,7 @@ fn hold(
 fn wait_for(
     ctx: &RunCtx<'_>,
     path: &Path,
-    member: &super::pool::slots::Member,
+    member: Option<&Member>,
     mut tail: Option<&mut Tail<'_>>,
     deadline: Instant,
 ) -> fastgate_diag::Result<Option<fastgate_base::fs::flock::FileLock>> {
@@ -204,7 +289,9 @@ fn wait_for(
             Err(std::fs::TryLockError::Error(_)) => return Ok(None),
         }
         let wait = super::remaining(ctx, deadline)?;
-        member.give_all();
+        if let Some(member) = member {
+            member.give_all();
+        }
         if let Some(tail) = tail.as_deref_mut() {
             tail.follow();
         }
@@ -269,8 +356,12 @@ fn cargo_variables<'a>(
         .collect()
 }
 
-/// The record at `path`, when it was made for `argv` and every executable it names is unchanged.
-fn read(path: &Path, argv: &[String]) -> Option<Captured> {
+/// The record at `path`, when it was made for `argv` and every file it names is unchanged.
+fn read(
+    path: &Path,
+    argv: &[String],
+    stamps: fn(&str) -> Option<BTreeMap<PathBuf, Value>>,
+) -> Option<Captured> {
     let bytes = fastgate_base::fs::regular::read(path, 3 * MAX_OUTPUT).ok()??;
     let record: Record = serde_json::from_slice(&bytes).ok()?;
     if record.argv != argv || record.files != stamps(&record.stdout)? {
@@ -288,9 +379,14 @@ fn read(path: &Path, argv: &[String]) -> Option<Captured> {
     })
 }
 
-/// Keeps a finished build for the run's later targets. A build that cannot be kept is only not
+/// Keeps a finished call for the run's later targets. A call that cannot be kept is only not
 /// shared, so every fault here is dropped.
-fn keep(path: &Path, argv: &[String], captured: &Captured) {
+fn keep(
+    path: &Path,
+    argv: &[String],
+    captured: &Captured,
+    stamps: fn(&str) -> Option<BTreeMap<PathBuf, Value>>,
+) {
     let Ok(stdout) = String::from_utf8(captured.stdout.clone()) else {
         return;
     };
@@ -309,8 +405,8 @@ fn keep(path: &Path, argv: &[String], captured: &Captured) {
     }
 }
 
-/// The identity of every executable Cargo's messages name, or `None` when one cannot be read.
-fn stamps(stdout: &str) -> Option<BTreeMap<PathBuf, Value>> {
+/// The identity of every executable Cargo's build messages name, or `None` when one cannot be read.
+fn executables(stdout: &str) -> Option<BTreeMap<PathBuf, Value>> {
     let mut files = BTreeMap::new();
     for line in stdout.lines().filter(|line| !line.is_empty()) {
         let message: Value = serde_json::from_str(line).ok()?;
@@ -321,11 +417,40 @@ fn stamps(stdout: &str) -> Option<BTreeMap<PathBuf, Value>> {
             continue;
         };
         let path = PathBuf::from(executable);
-        let meta = std::fs::symlink_metadata(&path).ok()?;
-        let identity = fastgate_base::fs::inspect::Identity::from_path(&path, &meta).ok()?;
-        files.insert(path, serde_json::to_value(identity).ok()?);
+        let identity = identity(&path)?;
+        files.insert(path, identity);
     }
     Some(files)
+}
+
+/// The identity of the workspace manifest and of every package manifest Cargo's metadata names,
+/// or `None` when the answer or one manifest cannot be read.
+fn manifests(stdout: &str) -> Option<BTreeMap<PathBuf, Value>> {
+    #[derive(Deserialize)]
+    struct Answer {
+        workspace_root: PathBuf,
+        packages: Vec<Package>,
+    }
+    #[derive(Deserialize)]
+    struct Package {
+        manifest_path: PathBuf,
+    }
+    let answer: Answer = serde_json::from_str(stdout).ok()?;
+    std::iter::once(answer.workspace_root.join("Cargo.toml"))
+        .chain(
+            answer
+                .packages
+                .into_iter()
+                .map(|package| package.manifest_path),
+        )
+        .map(|path| identity(&path).map(|identity| (path, identity)))
+        .collect()
+}
+
+fn identity(path: &Path) -> Option<Value> {
+    let meta = std::fs::symlink_metadata(path).ok()?;
+    let identity = fastgate_base::fs::inspect::Identity::from_path(path, &meta).ok()?;
+    serde_json::to_value(identity).ok()
 }
 
 /// Removes the records and locks of runs that ended long ago.

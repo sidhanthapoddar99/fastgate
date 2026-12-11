@@ -28,6 +28,7 @@ use std::time::{Duration, Instant};
 pub struct RustRunner<'a> {
     settings: &'a RustTest,
     schedule: Schedule<'a>,
+    group_jobs: Option<u32>,
 }
 
 impl<'a> RustRunner<'a> {
@@ -35,11 +36,19 @@ impl<'a> RustRunner<'a> {
         Self {
             settings,
             schedule: Schedule::Full,
+            group_jobs: None,
         }
     }
 
     pub fn scheduled(mut self, schedule: Schedule<'a>) -> Self {
         self.schedule = schedule;
+        self
+    }
+
+    /// The compiler jobs the target's group build may run, when the run funds it more widely
+    /// than the target's own share.
+    pub fn group_jobs(mut self, jobs: Option<u32>) -> Self {
+        self.group_jobs = jobs;
         self
     }
 }

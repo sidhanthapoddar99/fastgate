@@ -222,6 +222,7 @@ impl RustRunner<'_> {
                 &self.settings.build,
                 planned.metadata,
                 (early.member, Some(&stream)),
+                self.group_jobs,
                 planned.deadline,
             );
             done.store(true, Ordering::Release);

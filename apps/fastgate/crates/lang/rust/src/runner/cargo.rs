@@ -25,6 +25,8 @@ pub(super) struct Binary {
     pub env: Vec<(String, String)>,
 }
 
+/// The workspace as Cargo describes it, asked once per run for every target with the same command
+/// and settings.
 pub(super) fn metadata(
     ctx: &RunCtx<'_>,
     build: &RustBuild,
@@ -37,7 +39,7 @@ pub(super) fn metadata(
     let mut args = vec!["cargo".to_owned()];
     args.extend(query.words().into_iter().map(str::to_owned));
     args.push(build.manifest.clone());
-    let result = capture(ctx, &args, deadline, MAX_OUTPUT)?;
+    let result = super::shared::metadata(ctx, &args, deadline)?;
     log_lines(ctx, &result.stderr);
     if result.end.exit != Some(0) || result.end.killed {
         return Err(incomplete(
@@ -140,7 +142,7 @@ impl Metadata {
         build: &RustBuild,
         deadline: Instant,
     ) -> fastgate_diag::Result<BTreeMap<&String, &Package>> {
-        let result = capture(ctx, &tree_command(build), deadline, 2 * 1024 * 1024)?;
+        let result = capture(ctx, &tree_command(build), &[], deadline, 2 * 1024 * 1024)?;
         log_lines(ctx, &result.stderr);
         if result.end.exit != Some(0) || result.end.killed {
             return Err(incomplete(
@@ -223,16 +225,26 @@ pub(super) const ALONE: &str = "alone";
 
 /// The target's test binaries and the features they were built with: from its group's one build
 /// when it has a group and that build reached the target's tests, else from a build of its own.
+/// `group_jobs` is the compiler job count the run funds the group's build with, when it funds it
+/// more widely than the target's own share.
 pub(super) fn build(
     ctx: &RunCtx<'_>,
     settings: &RustBuild,
     metadata: &Metadata,
     (member, stream): (&super::pool::slots::Member, Option<&Stream<'_>>),
+    group_jobs: Option<u32>,
     deadline: Instant,
 ) -> fastgate_diag::Result<(Build, &'static str)> {
     if let Some(group) = &settings.group {
-        let built =
-            super::group::build(ctx, settings, group, metadata, (member, stream), deadline)?;
+        let built = super::group::build(
+            ctx,
+            settings,
+            group,
+            metadata,
+            (member, stream),
+            group_jobs,
+            deadline,
+        )?;
         if let Some(built) = built {
             return Ok((built, GROUP));
         }
@@ -257,7 +269,7 @@ fn alone(
     let placed = super::placed(ctx, args);
     let result = ctx
         .launcher
-        .building(|| capture_streamed(ctx, &placed, deadline, MAX_OUTPUT, stream))?;
+        .building(|| capture_streamed(ctx, &placed, &[], deadline, MAX_OUTPUT, stream))?;
     log_lines(ctx, &result.stderr);
     if result.end.killed {
         return Err(incomplete(ctx, "Cargo exceeded the Rust target deadline"));
@@ -331,6 +343,7 @@ fn runtime_libdir(ctx: &RunCtx<'_>, deadline: Instant) -> fastgate_diag::Result<
     let output = capture(
         ctx,
         &[rustc, "--print".into(), "target-libdir".into()],
+        &[],
         deadline,
         256 * 1024,
     )?;
@@ -652,15 +665,17 @@ pub(super) fn path_text(ctx: &RunCtx<'_>, path: &Path) -> fastgate_diag::Result<
         .ok_or_else(|| incomplete(ctx, "Cargo provided a non-UTF-8 test path"))
 }
 
+/// Runs a Cargo command with `env` added to the target's variables and waits for its whole tree.
 pub(super) fn capture(
     ctx: &RunCtx<'_>,
     args: &[String],
+    env: &[(String, String)],
     deadline: Instant,
     bytes: usize,
 ) -> fastgate_diag::Result<Captured> {
     let result = super::lock_wait::watched(ctx, |watch| {
         ctx.launcher
-            .run_bounded_watched(args, &[], remaining(ctx, deadline)?, bytes, watch)
+            .run_bounded_watched(args, env, remaining(ctx, deadline)?, bytes, watch)
     })?;
     if ctx.launcher.freeze()? != Retire::Clean {
         return Err(incomplete(ctx, "a Cargo command left a process running"));
@@ -681,16 +696,18 @@ pub(super) struct Stream<'q> {
 pub(super) fn capture_streamed(
     ctx: &RunCtx<'_>,
     args: &[String],
+    env: &[(String, String)],
     deadline: Instant,
     bytes: usize,
     stream: Option<&Stream<'_>>,
 ) -> fastgate_diag::Result<Captured> {
     let Some(stream) = stream else {
-        return capture(ctx, args, deadline, bytes);
+        return capture(ctx, args, env, deadline, bytes);
     };
     let result = super::lock_wait::watched(ctx, |watch| {
         ctx.launcher.run_bounded_streamed(
             args,
+            env,
             remaining(ctx, deadline)?,
             bytes,
             (std::sync::Arc::clone(&stream.watch), watch),

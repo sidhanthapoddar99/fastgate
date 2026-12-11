@@ -101,3 +101,15 @@ fn the_default_settings_build_once_and_alone_for_one_target() {
     assert!(config.rust.build_once);
     assert_eq!(config.rust.one_target, OneTarget::Alone);
 }
+
+#[test]
+fn together_names_the_selected_members_of_each_group_that_builds_at_once() {
+    let declared = config("");
+    assert_eq!(
+        together(&declared, &names(&["alpha", "gamma", "featured"])),
+        [names(&["alpha", "gamma"])]
+    );
+    assert!(together(&declared, &names(&["alpha", "featured"])).is_empty());
+    let one = config("[rust]\none-target = \"group\"\n");
+    assert_eq!(together(&one, &names(&["alpha"])), [names(&["alpha"])]);
+}

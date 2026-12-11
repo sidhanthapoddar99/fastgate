@@ -371,13 +371,14 @@ impl Launcher {
     pub fn run_bounded_streamed(
         &self,
         argv: &[String],
+        extra_env: &[(String, String)],
         cap: Duration,
         bytes: usize,
         (out, err): (drain::Watch, drain::Watch),
     ) -> fastgate_diag::Result<Captured> {
         self.run_producer(
             argv,
-            &[],
+            extra_env,
             Some(cap),
             RunOutput::Streamed(ByteBudget::new(bytes), out, err),
         )

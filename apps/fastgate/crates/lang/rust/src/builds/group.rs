@@ -33,6 +33,16 @@ pub fn for_run<'a>(config: &'a Config, selection: &[String]) -> Cow<'a, Config> 
     Cow::Owned(planned)
 }
 
+/// The selected members of each group that builds together in a run with `selection`, by the
+/// names their leaves run under. Every member waits for the group's one build, so a coordinator
+/// can fund that build with all of their threads.
+pub fn together(config: &Config, selection: &[String]) -> Vec<Vec<String>> {
+    chosen(config, selection)
+        .into_iter()
+        .map(|(members, _)| members)
+        .collect()
+}
+
 /// For each group that builds together in this run: its selected members and its build.
 fn chosen(config: &Config, selection: &[String]) -> Vec<(Vec<String>, RustGroup)> {
     if !config.rust.build_once {
