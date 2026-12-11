@@ -265,6 +265,62 @@ fn a_test_binary_s_cases_start_once_cargo_links_it_before_the_build_ends() {
     assert!(!quick_log.contains("runs again"), "{quick_log}");
 }
 
+/// Each target of a group starts its own case as soon as Cargo links it, and both cases end
+/// while the group's build still waits for their marks. So whichever target builds has run a case
+/// of its own on a supervisor that is idle when Cargo exits, and the proof that Cargo's whole tree
+/// retired must not fail on it.
+#[test]
+fn a_target_that_ran_its_own_cases_during_its_build_still_proves_the_build_retired() {
+    let sample = workspace(
+        "[share]\ncpu = '4'\n\
+         [target.first]\nrunner = 'rust'\npackages = ['quick', 'linked']\nthreads = 2\n\
+         [target.second]\nrunner = 'rust'\npackages = ['other']\nthreads = 2\n",
+        &[
+            (
+                "quick",
+                "#[test] fn quick() { marks::mark_and_wait(\"quick\", 1); }\n",
+            ),
+            (
+                "other",
+                "#[test] fn other() { marks::mark_and_wait(\"other\", 1); }\n",
+            ),
+            (
+                "linked",
+                "#[test] fn saw_both() { assert_eq!(env!(\"SAW_BOTH\"), \"yes\"); }\n",
+            ),
+        ],
+    );
+    fs::write(
+        sample.dir.path().join("linked/build.rs"),
+        r#"fn main() {
+    let marks = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../case-marks");
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(45);
+    let both = || marks.join("quick").exists() && marks.join("other").exists();
+    while !both() && std::time::Instant::now() < deadline {
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    // The cases that left the marks have ended by the time Cargo finishes this crate.
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    let saw = if both() { "yes" } else { "no" };
+    println!("cargo::rustc-env=SAW_BOTH={saw}");
+}
+"#,
+    )
+    .expect("build script");
+    let (doc, exit) = run(&sample, &["first", "second"]);
+    let (first, second) = (target(&doc, "first"), target(&doc, "second"));
+    assert_eq!(exit, 0, "{doc}");
+    assert_eq!(first["cases"]["passed"], 2, "{doc}");
+    assert_eq!(second["cases"]["passed"], 1, "{doc}");
+    for row in [first, second] {
+        let log = log(row);
+        assert!(
+            log.contains("of the cases started before the target's build ended"),
+            "{log}"
+        );
+    }
+}
+
 /// `count` cases that each leave a mark as they start, then sleep `seconds`.
 fn sleepers(count: usize, seconds: u64) -> String {
     (0..count)

@@ -541,8 +541,17 @@ impl Launcher {
         ended
     }
 
-    /// Finishes a producer before anything can read its outputs or start a new producer.
+    /// Finishes a producer before anything can read its outputs or start a new producer. The
+    /// idle case supervisors this process keeps between cases end first, since the proof covers
+    /// the whole tree they live in.
     pub fn freeze(&self) -> fastgate_diag::Result<Retire> {
+        if let Err(why) = fastgate_exec::process::native_case::retire_idle() {
+            self.forced.store(true, Ordering::Relaxed);
+            return Err(Box::new(Diagnostic::error(
+                &code::INTERRUPTED,
+                format!("{}: {why}", texts::not_retired(Retire::Unknown)),
+            )));
+        }
         let retire = self.retire_children();
         if retire == Retire::Clean {
             return Ok(retire);

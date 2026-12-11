@@ -345,6 +345,19 @@ pub fn run_beside_siblings(request: Request<'_>) -> Result<Finished, String> {
     return run(request).map_err(|why| why.to_string());
 }
 
+/// Ends this process's case supervisors that hold no case: each exits on its own and is reaped,
+/// or is killed and reaped after the cleanup time. Run before any proof that the whole process
+/// tree retired, which an idle supervisor would otherwise fail. A supervisor that cannot be shown
+/// gone blocks later launches.
+pub fn retire_idle() -> Result<(), String> {
+    #[cfg(target_os = "linux")]
+    if let Err(why) = pooled::close_idle() {
+        super::owned::block_launches();
+        return Err(why);
+    }
+    Ok(())
+}
+
 /// Proves the tree every case of a group shared retired, once every case joined and reaped its
 /// own child. Unknown blocks later launches.
 pub fn finish_group(grace: Duration) -> (super::Retire, Option<String>) {
@@ -352,8 +365,7 @@ pub fn finish_group(grace: Duration) -> (super::Retire, Option<String>) {
     #[cfg(target_os = "linux")]
     {
         use crate::isolation::group::{retire, tree};
-        if let Err(why) = pooled::close_idle() {
-            owned::block_launches();
+        if let Err(why) = retire_idle() {
             return (Retire::Unknown, Some(why));
         }
         if owned::children().is_empty() && tree::no_children() == Ok(true) {
