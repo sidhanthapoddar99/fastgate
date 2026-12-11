@@ -43,11 +43,11 @@ Rules
   lint      every app ships its lint config with the complexity floor: [tool.ruff] in pyproject.toml,
             .oxlintrc.json beside package.json, clippy.toml beside Cargo.toml, .golangci.yml beside go.mod —
             a linter run without its config reports only its defaults, and ruff's default has no complexity rule
-  size      a warning, never a failure: each source file in ctl, apps/ or scripts/ over 500 lines
+  size      a warning, never a failure: each source file in ctl, apps/, crates/ or scripts/ over 500 lines
             (generated files and SQL left out), unless AGENTS.md records 'size-cap <path>'
-  rust      an informational line count for Rust source in apps/, tools/ and vendor/
+  rust      an informational line count for Rust source in apps/, crates/, tools/ and vendor/
   crates    every dependency edge between workspace packages (normal, dev and build, every platform)
-            is listed in apps/fastgate/crates/dependencies.toml, every package has a line there below
+            is listed in crates/dependencies.toml, every package has a line there below
             each package it lists, and no package depends on a placeholder crate (src/ holds only a
             lib.rs with no code) · no 'pub use', 'pub extern crate', or 'pub type', 'pub const' or
             'pub static' value in a crate's src/ starts with another workspace crate, its renamed
@@ -238,8 +238,9 @@ while IFS= read -r m; do
     Cargo.toml)     [[ -f $d/clippy.toml ]] || fail "$d has no clippy.toml — the cognitive complexity threshold is unset" ;;
     go.mod)         [[ -f $d/.golangci.yml ]] || fail "$d has no .golangci.yml — gocyclo never runs" ;;
   esac
-done < <(find apps -maxdepth 3 \( -name pyproject.toml -o -name package.json -o -name Cargo.toml -o -name go.mod \) \
-          -not -path '*/node_modules/*' -not -path '*/target/*' -not -path '*/.venv/*' -not -path '*/crates/*' 2>/dev/null | sort)
+done < <({ [[ -f Cargo.toml ]] && echo Cargo.toml   # a Cargo workspace at the repo root
+            find apps -maxdepth 3 \( -name pyproject.toml -o -name package.json -o -name Cargo.toml -o -name go.mod \) \
+              -not -path '*/node_modules/*' -not -path '*/target/*' -not -path '*/.venv/*' -not -path '*/crates/*' 2>/dev/null; } | sort)
 pass "every app ships its lint config"
 
 step "source size"
@@ -275,11 +276,11 @@ if (( source_inventory_ok )); then
 else could_not_run "could not enumerate files for the platform fork check"; fi
 
 # The crate layering: cargo metadata names every edge between workspace packages, of every kind and
-# on every platform, and apps/fastgate/crates/dependencies.toml lists the edges each one may have.
+# on every platform, and crates/dependencies.toml lists the edges each one may have.
 step "crate dependencies"
 if crate_metadata_json=$(crate_metadata); then
   check_crate_edges "$crate_metadata_json"
-  pass "every edge between workspace packages is in apps/fastgate/crates/dependencies.toml, in its layer order, and none reaches a placeholder crate"
+  pass "every edge between workspace packages is in crates/dependencies.toml, in its layer order, and none reaches a placeholder crate"
   step "crate re-exports"
   check_crate_reexports "$crate_metadata_json"
   pass "no crate re-exports another workspace crate's items"
@@ -291,7 +292,7 @@ fi
 step "Rust line count"
 rust_line_count() {
   local file
-  git ls-files -z --cached --others --exclude-standard -- 'apps/*.rs' 'tools/*.rs' 'vendor/*.rs' |
+  git ls-files -z --cached --others --exclude-standard -- 'apps/*.rs' 'crates/*.rs' 'tools/*.rs' 'vendor/*.rs' |
     sort -zu |
     while IFS= read -r -d '' file; do
       if [[ -f $file ]]; then printf '%s\0' "$file"; fi
@@ -300,7 +301,7 @@ rust_line_count() {
     wc -l
 }
 if ! rust_lines=$(rust_line_count); then
-  could_not_run "could not count Rust lines in apps/, tools/ and vendor/"
+  could_not_run "could not count Rust lines in apps/, crates/, tools/ and vendor/"
 else
   say "  Rust has $rust_lines lines"
 fi

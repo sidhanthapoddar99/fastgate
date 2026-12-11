@@ -29,7 +29,7 @@ A case that failed once and then passed fails the run with FG6016 (exit 1), and 
 - For a command target with `junit = true`, fastgate reads retries from the JUnit report. A case counts as retried when it carries a `fastgate.retries` property above zero, or a `flakyFailure`, `flakyError`, `rerunFailure` or `rerunError` element.
 - A JUnit report can prove zero retries by recording `fastgate.retries = 0` for each passing case.
 
-fastgate's source ships two reporters that write `fastgate.retries` on every case, under `apps/fastgate/reporters/`. Ask the user for a fastgate checkout to copy them from:
+fastgate's source ships two reporters that write `fastgate.retries` on every case, under `reporters/`. Ask the user for a fastgate checkout to copy them from:
 
 | Reporter | Use |
 |---|---|

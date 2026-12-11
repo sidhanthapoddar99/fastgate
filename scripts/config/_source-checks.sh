@@ -3,11 +3,11 @@
 # Tracked and unignored untracked files in Git. Outside Git, omit build output.
 source_check_files() {
   if [[ $(git rev-parse --is-inside-work-tree 2>/dev/null) == true ]]; then
-    git ls-files -z -co --exclude-standard -- ctl apps scripts docker | sort -zu
+    git ls-files -z -co --exclude-standard -- ctl apps crates reporters scripts docker | sort -zu
   else
     local path
     local -a present=()
-    for path in ctl apps scripts docker; do
+    for path in ctl apps crates reporters scripts docker; do
       if [[ -e $path || -L $path ]]; then present+=("$path"); fi
     done
     if (( ${#present[@]} )); then
@@ -85,9 +85,9 @@ check_doc_pointers() {
 # platform only through exec's isolation backends, base, or the queue's machine module.
 platform_fork_scoped() {
   case "$1" in
-    apps/fastgate/crates/engine/queue/src/machine/*|apps/fastgate/crates/engine/queue/src/disk.rs) return 1 ;;
-    apps/fastgate/crates/engine/run/src/*.rs|apps/fastgate/crates/engine/queue/src/*.rs) return 0 ;;
-    apps/fastgate/crates/interface/cli/src/*.rs) return 0 ;;
+    crates/engine/queue/src/machine/*|crates/engine/queue/src/disk.rs) return 1 ;;
+    crates/engine/run/src/*.rs|crates/engine/queue/src/*.rs) return 0 ;;
+    crates/interface/cli/src/*.rs) return 0 ;;
   esac
   return 1
 }

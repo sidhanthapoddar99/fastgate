@@ -102,7 +102,7 @@ test("an incomplete Git listing fails even after it emits candidate paths", asyn
   const result = await scan({ "apps/source.rs": "source\n" }, "", {
     git: `
       if [[ $1 == rev-parse ]]; then echo true; exit; fi
-      [[ $* == 'ls-files -z -co --exclude-standard -- ctl apps scripts docker' ]] || exit 99
+      [[ $* == 'ls-files -z -co --exclude-standard -- ctl apps crates reporters scripts docker' ]] || exit 99
       printf 'apps/source.rs\\0'
       exit 2
     `,
@@ -111,7 +111,7 @@ test("an incomplete Git listing fails even after it emits candidate paths", asyn
   expect(result.out).toBe("");
 });
 
-const queue = "apps/fastgate/crates/engine/queue/src";
+const queue = "crates/engine/queue/src";
 const fork = '#[cfg(target_os = "linux")]\n';
 
 async function forks(files: Record<string, string>, allowance = "", mockedTools: Record<string, string> = {}) {
@@ -159,12 +159,12 @@ test("a target_os fork in scoped code fails with its line, and only there", asyn
     [`${queue}/store/mod.rs`]: '// target_os = "linux" in a comment\n#[cfg(all(test, target_os = "linux"))]\nmod tests;\n',
     [`${queue}/machine/units.rs`]: fork,
     [`${queue}/disk.rs`]: fork,
-    "apps/fastgate/crates/engine/run/src/session/mod.rs": fork,
-    "apps/fastgate/crates/interface/cli/src/frame/mod.rs": fork,
-    "apps/fastgate/crates/interface/cli/src/commands/run.rs": '#[cfg(all(test, target_os = "macos"))]\n',
-    "apps/fastgate/crates/interface/cli/src/runview/model.rs": fork,
+    "crates/engine/run/src/session/mod.rs": fork,
+    "crates/interface/cli/src/frame/mod.rs": fork,
+    "crates/interface/cli/src/commands/run.rs": '#[cfg(all(test, target_os = "macos"))]\n',
+    "crates/interface/cli/src/runview/model.rs": fork,
     [`${queue}/lease.rs`]: '#[cfg(all(test, target_os = "linux"))]\npub(crate) mod tests;\n',
-    "apps/fastgate/crates/engine/exec/src/isolation.rs": fork,
+    "crates/engine/exec/src/isolation.rs": fork,
   });
   expect(result.code).toBe(1);
   expect(result.err.split("\n").filter(Boolean).sort()).toEqual([
@@ -177,7 +177,7 @@ test("a target_os fork in scoped code fails with its line, and only there", asyn
 });
 
 test("a recorded allowance holds a file to exactly its count", async () => {
-  const run = "apps/fastgate/crates/engine/run/src/lib.rs";
+  const run = "crates/engine/run/src/lib.rs";
   const exact = await forks({ [run]: fork + fork }, `# forks left\n2 ${run}\n`);
   expect(exact.code).toBe(0);
   expect(exact.out).toContain("beyond its recorded allowance");
@@ -203,7 +203,7 @@ test("a fork scan that cannot run, or an allowance it cannot read, never passes"
 });
 
 test("every spelling of a platform fork counts, and the Linux and Unix test forms gate only a module", async () => {
-  const run = "apps/fastgate/crates/engine/run/src";
+  const run = "crates/engine/run/src";
   const result = await forks({
     [`${run}/a.rs`]: "#[cfg(unix)]\nuse x;\n",
     [`${run}/b.rs`]: "#[cfg(not(windows))]\nfn b() {}\n",

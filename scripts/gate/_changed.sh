@@ -37,13 +37,19 @@ changed_owner() {
     apps/packages/*)         echo "everything|a shared package; every app that imports it"; return ;;
   esac
   case "$1" in
-    AGENTS.md|CLAUDE.md|README.md|*/AGENTS.md|*/CLAUDE.md|*/README.md|LICENSE|apps/fastgate/VERSION)
+    AGENTS.md|CLAUDE.md|README.md|*/AGENTS.md|*/CLAUDE.md|*/README.md|LICENSE|VERSION)
                              echo "check|documentation; only the check rung reads it"; return ;;
   esac
   case "$1" in
     skills/fastgate/templates/*)
                              echo "fastgate|a skill template; the fastgate test loads every one"; return ;;
     skills/*)                echo "check|a skill's instructions; only the check rung reads them"; return ;;
+  esac
+  # fastgate's Cargo workspace is the repo root, so its folder in GATE_TARGETS is `.`, which holds
+  # no path by prefix; these are its files.
+  case "$1" in
+    crates/*|reporters/*|schemas/*|.cargo/*|.config/*|Cargo.toml|Cargo.lock|clippy.toml|rust-toolchain.toml)
+                             echo "fastgate|"; return ;;
   esac
   target=$(gate_target_of "$1")
   [[ -z $target ]] || { echo "$target|"; return; }

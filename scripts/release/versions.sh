@@ -43,7 +43,7 @@ source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)/../common/_lib.sh"; 
 #   The paths default to the folder of the first manifest; a tag: part names its own.
 # Empty: the repo has no version yet, and the step sets none.
 VERSION_PARTS=(
-  "fastgate apps/fastgate/VERSION"
+  "fastgate VERSION crates reporters schemas .cargo .config Cargo.toml Cargo.lock clippy.toml rust-toolchain.toml"
 )
 
 SEMVER='[0-9]+\.[0-9]+\.[0-9]+'
