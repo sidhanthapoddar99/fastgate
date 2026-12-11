@@ -1,8 +1,10 @@
 //! Judge final memory counters and the retained scope result against one manager reply.
 
+use crate::isolation::systemd::scope_kills::ScopeKills;
+
 use super::{
     CapBaseline, CapEvents, FailedScope, HeldUnit, Slice, SliceMemory, SliceOwnership,
-    judge_scope_kill, local_cap_events, not_this_scope, properties, scope_identity,
+    judge_scope_kill, local_cap_events, not_this_scope, or_counted, properties, scope_identity,
     scope_record_from,
 };
 
@@ -47,9 +49,14 @@ impl HeldUnit {
                 failed_scope,
             };
         };
-        let sampled = memory.and_then(|memory| {
-            local_cap_events(&self.fd, &self.dir, baseline).map(|events| (memory, events))
-        });
+        let events = local_cap_events(&self.fd, &self.dir, baseline);
+        // The launcher reads its own scope, which cannot be collected while it lives. Its count
+        // stands in for the failed result that `OOMPolicy=continue` no longer leaves, and so does
+        // what the scope's watch acts on: a kill counted in a cgroup a tool made inside the scope,
+        // or a systemd-oomd mark.
+        let own_kill = matches!(&events, Ok(events) if events.kills > 0);
+        let below = self.kills.as_ref().map_or(Ok(false), ScopeKills::killed);
+        let sampled = memory.and_then(|memory| events.map(|events| (memory, events)));
         // Read the manager after the counters. A failed sample still needs its own OOM verdict.
         let shown = query(unit, FIELDS);
         let memory = sampled.and_then(|(memory, events)| {
@@ -59,7 +66,10 @@ impl HeldUnit {
         let (scope_kill, failed_scope) = self.with_oomd_marks(match shown {
             Ok(shown) => {
                 let (record, failed) = scope_record_from(invocation, &shown);
-                (judge_scope_kill(unit, record), failed)
+                let judged = judge_scope_kill(unit, record);
+                // A failed sample is already the memory verdict's error, so it adds none here.
+                let counted = || if own_kill { Ok(true) } else { below };
+                (or_counted(judged, counted), failed)
             }
             Err(why) => (Err(why), None),
         });
@@ -106,6 +116,7 @@ mod tests {
             dir: crate::isolation::systemd::cgroup::dir(UNIT),
             fd: Arc::new(fs::File::open(dir).expect("pin scope fixture").into()),
             scope: Some((UNIT.into(), INVOCATION.into())),
+            kills: None,
         }
     }
 
@@ -156,6 +167,79 @@ mod tests {
         assert!(replaced.memory.is_err());
         assert!(replaced.scope_kill.is_err());
         assert!(replaced.failed_scope.is_none());
+    }
+
+    #[test]
+    fn a_live_scopes_own_kill_count_stands_in_for_a_failed_result() {
+        let dir = tempfile::tempdir().expect("fixture");
+        let scope = scope(dir.path());
+        let id = rustix::fs::fstat(scope.fd.as_ref())
+            .expect("pinned identity")
+            .st_ino;
+        let running = format!(
+            "LoadState=loaded\nActiveState=active\nResult=success\nControlGroup=/{UNIT}\nControlGroupId={id}\nInvocationID={INVOCATION}\n"
+        );
+        let counter = dir.path().join("memory.events.local");
+        for (kills, killed) in [(0, false), (1, true)] {
+            fs::write(&counter, format!("max 1\noom 1\noom_kill {kills}\n")).expect("counters");
+            let memory = SliceMemory {
+                owner: SliceOwnership::Unverified,
+                kills: 0,
+                local_oom: 0,
+                local_max: 0,
+                max: 0,
+                cpu_usec: None,
+                kernel_memory_peak: None,
+                cap_at_peak: None,
+            };
+            let evidence = scope.finish_scope(Ok(memory), None, |_, _| Ok(running.clone()));
+            assert_eq!(evidence.scope_kill, Ok(killed));
+            assert_eq!(evidence.memory.expect("bound sample").kills, kills);
+            assert!(evidence.failed_scope.is_none());
+        }
+    }
+
+    /// A tool can make its own cgroup inside the launcher's scope. A kill there leaves the scope's
+    /// local count at 0, and a systemd-oomd kill leaves no count at all, but the scope's watch acts
+    /// on both, so the final evidence counts them too.
+    #[test]
+    fn a_live_scopes_kill_below_it_or_oomd_mark_stands_in_for_a_failed_result() {
+        use rustix::fs::{XattrFlags, setxattr};
+        for mark in [false, true] {
+            let dir = tempfile::tempdir_in("/dev/shm").expect("fixture with user xattrs");
+            fs::write(
+                dir.path().join("memory.events.local"),
+                "max 0\noom 0\noom_kill 0\n",
+            )
+            .expect("local counters");
+            let events = dir.path().join("memory.events");
+            fs::write(&events, "oom_kill 0\n").expect("counters");
+            let mut scope = scope(dir.path());
+            scope.kills = Some(ScopeKills::pinned(dir.path(), false).expect("baseline"));
+            if mark {
+                setxattr(dir.path(), "user.oomd_kill", b"1", XattrFlags::empty()).expect("mark");
+            } else {
+                fs::write(&events, "oom_kill 1\n").expect("a kill below the scope");
+            }
+            let id = rustix::fs::fstat(scope.fd.as_ref())
+                .expect("identity")
+                .st_ino;
+            let running = format!(
+                "LoadState=loaded\nActiveState=active\nResult=success\nControlGroup=/{UNIT}\nControlGroupId={id}\nInvocationID={INVOCATION}\n"
+            );
+            let memory = SliceMemory {
+                owner: SliceOwnership::Unverified,
+                kills: 0,
+                local_oom: 0,
+                local_max: 0,
+                max: 0,
+                cpu_usec: None,
+                kernel_memory_peak: None,
+                cap_at_peak: None,
+            };
+            let evidence = scope.finish_scope(Ok(memory), None, |_, _| Ok(running.clone()));
+            assert_eq!(evidence.scope_kill, Ok(true), "marked: {mark}");
+        }
     }
 
     #[test]

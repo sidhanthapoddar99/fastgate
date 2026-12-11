@@ -468,6 +468,7 @@ impl Started {
             let end = cutoff();
             let polled = bounded_io::within_cutoff(end, || -> fastgate_diag::Result<_> {
                 self.check_poll_cutoff(end)?;
+                self.pin_launcher_scope();
                 self.answer_foreground()?;
                 if !asked
                     && interrupted()
@@ -508,6 +509,35 @@ impl Started {
                 ));
             }
         }
+    }
+
+    /// Pins the launcher's scope as soon as the run owns its slice, in every startup phase and
+    /// in the foreground, and has this process, which runs outside the scope, watch it: the
+    /// launcher's own watch runs inside the scope and ends with the launcher when the kernel kills
+    /// it first. A try that fails is tried again on the next poll; a launcher that ended before
+    /// any try leaves no pin, and its loss stays unexplained.
+    fn pin_launcher_scope(&mut self) {
+        if self.launcher_scope.is_some() {
+            return;
+        }
+        let Some(slice) = &self.slice else {
+            return;
+        };
+        let Ok(record) = self.store.registered_launch(&self.registration) else {
+            return;
+        };
+        if !matches!(record.slice_ownership, SliceOwnership::Owned { .. }) {
+            return;
+        }
+        let Ok((_, pin)) = slice.bind_pinned(&record.slice_ownership) else {
+            return;
+        };
+        let Some(scope) = slice.pin_launcher_scope(&pin, self.child.id()) else {
+            return;
+        };
+        // The launcher's own watch still guards the scope if this one cannot start.
+        let _ = slice.watch_launcher_scope(&scope);
+        self.launcher_scope = Some(scope);
     }
 
     fn answer_foreground(&mut self) -> fastgate_diag::Result<()> {
@@ -648,10 +678,20 @@ impl Started {
         };
         let dir = slice.dir();
         let SampledSlice { owner, pin, .. } = self.pinned_sample(slice, sampled)?;
-        let observation_error = wait_for_empty(&dir, &pin, deadline);
+        let launcher = self.launcher_scope.as_ref();
+        // A launcher lost to an OOM kill already shows it: the rest of the slice is stopped at
+        // once, not given the grace a slice that may still empty on its own gets.
+        let lost_to_memory =
+            interrupted_receipt.is_some() && slice.launcher_lost_to_memory(&pin, launcher);
+        let observation_error = if lost_to_memory {
+            None
+        } else {
+            wait_for_empty(&dir, &pin, deadline)
+        };
         // Read before the stop, which collects the slice and with it the counters.
         let oom = interrupted_receipt.map_or(Ok((None, None)), |ack| {
-            slice.launcher_oom(&owner, &pin, ack.scope_invocation.as_deref())
+            let invocation = ack.scope_invocation.as_deref();
+            slice.launcher_oom(&owner, &pin, invocation, launcher)
         });
         let kernel_memory_peak = if terminal_memory
             .is_some_and(|memory| memory.owner == owner && memory.kernel_memory_peak.is_some())
@@ -952,6 +992,7 @@ mod tests {
             startup: crate::launch::StartTimers::begin(crate::launch::StartWindow::No),
             foreground: None,
             progress: None,
+            launcher_scope: None,
             warnings: Vec::new(),
         }
     }

@@ -155,7 +155,7 @@ fn a_sampled_write_cap_stops_the_owned_live_tree() {
     assert_eq!(finished.write_cap, Some("sampled"));
 }
 
-const OOM_CAP: u64 = 256 << 20;
+pub(super) const OOM_CAP: u64 = 256 << 20;
 const OOM_RUN: &str = "oom-launcher";
 
 #[test]
@@ -267,6 +267,120 @@ fn a_lost_launcher_settles_from_the_slice_kernel_oom_evidence() {
     assert_memory_retirement(&finished, &dir);
 }
 
+/// The payload's own allocation overruns the launcher's scope after systemd set the scope's group
+/// bit back to 0, as it does whenever it applies the unit's settings again. The kernel kills only
+/// the allocator, and the launcher's watch ends the rest of the scope at once, here a sleeper the
+/// payload left beside it, long before the waiter would stop the slice. systemd never marks the
+/// scope failed with `oom-kill`, which a desktop reports as an application it stopped for low
+/// memory, and the run settles as a memory retirement.
+#[test]
+fn a_launcher_scope_oom_ends_the_whole_scope_without_a_failed_unit() {
+    use fastgate_queue::machine::procs::exited_within;
+
+    let _one = serial();
+    let root = tempfile::tempdir().expect("fixture");
+    let q = helper::queue(root.path());
+    if !q.scopes || !fastgate_queue::scope::available() {
+        return;
+    }
+    let mut request = helper::request(OOM_RUN, "p", Class::Suite, 1);
+    request.ask.memory = OOM_CAP;
+    let mut lease = q.admit(request, Wait::No, &mut |_| {}).expect("lease");
+    let (gate, input) = held::Gate::new();
+    let sleeper = root.path().join("sleeper");
+    let mut command: Vec<std::ffi::OsString> = vec![
+        "/bin/bash".into(),
+        "-c".into(),
+        format!(
+            "{}\nsleep 300 & echo $! > '{}'\nexec \"$@\"",
+            held::hold_script(),
+            sleeper.display()
+        )
+        .into(),
+        "oom-payload".into(),
+    ];
+    command.extend(helper::launcher());
+    *command.last_mut().expect("internal helper mode") = "fgq-oom-scope".into();
+    command.push((OOM_CAP + (64 << 20)).to_string().into());
+    let Launch::Started(started) = lease
+        .launch(&command, |cmd| {
+            cmd.stdin(input);
+        })
+        .expect("launch")
+    else {
+        panic!("the command did not start");
+    };
+    let mut run = helper::HeldLaunch::new(started, gate);
+    let proof = run.gate.ready().duplicate();
+    wait_for_start_receipt(run.started());
+    let id = RunId::new(OOM_RUN).expect("id");
+    let record = q
+        .store
+        .launch_record(&id)
+        .expect("read launch")
+        .expect("launch record");
+    let dir = record.slice_dir.expect("owned slice");
+    let unit = record.scope.expect("launcher scope");
+    capped_without_throttle(&dir, &dir.join(&unit));
+    let bit = dir.join(&unit).join("memory.oom.group");
+    std::fs::write(&bit, "0").expect("reset the group bit as systemd does");
+    assert_eq!(std::fs::read_to_string(&bit).expect("group bit"), "0\n");
+    let mut cleanup = held::SliceCleanup::new(q.store.lease_path(&id).with_extension("run"));
+    cleanup.remember();
+
+    run.gate.release();
+    assert_eq!(
+        exited_within(&proof.payload, Duration::from_secs(15)),
+        Ok(true)
+    );
+    let left = rustix::process::pidfd_open(
+        rustix::process::Pid::from_raw(read_pid(&sleeper)).expect("sleeper PID"),
+        rustix::process::PidfdFlags::empty(),
+    );
+    // The waiter does not run until the run is waited on, so only the launcher's watch can end
+    // the sleeper before then.
+    if let Ok(left) = left {
+        assert_eq!(
+            exited_within(&left, Duration::from_secs(2)),
+            Ok(true),
+            "the payload's sleeper outlived the OOM kill beside it"
+        );
+    }
+    assert_eq!(
+        exited_within(&proof.launcher, Duration::from_secs(15)),
+        Ok(true)
+    );
+    // Read before the waiter settles, which would clear a failed record.
+    let shown = std::process::Command::new("systemctl")
+        .args([
+            "--user",
+            "show",
+            "-p",
+            "Result",
+            "-p",
+            "ActiveState",
+            "--",
+            &unit,
+        ])
+        .output()
+        .expect("ask systemd for the launcher scope");
+    let shown = String::from_utf8_lossy(&shown.stdout);
+    assert!(!shown.contains("oom-kill"), "{shown}");
+    assert!(!shown.contains("ActiveState=failed"), "{shown}");
+    let events = std::fs::read_to_string(dir.join("memory.events")).expect("run slice events");
+    // The launcher can write its end receipt before the watch kills it, so the run is settled
+    // either from that receipt or as a lost launcher; both are a memory retirement.
+    let finished = run.wait().expect("verified OOM with proven unlink");
+    let Ended::Retired(why) = &finished.ended else {
+        panic!("{finished:?}");
+    };
+    assert!(
+        why.contains("OOM kill in the") || why.contains("hard memory cap"),
+        "{why}; {events}"
+    );
+    assert!(!dir.exists(), "the original cgroup must be gone");
+}
+
 /// Hold the launcher alive while the quiet sibling scope records a kernel kill.
 fn start_oom_fixture(q: &Queue) -> (Lease, Box<Started>, held::Gate) {
     let mut request = helper::request(OOM_RUN, "p", Class::Suite, 1);
@@ -304,12 +418,29 @@ fn quiet_kernel_oom(dir: &Path, cap: u64) {
     );
 }
 
-fn wait_for_start_receipt(started: &Started) {
+pub(super) fn wait_for_start_receipt(started: &Started) {
     let cutoff = Instant::now() + Duration::from_secs(10);
     while started.command_identity().is_none() {
         assert!(
             Instant::now() < cutoff,
             "the launcher never wrote its start receipt"
+        );
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+fn read_pid(file: &Path) -> i32 {
+    let cutoff = Instant::now() + Duration::from_secs(10);
+    loop {
+        if let Ok(pid) = std::fs::read_to_string(file)
+            && let Ok(pid) = pid.trim().parse()
+        {
+            return pid;
+        }
+        assert!(
+            Instant::now() < cutoff,
+            "{} was never written",
+            file.display()
         );
         std::thread::sleep(Duration::from_millis(5));
     }

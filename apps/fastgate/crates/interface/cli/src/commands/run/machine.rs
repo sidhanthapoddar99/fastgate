@@ -125,9 +125,10 @@ impl Reserved {
 
     /// Whether the run's unit kept clear of its hard memory cap until now, read after this
     /// process's targets have ended: the slice's own memory events, which its launcher judges at
-    /// the run's end. A hit the launcher counts later comes from work still running, not from
-    /// these targets. `Err` says why no pass may be stored: the cap was hit, its counts could not
-    /// be read, or the unit's backend counts no hits. A unit with no hard cap is clear.
+    /// the run's end, and any process below it killed for memory. A hit the launcher counts later
+    /// comes from work still running, not from these targets. `Err` says why no pass may be
+    /// stored: the cap was hit, a process was killed for memory, a count could not be read, or the
+    /// unit's backend counts no hits. A unit with no hard cap is clear.
     pub(super) fn memory_cap_clear(&self) -> Result<(), String> {
         if let Some((slice, _)) = &self.slice {
             let hits = fastgate_exec::isolation::slice_cap_hits(slice).map_err(|why| {
@@ -138,6 +139,16 @@ impl Reserved {
                     "the run hit its hard memory cap ({} max events, OOM count {}, {} OOM kills), so its pass is not stored",
                     hits.max, hits.oom, hits.kills
                 ));
+            }
+            // A test can pass with a child the kernel or systemd-oomd killed, so a kill anywhere
+            // under the run's unit keeps every pass of the run out of the store.
+            let killed = fastgate_exec::isolation::slice_memory_kills(slice).map_err(|why| {
+                format!(
+                    "the run's memory kills could not be read ({why}), so its pass is not stored"
+                )
+            })?;
+            if let Some(why) = killed {
+                return Err(format!("{why}, so the run's pass is not stored"));
             }
         } else if self.uncounted_cap {
             return Err(

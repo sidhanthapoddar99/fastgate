@@ -9,6 +9,7 @@ pub mod membership;
 pub mod memory_sample;
 pub mod retire;
 pub mod scope;
+pub(crate) mod scope_kills;
 pub mod sweep;
 
 /// The `systemd` backend.

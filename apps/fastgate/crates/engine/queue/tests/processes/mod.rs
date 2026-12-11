@@ -8,6 +8,7 @@ mod floor;
 mod held;
 mod helper;
 mod jobs;
+mod launcher_scope;
 mod nested;
 mod orphan;
 mod supervise;

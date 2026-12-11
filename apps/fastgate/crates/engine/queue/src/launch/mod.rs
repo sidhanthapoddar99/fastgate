@@ -156,6 +156,9 @@ pub struct Started {
     startup: StartTimers,
     foreground: Option<handoff::Foreground>,
     progress: Option<wait::CommandObserver>,
+    /// The launcher's scope, pinned once it was proved to hold the launcher, so its kills and
+    /// systemd-oomd marks can still be read once the launcher is lost and the scope collected.
+    launcher_scope: Option<crate::machine::units::Pin>,
     /// What the starter could not do and the run goes on without, such as a CPU weight systemd
     /// refused.
     pub warnings: Vec<String>,
@@ -401,6 +404,7 @@ impl Lease {
             startup,
             foreground,
             progress: None,
+            launcher_scope: None,
             warnings: Vec::new(),
         })))
     }

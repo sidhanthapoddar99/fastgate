@@ -85,6 +85,28 @@ pub fn slice_cap_hits(slice: &std::path::Path) -> Result<outcome::CapHits, Strin
     }
 }
 
+/// The words every fault that says a process was killed for memory carries, by the kernel or by
+/// systemd-oomd, so a caller that only has the fault's text can still tell it from another fault.
+pub const KILLED_FOR_MEMORY: &str = "killed for memory";
+
+/// Whether a fault's text says a process was killed for memory.
+pub fn killed_for_memory(cause: &str) -> bool {
+    cause.contains(KILLED_FOR_MEMORY)
+}
+
+/// Why no pass of the run whose unit is the slice at `slice` may be stored, if a process anywhere
+/// below the slice was killed for memory, by the kernel or by systemd-oomd. An error where that
+/// cannot be read, and on a host whose runs have no slice.
+pub fn slice_memory_kills(slice: &std::path::Path) -> Result<Option<String>, String> {
+    #[cfg(target_os = "linux")]
+    return systemd::scope_kills::memory_kills_below(slice);
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = slice;
+        Err("this host keeps no slice memory events".into())
+    }
+}
+
 use crate::capabilities::{Declared, Kind};
 #[cfg(target_os = "linux")]
 use fastgate_base::process::Identity;
