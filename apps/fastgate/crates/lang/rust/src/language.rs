@@ -14,19 +14,19 @@ use std::path::Path;
 /// The Rust language, registered by the CLI.
 #[derive(Default)]
 pub struct Rust {
-    /// The compiler jobs a group's one Cargo build may run, when the run funds that build more
-    /// widely than one target's share: the threads of every member that waits for it.
-    group_jobs: Option<u32>,
+    /// How widely the run funds the target's Cargo builds beyond its own share: with the threads
+    /// of the targets that wait for them.
+    funding: Option<jobs::Funding>,
 }
 
 impl Rust {
     pub const fn new() -> Self {
-        Self { group_jobs: None }
+        Self { funding: None }
     }
 
-    /// The language for a target whose group build the run funds with `jobs` compiler jobs.
-    pub const fn with_group_jobs(jobs: Option<u32>) -> Self {
-        Self { group_jobs: jobs }
+    /// The language for a target whose Cargo builds the run funds as `funding` says.
+    pub const fn with_funding(funding: Option<jobs::Funding>) -> Self {
+        Self { funding }
     }
 }
 
@@ -42,7 +42,7 @@ impl Language for Rust {
         Some(Box::new(
             runner::RustRunner::new(settings)
                 .scheduled(schedule)
-                .group_jobs(self.group_jobs),
+                .funded(self.funding.clone()),
         ))
     }
 

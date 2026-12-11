@@ -19,13 +19,27 @@ pub(super) fn is_doc(id: &CaseId) -> bool {
         .is_some_and(|group| group.starts_with(RUSTDOC_PREFIX))
 }
 
+/// How wide a doctest pass runs: the target's own width, unless the run funds its Cargo calls
+/// with more compiler jobs, which then set the pass's width too.
+#[derive(Clone, Copy)]
+pub(super) struct Width {
+    pub own: u32,
+    pub funded: Option<u32>,
+}
+
+impl Width {
+    fn tests(self) -> u32 {
+        self.funded.map_or(self.own, |jobs| jobs.max(self.own))
+    }
+}
+
 pub(super) fn run(
     settings: &RustTest,
     ctx: &RunCtx<'_>,
     packages: &[DocPackage],
     filter: Option<&Filter>,
     sink: &mut dyn ResultSink,
-    width: u32,
+    width: Width,
     deadline: Instant,
 ) -> Executed {
     let mut result = evidence(Vec::new(), Some(0), false, None);
@@ -47,13 +61,15 @@ pub(super) fn run(
     {
         return unsupported(ctx, "stable rustdoc splits doctest filters at whitespace");
     }
-    let width = fastgate_run::width::test_width(settings.threads, width);
+    let jobs = width.funded;
+    let width = fastgate_run::width::test_width(settings.threads, width.tests());
     for package in packages.iter().filter(|package| package.has_doctests) {
         let prefix = format!("{RUSTDOC_PREFIX}{}", package.name);
         let step = Step {
             prefix: &prefix,
             selection,
             width,
+            jobs,
             deadline,
         };
         let package_result = run_package(settings, ctx, package, step, sink)
@@ -70,6 +86,8 @@ struct Step<'a> {
     prefix: &'a str,
     selection: Option<&'a str>,
     width: u32,
+    /// The compiler jobs the run funds, when more than the target's own share.
+    jobs: Option<u32>,
     deadline: Instant,
 }
 
@@ -108,7 +126,8 @@ fn run_package(
             step.selection,
         ),
     );
-    let environment = [("RUST_TEST_NOCAPTURE".into(), "0".into())];
+    let mut environment = vec![("RUST_TEST_NOCAPTURE".into(), "0".into())];
+    environment.extend(step.jobs.map(crate::jobs::variable));
     let captured = ctx.launcher.testing(|| {
         super::lock_wait::watched(ctx, |watch| {
             ctx.launcher

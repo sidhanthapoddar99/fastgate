@@ -173,7 +173,16 @@ pub(crate) fn read_job_packet(mut file: std::fs::File) -> io::Result<(JobPacket,
     let Some(bytes) = read_at_most(file, JOB_PACKET_LIMIT)? else {
         return Err(io::Error::other("the worker report exceeded its limit"));
     };
-    let mut packet: JobPacket = serde_json::from_slice(&bytes).map_err(io::Error::other)?;
+    parse_job_packet(&bytes)
+}
+
+/// A job report from its encoded bytes, and how many of them count against the combined report
+/// limit.
+pub(crate) fn parse_job_packet(bytes: &[u8]) -> io::Result<(JobPacket, usize)> {
+    if bytes.len() > JOB_PACKET_LIMIT {
+        return Err(io::Error::other("the worker report exceeded its limit"));
+    }
+    let mut packet: JobPacket = serde_json::from_slice(bytes).map_err(io::Error::other)?;
     let report_bytes = if matches!(packet.timings, JobTimings::Omitted) {
         packet.timings = JobTimings::None;
         let report_bytes = bounded_json_len(&packet, JOB_REPORT_LIMIT)?;

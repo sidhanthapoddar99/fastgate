@@ -7,6 +7,7 @@ mod retry_reporters;
 mod runner_start;
 mod rust;
 mod rust_docs;
+mod rust_funding;
 mod rust_group;
 mod rust_one_call;
 mod rust_order;

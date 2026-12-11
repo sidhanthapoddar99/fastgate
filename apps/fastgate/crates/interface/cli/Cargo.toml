@@ -60,7 +60,7 @@ fastgate-db = { workspace = true, features = ["test-fixtures"] }
 fastgate-exec = { workspace = true, features = ["test-isolation", "test-scratch"] }
 fastgate-link = { workspace = true, features = ["test-link"] }
 fastgate-queue = { workspace = true, features = ["test-machine", "test-queue"] }
-fastgate-run = { workspace = true, features = ["test-retirement", "test-scratch"] }
+fastgate-run = { workspace = true, features = ["test-retirement", "test-sample", "test-scratch"] }
 jsonschema.workspace = true
 regex.workspace = true
 serde_json.workspace = true

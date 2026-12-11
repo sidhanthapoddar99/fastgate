@@ -102,6 +102,9 @@ pub struct SampleRate(u16);
 impl SampleRate {
     pub const DEFAULT: Self = Self(25);
 
+    /// Every matching pass runs fresh to verify it.
+    pub const ALWAYS: Self = Self(10_000);
+
     pub fn for_declared(self) -> Self {
         Self(self.0.saturating_mul(4).min(10_000))
     }

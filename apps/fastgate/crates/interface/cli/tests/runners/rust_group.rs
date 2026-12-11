@@ -293,25 +293,45 @@ target-dir = 'target-zeta'\n";
         assert_eq!(code(&out), 0, "{doc}");
         doc
     };
-    for _ in 0..2 {
-        run(&["alpha", "beta", "gamma"]);
+    // A run stores no pass when an input's folder changes while it runs, as the first run's new
+    // target folder does, so warm up until beta and gamma both reuse a stored pass.
+    let reused = |doc: &Value| {
+        ["beta", "gamma"]
+            .iter()
+            .all(|name| target(doc, name)["reused"]["origin"].is_string())
+    };
+    let mut warm = Value::Null;
+    for _ in 0..5 {
+        warm = run(&["alpha", "beta", "gamma"]);
+        if reused(&warm) {
+            break;
+        }
         std::thread::sleep(std::time::Duration::from_secs(3));
     }
-    fs::write(root.join("alpha/build.rs"), SLOW_BUILD).expect("alpha build script");
-    fs::write(
-        root.join("alpha/src/lib.rs"),
-        "#[test]\nfn alpha() {}\n// edited\n",
-    )
-    .expect("edit");
-    fs::write(zeta.join("build.rs"), SLOW_BUILD).expect("zeta build script");
-    fs::write(tools.path().join("builds"), "").expect("clear the build log");
-    let doc = run(&["alpha", "beta", "gamma", "zeta"]);
-    for name in ["beta", "gamma"] {
-        assert!(
-            !target(&doc, name)["reused"].is_null(),
-            "{name} reused its pass: {doc}"
-        );
+    assert!(reused(&warm), "beta and gamma never reused a pass: {warm}");
+    // A verification sample may run a matching pass fresh. Only then is the edited run repeated,
+    // with new edits so alpha's and zeta's build scripts run their slow builds again.
+    let mut doc = Value::Null;
+    for attempt in 0..3 {
+        let edit = format!("// edit {attempt}\n");
+        fs::write(root.join("alpha/build.rs"), format!("{SLOW_BUILD}{edit}"))
+            .expect("alpha build script");
+        fs::write(
+            root.join("alpha/src/lib.rs"),
+            format!("#[test]\nfn alpha() {{}}\n{edit}"),
+        )
+        .expect("edit");
+        fs::write(zeta.join("build.rs"), format!("{SLOW_BUILD}{edit}")).expect("zeta build script");
+        fs::write(tools.path().join("builds"), "").expect("clear the build log");
+        doc = run(&["alpha", "beta", "gamma", "zeta"]);
+        let sampled = ["beta", "gamma"]
+            .iter()
+            .any(|name| target(&doc, name)["cache"]["state"] == "sampled");
+        if !sampled {
+            break;
+        }
     }
+    assert!(reused(&doc), "beta and gamma reused their passes: {doc}");
     let log = fs::read_to_string(tools.path().join("builds")).expect("build log");
     assert!(
         log.lines().any(|line| line.ends_with(" 3")),

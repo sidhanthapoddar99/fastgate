@@ -1,5 +1,6 @@
 //! Plant changes through the real run command and count actual producer executions.
 
+mod coordinator;
 mod environment;
 mod git_calls;
 mod memory_cap;

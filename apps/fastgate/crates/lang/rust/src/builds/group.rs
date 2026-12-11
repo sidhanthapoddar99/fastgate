@@ -25,11 +25,17 @@
 //!
 //! A run that selects two or more targets of a group builds the whole group once. A run that
 //! selects one builds it alone unless `[rust] one-target = "group"`.
+//!
+//! The targets of a run that write one output folder fund each other's builds with their threads,
+//! because a target waits while another builds in the same output folder: Cargo builds one folder
+//! at a time. Each build then takes the threads of the targets that wait for it, as the folder's
+//! ledger in [`super::funded`] shows them.
 
 use fastgate_workspace::config::project::OneTarget;
 use fastgate_workspace::config::{
     Config, Loaded, Run, RunKind, RustBuild, RustGroup, RustShare, RustTargets, RustTest,
 };
+use sha2::{Digest, Sha256};
 use std::borrow::Cow;
 use std::collections::BTreeSet;
 
@@ -137,6 +143,79 @@ fn group(shares: Vec<RustShare>) -> RustGroup {
         join(&mut group, share);
     }
     group
+}
+
+/// The builds a Rust target's threads fund together with the other targets a run starts with it.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub enum BuildPool {
+    /// Every Cargo build of the targets that write the output folder this key names. They run one
+    /// at a time, so each may use the threads of those that wait.
+    Folder(String),
+    /// The one build of the group at this place in the run's groups, which one member makes and
+    /// the others read back.
+    Group(usize),
+}
+
+/// The pool a Rust target's builds join in a run whose groups that build together are `groups`,
+/// from [`together`]. A target that `meets` the run's other targets in the run's own folder, where
+/// their builds can wait for each other, pools every build by its output folder. A target that
+/// runs apart pools only its group's one build. `None` for a target of another runner, one that
+/// runs documentation tests alone, or one apart from the run and outside every group.
+pub fn pool(config: &Config, groups: &[Vec<String>], name: &str, meets: bool) -> Option<BuildPool> {
+    if meets && let Some(folder) = config.runs.get(name).and_then(output_folder) {
+        return Some(BuildPool::Folder(folder));
+    }
+    groups
+        .iter()
+        .position(|members| members.iter().any(|member| member == name))
+        .map(BuildPool::Group)
+}
+
+/// The Cargo output folder a Rust target writes, as a key two targets share when they agree on
+/// every setting that chooses it: folder, command wrapper, variables, manifest, output folder and
+/// profile. `None` for a target of another runner, or one that runs documentation tests alone,
+/// which builds no tests of its own.
+pub fn output_folder(run: &Run) -> Option<String> {
+    let RunKind::Rust(test) = &run.kind else {
+        return None;
+    };
+    if test.doc_only {
+        return None;
+    }
+    let build = &test.build;
+    let mut digest = Sha256::new();
+    let mut field = |bytes: &[u8]| {
+        digest.update((bytes.len() as u64).to_le_bytes());
+        digest.update(bytes);
+    };
+    let settings = [
+        run.cwd
+            .as_deref()
+            .map(|cwd| cwd.as_os_str().as_encoded_bytes()),
+        Some(build.manifest.as_bytes()),
+        build.target_dir.as_deref().map(str::as_bytes),
+        build.profile.as_deref().map(str::as_bytes),
+    ];
+    for setting in settings {
+        // A tag keeps an unset setting apart from an empty one.
+        match setting {
+            Some(bytes) => {
+                field(b"1");
+                field(bytes);
+            }
+            None => field(b"0"),
+        }
+    }
+    field(&(run.wrap.len() as u64).to_le_bytes());
+    for word in &run.wrap {
+        field(word.as_bytes());
+    }
+    field(&(run.env.len() as u64).to_le_bytes());
+    for (name, value) in &run.env {
+        field(name.as_bytes());
+        field(value.as_bytes());
+    }
+    Some(fastgate_base::hex::encode(&digest.finalize()[..16]))
 }
 
 /// `shares` without every share whose features would reach another share's tests, judged against

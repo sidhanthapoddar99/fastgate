@@ -1,17 +1,17 @@
 //! Enumerate declared globs and literal inputs before fingerprinting.
 
 use super::{
-    Request,
+    Listing, Request,
     boundary::{children, verify_repo_prefix},
     covered_units,
     excludes::{
-        Exclusions, GitIgnored, GlobScope, NamedDirs, PrunedInputs, enabled_for, glob_start,
+        Exclusions, GlobScope, NamedDirs, PrunedInputs, enabled_for, glob_start,
         verify_workspace_file,
     },
     refusal,
 };
+use crate::Unkeyable;
 use crate::probe;
-use crate::{Unkeyable, inventory::map_paths};
 use fastgate_base::forbidden;
 use fastgate_workspace::git::Repo;
 use fastgate_workspace::select::{Compiled, Pattern, RuleAction, reach::reach};
@@ -24,18 +24,21 @@ use std::{
 
 const MAX_VISITS: usize = 100_000;
 
+/// The declared and owned paths of the request's units, and the dependency stores their walks
+/// pruned. `listing` lists Git's ignored entries and maps the checkout's files through the
+/// selection model once for every walk of its moment.
 pub(super) fn paths<'a>(
     request: &Request<'a>,
-    root: &'a Path,
-    until: Instant,
+    (root, until): (&'a Path, Instant),
     repo: &'a Repo,
     git: &'a [String],
+    listing: &Listing<'_>,
 ) -> Result<(BTreeSet<PathBuf>, PrunedInputs), Unkeyable> {
     let units = covered_units(request.compiled, &request.targets);
     let entries = units
         .iter()
         .any(|unit| enabled_for(request.project, unit))
-        .then(|| GitIgnored::entries(repo))
+        .then(|| listing.ignored(repo))
         .transpose()?;
     let (mut reads, mut owned, mut stores) = (Paths::new(), Paths::new(), PrunedInputs::default());
     for unit in &units {
@@ -49,7 +52,7 @@ pub(super) fn paths<'a>(
         owned.extend(unit_owned);
         stores.merge(unit_stores)?;
     }
-    let mut found = map_paths(request.compiled, &units, owned.into_iter(), git.to_vec())?;
+    let mut found = listing.mapped(request.compiled, &units, owned, git)?;
     found.extend(reads);
     Ok((found, stores))
 }

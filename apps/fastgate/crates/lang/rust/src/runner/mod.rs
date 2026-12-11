@@ -29,7 +29,7 @@ use std::time::{Duration, Instant};
 pub struct RustRunner<'a> {
     settings: &'a RustTest,
     schedule: Schedule<'a>,
-    group_jobs: Option<u32>,
+    funding: Option<crate::jobs::Funding>,
 }
 
 impl<'a> RustRunner<'a> {
@@ -37,7 +37,7 @@ impl<'a> RustRunner<'a> {
         Self {
             settings,
             schedule: Schedule::Full,
-            group_jobs: None,
+            funding: None,
         }
     }
 
@@ -46,10 +46,9 @@ impl<'a> RustRunner<'a> {
         self
     }
 
-    /// The compiler jobs the target's group build may run, when the run funds it more widely
-    /// than the target's own share.
-    pub fn group_jobs(mut self, jobs: Option<u32>) -> Self {
-        self.group_jobs = jobs;
+    /// How widely the run funds the target's builds beyond its own share.
+    pub fn funded(mut self, funding: Option<crate::jobs::Funding>) -> Self {
+        self.funding = funding;
         self
     }
 }
@@ -138,7 +137,10 @@ impl RustRunner<'_> {
                 &doc_packages,
                 filter,
                 sink,
-                width,
+                docs::Width {
+                    own: width,
+                    funded: None,
+                },
                 deadline,
             );
             docs::append(ctx, &mut executed, docs);

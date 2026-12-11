@@ -1,7 +1,7 @@
 use crate::Unkeyable;
 use fastgate_workspace::git::Repo;
 use fastgate_workspace::select::{Changes, Compiled};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 /// The checkout that holds `root` and every file under it git tracks or would add. An `opened`
@@ -39,18 +39,34 @@ pub(crate) fn map_paths(
         };
         paths.insert(path);
     }
+    Ok(unit_paths(&reached_by(compiled, paths)?, units))
+}
+
+/// Every unit that `paths` reach through the model's rules, with the paths that reach it.
+pub(crate) type Reached = BTreeMap<String, BTreeSet<String>>;
+
+/// What `paths` reach through the selection model's rules.
+pub(crate) fn reached_by(
+    compiled: &Compiled,
+    paths: BTreeSet<String>,
+) -> Result<Reached, Unkeyable> {
     let changes = Changes {
         paths: paths.into_iter().collect(),
         outside: Vec::new(),
     };
     let plan = fastgate_workspace::select::select_checks(compiled, &changes)
         .map_err(|_| Unkeyable("the selection model could not map the unit's inputs".into()))?;
-    Ok(units
+    Ok(plan.reached)
+}
+
+/// The paths that reach any of `units`.
+pub(crate) fn unit_paths(reached: &Reached, units: &BTreeSet<&str>) -> BTreeSet<PathBuf> {
+    units
         .iter()
-        .filter_map(|name| plan.reached.get(*name))
+        .filter_map(|name| reached.get(*name))
         .flatten()
         .map(PathBuf::from)
-        .collect())
+        .collect()
 }
 
 #[cfg(test)]

@@ -11,9 +11,16 @@
 //! has, even one started inside the same queue lease, and by the exact command, folder, wrapper,
 //! configured variables and the variables Cargo and rustc read from the process. So a record never
 //! crosses runs or settings: a later run always asks Cargo, which sees every source edit.
+//!
+//! The run can also fund a target's builds with the threads of the targets that wait for them, as
+//! [`funding`] says.
+
+pub(super) mod funding;
 
 use super::cargo::{Stream, capture_streamed};
 use super::pool::slots::Member;
+use crate::jobs::Funding;
+use fastgate_base::fs::flock::FileLock;
 use fastgate_exec::process::capture::MAX_OUTPUT;
 use fastgate_exec::process::drain::Watch;
 use fastgate_run::contract::RunCtx;
@@ -51,8 +58,8 @@ struct Record {
 struct Shared<'a> {
     folder: PathBuf,
     argv: &'a [String],
-    /// Variables for this call alone, such as the width; never part of the record's key.
-    env: &'a [(String, String)],
+    /// How the run funds this call's compiler jobs; never part of the record's key.
+    funding: Option<&'a Funding>,
     stamps: fn(&str) -> Option<BTreeMap<PathBuf, Value>>,
     keeps: fn(&Captured) -> bool,
     reused: Option<&'static str>,
@@ -63,12 +70,12 @@ struct Shared<'a> {
 }
 
 /// Cargo's build output for `argv`: read back from an earlier target of this run when it is still
-/// sure, else from a new Cargo call with `env` added, which the next target of the run can read
-/// back. `outputs` is the folder Cargo writes to.
+/// sure, else from a new Cargo call as wide as `funding` funds it, which the next target of the
+/// run can read back. `outputs` is the folder Cargo writes to.
 pub(super) fn build(
     ctx: &RunCtx<'_>,
     argv: &[String],
-    env: &[(String, String)],
+    funding: Option<&Funding>,
     outputs: &Path,
     (member, stream): (&Member, Option<&Stream<'_>>),
     deadline: Instant,
@@ -76,7 +83,7 @@ pub(super) fn build(
     let call = Shared {
         folder: outputs.join(FOLDER),
         argv,
-        env,
+        funding,
         stamps: executables,
         keeps: |built| !built.end.killed,
         reused: Some("fastgate: reused this run's Cargo build of the target's group"),
@@ -96,12 +103,12 @@ pub(super) fn metadata(
     deadline: Instant,
 ) -> fastgate_diag::Result<Captured> {
     let Some(run) = ctx.folder.path().parent() else {
-        return fresh(ctx, argv, &[], None, deadline);
+        return fresh(ctx, argv, (None, None), (None, None), false, deadline);
     };
     let call = Shared {
         folder: run.join(METADATA),
         argv,
-        env: &[],
+        funding: None,
         stamps: manifests,
         keeps: |answer| answer.end.exit == Some(0) && !answer.end.killed,
         reused: None,
@@ -120,16 +127,13 @@ fn shared(
     deadline: Instant,
 ) -> fastgate_diag::Result<Captured> {
     let argv = call.argv;
-    let cargo = |stream: Option<&Stream<'_>>| {
-        if call.build {
-            ctx.launcher
-                .building(|| fresh(ctx, argv, call.env, stream, deadline))
-        } else {
-            fresh(ctx, argv, call.env, stream, deadline)
-        }
+    // A call no record can hold runs Cargo for this target alone.
+    let unshared = || {
+        let funding = (call.funding, None);
+        fresh(ctx, argv, funding, (member, stream), call.build, deadline)
     };
     if ctx.invocation.is_empty() {
-        return cargo(stream);
+        return unshared();
     }
     let folder = &call.folder;
     if fastgate_base::fs::atomic::private_dir_builder()
@@ -137,7 +141,7 @@ fn shared(
         .create(folder)
         .is_err()
     {
-        return cargo(stream);
+        return unshared();
     }
     let cwd = ctx.run.cwd.as_deref().unwrap_or(ctx.root);
     let process = cargo_variables(std::env::vars_os(), |name| {
@@ -154,8 +158,13 @@ fn shared(
     let live = folder.join(format!("{name}.live"));
     let mut tail = stream.map(|stream| Tail::new(&live, &stream.watch));
     let lock = folder.join(format!("{name}.lock"));
+    // A target follows its group's one build while it waits for it and while it builds it.
+    let _following = match member {
+        Some(member) => funding::follow(ctx, call.funding, member, &name, deadline)?,
+        None => None,
+    };
     let Some(_held) = hold(ctx, &lock, member, tail.as_mut(), deadline)? else {
-        return cargo(stream);
+        return unshared();
     };
     let path = folder.join(format!("{name}.json"));
     if let Some(captured) = read(&path, argv, call.stamps) {
@@ -168,7 +177,15 @@ fn shared(
         watch: copied(&live, &stream.watch),
         quiet: stream.quiet,
     });
-    let made = cargo(shown.as_ref());
+    let funding = (call.funding, Some(name.as_str()));
+    let made = fresh(
+        ctx,
+        argv,
+        funding,
+        (member, shown.as_ref()),
+        call.build,
+        deadline,
+    );
     if shown.is_some() {
         let _ = std::fs::remove_file(&live);
     }
@@ -199,7 +216,7 @@ fn copied(live: &Path, stream: &Watch) -> Watch {
 }
 
 /// The live copy of another target's Cargo output, read as it grows.
-struct Tail<'w> {
+pub(super) struct Tail<'w> {
     path: std::path::PathBuf,
     stream: &'w Watch,
     file: Option<std::fs::File>,
@@ -249,14 +266,27 @@ impl<'w> Tail<'w> {
     }
 }
 
+/// A new Cargo call for `argv`, as wide as `funding` funds it. When `build` says the call is the
+/// target's own build, Cargo's time counts in the target's build phase; the wait for funding
+/// before it does not.
 fn fresh(
     ctx: &RunCtx<'_>,
     argv: &[String],
-    env: &[(String, String)],
-    stream: Option<&Stream<'_>>,
+    funding: (Option<&Funding>, Option<&str>),
+    (member, stream): (Option<&Member>, Option<&Stream<'_>>),
+    build: bool,
     deadline: Instant,
 ) -> fastgate_diag::Result<Captured> {
-    capture_streamed(ctx, argv, env, deadline, MAX_OUTPUT, stream)
+    let funded = match member {
+        Some(member) => funding::fund(ctx, funding, member, deadline)?,
+        None => funding::Funded::own(),
+    };
+    let call = || capture_streamed(ctx, argv, funded, deadline, MAX_OUTPUT, stream);
+    if build {
+        ctx.launcher.building(call)
+    } else {
+        call()
+    }
 }
 
 /// Waits for the record's lock until the target's own deadline; `None` when the lock file cannot
@@ -269,7 +299,7 @@ fn hold(
     member: Option<&Member>,
     tail: Option<&mut Tail<'_>>,
     deadline: Instant,
-) -> fastgate_diag::Result<Option<fastgate_base::fs::flock::FileLock>> {
+) -> fastgate_diag::Result<Option<FileLock>> {
     let held = wait_for(ctx, path, member, tail, deadline);
     if let Some(member) = member {
         member.reclaim();
@@ -284,14 +314,16 @@ fn hold(
     held
 }
 
-fn wait_for(
+/// Waits for the lock at `path` until the target's own deadline, lending `member`'s slots and
+/// following `tail` meanwhile; `None` when the lock file cannot be opened.
+pub(super) fn wait_for(
     ctx: &RunCtx<'_>,
     path: &Path,
     member: Option<&Member>,
     mut tail: Option<&mut Tail<'_>>,
     deadline: Instant,
-) -> fastgate_diag::Result<Option<fastgate_base::fs::flock::FileLock>> {
-    use fastgate_base::fs::flock::{FileLock, open_lock_file};
+) -> fastgate_diag::Result<Option<FileLock>> {
+    use fastgate_base::fs::flock::open_lock_file;
     loop {
         let Ok(file) = open_lock_file(path) else {
             return Ok(None);

@@ -1,9 +1,9 @@
 //! A target's share of the lease's width, from funding to its return. The width goes back to the
 //! lease only once the target's processes are shown retired; a target whose retirement could not
 //! be shown keeps its width for the rest of the run, so no new target starts on top of a tree that
-//! may still run. A member of a pool that funds its group's one build keeps its width after it
-//! retires, until every member of the pool has, because the build may still run that wide in
-//! another member.
+//! may still run. A target whose threads fund another target's build keeps its width after it
+//! retires, until no such build can still count it: for a group's one build, until every member
+//! of the pool has retired; for an output folder's builds, as its ledger says.
 
 /// Where one target's share of the width is.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -18,8 +18,8 @@ pub(super) enum TargetShare {
     Exited { width: u32 },
     /// Its processes are shown gone; the width is about to go back.
     Retired { width: u32 },
-    /// Its processes are shown gone, but its width funded a group build that another member of
-    /// its pool may still run, so it stays held until every member of the pool is shown gone.
+    /// Its processes are shown gone, but its width funds a build another target may still run,
+    /// so it stays held until no such build can count it.
     Pooled { width: u32 },
     /// The width went back to the lease.
     Returned,
@@ -36,7 +36,7 @@ pub(super) enum ShareMove {
     Start,
     Exit,
     Retire,
-    /// A retired member keeps funding its pool's group build.
+    /// A retired member keeps funding a build another target may run.
     Pool,
     Strand(String),
     Return,

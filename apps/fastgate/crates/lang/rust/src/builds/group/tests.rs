@@ -307,3 +307,68 @@ packages = ["path+file:///w/somewhere#0.1.0"]
     assert_eq!(groups.len(), 1, "{groups:?}");
     assert_eq!(groups[0].members, names(&["h", "somewhere"]));
 }
+
+#[test]
+fn targets_that_write_one_output_folder_share_its_key_whatever_their_packages_and_features() {
+    let config = config("");
+    let folder = |name: &str| output_folder(&config.runs[name]).expect("a Rust target");
+    for name in ["beta", "gamma", "featured", "unnamed"] {
+        assert_eq!(folder(name), folder("alpha"), "{name}");
+    }
+    assert_ne!(folder("elsewhere"), folder("alpha"), "another profile");
+    assert_ne!(folder("solo"), folder("elsewhere"), "another folder");
+}
+
+#[test]
+fn a_target_with_its_own_output_settings_gets_its_own_key() {
+    let changed = config(
+        r#"
+[target.dir]
+runner = "rust"
+packages = ["alpha"]
+target-dir = "elsewhere"
+[target.env]
+runner = "rust"
+packages = ["alpha"]
+env = { CARGO_TARGET_DIR = "other" }
+[target.docs]
+runner = "rust"
+packages = ["alpha"]
+doc = true
+"#,
+    );
+    let alpha = output_folder(&changed.runs["alpha"]);
+    assert!(alpha.is_some());
+    assert_ne!(output_folder(&changed.runs["dir"]), alpha);
+    assert_ne!(output_folder(&changed.runs["env"]), alpha);
+    assert_eq!(
+        output_folder(&changed.runs["docs"]),
+        None,
+        "a doctest-only target builds no tests of its own"
+    );
+}
+
+#[test]
+fn a_target_that_meets_the_run_pools_by_folder_and_one_apart_only_by_its_group() {
+    let config = config("");
+    let groups = together(&config, &names(&["alpha", "beta", "featured"]));
+    let folder = output_folder(&config.runs["alpha"]).expect("a Rust target");
+    for name in ["alpha", "featured"] {
+        assert_eq!(
+            pool(&config, &groups, name, true),
+            Some(BuildPool::Folder(folder.clone())),
+            "{name}"
+        );
+    }
+    assert_eq!(
+        pool(&config, &groups, "beta", false),
+        Some(BuildPool::Group(0))
+    );
+    assert_eq!(
+        pool(&config, &groups, "featured", false),
+        Some(BuildPool::Group(0)),
+        "a featured target builds with its group"
+    );
+    assert_eq!(pool(&config, &groups, "elsewhere", false), None);
+    assert_eq!(pool(&config, &groups, "missing", true), None);
+}

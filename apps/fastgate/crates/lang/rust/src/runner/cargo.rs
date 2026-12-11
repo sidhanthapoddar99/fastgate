@@ -2,6 +2,7 @@
 
 use super::ids::rust_binary_id;
 use super::{DocPackage, incomplete, remaining};
+use crate::jobs::Funding;
 use crate::metadata::Query;
 use crate::metadata::runner::{Metadata, Package};
 use fastgate_diag::{Diagnostic, codes::run as code};
@@ -230,14 +231,13 @@ pub(super) const ALONE: &str = "alone";
 
 /// The target's test binaries and the features they were built with: from its group's one build
 /// when it has a group and that build reached the target's tests, else from a build of its own.
-/// `group_jobs` is the compiler job count the run funds the group's build with, when it funds it
-/// more widely than the target's own share.
+/// `funding` says how widely the run funds the target's builds beyond its own share.
 pub(super) fn build(
     ctx: &RunCtx<'_>,
     settings: &RustBuild,
     metadata: &Metadata,
     (member, stream): (&super::pool::slots::Member, Option<&Stream<'_>>),
-    group_jobs: Option<u32>,
+    funding: Option<&Funding>,
     deadline: Instant,
 ) -> fastgate_diag::Result<(Build, &'static str)> {
     if let Some(group) = &settings.group {
@@ -247,7 +247,7 @@ pub(super) fn build(
             group,
             metadata,
             (member, stream),
-            group_jobs,
+            funding,
             deadline,
         )?;
         if let Some(built) = built {
@@ -256,23 +256,31 @@ pub(super) fn build(
         ctx.launcher
             .note("fastgate: building the target alone, with its own packages' features");
     }
-    alone(ctx, settings, metadata, stream, deadline).map(|built| (built, ALONE))
+    let funding = funding.and_then(Funding::outside_group);
+    alone(ctx, settings, metadata, (member, stream, funding), deadline).map(|built| (built, ALONE))
 }
 
+/// A build of the target's own packages, as wide as the run funds it when its output folder does.
 fn alone(
     ctx: &RunCtx<'_>,
     settings: &RustBuild,
     metadata: &Metadata,
-    stream: Option<&Stream<'_>>,
+    (member, stream, funding): (
+        &super::pool::slots::Member,
+        Option<&Stream<'_>>,
+        Option<&Funding>,
+    ),
     deadline: Instant,
 ) -> fastgate_diag::Result<Build> {
     let mut args = words(&["cargo", "test", "--no-run", "--message-format=json"]);
     args.extend(super::args::cargo_args(settings, "--profile"));
     args.extend(super::args::cargo_target_args(&settings.targets));
     let placed = super::placed(ctx, args);
+    // Waiting for the folder's other funded builds is no build time.
+    let funded = super::shared::funding::fund(ctx, (funding, None), member, deadline)?;
     let result = ctx
         .launcher
-        .building(|| capture_streamed(ctx, &placed, &[], deadline, MAX_OUTPUT, stream))?;
+        .building(|| capture_streamed(ctx, &placed, funded, deadline, MAX_OUTPUT, stream))?;
     log_lines(ctx, &result.stderr);
     if result.end.killed {
         return Err(incomplete(ctx, "Cargo exceeded the Rust target deadline"));
@@ -701,33 +709,53 @@ pub(super) struct Stream<'q> {
     pub quiet: &'q super::pool::quiet::Quiet,
 }
 
-/// [`capture`], with each piece of Cargo's stdout also shown to `stream` as it arrives. Once Cargo
-/// exits, no case or listing starts and the cases that run are waited for, until the deadline,
-/// because the proof that Cargo's processes retired covers the target's whole process tree.
+/// [`capture`] as `funded` funds it, with each piece of Cargo's stdout also shown to `stream` as
+/// it arrives. Once Cargo exits, no case or listing starts and the cases that run are waited for,
+/// until the deadline, because the proof that Cargo's processes retired covers the target's whole
+/// process tree.
 pub(super) fn capture_streamed(
     ctx: &RunCtx<'_>,
     args: &[String],
-    env: &[(String, String)],
+    funded: super::shared::funding::Funded,
     deadline: Instant,
     bytes: usize,
     stream: Option<&Stream<'_>>,
 ) -> fastgate_diag::Result<Captured> {
+    let env = funded.env();
     let Some(stream) = stream else {
-        return capture(ctx, args, env, deadline, bytes);
+        // `capture` ends in an error whenever Cargo's tree is not shown retired.
+        let captured = capture(ctx, args, &env, deadline, bytes);
+        if captured.is_err() {
+            funded.keep();
+        }
+        return captured;
     };
     let result = super::lock_wait::watched(ctx, |watch| {
         ctx.launcher.run_bounded_streamed(
             args,
-            env,
+            &env,
             remaining(ctx, deadline)?,
             bytes,
             (std::sync::Arc::clone(&stream.watch), watch),
         )
-    })?;
+    });
+    let result = match result {
+        Ok(result) => result,
+        Err(why) => {
+            funded.keep();
+            return Err(why);
+        }
+    };
+    let funded = funded.after(&result.end);
     let (closed, _) = stream.quiet.close(deadline);
-    let retired = ctx.launcher.freeze()?;
+    let retired = ctx.launcher.freeze();
     drop(closed);
-    if retired != Retire::Clean {
+    if let Some(funded) = funded
+        && !matches!(retired, Ok(Retire::Clean))
+    {
+        funded.keep();
+    }
+    if retired? != Retire::Clean {
         return Err(incomplete(ctx, "a Cargo command left a process running"));
     }
     Ok(result)

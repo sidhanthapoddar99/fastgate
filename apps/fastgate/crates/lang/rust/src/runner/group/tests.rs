@@ -124,18 +124,6 @@ fn alone(outcome: Outcome<'_>) -> String {
 }
 
 #[test]
-fn the_group_build_takes_the_funded_jobs_unless_the_target_asks_for_fewer() {
-    let jobs = |funded, configured| width(funded, configured).first().map(|(_, v)| v.clone());
-    assert_eq!(jobs(None, Some("2")), None);
-    assert_eq!(jobs(Some(8), None).as_deref(), Some("8"));
-    assert_eq!(jobs(Some(8), Some("3")).as_deref(), Some("3"));
-    assert_eq!(jobs(Some(4), Some("16")).as_deref(), Some("4"));
-    assert_eq!(jobs(Some(4), Some("0")).as_deref(), Some("4"));
-    assert_eq!(jobs(Some(4), Some("many")).as_deref(), Some("4"));
-    assert_eq!(width(Some(4), None)[0].0, "CARGO_BUILD_JOBS");
-}
-
-#[test]
 fn a_finished_build_gives_the_target_its_own_tests_with_its_features_on() {
     let (metadata, group) = (metadata(), featured());
     let built = vec![artifact("a-id", "a", &["x"]), artifact("b-id", "b", &["z"])];

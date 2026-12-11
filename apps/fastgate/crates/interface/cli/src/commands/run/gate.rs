@@ -138,6 +138,7 @@ pub(super) fn work<'a>(
         worker_command: None,
         write_cap: None,
         checkout,
+        reuse: None,
     }
 }
 

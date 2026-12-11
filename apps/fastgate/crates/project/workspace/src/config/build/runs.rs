@@ -83,8 +83,9 @@ impl RunKind {
         }
     }
 
-    /// Whether a declared thread cap is also the leaf's least width. The Rust runner sets its
-    /// harness's thread count from the cap, so it starts only with all of it.
+    /// Whether a declared thread cap is also the leaf's least width when no other leaf funds its
+    /// builds: a Rust target builds on its own width, so a capped one alone starts only with all
+    /// of its cap.
     pub fn starts_at_cap(&self) -> bool {
         matches!(
             self,

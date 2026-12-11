@@ -5,6 +5,7 @@ use std::{cell::RefCell, fs, process::Command, time::Duration};
 
 mod derived;
 mod exclusions;
+mod listing;
 mod opened;
 
 /// Whether a later inventory matches the one a pass recorded.

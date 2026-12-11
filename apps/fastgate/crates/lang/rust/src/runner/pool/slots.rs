@@ -56,6 +56,9 @@ pub(in crate::runner) struct Member {
     deadline: Instant,
     /// Set once the member stops running its own cases on its own lent slots.
     reclaimed: Arc<AtomicBool>,
+    /// A mark that the member's own work runs on its threads, which others read, held until the
+    /// member leaves.
+    mark: Mutex<Option<FileLock>>,
 }
 
 /// What this member tells the others through its `wants` and `busy` files.
@@ -100,6 +103,7 @@ impl Member {
             member: Mutex::new(None),
             deadline,
             reclaimed: Arc::new(AtomicBool::new(true)),
+            mark: Mutex::new(None),
         }
     }
 
@@ -123,6 +127,7 @@ impl Member {
             member: Mutex::new(Some(member)),
             deadline,
             reclaimed: Arc::new(AtomicBool::new(false)),
+            mark: Mutex::new(None),
         })
     }
 
@@ -227,6 +232,24 @@ impl Member {
         }
     }
 
+    /// Holds the mark `take` makes, once, until the member leaves: that its own work runs on its
+    /// threads from now on. A member that already holds one keeps it and takes no other.
+    pub(in crate::runner) fn mark(
+        &self,
+        take: impl FnOnce() -> Result<FileLock, String>,
+    ) -> Result<(), String> {
+        let mut mark = lock(&self.mark);
+        if mark.is_none() {
+            *mark = Some(take()?);
+        }
+        Ok(())
+    }
+
+    /// Whether the member holds its mark.
+    pub(in crate::runner) fn marked(&self) -> bool {
+        lock(&self.mark).is_some()
+    }
+
     /// Stops running this member's own cases on its own lent slots, so it can take them back.
     pub(in crate::runner) fn reclaim(&self) {
         self.reclaimed.store(true, Ordering::Release);
@@ -306,6 +329,8 @@ impl Member {
         signals.busy_file.held = None;
         drop(signals);
         *lock(&self.member) = None;
+        // Its threads run nothing of its own once every lent slot is back.
+        *lock(&self.mark) = None;
         back
     }
 

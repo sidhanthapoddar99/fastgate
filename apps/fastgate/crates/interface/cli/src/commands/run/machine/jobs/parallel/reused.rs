@@ -1,0 +1,266 @@
+//! Settling, before any worker starts, each ready Rust target that reuses a verified pass.
+//!
+//! The coordinator decides reuse once for the whole run, so a target that reuses its pass starts
+//! no worker and no unit. It settles with the report its worker would have written: the same
+//! rendering makes it, and the same checks read it back. A target that does not reuse its pass
+//! goes to a worker, which decides it again and keeps its own note. One the decision drew for a
+//! verification sample tells its worker so, and that worker runs it fresh to compare.
+
+use super::super::{Failure, fault, reports};
+use super::{Batch, Driver, Settled};
+use crate::commands::run::{leaf_evidence, max_output, timing_row, worst};
+use crate::frame::events::seen::{Ended, Seen};
+use crate::runview::output::{self, Shown};
+use fastgate_base::RunId;
+use fastgate_diag::{Diagnostic, Severity};
+use fastgate_run::folder::Folder;
+use fastgate_run::session::graph::{Observation, State};
+use fastgate_run::session::{self, Report, TargetReport};
+use fastgate_run::verdict_cache::{self, Notes};
+use fastgate_workspace::config::{JobId, RunKind};
+use std::collections::BTreeMap;
+use std::path::Path;
+
+type Asked = Vec<(String, BTreeMap<String, String>)>;
+
+impl Driver<'_, '_> {
+    /// Settles each ready target that reuses a verified pass, and marks each one the decision
+    /// drew for a verification sample. A run in shadow mode reuses nothing, so its workers decide.
+    pub(super) fn settle_reused(&self, batch: &mut Batch, dir: &Folder) -> Result<(), Failure> {
+        let Some((mode, args)) = self.work.reuse else {
+            return Ok(());
+        };
+        if crate::commands::run::reuse::shadow(args)
+            || self.interrupt.requested()
+            || !pwd_names_cwd()
+        {
+            return Ok(());
+        }
+        let go_cache = || {
+            self.home
+                .cache_dir(fastgate_store::CacheShare::Go, self.work.project)
+                .map(|(path, _)| path)
+        };
+        let go = fastgate_lang_go::Go::new(&go_cache);
+        let rust = fastgate_lang_rust::language::Rust::with_funding(None);
+        let languages = crate::languages::run(&go, &rust);
+        // A reused pass is keyed by the run's Cargo plan, which a worker reads from the whole
+        // selection too, so a pass built with a group and one built alone never share a key.
+        let planned = fastgate_lang_rust::builds::group::loaded_for_run(
+            self.work.loaded,
+            &self.work.picked.targets,
+        );
+        let scope = verdict_cache::Scope {
+            loaded: &planned,
+            home: self.home,
+            project: self.work.project,
+            run_id: self.work.run_id,
+            dir,
+            languages: &languages,
+            mode,
+            shadow: false,
+        };
+        let reload = Box::new(move || {
+            crate::commands::load_args::load_options(args)
+                .ok()
+                .map(|(options, _)| options)
+        });
+        match verdict_cache::Run::new(scope, reload) {
+            Some(verdicts) => self.settle_decided(batch, (dir, max_output(args)), verdicts),
+            None => Ok(()),
+        }
+    }
+
+    /// Decides every ready target `verdicts` may reuse, then settles each that reuses its pass.
+    fn settle_decided(
+        &self,
+        batch: &mut Batch,
+        (dir, max_output): (&Folder, usize),
+        mut verdicts: verdict_cache::Run<'_>,
+    ) -> Result<(), Failure> {
+        let asked = self.asked(batch, &verdicts);
+        if asked.is_empty() {
+            return Ok(());
+        }
+        verdicts.draw_test_samples();
+        let decided = verdicts.decide_all(&asked);
+        batch.sampled = decided.sampled;
+        let mut reports = Vec::new();
+        for (name, (pass, skipped)) in decided.reused {
+            match session::reused_report(dir, &name, pass, skipped) {
+                Some(report) => reports.push(report),
+                // Without the log that names its origin, the target runs in its worker instead.
+                None => verdicts.forget(&name),
+            }
+        }
+        let notes = verdicts.keep_reused();
+        for report in reports {
+            self.settle(batch, (dir, max_output), report, &notes)?;
+        }
+        Ok(())
+    }
+
+    /// Each ready whole Rust target that may reuse a pass, with the environment its worker would
+    /// key it by: the lease's variables and the target's own over fastgate's.
+    fn asked(&self, batch: &Batch, verdicts: &verdict_cache::Run<'_>) -> Asked {
+        if self.work.filter.is_some() {
+            return Vec::new();
+        }
+        let config = fastgate_lang_rust::builds::group::for_run(
+            &self.work.loaded.config,
+            &self.work.picked.targets,
+        );
+        let lease = self.lease.env();
+        let ready = batch
+            .graph
+            .nodes()
+            .filter(|id| batch.graph.state(id) == Some(State::Ready));
+        ready
+            .filter_map(|id| match id {
+                JobId::Target(name) => Some(name),
+                _ => None,
+            })
+            .filter(|name| !self.work.picked.rust_scopes.contains_key(*name))
+            .filter_map(|name| {
+                let run = config.runs.get(name)?;
+                let rust = matches!(run.kind, RunKind::Rust(_));
+                if !rust || !session::may_reuse(name, run, verdicts) {
+                    return None;
+                }
+                let mut environment: BTreeMap<_, _> = lease.iter().cloned().collect();
+                environment.extend(run.env.clone());
+                Some((name.clone(), session::kept_environment(environment)?))
+            })
+            .collect()
+    }
+
+    /// Settles `target`, which reused a verified pass, as its worker's report would have.
+    fn settle(
+        &self,
+        batch: &mut Batch,
+        (dir, max_output): (&Folder, usize),
+        target: TargetReport,
+        notes: &Notes,
+    ) -> Result<(), Failure> {
+        let id = JobId::Target(target.name.clone());
+        let name = target.name.clone();
+        let run = RunId::generate();
+        let packet = self.reused_packet((dir, max_output), &run, target, notes)?;
+        let result = batch.retain_report(Settled::Judged(Box::new(packet)));
+        let completion = result.completion();
+        batch
+            .graph
+            .submit_ready_where(|ready| *ready == id, |_| Ok::<_, ()>(run.clone()))
+            .map_err(|_| fault("the reused target was not ready"))?;
+        let stopped = batch
+            .graph
+            .observe(&id, run.clone(), Observation::Finished(completion))
+            .map_err(|_| fault("the reused target was not submitted"))?;
+        if stopped.is_some() {
+            self.trigger(&run);
+        }
+        batch.results.insert(id, result);
+        let status = Ended::Passed;
+        self.publish(
+            &run,
+            Seen::End {
+                target: name,
+                status,
+            },
+        );
+        Ok(())
+    }
+
+    /// The report a worker with run ID `run` writes for `target`, which reused a verified pass:
+    /// the run's own warnings, the target's cache note and its history row, checked as a
+    /// worker's report is.
+    fn reused_packet(
+        &self,
+        (dir, max_output): (&Folder, usize),
+        run: &RunId,
+        target: TargetReport,
+        notes: &Notes,
+    ) -> Result<reports::Packet, Failure> {
+        let name = target.name.clone();
+        let report = reused_run(target);
+        let note = only(notes, &name);
+        let shown = Shown {
+            verdict_notes: &note,
+            shadow: &BTreeMap::new(),
+            explain_cache: self.work.explain_cache,
+            runs: &self.work.loaded.config.runs,
+            picked: self.work.picked,
+            report: &report,
+            run_id: run.as_str(),
+            run_dir: dir.path(),
+            max_output,
+            rerun: self.work.rerun,
+        };
+        let (diagnostics, keys) = self.warnings();
+        let mut outcome = output::outcome(&shown)
+            .field("root", &self.work.loaded.root)
+            .diagnostics(diagnostics)
+            .exit(worst(&report));
+        outcome = leaf_evidence(outcome, None, &report);
+        if keys {
+            let started = (self.work.commit, self.work.started);
+            let row = timing_row(run.as_str(), started, &report, shown.picked);
+            outcome = outcome.job_timings(row);
+        }
+        let printed = crate::frame::emit::job_result("run", Ok(outcome));
+        let packet = reports::Packet::parse(&printed.stdout, (run, &name), printed.exit)?;
+        super::super::exact_leaf(packet, None)
+    }
+
+    /// The warnings a worker's report carries before its target runs: the config's, the home's,
+    /// and the home's case keys when they could not be read, with whether they could.
+    fn warnings(&self) -> (Vec<Diagnostic>, bool) {
+        let mut diagnostics = self.work.loaded.warnings.clone();
+        diagnostics.extend(self.home.warnings().iter().cloned());
+        let keys = self.home.case_keys().map_err(|d| Diagnostic {
+            severity: Severity::Warning,
+            ..*d
+        });
+        diagnostics.extend(keys.as_ref().err().cloned());
+        (diagnostics, keys.is_ok())
+    }
+}
+
+/// Whether this process's `PWD` names its working folder. A worker starts in that folder, and the
+/// shell that starts it keeps such a `PWD` as it is but replaces any other with the folder's
+/// resolved path. A target's key holds `PWD`, so only then is the `PWD` this process keys a target
+/// by the one its worker would key and run it with.
+fn pwd_names_cwd() -> bool {
+    use fastgate_base::fs::file::id_following;
+    let Some(pwd) = std::env::var_os("PWD").map(std::path::PathBuf::from) else {
+        return false;
+    };
+    pwd.is_absolute()
+        && id_following(&pwd)
+            .is_ok_and(|named| id_following(Path::new(".")).is_ok_and(|cwd| cwd == named))
+}
+
+/// The note `notes` keeps for `name` alone, as the run of that one target would show it.
+fn only(notes: &Notes, name: &str) -> Notes {
+    let kept = notes.get_key_value(name);
+    kept.map(|(name, note)| (name.clone(), note.clone()))
+        .into_iter()
+        .collect()
+}
+
+/// The report of a run whose one target reused a verified pass: no worker ran it, so it used no
+/// width, saw no load and its unit named no limits.
+fn reused_run(target: TargetReport) -> Report {
+    Report {
+        no_work: None,
+        targets: vec![target],
+        filter: None,
+        steps: Vec::new(),
+        width: 0,
+        queue: "machine".into(),
+        seen: Default::default(),
+        diagnostics: Vec::new(),
+        stopped: None,
+        limits: None,
+    }
+}
