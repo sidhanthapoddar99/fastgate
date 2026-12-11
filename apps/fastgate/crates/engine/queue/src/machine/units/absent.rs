@@ -174,7 +174,15 @@ pub(crate) mod systemd {
                 match self.never {}
             }
 
-            pub(crate) fn pin_launcher_scope(&self, _: &Pin) -> Option<Pin> {
+            pub(crate) fn pin_launcher_scope(&self, _: &Pin, _: u32) -> Option<Pin> {
+                match self.never {}
+            }
+
+            pub(crate) fn watch_launcher_scope(&self, _: &Pin) -> Result<(), String> {
+                match self.never {}
+            }
+
+            pub(crate) fn launcher_lost_to_memory(&self, _: &Pin) -> bool {
                 match self.never {}
             }
 

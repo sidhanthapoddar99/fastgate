@@ -868,7 +868,11 @@ fn targets(
         session::run_with_verdict_cache(&req, &mut |e| progress.borrow_mut().event(e), observer)?;
     // Every target here has ended, so a cap hit counted after this read cannot have reached one.
     let finished = verdicts.map_or_else(Default::default, |verdicts| {
-        verdicts.finish(&report, run.machine.memory_cap_clear())
+        let clear = run
+            .machine
+            .memory_cap_clear()
+            .and_then(|()| no_memory_kill(&report));
+        verdicts.finish(&report, clear)
     });
     if report.exit() == 0
         && report
@@ -921,6 +925,25 @@ fn filter_of(m: &ArgMatches) -> Option<Filter> {
         (Some(t), _) => Some(Filter::Holds(t.clone())),
         (_, Some(id)) => Some(Filter::Case(fastgate_run::CaseId(id.clone()))),
         _ => None,
+    }
+}
+
+/// Why no pass of the run may be stored, if one of its targets says a process was killed for
+/// memory: a test can pass with a killed child, and the kill a worker of the run saw is in its
+/// target's faults even after the unit it saw it in is gone.
+fn no_memory_kill(report: &session::Report) -> Result<(), String> {
+    let killed = report.targets.iter().find_map(|target| {
+        target
+            .diagnostics
+            .iter()
+            .find(|diagnostic| fastgate_exec::isolation::killed_for_memory(&diagnostic.cause))
+            .map(|diagnostic| (&target.name, &diagnostic.cause))
+    });
+    match killed {
+        Some((target, why)) => Err(format!(
+            "target {target} reported a process killed for memory ({why}), so the run's pass is not stored"
+        )),
+        None => Ok(()),
     }
 }
 

@@ -122,21 +122,51 @@ impl Slice {
         Ok((launcher_oom_cause(slice_cap, scope)?, failed))
     }
 
-    /// Pins the launcher's scope through the pin of its slice, so its oomd marks can still be read
-    /// once systemd-oomd killed it and systemd collected it. `None` while it is not there.
-    pub fn pin_launcher_scope(&self, slice: &OwnedFd) -> Option<OwnedFd> {
+    /// Pins the launcher's scope through the pin of its slice, so its kills and oomd marks can
+    /// still be read once it is gone, and proves the pin is that scope: the launcher, process
+    /// `launcher`, is read inside it. The caller is the launcher's parent and has not reaped it,
+    /// so the ID names no other process, and a live process is listed only in its own cgroup.
+    /// `None` until that is proved, such as before the scope exists or after the launcher ended.
+    pub fn pin_launcher_scope(&self, slice: &OwnedFd, launcher: u32) -> Option<OwnedFd> {
         let slice = slice.try_clone().ok()?;
         let scope = self.scope.clone();
         fastgate_base::bounded_io::with_deadline(move || {
-            openat(
+            let fd = openat(
                 &slice,
                 scope,
                 OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
                 Mode::empty(),
-            )
-            .map_err(Into::into)
+            )?;
+            let procs = fastgate_base::bounded_io::text_at(&fd, Path::new("cgroup.procs"))?;
+            if procs.lines().any(|pid| pid.trim().parse() == Ok(launcher)) {
+                Ok(fd)
+            } else {
+                Err(io::Error::other("the launcher is not in the scope"))
+            }
         })
         .ok()
+    }
+
+    /// Has this process, the launcher's waiter, watch the launcher's scope through the pin
+    /// [`Self::pin_launcher_scope`] proved, so the scope still ends whole on an OOM kill when the
+    /// launcher, whose own watch runs inside the scope, is the process the kernel killed.
+    pub fn watch_launcher_scope(&self, launcher: &OwnedFd) -> Result<(), String> {
+        scope_kills::watch_pinned(&self.dir.join(&self.scope), launcher)
+    }
+
+    /// Whether the launcher's proved scope shows a process killed for memory: a kernel kill
+    /// counted in it, which holds only this run's work, or a systemd-oomd mark. A count that can
+    /// no longer be read shows none, and the full judgment reads the slice's.
+    pub fn launcher_lost_to_memory(&self, launcher: &OwnedFd) -> bool {
+        let dir = self.dir.join(&self.scope);
+        if oomd_marked(launcher, &dir) == Ok(true) {
+            return true;
+        }
+        let Ok(pin) = launcher.try_clone() else {
+            return false;
+        };
+        fastgate_base::bounded_io::with_deadline(move || scope_kills::kills_now(&pin))
+            .is_ok_and(|kills| kills > 0)
     }
 
     // An unavailable source supplies no proof. An affirmative identity conflict invalidates
@@ -174,7 +204,10 @@ impl Slice {
 
 /// systemd-oomd kills a whole scope and marks it, but the kernel counts no OOM kill for it and,
 /// under `OOMPolicy=continue`, systemd records no failed result. The marks stay readable through a
-/// pin taken while the scope lived.
+/// pin taken while the scope lived. That pin was proved to be this run's launcher scope while the
+/// launcher lived in it, so a mark on it is this run's kill whatever systemd now reports for the
+/// scope's name: a mark stands even over an identity conflict, which concerns the unit that holds
+/// the name now, not the inode the pin holds.
 fn or_marked(
     judged: Result<bool, String>,
     launcher: Option<&OwnedFd>,
@@ -427,7 +460,7 @@ impl HeldUnit {
             .ok_or("invalid systemd unit name")?;
         let fd = Arc::new(scope_kills::pin(dir)?);
         let (scope, kills) = if unit.ends_with(".scope") {
-            let kills = ScopeKills::hold(dir, through_slice)?;
+            let kills = ScopeKills::hold(dir, Arc::clone(&fd), through_slice)?;
             let Some(invocation) = await_scope_invocation(unit, dir, &fd, end, cancelled)? else {
                 return Ok(None);
             };
@@ -460,10 +493,14 @@ impl HeldUnit {
             .map_or((Ok(false), None), |(unit, invocation)| {
                 scope_killed(unit, invocation)
             });
-        let counted = || self.kills.as_ref().map_or(Ok(false), ScopeKills::rose);
+        let counted = || self.kills.as_ref().map_or(Ok(false), ScopeKills::killed);
         self.with_oomd_marks((or_counted(recorded, counted), failed))
     }
 
+    /// A mark stands even over an identity conflict in the retained result. A scope's pin was
+    /// matched to the `ControlGroupId` systemd gave for this activation when it was held, and a
+    /// slice's pin is its verified owner's or has no retained result, so a mark on the pinned
+    /// inode is this unit's kill whatever systemd now reports for the name.
     fn with_oomd_marks(
         &self,
         (result, failed): (Result<bool, String>, Option<FailedScope>),
@@ -839,6 +876,32 @@ esac
         assert_eq!(unit.killed(), Ok(true));
     }
 
+    /// A mark stands over an identity conflict only because the pin is proved to be the
+    /// launcher's own scope, so a folder of that name without the launcher in it is not pinned.
+    #[test]
+    fn only_a_scope_that_holds_the_launcher_is_pinned_as_its_scope() {
+        let root = tempfile::tempdir().expect("fixture");
+        let slice = Slice {
+            name: "lease.slice".into(),
+            scope: "launcher.scope".into(),
+            dir: root.path().to_owned(),
+        };
+        let pin = scope_kills::pin(root.path()).expect("pin the slice");
+        assert!(
+            slice.pin_launcher_scope(&pin, 4242).is_none(),
+            "no scope yet"
+        );
+        let scope = root.path().join("launcher.scope");
+        std::fs::create_dir(&scope).expect("fixture scope");
+        std::fs::write(scope.join("cgroup.procs"), "41\n4243\n").expect("other processes");
+        assert!(
+            slice.pin_launcher_scope(&pin, 4242).is_none(),
+            "a scope the launcher is not in may be another activation's"
+        );
+        std::fs::write(scope.join("cgroup.procs"), "41\n4242\n").expect("the launcher");
+        assert!(slice.pin_launcher_scope(&pin, 4242).is_some());
+    }
+
     #[test]
     fn a_lost_launchers_oomd_mark_is_read_through_the_scope_pin() {
         let dir = tempfile::tempdir_in("/dev/shm").expect("fixture");
@@ -860,6 +923,8 @@ esac
             Ok(false),
             "with no pin the mark is gone with the scope"
         );
+        // The pin was proved to be this run's scope, so its mark stands over a conflict about
+        // whichever unit holds the name now.
         let conflict = Err("another activation".to_owned());
         assert_eq!(or_marked(conflict, Some(&pin), &path), Ok(true));
     }

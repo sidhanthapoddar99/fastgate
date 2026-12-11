@@ -4,8 +4,9 @@
 //! each ancestor's `memory.events`, which outlives a collected scope.
 
 use crate::isolation::systemd::cgroup;
-use crate::isolation::systemd::scope_kills::{counts_below, kills_now};
+use crate::isolation::systemd::scope_kills::{counts_below, kills_now, oom_kills};
 use rustix::fd::OwnedFd;
+use rustix::io::Errno;
 use std::io;
 
 /// The OOM kills the kernel counted below the pinned slice that no child cgroup still there
@@ -13,10 +14,10 @@ use std::io;
 /// the slice keeps the count of every kill below it, so a kill that no remaining child accounts
 /// for is taken as the launcher scope's, which is left out here whether or not it is still there.
 /// The children are read before the total, so a kill that lands between the reads can only be
-/// counted against the launcher, never hide one of its own. A child removed before the reads,
-/// such as a nested lease's slice, leaves its kills in the total, and they too are counted against
-/// the launcher: a run is then retired for memory that some unit below it really lost to an OOM
-/// kill. Any count that cannot be read is an error, never no kill.
+/// counted against the launcher, never hide one of its own. A child removed before or while it is
+/// read, such as a nested lease's slice, leaves its kills in the total, and they too are counted
+/// against the launcher: a run is then retired for memory that some unit below it really lost to
+/// an OOM kill. Any other count that cannot be read is an error, never no kill.
 pub(super) fn unaccounted_kills(pin: &OwnedFd, launcher_scope: &str) -> Result<u64, String> {
     counts_below()?;
     let pin = pin.try_clone().map_err(|e| unread(&e))?;
@@ -26,14 +27,23 @@ pub(super) fn unaccounted_kills(pin: &OwnedFd, launcher_scope: &str) -> Result<u
         for entry in rustix::fs::Dir::read_from(&pin)? {
             let entry = entry?;
             let name = entry.file_name().to_str().map_err(io::Error::other)?;
-            if entry.file_type() != rustix::fs::FileType::Directory
-                || matches!(name, "." | "..")
+            if !matches!(
+                entry.file_type(),
+                rustix::fs::FileType::Directory | rustix::fs::FileType::Unknown
+            ) || matches!(name, "." | "..")
                 || name == launcher_scope
             {
                 continue;
             }
-            let child = cgroup::child(&pin, name)?;
-            children = children.saturating_add(kills_now(&child)?);
+            let child = match cgroup::child(&pin, name) {
+                Ok(child) => child,
+                Err(Errno::NOENT | Errno::NODEV | Errno::NOTDIR) => continue,
+                Err(e) => return Err(e.into()),
+            };
+            let Some(events) = cgroup::retirement_file_now(&child, "memory.events")? else {
+                continue;
+            };
+            children = children.saturating_add(oom_kills(&events)?);
         }
         Ok(kills_now(&pin)?.saturating_sub(children))
     })

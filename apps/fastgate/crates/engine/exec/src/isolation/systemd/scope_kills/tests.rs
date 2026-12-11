@@ -20,22 +20,27 @@ fn a_target_scope_is_answered_for_by_its_slice_until_both_are_gone() {
     fs::create_dir_all(&scope).expect("fixture scope");
     kills(&slice, 2);
     kills(&scope, 0);
-    let held = ScopeKills::hold(&scope, true).expect("baseline");
-    assert_eq!(held.rose(), Ok(false));
+    let held = ScopeKills::pinned(&scope, true).expect("baseline");
+    assert_eq!(held.counted(), Ok(false));
     kills(&scope, 1);
-    assert_eq!(held.rose(), Ok(true), "the scope's own count");
+    assert_eq!(held.counted(), Ok(true), "the scope's own count");
     collect(&scope);
     assert_eq!(
-        held.rose(),
+        held.counted(),
         Ok(false),
         "a kill before the hold is not this scope's"
     );
     kills(&slice, 3);
-    assert_eq!(held.rose(), Ok(true), "the slice outlives the scope");
+    assert_eq!(held.counted(), Ok(true), "the slice outlives the scope");
     fs::remove_file(slice.join(EVENTS)).expect("lose the counter");
-    assert!(held.rose().is_err(), "an unreadable count proves nothing");
+    assert!(
+        held.counted().is_err(),
+        "an unreadable count proves nothing"
+    );
     fs::remove_dir(&slice).expect("stop the target's slice");
-    let gone = held.rose().expect_err("a stopped slice rules out no kill");
+    let gone = held
+        .counted()
+        .expect_err("a stopped slice rules out no kill");
     assert!(gone.contains("cannot be ruled out"), "{gone}");
 }
 
@@ -47,15 +52,18 @@ fn a_launcher_scope_is_never_answered_for_by_its_slice() {
     fs::create_dir_all(&scope).expect("fixture scope");
     kills(&scope, 0);
     assert!(
-        ScopeKills::hold(&scope, true).is_err(),
+        ScopeKills::pinned(&scope, true).is_err(),
         "a target's scope cannot be held without its slice's count"
     );
-    let held = ScopeKills::hold(&scope, false).expect("the scope's own baseline");
+    let held = ScopeKills::pinned(&scope, false).expect("the scope's own baseline");
     // The lease slice also counts the run's targets, so its rise is not the launcher's.
     kills(&lease, 5);
-    assert_eq!(held.rose(), Ok(false));
+    assert_eq!(held.counted(), Ok(false));
     collect(&scope);
-    assert!(held.rose().is_err(), "a gone launcher scope proves nothing");
+    assert!(
+        held.counted().is_err(),
+        "a gone launcher scope proves nothing"
+    );
 }
 
 #[test]
@@ -74,6 +82,112 @@ fn only_a_cgroup2_mount_that_counts_below_answers_for_collected_scopes() {
     assert!(
         hierarchical(OTHER).is_err(),
         "no cgroup2 mount proves nothing"
+    );
+}
+
+/// A capture's scope systemd-oomd killed shows no kernel count; only the mark it leaves on the
+/// scope, which a pin still reads after the scope is gone, tells the capture it was killed.
+#[test]
+fn a_scope_systemd_oomd_marked_is_killed_for_memory_after_it_is_gone() {
+    let root = tempfile::tempdir_in("/dev/shm").expect("fixture with user xattrs");
+    let slice = root.path().join("target.slice");
+    let scope = slice.join("w.scope");
+    fs::create_dir_all(&scope).expect("fixture scope");
+    kills(&slice, 0);
+    kills(&scope, 0);
+    let held = ScopeKills::pinned(&scope, true).expect("baseline");
+    assert_eq!(held.killed(), Ok(false));
+    rustix::fs::setxattr(
+        &scope,
+        "user.oomd_kill",
+        b"2",
+        rustix::fs::XattrFlags::empty(),
+    )
+    .expect("mark the scope");
+    collect(&scope);
+    assert_eq!(
+        held.counted(),
+        Ok(false),
+        "systemd-oomd raises no kernel count"
+    );
+    assert_eq!(held.killed(), Ok(true), "the mark is read through the pin");
+}
+
+/// A kill the watch could not make is made again on the next poll, until the scope reads empty,
+/// even though the count it acted on does not rise again.
+#[test]
+fn a_kill_the_watch_could_not_make_is_tried_again_until_the_scope_is_empty() {
+    let root = tempfile::tempdir().expect("fixture");
+    let dir = root.path().join("w.scope");
+    fs::create_dir(&dir).expect("fixture scope");
+    kills(&dir, 0);
+    fs::write(dir.join("cgroup.events"), "populated 1\nfrozen 0\n").expect("events");
+    fs::write(dir.join("cgroup.procs"), "").expect("no listed process");
+    let scope = Watched {
+        dir: dir.clone(),
+        fd: pin(&dir).expect("pin"),
+        seen: Mutex::new(Seen {
+            kills: 0,
+            marked: false,
+            ending: false,
+        }),
+    };
+    kills(&dir, 1);
+    // No `cgroup.kill` yet, as on a kernel without it: the write fails.
+    assert!(scope.poll());
+    let kill = dir.join("cgroup.kill");
+    fs::write(&kill, "").expect("the control file appears");
+    assert!(scope.poll());
+    assert_eq!(
+        fs::read_to_string(&kill).expect("kill"),
+        "1",
+        "the kill is made again"
+    );
+    fs::write(&kill, "").expect("clear");
+    fs::write(dir.join("cgroup.events"), "populated 0\nfrozen 0\n").expect("empty");
+    assert!(scope.poll());
+    assert!(!lock(&scope.seen).ending, "an empty scope needs no kill");
+    assert!(scope.poll());
+    assert_eq!(
+        fs::read_to_string(&kill).expect("kill"),
+        "",
+        "no kill once it is empty"
+    );
+}
+
+/// systemd-oomd marks only the cgroup it kills, and the kernel counts nothing for it, so the run's
+/// final check reads the marks of every cgroup below its unit as well as the kernel's count.
+#[test]
+fn a_run_finds_a_kill_for_memory_anywhere_below_its_unit() {
+    let root = tempfile::tempdir_in("/dev/shm").expect("fixture with user xattrs");
+    let lease = root.path().join("lease.slice");
+    let scope = lease.join("run.slice").join("t.slice").join("w.scope");
+    fs::create_dir_all(&scope).expect("fixture tree");
+    kills(&lease, 0);
+    assert_eq!(memory_kills_below(&lease), Ok(None));
+    rustix::fs::setxattr(
+        &scope,
+        "user.oomd_kill",
+        b"1",
+        rustix::fs::XattrFlags::empty(),
+    )
+    .expect("mark a scope deep in the tree");
+    let marked = memory_kills_below(&lease)
+        .expect("readable")
+        .expect("the mark");
+    assert!(marked.contains("systemd-oomd killed processes in") && marked.contains("w.scope"));
+    kills(&lease, 2);
+    let counted = memory_kills_below(&lease)
+        .expect("readable")
+        .expect("the count");
+    assert!(
+        counted.contains("killed 2 process(es) for memory"),
+        "{counted}"
+    );
+    fs::remove_file(lease.join(EVENTS)).expect("lose the count");
+    assert!(
+        memory_kills_below(&lease).is_err(),
+        "an unread count proves nothing"
     );
 }
 
@@ -156,7 +270,7 @@ wait"#;
         dir.ends_with(format!("{name}.slice/{name}.scope")),
         "{dir:?}"
     );
-    let counted = ScopeKills::hold(&dir, true).expect("baseline");
+    let counted = ScopeKills::pinned(&dir, true).expect("baseline");
     end_whole(&dir, Instant::now() + Duration::from_secs(5)).expect("watch the scope");
     fs::write(dir.join("memory.oom.group"), "0").expect("reset the group bit");
     assert_eq!(
@@ -165,7 +279,7 @@ wait"#;
     );
     fs::write(&go, "").expect("release the allocator");
     let whole = wait_for(Duration::from_secs(10), || !populated(&dir));
-    let rose = counted.rose();
+    let rose = counted.killed();
     drop(stopped);
     let _ = child.wait();
     assert!(
@@ -173,4 +287,54 @@ wait"#;
         "the shell and its sleeper outlived the OOM kill beside them"
     );
     assert_eq!(rose, Ok(true));
+}
+
+/// systemd-oomd kills by signal and marks the scope, and the kernel counts nothing. The watch
+/// reads the mark and ends the whole scope, here a scope where nothing else would end it.
+#[test]
+fn a_watched_scope_ends_whole_when_systemd_oomd_marks_it() {
+    assert!(manager::available(), "the test needs the user manager");
+    let root = tempfile::tempdir().expect("fixture");
+    let name = format!(
+        "fgmark{}n{}",
+        std::process::id(),
+        fastgate_base::time::now_ms()
+    );
+    let stopped = Stopped(format!("{name}.slice"));
+    let sleeper = root.path().join("sleeper");
+    let mut child = manager::user_command("systemd-run")
+        .args(["--user", "--scope", "--quiet", "--expand-environment=no"])
+        .arg(format!("--slice={name}.slice"))
+        .arg(format!("--unit={name}.scope"))
+        .args(["-p", "OOMPolicy=continue", "--", "sh", "-c"])
+        .arg(r#"sleep 120 & echo $! > "$1"; wait"#)
+        .arg("fixture")
+        .arg(&sleeper)
+        .spawn()
+        .expect("start the fixture scope");
+    assert!(
+        wait_for(Duration::from_secs(10), || fs::read_to_string(&sleeper)
+            .is_ok_and(|pid| pid.ends_with('\n'))),
+        "the fixture never started its sleeper"
+    );
+    let pid: u32 = fs::read_to_string(&sleeper)
+        .expect("sleeper")
+        .trim()
+        .parse()
+        .expect("sleeper PID");
+    let dir = cgroup::of_process(pid).expect("the sleeper's scope");
+    end_whole(&dir, Instant::now() + Duration::from_secs(5)).expect("watch the scope");
+    rustix::fs::setxattr(
+        &dir,
+        "user.oomd_ooms",
+        b"1",
+        rustix::fs::XattrFlags::empty(),
+    )
+    .expect("stand in for systemd-oomd");
+    let whole = wait_for(Duration::from_secs(5), || !populated(&dir));
+    let seen = marked_below(dir.parent().expect("the fixture slice"));
+    drop(stopped);
+    let _ = child.wait();
+    assert!(whole, "the marked scope kept running");
+    assert_eq!(seen, Ok(Some(dir)), "the run's final check finds the mark");
 }

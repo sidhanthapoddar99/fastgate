@@ -58,7 +58,13 @@ struct Placed {
     kills: Option<ScopeKills>,
 }
 
-const OOM_KILLED: &str = "the kernel killed a process of the capture for memory";
+/// The kernel or systemd-oomd killed a process of the capture's scope.
+fn oom_killed() -> String {
+    format!(
+        "a process of the capture was {}",
+        crate::isolation::KILLED_FOR_MEMORY
+    )
+}
 
 pub(super) static SLICES: Mutex<BTreeMap<String, scope::RunSlice>> = Mutex::new(BTreeMap::new());
 
@@ -360,7 +366,7 @@ impl Session {
             };
             let held = slice
                 .producer_scope(pid, Some(deadline))
-                .and_then(|scope| ScopeKills::hold(&scope, true));
+                .and_then(|scope| ScopeKills::pinned(&scope, true));
             kills.set(Some(held.map_err(|why| fault(&io::Error::other(why)))?));
             Ok(())
         };
@@ -445,9 +451,9 @@ impl Session {
         // The watch ends the scope on a kill, but the leader may exit before it acts, so its
         // output is no pass once a kill is counted, or while one cannot be ruled out.
         if let Some(kills) = kills
-            && kills.rose().map_err(Failed::Incomplete)?
+            && kills.killed().map_err(Failed::Incomplete)?
         {
-            return Err(Failed::Incomplete(OOM_KILLED.into()));
+            return Err(Failed::Incomplete(oom_killed()));
         }
         if !ready.is_ok_and(|bytes| bytes == b"ready") {
             return Err(Failed::Start("could not start the launcher".into()));

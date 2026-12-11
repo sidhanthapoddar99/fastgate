@@ -1,5 +1,7 @@
 //! Judge final memory counters and the retained scope result against one manager reply.
 
+use crate::isolation::systemd::scope_kills::ScopeKills;
+
 use super::{
     CapBaseline, CapEvents, FailedScope, HeldUnit, Slice, SliceMemory, SliceOwnership,
     judge_scope_kill, local_cap_events, not_this_scope, or_counted, properties, scope_identity,
@@ -49,8 +51,11 @@ impl HeldUnit {
         };
         let events = local_cap_events(&self.fd, &self.dir, baseline);
         // The launcher reads its own scope, which cannot be collected while it lives. Its count
-        // stands in for the failed result that `OOMPolicy=continue` no longer leaves.
+        // stands in for the failed result that `OOMPolicy=continue` no longer leaves, and so does
+        // what the scope's watch acts on: a kill counted in a cgroup a tool made inside the scope,
+        // or a systemd-oomd mark.
         let own_kill = matches!(&events, Ok(events) if events.kills > 0);
+        let below = self.kills.as_ref().map_or(Ok(false), ScopeKills::killed);
         let sampled = memory.and_then(|memory| events.map(|events| (memory, events)));
         // Read the manager after the counters. A failed sample still needs its own OOM verdict.
         let shown = query(unit, FIELDS);
@@ -63,7 +68,7 @@ impl HeldUnit {
                 let (record, failed) = scope_record_from(invocation, &shown);
                 let judged = judge_scope_kill(unit, record);
                 // A failed sample is already the memory verdict's error, so it adds none here.
-                let counted = || Ok(own_kill);
+                let counted = || if own_kill { Ok(true) } else { below };
                 (or_counted(judged, counted), failed)
             }
             Err(why) => (Err(why), None),
@@ -191,6 +196,49 @@ mod tests {
             assert_eq!(evidence.scope_kill, Ok(killed));
             assert_eq!(evidence.memory.expect("bound sample").kills, kills);
             assert!(evidence.failed_scope.is_none());
+        }
+    }
+
+    /// A tool can make its own cgroup inside the launcher's scope. A kill there leaves the scope's
+    /// local count at 0, and a systemd-oomd kill leaves no count at all, but the scope's watch acts
+    /// on both, so the final evidence counts them too.
+    #[test]
+    fn a_live_scopes_kill_below_it_or_oomd_mark_stands_in_for_a_failed_result() {
+        use rustix::fs::{XattrFlags, setxattr};
+        for mark in [false, true] {
+            let dir = tempfile::tempdir_in("/dev/shm").expect("fixture with user xattrs");
+            fs::write(
+                dir.path().join("memory.events.local"),
+                "max 0\noom 0\noom_kill 0\n",
+            )
+            .expect("local counters");
+            let events = dir.path().join("memory.events");
+            fs::write(&events, "oom_kill 0\n").expect("counters");
+            let mut scope = scope(dir.path());
+            scope.kills = Some(ScopeKills::pinned(dir.path(), false).expect("baseline"));
+            if mark {
+                setxattr(dir.path(), "user.oomd_kill", b"1", XattrFlags::empty()).expect("mark");
+            } else {
+                fs::write(&events, "oom_kill 1\n").expect("a kill below the scope");
+            }
+            let id = rustix::fs::fstat(scope.fd.as_ref())
+                .expect("identity")
+                .st_ino;
+            let running = format!(
+                "LoadState=loaded\nActiveState=active\nResult=success\nControlGroup=/{UNIT}\nControlGroupId={id}\nInvocationID={INVOCATION}\n"
+            );
+            let memory = SliceMemory {
+                owner: SliceOwnership::Unverified,
+                kills: 0,
+                local_oom: 0,
+                local_max: 0,
+                max: 0,
+                cpu_usec: None,
+                kernel_memory_peak: None,
+                cap_at_peak: None,
+            };
+            let evidence = scope.finish_scope(Ok(memory), None, |_, _| Ok(running.clone()));
+            assert_eq!(evidence.scope_kill, Ok(true), "marked: {mark}");
         }
     }
 

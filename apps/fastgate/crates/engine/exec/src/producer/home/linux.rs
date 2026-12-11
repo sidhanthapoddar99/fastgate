@@ -74,7 +74,11 @@ impl LinuxHome {
             Some(slice) => Some(Arc::new(slice.case(index, deadline)?)),
             None => None,
         };
-        Ok(Self::new(slice, self.grace))
+        // A case holds its units' kill evidence the way its target does.
+        Ok(Self {
+            hold: self.hold,
+            ..Self::new(slice, self.grace)
+        })
     }
 
     pub(super) fn placement(&self) -> Placement {

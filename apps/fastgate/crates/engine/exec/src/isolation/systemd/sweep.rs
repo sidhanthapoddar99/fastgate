@@ -109,6 +109,18 @@ fn pidfd_loop(dir: &Path, pin: &OwnedFd) -> Result<(), String> {
     }
 }
 
+/// Sends SIGKILL once to each process of the cgroup `pin` holds, read by its path `dir`, for a
+/// kernel without `cgroup.kill`. A process it forks meanwhile is left for the caller's next pass.
+pub(crate) fn kill_members(dir: &Path, pin: &OwnedFd) -> Result<(), String> {
+    if !still_named(dir, pin)? {
+        return Ok(());
+    }
+    for pid in members::members(dir)? {
+        kill_member(pid, dir)?;
+    }
+    Ok(())
+}
+
 /// Whether `dir` still names the cgroup `pin` holds.
 fn still_named(dir: &Path, pin: &OwnedFd) -> Result<bool, String> {
     let held = rustix::fs::fstat(pin).map_err(|e| format!("{}: {e}", dir.display()))?;

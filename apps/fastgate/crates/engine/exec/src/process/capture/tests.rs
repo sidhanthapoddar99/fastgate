@@ -141,6 +141,85 @@ sleep 20"#;
     );
 }
 
+/// systemd-oomd kills by signal and marks the scope, and the kernel counts nothing, so a capture
+/// whose scope it marked is no pass even when its leader exits 0.
+#[test]
+fn a_capture_scope_systemd_oomd_marked_is_no_pass() {
+    const FIXTURE: &str = "FG_TEST_CAPTURE_SCOPE_OOMD";
+    const TEST: &str = "process::capture::tests::a_capture_scope_systemd_oomd_marked_is_no_pass";
+    if std::env::var_os(FIXTURE).is_some() {
+        assert_marked_capture_is_no_pass();
+        return;
+    }
+    let mut worker = Command::new(std::env::current_exe().expect("current test executable"));
+    worker
+        .args(["--exact", TEST, "--nocapture"])
+        .env(FIXTURE, "1");
+    let output = leased_output(&mut worker).expect("run the capture fixture");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        output.status.success() && stdout.contains("1 passed;"),
+        "{stdout}\n{stderr}"
+    );
+    assert!(
+        !(crate::isolation::systemd::cgroup::manager::available() && stderr.contains("skipped")),
+        "a host with a user manager runs the fixture: {stderr}"
+    );
+}
+
+fn assert_marked_capture_is_no_pass() {
+    // The payload names its scope, waits for the stand-in for systemd-oomd to mark it, and exits 0.
+    const SCRIPT: &str = r#"cg=/sys/fs/cgroup$(sed -n 's/^0:://p' /proc/self/cgroup)
+case "$cg" in *.scope) ;; *) echo unscoped; exit 0 ;; esac
+echo "$cg" > "$1.tmp" && mv "$1.tmp" "$1"
+while [ ! -e "$2" ]; do sleep 0.01; done
+exit 0"#;
+    let root = tempfile::tempdir().expect("fixture");
+    let (named, go) = (root.path().join("scope"), root.path().join("go"));
+    let oomd = {
+        let (named, go) = (named.clone(), go.clone());
+        std::thread::spawn(move || {
+            let end = std::time::Instant::now() + Duration::from_secs(20);
+            while std::time::Instant::now() < end {
+                if let Ok(scope) = std::fs::read_to_string(&named) {
+                    rustix::fs::setxattr(
+                        scope.trim(),
+                        "user.oomd_kill",
+                        b"1",
+                        rustix::fs::XattrFlags::empty(),
+                    )
+                    .expect("mark the capture's scope");
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            let _ = std::fs::write(&go, "");
+        })
+    };
+    let session = Session::new().expect("a capture session");
+    let result = session.run(
+        Command::new("sh")
+            .args(["-c", SCRIPT, "fixture"])
+            .arg(&named)
+            .arg(&go),
+        false,
+        Vec::new(),
+        Duration::from_secs(60),
+        4096,
+    );
+    let _ = std::fs::write(&go, "");
+    oomd.join().expect("the oomd stand-in");
+    if matches!(&result, Ok(out) if out.stdout.contains("unscoped")) {
+        eprintln!("skipped: no user manager gives the capture a scope");
+        return;
+    }
+    assert!(
+        matches!(&result, Err(Failed::Incomplete(why)) if why.contains("for memory")),
+        "{result:?}"
+    );
+}
+
 #[test]
 fn an_older_manager_leaves_no_runner_slice_or_claim() {
     const FIXTURE: &str = "FG_TEST_MANAGER_WITHOUT_CGROUP_ID";
