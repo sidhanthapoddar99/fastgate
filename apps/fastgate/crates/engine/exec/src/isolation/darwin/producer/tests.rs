@@ -201,3 +201,74 @@ fn an_isolated_program_is_found_on_fastgates_own_path() {
         PathBuf::from("missing-tool")
     );
 }
+
+/// Starts `script` as a group of `groups` with no queue checks, and waits for its `ready` file.
+fn start_ready(groups: &Groups, script: &str, root: &std::path::Path) -> Started {
+    let argv = sh(script);
+    let mut placed = |_: u32| -> std::io::Result<()> { Ok(()) };
+    let started = groups
+        .start(
+            &spec(&argv, root),
+            &mut Gate {
+                deadline: None,
+                check: None,
+                placed: &mut placed,
+            },
+        )
+        .expect("started");
+    let ready = root.join("ready");
+    let end = Instant::now() + Duration::from_secs(10);
+    while !ready.exists() {
+        assert!(Instant::now() < end, "the group never got ready");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    started
+}
+
+/// A stop asks each group to end before it ends it hard: a member that ends when asked ends on
+/// its own, and the group is shown empty.
+#[test]
+fn an_end_asks_each_group_to_end_on_its_own_first() {
+    let root = tempfile::tempdir().expect("fixture");
+    let said = root.path().join("said");
+    let script = format!(
+        "trap 'echo asked > \"{}\"; exit 0' TERM; touch ready; sleep 30 & wait",
+        said.display()
+    );
+    let groups = Groups::new(None, Duration::from_secs(1));
+    let started = start_ready(&groups, &script, root.path());
+    groups.end(Duration::from_secs(5)).expect("ended");
+    assert_eq!(std::fs::read_to_string(&said).expect("asked"), "asked\n");
+    started.leader.wait_ended().expect("ended");
+    let retired = groups.retire(Vec::new());
+    assert_eq!(retired.retire, Retire::Clean, "{:?}", retired.fault);
+    started.leader.reap().expect("released");
+}
+
+/// A member that ignores the request is ended hard once the grace has passed.
+#[test]
+fn an_end_ends_hard_what_ignores_the_request() {
+    let root = tempfile::tempdir().expect("fixture");
+    let groups = Groups::new(None, Duration::from_secs(1));
+    let started = start_ready(&groups, "trap '' TERM; touch ready; sleep 30", root.path());
+    let asked = Instant::now();
+    groups.end(Duration::from_millis(300)).expect("ended");
+    assert!(asked.elapsed() < Duration::from_secs(10));
+    started.leader.wait_ended().expect("ended");
+    let retired = groups.retire(Vec::new());
+    assert_eq!(retired.retire, Retire::Clean, "{:?}", retired.fault);
+    started.leader.reap().expect("released");
+}
+
+/// Every group a home starts is reachable by a stop that has no home in hand.
+#[test]
+fn a_started_group_is_live_until_its_home_lets_it_go() {
+    let root = tempfile::tempdir().expect("fixture");
+    let groups = Groups::new(None, Duration::from_secs(1));
+    let started = start_ready(&groups, "touch ready; exit 0", root.path());
+    assert!(live().iter().any(|g| Arc::ptr_eq(g, &started.leader.group)));
+    started.leader.wait_ended().expect("ended");
+    let retired = groups.retire(Vec::new());
+    assert_eq!(retired.retire, Retire::Clean, "{:?}", retired.fault);
+    started.leader.reap().expect("released");
+}

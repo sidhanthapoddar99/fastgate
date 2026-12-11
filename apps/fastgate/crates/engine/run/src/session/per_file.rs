@@ -13,7 +13,6 @@ use crate::machine::LoadWatch;
 use crate::process::busy;
 use crate::verdict::{self, CaseStatus, TargetStatus, Verdict};
 use fastgate_diag::{Diagnostic, codes::run as code};
-use fastgate_exec::capabilities::PeakKind;
 use fastgate_exec::process::Retire;
 use fastgate_exec::process::writes::Usage;
 use fastgate_workspace::config::PerFile;
@@ -276,11 +275,7 @@ fn report(
         filterable: true,
         wall: samples.wall,
         peak_bytes: samples.peak,
-        peak_scope: if samples.peak.is_some() {
-            PeakKind::ChargedPages.scope()
-        } else {
-            "none"
-        },
+        peak_scope: super::peak_scope(samples.peak),
         build_placement: crate::placement::Placement::Disk("no managed build directory".into()),
         memory_note: None,
         writes: batch.writes.unwrap_or(Err("no file started")),

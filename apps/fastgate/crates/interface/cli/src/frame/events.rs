@@ -12,7 +12,7 @@ mod observe;
 pub(crate) mod seen;
 mod wire;
 pub(crate) mod worker;
-pub(super) use foreground::Foreground;
+pub(super) use foreground::{Foreground, stopped};
 pub(crate) use log::{Place as LogPlace, report_text};
 pub(crate) use observe::Plan;
 

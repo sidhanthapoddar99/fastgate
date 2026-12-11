@@ -164,6 +164,21 @@ impl Home {
         each_arm!(&self.os, arm => arm.kill())
     }
 
+    /// Asks every process of this home to end, waits up to `grace` for the home to show empty,
+    /// then ends what is left. A backend with no polite step ends them at once.
+    pub fn end(&self, grace: Duration) -> Result<(), String> {
+        #[cfg(target_os = "macos")]
+        {
+            let HomeOs::Darwin(home) = &self.os;
+            home.end(grace)
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            let _ = grace;
+            self.kill()
+        }
+    }
+
     /// Reaps `exited`, then proves the home empty to its backend's bar.
     pub fn retire(&self, exited: Vec<Exited>, sharing: Sharing) -> Retired {
         each_arm!(&self.os, arm => arm.retire(exited, sharing))

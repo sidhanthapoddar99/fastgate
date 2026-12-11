@@ -342,6 +342,12 @@ pub(crate) fn signal_child(child: &Payload, sig: crate::machine::procs::Signal) 
     }
 }
 
+/// The footprint sampled and the budget held when the lease's policer killed the payload's work
+/// for memory, or `None` when it killed none.
+pub(crate) fn policed_kill(payload: &Payload) -> Option<(u64, u64)> {
+    payload.unit().and_then(Unit::policed_kill)
+}
+
 /// How many processes the run's unit holds besides the launcher, which never runs inside it.
 pub(crate) fn members(unit: &Unit) -> Result<usize, String> {
     match unit.census() {

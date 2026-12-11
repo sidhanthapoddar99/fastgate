@@ -7,6 +7,8 @@ use crate::frame::spec::{Ctx, Failure, Outcome};
 use crate::runview::Picked;
 mod forecast;
 mod jobs;
+#[cfg(test)]
+mod retirement_tests;
 
 use fastgate_base::RunId;
 use fastgate_diag::{Diagnostic, codes::queue as code};
@@ -780,6 +782,18 @@ fn sample_peaks(slice: &Path, work: &Work<'_>, peaks: &mut [Option<u64>]) {
     }
 }
 
+/// The code a launcher's retirement is reported under, told by the words it begins with.
+fn retirement_code(why: &str) -> &'static fastgate_diag::Code {
+    use fastgate_queue::launch::{MEMORY_BUDGET_KILLED, WRITE_CAP_EXCEEDED};
+    if why.starts_with(WRITE_CAP_EXCEEDED) {
+        &code::COMMAND_NOT_RUN
+    } else if why.starts_with(MEMORY_BUDGET_KILLED) {
+        &code::MEMORY_BUDGET_KILLED
+    } else {
+        &code::FLOOR_BROKEN
+    }
+}
+
 fn finish<'a>(
     ctx: &Ctx<'_>,
     mut file: File,
@@ -789,12 +803,7 @@ fn finish<'a>(
 ) -> Result<(Outcome, Option<crate::runview::record::Pending>), Failure> {
     let exit = match &finished.ended {
         Ended::Retired(why) => {
-            let kind = if why.starts_with(fastgate_queue::launch::WRITE_CAP_EXCEEDED) {
-                &code::COMMAND_NOT_RUN
-            } else {
-                &code::FLOOR_BROKEN
-            };
-            let mut d = Diagnostic::error(kind, why);
+            let mut d = Diagnostic::error(retirement_code(why), why);
             if let Some(mode) = finished.write_cap {
                 d.notes.push(format!("write cap: {mode}"));
             }

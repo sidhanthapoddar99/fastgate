@@ -77,6 +77,16 @@ fn interrupted(
 }
 
 fn interruption(stream: &Stream, report: StopReport) -> Printed {
+    emit::failed(
+        stream.live.mode.json(),
+        "run",
+        &[stopped(report)],
+        INTERRUPTED,
+    )
+}
+
+/// What a stop by a signal says: that the run was interrupted, and whether every process ended.
+pub(in crate::frame) fn stopped(report: StopReport) -> Diagnostic {
     let mut diagnostic = match report.retirement {
         Ok(()) => Diagnostic::error(&code::INTERRUPTED, "the run was interrupted")
             .note("every process of the run ended"),
@@ -89,7 +99,7 @@ fn interruption(stream: &Stream, report: StopReport) -> Printed {
     if let Some(why) = report.scratch_fault {
         diagnostic = diagnostic.note(format!("private scratch could not be cleaned: {why}"));
     }
-    emit::failed(stream.live.mode.json(), "run", &[diagnostic], INTERRUPTED)
+    diagnostic
 }
 
 fn write_until(stream: Stream, printed: Printed, deadline: Instant) {

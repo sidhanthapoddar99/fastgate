@@ -70,6 +70,11 @@ impl DarwinHome {
         self.groups.kill()
     }
 
+    /// Asks every group to end, then ends hard what is not shown empty within `grace`.
+    pub(super) fn end(&self, grace: Duration) -> Result<(), String> {
+        self.groups.end(grace)
+    }
+
     /// Each group is its own unit, shown empty on its own, so a case that shares the run's tree
     /// retires the same way as a producer that owns it.
     pub(super) fn retire(&self, exited: Vec<Exited>, _sharing: Sharing) -> Retired {

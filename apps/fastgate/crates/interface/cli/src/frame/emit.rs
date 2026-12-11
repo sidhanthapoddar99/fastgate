@@ -70,17 +70,24 @@ pub(crate) fn job_result(command: &str, result: Result<Outcome, Failure>) -> Pri
                 },
             )
         }
-        Err(failure) => {
-            let diags = failure.diagnostics();
-            let exit = failure.exit_code();
-            pack_job(
-                failed(false, command, &diags, exit),
-                failed(true, command, &diags, exit),
-                None,
-                None,
-            )
-        }
+        Err(failure) => return job_failed(command, &failure.diagnostics(), failure.exit_code()),
     };
+    unpacked(command, packed)
+}
+
+/// A worker's job report that ends in `diags` with `exit`, such as a stop by a signal.
+pub(crate) fn job_failed(command: &str, diags: &[Diagnostic], exit: u8) -> Printed {
+    let packed = pack_job(
+        failed(false, command, diags, exit),
+        failed(true, command, diags, exit),
+        None,
+        None,
+    );
+    unpacked(command, packed)
+}
+
+/// The packed job report, or the fault that kept it from being encoded.
+fn unpacked(command: &str, packed: io::Result<Printed>) -> Printed {
     packed.unwrap_or_else(|e| {
         failed(
             true,
