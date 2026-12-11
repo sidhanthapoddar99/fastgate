@@ -183,11 +183,31 @@ impl Driver<'_, '_> {
 
     fn packet(&self, job: &TargetJob, report: File, exit: u8) -> Result<reports::Packet, Failure> {
         let packet = reports::Packet::read(report, (&job.run, &job.target), exit)?;
-        if packet.has_target() && !reports::exact_leaf(&packet.worker, job.part.as_deref(), exit) {
-            return Err(fault("the worker did not report its exact leaf"));
-        }
-        Ok(packet)
+        exact_leaf(packet, job.part.as_deref())
     }
+
+    /// Shows what a worker saw, `seen`, in the live view, or sends it on to the foreground that
+    /// draws this run.
+    fn publish(&self, run: &RunId, seen: crate::frame::events::seen::Seen) {
+        if let Some(live) = self.ctx.live {
+            live.observe(Some(run.as_str()), seen);
+        } else if let Some(client) = self
+            .forward
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .as_mut()
+        {
+            client.send(seen);
+        }
+    }
+}
+
+/// `packet`, when it reports exactly the leaf it was asked for: the whole target, or `part`.
+fn exact_leaf(packet: reports::Packet, part: Option<&str>) -> Result<reports::Packet, Failure> {
+    if packet.has_target() && !reports::exact_leaf(&packet.worker, part, packet.exit) {
+        return Err(fault("the worker did not report its exact leaf"));
+    }
+    Ok(packet)
 }
 
 pub(super) fn capture_fault(error: Failed) -> Failure {

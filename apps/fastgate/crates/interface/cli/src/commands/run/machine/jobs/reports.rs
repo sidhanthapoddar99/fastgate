@@ -17,12 +17,22 @@ pub(super) struct Packet {
 }
 
 impl Packet {
-    pub(super) fn read(
-        report: File,
+    pub(super) fn read(report: File, job: (&RunId, &str), exit: u8) -> Result<Self, Failure> {
+        let read = emit::read_job_packet(report).map_err(output_fault)?;
+        Self::checked(read, job, exit)
+    }
+
+    /// The job report a worker would have written as `encoded`, checked as a worker's is.
+    pub(super) fn parse(encoded: &str, job: (&RunId, &str), exit: u8) -> Result<Self, Failure> {
+        let parsed = emit::parse_job_packet(encoded.as_bytes()).map_err(output_fault)?;
+        Self::checked(parsed, job, exit)
+    }
+
+    fn checked(
+        (mut worker, packet_bytes): (JobPacket, usize),
         (run, target): (&RunId, &str),
         exit: u8,
     ) -> Result<Self, Failure> {
-        let (mut worker, packet_bytes) = emit::read_job_packet(report).map_err(output_fault)?;
         let doc = &mut worker.document;
         if doc["command"] != "run" || doc["ok"] != (exit == 0) || doc["exit_code"] != exit {
             return Err(fault("the leaf report contradicts the verified exit"));

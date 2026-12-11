@@ -1,25 +1,22 @@
 //! The run's reused verdicts: Rust targets by default, and command targets whose inputs are
 //! declared when the run asks. No cache fault can replace the runner's judgment.
 
+mod decide;
 mod key;
 mod proof;
 mod shadow;
 mod tools;
 
+pub use decide::{Decided, Reused};
 pub use shadow::{Agreement, Binary, LastPass, Shadow};
-
-use key::{action, effective_environment};
 
 use crate::language::{Languages, PassInputs};
 use crate::session::{Report, ReusedPass, TargetReport, VerdictCache, run_redactor};
 use fastgate_cache::{
     Unkeyable,
-    declared::{self, Derived, RunInputs},
+    declared::{self, Derived, Listing, RunInputs},
     input::InputStamp,
-    ordinary::{
-        Attempt, KeyedRun, Lookup, Results, SampleRate, VerdictKey, VerdictNote, VerdictPass,
-        VerdictScope, VerdictState,
-    },
+    ordinary::{Attempt, Results, SampleRate, VerdictKey, VerdictNote, VerdictPass, VerdictState},
 };
 use fastgate_store::{Home, ProjectId};
 use fastgate_workspace::{
@@ -81,6 +78,8 @@ pub struct Run<'a> {
     decisions: BTreeMap<String, (Option<VerdictKey>, VerdictNote)>,
     /// `Some` in shadow mode, which reuses nothing.
     shadow: Option<shadow::Ledger>,
+    /// How often a matching pass is run fresh to verify it.
+    sample: SampleRate,
 }
 
 pub type Notes = BTreeMap<String, VerdictNote>;
@@ -140,7 +139,49 @@ impl<'a> Run<'a> {
             pending: BTreeMap::new(),
             decisions: BTreeMap::new(),
             shadow: run.shadow.then(shadow::Ledger::default),
+            sample: SampleRate::DEFAULT,
         })
+    }
+
+    /// Runs every matching pass fresh to verify it, for a target whose coordinator already drew
+    /// the verification sample.
+    pub fn sample_every_match(&mut self) {
+        self.sample = SampleRate::ALWAYS;
+    }
+
+    /// Drops what the run decided for `target`, so whatever runs it decides again.
+    pub fn forget(&mut self, target: &str) {
+        self.decisions.remove(target);
+        self.pending.remove(target);
+    }
+
+    /// Keeps the note of each target this run reused and returns those notes, dropping every other
+    /// decision. A coordinator ends its decisions this way: each target it did not reuse goes to
+    /// a worker, which decides that target again and keeps its own note.
+    pub fn keep_reused(mut self) -> Notes {
+        let decisions = std::mem::take(&mut self.decisions);
+        let reused = decisions
+            .into_iter()
+            .filter(|(_, (_, note))| note.state == VerdictState::Reused);
+        self.keep_notes(reused)
+    }
+
+    /// Keeps each decision's note with the store, its reason masked as the run's output is.
+    fn keep_notes(
+        &self,
+        decisions: impl IntoIterator<Item = (String, (Option<VerdictKey>, VerdictNote))>,
+    ) -> Notes {
+        let redactor = run_redactor(&self.loaded.config, None);
+        decisions
+            .into_iter()
+            .map(|(name, (key, mut note))| {
+                note.why = redactor.apply(&note.why);
+                let _ = self
+                    .store
+                    .keep_verdict_note(&self.loaded.root, &name, key, note.clone());
+                (name, note)
+            })
+            .collect()
     }
 
     fn config_matches(&self) -> bool {
@@ -155,12 +196,15 @@ impl<'a> Run<'a> {
         })
     }
 
+    /// The target's inputs now, listed and stamped through `listing`, which every snapshot of the
+    /// same moment shares.
     fn snapshot(
         &mut self,
         target: &str,
         environment: &[(OsString, OsString)],
         launched: &BTreeMap<String, String>,
         prior: &[InputStamp],
+        listing: &Listing<'_>,
     ) -> Result<Snapshot, Unkeyable> {
         let loaded = self.loaded;
         let run = &loaded.config.runs[target];
@@ -199,7 +243,7 @@ impl<'a> Run<'a> {
             facts,
         }) = derived
         else {
-            let inputs = declared::collect_verdict(&request, prior, until)?;
+            let inputs = declared::collect_shared_verdict(&request, None, listing, prior, until)?;
             return Ok(Snapshot {
                 inputs,
                 facts: Vec::new(),
@@ -209,7 +253,8 @@ impl<'a> Run<'a> {
             folders: &folders,
             files: &files,
         };
-        let inputs = declared::collect_derived_verdict(&request, &derived, prior, until)?;
+        let inputs =
+            declared::collect_shared_verdict(&request, Some(&derived), listing, prior, until)?;
         Ok(Snapshot { inputs, facts })
     }
 
@@ -221,6 +266,9 @@ impl<'a> Run<'a> {
         // The tools answered before the commands ran. Asking again after them is what lets a
         // compiler that changed during the run refuse the store.
         self.answers = tools::Answers::default();
+        // Every command has ended, so one listing serves every target's second snapshot.
+        let loaded = self.loaded;
+        let ended = Listing::of(&loaded.compiled);
         for target in &report.targets {
             let publication = self.pending.remove(&target.name).map(|pending| {
                 if !retired {
@@ -228,7 +276,7 @@ impl<'a> Run<'a> {
                 } else if let Err(why) = &cap {
                     Ok(Cow::Owned(why.clone()))
                 } else {
-                    self.publish(target, pending).map(Cow::Borrowed)
+                    self.publish(target, pending, &ended).map(Cow::Borrowed)
                 }
             });
             // By default a run reports only the targets it considered, so a run with nothing
@@ -274,17 +322,8 @@ impl<'a> Run<'a> {
                 })
                 .collect()
         });
-        let notes = self
-            .decisions
-            .into_iter()
-            .map(|(name, (key, mut note))| {
-                note.why = redactor.apply(&note.why);
-                let _ = self
-                    .store
-                    .keep_verdict_note(&self.loaded.root, &name, key, note.clone());
-                (name, note)
-            })
-            .collect();
+        let decisions = std::mem::take(&mut self.decisions);
+        let notes = self.keep_notes(decisions);
         Finished { notes, shadow }
     }
 
@@ -292,12 +331,14 @@ impl<'a> Run<'a> {
         &mut self,
         target: &TargetReport,
         pending: Pending,
+        ended: &Listing<'_>,
     ) -> Result<&'static str, Unkeyable> {
         let after = self.snapshot(
             &target.name,
             &pending.environment,
             &pending.launched,
             pending.before.inputs.stamps(),
+            ended,
         )?;
         if !self.config_matches() {
             return Ok("config changed during the run");
@@ -396,141 +437,8 @@ impl VerdictCache for Run<'_> {
         target: &str,
         environment: &BTreeMap<String, String>,
     ) -> Option<(ReusedPass, usize)> {
-        match self.decide(target, environment) {
-            Ok(reused) => reused,
-            Err(why) => {
-                self.decisions.insert(target.into(), (None, fresh(why)));
-                None
-            }
-        }
-    }
-}
-
-impl Run<'_> {
-    fn decide(
-        &mut self,
-        target: &str,
-        environment: &BTreeMap<String, String>,
-    ) -> Result<Option<(ReusedPass, usize)>, String> {
-        let loaded = self.loaded;
-        let run = &loaded.config.runs[target];
-        if !self.config_matches() {
-            return Err("the config changed before verdict lookup".into());
-        }
-        let launched = environment.clone();
-        let environment = effective_environment(environment, matches!(run.kind, RunKind::Rust(_)));
-        // A Merkle tree can locate previous stat hints. The live inventory still
-        // verifies membership and each hint's identity, including untracked inputs.
-        let prior = self.tree.as_ref().map_or_else(Vec::new, |tree| {
-            self.store.tree_prior(&self.loaded.root, target, tree)
-        });
-        let before = self
-            .snapshot(target, &environment, &launched, &prior)
-            .map_err(|why| why.0)?;
-        let action = action(self.loaded, run).ok_or("the runner has no whole-target proof")?;
-        let key = self.store.verdict_key_with(
-            VerdictScope {
-                root: &self.loaded.root,
-                common_git_dir: &self.common_git_dir,
-                project_prefix: &self.repo.prefix,
-            },
-            target,
-            KeyedRun {
-                action: &action,
-                environment: &environment,
-                configs: &self.configs,
-                inputs: before.inputs.stamps(),
-                facts: &before.facts,
-            },
-        );
-        let (attempt, decision) = self
-            .store
-            .lookup_verdict(
-                &self.loaded.root,
-                target,
-                &key,
-                before.inputs.stamps(),
-                SampleRate::DEFAULT,
-            )
-            .into_attempt()
-            .map_err(|_| "the cache is disabled or its generation could not be read")?;
-        let changed = self.store.verdict_changes(&self.loaded.root, target, &key);
-        let mut note = fresh("there is no matching verified pass");
-        note.changed = changed;
-        let sampled = match decision {
-            // Shadow mode checks a match as a hit would, then runs fresh to compare.
-            Lookup::Hit(pass) | Lookup::Sample(pass) if self.shadow.is_some() => {
-                self.confirm_match(target, &environment, &launched, &before, &attempt)?;
-                note.state = VerdictState::Sampled;
-                note.why = "shadow mode: a matching verified pass was found, and the target runs \
-                            fresh to check it"
-                    .into();
-                note.origin = Some(pass.origin.clone());
-                if let Some(ledger) = self.shadow.as_mut() {
-                    ledger.would_reuse(target, &pass.origin);
-                }
-                Some(pass)
-            }
-            Lookup::Hit(pass) => {
-                self.confirm_match(target, &environment, &launched, &before, &attempt)?;
-                note.state = VerdictState::Reused;
-                note.origin = Some(pass.origin.clone());
-                note.why =
-                    "the action, tools, environment and declared inputs match a verified pass"
-                        .into();
-                self.decisions.insert(target.into(), (Some(key), note));
-                return Ok(Some((
-                    ReusedPass {
-                        origin: pass.origin,
-                        passed: pass.counts.passed.get(),
-                    },
-                    pass.counts.skipped,
-                )));
-            }
-            Lookup::Sample(pass) => {
-                note.state = VerdictState::Sampled;
-                note.why = "a fresh run was selected to verify a matching pass".into();
-                note.origin = Some(pass.origin.clone());
-                Some(pass)
-            }
-            _ => None,
-        };
-        self.decisions
-            .insert(target.into(), (Some(key.clone()), note));
-        self.pending.insert(
-            target.into(),
-            Pending {
-                attempt,
-                key,
-                before,
-                environment,
-                launched,
-                sampled,
-            },
-        );
-        Ok(None)
-    }
-}
-
-impl Run<'_> {
-    /// Whether a matching pass still matches: the inputs and the toolchain read again, the config
-    /// and the target's cache generation unchanged since the lookup.
-    fn confirm_match(
-        &mut self,
-        target: &str,
-        environment: &[(OsString, OsString)],
-        launched: &BTreeMap<String, String>,
-        before: &Snapshot,
-        attempt: &Attempt,
-    ) -> Result<(), String> {
-        let after = self
-            .snapshot(target, environment, launched, before.inputs.stamps())
-            .map_err(|why| why.0)?;
-        before.verify_unchanged(&after).map_err(|why| why.0)?;
-        if !self.config_matches() || !self.store.confirm_verdict(attempt) {
-            return Err("the config or cache generation changed during lookup".into());
-        }
-        Ok(())
+        let asked = [(target.to_owned(), environment.clone())];
+        self.decide_all(&asked).reused.remove(target)
     }
 }
 

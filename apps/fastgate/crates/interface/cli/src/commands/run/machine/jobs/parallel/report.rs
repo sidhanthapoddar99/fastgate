@@ -633,6 +633,7 @@ mod tests {
             shares: BTreeMap::new(),
             pools: Default::default(),
             interrupted: false,
+            sampled: Default::default(),
         }
     }
 

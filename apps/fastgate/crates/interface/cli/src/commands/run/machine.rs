@@ -314,6 +314,9 @@ pub(super) struct Work<'a> {
     pub write_cap: Option<u64>,
     /// The project's Git checkout, opened once for the whole command.
     pub checkout: &'a project::Checkout,
+    /// Which targets may reuse a verified pass, and the arguments the run's decisions reload its
+    /// config with; `None` when the run reuses nothing or its workers decide reuse alone.
+    pub reuse: Option<(fastgate_run::verdict_cache::Mode, &'a clap::ArgMatches)>,
 }
 
 impl Work<'_> {

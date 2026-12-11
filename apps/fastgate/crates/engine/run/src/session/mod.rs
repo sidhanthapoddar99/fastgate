@@ -516,7 +516,7 @@ fn run_target(
     // A Rust target keeps fastgate's environment, so reuse never changes what its tests see; its
     // key holds every variable instead. A command target runs in an isolated one.
     if matches!(t.run.kind, fastgate_workspace::config::RunKind::Rust(_)) {
-        let Some(env) = environment::inherited(t.environment(req)) else {
+        let Some(env) = kept_environment(t.environment(req)) else {
             return target::run(req, t, watch, progress, phase, None).report;
         };
         return reuse(req, t, cache, &env)
@@ -535,14 +535,26 @@ fn verdict_eligible(req: &Request<'_>, t: &target::In<'_>, cache: &dyn VerdictCa
     req.filter.is_none()
         && req.part.is_none()
         && !req.scoped.contains_key(t.name)
-        && t.run.needs.is_empty()
-        && t.run.wrap.is_empty()
-        && match &t.run.kind {
+        && may_reuse(t.name, t.run, cache)
+}
+
+/// Whether the whole target `name`, run as `run`, may reuse a verified pass: it needs no step,
+/// nothing wraps it or its cases, its runner proves a whole-target pass and `cache` permits it.
+/// A run that keeps only some cases or a part of the target, or a narrowed Rust scope, reuses
+/// nothing, whatever this says.
+pub fn may_reuse(
+    name: &str,
+    run: &fastgate_workspace::config::Run,
+    cache: &dyn VerdictCache,
+) -> bool {
+    run.needs.is_empty()
+        && run.wrap.is_empty()
+        && match &run.kind {
             fastgate_workspace::config::RunKind::Command { junit, .. } => *junit,
             fastgate_workspace::config::RunKind::Rust(rust) => rust.case_wrap.is_empty(),
             _ => false,
         }
-        && cache.permits(t.name)
+        && cache.permits(name)
 }
 
 fn reuse(
@@ -552,15 +564,32 @@ fn reuse(
     env: &BTreeMap<String, String>,
 ) -> Option<TargetReport> {
     let (reused, skipped) = cache.lookup(t.name, env)?;
-    let log = format!("{}.log", t.name);
-    req.dir
-        .replace(
-            &log,
-            format!("Reused pass from run {}\n", reused.origin).as_bytes(),
-        )
-        .ok()?;
+    reused_report(req.dir, t.name, reused, skipped)
+}
+
+/// The environment a Rust target that keeps fastgate's own runs with, as its reuse is keyed:
+/// fastgate's variables under `configured`, the lease's and the target's own. `None` when a
+/// variable is not UTF-8, because such a value cannot be keyed.
+pub fn kept_environment(configured: BTreeMap<String, String>) -> Option<BTreeMap<String, String>> {
+    environment::inherited(configured)
+}
+
+/// The report of `name`, which reuses a verified pass, after its log in `dir` names the run the
+/// pass came from. `None` when the log cannot be written, so the target runs fresh instead.
+pub fn reused_report(
+    dir: &Folder,
+    name: &str,
+    reused: ReusedPass,
+    skipped: usize,
+) -> Option<TargetReport> {
+    let log = format!("{name}.log");
+    dir.replace(
+        &log,
+        format!("Reused pass from run {}\n", reused.origin).as_bytes(),
+    )
+    .ok()?;
     Some(TargetReport {
-        name: t.name.into(),
+        name: name.into(),
         status: TargetStatus::Passed,
         cases: Vec::new(),
         reused: Some(reused),
@@ -579,7 +608,7 @@ fn reuse(
         peak_scope: "none",
         busy: None,
         phases: Default::default(),
-        log: req.dir.path().join(log),
+        log: dir.path().join(log),
         parts: Vec::new(),
     })
 }

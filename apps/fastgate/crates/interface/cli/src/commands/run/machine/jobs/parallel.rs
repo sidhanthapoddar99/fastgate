@@ -1,6 +1,7 @@
 //! Dispatch the ready graph using the enclosing lease's CPU width.
 
 mod report;
+mod reused;
 
 use super::share::{ShareMove, TargetShare};
 use super::{
@@ -16,7 +17,7 @@ use fastgate_run::session::{
 };
 use fastgate_workspace::config::JobId;
 use serde_json::Value;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{
     atomic::{AtomicBool, Ordering},
     mpsc,
@@ -74,6 +75,9 @@ struct Batch {
     timing_bytes: usize,
     spans: BTreeMap<JobId, (Instant, Option<Instant>)>,
     interrupted: bool,
+    /// The targets the run's reuse decision drew for a verification sample, whose workers run
+    /// them fresh to compare with their matching passes.
+    sampled: BTreeSet<String>,
 }
 
 enum WorkerEvent {
@@ -97,7 +101,9 @@ impl Driver<'_, '_> {
             timing_bytes: 0,
             spans: BTreeMap::new(),
             interrupted: false,
+            sampled: BTreeSet::new(),
         };
+        self.settle_reused(&mut batch, &dir)?;
         self.drive(&mut batch, logs)?;
         report::render_selection(self, &dir, batch)
     }
@@ -194,6 +200,7 @@ impl Driver<'_, '_> {
                     threads,
                     build_threads: super::build_width::build_threads(&pools, id),
                     logs,
+                    sample: part.is_none() && batch.sampled.contains(target),
                 };
                 let run = job.run.clone();
                 let funded = share(TargetShare::Ready, ShareMove::Fund(threads))?;
@@ -286,18 +293,7 @@ impl Driver<'_, '_> {
             .and_then(|recipe| recipe.report(c"fastgate-job-report"))
             .map_err(output_fault)?
             .into_file();
-        let publish = |seen| {
-            if let Some(live) = self.ctx.live {
-                live.observe(Some(job.run.as_str()), seen);
-            } else if let Some(client) = self
-                .forward
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .as_mut()
-            {
-                client.send(seen);
-            }
-        };
+        let publish = |seen| self.publish(&job.run, seen);
         let fail = || {
             if self.work.fail_fast && self.trigger(&job.run) {
                 let _ = send.send(WorkerEvent::CaseFailed(id.clone(), job.run.clone()));

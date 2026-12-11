@@ -378,7 +378,7 @@ fn execute(ctx: &Ctx, m: &ArgMatches, (guard, loaded): &Prepared) -> Result<Outc
     verify_worker_selection(ctx, &mut picked.targets, target_job)?;
     let rerun = rerun_of(m);
     let fail_fast = !m.get_flag("no-fail-fast") && loaded.config.fail_fast;
-    let max_output = m.get_one::<usize>("max-output").copied().unwrap_or(30);
+    let max_output = max_output(m);
     let nothing = runview::nothing_to_run(&picked);
     let opened = &Checkout::new(&loaded.root);
     let project = runview::project_id_with(loaded, || Ok(opened.repo()?.common_dir()?))?;
@@ -471,6 +471,8 @@ fn execute(ctx: &Ctx, m: &ArgMatches, (guard, loaded): &Prepared) -> Result<Outc
                         worker_command: None,
                         write_cap,
                         checkout: opened,
+                        reuse: reuse::mode(m, &loaded.config, &picked.targets)
+                            .map(|mode| (mode, m)),
                     };
                     if let Some(outcome) = machine::coordinate(ctx, home, &queue, &lease, &work)? {
                         return Ok(outcome);
@@ -511,6 +513,7 @@ fn execute(ctx: &Ctx, m: &ArgMatches, (guard, loaded): &Prepared) -> Result<Outc
                     worker_command: None,
                     write_cap,
                     checkout: opened,
+                    reuse: None,
                 };
                 return machine::launch(ctx, home, &queue, warnings, work);
             }
@@ -687,7 +690,16 @@ fn worker_evidence(
     job: Option<&crate::frame::TargetJob>,
     report: &Report,
 ) -> Outcome {
-    let (Some(job), [target]) = (job, report.targets.as_slice()) else {
+    match job {
+        Some(job) => leaf_evidence(outcome, job.part.as_deref(), report),
+        None => outcome,
+    }
+}
+
+/// `outcome` with the evidence a worker's report gives for its leaf: the whole target in
+/// `report`, or its `part`.
+fn leaf_evidence(outcome: Outcome, part: Option<&str>, report: &Report) -> Outcome {
+    let [target] = report.targets.as_slice() else {
         return outcome;
     };
     let reason = match target.parts.as_slice() {
@@ -697,7 +709,7 @@ fn worker_evidence(
     outcome.job_evidence(crate::frame::worker::JobEvidence {
         reason,
         filter_missed: target.filter_missed,
-        cases: if job.part.is_some() {
+        cases: if part.is_some() {
             record::case_rows(report)
         } else {
             Vec::new()
@@ -861,6 +873,11 @@ fn targets(
             }),
         )
     });
+    if let Some(verdicts) = verdicts.as_mut()
+        && run.job.is_some_and(|job| job.sample)
+    {
+        verdicts.sample_every_match();
+    }
     let observer = verdicts
         .as_mut()
         .map(|store| store as &mut dyn session::VerdictCache);
@@ -887,13 +904,33 @@ fn targets(
     let timing = if part.is_some() || keys.is_none() {
         None
     } else {
-        let mut row = record::Pending::from_report(run.run_id, run.commit, run.started, &report);
-        if row.timing.filter.is_none() && !picked.rust_scopes.is_empty() {
-            row.timing.filter = Some("Cargo selection scope".into());
-        }
-        Some(row)
+        Some(timing_row(
+            run.run_id,
+            (run.commit, run.started),
+            &report,
+            picked,
+        ))
     };
     Ok((report, timing, finished))
+}
+
+/// The history row of `report`, a run with ID `id` that started at `started` on `commit`.
+fn timing_row(
+    id: &str,
+    (commit, started): (Option<&str>, SystemTime),
+    report: &Report,
+    picked: &Picked,
+) -> record::Pending {
+    let mut row = record::Pending::from_report(id, commit, started, report);
+    if row.timing.filter.is_none() && !picked.rust_scopes.is_empty() {
+        row.timing.filter = Some("Cargo selection scope".into());
+    }
+    row
+}
+
+/// The most lines of failures a report shows, as `--max-output` asks.
+fn max_output(m: &ArgMatches) -> usize {
+    m.get_one::<usize>("max-output").copied().unwrap_or(30)
 }
 
 fn targets_use_cargo(config: &fastgate_workspace::config::Config, names: &[String]) -> bool {

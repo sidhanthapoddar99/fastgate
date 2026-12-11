@@ -41,6 +41,10 @@ pub(crate) struct TargetJob {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub build_threads: Option<u32>,
     pub logs: LogDirectory,
+    /// Whether the target runs fresh to verify a matching verified pass, because its coordinator
+    /// drew it for a verification sample when it decided reuse for the whole run.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub sample: bool,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -174,6 +178,7 @@ mod tests {
             threads: 1,
             build_threads: None,
             logs: LogDirectory::Invocation((5, 8)),
+            sample: false,
         };
         let current = job.selection.clone();
         for (target, expected) in [("second", true), ("foreign", false)] {
@@ -183,6 +188,19 @@ mod tests {
             }));
             assert_eq!(plan.matches_run_selection(&current), expected, "{target}");
         }
+        // A job its coordinator did not draw for a sample carries no `sample` key at all.
+        let plain = serde_json::to_value(WorkerPlan::Target(Box::new(job.clone()))).unwrap();
+        assert!(
+            plain["plan"].is_object() && plain["plan"].get("sample").is_none(),
+            "{plain}"
+        );
+        let sampled = WorkerPlan::Target(Box::new(TargetJob {
+            sample: true,
+            ..job.clone()
+        }));
+        let decoded: WorkerPlan =
+            serde_json::from_str(&serde_json::to_string(&sampled).unwrap()).unwrap();
+        assert!(decoded.target().is_some_and(|job| job.sample));
         let plan = WorkerPlan::Run {
             targets: current.clone(),
             coordinator: None,

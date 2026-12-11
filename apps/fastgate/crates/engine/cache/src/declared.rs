@@ -3,13 +3,15 @@
 mod boundary;
 mod excludes;
 mod explicit;
+mod listing;
 mod verdict_tools;
 
 pub use excludes::{default_excludes, ignored_hints};
+pub use listing::Listing;
 
+use crate::Unkeyable;
 use crate::input::{InputKind, InputStamp, recheck_input};
 use crate::probe;
-use crate::{Unkeyable, inventory};
 use fastgate_base::{
     executable::{candidates, is_executable},
     forbidden,
@@ -131,7 +133,7 @@ pub fn collect_verdict(
     prior: &[InputStamp],
     until: Instant,
 ) -> Result<RunInputs, Unkeyable> {
-    collect_verdict_with(request, None, prior, until)
+    collect_shared_verdict(request, None, &Listing::default(), prior, until)
 }
 
 /// A portable verdict over the declared inputs and what the target's language derived.
@@ -141,17 +143,20 @@ pub fn collect_derived_verdict(
     prior: &[InputStamp],
     until: Instant,
 ) -> Result<RunInputs, Unkeyable> {
-    collect_verdict_with(request, Some(derived), prior, until)
+    collect_shared_verdict(request, Some(derived), &Listing::default(), prior, until)
 }
 
-fn collect_verdict_with(
+/// A portable verdict, with what the language derived when it derived anything, that lists the
+/// checkout and stamps each input through `listing`, which other verdicts of the same moment share.
+pub fn collect_shared_verdict(
     request: &Request<'_>,
     derived: Option<&Derived<'_>>,
+    listing: &Listing<'_>,
     prior: &[InputStamp],
     until: Instant,
 ) -> Result<RunInputs, Unkeyable> {
     let folders = derived.map_or(&[][..], |derived| derived.folders);
-    let mut inputs = collect_inputs_in(request, folders, prior, until)?;
+    let mut inputs = collect_inputs_in(request, folders, listing, prior, until)?;
     if !inputs.stores.is_empty() {
         return Err(refusal(
             "an ignored dependency store has no installed-content proof",
@@ -166,7 +171,8 @@ fn collect_verdict_with(
         .chain(request.configs.iter().cloned())
         .chain(files.iter().cloned())
         .map(|path| (path, InputKind::NativeContent));
-    inputs.include(snapshot(exact, request.root, &root, prior, until)?);
+    let stamps = snapshot(exact, (request.root, &root), listing, prior, until)?;
+    inputs.include(stamps);
     Ok(inputs)
 }
 
@@ -176,21 +182,23 @@ fn collect_inputs(
     prior: &[InputStamp],
     until: Instant,
 ) -> Result<RunInputs, Unkeyable> {
-    collect_inputs_in(request, &[], prior, until)
+    collect_inputs_in(request, &[], &Listing::default(), prior, until)
 }
 
 fn collect_inputs_in(
     request: &Request<'_>,
     folders: &[PathBuf],
+    listing: &Listing<'_>,
     prior: &[InputStamp],
     until: Instant,
 ) -> Result<RunInputs, Unkeyable> {
     let root = fastgate_base::path::canonical(request.root)
         .map_err(|_| refusal("the declared project root could not be resolved"))?;
     let folders = inside(&root, folders)?;
-    let (repo, inventory) = inventory::project_inventory(&root, request.repo)?;
+    let (repo, inventory) = listing.inventory(&root, request.repo)?;
     boundary::verify_derived_folders(&root, &folders, &inventory)?;
-    let (mut paths, stores) = explicit::paths(request, &root, until, &repo, &inventory)?;
+    let walked = explicit::paths(request, (&root, until), &repo, &inventory, listing)?;
+    let (mut paths, stores) = walked;
     paths.extend(
         inventory
             .into_iter()
@@ -224,7 +232,7 @@ fn collect_inputs_in(
                 .map(|path| (path, InputKind::Content)),
         )
         .chain(executables);
-    let mut stamps = snapshot(inputs, request.root, &root, prior, until)?;
+    let mut stamps = snapshot(inputs, (request.root, &root), listing, prior, until)?;
     stamps.extend(stores.link_stamps.into_values());
     stamps.sort_unstable();
     Ok(RunInputs {
@@ -251,10 +259,12 @@ fn inside(root: &Path, folders: &[PathBuf]) -> Result<Vec<PathBuf>, Unkeyable> {
         .collect()
 }
 
+/// Stamps each input, the one `listing` already took of it when it took one. `roots` is the root
+/// the request names and the same root resolved.
 fn snapshot(
     inputs: impl Iterator<Item = (PathBuf, InputKind)>,
-    requested_root: &Path,
-    root: &Path,
+    (requested_root, root): (&Path, &Path),
+    listing: &Listing<'_>,
     prior: &[InputStamp],
     until: Instant,
 ) -> Result<Vec<InputStamp>, Unkeyable> {
@@ -266,11 +276,17 @@ fn snapshot(
             Ok(relative) => root.join(relative),
             Err(_) => path,
         };
+        if let Some(stamp) = listing.stamp(root, &path, kind) {
+            stamps.insert(stamp);
+            continue;
+        }
         let key = path.strip_prefix(root).unwrap_or(&path);
         let hint = prior.get(&(key, kind)).copied();
-        let stamp = recheck_input(root, path, kind, hint)
-            .map_err(|_| refusal("a declared input could not be fingerprinted"))?;
-        stamps.insert(stamp.relative_to(root));
+        let stamp = recheck_input(root, path.clone(), kind, hint)
+            .map_err(|_| refusal("a declared input could not be fingerprinted"))?
+            .relative_to(root);
+        listing.keep(root, path, kind, &stamp);
+        stamps.insert(stamp);
     }
     Ok(stamps.into_iter().collect())
 }
