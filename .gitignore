@@ -1,4 +1,4 @@
-# Curated for the ecosystems present. Runtime state is handled by data/.gitignore.
+# Curated for the ecosystems present.
 
 # env files and local overrides. Only the *.template files are committed.
 .env
