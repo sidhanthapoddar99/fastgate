@@ -58,12 +58,16 @@ pub(super) fn run(request: Request<'_>) -> io::Result<Finished> {
         .map_err(|error| io::Error::other(error.cause))?;
     // The case is placed before its workload runs, so a kill always meets the workload.
     let mut kill = || home.kill().is_ok();
-    let drained = drain::capture(
+    let mut watch = request.stop.map(super::watch);
+    let drained = drain::capture_observed(
         producer,
         &limits,
         started,
         ByteBudget::new(request.max_output),
         &mut kill,
+        watch
+            .as_mut()
+            .map(|watch| watch as &mut dyn FnMut() -> drain::Observation),
     );
     let mut seen = match drained {
         Ok(seen) => seen,
@@ -79,6 +83,9 @@ pub(super) fn run(request: Request<'_>) -> io::Result<Finished> {
         return Err(io::Error::other("the case's exit could not be confirmed"));
     };
     let retired = retire(&home, vec![leader])?;
+    if seen.termination == Termination::Stopped {
+        return Err(super::stopped());
+    }
     if let Some(why) = seen.unread.take().or(seen.unseen.take()) {
         return Err(io::Error::other(why));
     }

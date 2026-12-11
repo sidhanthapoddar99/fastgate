@@ -65,6 +65,9 @@ pub(super) enum Observation {
     #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
     Starting,
     Running,
+    /// Nothing to act on yet: the deadline stands, and the observer is asked again soon.
+    #[cfg_attr(target_os = "macos", allow(dead_code))]
+    Waiting,
     Stop,
 }
 
@@ -418,7 +421,7 @@ impl Loop {
                 && let Some(observe) = observe.as_deref_mut()
             {
                 match observe() {
-                    Observation::Starting => {}
+                    Observation::Starting | Observation::Waiting => {}
                     Observation::Running => self.deadline = None,
                     Observation::Stop => {
                         if !self.take_exit(grace, None) {

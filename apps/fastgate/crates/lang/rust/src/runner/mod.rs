@@ -140,6 +140,7 @@ impl RustRunner<'_> {
             self.settings.run_ignored,
             config_filter,
             filter,
+            case_width,
             deadline,
         )?;
         let mut native = self.run_cases(ctx, filter, phase, sink, case_width, deadline, inventory);

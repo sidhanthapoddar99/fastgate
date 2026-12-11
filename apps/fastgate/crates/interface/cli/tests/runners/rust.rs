@@ -6,6 +6,8 @@ use std::fs;
 
 mod borrowed;
 mod cancelled;
+#[cfg(target_os = "linux")]
+mod listing;
 
 const TARGET: &str = "[target.rust]\nrunner = 'rust'\nlib = true\nbudget = '30s'\n";
 
