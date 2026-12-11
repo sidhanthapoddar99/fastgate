@@ -17,7 +17,6 @@ use crate::verdict;
 use crate::verdict::TargetStatus;
 use fastgate_base::env::{THREADS_ENV, TOOL_WIDTH_ENV_NAMES};
 use fastgate_diag::{Diagnostic, codes::run as code};
-use fastgate_exec::capabilities::PeakKind;
 use fastgate_exec::process::Retire;
 use fastgate_workspace::config::Run;
 use std::{collections::BTreeMap, time::Instant};
@@ -244,11 +243,7 @@ pub(super) fn run(
         tool: pass.tool,
         filterable: pass.filterable,
         wall: started.elapsed(),
-        peak_scope: if peak_bytes.is_some() {
-            PeakKind::ChargedPages.scope()
-        } else {
-            "none"
-        },
+        peak_scope: super::peak_scope(peak_bytes),
         peak_bytes,
         busy: pass.busy,
         writes: launcher.writes(),

@@ -6,7 +6,7 @@ mod pressure;
 
 use super::ack::AckFile;
 use super::launcher::{Call, Resources, Tree};
-use super::{GRACE, POLL, PayloadTiming};
+use super::{GRACE, POLL, PayloadTiming, budget_kill};
 use crate::machine::handoff::Payload;
 use crate::machine::procs::{self, Signal};
 use crate::machine::witness::GroupWitness;
@@ -412,6 +412,10 @@ impl Supervisor<'_> {
             Ok(Some(why)) => self.note(&format!("retired {why}")),
             Ok(None) => {}
             Err(d) => self.trouble(&d.cause),
+        }
+        // The last retirement read wins, and a kill at the budget is the most exact cause.
+        if let Some(why) = crate::machine::handoff::policed_kill(self.child).map(budget_kill) {
+            self.note(&format!("retired {why}"));
         }
         match self.store.cancelled(&self.call.registration) {
             Ok(cancelled) if cancelled || self.asked.load(Ordering::Relaxed) => {

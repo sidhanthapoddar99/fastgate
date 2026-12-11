@@ -14,7 +14,7 @@ use fastgate_diag::{Diagnostic, codes::run as code};
 use std::ffi::OsString;
 use std::path::PathBuf;
 use std::process::{ChildStderr, ChildStdout, Command, ExitStatus, Stdio};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::{Duration, Instant};
 
 /// How long a group stopped hard may take to show empty.
@@ -22,6 +22,9 @@ const AFTER_KILL: Duration = Duration::from_secs(5);
 
 /// How often a waiting leader's group is followed: its forks tracked and its footprint sampled.
 const FOLLOW: Duration = super::SAMPLE_EVERY;
+
+/// Every group a home of this process holds, so a stop with no home in hand still reaches each.
+static LIVE: Mutex<Vec<Weak<Mutex<Group>>>> = Mutex::new(Vec::new());
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
@@ -126,6 +129,9 @@ impl Groups {
         let waiter = ExitWaiter::new(group.leader()).ok();
         let group = Arc::new(Mutex::new(group));
         lock(&self.held).push(Arc::clone(&group));
+        let mut live = lock(&LIVE);
+        live.retain(|held| held.strong_count() > 0);
+        live.push(Arc::downgrade(&group));
         Ok(Started {
             leader: GroupLeader { group, waiter, pid },
             stdout,
@@ -154,6 +160,13 @@ impl Groups {
         } else {
             Err(faults.join("; "))
         }
+    }
+
+    /// Asks every group this home started to end, then ends hard what is not shown empty within
+    /// `grace`.
+    pub(crate) fn end(&self, grace: Duration) -> Result<(), String> {
+        let held = lock(&self.held).clone();
+        end_groups(&held, grace)
     }
 
     /// Waits out the grace for each group to show empty, kills what is left, and reaps each
@@ -185,6 +198,60 @@ impl Groups {
             .iter()
             .filter_map(|group| lock(group).watch().peak())
             .max()
+    }
+}
+
+/// Asks every group any home of this process holds to end, then ends hard what is not shown empty
+/// within `grace`: the stop a signal asks of the whole process.
+#[cfg(target_os = "macos")]
+pub(crate) fn end_all(grace: Duration) -> Result<(), String> {
+    end_groups(&live(), grace)
+}
+
+/// The groups the homes of this process still hold.
+fn live() -> Vec<Arc<Mutex<Group>>> {
+    lock(&LIVE).iter().filter_map(Weak::upgrade).collect()
+}
+
+/// Asks each group to end, waits up to `grace` for each to show empty, stops the rest hard and
+/// waits for those too. Ok only once every group was shown empty.
+fn end_groups(groups: &[Arc<Mutex<Group>>], grace: Duration) -> Result<(), String> {
+    let mut faults = Vec::new();
+    for group in groups {
+        if let Err(why) = lock(group).stop(StopStep::Polite) {
+            faults.push(why);
+        }
+    }
+    let left = wait_empty(groups, Instant::now() + grace);
+    for group in &left {
+        if let Err(why) = lock(group).stop(StopStep::Hard) {
+            faults.push(why);
+        }
+    }
+    let left = wait_empty(&left, Instant::now() + AFTER_KILL);
+    if !left.is_empty() {
+        faults.push(format!("{} group(s) were not shown empty", left.len()));
+    }
+    if faults.is_empty() {
+        Ok(())
+    } else {
+        Err(faults.join("; "))
+    }
+}
+
+/// The groups not shown empty by `deadline`, each followed as it is counted.
+fn wait_empty(groups: &[Arc<Mutex<Group>>], deadline: Instant) -> Vec<Arc<Mutex<Group>>> {
+    let mut left: Vec<_> = groups.to_vec();
+    loop {
+        left.retain(|group| {
+            let mut group = lock(group);
+            let _ = group.try_wait();
+            !matches!(group.census(), crate::isolation::handle::Census::Empty(_))
+        });
+        if left.is_empty() || Instant::now() >= deadline {
+            return left;
+        }
+        std::thread::sleep(FOLLOW);
     }
 }
 

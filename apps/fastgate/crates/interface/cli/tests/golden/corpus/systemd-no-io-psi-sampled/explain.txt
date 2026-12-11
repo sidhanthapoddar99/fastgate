@@ -227,6 +227,7 @@ Every error code, its exit code and its title:
   FG8027  1  a failed job hit its own memory cap
   FG8029  2  a nested run belongs to a different project
   FG8031  3  the queue admission deadline expired
+  FG8032  3  fastgate killed the run at its memory budget
   FG9001  1  a lint, format or typecheck tool found problems
   FG9002  3  a tool's program could not be started
   FG9003  3  a tool's version is not the one the unit pins
@@ -1521,6 +1522,14 @@ exit: Some(0)
       "exit_code": 3,
       "title": "the queue admission deadline expired",
       "explain": "Fastgate reached its admission deadline before granting the request. No command was launched. The cause includes the last known reason for waiting when one was recorded.",
+      "next": "fastgate queue"
+    },
+    {
+      "code": "FG8032",
+      "exit_class": "could-not-run",
+      "exit_code": 3,
+      "title": "fastgate killed the run at its memory budget",
+      "explain": "Where no kernel caps the run's memory, fastgate samples the memory its processes use and kills the largest target once the total passes the run's budget. The message names the footprint it sampled and the budget it held. The run has no verdict. Ask for more memory with `[share] memory` or `fastgate queue exec --memory`, or run fewer targets at once.",
       "next": "fastgate queue"
     },
     {

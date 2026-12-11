@@ -22,6 +22,12 @@ pub(crate) const GROUP_WITNESS: bool = true;
 /// The run's payload: the gate process, which execs the command once authorized.
 pub(crate) type Payload = Child;
 
+/// No policer runs here: the kernel holds the run's memory cap, and its kills are read from the
+/// run's unit instead.
+pub(crate) fn policed_kill(_payload: &Payload) -> Option<(u64, u64)> {
+    None
+}
+
 /// A run's unit the launcher makes itself. Here the starter makes the slice, or the launcher leads
 /// its process group, so the launcher never makes one.
 #[derive(Clone)]

@@ -202,6 +202,15 @@ impl Unit {
         kind.memory_note(|| self.shown(kind))
     }
 
+    /// The footprint fastgate sampled and the budget it held when its policer killed this unit's
+    /// work for memory, or `None` when it killed none.
+    pub fn policed_kill(&self) -> Option<(u64, u64)> {
+        match self.shown(self.kind()).cap {
+            crate::capabilities::CapEvent::Policed { sampled, budget } => Some((sampled, budget)),
+            _ => None,
+        }
+    }
+
     /// The unit's evidence, read to its backend's retirement bar.
     fn shown(&self, kind: Kind) -> crate::capabilities::Evidence {
         #[cfg(any(target_os = "linux", target_os = "macos", windows))]

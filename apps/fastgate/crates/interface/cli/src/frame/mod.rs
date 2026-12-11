@@ -16,6 +16,7 @@ pub(crate) mod render;
 mod shorthand;
 pub(crate) mod skill;
 pub(crate) mod spec;
+mod stopped_worker;
 pub(crate) mod suggest;
 pub(crate) mod tree;
 pub(crate) mod usage_error;
@@ -89,6 +90,11 @@ pub(crate) fn main() -> std::process::ExitCode {
         None
     };
     let address = run_worker.as_ref().and_then(|_| worker_channel(&mut args));
+    // A run's worker stopped by a signal still writes its report, saying it was interrupted.
+    let is_worker = run_worker.is_some();
+    if is_worker {
+        stopped_worker::report_on_stop();
+    }
     let stream = OnceCell::new();
     panic::set_json(wants_json(&args));
     panic::install();
@@ -108,7 +114,11 @@ pub(crate) fn main() -> std::process::ExitCode {
     let exit = match stream.into_inner() {
         Some(stream) => stream.finish(printed),
         None => {
-            let code = emit::write(&printed);
+            let code = if is_worker {
+                stopped_worker::write(&printed)
+            } else {
+                emit::write(&printed)
+            };
             if let Some(signal) = printed.signal {
                 fastgate_db::cli::die_by(signal);
             }

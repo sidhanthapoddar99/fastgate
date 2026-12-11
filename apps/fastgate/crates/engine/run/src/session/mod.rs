@@ -88,7 +88,7 @@ pub struct TargetReport {
     pub peak_bytes: Option<u64>,
     pub build_placement: crate::placement::Placement,
     pub writes: Result<fastgate_exec::process::writes::Usage, &'static str>,
-    /// What the peak covers: `cgroup slice`, or `none` when no cgroup measured it.
+    /// What the peak covers, as this host measures it, or `none` when nothing measured it.
     pub peak_scope: &'static str,
     /// How a memory limit acted on the target's unit, when the unit's backend names its limits in
     /// a report. No backend a shipped build picks names them, so every target report leaves it
@@ -611,7 +611,18 @@ fn faulted(name: &str, log: PathBuf, d: Diagnostic) -> TargetReport {
     }
 }
 
+/// What a target's `peak` covers: what this host's memory peaks count, or `none` with no peak.
+fn peak_scope(peak: Option<u64>) -> &'static str {
+    if peak.is_some() {
+        fastgate_exec::isolation::host::peak_kind().scope()
+    } else {
+        "none"
+    }
+}
+
 #[cfg(all(test, target_os = "linux"))]
 mod fake_tests;
+#[cfg(test)]
+mod peak_scope_tests;
 #[cfg(test)]
 mod spare_tests;

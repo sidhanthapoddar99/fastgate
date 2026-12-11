@@ -8,7 +8,6 @@ use crate::machine::LoadWatch;
 use crate::process::Launcher;
 use crate::verdict::TargetStatus;
 use fastgate_diag::{Diagnostic, codes::run as code};
-use fastgate_exec::capabilities::PeakKind;
 use serde::Serialize;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -320,9 +319,7 @@ fn merge(
     reason: Option<StopReason>,
 ) -> PartReport {
     combined.peak_bytes = combined.peak_bytes.max(leaf.peak_bytes);
-    if combined.peak_bytes.is_some() {
-        combined.peak_scope = PeakKind::ChargedPages.scope();
-    }
+    combined.peak_scope = super::peak_scope(combined.peak_bytes);
     combined.skipped += leaf.skipped;
     combined.diagnostics.extend(leaf.diagnostics);
     combined

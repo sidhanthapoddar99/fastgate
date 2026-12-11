@@ -347,7 +347,8 @@ impl Driver<'_, '_> {
                     channel.read(pid, tick);
                 }
             }
-            abort.load(Ordering::Acquire) || self.stop_for(&job.run)
+            // An interrupt stops the running workers too, so the run settles them as stopped.
+            abort.load(Ordering::Acquire) || self.stop_for(&job.run) || self.interrupt.requested()
         };
         let out = report.try_clone().map_err(output_fault)?;
         let limit = self.work.loaded.config.runs[job.part.as_ref().unwrap_or(&job.target)].timeout;

@@ -310,6 +310,17 @@ was launched. The cause includes the last known reason for waiting when one was 
     next: Some("fastgate queue"),
 };
 
+pub const MEMORY_BUDGET_KILLED: Code = Code {
+    id: "FG8032",
+    exit: ExitClass::CouldNotRun,
+    title: "fastgate killed the run at its memory budget",
+    explain: "Where no kernel caps the run's memory, fastgate samples the memory its processes use \
+and kills the largest target once the total passes the run's budget. The message names the \
+footprint it sampled and the budget it held. The run has no verdict. Ask for more memory with \
+`[share] memory` or `fastgate queue exec --memory`, or run fewer targets at once.",
+    next: Some("fastgate queue"),
+};
+
 pub const ALL: &[&Code] = &[
     &MACHINE_UNREADABLE,
     &QUEUE_IO,
@@ -340,4 +351,5 @@ pub const ALL: &[&Code] = &[
     &CAP_HIT_WITH_FAILURE,
     &NESTED_PROJECT_MISMATCH,
     &ADMISSION_EXPIRED,
+    &MEMORY_BUDGET_KILLED,
 ];

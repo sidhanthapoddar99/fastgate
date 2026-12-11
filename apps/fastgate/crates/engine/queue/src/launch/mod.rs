@@ -37,6 +37,19 @@ pub use watch::{StartWait, Watch};
 pub(crate) use watch::{check_start, check_time};
 pub use write_cap::EXCEEDED as WRITE_CAP_EXCEEDED;
 
+/// How a retirement for the memory budget begins: the policer killed work over it.
+pub const MEMORY_BUDGET_KILLED: &str = "memory budget exceeded";
+
+/// The retirement for a policer's kill: the footprint it sampled and the budget it held.
+pub(crate) fn budget_kill((sampled, budget): (u64, u64)) -> String {
+    use fastgate_base::format::bytes;
+    format!(
+        "{MEMORY_BUDGET_KILLED}: fastgate sampled a footprint of {} over the budget of {} and killed the largest target",
+        bytes(sampled),
+        bytes(budget)
+    )
+}
+
 use crate::lease::Lease;
 use crate::machine::units::systemd::client::RunError;
 use crate::machine::units::systemd::scope::RetirementError;
