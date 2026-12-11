@@ -37,6 +37,8 @@ fn passed(cases: Vec<crate::verdict::Judged>) -> TargetReport {
         busy: None,
         log: "rust.log".into(),
         parts: Vec::new(),
+        build_mode: None,
+        phases: Default::default(),
     }
 }
 
@@ -73,4 +75,56 @@ fn a_failed_empty_or_reused_target_is_never_proved() {
         passed: 1,
     });
     assert!(judged_pass(&reused).is_none());
+}
+
+fn rust_run(group: bool) -> fastgate_workspace::config::Run {
+    use fastgate_workspace::config::keys::target::RunIgnored;
+    use fastgate_workspace::config::{
+        DEFAULT_TIMEOUT, Run, RunKind, RustBuild, RustGroup, RustTargets, RustTest,
+    };
+    Run {
+        kind: RunKind::Rust(RustTest {
+            build: RustBuild {
+                manifest: "Cargo.toml".into(),
+                manifest_declared: "Cargo.toml".into(),
+                packages: vec!["a".into()],
+                features: Vec::new(),
+                target_dir: None,
+                profile: None,
+                targets: RustTargets::default(),
+                group: group.then(|| {
+                    Box::new(RustGroup {
+                        members: vec!["a".into(), "b".into()],
+                        packages: vec!["a".into(), "b".into()],
+                        targets: RustTargets::default(),
+                    })
+                }),
+            },
+            doc_only: false,
+            case_wrap: Vec::new(),
+            filter: None,
+            run_ignored: RunIgnored::Default,
+            threads: None,
+        }),
+        cwd: None,
+        wrap: Vec::new(),
+        env: std::collections::BTreeMap::new(),
+        budget: None,
+        needs: Vec::new(),
+        timeout: DEFAULT_TIMEOUT,
+    }
+}
+
+/// A target keyed by its planned group whose group build failed elsewhere builds alone, so its
+/// pass is never stored under the group's key; a group-built or a lone target's pass is.
+#[test]
+fn a_pass_built_alone_is_never_stored_under_its_group_key() {
+    use super::built_other_than_keyed;
+    let grouped = rust_run(true);
+    let lone = rust_run(false);
+    assert!(built_other_than_keyed(Some(&grouped), Some("alone")));
+    assert!(built_other_than_keyed(Some(&grouped), None));
+    assert!(!built_other_than_keyed(Some(&grouped), Some("group")));
+    assert!(!built_other_than_keyed(Some(&lone), Some("alone")));
+    assert!(!built_other_than_keyed(None, None));
 }

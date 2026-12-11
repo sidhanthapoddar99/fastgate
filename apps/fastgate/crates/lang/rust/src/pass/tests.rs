@@ -113,6 +113,7 @@ fn rust(packages: &[&str]) -> Run {
                 target_dir: None,
                 profile: None,
                 targets: RustTargets::default(),
+                group: None,
             },
             doc_only: false,
             case_wrap: Vec::new(),

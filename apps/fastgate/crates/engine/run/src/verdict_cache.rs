@@ -263,6 +263,9 @@ impl<'a> Run<'a> {
         if !self.config_matches() {
             return Ok("config changed during the run");
         }
+        if built_other_than_keyed(self.loaded.config.runs.get(&target.name), target.build_mode) {
+            return Ok("the target built alone after its group's build failed, so its pass is not stored");
+        }
         pending.before.verify_unchanged(&after)?;
         let pass = self.proved_pass(target);
         if let Some(sampled) = pending.sampled
@@ -486,3 +489,17 @@ fn fresh(why: impl Into<String>) -> VerdictNote {
 mod proof_tests;
 #[cfg(test)]
 mod tests;
+
+/// Whether a Rust target's binaries were built another way than its key says: the key holds the
+/// group the run planned, but a target whose group build failed elsewhere builds alone, with its
+/// own feature set, so its pass would answer for binaries the key does not describe.
+fn built_other_than_keyed(
+    run: Option<&fastgate_workspace::config::Run>,
+    built: Option<&'static str>,
+) -> bool {
+    let planned_group = matches!(
+        run.map(|run| &run.kind),
+        Some(fastgate_workspace::config::RunKind::Rust(rust)) if rust.build.group.is_some()
+    );
+    planned_group && built != Some("group")
+}

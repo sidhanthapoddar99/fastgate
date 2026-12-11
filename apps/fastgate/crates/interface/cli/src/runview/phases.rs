@@ -79,6 +79,7 @@ mod tests {
     fn measured() -> TargetReport {
         TargetReport {
             reused: None,
+            build_mode: None,
             name: "api".into(),
             status: TargetStatus::Passed,
             cases: Vec::new(),
