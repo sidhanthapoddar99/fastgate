@@ -80,7 +80,7 @@ error FG6024 the isolated command environment has an invalid variable name
 --
 | -p
 --
-| OOMPolicy=kill
+| OOMPolicy=continue
 --
 | --expand-environment=no
 --

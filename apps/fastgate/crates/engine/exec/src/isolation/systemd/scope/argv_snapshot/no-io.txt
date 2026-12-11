@@ -9,7 +9,7 @@
 --
 | -p
 --
-| OOMPolicy=kill
+| OOMPolicy=continue
 --
 | --expand-environment=no
 --
@@ -82,7 +82,7 @@
 --
 | -p
 --
-| OOMPolicy=kill
+| OOMPolicy=continue
 --
 | --expand-environment=no
 --
@@ -161,7 +161,7 @@
 --
 | -p
 --
-| OOMPolicy=kill
+| OOMPolicy=continue
 --
 | --expand-environment=no
 --
@@ -240,7 +240,7 @@
 --
 | -p
 --
-| OOMPolicy=kill
+| OOMPolicy=continue
 --
 | --expand-environment=no
 --

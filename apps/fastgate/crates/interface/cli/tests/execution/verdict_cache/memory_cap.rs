@@ -67,3 +67,52 @@ fn a_run_that_hit_its_hard_memory_cap_stores_no_pass() {
         "{note}"
     );
 }
+
+/// Once, starts a child in a scope of its own in the run's slice, beside the target's own slice,
+/// and so under the run's unit, capped well below the run's cap. The kernel kills the child for memory,
+/// and the target goes on to pass, as a test that tolerates a killed child does.
+const KILLED_CHILD: &str = r#"if [ -f "$git_dir/kill" ]; then
+    rm "$git_dir/kill"
+    own=$(sed -n 's/^0:://p' /proc/self/cgroup)
+    slice=$(basename "$(dirname "$(dirname "$own")")")
+    if [ ! -S "${XDG_RUNTIME_DIR:-}/systemd/private" ]; then
+        export XDG_RUNTIME_DIR=/run/user/$(id -u)
+    fi
+    unset DBUS_SESSION_BUS_ADDRESS
+    systemd-run --user --scope --quiet --collect --expand-environment=no --slice="$slice" \
+        -p MemoryMax=64M -p MemorySwapMax=0 -p OOMPolicy=continue -- \
+        sh -c 'x=$(head -c 268435456 /dev/zero | tr "\0" a)' || true
+fi
+"#;
+
+/// A test can pass while a process of the run was killed for memory, so a kill anywhere under the
+/// run's unit stores no pass, even one that never reached the run's own cap.
+#[test]
+fn a_run_with_a_process_killed_for_memory_stores_no_pass() {
+    if crate::common::guard_off() {
+        return;
+    }
+    let f = Fixture::new();
+    let junit = "printf '%s\\n' '<testsuite";
+    f.write(
+        "reporter",
+        &REPORTER.replace(junit, &format!("{KILLED_CHILD}{junit}")),
+    );
+    f.write(".git/kill", "");
+
+    let killed = f.run("one");
+    assert_eq!(f.count(), 1, "{killed}");
+    let why = f.invoke(&["why", "t", "--json"], "one");
+    let note =
+        serde_json::from_slice::<Value>(&why.stdout).unwrap()["explanation"]["cache"].clone();
+    assert!(
+        note["why"]
+            .as_str()
+            .is_some_and(|why| why.contains("for memory")),
+        "{note}"
+    );
+
+    let next = f.run("one");
+    assert!(next["targets"][0].get("reused").is_none(), "{next}");
+    assert_eq!(f.count(), 2, "{next}");
+}

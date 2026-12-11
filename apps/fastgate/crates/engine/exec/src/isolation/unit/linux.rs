@@ -127,7 +127,9 @@ impl Unit {
     }
 }
 
-/// The kernel's own count of processes it killed at the cap of the cgroup at `dir`.
+/// The kernel's own count of processes it killed at the cap of the cgroup at `dir`, from its local
+/// events: a kill in a cgroup below it, such as a producer's scope, is not counted here, because
+/// each producer's held units read their own kills when they retire.
 fn kernel_kills(dir: &Path) -> CapEvent {
     let path = dir.join("memory.events.local");
     let text = match fastgate_base::bounded_io::text(&path) {
@@ -212,8 +214,9 @@ pub(in crate::isolation) fn reopen_slice(
     })
 }
 
-/// Pins a unit made below the lease's slice, and reads after its retirement whether systemd
-/// recorded an OOM kill in it.
+/// Pins a unit made below the lease's slice, and reads after its retirement whether an OOM kill
+/// was recorded in it: by systemd-oomd, by a failed systemd result, or, for a scope, by the
+/// kernel's count in its slice.
 pub(super) fn hold_lease_unit(
     dir: &Path,
     deadline: Option<std::time::Instant>,
@@ -222,7 +225,10 @@ pub(super) fn hold_lease_unit(
     let name = dir.display().to_string();
     Ok(Box::new(move || {
         if unit.killed()? {
-            return Err(format!("systemd recorded an OOM kill in {name}"));
+            return Err(format!(
+                "a process in {name} or its slice was {}",
+                crate::isolation::KILLED_FOR_MEMORY
+            ));
         }
         Ok(())
     }))

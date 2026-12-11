@@ -19,12 +19,30 @@ const DIRECTORY: OFlags = OFlags::RDONLY
 /// The process IDs in the cgroup at `dir` and every cgroup below it. A cgroup that is gone holds
 /// none.
 pub fn members(dir: &Path) -> Result<BTreeSet<u32>, String> {
+    members_with(dir, Wait::ForUnlink)
+}
+
+/// As [`members`], for a caller that looks again soon and must not stall meanwhile: a child cgroup
+/// that lost its files but is not yet unlinked is an error at once instead of a short wait.
+pub fn members_without_waiting(dir: &Path) -> Result<BTreeSet<u32>, String> {
+    members_with(dir, Wait::Never)
+}
+
+/// Whether the walk waits for a child cgroup that lost its files to unlink.
+#[derive(Clone, Copy)]
+enum Wait {
+    ForUnlink,
+    Never,
+}
+
+fn members_with(dir: &Path, wait: Wait) -> Result<BTreeSet<u32>, String> {
     let owned = dir.to_owned();
     bounded_io::with_deadline(move || {
         members_now(
             &owned,
             &|_, group| bounded_io::text_at(group, Path::new("cgroup.procs")),
             &proved_unlinked,
+            wait,
         )
         .map_err(io::Error::other)
     })
@@ -35,9 +53,10 @@ fn members_now(
     dir: &Path,
     read: &impl Fn(&Path, &OwnedFd) -> io::Result<String>,
     probe: &impl Fn(&OwnedFd) -> io::Result<bool>,
+    wait: Wait,
 ) -> Result<BTreeSet<u32>, String> {
     let mut out = BTreeSet::new();
-    walk(CWD, dir, dir, &mut out, read, probe)?;
+    walk(CWD, dir, dir, &mut out, read, probe, wait)?;
     Ok(out)
 }
 
@@ -48,6 +67,7 @@ fn walk(
     out: &mut BTreeSet<u32>,
     read: &impl Fn(&Path, &OwnedFd) -> io::Result<String>,
     probe: &impl Fn(&OwnedFd) -> io::Result<bool>,
+    wait: Wait,
 ) -> Result<(), String> {
     let group = match fs::openat(parent, name, DIRECTORY, Mode::empty()) {
         Ok(group) => group,
@@ -58,7 +78,9 @@ fn walk(
     let procs = dir.join("cgroup.procs");
     let text = match read(&procs, &group) {
         Ok(text) => text,
-        Err(e) if collected(Errno::from_io_error(&e), &group, parent, name, probe) => return Ok(()),
+        Err(e) if collected(Errno::from_io_error(&e), &group, parent, name, probe, wait) => {
+            return Ok(());
+        }
         Err(e) => return Err(format!("{} cannot be read: {e}", procs.display())),
     };
     for line in text.lines().map(str::trim).filter(|line| !line.is_empty()) {
@@ -70,10 +92,10 @@ fn walk(
 
     let entries = match Dir::read_from(&group) {
         Ok(entries) => entries,
-        Err(e) if collected(Some(e), &group, parent, name, probe) => return Ok(()),
+        Err(e) if collected(Some(e), &group, parent, name, probe, wait) => return Ok(()),
         Err(e) => return Err(format!("{} cannot be listed: {e}", dir.display())),
     };
-    walk_children(&group, dir, entries, out, read, probe)
+    walk_children(&group, dir, entries, out, read, probe, wait)
 }
 
 /// A read failure can be ignored once the exact pinned cgroup is unlinked and no replacement
@@ -84,18 +106,24 @@ fn collected(
     parent: BorrowedFd<'_>,
     name: &Path,
     probe: &impl Fn(&OwnedFd) -> io::Result<bool>,
+    wait: Wait,
 ) -> bool {
-    unlink::collected(
-        error,
-        bounded_io::call_cutoff(),
-        || probe(group),
-        || {
-            matches!(
-                fs::statat(parent, name, AtFlags::SYMLINK_NOFOLLOW),
-                Err(Errno::NOENT)
-            )
-        },
-    )
+    let name_gone = || {
+        matches!(
+            fs::statat(parent, name, AtFlags::SYMLINK_NOFOLLOW),
+            Err(Errno::NOENT)
+        )
+    };
+    match wait {
+        Wait::ForUnlink => {
+            unlink::collected(error, bounded_io::call_cutoff(), || probe(group), name_gone)
+        }
+        Wait::Never => {
+            matches!(error, Some(Errno::NODEV | Errno::NOENT))
+                && probe(group).unwrap_or(false)
+                && name_gone()
+        }
+    }
 }
 
 fn walk_children(
@@ -105,6 +133,7 @@ fn walk_children(
     out: &mut BTreeSet<u32>,
     read: &impl Fn(&Path, &OwnedFd) -> io::Result<String>,
     probe: &impl Fn(&OwnedFd) -> io::Result<bool>,
+    wait: Wait,
 ) -> Result<(), String> {
     for entry in entries {
         let entry = entry.map_err(|e| format!("{} cannot be listed: {e}", dir.display()))?;
@@ -123,7 +152,7 @@ fn walk_children(
             kind => kind,
         };
         if kind == FileType::Directory {
-            walk(group.as_fd(), name, &child, out, read, probe)?;
+            walk(group.as_fd(), name, &child, out, read, probe, wait)?;
         }
     }
     Ok(())
@@ -148,6 +177,7 @@ mod tests {
             &fake,
             &|_, group| bounded_io::text_at(group, Path::new("cgroup.procs")),
             &proved_unlinked,
+            Wait::ForUnlink,
         );
         assert!(missing.is_err(), "a linked child with no cgroup.procs");
         std::fs::write(fake.join("child/cgroup.procs"), "2\nx\n").expect("write");
@@ -192,6 +222,7 @@ mod tests {
                 }
                 Ok(gone)
             },
+            Wait::ForUnlink,
         );
         assert_eq!(members, Ok(BTreeSet::from([1, 2])), "{error}");
     }
@@ -212,8 +243,51 @@ mod tests {
                 parent.as_fd(),
                 name,
                 &|_| panic!("an elapsed walk may not probe the child again"),
+                Wait::ForUnlink,
             ));
         });
+    }
+
+    /// The watch thread kills through this walk on a kernel without `cgroup.kill`, and every scope
+    /// it watches waits while it walks, so a child still being removed is one look, not a wait.
+    #[test]
+    fn a_walk_that_cannot_wait_looks_once_at_a_child_being_removed() {
+        let dir = tempfile::tempdir().expect("temp");
+        let child = dir.path().join("linked");
+        std::fs::create_dir(&child).expect("child cgroup");
+        let parent = fs::open(dir.path(), DIRECTORY, Mode::empty()).expect("pin the parent");
+        let name = Path::new("linked");
+        let group = fs::openat(&parent, name, DIRECTORY, Mode::empty()).expect("pin the child");
+        let looks = std::cell::Cell::new(0);
+        let probe = |_: &OwnedFd| {
+            looks.set(looks.get() + 1);
+            Ok(false)
+        };
+        let began = std::time::Instant::now();
+        assert!(!collected(
+            Some(Errno::NODEV),
+            &group,
+            parent.as_fd(),
+            name,
+            &probe,
+            Wait::Never
+        ));
+        assert_eq!(looks.get(), 1);
+        assert!(
+            began.elapsed() < Duration::from_millis(50),
+            "{:?}",
+            began.elapsed()
+        );
+        std::fs::remove_dir(&child).expect("collect the child");
+        let gone = |_: &OwnedFd| Ok(true);
+        assert!(collected(
+            Some(Errno::NODEV),
+            &group,
+            parent.as_fd(),
+            name,
+            &gone,
+            Wait::Never
+        ));
     }
 
     #[test]
@@ -245,6 +319,7 @@ mod tests {
                     Err(Errno::NODEV.into())
                 },
                 &proved_unlinked,
+                Wait::ForUnlink,
             );
             let why = members.expect_err("the walk has no proof that the name is empty");
             assert!(

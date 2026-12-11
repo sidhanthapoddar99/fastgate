@@ -79,6 +79,147 @@ fn assert_observed_capture_stops() {
     );
 }
 
+/// A capture's own scope ends as a whole on an OOM kill even after systemd reset its group bit,
+/// and the capture is no pass. Its shell would otherwise outlive the killed subshell and exit 0.
+#[test]
+fn a_capture_scope_ends_whole_on_an_oom_kill_and_is_no_pass() {
+    const FIXTURE: &str = "FG_TEST_CAPTURE_SCOPE_OOM";
+    const TEST: &str =
+        "process::capture::tests::a_capture_scope_ends_whole_on_an_oom_kill_and_is_no_pass";
+    if std::env::var_os(FIXTURE).is_some() {
+        assert_capture_scope_ends_whole();
+        return;
+    }
+    let mut worker = Command::new(std::env::current_exe().expect("current test executable"));
+    worker
+        .args(["--exact", TEST, "--nocapture"])
+        .env(FIXTURE, "1");
+    let output = leased_output(&mut worker).expect("run the capture fixture");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        output.status.success() && stdout.contains("1 passed;"),
+        "{stdout}\n{stderr}"
+    );
+    assert!(
+        !(crate::isolation::systemd::cgroup::manager::available() && stderr.contains("skipped")),
+        "a host with a user manager runs the fixture: {stderr}"
+    );
+}
+
+fn assert_capture_scope_ends_whole() {
+    // The payload caps its own scope and puts the group bit back to 0, as systemd may. The
+    // subshell and its pipeline offer themselves first, so the kernel's kills never reach the
+    // shell.
+    const SCRIPT: &str = r#"cg=/sys/fs/cgroup$(sed -n 's/^0:://p' /proc/self/cgroup)
+case "$cg" in *.scope) ;; *) echo unscoped; exit 0 ;; esac
+echo 134217728 > "$cg/memory.max" && echo 0 > "$cg/memory.oom.group" || exit 3
+echo 0 > "$cg/memory.swap.max" 2>/dev/null
+( echo 1000 > /proc/self/oom_score_adj; x=$(head -c 536870912 /dev/zero | tr '\0' a) )
+echo survived
+sleep 20"#;
+    let session = Session::new().expect("a capture session");
+    let began = std::time::Instant::now();
+    let result = session.run(
+        Command::new("sh").args(["-c", SCRIPT]),
+        false,
+        Vec::new(),
+        Duration::from_secs(60),
+        4096,
+    );
+    if matches!(&result, Ok(out) if out.stdout.contains("unscoped")) {
+        eprintln!("skipped: no user manager gives the capture a scope");
+        return;
+    }
+    assert!(
+        began.elapsed() < Duration::from_secs(15),
+        "the shell outlived the kill: {result:?}"
+    );
+    assert!(
+        matches!(&result, Err(Failed::Incomplete(why)) if why.contains("for memory")),
+        "{result:?}"
+    );
+}
+
+/// systemd-oomd kills by signal and marks the scope, and the kernel counts nothing, so a capture
+/// whose scope it marked is no pass even when its leader exits 0.
+#[test]
+fn a_capture_scope_systemd_oomd_marked_is_no_pass() {
+    const FIXTURE: &str = "FG_TEST_CAPTURE_SCOPE_OOMD";
+    const TEST: &str = "process::capture::tests::a_capture_scope_systemd_oomd_marked_is_no_pass";
+    if std::env::var_os(FIXTURE).is_some() {
+        assert_marked_capture_is_no_pass();
+        return;
+    }
+    let mut worker = Command::new(std::env::current_exe().expect("current test executable"));
+    worker
+        .args(["--exact", TEST, "--nocapture"])
+        .env(FIXTURE, "1");
+    let output = leased_output(&mut worker).expect("run the capture fixture");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        output.status.success() && stdout.contains("1 passed;"),
+        "{stdout}\n{stderr}"
+    );
+    assert!(
+        !(crate::isolation::systemd::cgroup::manager::available() && stderr.contains("skipped")),
+        "a host with a user manager runs the fixture: {stderr}"
+    );
+}
+
+fn assert_marked_capture_is_no_pass() {
+    // The payload names its scope, waits for the stand-in for systemd-oomd to mark it, and exits 0.
+    const SCRIPT: &str = r#"cg=/sys/fs/cgroup$(sed -n 's/^0:://p' /proc/self/cgroup)
+case "$cg" in *.scope) ;; *) echo unscoped; exit 0 ;; esac
+echo "$cg" > "$1.tmp" && mv "$1.tmp" "$1"
+while [ ! -e "$2" ]; do sleep 0.01; done
+exit 0"#;
+    let root = tempfile::tempdir().expect("fixture");
+    let (named, go) = (root.path().join("scope"), root.path().join("go"));
+    let oomd = {
+        let (named, go) = (named.clone(), go.clone());
+        std::thread::spawn(move || {
+            let end = std::time::Instant::now() + Duration::from_secs(20);
+            while std::time::Instant::now() < end {
+                if let Ok(scope) = std::fs::read_to_string(&named) {
+                    rustix::fs::setxattr(
+                        scope.trim(),
+                        "user.oomd_kill",
+                        b"1",
+                        rustix::fs::XattrFlags::empty(),
+                    )
+                    .expect("mark the capture's scope");
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            let _ = std::fs::write(&go, "");
+        })
+    };
+    let session = Session::new().expect("a capture session");
+    let result = session.run(
+        Command::new("sh")
+            .args(["-c", SCRIPT, "fixture"])
+            .arg(&named)
+            .arg(&go),
+        false,
+        Vec::new(),
+        Duration::from_secs(60),
+        4096,
+    );
+    let _ = std::fs::write(&go, "");
+    oomd.join().expect("the oomd stand-in");
+    if matches!(&result, Ok(out) if out.stdout.contains("unscoped")) {
+        eprintln!("skipped: no user manager gives the capture a scope");
+        return;
+    }
+    assert!(
+        matches!(&result, Err(Failed::Incomplete(why)) if why.contains("for memory")),
+        "{result:?}"
+    );
+}
+
 #[test]
 fn an_older_manager_leaves_no_runner_slice_or_claim() {
     const FIXTURE: &str = "FG_TEST_MANAGER_WITHOUT_CGROUP_ID";

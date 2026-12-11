@@ -74,7 +74,11 @@ impl LinuxHome {
             Some(slice) => Some(Arc::new(slice.case(index, deadline)?)),
             None => None,
         };
-        Ok(Self::new(slice, self.grace))
+        // A case holds its units' kill evidence the way its target does.
+        Ok(Self {
+            hold: self.hold,
+            ..Self::new(slice, self.grace)
+        })
     }
 
     pub(super) fn placement(&self) -> Placement {
@@ -207,18 +211,22 @@ impl LinuxHome {
         Ok(Producer::from_child(child))
     }
 
-    /// Pins the producer's scope and its slice, and holds each one's kill evidence through the
-    /// enclosing unit's owner, while the startup shell is still gated.
+    /// Finds the producer's scope, which also sets it to end as a whole on an OOM kill, then pins
+    /// it and its slice and holds each one's kill evidence through the enclosing unit's owner,
+    /// while the startup shell is still gated.
     fn hold_units(
         &self,
         pid: u32,
         deadline: Option<Instant>,
         hold: Option<HoldEvidence>,
     ) -> std::io::Result<()> {
-        if let (Some(hold), Some(slice)) = (hold, self.slice.as_ref()) {
-            let scope = slice
-                .producer_scope(pid, deadline)
-                .map_err(std::io::Error::other)?;
+        let Some(slice) = self.slice.as_ref() else {
+            return Ok(());
+        };
+        let scope = slice
+            .producer_scope(pid, deadline)
+            .map_err(std::io::Error::other)?;
+        if let Some(hold) = hold {
             let parent = scope.parent().expect("verified producer slice");
             let units = [hold(parent, deadline), hold(&scope, deadline)];
             for unit in units {

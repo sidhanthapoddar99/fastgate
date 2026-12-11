@@ -169,7 +169,20 @@ pub(crate) mod systemd {
                 _: &SliceOwnership,
                 _: &Pin,
                 _: Option<&str>,
+                _: Option<&Pin>,
             ) -> Result<(Option<LauncherOom>, Option<FailedScope>), String> {
+                match self.never {}
+            }
+
+            pub(crate) fn pin_launcher_scope(&self, _: &Pin, _: u32) -> Option<Pin> {
+                match self.never {}
+            }
+
+            pub(crate) fn watch_launcher_scope(&self, _: &Pin) -> Result<(), String> {
+                match self.never {}
+            }
+
+            pub(crate) fn launcher_lost_to_memory(&self, _: &Pin, _: Option<&Pin>) -> bool {
                 match self.never {}
             }
 
