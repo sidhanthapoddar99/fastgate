@@ -264,7 +264,9 @@ impl<'a> Run<'a> {
             return Ok("config changed during the run");
         }
         if built_other_than_keyed(self.loaded.config.runs.get(&target.name), target.build_mode) {
-            return Ok("the target built alone after its group's build failed, so its pass is not stored");
+            return Ok(
+                "the target built alone after its group's build failed, so its pass is not stored",
+            );
         }
         pending.before.verify_unchanged(&after)?;
         let pass = self.proved_pass(target);
