@@ -293,6 +293,9 @@ fn verify_worker_recipe(
         if !job.coordinator.is_parent()
             || lease.registration() != job.registration
             || !(1..=lease.threads()).contains(&job.threads)
+            || job
+                .build_threads
+                .is_some_and(|wide| !(job.threads..=lease.threads()).contains(&wide))
         {
             return Err(machine::unleased());
         }
@@ -796,7 +799,13 @@ fn targets(
             .map(|(path, _)| path)
     };
     let go = fastgate_lang_go::Go::new(&go_cache);
-    let languages = crate::languages::run(&go);
+    // A group build the coordinator funds with its waiting members' threads runs that wide.
+    let group_jobs = run
+        .job
+        .and_then(|job| job.build_threads)
+        .map(|threads| fastgate_lang_rust::jobs::funded(threads, run.machine.gate_memory()));
+    let rust = fastgate_lang_rust::language::Rust::with_group_jobs(group_jobs);
+    let languages = crate::languages::run(&go, &rust);
     let req = Request {
         root: &run.loaded.root,
         config: &config,

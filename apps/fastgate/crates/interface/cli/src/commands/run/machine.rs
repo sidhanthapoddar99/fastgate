@@ -106,6 +106,11 @@ impl Reserved {
         self.borrowed
     }
 
+    /// The memory limit of a gate's grant, which caps the compiler jobs any build may run.
+    pub(super) fn gate_memory(&self) -> Option<u64> {
+        self.gate_memory
+    }
+
     pub(super) fn build_cache(
         &self,
         home: &Path,

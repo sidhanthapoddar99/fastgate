@@ -71,29 +71,41 @@ fn features() {
     sample
 }
 
-/// A `cargo` that records each test build it is asked for, in `calls`.
+/// A `cargo` that records each test build it is asked for, in `calls`, the compiler jobs each one
+/// ran with, in `jobs`, and each metadata question, in `metadata`.
 fn recording(tools: &Path) -> String {
-    let calls = tools.join("calls");
-    fs::write(&calls, "").expect("call log");
+    let log = |name: &str| {
+        let path = tools.join(name);
+        fs::write(&path, "").expect("call log");
+        path.display().to_string()
+    };
+    let (calls, jobs, metadata) = (log("calls"), log("jobs"), log("metadata"));
     fixture::cargo_shim(
         tools,
         &format!(
             r#"
+if [ "$1" = metadata ]; then
+    echo "$*" >> '{metadata}'
+fi
 if [ "$1" = test ]; then
     for arg in "$@"; do
         if [ "$arg" = --no-run ]; then
-            echo "$*" >> '{}'
+            echo "$*" >> '{calls}'
+            echo "${{CARGO_BUILD_JOBS:-unset}}" >> '{jobs}'
         fi
     done
 fi
-"#,
-            calls.display()
+"#
         ),
     )
 }
 
 fn calls(tools: &Path) -> Vec<String> {
-    fs::read_to_string(tools.join("calls"))
+    logged(tools, "calls")
+}
+
+fn logged(tools: &Path, name: &str) -> Vec<String> {
+    fs::read_to_string(tools.join(name))
         .expect("call log")
         .lines()
         .map(str::to_owned)
@@ -110,10 +122,11 @@ fn packages(call: &str) -> Vec<&str> {
         .collect()
 }
 
-fn run(sample: &Sample, targets: &[&str], path: &str) -> (Value, i32) {
+/// Runs `fastgate run` with `words`, its targets and any flags, as JSON without fail-fast.
+fn run(sample: &Sample, words: &[&str], path: &str) -> (Value, i32) {
     let args: Vec<&str> = ["run"]
         .into_iter()
-        .chain(targets.iter().copied())
+        .chain(words.iter().copied())
         .chain(["--json", "--no-fail-fast"])
         .collect();
     let out = fixture::run(
@@ -136,6 +149,179 @@ fn target<'a>(doc: &'a Value, name: &str) -> &'a Value {
 
 fn expect_extra(sample: &Sample) {
     fs::write(sample.dir.path().join("alpha/expect-extra"), "").expect("marker");
+}
+
+#[test]
+fn three_targets_of_one_workspace_ask_cargo_metadata_once() {
+    let sample = workspace("");
+    expect_extra(&sample);
+    let tools = tempfile::tempdir().expect("tools");
+    let path = recording(tools.path());
+    let (doc, exit) = run(&sample, &["alpha", "beta", "gamma", "--no-cache"], &path);
+    assert_eq!(exit, 0, "{doc}");
+    let asked = logged(tools.path(), "metadata");
+    assert_eq!(asked.len(), 1, "{asked:?}");
+    for name in ["alpha", "beta", "gamma"] {
+        assert_eq!(target(&doc, name)["status"], "passed", "{doc}");
+    }
+}
+
+#[test]
+fn the_group_build_runs_on_every_waiting_members_threads() {
+    let sample = workspace("[share]\ncpu = \"4\"\n");
+    expect_extra(&sample);
+    let tools = tempfile::tempdir().expect("tools");
+    let path = recording(tools.path());
+    let (doc, exit) = run(&sample, &["alpha", "beta", "gamma", "--no-cache"], &path);
+    assert_eq!(exit, 0, "{doc}");
+    let calls = calls(tools.path());
+    assert_eq!(calls.len(), 1, "{calls:?}");
+    let jobs = logged(tools.path(), "jobs");
+    assert_eq!(
+        jobs,
+        ["4"],
+        "the whole lease's 4 threads, not one member's share"
+    );
+}
+
+/// A `cargo` that records, in `builds`, when each test build started and ended and the compiler
+/// jobs it ran with.
+fn timed(tools: &Path) -> String {
+    let builds = tools.join("builds");
+    fs::write(&builds, "").expect("build log");
+    fixture::cargo_shim(
+        tools,
+        &format!(
+            r#"
+if [ "$1" = test ]; then
+    for arg in "$@"; do
+        if [ "$arg" = --no-run ]; then
+            start=$(date +%s.%N)
+            "$real" "$@"
+            status=$?
+            echo "$start $(date +%s.%N) ${{CARGO_BUILD_JOBS:-0}}" >> '{}'
+            exit $status
+        fi
+    done
+fi
+"#,
+            builds.display()
+        ),
+    )
+}
+
+/// The most compiler jobs the builds in `log` ran at once.
+fn peak_jobs(log: &str) -> u32 {
+    let builds: Vec<(f64, f64, u32)> = log
+        .lines()
+        .map(|line| {
+            let words: Vec<&str> = line.split(' ').collect();
+            let number = |at: usize| words[at].parse::<f64>().expect("a time");
+            (number(0), number(1), words[2].parse().expect("a job count"))
+        })
+        .collect();
+    builds
+        .iter()
+        .map(|(start, _, _)| {
+            builds
+                .iter()
+                .filter(|(from, to, _)| from <= start && start < to)
+                .map(|(_, _, jobs)| jobs)
+                .sum()
+        })
+        .max()
+        .unwrap_or(0)
+}
+
+/// `beta` and `gamma` reuse their passes and end at once while `alpha` builds the group on all
+/// three members' threads. Their threads must stay with that build, so `zeta`, which builds on
+/// its own, waits for them rather than compiling beside it on top of the lease.
+#[test]
+fn members_that_end_before_the_group_build_keep_funding_it() {
+    let sample = workspace("");
+    let root = sample.dir.path();
+    let config = "[share]\ncpu = \"3\"\n\
+[target.alpha]\nrunner = 'rust'\npackages = ['alpha']\ncache-inputs = 'declared'\n\
+[target.beta]\nrunner = 'rust'\npackages = ['beta']\ncache-inputs = 'declared'\n\
+[target.gamma]\nrunner = 'rust'\npackages = ['gamma']\ncache-inputs = 'declared'\n\
+[target.zeta]\nrunner = 'rust'\npackages = ['zeta']\nfeatures = ['x']\n\
+target-dir = 'target-zeta'\n";
+    fs::write(root.join("fastgate.toml"), config).expect("config");
+    fs::write(root.join("alpha/src/lib.rs"), "#[test]\nfn alpha() {}\n").expect("alpha");
+    let zeta = root.join("zeta");
+    fs::create_dir_all(zeta.join("src")).expect("zeta");
+    fs::write(
+        zeta.join("Cargo.toml"),
+        "[package]\nname = 'zeta'\nversion = '0.1.0'\nedition = '2024'\n[features]\nx = []\n",
+    )
+    .expect("zeta manifest");
+    fs::write(zeta.join("src/lib.rs"), "#[test]\nfn zeta() {}\n").expect("zeta source");
+    fs::write(
+        root.join("Cargo.toml"),
+        "[workspace]\nresolver = '3'\nmembers = ['dep', 'alpha', 'beta', 'gamma', 'zeta']\n",
+    )
+    .expect("workspace");
+    let lock = std::process::Command::new("cargo")
+        .args(["generate-lockfile", "--offline"])
+        .current_dir(root)
+        .output()
+        .expect("cargo");
+    assert!(lock.status.success(), "{lock:?}");
+    fs::write(root.join(".gitignore"), "/target\n/target-zeta\n").expect("ignore");
+    crate::common::git(root, &["add", "-A"]);
+    crate::common::git(root, &["commit", "-qm", "zeta"]);
+    let tools = tempfile::tempdir().expect("tools");
+    let path = timed(tools.path());
+    // One queue and scratch folder for every run, so a reused pass sees the same environment.
+    let queue = tempfile::tempdir_in("/dev/shm").expect("queue");
+    let run = |targets: &[&str]| {
+        let (mut cmd, _runtime) = fixture::command(root, &sample.home.path().join("fastgate"));
+        let out = cmd
+            .env("FASTGATE_PRIVATE_QUEUE", queue.path())
+            .env(
+                "FG_TEST_RUNTIME",
+                crate::common::scratch_runtime(queue.path()),
+            )
+            .env("PATH", &path)
+            .arg("run")
+            .args(targets)
+            .args(["--json", "--no-fail-fast"])
+            .output()
+            .expect("run");
+        let doc: Value = serde_json::from_slice(&out.stdout)
+            .unwrap_or_else(|err| panic!("{err}: {}", stdout(&out)));
+        assert_eq!(code(&out), 0, "{doc}");
+        doc
+    };
+    for _ in 0..2 {
+        run(&["alpha", "beta", "gamma"]);
+        std::thread::sleep(std::time::Duration::from_secs(3));
+    }
+    fs::write(root.join("alpha/build.rs"), SLOW_BUILD).expect("alpha build script");
+    fs::write(
+        root.join("alpha/src/lib.rs"),
+        "#[test]\nfn alpha() {}\n// edited\n",
+    )
+    .expect("edit");
+    fs::write(zeta.join("build.rs"), SLOW_BUILD).expect("zeta build script");
+    fs::write(tools.path().join("builds"), "").expect("clear the build log");
+    let doc = run(&["alpha", "beta", "gamma", "zeta"]);
+    for name in ["beta", "gamma"] {
+        assert!(
+            !target(&doc, name)["reused"].is_null(),
+            "{name} reused its pass: {doc}"
+        );
+    }
+    let log = fs::read_to_string(tools.path().join("builds")).expect("build log");
+    assert!(
+        log.lines().any(|line| line.ends_with(" 3")),
+        "the group build ran on all three threads: {log}"
+    );
+    let peak = peak_jobs(&log);
+    assert!(
+        peak <= 3,
+        "{peak} compiler jobs at once on a 3-thread lease:\n{log}"
+    );
 }
 
 #[test]

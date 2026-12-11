@@ -1,5 +1,6 @@
 //! Dispatch selected targets inside the supervisor's one verified queue lease.
 
+mod build_width;
 mod parallel;
 mod reports;
 mod share;
@@ -130,6 +131,10 @@ pub(super) fn dispatch(
         // Without a cgroup, capture serializes to keep the retirement attribution exact.
         width: lease.threads(),
         parallel,
+        groups: fastgate_lang_rust::builds::group::together(
+            &work.loaded.config,
+            &work.picked.targets,
+        ),
     };
     driver.parallel(graph)
 }
@@ -146,6 +151,8 @@ struct Driver<'a, 'run> {
     stop: Mutex<Option<RunId>>,
     width: u32,
     parallel: bool,
+    /// The selected members of each Rust group that builds together in this run.
+    groups: Vec<Vec<String>>,
 }
 
 impl Driver<'_, '_> {

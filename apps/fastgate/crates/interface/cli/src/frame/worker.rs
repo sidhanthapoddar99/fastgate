@@ -35,6 +35,11 @@ pub(crate) struct TargetJob {
     pub coordinator: Coordinator,
     pub run: fastgate_base::RunId,
     pub threads: u32,
+    /// The threads the target's Rust group build may use, when wider than `threads`: every
+    /// member of the group the coordinator started with it, because each of them waits for that
+    /// one build.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub build_threads: Option<u32>,
     pub logs: LogDirectory,
 }
 
@@ -167,6 +172,7 @@ mod tests {
             },
             run: fastgate_base::RunId::new("leaf").unwrap(),
             threads: 1,
+            build_threads: None,
             logs: LogDirectory::Invocation((5, 8)),
         };
         let current = job.selection.clone();

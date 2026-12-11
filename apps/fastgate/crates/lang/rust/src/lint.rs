@@ -232,10 +232,19 @@ mod tests {
 
     #[test]
     fn each_tool_reads_its_own_codes() {
-        assert_eq!(Rust.exit(Tool::Rustfmt, Mode::Check, 1), Exit::Findings);
-        assert_eq!(Rust.exit(Tool::Clippy, Mode::Check, 101), Exit::Findings);
-        assert_eq!(Rust.exit(Tool::Clippy, Mode::Check, 1), Exit::Other);
-        assert_eq!(Rust.exit(Tool::Rustfmt, Mode::Check, 101), Exit::Other);
+        assert_eq!(
+            Rust::new().exit(Tool::Rustfmt, Mode::Check, 1),
+            Exit::Findings
+        );
+        assert_eq!(
+            Rust::new().exit(Tool::Clippy, Mode::Check, 101),
+            Exit::Findings
+        );
+        assert_eq!(Rust::new().exit(Tool::Clippy, Mode::Check, 1), Exit::Other);
+        assert_eq!(
+            Rust::new().exit(Tool::Rustfmt, Mode::Check, 101),
+            Exit::Other
+        );
     }
 
     #[test]

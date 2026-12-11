@@ -12,7 +12,23 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 /// The Rust language, registered by the CLI.
-pub struct Rust;
+#[derive(Default)]
+pub struct Rust {
+    /// The compiler jobs a group's one Cargo build may run, when the run funds that build more
+    /// widely than one target's share: the threads of every member that waits for it.
+    group_jobs: Option<u32>,
+}
+
+impl Rust {
+    pub const fn new() -> Self {
+        Self { group_jobs: None }
+    }
+
+    /// The language for a target whose group build the run funds with `jobs` compiler jobs.
+    pub const fn with_group_jobs(jobs: Option<u32>) -> Self {
+        Self { group_jobs: jobs }
+    }
+}
 
 impl Language for Rust {
     fn runs(&self, run: &Run) -> bool {
@@ -24,7 +40,9 @@ impl Language for Rust {
             return None;
         };
         Some(Box::new(
-            runner::RustRunner::new(settings).scheduled(schedule),
+            runner::RustRunner::new(settings)
+                .scheduled(schedule)
+                .group_jobs(self.group_jobs),
         ))
     }
 

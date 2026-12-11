@@ -18,16 +18,20 @@ use std::path::PathBuf;
 use std::time::Instant;
 
 /// The target's test binaries from the group's build, or `None` when the build failed before it
-/// reached the target's own tests, so the target must build alone.
+/// reached the target's own tests, so the target must build alone. `jobs` is the compiler job
+/// count the run funds the build with, when it is wider than the target's own share.
 pub(super) fn build(
     ctx: &RunCtx<'_>,
     settings: &RustBuild,
     group: &RustGroup,
     metadata: &Metadata,
+    jobs: Option<u32>,
     deadline: Instant,
 ) -> fastgate_diag::Result<Option<Build>> {
     let argv = placed(ctx, command(settings, group));
-    let built = shared::build(ctx, &argv, &outputs(ctx, settings, metadata), deadline)?;
+    let env = width(jobs, ctx.run.env.get(JOBS).map(String::as_str));
+    let outputs = outputs(ctx, settings, metadata);
+    let built = shared::build(ctx, &argv, &env, &outputs, deadline)?;
     cargo::log_lines(ctx, &built.stderr);
     if built.end.killed {
         return Err(incomplete(ctx, "Cargo exceeded the Rust target deadline"));
@@ -92,6 +96,22 @@ pub(super) fn command(settings: &RustBuild, group: &RustGroup) -> Vec<String> {
     args.extend(super::args::cargo_args(&shared, "--profile"));
     args.extend(super::args::cargo_target_args(&shared.targets));
     args
+}
+
+const JOBS: &str = "CARGO_BUILD_JOBS";
+
+/// The job count the group's build runs with: what the run funds, or less when the target's own
+/// variables ask for fewer. Nothing when the run funds nothing beyond the target's share, so the
+/// target's own count stands.
+fn width(funded: Option<u32>, configured: Option<&str>) -> Vec<(String, String)> {
+    let Some(funded) = funded else {
+        return Vec::new();
+    };
+    let asked = configured
+        .and_then(|value| value.parse::<u32>().ok())
+        .filter(|jobs| *jobs > 0);
+    let jobs = asked.map_or(funded, |asked| asked.min(funded)).max(1);
+    vec![(JOBS.to_owned(), jobs.to_string())]
 }
 
 /// The folder Cargo writes the group's outputs to.
@@ -218,4 +238,21 @@ fn failed(ctx: &RunCtx<'_>, broken: &[&str]) -> Build {
             ctx.target
         ),
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::width;
+
+    #[test]
+    fn the_group_build_takes_the_funded_jobs_unless_the_target_asks_for_fewer() {
+        let jobs = |funded, configured| width(funded, configured).first().map(|(_, v)| v.clone());
+        assert_eq!(jobs(None, Some("2")), None);
+        assert_eq!(jobs(Some(8), None).as_deref(), Some("8"));
+        assert_eq!(jobs(Some(8), Some("3")).as_deref(), Some("3"));
+        assert_eq!(jobs(Some(4), Some("16")).as_deref(), Some("4"));
+        assert_eq!(jobs(Some(4), Some("0")).as_deref(), Some("4"));
+        assert_eq!(jobs(Some(4), Some("many")).as_deref(), Some("4"));
+        assert_eq!(width(Some(4), None)[0].0, "CARGO_BUILD_JOBS");
+    }
 }
