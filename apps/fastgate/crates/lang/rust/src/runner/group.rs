@@ -24,10 +24,23 @@ pub(super) fn build(
     settings: &RustBuild,
     group: &RustGroup,
     metadata: &Metadata,
+    stream: (
+        &super::pool::slots::Member,
+        Option<&super::cargo::Stream<'_>>,
+    ),
     deadline: Instant,
 ) -> fastgate_diag::Result<Option<Build>> {
     let argv = placed(ctx, command(settings, group));
-    let built = shared::build(ctx, &argv, &outputs(ctx, settings, metadata), deadline)?;
+    let outputs = outputs(ctx, settings, metadata);
+    // Asked before the build: Cargo's answer can need a command whose retirement proof covers
+    // the whole process tree, which cases started while Cargo builds would then be part of.
+    let own: BTreeSet<String> = metadata
+        .picked(ctx, settings, deadline)?
+        .into_keys()
+        .cloned()
+        .collect();
+    let quiet = stream.1.map(|stream| stream.quiet);
+    let built = shared::build(ctx, &argv, &outputs, stream, deadline)?;
     cargo::log_lines(ctx, &built.stderr);
     if built.end.killed {
         return Err(incomplete(ctx, "Cargo exceeded the Rust target deadline"));
@@ -43,11 +56,6 @@ pub(super) fn build(
             ));
         }
     };
-    let own: BTreeSet<String> = metadata
-        .picked(ctx, settings, deadline)?
-        .into_keys()
-        .cloned()
-        .collect();
     let missing = missing(metadata, &own, &settings.targets, &parsed);
     if finished {
         if let Some(unit) = missing.iter().find(|unit| unit.required) {
@@ -76,7 +84,7 @@ pub(super) fn build(
     parsed
         .artifacts
         .retain(|artifact| !artifact.is_test() || takes(&own, &settings.targets, artifact));
-    parsed.ready(ctx, metadata, deadline).map(Some)
+    parsed.ready(ctx, metadata, quiet, deadline).map(Some)
 }
 
 /// The group's one Cargo command: the target's own settings with every member's packages and the
@@ -178,7 +186,7 @@ fn selects(targets: &RustTargets, target: &Target) -> bool {
 }
 
 /// Whether the target keeps a test artifact of the group's build.
-fn takes(own: &BTreeSet<String>, targets: &RustTargets, artifact: &Artifact) -> bool {
+pub(super) fn takes(own: &BTreeSet<String>, targets: &RustTargets, artifact: &Artifact) -> bool {
     own.contains(&artifact.package_id)
         && (targets.is_default()
             || targets.tests

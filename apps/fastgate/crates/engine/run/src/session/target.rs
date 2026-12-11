@@ -172,17 +172,20 @@ pub(super) fn run(
     };
     let priorities = req.priorities.get(t.name).map_or(&[][..], Vec::as_slice);
     let part_order = t.part.map(|part| part_case_order(req, part.parent, t.name));
+    let afterwards = crate::contract::Afterwards::default();
     let ctx = RunCtx {
         root: req.root,
         target: t.name,
         run: t.run,
         folder: &folder,
+        shared: t.dir,
         scratch: req.scratch,
         width,
         case_order: part_order.as_deref().unwrap_or(priorities),
         launcher: &launcher,
         invocation: req.invocation,
         placement: Some(&placement),
+        afterwards: &afterwards,
     };
     progress(in_part(
         Event::Start {
@@ -255,6 +258,8 @@ pub(super) fn run(
         log,
         parts: Vec::new(),
     };
+    // After the report is made, so the target's wall and waiting leave this work out.
+    afterwards.run(&|line| launcher.note(line));
     Leaf { report, outcome }
 }
 

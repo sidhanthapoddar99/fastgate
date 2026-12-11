@@ -1,0 +1,183 @@
+use super::*;
+
+fn pool() -> tempfile::TempDir {
+    tempfile::tempdir().expect("a pool folder")
+}
+
+fn member(dir: &Path, width: usize) -> Member {
+    member_until(dir, width, Instant::now() + Duration::from_secs(60))
+}
+
+fn member_until(dir: &Path, width: usize, deadline: Instant) -> Member {
+    Member::enter(dir.to_owned(), width, deadline).expect("joined")
+}
+
+#[test]
+fn a_new_member_holds_its_slots_so_nobody_borrows_them() {
+    let dir = pool();
+    let (a, b) = (member(dir.path(), 2), member(dir.path(), 1));
+    assert_eq!(a.width(), 2);
+    assert!(a.shares());
+    assert!(b.borrow().is_none(), "a builds or lists on its own slots");
+    a.give(1);
+    let lent = b.borrow().expect("a lends slot 1");
+    assert!(lent.usable());
+    assert!(
+        b.borrow().is_none(),
+        "slot 0 is still a's and slot 1 is taken"
+    );
+}
+
+#[test]
+fn a_member_that_wants_a_slot_lends_nothing() {
+    let dir = pool();
+    let (a, b) = (member(dir.path(), 1), member(dir.path(), 1));
+    a.give_all();
+    let lent = b.borrow().expect("an idle member lends");
+    a.wants(true);
+    assert!(
+        !lent.usable(),
+        "no case starts on it once a has one waiting"
+    );
+    drop(lent);
+    assert!(b.borrow().is_none());
+    a.wants(false);
+    assert!(b.borrow().is_some());
+}
+
+#[test]
+fn a_member_taking_its_slot_back_lets_no_new_case_start_on_it() {
+    let dir = pool();
+    let (a, b, c) = (
+        member(dir.path(), 1),
+        member(dir.path(), 1),
+        member(dir.path(), 1),
+    );
+    a.give_all();
+    let lent = b.borrow().expect("lent");
+    assert!(lent.usable());
+    std::thread::scope(|scope| {
+        let taking = scope.spawn(|| a.take_all());
+        std::thread::sleep(Duration::from_millis(50));
+        assert!(
+            !lent.usable(),
+            "the borrower starts no further case on a slot its owner takes back"
+        );
+        assert_eq!(
+            c.linger(|| false),
+            Duration::ZERO,
+            "a member taking its own slots back borrows none, so nobody stays to lend it one"
+        );
+        drop(lent);
+        assert!(taking.join().expect("taker"));
+    });
+    // `c` lent its slot when it looked; it takes it back so only a's slot is in question.
+    assert!(c.take_all());
+    assert!(b.borrow().is_none(), "the slot is a's again");
+    a.give_all();
+    assert!(
+        b.borrow().is_some(),
+        "a lends again once it has taken its slot back"
+    );
+}
+
+#[test]
+fn a_member_takes_its_slot_back_once_the_lent_case_ends() {
+    let dir = pool();
+    let (a, b) = (member(dir.path(), 1), member(dir.path(), 1));
+    a.give(0);
+    let lent = b.borrow().expect("lent");
+    std::thread::scope(|scope| {
+        let taking = scope.spawn(|| a.take(0));
+        std::thread::sleep(Duration::from_millis(50));
+        assert!(!taking.is_finished(), "the borrowed case still runs on it");
+        drop(lent);
+        assert!(taking.join().expect("taker"));
+    });
+    assert!(b.borrow().is_none(), "the slot is a's again");
+}
+
+#[test]
+fn taking_a_slot_back_stops_at_the_deadline() {
+    let dir = pool();
+    let a = member_until(dir.path(), 1, Instant::now() + Duration::from_millis(60));
+    let b = member(dir.path(), 1);
+    a.give(0);
+    let _lent = b.borrow().expect("lent");
+    assert!(!a.take(0));
+}
+
+#[test]
+fn a_leaving_member_waits_for_its_lent_slots_and_lends_no_more() {
+    let dir = pool();
+    let (a, b) = (member(dir.path(), 2), member(dir.path(), 1));
+    a.give_all();
+    let lent = b.borrow().expect("lent");
+    std::thread::scope(|scope| {
+        let leaving = scope.spawn(|| a.leave());
+        std::thread::sleep(Duration::from_millis(50));
+        assert!(!leaving.is_finished(), "a waits for the case on its slot");
+        assert!(
+            !lent.usable(),
+            "no new case starts on a leaving member's slot"
+        );
+        assert!(b.borrow().is_none(), "nor on its other slot");
+        drop(lent);
+        assert!(leaving.join().expect("leaver"));
+    });
+    assert!(a.leave(), "a second leave does nothing");
+    assert!(b.borrow().is_none());
+}
+
+#[test]
+fn a_member_that_ended_without_leaving_lends_nothing() {
+    let dir = pool();
+    let (a, b) = (member(dir.path(), 1), member(dir.path(), 1));
+    a.give_all();
+    // As when its process ends: the member lock goes, and no `left` mark is made.
+    *lock(&a.member) = None;
+    assert!(b.borrow().is_none());
+}
+
+#[test]
+fn a_member_lingers_while_another_wants_a_slot() {
+    let dir = pool();
+    let (a, b) = (member(dir.path(), 1), member(dir.path(), 1));
+    assert_eq!(a.linger(|| false), Duration::ZERO, "nobody waits");
+    b.wants(true);
+    std::thread::scope(|scope| {
+        let lingering = scope.spawn(|| a.linger(|| false));
+        std::thread::sleep(Duration::from_millis(80));
+        assert!(!lingering.is_finished());
+        assert!(b.borrow().is_some(), "a lends while it lingers");
+        b.wants(false);
+        assert!(lingering.join().expect("linger") >= Duration::from_millis(80));
+    });
+    b.wants(true);
+    assert_eq!(a.linger(|| true), Duration::ZERO, "a stop ends it");
+    b.leave();
+    assert_eq!(
+        a.linger(|| false),
+        Duration::ZERO,
+        "a member that left waits for nothing"
+    );
+}
+
+#[test]
+fn a_member_alone_counts_its_width_and_shares_nothing() {
+    let alone = Member::alone(3, Instant::now());
+    assert_eq!(alone.width(), 3);
+    assert!(!alone.shares());
+    alone.give_all();
+    assert!(alone.take_all());
+    assert!(alone.borrow().is_none());
+    assert_eq!(alone.linger(|| false), Duration::ZERO);
+    assert!(alone.leave());
+}
+
+#[test]
+fn slot_files_name_their_member_and_slot() {
+    assert_eq!(slot_name("12-34-0.slot-3"), Some(("12-34-0", 3)));
+    assert_eq!(slot_name("12-34-0.member"), None);
+    assert_eq!(slot_name("12-34-0.slot-x"), None);
+}

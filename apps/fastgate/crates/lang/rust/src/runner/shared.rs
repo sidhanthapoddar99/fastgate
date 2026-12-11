@@ -8,8 +8,9 @@
 //! configured variables and the variables Cargo and rustc read from the process. So a record never
 //! crosses runs or settings: a later run always asks Cargo, which sees every source edit.
 
-use super::cargo::capture;
+use super::cargo::{Stream, capture_streamed};
 use fastgate_exec::process::capture::MAX_OUTPUT;
+use fastgate_exec::process::drain::Watch;
 use fastgate_run::contract::RunCtx;
 use fastgate_run::process::{Captured, Ended};
 use serde::{Deserialize, Serialize};
@@ -44,10 +45,11 @@ pub(super) fn build(
     ctx: &RunCtx<'_>,
     argv: &[String],
     outputs: &Path,
+    (member, stream): (&super::pool::slots::Member, Option<&Stream<'_>>),
     deadline: Instant,
 ) -> fastgate_diag::Result<Captured> {
     if ctx.invocation.is_empty() {
-        return fresh(ctx, argv, deadline);
+        return capture_streamed(ctx, argv, deadline, MAX_OUTPUT, stream);
     }
     let folder = outputs.join(FOLDER);
     if fastgate_base::fs::atomic::private_dir_builder()
@@ -55,7 +57,7 @@ pub(super) fn build(
         .create(&folder)
         .is_err()
     {
-        return fresh(ctx, argv, deadline);
+        return capture_streamed(ctx, argv, deadline, MAX_OUTPUT, stream);
     }
     let cwd = ctx.run.cwd.as_deref().unwrap_or(ctx.root);
     let process = cargo_variables(std::env::vars_os(), |name| {
@@ -69,8 +71,11 @@ pub(super) fn build(
         &ctx.run.env,
         &process,
     );
-    let Some(_held) = hold(ctx, &folder.join(format!("{name}.lock")), deadline)? else {
-        return fresh(ctx, argv, deadline);
+    let live = folder.join(format!("{name}.live"));
+    let mut tail = stream.map(|stream| Tail::new(&live, &stream.watch));
+    let lock = folder.join(format!("{name}.lock"));
+    let Some(_held) = hold(ctx, &lock, member, tail.as_mut(), deadline)? else {
+        return capture_streamed(ctx, argv, deadline, MAX_OUTPUT, stream);
     };
     let path = folder.join(format!("{name}.json"));
     if let Some(captured) = read(&path, argv) {
@@ -78,7 +83,13 @@ pub(super) fn build(
             .note("fastgate: reused this run's Cargo build of the target's group");
         return Ok(captured);
     }
-    let built = fresh(ctx, argv, deadline)?;
+    let shown = stream.map(|stream| Stream {
+        watch: copied(&live, &stream.watch),
+        quiet: stream.quiet,
+    });
+    let built = capture_streamed(ctx, argv, deadline, MAX_OUTPUT, shown.as_ref());
+    let _ = std::fs::remove_file(&live);
+    let built = built?;
     if !built.end.killed {
         keep(&path, argv, &built);
         prune(&folder);
@@ -86,15 +97,100 @@ pub(super) fn build(
     Ok(built)
 }
 
-fn fresh(ctx: &RunCtx<'_>, argv: &[String], deadline: Instant) -> fastgate_diag::Result<Captured> {
-    capture(ctx, argv, deadline, MAX_OUTPUT)
+/// `stream`, with each piece also appended to the live copy at `live` that the run's other
+/// targets of the group follow while they wait. A copy that cannot be written only leaves them
+/// to start after the build.
+fn copied(live: &Path, stream: &Watch) -> Watch {
+    let file = fastgate_base::fs::flock::open_lock_file(live)
+        .and_then(|file| file.set_len(0).map(|()| file))
+        .ok();
+    let stream = std::sync::Arc::clone(stream);
+    std::sync::Arc::new(move |piece: &[u8]| {
+        stream(piece);
+        if let Some(mut file) = file.as_ref() {
+            let _ = std::io::Write::write_all(&mut file, piece);
+        }
+    })
+}
+
+/// The live copy of another target's Cargo output, read as it grows.
+struct Tail<'w> {
+    path: std::path::PathBuf,
+    stream: &'w Watch,
+    file: Option<std::fs::File>,
+    read: u64,
+    lost: bool,
+}
+
+impl<'w> Tail<'w> {
+    fn new(path: &Path, stream: &'w Watch) -> Self {
+        Self {
+            path: path.to_owned(),
+            stream,
+            file: None,
+            read: 0,
+            lost: false,
+        }
+    }
+
+    /// Shows the stream what the copy gained since the last look. A copy that shrank was begun
+    /// again by a new build, so the tail stops: the build's record still decides.
+    fn follow(&mut self) {
+        use std::io::{Read, Seek, SeekFrom};
+        if self.lost {
+            return;
+        }
+        if self.file.is_none() {
+            self.file = std::fs::File::open(&self.path).ok();
+        }
+        let Some(file) = self.file.as_mut() else {
+            return;
+        };
+        let Ok(length) = file.metadata().map(|meta| meta.len()) else {
+            return;
+        };
+        if length < self.read {
+            self.lost = true;
+            return;
+        }
+        let mut piece = Vec::new();
+        let grown = file
+            .seek(SeekFrom::Start(self.read))
+            .and_then(|_| file.take(length - self.read).read_to_end(&mut piece));
+        if grown.is_ok() && !piece.is_empty() {
+            self.read += piece.len() as u64;
+            (self.stream)(&piece);
+        }
+    }
 }
 
 /// Waits for the record's lock until the target's own deadline; `None` when the lock file cannot
-/// be opened, so the target builds without sharing.
+/// be opened, so the target builds without sharing. While another target holds it, this target's
+/// test slots are lent to the run, and they are taken back before it builds or reads the record.
 fn hold(
     ctx: &RunCtx<'_>,
     path: &Path,
+    member: &super::pool::slots::Member,
+    tail: Option<&mut Tail<'_>>,
+    deadline: Instant,
+) -> fastgate_diag::Result<Option<fastgate_base::fs::flock::FileLock>> {
+    let held = wait_for(ctx, path, member, tail, deadline);
+    member.reclaim();
+    if !member.take_all() {
+        super::remaining(ctx, deadline)?;
+        return Err(super::incomplete(
+            ctx,
+            "could not take back the target's own test slots",
+        ));
+    }
+    held
+}
+
+fn wait_for(
+    ctx: &RunCtx<'_>,
+    path: &Path,
+    member: &super::pool::slots::Member,
+    mut tail: Option<&mut Tail<'_>>,
     deadline: Instant,
 ) -> fastgate_diag::Result<Option<fastgate_base::fs::flock::FileLock>> {
     use fastgate_base::fs::flock::{FileLock, open_lock_file};
@@ -108,6 +204,10 @@ fn hold(
             Err(std::fs::TryLockError::Error(_)) => return Ok(None),
         }
         let wait = super::remaining(ctx, deadline)?;
+        member.give_all();
+        if let Some(tail) = tail.as_deref_mut() {
+            tail.follow();
+        }
         std::thread::sleep(POLL.min(wait));
     }
 }

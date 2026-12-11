@@ -7,6 +7,7 @@ use crate::metadata::runner::{Metadata, Package};
 use fastgate_diag::{Diagnostic, codes::run as code};
 use fastgate_exec::process::Retire;
 use fastgate_exec::process::capture::MAX_OUTPUT;
+use fastgate_exec::process::drain::Watch;
 use fastgate_run::contract::RunCtx;
 use fastgate_run::process::Captured;
 use fastgate_workspace::config::RustBuild;
@@ -16,6 +17,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct Binary {
     pub id: String,
     pub executable: String,
@@ -225,10 +227,13 @@ pub(super) fn build(
     ctx: &RunCtx<'_>,
     settings: &RustBuild,
     metadata: &Metadata,
+    (member, stream): (&super::pool::slots::Member, Option<&Stream<'_>>),
     deadline: Instant,
 ) -> fastgate_diag::Result<(Build, &'static str)> {
     if let Some(group) = &settings.group {
-        if let Some(built) = super::group::build(ctx, settings, group, metadata, deadline)? {
+        let built =
+            super::group::build(ctx, settings, group, metadata, (member, stream), deadline)?;
+        if let Some(built) = built {
             return Ok((built, GROUP));
         }
         ctx.launcher.note(
@@ -236,13 +241,14 @@ pub(super) fn build(
              building the target alone, with its own packages' features",
         );
     }
-    alone(ctx, settings, metadata, deadline).map(|built| (built, ALONE))
+    alone(ctx, settings, metadata, stream, deadline).map(|built| (built, ALONE))
 }
 
 fn alone(
     ctx: &RunCtx<'_>,
     settings: &RustBuild,
     metadata: &Metadata,
+    stream: Option<&Stream<'_>>,
     deadline: Instant,
 ) -> fastgate_diag::Result<Build> {
     let mut args = words(&["cargo", "test", "--no-run", "--message-format=json"]);
@@ -251,7 +257,7 @@ fn alone(
     let placed = super::placed(ctx, args);
     let result = ctx
         .launcher
-        .building(|| capture(ctx, &placed, deadline, MAX_OUTPUT))?;
+        .building(|| capture_streamed(ctx, &placed, deadline, MAX_OUTPUT, stream))?;
     log_lines(ctx, &result.stderr);
     if result.end.killed {
         return Err(incomplete(ctx, "Cargo exceeded the Rust target deadline"));
@@ -272,18 +278,36 @@ fn alone(
             ));
         }
     }
-    parsed.ready(ctx, metadata, deadline)
+    parsed.ready(ctx, metadata, stream.map(|stream| stream.quiet), deadline)
 }
 
 impl BuildMessages {
-    /// The test binaries of every kept artifact, with the runtime libraries they may load.
+    /// Whether the binaries load Rust's dynamic runtime, which only a rustc call can place.
+    pub(super) fn needs_runtime(&self, ctx: &RunCtx<'_>) -> bool {
+        self.dynamic_runtime || prefers_dynamic(ctx)
+    }
+
+    /// The test binaries of every kept artifact, for binaries that need no dynamic runtime.
+    pub(super) fn binaries_now(
+        self,
+        ctx: &RunCtx<'_>,
+        metadata: &Metadata,
+    ) -> fastgate_diag::Result<Vec<Binary>> {
+        self.binaries(ctx, metadata, None)
+    }
+
+    /// The test binaries of every kept artifact, with the runtime libraries they may load. The
+    /// rustc call that finds those libraries proves the target's whole process tree retired, so
+    /// it runs behind the closed `quiet` gate of cases that start before the build ends.
     pub(super) fn ready(
         self,
         ctx: &RunCtx<'_>,
         metadata: &Metadata,
+        quiet: Option<&super::pool::quiet::Quiet>,
         deadline: Instant,
     ) -> fastgate_diag::Result<Build> {
-        let runtime = if self.dynamic_runtime || prefers_dynamic(ctx) {
+        let runtime = if self.needs_runtime(ctx) {
+            let _closed = quiet.map(|quiet| quiet.close(deadline));
             Some(runtime_libdir(ctx, deadline)?)
         } else {
             None
@@ -327,7 +351,7 @@ fn configured(ctx: &RunCtx<'_>, name: &str) -> Option<String> {
         .or_else(|| std::env::var(name).ok())
 }
 
-#[derive(Default)]
+#[derive(Default, Clone)]
 pub(super) struct BuildMessages {
     pub finished: Option<bool>,
     pub artifacts: Vec<Artifact>,
@@ -338,7 +362,7 @@ pub(super) struct BuildMessages {
 }
 
 /// The compiled target an artifact message names.
-#[derive(Deserialize)]
+#[derive(Deserialize, Clone)]
 pub(super) struct Target {
     pub name: String,
     pub kind: Vec<String>,
@@ -346,7 +370,7 @@ pub(super) struct Target {
     crate_types: Vec<String>,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Clone)]
 pub(super) struct Artifact {
     pub package_id: String,
     manifest_path: PathBuf,
@@ -360,9 +384,13 @@ impl Artifact {
     pub(super) fn is_test(&self) -> bool {
         self.profile.test || self.target.kind.first().is_some_and(|kind| kind == "test")
     }
+
+    pub(super) fn executable(&self) -> Option<&Path> {
+        self.executable.as_deref()
+    }
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Clone)]
 struct Profile {
     test: bool,
 }
@@ -373,6 +401,21 @@ pub(super) fn parse_build(ctx: &RunCtx<'_>, bytes: &[u8]) -> fastgate_diag::Resu
         .split(|&byte| byte == b'\n')
         .filter(|line| !line.is_empty())
     {
+        build.feed(ctx, line, true)?;
+    }
+    Ok(build)
+}
+
+impl BuildMessages {
+    /// Reads one line of Cargo's JSON messages. `notes` writes compiler messages to the target's
+    /// log, which only the final reading does, so a message is never logged twice.
+    pub(super) fn feed(
+        &mut self,
+        ctx: &RunCtx<'_>,
+        line: &[u8],
+        notes: bool,
+    ) -> fastgate_diag::Result<()> {
+        let build = self;
         let message: Value = serde_json::from_slice(line)
             .map_err(|why| incomplete(ctx, format!("Cargo's build output was not JSON: {why}")))?;
         if build.finished.is_some() {
@@ -395,7 +438,9 @@ pub(super) fn parse_build(ctx: &RunCtx<'_>, bytes: &[u8]) -> fastgate_diag::Resu
                 }
             }
             Some("compiler-message") => {
-                if let Some(rendered) = message["message"]["rendered"].as_str() {
+                if let Some(rendered) = message["message"]["rendered"].as_str()
+                    && notes
+                {
                     ctx.launcher.note(rendered);
                 }
                 if message["message"]["level"] == "error" {
@@ -436,8 +481,8 @@ pub(super) fn parse_build(ctx: &RunCtx<'_>, bytes: &[u8]) -> fastgate_diag::Resu
                 ));
             }
         }
+        Ok(())
     }
-    Ok(build)
 }
 
 impl BuildMessages {
@@ -618,6 +663,43 @@ pub(super) fn capture(
             .run_bounded_watched(args, &[], remaining(ctx, deadline)?, bytes, watch)
     })?;
     if ctx.launcher.freeze()? != Retire::Clean {
+        return Err(incomplete(ctx, "a Cargo command left a process running"));
+    }
+    Ok(result)
+}
+
+/// Cargo's stdout as it arrives, for a target that starts cases while Cargo still builds, with
+/// the gate that keeps those cases apart from Cargo's retirement.
+pub(super) struct Stream<'q> {
+    pub watch: Watch,
+    pub quiet: &'q super::pool::quiet::Quiet,
+}
+
+/// [`capture`], with each piece of Cargo's stdout also shown to `stream` as it arrives. Once Cargo
+/// exits, no case or listing starts and the cases that run are waited for, until the deadline,
+/// because the proof that Cargo's processes retired covers the target's whole process tree.
+pub(super) fn capture_streamed(
+    ctx: &RunCtx<'_>,
+    args: &[String],
+    deadline: Instant,
+    bytes: usize,
+    stream: Option<&Stream<'_>>,
+) -> fastgate_diag::Result<Captured> {
+    let Some(stream) = stream else {
+        return capture(ctx, args, deadline, bytes);
+    };
+    let result = super::lock_wait::watched(ctx, |watch| {
+        ctx.launcher.run_bounded_streamed(
+            args,
+            remaining(ctx, deadline)?,
+            bytes,
+            (std::sync::Arc::clone(&stream.watch), watch),
+        )
+    })?;
+    let (closed, _) = stream.quiet.close(deadline);
+    let retired = ctx.launcher.freeze()?;
+    drop(closed);
+    if retired != Retire::Clean {
         return Err(incomplete(ctx, "a Cargo command left a process running"));
     }
     Ok(result)

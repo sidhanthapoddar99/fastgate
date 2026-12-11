@@ -1,0 +1,66 @@
+use super::*;
+
+#[test]
+fn inventory_keeps_qualified_labels_and_rejects_duplicate_rows() {
+    let inventory = names(b"a::b: test\nlong bench: benchmark\n").unwrap();
+    assert_eq!(inventory, BTreeSet::from(["a::b".to_owned()]));
+    assert!(names(b"a: test\na: test\n").is_err());
+    assert!(names(b"running 0 tests\n").is_err());
+}
+
+#[test]
+fn rounded_time_cannot_pass_a_budget_inside_its_uncertainty() {
+    let line = "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s";
+    let summary = pretty::summary(line).unwrap().unwrap();
+    let wall = Duration::from_millis(55);
+    let elapsed = Duration::from_millis(30);
+    assert_eq!(
+        measured(&summary, wall, Some(Duration::from_millis(35))),
+        None
+    );
+    assert_eq!(
+        measured(&summary, wall, Some(Duration::from_millis(45))),
+        Some(elapsed)
+    );
+    assert_eq!(
+        measured(&summary, wall, Some(Duration::from_millis(15))),
+        Some(elapsed)
+    );
+    assert_eq!(measured(&summary, elapsed, Some(elapsed)), Some(elapsed));
+}
+
+#[test]
+fn a_natural_exit_requires_one_complete_outcome_for_the_exact_case() {
+    assert_eq!(
+        witness("foo::bar", b"ok foo::bar\n", Some(0)),
+        Ok(Reported::Passed)
+    );
+    assert_eq!(
+        witness("foo::bar", b"failed foo::bar\n", Some(101)),
+        Ok(Reported::Failed)
+    );
+    assert!(witness("foo::bar", b"", Some(0)).is_err());
+    assert!(witness("foo::bar", b"ok foo::bar", Some(0)).is_err());
+    assert!(witness("foo::bar", b"ignored foo::bar\n", Some(0)).is_err());
+    assert!(witness("foo::bar", b"failed foo::bar\n", Some(0)).is_err());
+    assert!(witness("foo", b"ok foo::bar\n", Some(0)).is_err());
+    assert!(witness("foo::bar", b"ok foo::bar\nok another\n", Some(0)).is_err());
+}
+
+#[test]
+fn nested_harness_output_cannot_replace_the_outer_outcome_or_supply_its_time() {
+    let outer = "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 2 filtered out; finished in 0.03s";
+    let noise = format!(
+        "running 1 test\ntest outer ... \nrunning 1 test\ntest nested ... ok\n{outer}\nok\n{outer}\n"
+    );
+    assert_eq!(
+        witness("outer", b"ok outer\n", Some(0)),
+        Ok(Reported::Passed)
+    );
+    assert!(witness("outer", b"", Some(0)).is_err());
+    assert!(case_summary(&noise, Reported::Passed).is_none());
+    assert_eq!(
+        case_summary(outer, Reported::Passed).unwrap().elapsed,
+        Duration::from_millis(30)
+    );
+}

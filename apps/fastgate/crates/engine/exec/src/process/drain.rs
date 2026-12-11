@@ -174,15 +174,44 @@ pub fn capture_watched(
         &mut spawn,
         Some(Bounded {
             budget: bytes,
+            out: None,
             err: Some(err),
         }),
         None,
     )
 }
 
-/// The shared byte allowance of a bounded wait, and who sees its stderr as it arrives.
+/// [`capture_watched`], with `out` also shown each piece of stdout as it arrives, so a caller can
+/// act on a tool's records while it still runs.
+pub fn capture_streamed(
+    child: Producer,
+    limits: &Limits,
+    started: Instant,
+    bytes: ByteBudget,
+    kill: &mut dyn FnMut() -> bool,
+    (out, err): (Watch, Watch),
+) -> Result<Drained, MonitorFailed> {
+    monitor(
+        child,
+        limits,
+        started,
+        &mut |_| {},
+        &mut |_| {},
+        kill,
+        &mut spawn,
+        Some(Bounded {
+            budget: bytes,
+            out: Some(out),
+            err: Some(err),
+        }),
+        None,
+    )
+}
+
+/// The shared byte allowance of a bounded wait, and who sees each stream as it arrives.
 struct Bounded {
     budget: ByteBudget,
+    out: Option<Watch>,
     err: Option<Watch>,
 }
 
@@ -204,6 +233,7 @@ pub(super) fn capture_observed(
         &mut spawn,
         Some(Bounded {
             budget: bytes,
+            out: None,
             err: None,
         }),
         observe,
@@ -297,7 +327,11 @@ fn readers(
         Some(bytes) => Reading::Bytes {
             index,
             budget: bytes.budget.clone(),
-            watch: if index == 1 { bytes.err.clone() } else { None },
+            watch: if index == 1 {
+                bytes.err.clone()
+            } else {
+                bytes.out.clone()
+            },
         },
         None => Reading::Lines(wrap),
     };

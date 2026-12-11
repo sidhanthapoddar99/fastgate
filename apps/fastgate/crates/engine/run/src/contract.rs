@@ -68,6 +68,10 @@ pub struct RunCtx<'a> {
     pub run: &'a Run,
     /// This target's folder for this run, made by this run alone: its report and any tool config.
     pub folder: &'a crate::folder::Folder,
+    /// The folder every target of this run shares: the run's own folder, or a part's or a graph
+    /// job's own when it runs apart. Work that one target does with the run's other targets, such
+    /// as sharing their test slots, meets here.
+    pub shared: &'a crate::folder::Folder,
     pub scratch: &'a fastgate_exec::scratch::Scratch,
     /// How many test processes may run at once, from the run's share of the machine.
     pub width: u32,
@@ -80,6 +84,39 @@ pub struct RunCtx<'a> {
     pub invocation: &'a str,
     /// Where the target's build outputs go, when its language manages them.
     pub placement: Option<&'a crate::placement::Placement>,
+    /// Work the runner leaves for after the target's report is made.
+    pub afterwards: &'a Afterwards,
+}
+
+/// Work a runner leaves for after its target's report is made, because it is not the target's
+/// own: such as lending the target's idle test slots to the run's other targets until they need
+/// them no more. Its time is never the target's, so the report's wall and waiting leave it out.
+/// The work runs once, in the order it was left, with a way to note lines in the target's log.
+#[derive(Default)]
+pub struct Afterwards(std::sync::Mutex<Vec<After>>);
+
+type After = Box<dyn FnOnce(&dyn Fn(&str)) + Send>;
+
+impl Afterwards {
+    /// Leaves `work` for after the target's report.
+    pub fn defer(&self, work: impl FnOnce(&dyn Fn(&str)) + Send + 'static) {
+        self.work().push(Box::new(work));
+    }
+
+    /// Runs every piece of work left so far, each once. A runner that starts again on the same
+    /// target runs what an earlier pass left first, so the two never overlap.
+    pub fn run(&self, note: &dyn Fn(&str)) {
+        let work = std::mem::take(&mut *self.work());
+        for work in work {
+            work(note);
+        }
+    }
+
+    fn work(&self) -> std::sync::MutexGuard<'_, Vec<After>> {
+        self.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
 }
 
 impl RunCtx<'_> {

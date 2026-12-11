@@ -1,0 +1,198 @@
+//! The pool's workers: one per own slot the target runs on, and one per slot another target of
+//! the run lends, started by the dispatcher while the target has a case waiting.
+
+use super::queue::Queue;
+use super::slots::Borrowed;
+use super::{Counts, Msg, Pool, lock};
+use crate::runner::harness::{Case, Completed};
+use fastgate_diag::{Diagnostic, codes::run as code};
+use fastgate_exec::process::owned;
+use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::sync::atomic::Ordering;
+use std::sync::{Arc, mpsc};
+use std::thread::Scope;
+use std::time::{Duration, Instant};
+
+/// How often a target with a case waiting and no free slot looks for a lent one.
+const BORROW_TICK: Duration = Duration::from_millis(10);
+
+/// Starts the worker of own slot `slot`: it runs the target's cases on that slot until none is
+/// left, then lends the slot.
+pub(super) fn home<'s, 'e: 's>(
+    scope: &'s Scope<'s, 'e>,
+    pool: &'e Pool<'e, 'e>,
+    (queue, counts): (&'e Queue<'e, Arc<Case>>, &'e Counts),
+    slot: usize,
+    send: mpsc::SyncSender<Msg>,
+) -> std::io::Result<()> {
+    std::thread::Builder::new()
+        .name(format!("rust-case-{slot}"))
+        .spawn_scoped(scope, move || {
+            let mut held = true;
+            while has_room(pool, queue, counts)
+                && let Some(case) = queue.claim_wait(pool.deadline)
+            {
+                if !held && !pool.member.take(slot) {
+                    let why = crate::runner::remaining(pool.ctx, pool.deadline)
+                        .err()
+                        .map_or_else(
+                            || {
+                                Diagnostic::error(
+                                    &code::INTERRUPTED,
+                                    "a Rust case worker could not take back its own test slot",
+                                )
+                            },
+                            |why| *why,
+                        );
+                    stopped(queue, &send, why, &case);
+                    break;
+                }
+                held = true;
+                if !one(pool, (queue, counts), &case, &send) {
+                    break;
+                }
+                if !queue.has_waiting() && !queue.finished() {
+                    // No case for this slot now: lend it until one arrives.
+                    pool.member.give(slot);
+                    held = false;
+                }
+            }
+            pool.member.give(slot);
+        })
+        .map(drop)
+}
+
+/// Waits while the target runs as many cases as its cap allows, as it may just after its own
+/// workers start while cases it began on lent slots still run. `false` once the queue is done or
+/// the target's deadline passed.
+fn has_room(pool: &Pool<'_, '_>, queue: &Queue<'_, Arc<Case>>, counts: &Counts) -> bool {
+    loop {
+        let busy = counts.home.load(Ordering::Acquire) + counts.running.load(Ordering::Acquire);
+        if busy <= pool.cap {
+            return true;
+        }
+        if queue.finished() || Instant::now() >= pool.deadline {
+            return false;
+        }
+        std::thread::sleep(BORROW_TICK);
+    }
+}
+
+/// While the target has a case waiting and room under its cap, takes a slot another target of
+/// the run lends and runs the target's cases on it, until the queue is done. It tells the run's
+/// other targets whether the target wants a slot each time it looks, so a target that could not
+/// use one, at its cap or behind its closed gate, keeps nobody waiting to lend it one.
+pub(super) fn borrow<'s, 'e: 's>(
+    scope: &'s Scope<'s, 'e>,
+    pool: &'e Pool<'e, 'e>,
+    queue: &'e Queue<'e, Arc<Case>>,
+    counts: &'e Counts,
+    send: mpsc::SyncSender<Msg>,
+) {
+    while !queue.finished() {
+        let busy = counts.home.load(Ordering::Acquire) + counts.running.load(Ordering::Acquire);
+        let wants = busy < pool.cap && queue.has_waiting() && !pool.quiet.paused();
+        pool.member.wants(wants);
+        let slot = wants.then(|| pool.member.borrow()).flatten();
+        let Some(slot) = slot else {
+            std::thread::sleep(BORROW_TICK);
+            continue;
+        };
+        counts.running.fetch_add(1, Ordering::AcqRel);
+        let send = send.clone();
+        let started = std::thread::Builder::new()
+            .name("rust-case-lent".into())
+            .spawn_scoped(scope, move || {
+                run_lent(pool, queue, &slot, counts, &send);
+                drop(slot);
+                counts.running.fetch_sub(1, Ordering::AcqRel);
+            });
+        if started.is_err() {
+            counts.running.fetch_sub(1, Ordering::AcqRel);
+            std::thread::sleep(BORROW_TICK);
+        }
+    }
+    pool.member.wants(false);
+}
+
+/// Runs the target's cases on a lent slot while its owner still lends it.
+fn run_lent(
+    pool: &Pool<'_, '_>,
+    queue: &Queue<'_, Arc<Case>>,
+    slot: &Borrowed,
+    counts: &Counts,
+    send: &mpsc::SyncSender<Msg>,
+) {
+    while slot.usable() {
+        // Home workers that started after this one leave room for fewer lent ones.
+        let busy = counts.home.load(Ordering::Acquire) + counts.running.load(Ordering::Acquire);
+        if busy > pool.cap {
+            break;
+        }
+        let Some(_active) = pool.quiet.enter() else {
+            break;
+        };
+        let Some(case) = queue.claim() else {
+            break;
+        };
+        counts.lent.fetch_add(1, Ordering::Relaxed);
+        if lock(&counts.started).is_none() {
+            counts.early.fetch_add(1, Ordering::Relaxed);
+        }
+        if !one(pool, (queue, counts), &case, send) {
+            break;
+        }
+    }
+}
+
+/// Runs one claimed case and sends its result. `false` when the worker must stop.
+fn one(
+    pool: &Pool<'_, '_>,
+    (queue, counts): (&Queue<'_, Arc<Case>>, &Counts),
+    case: &Case,
+    send: &mpsc::SyncSender<Msg>,
+) -> bool {
+    counts.ran.fetch_add(1, Ordering::AcqRel);
+    let (ctx, deadline, case_wrap) = (pool.ctx, pool.deadline, pool.case_wrap);
+    if Instant::now() >= deadline {
+        let why = crate::runner::remaining(ctx, deadline).expect_err("expired target deadline");
+        stopped(queue, send, *why, case);
+        return false;
+    }
+    let done = catch_unwind(AssertUnwindSafe(|| case.run(ctx, deadline, case_wrap)))
+        .unwrap_or_else(|_| {
+            owned::block_launches();
+            Completed::fault(Diagnostic::error(
+                &code::INTERRUPTED,
+                "a Rust case launcher stopped unexpectedly",
+            ))
+        });
+    let first = pool.fail_fast && done.failed() && queue.stop();
+    if owned::launches_blocked() {
+        queue.stop();
+    }
+    if send
+        .send(Msg::Done(done, first, Arc::clone(&case.binary)))
+        .is_err()
+    {
+        queue.stop();
+        return false;
+    }
+    true
+}
+
+/// Stops the queue with `why` as its fault, sent once whichever worker stops it first.
+fn stopped(
+    queue: &Queue<'_, Arc<Case>>,
+    send: &mpsc::SyncSender<Msg>,
+    why: Diagnostic,
+    case: &Case,
+) {
+    if queue.stop() {
+        let _ = send.send(Msg::Done(
+            Completed::fault(why),
+            false,
+            Arc::clone(&case.binary),
+        ));
+    }
+}

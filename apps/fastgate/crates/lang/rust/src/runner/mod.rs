@@ -3,15 +3,18 @@
 mod args;
 mod cargo;
 mod docs;
+mod early;
 mod group;
 mod harness;
 pub mod ids;
 mod lock_wait;
+mod native;
 mod pool;
 mod pretty;
 mod shared;
 
 use fastgate_diag::{Diagnostic, codes::run as code};
+use fastgate_exec::process::owned;
 use fastgate_run::case::{CaseId, CaseResult, Reported};
 use fastgate_run::contract::{
     Capabilities, DatabaseMode, Executed, Filter, Grain, Listing, Report, ResultSink, RunCtx,
@@ -52,6 +55,16 @@ fn placed(ctx: &RunCtx<'_>, args: Vec<String>) -> Vec<String> {
 /// Whether an ID names a built-in Rustdoc case.
 pub fn is_doc(id: &CaseId) -> bool {
     docs::is_doc(id)
+}
+
+/// What the runner settled before it joined the run's pool.
+#[derive(Clone, Copy)]
+struct Planned<'p> {
+    metadata: &'p crate::metadata::runner::Metadata,
+    automatic_docs: bool,
+    doc_packages: &'p [DocPackage],
+    width: u32,
+    deadline: Instant,
 }
 
 pub(super) struct DocPackage {
@@ -121,88 +134,84 @@ impl RustRunner<'_> {
             docs::append(ctx, &mut executed, docs);
             return Ok(executed);
         }
-        let (built, features) = cargo::build(ctx, &self.settings.build, &metadata, deadline)?;
-        let mut binaries = match built {
-            cargo::Build::Ready(binaries) => binaries,
-            cargo::Build::Failed(why) => return Ok(unbuilt(why, features)),
+        // A pass that ran before on this target leaves the pool before this one joins it, so the
+        // target never holds two widths of slots.
+        ctx.afterwards.run(&|line| ctx.launcher.note(line));
+        // Joined before the build, so the slots stay lent while another target builds for this one.
+        let member = pool::slots::Member::join(ctx, deadline);
+        let planned = Planned {
+            metadata: &metadata,
+            automatic_docs,
+            doc_packages: &doc_packages,
+            width,
+            deadline,
         };
-        let case_width = width;
-        for binary in &mut binaries {
-            binary
-                .env
-                .push(("RUST_TEST_THREADS".into(), case_width.to_string()));
+        let executed = self.native(ctx, filter, phase, sink, &member, &planned);
+        // Lending the target's idle slots is the run's work, not the target's, so it waits until
+        // the target's report is made.
+        ctx.afterwards
+            .defer(move |note| lend_until_unneeded(&member, note));
+        executed
+    }
+
+    /// Whether the target runs a case its inventory lists.
+    pub(super) fn allowed(&self, filter: Option<&Filter>, id: &CaseId) -> bool {
+        match self.schedule {
+            Schedule::Around(ids) => ids.contains(id),
+            _ => filter.is_none_or(|filter| filter.matches(id)),
         }
-        let config_filter = if filter.is_none() && !matches!(self.schedule, Schedule::Around(_)) {
+    }
+
+    /// Which listed cases the target runs and which it reports as skipped.
+    fn choice<'f>(&'f self, filter: Option<&'f Filter>) -> harness::Choice<'f> {
+        let configured_filter = if filter.is_none() && !matches!(self.schedule, Schedule::Around(_))
+        {
             self.settings.filter.as_deref()
         } else {
             None
         };
-        ctx.launcher.authorize_native_cases(deadline)?;
-        let inventory = harness::discover(
-            ctx,
-            &binaries,
-            self.settings.run_ignored,
-            config_filter,
+        harness::Choice {
+            mode: self.settings.run_ignored,
+            configured_filter,
             filter,
-            case_width,
-            deadline,
-        )?;
-        let mut native = self.run_cases(ctx, filter, phase, sink, case_width, deadline, inventory);
-        native.build_mode = Some(features);
-        if automatic_docs
-            && native.faults.is_empty()
-            && matches!(phase, Phase::Running)
-            && !doc_packages.is_empty()
-        {
-            let docs = docs::run(
-                self.settings,
-                ctx,
-                &doc_packages,
-                filter,
-                sink,
-                width,
-                deadline,
-            );
-            docs::append(ctx, &mut native, docs);
         }
-        Ok(native)
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn run_cases(
         &self,
-        ctx: &RunCtx<'_>,
+        pool: &pool::Pool<'_, '_>,
         filter: Option<&Filter>,
         phase: &mut Phase,
         sink: &mut dyn ResultSink,
         width: u32,
-        deadline: Instant,
-        inventory: harness::Inventory<'_>,
+        inventory: harness::Inventory,
     ) -> Executed {
-        let allowed = |id: &CaseId| match self.schedule {
-            Schedule::Around(ids) => ids.contains(id),
-            _ => filter.is_none_or(|filter| filter.matches(id)),
-        };
         let jobs = inventory
             .cases
             .iter()
-            .filter(|case| allowed(&case.id))
+            .filter(|case| self.allowed(filter, &case.id))
+            .cloned()
             .collect();
+        let run = pool::execute(pool, jobs, width, sink);
+        self.settle(run, filter, phase, inventory)
+    }
+
+    /// The target's result from its pool's run: the fail-fast stop, the cases left unrun and the
+    /// skipped ones.
+    fn settle(
+        &self,
+        mut run: pool::Run,
+        filter: Option<&Filter>,
+        phase: &mut Phase,
+        inventory: harness::Inventory,
+    ) -> Executed {
+        let allowed = |id: &CaseId| self.allowed(filter, id);
         let fail_fast = matches!(self.schedule, Schedule::FailFast);
-        let mut run = pool::execute(
-            ctx,
-            jobs,
-            width,
-            deadline,
-            fail_fast,
-            &self.settings.case_wrap,
-            sink,
-        );
         let lost = run
             .rows
             .iter()
             .any(|row| matches!(row.reported, Reported::Failed | Reported::TimedOut));
-        let mut ids: Vec<_> = inventory.cases.into_iter().map(|case| case.id).collect();
+        let mut ids: Vec<_> = inventory.cases.iter().map(|case| case.id.clone()).collect();
         if let Some(first) = run.first_failure.take() {
             phase.advance(Move::Failure);
             phase.advance(Move::Drained);
@@ -219,7 +228,7 @@ impl RustRunner<'_> {
                 remaining,
             }));
         } else if matches!(self.schedule, Schedule::Around(_)) {
-            ids.retain(allowed);
+            ids.retain(|id| allowed(id));
         }
         if fail_fast && lost && matches!(phase, Phase::Running) {
             // A failed row with an accompanying fault cannot identify unrun work reliably.
@@ -234,6 +243,21 @@ impl RustRunner<'_> {
             run.rows.extend(inventory.skipped);
         }
         result(ids, run.rows, run.faults)
+    }
+}
+
+/// Lends the target's slots while another target of the run wants one, then leaves the pool
+/// once every lent slot is back.
+fn lend_until_unneeded(member: &pool::slots::Member, note: &dyn Fn(&str)) {
+    let lingered = member.linger(|| owned::stopping() || owned::launches_blocked());
+    if !lingered.is_zero() {
+        note(&format!(
+            "native pool: lent this target's slots to the run's other targets for {:.6}s",
+            lingered.as_secs_f64()
+        ));
+    }
+    if !member.leave() {
+        note("native pool: a lent slot was still in use at the target's deadline");
     }
 }
 

@@ -1,15 +1,26 @@
-//! Run one case per child, with one bounded set of launch workers per target.
+//! Run one case per child. A target's cases wait in its own queue, longest recorded case first,
+//! and run on the target's own slots, and on the slots other Rust targets of the run lend while
+//! they have no case waiting. Each case still runs in its own target's home, under its own
+//! target's deadline, fail-fast and report.
 
+mod queue;
+pub(super) mod quiet;
+pub(super) mod slots;
+mod workers;
+
+use super::cargo::Binary;
 use super::harness::{Case, Completed};
 use fastgate_diag::{Diagnostic, codes::run as code};
-use fastgate_exec::process::{Retire, owned};
+use fastgate_exec::process::Retire;
 use fastgate_run::case::{CaseId, CaseResult};
-use fastgate_run::contract::{CasePriority, ResultSink, RunCtx};
+use fastgate_run::contract::{ResultSink, RunCtx};
 use fastgate_run::process::finish_case_group;
-use std::cmp::Reverse;
-use std::collections::BTreeMap;
+use queue::Queue;
+use slots::Member;
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::sync::{Mutex, mpsc};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, mpsc};
+use std::thread::Scope;
 use std::time::Instant;
 
 #[derive(Default)]
@@ -19,95 +30,304 @@ pub(super) struct Run {
     pub first_failure: Option<CaseId>,
 }
 
+/// What every worker of one target's pool shares.
+pub(super) struct Pool<'p, 'c> {
+    pub ctx: &'p RunCtx<'c>,
+    pub deadline: Instant,
+    pub fail_fast: bool,
+    pub case_wrap: &'p [String],
+    pub member: &'p Member,
+    /// The gate early cases pass, so none starts while the target's Cargo processes are proved
+    /// retired.
+    pub quiet: &'p quiet::Quiet,
+    /// The most cases of this target that run at once, its own slots and lent ones together:
+    /// its declared thread cap, or no cap.
+    pub cap: usize,
+}
+
+/// What reaches the pool's reader: a case's end, or the feeder's word on the cases held so far.
+enum Msg {
+    /// A case's end, whether it was the target's first failure, and the binary it ran.
+    Done(Completed, bool, Arc<Binary>),
+    /// The build is judged: report every held case and each later one as it ends, except those of
+    /// these stale binaries.
+    Release(Vec<Arc<Binary>>),
+    /// The build is not sound for what ran early: drop every held case and each later one.
+    Discard,
+}
+
+/// How a fed pool ended.
+pub(super) struct Fed<R> {
+    pub run: Run,
+    /// The feeder's own result, or `None` when its thread could not start or panicked.
+    pub feed: Option<R>,
+    /// Whether the feeder discarded what ran early, so nothing of this pool counts.
+    pub discarded: bool,
+}
+
+/// Runs `jobs` on the target's own slots and the slots other targets lend.
 pub(super) fn execute(
-    ctx: &RunCtx<'_>,
-    mut jobs: Vec<&Case<'_>>,
+    pool: &Pool<'_, '_>,
+    jobs: Vec<Arc<Case>>,
     requested_width: u32,
-    deadline: Instant,
-    fail_fast: bool,
-    case_wrap: &[String],
     sink: &mut dyn ResultSink,
 ) -> Run {
-    let mut run = Run::default();
     if jobs.is_empty() {
-        return run;
+        return Run::default();
     }
-    let started = Instant::now();
-    order(&mut jobs, ctx.case_order, |case| &case.id);
-    let width = (requested_width as usize).min(jobs.len());
-    let jobs = Mutex::new(Jobs {
-        next: jobs.into_iter(),
-        stopped: false,
+    let fed = execute_fed(pool, sink, |feed| {
+        // The home workers are counted before any case waits, so no lent slot is taken past the
+        // target's cap while they start.
+        feed.start_home(requested_width, jobs.len());
+        feed.add(jobs);
+        feed.close();
+        feed.release(Vec::new());
     });
-    let mut output_left = 16 * 1024 * 1024;
-    std::thread::scope(|scope| {
-        let (send, receive) = mpsc::sync_channel::<(Completed, bool)>(width);
-        for worker in 0..width {
-            let job_queue = &jobs;
-            let send = send.clone();
-            let started = std::thread::Builder::new()
-                .name(format!("rust-case-{worker}"))
-                .spawn_scoped(scope, move || {
-                    while let Some(case) = claim(job_queue) {
-                        if Instant::now() >= deadline {
-                            if stop(job_queue) {
-                                let why = super::remaining(ctx, deadline)
-                                    .expect_err("expired target deadline");
-                                let _ = send.send((Completed::fault(*why), false));
-                            }
-                            break;
-                        }
-                        let done =
-                            catch_unwind(AssertUnwindSafe(|| case.run(ctx, deadline, case_wrap)))
-                                .unwrap_or_else(|_| {
-                                    owned::block_launches();
-                                    Completed::fault(Diagnostic::error(
-                                        &code::INTERRUPTED,
-                                        "a Rust case launcher stopped unexpectedly",
-                                    ))
-                                });
-                        let first = fail_fast && done.failed() && stop(job_queue);
-                        if owned::launches_blocked() {
-                            stop(job_queue);
-                        }
-                        if send.send((done, first)).is_err() {
-                            stop(job_queue);
-                            break;
-                        }
-                    }
-                });
-            if let Err(error) = started {
-                run.faults.push(Diagnostic::error(
+    fed.run
+}
+
+/// The feeder's handle on a pool it fills while the pool runs.
+pub(super) struct Feed<'s, 'e> {
+    scope: &'s Scope<'s, 'e>,
+    pool: &'e Pool<'e, 'e>,
+    queue: &'e Queue<'e, Arc<Case>>,
+    counts: &'e Counts,
+    send: mpsc::SyncSender<Msg>,
+}
+
+/// What the pool's workers count while they run.
+#[derive(Default)]
+struct Counts {
+    /// Own slots with a worker, set once the feeder starts them.
+    home: AtomicUsize,
+    /// Lent slots with a worker now.
+    running: AtomicUsize,
+    /// Cases run on lent slots.
+    lent: AtomicUsize,
+    /// Cases claimed before the own slots' workers started.
+    early: AtomicUsize,
+    /// Cases claimed at all.
+    ran: AtomicUsize,
+    started: Mutex<Option<Instant>>,
+    faults: Mutex<Vec<Diagnostic>>,
+}
+
+impl Feed<'_, '_> {
+    /// Adds cases to the target's queue, in inventory order.
+    pub(super) fn add(&self, cases: impl IntoIterator<Item = Arc<Case>>) {
+        self.queue.add(cases);
+    }
+
+    /// No case is added after this.
+    pub(super) fn close(&self) {
+        self.queue.close();
+    }
+
+    /// Drops the waiting cases of these binaries.
+    pub(super) fn forget(&self, stale: &[Arc<Binary>]) {
+        self.queue
+            .retain(|case| !stale.iter().any(|binary| Arc::ptr_eq(binary, &case.binary)));
+    }
+
+    /// Whether the queue was stopped, by a failure under fail-fast, the deadline or a fault.
+    pub(super) fn stopped(&self) -> bool {
+        self.queue.stopped()
+    }
+
+    /// Starts one worker per own slot, up to `requested` and `jobs`, and lends the rest. The
+    /// target must hold its own slots: its build and listing are done.
+    pub(super) fn start_home(&self, requested: u32, jobs: usize) {
+        let member = self.pool.member;
+        // The target now runs on its own slots, so it borrows none of them back.
+        member.reclaim();
+        let width = (requested as usize).min(jobs).min(member.width());
+        *lock(&self.counts.started) = Some(Instant::now());
+        self.counts.home.store(width, Ordering::Release);
+        for slot in width..member.width() {
+            member.give(slot);
+        }
+        for slot in 0..width {
+            if let Err(error) = workers::home(
+                self.scope,
+                self.pool,
+                (self.queue, self.counts),
+                slot,
+                self.send.clone(),
+            ) {
+                lock(&self.counts.faults).push(Diagnostic::error(
                     &code::CANNOT_START,
                     format!("could not start a Rust case worker: {error}"),
                 ));
-                stop(&jobs);
+                self.queue.stop();
                 break;
             }
         }
-        drop(send);
-        for (done, first) in receive {
-            run.faults.extend(done.faults);
-            if let Some(mut row) = done.row {
-                let keep = row
-                    .output
-                    .floor_char_boundary(row.output.len().min(output_left));
-                row.output_bytes_dropped += row.output.len() - keep;
-                row.output.truncate(keep);
-                output_left -= keep;
-                if first {
-                    run.first_failure = Some(row.id.clone());
-                }
-                sink.case(row.clone());
-                run.rows.push(row);
-            }
+    }
+
+    /// Reports the cases held so far and every later one, except those of `stale` binaries.
+    pub(super) fn release(&self, stale: Vec<Arc<Binary>>) {
+        let _ = self.send.send(Msg::Release(stale));
+    }
+
+    pub(super) fn discard(&self) {
+        self.queue.stop();
+        let _ = self.send.send(Msg::Discard);
+    }
+}
+
+/// Runs a pool that `feed` fills from its own thread while the pool runs, such as with cases of
+/// binaries Cargo has linked while it still builds others. Cases that end before the feeder
+/// releases or discards them are held, so nothing reaches `sink` until the feeder vouches for it.
+pub(super) fn execute_fed<R: Send>(
+    pool: &Pool<'_, '_>,
+    sink: &mut dyn ResultSink,
+    feed: impl for<'s, 'e> FnOnce(&Feed<'s, 'e>) -> R + Send,
+) -> Fed<R> {
+    let mut run = Run::default();
+    let queue = Queue::open(pool.ctx.case_order);
+    let counts = Counts::default();
+    let mut reader = Reader::default();
+    let mut result = None;
+    std::thread::scope(|scope| {
+        let (send, receive) = mpsc::sync_channel::<Msg>(pool.member.width().max(1));
+        start_dispatcher(scope, pool, (&queue, &counts), send.clone());
+        let handle = Feed {
+            scope,
+            pool,
+            queue: &queue,
+            counts: &counts,
+            send,
+        };
+        let feeder = start_feeder(scope, handle, feed);
+        if let Err(error) = &feeder {
+            run.faults.push(Diagnostic::error(
+                &code::CANNOT_START,
+                format!("could not start the Rust case feeder: {error}"),
+            ));
+            queue.stop();
+        }
+        for msg in receive {
+            reader.read(msg, &mut run, sink);
+        }
+        if let Ok(feeder) = feeder {
+            result = feeder.join().ok().flatten();
         }
     });
-    ctx.launcher.note(&format!(
-        "native pool: {} cases with {width} workers in {:.6}s",
-        run.rows.len(),
-        started.elapsed().as_secs_f64(),
-    ));
+    let discarded = reader.unvouched(result.is_some());
+    run.faults
+        .extend(std::mem::take(&mut *lock(&counts.faults)));
+    if counts.ran.load(Ordering::Acquire) > 0 {
+        retire(pool, &mut run, &counts);
+    }
+    Fed {
+        run,
+        feed: result,
+        discarded,
+    }
+}
+
+/// Starts the dispatcher that runs the target's cases on slots the run lends, when the target
+/// shares the run's slots. Without it the target runs on its own slots alone, as a target always
+/// could.
+fn start_dispatcher<'s, 'e: 's>(
+    scope: &'s Scope<'s, 'e>,
+    pool: &'e Pool<'e, 'e>,
+    (queue, counts): (&'e Queue<'e, Arc<Case>>, &'e Counts),
+    send: mpsc::SyncSender<Msg>,
+) {
+    if pool.member.shares() && pool.cap > 0 {
+        let started = std::thread::Builder::new()
+            .name("rust-case-borrow".into())
+            .spawn_scoped(scope, move || {
+                workers::borrow(scope, pool, queue, counts, send);
+            });
+        drop(started);
+    }
+}
+
+/// Starts the feeder's thread. Once it ends the queue takes no more cases. A feeder that panicked
+/// leaves nothing it could vouch for, and one that never started the target's own workers leaves
+/// a queue nothing serves, which is stopped so the pool ends.
+fn start_feeder<'s, 'e: 's, R: Send + 's>(
+    scope: &'s Scope<'s, 'e>,
+    handle: Feed<'s, 'e>,
+    feed: impl for<'a, 'b> FnOnce(&Feed<'a, 'b>) -> R + Send + 's,
+) -> std::io::Result<std::thread::ScopedJoinHandle<'s, Option<R>>> {
+    std::thread::Builder::new()
+        .name("rust-case-feed".into())
+        .spawn_scoped(scope, move || {
+            let fed = catch_unwind(AssertUnwindSafe(|| feed(&handle)));
+            handle.queue.close();
+            if fed.is_err() {
+                handle.discard();
+            } else if lock(&handle.counts.started).is_none() {
+                handle.queue.stop();
+            }
+            drop(handle);
+            fed.ok()
+        })
+}
+
+/// The pool's reader: keeps each ended case once the feeder vouches for it.
+struct Reader {
+    /// Cases that ended before the feeder's word, or `None` once it gave it.
+    held: Option<Vec<(Completed, bool, Arc<Binary>)>>,
+    /// Binaries whose cases never count.
+    stale: Vec<Arc<Binary>>,
+    discarded: bool,
+    output_left: usize,
+}
+
+impl Default for Reader {
+    fn default() -> Self {
+        Self {
+            held: Some(Vec::new()),
+            stale: Vec::new(),
+            discarded: false,
+            output_left: 16 * 1024 * 1024,
+        }
+    }
+}
+
+impl Reader {
+    fn read(&mut self, msg: Msg, run: &mut Run, sink: &mut dyn ResultSink) {
+        match msg {
+            Msg::Done(done, first, binary) => {
+                if let Some(held) = &mut self.held {
+                    held.push((done, first, binary));
+                } else if !self.discarded && !self.is_stale(&binary) {
+                    take(run, &mut self.output_left, sink, done, first);
+                }
+            }
+            Msg::Release(stale) => {
+                self.stale = stale;
+                for (done, first, binary) in self.held.take().unwrap_or_default() {
+                    if !self.is_stale(&binary) {
+                        take(run, &mut self.output_left, sink, done, first);
+                    }
+                }
+            }
+            Msg::Discard => {
+                self.discarded = true;
+                self.held = None;
+            }
+        }
+    }
+
+    /// Whether anything of the pool ran without the feeder's word: it discarded, it never
+    /// released cases that ended, or it gave no word at all.
+    fn unvouched(self, fed: bool) -> bool {
+        self.discarded || self.held.is_some_and(|held| !held.is_empty()) || !fed
+    }
+
+    fn is_stale(&self, binary: &Arc<Binary>) -> bool {
+        self.stale.iter().any(|old| Arc::ptr_eq(old, binary))
+    }
+}
+
+/// Notes the pool's run and retires every case tree the target started.
+fn retire(pool: &Pool<'_, '_>, run: &mut Run, counts: &Counts) {
+    note(pool, run, counts);
     let (retired, why) = finish_case_group();
     if retired != Retire::Clean {
         run.faults.push(Diagnostic::error(
@@ -118,61 +338,60 @@ pub(super) fn execute(
     if let Some(why) = why {
         run.faults.push(Diagnostic::error(&code::INTERRUPTED, why));
     }
-    run
 }
 
-struct Jobs<'a, 'b> {
-    next: std::vec::IntoIter<&'a Case<'b>>,
-    stopped: bool,
+/// Keeps one ended case: its faults, and its row within the target's output allowance.
+fn take(
+    run: &mut Run,
+    output_left: &mut usize,
+    sink: &mut dyn ResultSink,
+    done: Completed,
+    first: bool,
+) {
+    run.faults.extend(done.faults);
+    if let Some(mut row) = done.row {
+        let keep = row
+            .output
+            .floor_char_boundary(row.output.len().min(*output_left));
+        row.output_bytes_dropped += row.output.len() - keep;
+        row.output.truncate(keep);
+        *output_left -= keep;
+        if first {
+            run.first_failure = Some(row.id.clone());
+        }
+        sink.case(row.clone());
+        run.rows.push(row);
+    }
 }
 
-fn claim<'a, 'b>(jobs: &Mutex<Jobs<'a, 'b>>) -> Option<&'a Case<'b>> {
-    let mut jobs = jobs
+fn note(pool: &Pool<'_, '_>, run: &Run, counts: &Counts) {
+    let ctx = pool.ctx;
+    let started = lock(&counts.started).unwrap_or_else(Instant::now);
+    ctx.launcher.note(&format!(
+        "native pool: {} cases with {} workers in {:.6}s",
+        run.rows.len(),
+        counts.home.load(Ordering::Acquire),
+        started.elapsed().as_secs_f64(),
+    ));
+    let early = counts.early.load(Ordering::Acquire);
+    if early > 0 {
+        ctx.launcher.note(&format!(
+            "native pool: {early} of the cases started before the target's build ended"
+        ));
+    }
+    let lent = counts.lent.load(Ordering::Acquire);
+    if lent > 0 {
+        ctx.launcher.note(&format!(
+            "native pool: {lent} of the cases ran on slots other targets of the run lent"
+        ));
+    }
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    mutex
         .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    if jobs.stopped { None } else { jobs.next.next() }
-}
-
-fn stop(jobs: &Mutex<Jobs<'_, '_>>) -> bool {
-    let mut jobs = jobs
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    !std::mem::replace(&mut jobs.stopped, true)
-}
-
-fn order<T>(cases: &mut [T], history: &[CasePriority], id: impl Fn(&T) -> &CaseId) {
-    let history: BTreeMap<_, _> = history.iter().map(|entry| (&entry.case, entry)).collect();
-    cases.sort_by_cached_key(|case| {
-        let prior = history.get(id(case));
-        Reverse((
-            prior.is_some_and(|p| p.last_failed),
-            prior.and_then(|p| p.p95),
-        ))
-    });
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use std::time::Duration;
-
-    #[test]
-    fn a_recent_failure_precedes_a_slow_pass_and_ties_keep_inventory_order() {
-        let [a, b, c, d] = ["a", "b", "c", "d"].map(|name| CaseId(name.into()));
-        let priors = [
-            CasePriority {
-                case: b.clone(),
-                last_failed: true,
-                p95: Some(Duration::from_secs(1)),
-            },
-            CasePriority {
-                case: d.clone(),
-                last_failed: false,
-                p95: Some(Duration::from_secs(8)),
-            },
-        ];
-        let mut ids = [a.clone(), b.clone(), c.clone(), d.clone()];
-        order(&mut ids, &priors, |id| id);
-        assert_eq!(ids, [b, d, a, c]);
-    }
-}
+mod tests;

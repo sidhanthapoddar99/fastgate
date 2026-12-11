@@ -14,6 +14,7 @@ use fastgate_run::folder::Folder;
 use fastgate_run::process::Captured;
 use fastgate_workspace::config::project::RunIgnored;
 use std::collections::BTreeSet;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 const CASE_CAPTURE: usize = 4 * 1024 * 1024;
@@ -21,70 +22,112 @@ const CASE_OUTPUT: usize = 64 * 1024;
 const OUTCOME_FILE: &str = "libtest-outcome";
 const OUTCOME_LIMIT: usize = 64 * 1024;
 
-pub(super) struct Case<'a> {
+pub(super) struct Case {
     pub id: CaseId,
-    pub binary: &'a Binary,
+    pub binary: Arc<Binary>,
     name: String,
     ignored: bool,
 }
 
-pub(super) struct Inventory<'a> {
-    pub cases: Vec<Case<'a>>,
+#[derive(Default)]
+pub(super) struct Inventory {
+    pub cases: Vec<Arc<Case>>,
     pub skipped: Vec<CaseResult>,
 }
 
-pub(super) fn discover<'a>(
+/// Which of a binary's listed cases a target runs and which it reports as skipped.
+#[derive(Clone, Copy)]
+pub(super) struct Choice<'f> {
+    pub mode: RunIgnored,
+    pub configured_filter: Option<&'f str>,
+    pub filter: Option<&'f Filter>,
+}
+
+pub(super) fn discover(
     ctx: &RunCtx<'_>,
-    binaries: &'a [Binary],
-    mode: RunIgnored,
-    configured_filter: Option<&str>,
-    filter: Option<&Filter>,
+    binaries: &[Arc<Binary>],
+    choice: Choice<'_>,
     width: u32,
     deadline: Instant,
-) -> fastgate_diag::Result<Inventory<'a>> {
-    let mut inventory = Inventory {
-        cases: Vec::new(),
-        skipped: Vec::new(),
-    };
+) -> fastgate_diag::Result<Inventory> {
+    let mut inventory = Inventory::default();
     let mut listed = listed(ctx, binaries, width, deadline).into_iter();
     for binary in binaries {
         let mut next = || judged(ctx, binary, listed.next().flatten());
         let all = next()?;
         let ignored = next()?;
-        if !ignored.is_subset(&all) {
-            return Err(incomplete(
-                ctx,
-                format!(
-                    "the ignored inventory for {} differs from its test list",
-                    binary.id
-                ),
-            ));
-        }
-        for name in all {
-            if configured_filter.is_some_and(|filter| !name.contains(filter)) {
-                continue;
-            }
-            let id = CaseId(format!("{} {name}", binary.id));
-            let ignored = ignored.contains(&name);
-            match (ignored, &mode) {
-                (true, RunIgnored::Default) => {
-                    if filter.is_none_or(|filter| filter.matches(&id)) {
-                        inventory
-                            .skipped
-                            .push(CaseResult::new(id, Reported::Skipped, None));
-                    }
-                }
-                (false, RunIgnored::Only) => {}
-                _ => inventory.cases.push(Case {
-                    id,
-                    binary,
-                    name,
-                    ignored,
-                }),
-            }
-        }
+        choose(ctx, binary, (all, ignored), choice, &mut inventory)?;
     }
     Ok(inventory)
+}
+
+/// Lists one binary's cases on the caller's thread and adds those the target selects, with the
+/// same judgement as [`discover`]. The listing's stderr is not logged, because the target's final
+/// inventory lists the binary again and logs it then.
+pub(super) fn discover_one(
+    ctx: &RunCtx<'_>,
+    binary: &Arc<Binary>,
+    choice: Choice<'_>,
+    deadline: Instant,
+) -> fastgate_diag::Result<Inventory> {
+    let never = || false;
+    let names = || {
+        list(ctx, binary, false, deadline, &never)
+            .and_then(|all| Ok((all.names, list(ctx, binary, true, deadline, &never)?.names)))
+    };
+    let (all, ignored) = names()?;
+    let (all, ignored) = (
+        all.map_err(|why| incomplete(ctx, why))?,
+        ignored.map_err(|why| incomplete(ctx, why))?,
+    );
+    let mut inventory = Inventory::default();
+    choose(ctx, binary, (all, ignored), choice, &mut inventory)?;
+    Ok(inventory)
+}
+
+fn choose(
+    ctx: &RunCtx<'_>,
+    binary: &Arc<Binary>,
+    (all, ignored): (BTreeSet<String>, BTreeSet<String>),
+    choice: Choice<'_>,
+    inventory: &mut Inventory,
+) -> fastgate_diag::Result<()> {
+    if !ignored.is_subset(&all) {
+        return Err(incomplete(
+            ctx,
+            format!(
+                "the ignored inventory for {} differs from its test list",
+                binary.id
+            ),
+        ));
+    }
+    for name in all {
+        if choice
+            .configured_filter
+            .is_some_and(|filter| !name.contains(filter))
+        {
+            continue;
+        }
+        let id = CaseId(format!("{} {name}", binary.id));
+        let ignored = ignored.contains(&name);
+        match (ignored, &choice.mode) {
+            (true, RunIgnored::Default) => {
+                if choice.filter.is_none_or(|filter| filter.matches(&id)) {
+                    inventory
+                        .skipped
+                        .push(CaseResult::new(id, Reported::Skipped, None));
+                }
+            }
+            (false, RunIgnored::Only) => {}
+            _ => inventory.cases.push(Arc::new(Case {
+                id,
+                binary: Arc::clone(binary),
+                name,
+                ignored,
+            })),
+        }
+    }
+    Ok(())
 }
 
 /// One listing call as it ended: its stderr, kept for the log, and its names or why it has none.
@@ -100,7 +143,7 @@ struct Listed {
 /// ends at that failure, so neither is ever read.
 fn listed(
     ctx: &RunCtx<'_>,
-    binaries: &[Binary],
+    binaries: &[Arc<Binary>],
     width: u32,
     deadline: Instant,
 ) -> Vec<Option<fastgate_diag::Result<Listed>>> {
@@ -219,7 +262,18 @@ impl Completed {
     }
 }
 
-impl Case<'_> {
+impl Case {
+    /// A listed, not ignored case of `binary`, for tests of what runs it.
+    #[cfg(test)]
+    pub(super) fn listed(binary: &Arc<Binary>, name: &str) -> Arc<Self> {
+        Arc::new(Self {
+            id: CaseId(format!("{} {name}", binary.id)),
+            binary: Arc::clone(binary),
+            name: name.to_owned(),
+            ignored: false,
+        })
+    }
+
     pub(super) fn run(
         &self,
         ctx: &RunCtx<'_>,
@@ -421,71 +475,4 @@ fn case_summary(stdout: &str, reported: Reported) -> Option<pretty::Summary> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn inventory_keeps_qualified_labels_and_rejects_duplicate_rows() {
-        let inventory = names(b"a::b: test\nlong bench: benchmark\n").unwrap();
-        assert_eq!(inventory, BTreeSet::from(["a::b".to_owned()]));
-        assert!(names(b"a: test\na: test\n").is_err());
-        assert!(names(b"running 0 tests\n").is_err());
-    }
-
-    #[test]
-    fn rounded_time_cannot_pass_a_budget_inside_its_uncertainty() {
-        let line = "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s";
-        let summary = pretty::summary(line).unwrap().unwrap();
-        let wall = Duration::from_millis(55);
-        let elapsed = Duration::from_millis(30);
-        assert_eq!(
-            measured(&summary, wall, Some(Duration::from_millis(35))),
-            None
-        );
-        assert_eq!(
-            measured(&summary, wall, Some(Duration::from_millis(45))),
-            Some(elapsed)
-        );
-        assert_eq!(
-            measured(&summary, wall, Some(Duration::from_millis(15))),
-            Some(elapsed)
-        );
-        assert_eq!(measured(&summary, elapsed, Some(elapsed)), Some(elapsed));
-    }
-
-    #[test]
-    fn a_natural_exit_requires_one_complete_outcome_for_the_exact_case() {
-        assert_eq!(
-            witness("foo::bar", b"ok foo::bar\n", Some(0)),
-            Ok(Reported::Passed)
-        );
-        assert_eq!(
-            witness("foo::bar", b"failed foo::bar\n", Some(101)),
-            Ok(Reported::Failed)
-        );
-        assert!(witness("foo::bar", b"", Some(0)).is_err());
-        assert!(witness("foo::bar", b"ok foo::bar", Some(0)).is_err());
-        assert!(witness("foo::bar", b"ignored foo::bar\n", Some(0)).is_err());
-        assert!(witness("foo::bar", b"failed foo::bar\n", Some(0)).is_err());
-        assert!(witness("foo", b"ok foo::bar\n", Some(0)).is_err());
-        assert!(witness("foo::bar", b"ok foo::bar\nok another\n", Some(0)).is_err());
-    }
-
-    #[test]
-    fn nested_harness_output_cannot_replace_the_outer_outcome_or_supply_its_time() {
-        let outer = "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 2 filtered out; finished in 0.03s";
-        let noise = format!(
-            "running 1 test\ntest outer ... \nrunning 1 test\ntest nested ... ok\n{outer}\nok\n{outer}\n"
-        );
-        assert_eq!(
-            witness("outer", b"ok outer\n", Some(0)),
-            Ok(Reported::Passed)
-        );
-        assert!(witness("outer", b"", Some(0)).is_err());
-        assert!(case_summary(&noise, Reported::Passed).is_none());
-        assert_eq!(
-            case_summary(outer, Reported::Passed).unwrap().elapsed,
-            Duration::from_millis(30)
-        );
-    }
-}
+mod tests;

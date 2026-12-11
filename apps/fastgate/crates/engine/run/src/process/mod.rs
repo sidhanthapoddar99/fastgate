@@ -132,6 +132,7 @@ enum RunOutput<'a> {
     },
     Bounded(ByteBudget),
     Watched(ByteBudget, drain::Watch),
+    Streamed(ByteBudget, drain::Watch, drain::Watch),
 }
 
 impl Launcher {
@@ -364,6 +365,24 @@ impl Launcher {
         )
     }
 
+    /// [`Self::run_bounded_watched`], with `out` also shown each piece of stdout the moment it is
+    /// read, so a runner can act on its tool's records while the tool still runs. The captured
+    /// output is whole either way.
+    pub fn run_bounded_streamed(
+        &self,
+        argv: &[String],
+        cap: Duration,
+        bytes: usize,
+        (out, err): (drain::Watch, drain::Watch),
+    ) -> fastgate_diag::Result<Captured> {
+        self.run_producer(
+            argv,
+            &[],
+            Some(cap),
+            RunOutput::Streamed(ByteBudget::new(bytes), out, err),
+        )
+    }
+
     /// Captures both streams without writing the raw producer output to the shared log.
     pub fn run_bounded(
         &self,
@@ -409,7 +428,10 @@ impl Launcher {
             self.kill_tree();
             workload_exec
         };
-        let bounded = matches!(&output, RunOutput::Bounded(_) | RunOutput::Watched(..));
+        let bounded = matches!(
+            &output,
+            RunOutput::Bounded(_) | RunOutput::Watched(..) | RunOutput::Streamed(..)
+        );
         let drained = match output {
             RunOutput::Lines { stdout, stderr } => drain::wait(
                 producer,
@@ -431,6 +453,9 @@ impl Launcher {
             }
             RunOutput::Watched(bytes, err) => {
                 drain::capture_watched(producer, &limits, started, bytes, &mut kill, err)
+            }
+            RunOutput::Streamed(bytes, out, err) => {
+                drain::capture_streamed(producer, &limits, started, bytes, &mut kill, (out, err))
             }
         };
         owned::hold_if_stopping();
