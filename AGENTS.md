@@ -108,7 +108,7 @@ No web frontend. The terminal view's palettes live in `apps/fastgate/crates/inte
 
 ## Exceptions to the standard layout
 
-- This CLI has no Compose stack or local data core. The template's data-service and schema settings are empty. `ctl dev` has no host app to reload.
+- This CLI has no Compose stack or local data core. The template's data-service and schema settings are empty. So the repo keeps no `data/` folder: `.env.template` declares no `DATA_DIR`, and `ctl check` checks that folder only when `DATA_SVCS` names a service. `ctl dev` has no host app to reload.
 - `ctl test` and `ctl gate test` share the Rust worker. The full ladder takes the template's per-user lock and memory lid. A focused test also uses the lid. The scope preserves dollar signs in command arguments and closes gate lock descriptors before running tools. The Rust test worker uses umask 077 for private fixtures. From the Cargo workspace, run raw commands as `../../scripts/common/memory-scope.sh -- cargo …`.
 - `doc-pointer scripts/common/_container-logs.sh` keeps the copied helper's link to the template documentation, so the helper stays identical to the template.
 - `scripts/config/check.sh` batches source size, doc pointer and platform fork checks through `scripts/config/_source-checks.sh`. Run the helper's fixtures with `bun --no-env-file test scripts/gate/tests/check-source.test.ts` when changing those checks.

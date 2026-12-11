@@ -24,7 +24,8 @@ Rules
   storage   .env.template derives DATA_DIR and LOGS_DIR from \${BASE_DIR}, and BACKUP_DIR from
             \${LOGS_DIR} or \${BASE_DIR}, each below the line it reads ·
             in .env, no relative storage path resolves outside BASE_DIR (an absolute one is deliberate) ·
-            with .env, the DATA_DIR, LOGS_DIR and BACKUP_DIR folders exist and the current user can write
+            with .env, the LOGS_DIR and BACKUP_DIR folders, and DATA_DIR when DATA_SVCS names a service,
+            exist and the current user can write
             each — a deploy writes there, so the deploy user must own them (the fix names the chown) ·
             CONTAINER_LOGS_KEEP_DAYS is empty or a whole number of days
   layout    no package.json / bun.lock / pnpm-workspace.yaml at the root or directly in apps/ ·
@@ -428,7 +429,8 @@ check_storage_paths() {
     # The folders themselves: ctl writes the deploy record, logs, process records and backups there, so
     # the user who runs ctl must be able to write each. A subshell resolves them, so the values above stay
     # as written. The folders a bind mount uses below DATA_DIR belong to their containers and are not read.
-    if dirs=$(resolve_storage_dirs 2>&1 && printf '%s\n' "DATA_DIR=$DATA_DIR" "LOGS_DIR=$LOGS_DIR" "BACKUP_DIR=$BACKUP_DIR"); then
+    # A repo with no data service keeps no DATA_DIR, so the folder is checked only when DATA_SVCS names one.
+    if dirs=$(resolve_storage_dirs 2>&1 && { (( ${#DATA_SVCS[@]} )) && printf '%s\n' "DATA_DIR=$DATA_DIR"; printf '%s\n' "LOGS_DIR=$LOGS_DIR" "BACKUP_DIR=$BACKUP_DIR"; }); then
       while read_env_line key value; do
         problem=$(storage_dir_writable "$value") || fail ".env: $key — $problem"
       done <<< "$dirs"
