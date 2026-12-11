@@ -27,6 +27,7 @@ use fastgate_workspace::{
     git::Repo,
 };
 use std::{
+    borrow::Cow,
     collections::BTreeMap,
     ffi::OsString,
     path::PathBuf,
@@ -212,17 +213,22 @@ impl<'a> Run<'a> {
         Ok(Snapshot { inputs, facts })
     }
 
-    pub fn finish(mut self, report: &Report) -> Finished {
+    /// Stores the passes the run proved. `cap` says whether the run's unit kept clear of its hard
+    /// memory cap, read once every target here has ended: an `Err` gives why no pass is stored,
+    /// because an allocation the cap refused can end in a passing exit.
+    pub fn finish(mut self, report: &Report, cap: Result<(), String>) -> Finished {
         let retired = fastgate_diag::exit_code(&report.diagnostics) == 0;
         // The tools answered before the commands ran. Asking again after them is what lets a
         // compiler that changed during the run refuse the store.
         self.answers = tools::Answers::default();
         for target in &report.targets {
             let publication = self.pending.remove(&target.name).map(|pending| {
-                if retired {
-                    self.publish(target, pending)
+                if !retired {
+                    Ok(Cow::Borrowed("the run did not retire cleanly"))
+                } else if let Err(why) = &cap {
+                    Ok(Cow::Owned(why.clone()))
                 } else {
-                    Ok("the run did not retire cleanly")
+                    self.publish(target, pending).map(Cow::Borrowed)
                 }
             });
             // By default a run reports only the targets it considered, so a run with nothing
@@ -245,7 +251,7 @@ impl<'a> Run<'a> {
             if let Some(result) = publication {
                 note.why.push_str(". ");
                 match result {
-                    Ok(reason) => note.why.push_str(reason),
+                    Ok(reason) => note.why.push_str(&reason),
                     Err(why) => note.why.push_str(&why.0),
                 }
             } else if note.state == VerdictState::Reused && target.reused.is_none() {

@@ -16,7 +16,7 @@ use std::time::{Duration, Instant};
 
 mod final_evidence;
 
-pub use crate::isolation::outcome::{LauncherOom, SliceMemory};
+pub use crate::isolation::outcome::{CapHits, LauncherOom, SliceMemory};
 
 #[derive(Debug)]
 pub struct FailedScope(String);
@@ -213,6 +213,30 @@ fn read_cap_advice<T: Send + 'static>(
     read_before(MonotonicDeadline::after(WINDOW)?, move || Ok(read(&pin)))
         .ok()
         .flatten()
+}
+
+/// The cap counts of the slice at `dir`, read through a pin of its own as the launcher reads them.
+/// A process inside the slice reads its own run's slice, which cannot be replaced while it lives.
+pub fn slice_cap_hits(dir: &Path) -> Result<CapHits, String> {
+    let path = dir.to_path_buf();
+    let pin = fastgate_base::bounded_io::with_deadline(move || {
+        open(
+            path,
+            OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+            Mode::empty(),
+        )
+        .map_err(Into::into)
+    })
+    .map_err(|e| {
+        format!(
+            "could not open {} for its memory events: {e}",
+            dir.display()
+        )
+    })?;
+    let CapEvents {
+        max, oom, kills, ..
+    } = local_cap_events(&pin, dir, None)?;
+    Ok(CapHits { max, oom, kills })
 }
 
 fn local_cap_events(

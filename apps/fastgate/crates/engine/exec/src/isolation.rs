@@ -72,6 +72,19 @@ pub fn leased_target_peak(
     }
 }
 
+/// How often the run slice at `slice` met its own hard memory cap so far, from the same counts its
+/// launcher judges at the run's end. An error where they cannot be read, and on a host whose runs
+/// have no slice.
+pub fn slice_cap_hits(slice: &std::path::Path) -> Result<outcome::CapHits, String> {
+    #[cfg(target_os = "linux")]
+    return systemd::lease::slice_cap_hits(slice);
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = slice;
+        Err("this host keeps no slice memory events".into())
+    }
+}
+
 use crate::capabilities::{Declared, Kind};
 #[cfg(target_os = "linux")]
 use fastgate_base::process::Identity;

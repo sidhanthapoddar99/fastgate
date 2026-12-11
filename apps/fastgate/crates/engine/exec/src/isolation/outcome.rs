@@ -116,6 +116,23 @@ pub struct SliceMemory {
     pub cap_at_peak: Option<u64>,
 }
 
+/// The times a run's slice met its own hard memory cap, from the slice's own memory events: the
+/// counts its launcher judges once the run has ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CapHits {
+    pub max: u64,
+    pub oom: u64,
+    pub kills: u64,
+}
+
+impl CapHits {
+    /// Whether the cap acted at all: an allocation reached it, or the kernel ran out of memory
+    /// under it.
+    pub fn any(&self) -> bool {
+        self.max > 0 || self.oom > 0 || self.kills > 0
+    }
+}
+
 /// Which memory limit killed in a launcher's units.
 #[derive(Debug)]
 pub enum LauncherOom {

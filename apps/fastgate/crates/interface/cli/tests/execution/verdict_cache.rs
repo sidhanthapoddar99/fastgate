@@ -2,6 +2,7 @@
 
 mod environment;
 mod git_calls;
+mod memory_cap;
 mod rust;
 mod shadow;
 mod shadow_builds;

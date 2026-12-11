@@ -866,7 +866,10 @@ fn targets(
         .map(|store| store as &mut dyn session::VerdictCache);
     let report =
         session::run_with_verdict_cache(&req, &mut |e| progress.borrow_mut().event(e), observer)?;
-    let finished = verdicts.map_or_else(Default::default, |verdicts| verdicts.finish(&report));
+    // Every target here has ended, so a cap hit counted after this read cannot have reached one.
+    let finished = verdicts.map_or_else(Default::default, |verdicts| {
+        verdicts.finish(&report, run.machine.memory_cap_clear())
+    });
     if report.exit() == 0
         && report
             .targets

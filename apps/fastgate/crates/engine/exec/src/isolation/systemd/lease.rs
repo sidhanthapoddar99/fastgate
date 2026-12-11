@@ -26,7 +26,7 @@ mod ownership;
 pub mod presence;
 mod read_back;
 pub use memory_high::MemoryHigh;
-pub use oom::{CapBaseline, FailedScope, HeldUnit, LauncherOom, SliceMemory};
+pub use oom::{CapBaseline, FailedScope, HeldUnit, LauncherOom, SliceMemory, slice_cap_hits};
 pub use read_back::{Asked, applied, read_back};
 #[cfg(any(test, feature = "test-lease"))]
 pub mod testing;
