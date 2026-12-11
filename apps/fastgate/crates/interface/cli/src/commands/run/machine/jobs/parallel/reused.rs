@@ -42,7 +42,7 @@ impl Driver<'_, '_> {
                 .map(|(path, _)| path)
         };
         let go = fastgate_lang_go::Go::new(&go_cache);
-        let rust = fastgate_lang_rust::language::Rust::with_group_jobs(None);
+        let rust = fastgate_lang_rust::language::Rust::with_funding(None);
         let languages = crate::languages::run(&go, &rust);
         let scope = verdict_cache::Scope {
             loaded: self.work.loaded,
