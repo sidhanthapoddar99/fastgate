@@ -6,6 +6,7 @@
 use super::cgroup;
 use super::cgroup::manager::{self, keep_runtime, user_command};
 use super::scope::name as units;
+use super::scope_kills;
 use fastgate_base::RunId;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -206,7 +207,7 @@ impl Slice {
         }
         memory_high.verify(&self.dir)?;
         // The payload has not started, so no process of the scope can be killed alone.
-        cgroup::kill_as_group(&scope, deadline)?;
+        scope_kills::end_whole(&scope, deadline)?;
         let (owner, monitor) = self.bind_launcher_monitor(receipt)?;
         let slice = HeldUnit::from_slice(&self.dir, monitor);
         Ok(HeldUnit::hold_while(&scope, Some(deadline), cancelled)?
@@ -450,7 +451,7 @@ mod tests {
         assert!(available(), "the test needs the user manager");
         let (slice, mut child) = occupied_slice();
         let configured = slice.cap(64 << 20);
-        // systemd leaves the group kill to fastgate, which sets it before the payload starts.
+        // systemd leaves the group kill to fastgate, which asks for it before the payload starts.
         let scope = slice.dir().join(&slice.scope);
         let left = read_memory_limit(&scope, "memory.oom.group");
         let set = cgroup::kill_as_group(&scope, Instant::now() + Duration::from_secs(5));

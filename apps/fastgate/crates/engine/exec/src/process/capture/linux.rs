@@ -10,6 +10,7 @@ use crate::isolation::group::{retire, tree};
 use crate::isolation::systemd::cgroup::manager;
 use crate::isolation::systemd::retire as slice_retire;
 use crate::isolation::systemd::scope;
+use crate::isolation::systemd::scope_kills::ScopeKills;
 use crate::process::{Retire, drain, guard, lock, owned};
 use crate::scratch::Scratch;
 use fastgate_diag::{Diagnostic, codes};
@@ -50,6 +51,14 @@ pub(super) struct Redirected<'a, 'observer> {
 }
 
 pub(super) type InputWriter = JoinHandle<io::Result<()>>;
+
+/// The target slice a capture ran in, with the OOM kills of the scope it was placed in.
+struct Placed {
+    slice: Option<scope::Slice>,
+    kills: Option<ScopeKills>,
+}
+
+const OOM_KILLED: &str = "the kernel killed a process of the capture for memory";
 
 pub(super) static SLICES: Mutex<BTreeMap<String, scope::RunSlice>> = Mutex::new(BTreeMap::new());
 
@@ -258,7 +267,7 @@ impl Session {
         };
         let started = Instant::now();
         let deadline = started + limit;
-        let (mut child, spawned) =
+        let (mut child, spawned, kills) =
             self.start(&mut command, slice.as_ref(), check, deadline, limit)?;
         let pid = child.id() as i32;
         let writer = match write_input(&mut child, launch.into_input(), deadline) {
@@ -316,7 +325,8 @@ impl Session {
             }
             seen
         });
-        self.finish(captured, slice, &marker, writer, limit, proved)
+        let placed = Placed { slice, kills };
+        self.finish(captured, placed, &marker, writer, limit, proved)
     }
 
     fn start(
@@ -326,7 +336,7 @@ impl Session {
         check: Option<WorkCheck<'_>>,
         deadline: Instant,
         limit: Duration,
-    ) -> Result<(Child, Instant), Failed> {
+    ) -> Result<(Child, Instant, Option<ScopeKills>), Failed> {
         let fault = |error: &io::Error| {
             Diagnostic::error(
                 &codes::run::CANNOT_START,
@@ -342,6 +352,18 @@ impl Session {
             }
         };
         let spawned = std::cell::Cell::new(Instant::now());
+        let kills = std::cell::Cell::new(None);
+        // The scope ends as a whole on an OOM kill, and its count is taken, before the gate opens.
+        let place = |pid| {
+            let Some(slice) = slice else {
+                return Ok(());
+            };
+            let held = slice
+                .producer_scope(pid, Some(deadline))
+                .and_then(|scope| ScopeKills::hold(&scope, true));
+            kills.set(Some(held.map_err(|why| fault(&io::Error::other(why)))?));
+            Ok(())
+        };
         authorize(owned::WorkPhase::Preflight, &mut || Ok(()))
             .and_then(|()| {
                 if let Some(slice) = slice {
@@ -359,11 +381,11 @@ impl Session {
                     },
                     Some(self.scratch.path()),
                     Some(deadline),
-                    |_| Ok(()),
+                    place,
                     |open| authorize(owned::WorkPhase::Handoff, &mut || open(b"start\n")),
                     fault,
                 )
-                .map(|child| (child, spawned.get()))
+                .map(|child| (child, spawned.get(), kills.take()))
             })
             .map_err(|error| {
                 if owned::launches_blocked() {
@@ -382,7 +404,7 @@ impl Session {
     fn finish(
         &self,
         monitored: Result<drain::Drained, drain::MonitorFailed>,
-        slice: Option<scope::Slice>,
+        Placed { slice, kills }: Placed,
         marker: &Path,
         writer: Option<InputWriter>,
         limit: Duration,
@@ -419,6 +441,13 @@ impl Session {
         verify_completion(seen.termination, limit, retire, seen.abandoned)?;
         if requested {
             return Ok(Output::default());
+        }
+        // The watch ends the scope on a kill, but the leader may exit before it acts, so its
+        // output is no pass once a kill is counted, or while one cannot be ruled out.
+        if let Some(kills) = kills
+            && kills.rose().map_err(Failed::Incomplete)?
+        {
+            return Err(Failed::Incomplete(OOM_KILLED.into()));
         }
         if !ready.is_ok_and(|bytes| bytes == b"ready") {
             return Err(Failed::Start("could not start the launcher".into()));

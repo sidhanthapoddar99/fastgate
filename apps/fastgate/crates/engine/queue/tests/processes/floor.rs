@@ -356,6 +356,69 @@ fn a_launcher_scope_oom_ends_the_whole_scope_without_a_failed_unit() {
     assert!(!dir.exists(), "the original cgroup must be gone");
 }
 
+/// systemd-oomd ends the launcher's whole scope under memory pressure and marks it first. The
+/// kernel counts no OOM kill for that, and under `OOMPolicy=continue` systemd records no failed
+/// result, so only the mark, read through the pin the waiter took while the scope lived, settles
+/// the lost launcher as a memory retirement.
+#[test]
+fn an_oomd_kill_of_the_launcher_scope_is_a_memory_retirement() {
+    use rustix::fs::{XattrFlags, setxattr};
+
+    const RUN: &str = "oomd-launcher";
+    let _one = serial();
+    let root = tempfile::tempdir().expect("fixture");
+    let q = helper::queue(root.path());
+    if !q.scopes || !fastgate_queue::scope::available() {
+        return;
+    }
+    let mut request = helper::request(RUN, "p", Class::Suite, 1);
+    request.ask.memory = OOM_CAP;
+    let mut lease = q.admit(request, Wait::No, &mut |_| {}).expect("lease");
+    let (gate, input) = held::Gate::new();
+    let command = [
+        "/bin/bash".into(),
+        "-c".into(),
+        format!("{}\nexec sleep 30", held::hold_script()).into(),
+    ];
+    let Launch::Started(started) = lease
+        .launch(&command, |cmd| {
+            cmd.stdin(input);
+        })
+        .expect("launch")
+    else {
+        panic!("the command did not start");
+    };
+    let run = helper::HeldLaunch::new(started, gate);
+    wait_for_start_receipt(run.started());
+    let id = RunId::new(RUN).expect("id");
+    let record = q
+        .store
+        .launch_record(&id)
+        .expect("read launch")
+        .expect("launch record");
+    let dir = record.slice_dir.expect("owned slice");
+    let scope = dir.join(record.scope.expect("launcher scope"));
+    let mut cleanup = held::SliceCleanup::new(q.store.lease_path(&id).with_extension("run"));
+    cleanup.remember();
+    run.gate.release();
+    // Stand in for systemd-oomd once the waiter has had time to pin the scope.
+    let oomd = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(1500));
+        for (name, value) in [("user.oomd_ooms", b"1"), ("user.oomd_kill", b"2")] {
+            setxattr(&scope, name, value, XattrFlags::empty()).expect("mark the launcher scope");
+        }
+        std::fs::write(scope.join("cgroup.kill"), "1").expect("kill the launcher scope");
+    });
+    let finished = run.wait();
+    oomd.join().expect("the oomd stand-in");
+    let finished = finished.expect("a lost launcher with an oomd mark is judged");
+    let Ended::Retired(why) = &finished.ended else {
+        panic!("{finished:?}");
+    };
+    assert!(why.contains("OOM kill in the launcher scope"), "{why}");
+    assert!(!dir.exists(), "the original cgroup must be gone");
+}
+
 /// Hold the launcher alive while the quiet sibling scope records a kernel kill.
 fn start_oom_fixture(q: &Queue) -> (Lease, Box<Started>, held::Gate) {
     let mut request = helper::request(OOM_RUN, "p", Class::Suite, 1);

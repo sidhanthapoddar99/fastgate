@@ -92,6 +92,9 @@ impl ReceiptOwner {
 pub(super) struct SampledSlice {
     owner: SliceOwnership,
     pin: Pin,
+    /// The launcher's scope, pinned while it lived, so a systemd-oomd mark on it can still be read
+    /// once the launcher is lost and the scope collected.
+    launcher: Option<Pin>,
     peak: Option<u64>,
     recorder: recorder::Activity,
 }
@@ -589,11 +592,15 @@ impl Started {
             *sampled = Some(SampledSlice {
                 owner,
                 pin,
+                launcher: None,
                 peak: None,
                 recorder: recorder::Activity::default(),
             });
         }
         if let Some(sampled) = sampled {
+            if sampled.launcher.is_none() {
+                sampled.launcher = slice.pin_launcher_scope(&sampled.pin);
+            }
             sampled.sample();
             if matches!(startup, Startup::Executed) {
                 sampled.recorder.sample(&sampled.pin, &slice.name);
@@ -647,11 +654,17 @@ impl Started {
             return self.settle_without_slice(deadline);
         };
         let dir = slice.dir();
-        let SampledSlice { owner, pin, .. } = self.pinned_sample(slice, sampled)?;
+        let SampledSlice {
+            owner,
+            pin,
+            launcher,
+            ..
+        } = self.pinned_sample(slice, sampled)?;
         let observation_error = wait_for_empty(&dir, &pin, deadline);
         // Read before the stop, which collects the slice and with it the counters.
         let oom = interrupted_receipt.map_or(Ok((None, None)), |ack| {
-            slice.launcher_oom(&owner, &pin, ack.scope_invocation.as_deref())
+            let invocation = ack.scope_invocation.as_deref();
+            slice.launcher_oom(&owner, &pin, invocation, launcher.as_ref())
         });
         let kernel_memory_peak = if terminal_memory
             .is_some_and(|memory| memory.owner == owner && memory.kernel_memory_peak.is_some())
@@ -722,6 +735,7 @@ impl Started {
         Ok(SampledSlice {
             owner,
             pin,
+            launcher: None,
             peak: None,
             recorder: recorder::Activity::default(),
         })
@@ -1011,6 +1025,7 @@ mod tests {
                 Some(SampledSlice {
                     owner,
                     pin,
+                    launcher: None,
                     peak: Some(4096),
                     recorder: recorder::Activity::default(),
                 }),
@@ -1048,6 +1063,7 @@ mod tests {
         let original = SampledSlice {
             owner,
             pin,
+            launcher: None,
             peak: Some(4096),
             recorder: recorder::Activity::default(),
         };

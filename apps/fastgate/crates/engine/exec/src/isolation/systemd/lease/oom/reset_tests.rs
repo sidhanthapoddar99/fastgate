@@ -27,7 +27,7 @@ fn an_owned_failed_scope_is_reset_by_its_invocation() {
             dir: PathBuf::from("."),
             fd: Arc::new(fs::File::open(".").unwrap().into()),
             scope: Some(("fixture.scope".into(), invocation.into())),
-            parent: None,
+            kills: None,
         };
         assert_eq!(unit.killed(), Ok(true));
         return;

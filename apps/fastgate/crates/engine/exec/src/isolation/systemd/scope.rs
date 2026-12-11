@@ -379,7 +379,7 @@ impl Slice {
 
     /// The startup shell is still gated while the parent pins its direct scope and slice. The
     /// scope is set to end as a whole when the kernel kills one of its processes for memory, before
-    /// the gate opens, because it starts with `OOMPolicy=continue`.
+    /// the gate opens, because it starts with `OOMPolicy=continue`, and this process watches it.
     pub fn producer_scope(&self, pid: u32, deadline: Option<Instant>) -> Result<PathBuf, String> {
         let proc = format!("/proc/{pid}/cgroup");
         let read = || {
@@ -401,7 +401,7 @@ impl Slice {
                 self.dir.display()
             )
         })?;
-        cgroup::kill_as_group(&scope, deadline)?;
+        super::scope_kills::end_whole(&scope, deadline)?;
         Ok(scope)
     }
 }

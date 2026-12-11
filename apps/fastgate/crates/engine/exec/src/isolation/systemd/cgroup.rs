@@ -51,12 +51,12 @@ pub(crate) fn within<T: Send + 'static>(
     IO.run(deadline, work)
 }
 
-/// Makes the kernel end every process of the scope at `dir` when it kills one of them for memory,
-/// and reads the bit back. Scopes start with `OOMPolicy=continue`, so systemd neither sets this
-/// bit nor marks the unit failed with `oom-kill`, which a desktop reports as an application it
-/// stopped for low memory; fastgate sets the bit itself before any workload runs instead. systemd
-/// writes 0 back only when it applies the unit's settings again, which fastgate never asks of a
-/// running scope.
+/// Asks the kernel to end every process of the scope at `dir` when it kills one of them for
+/// memory, and reads the bit back. Scopes start with `OOMPolicy=continue`, so systemd neither sets
+/// this bit nor marks the unit failed with `oom-kill`, which a desktop reports as an application it
+/// stopped for low memory. systemd also writes 0 back whenever it applies the unit's settings
+/// again, which another unit starting nearby can cause at any time, so nothing relies on the bit
+/// staying set.
 pub(crate) fn kill_as_group(dir: &Path, deadline: Instant) -> Result<(), String> {
     use std::io::Write;
     let file = dir.join("memory.oom.group");

@@ -111,7 +111,7 @@ mod tests {
             dir: crate::isolation::systemd::cgroup::dir(UNIT),
             fd: Arc::new(fs::File::open(dir).expect("pin scope fixture").into()),
             scope: Some((UNIT.into(), INVOCATION.into())),
-            parent: None,
+            kills: None,
         }
     }
 

@@ -169,7 +169,12 @@ pub(crate) mod systemd {
                 _: &SliceOwnership,
                 _: &Pin,
                 _: Option<&str>,
+                _: Option<&Pin>,
             ) -> Result<(Option<LauncherOom>, Option<FailedScope>), String> {
+                match self.never {}
+            }
+
+            pub(crate) fn pin_launcher_scope(&self, _: &Pin) -> Option<Pin> {
                 match self.never {}
             }
 
