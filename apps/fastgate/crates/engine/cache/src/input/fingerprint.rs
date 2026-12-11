@@ -3,6 +3,8 @@ use fastgate_base::fs::{file, file::FileId};
 use sha1::Sha1;
 use std::time::Duration;
 
+mod absent;
+
 /// A file's stat vouches for its bytes only once its change and modification times are older
 /// than this window and not in the future. A same-size rewrite in place within one filesystem
 /// timestamp tick keeps the inode, size and times, so a file touched more recently, or dated
@@ -12,6 +14,9 @@ const QUIET_WINDOW: Duration = Duration::from_secs(2);
 #[derive(Debug, Eq, PartialEq)]
 pub(super) struct Snapshot {
     pub(super) digest: [u8; 32],
+    /// The kernel revision of the entry at the input's own path, which a command's look after it
+    /// ran must find unchanged. `None` for an absent path and for a folder read only for its
+    /// metadata.
     revision: Option<Revision>,
     memo: Option<Memo>,
 }
@@ -138,13 +143,7 @@ pub(super) fn capture_at(
     let real = match fastgate_base::path::canonical(path) {
         Ok(real) if !forbidden(&real) => real,
         Ok(_) => return Err(io::ErrorKind::PermissionDenied.into()),
-        Err(why) if why.kind() == io::ErrorKind::NotFound => {
-            return Ok(Snapshot {
-                digest: missing_digest(),
-                revision: missing_parent(path)?,
-                memo: None,
-            });
-        }
+        Err(why) if why.kind() == io::ErrorKind::NotFound => return absent::snapshot(path),
         Err(why) => return Err(why),
     };
     let meta = fs::metadata(&real)?;
@@ -161,18 +160,6 @@ pub(super) fn capture_at(
         revision: (!meta.is_dir() || kind == InputKind::DirectoryListing).then_some(revision),
         memo,
     })
-}
-
-fn missing_parent(path: &Path) -> io::Result<Option<Revision>> {
-    for parent in path.ancestors().skip(1) {
-        match fs::symlink_metadata(parent) {
-            Ok(meta) if meta.is_dir() => return Revision::from_path(parent, &meta).map(Some),
-            Ok(_) => return Ok(None),
-            Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
-            Err(error) => return Err(error),
-        }
-    }
-    Ok(None)
 }
 
 pub(super) fn missing_digest() -> [u8; 32] {

@@ -293,8 +293,8 @@ target-dir = 'target-zeta'\n";
         assert_eq!(code(&out), 0, "{doc}");
         doc
     };
-    // A run stores no pass when an input's folder changes while it runs, as the first run's new
-    // target folder does, so warm up until beta and gamma both reuse a stored pass.
+    // A lookup can draw a matching pass for a verification sample, which runs fresh, so warm up
+    // until beta and gamma both reuse a stored pass.
     let reused = |doc: &Value| {
         ["beta", "gamma"]
             .iter()

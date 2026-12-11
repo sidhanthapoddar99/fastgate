@@ -39,6 +39,8 @@ pub struct InputStamp {
     digest: [u8; 32],
     #[serde(default, skip_serializing_if = "Option::is_none")]
     memo: Option<Memo>,
+    /// The entry at the path when it was stamped, compared only between two looks of one run and
+    /// never stored. An absent path observes nothing, so a change beside it is not a change to it.
     #[serde(skip)]
     observation: Option<Revision>,
 }
