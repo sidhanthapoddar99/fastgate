@@ -139,6 +139,8 @@ pub mod runner {
         pub packages: Vec<Package>,
         pub workspace_default_members: Vec<String>,
         pub workspace_root: PathBuf,
+        /// Cargo's output folder when no command-line flag moves it.
+        pub target_directory: PathBuf,
     }
 
     /// One package of the workspace.
@@ -160,6 +162,11 @@ pub mod runner {
         pub doctest: bool,
         #[serde(default)]
         pub crate_types: Vec<String>,
+        /// Whether `cargo test` builds it as a test by default.
+        pub test: bool,
+        /// Features that must be on before Cargo builds it at all.
+        #[serde(default, rename = "required-features")]
+        pub required_features: Vec<String>,
     }
 }
 

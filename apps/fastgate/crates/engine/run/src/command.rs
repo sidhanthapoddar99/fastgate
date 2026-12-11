@@ -97,6 +97,7 @@ impl Runner for CommandRunner<'_> {
             tool: ToolObservation::NotApplicable,
 
             warnings: Vec::new(),
+            build_mode: None,
         }
     }
 }

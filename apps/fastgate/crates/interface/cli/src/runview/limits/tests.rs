@@ -237,6 +237,7 @@ fn target(cell: &Cell, note: Option<String>) -> TargetReport {
         filter_missed: false,
         tool: None,
         filterable: true,
+        build_mode: None,
         wall: Duration::from_millis(1_250),
         peak_bytes: (cell.peak_scope() != "none").then_some(384 << 20),
         build_placement: fastgate_run::placement::Placement::Disk("test fixture".into()),

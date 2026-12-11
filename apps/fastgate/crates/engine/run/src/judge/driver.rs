@@ -44,6 +44,8 @@ pub struct Driven {
     pub tool: Option<String>,
     /// The runner can run a chosen case.
     pub filterable: bool,
+    /// How the runner built the tests it ran, as `Executed` names it.
+    pub build_mode: Option<&'static str>,
 }
 
 /// The sink that keeps streamed results as the runner gave them, for the judge, and passes each
@@ -104,6 +106,7 @@ pub fn drive<R: Runner + ?Sized>(
         executed.end.as_ref(),
     );
     let tool = executed.tool.shown();
+    let build_mode = executed.build_mode;
     Driven {
         evidence: Evidence {
             target: ctx.target.to_owned(),
@@ -120,6 +123,7 @@ pub fn drive<R: Runner + ?Sized>(
         },
         tool,
         filterable: caps.filter,
+        build_mode,
     }
 }
 

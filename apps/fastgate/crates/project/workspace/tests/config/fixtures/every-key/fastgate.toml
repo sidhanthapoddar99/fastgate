@@ -10,6 +10,10 @@ show-insights = true
 tier = "fast"
 budget = "30s"
 fail_fast = false
+[rust]
+build-once = true
+one-target = "alone"
+
 [selection]
 ignore-untracked = ["Binary/**", "ISSetupFile/**"]
 

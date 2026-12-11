@@ -72,6 +72,14 @@
       "description": "The most of fastgate's machine budget this project's runs may hold at once, across all\nits worktrees. Without it, a project may use the whole budget.",
       "default": {}
     },
+    "rust": {
+      "$ref": "#/$defs/RustSection",
+      "description": "How the Rust test targets of one Cargo workspace build.",
+      "default": {
+        "build-once": true,
+        "one-target": "alone"
+      }
+    },
     "rule": {
       "type": "array",
       "items": {
@@ -265,17 +273,6 @@
       },
       "description": "`[log]`: each run's log, the readable progress and results, and its report, the document\n`--json` prints. `--log` names the file for one run, and `--headless` always writes one."
     },
-    "Intelligence": {
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "enabled": {
-          "type": "boolean",
-          "description": "Opt in to project intelligence checks.",
-          "default": false
-        }
-      }
-    },
     "BetaSection": {
       "type": "object",
       "additionalProperties": false,
@@ -289,6 +286,17 @@
         }
       },
       "description": "Optional project checks."
+    },
+    "Intelligence": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "type": "boolean",
+          "description": "Opt in to project intelligence checks.",
+          "default": false
+        }
+      }
     },
     "ExternalDef": {
       "type": "object",
@@ -328,6 +336,38 @@
           "pattern": "^((100|[1-9]?[0-9])%|(0|[1-9][0-9]*)(\\.[0-9]+)?(KiB|MiB|GiB|TiB))$"
         }
       }
+    },
+    "RustSection": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "build-once": {
+          "type": "boolean",
+          "description": "Build a run's Rust targets that agree with one `cargo test --no-run` for all their\ndeclared packages, so Cargo compiles each crate once. `false` gives every target its own\nCargo call.",
+          "default": true
+        },
+        "one-target": {
+          "$ref": "#/$defs/OneTarget",
+          "description": "What a run that selects exactly one of those targets builds: `alone`, its own packages with\ntheir own features, or `group`, every target it agrees with, with the features they get\ntogether.",
+          "default": "alone"
+        }
+      },
+      "description": "`[rust]`: how the Rust test targets of one Cargo workspace build. Targets build together when\nthey agree on their folder, command wrapper, variables, steps, manifest, output folder, profile\nand target kinds, and each names its packages and sets no features."
+    },
+    "OneTarget": {
+      "oneOf": [
+        {
+          "type": "string",
+          "const": "alone",
+          "description": "The target's own packages, with their own features."
+        },
+        {
+          "type": "string",
+          "const": "group",
+          "description": "The whole group, with the features its packages get together."
+        }
+      ],
+      "description": "What a run with exactly one Rust target of a build group builds."
     },
     "RuleDef": {
       "type": "object",

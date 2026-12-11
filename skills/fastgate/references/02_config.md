@@ -128,6 +128,7 @@ A whole-command target without `junit`, and a `parts` target, run as one case an
 - Commit `Cargo.lock`, as step 5 of `SKILL.md` § Adopt fastgate in a repository says. When a Rust target stops with exit 3 and a hint to run `mise install`, read the target's log first, because a missing lockfile shows only there.
 - The built-in runner applies `case-wrap` only to native test cases. The command receives the test executable and its arguments. For database tests, start a database session and set `case-wrap = ["fastgate", "wrap-db"]`.
 - `fastgate plan` can add Rust targets from Cargo metadata that the rules miss.
+- A run's Rust targets that agree on folder, wrapper, `env`, `needs`, manifest, `target-dir`, `profile` and target kinds, and that each name `packages` and set no `features`, build with one `cargo test --no-run` for every package they declare, so Cargo compiles each crate once. Each target keeps its own verdict, and its `--json` report row says `"rust_build": "group"`. A run that selects one such target builds it alone (`"alone"`), with its own features, unless `[rust] one-target = "group"`. `[rust] build-once = false` gives every target its own Cargo call.
 - Cargo controls its output directory by default. Set a positive `[builds] ram-budget` in the global config to let fastgate place eligible Rust builds on an existing tmpfs. An explicit `target-dir`, a custom Cargo output setting, or a run that borrows an enclosing lease keeps Cargo's original placement. Cargo keeps native and WASM output in their respective target profiles.
 
 ## `fastgate check`
@@ -164,6 +165,7 @@ Errors carry the file, line and column of the bad value. Fix every warning befor
 | `[defaults]` | `tier`, `budget`, `fail_fast` | `fastgate config explain defaults.budget` |
 | `[step.<name>]` | a preparation command several targets `needs`, run once per run | `fastgate config explain step` |
 | `[share]` | the most of the machine this project's runs may hold at once, across its worktrees | `06_queue-and-status.md` |
+| `[rust]` | `build-once` and `one-target`: whether a run's Rust targets share one Cargo build | `fastgate config explain rust.one-target` |
 | `[log]` | where each run writes `run.log` and `report.json` | `fastgate config explain log.dir` |
 | `[selection]` | `ignore-untracked`: untracked paths that never count as changed | `fastgate config explain selection.ignore-untracked` |
 | `[cache]` | directory exclusions for the declared-inputs walk and `strip-session-env` | `04_cache.md` |

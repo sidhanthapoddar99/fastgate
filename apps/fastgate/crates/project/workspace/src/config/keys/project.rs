@@ -45,6 +45,9 @@ pub struct ProjectFile {
     /// its worktrees. Without it, a project may use the whole budget.
     #[serde(default)]
     pub share: ShareSection,
+    /// How the Rust test targets of one Cargo workspace build.
+    #[serde(default)]
+    pub rust: RustSection,
     /// Ownership rules, tried in order: a changed path takes the owner of the first rule whose
     /// `paths` match it and whose `except` does not. A path no rule matches runs every default
     /// target. Each target's `owns` adds a rule after all of these.
@@ -85,6 +88,7 @@ pub const PROJECT_KEYS: &[&str] = &[
     "beta",
     "external",
     "share",
+    "rust",
     "rule",
     "group",
     "target",
@@ -240,6 +244,50 @@ pub struct ShareSection {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "schema", schemars(regex(pattern = fastgate_base::amount::MEMORY_PATTERN)))]
     pub memory: Option<Sourced<String>>,
+}
+
+/// `[rust]`: how the Rust test targets of one Cargo workspace build. Targets build together when
+/// they agree on their folder, command wrapper, variables, steps, manifest, output folder, profile
+/// and target kinds, and each names its packages and sets no features.
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(deny_unknown_fields, rename_all = "kebab-case")]
+pub struct RustSection {
+    /// Build a run's Rust targets that agree with one `cargo test --no-run` for all their
+    /// declared packages, so Cargo compiles each crate once. `false` gives every target its own
+    /// Cargo call.
+    #[serde(default = "default_build_once")]
+    pub build_once: Sourced<bool>,
+    /// What a run that selects exactly one of those targets builds: `alone`, its own packages with
+    /// their own features, or `group`, every target it agrees with, with the features they get
+    /// together.
+    #[serde(default)]
+    pub one_target: Sourced<OneTarget>,
+}
+
+impl Default for RustSection {
+    fn default() -> Self {
+        Self {
+            build_once: default_build_once(),
+            one_target: Sourced::default(),
+        }
+    }
+}
+
+fn default_build_once() -> Sourced<bool> {
+    Sourced::default_value(true)
+}
+
+/// What a run with exactly one Rust target of a build group builds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize, Serialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(rename_all = "kebab-case")]
+pub enum OneTarget {
+    /// The target's own packages, with their own features.
+    #[default]
+    Alone,
+    /// The whole group, with the features its packages get together.
+    Group,
 }
 
 /// An explicitly named filesystem tree, with the targets that read its files.

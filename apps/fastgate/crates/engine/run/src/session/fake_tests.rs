@@ -114,6 +114,7 @@ fn run_project(driver: &Driver, config: &str, targets: &[&str]) -> Report {
         languages: &languages,
         dir: &dir,
         run_id: &run_id,
+        invocation: &run_id,
         filter: None,
         priorities: &BTreeMap::new(),
         machine: &Alone,

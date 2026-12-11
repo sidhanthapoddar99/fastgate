@@ -132,6 +132,7 @@ fn failed_target(case: &str) -> TargetReport {
         filter_missed: false,
         tool: None,
         filterable: true,
+        build_mode: None,
         wall: std::time::Duration::ZERO,
         peak_bytes: None,
         build_placement: fastgate_run::placement::Placement::Disk("test fixture".into()),

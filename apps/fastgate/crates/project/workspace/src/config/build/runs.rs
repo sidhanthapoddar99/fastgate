@@ -118,6 +118,21 @@ pub struct RustBuild {
     pub target_dir: Option<String>,
     pub profile: Option<String>,
     pub targets: RustTargets,
+    /// The build this target shares with the other targets of its group in this run, or `None`
+    /// when it builds alone. The config never sets it; a run fills it in for its selection.
+    pub group: Option<Box<RustGroup>>,
+}
+
+/// One Cargo build for several Rust targets that agree on everything but their packages.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RustGroup {
+    /// The group's targets, by name.
+    pub members: Vec<String>,
+    /// Every member's declared packages, each once, in the order the members name them.
+    pub packages: Vec<String>,
+    /// The target kinds every member declares, which a narrower selection of one target in a
+    /// run does not change.
+    pub targets: RustTargets,
 }
 
 /// An empty set takes Cargo's default selection, which includes documentation tests.
@@ -465,6 +480,7 @@ fn rust_kind(
             tests: def.tests.as_ref().is_some_and(|v| v.value),
             named: strings(&def.test),
         },
+        group: None,
     };
     let doc_only = def.doc.as_ref().is_some_and(|doc| doc.value);
     if let Some(doc) = def

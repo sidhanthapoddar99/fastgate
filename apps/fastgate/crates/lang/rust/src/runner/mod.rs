@@ -3,10 +3,12 @@
 mod args;
 mod cargo;
 mod docs;
+mod group;
 mod harness;
 pub mod ids;
 mod pool;
 mod pretty;
+mod shared;
 
 use fastgate_diag::{Diagnostic, codes::run as code};
 use fastgate_run::case::{CaseId, CaseResult, Reported};
@@ -118,9 +120,10 @@ impl RustRunner<'_> {
             docs::append(ctx, &mut executed, docs);
             return Ok(executed);
         }
-        let mut binaries = match cargo::build(ctx, &self.settings.build, &metadata, deadline)? {
+        let (built, features) = cargo::build(ctx, &self.settings.build, &metadata, deadline)?;
+        let mut binaries = match built {
             cargo::Build::Ready(binaries) => binaries,
-            cargo::Build::Failed(why) => return Ok(unbuilt(why)),
+            cargo::Build::Failed(why) => return Ok(unbuilt(why, features)),
         };
         let case_width = width;
         for binary in &mut binaries {
@@ -143,6 +146,7 @@ impl RustRunner<'_> {
             deadline,
         )?;
         let mut native = self.run_cases(ctx, filter, phase, sink, case_width, deadline, inventory);
+        native.build_mode = Some(features);
         if automatic_docs
             && native.faults.is_empty()
             && matches!(phase, Phase::Running)
@@ -235,7 +239,7 @@ fn tool() -> ToolObservation {
     ToolObservation::Read("fastgate rust".into())
 }
 
-fn unbuilt(why: Diagnostic) -> Executed {
+fn unbuilt(why: Diagnostic, features: &'static str) -> Executed {
     Executed {
         inventory: Listing::Unbuilt(why),
         end: None,
@@ -243,6 +247,7 @@ fn unbuilt(why: Diagnostic) -> Executed {
         tool: tool(),
 
         warnings: Vec::new(),
+        build_mode: Some(features),
     }
 }
 
@@ -264,6 +269,7 @@ fn result(ids: Vec<CaseId>, rows: Vec<CaseResult>, faults: Vec<Diagnostic>) -> E
         tool: tool(),
 
         warnings: Vec::new(),
+        build_mode: None,
     }
 }
 

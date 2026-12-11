@@ -181,6 +181,7 @@ pub(super) fn run(
         width,
         case_order: part_order.as_deref().unwrap_or(priorities),
         launcher: &launcher,
+        invocation: req.invocation,
         placement: Some(&placement),
     };
     progress(in_part(
@@ -242,6 +243,7 @@ pub(super) fn run(
         filter_missed: verdict.filter_missed,
         tool: pass.tool,
         filterable: pass.filterable,
+        build_mode: pass.build_mode,
         wall: started.elapsed(),
         peak_scope: super::peak_scope(peak_bytes),
         peak_bytes,
@@ -281,6 +283,7 @@ pub(super) struct Pass {
     pub first_failed: Option<CaseId>,
     tool: Option<String>,
     filterable: bool,
+    build_mode: Option<&'static str>,
     pub peak_bytes: Option<u64>,
     pub busy: Option<crate::process::busy::Busy>,
     build: Build,
@@ -318,6 +321,7 @@ pub(super) fn judged(
         first_failed,
         tool: driven.tool,
         filterable: driven.filterable,
+        build_mode: driven.build_mode,
         peak_bytes: finished.peak_bytes,
         busy,
         build: match evidence.selection {
@@ -396,6 +400,7 @@ fn drive(
             evidence: Evidence::stopped(ctx.target, d),
             tool: None,
             filterable: false,
+            build_mode: None,
         }
     }
 }

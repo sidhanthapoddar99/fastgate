@@ -273,6 +273,7 @@ fn report(
         filter_missed: verdict.filter_missed,
         tool: None,
         filterable: true,
+        build_mode: None,
         wall: samples.wall,
         peak_bytes: samples.peak,
         peak_scope: super::peak_scope(samples.peak),

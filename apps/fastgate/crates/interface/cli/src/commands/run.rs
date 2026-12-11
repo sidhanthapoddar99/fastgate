@@ -784,8 +784,10 @@ fn targets(
     let part = run.job.and_then(|job| job.part.as_ref());
     let file_cases = per_file::for_run(run.loaded, &picked.targets, run.job)
         .map_err(|why| Diagnostic::error(&code::CANNOT_START, why))?;
-    let scoped =
-        fastgate_lang_rust::cargo::scoped_runs(&run.loaded.config.runs, &picked.rust_scopes);
+    // Rust targets of one group share one Cargo build, chosen from the whole run's selection.
+    let selection = run.job.map_or(&picked.targets, |job| &job.selection);
+    let config = fastgate_lang_rust::builds::group::for_run(&run.loaded.config, selection);
+    let scoped = fastgate_lang_rust::cargo::scoped_runs(&config.runs, &picked.rust_scopes);
     let go_cache = || {
         run.home
             .cache_dir(fastgate_store::CacheShare::Go, run.project)
@@ -795,7 +797,7 @@ fn targets(
     let languages = crate::languages::run(&go);
     let req = Request {
         root: &run.loaded.root,
-        config: &run.loaded.config,
+        config: &config,
         targets: &picked.targets,
         part,
         file_cases: Some(&file_cases),
@@ -803,6 +805,10 @@ fn targets(
         languages: &languages,
         dir: run.run_dir,
         run_id: run.run_id,
+        // A worker's own run ID names its job alone; its coordinator's names the whole run.
+        invocation: run
+            .job
+            .map_or(run.run_id, |job| job.coordinator.run.as_str()),
         filter,
         priorities: &priorities,
         machine: run.machine,

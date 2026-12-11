@@ -166,6 +166,7 @@ fn cargo_arguments_keep_the_exact_package_and_pass_literal_case_arguments() {
         profile: Some("checked".to_owned()),
         target_dir: Some("custom-target".to_owned()),
         targets: Default::default(),
+        group: None,
     };
     let words = command(
         &build,

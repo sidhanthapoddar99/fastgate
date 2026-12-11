@@ -11,7 +11,7 @@ use crate::config::keys::beta::BetaSection;
 use crate::config::keys::global::{Builds, CacheRetention, GLOBAL_KEYS, Reserve};
 use crate::config::keys::project::{
     CacheSection, Defaults, ExternalDef, GroupDef, PROJECT_KEYS, ProjectSection, RuleDef,
-    SelectionSection, ShareSection, StepDef, TargetDef,
+    RustSection, SelectionSection, ShareSection, StepDef, TargetDef,
 };
 use crate::config::tree::{Node, Value, join_index, join_key};
 use fastgate_base::amount::Unit;
@@ -47,6 +47,7 @@ pub fn project_layer(tree: &Node) -> Vec<Diagnostic> {
                 let forms = [("cpu", Unit::Threads), ("memory", Unit::Memory)];
                 amounts(node, name, &forms, &mut faults);
             }
+            "rust" => check_fields::<RustSection>(node, name, &sink),
             "rule" => each_element::<RuleDef>(node, name, &sink),
             "group" => each_entry::<GroupDef>(node, name, &sink),
             "target" => {

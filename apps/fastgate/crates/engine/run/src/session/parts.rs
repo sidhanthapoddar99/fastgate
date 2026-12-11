@@ -249,6 +249,7 @@ fn report(parent: &target::In<'_>, records: Vec<Part>) -> TargetReport {
         filter_missed,
         tool: None,
         filterable: false,
+        build_mode: None,
         wall: Duration::ZERO,
         peak_bytes: None,
         build_placement: crate::placement::Placement::Disk("no workload started".into()),

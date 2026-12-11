@@ -29,6 +29,7 @@ pub fn read_project(root: &Node, sink: &Sink) -> ProjectFile {
         beta: section(top, "beta", sink),
         external: each_in_table(top, "external", sink),
         share: section(top, "share", sink),
+        rust: section(top, "rust", sink),
         rule: each_in_array(top, "rule", sink),
         group: each_in_table(top, "group", sink),
         target: each_in_table(top, "target", sink),

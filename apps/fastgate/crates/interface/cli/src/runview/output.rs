@@ -328,6 +328,9 @@ fn target_json(shown: &Shown<'_>, t: &TargetReport) -> Value {
     if let Some(note) = &t.memory_note {
         doc["memory_note"] = json!(note);
     }
+    if let Some(build) = t.build_mode {
+        doc["rust_build"] = json!(build);
+    }
     if let Some(reused) = &t.reused {
         doc["reused"] = json!(reused);
     }
@@ -432,6 +435,7 @@ mod tests {
             filter_missed: false,
             tool: None,
             filterable: true,
+            build_mode: None,
             wall: std::time::Duration::from_millis(1_250),
             peak_bytes: Some(peak),
             build_placement: fastgate_run::placement::Placement::Disk("test fixture".into()),

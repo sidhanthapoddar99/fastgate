@@ -58,6 +58,42 @@ impl Metadata {
         if !doc_only && !build.targets.is_default() {
             return Ok(Vec::new());
         }
+        let picked = self
+            .picked(ctx, build, deadline)?
+            .into_values()
+            .filter(|package| {
+                package.targets.iter().any(|target| {
+                    target.doctest
+                        || doc_only
+                            && target.kind.iter().any(|kind| {
+                                matches!(
+                                    kind.as_str(),
+                                    "lib"
+                                        | "rlib"
+                                        | "dylib"
+                                        | "proc-macro"
+                                        | "cdylib"
+                                        | "staticlib"
+                                )
+                            })
+                })
+            })
+            .map(|package| DocPackage {
+                spec: package.id.clone(),
+                name: package.name.clone(),
+                has_doctests: true,
+            })
+            .collect::<Vec<_>>();
+        Ok(picked)
+    }
+
+    /// The packages Cargo selects for the target's own settings, by ID.
+    pub(super) fn picked(
+        &self,
+        ctx: &RunCtx<'_>,
+        build: &RustBuild,
+        deadline: Instant,
+    ) -> fastgate_diag::Result<BTreeMap<&String, &Package>> {
         let mut picked = BTreeMap::new();
         if build.packages.is_empty() {
             // Cargo selects the manifest's package unless the manifest is the workspace root.
@@ -93,31 +129,6 @@ impl Metadata {
                 }
             }
         }
-        let picked = picked
-            .into_values()
-            .filter(|package| {
-                package.targets.iter().any(|target| {
-                    target.doctest
-                        || doc_only
-                            && target.kind.iter().any(|kind| {
-                                matches!(
-                                    kind.as_str(),
-                                    "lib"
-                                        | "rlib"
-                                        | "dylib"
-                                        | "proc-macro"
-                                        | "cdylib"
-                                        | "staticlib"
-                                )
-                            })
-                })
-            })
-            .map(|package| DocPackage {
-                spec: package.id.clone(),
-                name: package.name.clone(),
-                has_doctests: true,
-            })
-            .collect::<Vec<_>>();
         Ok(picked)
     }
 
@@ -184,7 +195,7 @@ impl Metadata {
         })
     }
 
-    fn find(&self, id: &str) -> Option<&Package> {
+    pub(super) fn find(&self, id: &str) -> Option<&Package> {
         self.packages.iter().find(|package| package.id == id)
     }
 }
@@ -203,7 +214,32 @@ pub(super) enum Build {
     Failed(Diagnostic),
 }
 
+/// The features a target's tests were built with, as its report names them: its group's, from
+/// the group's one build, or its own packages' alone.
+pub(super) const GROUP: &str = "group";
+pub(super) const ALONE: &str = "alone";
+
+/// The target's test binaries and the features they were built with: from its group's one build
+/// when it has a group and that build reached the target's tests, else from a build of its own.
 pub(super) fn build(
+    ctx: &RunCtx<'_>,
+    settings: &RustBuild,
+    metadata: &Metadata,
+    deadline: Instant,
+) -> fastgate_diag::Result<(Build, &'static str)> {
+    if let Some(group) = &settings.group {
+        if let Some(built) = super::group::build(ctx, settings, group, metadata, deadline)? {
+            return Ok((built, GROUP));
+        }
+        ctx.launcher.note(
+            "fastgate: the group's Cargo build failed before it reached this target's tests; \
+             building the target alone, with its own packages' features",
+        );
+    }
+    alone(ctx, settings, metadata, deadline).map(|built| (built, ALONE))
+}
+
+fn alone(
     ctx: &RunCtx<'_>,
     settings: &RustBuild,
     metadata: &Metadata,
@@ -233,12 +269,24 @@ pub(super) fn build(
             ));
         }
     }
-    let runtime = if parsed.dynamic_runtime || prefers_dynamic(ctx) {
-        Some(runtime_libdir(ctx, deadline)?)
-    } else {
-        None
-    };
-    parsed.binaries(ctx, metadata, runtime).map(Build::Ready)
+    parsed.ready(ctx, metadata, deadline)
+}
+
+impl BuildMessages {
+    /// The test binaries of every kept artifact, with the runtime libraries they may load.
+    pub(super) fn ready(
+        self,
+        ctx: &RunCtx<'_>,
+        metadata: &Metadata,
+        deadline: Instant,
+    ) -> fastgate_diag::Result<Build> {
+        let runtime = if self.dynamic_runtime || prefers_dynamic(ctx) {
+            Some(runtime_libdir(ctx, deadline)?)
+        } else {
+            None
+        };
+        self.binaries(ctx, metadata, runtime).map(Build::Ready)
+    }
 }
 
 fn prefers_dynamic(ctx: &RunCtx<'_>) -> bool {
@@ -277,29 +325,38 @@ fn configured(ctx: &RunCtx<'_>, name: &str) -> Option<String> {
 }
 
 #[derive(Default)]
-struct BuildMessages {
-    finished: Option<bool>,
-    artifacts: Vec<Artifact>,
+pub(super) struct BuildMessages {
+    pub finished: Option<bool>,
+    pub artifacts: Vec<Artifact>,
     linked: BTreeSet<PathBuf>,
     dynamic_runtime: bool,
+    /// The packages whose code Cargo reported an error in.
+    pub broken: BTreeSet<String>,
 }
 
 /// The compiled target an artifact message names.
 #[derive(Deserialize)]
-struct Target {
-    name: String,
-    kind: Vec<String>,
+pub(super) struct Target {
+    pub name: String,
+    pub kind: Vec<String>,
     #[serde(default)]
     crate_types: Vec<String>,
 }
 
 #[derive(Deserialize)]
-struct Artifact {
-    package_id: String,
+pub(super) struct Artifact {
+    pub package_id: String,
     manifest_path: PathBuf,
-    target: Target,
+    pub target: Target,
     profile: Profile,
     executable: Option<PathBuf>,
+}
+
+impl Artifact {
+    /// Whether the artifact is a test harness rather than a plain program or library.
+    pub(super) fn is_test(&self) -> bool {
+        self.profile.test || self.target.kind.first().is_some_and(|kind| kind == "test")
+    }
 }
 
 #[derive(Deserialize)]
@@ -307,7 +364,7 @@ struct Profile {
     test: bool,
 }
 
-fn parse_build(ctx: &RunCtx<'_>, bytes: &[u8]) -> fastgate_diag::Result<BuildMessages> {
+pub(super) fn parse_build(ctx: &RunCtx<'_>, bytes: &[u8]) -> fastgate_diag::Result<BuildMessages> {
     let mut build = BuildMessages::default();
     for line in bytes
         .split(|&byte| byte == b'\n')
@@ -337,6 +394,12 @@ fn parse_build(ctx: &RunCtx<'_>, bytes: &[u8]) -> fastgate_diag::Result<BuildMes
             Some("compiler-message") => {
                 if let Some(rendered) = message["message"]["rendered"].as_str() {
                     ctx.launcher.note(rendered);
+                }
+                if message["message"]["level"] == "error" {
+                    let package = message["package_id"].as_str().ok_or_else(|| {
+                        incomplete(ctx, "a Cargo compiler error named no package")
+                    })?;
+                    build.broken.insert(package.to_owned());
                 }
             }
             Some("build-script-executed") => {
@@ -386,6 +449,7 @@ impl BuildMessages {
         let mut build_paths = BTreeSet::new();
         let mut profiles = BTreeSet::new();
         for artifact in self.artifacts {
+            let test = artifact.is_test();
             let executable = artifact
                 .executable
                 .expect("only executable artifacts are retained");
@@ -398,7 +462,6 @@ impl BuildMessages {
                 .first()
                 .map(String::as_str)
                 .unwrap_or_default();
-            let test = artifact.profile.test || kind == "test";
             if !test && kind != "bin" {
                 continue;
             }
@@ -541,7 +604,7 @@ pub(super) fn path_text(ctx: &RunCtx<'_>, path: &Path) -> fastgate_diag::Result<
         .ok_or_else(|| incomplete(ctx, "Cargo provided a non-UTF-8 test path"))
 }
 
-fn capture(
+pub(super) fn capture(
     ctx: &RunCtx<'_>,
     args: &[String],
     deadline: Instant,
@@ -556,13 +619,13 @@ fn capture(
     Ok(result)
 }
 
-fn log_lines(ctx: &RunCtx<'_>, bytes: &[u8]) {
+pub(super) fn log_lines(ctx: &RunCtx<'_>, bytes: &[u8]) {
     for line in String::from_utf8_lossy(bytes).lines() {
         ctx.launcher.note(line);
     }
 }
 
-fn words(args: &[&str]) -> Vec<String> {
+pub(super) fn words(args: &[&str]) -> Vec<String> {
     args.iter().map(|arg| (*arg).to_owned()).collect()
 }
 

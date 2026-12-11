@@ -75,6 +75,9 @@ pub struct RunCtx<'a> {
     pub case_order: &'a [CasePriority],
     /// Starts every child under the target's guard, scope, variables and log.
     pub launcher: &'a Launcher,
+    /// The ID every worker of this one run shares and no other run has, so work one target does
+    /// for the whole run can be found by the run's other targets and by no later run.
+    pub invocation: &'a str,
     /// Where the target's build outputs go, when its language manages them.
     pub placement: Option<&'a crate::placement::Placement>,
 }
@@ -234,6 +237,9 @@ pub struct Executed {
     pub tool: ToolObservation,
     /// Things the target's output should say that do not change its verdict.
     pub warnings: Vec<fastgate_diag::Diagnostic>,
+    /// How the runner built the tests it ran, when it can build them more than one way, such as
+    /// Rust's `group` or `alone` features. `None` when it built nothing or has one way.
+    pub build_mode: Option<&'static str>,
 }
 
 impl Executed {
@@ -245,6 +251,7 @@ impl Executed {
             faults: Vec::new(),
             tool: ToolObservation::NotApplicable,
             warnings: Vec::new(),
+            build_mode: None,
         }
     }
 }

@@ -234,6 +234,18 @@ exit: Some(0)
           "overrides": 0
         },
         {
+          "key": "rust.build-once",
+          "value": "true",
+          "source": "built-in default",
+          "overrides": 0
+        },
+        {
+          "key": "rust.one-target",
+          "value": "alone",
+          "source": "built-in default",
+          "overrides": 0
+        },
+        {
           "key": "selection.ignore-untracked",
           "value": "[]",
           "source": "built-in default",

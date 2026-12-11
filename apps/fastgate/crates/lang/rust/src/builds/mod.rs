@@ -2,6 +2,7 @@
 //! a RAM directory the run was admitted to.
 
 mod cargo_config;
+pub mod group;
 mod workspace;
 
 use fastgate_run::placement::Placement;
@@ -203,6 +204,7 @@ mod tests {
                     target_dir: None,
                     profile: None,
                     targets: Default::default(),
+                    group: None,
                 },
                 run_ignored: Default::default(),
                 threads: None,

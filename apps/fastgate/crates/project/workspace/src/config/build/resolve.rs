@@ -43,6 +43,26 @@ pub struct Config {
     /// The steps targets share, by name.
     pub steps: BTreeMap<String, Step>,
     pub external: Vec<ExternalInput>,
+    /// `[rust]`: how the Rust test targets of one Cargo workspace build.
+    pub rust: RustBuilds,
+}
+
+/// `[rust]` resolved.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RustBuilds {
+    /// Targets that agree build with one Cargo call.
+    pub build_once: bool,
+    /// What a run that selects exactly one target of a group builds.
+    pub one_target: project::OneTarget,
+}
+
+impl Default for RustBuilds {
+    fn default() -> Self {
+        Self {
+            build_once: true,
+            one_target: project::OneTarget::Alone,
+        }
+    }
 }
 
 /// `[log]` resolved: `dir` is the expanded folder, or `None` for the project's runs folder in
@@ -145,6 +165,10 @@ pub fn resolve(
         checks,
         steps,
         external: paths.external,
+        rust: RustBuilds {
+            build_once: file.rust.build_once.value,
+            one_target: file.rust.one_target.value,
+        },
     })
 }
 

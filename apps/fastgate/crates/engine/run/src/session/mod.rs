@@ -49,6 +49,9 @@ pub struct Request<'a> {
     /// The run's own folder: logs, reports and tool configs.
     pub dir: &'a Folder,
     pub run_id: &'a str,
+    /// The ID every worker of this one run shares and no other run has: the coordinator's run in
+    /// a worker, else `run_id`.
+    pub invocation: &'a str,
     /// Keep only the cases whose ID holds this text.
     pub filter: Option<&'a Filter>,
     /// Cases to start first, per target.
@@ -84,6 +87,9 @@ pub struct TargetReport {
     /// The runner can run one chosen case, so a failure's rerun names it; else a rerun runs the
     /// whole target.
     pub filterable: bool,
+    /// How the runner built the tests it ran, when it names one, such as Rust's `group` or
+    /// `alone` features. `None` when nothing was built or the runner has one way to build.
+    pub build_mode: Option<&'static str>,
     pub wall: Duration,
     pub peak_bytes: Option<u64>,
     pub build_placement: crate::placement::Placement,
@@ -549,6 +555,7 @@ fn reuse(
         filter_missed: false,
         tool: None,
         filterable: false,
+        build_mode: None,
         wall: Duration::ZERO,
         peak_bytes: None,
         build_placement: crate::placement::Placement::Disk("reused verdict".into()),
@@ -599,6 +606,7 @@ fn faulted(name: &str, log: PathBuf, d: Diagnostic) -> TargetReport {
         filter_missed: v.filter_missed,
         tool: None,
         filterable: false,
+        build_mode: None,
         wall: Duration::ZERO,
         peak_bytes: None,
         build_placement: crate::placement::Placement::Disk("no workload started".into()),
