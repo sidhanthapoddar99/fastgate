@@ -148,6 +148,41 @@ pub fn capture(
     capture_observed(child, limits, started, bytes, kill, None)
 }
 
+/// Sees each piece of a bounded stderr the moment it is read, so a caller can time what a tool
+/// printed while it ran. The captured bytes stay whole and in order either way.
+pub type Watch = Arc<dyn Fn(&[u8]) + Send + Sync>;
+
+/// [`capture`], with `err` shown each piece of stderr as it arrives.
+pub fn capture_watched(
+    child: Producer,
+    limits: &Limits,
+    started: Instant,
+    bytes: ByteBudget,
+    kill: &mut dyn FnMut() -> bool,
+    err: Watch,
+) -> Result<Drained, MonitorFailed> {
+    monitor(
+        child,
+        limits,
+        started,
+        &mut |_| {},
+        &mut |_| {},
+        kill,
+        &mut spawn,
+        Some(Bounded {
+            budget: bytes,
+            err: Some(err),
+        }),
+        None,
+    )
+}
+
+/// The shared byte allowance of a bounded wait, and who sees its stderr as it arrives.
+struct Bounded {
+    budget: ByteBudget,
+    err: Option<Watch>,
+}
+
 pub(super) fn capture_observed(
     child: Producer,
     limits: &Limits,
@@ -164,7 +199,10 @@ pub(super) fn capture_observed(
         &mut |_| {},
         kill,
         &mut spawn,
-        Some(bytes),
+        Some(Bounded {
+            budget: bytes,
+            err: None,
+        }),
         observe,
     )
 }
@@ -199,7 +237,7 @@ fn monitor(
     err: &mut dyn FnMut(&str),
     kill: &mut dyn FnMut() -> bool,
     spawn: &mut Spawner<'_>,
-    bytes: Option<ByteBudget>,
+    bytes: Option<Bounded>,
     observe: Option<&mut dyn FnMut() -> Observation>,
 ) -> Result<Drained, MonitorFailed> {
     let (tx, rx) = mpsc::channel();
@@ -250,12 +288,13 @@ fn readers(
     tx: &Sender<Msg>,
     pipes: &Arc<Mutex<Pipes>>,
     spawn: &mut Spawner<'_>,
-    bytes: Option<ByteBudget>,
+    bytes: Option<Bounded>,
 ) -> Result<(), String> {
     let mode = |index, wrap| match &bytes {
         Some(bytes) => Reading::Bytes {
             index,
-            budget: bytes.clone(),
+            budget: bytes.budget.clone(),
+            watch: if index == 1 { bytes.err.clone() } else { None },
         },
         None => Reading::Lines(wrap),
     };

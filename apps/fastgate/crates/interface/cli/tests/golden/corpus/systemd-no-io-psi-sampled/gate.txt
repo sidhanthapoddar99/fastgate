@@ -159,7 +159,13 @@ exit: Some(0)
             "cpu_ms": <live>,
             "waiting_ms": <live>,
             "effective_width": <live>,
-            "waiting_share": <live>
+            "waiting_share": <live>,
+            "phases": {
+              "build_ms": null,
+              "build_cpu_ms": null,
+              "test_ms": null,
+              "lock_wait_ms": null
+            }
           }
         ],
         "steps": [],
@@ -400,7 +406,13 @@ exit: Some(1)
             "cpu_ms": <live>,
             "waiting_ms": <live>,
             "effective_width": <live>,
-            "waiting_share": <live>
+            "waiting_share": <live>,
+            "phases": {
+              "build_ms": null,
+              "build_cpu_ms": null,
+              "test_ms": null,
+              "lock_wait_ms": null
+            }
           }
         ],
         "steps": [],

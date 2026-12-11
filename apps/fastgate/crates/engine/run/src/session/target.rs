@@ -248,6 +248,7 @@ pub(super) fn run(
         peak_scope: super::peak_scope(peak_bytes),
         peak_bytes,
         busy: pass.busy,
+        phases: launcher.phases(),
         writes: launcher.writes(),
         build_placement: placement,
         memory_note: None,
@@ -300,8 +301,7 @@ pub(super) fn judged(
     progress: &mut dyn FnMut(Event<'_>),
 ) -> Pass {
     watch.begin_window();
-    let slice = ctx.launcher.slice();
-    let read = move || crate::process::busy::reading(slice.as_deref());
+    let read = ctx.launcher.sampler();
     let ((driven, finished), busy) = crate::process::busy::watched(&read, || {
         let driven = drive(ctx, languages, filter, schedule, phase, progress);
         (driven, ctx.launcher.finish())

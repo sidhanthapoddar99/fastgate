@@ -245,6 +245,7 @@ fn target(cell: &Cell, note: Option<String>) -> TargetReport {
         writes: Err("not measured here"),
         peak_scope: cell.peak_scope(),
         busy: None,
+        phases: Default::default(),
         log: "/runs/r/api.log".into(),
         parts: Vec::new(),
     }

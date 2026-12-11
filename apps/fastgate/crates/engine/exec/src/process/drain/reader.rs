@@ -1,14 +1,18 @@
 //! Read complete bounded bytes or stream lines to the monitor.
 
 use super::ByteBudget;
-use super::{Msg, Pipes, Spawner};
+use super::{Msg, Pipes, Spawner, Watch};
 use std::io::{self, BufRead, BufReader, Read};
 use std::sync::{Arc, Mutex, mpsc::Sender};
 use std::time::Instant;
 
 pub(super) enum Reading {
     Lines(fn(String) -> Msg),
-    Bytes { index: usize, budget: ByteBudget },
+    Bytes {
+        index: usize,
+        budget: ByteBudget,
+        watch: Option<Watch>,
+    },
 }
 
 pub(super) fn reader(
@@ -24,8 +28,16 @@ pub(super) fn reader(
         Box::new(move || {
             match mode {
                 Reading::Lines(wrap) => read_lines(stream, &tx, wrap),
-                Reading::Bytes { index, budget } => {
-                    let message = match read_bytes(stream, &budget) {
+                Reading::Bytes {
+                    index,
+                    budget,
+                    watch,
+                } => {
+                    let read = match &watch {
+                        Some(watch) => read_watched(stream, &budget, &**watch),
+                        None => read_bytes(stream, &budget),
+                    };
+                    let message = match read {
                         Ok(output) => Msg::Captured(index, output),
                         Err(why) => Msg::CaptureFailed(why),
                     };
@@ -40,8 +52,17 @@ pub(super) fn reader(
 }
 
 pub(in crate::process) fn read_bytes(
+    stream: impl Read,
+    budget: &ByteBudget,
+) -> Result<Vec<u8>, String> {
+    read_watched(stream, budget, &|_| {})
+}
+
+/// [`read_bytes`], showing `watch` each piece as soon as it is read and kept.
+fn read_watched(
     mut stream: impl Read,
     budget: &ByteBudget,
+    watch: &dyn Fn(&[u8]),
 ) -> Result<Vec<u8>, String> {
     let mut chunk = [0; 8192];
     let mut output = Vec::new();
@@ -60,6 +81,7 @@ pub(in crate::process) fn read_bytes(
             .try_reserve_exact(bytes)
             .map_err(|_| "could not retain bounded tool output")?;
         output.extend_from_slice(&chunk[..bytes]);
+        watch(&chunk[..bytes]);
     }
 }
 

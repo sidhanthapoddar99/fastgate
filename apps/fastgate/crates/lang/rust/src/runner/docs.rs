@@ -109,9 +109,12 @@ fn run_package(
         ),
     );
     let environment = [("RUST_TEST_NOCAPTURE".into(), "0".into())];
-    let captured = ctx
-        .launcher
-        .run_bounded(&argv, &environment, cap, MAX_OUTPUT)?;
+    let captured = ctx.launcher.testing(|| {
+        super::lock_wait::watched(ctx, |watch| {
+            ctx.launcher
+                .run_bounded_watched(&argv, &environment, cap, MAX_OUTPUT, watch)
+        })
+    })?;
     let end = captured.end;
     let retirement = match ctx.launcher.freeze() {
         Ok(Retire::Clean) => None,

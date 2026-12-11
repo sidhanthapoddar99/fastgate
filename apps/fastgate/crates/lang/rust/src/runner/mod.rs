@@ -6,6 +6,7 @@ mod docs;
 mod group;
 mod harness;
 pub mod ids;
+mod lock_wait;
 mod pool;
 mod pretty;
 mod shared;

@@ -140,6 +140,7 @@ fn failed_target(case: &str) -> TargetReport {
         writes: Err("no workload started"),
         peak_scope: "none",
         busy: None,
+        phases: Default::default(),
         log: "/l".into(),
         parts: Vec::new(),
     }

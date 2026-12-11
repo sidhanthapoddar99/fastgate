@@ -50,7 +50,13 @@ exit: Some(0)
       "cpu_ms": <live>,
       "waiting_ms": <live>,
       "effective_width": <live>,
-      "waiting_share": <live>
+      "waiting_share": <live>,
+      "phases": {
+        "build_ms": null,
+        "build_cpu_ms": null,
+        "test_ms": null,
+        "lock_wait_ms": null
+      }
     }
   ],
   "steps": [],
@@ -104,6 +110,12 @@ exit: Some(0)
   },
   "effective_width": <live>,
   "waiting_share": <live>,
+  "phases": {
+    "build_ms": null,
+    "build_cpu_ms": null,
+    "test_ms": null,
+    "lock_wait_ms": null
+  },
   "log": {
     "path": "<home>/fastgate/logs/<project-name>-<hex>-<hex>/logs/<run>/run.log",
     "report": "<home>/fastgate/logs/<project-name>-<hex>-<hex>/logs/<run>/report.json"
@@ -175,7 +187,13 @@ exit: Some(1)
       "cpu_ms": <live>,
       "waiting_ms": <live>,
       "effective_width": <live>,
-      "waiting_share": <live>
+      "waiting_share": <live>,
+      "phases": {
+        "build_ms": null,
+        "build_cpu_ms": null,
+        "test_ms": null,
+        "lock_wait_ms": null
+      }
     }
   ],
   "steps": [],
@@ -291,6 +309,12 @@ exit: Some(1)
   },
   "effective_width": <live>,
   "waiting_share": <live>,
+  "phases": {
+    "build_ms": null,
+    "build_cpu_ms": null,
+    "test_ms": null,
+    "lock_wait_ms": null
+  },
   "log": {
     "path": "<home>/fastgate/logs/<project-name>-<hex>-<hex>/logs/<run>/run.log",
     "report": "<home>/fastgate/logs/<project-name>-<hex>-<hex>/logs/<run>/report.json"
@@ -348,7 +372,13 @@ exit: Some(1)
       "cpu_ms": <live>,
       "waiting_ms": <live>,
       "effective_width": <live>,
-      "waiting_share": <live>
+      "waiting_share": <live>,
+      "phases": {
+        "build_ms": null,
+        "build_cpu_ms": null,
+        "test_ms": null,
+        "lock_wait_ms": null
+      }
     },
     {
       "name": "pass",
@@ -374,7 +404,13 @@ exit: Some(1)
       "cpu_ms": <live>,
       "waiting_ms": <live>,
       "effective_width": <live>,
-      "waiting_share": <live>
+      "waiting_share": <live>,
+      "phases": {
+        "build_ms": null,
+        "build_cpu_ms": null,
+        "test_ms": null,
+        "lock_wait_ms": null
+      }
     }
   ],
   "failures": [
@@ -492,6 +528,12 @@ exit: Some(1)
   },
   "effective_width": <live>,
   "waiting_share": <live>,
+  "phases": {
+    "build_ms": null,
+    "build_cpu_ms": null,
+    "test_ms": null,
+    "lock_wait_ms": null
+  },
   "log": {
     "path": "<home>/fastgate/logs/<project-name>-<hex>-<hex>/logs/<run>/run.log",
     "report": "<home>/fastgate/logs/<project-name>-<hex>-<hex>/logs/<run>/report.json"
@@ -657,7 +699,13 @@ exit: Some(0)
       "cpu_ms": <live>,
       "waiting_ms": <live>,
       "effective_width": <live>,
-      "waiting_share": <live>
+      "waiting_share": <live>,
+      "phases": {
+        "build_ms": null,
+        "build_cpu_ms": null,
+        "test_ms": null,
+        "lock_wait_ms": null
+      }
     }
   ],
   "steps": [],
@@ -712,6 +760,12 @@ exit: Some(0)
   },
   "effective_width": <live>,
   "waiting_share": <live>,
+  "phases": {
+    "build_ms": null,
+    "build_cpu_ms": null,
+    "test_ms": null,
+    "lock_wait_ms": null
+  },
   "log": {
     "path": "<home>/fastgate/logs/<project-name>-<hex>-<hex>/logs/<run>/run.log",
     "report": "<home>/fastgate/logs/<project-name>-<hex>-<hex>/logs/<run>/report.json"
@@ -771,7 +825,13 @@ exit: Some(0)
       "cpu_ms": null,
       "waiting_ms": null,
       "effective_width": null,
-      "waiting_share": null
+      "waiting_share": null,
+      "phases": {
+        "build_ms": null,
+        "build_cpu_ms": null,
+        "test_ms": null,
+        "lock_wait_ms": null
+      }
     }
   ],
   "steps": [],
@@ -837,6 +897,12 @@ exit: Some(0)
   },
   "effective_width": null,
   "waiting_share": null,
+  "phases": {
+    "build_ms": null,
+    "build_cpu_ms": null,
+    "test_ms": null,
+    "lock_wait_ms": null
+  },
   "log": {
     "path": "<home>/fastgate/logs/<project-name>-<hex>-<hex>/logs/<run>/run.log",
     "report": "<home>/fastgate/logs/<project-name>-<hex>-<hex>/logs/<run>/report.json"
