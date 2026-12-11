@@ -113,7 +113,7 @@ impl Verdict {
                 cases: self.store.verdict_cases(["case"]),
             },
             inputs.to_vec(),
-            self.report.clone(),
+            Some(self.report.clone()),
         )
     }
 

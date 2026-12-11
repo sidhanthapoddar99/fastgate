@@ -1,0 +1,311 @@
+//! The key of a Rust target: each input its tests can see changes it, an input of another package
+//! does not, and an unchanged tree keys alike in two runs and two checkouts of one commit.
+
+use super::{deadline, git, request_for_project};
+use crate::declared::{Derived, collect_derived_verdict};
+use crate::ordinary::{KeyedRun, Results, VerdictScope};
+use fastgate_store::{Home, ProjectId};
+use fastgate_workspace::config::{Find, LoadOptions, Loaded, load};
+use std::ffi::OsString;
+use std::fs;
+use std::path::PathBuf;
+
+const CONFIG: &str = "[target.t]\nrunner = \"rust\"\npackages = [\"a\"]\n\
+reads = [\"fixtures/**\"]\n";
+
+const FILES: [(&str, &str); 9] = [
+    ("fastgate.toml", CONFIG),
+    (
+        "Cargo.toml",
+        "[workspace]\nmembers = [\"a\", \"b\", \"shared\"]\n",
+    ),
+    ("Cargo.lock", "version = 4\n"),
+    (
+        "rust-toolchain.toml",
+        "[toolchain]\nchannel = \"1.100.1\"\n",
+    ),
+    ("a/Cargo.toml", "[package]\nname = \"a\"\n"),
+    ("a/src/lib.rs", "pub fn a() {}\n"),
+    ("shared/src/lib.rs", "pub fn shared() {}\n"),
+    ("b/src/lib.rs", "pub fn b() {}\n"),
+    ("fixtures/data.txt", "one\n"),
+];
+
+/// One checkout of the fixture repository and the store its keys are made with.
+struct Checkout {
+    root: PathBuf,
+    project: Loaded,
+}
+
+impl Checkout {
+    fn open(root: PathBuf) -> Self {
+        let project = load(&LoadOptions::files_only(Find::Upward(root.clone()))).unwrap();
+        Self { root, project }
+    }
+
+    fn write(&self, name: &str, text: &str) {
+        let path = self.root.join(name);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, text).unwrap();
+    }
+
+    /// The target's key, with the toolchain report and environment value given.
+    fn key(&self, store: &Results, rustc: &str, value: &str) -> String {
+        let folders = [self.root.join("a"), self.root.join("shared")];
+        let files = ["Cargo.toml", "Cargo.lock", "rust-toolchain.toml"].map(|f| self.root.join(f));
+        let derived = Derived {
+            folders: &folders,
+            files: &files,
+        };
+        let request = request_for_project(&self.project, &self.root, &[]);
+        let inputs = collect_derived_verdict(&request, &derived, &[], deadline()).unwrap();
+        let git = self.common_git_dir();
+        let scope = VerdictScope {
+            root: &self.root,
+            common_git_dir: &git,
+            project_prefix: "",
+        };
+        let action = [OsString::from("test:rust")];
+        let environment = [(OsString::from("FIXTURE"), OsString::from(value))];
+        let facts = [("rustc".to_owned(), rustc.to_owned())];
+        let run = KeyedRun {
+            action: &action,
+            environment: &environment,
+            configs: std::slice::from_ref(&self.project.file),
+            inputs: inputs.stamps(),
+            facts: &facts,
+        };
+        store.verdict_key_with(scope, "t", run).selector
+    }
+
+    fn common_git_dir(&self) -> PathBuf {
+        let out = std::process::Command::new("git")
+            .args(["rev-parse", "--path-format=absolute", "--git-common-dir"])
+            .current_dir(&self.root)
+            .output()
+            .unwrap();
+        PathBuf::from(String::from_utf8(out.stdout).unwrap().trim())
+    }
+}
+
+struct Fixture {
+    _dirs: [tempfile::TempDir; 2],
+    home: Home,
+    main: Checkout,
+}
+
+impl Fixture {
+    fn new() -> Self {
+        let repo = tempfile::tempdir().unwrap();
+        let root = fastgate_base::path::canonical(repo.path()).unwrap();
+        for (name, text) in FILES {
+            let path = root.join(name);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, text).unwrap();
+        }
+        git(&root, &["init", "-q"]);
+        git(&root, &["add", "--", "."]);
+        git(
+            &root,
+            &[
+                "-c",
+                "user.name=Fixture",
+                "-c",
+                "user.email=fixture@example.invalid",
+                "commit",
+                "-qm",
+                "fixture",
+            ],
+        );
+        let temp = tempfile::tempdir().unwrap();
+        let home = Home::open(&fastgate_store::Located {
+            path: temp.path().into(),
+            source: fastgate_store::Source::Default,
+        })
+        .unwrap();
+        Self {
+            _dirs: [repo, temp],
+            home,
+            main: Checkout::open(root),
+        }
+    }
+
+    fn store(&self) -> Results {
+        let project = ProjectId::explicit("rust-key-tests").unwrap();
+        Results::open_verdict(&self.home, &project).unwrap()
+    }
+
+    fn key(&self) -> String {
+        self.main.key(&self.store(), RUSTC, "1")
+    }
+
+    /// Whether the change moves the target's key.
+    fn moves(&self, change: impl FnOnce(&Checkout)) -> bool {
+        let before = self.key();
+        change(&self.main);
+        before != self.key()
+    }
+}
+
+const RUSTC: &str = "rustc 1.100.1 (fixture)\ncommit-hash: one\n";
+
+#[test]
+fn an_unchanged_tree_keys_alike_in_two_runs_and_two_checkouts() {
+    let fixture = Fixture::new();
+    let store = fixture.store();
+    let first = fixture.main.key(&store, RUSTC, "1");
+    assert_eq!(first, fixture.main.key(&store, RUSTC, "1"));
+    let elsewhere = tempfile::tempdir().unwrap();
+    let other = fastgate_base::path::canonical(elsewhere.path())
+        .unwrap()
+        .join("second");
+    git(
+        &fixture.main.root,
+        &["worktree", "add", "-q", "--detach", other.to_str().unwrap()],
+    );
+    let second = Checkout::open(other);
+    assert_eq!(first, second.key(&store, RUSTC, "1"));
+}
+
+#[test]
+fn a_source_file_of_the_tested_package_changes_the_key() {
+    assert!(Fixture::new().moves(|c| c.write("a/src/lib.rs", "pub fn a() { }\n")));
+}
+
+#[test]
+fn a_new_file_in_the_tested_package_changes_the_key() {
+    assert!(Fixture::new().moves(|c| c.write("a/tests/new.rs", "#[test] fn t() {}\n")));
+}
+
+#[test]
+fn a_dependency_source_file_changes_the_key() {
+    assert!(Fixture::new().moves(|c| c.write("shared/src/lib.rs", "pub fn shared2() {}\n")));
+}
+
+#[test]
+fn the_lockfile_changes_the_key() {
+    assert!(Fixture::new().moves(|c| c.write("Cargo.lock", "version = 4\n# moved\n")));
+}
+
+#[test]
+fn the_toolchain_file_changes_the_key() {
+    assert!(Fixture::new().moves(|c| {
+        c.write(
+            "rust-toolchain.toml",
+            "[toolchain]\nchannel = \"1.101.0\"\n",
+        );
+    }));
+}
+
+#[test]
+fn the_compiler_report_changes_the_key() {
+    let fixture = Fixture::new();
+    let store = fixture.store();
+    let other = RUSTC.replace("commit-hash: one", "commit-hash: two");
+    assert_ne!(
+        fixture.main.key(&store, RUSTC, "1"),
+        fixture.main.key(&store, &other, "1")
+    );
+}
+
+#[test]
+fn an_environment_value_changes_the_key() {
+    let fixture = Fixture::new();
+    let store = fixture.store();
+    assert_ne!(
+        fixture.main.key(&store, RUSTC, "1"),
+        fixture.main.key(&store, RUSTC, "2")
+    );
+}
+
+#[test]
+fn a_declared_fixture_changes_the_key() {
+    assert!(Fixture::new().moves(|c| c.write("fixtures/data.txt", "two\n")));
+}
+
+#[test]
+fn a_folder_outside_the_checkout_is_refused() {
+    let fixture = Fixture::new();
+    let outside = tempfile::tempdir().unwrap();
+    let folders = [outside.path().to_owned()];
+    let derived = Derived {
+        folders: &folders,
+        files: &[],
+    };
+    let request = request_for_project(&fixture.main.project, &fixture.main.root, &[]);
+    let refused = collect_derived_verdict(&request, &derived, &[], deadline());
+    assert!(refused.is_err());
+}
+
+#[test]
+fn a_file_of_a_package_the_target_does_not_build_leaves_the_key() {
+    assert!(!Fixture::new().moves(|c| c.write("b/src/lib.rs", "pub fn b2() {}\n")));
+}
+
+/// Adds a submodule at `at`, a repository of one source file.
+fn submodule(fixture: &Fixture, at: &str) -> tempfile::TempDir {
+    let module = tempfile::tempdir().unwrap();
+    fs::create_dir_all(module.path().join("src")).unwrap();
+    fs::write(
+        module.path().join("Cargo.toml"),
+        "[package]\nname = \"sub\"\n",
+    )
+    .unwrap();
+    fs::write(module.path().join("src/lib.rs"), "pub fn sub() {}\n").unwrap();
+    git(module.path(), &["init", "-q"]);
+    git(module.path(), &["add", "--", "."]);
+    git(
+        module.path(),
+        &[
+            "-c",
+            "user.name=Fixture",
+            "-c",
+            "user.email=fixture@example.invalid",
+            "commit",
+            "-qm",
+            "module",
+        ],
+    );
+    git(
+        &fixture.main.root,
+        &[
+            "-c",
+            "protocol.file.allow=always",
+            "submodule",
+            "add",
+            "-q",
+            module.path().to_str().unwrap(),
+            at,
+        ],
+    );
+    module
+}
+
+fn refusal(fixture: &Fixture, folder: &str) -> String {
+    let folders = [fixture.main.root.join(folder)];
+    let derived = Derived {
+        folders: &folders,
+        files: &[],
+    };
+    let request = request_for_project(&fixture.main.project, &fixture.main.root, &[]);
+    match collect_derived_verdict(&request, &derived, &[], deadline()) {
+        Ok(_) => panic!("a folder whose files Git does not list was keyed"),
+        Err(why) => why.0,
+    }
+}
+
+#[test]
+fn a_package_folder_that_is_a_submodule_is_refused() {
+    let fixture = Fixture::new();
+    let _module = submodule(&fixture, "sub");
+    let why = refusal(&fixture, "sub");
+    assert!(why.contains("nested Git repository"), "{why}");
+}
+
+#[test]
+fn a_package_folder_that_holds_a_submodule_is_refused() {
+    let fixture = Fixture::new();
+    let _module = submodule(&fixture, "shared/vendored");
+    let why = refusal(&fixture, "shared");
+    assert!(why.contains("nested Git repository"), "{why}");
+}

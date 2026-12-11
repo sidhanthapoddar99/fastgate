@@ -86,7 +86,17 @@ fn command() -> Command {
                 .help("Check changes since the merge base of REF and HEAD"),
         )
         .arg(toggle("all", "Check every default and affected target"))
-        .arg(toggle("cache", "Reuse verified passes for whole declared-input test targets"))
+        .arg(toggle(
+            "cache",
+            "Also reuse verified passes for whole declared-input command test targets",
+        ))
+        .arg(
+            toggle(
+                "no-cache",
+                "Run every test target fresh, reusing no verified pass [default: Rust targets reuse]",
+            )
+            .conflicts_with("cache"),
+        )
         .arg(
             Arg::new("git")
                 .long("git")

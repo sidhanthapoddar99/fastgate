@@ -2,6 +2,7 @@
 
 mod environment;
 mod git_calls;
+mod rust;
 
 use crate::common::{Sample, code, stdout};
 use serde_json::Value;

@@ -22,7 +22,7 @@ mod verdict;
 mod verdict_notes;
 
 pub use lookup::{BoundLookup, Lookup};
-pub use verdict::{VerdictKey, VerdictPass, VerdictScope};
+pub use verdict::{KeyedRun, VerdictKey, VerdictPass, VerdictScope};
 pub use verdict_notes::{VerdictNote, VerdictState};
 
 const MAX_ENTRY: usize = 16 << 20;

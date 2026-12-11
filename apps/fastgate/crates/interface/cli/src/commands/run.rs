@@ -22,6 +22,7 @@ use fastgate_workspace::config::Loaded;
 mod disks;
 mod gate;
 mod machine;
+mod reuse;
 pub(crate) use machine::{lease_limits, lease_unit};
 pub(crate) mod per_file;
 pub(super) use gate::{gate_request, gate_tests};
@@ -167,8 +168,7 @@ fn command() -> Command {
         )
         .args(mode_args())
         .args(case_args())
-        .arg(Arg::new("cache").long("cache").action(ArgAction::SetTrue)
-            .help("Reuse verified passes for whole declared-input targets"))
+        .args(reuse::args())
         .arg(Arg::new("why").long("why").action(ArgAction::SetTrue)
             .help("Show Go build-cache details"))
         .arg(
@@ -541,7 +541,7 @@ fn execute(ctx: &Ctx, m: &ArgMatches, (guard, loaded): &Prepared) -> Result<Outc
                 job: target_job,
                 fail_fast,
                 commit: commit.as_deref(),
-                verdict_args: m.get_flag("cache").then_some(m),
+                verdicts: reuse::mode(m, &loaded.config, &picked.targets).map(|mode| (mode, m)),
             };
             let mut progress = Progress::new(ctx, &run_id, &rerun);
             targets(
@@ -734,7 +734,9 @@ struct Started<'a> {
     job: Option<&'a crate::frame::TargetJob>,
     fail_fast: bool,
     commit: Option<&'a str>,
-    verdict_args: Option<&'a ArgMatches>,
+    /// Which targets may reuse a pass, and the arguments that load the config again to confirm
+    /// it did not change under the run; `None` when none may.
+    verdicts: Option<(fastgate_run::verdict_cache::Mode, &'a ArgMatches)>,
 }
 
 /// Runs the picked targets and keeps the run in the store. The slow-first order only saves time,
@@ -820,13 +822,15 @@ fn targets(
             .job
             .map(|_| &close as &dyn Fn() -> fastgate_diag::Result<()>),
     };
-    let mut verdicts = run.verdict_args.and_then(|args| {
+    let mut verdicts = run.verdicts.and_then(|(mode, args)| {
         let scope = fastgate_run::verdict_cache::Scope {
             loaded: run.loaded,
             home: run.home,
             project: run.project,
             run_id: run.run_id,
             dir: run.run_dir,
+            languages: &languages,
+            mode,
         };
         fastgate_run::verdict_cache::Run::new(
             scope,

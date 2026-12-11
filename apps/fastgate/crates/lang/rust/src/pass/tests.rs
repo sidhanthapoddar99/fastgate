@@ -1,0 +1,309 @@
+use super::*;
+use fastgate_workspace::config::keys::target::RunIgnored;
+use fastgate_workspace::config::{DEFAULT_TIMEOUT, RustBuild, RustTargets, RustTest};
+use std::fs;
+
+/// A virtual workspace of `a`, `b` and `shared`, where `a` depends on `shared` by path.
+struct Workspace(tempfile::TempDir);
+
+const LOCK: &str = "version = 4\n\n[[package]]\nname = 'a'\nversion = '0.1.0'\n\n\
+[[package]]\nname = 'b'\nversion = '0.1.0'\n\n[[package]]\nname = 'shared'\nversion = '0.1.0'\n\n\
+[[package]]\nname = 'serde'\nversion = '1.0.0'\n\
+source = 'registry+https://github.com/rust-lang/crates.io-index'\n";
+
+impl Workspace {
+    fn new() -> Self {
+        let workspace = Self(tempfile::tempdir().unwrap());
+        workspace.write(
+            "Cargo.toml",
+            "[workspace]\nmembers = ['a', 'b', 'shared']\n",
+        );
+        workspace.write("Cargo.lock", LOCK);
+        for name in ["a", "b", "shared"] {
+            workspace.write(&format!("{name}/Cargo.toml"), "[package]\n");
+        }
+        workspace
+    }
+
+    fn root(&self) -> PathBuf {
+        canonical(self.0.path()).unwrap()
+    }
+
+    fn write(&self, name: &str, body: &str) {
+        let path = self.0.path().join(name);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, body).unwrap();
+    }
+
+    /// What `cargo metadata --no-deps` says of the workspace, with `extra` path dependencies of
+    /// `a` as `(name, folder)`.
+    fn metadata(&self, extra: &[(&str, &str)]) -> String {
+        let root = self.root();
+        let package = |name: &str, deps: Vec<(String, PathBuf)>| {
+            let deps: Vec<_> = deps
+                .into_iter()
+                .map(|(name, path)| serde_json::json!({"name": name, "path": path}))
+                .chain([serde_json::json!({"name": "serde", "path": null})])
+                .collect();
+            serde_json::json!({
+                "id": format!("path+file://{}#{name}@0.1.0", root.join(name).display()),
+                "name": name, "version": "0.1.0", "source": null,
+                "manifest_path": root.join(name).join("Cargo.toml"),
+                "dependencies": deps, "targets": [],
+            })
+        };
+        let mut a_deps = vec![("shared".to_owned(), root.join("shared"))];
+        a_deps.extend(extra.iter().map(|(n, p)| ((*n).to_owned(), root.join(p))));
+        let packages = vec![
+            package("a", a_deps),
+            package("b", Vec::new()),
+            package("shared", Vec::new()),
+        ];
+        let ids: Vec<_> = packages.iter().map(|p| p["id"].clone()).collect();
+        serde_json::json!({
+            "workspace_root": root, "workspace_members": ids,
+            "workspace_default_members": ids, "packages": packages, "resolve": null,
+        })
+        .to_string()
+    }
+
+    fn inputs(
+        &self,
+        packages: &[&str],
+        extra: &[(&str, &str)],
+        env: &[(&str, &str)],
+    ) -> Result<(PassInputs, Vec<ToolQuery>), String> {
+        let metadata = self.metadata(extra);
+        let mut asked = Vec::new();
+        // A home inside the fixture, so the account's own Cargo config never joins a test.
+        let home = self.root().join("home").display().to_string();
+        let env = [("HOME", home.as_str())]
+            .iter()
+            .chain(env)
+            .map(|(k, v)| ((*k).into(), (*v).into()))
+            .collect();
+        let found = inputs(&self.root(), &rust(packages), &env, &mut |query| {
+            asked.push(query.clone());
+            Ok(if query.program == "cargo" && query.args[0] == "metadata" {
+                metadata.clone()
+            } else {
+                format!("{} 1.100.1 (fixture)\n", query.program)
+            })
+        })?;
+        Ok((found, asked))
+    }
+
+    fn relative(&self, folders: &[PathBuf]) -> Vec<String> {
+        let root = self.root();
+        folders
+            .iter()
+            .map(|f| f.strip_prefix(&root).unwrap().display().to_string())
+            .collect()
+    }
+}
+
+fn rust(packages: &[&str]) -> Run {
+    Run {
+        kind: RunKind::Rust(RustTest {
+            build: RustBuild {
+                manifest: "Cargo.toml".into(),
+                manifest_declared: "Cargo.toml".into(),
+                packages: packages.iter().map(|p| (*p).to_owned()).collect(),
+                features: Vec::new(),
+                target_dir: None,
+                profile: None,
+                targets: RustTargets::default(),
+            },
+            doc_only: false,
+            case_wrap: Vec::new(),
+            filter: None,
+            run_ignored: RunIgnored::Default,
+            threads: None,
+        }),
+        cwd: None,
+        wrap: Vec::new(),
+        env: BTreeMap::new(),
+        budget: None,
+        needs: Vec::new(),
+        timeout: DEFAULT_TIMEOUT,
+    }
+}
+
+#[test]
+fn a_package_keys_its_own_folder_and_its_local_dependencies_only() {
+    let workspace = Workspace::new();
+    let (found, asked) = workspace.inputs(&["a"], &[], &[]).unwrap();
+    assert_eq!(workspace.relative(&found.folders), ["a", "shared"]);
+    let root = workspace.root();
+    assert!(found.files.contains(&root.join("Cargo.toml")));
+    assert!(found.files.contains(&root.join("Cargo.lock")));
+    let names: Vec<_> = found.facts.iter().map(|(name, _)| name.as_str()).collect();
+    assert_eq!(names[..2], ["cargo", "rustc"]);
+    assert!(
+        found.facts.iter().any(|(name, value)| name == "absent settings"
+            && value.contains("rust-toolchain.toml")),
+        "{found:?}"
+    );
+    assert!(asked[0].args.contains(&"--no-deps".to_owned()), "{asked:?}");
+    assert!(asked[0].args.contains(&"--offline".to_owned()), "{asked:?}");
+}
+
+#[test]
+fn the_workspace_with_no_packages_named_keys_every_default_member() {
+    let workspace = Workspace::new();
+    let (found, _) = workspace.inputs(&[], &[], &[]).unwrap();
+    assert_eq!(workspace.relative(&found.folders), ["a", "b", "shared"]);
+}
+
+#[test]
+fn a_spec_that_is_not_one_exact_member_name_keys_every_member() {
+    let workspace = Workspace::new();
+    let (found, _) = workspace.inputs(&["a@0.1.0"], &[], &[]).unwrap();
+    assert_eq!(workspace.relative(&found.folders), ["a", "b", "shared"]);
+}
+
+#[test]
+fn an_existing_toolchain_file_is_read_whole() {
+    let workspace = Workspace::new();
+    workspace.write("rust-toolchain.toml", "[toolchain]\nchannel = '1.100.1'\n");
+    let (found, _) = workspace.inputs(&["a"], &[], &[]).unwrap();
+    assert!(
+        found
+            .files
+            .contains(&workspace.root().join("rust-toolchain.toml"))
+    );
+}
+
+#[test]
+fn the_compiler_the_environment_names_is_the_one_asked() {
+    let workspace = Workspace::new();
+    let (_, asked) = workspace
+        .inputs(&["a"], &[], &[("RUSTC", "/opt/rust/bin/rustc")])
+        .unwrap();
+    assert!(
+        asked
+            .iter()
+            .any(|q| q.program == "/opt/rust/bin/rustc" && q.args == ["-vV"])
+    );
+}
+
+#[test]
+fn a_local_package_outside_the_workspace_is_keyed_when_it_reaches_no_other() {
+    let workspace = Workspace::new();
+    workspace.write("vendor/leaf/Cargo.toml", "[package]\nname = 'leaf'\n");
+    workspace.write(
+        "Cargo.lock",
+        &format!("{LOCK}\n[[package]]\nname = 'leaf'\nversion = '0.1.0'\n"),
+    );
+    let (found, _) = workspace
+        .inputs(&["a"], &[("leaf", "vendor/leaf")], &[])
+        .unwrap();
+    assert_eq!(
+        workspace.relative(&found.folders),
+        ["a", "shared", "vendor/leaf"]
+    );
+}
+
+#[test]
+fn a_local_package_outside_the_workspace_that_reaches_another_is_refused() {
+    let workspace = Workspace::new();
+    workspace.write(
+        "vendor/leaf/Cargo.toml",
+        "[package]\nname = 'leaf'\n[dependencies]\nmore = { path = '../more' }\n",
+    );
+    let refused = workspace.inputs(&["a"], &[("leaf", "vendor/leaf")], &[]);
+    assert!(refused.unwrap_err().contains("another local package"));
+}
+
+#[test]
+fn a_local_package_only_the_lockfile_holds_is_refused() {
+    let workspace = Workspace::new();
+    workspace.write(
+        "Cargo.lock",
+        &format!("{LOCK}\n[[package]]\nname = 'hidden'\nversion = '0.1.0'\n"),
+    );
+    let refused = workspace.inputs(&["a"], &[], &[]);
+    assert!(refused.unwrap_err().contains("hidden"));
+}
+
+#[test]
+fn a_patched_local_package_is_keyed_for_every_target() {
+    let workspace = Workspace::new();
+    workspace.write(
+        "Cargo.toml",
+        "[workspace]\nmembers = ['a', 'b', 'shared']\n\
+         [patch.crates-io]\nserde = { path = 'patched/serde' }\n",
+    );
+    workspace.write("patched/serde/Cargo.toml", "[package]\nname = 'serde'\n");
+    workspace.write(
+        "Cargo.lock",
+        &format!("{LOCK}\n[[package]]\nname = 'serde'\nversion = '1.0.1'\n"),
+    );
+    let (found, _) = workspace.inputs(&["b"], &[], &[]).unwrap();
+    assert_eq!(workspace.relative(&found.folders), ["b", "patched/serde"]);
+}
+
+#[test]
+fn a_cargo_config_that_names_its_own_compiler_is_refused() {
+    let workspace = Workspace::new();
+    workspace.write(
+        ".cargo/config.toml",
+        "[build]\nrustc = '/opt/other/rustc'\n",
+    );
+    let refused = workspace.inputs(&["a"], &[], &[]);
+    assert!(refused.unwrap_err().contains("names a compiler"));
+}
+
+#[test]
+fn a_tool_that_cannot_answer_refuses_the_key() {
+    let workspace = Workspace::new();
+    let refused = inputs(
+        &workspace.root(),
+        &rust(&["a"]),
+        &BTreeMap::new(),
+        &mut |_| Err("cargo could not start".into()),
+    );
+    assert_eq!(refused.unwrap_err(), "cargo could not start");
+}
+
+#[test]
+fn the_cargo_home_the_target_environment_names_is_read() {
+    let workspace = Workspace::new();
+    workspace.write("elsewhere/config.toml", "[build]\nrustflags = []\n");
+    let home = workspace.root().join("elsewhere");
+    let (found, _) = workspace
+        .inputs(&["a"], &[], &[("CARGO_HOME", home.to_str().unwrap())])
+        .unwrap();
+    assert!(found.files.contains(&home.join("config.toml")), "{found:?}");
+}
+
+#[test]
+fn a_cargo_home_config_from_the_target_environment_is_checked_too() {
+    let workspace = Workspace::new();
+    workspace.write(
+        "elsewhere/config.toml",
+        "[build]\nrustc = '/opt/other/rustc'\n",
+    );
+    let home = workspace.root().join("elsewhere");
+    let refused = workspace.inputs(&["a"], &[], &[("CARGO_HOME", home.to_str().unwrap())]);
+    assert!(refused.unwrap_err().contains("names a compiler"));
+}
+
+#[test]
+fn an_environment_that_places_no_cargo_home_is_refused() {
+    let workspace = Workspace::new();
+    let metadata = workspace.metadata(&[]);
+    let refused = inputs(
+        &workspace.root(),
+        &rust(&["a"]),
+        &BTreeMap::new(),
+        &mut |query| {
+            Ok(if query.args[0] == "metadata" {
+                metadata.clone()
+            } else {
+                "rustc 1.100.1 (fixture)\n".into()
+            })
+        },
+    );
+    assert!(refused.unwrap_err().contains("Cargo home"));
+}

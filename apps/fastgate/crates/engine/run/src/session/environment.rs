@@ -19,6 +19,22 @@ pub(super) fn run(
     env
 }
 
+/// Everything a target that keeps fastgate's own environment sees: fastgate's variables under the
+/// configured ones. `None` when a variable is not UTF-8, because such a value cannot be keyed.
+pub(super) fn inherited(configured: BTreeMap<String, String>) -> Option<BTreeMap<String, String>> {
+    let mut env = BTreeMap::new();
+    for (name, value) in std::env::vars_os() {
+        let name = fastgate_base::env::fold_name(name.into_string().ok()?);
+        env.insert(name, value.into_string().ok()?);
+    }
+    env.extend(
+        configured
+            .into_iter()
+            .map(|(name, value)| (fastgate_base::env::fold_name(name), value)),
+    );
+    Some(env)
+}
+
 /// The environment of a target whose verdict may be reused: the configured variables over the
 /// host's carried ones and those every registered language adds, read in name order, and a
 /// `PATH` with no private folder.

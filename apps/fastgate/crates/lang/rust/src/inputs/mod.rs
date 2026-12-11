@@ -7,7 +7,7 @@ mod packages;
 pub(crate) use format::{format_configs, has_edition, manifest};
 
 use fastgate_workspace::check::{Tool, Unit};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Component, Path, PathBuf};
 
 /// The config files the unit's tool reads for `files`, as project-root paths.
@@ -54,6 +54,20 @@ pub(crate) fn shared_configs(unit: &Unit, root: &Path) -> Result<BTreeSet<PathBu
         watched.extend(["rust-toolchain.toml", "rust-toolchain"].map(|name| folder.join(name)));
     }
     Ok(watched)
+}
+
+/// Every Cargo config Cargo would read from `cwd` when it runs with `env`, in its folders up and
+/// in the home `env` gives it, with the files they include, absent ones included. A home `env`
+/// does not place is an error, because Cargo would read a config this cannot name.
+pub(crate) fn cargo_configs(
+    cwd: &Path,
+    env: &BTreeMap<String, String>,
+) -> Result<BTreeSet<PathBuf>, String> {
+    let mut configs = BTreeSet::new();
+    let given = |name: &str| env.get(name).map(std::ffi::OsString::from);
+    cargo::watch_from(cwd, given("CARGO_HOME"), given("HOME"), &mut configs)?
+        .ok_or("the target's environment places no Cargo home")?;
+    Ok(configs)
 }
 
 /// Check the entire path before reading it, including absent candidates and linked ancestors.

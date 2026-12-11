@@ -503,6 +503,15 @@ fn run_target(
     let Some(cache) = cache.filter(|cache| verdict_eligible(req, t, &**cache)) else {
         return target::run(req, t, watch, progress, phase, None).report;
     };
+    // A Rust target keeps fastgate's environment, so reuse never changes what its tests see; its
+    // key holds every variable instead. A command target runs in an isolated one.
+    if matches!(t.run.kind, fastgate_workspace::config::RunKind::Rust(_)) {
+        let Some(env) = environment::inherited(t.environment(req)) else {
+            return target::run(req, t, watch, progress, phase, None).report;
+        };
+        return reuse(req, t, cache, &env)
+            .unwrap_or_else(|| target::run(req, t, watch, progress, phase, None).report);
+    }
     let cwd = t.run.cwd.as_deref().unwrap_or(req.root);
     let env = match environment::isolate(cwd, t.environment(req), req.languages.inherited_env()) {
         Ok(env) => env,
@@ -518,10 +527,11 @@ fn verdict_eligible(req: &Request<'_>, t: &target::In<'_>, cache: &dyn VerdictCa
         && !req.scoped.contains_key(t.name)
         && t.run.needs.is_empty()
         && t.run.wrap.is_empty()
-        && matches!(
-            t.run.kind,
-            fastgate_workspace::config::RunKind::Command { junit: true, .. }
-        )
+        && match &t.run.kind {
+            fastgate_workspace::config::RunKind::Command { junit, .. } => *junit,
+            fastgate_workspace::config::RunKind::Rust(rust) => rust.case_wrap.is_empty(),
+            _ => false,
+        }
         && cache.permits(t.name)
 }
 

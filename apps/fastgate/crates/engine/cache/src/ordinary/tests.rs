@@ -81,7 +81,7 @@ fn sampled_verdict_agreement_is_bound_to_its_target() {
                     cases: store.verdict_cases(["case"]),
                 },
                 vec![stamp.clone()],
-                stamp.clone(),
+                Some(stamp.clone()),
             )
             .unwrap();
         selectors.push(key);

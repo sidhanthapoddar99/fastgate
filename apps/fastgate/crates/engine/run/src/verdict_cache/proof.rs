@@ -6,10 +6,36 @@ use fastgate_cache::{
     input::{InputKind, InputStamp, declared_input},
     ordinary::{PassCounts, VerdictPass},
 };
+use fastgate_workspace::config::RunKind;
 use std::num::NonZeroUsize;
 
 impl Run<'_> {
-    pub(super) fn proved_pass(&self, target: &TargetReport) -> Option<(VerdictPass, InputStamp)> {
+    /// The pass a target's report proves, and the report file that proves it when its runner
+    /// writes one. A Rust target's cases come from fastgate's own runner, so its judged cases are
+    /// the proof.
+    pub(super) fn proved_pass(
+        &self,
+        target: &TargetReport,
+    ) -> Option<(VerdictPass, Option<InputStamp>)> {
+        let run = self.loaded.config.runs.get(&target.name)?;
+        if matches!(run.kind, RunKind::Rust(_)) {
+            let (counts, names) = judged_pass(target)?;
+            let cases = self.store.verdict_cases(names.iter().map(String::as_str));
+            let origin = self.run_id.into();
+            return Some((
+                VerdictPass {
+                    origin,
+                    counts,
+                    cases,
+                },
+                None,
+            ));
+        }
+        let (pass, stamp) = self.reported_pass(target)?;
+        Some((pass, Some(stamp)))
+    }
+
+    fn reported_pass(&self, target: &TargetReport) -> Option<(VerdictPass, InputStamp)> {
         let counts = pass_counts(target)?;
         let folder =
             crate::folder::Folder::open_private(&self.dir.path().join(&target.name)).ok()?;
@@ -65,6 +91,21 @@ impl ReportRow {
                 _ => false,
             }
     }
+}
+
+/// The counts and case names of a complete pass judged from the target's own cases: every case
+/// passed or skipped, none retried.
+pub(super) fn judged_pass(target: &TargetReport) -> Option<(PassCounts, Vec<String>)> {
+    if target.status != crate::verdict::TargetStatus::Passed || target.reused.is_some() {
+        return None;
+    }
+    let counts = pass_counts(target)?;
+    let names = target
+        .cases
+        .iter()
+        .map(|row| format!("{:?}:{}", row.result.reported, row.result.id.0))
+        .collect();
+    Some((counts, names))
 }
 
 fn pass_counts(target: &TargetReport) -> Option<PassCounts> {

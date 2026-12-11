@@ -1,16 +1,21 @@
-//! The run's opt-in declared verdicts. No cache fault can replace the runner's judgment.
+//! The run's reused verdicts: Rust targets by default, and command targets whose inputs are
+//! declared when the run asks. No cache fault can replace the runner's judgment.
 
+mod key;
 mod proof;
+mod tools;
 
+use key::{action, effective_environment};
+
+use crate::language::{Languages, PassInputs};
 use crate::session::{Report, ReusedPass, TargetReport, VerdictCache, run_redactor};
-use fastgate_base::env::{JUNIT_ENV, LEASE_ENV, RUN_DIR_ENV};
 use fastgate_cache::{
     Unkeyable,
-    declared::{self, RunInputs},
+    declared::{self, Derived, RunInputs},
     input::InputStamp,
     ordinary::{
-        Attempt, Lookup, Results, SampleRate, VerdictKey, VerdictNote, VerdictPass, VerdictScope,
-        VerdictState,
+        Attempt, KeyedRun, Lookup, Results, SampleRate, VerdictKey, VerdictNote, VerdictPass,
+        VerdictScope, VerdictState,
     },
 };
 use fastgate_store::{Home, ProjectId};
@@ -29,17 +34,34 @@ use std::{
 /// under the run.
 pub type Reload<'a> = Box<dyn Fn() -> Option<LoadOptions> + 'a>;
 
-/// What one run's verdict decisions need: its config, home, project, run ID and run folder.
+/// Which targets a run may reuse a pass for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Mode {
+    /// Rust targets that declare their inputs, which every run reuses unless told not to.
+    Rust,
+    /// Rust targets and command targets whose inputs are declared, as `--cache` asks.
+    Declared,
+}
+
+/// What one run's verdict decisions need: its config, home, project, run ID and run folder, the
+/// languages that derive a target's own inputs, and which targets may reuse a pass.
 pub struct Scope<'a> {
     pub loaded: &'a Loaded,
     pub home: &'a Home,
     pub project: &'a ProjectId,
     pub run_id: &'a str,
     pub dir: &'a crate::folder::Folder,
+    pub languages: &'a Languages<'a>,
+    pub mode: Mode,
 }
 
 pub struct Run<'a> {
     loaded: &'a Loaded,
+    languages: &'a Languages<'a>,
+    mode: Mode,
+    /// The project reads a test database or an external tree, which command keys do not cover.
+    external_state: bool,
+    answers: tools::Answers,
     reload: Reload<'a>,
     run_id: &'a str,
     dir: &'a crate::folder::Folder,
@@ -58,19 +80,39 @@ pub type Notes = BTreeMap<String, VerdictNote>;
 struct Pending {
     attempt: Attempt,
     key: VerdictKey,
-    before: RunInputs,
+    before: Snapshot,
     environment: Vec<(OsString, OsString)>,
+    /// The environment the target runs with, which a language's own tools run in too.
+    launched: BTreeMap<String, String>,
     sampled: Option<VerdictPass>,
+}
+
+/// The inputs of a target at one moment, and the facts its language named that no file holds.
+struct Snapshot {
+    inputs: RunInputs,
+    facts: Vec<(String, String)>,
+}
+
+impl Snapshot {
+    fn verify_unchanged(&self, after: &Self) -> Result<(), Unkeyable> {
+        self.inputs.verify_verdict_unchanged(&after.inputs)?;
+        if self.facts != after.facts {
+            return Err(Unkeyable("the toolchain changed during the command".into()));
+        }
+        Ok(())
+    }
 }
 
 impl<'a> Run<'a> {
     pub fn new(run: Scope<'a>, reload: Reload<'a>) -> Option<Self> {
-        if !run.loaded.config.external.is_empty() || !run.loaded.project.database.is_empty() {
-            return None;
-        }
         let repo = Repo::open(&run.loaded.root).ok()?;
         Some(Self {
             loaded: run.loaded,
+            languages: run.languages,
+            mode: run.mode,
+            external_state: !run.loaded.config.external.is_empty()
+                || !run.loaded.project.database.is_empty(),
+            answers: tools::Answers::default(),
             reload,
             run_id: run.run_id,
             dir: run.dir,
@@ -97,32 +139,68 @@ impl<'a> Run<'a> {
     }
 
     fn snapshot(
-        &self,
+        &mut self,
         target: &str,
         environment: &[(OsString, OsString)],
+        launched: &BTreeMap<String, String>,
         prior: &[InputStamp],
-    ) -> Result<RunInputs, Unkeyable> {
-        let run = &self.loaded.config.runs[target];
-        let RunKind::Command { argv, .. } = &run.kind else {
-            return Err(Unkeyable("the runner has no declared command proof".into()));
+    ) -> Result<Snapshot, Unkeyable> {
+        let loaded = self.loaded;
+        let run = &loaded.config.runs[target];
+        let cargo = ["cargo".to_owned()];
+        let (tools, derived) = match &run.kind {
+            RunKind::Command { argv, .. } => (&argv[..1], None),
+            RunKind::Rust(_) => {
+                let answers = &mut self.answers;
+                let derived = self
+                    .languages
+                    .pass_inputs(&loaded.root, run, launched, &mut |query| {
+                        answers.ask(query, launched)
+                    })
+                    .ok_or_else(|| Unkeyable("the language gives no pass proof".into()))?
+                    .map_err(Unkeyable)?;
+                (&cargo[..], Some(derived))
+            }
+            _ => return Err(Unkeyable("the runner has no whole-target proof".into())),
         };
         let request = declared::Request {
-            root: &self.loaded.root,
-            cwd: run.cwd.as_deref().unwrap_or(&self.loaded.root),
+            root: &loaded.root,
+            cwd: run.cwd.as_deref().unwrap_or(&loaded.root),
             protected_dirs: &[],
-            compiled: &self.loaded.compiled,
+            compiled: &loaded.compiled,
             targets: [target].into(),
-            tools: &argv[..1],
+            tools,
             configs: &self.configs,
             search: &declared::search(environment),
-            project: &self.loaded.project,
+            project: &loaded.project,
             repo: Some(&self.repo),
         };
-        declared::collect_verdict(&request, prior, Instant::now() + Duration::from_secs(4))
+        let until = Instant::now() + Duration::from_secs(4);
+        let Some(PassInputs {
+            folders,
+            files,
+            facts,
+        }) = derived
+        else {
+            let inputs = declared::collect_verdict(&request, prior, until)?;
+            return Ok(Snapshot {
+                inputs,
+                facts: Vec::new(),
+            });
+        };
+        let derived = Derived {
+            folders: &folders,
+            files: &files,
+        };
+        let inputs = declared::collect_derived_verdict(&request, &derived, prior, until)?;
+        Ok(Snapshot { inputs, facts })
     }
 
     pub fn finish(mut self, report: &Report) -> Notes {
         let retired = fastgate_diag::exit_code(&report.diagnostics) == 0;
+        // The tools answered before the commands ran. Asking again after them is what lets a
+        // compiler that changed during the run refuse the store.
+        self.answers = tools::Answers::default();
         for target in &report.targets {
             let publication = self.pending.remove(&target.name).map(|pending| {
                 if retired {
@@ -131,6 +209,14 @@ impl<'a> Run<'a> {
                     Ok("the run did not retire cleanly")
                 }
             });
+            // By default a run reports only the targets it considered, so a run with nothing
+            // eligible reads as it did before reuse.
+            if self.mode == Mode::Rust
+                && publication.is_none()
+                && !self.decisions.contains_key(&target.name)
+            {
+                continue;
+            }
             let (_, note) = self
                 .decisions
                 .entry(target.name.clone())
@@ -163,12 +249,21 @@ impl<'a> Run<'a> {
             .collect()
     }
 
-    fn publish(&self, target: &TargetReport, pending: Pending) -> Result<&'static str, Unkeyable> {
-        let after = self.snapshot(&target.name, &pending.environment, pending.before.stamps())?;
+    fn publish(
+        &mut self,
+        target: &TargetReport,
+        pending: Pending,
+    ) -> Result<&'static str, Unkeyable> {
+        let after = self.snapshot(
+            &target.name,
+            &pending.environment,
+            &pending.launched,
+            pending.before.inputs.stamps(),
+        )?;
         if !self.config_matches() {
             return Ok("config changed during the run");
         }
-        pending.before.verify_verdict_unchanged(&after)?;
+        pending.before.verify_unchanged(&after)?;
         let pass = self.proved_pass(target);
         if let Some(sampled) = pending.sampled
             && pass.as_ref().is_none_or(|(now, _)| {
@@ -192,7 +287,7 @@ impl<'a> Run<'a> {
                 &pending.attempt,
                 &pending.key,
                 pass,
-                after.into_stamps(),
+                after.inputs.into_stamps(),
                 report,
             );
             if saved.is_ok()
@@ -212,12 +307,40 @@ impl<'a> Run<'a> {
 
 impl VerdictCache for Run<'_> {
     fn permits(&self, target: &str) -> bool {
-        self.loaded
-            .project
-            .target
-            .get(target)
-            .is_some_and(|definition| definition.value.cache_inputs.is_some())
-            && self.loaded.target_path_independent(target)
+        let Some(run) = self.loaded.config.runs.get(target) else {
+            return false;
+        };
+        let definition = self.loaded.project.target.get(target);
+        match &run.kind {
+            RunKind::Rust(rust) => {
+                // The key holds the packages a Rust target builds, but its tests and build
+                // scripts can read any file, such as one named from `CARGO_MANIFEST_DIR/..`.
+                // Only the project can say nothing outside its packages, `reads` and `owns` is
+                // read, so the target must declare its inputs. It opts out with
+                // `path-independent = false`. A case wrapper or an external tree reaches state
+                // the key does not hold.
+                let declared = definition.is_some_and(|d| d.value.cache_inputs.is_some());
+                let opted_out = definition
+                    .and_then(|d| d.value.path_independent.as_ref())
+                    .is_some_and(|setting| !setting.value);
+                declared
+                    && !opted_out
+                    && rust.case_wrap.is_empty()
+                    && !self
+                        .loaded
+                        .config
+                        .external
+                        .iter()
+                        .any(|external| external.targets.contains(target))
+            }
+            RunKind::Command { .. } => {
+                self.mode == Mode::Declared
+                    && !self.external_state
+                    && definition.is_some_and(|d| d.value.cache_inputs.is_some())
+                    && self.loaded.target_path_independent(target)
+            }
+            _ => false,
+        }
     }
 
     fn lookup(
@@ -241,34 +364,36 @@ impl Run<'_> {
         target: &str,
         environment: &BTreeMap<String, String>,
     ) -> Result<Option<(ReusedPass, usize)>, String> {
-        let run = &self.loaded.config.runs[target];
+        let loaded = self.loaded;
+        let run = &loaded.config.runs[target];
         if !self.config_matches() {
             return Err("the config changed before verdict lookup".into());
         }
-        let environment = effective_environment(environment);
+        let launched = environment.clone();
+        let environment = effective_environment(environment, matches!(run.kind, RunKind::Rust(_)));
         // A Merkle tree can locate previous stat hints. The live inventory still
         // verifies membership and each hint's identity, including untracked inputs.
         let prior = self.tree.as_ref().map_or_else(Vec::new, |tree| {
             self.store.tree_prior(&self.loaded.root, target, tree)
         });
         let before = self
-            .snapshot(target, &environment, &prior)
+            .snapshot(target, &environment, &launched, &prior)
             .map_err(|why| why.0)?;
-        let RunKind::Command { argv, .. } = &run.kind else {
-            return Err("the runner has no whole-target proof".into());
-        };
-        let action = action(self.loaded, run, argv);
-        let key = self.store.verdict_key(
+        let action = action(self.loaded, run).ok_or("the runner has no whole-target proof")?;
+        let key = self.store.verdict_key_with(
             VerdictScope {
                 root: &self.loaded.root,
                 common_git_dir: &self.common_git_dir,
                 project_prefix: &self.repo.prefix,
             },
             target,
-            &action,
-            &environment,
-            &self.configs,
-            before.stamps(),
+            KeyedRun {
+                action: &action,
+                environment: &environment,
+                configs: &self.configs,
+                inputs: before.inputs.stamps(),
+                facts: &before.facts,
+            },
         );
         let (attempt, decision) = self
             .store
@@ -276,7 +401,7 @@ impl Run<'_> {
                 &self.loaded.root,
                 target,
                 &key,
-                before.stamps(),
+                before.inputs.stamps(),
                 SampleRate::DEFAULT,
             )
             .into_attempt()
@@ -287,11 +412,9 @@ impl Run<'_> {
         let sampled = match decision {
             Lookup::Hit(pass) => {
                 let after = self
-                    .snapshot(target, &environment, before.stamps())
+                    .snapshot(target, &environment, &launched, before.inputs.stamps())
                     .map_err(|why| why.0)?;
-                before
-                    .verify_verdict_unchanged(&after)
-                    .map_err(|why| why.0)?;
+                before.verify_unchanged(&after).map_err(|why| why.0)?;
                 if !self.config_matches() || !self.store.confirm_verdict(&attempt) {
                     return Err("the config or cache generation changed during lookup".into());
                 }
@@ -326,6 +449,7 @@ impl Run<'_> {
                 key,
                 before,
                 environment,
+                launched,
                 sampled,
             },
         );
@@ -358,38 +482,7 @@ fn fresh(why: impl Into<String>) -> VerdictNote {
     }
 }
 
-fn action(
-    loaded: &Loaded,
-    run: &fastgate_workspace::config::Run,
-    argv: &[String],
-) -> Vec<OsString> {
-    let mut action = vec![
-        "test:command-junit".into(),
-        run.cwd
-            .as_deref()
-            .unwrap_or(&loaded.root)
-            .as_os_str()
-            .to_owned(),
-        format!("{:?}", run.budget).into(),
-        format!("{:?}", run.timeout).into(),
-    ];
-    action.extend(argv.iter().map(OsString::from));
-    action
-}
-
-fn effective_environment(environment: &BTreeMap<String, String>) -> Vec<(OsString, OsString)> {
-    // The runner supplies fresh output paths and a lease token even for identical invocations.
-    let metered_tmpdir = std::env::var_os("FG_TEMP_CONTROL").is_some();
-    environment
-        .iter()
-        .filter(|(name, _)| match name.as_str() {
-            "TMPDIR" | "FG_TEMP_CONTROL" => !metered_tmpdir,
-            RUN_DIR_ENV | JUNIT_ENV | LEASE_ENV => false,
-            _ => true,
-        })
-        .map(|(name, value)| (name.into(), value.into()))
-        .collect()
-}
-
+#[cfg(test)]
+mod proof_tests;
 #[cfg(test)]
 mod tests;
