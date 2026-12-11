@@ -3,6 +3,8 @@
 mod environment;
 mod git_calls;
 mod rust;
+mod shadow;
+mod shadow_builds;
 
 use crate::common::{Sample, code, stdout};
 use serde_json::Value;

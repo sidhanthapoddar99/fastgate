@@ -18,6 +18,8 @@ use std::path::Path;
 pub(crate) struct Shown<'a> {
     pub verdict_notes:
         &'a std::collections::BTreeMap<String, fastgate_cache::ordinary::VerdictNote>,
+    /// Each target's shadow record, in a run that reuses nothing and records what it would have.
+    pub shadow: &'a std::collections::BTreeMap<String, fastgate_run::verdict_cache::Shadow>,
     pub explain_cache: bool,
     pub runs: &'a std::collections::BTreeMap<String, fastgate_workspace::config::Run>,
     pub picked: &'a Picked,
@@ -337,6 +339,9 @@ fn target_json(shown: &Shown<'_>, t: &TargetReport) -> Value {
     if let Some(note) = shown.verdict_notes.get(&t.name) {
         doc["cache"] = json!(note);
     }
+    if let Some(shadow) = shown.shadow.get(&t.name) {
+        doc["shadow"] = json!(shadow);
+    }
     if shown.explain_cache
         && let Some(detail) = super::cache::detail(&t.name, shown.runs)
     {
@@ -437,6 +442,7 @@ mod tests {
             tool: None,
             filterable: true,
             build_mode: None,
+            binaries: Vec::new(),
             wall: std::time::Duration::from_millis(1_250),
             peak_bytes: Some(peak),
             build_placement: fastgate_run::placement::Placement::Disk("test fixture".into()),

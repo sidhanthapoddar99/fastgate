@@ -11,11 +11,12 @@ mod pool;
 mod pretty;
 mod shared;
 
+use fastgate_base::fs::inspect::Identity;
 use fastgate_diag::{Diagnostic, codes::run as code};
 use fastgate_run::case::{CaseId, CaseResult, Reported};
 use fastgate_run::contract::{
-    Capabilities, DatabaseMode, Executed, Filter, Grain, Listing, Report, ResultSink, RunCtx,
-    RunEnd, Runner, Schedule, ToolObservation,
+    BuiltBinary, Capabilities, DatabaseMode, Executed, Filter, Grain, Listing, Report, ResultSink,
+    RunCtx, RunEnd, Runner, Schedule, ToolObservation,
 };
 use fastgate_run::session::{Move, NativeStop, Phase};
 use fastgate_workspace::config::RustTest;
@@ -126,6 +127,7 @@ impl RustRunner<'_> {
             cargo::Build::Ready(binaries) => binaries,
             cargo::Build::Failed(why) => return Ok(unbuilt(why, features)),
         };
+        let tested: Vec<_> = binaries.iter().map(pinned).collect();
         let case_width = width;
         for binary in &mut binaries {
             binary
@@ -149,6 +151,7 @@ impl RustRunner<'_> {
         )?;
         let mut native = self.run_cases(ctx, filter, phase, sink, case_width, deadline, inventory);
         native.build_mode = Some(features);
+        native.binaries = tested;
         if automatic_docs
             && native.faults.is_empty()
             && matches!(phase, Phase::Running)
@@ -237,6 +240,21 @@ impl RustRunner<'_> {
     }
 }
 
+/// A test executable as its build left it. An identity that cannot be read is `None`, so whoever
+/// compares it later knows the file was never pinned.
+fn pinned(binary: &cargo::Binary) -> BuiltBinary {
+    let path = std::path::PathBuf::from(&binary.executable);
+    let identity = std::fs::symlink_metadata(&path)
+        .ok()
+        .filter(std::fs::Metadata::is_file)
+        .and_then(|meta| Identity::from_path(&path, &meta).ok());
+    BuiltBinary {
+        id: binary.id.clone(),
+        path,
+        identity,
+    }
+}
+
 fn tool() -> ToolObservation {
     ToolObservation::Read("fastgate rust".into())
 }
@@ -250,6 +268,7 @@ fn unbuilt(why: Diagnostic, features: &'static str) -> Executed {
 
         warnings: Vec::new(),
         build_mode: Some(features),
+        binaries: Vec::new(),
     }
 }
 
@@ -272,6 +291,7 @@ fn result(ids: Vec<CaseId>, rows: Vec<CaseResult>, faults: Vec<Diagnostic>) -> E
 
         warnings: Vec::new(),
         build_mode: None,
+        binaries: Vec::new(),
     }
 }
 

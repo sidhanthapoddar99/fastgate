@@ -238,6 +238,7 @@ fn target(cell: &Cell, note: Option<String>) -> TargetReport {
         tool: None,
         filterable: true,
         build_mode: None,
+        binaries: Vec::new(),
         wall: Duration::from_millis(1_250),
         peak_bytes: (cell.peak_scope() != "none").then_some(384 << 20),
         build_placement: fastgate_run::placement::Placement::Disk("test fixture".into()),
@@ -276,6 +277,7 @@ fn render(cell: &Cell, limits: Option<&Described>, note: Option<String>) -> Rend
     let (notes, runs) = (BTreeMap::new(), BTreeMap::new());
     let outcome = output::outcome(&Shown {
         verdict_notes: &notes,
+        shadow: &Default::default(),
         explain_cache: false,
         runs: &runs,
         picked: &picked,

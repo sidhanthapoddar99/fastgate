@@ -248,6 +248,7 @@ fn evidence(
 
         warnings: Vec::new(),
         build_mode: None,
+        binaries: Vec::new(),
     }
 }
 

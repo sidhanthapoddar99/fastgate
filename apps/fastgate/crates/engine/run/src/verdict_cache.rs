@@ -3,7 +3,10 @@
 
 mod key;
 mod proof;
+mod shadow;
 mod tools;
+
+pub use shadow::{Agreement, Binary, LastPass, Shadow};
 
 use key::{action, effective_environment};
 
@@ -53,6 +56,8 @@ pub struct Scope<'a> {
     pub dir: &'a crate::folder::Folder,
     pub languages: &'a Languages<'a>,
     pub mode: Mode,
+    /// Run every target fresh, and record which ones a verified pass would have let the run skip.
+    pub shadow: bool,
 }
 
 pub struct Run<'a> {
@@ -73,9 +78,19 @@ pub struct Run<'a> {
     common_git_dir: PathBuf,
     pending: BTreeMap<String, Pending>,
     decisions: BTreeMap<String, (Option<VerdictKey>, VerdictNote)>,
+    /// `Some` in shadow mode, which reuses nothing.
+    shadow: Option<shadow::Ledger>,
 }
 
 pub type Notes = BTreeMap<String, VerdictNote>;
+
+/// What a run's verdict decisions left: each considered target's note and, in shadow mode, every
+/// target's shadow record.
+#[derive(Default)]
+pub struct Finished {
+    pub notes: Notes,
+    pub shadow: BTreeMap<String, Shadow>,
+}
 
 struct Pending {
     attempt: Attempt,
@@ -123,6 +138,7 @@ impl<'a> Run<'a> {
             repo,
             pending: BTreeMap::new(),
             decisions: BTreeMap::new(),
+            shadow: run.shadow.then(shadow::Ledger::default),
         })
     }
 
@@ -196,7 +212,7 @@ impl<'a> Run<'a> {
         Ok(Snapshot { inputs, facts })
     }
 
-    pub fn finish(mut self, report: &Report) -> Notes {
+    pub fn finish(mut self, report: &Report) -> Finished {
         let retired = fastgate_diag::exit_code(&report.diagnostics) == 0;
         // The tools answered before the commands ran. Asking again after them is what lets a
         // compiler that changed during the run refuse the store.
@@ -237,7 +253,23 @@ impl<'a> Run<'a> {
             }
         }
         let redactor = run_redactor(&self.loaded.config, None);
-        self.decisions
+        let shadow = self.shadow.as_ref().map_or_else(BTreeMap::new, |ledger| {
+            report
+                .targets
+                .iter()
+                .map(|target| {
+                    let why = self.decisions.get(&target.name).map_or_else(
+                        || "the target is not eligible for reuse".to_owned(),
+                        |(_, note)| redactor.apply(&note.why),
+                    );
+                    let run = self.loaded.config.runs.get(&target.name);
+                    let record = ledger.record(&self.store, &self.loaded.root, target, run, why);
+                    (target.name.clone(), record)
+                })
+                .collect()
+        });
+        let notes = self
+            .decisions
             .into_iter()
             .map(|(name, (key, mut note))| {
                 note.why = redactor.apply(&note.why);
@@ -246,7 +278,8 @@ impl<'a> Run<'a> {
                     .keep_verdict_note(&self.loaded.root, &name, key, note.clone());
                 (name, note)
             })
-            .collect()
+            .collect();
+        Finished { notes, shadow }
     }
 
     fn publish(
@@ -270,13 +303,17 @@ impl<'a> Run<'a> {
         }
         pending.before.verify_unchanged(&after)?;
         let pass = self.proved_pass(target);
-        if let Some(sampled) = pending.sampled
-            && pass.as_ref().is_none_or(|(now, _)| {
-                now.counts.passed != sampled.counts.passed
-                    || now.counts.skipped != sampled.counts.skipped
-                    || now.cases != sampled.cases
+        let agreed = pending.sampled.as_ref().map(|sampled| {
+            pass.as_ref().is_some_and(|(now, _)| {
+                now.counts.passed == sampled.counts.passed
+                    && now.counts.skipped == sampled.counts.skipped
+                    && now.cases == sampled.cases
             })
-        {
+        });
+        if let (Some(ledger), Some(agreed)) = (self.shadow.as_mut(), agreed) {
+            ledger.compared(&target.name, agreed);
+        }
+        if agreed == Some(false) {
             let disabled = self
                 .store
                 .disable_verdict(&pending.attempt, "a sampled run disagreed with its verdict");
@@ -415,14 +452,21 @@ impl Run<'_> {
         let mut note = fresh("there is no matching verified pass");
         note.changed = changed;
         let sampled = match decision {
-            Lookup::Hit(pass) => {
-                let after = self
-                    .snapshot(target, &environment, &launched, before.inputs.stamps())
-                    .map_err(|why| why.0)?;
-                before.verify_unchanged(&after).map_err(|why| why.0)?;
-                if !self.config_matches() || !self.store.confirm_verdict(&attempt) {
-                    return Err("the config or cache generation changed during lookup".into());
+            // Shadow mode checks a match as a hit would, then runs fresh to compare.
+            Lookup::Hit(pass) | Lookup::Sample(pass) if self.shadow.is_some() => {
+                self.confirm_match(target, &environment, &launched, &before, &attempt)?;
+                note.state = VerdictState::Sampled;
+                note.why = "shadow mode: a matching verified pass was found, and the target runs \
+                            fresh to check it"
+                    .into();
+                note.origin = Some(pass.origin.clone());
+                if let Some(ledger) = self.shadow.as_mut() {
+                    ledger.would_reuse(target, &pass.origin);
                 }
+                Some(pass)
+            }
+            Lookup::Hit(pass) => {
+                self.confirm_match(target, &environment, &launched, &before, &attempt)?;
                 note.state = VerdictState::Reused;
                 note.origin = Some(pass.origin.clone());
                 note.why =
@@ -459,6 +503,28 @@ impl Run<'_> {
             },
         );
         Ok(None)
+    }
+}
+
+impl Run<'_> {
+    /// Whether a matching pass still matches: the inputs and the toolchain read again, the config
+    /// and the target's cache generation unchanged since the lookup.
+    fn confirm_match(
+        &mut self,
+        target: &str,
+        environment: &[(OsString, OsString)],
+        launched: &BTreeMap<String, String>,
+        before: &Snapshot,
+        attempt: &Attempt,
+    ) -> Result<(), String> {
+        let after = self
+            .snapshot(target, environment, launched, before.inputs.stamps())
+            .map_err(|why| why.0)?;
+        before.verify_unchanged(&after).map_err(|why| why.0)?;
+        if !self.config_matches() || !self.store.confirm_verdict(attempt) {
+            return Err("the config or cache generation changed during lookup".into());
+        }
+        Ok(())
     }
 }
 

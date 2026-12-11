@@ -38,6 +38,7 @@ fn passed(cases: Vec<crate::verdict::Judged>) -> TargetReport {
         log: "rust.log".into(),
         parts: Vec::new(),
         build_mode: None,
+        binaries: Vec::new(),
         phases: Default::default(),
     }
 }

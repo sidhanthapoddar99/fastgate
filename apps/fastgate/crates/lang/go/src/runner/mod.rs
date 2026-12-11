@@ -217,5 +217,6 @@ fn execution(inventory: Listing, end: Option<RunEnd>, faults: Vec<Diagnostic>) -
 
         warnings: Vec::new(),
         build_mode: None,
+        binaries: Vec::new(),
     }
 }

@@ -80,6 +80,7 @@ mod tests {
         TargetReport {
             reused: None,
             build_mode: None,
+            binaries: Vec::new(),
             name: "api".into(),
             status: TargetStatus::Passed,
             cases: Vec::new(),

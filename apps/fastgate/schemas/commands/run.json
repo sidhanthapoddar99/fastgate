@@ -524,6 +524,43 @@
         "changed": { "type": "array", "items": { "type": "string" } }
       }
     },
+    "shadow": {
+      "type": "object",
+      "description": "With --cache-shadow: whether a verified pass would have let the run skip this target, whether the fresh run proved that same pass, and how each test executable it built compares with its last passing run's in this checkout.",
+      "required": ["would_reuse", "eligible_ms", "why", "binaries"],
+      "additionalProperties": false,
+      "properties": {
+        "would_reuse": { "type": "boolean" },
+        "origin": { "type": "string", "description": "The run whose pass would have been reused." },
+        "eligible_ms": {
+          "type": "number",
+          "minimum": 0,
+          "description": "The fresh run's wall time that reuse would have saved, less its build when that one build also built a target that would not reuse; 0 when it would not reuse."
+        },
+        "agreement": {
+          "enum": ["agreed", "disagreed", "unchecked"],
+          "description": "For a target that would reuse: agreed when the fresh run proved the same complete pass, disagreed when it failed or proved another (reuse is then disabled for the target), unchecked when the run could not compare."
+        },
+        "why": { "type": "string" },
+        "binaries": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["id", "sha256", "last_pass"],
+            "additionalProperties": false,
+            "properties": {
+              "id": { "type": "string" },
+              "sha256": { "type": ["string", "null"] },
+              "last_pass": {
+                "enum": ["none", "unchanged", "identical", "different", "unknown"],
+                "description": "Against the last complete pass in this checkout that built the same file; another build shape, such as a group build that unifies other features, writes another file. none when no such pass built it, unchanged when the build left the file alone, identical when it wrote the same bytes again, different when it wrote other bytes, unknown when its bytes could not be read as its build left them."
+              },
+              "why": { "type": "string" }
+            }
+          }
+        }
+      }
+    },
     "target": {
       "type": "object",
       "required": [
@@ -623,6 +660,7 @@
           "description": "The features a Rust target's test binaries were built with: `group`, every package of its build group in one Cargo call, or `alone`, its own packages, also when its group's build failed before it reached the target. Absent when the target stopped before its build, or reused an earlier pass."
         },
         "cache": { "$ref": "#/$defs/verdict_cache" },
+        "shadow": { "$ref": "#/$defs/shadow" },
         "reused": {
           "type": "object",
           "description": "The verified pass credited for this whole target.",

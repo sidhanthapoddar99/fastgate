@@ -23,7 +23,7 @@ fn read_schema(name: &str) -> Value {
 }
 
 /// A schema file with the envelope under `$defs`, as `fastgate schema` bundles it.
-fn bundled(name: &str) -> Value {
+pub(crate) fn bundled(name: &str) -> Value {
     let mut schema = read_schema(name);
     let mut envelope = read_schema("envelope.json");
     envelope.as_object_mut().expect("object").remove("$schema");
@@ -35,11 +35,11 @@ fn bundled(name: &str) -> Value {
     schema
 }
 
-fn validator(schema: &Value) -> jsonschema::Validator {
+pub(crate) fn validator(schema: &Value) -> jsonschema::Validator {
     jsonschema::validator_for(schema).unwrap_or_else(|e| panic!("not a valid schema: {e}"))
 }
 
-fn check(v: &jsonschema::Validator, doc: &Value, what: &str) {
+pub(crate) fn check(v: &jsonschema::Validator, doc: &Value, what: &str) {
     let errors: Vec<String> = v
         .iter_errors(doc)
         .map(|e| format!("{} at {}", e, e.instance_path()))
