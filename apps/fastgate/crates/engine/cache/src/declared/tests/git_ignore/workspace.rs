@@ -32,11 +32,14 @@ fn linked(cache: &str) -> Fixture {
     fixture
 }
 
+#[cfg(target_os = "linux")]
 fn edit(fixture: &Fixture, path: &str) -> Lookup {
     fs::write(fixture.project.root.join(path), "after").unwrap();
     fixture.lookup_inputs(&fixture.run_inputs().unwrap())
 }
 
+// Keys a dependency store, which only the Linux store scan certifies; elsewhere a keyed scan refuses.
+#[cfg(target_os = "linux")]
 #[test]
 fn a_workspace_link_hits_until_its_tracked_or_untracked_source_changes() {
     for file in [SOURCE, UNTRACKED] {
@@ -46,6 +49,8 @@ fn a_workspace_link_hits_until_its_tracked_or_untracked_source_changes() {
     }
 }
 
+// Keys a dependency store, which only the Linux store scan certifies; elsewhere a keyed scan refuses.
+#[cfg(target_os = "linux")]
 #[test]
 fn a_workspace_link_skips_ignored_output() {
     let fixture = linked("");
@@ -53,6 +58,8 @@ fn a_workspace_link_skips_ignored_output() {
     assert!(matches!(edit(&fixture, OUTPUT), Lookup::Hit(_)));
 }
 
+// Keys a dependency store, which only the Linux store scan certifies; elsewhere a keyed scan refuses.
+#[cfg(target_os = "linux")]
 #[test]
 fn a_workspace_link_honors_include_ignored_and_the_disable_flag() {
     for cache in [
@@ -65,6 +72,8 @@ fn a_workspace_link_honors_include_ignored_and_the_disable_flag() {
     }
 }
 
+// Keys a dependency store, which only the Linux store scan certifies; elsewhere a keyed scan refuses.
+#[cfg(target_os = "linux")]
 #[test]
 fn an_include_prefix_does_not_include_a_direct_link_to_a_file() {
     let fixture =

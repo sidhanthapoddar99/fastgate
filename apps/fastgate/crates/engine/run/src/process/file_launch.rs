@@ -123,14 +123,14 @@ impl Launcher {
             env.push((CASE_LEASE_ENV.to_owned(), lease.clone()));
         }
         native_case::run_beside_siblings(native_case::Request {
-                argv: &args,
-                environment: &env,
-                cwd,
-                evidence: folder.path(),
-                cap,
-                grace: self.grace,
-                max_output: bytes,
-                home: &self.home,
+            argv: &args,
+            environment: &env,
+            cwd,
+            evidence: folder.path(),
+            cap,
+            grace: self.grace,
+            max_output: bytes,
+            home: &self.home,
         })
         .map_err(|why| Diagnostic::error(&code::INTERRUPTED, self.redact(&why)).into())
     }

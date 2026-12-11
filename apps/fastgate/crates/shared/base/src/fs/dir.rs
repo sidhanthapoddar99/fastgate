@@ -66,6 +66,14 @@ impl Dir {
         &self.held
     }
 
+    /// A second hold on the same folder, for a call on another thread such as a bounded flush.
+    pub fn try_clone(&self) -> io::Result<Dir> {
+        Ok(Dir {
+            held: self.held.try_clone()?,
+            path: self.path.clone(),
+        })
+    }
+
     /// The held handle, which keeps the folder it was opened on.
     pub fn into_file(self) -> File {
         self.held

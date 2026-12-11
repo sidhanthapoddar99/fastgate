@@ -36,6 +36,8 @@ fn a_tracked_build_directory_is_keyed_beside_an_ignored_build_directory() {
     ));
 }
 
+// Keys a dependency store, which only the Linux store scan certifies; elsewhere a keyed scan refuses.
+#[cfg(target_os = "linux")]
 #[test]
 fn the_nearest_lockfile_invalidates_a_run_with_a_skipped_dependency_store() {
     let fixture = owned_tree("", "", "");
@@ -63,6 +65,8 @@ fn the_nearest_lockfile_invalidates_a_run_with_a_skipped_dependency_store() {
     ));
 }
 
+// Keys a dependency store, which only the Linux store scan certifies; elsewhere a keyed scan refuses.
+#[cfg(target_os = "linux")]
 #[test]
 fn an_ignored_dependency_store_with_no_lockfile_refuses_reuse() {
     let fixture = owned_tree("", "", "");
@@ -75,6 +79,22 @@ fn an_ignored_dependency_store_with_no_lockfile_refuses_reuse() {
     assert!(error.contains("lockfile"), "{error}");
 }
 
+/// Off Linux no store scan can certify a key, so a run that would key a dependency store refuses
+/// reuse rather than key it without its store.
+#[cfg(not(target_os = "linux"))]
+#[test]
+fn a_dependency_store_refuses_reuse_where_no_scan_certifies_a_key() {
+    let fixture = owned_tree("", "", "");
+    write(&fixture, "app/node_modules/library/index.js", "before");
+    let error = match fixture.run_inputs() {
+        Err(error) => error.0,
+        Ok(_) => panic!("a store no scan certifies supplied cache inputs"),
+    };
+    assert!(error.contains("cannot certify a cache key"), "{error}");
+}
+
+// Keys a dependency store, which only the Linux store scan certifies; elsewhere a keyed scan refuses.
+#[cfg(target_os = "linux")]
 #[cfg(unix)]
 #[test]
 fn git_ignored_dependency_directory_links_require_keyed_sources() {
@@ -103,6 +123,8 @@ fn git_ignored_dependency_directory_links_require_keyed_sources() {
     ));
 }
 
+// Keys a dependency store, which only the Linux store scan certifies; elsewhere a keyed scan refuses.
+#[cfg(target_os = "linux")]
 #[test]
 fn a_read_can_key_a_file_inside_an_ignored_dependency_store() {
     let fixture = owned_tree("", "\"app/node_modules/read.*\"", "");
@@ -142,6 +164,8 @@ fn an_owner_glob_can_name_an_ignored_folder_in_an_alternative() {
     assert!(!has(&inputs, "app/build/output.js"));
 }
 
+// Keys a dependency store, which only the Linux store scan certifies; elsewhere a keyed scan refuses.
+#[cfg(target_os = "linux")]
 #[test]
 fn an_independent_package_cannot_borrow_an_ancestor_lockfile() {
     let fixture = owned_tree("", "", "");

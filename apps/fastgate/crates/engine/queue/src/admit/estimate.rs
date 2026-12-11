@@ -219,67 +219,79 @@ mod tests {
         );
     }
 
-    #[test]
-    fn a_brief_shortage_delays_admission_without_shrinking_the_hard_cap() {
-        use fastgate_schedule::schedule::{Reason, Verdict};
-        use std::time::{Duration, Instant};
+    // Built on cgroup files; a host with no cgroup tree reads none of them.
+    #[cfg(all(test, target_os = "linux"))]
+    mod cgroup_shortage {
+        use super::*;
 
-        let dir = tempfile::tempdir().expect("temp");
-        let (q, mut req) = fixture(dir.path(), 4 * GIB);
-        let current = q.cgroups[0].join("memory.current");
-        let static_max = 3 * GIB;
-        let cap = static_max - (256 << 20);
-        std::fs::write(q.cgroups[0].join("memory.max"), static_max.to_string()).unwrap();
-        std::fs::write(&current, (static_max - (128 << 20)).to_string()).unwrap();
+        #[test]
+        fn a_brief_shortage_delays_admission_without_shrinking_the_hard_cap() {
+            use fastgate_schedule::schedule::{Reason, Verdict};
+            use std::time::{Duration, Instant};
 
-        q.fit_default_memory(&mut req).expect("read static bounds");
-        let mut waited = false;
-        let lease = q
-            .admit(
-                req,
-                Wait::Until(Instant::now() + Duration::from_secs(5)),
-                &mut |v| {
-                    assert!(
-                        matches!(v, Verdict::Waits { reason: Reason::Cgroup {
-                    need, room, ..
-                }, .. } if *need == cap && *room == 128 << 20),
-                        "{v:?}"
-                    );
-                    waited = true;
-                    std::fs::write(&current, (128_u64 << 20).to_string())
-                        .expect("leave the resident process");
-                },
-            )
-            .expect("the cap fits after freeing the temporary occupancy");
-        assert!(waited, "128 MiB of room cannot authorize a start");
-        assert_eq!(lease.memory(), cap);
-    }
-    #[test]
-    fn resident_memory_exceeding_the_static_margin_expires_with_the_last_room() {
-        use std::time::{Duration, Instant};
+            let dir = tempfile::tempdir().expect("temp");
+            let (q, mut req) = fixture(dir.path(), 4 * GIB);
+            let current = q.cgroups[0].join("memory.current");
+            let static_max = 3 * GIB;
+            let cap = static_max - (256 << 20);
+            std::fs::write(q.cgroups[0].join("memory.max"), static_max.to_string()).unwrap();
+            std::fs::write(&current, (static_max - (128 << 20)).to_string()).unwrap();
 
-        let dir = tempfile::tempdir().expect("temp");
-        let (q, mut req) = fixture(dir.path(), 4 * GIB);
-        let bound = &q.cgroups[0];
-        std::fs::write(bound.join("memory.max"), (3 * GIB).to_string()).unwrap();
-        std::fs::write(bound.join("memory.current"), (512_u64 << 20).to_string()).unwrap();
-        q.fit_default_memory(&mut req).expect("fit stable cap");
-        let id = req.run.clone();
-        let mut waited = false;
-        let deadline = Instant::now() + Duration::from_secs(1);
-        let error = q
-            .admit(req, Wait::Until(deadline), &mut |_| waited = true)
-            .expect_err("resident charge never drains");
-        assert!(waited, "the request was eligible to wait");
-        assert_eq!(error.exit_code(), 3, "{error}");
-        for detail in ["2.8 GiB", "2.5 GiB", "admission deadline expired"] {
-            assert!(error.cause.contains(detail), "{}", error.cause);
+            q.fit_default_memory(&mut req).expect("read static bounds");
+            let mut waited = false;
+            let lease = q
+                .admit(
+                    req,
+                    Wait::Until(Instant::now() + Duration::from_secs(5)),
+                    &mut |v| {
+                        assert!(
+                            matches!(v, Verdict::Waits { reason: Reason::Cgroup {
+                        need, room, ..
+                    }, .. } if *need == cap && *room == 128 << 20),
+                            "{v:?}"
+                        );
+                        waited = true;
+                        std::fs::write(&current, (128_u64 << 20).to_string())
+                            .expect("leave the resident process");
+                    },
+                )
+                .expect("the cap fits after freeing the temporary occupancy");
+            assert!(waited, "128 MiB of room cannot authorize a start");
+            assert_eq!(lease.memory(), cap);
         }
-        assert!(
-            error.cause.contains(&bound.display().to_string()),
-            "{}",
-            error.cause
-        );
-        assert!(q.store.state(&id).expect("queue state").is_none());
+    }
+    // Built on cgroup files; a host with no cgroup tree reads none of them.
+    #[cfg(all(test, target_os = "linux"))]
+    mod cgroup_resident {
+        use super::*;
+
+        #[test]
+        fn resident_memory_exceeding_the_static_margin_expires_with_the_last_room() {
+            use std::time::{Duration, Instant};
+
+            let dir = tempfile::tempdir().expect("temp");
+            let (q, mut req) = fixture(dir.path(), 4 * GIB);
+            let bound = &q.cgroups[0];
+            std::fs::write(bound.join("memory.max"), (3 * GIB).to_string()).unwrap();
+            std::fs::write(bound.join("memory.current"), (512_u64 << 20).to_string()).unwrap();
+            q.fit_default_memory(&mut req).expect("fit stable cap");
+            let id = req.run.clone();
+            let mut waited = false;
+            let deadline = Instant::now() + Duration::from_secs(1);
+            let error = q
+                .admit(req, Wait::Until(deadline), &mut |_| waited = true)
+                .expect_err("resident charge never drains");
+            assert!(waited, "the request was eligible to wait");
+            assert_eq!(error.exit_code(), 3, "{error}");
+            for detail in ["2.8 GiB", "2.5 GiB", "admission deadline expired"] {
+                assert!(error.cause.contains(detail), "{}", error.cause);
+            }
+            assert!(
+                error.cause.contains(&bound.display().to_string()),
+                "{}",
+                error.cause
+            );
+            assert!(q.store.state(&id).expect("queue state").is_none());
+        }
     }
 }

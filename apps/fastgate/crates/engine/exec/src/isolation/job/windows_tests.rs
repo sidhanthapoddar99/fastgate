@@ -36,6 +36,7 @@ fn start(jobs: &[&Job], role: &str, arg: &str) -> JobChild {
         args: &args,
         env: &env,
         cwd: None,
+        shares_output: false,
     };
     spawn_in(jobs, &plan).expect("started in its Jobs")
 }
@@ -67,6 +68,45 @@ fn a_tool_is_in_its_job_before_its_first_instruction() {
     assert!(poll::wait(Duration::from_secs(5), || job
         .active()
         .is_ok_and(|n| n == 0)));
+}
+
+/// Whether this process is in a Job is asked of the kernel, so it answers however many processes
+/// the Job holds; the pinned binding's process list fails once the list outgrows its first buffer.
+#[test]
+fn this_process_s_membership_is_read_in_a_job_of_many() {
+    let (job, _) = Job::create(None, Asked::default()).expect("a Job");
+    let mut sleepers: Vec<JobChild> = (0..24).map(|_| start(&[&job], "sleep", "")).collect();
+    for sleeper in &mut sleepers {
+        sleeper.resume().expect("resumed");
+    }
+    let listed = job.members().map(|list| list.len());
+    measured("process-list-of-24", format!("{listed:?}"));
+    let me = Identity::this().expect("this process");
+    assert!(
+        !job.contains(&me)
+            .expect("this process's membership is read")
+    );
+    job.terminate().expect("ended");
+}
+
+/// A tool that shares this process's output writes straight to it, as a payload a launcher
+/// replaces itself with does, so no pipe is left for this process to read.
+#[test]
+fn a_tool_that_shares_output_writes_to_this_process_s_own() {
+    let (job, _) = Job::create(None, Asked::default()).expect("a Job");
+    let (program, args) = roles::argv();
+    let env = roles::env("print", "");
+    let plan = Plan {
+        program: &program,
+        args: &args,
+        env: &env,
+        cwd: None,
+        shares_output: true,
+    };
+    let mut child = spawn_in(&[&job], &plan).expect("started in its Job");
+    assert!(child.stdout.is_none() && child.stderr.is_none());
+    child.resume().expect("resumed");
+    assert_eq!(child.wait().expect("exited"), 7);
 }
 
 #[test]
@@ -211,6 +251,7 @@ fn run_target_and_case_jobs_nest_and_cargo_runs_inside() {
         args: &args,
         env: &[],
         cwd: None,
+        shares_output: false,
     };
     let (case, _) = Job::create(None, Asked::default()).expect("a second case");
     let mut cargo = spawn_in(&[&run, &target, &case], &plan).expect("cargo started");
@@ -280,6 +321,35 @@ fn a_tool_creeping_up_to_the_cap_is_refused_and_the_flag_is_measured() {
         format!("exit {code:#x}, said {said:?}, flag {reached:?}"),
     );
     assert_eq!(code, 3, "a commit past the cap is refused");
+}
+
+/// The Job keeps its tree's peak commit and CPU time after the tree has exited, so a target's
+/// peak and CPU are read from its Job exactly, with no sampling.
+#[test]
+fn a_jobs_peak_commit_and_cpu_time_outlive_its_exited_tree() {
+    const BYTES: u64 = 96 << 20;
+    let (job, _) = Job::create(None, Asked::default()).expect("a Job");
+    let mut child = start(&[&job], "alloc", &BYTES.to_string());
+    let out = child.stdout.take().expect("stdout");
+    child.resume().expect("resumed");
+    let out = std::thread::spawn(move || read_all(out));
+    assert_eq!(child.wait().expect("exited"), 0);
+    assert!(out.join().expect("output").contains("committed"));
+    assert!(poll::wait(Duration::from_secs(5), || job
+        .active()
+        .is_ok_and(|n| n == 0)));
+    let peak = job.peak_commit().expect("the peak");
+    let cpu = job.cpu().expect("the CPU time");
+    measured(
+        "peak-and-cpu",
+        format!("peak commit {peak} bytes for {BYTES} committed, CPU {cpu:?}"),
+    );
+    assert!(peak >= BYTES, "the peak holds the whole commit: {peak}");
+    assert!(
+        peak < BYTES + (64 << 20),
+        "the peak is the tree's, not more: {peak}"
+    );
+    assert!(cpu > Duration::ZERO, "touching every page used CPU");
 }
 
 #[test]
@@ -387,6 +457,7 @@ fn the_backend_makes_a_lease_unit_and_a_target_inside_it_and_retires_them() {
         args: &args,
         env: &env,
         cwd: None,
+        shares_output: false,
     };
     let held = backend.spawn(&target, &plan).expect("held");
     let running = held.release().expect("running");

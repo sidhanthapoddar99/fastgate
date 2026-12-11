@@ -125,7 +125,12 @@ impl Job {
 
     /// Whether `who` is one of the Job's processes: its ID is in the Job's list and it still has
     /// the birth it was named by.
+    /// This process is asked of the kernel directly, because the pinned binding reads the Job's
+    /// process list into a buffer it does not grow, and fails once the Job holds a few processes.
     pub(crate) fn contains(&self, who: &Identity) -> io::Result<bool> {
+        if Identity::this().is_ok_and(|me| me == *who) {
+            return self.holds_self();
+        }
         if !self.members()?.contains(&who.pid) {
             return Ok(false);
         }

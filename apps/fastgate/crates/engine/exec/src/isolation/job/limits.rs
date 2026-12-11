@@ -221,6 +221,37 @@ mod tests {
         assert_eq!(kept.cap_evidence, CapEvidence::Absent);
     }
 
+    /// The `job` row of the capability table, as a host whose test Job kept both limits declares
+    /// it. Every value here was checked on a real Windows Server host.
+    #[test]
+    fn the_job_backend_declares_its_row_of_the_table() {
+        use crate::capabilities::{Escape, Kind, Measure, OwnerDeath, PeakKind, Proof, Reach};
+        let job = declared(&read(Some(GIB), Some(5)), GIB, 5);
+        assert_eq!(job.backend, Kind::Job);
+        let kernel = Probed::Known(Enforcement::Kernel);
+        assert_eq!([&job.memory_cap, &job.cpu_weight], [&kernel, &kernel]);
+        let absent = Probed::Known(Enforcement::Absent);
+        assert_eq!(
+            [&job.memory_soft, &job.swap_off, &job.write_cap],
+            [&absent, &absent, &absent]
+        );
+        assert!(!job.polite_stop);
+        assert_eq!(
+            (job.kill, job.escape, job.owner_death, job.retirement),
+            (
+                Reach::Unit,
+                Escape::BrokerOnly,
+                OwnerDeath::KernelKill,
+                Proof::Kernel
+            )
+        );
+        assert_eq!(job.peak, (Measure::Exact, PeakKind::Commit));
+        assert_eq!(job.cpu_time, Measure::Exact);
+        assert_eq!(job.writes, Probed::Known(Measure::Absent));
+        assert_eq!(job.cap_evidence, CapEvidence::Absent);
+        assert!(job.parallel);
+    }
+
     #[cfg(target_os = "linux")]
     #[test]
     fn the_declared_job_backend_is_the_one_the_fake_imitates() {

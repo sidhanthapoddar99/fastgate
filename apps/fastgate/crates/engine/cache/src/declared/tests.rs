@@ -122,7 +122,8 @@ fn request_for_project<'a>(
         targets: BTreeSet::from(["t"]),
         tools,
         configs: std::slice::from_ref(&project.file),
-        search: OsStr::new("/usr/bin:/bin"),
+        // A Unix search path reads as one bad folder name on Windows.
+        search: OsStr::new(if cfg!(windows) { "" } else { "/usr/bin:/bin" }),
         project: &project.project,
         repo: None,
     }

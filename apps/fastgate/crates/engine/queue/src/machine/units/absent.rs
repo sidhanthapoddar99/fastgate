@@ -317,12 +317,12 @@ pub(crate) mod group {
         use fastgate_exec::isolation::handle::Presence;
         use std::path::Path;
 
-        pub(crate) fn within(_: Option<(u32, u64)>) -> Result<bool, String> {
-            Err(ABSENT.to_owned())
-        }
-
-        pub(crate) fn leader_running(_: u32, _: u64) -> Result<bool, String> {
-            Err(ABSENT.to_owned())
+        /// No group named is no group this process is within; a named one cannot be read here.
+        pub(crate) fn within(group: Option<(u32, u64)>) -> Result<bool, String> {
+            match group {
+                None => Ok(false),
+                Some(_) => Err(ABSENT.to_owned()),
+            }
         }
 
         pub(crate) fn has_live_members(_: u32) -> Result<bool, String> {
@@ -434,5 +434,16 @@ pub(crate) mod recorder {
     /// No cgroup tree holds a recorder on this platform.
     pub(crate) fn active_below(pin: &crate::machine::units::Pin, _: &str) -> bool {
         match *pin {}
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    /// A launch held in a unit names no group, so its process is not within one; a group it
+    /// does name cannot be read here, which is an error, never a guess.
+    #[test]
+    fn a_launch_naming_no_group_is_within_none_and_a_named_group_cannot_be_read() {
+        assert_eq!(super::group::members::within(None), Ok(false));
+        assert!(super::group::members::within(Some((1, 1))).is_err());
     }
 }

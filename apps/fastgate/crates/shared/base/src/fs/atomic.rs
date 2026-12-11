@@ -150,6 +150,12 @@ fn fail(path: &Path, what: &str, e: io::Error) -> Box<Diagnostic> {
     io_fault(path, what, &e)
 }
 
+/// Flushes the folder `dir`, so the entries made or renamed in it survive a power cut. Opening a
+/// folder as a plain file is refused on Windows, so every folder flush goes through here.
+pub fn flush_dir(dir: &Path) -> io::Result<()> {
+    sync_dir(dir)
+}
+
 #[cfg(unix)]
 fn sync_dir(dir: &Path) -> io::Result<()> {
     File::open(dir)?.sync_all()

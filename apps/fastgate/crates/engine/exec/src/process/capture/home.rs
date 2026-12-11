@@ -1,6 +1,7 @@
-//! Captures in a producer home of the session's own: each tool starts placed in the home before
-//! its workload runs, its output is drained within its byte budget and time limit, and the home
-//! is shown empty before the capture returns.
+//! Captures in producer homes of the session's own, one per capture: each tool starts placed in
+//! its home before its workload runs, its output is drained within its byte budget and time limit,
+//! and its home is shown empty before the capture returns. A home of its own per capture lets
+//! captures run side by side, because retiring one home never waits on or ends another's tools.
 
 use super::{
     ByteBudget, Failed, GRACE, MAX_OUTPUT, ObservedExit, ObservedRun, Output, Retired, WorkCheck,
@@ -17,16 +18,20 @@ use std::process::Command;
 use std::time::{Duration, Instant};
 
 pub struct Session {
-    home: Home,
     folder: tempfile::TempDir,
 }
 
 impl Session {
     pub fn new() -> Result<Self, Failed> {
+        Home::capture(GRACE).map_err(Failed::Start)?;
         Ok(Self {
-            home: Home::capture(GRACE).map_err(Failed::Start)?,
             folder: tempfile::tempdir().map_err(|e| Failed::Start(e.to_string()))?,
         })
+    }
+
+    /// A fresh home for one capture.
+    fn home() -> Result<Home, Failed> {
+        Home::capture(GRACE).map_err(Failed::Start)
     }
 
     /// Placement under an enclosing unit's directory is a Linux cgroup's; here a capture runs in
@@ -89,23 +94,25 @@ impl Session {
             cwd: &cwd,
             marker: self.folder.path().join("ready"),
         };
+        let home = Self::home()?;
         let started = Instant::now();
         let deadline = started + limit;
-        let producer = self.start(&spec, deadline, limit, check)?;
+        let producer = start(&home, &spec, deadline, limit, check)?;
         // A producer here is placed before its workload runs, so a kill always meets the workload.
         let mut kill = || {
-            let _ = self.home.kill();
+            let _ = home.kill();
             true
         };
         let drained = drain::capture(producer, &limits, started, bytes.into(), &mut kill);
-        self.finish(drained, limit)
+        finish(&home, drained, limit)
     }
 
     /// The workload's stdout goes to `report`, or nowhere without one; its stderr goes nowhere.
     /// `observe` sees the workload's process ID from its start, since a producer here is placed
     /// before it runs, and stops it by returning true. Only the start keeps `startup_limit`; the
     /// workload's own deadlines are the caller's. A home's output always comes through pipes, so
-    /// the report is drained and then written whole, within the capture's largest output.
+    /// the report is drained, within the capture's largest output, and kept only when it starts
+    /// with the seal `report` holds, which a workload on a pipe writes first.
     pub fn run_redirected_observed(
         &self,
         command: &Command,
@@ -139,9 +146,13 @@ impl Session {
             cwd: &cwd,
             marker: self.folder.path().join("ready"),
         };
+        let home = match Self::home() {
+            Ok(home) => home,
+            Err(why) => return failed(why),
+        };
         let started = Instant::now();
         let deadline = started + startup_limit;
-        let producer = match self.start(&spec, deadline, startup_limit, Some(check)) {
+        let producer = match start(&home, &spec, deadline, startup_limit, Some(check)) {
             Ok(producer) => producer,
             Err(why) => return failed(why),
         };
@@ -155,7 +166,7 @@ impl Session {
             }
         };
         let mut kill = || {
-            let _ = self.home.kill();
+            let _ = home.kill();
             true
         };
         let drained = drain::capture_observed(
@@ -169,7 +180,7 @@ impl Session {
         let mut seen = match drained {
             Ok(seen) => seen,
             Err(failure) => {
-                let proved = self.retire(vec![failure.child]).is_ok();
+                let proved = retire(&home, vec![failure.child]).is_ok();
                 return ObservedRun {
                     exit: Err(Failed::Incomplete(failure.why)),
                     wall: None,
@@ -183,7 +194,7 @@ impl Session {
         };
         let wall = seen.wall.map(|wall| wall.saturating_sub(spawned - started));
         let Some(leader) = seen.child.take() else {
-            let _ = self.home.kill();
+            let _ = home.kill();
             owned::block_launches();
             return ObservedRun {
                 exit: Err(Failed::Incomplete(
@@ -193,7 +204,7 @@ impl Session {
                 retired: Retired::Unproved,
             };
         };
-        let retired = self.retire(vec![leader]);
+        let retired = retire(&home, vec![leader]);
         let proved = retired.is_ok();
         let stopped = seen.termination == drain::Termination::Stopped;
         let exit = retired
@@ -207,10 +218,9 @@ impl Session {
                     Failed::Incomplete("the report stream did not reach its end".into())
                 })?;
                 if let Some(mut report) = report {
-                    use std::io::Write;
-                    report
-                        .write_all(&out)
-                        .map_err(|e| Failed::Incomplete(format!("the report could not be kept: {e}")))?;
+                    super::sealed::keep(&mut report, &out).map_err(|e| {
+                        Failed::Incomplete(format!("the report could not be kept: {e}"))
+                    })?;
                 }
                 Ok(())
             })
@@ -231,81 +241,81 @@ impl Session {
             },
         }
     }
+}
 
-    fn start(
-        &self,
-        spec: &Spec<'_>,
-        deadline: Instant,
-        limit: Duration,
-        check: Option<WorkCheck<'_>>,
-    ) -> Result<Producer, Failed> {
-        let shared = check.map(shareable);
-        let mut placed = |_: u32| Ok(());
-        let mut gate = Gate {
-            deadline: Some(deadline),
-            check: shared.as_ref().map(|check| check as &Check<'_>),
-            placed: &mut placed,
-        };
-        self.home.start(spec, &mut gate).map_err(|error| {
-            if owned::launches_blocked() {
-                Failed::Start(error.cause)
-            } else if Instant::now() >= deadline {
-                Failed::Timeout(limit)
-            } else if error.code.id == codes::run::CANNOT_START.id {
-                Failed::Start(error.cause)
-            } else {
-                Failed::Refused(error)
-            }
-        })
-    }
-
-    fn finish(
-        &self,
-        drained: Result<drain::Drained, drain::MonitorFailed>,
-        limit: Duration,
-    ) -> Result<Output, Failed> {
-        let mut seen = match drained {
-            Ok(seen) => seen,
-            Err(failure) => {
-                self.retire(vec![failure.child])?;
-                return Err(Failed::Incomplete(failure.why));
-            }
-        };
-        let Some(leader) = seen.child.take() else {
-            // The exit watcher still owns the leader, so the home cannot be shown empty: end what
-            // it holds and keep later starts away.
-            let _ = self.home.kill();
-            owned::block_launches();
-            return Err(Failed::Incomplete(
-                "the child's exit could not be confirmed".into(),
-            ));
-        };
-        let retired = self.retire(vec![leader])?;
-        if let Some(why) = seen.unread.or(seen.unseen) {
-            return Err(Failed::Incomplete(why));
+fn start(
+    home: &Home,
+    spec: &Spec<'_>,
+    deadline: Instant,
+    limit: Duration,
+    check: Option<WorkCheck<'_>>,
+) -> Result<Producer, Failed> {
+    let shared = check.map(shareable);
+    let mut placed = |_: u32| Ok(());
+    let mut gate = Gate {
+        deadline: Some(deadline),
+        check: shared.as_ref().map(|check| check as &Check<'_>),
+        placed: &mut placed,
+    };
+    home.start(spec, &mut gate).map_err(|error| {
+        if owned::launches_blocked() {
+            Failed::Start(error.cause)
+        } else if Instant::now() >= deadline {
+            Failed::Timeout(limit)
+        } else if error.code.id == codes::run::CANNOT_START.id {
+            Failed::Start(error.cause)
+        } else {
+            Failed::Refused(error)
         }
-        verify_completion(seen.termination, limit, retired, seen.abandoned)?;
-        let [stdout, stderr] = seen.captured;
-        Ok(Output {
-            code: seen.exit,
-            stdout: text(stdout)?,
-            stderr: text(stderr)?,
-        })
-    }
+    })
+}
 
-    /// Reaps the leaders and proves the home empty; a tree that cannot be shown gone fails the
-    /// capture, and the home has already blocked later starts.
-    fn retire(&self, exited: Vec<Exited>) -> Result<Retire, Failed> {
-        let retired = self.home.retire(exited, Sharing::Exclusive);
-        match (retired.retire, retired.fault) {
-            (Retire::Unknown, fault) => {
-                Err(Failed::Incomplete(fault.unwrap_or_else(|| {
-                    "process retirement could not be confirmed".into()
-                })))
-            }
-            (_, Some(why)) => Err(Failed::Incomplete(why)),
-            (retire, None) => Ok(retire),
+fn finish(
+    home: &Home,
+    drained: Result<drain::Drained, drain::MonitorFailed>,
+    limit: Duration,
+) -> Result<Output, Failed> {
+    let mut seen = match drained {
+        Ok(seen) => seen,
+        Err(failure) => {
+            retire(home, vec![failure.child])?;
+            return Err(Failed::Incomplete(failure.why));
         }
+    };
+    let Some(leader) = seen.child.take() else {
+        // The exit watcher still owns the leader, so the home cannot be shown empty: end what
+        // it holds and keep later starts away.
+        let _ = home.kill();
+        owned::block_launches();
+        return Err(Failed::Incomplete(
+            "the child's exit could not be confirmed".into(),
+        ));
+    };
+    let retired = retire(home, vec![leader])?;
+    if let Some(why) = seen.unread.or(seen.unseen) {
+        return Err(Failed::Incomplete(why));
+    }
+    verify_completion(seen.termination, limit, retired, seen.abandoned)?;
+    let [stdout, stderr] = seen.captured;
+    Ok(Output {
+        code: seen.exit,
+        stdout: text(stdout)?,
+        stderr: text(stderr)?,
+    })
+}
+
+/// Reaps the leaders and proves the home empty; a tree that cannot be shown gone fails the
+/// capture, and the home has already blocked later starts.
+fn retire(home: &Home, exited: Vec<Exited>) -> Result<Retire, Failed> {
+    let retired = home.retire(exited, Sharing::Exclusive);
+    match (retired.retire, retired.fault) {
+        (Retire::Unknown, fault) => {
+            Err(Failed::Incomplete(fault.unwrap_or_else(|| {
+                "process retirement could not be confirmed".into()
+            })))
+        }
+        (_, Some(why)) => Err(Failed::Incomplete(why)),
+        (retire, None) => Ok(retire),
     }
 }
 

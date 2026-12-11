@@ -192,13 +192,28 @@ fn a_member_still_running_after_its_leader_is_killed_not_counted_retired() {
     let placed = Placed::default();
     let mut producer = start(&home, "orphan", None, &placed).expect("started");
     let sleeper = super::pid_after(producer.out.take().expect("stdout"), "sleeper");
+    let sleeper = Identity::of(sleeper)
+        .expect("read")
+        .expect("the sleeper runs");
     let (_, exited) = ended_within(producer, Duration::from_secs(30)).expect("the leader ended");
-    assert!(alive(sleeper), "the sleeper outlives its leader");
+    assert_eq!(
+        sleeper.alive(),
+        Alive::Yes,
+        "the sleeper outlives its leader"
+    );
     let at = Instant::now();
     let retired = home.retire(vec![exited], Sharing::Exclusive);
+    let took = at.elapsed();
     assert_eq!(retired.retire, Retire::Killed, "{retired:?}");
-    assert!(!alive(sleeper), "the kill ended the member the count saw");
-    super::measured("home-kill-retire", format!("{:?}", at.elapsed()));
+    // The Job stops counting a terminated process a moment before the process itself reads as
+    // ended, so its end is awaited rather than read once.
+    let at_once = sleeper.alive() == Alive::Yes;
+    let gone = super::gone_within(&sleeper, Duration::from_secs(5));
+    super::measured(
+        "home-kill-retire",
+        format!("{took:?}; sleeper still read alive at once: {at_once}; gone after {gone:?}"),
+    );
+    assert!(gone.is_some(), "the kill ended the member the count saw");
 }
 
 #[test]

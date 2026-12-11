@@ -27,9 +27,7 @@ impl Store {
         self.registered_launch(registration)?;
         let dir = self.retention_dir();
         make_dir(&dir)?;
-        std::fs::File::open(self.root())
-            .and_then(|file| file.sync_all())
-            .map_err(|error| io(&dir, "flushed", &error))?;
+        atomic::flush_dir(self.root()).map_err(|error| io(&dir, "flushed", &error))?;
         let path = dir.join(format!("{run}.json"));
         if super::read_small(&path)?.is_some() {
             return Err(unknown(

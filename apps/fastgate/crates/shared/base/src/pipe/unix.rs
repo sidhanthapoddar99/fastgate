@@ -81,7 +81,9 @@ mod tests {
     #[test]
     fn a_read_with_nothing_written_waits_only_its_timeout() {
         let (mut reader, _writer) = pair().expect("pair");
-        reader.set_read_timeout(Duration::from_millis(20)).expect("timeout");
+        reader
+            .set_read_timeout(Duration::from_millis(20))
+            .expect("timeout");
         let error = reader.read(&mut [0; 8]).expect_err("nothing was written");
         assert!(matches!(
             error.kind(),

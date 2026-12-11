@@ -112,9 +112,11 @@ pub(super) fn run(request: Request<'_>) -> io::Result<Finished> {
 fn retire(home: &Home, exited: Vec<crate::producer::Exited>) -> io::Result<Retire> {
     let retired = home.retire(exited, Sharing::Exclusive);
     match (retired.retire, retired.fault) {
-        (Retire::Unknown, fault) => Err(io::Error::other(
-            fault.unwrap_or_else(|| "the case Job Object did not retire".into()),
-        )),
+        (Retire::Unknown, fault) => {
+            Err(io::Error::other(fault.unwrap_or_else(|| {
+                "the case Job Object did not retire".into()
+            })))
+        }
         (_, Some(why)) => Err(io::Error::other(why)),
         (retire, None) => Ok(retire),
     }

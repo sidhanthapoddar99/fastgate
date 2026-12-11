@@ -27,7 +27,8 @@ case "$(cat state 2>/dev/null)" in
   signal) kill -9 $$ ;;
   garbage) echo "not json"; exit 0 ;;
   exit7) echo "[]"; exit 7 ;;
-  edit) for f in $files; do sed -i 's/bad/fixed/' "$f"; done; echo "[]"; exit 0 ;;
+  # Written through the same file, because BSD sed reads `-i`'s next word as a backup suffix.
+  edit) for f in $files; do t=$(sed 's/bad/fixed/' "$f") && printf '%s\n' "$t" > "$f"; done; echo "[]"; exit 0 ;;
 esac
 out="" code=0 checked=0
 for f in $files; do

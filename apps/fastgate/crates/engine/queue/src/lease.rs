@@ -136,6 +136,21 @@ impl Lease {
         Ok(record.slice_dir)
     }
 
+    /// Whether the verified enclosing registration's launcher holds a unit of its own for life, a
+    /// session or a Job, so the run's limits are that unit's; a slice or a process group is not
+    /// such a unit.
+    pub fn held_unit(&self) -> fastgate_diag::Result<bool> {
+        if !self.is_inherited() {
+            return Ok(false);
+        }
+        let record = self
+            .store
+            .registered_launch(&self.record.ticket.registration())?;
+        Ok(crate::store::LaunchPhase::read(&record)
+            .unit()
+            .is_some_and(|unit| unit.holder().is_some()))
+    }
+
     /// Confirm that an unwrapped producer will inherit this launch's owned memory guard.
     pub fn verify_capture_scope(&self) -> fastgate_diag::Result<()> {
         let record = self
@@ -309,6 +324,8 @@ pub(crate) fn inherited(queue: &crate::Queue) -> fastgate_diag::Result<Option<Le
     // wait on its own run's share.
     let in_slice = match crate::store::LaunchPhase::read(&launch).unit() {
         Some(unit @ Handle::Slice { .. }) => member_of(unit)?,
+        // A unit its launcher holds for life, a session or a Job, tells its own members.
+        Some(unit) if unit.holder().is_some() => member_of(unit)?,
         _ => false,
     };
     let in_group = crate::machine::units::group::members::within(launch.group).map_err(|why| {
@@ -344,7 +361,7 @@ pub(crate) fn inherited(queue: &crate::Queue) -> fastgate_diag::Result<Option<Le
 
 /// Whether this process runs in `unit`, as the backend that names it tells. A placement that
 /// cannot be read is an error, never a no.
-fn member_of(unit: &Handle) -> fastgate_diag::Result<bool> {
+pub(crate) fn member_of(unit: &Handle) -> fastgate_diag::Result<bool> {
     let unread = |why: String| {
         fastgate_diag::Diagnostic::error(&fastgate_diag::codes::queue::MACHINE_UNREADABLE, why)
     };

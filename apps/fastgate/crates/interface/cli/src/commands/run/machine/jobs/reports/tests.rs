@@ -152,8 +152,23 @@ fn a_captured_leaf_report_reads_back_to_the_same_bytes() {
     assert!(matches!(packet.timings, JobTimings::Pending(_)));
     assert_eq!(
         emit::bounded_json(&packet, JOB_REPORT_LIMIT).unwrap(),
-        CAPTURED
+        as_this_clock_keeps(CAPTURED)
     );
+}
+
+/// The capture as this platform's clock keeps it: its one start time holds nanoseconds, and a
+/// clock that counts in coarser steps, such as Windows' 100 ns, reads it back rounded down.
+fn as_this_clock_keeps(captured: &str) -> String {
+    const NANOS: u32 = 510_471_128;
+    let start = std::time::UNIX_EPOCH + std::time::Duration::new(1_796_836_498, NANOS);
+    let kept = start
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .subsec_nanos();
+    captured.replace(
+        &format!("\"nanos_since_epoch\": {NANOS}"),
+        &format!("\"nanos_since_epoch\": {kept}"),
+    )
 }
 
 #[test]

@@ -161,7 +161,9 @@ impl Store {
     }
 }
 
-#[cfg(test)]
+// Windows refuses to rename a folder while a file in it is open, so a runtime is never replaced
+// under a held ticket there.
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
 

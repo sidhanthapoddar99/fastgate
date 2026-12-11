@@ -1,4 +1,4 @@
-use super::report::{Capture, Report, SEAL, Taken, verify_portable};
+use super::report::{Capture, Report, SEAL, Taken, echo_seal, verify_portable};
 use super::{Link, birth_of, is_parent, same_process, this_process};
 use std::fs::File;
 use std::io::{Read, Seek, Write};
@@ -141,4 +141,31 @@ fn a_test_build_takes_the_link_its_switch_names() {
             String::from_utf8_lossy(&out.stdout)
         );
     }
+}
+
+#[test]
+fn a_worker_whose_stdout_is_a_pipe_writes_its_seal_first() {
+    let (mut reader, writer) = std::io::pipe().unwrap();
+    #[cfg(unix)]
+    let writer = File::from(std::os::fd::OwnedFd::from(writer));
+    #[cfg(windows)]
+    let writer = File::from(std::os::windows::io::OwnedHandle::from(writer));
+    echo_seal(writer, &SEALED).unwrap();
+    let mut echoed = Vec::new();
+    reader.read_to_end(&mut echoed).unwrap();
+    assert_eq!(echoed, SEALED);
+}
+
+/// A worker's stdout that is a pipe is never taken for a report file it could read back, and a
+/// file on disk is. Windows names a pipe a plain file with no times, so the times tell them apart.
+#[test]
+fn a_pipe_is_never_taken_for_a_report_file() {
+    let (_reader, writer) = std::io::pipe().expect("a pipe");
+    #[cfg(windows)]
+    let pipe = File::from(std::os::windows::io::OwnedHandle::from(writer));
+    #[cfg(unix)]
+    let pipe = File::from(std::os::fd::OwnedFd::from(writer));
+    assert!(!super::report::reads_back(&pipe).expect("a pipe is read"));
+    let file = tempfile::tempfile().expect("a file");
+    assert!(super::report::reads_back(&file).expect("a file is read"));
 }

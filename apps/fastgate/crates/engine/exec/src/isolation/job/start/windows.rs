@@ -20,6 +20,9 @@ pub struct Plan<'a> {
     /// Variables set on top of this process's own.
     pub env: &'a [(String, String)],
     pub cwd: Option<&'a Path>,
+    /// Whether the tool writes to this process's own standard output and error, as a process this
+    /// one would replace itself with does, rather than to two pipes this process reads.
+    pub shares_output: bool,
 }
 
 /// A tool started in its Job, suspended until [`JobChild::resume`].
@@ -168,9 +171,20 @@ pub(crate) fn spawn_env(jobs: &[&Job], plan: &Plan<'_>, inherit: bool) -> io::Re
 
     let inherit = security::Attributes::new(None, true);
     let (stdin, stdin_end) = fio::create_pipe(Some(&inherit), 0).map_err(os_error)?;
-    let (stdout, stdout_end) = fio::create_pipe(Some(&inherit), 0).map_err(os_error)?;
-    let (stderr, stderr_end) = fio::create_pipe(Some(&inherit), 0).map_err(os_error)?;
     drop(stdin_end);
+    let ((stdout, stdout_end), (stderr, stderr_end)) = if plan.shares_output {
+        (
+            (None, own_output(io::stdout().as_handle())?),
+            (None, own_output(io::stderr().as_handle())?),
+        )
+    } else {
+        let piped = || {
+            fio::create_pipe(Some(&inherit), 0)
+                .map(|(read, write)| (Some(read), write))
+                .map_err(os_error)
+        };
+        (piped()?, piped()?)
+    };
 
     let held: Vec<_> = jobs.iter().map(|job| job.handle()).collect();
     let jobs: Vec<job::Handle<'_>> = held
@@ -221,9 +235,22 @@ pub(crate) fn spawn_env(jobs: &[&Job], plan: &Plan<'_>, inherit: bool) -> io::Re
         process: started.process,
         thread: Some(started.thread),
         identity,
-        stdout: Some(Output(stdout)),
-        stderr: Some(Output(stderr)),
+        stdout: stdout.map(Output),
+        stderr: stderr.map(Output),
     })
+}
+
+/// A copy of one of this process's standard output handles that a started tool inherits.
+fn own_output(handle: std::os::windows::io::BorrowedHandle<'_>) -> io::Result<fio::WritePipe> {
+    let file = std::fs::File::from(handle.try_clone_to_owned()?);
+    let output = fio::WritePipe::from(fio::File::from(file));
+    handle::set_handle_information(
+        handle::Borrowed::from(&output),
+        handle::FLAG_INHERIT,
+        handle::FLAG_INHERIT,
+    )
+    .map_err(os_error)?;
+    Ok(output)
 }
 
 /// When a starter named a run Job this process is not in yet, puts this process in it and waits

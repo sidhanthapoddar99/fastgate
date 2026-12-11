@@ -361,7 +361,7 @@ pub(crate) fn run(args: &[OsString]) -> i32 {
 mod os {
     use fastgate_exec::isolation::job::JobChild;
     use fastgate_exec::isolation::{Backend, Unit};
-    use std::io::{self, Read, Write};
+    use std::io;
     use std::os::windows::process::ExitStatusExt;
     use std::process::{Command, ExitStatus};
 
@@ -379,8 +379,8 @@ mod os {
         }
     }
 
-    /// Starts `cmd` suspended in the run Job, copies its output to this launcher's own, and lets
-    /// it run.
+    /// Starts `cmd` suspended in the run Job, writing to this launcher's own output as a payload
+    /// a launcher replaces itself with does, and lets it run.
     pub(super) fn start(unit: &Unit, cmd: Command) -> io::Result<Started> {
         let program = std::path::PathBuf::from(cmd.get_program());
         let text = |part: &std::ffi::OsStr| {
@@ -398,32 +398,15 @@ mod os {
             args: &args,
             env: &env,
             cwd: cmd.get_current_dir(),
+            shares_output: true,
         };
         let held = Backend::host()
             .map_err(io::Error::other)?
             .spawn(unit, &plan)?;
-        let mut running = held.release()?;
-        if let Some(out) = running.child.stdout.take() {
-            copy(out, io::stdout())?;
-        }
-        if let Some(err) = running.child.stderr.take() {
-            copy(err, io::stderr())?;
-        }
+        let running = held.release()?;
         Ok(Started {
             child: running.child,
         })
-    }
-
-    fn copy(
-        mut from: impl Read + Send + 'static,
-        mut to: impl Write + Send + 'static,
-    ) -> io::Result<()> {
-        std::thread::Builder::new()
-            .name("fastgate-payload-output".into())
-            .spawn(move || {
-                let _ = io::copy(&mut from, &mut to);
-            })
-            .map(|_| ())
     }
 }
 

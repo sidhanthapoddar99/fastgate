@@ -1,4 +1,5 @@
 use super::*;
+#[cfg(target_os = "linux")]
 use std::os::unix::fs::symlink;
 
 fn assert_edit_misses(fixture: &Fixture, path: &str, after: &str) {
@@ -96,6 +97,8 @@ fn neon_ignored_build_ancestor_contains_the_command_working_directory() {
     assert_edit_misses(&fixture, script, "exit 1");
 }
 
+// Keys a dependency store, which only the Linux store scan certifies; elsewhere a keyed scan refuses.
+#[cfg(target_os = "linux")]
 #[test]
 fn neon_npm_shrinkwrap_takes_precedence_over_package_lock() {
     let fixture = owned_tree("", "", "");
@@ -116,6 +119,8 @@ fn neon_npm_shrinkwrap_takes_precedence_over_package_lock() {
     ));
 }
 
+// Keys a dependency store, which only the Linux store scan certifies; elsewhere a keyed scan refuses.
+#[cfg(target_os = "linux")]
 #[test]
 fn neon_python_follows_requirement_and_constraint_includes() {
     let fixture = owned_tree("", "", "");
@@ -136,6 +141,8 @@ fn neon_python_follows_requirement_and_constraint_includes() {
     assert_edit_misses(&fixture, "constraints.txt", "requests==2.32.0\n");
 }
 
+// Keys a dependency store, which only the Linux store scan certifies; elsewhere a keyed scan refuses.
+#[cfg(target_os = "linux")]
 #[test]
 fn neon_python_keys_pyproject_instead_of_unrelated_docs_requirements() {
     let fixture = owned_tree("", "", "");
@@ -173,6 +180,8 @@ fn neon_tox_and_nox_follow_their_installed_bytes_even_with_a_uv_lock() {
     }
 }
 
+// Keys a dependency store, which only the Linux store scan certifies; elsewhere a keyed scan refuses.
+#[cfg(target_os = "linux")]
 #[test]
 fn neon_binary_bun_and_pipenv_locks_cover_their_store() {
     for (store, lock) in [("node_modules", "bun.lockb"), (".venv", "Pipfile.lock")] {
@@ -183,6 +192,8 @@ fn neon_binary_bun_and_pipenv_locks_cover_their_store() {
     }
 }
 
+// Keys a dependency store, which only the Linux store scan certifies; elsewhere a keyed scan refuses.
+#[cfg(target_os = "linux")]
 #[test]
 fn neon_a_skipped_store_refuses_external_links_at_its_root_and_package_levels() {
     let outside = tempfile::tempdir().unwrap();
@@ -204,6 +215,8 @@ fn neon_a_skipped_store_refuses_external_links_at_its_root_and_package_levels() 
     }
 }
 
+// Keys a dependency store, which only the Linux store scan certifies; elsewhere a keyed scan refuses.
+#[cfg(target_os = "linux")]
 #[test]
 fn an_internal_link_keys_its_destination_without_a_read_glob() {
     let fixture = owned_tree("", "", "");
@@ -217,6 +230,8 @@ fn an_internal_link_keys_its_destination_without_a_read_glob() {
     assert_edit_misses(&fixture, "dependency/source.js", "changed");
 }
 
+// Keys a dependency store, which only the Linux store scan certifies; elsewhere a keyed scan refuses.
+#[cfg(target_os = "linux")]
 #[test]
 fn an_internal_link_retarget_misses_even_when_both_packages_are_keyed() {
     let fixture = owned_tree("", "\"dependency/**\"", "");

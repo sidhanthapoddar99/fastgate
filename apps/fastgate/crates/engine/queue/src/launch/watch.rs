@@ -219,6 +219,11 @@ impl Watch {
     }
 
     pub(crate) fn available(&self) -> Result<u64, String> {
+        if self.meminfo == std::path::Path::new(machine::MEMINFO)
+            && let Some(read) = machine::available_memory()
+        {
+            return read;
+        }
         let file = self.meminfo.display();
         let text = fastgate_base::bounded_io::text(&self.meminfo)
             .map_err(|e| format!("available memory could not be read from {file}: {e}"))?;

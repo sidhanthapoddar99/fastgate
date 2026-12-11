@@ -16,6 +16,7 @@ mod launch;
 mod linux;
 #[cfg(target_os = "linux")]
 mod pipe;
+mod sealed;
 pub use budget::{ByteBudget, MAX_OUTPUT};
 #[cfg(target_os = "linux")]
 pub use case::{RawOutput, capture_case};

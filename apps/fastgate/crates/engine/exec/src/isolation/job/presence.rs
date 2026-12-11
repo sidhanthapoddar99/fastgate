@@ -20,24 +20,34 @@ use std::time::{Duration, Instant};
 /// closes, so room comes back only after they are gone.
 pub const GRACE: Duration = Duration::from_secs(10);
 
+/// How long a death stays noted. Far past the grace, so a Job shown absent keeps reading absent to
+/// every reader in this process: several leases name one run Job, and a reader that saw it absent
+/// must not see it retiring again on the next lease or on the recheck before its lease is set aside.
+const KEEP: Duration = Duration::from_secs(3_600);
+
 /// When this process first saw each dead launcher, by its Job's name. Counting from this
 /// process's first sight, not from the death itself, only ever waits longer.
 #[derive(Debug, Default)]
-pub struct Deaths(Mutex<HashMap<String, Instant>>);
+pub struct Deaths(Mutex<HashMap<String, (Identity, Instant)>>);
 
 impl Deaths {
-    fn seen(&self) -> MutexGuard<'_, HashMap<String, Instant>> {
+    fn seen(&self) -> MutexGuard<'_, HashMap<String, (Identity, Instant)>> {
         self.0.lock().unwrap_or_else(|poison| poison.into_inner())
     }
 
-    /// When the death behind `name` was first seen, noting `now` if it is new.
-    fn first_seen(&self, name: &str, now: Instant) -> Instant {
-        *self.seen().entry(name.to_owned()).or_insert(now)
-    }
-
-    /// Forgets `name`, once its Job is shown absent, so the table never grows past the live Jobs.
-    fn forget(&self, name: &str) {
-        self.seen().remove(name);
+    /// When the death of `launcher` behind `name` was first seen, noting `now` if it is new. A
+    /// name noted with another launcher is a new Job and waits again. Deaths older than [`KEEP`]
+    /// are dropped, so the table stays small.
+    fn first_seen(&self, name: &str, launcher: &Identity, now: Instant) -> Instant {
+        let mut seen = self.seen();
+        seen.retain(|_, (_, at)| now.saturating_duration_since(*at) < KEEP);
+        let entry = seen
+            .entry(name.to_owned())
+            .or_insert_with(|| (launcher.clone(), now));
+        if entry.0 != *launcher {
+            *entry = (launcher.clone(), now);
+        }
+        entry.1
     }
 }
 
@@ -73,20 +83,16 @@ pub fn presence(
     };
     if here == job.session {
         match query.open(job.name) {
-            Ok(Opened::Active(0)) => {
-                deaths.forget(job.name);
-                return Presence::Absent;
-            }
+            Ok(Opened::Active(0)) => return Presence::Absent,
             Ok(Opened::Active(_)) => return Presence::Retiring,
             Ok(Opened::Unopenable(_)) => {}
             Err(why) => return Presence::Unknown(format!("Job {}: {why}", job.name)),
         }
     }
-    let since = now.saturating_duration_since(deaths.first_seen(job.name, now));
+    let since = now.saturating_duration_since(deaths.first_seen(job.name, job.launcher, now));
     if since < GRACE {
         return Presence::Retiring;
     }
-    deaths.forget(job.name);
     Presence::Absent
 }
 
@@ -228,13 +234,44 @@ mod tests {
     }
 
     #[test]
-    fn an_absent_job_is_forgotten_so_a_reused_name_waits_again() {
+    fn an_absent_job_stays_absent_to_every_later_read() {
         let deaths = Deaths::default();
         let query = table(1, Alive::No, gone());
         let first = Instant::now();
         read(&query, &deaths, first);
         assert_eq!(read(&query, &deaths, first + GRACE), Presence::Absent);
-        let later = first + GRACE * 3;
-        assert_eq!(read(&query, &deaths, later), Presence::Retiring);
+        assert_eq!(read(&query, &deaths, first + GRACE), Presence::Absent);
+        assert_eq!(read(&query, &deaths, first + GRACE * 3), Presence::Absent);
+    }
+
+    #[test]
+    fn a_name_behind_another_launcher_waits_again() {
+        let deaths = Deaths::default();
+        let query = table(1, Alive::No, gone());
+        let first = Instant::now();
+        read(&query, &deaths, first);
+        assert_eq!(read(&query, &deaths, first + GRACE), Presence::Absent);
+        let other = Identity {
+            pid: 4243,
+            birth: Birth::Windows { creation: 8 },
+        };
+        let job = Recorded {
+            name: "Local\\fastgate-run-0",
+            launcher: &other,
+            session: 1,
+        };
+        assert_eq!(
+            presence(&query, job, &deaths, first + GRACE * 2),
+            Presence::Retiring
+        );
+    }
+
+    #[test]
+    fn a_death_older_than_the_keep_is_dropped() {
+        let deaths = Deaths::default();
+        let query = table(1, Alive::No, gone());
+        let first = Instant::now();
+        read(&query, &deaths, first);
+        assert_eq!(read(&query, &deaths, first + KEEP), Presence::Retiring);
     }
 }

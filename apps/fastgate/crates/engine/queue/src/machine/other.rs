@@ -89,12 +89,66 @@ pub const MEMORY_PSI: &str = "/proc/pressure/memory";
 /// folder under it is taken as this host's.
 pub(crate) const CGROUP_ROOT: &str = "/sys/fs/cgroup";
 
+/// The memory available now, from `sysinfo`, because this host has no `MemAvailable` file for a
+/// launcher to read.
+pub fn available_memory() -> Option<std::result::Result<u64, String>> {
+    Some(
+        memory_system()
+            .map(|system| system.available_memory())
+            .map_err(|d| d.cause),
+    )
+}
+
+/// Whether this host keeps the machine CPU counters a lease's share is measured against: Windows
+/// keeps the kernel's idle, kernel and user times; macOS keeps none in that form.
+pub const CPU_COUNTERS: bool = cfg!(windows);
+
+/// The machine's CPU time so far, from the kernel's idle, kernel and user times summed over every
+/// processor, in 100 ns units. Kernel time includes idle time, so the busy time is kernel plus
+/// user less idle.
+#[cfg(windows)]
+pub fn cpu_ticks() -> Result<fastgate_base::kernel_files::CpuTicks> {
+    let (idle, kernel, user) = winsafe::GetSystemTimes()
+        .map_err(|e| unread(format!("the machine's CPU times could not be read: {e}")))?;
+    cpu_ticks_from(
+        u64::from(idle),
+        u64::from(kernel),
+        u64::from(user),
+        winsafe::GetSystemInfo().dwNumberOfProcessors,
+    )
+}
+
 /// The machine's CPU time so far. This platform keeps no counters in the form a lease's share is
 /// measured against, so the reading fails rather than guess.
+#[cfg(not(windows))]
 pub fn cpu_ticks() -> Result<fastgate_base::kernel_files::CpuTicks> {
     Err(unread(
         "this platform keeps no machine CPU counters a lease is measured against",
     ))
+}
+
+/// The counters from the kernel's idle, kernel and user times. Kernel time includes idle time, so
+/// idle above kernel time, or no processor, is a reading that cannot be right, and an error.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn cpu_ticks_from(
+    idle: u64,
+    kernel: u64,
+    user: u64,
+    cpus: u32,
+) -> Result<fastgate_base::kernel_files::CpuTicks> {
+    if idle > kernel || cpus == 0 {
+        return Err(unread(format!(
+            "the machine's CPU times do not add up: idle {idle}, kernel {kernel}, {cpus} processors"
+        )));
+    }
+    let total = kernel
+        .checked_add(user)
+        .ok_or_else(|| unread("the machine's CPU times overflowed"))?;
+    Ok(fastgate_base::kernel_files::CpuTicks {
+        busy: total - idle,
+        total,
+        cpus,
+    })
 }
 
 /// No cgroup exists here, so no usage is read for one.
@@ -124,4 +178,34 @@ pub fn boot_id() -> std::result::Result<&'static str, (&'static std::path::Path,
 /// Seconds since boot as the host reports them, in milliseconds.
 pub(crate) fn boot_ms() -> u64 {
     sysinfo::System::uptime().unwrap_or(0).saturating_mul(1000)
+}
+
+#[cfg(test)]
+mod tests {
+    /// The launcher's floor reads this host's own available memory, which is never zero on a
+    /// running machine and never more than it has.
+    #[test]
+    fn available_memory_is_read_from_the_host() {
+        let available = super::available_memory()
+            .expect("this host reads available memory itself")
+            .expect("readable");
+        let total = super::memory_system().expect("readable").total_memory();
+        assert!(
+            available > 0 && available <= total,
+            "{available} of {total}"
+        );
+    }
+
+    #[test]
+    fn busy_time_is_kernel_and_user_less_idle() {
+        let ticks = super::cpu_ticks_from(60, 100, 40, 8).expect("adds up");
+        assert_eq!((ticks.busy, ticks.total, ticks.cpus), (80, 140, 8));
+    }
+
+    #[test]
+    fn idle_above_kernel_time_or_no_processor_is_an_error() {
+        assert!(super::cpu_ticks_from(101, 100, 40, 8).is_err());
+        assert!(super::cpu_ticks_from(1, 100, 40, 0).is_err());
+        assert!(super::cpu_ticks_from(0, u64::MAX, 1, 8).is_err());
+    }
 }

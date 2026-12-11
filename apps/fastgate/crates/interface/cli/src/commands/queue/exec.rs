@@ -281,9 +281,7 @@ fn launch(
     output: Destination<'_>,
     memory_wait: StartWait,
     interrupt: &Interrupt,
-    duplicate: impl FnOnce(
-        &fastgate_base::pipe::Writer,
-    ) -> std::io::Result<fastgate_base::pipe::Writer>,
+    duplicate: impl FnOnce(&fastgate_base::pipe::Writer) -> std::io::Result<fastgate_base::pipe::Writer>,
 ) -> Result<Option<Finished>, Failure> {
     let run = lease.run().clone();
     let failure = |e: std::io::Error| {

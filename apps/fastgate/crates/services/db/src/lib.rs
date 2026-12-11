@@ -14,16 +14,16 @@ mod borrower;
 mod capacity;
 #[cfg(target_os = "linux")]
 mod case_record;
-pub mod cli;
 #[cfg(target_os = "linux")]
 pub mod child;
+pub mod cli;
 #[cfg(target_os = "linux")]
 pub mod control;
-mod ending;
 #[cfg(target_os = "linux")]
 pub mod copy;
 #[cfg(target_os = "linux")]
 mod docker;
+mod ending;
 #[cfg(target_os = "linux")]
 pub mod gc;
 mod handed;

@@ -155,22 +155,28 @@ fn a_ring_is_written_only_when_a_reading_is_added_or_dropped() {
     assert_eq!(writes() - before, 5, "an unreadable ring is replaced");
 }
 
-#[test]
-fn looks_closer_together_than_the_spacing_do_not_rewrite_the_file() {
-    let temp = tempfile::tempdir().expect("temp");
-    let store = Store::at(&temp.path().join("queue")).expect("store");
-    let admission = store.admission().expect("admission");
-    store.sample_cpu(&admission, &mut []).expect("first look");
-    let before = writes();
-    let started = std::time::Instant::now();
-    let looks = 20;
-    for _ in 0..looks {
-        store.sample_cpu(&admission, &mut []).expect("look");
+// Reads the machine's CPU counters, which only a host with them keeps.
+#[cfg(all(test, target_os = "linux"))]
+mod machine_counters {
+    use super::*;
+
+    #[test]
+    fn looks_closer_together_than_the_spacing_do_not_rewrite_the_file() {
+        let temp = tempfile::tempdir().expect("temp");
+        let store = Store::at(&temp.path().join("queue")).expect("store");
+        let admission = store.admission().expect("admission");
+        store.sample_cpu(&admission, &mut []).expect("first look");
+        let before = writes();
+        let started = std::time::Instant::now();
+        let looks = 20;
+        for _ in 0..looks {
+            store.sample_cpu(&admission, &mut []).expect("look");
+        }
+        let elapsed = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
+        let written = u64::try_from(writes() - before).expect("small");
+        assert!(
+            written <= 1 + elapsed / EVERY_MS,
+            "{written} writes in {looks} looks over {elapsed} ms"
+        );
     }
-    let elapsed = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
-    let written = u64::try_from(writes() - before).expect("small");
-    assert!(
-        written <= 1 + elapsed / EVERY_MS,
-        "{written} writes in {looks} looks over {elapsed} ms"
-    );
 }

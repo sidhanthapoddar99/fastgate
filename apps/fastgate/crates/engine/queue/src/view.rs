@@ -185,6 +185,7 @@ impl Queue {
         let tickets = self.tickets(&mut scan);
         let machine = self.measured(&admission, &mut scan)?;
         drop(admission);
+        let machine = self.shown_busy(machine)?;
         let disk = crate::disk::ProbeReader::default();
         self.view(scan, tickets, machine, &disk)
     }
@@ -202,10 +203,21 @@ impl Queue {
         let mut scan = self.store.scan()?;
         let tickets = self.tickets(&mut scan);
         let mut machine = self.machine()?;
-        if matches!(self.probe, crate::Probe::Live) {
+        if matches!(self.probe, crate::Probe::Live) && crate::machine::CPU_COUNTERS {
             machine.busy_threads = window.sample(&mut scan.leases)?;
         }
+        let machine = self.shown_busy(machine)?;
         self.view(scan, tickets, machine, disk.reader())
+    }
+
+    /// Where the host keeps no CPU counters, admission measures no load, so a view shows the whole
+    /// machine's busy threads over a short window instead, read with no lock held.
+    fn shown_busy(&self, mut machine: Machine) -> fastgate_diag::Result<Machine> {
+        if matches!(self.probe, crate::Probe::Live) && !crate::machine::CPU_COUNTERS {
+            machine.busy_threads =
+                crate::machine::busy_threads(std::time::Duration::from_millis(250))?;
+        }
+        Ok(machine)
     }
 
     /// The waiting tickets, with the ones handed back to a parent, and their rooms sampled.

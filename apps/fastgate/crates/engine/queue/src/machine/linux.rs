@@ -79,6 +79,15 @@ pub fn own_threads() -> fastgate_diag::Result<u32> {
     Ok(u32::try_from(n.get()).unwrap_or(u32::MAX))
 }
 
+/// The memory available now, when this host has no `MemAvailable` file for a launcher to read.
+/// Linux has one, so the launcher reads its watch's file.
+pub fn available_memory() -> Option<Result<u64, String>> {
+    None
+}
+
+/// Whether this host keeps the machine CPU counters a lease's share is measured against.
+pub const CPU_COUNTERS: bool = true;
+
 /// The machine's CPU time so far, from `/proc/stat`.
 pub fn cpu_ticks() -> fastgate_diag::Result<CpuTicks> {
     let text = read(Path::new(STAT))?;

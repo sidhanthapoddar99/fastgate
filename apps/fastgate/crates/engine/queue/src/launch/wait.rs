@@ -21,6 +21,9 @@ mod cutoff;
 mod recorder;
 
 const HANDOFF_TIMEOUT: Duration = Duration::from_secs(5);
+/// How long a launch's unit may take to read as gone once its launcher has exited: longer than
+/// any backend's bounded retirement after its holder's death.
+const SETTLE: Duration = Duration::from_secs(15);
 
 /// A memory receipt can extend startup while memory is unsafe. Once the launcher moves on, the
 /// short watchdog is armed again until it reports that the payload was executed.
@@ -679,20 +682,29 @@ impl Started {
         &self,
         deadline: Option<Instant>,
     ) -> fastgate_diag::Result<Option<RetiredSlice>> {
-        if self.owns {
+        if !self.owns {
+            return Ok(None);
+        }
+        // A unit can outlive its launcher for a moment: the kernel ends a closed Job's processes
+        // after the launcher exits, so its presence reads as retiring for a bounded while.
+        let limit = Instant::now() + SETTLE;
+        let limit = deadline.map_or(limit, |end| end.min(limit));
+        loop {
             let a = self.store.admission_for_start(deadline)?;
             let record = self.store.registered_launch(&self.registration)?;
             let presence = self.store.launch_presence(&record);
             drop(a);
             match presence {
-                Presence::Absent => {}
+                Presence::Absent => return Ok(None),
+                Presence::Present | Presence::Retiring if Instant::now() < limit => {
+                    std::thread::sleep(POLL);
+                }
                 Presence::Present | Presence::Retiring => {
                     return Err(self.unknown("its group has not retired"));
                 }
                 Presence::Unknown(why) => return Err(self.unknown(&why)),
             }
         }
-        Ok(None)
     }
 
     fn pinned_sample(

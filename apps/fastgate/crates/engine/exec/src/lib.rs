@@ -8,6 +8,5 @@ pub mod producer;
 #[cfg_attr(not(target_os = "linux"), path = "scratch_portable.rs")]
 pub mod scratch;
 
-
 #[cfg(test)]
 mod nix_features;

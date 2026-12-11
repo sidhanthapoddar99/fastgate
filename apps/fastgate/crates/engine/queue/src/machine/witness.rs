@@ -39,7 +39,8 @@ pub(crate) fn anchors(ack: &Path) -> Result<BTreeMap<u32, u64>, String> {
     ledger::read(&witness_file(ack))
 }
 
-#[cfg(test)]
+// A witness is read only where a launcher leads its own group and the boot is named.
+#[cfg(all(test, target_os = "linux"))]
 mod tests {
     use super::*;
 

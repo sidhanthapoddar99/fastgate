@@ -6,7 +6,7 @@ use crate::scope::SliceMemory;
 use crate::store::Store;
 use fastgate_base::bounded_io;
 use fastgate_base::deadline::MonotonicDeadline;
-use fastgate_base::fs::flock::FileLock;
+use fastgate_base::fs::record_lock::RecordLock;
 use fastgate_schedule::model::Registration;
 use serde::{Deserialize, Serialize};
 use std::io::Write;
@@ -62,10 +62,10 @@ pub(super) fn reserve_ack(
 ) -> fastgate_diag::Result<PathBuf> {
     let parent = std::path::absolute(store.dir("launch"))
         .map_err(|e| crate::store::io(store.root(), "resolved", &e))?;
-    let uuid = Path::new("/proc/sys/kernel/random/uuid");
+    let uuid = Path::new(fastgate_base::random::SOURCE);
     loop {
-        let nonce = fastgate_base::bounded_io::text(uuid)
-            .map_err(|e| crate::store::io(uuid, "read", &e))?;
+        let nonce =
+            fastgate_base::random::uuid().map_err(|e| crate::store::io(uuid, "read", &e))?;
         let nonce = nonce.trim();
         if nonce.len() != 36 || !nonce.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-') {
             return Err(crate::store::io(
@@ -103,7 +103,9 @@ enum StartupPhase {
 /// A reserved acknowledgement is claimed once and then receives complete event lines.
 pub(super) enum AckFile {
     New(std::fs::File),
-    Locked(Arc<FileLock>),
+    /// Locked as a record, because the starter reads it while the launcher holds it, and a lock
+    /// over its bytes would fail every such read on Windows.
+    Locked(Arc<RecordLock>),
 }
 
 impl AckFile {
@@ -198,7 +200,7 @@ impl AckFile {
         if !file.metadata()?.is_file() {
             return Err(std::io::Error::other("the acknowledgement is invalid"));
         }
-        let lock = match FileLock::try_exclusive(file) {
+        let lock = match RecordLock::try_exclusive(file, path) {
             Ok(lock) => lock,
             Err(std::fs::TryLockError::WouldBlock) => return Ok(None),
             Err(e) => return Err(std::io::Error::other(e)),

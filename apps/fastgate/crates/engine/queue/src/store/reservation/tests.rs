@@ -30,8 +30,6 @@ fn a_reservation_only_moves_before_exec_while_admission_is_open() {
 }
 
 use fastgate_schedule::model::{CHILD_ALLOCATION, Kept, Lease, WaitingPolicy};
-use std::path::Path;
-use std::time::Duration;
 
 const MIB: u64 = 1 << 20;
 
@@ -61,107 +59,116 @@ fn grant(run: &str, seq: u64, mib: u64, parent: Option<&Registration>) -> Lease 
     lease
 }
 
-fn pin_parent(cgroup: &Path, parent: &Lease) -> LaunchRecord {
-    std::fs::create_dir(cgroup).unwrap();
-    std::fs::write(cgroup.join("memory.max"), (400 * MIB).to_string()).unwrap();
-    std::fs::write(cgroup.join("memory.current"), (50 * MIB).to_string()).unwrap();
-    let fastgate_base::fs::file::FileId { device, inode } = super::super::identity(cgroup).unwrap();
-    let mut launch = LaunchRecord::for_ticket(&parent.ticket);
-    launch.stage = super::super::Stage::Running;
-    launch.slice_dir = Some(cgroup.to_owned());
-    launch.slice_ownership = crate::scope::SliceOwnership::Owned {
-        device,
-        inode,
-        invocation: "a".repeat(32),
-    };
-    launch
-}
+// Built on cgroup files; a host with no cgroup tree reads none of them.
+#[cfg(all(test, target_os = "linux"))]
+mod cgroup_parent_cap {
+    use super::*;
+    use std::path::Path;
+    use std::time::Duration;
 
-#[test]
-fn both_starters_run_in_admission_order_after_the_parent_cap_falls() {
-    let dir = tempfile::tempdir().unwrap();
-    let store = Store::at(&dir.path().join("queue")).unwrap();
-    let cgroup = dir.path().join("parent.slice");
-    let parent = grant("parent", 1, 400, None);
-    let launch = pin_parent(&cgroup, &parent);
-    let parent_id = parent.ticket.registration();
-    let first = grant("first", 2, 140, Some(&parent_id));
-    let second = grant("second", 3, 140, Some(&parent_id));
-    let [first_id, second_id] = [first.ticket.registration(), second.ticket.registration()];
-    let a = store.admission().unwrap();
-    let _parent = store.write_lease_with_launch(&a, &parent, &launch).unwrap();
-    let launching = |child: &Lease| {
-        let mut record = LaunchRecord::for_ticket(&child.ticket);
-        record.stage = super::super::Stage::Launching;
-        record.ack = Some(format!("{}+fixture.ack", child.run()));
-        store.write_lease_with_launch(&a, child, &record).unwrap()
-    };
-    let first_file = launching(&first);
-    let _second_file = launching(&second);
-    a.release().unwrap();
+    fn pin_parent(cgroup: &Path, parent: &Lease) -> LaunchRecord {
+        std::fs::create_dir(cgroup).unwrap();
+        std::fs::write(cgroup.join("memory.max"), (400 * MIB).to_string()).unwrap();
+        std::fs::write(cgroup.join("memory.current"), (50 * MIB).to_string()).unwrap();
+        let fastgate_base::fs::file::FileId { device, inode } =
+            crate::store::identity(cgroup).unwrap();
+        let mut launch = LaunchRecord::for_ticket(&parent.ticket);
+        launch.stage = crate::store::Stage::Running;
+        launch.slice_dir = Some(cgroup.to_owned());
+        launch.slice_ownership = crate::scope::SliceOwnership::Owned {
+            device,
+            inode,
+            invocation: "a".repeat(32),
+        };
+        launch
+    }
 
-    let deadline = Instant::now() + Duration::from_secs(60);
-    let check = |id: &Registration| {
-        let a = store.admission_until(deadline).unwrap();
-        let mut scan = store.scan().unwrap();
-        let selection = store
-            .select_reservation_from(id, &ProbeSet::default(), &mut scan, || {
-                Ok(Machine::fixed(8, 1024 * MIB, 900 * MIB))
-            })
-            .unwrap();
-        if let Some(event) = selection.event {
+    #[test]
+    fn both_starters_run_in_admission_order_after_the_parent_cap_falls() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::at(&dir.path().join("queue")).unwrap();
+        let cgroup = dir.path().join("parent.slice");
+        let parent = grant("parent", 1, 400, None);
+        let launch = pin_parent(&cgroup, &parent);
+        let parent_id = parent.ticket.registration();
+        let first = grant("first", 2, 140, Some(&parent_id));
+        let second = grant("second", 3, 140, Some(&parent_id));
+        let [first_id, second_id] = [first.ticket.registration(), second.ticket.registration()];
+        let a = store.admission().unwrap();
+        let _parent = store.write_lease_with_launch(&a, &parent, &launch).unwrap();
+        let launching = |child: &Lease| {
+            let mut record = LaunchRecord::for_ticket(&child.ticket);
+            record.stage = crate::store::Stage::Launching;
+            record.ack = Some(format!("{}+fixture.ack", child.run()));
+            store.write_lease_with_launch(&a, child, &record).unwrap()
+        };
+        let first_file = launching(&first);
+        let _second_file = launching(&second);
+        a.release().unwrap();
+
+        let deadline = Instant::now() + Duration::from_secs(60);
+        let check = |id: &Registration| {
+            let a = store.admission_until(deadline).unwrap();
+            let mut scan = store.scan().unwrap();
+            let selection = store
+                .select_reservation_from(id, &ProbeSet::default(), &mut scan, || {
+                    Ok(Machine::fixed(8, 1024 * MIB, 900 * MIB))
+                })
+                .unwrap();
+            if let Some(event) = selection.event {
+                store
+                    .move_reservation(&a, id, event, Some(deadline))
+                    .unwrap();
+            }
+            a.release().unwrap();
+            (
+                selection.wait,
+                store.registered_launch(id).unwrap().reservation.unwrap(),
+            )
+        };
+        assert_eq!(check(&first_id), (None, Reservation::Reserved));
+        assert_eq!(check(&second_id), (None, Reservation::Reserved));
+        std::fs::write(cgroup.join("memory.max"), (250 * MIB).to_string()).unwrap();
+
+        // The older launch happens to check first, and the younger launch checks again
+        // before the older can reacquire. The younger cannot take the older's turn.
+        for id in [&first_id, &second_id] {
+            let (wait, state) = check(id);
+            assert_eq!(state, Reservation::Returned);
+            assert_eq!(wait.unwrap().code.id, code::WOULD_WAIT.id);
+        }
+        assert_eq!(check(&first_id), (None, Reservation::Reacquired));
+        let move_to = |id: &Registration, event| {
+            let a = store.admission_until(deadline).unwrap();
+            if matches!(event, Move::Authorize) {
+                let mut launch = store.registered_launch(id).unwrap();
+                launch.stage = crate::store::Stage::Running;
+                store.write_launch(&a, &id.run, &launch).unwrap();
+            }
             store
                 .move_reservation(&a, id, event, Some(deadline))
                 .unwrap();
-        }
-        a.release().unwrap();
-        (
-            selection.wait,
-            store.registered_launch(id).unwrap().reservation.unwrap(),
-        )
-    };
-    assert_eq!(check(&first_id), (None, Reservation::Reserved));
-    assert_eq!(check(&second_id), (None, Reservation::Reserved));
-    std::fs::write(cgroup.join("memory.max"), (250 * MIB).to_string()).unwrap();
-
-    // The older launch happens to check first, and the younger launch checks again
-    // before the older can reacquire. The younger cannot take the older's turn.
-    for id in [&first_id, &second_id] {
-        let (wait, state) = check(id);
-        assert_eq!(state, Reservation::Returned);
-        assert_eq!(wait.unwrap().code.id, code::WOULD_WAIT.id);
-    }
-    assert_eq!(check(&first_id), (None, Reservation::Reacquired));
-    let move_to = |id: &Registration, event| {
+        };
+        move_to(&first_id, Move::Authorize);
+        move_to(&first_id, Move::Started);
+        assert_eq!(check(&second_id).1, Reservation::Returned);
+        assert_eq!(check(&second_id).0.unwrap().code.id, code::WOULD_WAIT.id);
         let a = store.admission_until(deadline).unwrap();
-        if matches!(event, Move::Authorize) {
-            let mut launch = store.registered_launch(id).unwrap();
-            launch.stage = super::super::Stage::Running;
-            store.write_launch(&a, &id.run, &launch).unwrap();
-        }
         store
-            .move_reservation(&a, id, event, Some(deadline))
+            .end_launch(&a, &first_id, "first+fixture.ack")
             .unwrap();
-    };
-    move_to(&first_id, Move::Authorize);
-    move_to(&first_id, Move::Started);
-    assert_eq!(check(&second_id).1, Reservation::Returned);
-    assert_eq!(check(&second_id).0.unwrap().code.id, code::WOULD_WAIT.id);
-    let a = store.admission_until(deadline).unwrap();
-    store
-        .end_launch(&a, &first_id, "first+fixture.ack")
-        .unwrap();
-    first_file.release().unwrap();
-    a.release().unwrap();
-    assert_eq!(check(&second_id), (None, Reservation::Reacquired));
-    move_to(&second_id, Move::Authorize);
-    move_to(&second_id, Move::Started);
+        first_file.release().unwrap();
+        a.release().unwrap();
+        assert_eq!(check(&second_id), (None, Reservation::Reacquired));
+        move_to(&second_id, Move::Authorize);
+        move_to(&second_id, Move::Started);
 
-    assert_eq!(
-        std::fs::read_to_string(cgroup.join("memory.max")).unwrap(),
-        (250 * MIB).to_string()
-    );
-    assert!(Instant::now() < deadline);
+        assert_eq!(
+            std::fs::read_to_string(cgroup.join("memory.max")).unwrap(),
+            (250 * MIB).to_string()
+        );
+        assert!(Instant::now() < deadline);
+    }
 }
 
 #[test]

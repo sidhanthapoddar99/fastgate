@@ -163,6 +163,19 @@ pub fn own() -> fastgate_diag::Result<PathBuf> {
     crate::machine::units::systemd::cgroup::own().map_err(unread)
 }
 
+/// The cgroup folder this process runs in, or `None` on a host with no cgroup tree, where no
+/// cgroup holds this process, so none bounds its runs or funds a child allocation.
+pub(crate) fn own_in_tree() -> fastgate_diag::Result<Option<PathBuf>> {
+    if HOST_HAS_TREE {
+        own().map(Some)
+    } else {
+        Ok(None)
+    }
+}
+
+/// Whether this host keeps processes in a cgroup tree.
+const HOST_HAS_TREE: bool = cfg!(target_os = "linux");
+
 pub(crate) fn process(pid: u32) -> fastgate_diag::Result<PathBuf> {
     crate::machine::units::systemd::cgroup::of_process(pid).map_err(unread)
 }
@@ -222,6 +235,17 @@ fn read_opt(file: &Path) -> fastgate_diag::Result<Option<String>> {
 }
 
 #[cfg(test)]
+mod tree_tests {
+    /// A host with a cgroup tree places this process in it; one without has no place to name.
+    #[test]
+    fn own_in_tree_names_a_cgroup_only_where_the_host_has_a_tree() {
+        let own = super::own_in_tree().expect("readable");
+        assert_eq!(own.is_some(), super::HOST_HAS_TREE, "{own:?}");
+    }
+}
+
+// Each test reads cgroup files, which only a Linux host has.
+#[cfg(all(test, target_os = "linux"))]
 mod tests {
     use super::*;
 

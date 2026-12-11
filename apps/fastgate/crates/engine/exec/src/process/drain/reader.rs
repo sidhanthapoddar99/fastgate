@@ -90,7 +90,8 @@ fn read_lines(stream: impl Read, tx: &Sender<Msg>, wrap: fn(String) -> Msg) {
     }
 }
 
-#[cfg(test)]
+// The producers here are `sh` scripts.
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
     use std::io::Write;

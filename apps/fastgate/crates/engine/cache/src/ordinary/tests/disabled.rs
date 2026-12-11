@@ -20,7 +20,7 @@ impl Verdict {
     fn new() -> Self {
         let fixture = Fixture::new();
         let store = Results::open_verdict(&fixture.home, &fixture.project).unwrap();
-        let root = fixture.root.path().canonicalize().unwrap();
+        let root = fastgate_base::path::canonical(fixture.root.path()).unwrap();
         let report = root.join("report.xml");
         fs::write(&report, "<testsuites/>").unwrap();
         let report = declared_input(&root, report, InputKind::NativeContent).unwrap();

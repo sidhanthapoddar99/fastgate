@@ -3,9 +3,9 @@
 mod credentials;
 
 use credentials::secrets;
+use fastgate_base::pipe::{self, Reader, Writer};
 use std::ffi::OsString;
 use std::fs::File;
-use fastgate_base::pipe::{self, Reader, Writer};
 use std::io::{self, ErrorKind, Read, Write};
 use std::process::Stdio;
 use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};

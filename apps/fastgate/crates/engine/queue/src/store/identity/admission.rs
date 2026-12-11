@@ -81,7 +81,7 @@ impl Store {
             let why = "it was moved or replaced since this fastgate opened the queue";
             return Err(io(&self.root, "locked", &std::io::Error::other(why)));
         }
-        Ok(dir.into_file())
+        fastgate_base::fs::flock::folder_lock_file(dir).map_err(|e| io(&self.root, "opened", &e))
     }
 
     fn open_lock(&self) -> fastgate_diag::Result<(File, FileId)> {
@@ -221,14 +221,20 @@ mod tests {
         assert!(d.cause.contains("deadline"), "{d:?}");
     }
 
-    #[test]
-    fn a_fifo_in_the_admission_locks_place_is_refused_at_once() {
-        let dir = tempfile::tempdir().expect("temp");
-        let store = Store::at(&dir.path().join("queue")).expect("store");
-        let made = std::process::Command::new("mkfifo")
-            .arg(&store.lock)
-            .status();
-        assert!(made.expect("mkfifo runs").success());
-        assert!(store.admission().is_err(), "refused, not waited on");
+    // Only Unix has a FIFO to plant at the lock's name.
+    #[cfg(all(test, unix))]
+    mod fifo {
+        use super::super::Store;
+
+        #[test]
+        fn a_fifo_in_the_admission_locks_place_is_refused_at_once() {
+            let dir = tempfile::tempdir().expect("temp");
+            let store = Store::at(&dir.path().join("queue")).expect("store");
+            let made = std::process::Command::new("mkfifo")
+                .arg(&store.lock)
+                .status();
+            assert!(made.expect("mkfifo runs").success());
+            assert!(store.admission().is_err(), "refused, not waited on");
+        }
     }
 }

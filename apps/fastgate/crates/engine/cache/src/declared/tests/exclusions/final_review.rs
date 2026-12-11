@@ -1,6 +1,9 @@
 use super::*;
+#[cfg(target_os = "linux")]
 use std::os::unix::fs::symlink;
 
+// Keys a dependency store, which only the Linux store scan certifies; elsewhere a keyed scan refuses.
+#[cfg(target_os = "linux")]
 #[test]
 fn neon_final_pip_installs_do_not_depend_on_the_neighbouring_uv_lock() {
     let fixture = owned_tree("", "", "");
@@ -47,6 +50,8 @@ fn neon_final_pip_installs_do_not_depend_on_the_neighbouring_uv_lock() {
     }
 }
 
+// Keys a dependency store, which only the Linux store scan certifies; elsewhere a keyed scan refuses.
+#[cfg(target_os = "linux")]
 #[test]
 fn a_transient_store_root_link_blocks_publication_without_changing_cache_stamps() {
     let fixture = owned_tree("", "", "");
@@ -68,6 +73,8 @@ fn a_transient_store_root_link_blocks_publication_without_changing_cache_stamps(
     assert!(error.0.contains("app/node_modules"), "{error:?}");
 }
 
+// Keys a dependency store, which only the Linux store scan certifies; elsewhere a keyed scan refuses.
+#[cfg(target_os = "linux")]
 #[test]
 fn a_skipped_venv_keys_the_external_interpreter_bytes() {
     use std::os::unix::fs::PermissionsExt;
@@ -96,6 +103,8 @@ fn a_skipped_venv_keys_the_external_interpreter_bytes() {
     ));
 }
 
+// Keys a dependency store, which only the Linux store scan certifies; elsewhere a keyed scan refuses.
+#[cfg(target_os = "linux")]
 #[test]
 fn neon_final_deep_store_links_cannot_hide_outside_packages() {
     let outside = tempfile::tempdir().unwrap();

@@ -109,7 +109,6 @@ impl Installed {
 
 fn sync_before(dir: &Dir, path: &Path, deadline: MonotonicDeadline) -> Result<()> {
     let dir = dir
-        .file()
         .try_clone()
         .map_err(|e| fault(path, "pinned for flush", &e))?;
     #[cfg(test)]
@@ -123,7 +122,7 @@ fn sync_before(dir: &Dir, path: &Path, deadline: MonotonicDeadline) -> Result<()
     bounded_io::write_before(deadline, move || {
         #[cfg(test)]
         crate::stalls::hold(stall);
-        dir.sync_all()
+        dir.sync()
     })
     .map_err(|e| fault(path, "synced after admission", &e))
 }

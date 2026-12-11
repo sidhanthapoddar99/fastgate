@@ -351,13 +351,9 @@ impl Driver<'_, '_> {
         };
         let out = report.try_clone().map_err(output_fault)?;
         let limit = self.work.loaded.config.runs[job.part.as_ref().unwrap_or(&job.target)].timeout;
-        let run = self.capture.run_redirected_observed(
-            &command,
-            limit,
-            Some(out),
-            &check,
-            &mut observe,
-        );
+        let run =
+            self.capture
+                .run_redirected_observed(&command, limit, Some(out), &check, &mut observe);
         unretired.set(strand_reason(&run));
         match run.exit {
             Ok(ObservedExit::Exited(Some(exit))) => self

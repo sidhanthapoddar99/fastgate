@@ -44,6 +44,11 @@ pub const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
 /// handle is open, nobody can rename or remove that folder, so a name under it keeps its meaning.
 pub const PINNED_DIR_SHARE: u32 = 0x1 | 0x2;
 
+/// The file that stands for a folder's lock on Windows, which cannot lock a folder itself. It is
+/// opened with [`PINNED_DIR_SHARE`], so while anyone holds it nobody can remove it, rename it or
+/// replace it, and the folder holding it cannot be renamed either.
+pub const FOLDER_LOCK_NAME: &str = ".folder.lock";
+
 /// `FILE_LIST_DIRECTORY`, a folder's read-data right.
 pub const FILE_LIST_DIRECTORY: u32 = 0x1;
 

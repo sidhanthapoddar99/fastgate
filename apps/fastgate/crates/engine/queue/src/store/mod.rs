@@ -58,7 +58,6 @@ use fastgate_base::RunId;
 use fastgate_base::fs::file::FileId;
 use fastgate_diag::{Diagnostic, codes::queue as code};
 use fastgate_store::{Area, Home};
-use std::fs::File;
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 
@@ -302,9 +301,7 @@ fn make_format(live: &Path) -> fastgate_diag::Result<()> {
     )?;
     crate::machine::filesystem::rename_format(live, tmp.path(), &root)
         .map_err(|e| io(&root, "created", &e))?;
-    File::open(live)
-        .and_then(|dir| dir.sync_all())
-        .map_err(|e| io(live, "flushed", &e))?;
+    fastgate_base::fs::atomic::flush_dir(live).map_err(|e| io(live, "flushed", &e))?;
     layout(&root)
 }
 

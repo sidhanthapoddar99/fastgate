@@ -23,7 +23,8 @@ impl Scratch {
         run: &str,
         warnings: &mut Vec<Diagnostic>,
     ) -> fastgate_diag::Result<Self> {
-        Self::start_in(home, &std::env::temp_dir(), run, warnings)
+        let parent = scratch_parent().map_err(cannot)?;
+        Self::start_in(home, &parent, run, warnings)
     }
 
     /// Create run scratch beneath a directory already owned by the outer supervisor.
@@ -119,4 +120,27 @@ impl Drop for SharedOutputLock {
 
 fn cannot(why: io::Error) -> Box<Diagnostic> {
     Diagnostic::error(&code::CANNOT_START, format!("private scratch: {why}")).into()
+}
+
+/// The folder run scratch is made in: the system's temporary folder.
+#[cfg(not(any(test, feature = "test-scratch")))]
+fn scratch_parent() -> io::Result<PathBuf> {
+    Ok(std::env::temp_dir())
+}
+
+/// In a test build, the fixture's runtime folder from `FG_TEST_RUNTIME`, so no test writes the
+/// account's scratch. A test build without a fixture folder fails instead.
+#[cfg(any(test, feature = "test-scratch"))]
+fn scratch_parent() -> io::Result<PathBuf> {
+    let runtime = std::env::var_os("FG_TEST_RUNTIME")
+        .map(PathBuf::from)
+        .filter(|path| path.is_absolute())
+        .ok_or_else(|| {
+            io::Error::other(
+                "a test build needs FG_TEST_RUNTIME, an absolute fixture runtime folder, so it \
+                 never touches the account's scratch",
+            )
+        })?;
+    fs::create_dir_all(&runtime)?;
+    Ok(runtime)
 }

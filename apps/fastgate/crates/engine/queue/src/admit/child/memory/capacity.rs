@@ -102,7 +102,8 @@ impl Store {
     }
 }
 
-#[cfg(test)]
+// Built on cgroup files; a host with no cgroup tree reads none of them.
+#[cfg(all(test, target_os = "linux"))]
 mod tests {
     use super::super::tests::grant;
     use super::*;
