@@ -18,6 +18,11 @@ fn run(project: &Project, names: &[&str]) -> Value {
     report
 }
 
+/// Whether the decision drew `name`'s matching pass for a verification sample, which runs fresh.
+fn sampled(report: &Value, name: &str) -> bool {
+    row(report, name)["cache"]["state"] == "sampled"
+}
+
 #[test]
 fn a_pass_built_alone_is_never_reused_by_the_coordinator_for_a_group_build() {
     // `gamma` builds with another profile, so it never joins `alpha`'s group: a run of `alpha`
@@ -26,18 +31,20 @@ fn a_pass_built_alone_is_never_reused_by_the_coordinator_for_a_group_build() {
         "gamma" => "profile = 'release'\n".to_owned(),
         _ => String::new(),
     });
-    let mut settled = None;
-    for _ in 0..6 {
-        let before = executions(&project).len();
-        let report = run(&project, &["alpha", "gamma"]);
-        let built = &row(&report, "alpha")["rust_build"];
-        assert!(built.is_null() || built == "alone", "{report}");
-        if executions(&project).len() == before {
-            settled = Some(report);
+    let first = run(&project, &["alpha", "gamma"]);
+    assert_eq!(row(&first, "alpha")["rust_build"], "alone", "{first}");
+    // The first run stored both passes. Only a lookup drawn for a verification sample runs its
+    // pass fresh, and then the run is repeated.
+    let mut settled = Value::Null;
+    for _ in 0..3 {
+        settled = run(&project, &["alpha", "gamma"]);
+        if !sampled(&settled, "alpha") && !sampled(&settled, "gamma") {
             break;
         }
     }
-    let settled = settled.expect("alpha's pass built alone was never reused");
+    for name in ["alpha", "gamma"] {
+        assert!(reused(&settled, name), "{name} reused its pass: {settled}");
+    }
     assert!(
         !a_worker_ran(&settled),
         "the coordinator decided the reuse: {settled}"
@@ -45,8 +52,8 @@ fn a_pass_built_alone_is_never_reused_by_the_coordinator_for_a_group_build() {
     let before = executions(&project).len();
     let report = run(&project, &["alpha", "beta"]);
     assert!(
-        !reused(&report, "alpha"),
-        "a group build reused alpha's pass built alone: {report}"
+        !reused(&report, "alpha") && !sampled(&report, "alpha"),
+        "a group build matched alpha's pass built alone: {report}"
     );
     assert_eq!(row(&report, "alpha")["rust_build"], "group", "{report}");
     assert!(
