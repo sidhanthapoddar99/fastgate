@@ -27,6 +27,7 @@ fn run_job(handle: &Handle) -> Result<Recorded<'_>, String> {
             name,
             launcher,
             session: *session,
+            emptied: false,
         }),
         Handle::Job { .. } => Err("only a run Job can be found by its name".into()),
         _ => Err("the unit belongs to another backend".into()),
@@ -79,9 +80,13 @@ impl Backend {
         supervisor: Option<&Identity>,
         ledger: Option<&Path>,
     ) -> Presence {
-        let _ = (supervisor, ledger);
+        let _ = supervisor;
         match run_job(handle) {
-            Ok(job) => presence(&OsQuery, job, deaths(), Instant::now()),
+            Ok(mut job) => {
+                job.emptied =
+                    ledger.is_some_and(|file| super::emptied::read_for(file, job.launcher));
+                presence(&OsQuery, job, deaths(), Instant::now())
+            }
             Err(why) => Presence::Unknown(why),
         }
     }

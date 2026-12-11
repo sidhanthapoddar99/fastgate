@@ -209,11 +209,12 @@ impl Lease {
         setup: impl FnOnce(&mut Command),
     ) -> fastgate_diag::Result<Launch> {
         if !self.has_owned_scope() {
-            return Err(Diagnostic::error(
-                &code::COMMAND_NOT_RUN,
-                "a gate command requires its own systemd scope",
-            )
-            .into());
+            let refusal = fastgate_exec::isolation::Backend::host()
+                .map_or(fastgate_exec::capabilities::Kind::platform(), |host| {
+                    host.kind()
+                })
+                .gate_refusal();
+            return Err(Diagnostic::error(&code::COMMAND_NOT_RUN, refusal).into());
         }
         self.launch_observed_with(argv, wait, interrupt, setup, MemoryHigh::Gate, None)
     }

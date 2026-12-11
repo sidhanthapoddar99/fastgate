@@ -101,8 +101,17 @@ impl super::Launcher {
 
 /// The CPU counter of `slice` now, or unknown with no slice.
 pub fn reading(slice: Option<&super::Slice>) -> Reading {
+    counted(fastgate_exec::producer::slice_cpu(slice))
+}
+
+/// The CPU counter of `home` now: every producer of the homes nested in it counts there too.
+pub fn home_reading(home: &fastgate_exec::producer::Home) -> Reading {
+    counted(home.cpu())
+}
+
+fn counted(cpu: fastgate_exec::producer::Cpu) -> Reading {
     use fastgate_exec::producer::Cpu;
-    match fastgate_exec::producer::slice_cpu(slice) {
+    match cpu {
         Cpu::Usec(usec) => Reading::Usec(usec),
         Cpu::Absent => Reading::Absent,
         Cpu::Unknown => Reading::Unknown,

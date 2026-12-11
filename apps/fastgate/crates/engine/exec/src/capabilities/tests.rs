@@ -544,3 +544,40 @@ fn the_declared_darwin_backend_is_the_one_the_fake_imitates() {
     use crate::isolation::fake::profile::Profile;
     assert_eq!(Declared::darwin(Ok(16 << 20)), Profile::Macos.declared());
 }
+
+#[test]
+fn only_the_linux_backends_name_systemd_when_a_gate_is_refused() {
+    for kind in [Kind::Systemd, Kind::Group] {
+        assert_eq!(
+            kind.gate_refusal(),
+            "a gate command requires its own systemd scope"
+        );
+    }
+    for kind in [Kind::Job, Kind::Darwin] {
+        let refusal = kind.gate_refusal();
+        assert!(!refusal.contains("systemd"), "{refusal}");
+        assert!(refusal.contains(kind.name()), "{refusal}");
+    }
+}
+
+#[test]
+fn a_gate_refused_where_the_host_backend_is_unread_names_this_platform_backend() {
+    let refusal = Kind::platform().gate_refusal();
+    #[cfg(target_os = "linux")]
+    assert_eq!(refusal, "a gate command requires its own systemd scope");
+    #[cfg(not(target_os = "linux"))]
+    assert!(!refusal.contains("systemd"), "{refusal}");
+    #[cfg(windows)]
+    assert_eq!(Kind::platform(), Kind::Job);
+    #[cfg(target_os = "macos")]
+    assert_eq!(Kind::platform(), Kind::Darwin);
+}
+
+#[cfg(windows)]
+#[test]
+fn this_host_refuses_a_gate_for_want_of_a_soft_limit_not_systemd() {
+    let host = crate::isolation::Backend::host().expect("the host's backend");
+    let refusal = host.kind().gate_refusal();
+    assert!(refusal.contains("soft memory limit"), "{refusal}");
+    assert!(!refusal.contains("systemd"), "{refusal}");
+}

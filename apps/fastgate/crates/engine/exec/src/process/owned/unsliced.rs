@@ -1,6 +1,6 @@
 //! Ownership where a run has no slice: its trees live in Jobs and process groups that their homes
 //! end and count. On macOS a stop ends every group the homes hold and shows each one empty; on
-//! Windows it cannot count them.
+//! Windows it ends every Job the homes hold and shows each one empty by the kernel's count.
 
 use std::process::Child;
 
@@ -25,8 +25,19 @@ pub(super) fn stop_everything() -> Result<(), String> {
     crate::isolation::darwin::producer::end_all(POLITE)
 }
 
+/// How long the Jobs that were ended are given to show empty.
+#[cfg(windows)]
+const EMPTY: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// Ends every Job the producers' homes hold, and says whether the kernel counted each one empty.
+/// A Job has no polite step, so the end is hard.
+#[cfg(windows)]
+pub(super) fn stop_everything() -> Result<(), String> {
+    crate::producer::end_jobs(EMPTY)
+}
+
 /// No count of the run's processes is read here, so retirement is never claimed proved.
-#[cfg(not(target_os = "macos"))]
+#[cfg(not(any(target_os = "macos", windows)))]
 pub(super) fn stop_everything() -> Result<(), String> {
     Err("this platform's stop does not count the processes of the run".to_owned())
 }

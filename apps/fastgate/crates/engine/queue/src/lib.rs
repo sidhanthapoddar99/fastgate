@@ -38,7 +38,7 @@ pub use admit::Queue;
 pub use disk::DiskProbes;
 pub use launch::LAUNCHER;
 pub use launch::{Ended, Finished, Launch, Started};
-pub use lease::Lease;
+pub use lease::{CancelProbe, Lease};
 pub use probe::{FIXED_QUEUE_CAPACITY_ENV, Probe};
 pub use steer::{Cancelled, Reached};
 pub use store::{CpuWindow, RunState, Store};

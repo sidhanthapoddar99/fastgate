@@ -419,6 +419,9 @@ fn execute(ctx: &Ctx, m: &ArgMatches, (guard, loaded): &Prepared) -> Result<Outc
         };
         match lease {
             Some(lease) => {
+                if ctx.run_worker.is_some() {
+                    machine::stop_on_cancel(&lease)?;
+                }
                 if write_cap.is_some() && ctx.run_worker.is_none() {
                     return Err(Diagnostic::error(
                         &code::CANNOT_START,

@@ -68,7 +68,13 @@ fn tree_with(
 }
 
 pub(crate) fn kill_adopted(fault: &mut Option<String>) -> bool {
+    kill_adopted_with(fault, || {})
+}
+
+/// As [`kill_adopted`], calling `each_round` before each look at the tree.
+pub(crate) fn kill_adopted_with(fault: &mut Option<String>, mut each_round: impl FnMut()) -> bool {
     poll::wait(KILL_WAIT, || {
+        each_round();
         let (left, error) = tree::leftovers();
         if let Some(why) = error {
             fault.get_or_insert(why);

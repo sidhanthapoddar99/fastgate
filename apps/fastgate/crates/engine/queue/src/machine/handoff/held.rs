@@ -348,6 +348,16 @@ pub(crate) fn policed_kill(payload: &Payload) -> Option<(u64, u64)> {
     payload.unit().and_then(Unit::policed_kill)
 }
 
+/// Leaves in `file`, once the run's unit shows no process, the launcher's proof that its unit is
+/// empty, where its backend keeps one, so a reader need not wait out a grace after the launcher
+/// exits. A payload with no unit of its own, or a backend that keeps no proof, leaves none.
+pub(crate) fn note_empty(payload: &Payload, file: &std::path::Path) -> Result<(), String> {
+    match payload.unit() {
+        Some(unit) => unit.note_empty(file),
+        None => Ok(()),
+    }
+}
+
 /// How many processes the run's unit holds besides the launcher, which never runs inside it.
 pub(crate) fn members(unit: &Unit) -> Result<usize, String> {
     match unit.census() {

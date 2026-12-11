@@ -291,6 +291,22 @@ impl Work<'_> {
     }
 }
 
+/// A worker on a host whose backend has no polite stop hears of its run's cancel from no signal:
+/// it reads the run's cancel mark itself and stops as a signal would, ending its producers and
+/// reporting before its launcher's grace ends in a kill. A mark it cannot read leaves the stop to
+/// the launcher, which reads the same mark.
+pub(super) fn stop_on_cancel(lease: &Lease) -> Result<(), Failure> {
+    let Ok(host) = fastgate_exec::isolation::Backend::host() else {
+        return Ok(());
+    };
+    if host.kind().polite_stop() {
+        return Ok(());
+    }
+    let probe = lease.cancel_probe();
+    fastgate_exec::process::owned::stop_when(move || matches!(probe.placed(), Ok(true)))
+        .map_err(fault)
+}
+
 pub(super) fn coordinate(
     ctx: &Ctx<'_>,
     home: &Home,

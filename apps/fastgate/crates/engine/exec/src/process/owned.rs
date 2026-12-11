@@ -107,6 +107,32 @@ pub fn request_stop() {
     }
 }
 
+/// How often a stop watcher asks whether a stop was requested.
+const ASK_EVERY: std::time::Duration = std::time::Duration::from_millis(100);
+
+/// Starts a thread that asks `asked` every tenth of a second and stops the run as a signal does
+/// once it says yes. It is the stop where the host's backend cannot ask a tree to end, so a
+/// cancel reaches this process only as a mark it reads for itself.
+pub fn stop_when(asked: impl FnMut() -> bool + Send + 'static) -> Result<(), String> {
+    watch_until(asked, stop_run, ASK_EVERY).map(drop)
+}
+
+fn watch_until(
+    mut asked: impl FnMut() -> bool + Send + 'static,
+    then: impl FnOnce() + Send + 'static,
+    every: std::time::Duration,
+) -> Result<std::thread::JoinHandle<()>, String> {
+    std::thread::Builder::new()
+        .name("fastgate stop mark".into())
+        .spawn(move || {
+            while !asked() {
+                std::thread::sleep(every);
+            }
+            then();
+        })
+        .map_err(|e| format!("fastgate could not start its stop watcher: {e}"))
+}
+
 /// Marks the stop, waits out a start under way, ends every process of the run, reports, and exits
 /// 130 unless the reporter says the foreground already owns a settled result. Runs once.
 fn stop_run() {
@@ -313,4 +339,30 @@ pub fn adopt_orphans() -> Result<Adopting, String> {
     return crate::isolation::group::reaper::Reaper::start();
     #[cfg(not(target_os = "linux"))]
     return Ok(Adopting);
+}
+
+#[cfg(test)]
+mod stop_watch_tests {
+    use super::watch_until;
+    use std::sync::atomic::{AtomicU32, Ordering};
+    use std::sync::{Arc, mpsc};
+    use std::time::Duration;
+
+    #[test]
+    fn the_watcher_stops_the_run_once_and_only_after_a_stop_is_asked_for() {
+        let asks = Arc::new(AtomicU32::new(0));
+        let counted = Arc::clone(&asks);
+        let (stopped, seen) = mpsc::channel();
+        let watcher = watch_until(
+            move || counted.fetch_add(1, Ordering::SeqCst) + 1 >= 3,
+            move || stopped.send(()).expect("report the stop"),
+            Duration::from_millis(1),
+        )
+        .expect("the watcher starts");
+        seen.recv_timeout(Duration::from_secs(10))
+            .expect("the stop ran");
+        watcher.join().expect("the watcher ends after its stop");
+        assert_eq!(asks.load(Ordering::SeqCst), 3);
+        assert!(seen.try_recv().is_err(), "the stop ran once");
+    }
 }

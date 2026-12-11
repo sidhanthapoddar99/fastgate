@@ -85,18 +85,29 @@ impl Share for Alone {
 /// imitated platform holds: required, except where a process group cannot turn swap off.
 fn run_project(driver: &Driver, config: &str, targets: &[&str]) -> Report {
     let root = tempfile::tempdir().expect("a project");
-    std::fs::write(root.path().join("fastgate.toml"), config).expect("the config");
-    let config = fastgate_workspace::config::load(&LoadOptions::files_only(Find::Upward(
-        root.path().into(),
-    )))
-    .expect("the fixture config is valid")
-    .config;
+    run_in(driver, root.path(), config, targets, None)
+}
+
+/// Runs `targets` of the project at `root` that `config` describes, with `file_cases` as the
+/// verified inventory of each per-file target.
+fn run_in(
+    driver: &Driver,
+    root: &Path,
+    config: &str,
+    targets: &[&str],
+    file_cases: Option<&BTreeMap<String, crate::command::per_file::Plan>>,
+) -> Report {
+    std::fs::write(root.join("fastgate.toml"), config).expect("the config");
+    let config =
+        fastgate_workspace::config::load(&LoadOptions::files_only(Find::Upward(root.into())))
+            .expect("the fixture config is valid")
+            .config;
     let runs = tempfile::tempdir().expect("a run folder");
     let dir = Folder::claim(&runs.path().join("run")).expect("the run's folder");
     // Scratch is named by run, and scenarios run side by side, each in its own process.
     let run_id = format!("scenario-{}", std::process::id());
     let mut warnings = Vec::new();
-    let scratch = fastgate_exec::scratch::Scratch::start(root.path(), &run_id, &mut warnings)
+    let scratch = fastgate_exec::scratch::Scratch::start(root, &run_id, &mut warnings)
         .expect("the run's scratch");
     let languages = Languages::new();
     let targets: Vec<String> = targets.iter().map(|name| (*name).to_owned()).collect();
@@ -105,11 +116,11 @@ fn run_project(driver: &Driver, config: &str, targets: &[&str]) -> Report {
         Profile::LinuxSystemd | Profile::Windows | Profile::Macos => Guard::Required,
     };
     let req = Request {
-        root: root.path(),
+        root,
         config: &config,
         targets: &targets,
         part: None,
-        file_cases: None,
+        file_cases,
         scoped: &BTreeMap::new(),
         languages: &languages,
         dir: &dir,
@@ -240,4 +251,49 @@ fn a_process_that_leaves_its_session_is_flagged() {
     };
     assert!(says(target, "left its session"), "{:?}", target.diagnostics);
     assert_ne!(target.status, TargetStatus::Passed);
+}
+
+#[test]
+fn each_file_of_a_per_file_target_runs_in_a_case_unit_nested_in_one_target_unit() {
+    let name = "session::fake_tests::each_file_of_a_per_file_target_runs_in_a_case_unit_nested_in_one_target_unit";
+    let Some(driver) = selected() else {
+        return each(name, &["fake:windows", "fake:macos"]);
+    };
+    let root = tempfile::tempdir().expect("a project");
+    let seen = tempfile::tempdir().expect("a folder for the units the cases ran in");
+    let tags = seen.path().join("tags");
+    std::fs::create_dir(root.path().join("specs")).expect("the specs folder");
+    let files = ["specs/a.spec", "specs/b.spec"];
+    for file in files {
+        std::fs::write(root.path().join(file), "pass\n").expect("a spec");
+    }
+    let config = format!(
+        "[target.files]\nrunner = 'command'\nper-file = {{ files = ['specs/*.spec'], command = \
+         ['/bin/sh', '-c', 'printf \"%s\\n\" \"${}\" >> {}', 'case', '{{file}}'] }}\n",
+        fastgate_exec::isolation::fake::scan::TAG,
+        tags.display()
+    );
+    let plan = crate::command::per_file::Plan {
+        files: files.map(str::to_owned).to_vec(),
+    };
+    let file_cases = BTreeMap::from([("files".to_owned(), plan)]);
+    run_in(&driver, root.path(), &config, &["files"], Some(&file_cases));
+    let chains: Vec<Vec<u64>> = std::fs::read_to_string(&tags)
+        .expect("each case wrote the units it ran in")
+        .lines()
+        .map(|line| {
+            line.split('/')
+                .filter(|id| !id.is_empty())
+                .map(|id| id.parse().expect("a unit number"))
+                .collect()
+        })
+        .collect();
+    assert_eq!(chains.len(), files.len(), "{chains:?}");
+    // Each case's unit nests in the target's unit, which nests in the run's, so the target's unit
+    // counts the CPU and memory of every case.
+    for chain in &chains {
+        assert_eq!(chain.len(), 3, "run, target and case units: {chains:?}");
+        assert_eq!(chain[..2], chains[0][..2], "one target unit: {chains:?}");
+    }
+    assert_ne!(chains[0][2], chains[1][2], "a unit per case: {chains:?}");
 }

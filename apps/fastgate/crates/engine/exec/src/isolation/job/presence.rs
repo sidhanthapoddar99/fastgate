@@ -6,7 +6,8 @@
 //! means the last handle closed and the kernel is ending the processes, which takes time, so it
 //! reads as retiring until one grace has passed since the death was first seen. A prober in another
 //! session cannot open a `Local\` name at all, so it waits out the same grace. This bounded wait is
-//! the one place this backend frees room on time rather than on a count.
+//! the one place this backend frees room on time rather than on a count, and a launcher that left
+//! its proof that it saw the Job empty spares every reader the wait.
 
 use super::query::{JobQuery, Opened};
 use crate::isolation::handle::Presence;
@@ -63,6 +64,8 @@ pub struct Recorded<'a> {
     pub name: &'a str,
     pub launcher: &'a Identity,
     pub session: u32,
+    /// Whether that launcher left its proof that it saw the Job empty while it held the Job.
+    pub emptied: bool,
 }
 
 /// Whether the recorded run Job still holds work, as read now through `query`.
@@ -76,6 +79,10 @@ pub fn presence(
         Alive::Yes => return Presence::Present,
         Alive::Unknown(why) => return Presence::Unknown(format!("its launcher: {why}")),
         Alive::No => {}
+    }
+    // Nothing can join a Job its launcher saw empty while holding its only handle.
+    if job.emptied {
+        return Presence::Absent;
     }
     let here = match query.session() {
         Ok(session) => session,
@@ -143,6 +150,7 @@ mod tests {
             name: "Local\\fastgate-run-0",
             launcher: &launcher,
             session: 1,
+            emptied: false,
         };
         presence(query, job, deaths, now)
     }
@@ -259,6 +267,7 @@ mod tests {
             name: "Local\\fastgate-run-0",
             launcher: &other,
             session: 1,
+            emptied: false,
         };
         assert_eq!(
             presence(&query, job, &deaths, first + GRACE * 2),
@@ -273,5 +282,36 @@ mod tests {
         let first = Instant::now();
         read(&query, &deaths, first);
         assert_eq!(read(&query, &deaths, first + KEEP), Presence::Retiring);
+    }
+
+    #[test]
+    fn a_dead_launchers_proof_of_an_empty_job_frees_it_without_the_grace() {
+        let launcher = launcher();
+        for (session, job) in [(1, gone()), (2, Opened::Active(0))] {
+            let query = table(session, Alive::No, job);
+            let job = Recorded {
+                name: "Local\\fastgate-run-0",
+                launcher: &launcher,
+                session: 1,
+                emptied: true,
+            };
+            let read = presence(&query, job, &Deaths::default(), Instant::now());
+            assert_eq!(read, Presence::Absent);
+            assert_eq!(query.opened.get(), 0, "the proof needs no open");
+        }
+    }
+
+    #[test]
+    fn a_proof_never_frees_a_job_whose_launcher_still_runs() {
+        let launcher = launcher();
+        let query = table(1, Alive::Yes, gone());
+        let job = Recorded {
+            name: "Local\\fastgate-run-0",
+            launcher: &launcher,
+            session: 1,
+            emptied: true,
+        };
+        let read = presence(&query, job, &Deaths::default(), Instant::now());
+        assert_eq!(read, Presence::Present);
     }
 }

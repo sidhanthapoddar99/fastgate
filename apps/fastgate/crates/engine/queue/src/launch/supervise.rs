@@ -424,6 +424,11 @@ impl Supervisor<'_> {
             Ok(_) => {}
             Err(d) => self.trouble(&d.cause),
         }
+        // The tree was seen empty before this finish. Where the run's unit keeps a proof of that,
+        // readers of the record need not wait out a grace once this launcher exits; a proof that
+        // could not be written leaves them that grace, so its failure is no trouble.
+        let ledger = crate::machine::witness::witness_file(&self.call.ack);
+        let _ = crate::machine::handoff::note_empty(self.child, &ledger);
         let timing = PayloadTiming::new(self.released, exited);
         if self.ack.end(status, memory.as_ref(), Some(timing)).is_err() {
             return 3;

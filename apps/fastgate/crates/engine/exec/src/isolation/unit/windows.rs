@@ -257,6 +257,24 @@ impl Unit {
         Ok(StopSent::Sent(step))
     }
 
+    /// Writes to `file` this process's proof that the unit's Job is empty, once the kernel counts
+    /// no process in it. Only the process that made the Job and holds its only handle can prove
+    /// that nothing will join it, so any other unit, or a Job that still holds a process, is an
+    /// error and leaves no proof.
+    pub fn note_empty(&self, file: &std::path::Path) -> Result<(), String> {
+        let unit = self.job_unit();
+        if !unit.made {
+            return Err("only the process that made a Job can prove it empty".into());
+        }
+        match unit.job.active() {
+            Ok(0) => {}
+            Ok(n) => return Err(format!("the Job still holds {n} process(es)")),
+            Err(e) => return Err(format!("the Job's processes could not be counted: {e}")),
+        }
+        let me = Identity::this().map_err(|e| format!("this process could not be named: {e}"))?;
+        crate::isolation::job::emptied::write(file, &me)
+    }
+
     /// Whether `who` is one of the unit's processes now.
     pub fn holds(&self, who: &Identity) -> io::Result<bool> {
         self.job_unit().job.contains(who)
