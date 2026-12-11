@@ -47,13 +47,10 @@ pub(super) fn execute(
     ));
     let selection = selection(target, plan);
     watch.begin_window();
-    let read = || busy::Sample::from(busy::reading(group.slice.as_ref()));
+    let reading = group.reader();
+    let read = || busy::Sample::from(reading());
     let (mut batch, measured) = busy::watched(&read, || group.collect(&selection, &log, progress));
-    // The target's slice measures its peak where it has one; elsewhere each case's own home did.
-    let peak = group
-        .slice
-        .as_ref()
-        .map_or(batch.peak, crate::process::scope::Slice::peak_bytes);
+    let peak = group.peak(batch.peak);
     if matches!(&selection, Listing::Cases(files) if !files.is_empty())
         && let Err(why) = plan.recheck(req.root, settings)
     {

@@ -239,6 +239,14 @@ impl Lease {
         self.record.ticket.registration()
     }
 
+    /// A reader of this lease's cancel mark that outlives the lease, for a watcher thread.
+    pub fn cancel_probe(&self) -> CancelProbe {
+        CancelProbe {
+            store: self.store.clone(),
+            registration: self.registration(),
+        }
+    }
+
     /// The record and the file of a lease this process was granted.
     pub(crate) fn into_parts(self) -> Option<(model::Lease, LeaseFile)> {
         Some((self.record, self.file?))
@@ -397,5 +405,19 @@ impl crate::Queue {
         })?;
         let peer = crate::machine::cgroup::process(pid)?;
         Ok(peer.starts_with(slice).then(|| parent.run().clone()))
+    }
+}
+
+/// Reads whether a run's cancel mark is placed, as its launcher reads it.
+#[derive(Debug, Clone)]
+pub struct CancelProbe {
+    store: crate::Store,
+    registration: model::Registration,
+}
+
+impl CancelProbe {
+    /// Whether the run was cancelled, or why the mark could not be read.
+    pub fn placed(&self) -> fastgate_diag::Result<bool> {
+        self.store.cancelled(&self.registration)
     }
 }

@@ -14,11 +14,74 @@ use crate::isolation::spec::{Level, UnitName, UnitSpec};
 use crate::isolation::stop::StopStep;
 use crate::isolation::{Backend, Unit};
 use crate::process::{Retire, owned};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::{Duration, Instant};
 
 /// How long making a target's Job may take.
 const MAKE: Duration = Duration::from_secs(10);
+
+/// How often a stop reads whether each Job it ended is empty.
+const EMPTY_POLL: Duration = Duration::from_millis(10);
+
+/// Every Job a home of this process made, held weakly, so a stop with no home in hand still
+/// reaches each one, and a home that was dropped frees its Job.
+static LIVE: Mutex<Vec<Weak<Unit>>> = Mutex::new(Vec::new());
+
+fn live() -> MutexGuard<'static, Vec<Weak<Unit>>> {
+    LIVE.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Keeps `unit` where a stop finds it.
+fn held(unit: Unit) -> Arc<Unit> {
+    let unit = Arc::new(unit);
+    let mut live = live();
+    live.retain(|held| held.strong_count() > 0);
+    live.push(Arc::downgrade(&unit));
+    unit
+}
+
+/// Ends every Job the homes of this process hold, then waits up to `wait` for the kernel to count
+/// no process in each. A Job that could not be ended, counted, or shown empty in time is an error,
+/// so a stop never claims a tree gone that it did not see gone.
+pub(crate) fn end_all(wait: Duration) -> Result<(), String> {
+    let units: Vec<Arc<Unit>> = live().iter().filter_map(Weak::upgrade).collect();
+    end_each(units, wait)
+}
+
+/// Ends each of `units`, then waits up to `wait` for the kernel to count no process in each.
+pub(crate) fn end_each(units: Vec<Arc<Unit>>, wait: Duration) -> Result<(), String> {
+    let mut faults: Vec<String> = units
+        .iter()
+        .filter_map(|unit| unit.stop(StopStep::Hard).err())
+        .collect();
+    let end = Instant::now() + wait;
+    let mut left = units;
+    loop {
+        let mut still = Vec::new();
+        for unit in left {
+            match unit.active() {
+                Ok(0) => {}
+                Ok(_) => still.push(unit),
+                Err(e) => faults.push(format!("a Job's processes could not be counted: {e}")),
+            }
+        }
+        if still.is_empty() || Instant::now() >= end {
+            if !still.is_empty() {
+                faults.push(format!(
+                    "{} Job(s) still held a process {wait:?} after they were ended",
+                    still.len()
+                ));
+            }
+            break;
+        }
+        left = still;
+        std::thread::sleep(EMPTY_POLL);
+    }
+    match faults.is_empty() {
+        true => Ok(()),
+        false => Err(faults.join("; ")),
+    }
+}
 
 pub(crate) struct JobHome {
     /// The home's Job, or why it could not be made, so every start here refuses with the cause.
@@ -81,7 +144,7 @@ impl JobHome {
             None => Level::Target(index),
         };
         Some(Self {
-            unit: nested(run, level, Instant::now() + MAKE).map(Arc::new),
+            unit: nested(run, level, Instant::now() + MAKE).map(held),
             outer: None,
             grace,
         })
@@ -91,7 +154,7 @@ impl JobHome {
     /// dropped with the home, ends whatever it still holds.
     pub(super) fn capture(grace: Duration) -> Result<Self, String> {
         Ok(Self {
-            unit: Ok(Arc::new(job(
+            unit: Ok(held(job(
                 None,
                 format!("capture{}", std::process::id()),
                 Level::Lease,
@@ -114,10 +177,20 @@ impl JobHome {
                 Level::Lease,
                 Instant::now() + MAKE,
             )
-            .map(Arc::new),
+            .map(held),
             outer: None,
             grace,
         }
+    }
+
+    /// The home's Job, and whether a stop of the whole process would find it.
+    #[cfg(test)]
+    pub(super) fn held_job(&self) -> Option<(Arc<Unit>, bool)> {
+        let unit = self.unit.as_ref().ok()?;
+        let found = live()
+            .iter()
+            .any(|held| held.upgrade().is_some_and(|held| Arc::ptr_eq(&held, unit)));
+        Some((Arc::clone(unit), found))
     }
 
     fn unit(&self) -> Result<&Arc<Unit>, String> {
@@ -127,7 +200,7 @@ impl JobHome {
     pub(super) fn case(&self, index: usize, deadline: Instant) -> Result<Self, String> {
         let target = self.unit()?;
         Ok(Self {
-            unit: Ok(Arc::new(nested(target, Level::Case(index), deadline)?)),
+            unit: Ok(held(nested(target, Level::Case(index), deadline)?)),
             outer: Some(Arc::clone(target)),
             grace: self.grace,
         })

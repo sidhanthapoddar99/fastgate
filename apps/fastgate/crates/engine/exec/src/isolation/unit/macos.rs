@@ -211,6 +211,12 @@ impl Unit {
         }
     }
 
+    /// A session keeps its own ledger of members, which readers already use, so no other proof
+    /// of being empty is written.
+    pub fn note_empty(&self, _file: &std::path::Path) -> Result<(), String> {
+        Ok(())
+    }
+
     /// Whether the unit holds a process now, shown by every member ended and a clean scan.
     pub fn census(&self) -> Census {
         match self.darwin() {

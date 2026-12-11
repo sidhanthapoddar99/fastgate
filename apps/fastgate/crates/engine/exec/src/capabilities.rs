@@ -147,6 +147,17 @@ pub enum Kind {
 }
 
 impl Kind {
+    /// The kind of backend this platform builds, for a message that must name it when the host's
+    /// own backend could not be read: on Linux the systemd one, whose absence the message names.
+    pub const fn platform() -> Self {
+        #[cfg(windows)]
+        return Self::Job;
+        #[cfg(target_os = "macos")]
+        return Self::Darwin;
+        #[cfg(not(any(windows, target_os = "macos")))]
+        return Self::Systemd;
+    }
+
     /// The backend's name in `doctor` and in a report.
     pub const fn name(self) -> &'static str {
         match self {
@@ -214,6 +225,21 @@ impl Kind {
     /// Whether a stop can ask the tree to end before it kills it.
     pub const fn polite_stop(self) -> bool {
         !matches!(self, Self::Job)
+    }
+
+    /// Why a gate command cannot start without a run unit of its own here. The gate holds its
+    /// memory below a high line: on Linux a systemd scope of its own holds that line, and the
+    /// other backends hold no soft memory limit at all.
+    pub const fn gate_refusal(self) -> &'static str {
+        match self {
+            Self::Systemd | Self::Group => "a gate command requires its own systemd scope",
+            Self::Job => {
+                "a gate command requires a soft memory limit, which the job backend cannot hold"
+            }
+            Self::Darwin => {
+                "a gate command requires a soft memory limit, which the darwin backend cannot hold"
+            }
+        }
     }
 }
 

@@ -1,6 +1,8 @@
 //! Stream captured output through a filter before any of its bytes reach the retained file.
 #[path = "capture/credentials.rs"]
 mod credentials;
+#[path = "capture/interleaved.rs"]
+mod interleaved;
 
 use credentials::secrets;
 use fastgate_base::pipe::{self, Reader, Writer};
@@ -46,25 +48,12 @@ impl Capture {
             let capture = Self::reader(reader, io::stdout(), values)?;
             return Ok((vec![capture], fd(writer), fd(copy)));
         }
-        Self::split(io::stdout(), io::stderr(), values)
-    }
-
-    fn split(
-        stdout: impl Write + Send + 'static,
-        stderr: impl Write + Send + 'static,
-        values: Vec<Vec<u8>>,
-    ) -> io::Result<(Vec<Self>, Stdio, Stdio)> {
-        let (out, out_writer) = pipe::pair()?;
-        let (err, err_writer) = pipe::pair()?;
-        let out = Self::reader(out, stdout, values.clone())?;
-        match Self::reader(err, stderr, values) {
-            Ok(err) => Ok((vec![out, err], fd(out_writer), fd(err_writer))),
-            Err(error) => {
-                drop(out_writer);
-                let _ = finish_all(vec![out]);
-                Err(error)
-            }
-        }
+        // Not every platform can tell whether the two descriptors reach one reader, and one
+        // reader can still be further on. Filter both streams together, in the order their bytes
+        // arrived, and each one alone, so no credential split across them or written to one in
+        // pieces reaches either sink whole.
+        let (capture, out, err) = interleaved::start(io::stdout(), io::stderr(), values)?;
+        Ok((vec![capture], out, err))
     }
 
     fn reader(

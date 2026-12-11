@@ -43,6 +43,12 @@ pub const GRACE: Duration = Duration::from_secs(10);
 #[cfg(feature = "test-retirement")]
 const FIXTURE_GRACE: Duration = Duration::from_millis(500);
 
+/// The home of target `index`, or of its `part`, inside the run's unit, for a target whose
+/// producers each run in a case home nested in it; `None` when the run's unit gives none.
+pub(crate) fn target_home(run: Option<&Unit>, index: usize, part: Option<usize>) -> Option<Home> {
+    Home::target(run, index, part, launcher_grace())
+}
+
 fn launcher_grace() -> Duration {
     #[cfg(feature = "test-retirement")]
     if std::env::var_os("FG_TEST_RUNTIME").is_some()
@@ -245,6 +251,12 @@ impl Launcher {
         if let Some(home) = Home::target(run, index, part, self.grace) {
             self.home = home;
         }
+        self
+    }
+
+    /// Producers start in `home`, made by the caller: a case's home nested in its target's.
+    pub(crate) fn in_home(mut self, home: Home) -> Self {
+        self.home = home;
         self
     }
 

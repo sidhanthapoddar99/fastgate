@@ -15,6 +15,10 @@ mod leader;
 mod tests;
 pub mod texts;
 
+#[cfg(windows)]
+pub(crate) use home::end_jobs;
+#[cfg(all(test, windows))]
+pub(crate) use home::end_these_jobs;
 pub use home::{ComposeFault, Composed, Home, Settled, Slice, cases_apart, slice_cpu};
 #[cfg(all(target_os = "linux", any(test, feature = "test-isolation")))]
 pub use home::{FAKE_CPU_USEC, FAKE_PEAK, placement_of};

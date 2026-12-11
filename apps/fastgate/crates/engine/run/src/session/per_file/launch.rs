@@ -5,9 +5,9 @@ use crate::command::per_file::{Completed, Launch};
 use crate::contract::{CasePriority, Listing};
 use crate::driver::{CaseEvent, Event};
 use crate::folder::Folder;
-use crate::process::{FileLog, redact::Redactor};
+use crate::process::{FileLog, busy, redact::Redactor, target_home};
 use fastgate_diag::{Diagnostic, codes::run as code};
-use fastgate_exec::producer::Slice;
+use fastgate_exec::producer::{Home, Slice};
 use fastgate_workspace::config::PerFile;
 use std::cmp::Reverse;
 use std::collections::BTreeMap;
@@ -27,6 +27,9 @@ pub(super) struct Group<'a, 'r> {
     deadline: Instant,
     case_cap: Duration,
     pub(super) slice: Option<Slice>,
+    /// Where no cgroup slice holds the target, the target's home in the run's unit, which each
+    /// file's case home nests in, so the target's unit counts every case's CPU and memory.
+    home: Option<Home>,
 }
 
 impl<'a, 'r> Group<'a, 'r> {
@@ -45,6 +48,11 @@ impl<'a, 'r> Group<'a, 'r> {
         let case_cap = t.run.budget.map_or(t.run.timeout, |budget| {
             t.run.timeout.min(budget.saturating_mul(3))
         });
+        let slice = target::target_slice(t);
+        let home = slice
+            .is_none()
+            .then(|| target_home(t.slice, t.index, t.part.map(|part| part.index)))
+            .flatten();
         Ok(Self {
             req,
             t,
@@ -54,8 +62,29 @@ impl<'a, 'r> Group<'a, 'r> {
             redactor: crate::session::run_redactor(req.config, req.filter),
             deadline,
             case_cap,
-            slice: target::target_slice(t),
+            slice,
+            home,
         })
+    }
+
+    /// A reader of the target's CPU counter, for the sampler's thread: its slice's, else its
+    /// home's.
+    pub(super) fn reader(&self) -> impl Fn() -> busy::Reading + Sync + '_ {
+        let (slice, home) = (self.slice.as_ref(), self.home.as_ref());
+        move || match (slice, home) {
+            (Some(slice), _) => busy::reading(Some(slice)),
+            (None, Some(home)) => busy::home_reading(home),
+            (None, None) => busy::reading(None),
+        }
+    }
+
+    /// The target's peak: its slice's, else its home's, else the largest one case measured.
+    pub(super) fn peak(&self, cases: Option<u64>) -> Option<u64> {
+        match (&self.slice, &self.home) {
+            (Some(slice), _) => slice.peak_bytes(),
+            (None, Some(home)) => home.sample().peak_bytes.or(cases),
+            (None, None) => cases,
+        }
     }
 
     pub(super) fn collect(
@@ -216,6 +245,10 @@ impl<'a, 'r> Group<'a, 'r> {
         let launcher = launcher
             .with_unit_evidence(self.t.share.unit())
             .with_lease_slice(self.req.queue_job.then(|| self.t.share.unit()).flatten());
+        let launcher = match &self.home {
+            Some(home) => launcher.in_home(home.case(index, self.deadline).map_err(bad)?),
+            None => launcher,
+        };
         Ok(Launch {
             root: self.req.root,
             settings: self.settings,

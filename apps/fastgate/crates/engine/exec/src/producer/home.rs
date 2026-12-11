@@ -26,6 +26,10 @@ mod unsliced;
 pub use unsliced::{Slice, cases_apart, slice_cpu};
 #[cfg(windows)]
 mod windows;
+#[cfg(windows)]
+pub(crate) use windows::end_all as end_jobs;
+#[cfg(all(test, windows))]
+pub(crate) use windows::end_each as end_these_jobs;
 
 /// The words and settings one producer starts with.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -88,6 +92,15 @@ macro_rules! each_arm {
             HomeOs::Darwin($arm) => $body,
         }
     };
+}
+
+#[cfg(all(test, windows))]
+impl Home {
+    /// The Job this home holds, and whether a stop of the whole process would find it.
+    pub(crate) fn held_job(&self) -> Option<(std::sync::Arc<Unit>, bool)> {
+        let HomeOs::Job(home) = &self.os;
+        home.held_job()
+    }
 }
 
 impl Home {

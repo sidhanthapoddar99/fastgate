@@ -36,6 +36,16 @@ impl Writer {
     }
 }
 
+/// This process can write the end too, as a child would.
+impl io::Write for Writer {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        io::Write::write(&mut self.0, buf)
+    }
+    fn flush(&mut self) -> io::Result<()> {
+        io::Write::flush(&mut self.0)
+    }
+}
+
 impl From<Writer> for Stdio {
     fn from(writer: Writer) -> Self {
         Self::from(OwnedFd::from(writer.0))

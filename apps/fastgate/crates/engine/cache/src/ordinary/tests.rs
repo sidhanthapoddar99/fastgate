@@ -182,4 +182,16 @@ fn sibling_project_namespaces_and_external_path_operands_are_distinct() {
     let outside = |root: &Path| PathBuf::from(format!("{}-outside/bin", root.display()));
     assert_eq!(under(&a, &a.join("bin")), under(&b, &b.join("bin")));
     assert_ne!(under(&a, &outside(&a)), under(&b, &outside(&b)));
+    // One checkout naming the other's folder names a path outside itself.
+    assert_ne!(under(&a, &b.join("bin")), under(&a, &a.join("bin")));
+    // Inside a word the root is found only where a path starts: after an option's `=` or a
+    // list's `:`, never inside another path that happens to contain it.
+    let spelled = |root: &Path, text: String| under(root, Path::new(&text));
+    let both = |text: &dyn Fn(&Path) -> String| (spelled(&a, text(&a)), spelled(&b, text(&b)));
+    let (x, y) = both(&|root| format!("--dir={}/bin", root.display()));
+    assert_eq!(x, y);
+    let (x, y) = both(&|root| format!("/usr/bin:{}/bin", root.display()));
+    assert_eq!(x, y);
+    let (x, y) = both(&|root| format!("/mnt{}/bin", root.display()));
+    assert_ne!(x, y);
 }

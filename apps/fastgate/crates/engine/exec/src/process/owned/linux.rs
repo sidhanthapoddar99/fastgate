@@ -264,7 +264,7 @@ pub(super) fn stop_everything() -> Result<(), String> {
         (None, false) => return Ok(()),
     };
     let mut fault = None;
-    let gone = crate::isolation::group::retire::kill_adopted(&mut fault);
+    let gone = crate::isolation::group::retire::kill_adopted_with(&mut fault, reap_exited_children);
     slice.and(match (gone, fault) {
         (_, Some(why)) => Err(why),
         (true, None) => Ok(()),
@@ -272,7 +272,71 @@ pub(super) fn stop_everything() -> Result<(), String> {
     })
 }
 
+/// Consumes the exit of each started child that has ended, and forgets it. Only a stop does this:
+/// a thread that owns such a child is held for good once a stop begins, so none reads it again,
+/// and an ended child left unreaped keeps the kernel from showing that the run has no child left.
+/// A child that is no longer this process's is forgotten too, so its ID is never signalled.
+fn reap_exited_children() {
+    with_children(reap_exited);
+}
+
+fn reap_exited(children: &mut std::collections::BTreeSet<i32>) {
+    use rustix::process::{Pid, WaitId, waitid};
+    children.retain(|&pid| {
+        let Some(id) = Pid::from_raw(pid) else {
+            return false;
+        };
+        let waited = crate::process::writes::reaping(|| {
+            waitid(WaitId::Pid(id), fastgate_base::reaper::WAIT_EXIT)
+        });
+        !matches!(waited, Ok(Some(_)) | Err(rustix::io::Errno::CHILD))
+    });
+}
+
 /// Removes the run's private scratch, keeping its records when retirement was not proved.
 pub(super) fn clean_scratch(path: &std::path::Path, keep_records: bool) -> Result<(), String> {
     crate::scratch::clean_owned(path, keep_records).map_err(|error| error.to_string())
+}
+
+#[cfg(test)]
+mod stop_reap_tests {
+    use super::reap_exited;
+    use std::collections::BTreeSet;
+    use std::process::Command;
+    use std::time::{Duration, Instant};
+
+    /// Waits until the kernel shows `pid` ended and unreaped, without reaping it.
+    fn ended(pid: i32) {
+        use rustix::process::{Pid, WaitId, waitid};
+        let id = Pid::from_raw(pid).expect("a process ID");
+        let end = Instant::now() + Duration::from_secs(10);
+        while !matches!(
+            waitid(WaitId::Pid(id), fastgate_base::reaper::OBSERVE_EXIT),
+            Ok(Some(_))
+        ) {
+            assert!(Instant::now() < end, "the child never ended");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    #[test]
+    fn a_stop_reaps_the_ended_children_a_held_owner_left_and_keeps_the_running_ones() {
+        let mut done = fastgate_base::reaper::spawn(&mut Command::new("true")).expect("true");
+        let mut running =
+            fastgate_base::reaper::spawn(Command::new("sleep").arg("30")).expect("sleep");
+        let (done_pid, running_pid) = (done.id() as i32, running.id() as i32);
+        ended(done_pid);
+        let mut children = BTreeSet::from([done_pid, running_pid]);
+        reap_exited(&mut children);
+        assert_eq!(children, BTreeSet::from([running_pid]));
+        assert!(
+            done.try_wait().is_err(),
+            "the ended child was reaped, so the kernel shows no child left there"
+        );
+        running.kill().expect("killed");
+        ended(running_pid);
+        reap_exited(&mut children);
+        assert!(children.is_empty());
+        assert!(running.try_wait().is_err());
+    }
 }

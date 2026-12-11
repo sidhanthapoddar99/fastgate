@@ -180,6 +180,7 @@ fn a_dead_launchers_run_job_retires_then_reads_absent() {
         name: &name,
         launcher: &launcher,
         session,
+        emptied: false,
     };
     assert_eq!(
         presence(&OsQuery, job, &deaths, Instant::now()),

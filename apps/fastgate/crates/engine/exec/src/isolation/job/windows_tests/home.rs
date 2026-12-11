@@ -265,3 +265,50 @@ fn an_isolated_producer_gets_only_its_named_variables() {
     assert!(seen[0].contains("var-is-set"), "{seen:?}");
     assert!(seen[1].contains("var-is-unset"), "{seen:?}");
 }
+
+#[test]
+fn a_stop_finds_every_job_the_homes_hold_and_shows_each_one_empty() {
+    let lease = lease();
+    let home = Home::target(Some(&lease), 0, None, Duration::from_secs(5)).expect("a home");
+    let case = home
+        .case(0, Instant::now() + Duration::from_secs(10))
+        .expect("a case home");
+    let placed = Placed::default();
+    let producer = start(&case, "sleep", None, &placed).expect("started");
+    let (target_job, target_found) = home.held_job().expect("the target's Job");
+    let (case_job, case_found) = case.held_job().expect("the case's Job");
+    assert!(target_found && case_found, "a stop would miss a home's Job");
+    // Only this test's Jobs are ended: a stop of the whole process would end every other test's.
+    crate::producer::end_these_jobs(vec![target_job, case_job], Duration::from_secs(5))
+        .expect("every Job shown empty");
+    let (_, exited) =
+        ended_within(producer, Duration::from_secs(10)).expect("the stop ended the case");
+    assert_eq!(
+        case.retire(vec![exited], Sharing::SeparateCase).retire,
+        Retire::Clean
+    );
+}
+
+#[test]
+fn only_a_job_its_maker_sees_empty_gets_a_proof_its_readers_trust() {
+    let lease = lease();
+    let dir = tempfile::tempdir().expect("a folder");
+    let proof = dir.path().join("launch").join("proof");
+    let home = Home::target(Some(&lease), 0, None, Duration::from_secs(5)).expect("a home");
+    let placed = Placed::default();
+    let producer = start(&home, "sleep", None, &placed).expect("started");
+    assert!(
+        lease.note_empty(&proof).is_err(),
+        "a Job that holds a nested process is not empty"
+    );
+    assert!(!proof.exists());
+    home.kill().expect("the target's Job ended");
+    let (_, exited) = ended_within(producer, Duration::from_secs(10)).expect("it ended");
+    assert_eq!(
+        home.retire(vec![exited], Sharing::Exclusive).retire,
+        Retire::Clean
+    );
+    lease.note_empty(&proof).expect("the proof is written");
+    let me = Identity::this().expect("this process");
+    assert!(crate::isolation::job::emptied::read_for(&proof, &me));
+}
