@@ -1,0 +1,210 @@
+//! A Rust target that declares its inputs reuses its verified pass by default: an unchanged rerun
+//! runs nothing, while `--no-cache`, a changed variable, an edited source, an opted-out target, an
+//! undeclared target and a compiler that changed during the run each run fresh.
+
+use crate::common::{self, Sample, fixture};
+use serde_json::Value;
+use std::fs;
+
+/// Each run of the case adds a line to a file Git never lists, so the count is the number of
+/// times the case really ran.
+const SOURCE: &str = r#"#[test]
+fn counted() {
+    use std::io::Write;
+    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/.git/executions");
+    let mut file = std::fs::OpenOptions::new().create(true).append(true).open(path).unwrap();
+    file.write_all(b"ran\n").unwrap();
+}
+"#;
+
+const TARGET: &str = "[target.rust]\nrunner = 'rust'\nlib = true\nbudget = '30s'\n\
+cache-inputs = 'declared'\n";
+
+/// A fixture project, and the runtime folder every run of it shares, because a Rust target's key
+/// holds fastgate's whole environment and the fixture names its queue and scratch from it.
+struct Project {
+    sample: Sample,
+    runtime: tempfile::TempDir,
+}
+
+fn project(config: &str) -> Project {
+    project_with(config, SOURCE)
+}
+
+fn project_with(config: &str, source: &str) -> Project {
+    let sample = Sample::new();
+    let dir = sample.dir.path();
+    fs::create_dir(dir.join("src")).unwrap();
+    fs::write(
+        dir.join("Cargo.toml"),
+        "[package]\nname = 'reuse-fixture'\nversion = '0.1.0'\nedition = '2024'\n",
+    )
+    .unwrap();
+    fs::write(dir.join("src/lib.rs"), source).unwrap();
+    fs::write(dir.join(".gitignore"), "/target\n").unwrap();
+    fixture::lock(dir, "reuse-fixture");
+    fs::write(dir.join("fastgate.toml"), config).unwrap();
+    common::git(dir, &["add", "-A"]);
+    common::git(dir, &["commit", "-qm", "reuse fixture"]);
+    let runtime = tempfile::tempdir_in("/dev/shm").expect("tmpfs fixture runtime");
+    Project { sample, runtime }
+}
+
+fn run(project: &Project, extra: &[&str]) -> Value {
+    run_env(project, extra, &[])
+}
+
+fn run_env(project: &Project, extra: &[&str], env: &[(&str, &str)]) -> Value {
+    let mut args = vec!["run", "--json"];
+    args.extend_from_slice(extra);
+    args.push("rust");
+    let sample = &project.sample;
+    let (mut command, _runtime) =
+        fixture::command(sample.dir.path(), &sample.home.path().join("fastgate"));
+    let shared = project.runtime.path();
+    let out = command
+        .env("FASTGATE_PRIVATE_QUEUE", shared)
+        .env("FG_TEST_RUNTIME", common::scratch_runtime(shared))
+        .env(common::LIGHT_JOBS.0, common::LIGHT_JOBS.1)
+        .envs(env.iter().copied())
+        .args(&args)
+        .output()
+        .expect("the binary runs");
+    assert_eq!(
+        common::code(&out),
+        0,
+        "{}\n{}",
+        common::stdout(&out),
+        common::stderr(&out)
+    );
+    serde_json::from_slice(&out.stdout).expect("JSON run receipt")
+}
+
+fn count(project: &Project) -> usize {
+    fs::read_to_string(project.sample.dir.path().join(".git/executions"))
+        .unwrap_or_default()
+        .lines()
+        .count()
+}
+
+/// Reruns until a run reuses the pass. A verification sample may run fresh first.
+fn reused(fixture: &Project) -> Value {
+    let mut last = Value::Null;
+    for _ in 0..5 {
+        let before = count(fixture);
+        let report = run(fixture, &[]);
+        if count(fixture) == before {
+            let target = &report["targets"][0];
+            assert!(target["reused"]["origin"].is_string(), "{report}");
+            assert_eq!(target["cache"]["state"], "reused", "{report}");
+            return report;
+        }
+        last = report;
+    }
+    panic!("the unchanged Rust target never reused its pass: {last}");
+}
+
+#[test]
+fn an_unchanged_rust_target_reuses_its_pass_unless_told_not_to() {
+    let fixture = project(TARGET);
+    let first = run(&fixture, &[]);
+    assert_eq!(count(&fixture), 1, "{first}");
+    assert!(first["targets"][0]["reused"].is_null(), "{first}");
+    let report = reused(&fixture);
+    assert_eq!(report["targets"][0]["reused"]["passed"], 1, "{report}");
+
+    let before = count(&fixture);
+    let fresh = run(&fixture, &["--no-cache"]);
+    assert_eq!(count(&fixture), before + 1, "{fresh}");
+    assert!(fresh["targets"][0]["reused"].is_null(), "{fresh}");
+    assert!(fresh["targets"][0]["cache"].is_null(), "{fresh}");
+
+    // The target sees fastgate's whole environment, so a variable it was not given still counts.
+    let before = count(&fixture);
+    let changed = run_env(&fixture, &[], &[("FIXTURE_UNDECLARED", "1")]);
+    assert_eq!(count(&fixture), before + 1, "{changed}");
+    assert!(changed["targets"][0]["reused"].is_null(), "{changed}");
+
+    fs::write(
+        fixture.sample.dir.path().join("src/lib.rs"),
+        format!("{SOURCE}\n// edited\n"),
+    )
+    .unwrap();
+    let before = count(&fixture);
+    let edited = run(&fixture, &[]);
+    assert_eq!(count(&fixture), before + 1, "{edited}");
+    assert!(edited["targets"][0]["reused"].is_null(), "{edited}");
+}
+
+#[test]
+fn a_rust_target_that_opts_out_always_runs_fresh() {
+    let fixture = project(&format!("{TARGET}path-independent = false\n"));
+    run(&fixture, &[]);
+    let report = run(&fixture, &[]);
+    assert_eq!(count(&fixture), 2, "{report}");
+    assert!(report["targets"][0]["reused"].is_null(), "{report}");
+    assert!(report["targets"][0]["cache"].is_null(), "{report}");
+}
+
+#[test]
+fn a_rust_target_that_does_not_declare_its_inputs_always_runs_fresh() {
+    let undeclared = TARGET.replace("cache-inputs = 'declared'\n", "");
+    let fixture = project(&undeclared);
+    run(&fixture, &[]);
+    let report = run(&fixture, &[]);
+    assert_eq!(count(&fixture), 2, "{report}");
+    assert!(report["targets"][0]["reused"].is_null(), "{report}");
+    assert!(report["targets"][0]["cache"].is_null(), "{report}");
+}
+
+/// Counts its run, then changes what the compiler says of itself, as an update during the run
+/// would.
+const MOVES_TOOLCHAIN: &str = r#"#[test]
+fn counted() {
+    use std::io::Write;
+    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/.git/executions");
+    let mut file = std::fs::OpenOptions::new().create(true).append(true).open(path).unwrap();
+    file.write_all(b"ran\n").unwrap();
+    std::fs::write(std::env::var("FIXTURE_TOOLCHAIN_MARK").unwrap(), "mark: moved\n").unwrap();
+}
+"#;
+
+#[test]
+fn a_compiler_that_changes_during_the_run_stores_no_pass() {
+    let fixture = project_with(TARGET, MOVES_TOOLCHAIN);
+    let tools = tempfile::tempdir().unwrap();
+    let mark = tools.path().join("mark");
+    let rustc = tools.path().join("rustc");
+    fs::write(
+        &rustc,
+        "#!/bin/sh\nif [ \"$1\" = -vV ]; then rustc -vV; cat \"$FIXTURE_TOOLCHAIN_MARK\"; \
+         exit 0; fi\nexec rustc \"$@\"\n",
+    )
+    .unwrap();
+    let made = std::process::Command::new("chmod")
+        .arg("+x")
+        .arg(&rustc)
+        .status()
+        .unwrap();
+    assert!(made.success());
+    let env = [
+        ("RUSTC", rustc.to_str().unwrap()),
+        ("FIXTURE_TOOLCHAIN_MARK", mark.to_str().unwrap()),
+    ];
+    // The first build makes Cargo's output folder, which refuses that run's store on its own.
+    fs::write(&mark, "mark: one\n").unwrap();
+    run_env(&fixture, &[], &env);
+    fs::write(&mark, "mark: one\n").unwrap();
+    let second = run_env(&fixture, &[], &env);
+    assert_eq!(count(&fixture), 2, "{second}");
+    let why = second["targets"][0]["cache"]["why"]
+        .as_str()
+        .unwrap_or_default();
+    assert!(why.contains("toolchain changed"), "{second}");
+
+    // The compiler says what it said when that run looked up, so a stored pass would match.
+    fs::write(&mark, "mark: one\n").unwrap();
+    let third = run_env(&fixture, &[], &env);
+    assert_eq!(count(&fixture), 3, "{third}");
+    assert!(third["targets"][0]["reused"].is_null(), "{third}");
+}

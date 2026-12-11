@@ -11,6 +11,7 @@ pub mod jobs;
 pub mod language;
 pub mod lint;
 pub mod metadata;
+pub mod pass;
 pub mod runner;
 pub mod rustfmt;
 pub mod toolchain;

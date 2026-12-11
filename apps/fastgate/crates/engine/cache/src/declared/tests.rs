@@ -3,6 +3,7 @@ use crate::input::compare_inputs;
 use fastgate_workspace::config::{Find, LoadOptions, load};
 use std::{cell::RefCell, fs, process::Command, time::Duration};
 
+mod derived;
 mod exclusions;
 mod opened;
 

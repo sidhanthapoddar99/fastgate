@@ -8,13 +8,36 @@ use crate::machine::Share;
 use crate::placement::Placement;
 use fastgate_workspace::config::Run;
 use std::collections::BTreeMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// The memory one test process of a language needs, and what a message calls that process.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CaseMemory {
     pub bytes: u64,
     pub what: &'static str,
+}
+
+/// One question a language asks its own tool while it keys a pass: the program, its arguments and
+/// the folder it runs in. The session runs it in the target's environment.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct ToolQuery {
+    pub program: String,
+    pub args: Vec<String>,
+    pub cwd: PathBuf,
+}
+
+/// What a passing run of a target depends on beyond its declared inputs, as its language derives
+/// it.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct PassInputs {
+    /// Absolute folders inside the checkout. Every file in them that Git tracks or would add is an
+    /// input.
+    pub folders: Vec<PathBuf>,
+    /// Absolute files that exist, read whole wherever they live.
+    pub files: Vec<PathBuf>,
+    /// Named values no file holds, such as the compiler's version report or the settings files
+    /// found absent, in a stable order.
+    pub facts: Vec<(String, String)>,
 }
 
 /// One language's runner and the session hooks for the targets it runs.
@@ -61,6 +84,20 @@ pub trait Language: Sync {
     /// launcher passes them to the command through `env` after the guard instead.
     fn unexported_env(&self) -> &'static [&'static str] {
         &[]
+    }
+
+    /// What a pass of the target depends on beyond its declared inputs, so the pass is reused
+    /// only while all of it holds: `None` when the language offers no such proof, an error when
+    /// it cannot be sure. `env` is the environment the target runs with, and `ask` runs one of
+    /// the language's own tools in it and gives what it printed.
+    fn pass_inputs(
+        &self,
+        _root: &Path,
+        _run: &Run,
+        _env: &BTreeMap<String, String>,
+        _ask: &mut dyn FnMut(&ToolQuery) -> Result<String, String>,
+    ) -> Option<Result<PassInputs, String>> {
+        None
     }
 }
 
@@ -135,6 +172,17 @@ impl<'a> Languages<'a> {
         self.languages
             .iter()
             .flat_map(|language| language.inherited_env().iter().copied())
+    }
+
+    /// What a pass of the target depends on beyond its declared inputs, from its own language.
+    pub fn pass_inputs(
+        &self,
+        root: &Path,
+        run: &Run,
+        env: &BTreeMap<String, String>,
+        ask: &mut dyn FnMut(&ToolQuery) -> Result<String, String>,
+    ) -> Option<Result<PassInputs, String>> {
+        self.of(run)?.pass_inputs(root, run, env, ask)
     }
 
     /// Every language's unexported variable prefixes.

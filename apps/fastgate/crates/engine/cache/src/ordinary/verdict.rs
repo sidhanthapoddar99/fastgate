@@ -29,6 +29,17 @@ pub struct VerdictPass {
     pub cases: String,
 }
 
+/// What one run of a target is keyed by, besides its scope and name.
+#[derive(Clone, Copy)]
+pub struct KeyedRun<'a> {
+    pub action: &'a [OsString],
+    pub environment: &'a [(OsString, OsString)],
+    pub configs: &'a [std::path::PathBuf],
+    pub inputs: &'a [InputStamp],
+    /// Named values no file holds, in a stable order.
+    pub facts: &'a [(String, String)],
+}
+
 #[derive(Clone, Copy)]
 pub struct VerdictScope<'a> {
     pub root: &'a Path,
@@ -76,7 +87,7 @@ impl Results {
         key: &VerdictKey,
         pass: VerdictPass,
         inputs: Vec<InputStamp>,
-        report: InputStamp,
+        report: Option<InputStamp>,
     ) -> Result<(), Unkeyable> {
         self.write_pass(
             root,
@@ -85,7 +96,7 @@ impl Results {
             &pass.origin,
             inputs,
             PassEvidence {
-                artifacts: vec![report],
+                artifacts: report.into_iter().collect(),
                 counts: Some(pass.counts),
                 verdict: Some(VerdictEvidence {
                     target: attempt.target.clone(),
@@ -161,6 +172,35 @@ impl Results {
         configs: &[std::path::PathBuf],
         inputs: &[InputStamp],
     ) -> VerdictKey {
+        self.verdict_key_with(
+            scope,
+            target,
+            KeyedRun {
+                action,
+                environment,
+                configs,
+                inputs,
+                facts: &[],
+            },
+        )
+    }
+
+    /// The key of a run whose language also named facts no file holds, such as the compiler's
+    /// own version report. Facts join the key as their own part, with checkout paths in them
+    /// written relative to the checkout, so the same toolchain keys alike in every worktree.
+    pub fn verdict_key_with(
+        &self,
+        scope: VerdictScope<'_>,
+        target: &str,
+        run: KeyedRun<'_>,
+    ) -> VerdictKey {
+        let KeyedRun {
+            action,
+            environment,
+            configs,
+            inputs,
+            facts,
+        } = run;
         let root = scope.root;
         let hash = |h: Sha256| hex::encode(self.keys.for_result(&h.finalize().into()));
         let mut parts: BTreeMap<String, String> = BTreeMap::new();
@@ -201,6 +241,14 @@ impl Results {
                 .into_iter()
                 .map(|(name, digest)| (name.into(), hash(digest))),
         );
+        if !facts.is_empty() {
+            let mut toolchain = Sha256::new();
+            for (name, value) in facts {
+                feed(&mut toolchain, b"fact", name.as_bytes());
+                recipe::value(&mut toolchain, b"value", std::ffi::OsStr::new(value), root);
+            }
+            parts.insert("toolchain".into(), hash(toolchain));
+        }
         let mut platform = Sha256::new();
         feed(
             &mut platform,

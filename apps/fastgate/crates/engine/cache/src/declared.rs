@@ -115,13 +115,43 @@ impl RunInputs {
     }
 }
 
+/// What a language derives that a target's tests read beyond its declared inputs.
+pub struct Derived<'a> {
+    /// Absolute folders inside the checkout, such as the packages a Rust target builds. Every
+    /// file in them that Git tracks or would add is an input.
+    pub folders: &'a [PathBuf],
+    /// Absolute files read whole wherever they live, such as Cargo's manifest, lockfile and
+    /// configs. Each must exist; a language names an absent one in its facts instead.
+    pub files: &'a [PathBuf],
+}
+
 /// Portable verdicts bind the bytes of their actual command and their consulted configs.
 pub fn collect_verdict(
     request: &Request<'_>,
     prior: &[InputStamp],
     until: Instant,
 ) -> Result<RunInputs, Unkeyable> {
-    let mut inputs = collect_inputs(request, prior, until)?;
+    collect_verdict_with(request, None, prior, until)
+}
+
+/// A portable verdict over the declared inputs and what the target's language derived.
+pub fn collect_derived_verdict(
+    request: &Request<'_>,
+    derived: &Derived<'_>,
+    prior: &[InputStamp],
+    until: Instant,
+) -> Result<RunInputs, Unkeyable> {
+    collect_verdict_with(request, Some(derived), prior, until)
+}
+
+fn collect_verdict_with(
+    request: &Request<'_>,
+    derived: Option<&Derived<'_>>,
+    prior: &[InputStamp],
+    until: Instant,
+) -> Result<RunInputs, Unkeyable> {
+    let folders = derived.map_or(&[][..], |derived| derived.folders);
+    let mut inputs = collect_inputs_in(request, folders, prior, until)?;
     if !inputs.stores.is_empty() {
         return Err(refusal(
             "an ignored dependency store has no installed-content proof",
@@ -130,27 +160,44 @@ pub fn collect_verdict(
     let root = fastgate_base::path::canonical(request.root)
         .map_err(|_| refusal("the declared project root could not be resolved"))?;
     let executable_paths = verdict_tools::paths(request, until)?;
+    let files = derived.map_or(&[][..], |derived| derived.files);
     let exact = executable_paths
         .into_iter()
         .chain(request.configs.iter().cloned())
+        .chain(files.iter().cloned())
         .map(|path| (path, InputKind::NativeContent));
     inputs.include(snapshot(exact, request.root, &root, prior, until)?);
     Ok(inputs)
 }
 
+#[cfg(test)]
 fn collect_inputs(
     request: &Request<'_>,
     prior: &[InputStamp],
     until: Instant,
 ) -> Result<RunInputs, Unkeyable> {
+    collect_inputs_in(request, &[], prior, until)
+}
+
+fn collect_inputs_in(
+    request: &Request<'_>,
+    folders: &[PathBuf],
+    prior: &[InputStamp],
+    until: Instant,
+) -> Result<RunInputs, Unkeyable> {
     let root = fastgate_base::path::canonical(request.root)
         .map_err(|_| refusal("the declared project root could not be resolved"))?;
+    let folders = inside(&root, folders)?;
     let (repo, inventory) = inventory::project_inventory(&root, request.repo)?;
+    boundary::verify_derived_folders(&root, &folders, &inventory)?;
     let (mut paths, stores) = explicit::paths(request, &root, until, &repo, &inventory)?;
     paths.extend(
         inventory
             .into_iter()
-            .filter(|path| settings(Path::new(path)))
+            .filter(|path| {
+                let path = Path::new(path);
+                settings(path) || folders.iter().any(|folder| path.starts_with(folder))
+            })
             .map(PathBuf::from),
     );
     let executables = tools(request)?;
@@ -184,6 +231,24 @@ fn collect_inputs(
         stamps,
         stores: stores.revisions,
     })
+}
+
+/// Each folder as a path relative to the checkout's resolved root; the root itself is empty.
+fn inside(root: &Path, folders: &[PathBuf]) -> Result<Vec<PathBuf>, Unkeyable> {
+    folders
+        .iter()
+        .map(|folder| {
+            let resolved = fastgate_base::path::canonical(folder)
+                .map_err(|_| refusal("a derived input folder could not be resolved"))?;
+            let relative = resolved
+                .strip_prefix(root)
+                .map_err(|_| refusal("a derived input folder lies outside the checkout"))?;
+            if forbidden(relative) {
+                return Err(refusal("a derived input folder is a private path"));
+            }
+            Ok(relative.to_owned())
+        })
+        .collect()
 }
 
 fn snapshot(

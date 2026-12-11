@@ -67,7 +67,7 @@ Keys every test target can take:
 | `tier`, `budget`, `timeout` | see Budgets and tiers |
 | `needs` | steps that run before this target, once per run |
 | `env` | variables set for every child of the target |
-| `cache-inputs` | `"declared"`: a promise that the rules name every checkout input. See `04_cache.md` |
+| `cache-inputs` | `"declared"`: a promise that the rules name every checkout input. A Rust target needs it to reuse a pass, and then its packages count as named too (`03_commands.md`). See `04_cache.md` |
 | `path-independent` | Declares that checkout-local paths cannot affect the result. Default `false`. Reserved for declared-input pass records. |
 
 `fastgate check` refuses a key the target's runner does not read (FG6002).

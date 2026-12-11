@@ -4,7 +4,7 @@
 use crate::{builds, jobs, runner};
 use fastgate_run::CaseId;
 use fastgate_run::contract::{Runner, Schedule};
-use fastgate_run::language::{Builds, CaseMemory, Language};
+use fastgate_run::language::{Builds, CaseMemory, Language, PassInputs, ToolQuery};
 use fastgate_run::machine::Share;
 use fastgate_run::placement::Placement;
 use fastgate_workspace::config::{Run, RunKind};
@@ -57,6 +57,17 @@ impl Language for Rust {
     fn unexported_env(&self) -> &'static [&'static str] {
         // Package binary names may contain hyphens, and Cargo names a binary's path after it.
         &["CARGO_BIN_EXE_"]
+    }
+
+    fn pass_inputs(
+        &self,
+        root: &Path,
+        run: &Run,
+        env: &BTreeMap<String, String>,
+        ask: &mut dyn FnMut(&ToolQuery) -> Result<String, String>,
+    ) -> Option<Result<PassInputs, String>> {
+        self.runs(run)
+            .then(|| crate::pass::inputs(root, run, env, ask))
     }
 }
 

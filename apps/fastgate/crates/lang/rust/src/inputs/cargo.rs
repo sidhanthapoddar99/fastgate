@@ -5,7 +5,24 @@ use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 pub(super) fn watch(cwd: &Path, watched: &mut BTreeSet<PathBuf>) -> Result<(), String> {
-    let cargo_home = std::env::var_os("CARGO_HOME")
+    watch_from(
+        cwd,
+        std::env::var_os("CARGO_HOME"),
+        std::env::var_os("HOME"),
+        watched,
+    )
+    .map(|_| ())
+}
+
+/// Watches the configs Cargo reads from `cwd` with this `CARGO_HOME` and `HOME`, and returns
+/// Cargo's home folder, `None` when neither places it.
+pub(super) fn watch_from(
+    cwd: &Path,
+    cargo_home: Option<std::ffi::OsString>,
+    home: Option<std::ffi::OsString>,
+    watched: &mut BTreeSet<PathBuf>,
+) -> Result<Option<PathBuf>, String> {
+    let cargo_home = cargo_home
         .map(|value| {
             if Path::new(&value)
                 .components()
@@ -17,8 +34,12 @@ pub(super) fn watch(cwd: &Path, watched: &mut BTreeSet<PathBuf>) -> Result<(), S
             Ok(value)
         })
         .transpose()?;
-    let home = crate::toolchain::home(cwd, cargo_home, std::env::var_os("HOME"));
-    for folder in cwd.ancestors().map(|path| path.join(".cargo")).chain(home) {
+    let home = crate::toolchain::home(cwd, cargo_home, home);
+    for folder in cwd
+        .ancestors()
+        .map(|path| path.join(".cargo"))
+        .chain(home.clone())
+    {
         for name in ["config", "config.toml"] {
             let config = folder.join(name);
             watched.insert(config.clone());
@@ -28,7 +49,7 @@ pub(super) fn watch(cwd: &Path, watched: &mut BTreeSet<PathBuf>) -> Result<(), S
             }
         }
     }
-    Ok(())
+    Ok(home)
 }
 
 fn includes(
