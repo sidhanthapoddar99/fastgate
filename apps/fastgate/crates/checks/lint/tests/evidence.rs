@@ -200,6 +200,10 @@ esac
 }
 
 #[test]
+#[cfg_attr(
+    not(target_os = "linux"),
+    ignore = "its fake reads the core mask from /proc, which only Linux has"
+)]
 fn version_discovery_and_check_all_start_with_the_core_grant() {
     let p = ruff_project();
     p.set(

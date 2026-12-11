@@ -1,4 +1,4 @@
-use super::report::{Capture, Report, SEAL, Taken, verify_portable};
+use super::report::{Capture, Report, SEAL, Taken, echo_seal, verify_portable};
 use super::{Link, birth_of, is_parent, same_process, this_process};
 use std::fs::File;
 use std::io::{Read, Seek, Write};
@@ -141,4 +141,17 @@ fn a_test_build_takes_the_link_its_switch_names() {
             String::from_utf8_lossy(&out.stdout)
         );
     }
+}
+
+#[test]
+fn a_worker_whose_stdout_is_a_pipe_writes_its_seal_first() {
+    let (mut reader, writer) = std::io::pipe().unwrap();
+    #[cfg(unix)]
+    let writer = File::from(std::os::fd::OwnedFd::from(writer));
+    #[cfg(windows)]
+    let writer = File::from(std::os::windows::io::OwnedHandle::from(writer));
+    echo_seal(writer, &SEALED).unwrap();
+    let mut echoed = Vec::new();
+    reader.read_to_end(&mut echoed).unwrap();
+    assert_eq!(echoed, SEALED);
 }

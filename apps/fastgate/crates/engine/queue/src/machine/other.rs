@@ -89,6 +89,19 @@ pub const MEMORY_PSI: &str = "/proc/pressure/memory";
 /// folder under it is taken as this host's.
 pub(crate) const CGROUP_ROOT: &str = "/sys/fs/cgroup";
 
+/// The memory available now, from `sysinfo`, because this host has no `MemAvailable` file for a
+/// launcher to read.
+pub fn available_memory() -> Option<std::result::Result<u64, String>> {
+    Some(
+        memory_system()
+            .map(|system| system.available_memory())
+            .map_err(|d| d.cause),
+    )
+}
+
+/// Whether this host keeps the machine CPU counters a lease's share is measured against.
+pub const CPU_COUNTERS: bool = false;
+
 /// The machine's CPU time so far. This platform keeps no counters in the form a lease's share is
 /// measured against, so the reading fails rather than guess.
 pub fn cpu_ticks() -> Result<fastgate_base::kernel_files::CpuTicks> {
@@ -124,4 +137,21 @@ pub fn boot_id() -> std::result::Result<&'static str, (&'static std::path::Path,
 /// Seconds since boot as the host reports them, in milliseconds.
 pub(crate) fn boot_ms() -> u64 {
     sysinfo::System::uptime().unwrap_or(0).saturating_mul(1000)
+}
+
+#[cfg(test)]
+mod tests {
+    /// The launcher's floor reads this host's own available memory, which is never zero on a
+    /// running machine and never more than it has.
+    #[test]
+    fn available_memory_is_read_from_the_host() {
+        let available = super::available_memory()
+            .expect("this host reads available memory itself")
+            .expect("readable");
+        let total = super::memory_system().expect("readable").total_memory();
+        assert!(
+            available > 0 && available <= total,
+            "{available} of {total}"
+        );
+    }
 }

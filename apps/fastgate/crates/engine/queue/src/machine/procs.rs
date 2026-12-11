@@ -33,6 +33,20 @@ impl Signal {
     pub(crate) const USR1: Self = Self("SIGUSR1");
 }
 
+#[cfg(target_os = "macos")]
+impl Signal {
+    /// The Unix signal this names.
+    fn unix(self) -> Option<rustix::process::Signal> {
+        [
+            (Self::TERM, rustix::process::Signal::TERM),
+            (Self::KILL, rustix::process::Signal::KILL),
+            (Self::USR1, rustix::process::Signal::USR1),
+        ]
+        .into_iter()
+        .find_map(|(named, unix)| (named == self).then_some(unix))
+    }
+}
+
 /// This process's ID and start time, as a record names its holder. A start time that cannot be
 /// read is an error, because without it the record could name a later process with its ID.
 #[cfg(target_os = "linux")]
@@ -222,8 +236,21 @@ pub fn same_process(pid: u32, start: u64) -> bool {
     start_of(pid) == Some(start)
 }
 
+#[cfg(target_os = "linux")]
 pub(crate) fn running(pid: u32, start: u64) -> Result<bool, String> {
     crate::machine::units::group::members::leader_running(pid, start)
+}
+
+/// Whether process `pid` runs and is the one born at `start`; a `start` of 0 takes any process
+/// with the ID. A process that has exited and not been reaped has no birth to read here, so it
+/// does not run. A process that cannot be read is an error, never a guess.
+#[cfg(not(target_os = "linux"))]
+pub(crate) fn running(pid: u32, start: u64) -> Result<bool, String> {
+    match fastgate_base::process::Identity::of(pid) {
+        Ok(Some(now)) => Ok(start == 0 || stamp(&now.birth) == start),
+        Ok(None) => Ok(false),
+        Err(e) => Err(format!("process {pid} cannot be read: {e}")),
+    }
 }
 
 /// Whether the process group a run's launcher led, `pid` started at `start`, still has a process.
@@ -307,8 +334,25 @@ pub fn signal_pinned(pid: u32, start: u64) -> Result<bool, String> {
     signal_identity(pid, start, Signal::TERM)
 }
 
+/// Signals the process `pid` born at `start`. No handle pins a process here, so its birth is read
+/// just before the signal: a process that ended and whose ID was handed out again inside that
+/// window is the one case this cannot rule out. A start of 0 names no birth, so nothing is sent.
+#[cfg(target_os = "macos")]
+pub(crate) fn signal_identity(pid: u32, start: u64, sig: Signal) -> Result<bool, String> {
+    let number = sig.unix().ok_or_else(|| no_signal(sig))?;
+    if start == 0 || !running(pid, start)? {
+        return Ok(false);
+    }
+    let p = rustix::process::Pid::from_raw(pid as i32).ok_or(format!("{pid} is no process ID"))?;
+    match rustix::process::kill_process(p, number) {
+        Ok(()) => Ok(true),
+        Err(rustix::io::Errno::SRCH) => Ok(false),
+        Err(e) => Err(format!("process {pid} could not be signalled: {e}")),
+    }
+}
+
 /// No signal can be sent through a pin on this platform, so none reaches a recorded process.
-#[cfg(not(target_os = "linux"))]
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
 pub(crate) fn signal_identity(pid: u32, start: u64, sig: Signal) -> Result<bool, String> {
     let _ = (pid, start);
     Err(no_signal(sig))
@@ -343,6 +387,33 @@ mod tests {
         assert!(!same_process(pid, start + 1));
     }
 
+    /// A starter is running only under its own start time, and a reaped one is not running.
+    #[test]
+    fn a_starter_runs_only_as_the_process_born_at_its_start() {
+        let mut child = std::process::Command::new("sleep")
+            .arg("30")
+            .spawn()
+            .expect("sleep");
+        let pid = child.id();
+        let start = start_of(pid).expect("start");
+        assert_eq!(running(pid, start), Ok(true));
+        assert_eq!(
+            running(pid, 0),
+            Ok(true),
+            "no start time takes the ID alone"
+        );
+        assert_eq!(
+            running(pid, start + 1),
+            Ok(false),
+            "another start is another process"
+        );
+        let _ = child.kill();
+        let _ = child.wait();
+        assert_eq!(running(pid, start), Ok(false));
+    }
+
+    // Group presence reads /proc, which only Linux has.
+    #[cfg(target_os = "linux")]
     #[test]
     fn a_group_recorded_with_no_start_time_is_there_while_it_runs() {
         use std::os::unix::process::CommandExt;

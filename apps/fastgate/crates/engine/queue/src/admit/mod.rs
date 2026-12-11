@@ -135,14 +135,16 @@ impl Queue {
     }
 
     /// The machine now, with the CPU it kept busy over the last window, and each lease's own CPU
-    /// set in `scan`. A fixed machine keeps its numbers.
+    /// set in `scan`. A fixed machine keeps its numbers. A host with no CPU counters measures no
+    /// lease's CPU, so the whole machine's load would count fastgate's own runs as outside work a
+    /// second time; there admission plans by the ledger and the reserve alone.
     pub(crate) fn measured(
         &self,
         a: &Admission,
         scan: &mut Scan,
     ) -> fastgate_diag::Result<Machine> {
         let mut machine = self.machine()?;
-        if matches!(self.probe, Probe::Live) {
+        if matches!(self.probe, Probe::Live) && machine::CPU_COUNTERS {
             machine.busy_threads = self.store.sample_cpu(a, &mut scan.leases)?;
         }
         Ok(machine)
@@ -152,8 +154,8 @@ impl Queue {
     fn bounds(&self, slice: Option<&crate::scope::Slice>) -> fastgate_diag::Result<Vec<PathBuf>> {
         match &self.probe {
             Probe::Live => {
-                let own = machine::cgroup::own()?;
-                let mut bounds = machine::cgroup::ancestors(&own);
+                let own = machine::cgroup::own_in_tree()?;
+                let mut bounds = own.map_or_else(Vec::new, |own| machine::cgroup::ancestors(&own));
                 if let Some(slice) = slice
                     && let Some(parent) = slice.dir().parent()
                 {

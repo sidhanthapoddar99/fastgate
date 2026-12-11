@@ -62,10 +62,10 @@ pub(super) fn reserve_ack(
 ) -> fastgate_diag::Result<PathBuf> {
     let parent = std::path::absolute(store.dir("launch"))
         .map_err(|e| crate::store::io(store.root(), "resolved", &e))?;
-    let uuid = Path::new("/proc/sys/kernel/random/uuid");
+    let uuid = Path::new(fastgate_base::random::SOURCE);
     loop {
-        let nonce = fastgate_base::bounded_io::text(uuid)
-            .map_err(|e| crate::store::io(uuid, "read", &e))?;
+        let nonce =
+            fastgate_base::random::uuid().map_err(|e| crate::store::io(uuid, "read", &e))?;
         let nonce = nonce.trim();
         if nonce.len() != 36 || !nonce.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-') {
             return Err(crate::store::io(

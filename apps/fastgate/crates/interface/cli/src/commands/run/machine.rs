@@ -64,9 +64,14 @@ impl Reserved {
     ) -> Result<Self, Failure> {
         use fastgate_exec::capabilities::{Asked, Declared, Enforcement, Kind, Probed, plan};
         let slice = worker_dirs(&lease)?;
-        let held = match slice {
-            Some(_) => Declared::lease(Kind::Systemd, Probed::Known(Enforcement::Kernel)),
-            None => Declared::lease(Kind::Group, Probed::Known(Enforcement::Absent)),
+        let held = match (&slice, lease.held_unit()?) {
+            (Some(_), _) => Declared::lease(Kind::Systemd, Probed::Known(Enforcement::Kernel)),
+            // The launcher's own unit holds what this host's backend declares.
+            (None, true) => {
+                let host = fastgate_exec::isolation::host::declared(false);
+                Declared::lease(host.backend, host.memory_cap)
+            }
+            (None, false) => Declared::lease(Kind::Group, Probed::Known(Enforcement::Absent)),
         };
         if let Err(refusal) = plan(&held, &Asked::memory(), guard) {
             return Err(
@@ -769,12 +774,8 @@ fn sample_peaks(slice: &Path, work: &Work<'_>, peaks: &mut [Option<u64>]) {
             Some(RunKind::Parts(parts)) => parts.len(),
             _ => 0,
         };
-        let reading = fastgate_exec::isolation::leased_target_peak(
-            slice,
-            work.run_id,
-            index,
-            parts,
-        );
+        let reading =
+            fastgate_exec::isolation::leased_target_peak(slice, work.run_id, index, parts);
         *peak = (*peak).max(reading);
     }
 }

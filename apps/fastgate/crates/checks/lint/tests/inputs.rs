@@ -650,6 +650,10 @@ esac
 }
 
 #[test]
+#[cfg_attr(
+    target_os = "macos",
+    ignore = "its 3 KiB paths pass the 1024-byte path limit of macOS"
+)]
 fn individually_small_oxlint_batches_can_exhaust_the_combined_report_budget() {
     let mut p = Project::new(Tool::Oxlint, &[]);
     // Long shared path components reach the command-line batch limit with fewer files.

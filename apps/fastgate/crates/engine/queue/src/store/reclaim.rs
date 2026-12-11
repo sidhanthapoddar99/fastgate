@@ -20,7 +20,8 @@ use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
 pub(crate) mod orphan;
-#[cfg(test)]
+// Presence on this boot reads the slice or group a record names, which only Linux checks.
+#[cfg(all(test, target_os = "linux"))]
 mod roundtrip;
 
 /// How often old files are pruned.

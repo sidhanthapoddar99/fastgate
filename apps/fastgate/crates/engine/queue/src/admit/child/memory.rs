@@ -246,92 +246,99 @@ mod tests {
         }
     }
 
-    #[test]
-    fn a_sibling_pressure_spike_retries_handoff_with_the_original_deadline() {
-        let dir = tempfile::tempdir().unwrap();
-        let store = Store::at(&dir.path().join("queue")).unwrap();
-        let group = dir.path().join("parent.slice");
-        std::fs::create_dir(&group).unwrap();
-        let cap =
-            |memory: u64| std::fs::write(group.join("memory.max"), memory.to_string()).unwrap();
-        const MIB: u64 = 1 << 20;
-        cap(400 * MIB);
-        let current =
-            |used: u64| std::fs::write(group.join("memory.current"), used.to_string()).unwrap();
-        current(100 * MIB);
-        let fastgate_base::fs::file::FileId { device, inode } =
-            crate::store::identity(&group).unwrap();
-        let parent = grant("parent", 1, 400 * MIB, None);
-        let registration = parent.ticket.registration();
-        let mut launch = crate::store::LaunchRecord::admitted();
-        launch.registered = Some(registration.seq);
-        launch.stage = crate::store::Stage::Running;
-        launch.slice_dir = Some(group.clone());
-        launch.slice_ownership = crate::scope::SliceOwnership::Owned {
-            device,
-            inode,
-            invocation: "a".repeat(32),
-        };
-        let first = grant("first", 2, 140 * MIB, Some(&registration));
-        let second = grant("second", 3, 140 * MIB, Some(&registration));
-        let a = store.admission().unwrap();
-        let _parent = store.write_lease_with_launch(&a, &parent, &launch).unwrap();
-        let _first = store.write_lease(&a, &first).unwrap();
-        let _second = store.write_lease(&a, &second).unwrap();
-        a.release().unwrap();
-        let starter = second.ticket.registration();
-        let check = || {
-            let _a = store.admission().unwrap();
-            store.check_child_capacity(&store.scan().unwrap(), &starter)
-        };
-        assert!(check().is_ok());
-        current(180 * MIB);
-        let block = check().unwrap_err();
-        assert_eq!(block.code.id, code::WOULD_WAIT.id);
-        assert!(
-            block
-                .cause
-                .contains(&fastgate_base::format::bytes(220 * MIB))
-                && block
+    // Built on cgroup files; a host with no cgroup tree reads none of them.
+    #[cfg(all(test, target_os = "linux"))]
+    mod cgroup_pressure {
+        use super::*;
+
+        #[test]
+        fn a_sibling_pressure_spike_retries_handoff_with_the_original_deadline() {
+            let dir = tempfile::tempdir().unwrap();
+            let store = Store::at(&dir.path().join("queue")).unwrap();
+            let group = dir.path().join("parent.slice");
+            std::fs::create_dir(&group).unwrap();
+            let cap =
+                |memory: u64| std::fs::write(group.join("memory.max"), memory.to_string()).unwrap();
+            const MIB: u64 = 1 << 20;
+            cap(400 * MIB);
+            let current =
+                |used: u64| std::fs::write(group.join("memory.current"), used.to_string()).unwrap();
+            current(100 * MIB);
+            let fastgate_base::fs::file::FileId { device, inode } =
+                crate::store::identity(&group).unwrap();
+            let parent = grant("parent", 1, 400 * MIB, None);
+            let registration = parent.ticket.registration();
+            let mut launch = crate::store::LaunchRecord::admitted();
+            launch.registered = Some(registration.seq);
+            launch.stage = crate::store::Stage::Running;
+            launch.slice_dir = Some(group.clone());
+            launch.slice_ownership = crate::scope::SliceOwnership::Owned {
+                device,
+                inode,
+                invocation: "a".repeat(32),
+            };
+            let first = grant("first", 2, 140 * MIB, Some(&registration));
+            let second = grant("second", 3, 140 * MIB, Some(&registration));
+            let a = store.admission().unwrap();
+            let _parent = store.write_lease_with_launch(&a, &parent, &launch).unwrap();
+            let _first = store.write_lease(&a, &first).unwrap();
+            let _second = store.write_lease(&a, &second).unwrap();
+            a.release().unwrap();
+            let starter = second.ticket.registration();
+            let check = || {
+                let _a = store.admission().unwrap();
+                store.check_child_capacity(&store.scan().unwrap(), &starter)
+            };
+            assert!(check().is_ok());
+            current(180 * MIB);
+            let block = check().unwrap_err();
+            assert_eq!(block.code.id, code::WOULD_WAIT.id);
+            assert!(
+                block
                     .cause
-                    .contains(&fastgate_base::format::bytes(280 * MIB)),
-            "{}",
-            block.cause
-        );
-        let deadline =
-            crate::launch::StartWait::deadline_after(std::time::Duration::from_secs(5)).unwrap();
-        let no_wait = crate::launch::check_start(
-            Some(deadline),
-            false,
-            |_| check(),
-            || panic!("no-wait must not retry"),
-        )
-        .unwrap_err();
-        assert_eq!(no_wait.code.id, code::WOULD_WAIT.id);
-        crate::launch::check_start(
-            Some(deadline),
-            true,
-            |end| {
-                assert_eq!(end, Some(deadline));
-                check()
-            },
-            || {
-                let a = store.admission().unwrap();
-                current(100 * MIB);
-                a.release().unwrap();
-                Ok(())
-            },
-        )
-        .unwrap();
-        cap(139 * MIB);
-        let error = check().unwrap_err();
-        assert_eq!(error.code.id, code::NEVER_FITS.id);
-        assert!(
-            error.cause.contains("second")
-                && error
-                    .cause
-                    .contains(&fastgate_base::format::bytes(139 * MIB))
-        );
+                    .contains(&fastgate_base::format::bytes(220 * MIB))
+                    && block
+                        .cause
+                        .contains(&fastgate_base::format::bytes(280 * MIB)),
+                "{}",
+                block.cause
+            );
+            let deadline =
+                crate::launch::StartWait::deadline_after(std::time::Duration::from_secs(5))
+                    .unwrap();
+            let no_wait = crate::launch::check_start(
+                Some(deadline),
+                false,
+                |_| check(),
+                || panic!("no-wait must not retry"),
+            )
+            .unwrap_err();
+            assert_eq!(no_wait.code.id, code::WOULD_WAIT.id);
+            crate::launch::check_start(
+                Some(deadline),
+                true,
+                |end| {
+                    assert_eq!(end, Some(deadline));
+                    check()
+                },
+                || {
+                    let a = store.admission().unwrap();
+                    current(100 * MIB);
+                    a.release().unwrap();
+                    Ok(())
+                },
+            )
+            .unwrap();
+            cap(139 * MIB);
+            let error = check().unwrap_err();
+            assert_eq!(error.code.id, code::NEVER_FITS.id);
+            assert!(
+                error.cause.contains("second")
+                    && error
+                        .cause
+                        .contains(&fastgate_base::format::bytes(139 * MIB))
+            );
+        }
     }
 
     #[test]

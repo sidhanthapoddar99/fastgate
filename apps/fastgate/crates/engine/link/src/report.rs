@@ -67,13 +67,30 @@ impl Report {
 }
 
 /// In the worker: checks that its stdout starts with `seal`, then empties it so the worker's own
-/// report starts at offset 0. Any other start is an error, and so is a short report.
+/// report starts at offset 0. Any other start is an error, and so is a short report. A stdout that
+/// is a pipe, as a producer home gives where its output always comes through pipes, cannot be read
+/// back, so the worker writes `seal` there first and its reader checks it before it keeps the rest.
 pub fn verify_stdout(link: Link, seal: &[u8; SEAL]) -> io::Result<()> {
     match link {
         #[cfg(target_os = "linux")]
         Link::Native => verify_native(&io::stdout(), seal),
-        Link::Portable => verify_portable(stdout_file()?, seal),
+        Link::Portable => {
+            let report = stdout_file()?;
+            if report.metadata()?.is_file() {
+                verify_portable(report, seal)
+            } else {
+                echo_seal(report, seal)
+            }
+        }
     }
+}
+
+/// Writes `seal` first on a stdout that cannot be read back, for its reader to check.
+pub(super) fn echo_seal(mut report: File, seal: &[u8; SEAL]) -> io::Result<()> {
+    use std::io::Write;
+    io::stdout().flush()?;
+    report.write_all(seal)?;
+    report.flush()
 }
 
 /// Reads the seal in place, with no move of the shared offset, then truncates.

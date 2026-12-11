@@ -105,10 +105,13 @@ pub(super) fn dispatch(
 ) -> Result<Outcome, Failure> {
     let interrupt = Interrupt::catch_coordinator().map_err(output_fault)?;
     let parent = super::worker_unit(lease)?;
-    // Targets run side by side only in a unit whose nested units retire apart.
-    let parallel = parent
-        .as_ref()
-        .is_some_and(fastgate_exec::isolation::Unit::parallel);
+    // Targets run side by side only in a unit whose nested units retire apart. A lease held in a
+    // unit its launcher keeps, a session or a Job, nests each target's own unit in it, so the
+    // host's backend says whether they retire apart.
+    let parallel = match parent.as_ref() {
+        Some(unit) => unit.parallel(),
+        None => lease.held_unit()? && fastgate_exec::isolation::host::declared(false).parallel,
+    };
     let capture = Session::under(parent.as_ref(), |path| {
         lease.register_scratch(path).map_err(|fault| fault.cause)
     })

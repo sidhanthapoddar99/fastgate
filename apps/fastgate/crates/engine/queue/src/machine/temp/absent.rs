@@ -1,6 +1,8 @@
 //! A run's private temporary folders on a platform where the launcher cannot prove a RAM-backed
-//! folder of its own. None is made: a start, a sweep and a registration fail, and a value that
-//! would hold a run's folders cannot exist, so no usage is ever read from one.
+//! folder of its own. None is made: a start and a sweep fail, and a value that would hold a run's
+//! folders cannot exist, so no usage is ever read from one. A run's scratch and logs live on disk
+//! here, which no RAM budget charges, so registering scratch has nothing to record and no log is
+//! staged in RAM.
 
 #[path = "usage.rs"]
 mod usage;
@@ -87,17 +89,19 @@ pub(crate) fn sweep(root: &Path) -> io::Result<()> {
     Err(absent())
 }
 
+/// Scratch here is on disk, which no RAM budget charges, so there is nothing to register.
 pub(crate) fn register_scratch(registration: &Registration, path: &Path) -> io::Result<()> {
     let _ = (registration, path);
-    Err(absent())
+    Ok(())
 }
 
 /// The private temporary folders of the enclosing launch. None exist here.
 pub struct TempDirectories(Never);
 
 impl TempDirectories {
+    /// No RAM folder stages a run's logs here; they are written in place.
     pub fn staging_logs() -> io::Result<Option<PathBuf>> {
-        Err(absent())
+        Ok(None)
     }
 
     pub fn current() -> io::Result<Self> {

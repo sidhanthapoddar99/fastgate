@@ -82,7 +82,9 @@ impl Queue {
             lease.verify_worker()?;
             return Ok(enclosing);
         }
-        self.attach_child_budget_at(&crate::machine::cgroup::own()?)?;
+        if let Some(own) = crate::machine::cgroup::own_in_tree()? {
+            self.attach_child_budget_at(&own)?;
+        }
         if worker {
             let lease = self.enclosing()?;
             if let Some(lease) = &lease {
@@ -323,10 +325,23 @@ impl Store {
     /// Recheck the nearest live grant under the lock covering authorization.
     pub(crate) fn verify_inherited(&self, scan: &Scan, registration: &Registration) -> Result<()> {
         let record = self.registered_launch(registration)?;
-        let own = crate::machine::cgroup::own()?;
-        verify_nearest(scan, &own, registration, record.slice_dir.is_some())?;
+        // With no cgroup tree no grant is held in one, so none can be nearer.
+        if let Some(own) = crate::machine::cgroup::own_in_tree()? {
+            verify_nearest(scan, &own, registration, record.slice_dir.is_some())?;
+        }
+        let held = crate::store::LaunchPhase::read(&record)
+            .unit()
+            .filter(|unit| unit.holder().is_some())
+            .cloned();
         if let Some(dir) = &record.slice_dir {
             verify(self, registration, dir)?;
+        } else if let Some(unit) = held {
+            if !crate::lease::member_of(&unit)? {
+                return Err(refused(
+                    registration,
+                    "the process is outside the enclosing unit",
+                ));
+            }
         } else if !crate::machine::units::group::members::within(record.group)
             .map_err(|why| refused(registration, &why))?
         {
@@ -474,34 +489,42 @@ mod tests {
         );
     }
 
-    #[test]
-    fn a_named_fastgate_ancestor_without_a_verified_grant_is_an_error() {
-        if Store::uses_private_fixture() {
-            let output = std::process::Command::new(std::env::current_exe().expect("test binary"))
-                .args([
-                    "--exact",
-                    "admit::child::tests::a_named_fastgate_ancestor_without_a_verified_grant_is_an_error",
-                ])
-                .env_remove(fastgate_base::env::PRIVATE_QUEUE_ENV)
-                .output()
-                .expect("run without the surrounding suite's private queue");
-            assert!(
-                output.status.success(),
-                "{}{}",
-                String::from_utf8_lossy(&output.stdout),
-                String::from_utf8_lossy(&output.stderr)
+    // Built on cgroup files; a host with no cgroup tree reads none of them.
+    #[cfg(all(test, target_os = "linux"))]
+    mod cgroup_names {
+        use super::*;
+
+        #[test]
+        fn a_named_fastgate_ancestor_without_a_verified_grant_is_an_error() {
+            if Store::uses_private_fixture() {
+                let output = std::process::Command::new(std::env::current_exe().expect("test binary"))
+                    .args([
+                        "--exact",
+                        "admit::child::tests::a_named_fastgate_ancestor_without_a_verified_grant_is_an_error",
+                    ])
+                    .env_remove(fastgate_base::env::PRIVATE_QUEUE_ENV)
+                    .output()
+                    .expect("run without the surrounding suite's private queue");
+                assert!(
+                    output.status.success(),
+                    "{}{}",
+                    String::from_utf8_lossy(&output.stdout),
+                    String::from_utf8_lossy(&output.stderr)
+                );
+                return;
+            }
+            let path = tempfile::tempdir().unwrap();
+            let store = Store::at(path.path()).unwrap();
+            let limits = fastgate_schedule::Limits::test_defaults();
+            let mut queue = Queue::new(store, limits);
+            let own = Path::new(
+                "/sys/fs/cgroup/app-fastgate_missing_300_123456789abcd_0.slice/producer.scope",
             );
-            return;
+            let why = queue.attach_child_budget_at(own).unwrap_err();
+            assert_eq!(why.code.id, code::COMMAND_NOT_RUN.id);
+            assert!(
+                why.cause.contains("fastgate_missing") && why.cause.contains("no verified grant")
+            );
         }
-        let path = tempfile::tempdir().unwrap();
-        let store = Store::at(path.path()).unwrap();
-        let limits = fastgate_schedule::Limits::test_defaults();
-        let mut queue = Queue::new(store, limits);
-        let own = Path::new(
-            "/sys/fs/cgroup/app-fastgate_missing_300_123456789abcd_0.slice/producer.scope",
-        );
-        let why = queue.attach_child_budget_at(own).unwrap_err();
-        assert_eq!(why.code.id, code::COMMAND_NOT_RUN.id);
-        assert!(why.cause.contains("fastgate_missing") && why.cause.contains("no verified grant"));
     }
 }

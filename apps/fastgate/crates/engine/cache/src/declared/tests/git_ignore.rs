@@ -1,6 +1,7 @@
 use super::*;
 
-#[cfg(unix)]
+// Each test keys a dependency store, which only the Linux store scan certifies.
+#[cfg(target_os = "linux")]
 mod dangling;
 #[cfg(target_os = "linux")]
 mod round_one;
@@ -131,6 +132,8 @@ fn git_ignored_inputs_still_key_tracked_files_in_ignored_folders() {
     assert!(!has(&inputs, "app/nested/ignored/download.json"));
 }
 
+// Keys a dependency store, which only the Linux store scan certifies; elsewhere a keyed scan refuses.
+#[cfg(target_os = "linux")]
 #[cfg(unix)]
 #[test]
 fn git_ignored_dependency_store_links_name_the_store_and_the_fix() {
