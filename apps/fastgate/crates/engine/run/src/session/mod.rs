@@ -90,6 +90,8 @@ pub struct TargetReport {
     /// How the runner built the tests it ran, when it names one, such as Rust's `group` or
     /// `alone` features. `None` when nothing was built or the runner has one way to build.
     pub build_mode: Option<&'static str>,
+    /// The test executables the runner built and ran, as each was when its build ended.
+    pub binaries: Vec<crate::contract::BuiltBinary>,
     pub wall: Duration,
     pub peak_bytes: Option<u64>,
     pub build_placement: crate::placement::Placement,
@@ -568,6 +570,7 @@ fn reuse(
         tool: None,
         filterable: false,
         build_mode: None,
+        binaries: Vec::new(),
         wall: Duration::ZERO,
         peak_bytes: None,
         build_placement: crate::placement::Placement::Disk("reused verdict".into()),
@@ -620,6 +623,7 @@ fn faulted(name: &str, log: PathBuf, d: Diagnostic) -> TargetReport {
         tool: None,
         filterable: false,
         build_mode: None,
+        binaries: Vec::new(),
         wall: Duration::ZERO,
         peak_bytes: None,
         build_placement: crate::placement::Placement::Disk("no workload started".into()),

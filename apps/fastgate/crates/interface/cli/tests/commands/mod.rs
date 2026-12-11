@@ -7,7 +7,7 @@ mod doctor;
 mod home;
 mod init;
 mod rust_native;
-mod schemas;
+pub(crate) mod schemas;
 mod scratch;
 mod templates;
 mod worktree_history;

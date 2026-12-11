@@ -46,6 +46,8 @@ pub struct Driven {
     pub filterable: bool,
     /// How the runner built the tests it ran, as `Executed` names it.
     pub build_mode: Option<&'static str>,
+    /// The test executables the runner built, as `Executed` names them.
+    pub binaries: Vec<crate::contract::BuiltBinary>,
 }
 
 /// The sink that keeps streamed results as the runner gave them, for the judge, and passes each
@@ -124,6 +126,7 @@ pub fn drive<R: Runner + ?Sized>(
         tool,
         filterable: caps.filter,
         build_mode,
+        binaries: executed.binaries,
     }
 }
 

@@ -247,6 +247,7 @@ pub(super) fn run(
         tool: pass.tool,
         filterable: pass.filterable,
         build_mode: pass.build_mode,
+        binaries: pass.binaries,
         wall: started.elapsed(),
         peak_scope: super::peak_scope(peak_bytes),
         peak_bytes,
@@ -290,6 +291,7 @@ pub(super) struct Pass {
     tool: Option<String>,
     filterable: bool,
     build_mode: Option<&'static str>,
+    binaries: Vec<crate::contract::BuiltBinary>,
     pub peak_bytes: Option<u64>,
     pub busy: Option<crate::process::busy::Busy>,
     build: Build,
@@ -327,6 +329,7 @@ pub(super) fn judged(
         tool: driven.tool,
         filterable: driven.filterable,
         build_mode: driven.build_mode,
+        binaries: driven.binaries,
         peak_bytes: finished.peak_bytes,
         busy,
         build: match evidence.selection {
@@ -406,6 +409,7 @@ fn drive(
             tool: None,
             filterable: false,
             build_mode: None,
+            binaries: Vec::new(),
         }
     }
 }

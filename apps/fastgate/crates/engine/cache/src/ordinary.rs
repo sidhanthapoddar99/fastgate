@@ -15,12 +15,14 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
+mod binaries;
 mod lookup;
 mod recipe;
 mod stat_memo;
 mod verdict;
 mod verdict_notes;
 
+pub use binaries::BinaryStamp;
 pub use lookup::{BoundLookup, Lookup};
 pub use verdict::{KeyedRun, VerdictKey, VerdictPass, VerdictScope};
 pub use verdict_notes::{VerdictNote, VerdictState};

@@ -13,12 +13,13 @@ mod pool;
 mod pretty;
 mod shared;
 
+use fastgate_base::fs::inspect::Identity;
 use fastgate_diag::{Diagnostic, codes::run as code};
 use fastgate_exec::process::owned;
 use fastgate_run::case::{CaseId, CaseResult, Reported};
 use fastgate_run::contract::{
-    Capabilities, DatabaseMode, Executed, Filter, Grain, Listing, Report, ResultSink, RunCtx,
-    RunEnd, Runner, Schedule, ToolObservation,
+    BuiltBinary, Capabilities, DatabaseMode, Executed, Filter, Grain, Listing, Report, ResultSink,
+    RunCtx, RunEnd, Runner, Schedule, ToolObservation,
 };
 use fastgate_run::session::{Move, NativeStop, Phase};
 use fastgate_workspace::config::RustTest;
@@ -270,6 +271,21 @@ fn lend_until_unneeded(member: &pool::slots::Member, note: &dyn Fn(&str)) {
     }
 }
 
+/// A test executable as its build left it. An identity that cannot be read is `None`, so whoever
+/// compares it later knows the file was never pinned.
+fn pinned(binary: &cargo::Binary) -> BuiltBinary {
+    let path = std::path::PathBuf::from(&binary.executable);
+    let identity = std::fs::symlink_metadata(&path)
+        .ok()
+        .filter(std::fs::Metadata::is_file)
+        .and_then(|meta| Identity::from_path(&path, &meta).ok());
+    BuiltBinary {
+        id: binary.id.clone(),
+        path,
+        identity,
+    }
+}
+
 fn tool() -> ToolObservation {
     ToolObservation::Read("fastgate rust".into())
 }
@@ -283,6 +299,7 @@ fn unbuilt(why: Diagnostic, features: &'static str) -> Executed {
 
         warnings: Vec::new(),
         build_mode: Some(features),
+        binaries: Vec::new(),
     }
 }
 
@@ -305,6 +322,7 @@ fn result(ids: Vec<CaseId>, rows: Vec<CaseResult>, faults: Vec<Diagnostic>) -> E
 
         warnings: Vec::new(),
         build_mode: None,
+        binaries: Vec::new(),
     }
 }
 

@@ -98,6 +98,7 @@ impl Runner for CommandRunner<'_> {
 
             warnings: Vec::new(),
             build_mode: None,
+            binaries: Vec::new(),
         }
     }
 }

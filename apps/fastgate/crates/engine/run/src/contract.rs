@@ -277,6 +277,19 @@ pub struct Executed {
     /// How the runner built the tests it ran, when it can build them more than one way, such as
     /// Rust's `group` or `alone` features. `None` when it built nothing or has one way.
     pub build_mode: Option<&'static str>,
+    /// The test executables the runner built and ran, as each was when its build ended. Empty when
+    /// the runner builds none or does not name them.
+    pub binaries: Vec<BuiltBinary>,
+}
+
+/// One test executable a runner built.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BuiltBinary {
+    /// The runner's name for it, stable across builds of the same code.
+    pub id: String,
+    pub path: std::path::PathBuf,
+    /// The file as it was when the build ended; `None` when it could not be read then.
+    pub identity: Option<fastgate_base::fs::inspect::Identity>,
 }
 
 impl Executed {
@@ -289,6 +302,7 @@ impl Executed {
             tool: ToolObservation::NotApplicable,
             warnings: Vec::new(),
             build_mode: None,
+            binaries: Vec::new(),
         }
     }
 }

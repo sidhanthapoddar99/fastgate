@@ -22,8 +22,8 @@ cache-inputs = 'declared'\n";
 
 /// A fixture project, and the runtime folder every run of it shares, because a Rust target's key
 /// holds fastgate's whole environment and the fixture names its queue and scratch from it.
-struct Project {
-    sample: Sample,
+pub(super) struct Project {
+    pub(super) sample: Sample,
     runtime: tempfile::TempDir,
 }
 
@@ -31,7 +31,7 @@ fn project(config: &str) -> Project {
     project_with(config, SOURCE)
 }
 
-fn project_with(config: &str, source: &str) -> Project {
+pub(super) fn project_with(config: &str, source: &str) -> Project {
     let sample = Sample::new();
     let dir = sample.dir.path();
     fs::create_dir(dir.join("src")).unwrap();
@@ -46,8 +46,15 @@ fn project_with(config: &str, source: &str) -> Project {
     fs::write(dir.join("fastgate.toml"), config).unwrap();
     common::git(dir, &["add", "-A"]);
     common::git(dir, &["commit", "-qm", "reuse fixture"]);
-    let runtime = tempfile::tempdir_in("/dev/shm").expect("tmpfs fixture runtime");
-    Project { sample, runtime }
+    Project::new(sample)
+}
+
+impl Project {
+    /// A committed fixture checkout, with its own runtime folder.
+    pub(super) fn new(sample: Sample) -> Self {
+        let runtime = tempfile::tempdir_in("/dev/shm").expect("tmpfs fixture runtime");
+        Self { sample, runtime }
+    }
 }
 
 fn run(project: &Project, extra: &[&str]) -> Value {
@@ -55,9 +62,26 @@ fn run(project: &Project, extra: &[&str]) -> Value {
 }
 
 fn run_env(project: &Project, extra: &[&str], env: &[(&str, &str)]) -> Value {
+    let (exit, report) = run_exit(project, extra, env);
+    assert_eq!(exit, 0, "{report}");
+    report
+}
+
+/// The run's exit code and its JSON report, whatever the exit.
+pub(super) fn run_exit(project: &Project, extra: &[&str], env: &[(&str, &str)]) -> (i32, Value) {
+    run_targets(project, extra, &["rust"], env)
+}
+
+/// The exit code and JSON report of a run of `targets`, whatever the exit.
+pub(super) fn run_targets(
+    project: &Project,
+    extra: &[&str],
+    targets: &[&str],
+    env: &[(&str, &str)],
+) -> (i32, Value) {
     let mut args = vec!["run", "--json"];
     args.extend_from_slice(extra);
-    args.push("rust");
+    args.extend_from_slice(targets);
     let sample = &project.sample;
     let (mut command, _runtime) =
         fixture::command(sample.dir.path(), &sample.home.path().join("fastgate"));
@@ -70,17 +94,17 @@ fn run_env(project: &Project, extra: &[&str], env: &[(&str, &str)]) -> Value {
         .args(&args)
         .output()
         .expect("the binary runs");
-    assert_eq!(
-        common::code(&out),
-        0,
-        "{}\n{}",
-        common::stdout(&out),
-        common::stderr(&out)
-    );
-    serde_json::from_slice(&out.stdout).expect("JSON run receipt")
+    let report = serde_json::from_slice(&out.stdout).unwrap_or_else(|_| {
+        panic!(
+            "no JSON run receipt\n{}\n{}",
+            common::stdout(&out),
+            common::stderr(&out)
+        )
+    });
+    (common::code(&out), report)
 }
 
-fn count(project: &Project) -> usize {
+pub(super) fn count(project: &Project) -> usize {
     fs::read_to_string(project.sample.dir.path().join(".git/executions"))
         .unwrap_or_default()
         .lines()

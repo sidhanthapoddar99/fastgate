@@ -520,7 +520,7 @@ fn execute(ctx: &Ctx, m: &ArgMatches, (guard, loaded): &Prepared) -> Result<Outc
     diags.extend(home.warnings().iter().cloned());
     let mut scratch_warnings = Vec::new();
     use fastgate_exec::scratch::Scratch;
-    let (report, timing, verdict_notes) = match (nothing, machine.as_ref()) {
+    let (report, timing, verdicts) = match (nothing, machine.as_ref()) {
         (Some(why), _) => {
             Scratch::sweep_only(&mut scratch_warnings);
             (
@@ -570,7 +570,8 @@ fn execute(ctx: &Ctx, m: &ArgMatches, (guard, loaded): &Prepared) -> Result<Outc
             .flat_map(|t| t.diagnostics.iter().cloned()),
     );
     let shown = Shown {
-        verdict_notes: &verdict_notes,
+        verdict_notes: &verdicts.notes,
+        shadow: &verdicts.shadow,
         explain_cache: m.get_flag("why"),
         runs: &loaded.config.runs,
         picked: &picked,
@@ -756,7 +757,7 @@ fn targets(
     (
         Report,
         Option<record::Pending>,
-        fastgate_run::verdict_cache::Notes,
+        fastgate_run::verdict_cache::Finished,
     ),
     Failure,
 > {
@@ -846,6 +847,7 @@ fn targets(
             dir: run.run_dir,
             languages: &languages,
             mode,
+            shadow: reuse::shadow(args),
         };
         fastgate_run::verdict_cache::Run::new(
             scope,
@@ -861,7 +863,7 @@ fn targets(
         .map(|store| store as &mut dyn session::VerdictCache);
     let report =
         session::run_with_verdict_cache(&req, &mut |e| progress.borrow_mut().event(e), observer)?;
-    let verdict_notes = verdicts.map_or_else(Default::default, |verdicts| verdicts.finish(&report));
+    let finished = verdicts.map_or_else(Default::default, |verdicts| verdicts.finish(&report));
     if report.exit() == 0
         && report
             .targets
@@ -885,7 +887,7 @@ fn targets(
         }
         Some(row)
     };
-    Ok((report, timing, verdict_notes))
+    Ok((report, timing, finished))
 }
 
 fn targets_use_cargo(config: &fastgate_workspace::config::Config, names: &[String]) -> bool {
