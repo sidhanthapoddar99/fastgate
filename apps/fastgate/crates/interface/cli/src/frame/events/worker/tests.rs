@@ -95,7 +95,7 @@ fn foreign_peers_and_unowned_frames_never_reach_the_presentation() {
         let channel = || channel_on(link, &stream, None);
         let line = |run: &str, seen| serde_json::to_vec(&notice(run, seen)).unwrap();
 
-        if link == Link::Native {
+        if link.checks_peer() {
             let mut foreign = channel();
             send(&foreign, &line("run-1", failed_case("target")));
             assert!(!foreign.read(pid.wrapping_add(1), birth));

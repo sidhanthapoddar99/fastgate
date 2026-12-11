@@ -8,16 +8,13 @@ use fastgate_lint::inputs::{receipt::FileReceipts, snapshot::Snapshot};
 use fastgate_lint::run::{CommandBaseline, PublicationInputs};
 use fastgate_workspace::config::Loaded;
 use fastgate_workspace::git::Repo;
-#[cfg(target_os = "linux")]
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
 
 pub(super) struct Observation {
     before: CommandBaseline,
     pub(super) receipts: FileReceipts,
-    #[cfg(target_os = "linux")]
     pub(super) fresh_work: Cell<bool>,
-    #[cfg(target_os = "linux")]
     pub(super) history: RefCell<Option<super::history::Pending>>,
 }
 
@@ -47,14 +44,11 @@ impl Observation {
         Ok(Self {
             before,
             receipts: Default::default(),
-            #[cfg(target_os = "linux")]
             fresh_work: Default::default(),
-            #[cfg(target_os = "linux")]
             history: Default::default(),
         })
     }
 
-    #[cfg(target_os = "linux")]
     pub(super) fn finish(self) -> Result<super::worker::report::Evidence, Failure> {
         let live = self
             .receipts
@@ -62,7 +56,6 @@ impl Observation {
             .map_err(|_| drift("native input receipts could not be completed"))?;
         Ok(super::worker::report::Evidence {
             live,
-            #[cfg(target_os = "linux")]
             fresh_work: self.fresh_work.into_inner(),
         })
     }

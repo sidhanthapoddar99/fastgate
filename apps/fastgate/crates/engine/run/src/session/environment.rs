@@ -5,17 +5,6 @@ use fastgate_diag::{Diagnostic, codes::run as code};
 use std::collections::{BTreeMap, BTreeSet};
 use std::{ffi::OsStr, path::Path};
 
-/// The variables an isolated environment keeps from fastgate's own, beside those every
-/// registered language adds.
-const INHERITED: &[&str] = &[
-    "JAVA_HOME",
-    "LANG",
-    "LC_ALL",
-    "LC_CTYPE",
-    #[cfg(windows)]
-    "SYSTEMROOT",
-];
-
 pub(super) fn run(
     req: &Request<'_>,
     configured: &BTreeMap<String, String>,
@@ -31,13 +20,18 @@ pub(super) fn run(
 }
 
 /// The environment of a target whose verdict may be reused: the configured variables over the
-/// inherited ones, read in name order, and a `PATH` with no private folder.
+/// host's carried ones and those every registered language adds, read in name order, and a
+/// `PATH` with no private folder.
 pub(super) fn isolate<'a>(
     cwd: &Path,
     configured: BTreeMap<String, String>,
     languages: impl Iterator<Item = &'a str>,
 ) -> fastgate_diag::Result<BTreeMap<String, String>> {
-    let inherited: BTreeSet<&str> = INHERITED.iter().copied().chain(languages).collect();
+    let inherited: BTreeSet<&str> = fastgate_base::env::carried_names()
+        .iter()
+        .copied()
+        .chain(languages)
+        .collect();
     let mut env = BTreeMap::new();
     for name in inherited {
         if let Some(value) = std::env::var_os(name) {
@@ -47,26 +41,19 @@ pub(super) fn isolate<'a>(
             env.insert(name.to_owned(), value);
         }
     }
-    env.extend(configured.into_iter().map(|(name, value)| {
-        let name = if cfg!(windows) {
-            name.to_ascii_uppercase()
-        } else {
-            name
-        };
-        (name, value)
-    }));
+    env.extend(
+        configured
+            .into_iter()
+            .map(|(name, value)| (fastgate_base::env::fold_name(name), value)),
+    );
     let search = env
         .get("PATH")
         .map(std::ffi::OsString::from)
         .or_else(|| std::env::var_os("PATH"))
-        .or_else(default_path)
+        .or_else(fastgate_base::env::default_path)
         .ok_or_else(|| Diagnostic::error(&code::CANNOT_START, "PATH is not set"))?;
     env.insert("PATH".into(), public_path(cwd, &search)?);
     Ok(env)
-}
-
-fn default_path() -> Option<std::ffi::OsString> {
-    cfg!(unix).then(|| "/usr/local/bin:/usr/bin:/bin".into())
 }
 
 fn public_path(cwd: &Path, search: &OsStr) -> fastgate_diag::Result<String> {

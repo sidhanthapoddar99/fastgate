@@ -5,10 +5,6 @@ mod git_target;
 pub(super) mod limits;
 mod plan;
 mod report;
-#[cfg(target_os = "linux")]
-mod supervisor;
-#[cfg(not(target_os = "linux"))]
-#[path = "gate/portable.rs"]
 mod supervisor;
 
 pub(crate) use git_target::{handoff_args, replay_args};
@@ -16,13 +12,11 @@ pub(crate) use git_target::{handoff_args, replay_args};
 use super::load_args::load_args;
 use crate::frame::spec::{Ctx, Doc, Example, Failure, Group, Outcome, Spec};
 use clap::{Arg, ArgAction, ArgGroup, ArgMatches, Command};
-#[cfg(target_os = "linux")]
 use fastgate_schedule::Cap;
 use report::Report;
 
 pub(super) const TARGET: &str = "gate";
 
-#[cfg(target_os = "linux")]
 #[derive(Clone, Copy)]
 pub(super) struct Admission {
     pub(super) cap: Cap,

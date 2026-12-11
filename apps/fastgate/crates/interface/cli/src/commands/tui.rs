@@ -143,35 +143,17 @@ pub(crate) fn here(json: bool) -> bool {
 /// on stdin and stdout, no opt-out, and this process leading the terminal's foreground job. An
 /// interactive shell gives each command typed at its prompt a process group of its own and hands
 /// it the terminal; a command a script runs stays in the script's group, so a script's empty
-/// command never opens the view.
-#[cfg(unix)]
+/// command never opens the view. Where the platform has no foreground job to ask about, the view
+/// never opens by itself.
 pub(crate) fn invited(json: bool) -> bool {
     here(json)
         && !opted_out(std::env::var_os(fastgate_base::env::NO_TUI_ENV).as_deref())
-        && leads(
-            rustix::process::getpid().as_raw_nonzero().get(),
-            rustix::process::getpgrp().as_raw_nonzero().get(),
-            rustix::termios::tcgetpgrp(std::io::stdin())
-                .ok()
-                .map(|group| group.as_raw_nonzero().get()),
-        )
-}
-
-#[cfg(windows)]
-pub(crate) fn invited(_json: bool) -> bool {
-    false
+        && fastgate_base::terminal::leads_foreground() == Some(true)
 }
 
 /// Whether `FASTGATE_NO_TUI` turns the view off.
-#[cfg(unix)]
 pub(crate) fn opted_out(value: Option<&std::ffi::OsStr>) -> bool {
     value.is_some_and(|v| !v.is_empty() && v != "0")
-}
-
-/// Whether process `pid`, in group `group`, leads the terminal's foreground group `foreground`.
-#[cfg(unix)]
-pub(crate) fn leads(pid: i32, group: i32, foreground: Option<i32>) -> bool {
-    pid == group && foreground == Some(group)
 }
 
 /// Opens the view until the person quits.
@@ -342,23 +324,6 @@ mod tests {
         assert!(
             !can_open(false, true, false),
             "its output goes to a pipe or a file"
-        );
-    }
-
-    #[test]
-    fn bare_fastgate_opens_the_view_only_for_the_terminals_foreground_job() {
-        assert!(
-            leads(40, 40, Some(40)),
-            "a command typed at an interactive prompt"
-        );
-        assert!(
-            !leads(41, 40, Some(40)),
-            "a command a script runs, in the script's group"
-        );
-        assert!(!leads(40, 40, Some(39)), "a job in the background");
-        assert!(
-            !leads(40, 40, None),
-            "a terminal that is not its controlling terminal"
         );
     }
 

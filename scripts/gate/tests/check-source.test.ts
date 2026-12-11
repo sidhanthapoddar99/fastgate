@@ -172,6 +172,7 @@ test("a target_os fork in scoped code fails with its line, and only there", asyn
     expect.stringContaining("run/src/session/mod.rs:1 forks on the platform"),
     expect.stringContaining("cli/src/commands/run.rs:1 forks on the platform"),
     expect.stringContaining("cli/src/frame/mod.rs:1 forks on the platform"),
+    expect.stringContaining("cli/src/runview/model.rs:1 forks on the platform"),
   ]);
 });
 
@@ -201,7 +202,7 @@ test("a fork scan that cannot run, or an allowance it cannot read, never passes"
   expect(unreadable.err).toContain("could not interpret the platform fork allowance line");
 });
 
-test("every spelling of a platform fork counts, and the Linux test form gates only a module", async () => {
+test("every spelling of a platform fork counts, and the Linux and Unix test forms gate only a module", async () => {
   const run = "apps/fastgate/crates/engine/run/src";
   const result = await forks({
     [`${run}/a.rs`]: "#[cfg(unix)]\nuse x;\n",
@@ -213,13 +214,20 @@ test("every spelling of a platform fork counts, and the Linux test form gates on
     [`${run}/g.rs`]: '#[cfg(all(test, target_os = "linux"))]\nfn helper() {}\n',
     [`${run}/h.rs`]: '#[cfg(all(test, target_os = "linux"))]\nmod tests {\n}\n',
     [`${run}/i.rs`]: "fn windows_path() {}\nlet unix = 1;\n",
+    [`${run}/j.rs`]: "#[cfg(all(test, unix))]\nfn helper() {}\n",
+    [`${run}/k.rs`]: "#[cfg(all(test, windows))]\nmod tests;\n",
+    [`${run}/l.rs`]: "#[cfg(all(unix, test))]\nmod tests;\n",
+    [`${run}/m.rs`]: "    #[cfg(all(test, unix))]\n    pub(crate) mod unix_tests;\n",
   });
   expect(result.code).toBe(1);
   const lines = result.err.split("\n").filter(Boolean);
-  for (const name of ["a", "b", "c", "d", "e", "f"]) {
+  for (const name of ["a", "b", "c", "d", "e", "k", "l"]) {
     expect(lines).toContainEqual(expect.stringContaining(`${run}/${name}.rs:1 forks on the platform`));
   }
-  expect(lines).toContainEqual(expect.stringContaining(`${run}/g.rs:1 gates something other than a test module`));
-  expect(lines.filter((line) => line.includes("/h.rs") || line.includes("/i.rs"))).toEqual([]);
-  expect(lines).toHaveLength(7);
+  for (const name of ["g", "j"]) {
+    expect(lines).toContainEqual(expect.stringContaining(`${run}/${name}.rs:1 gates something other than a test module`));
+  }
+  const accepted = ["/f.rs", "/h.rs", "/i.rs", "/m.rs"];
+  expect(lines.filter((line) => accepted.some((name) => line.includes(name)))).toEqual([]);
+  expect(lines).toHaveLength(9);
 });

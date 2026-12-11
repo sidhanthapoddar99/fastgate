@@ -6,11 +6,6 @@ use clap::{Arg, ArgAction, Command};
 use std::ffi::OsString;
 use std::path::PathBuf;
 
-#[cfg(target_os = "linux")]
-mod backend;
-#[cfg(target_os = "linux")]
-pub(super) use backend::run;
-
 pub(super) const DOC: Doc = Doc {
     path: "db session",
     examples: &[

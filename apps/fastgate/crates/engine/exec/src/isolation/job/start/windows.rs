@@ -59,7 +59,35 @@ impl JobChild {
     pub fn wait(&self) -> io::Result<u32> {
         process::wait_for_process(&self.process).map_err(os_error)
     }
+
+    /// Ends the tool and waits until it is gone. Its handle is held open here, so its ID names no
+    /// other process while it is opened again to end it.
+    pub(crate) fn discard(&mut self) -> io::Result<()> {
+        use winsafe::{HPROCESS, co};
+        self.thread = None;
+        if !process::is_process_running(&self.process) {
+            return Ok(());
+        }
+        let access = co::PROCESS::TERMINATE | co::PROCESS::SYNCHRONIZE;
+        let opened = HPROCESS::OpenProcess(access, false, self.identity.pid)
+            .map_err(|e| io::Error::other(e.to_string()))?;
+        if let Err(e) = opened.TerminateProcess(super::super::os::ENDED) {
+            if process::is_process_running(&self.process) {
+                return Err(io::Error::other(e.to_string()));
+            }
+        }
+        match opened.WaitForSingleObject(Some(DISCARD_WAIT_MS)) {
+            Ok(co::WAIT::OBJECT_0) => Ok(()),
+            Ok(_) => Err(io::Error::other(
+                "the tool was still running after it was ended",
+            )),
+            Err(e) => Err(io::Error::other(e.to_string())),
+        }
+    }
 }
+
+/// How long an ended tool may take to be gone, in milliseconds.
+const DISCARD_WAIT_MS: u32 = 5_000;
 
 /// This process's variables, as UTF-16.
 fn inherited() -> Vec<Var> {
@@ -78,8 +106,9 @@ fn text<'a>(path: &'a Path, what: &str) -> io::Result<&'a str> {
 }
 
 /// The program `plan` names, found on the `PATH` it runs with when it is a bare name, because
-/// a start with an explicit program never searches.
-fn resolve(plan: &Plan<'_>) -> io::Result<std::path::PathBuf> {
+/// a start with an explicit program never searches. A tool that does not inherit this process's
+/// variables searches only the `PATH` its plan sets.
+fn resolve(plan: &Plan<'_>, inherit: bool) -> io::Result<std::path::PathBuf> {
     if plan.program.is_absolute() {
         return Ok(plan.program.to_path_buf());
     }
@@ -92,9 +121,14 @@ fn resolve(plan: &Plan<'_>) -> io::Result<std::path::PathBuf> {
         .iter()
         .rev()
         .find(|(name, _)| name.eq_ignore_ascii_case("PATH"))
-        .map(|(_, value)| std::ffi::OsString::from(value))
-        .or_else(|| std::env::var_os("PATH"))
-        .unwrap_or_default();
+        .map(|(_, value)| std::ffi::OsString::from(value));
+    let search = match (search, inherit) {
+        (Some(search), _) => search,
+        (None, true) => std::env::var_os("PATH").unwrap_or_default(),
+        (None, false) => {
+            return Err(io::Error::new(io::ErrorKind::NotFound, "PATH is not set"));
+        }
+    };
     let name = text(plan.program, "program")?;
     fastgate_base::executable::candidates(&cwd, &search, name)
         .find(|path| fastgate_base::executable::is_executable(path))
@@ -115,14 +149,21 @@ pub(crate) fn spawn(job: &Job, plan: &Plan<'_>) -> io::Result<JobChild> {
 /// Starts `plan` in each of `jobs` in order, the way [`spawn`] starts it in one. Each Job after
 /// the first that holds no process yet nests in the one before it.
 pub(crate) fn spawn_in(jobs: &[&Job], plan: &Plan<'_>) -> io::Result<JobChild> {
+    spawn_env(jobs, plan, true)
+}
+
+/// Starts `plan` the way [`spawn_in`] does. With `inherit` off, the tool gets only the plan's
+/// variables, none of this process's.
+pub(crate) fn spawn_env(jobs: &[&Job], plan: &Plan<'_>, inherit: bool) -> io::Result<JobChild> {
     let job = jobs
         .first()
         .ok_or_else(|| io::Error::other("a tool starts in at least one Job"))?;
-    let resolved = resolve(plan)?;
+    let resolved = resolve(plan, inherit)?;
     let program = text(&resolved, "program")?;
     let line = command_line(program, plan.args).map_err(io::Error::other)?;
     let mut line: Vec<u16> = line.encode_utf16().chain([0]).collect();
-    let block = environment_block(merged(inherited(), plan.env)).map_err(io::Error::other)?;
+    let base = if inherit { inherited() } else { Vec::new() };
+    let block = environment_block(merged(base, plan.env)).map_err(io::Error::other)?;
     let cwd = plan.cwd.map(|cwd| text(cwd, "folder")).transpose()?;
 
     let inherit = security::Attributes::new(None, true);

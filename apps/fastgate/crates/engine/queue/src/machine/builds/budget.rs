@@ -20,6 +20,24 @@ impl Budget {
     }
 }
 
+/// A verified checkout's retained bytes and any extra room held for an active writer.
+#[derive(Debug, serde::Serialize)]
+pub struct Holding {
+    pub checkout: std::path::PathBuf,
+    pub retained_bytes: u64,
+    pub reserved_growth_bytes: u64,
+}
+
+/// Read-only inventory for doctor and its budget proposal.
+#[derive(Debug, Default)]
+pub struct Inventory {
+    pub occupied_bytes: u64,
+    pub checkouts: Vec<Holding>,
+    pub tmpfs_free_bytes: u64,
+    pub recent_retained_bytes: Option<u64>,
+    pub recent_peak_bytes: Option<u64>,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

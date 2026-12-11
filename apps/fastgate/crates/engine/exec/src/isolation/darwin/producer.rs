@@ -1,0 +1,339 @@
+//! A target's producers as process groups in this process's session. A group's placement is part
+//! of its spawn, so nothing can hold a started producer back from its work: the queue's checks
+//! run first, and the spawn happens only once the final one authorized it. Each group's leader is
+//! kept unreaped while anything of its group may still run, so the group's number stays its own;
+//! it is reaped only once a census shows the group empty.
+
+use super::group::Group;
+use crate::isolation::stop::StopStep;
+use crate::process::Retire;
+use crate::process::owned::{self, WorkPhase};
+use crate::producer::{Ending, Gate, Retired, Spec};
+use fastgate_base::process::ExitWaiter;
+use fastgate_diag::{Diagnostic, codes::run as code};
+use std::ffi::OsString;
+use std::path::PathBuf;
+use std::process::{ChildStderr, ChildStdout, Command, ExitStatus, Stdio};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::{Duration, Instant};
+
+/// How long a group stopped hard may take to show empty.
+const AFTER_KILL: Duration = Duration::from_secs(5);
+
+/// How often a waiting leader's group is followed: its forks tracked and its footprint sampled.
+const FOLLOW: Duration = super::SAMPLE_EVERY;
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// The groups one home started, each held until it is shown empty.
+pub(crate) struct Groups {
+    budget: Option<u64>,
+    grace: Duration,
+    held: Mutex<Vec<Arc<Mutex<Group>>>>,
+}
+
+/// A started producer's group leader, shared with the home that holds its group.
+pub(crate) struct GroupLeader {
+    group: Arc<Mutex<Group>>,
+    waiter: Option<ExitWaiter>,
+    pid: u32,
+}
+
+/// A started producer: its leader and its piped output.
+pub(crate) struct Started {
+    pub(crate) leader: GroupLeader,
+    pub(crate) stdout: Option<ChildStdout>,
+    pub(crate) stderr: Option<ChildStderr>,
+}
+
+impl Groups {
+    /// Groups policed to `budget` each, whose trees may outlive their leaders by `grace`.
+    pub(crate) fn new(budget: Option<u64>, grace: Duration) -> Self {
+        Self {
+            budget,
+            grace,
+            held: Mutex::new(Vec::new()),
+        }
+    }
+
+    /// Runs the queue's checks, then starts the producer as the leader of a new group: the spawn
+    /// is the final check's authorization, so a refused check starts nothing. Once started, the
+    /// leader's ID goes to the gate's `placed`; a failure there ends the group again.
+    pub(crate) fn start(
+        &self,
+        spec: &Spec<'_>,
+        gate: &mut Gate<'_>,
+    ) -> fastgate_diag::Result<Started> {
+        let mut command = command(spec)?;
+        refuse_if_stopped(gate.deadline)?;
+        if let Some(check) = gate.check {
+            check(WorkPhase::Preflight, gate.deadline, &mut || Ok(()))?;
+        }
+        let mut started: Option<Group> = None;
+        let budget = self.budget;
+        let deadline = gate.deadline;
+        let mut spawn = || -> fastgate_diag::Result<()> {
+            refuse_if_stopped(deadline)?;
+            let group = Group::spawn(&mut command, budget).map_err(|e| {
+                Diagnostic::error(
+                    &code::CANNOT_START,
+                    format!("`{}` could not be started: {e}", spec.argv[0]),
+                )
+            })?;
+            started = Some(group);
+            Ok(())
+        };
+        let authorized = match gate.check {
+            Some(check) => check(WorkPhase::Handoff, deadline, &mut spawn),
+            None => spawn(),
+        };
+        let placed = match (authorized, started) {
+            (Ok(()), Some(group)) => group,
+            (Ok(()), None) => {
+                return Err(Diagnostic::error(
+                    &code::CANNOT_START,
+                    "the queue's final check passed without authorizing the start",
+                )
+                .boxed());
+            }
+            (Err(why), started) => {
+                if let Some(group) = started {
+                    self.abandon(group);
+                }
+                return Err(why);
+            }
+        };
+        self.hold(placed, gate)
+    }
+
+    /// Takes the started group's streams, tells the gate where it was placed, and keeps it.
+    fn hold(&self, mut group: Group, gate: &mut Gate<'_>) -> fastgate_diag::Result<Started> {
+        let pid = group.id();
+        let (stdout, stderr) = match group.child_mut() {
+            Some(child) => (child.stdout.take(), child.stderr.take()),
+            None => (None, None),
+        };
+        if let Err(e) = (gate.placed)(pid) {
+            self.abandon(group);
+            return Err(Diagnostic::error(
+                &code::CANNOT_START,
+                format!("producer {pid} could not be recorded: {e}"),
+            )
+            .boxed());
+        }
+        let waiter = ExitWaiter::new(group.leader()).ok();
+        let group = Arc::new(Mutex::new(group));
+        lock(&self.held).push(Arc::clone(&group));
+        Ok(Started {
+            leader: GroupLeader { group, waiter, pid },
+            stdout,
+            stderr,
+        })
+    }
+
+    /// Ends a group that must not run, and blocks later starts when it cannot be shown empty.
+    fn abandon(&self, mut group: Group) {
+        let _ = group.stop(StopStep::Hard);
+        if !matches!(group.retire(Instant::now() + AFTER_KILL), Ok(Ok(()))) {
+            owned::block_launches();
+        }
+    }
+
+    /// Freezes, then kills, every group this home started and every member each one tracked.
+    pub(crate) fn kill(&self) -> Result<(), String> {
+        let mut faults = Vec::new();
+        for group in lock(&self.held).iter() {
+            if let Err(why) = lock(group).stop(StopStep::Hard) {
+                faults.push(why);
+            }
+        }
+        if faults.is_empty() {
+            Ok(())
+        } else {
+            Err(faults.join("; "))
+        }
+    }
+
+    /// Waits out the grace for each group to show empty, kills what is left, and reaps each
+    /// leader only once its group's census shows it empty. A group still in doubt keeps its leader
+    /// unreaped and makes the whole retirement unknown.
+    pub(crate) fn retire(&self, exited: Vec<crate::producer::Exited>) -> Retired {
+        let mut retire = Retire::Clean;
+        let mut fault = None;
+        let held = std::mem::take(&mut *lock(&self.held));
+        for group in held {
+            let (one, why) = retire_group(&mut lock(&group), self.grace);
+            retire = worse(retire, one);
+            if fault.is_none() {
+                fault = why;
+            }
+        }
+        for leader in exited {
+            if let Err(why) = crate::producer::reap(leader) {
+                retire = Retire::Unknown;
+                fault.get_or_insert(why);
+            }
+        }
+        Retired { retire, fault }
+    }
+
+    /// The largest summed footprint any group sampled, a lower bound of the true peak.
+    pub(crate) fn peak(&self) -> Option<u64> {
+        lock(&self.held)
+            .iter()
+            .filter_map(|group| lock(group).watch().peak())
+            .max()
+    }
+}
+
+fn retire_group(group: &mut Group, grace: Duration) -> (Retire, Option<String>) {
+    match group.retire(Instant::now() + grace) {
+        Ok(Ok(())) => return (Retire::Clean, None),
+        Ok(Err(_)) => {}
+        Err(e) => return (Retire::Unknown, Some(e.to_string())),
+    }
+    if let Err(why) = group.stop(StopStep::Hard) {
+        return (Retire::Unknown, Some(why));
+    }
+    match group.retire(Instant::now() + AFTER_KILL) {
+        Ok(Ok(())) => (Retire::Killed, None),
+        Ok(Err(why)) => (Retire::Unknown, Some(why)),
+        Err(e) => (Retire::Unknown, Some(e.to_string())),
+    }
+}
+
+fn worse(a: Retire, b: Retire) -> Retire {
+    let rank = |r| match r {
+        Retire::Clean => 0,
+        Retire::Killed => 1,
+        Retire::Unknown => 2,
+    };
+    if rank(b) > rank(a) { b } else { a }
+}
+
+fn refuse_if_stopped(deadline: Option<Instant>) -> fastgate_diag::Result<()> {
+    if owned::launches_blocked() {
+        return Err(Diagnostic::error(
+            &code::CANNOT_START,
+            "an earlier producer's retirement could not be confirmed",
+        )
+        .boxed());
+    }
+    if owned::stopping() {
+        return Err(Diagnostic::error(&code::INTERRUPTED, "fastgate is stopping").boxed());
+    }
+    if deadline.is_some_and(|at| Instant::now() >= at) {
+        return Err(Diagnostic::error(
+            &code::CANNOT_START,
+            "the time cap expired before the producer could start",
+        )
+        .boxed());
+    }
+    Ok(())
+}
+
+/// The producer's command: its argv from its folder, its standard input empty and its output
+/// piped. No startup shell runs, so a variable whose name a shell cannot export reaches it as it
+/// is. An isolated producer gets only its named variables, its program found on fastgate's own
+/// `PATH` first, so the cleared environment cannot change which program runs.
+fn command(spec: &Spec<'_>) -> fastgate_diag::Result<Command> {
+    let Some((program, args)) = spec.argv.split_first() else {
+        return Err(Diagnostic::error(&code::CANNOT_START, "the child has no executable").boxed());
+    };
+    let program = if spec.isolated {
+        resolve(program, std::env::var_os("PATH"))
+    } else {
+        PathBuf::from(program)
+    };
+    let mut command = Command::new(program);
+    command
+        .args(args)
+        .current_dir(spec.cwd)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    if spec.isolated {
+        command.env_clear();
+    }
+    command.envs(spec.env.iter().map(|(name, value)| (name, value)));
+    Ok(command)
+}
+
+/// `program` as found on `path` when it names no folder, else as it is.
+pub(crate) fn resolve(program: &str, path: Option<OsString>) -> PathBuf {
+    if program.contains('/') {
+        return PathBuf::from(program);
+    }
+    path.iter()
+        .flat_map(std::env::split_paths)
+        .map(|dir| dir.join(program))
+        .find(|candidate| fastgate_base::executable::is_executable(candidate))
+        .unwrap_or_else(|| PathBuf::from(program))
+}
+
+impl GroupLeader {
+    pub(crate) fn id(&self) -> u32 {
+        self.pid
+    }
+
+    /// Blocks until the leader exited, following its group meanwhile, and leaves it unreaped: its
+    /// group keeps it until a census shows the group empty.
+    pub(crate) fn wait_ended(&self) -> Result<Ending, String> {
+        loop {
+            if let Some(status) = lock(&self.group)
+                .try_wait()
+                .map_err(|e| format!("the child's exit could not be seen: {e}"))?
+            {
+                return Ok(ending(status));
+            }
+            let wake = Instant::now() + FOLLOW;
+            match &self.waiter {
+                Some(waiter) => {
+                    waiter
+                        .wait(wake)
+                        .map_err(|e| format!("the child's exit could not be seen: {e}"))?;
+                }
+                None => std::thread::sleep(FOLLOW),
+            }
+        }
+    }
+
+    /// Releases the leader. Its group reaps it once a census shows the group empty; a leader whose
+    /// group still holds a process is never reaped here.
+    pub(crate) fn reap(self) -> Result<(), String> {
+        let mut group = lock(&self.group);
+        match group.retire(Instant::now()) {
+            Ok(Ok(())) => Ok(()),
+            Ok(Err(why)) => Err(format!(
+                "the leader {} was kept, because its group was not shown empty: {why}",
+                self.pid
+            )),
+            Err(e) => Err(format!("the leader {} could not be reaped: {e}", self.pid)),
+        }
+    }
+}
+
+fn ending(status: ExitStatus) -> Ending {
+    use std::os::unix::process::ExitStatusExt;
+    match (status.code(), status.signal()) {
+        (Some(code), _) => Ending::Exited(code),
+        (None, Some(signal)) => Ending::Signaled(signal),
+        (None, None) => Ending::Exited(-1),
+    }
+}
+
+/// Whether `pid` is a child of this process that has ended and not been reaped.
+#[cfg(test)]
+pub(crate) fn unreaped(pid: u32) -> bool {
+    use rustix::process::{Pid, WaitId, WaitIdOptions, waitid};
+    let Some(pid) = Pid::from_raw(pid as i32) else {
+        return false;
+    };
+    let flags = WaitIdOptions::EXITED | WaitIdOptions::NOWAIT | WaitIdOptions::NOHANG;
+    matches!(waitid(WaitId::Pid(pid), flags), Ok(Some(_)))
+}
+
+#[cfg(test)]
+mod tests;

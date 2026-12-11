@@ -54,10 +54,6 @@ pub(crate) fn project(
     })
 }
 
-pub(crate) fn checkout_root(loaded: &Loaded) -> Result<PathBuf, Failure> {
-    Checkout::new(&loaded.root).folder(loaded)
-}
-
 /// The Git checkout that holds a project root, opened once per process, so every step of one
 /// command reads the same answer from one `git` call. A failed open is not kept: the next step
 /// tries again, as it would have with its own open, so a passing failure costs one step only.

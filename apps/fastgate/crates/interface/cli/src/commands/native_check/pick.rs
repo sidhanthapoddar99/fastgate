@@ -4,7 +4,6 @@ use super::Kind;
 use crate::frame::spec::Failure;
 use fastgate_diag::{Diagnostic, codes::lint as code};
 use fastgate_lint::{Job, Scope};
-#[cfg(any(test, target_os = "linux"))]
 use fastgate_workspace::check::Tool;
 use fastgate_workspace::config::{EXTRA_FILE, Loaded};
 use fastgate_workspace::git::{Changed, Inventory, Repo};
@@ -69,7 +68,6 @@ pub(in crate::commands) fn pick(
     Ok(pick)
 }
 
-#[cfg(target_os = "linux")]
 /// Form the native rungs from the gate's one Git inventory.
 pub(in crate::commands) fn pair(
     loaded: &Loaded,
@@ -247,7 +245,6 @@ impl Pick {
         Ok(self)
     }
 
-    #[cfg(target_os = "linux")]
     pub(in crate::commands) fn no_work(&self, loaded: &Loaded) -> bool {
         self.units.is_empty()
             || (self.paths.is_empty()
@@ -257,7 +254,6 @@ impl Pick {
                     .all(|job| matches!(job.scope, Scope::Changed(_))))
     }
 
-    #[cfg(target_os = "linux")]
     pub(super) fn short_capture_batch(&self, jobs: &[Job<'_>]) -> bool {
         self.paths.len() == 1 && self.outside.is_empty() && short_capture_jobs(jobs)
     }
@@ -304,7 +300,6 @@ impl Pick {
     }
 }
 
-#[cfg(any(test, target_os = "linux"))]
 fn short_capture_jobs(jobs: &[Job<'_>]) -> bool {
     let [first, second] = jobs else {
         return jobs.len() == 1;

@@ -4,12 +4,60 @@
 #[path = "budget.rs"]
 mod budget;
 
-pub use budget::Budget;
+pub use budget::{Budget, Holding, Inventory};
 
 use crate::store::Store;
+use std::io;
+
+/// Why this platform offers no RAM build cache, for every report that would describe one.
+pub const NOT_OFFERED: Option<&str> = Some("RAM build placement is unavailable on this platform");
+
+/// No RAM build cache is offered here, so there is nothing to take stock of.
+pub fn inventory(store: Option<&Store>) -> io::Result<Inventory> {
+    let _ = store;
+    Err(io::Error::new(
+        io::ErrorKind::Unsupported,
+        NOT_OFFERED.unwrap_or_default(),
+    ))
+}
+
+/// No RAM build cache is offered here, so it is given no room.
+pub fn memory_room(
+    store: Option<&Store>,
+    limits: fastgate_schedule::Limits,
+    machine: &fastgate_schedule::model::Machine,
+) -> fastgate_diag::Result<u64> {
+    let _ = (store, limits, machine);
+    Ok(0)
+}
 
 /// No RAM build cache exists on this platform, so admission can free none.
 pub(crate) fn idle_for_admission(store: &Store, needed: u64) -> bool {
     let _ = (store, needed);
     false
+}
+
+/// A RAM build cache, which no lease here can open.
+pub enum Cache {}
+
+impl Cache {
+    pub fn directory(&self) -> &std::path::Path {
+        match *self {}
+    }
+
+    pub fn complete(&self) -> io::Result<()> {
+        match *self {}
+    }
+}
+
+impl crate::Lease {
+    /// No RAM build cache is offered here, so none opens.
+    pub fn ram_builds(
+        &self,
+        budget: u64,
+        deadline: fastgate_base::deadline::MonotonicDeadline,
+    ) -> Result<Cache, String> {
+        let _ = (budget, deadline);
+        Err(NOT_OFFERED.unwrap_or_default().to_owned())
+    }
 }

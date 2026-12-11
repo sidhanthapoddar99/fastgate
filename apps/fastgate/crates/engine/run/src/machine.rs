@@ -4,6 +4,7 @@
 //! until every target's process tree has retired, not only until its top process exits. The
 //! CLI supplies a machine-queue implementation of [`Machine`].
 
+use fastgate_exec::capabilities::{PeakKind, Probed};
 use fastgate_exec::isolation::host;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -114,6 +115,45 @@ impl Seen {
             Ok(self.over_full)
         }
     }
+
+    /// Whether the machine was over-full, as the host reports it: `Known(None)` where the host
+    /// keeps none of the readings the watch samples, and `Unread` when some sample was missed.
+    pub fn over_full_probed(self) -> Probed<Option<bool>> {
+        self.over_full_on(kept_here())
+    }
+
+    /// The highest load average per CPU, as the host reports it: `Known(None)` where the host
+    /// keeps none of the readings the watch samples, and `Unread` when some sample was missed.
+    pub fn load_probed(self) -> Probed<Option<f64>> {
+        self.load_on(kept_here())
+    }
+
+    fn over_full_on(self, kept: bool) -> Probed<Option<bool>> {
+        if !kept {
+            return Probed::Known(None);
+        }
+        match self.pressure() {
+            Ok(over_full) => Probed::Known(Some(over_full)),
+            Err(why) => Probed::Unread(why.into()),
+        }
+    }
+
+    fn load_on(self, kept: bool) -> Probed<Option<f64>> {
+        if !kept {
+            return Probed::Known(None);
+        }
+        match self.load_max {
+            Some(load) if !self.unread => Probed::Known(Some(load)),
+            _ => Probed::Unread("the machine's load could not be read for its whole window".into()),
+        }
+    }
+}
+
+/// Whether this host keeps what the watch samples: the kernel's load average, memory and pressure
+/// files under `/proc`. Only the kernel whose cgroups charge a tree's memory pages keeps them, and
+/// the host's peak kind names that kernel without a probe.
+fn kept_here() -> bool {
+    host::peak_kind() == PeakKind::ChargedPages
 }
 
 /// The watch's two records. Sampling and resetting them share one lock, so the final

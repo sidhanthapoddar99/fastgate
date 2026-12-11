@@ -1,6 +1,7 @@
 //! The darwin backend against a real macOS kernel. Each check that measures something prints one
 //! `measured:` line, which a real-machine run collects with `--nocapture`.
 
+mod producer;
 mod roles;
 
 use super::census::Leader;

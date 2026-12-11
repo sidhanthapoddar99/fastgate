@@ -4,11 +4,10 @@ pub mod affinity;
 pub mod capabilities;
 pub mod isolation;
 pub mod process;
+pub mod producer;
 #[cfg_attr(not(target_os = "linux"), path = "scratch_portable.rs")]
 pub mod scratch;
 
-#[cfg(any(target_os = "macos", windows))]
-pub mod supervisor;
 
 #[cfg(test)]
 mod nix_features;

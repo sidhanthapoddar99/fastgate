@@ -109,9 +109,8 @@ pub(crate) fn main() -> std::process::ExitCode {
         Some(stream) => stream.finish(printed),
         None => {
             let code = emit::write(&printed);
-            #[cfg(target_os = "linux")]
             if let Some(signal) = printed.signal {
-                fastgate_db::child::die_by(signal);
+                fastgate_db::cli::die_by(signal);
             }
             code
         }
@@ -269,7 +268,6 @@ fn dispatch(
         json,
         live: stream.map(|stream| &stream.live),
         run_config: run_config.as_ref(),
-        #[cfg(target_os = "linux")]
         insight_receipts: None,
         event_address: address,
         run_worker,

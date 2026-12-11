@@ -182,7 +182,6 @@ fn claimed(dir: &tempfile::TempDir) -> crate::folder::Folder {
     crate::folder::Folder::claim(&dir.path().join("run")).expect("claim")
 }
 
-#[cfg(unix)]
 #[test]
 fn a_linked_report_is_refused_and_what_it_points_at_is_left_alone() {
     let dir = tempfile::tempdir().expect("temp");
@@ -190,7 +189,7 @@ fn a_linked_report_is_refused_and_what_it_points_at_is_left_alone() {
     let xml = r#"<testsuite tests="1"><testcase name="a" time="0.01"/></testsuite>"#;
     std::fs::write(&outside, xml).expect("write");
     let run = claimed(&dir);
-    std::os::unix::fs::symlink(&outside, run.path().join("junit.xml")).expect("link");
+    fastgate_base::fs::link::symlink(&outside, &run.path().join("junit.xml")).expect("link");
     let read = read_kept(&run, "junit.xml", &|x: &str| x.replace("a", "MASKED"));
     assert!(read.is_err(), "a link is not the runner's report: {read:?}");
     assert_eq!(

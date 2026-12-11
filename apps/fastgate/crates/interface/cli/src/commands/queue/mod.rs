@@ -1,7 +1,6 @@
 //! `fastgate queue`: what runs and what waits on the machine, across every project; why a run
 //! waits. Cancel a run or use `exec` to run a command under a lease.
 
-#[cfg(target_os = "linux")]
 pub(super) mod capture;
 mod docs;
 mod exec;
@@ -136,7 +135,6 @@ pub(crate) fn limits(
 }
 
 /// The RAM build budget the global config's `[builds]` sets on a machine with `memory_total` bytes.
-#[cfg(target_os = "linux")]
 pub(crate) fn ram_budget(
     builds: &fastgate_workspace::config::global::Builds,
     memory_total: u64,

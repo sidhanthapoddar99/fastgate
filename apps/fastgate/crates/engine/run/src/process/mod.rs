@@ -11,15 +11,16 @@ pub use file_launch::finish_case_group;
 mod launch;
 use launch::ChildArgs;
 pub mod redact;
+mod texts;
 use charges::Charges;
-// The scope module is the platform's: the supervisor's on Linux, and a stand-in with no slice
-// elsewhere, so the session names it the same way on every platform.
-use fastgate_exec::isolation::group::{retire, tree};
-use fastgate_exec::isolation::systemd::retire as slice_retire;
-pub(crate) use fastgate_exec::isolation::systemd::scope;
-use fastgate_exec::isolation::{HoldEvidence, Unit, UnitCheck};
+/// A target's cgroup slice, as the platform has one; where none does, no target holds one.
+pub(crate) mod scope {
+    pub(crate) use fastgate_exec::producer::Slice;
+}
+use fastgate_exec::isolation::{HoldEvidence, Unit};
 use fastgate_exec::process::{Retire, owned};
 use fastgate_exec::process::{capture::ByteBudget, drain, writes::Usage};
+use fastgate_exec::producer::{Home, Producer, Sharing};
 
 use crate::folder::Folder;
 use fastgate_diag::{Diagnostic, codes::run as code};
@@ -29,7 +30,6 @@ use scope::Slice;
 use std::collections::BTreeMap;
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::process::Child;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -64,7 +64,9 @@ pub struct Launcher {
     log_path: PathBuf,
     file_markers: Option<PathBuf>,
     redactor: Redactor,
-    slice: Mutex<Option<Arc<Slice>>>,
+    /// Where the target's producers start, are killed and retire: its slice, or with the guard
+    /// off the run's own process groups.
+    home: Home,
     /// How long a tree may outlive its child.
     grace: Duration,
     /// A tree outlived its child and was killed.
@@ -78,11 +80,10 @@ pub struct Launcher {
     work_check: Option<crate::machine::WorkCheck>,
     lease_slice: Option<PathBuf>,
     hold_unit: Option<HoldEvidence>,
-    unit_checks: Mutex<Vec<UnitCheck>>,
     /// A log write failed, so the log the output points at is not whole.
     log_failed: AtomicBool,
     /// The children that exited, not yet reaped.
-    exited: Mutex<Vec<Child>>,
+    exited: Mutex<Vec<fastgate_exec::producer::Exited>>,
     charges: Mutex<Charges>,
 }
 
@@ -106,7 +107,8 @@ pub struct Finished {
 pub struct Ended {
     /// The exit status; `None` when a signal ended it.
     pub exit: Option<i32>,
-    pub signal: Option<nix::sys::signal::Signal>,
+    /// The signal that ended it, by number.
+    pub signal: Option<i32>,
     /// fastgate killed the tree at its cap.
     pub killed: bool,
     pub wall: Duration,
@@ -187,7 +189,7 @@ impl Launcher {
             log_path,
             file_markers: None,
             redactor,
-            slice: Mutex::new(slice.map(Arc::new)),
+            home: Home::own(slice, launcher_grace()),
             grace: launcher_grace(),
             forced: AtomicBool::new(false),
             starts: AtomicU32::new(0),
@@ -196,7 +198,6 @@ impl Launcher {
             work_check: None,
             lease_slice: None,
             hold_unit: None,
-            unit_checks: Mutex::new(Vec::new()),
             log_failed: AtomicBool::new(false),
             exited: Mutex::new(Vec::new()),
             charges: Mutex::new(Charges::new()),
@@ -228,6 +229,15 @@ impl Launcher {
     /// Cases run under the lease's own unit when it is given.
     pub(crate) fn with_lease_slice(mut self, lease: Option<&Unit>) -> Self {
         self.lease_slice = lease.and_then(Unit::dir).map(Path::to_path_buf);
+        self
+    }
+
+    /// Producers start in the home the run's unit gives target `index`, or its `part`, when it
+    /// gives one: the same slice the launcher was made with, or a test build's fake unit.
+    pub(crate) fn in_unit(mut self, run: Option<&Unit>, index: usize, part: Option<usize>) -> Self {
+        if let Some(home) = Home::target(run, index, part, self.grace) {
+            self.home = home;
+        }
         self
     }
 
@@ -354,9 +364,7 @@ impl Launcher {
         output: RunOutput<'_>,
     ) -> fastgate_diag::Result<Captured> {
         let Some(program) = argv.first() else {
-            return Err(
-                Diagnostic::error(&code::CANNOT_START, "the child has no executable").boxed(),
-            );
+            return Err(Diagnostic::error(&code::CANNOT_START, texts::NO_EXECUTABLE).boxed());
         };
         let exec = self.wrap.first().unwrap_or(program);
         let limits = drain::Limits {
@@ -369,18 +377,18 @@ impl Launcher {
         let started = Instant::now();
         let deadline = cap.and_then(|cap| started.checked_add(cap));
         self.note(&format!("$ {program}"));
-        let (args, child) = self.start_producer(argv, extra_env, deadline)?;
+        let (args, producer) = self.start_producer(argv, extra_env, deadline)?;
         self.launched.store(true, Ordering::Relaxed);
-        let pid = child.id();
+        let pid = producer.id();
         let mut kill = || {
-            let workload_exec = scope::workload_observed(pid, &args.marker);
+            let workload_exec = self.home.workload_observed(pid, &args.marker);
             self.kill_tree();
             workload_exec
         };
         let bounded = matches!(&output, RunOutput::Bounded(_));
         let drained = match output {
             RunOutput::Lines { stdout, stderr } => drain::wait(
-                child,
+                producer,
                 &limits,
                 started,
                 &mut |line| {
@@ -394,7 +402,9 @@ impl Launcher {
                 },
                 &mut kill,
             ),
-            RunOutput::Bounded(bytes) => drain::capture(child, &limits, started, bytes, &mut kill),
+            RunOutput::Bounded(bytes) => {
+                drain::capture(producer, &limits, started, bytes, &mut kill)
+            }
         };
         owned::hold_if_stopping();
         let mut drained = match drained {
@@ -419,11 +429,7 @@ impl Launcher {
             return Err(Diagnostic::error(&code::CANNOT_START, why).boxed());
         }
         if drained.termination == drain::Termination::StartupCap {
-            return Err(Diagnostic::error(
-                &code::CANNOT_START,
-                "the time cap expired before workload exec could be confirmed",
-            )
-            .boxed());
+            return Err(Diagnostic::error(&code::CANNOT_START, texts::STARTUP_CAP).boxed());
         }
         let [stdout, stderr] = drained.take_captured();
         Ok(Captured {
@@ -438,11 +444,11 @@ impl Launcher {
         argv: &[String],
         extra_env: &[(String, String)],
         deadline: Option<Instant>,
-    ) -> fastgate_diag::Result<(ChildArgs, Child)> {
+    ) -> fastgate_diag::Result<(ChildArgs, Producer)> {
         let env = self.child_env(extra_env);
         let args = self.command_line(argv, env)?;
         match self.spawn(&args, deadline) {
-            Ok(child) => Ok((args, child)),
+            Ok(producer) => Ok((args, producer)),
             Err(error) => {
                 lock(&self.charges).retired(None, false);
                 Err(error)
@@ -455,9 +461,7 @@ impl Launcher {
     fn ended(&self, drained: &drain::Drained, started: Instant) -> Ended {
         if drained.termination == drain::Termination::PipeGrace || drained.abandoned {
             self.forced.store(true, Ordering::Relaxed);
-            self.note(
-                "processes the child left behind held its output past the grace, and were killed",
-            );
+            self.note(texts::LEFT_BEHIND);
         }
         for why in [&drained.unseen, &drained.unread].into_iter().flatten() {
             self.fault(Diagnostic::error(&code::INTERRUPTED, why.clone()));
@@ -468,11 +472,7 @@ impl Launcher {
             killed: drained.termination == drain::Termination::WorkloadCap,
             wall: drained.wall.unwrap_or_else(|| started.elapsed()),
         };
-        self.note(&format!(
-            "exit {:?} after {:.1}s",
-            ended.exit,
-            ended.wall.as_secs_f64()
-        ));
+        self.note(&texts::exit_line(ended.exit, ended.wall));
         ended
     }
 
@@ -483,10 +483,7 @@ impl Launcher {
             return Ok(retire);
         }
         self.forced.store(true, Ordering::Relaxed);
-        let fault = Diagnostic::error(
-            &code::INTERRUPTED,
-            format!("a producer's tree did not retire cleanly ({retire:?})"),
-        );
+        let fault = Diagnostic::error(&code::INTERRUPTED, texts::not_retired(retire));
         if retire == Retire::Unknown {
             Err(Box::new(fault))
         } else {
@@ -495,98 +492,35 @@ impl Launcher {
         }
     }
 
+    /// Reaps the exited children and proves their tree retired, charges what it wrote, then
+    /// reads its units' kill evidence. Each fault is the target's, in the order it was met.
     fn retire_children(&self) -> Retire {
         if !self.launched.load(Ordering::Relaxed) {
             return Retire::Clean;
         }
-        let reaped = std::cell::Cell::new(true);
-        let reap = || {
-            for child in std::mem::take(&mut *lock(&self.exited)) {
-                if let Err(why) = owned::reap(child) {
-                    reaped.set(false);
-                    self.fault(Diagnostic::error(&code::INTERRUPTED, why));
-                }
-            }
-        };
-        let retired = self.retire_tree(reap);
-        {
-            let slice = lock(&self.slice);
-            lock(&self.charges).retired(
-                slice.as_deref().and_then(Slice::locate),
-                reaped.get() && retired != Retire::Unknown,
-            );
-        }
-        for check in std::mem::take(&mut *lock(&self.unit_checks)) {
-            if let Err(why) = check() {
-                self.fault(Diagnostic::error(&code::INTERRUPTED, why));
-            }
-        }
-        if retired == Retire::Unknown {
-            owned::block_launches();
-        }
-        retired
-    }
-
-    fn retire_tree(&self, reap: impl FnOnce()) -> Retire {
-        let began = Instant::now();
-        let slice = lock(&self.slice);
-        let separate_case = self.file_markers.is_some() && slice.is_some();
-        let (mut retired, fault) = if let Some(slice) = slice.as_ref() {
-            reap();
-            if separate_case {
-                slice_retire::slice(slice, self.grace)
-            } else {
-                lock(&self.charges)
-                    .if_exclusive(|| {
-                        slice_retire::slice_reaping(slice, self.grace, || {
-                            tree::no_children().map(|_| ())
-                        })
-                    })
-                    .unwrap_or_else(|| slice_retire::slice(slice, self.grace))
-            }
+        let exited = std::mem::take(&mut *lock(&self.exited));
+        // A file launch's case shares the enclosing tree with its siblings; its coordinator
+        // proves the whole tree once every case joined.
+        let sharing = if self.file_markers.is_some() {
+            Sharing::SeparateCase
         } else {
-            let mut reap = Some(reap);
-            let retirement = lock(&self.charges)
-                .if_exclusive(|| retire::tree(self.grace, reap.take().expect("reap once")));
-            if let Some(reap) = reap {
-                reap();
-            }
-            retirement.unwrap_or((Retire::Unknown, None))
+            Sharing::Exclusive
         };
-        if let Some(why) = fault {
+        let settled = {
+            let charges = lock(&self.charges);
+            self.home.settle(exited, sharing, charges.window())
+        };
+        for why in settled.faults {
             self.fault(Diagnostic::error(&code::INTERRUPTED, why));
         }
-        // A wrapper may leave a child outside its scope. The subreaper owns it even then.
-        if separate_case {
-            // A sibling can still own children. The coordinator proves global retirement
-            // after joining every case, before it returns any records.
-            return retired;
-        }
-        if slice.is_some() && retired != Retire::Unknown {
-            retired = lock(&self.charges)
-                .if_exclusive(|| {
-                    self.retire_adopted(retired, self.grace.saturating_sub(began.elapsed()))
-                })
-                .unwrap_or(retired);
-        }
-        confirm_reaped(retired, owned::children().is_empty())
-    }
-
-    fn retire_adopted(&self, retired: Retire, remaining_grace: Duration) -> Retire {
-        if tree::no_children() == Ok(true) {
-            return retired;
-        }
-        // A scoped launcher can leave a helper briefly outside its scope. Give it the
-        // remaining retirement grace before treating it as a live leftover.
-        let (remaining, fault) = retire::tree(remaining_grace, || {});
-        if let Some(why) = fault {
+        lock(&self.charges).retired(
+            self.home.locate().as_deref(),
+            settled.reaped && settled.retire != Retire::Unknown,
+        );
+        for why in self.home.conclude(settled.retire) {
             self.fault(Diagnostic::error(&code::INTERRUPTED, why));
         }
-        if remaining == Retire::Clean {
-            retired
-        } else {
-            remaining
-        }
+        settled.retire
     }
 
     /// The target's latest complete write observation, after its producers have retired.
@@ -596,7 +530,7 @@ impl Launcher {
 
     /// The slice's peak memory, retirement and faults, after the last producer.
     pub fn finish(&self) -> Finished {
-        let peak_bytes = lock(&self.slice).as_deref().and_then(Slice::peak_bytes);
+        let peak_bytes = self.home.sample().peak_bytes;
         let retire = match self.retire_children() {
             Retire::Clean if self.forced.load(Ordering::Relaxed) => Retire::Killed,
             r => r,
@@ -620,39 +554,26 @@ impl Launcher {
     /// The startup shell leaves its marker only after its guard or acknowledgement check.
     /// If final exec returns, the shell clears the marker before exiting.
     fn started(&self, marker: &Path, program: &str) -> fastgate_diag::Result<()> {
-        let read = std::fs::read(marker);
-        let removed = std::fs::remove_file(marker);
+        use fastgate_exec::producer::{StartFault, confirm_started};
         let error = |why: String| Diagnostic::error(&code::CANNOT_START, self.redact(&why)).boxed();
-        match read {
-            Ok(bytes) if bytes == b"ready" => removed.map_err(|why| {
-                error(format!(
-                    "could not remove startup marker {}: {why}",
-                    marker.display()
-                ))
-            }),
-            Ok(_) => Err(self.not_executed(program)),
-            Err(why) if self.scoped() => Err(fastgate_exec::process::guard::unavailable(&format!(
-                "the child did not reach the start of its command inside the slice with swap off ({why}); see {}",
-                self.log_path.display()
-            ))),
-            Err(why) => Err(error(format!(
-                "`{program}` could not be started ({why}); see {}",
-                self.log_path.display()
-            ))),
-        }
+        confirm_started(self.home.placement(), marker, self.scoped()).map_err(|fault| match fault {
+            StartFault::MarkerKept(why) => error(texts::marker_kept(marker, why)),
+            StartFault::NotExecuted => self.not_executed(program),
+            StartFault::Unplaced(why) => {
+                fastgate_exec::process::guard::unavailable(&texts::unplaced(why, &self.log_path))
+            }
+            StartFault::Unstarted(why) => error(texts::unstarted(program, why, &self.log_path)),
+        })
     }
 
     fn not_executed(&self, program: &str) -> Box<Diagnostic> {
-        let why = format!(
-            "`{program}` could not be executed; see {}",
-            self.log_path.display()
-        );
+        let why = texts::not_executed(program, &self.log_path);
         Diagnostic::error(&code::CANNOT_START, self.redact(&why)).boxed()
     }
 
     /// Whether the children run in a measured cgroup slice.
     pub fn scoped(&self) -> bool {
-        lock(&self.slice).is_some()
+        self.home.scoped()
     }
 }
 
@@ -660,11 +581,10 @@ fn line_text(line: &str) -> &str {
     line.trim_end_matches(['\n', '\r'])
 }
 
-fn confirm_reaped(retired: Retire, all_reaped: bool) -> Retire {
-    if all_reaped { retired } else { Retire::Unknown }
-}
+#[cfg(all(test, target_os = "linux"))]
+mod pins;
 
-#[cfg(test)]
+#[cfg(all(test, target_os = "linux"))]
 mod log_tests {
     use super::*;
 

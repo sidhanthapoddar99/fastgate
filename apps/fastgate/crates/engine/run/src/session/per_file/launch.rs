@@ -7,8 +7,7 @@ use crate::driver::{CaseEvent, Event};
 use crate::folder::Folder;
 use crate::process::{FileLog, redact::Redactor};
 use fastgate_diag::{Diagnostic, codes::run as code};
-#[cfg(target_os = "linux")]
-use fastgate_exec::isolation::systemd::scope::Slice;
+use fastgate_exec::producer::Slice;
 use fastgate_workspace::config::PerFile;
 use std::cmp::Reverse;
 use std::collections::BTreeMap;
@@ -27,7 +26,6 @@ pub(super) struct Group<'a, 'r> {
     redactor: Redactor,
     deadline: Instant,
     case_cap: Duration,
-    #[cfg(target_os = "linux")]
     pub(super) slice: Option<Slice>,
 }
 
@@ -56,7 +54,6 @@ impl<'a, 'r> Group<'a, 'r> {
             redactor: crate::session::run_redactor(req.config, req.filter),
             deadline,
             case_cap,
-            #[cfg(target_os = "linux")]
             slice: target::target_slice(t),
         })
     }
@@ -97,7 +94,6 @@ impl<'a, 'r> Group<'a, 'r> {
             .deferred
             .extend(jobs.map(|(_, file)| crate::CaseId(file.to_owned())));
         batch.retire();
-        #[cfg(target_os = "linux")]
         if let Err(error) = self.log.publish() {
             batch.faults.push(Diagnostic::error(
                 &code::CANNOT_START,
@@ -108,14 +104,7 @@ impl<'a, 'r> Group<'a, 'r> {
     }
 
     fn parallel_cases(&self) -> bool {
-        #[cfg(target_os = "linux")]
-        {
-            self.slice.is_some()
-        }
-        #[cfg(not(target_os = "linux"))]
-        {
-            true
-        }
+        fastgate_exec::producer::cases_apart(self.slice.as_ref())
     }
 
     fn parallel<'f>(
@@ -210,15 +199,12 @@ impl<'a, 'r> Group<'a, 'r> {
             .folder
             .claim_child(&format!("file-{index}"))
             .map_err(bad)?;
-        #[cfg(target_os = "linux")]
         let slice = self
             .slice
             .as_ref()
             .map(|slice| slice.case(index, self.deadline))
             .transpose()
             .map_err(bad)?;
-        #[cfg(not(target_os = "linux"))]
-        let slice = None;
         let env = self.t.environment(self.req);
         let cwd = self.t.run.cwd.as_deref().unwrap_or(self.req.root);
         let launcher = self
@@ -227,7 +213,6 @@ impl<'a, 'r> Group<'a, 'r> {
             .with_unexported_env(self.req.languages.unexported_env())
             .with_redactor(self.redactor.clone())
             .with_work_check(self.t.share.work_check());
-        #[cfg(target_os = "linux")]
         let launcher = launcher
             .with_unit_evidence(self.t.share.unit())
             .with_lease_slice(self.req.queue_job.then(|| self.t.share.unit()).flatten());

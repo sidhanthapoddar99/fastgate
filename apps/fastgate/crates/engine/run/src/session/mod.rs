@@ -23,12 +23,8 @@ use crate::contract::{CasePriority, Filter};
 use crate::driver::Event;
 use crate::folder::Folder;
 use crate::machine::{LoadWatch, Machine, Need, Seen, Share};
-#[cfg(not(target_os = "linux"))]
-use crate::process::scope;
 use crate::verdict::{Judged, TargetStatus};
 use fastgate_diag::{Diagnostic, codes::run as code};
-#[cfg(target_os = "linux")]
-use fastgate_exec::isolation::systemd::client;
 use fastgate_exec::process::guard::{self, Guard};
 use fastgate_exec::process::owned;
 use fastgate_workspace::config::Config;
@@ -230,18 +226,14 @@ pub fn run_with_verdict_cache(
         None
     };
     // Targets and their prepare steps are serialized in this supervisor.
-    #[cfg(target_os = "linux")]
-    let _reaper = fastgate_exec::isolation::group::reaper::Reaper::start()
-        .map_err(|why| Diagnostic::error(&code::CANNOT_START, why))?;
+    let _adopting =
+        owned::adopt_orphans().map_err(|why| Diagnostic::error(&code::CANNOT_START, why))?;
     let share = req.machine.reserve(&Need {
         threads: req.threads,
         connections: 0,
     })?;
     let mut diagnostics: Vec<Diagnostic> = no_queue(share.as_ref()).into_iter().collect();
-    #[cfg(unix)]
     let watch = watchers::start(owned::install, LoadWatch::start)?;
-    #[cfg(windows)]
-    let watch = watchers::start(|| Ok(()), LoadWatch::start)?;
     let slice = match guarded(req, share.as_ref(), &mut diagnostics) {
         Ok(slice) => slice,
         Err(d) => {
@@ -250,23 +242,23 @@ pub fn run_with_verdict_cache(
         }
     };
     let mut done = steps::Done::default();
+    // Where the run makes no unit of its own, the lease's unit holds its targets.
+    let homes = slice.as_ref().or_else(|| share.unit());
     let (mut targets, stopped) = each_target(
         req,
         share.as_ref(),
-        slice.as_ref(),
+        homes,
         &watch,
         &mut done,
         progress,
         cache,
     );
-    #[cfg(target_os = "linux")]
     owned::hold_if_stopping();
     if req.filter.is_some() {
         spare_filter_misses(&mut targets);
     }
     let seen = watch.stop();
     // The slice stops, and the share is let go, only after every tree has retired.
-    #[cfg(target_os = "linux")]
     if let Some(slice) = slice
         && let Err(why) = slice.close()
     {
@@ -399,42 +391,13 @@ fn no_queue(share: &dyn Share) -> Option<Diagnostic> {
 
 /// The run's slice with swap off, or with the guard off this process's own group, after making
 /// fastgate the reaper of its children's trees. Either way the run's processes are recorded for a signal to stop.
-#[cfg(target_os = "linux")]
+/// Elsewhere the lease's unit holds the run, and none is made.
 fn guarded(
     req: &Request<'_>,
     share: &dyn Share,
     diagnostics: &mut Vec<Diagnostic>,
 ) -> fastgate_diag::Result<Option<RunUnit>> {
-    use fastgate_exec::isolation::{Backend, Claim, group, spec::UnitSpec, systemd};
-    match req.guard {
-        Guard::Required => {
-            let deadline = client::deadline_after(start_budget(req.config, req.targets))
-                .map_err(|e| guard::unavailable(&e.to_string()))?;
-            let record = |claim: &Claim<'_>| match claim {
-                Claim::Slice(claim) => req.scratch.record_slice(claim).map_err(|d| d.cause),
-                Claim::Handle(_) => Err("a guarded run records only its slice's claim".into()),
-            };
-            Backend::Systemd(systemd::Driver)
-                .create(share.unit(), &UnitSpec::run(req.run_id, deadline), &record)
-                .map(Some)
-                .map_err(|fault| {
-                    if fault.leaves_unit() {
-                        req.scratch.retain_for_recovery();
-                    }
-                    guard::unavailable(fault.why())
-                })
-        }
-        Guard::Off => {
-            let verified = guard::verify_no_swap()?;
-            // A group is made at once, so its deadline is now.
-            let spec = UnitSpec::run(req.run_id, std::time::Instant::now()).swap_inherited();
-            let unit = Backend::Group(group::Driver)
-                .create(None, &spec, &|_| Ok(()))
-                .map_err(|fault| guard::unavailable(fault.why()))?;
-            diagnostics.push(guard::off_warning(&verified));
-            Ok(Some(unit))
-        }
-    }
+    fastgate_exec::isolation::Backend::run_unit(&run_ask(req, share), diagnostics)
 }
 
 /// The first selected target bounds admission and the runner's own guard startup.
@@ -448,50 +411,16 @@ pub fn start_budget(config: &Config, targets: &[String]) -> Duration {
 }
 
 /// The run's own unit, stopped when the run ends on any path.
-#[cfg(target_os = "linux")]
 pub(crate) use fastgate_exec::isolation::Unit as RunUnit;
 
-/// Only Linux makes a run unit; elsewhere the portable supervisors own the trees.
-#[cfg(not(target_os = "linux"))]
-#[derive(Clone, Copy)]
-pub(crate) enum RunUnit {}
-
-#[cfg(not(target_os = "linux"))]
-impl RunUnit {
-    fn target(&self, _index: usize) -> Option<scope::Slice> {
-        match *self {}
-    }
-    fn part(&self, _target: usize, _part: usize) -> Option<scope::Slice> {
-        match *self {}
-    }
-}
-
-#[cfg(not(target_os = "linux"))]
-fn guarded(
-    req: &Request<'_>,
-    share: &dyn Share,
-    diagnostics: &mut Vec<Diagnostic>,
-) -> fastgate_diag::Result<Option<RunUnit>> {
-    use fastgate_exec::capabilities::{Asked, Declared, plan};
-    let _ = share;
-    // The run's memory is held by the unit its launcher made for the lease, so the guard is met
-    // exactly where this host's backend can hold a memory cap, and refused where it cannot.
-    let host = fastgate_exec::isolation::host::declared(true);
-    plan(
-        &Declared::lease(host.backend, host.memory_cap),
-        &Asked::memory(),
-        req.guard,
-    )
-    .map_err(|refusal| guard::unavailable(&refusal.to_string()))?;
-    match req.guard {
-        Guard::Off => {
-            diagnostics.push(Diagnostic::warning(
-                &code::NO_GUARD,
-                "the run uses local process supervision without a required queue memory allocation",
-            ));
-            Ok(None)
-        }
-        Guard::Required => Ok(None),
+/// What the run asks of its own unit.
+fn run_ask<'a>(req: &'a Request<'_>, share: &'a dyn Share) -> fastgate_exec::isolation::RunAsk<'a> {
+    fastgate_exec::isolation::RunAsk {
+        guard: req.guard,
+        lease: share.unit(),
+        run_id: req.run_id,
+        budget: start_budget(req.config, req.targets),
+        scratch: req.scratch,
     }
 }
 
@@ -500,15 +429,11 @@ fn pressure(
     unread: impl FnOnce(&str) -> Diagnostic,
 ) -> crate::judge::evidence::Pressure {
     use crate::judge::evidence::Pressure;
-    #[cfg(target_os = "linux")]
-    match watch.window().pressure() {
-        Ok(over_full) => Pressure::Measured(over_full),
-        Err(why) => Pressure::Unread(unread(why)),
-    }
-    #[cfg(not(target_os = "linux"))]
-    {
-        let _ = (watch.window(), unread);
-        Pressure::NotApplicable
+    use fastgate_exec::capabilities::Probed;
+    match watch.window().over_full_probed() {
+        Probed::Known(None) => Pressure::NotApplicable,
+        Probed::Known(Some(over_full)) => Pressure::Measured(over_full),
+        Probed::Unread(why) => Pressure::Unread(unread(&why)),
     }
 }
 
@@ -686,5 +611,7 @@ fn faulted(name: &str, log: PathBuf, d: Diagnostic) -> TargetReport {
     }
 }
 
+#[cfg(all(test, target_os = "linux"))]
+mod fake_tests;
 #[cfg(test)]
 mod spare_tests;

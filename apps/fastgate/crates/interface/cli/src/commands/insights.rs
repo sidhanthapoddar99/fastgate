@@ -1,9 +1,7 @@
 //! Present bounded, advisory project analytics in the existing output modes, and copy a launcher's
 //! measured memory into the samples the analytics keep.
 
-use fastgate_analytics::insights::{Insight, Snapshot};
-#[cfg(target_os = "linux")]
-use fastgate_analytics::insights::{MemorySample, Receipt, TempPeaks, UnitKind};
+use fastgate_analytics::insights::{Insight, MemorySample, Receipt, Snapshot, TempPeaks, UnitKind};
 use std::fmt::Write;
 
 const TEXT_LIMIT: usize = 3;
@@ -26,9 +24,8 @@ pub(crate) fn suggestions(snapshot: &Snapshot) -> Option<&[Insight]> {
 
 /// One finished unit's memory sample, or `None` when its numbers cannot stand for its need. Only the
 /// receipt's numbers are copied, so nothing else it carries, such as a warning that names a path,
-/// reaches the insights. A temporary root measured only in part gives no temporary peaks. Only a
-/// Linux run has a slice that measures memory.
-#[cfg(target_os = "linux")]
+/// reaches the insights. A temporary root measured only in part gives no temporary peaks. A receipt
+/// with no measured peak gives a sample with no peak, which the sample itself may refuse.
 pub(crate) fn memory_sample(
     target: impl Into<String>,
     kind: UnitKind,
@@ -54,16 +51,15 @@ pub(crate) fn memory_sample(
     MemorySample::from_receipt(target, kind, grant_bytes, &receipt)
 }
 
-#[cfg(all(test, target_os = "linux"))]
+#[cfg(test)]
 mod tests {
     use super::*;
     use fastgate_queue::{Ended, Finished, history::Measured};
-    use std::os::unix::process::ExitStatusExt;
 
     #[test]
     fn the_private_receipt_transports_only_numeric_memory_evidence() {
         let receipt = Finished {
-            ended: Ended::Exited(std::process::ExitStatus::from_raw(0)),
+            ended: Ended::Exited(std::process::ExitStatus::default()),
             wall_ms: 1,
             payload_timing: None,
             measured: Some(Measured {

@@ -30,8 +30,9 @@ pub struct Group {
 }
 
 impl Group {
-    /// Starts `command` as the leader of a new process group, under the spawn lock. The leader's
-    /// standard streams stay on the returned child for the caller to take.
+    /// Starts `command` as the leader of a new process group, under the spawn lock and in the
+    /// register of direct children, so no sweep for orphans reaps the leader before its group does.
+    /// The leader's standard streams stay on the returned child for the caller to take.
     pub fn spawn(command: &mut Command, budget: Option<u64>) -> io::Result<Self> {
         Self::spawn_with(command, budget, native_watch)
     }
@@ -44,7 +45,7 @@ impl Group {
         make: impl FnOnce(Tracker) -> Watch,
     ) -> io::Result<Self> {
         let session = own_session().map_err(io::Error::other)?;
-        let mut child = fastgate_base::launch::locked(|| command.process_group(0).spawn())?;
+        let mut child = fastgate_base::launch::spawn(command.process_group(0))?;
         let mut watch = make(Tracker::new(session, false, std::process::id()));
         watch.police(budget);
         let leader = match watch.source().read(child.id()) {

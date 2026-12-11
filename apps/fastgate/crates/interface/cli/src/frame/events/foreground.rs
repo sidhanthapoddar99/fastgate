@@ -2,11 +2,8 @@
 
 use super::{INTERRUPTED, Live, Mode, Stream};
 use crate::frame::emit::{self, Printed};
-#[cfg(target_os = "linux")]
 use fastgate_diag::{Diagnostic, codes::run as code};
-#[cfg(target_os = "linux")]
 use fastgate_exec::process::owned::{self, StopReport};
-#[cfg(target_os = "linux")]
 use std::sync::{Arc, Mutex, PoisonError};
 use std::{
     sync::mpsc,
@@ -17,15 +14,10 @@ const INTERRUPT_OUTPUT_BUDGET: Duration = Duration::from_millis(500);
 
 pub(in crate::frame) struct Foreground {
     pub live: Live,
-    #[cfg(target_os = "linux")]
     terminal: Arc<Mutex<Option<Stream>>>,
-    #[cfg(target_os = "linux")]
     reported: mpsc::Sender<()>,
-    #[cfg(not(target_os = "linux"))]
-    stream: Stream,
 }
 
-#[cfg(target_os = "linux")]
 impl Foreground {
     pub(crate) fn start(mode: Mode, max_output: usize) -> Self {
         let stream = Stream::start(mode, max_output);
@@ -64,31 +56,6 @@ impl Foreground {
     }
 }
 
-#[cfg(not(target_os = "linux"))]
-impl Foreground {
-    pub(crate) fn start(mode: Mode, max_output: usize) -> Self {
-        let stream = Stream::start(mode, max_output);
-        Self {
-            live: stream.live.clone(),
-            stream,
-        }
-    }
-
-    pub(crate) fn finish(self, printed: Printed) -> u8 {
-        if printed.exit == INTERRUPTED {
-            write_until(
-                self.stream,
-                printed,
-                Instant::now() + INTERRUPT_OUTPUT_BUDGET,
-            );
-            INTERRUPTED
-        } else {
-            self.stream.finish(printed)
-        }
-    }
-}
-
-#[cfg(target_os = "linux")]
 fn interrupted(
     terminal: &Mutex<Option<Stream>>,
     completion: &mpsc::Receiver<()>,
@@ -109,7 +76,6 @@ fn interrupted(
     }
 }
 
-#[cfg(target_os = "linux")]
 fn interruption(stream: &Stream, report: StopReport) -> Printed {
     let mut diagnostic = match report.retirement {
         Ok(()) => Diagnostic::error(&code::INTERRUPTED, "the run was interrupted")

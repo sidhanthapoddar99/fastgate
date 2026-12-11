@@ -9,6 +9,7 @@ pub mod outcome;
 pub mod ownership;
 pub mod phase;
 pub mod poll;
+mod run_unit;
 pub mod spec;
 pub mod stop;
 pub mod types;
@@ -49,9 +50,27 @@ pub use darwin::{Held, Running};
 pub use held::{Held, Running};
 #[cfg(windows)]
 pub use job::{Held, Running};
+pub use run_unit::RunAsk;
 #[cfg(target_os = "linux")]
 pub use unit::Claim;
 pub use unit::{CreateFault, HoldEvidence, Unit, UnitCheck};
+
+/// A target's memory peak, read from its slice below the lease's slice at `lease` while this run
+/// still owns it; none where no slice keeps one.
+pub fn leased_target_peak(
+    lease: &std::path::Path,
+    run_id: &str,
+    index: usize,
+    parts: usize,
+) -> Option<u64> {
+    #[cfg(target_os = "linux")]
+    return systemd::scope::leased_target_peak(lease, run_id, index, parts);
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = (lease, run_id, index, parts);
+        None
+    }
+}
 
 use crate::capabilities::{Declared, Kind};
 #[cfg(target_os = "linux")]
@@ -61,6 +80,16 @@ use handle::{Handle, Membership, Presence};
 
 #[cfg(target_os = "linux")]
 use spec::{Level, UnitSpec};
+
+/// Called first in a fastgate process: a process its launcher started held inside its run's unit
+/// checks that it is there before it reads its arguments. Where nothing starts a process held,
+/// there is nothing to check.
+pub fn enter_held() -> std::io::Result<()> {
+    #[cfg(windows)]
+    return job::start::enter();
+    #[cfg(not(windows))]
+    return Ok(());
+}
 
 /// A unit found again by its recorded name.
 pub enum Reopened {

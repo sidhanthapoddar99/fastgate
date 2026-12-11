@@ -43,8 +43,9 @@ impl Charges {
         }
     }
 
-    pub(super) fn if_exclusive<T>(&self, work: impl FnOnce() -> T) -> Option<T> {
-        self.waited.if_exclusive(work)
+    /// The waited-tree window, which tells a retirement whether it is the only waiter.
+    pub(super) fn window(&self) -> &Window {
+        &self.waited
     }
 
     pub(super) fn usage(&self) -> Result<Usage, &'static str> {
@@ -71,7 +72,7 @@ fn read(slice: &Path) -> Option<Reading> {
     Reading::of_cgroup(slice)
 }
 
-#[cfg(test)]
+#[cfg(all(test, target_os = "linux"))]
 mod tests {
     use super::*;
     use std::fs::write;

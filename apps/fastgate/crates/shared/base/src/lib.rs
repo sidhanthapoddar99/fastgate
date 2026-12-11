@@ -21,7 +21,9 @@ pub mod hex;
 pub mod io_pool;
 pub mod kernel_files;
 pub mod launch;
+pub mod os_str;
 pub mod path;
+pub mod pipe;
 #[cfg(target_os = "linux")]
 pub mod proc;
 pub mod process;
@@ -31,4 +33,5 @@ pub mod reaper;
 mod run_id;
 pub use run_id::RunId;
 pub mod secret;
+pub mod terminal;
 pub mod time;

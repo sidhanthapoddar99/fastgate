@@ -11,7 +11,6 @@ mod log;
 mod observe;
 pub(crate) mod seen;
 mod wire;
-#[cfg(target_os = "linux")]
 pub(crate) mod worker;
 pub(super) use foreground::Foreground;
 pub(crate) use log::{Place as LogPlace, report_text};

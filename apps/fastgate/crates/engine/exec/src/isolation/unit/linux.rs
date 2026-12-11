@@ -211,3 +211,19 @@ pub(in crate::isolation) fn reopen_slice(
         },
     })
 }
+
+/// Pins a unit made below the lease's slice, and reads after its retirement whether systemd
+/// recorded an OOM kill in it.
+pub(super) fn hold_lease_unit(
+    dir: &Path,
+    deadline: Option<std::time::Instant>,
+) -> Result<super::UnitCheck, String> {
+    let unit = systemd::lease::HeldUnit::hold_until(dir, deadline)?;
+    let name = dir.display().to_string();
+    Ok(Box::new(move || {
+        if unit.killed()? {
+            return Err(format!("systemd recorded an OOM kill in {name}"));
+        }
+        Ok(())
+    }))
+}

@@ -73,6 +73,11 @@ impl SliceClaim {
         }
     }
 
+    #[cfg(test)]
+    pub(crate) fn nonce(&self) -> &str {
+        &self.nonce
+    }
+
     pub(crate) fn name(&self) -> &str {
         &self.name
     }

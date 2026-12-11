@@ -8,7 +8,10 @@ mod journal;
 mod reclaim;
 mod tree;
 
-pub use budget::Budget;
+pub use budget::{Budget, Holding, Inventory};
+
+/// Why this platform offers no RAM build cache; `None` where it may offer one.
+pub const NOT_OFFERED: Option<&str> = None;
 pub(crate) use reclaim::idle_for_admission;
 
 use crate::Lease;
@@ -357,24 +360,6 @@ fn scan_caches(
         evict,
         ours,
     })
-}
-
-/// A verified checkout's retained bytes and any extra room held for an active writer.
-#[derive(Debug, Serialize)]
-pub struct Holding {
-    pub checkout: PathBuf,
-    pub retained_bytes: u64,
-    pub reserved_growth_bytes: u64,
-}
-
-/// Read-only inventory for doctor and its budget proposal.
-#[derive(Debug, Default)]
-pub struct Inventory {
-    pub occupied_bytes: u64,
-    pub checkouts: Vec<Holding>,
-    pub tmpfs_free_bytes: u64,
-    pub recent_retained_bytes: Option<u64>,
-    pub recent_peak_bytes: Option<u64>,
 }
 
 const RECENT_MS: u64 = 7 * 24 * 60 * 60 * 1000;

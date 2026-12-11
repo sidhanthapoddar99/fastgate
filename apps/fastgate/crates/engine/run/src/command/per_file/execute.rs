@@ -31,7 +31,6 @@ pub(crate) struct Launch<'a> {
 pub(crate) struct Completed {
     pub row: Option<CaseResult>,
     pub faults: Vec<Diagnostic>,
-    #[cfg(not(target_os = "linux"))]
     pub peak: Option<u64>,
     pub writes: Result<Usage, &'static str>,
 }
@@ -41,7 +40,6 @@ impl Completed {
         Self {
             row: None,
             faults: vec![fault],
-            #[cfg(not(target_os = "linux"))]
             peak: None,
             writes: Err("a file did not start"),
         }
@@ -65,17 +63,13 @@ impl Launch<'_> {
             Ok(row) => Completed {
                 row: Some(row),
                 faults: Vec::new(),
-                #[cfg(not(target_os = "linux"))]
                 peak: None,
                 writes: Err("a file did not finish"),
             },
             Err(fault) => Completed::stopped(*fault),
         };
         let finished = self.launcher.finish();
-        #[cfg(not(target_os = "linux"))]
-        {
-            result.peak = finished.peak_bytes;
-        }
+        result.peak = finished.peak_bytes;
         result.faults.extend(finished.faults);
         if finished.retire != Retire::Clean {
             result.faults.push(Diagnostic::error(

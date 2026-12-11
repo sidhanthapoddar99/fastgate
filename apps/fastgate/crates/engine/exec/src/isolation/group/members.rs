@@ -6,7 +6,7 @@ use rustix::process::{Pid, PidfdFlags, Signal, pidfd_open, pidfd_send_signal};
 use std::collections::BTreeMap;
 use std::io;
 use std::path::Path;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 mod tree;
 
@@ -46,22 +46,30 @@ pub fn leader_reused(pid: u32, start: u64) -> Result<bool, String> {
     task_of(pid).map(|task| start != 0 && task.is_some_and(|t| t.started != start))
 }
 
+/// How long one listing may spend reaping the exited children it found.
+const REAP_BUDGET: Duration = Duration::from_millis(25);
+
+/// The live processes below this one, by ID and start. An exited child this process adopted is
+/// reaped on the way, except `direct` and any child the register of direct children holds, so a
+/// caller still waiting for its own child gets its status.
 pub fn members(direct: u32) -> Result<BTreeMap<u32, u64>, String> {
     let me = std::process::id();
     let processes = processes()?;
     let mut out = BTreeMap::new();
+    let mut exited = Vec::new();
     for (&pid, task) in &processes {
         if pid == me || !descends_from(task, me, &processes) {
             continue;
         }
         if task.zombie {
             if task.parent == me && pid != direct {
-                reap_adopted(pid);
+                exited.push(pid);
             }
         } else {
             out.insert(pid, task.started);
         }
     }
+    reap_adopted(exited);
     Ok(out)
 }
 
@@ -126,10 +134,16 @@ fn descends_from(task: &Task, root: u32, tasks: &BTreeMap<u32, Task>) -> bool {
     false
 }
 
-fn reap_adopted(pid: u32) {
-    if let Some(pid) = Pid::from_raw(pid as i32) {
+fn reap_adopted(exited: Vec<u32>) {
+    let candidates = exited
+        .into_iter()
+        .filter_map(|pid| Pid::from_raw(pid as i32));
+    // A child the register holds is left for its own caller. When a spawn holds the register,
+    // nothing is reaped now; the next listing or the reaper's sweep catches up.
+    let _ = fastgate_base::reaper::reap_unregistered(candidates, REAP_BUDGET, |pid| {
         let _ = rustix::process::waitpid(Some(pid), rustix::process::WaitOptions::NOHANG);
-    }
+        Ok(())
+    });
 }
 
 pub fn signal(direct: u32, sig: Signal) -> Result<(), String> {
@@ -250,5 +264,7 @@ fn task_with(
         .ok_or_else(|| format!("{}: malformed process identity", path.display()))
 }
 
+#[cfg(test)]
+mod register_tests;
 #[cfg(test)]
 mod sweep_tests;

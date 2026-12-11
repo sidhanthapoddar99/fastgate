@@ -14,16 +14,19 @@ mod borrower;
 mod capacity;
 #[cfg(target_os = "linux")]
 mod case_record;
+pub mod cli;
 #[cfg(target_os = "linux")]
 pub mod child;
 #[cfg(target_os = "linux")]
 pub mod control;
+mod ending;
 #[cfg(target_os = "linux")]
 pub mod copy;
 #[cfg(target_os = "linux")]
 mod docker;
 #[cfg(target_os = "linux")]
 pub mod gc;
+mod handed;
 #[cfg(target_os = "linux")]
 pub mod handout;
 #[cfg(target_os = "linux")]
@@ -84,13 +87,4 @@ pub use session::{Closed, Opened, Session, SessionOptions, finish_run};
 #[cfg(target_os = "linux")]
 pub use spec::{Database, Hook};
 
-#[cfg(not(target_os = "linux"))]
-pub fn unavailable() -> fastgate_diag::Diagnostic {
-    fastgate_diag::Diagnostic::error(
-        &fastgate_diag::codes::db::UNSUPPORTED_PLATFORM,
-        format!(
-            "db broker: unsupported on {}. Broker-specific local peer authentication, migration input watching, and borrower retirement proof are unavailable",
-            std::env::consts::OS
-        ),
-    )
-}
+pub use cli::unavailable;

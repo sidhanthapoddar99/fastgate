@@ -1,5 +1,10 @@
 use super::*;
-use std::process::{Command, Stdio};
+use nix::unistd::Pid;
+use std::process::{Child, Command, Stdio};
+
+fn producer(script: &str) -> Producer {
+    Producer::from_child(spawn(script))
+}
 
 fn spawn(script: &str) -> Child {
     Command::new("sh")
@@ -13,7 +18,7 @@ fn spawn(script: &str) -> Child {
 #[test]
 fn a_child_that_exited_in_time_behind_queued_output_was_not_stopped_at_its_cap() {
     // The child prints and exits at once; reading its lines takes far past its cap.
-    let child = spawn("i=0; while [ $i -lt 100 ]; do echo line $i; i=$((i+1)); done");
+    let child = producer("i=0; while [ $i -lt 100 ]; do echo line $i; i=$((i+1)); done");
     let limits = Limits {
         cap: Some(Duration::from_millis(300)),
         grace: Duration::from_secs(10),
@@ -34,7 +39,7 @@ fn a_child_that_exited_in_time_behind_queued_output_was_not_stopped_at_its_cap()
     assert_eq!(d.termination, Termination::Natural);
     assert!(!killed, "it ended long before its cap");
     if let Some(c) = d.child {
-        super::super::owned::reap(c).expect("reap");
+        crate::producer::reap(c).expect("reap");
     }
 }
 
@@ -54,7 +59,7 @@ fn a_limit_too_long_for_the_clock_is_refused_before_anything_starts() {
 
 #[test]
 fn physical_eof_before_the_deadline_keeps_all_queued_output() {
-    let child = spawn("i=0; while [ $i -lt 30 ]; do echo line $i; i=$((i+1)); done");
+    let child = producer("i=0; while [ $i -lt 30 ]; do echo line $i; i=$((i+1)); done");
     let limits = Limits {
         cap: Some(Duration::from_secs(2)),
         grace: Duration::from_millis(100),
@@ -81,7 +86,7 @@ fn physical_eof_before_the_deadline_keeps_all_queued_output() {
     assert_eq!(d.termination, Termination::Natural);
     assert!(d.wall.expect("exit time") < Duration::from_millis(500));
     if let Some(c) = d.child {
-        super::super::owned::reap(c).expect("reap");
+        crate::producer::reap(c).expect("reap");
     }
 }
 
@@ -98,6 +103,7 @@ fn queued_eof_after_grace_cannot_hide_late_physical_eof() {
 fn assert_pipe_grace(close_after: Duration, late: bool) {
     let mut child = spawn("exit 0");
     child.wait().expect("exited");
+    let leader = Producer::from_child(child).leader;
     let (tx, rx) = mpsc::channel();
     tx.send(Msg::Out("already buffered".into())).expect("line");
     tx.send(Msg::Closed).expect("EOF");
@@ -109,9 +115,9 @@ fn assert_pipe_grace(close_after: Duration, late: bool) {
     assert!(!pipes.closed_by(started + close_after));
     pipes.close(started);
     let slot = Arc::new(Mutex::new(Some(Exit {
-        status: Ok(ChildStatus::Exited(0)),
+        status: Ok(Ending::Exited(0)),
         at: started,
-        child,
+        leader,
     })));
     let mut loop_ = Loop {
         rx,
@@ -150,7 +156,7 @@ fn assert_pipe_grace(close_after: Duration, late: bool) {
 #[test]
 fn each_monitor_start_failure_retires_an_owned_child() {
     for failed in ["stdout", "stderr", "waitpid"] {
-        let child = spawn("exec sleep 60");
+        let child = producer("exec sleep 60");
         let pid = Pid::from_raw(child.id() as i32);
         let mut killed = false;
         let d = wait_with(
@@ -177,7 +183,7 @@ fn each_monitor_start_failure_retires_an_owned_child() {
             },
         )
         .expect_err("monitor fails before draining");
-        let mut child = d.child;
+        let mut child = d.child.into_child();
         if !killed {
             child.kill().expect("clean up the fixture");
         }
@@ -225,5 +231,95 @@ fn a_cap_distinguishes_startup_from_the_running_workload() {
         assert_eq!(wait.killed_at, Some(cap));
         assert_eq!(wait.deadline, Some(later(cap, AFTER_KILL)));
         assert_eq!(wait.d.termination, expected);
+    }
+}
+
+#[test]
+fn a_leader_that_exits_before_its_output_closes_is_timed_at_its_exit_and_drained_to_the_end() {
+    let child = producer("(sleep 0.4; echo late) & echo early; exit 0");
+    let limits = Limits {
+        cap: Some(Duration::from_secs(20)),
+        grace: Duration::from_secs(10),
+    };
+    let mut lines = Vec::new();
+    let d = wait(
+        child,
+        &limits,
+        Instant::now(),
+        &mut |line| lines.push(line.trim_end().to_owned()),
+        &mut |_| {},
+        &mut || true,
+    )
+    .expect("monitors start");
+    assert_eq!(d.exit, Some(0));
+    assert_eq!(d.termination, Termination::Natural);
+    assert!(
+        d.wall.expect("exit time") < Duration::from_millis(350),
+        "the exit is timed when it happened, not when the output closed: {:?}",
+        d.wall
+    );
+    assert_eq!(
+        lines,
+        ["early", "late"],
+        "output after the exit is still read"
+    );
+    crate::producer::reap(d.child.expect("the exited leader")).expect("reap");
+}
+
+/// A stream that gives one line, then ends the way a Windows pipe does.
+struct BrokenAfterOneLine(bool);
+
+impl io::Read for BrokenAfterOneLine {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        if std::mem::replace(&mut self.0, true) {
+            return Err(io::ErrorKind::BrokenPipe.into());
+        }
+        let line = b"only line\n";
+        buf[..line.len()].copy_from_slice(line);
+        Ok(line.len())
+    }
+}
+
+#[test]
+fn a_stream_that_ends_in_a_broken_pipe_is_whole_and_not_a_fault() {
+    for bounded in [false, true] {
+        let mut child = producer("exit 0");
+        child.out = Some(Box::new(BrokenAfterOneLine(false)));
+        child.err = None;
+        let limits = Limits {
+            cap: Some(Duration::from_secs(20)),
+            grace: Duration::from_secs(10),
+        };
+        let mut lines = String::new();
+        let mut d = if bounded {
+            capture(
+                child,
+                &limits,
+                Instant::now(),
+                ByteBudget::new(1024),
+                &mut || true,
+            )
+        } else {
+            wait(
+                child,
+                &limits,
+                Instant::now(),
+                &mut |line| lines.push_str(line),
+                &mut |_| {},
+                &mut || true,
+            )
+        }
+        .expect("monitors start");
+        assert_eq!(
+            d.unread, None,
+            "bounded {bounded}: a broken pipe is the end"
+        );
+        assert_eq!(d.termination, Termination::Natural);
+        if bounded {
+            assert_eq!(d.take_captured()[0], b"only line\n");
+        } else {
+            assert_eq!(lines, "only line\n");
+        }
+        crate::producer::reap(d.child.take().expect("the exited leader")).expect("reap");
     }
 }

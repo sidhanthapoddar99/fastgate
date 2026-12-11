@@ -45,21 +45,20 @@ pub enum Reading {
     Usec(u64),
 }
 
-#[cfg(target_os = "linux")]
 impl super::Launcher {
     /// The target's slice, for a reader on another thread.
     pub fn slice(&self) -> Option<std::sync::Arc<super::Slice>> {
-        super::lock(&self.slice).clone()
+        self.home.slice()
     }
 }
 
 /// The CPU counter of `slice` now, or unknown with no slice.
-#[cfg(target_os = "linux")]
 pub fn reading(slice: Option<&super::Slice>) -> Reading {
-    match slice.map(super::Slice::cpu_usec) {
-        Some(Ok(Some(usec))) => Reading::Usec(usec),
-        Some(Ok(None)) => Reading::Absent,
-        None | Some(Err(_)) => Reading::Unknown,
+    use fastgate_exec::producer::Cpu;
+    match fastgate_exec::producer::slice_cpu(slice) {
+        Cpu::Usec(usec) => Reading::Usec(usec),
+        Cpu::Absent => Reading::Absent,
+        Cpu::Unknown => Reading::Unknown,
     }
 }
 

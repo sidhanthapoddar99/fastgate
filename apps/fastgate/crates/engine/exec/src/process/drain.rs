@@ -7,17 +7,16 @@
 //! the child never meets a closed pipe.
 //!
 //! The exit is seen without reaping the child, so its process ID, which is its group's, stays its
-//! own until the launcher reaps it after its whole tree retired.
+//! own until the launcher reaps it after its whole tree retired. The drain knows only the
+//! producer's leader and streams, so every backend's producer drains the same way.
 
-use nix::sys::signal::Signal;
-use nix::sys::wait::{Id, WaitPidFlag, WaitStatus, waitid};
-use nix::unistd::Pid;
 mod reader;
 use super::capture::ByteBudget;
+use crate::producer::{Ending, Exited, Leader, Producer, Stream};
+#[cfg(target_os = "linux")]
 pub(super) use reader::read_bytes;
 use reader::{Reading, reader};
 use std::io;
-use std::process::Child;
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -41,16 +40,10 @@ enum Msg {
     Exited,
 }
 
-/// The terminal status witnessed by waitid.
-enum ChildStatus {
-    Exited(i32),
-    Signaled(Signal),
-}
-
 struct Exit {
-    status: Result<ChildStatus, String>,
+    status: Result<Ending, String>,
     at: Instant,
-    child: Child,
+    leader: Leader,
 }
 
 type Slot = Arc<Mutex<Option<Exit>>>;
@@ -66,7 +59,10 @@ pub enum Termination {
     Stopped,
 }
 
+/// What an observer saw of a producer's workload while its output drains.
 pub(super) enum Observation {
+    /// Only a start that places its producer after it runs has a workload not yet seen.
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
     Starting,
     Running,
     Stop,
@@ -76,7 +72,7 @@ pub(super) enum Observation {
 #[derive(Debug)]
 pub struct MonitorFailed {
     pub why: String,
-    pub child: Child,
+    pub child: Exited,
 }
 
 /// What the wait saw after monitoring started.
@@ -85,7 +81,8 @@ pub struct Drained {
     pub(super) captured: [Option<Vec<u8>>; 2],
     /// The exit code; `None` when a signal ended the child or its exit was not seen.
     pub exit: Option<i32>,
-    pub signal: Option<Signal>,
+    /// The number of the signal that ended the child.
+    pub signal: Option<i32>,
     pub wall: Option<Duration>,
     pub termination: Termination,
     /// The tree was killed but never let go of its output, so the wait stopped watching it.
@@ -95,7 +92,7 @@ pub struct Drained {
     /// Why some of its output could not be read, when it could not.
     pub unread: Option<String>,
     /// The exited child, not yet reaped.
-    pub child: Option<Child>,
+    pub child: Option<Exited>,
 }
 
 impl Drained {
@@ -130,7 +127,7 @@ impl Limits {
 /// its original ending, and calling `kill` once when a deadline passes.
 /// The limits must have passed [`Limits::check`].
 pub fn wait(
-    child: Child,
+    child: Producer,
     limits: &Limits,
     started: Instant,
     out: &mut dyn FnMut(&str),
@@ -142,7 +139,7 @@ pub fn wait(
 
 /// Waits for a child with a shared byte allowance for both output streams.
 pub fn capture(
-    child: Child,
+    child: Producer,
     limits: &Limits,
     started: Instant,
     bytes: ByteBudget,
@@ -152,7 +149,7 @@ pub fn capture(
 }
 
 pub(super) fn capture_observed(
-    child: Child,
+    child: Producer,
     limits: &Limits,
     started: Instant,
     bytes: ByteBudget,
@@ -182,7 +179,7 @@ fn spawn(name: &str, run: Box<dyn FnOnce() + Send>) -> io::Result<()> {
 type Spawner<'a> = dyn FnMut(&str, Box<dyn FnOnce() + Send>) -> io::Result<()> + 'a;
 
 fn wait_with(
-    child: Child,
+    child: Producer,
     limits: &Limits,
     started: Instant,
     out: &mut dyn FnMut(&str),
@@ -195,7 +192,7 @@ fn wait_with(
 
 #[allow(clippy::too_many_arguments)]
 fn monitor(
-    mut child: Child,
+    child: Producer,
     limits: &Limits,
     started: Instant,
     out: &mut dyn FnMut(&str),
@@ -206,13 +203,18 @@ fn monitor(
     observe: Option<&mut dyn FnMut() -> Observation>,
 ) -> Result<Drained, MonitorFailed> {
     let (tx, rx) = mpsc::channel();
-    let open = usize::from(child.stdout.is_some()) + usize::from(child.stderr.is_some());
+    let Producer {
+        leader,
+        out: stdout,
+        err: stderr,
+    } = child;
+    let open = usize::from(stdout.is_some()) + usize::from(stderr.is_some());
     let pipes = Arc::new(Mutex::new(Pipes::open(open)));
-    if let Err(why) = readers(&mut child, &tx, &pipes, spawn, bytes) {
-        return Err(setup_failed(why, child, kill));
+    if let Err(why) = readers([stdout, stderr], &tx, &pipes, spawn, bytes) {
+        return Err(setup_failed(why, leader, kill));
     }
     let slot: Slot = Arc::new(Mutex::new(None));
-    if let Err((error, child)) = watch_exit(child, Arc::clone(&slot), tx, spawn) {
+    if let Err((error, child)) = watch_exit(leader, Arc::clone(&slot), tx, spawn) {
         return Err(setup_failed(
             format!("the exit watcher could not start: {error}"),
             child,
@@ -238,13 +240,13 @@ fn monitor(
             .slot
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        loop_.d.child = slot.take().map(|e| e.child);
+        loop_.d.child = slot.take().map(|e| Exited(e.leader));
     }
     Ok(loop_.d)
 }
 
 fn readers(
-    child: &mut Child,
+    [stdout, stderr]: [Option<Stream>; 2],
     tx: &Sender<Msg>,
     pipes: &Arc<Mutex<Pipes>>,
     spawn: &mut Spawner<'_>,
@@ -257,7 +259,7 @@ fn readers(
         },
         None => Reading::Lines(wrap),
     };
-    if let Some(stdout) = child.stdout.take() {
+    if let Some(stdout) = stdout {
         reader(
             stdout,
             tx.clone(),
@@ -268,7 +270,7 @@ fn readers(
         )
         .map_err(|e| format!("the stdout reader could not start: {e}"))?;
     }
-    if let Some(stderr) = child.stderr.take() {
+    if let Some(stderr) = stderr {
         reader(
             stderr,
             tx.clone(),
@@ -282,9 +284,12 @@ fn readers(
     Ok(())
 }
 
-fn setup_failed(why: String, child: Child, kill: &mut dyn FnMut() -> bool) -> MonitorFailed {
+fn setup_failed(why: String, leader: Leader, kill: &mut dyn FnMut() -> bool) -> MonitorFailed {
     kill();
-    MonitorFailed { why, child }
+    MonitorFailed {
+        why,
+        child: Exited(leader),
+    }
 }
 
 #[derive(Debug)]
@@ -319,11 +324,11 @@ fn later(at: Instant, by: Duration) -> Instant {
 
 /// Sees the child exit on a thread of its own, without reaping it, and keeps how and when.
 fn watch_exit(
-    child: Child,
+    child: Leader,
     slot: Slot,
     tx: Sender<Msg>,
     spawn: &mut Spawner<'_>,
-) -> Result<(), (io::Error, Child)> {
+) -> Result<(), (io::Error, Leader)> {
     let owned = Arc::new(Mutex::new(Some(child)));
     let working = Arc::clone(&owned);
     spawn(
@@ -336,21 +341,12 @@ fn watch_exit(
     .map_err(|err| (err, super::lock(&owned).take().expect("unmonitored child")))
 }
 
-fn watch(child: Child, slot: Slot, tx: Sender<Msg>) {
-    let pid = Pid::from_raw(child.id() as i32);
-    let flags = WaitPidFlag::WEXITED | WaitPidFlag::WNOWAIT;
-    let status = loop {
-        match waitid(Id::Pid(pid), flags) {
-            Ok(WaitStatus::Exited(_, c)) => break Ok(ChildStatus::Exited(c)),
-            Ok(WaitStatus::Signaled(_, signal, _)) => break Ok(ChildStatus::Signaled(signal)),
-            Ok(_) | Err(nix::errno::Errno::EINTR) => {}
-            Err(e) => break Err(format!("the child's exit could not be seen: {e}")),
-        }
-    };
+fn watch(leader: Leader, slot: Slot, tx: Sender<Msg>) {
+    let status = leader.wait_ended();
     let exit = Exit {
         status,
         at: Instant::now(),
-        child,
+        leader,
     };
     match slot.lock() {
         Ok(mut s) => *s = Some(exit),
@@ -363,7 +359,7 @@ fn watch(child: Child, slot: Slot, tx: Sender<Msg>) {
             Err(poisoned) => poisoned.into_inner().take(),
         };
         if let Some(e) = taken
-            && let Err(why) = super::owned::reap(e.child)
+            && let Err(why) = crate::producer::reap(Exited(e.leader))
         {
             eprintln!("fastgate: {why}");
         }
@@ -485,11 +481,11 @@ impl Loop {
             return false;
         };
         match exit.status {
-            Ok(ChildStatus::Exited(code)) => self.d.exit = Some(code),
-            Ok(ChildStatus::Signaled(signal)) => self.d.signal = Some(signal),
+            Ok(Ending::Exited(code)) => self.d.exit = Some(code),
+            Ok(Ending::Signaled(signal)) => self.d.signal = Some(signal),
             Err(why) => self.d.unseen = Some(why),
         }
-        self.d.child = Some(exit.child);
+        self.d.child = Some(Exited(exit.leader));
         self.exited = Some(exit.at);
         self.d.wall = Some(exit.at.saturating_duration_since(self.started));
         if self.killed_at.is_none() {
@@ -516,5 +512,5 @@ impl Loop {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, target_os = "linux"))]
 mod tests;

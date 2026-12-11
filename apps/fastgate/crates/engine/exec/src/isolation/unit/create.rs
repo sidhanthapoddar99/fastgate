@@ -292,3 +292,14 @@ pub(in crate::isolation) fn create_fake(
         os: Os::Fake(fake),
     })
 }
+
+#[cfg(any(test, feature = "test-isolation"))]
+impl Unit {
+    /// The fake unit behind this one, for a producer home that starts work in it.
+    pub(crate) fn fake(&self) -> Option<&crate::isolation::fake::unit::FakeUnit> {
+        match &self.os {
+            Os::Fake(fake) => Some(fake),
+            _ => None,
+        }
+    }
+}

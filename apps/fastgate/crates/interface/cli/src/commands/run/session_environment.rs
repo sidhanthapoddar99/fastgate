@@ -2,11 +2,9 @@
 
 use crate::frame::spec::Failure;
 use fastgate_base::env::RETIRED_SEED_ENV;
-#[cfg(target_os = "linux")]
 use fastgate_diag::codes::run::CANNOT_START;
 use fastgate_diag::{Diagnostic, codes::config::BAD_VALUE};
 use fastgate_workspace::config::Loaded;
-#[cfg(target_os = "linux")]
 use fastgate_workspace::config::{Config, session_environment};
 
 pub(crate) fn load(args: &clap::ArgMatches) -> Result<Loaded, Failure> {
@@ -17,12 +15,10 @@ pub(crate) fn load(args: &clap::ArgMatches) -> Result<Loaded, Failure> {
             format!("{RETIRED_SEED_ENV} has been removed with cross-worktree Cargo dependency seeding. Unset it before running fastgate."),
         ).into());
     }
-    #[cfg(target_os = "linux")]
     enter(&loaded.config)?;
     Ok(loaded)
 }
 
-#[cfg(target_os = "linux")]
 fn enter(config: &Config) -> Result<(), Failure> {
     let names: Vec<_> = std::env::vars_os()
         .map(|(name, _)| name)

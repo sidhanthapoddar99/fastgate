@@ -1,18 +1,13 @@
 //! Shared process admission, output monitoring and retirement.
 
-#[cfg_attr(not(target_os = "linux"), path = "portable/capture.rs")]
 pub mod capture;
-#[cfg(target_os = "linux")]
 pub mod drain;
 pub mod guard;
 pub mod native_case;
-#[cfg_attr(not(target_os = "linux"), path = "portable/owned.rs")]
 pub mod owned;
-#[cfg_attr(not(target_os = "linux"), path = "portable/writes.rs")]
 pub mod writes;
 mod writes_usage;
 
-#[cfg(target_os = "linux")]
 use std::sync::Mutex;
 
 /// How a process tree ended.
@@ -23,7 +18,6 @@ pub enum Retire {
     Unknown,
 }
 
-#[cfg(target_os = "linux")]
 fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     mutex
         .lock()

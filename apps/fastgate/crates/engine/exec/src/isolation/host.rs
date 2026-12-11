@@ -42,6 +42,11 @@ pub fn declared(_scopes: bool) -> Declared {
     super::job::backend::declared()
 }
 
+/// Whether this host's backend can hold a write cap at all, fixed per platform so help text can
+/// say so without a probe: Linux polices one from its write counters, while Windows' Jobs and
+/// macOS' groups count no writes for a unit.
+pub const HOLDS_WRITE_CAP: bool = cfg!(target_os = "linux");
+
 /// What this host's memory peaks count, fixed per platform, so it is known without a probe: a
 /// cgroup's charged pages on Linux, whichever backend runs there, the Job's commit on Windows,
 /// and the summed resident memory the case supervisor samples on macOS.

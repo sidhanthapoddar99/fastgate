@@ -1,0 +1,71 @@
+//! Starting one producer in a Job home: the queue's first check, the producer created suspended
+//! inside the home's Job, then the gate, which resumes it only from the final check's release.
+
+use super::super::super::{Gate, Producer, Stream, texts::not_started};
+use crate::isolation::Unit;
+use crate::isolation::job::producer::gate::{self, Suspended};
+use crate::isolation::job::{JobChild, Plan};
+use crate::process::owned::{self, WorkPhase};
+use fastgate_diag::{Diagnostic, codes::run as code};
+use std::io;
+use std::path::Path;
+
+/// A producer created suspended, not yet let run.
+struct Held {
+    child: JobChild,
+}
+
+impl Suspended for Held {
+    fn pid(&self) -> u32 {
+        self.child.identity().pid
+    }
+
+    fn resume(&mut self) -> io::Result<()> {
+        self.child.resume()
+    }
+
+    /// A producer that cannot be shown ended may still run unseen, so later starts are blocked.
+    fn discard(&mut self) {
+        if self.child.discard().is_err() {
+            owned::block_launches();
+        }
+    }
+}
+
+/// Starts `spec` in `unit`'s Job, nested in `outer`'s when given. Every variable of the spec
+/// reaches the tool through its environment block, so no name needs a shell to export it.
+pub(super) fn start(
+    unit: &Unit,
+    outer: Option<&Unit>,
+    spec: &crate::producer::Spec<'_>,
+    gate: &mut Gate<'_>,
+) -> fastgate_diag::Result<Producer> {
+    let (program, args) = spec.argv.split_first().ok_or_else(|| {
+        Diagnostic::error(&code::CANNOT_START, "the producer has no executable").boxed()
+    })?;
+    let fault =
+        |e: &io::Error| Diagnostic::error(&code::CANNOT_START, not_started(program, e)).boxed();
+    let deadline = gate.deadline;
+    gate::allowed(deadline).map_err(|e| fault(&e))?;
+    if let Some(check) = gate.check {
+        check(WorkPhase::Preflight, deadline, &mut || Ok(()))?;
+    }
+    let plan = Plan {
+        program: Path::new(program),
+        args,
+        env: &spec.env,
+        cwd: Some(spec.cwd),
+    };
+    let mut child = unit
+        .start_job(outer, &plan, !spec.isolated)
+        .map_err(|e| fault(&e))?;
+    let out = child.stdout.take().map(|s| Box::new(s) as Stream);
+    let err = child.stderr.take().map(|s| Box::new(s) as Stream);
+    let mut held = Held { child };
+    gate::open(&mut held, deadline, gate.check, &mut *gate.placed, &fault)?;
+    Ok(Producer {
+        leader: held.child.into(),
+        out,
+        err,
+    })
+}

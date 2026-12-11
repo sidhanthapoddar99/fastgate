@@ -302,12 +302,8 @@ pub(super) fn judged(
     progress: &mut dyn FnMut(Event<'_>),
 ) -> Pass {
     watch.begin_window();
-    #[cfg(target_os = "linux")]
     let slice = ctx.launcher.slice();
-    #[cfg(target_os = "linux")]
     let read = move || crate::process::busy::reading(slice.as_deref());
-    #[cfg(not(target_os = "linux"))]
-    let read = || crate::process::busy::Reading::Unknown;
     let ((driven, finished), busy) = crate::process::busy::watched(&read, || {
         let driven = drive(ctx, languages, filter, schedule, phase, progress);
         (driven, ctx.launcher.finish())
@@ -374,8 +370,8 @@ fn launcher(
         .with_isolated_environment(isolated)
         .with_redactor(super::run_redactor(req.config, req.filter))
         .with_work_check(t.share.work_check());
-    #[cfg(target_os = "linux")]
     let launcher = launcher
+        .in_unit(t.slice, t.index, t.part.map(|part| part.index))
         .with_lease_slice(t.share.unit())
         .with_unit_evidence(t.share.unit());
     Ok((folder, launcher))

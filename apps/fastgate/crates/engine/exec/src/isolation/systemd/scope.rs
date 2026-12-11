@@ -164,6 +164,26 @@ impl RunSlice {
         })
     }
 
+    /// The slice of run `run_id` inside the queue slice `parent` under the manager folder
+    /// `manager`, named as a real one is but never started, so a test can compose the exact words
+    /// its targets start with.
+    #[cfg(any(test, feature = "test-scratch"))]
+    pub fn fixture(run_id: &str, parent: &str, manager: &Path) -> Self {
+        let name = name::slice_unit(Some(parent), &name::component('r', run_id));
+        Self {
+            dir: manager.join(format!("{parent}.slice")).join(&name),
+            claim: SliceClaim::new(&name, Some(run_id)).expect("a fixture claim"),
+            pin: None,
+            name,
+        }
+    }
+
+    /// The ownership claim the run's scratch records for this slice.
+    #[cfg(test)]
+    pub(crate) fn claim(&self) -> &SliceClaim {
+        &self.claim
+    }
+
     /// The slice of the run's `index`th target or step, inside this one.
     pub fn target(&self, index: usize) -> Slice {
         self.child(&index.to_string())

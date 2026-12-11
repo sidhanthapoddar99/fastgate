@@ -177,6 +177,36 @@ pub const ALL: [&str; 34] = [
     DB_SCHEMAS_ENV,
 ];
 
+// The host's own variables a workload keeps.
+
+/// The host variables an isolated workload environment keeps from fastgate's own, beside those a
+/// language adds. Windows also keeps `SYSTEMROOT`, without which its system libraries fail to load.
+pub fn carried_names() -> &'static [&'static str] {
+    const UNIX: &[&str] = &["JAVA_HOME", "LANG", "LC_ALL", "LC_CTYPE"];
+    const WINDOWS: &[&str] = &["JAVA_HOME", "LANG", "LC_ALL", "LC_CTYPE", "SYSTEMROOT"];
+    if cfg!(windows) { WINDOWS } else { UNIX }
+}
+
+/// A variable name in the one spelling the platform compares: Windows reads names without regard
+/// to case, so they are kept in upper case there; elsewhere a name is kept as written.
+pub fn fold_name(name: String) -> String {
+    fold_name_on(name, cfg!(windows))
+}
+
+fn fold_name_on(name: String, windows: bool) -> String {
+    if windows {
+        name.to_ascii_uppercase()
+    } else {
+        name
+    }
+}
+
+/// The search path a Unix workload gets when neither its configuration nor fastgate names one.
+/// Windows has no fixed default, so there the search path must come from somewhere.
+pub fn default_path() -> Option<std::ffi::OsString> {
+    cfg!(unix).then(|| "/usr/local/bin:/usr/bin:/bin".into())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -194,5 +224,19 @@ mod tests {
         assert_eq!(LEASE_ENV_NAMES[..3], [LEASE_ENV, THREADS_ENV, MEMORY_ENV]);
         assert_eq!(LEASE_ENV_NAMES[3..7], TOOL_WIDTH_ENV_NAMES);
         assert_eq!(LEASE_ENV_NAMES[7], SLOTS_ENV);
+    }
+
+    #[test]
+    fn a_name_is_folded_to_upper_case_only_where_case_is_ignored() {
+        assert_eq!(fold_name_on("Path".into(), true), "PATH");
+        assert_eq!(fold_name_on("Path".into(), false), "Path");
+    }
+
+    #[test]
+    fn the_carried_names_are_the_locale_and_java_and_windows_adds_its_system_root() {
+        let names = carried_names();
+        assert_eq!(names[..4], ["JAVA_HOME", "LANG", "LC_ALL", "LC_CTYPE"]);
+        assert_eq!(names.contains(&"SYSTEMROOT"), cfg!(windows));
+        assert_eq!(default_path().is_some(), cfg!(unix));
     }
 }

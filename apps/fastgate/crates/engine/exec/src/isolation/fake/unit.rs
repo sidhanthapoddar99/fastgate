@@ -177,6 +177,46 @@ impl FakeUnit {
 
     /// What happens once a workload is let run: the faults that act on running work.
     fn then(&self) -> Then {
+        let act = self.release_acts();
+        Box::new(move |_| act())
+    }
+
+    /// Runs what a release does for a producer a home started in this unit itself.
+    pub(crate) fn released(&self) {
+        self.release_acts()();
+    }
+
+    /// The unit's number, which its call log is kept under.
+    pub(crate) fn id(&self) -> u64 {
+        self.id
+    }
+
+    /// What the backend this fake imitates declares.
+    pub(crate) fn driver(&self) -> &Driver {
+        &self.driver
+    }
+
+    /// The variable that names this unit, which every process it holds carries.
+    pub(crate) fn tag(&self) -> (String, String) {
+        (TAG.to_owned(), self.tag.clone())
+    }
+
+    /// Notes producer `pid`, started by a home, in the ledgers of this unit and every unit
+    /// around it, so a census still finds it once it clears its environment.
+    pub(crate) fn placed(&self, pid: u32) -> std::io::Result<()> {
+        log::push(Call::ProducerStart(self.id));
+        let who = Identity::of(pid)?
+            .ok_or_else(|| std::io::Error::other("the producer ended before it was named"))?;
+        if let fastgate_base::process::Birth::LinuxTicks { ticks, .. } = who.birth {
+            state::record(&scan::chain(&self.tag), &[(pid, ticks)]).map_err(|e| {
+                std::io::Error::other(format!("fake: the unit's ledger could not be written: {e}"))
+            })?;
+        }
+        Ok(())
+    }
+
+    /// The faults that act on running work, ready to run once it is let run.
+    fn release_acts(&self) -> impl FnOnce() + Send + 'static {
         let (id, seen, owner) = (self.id, Arc::clone(&self.seen), self.owner.clone());
         let budget = self.asked_memory.unwrap_or(0);
         let act = [
@@ -186,7 +226,7 @@ impl FakeUnit {
             Fault::SupervisorCrash,
         ]
         .map(|fault| self.driver.shows(fault));
-        Box::new(move |_| {
+        move || {
             log::push(Call::Release(id));
             let [cap_kill, policed, reached, crash] = act;
             if cap_kill || policed {
@@ -216,7 +256,7 @@ impl FakeUnit {
             if crash && let Some(owner) = &owner {
                 keeper::cut(owner);
             }
-        })
+        }
     }
 
     /// Whether the unit holds a process.
@@ -382,15 +422,20 @@ fn kill_member(id: u64, pid: u32, started: u64) -> Result<(), String> {
     }
 }
 
+/// The words that start a grandchild in a session of its own, living 30 s, then exec the words
+/// after them.
+pub(crate) const ESCAPE_ONE: [&str; 4] = [
+    "/bin/sh",
+    "-c",
+    "setsid sleep 30 </dev/null >/dev/null 2>&1 & exec \"$@\"",
+    "fastgate-fake-escape",
+];
+
 /// `command`, with a grandchild that starts a session of its own and lives 30 s first.
 fn escape_one(command: &Command) -> Command {
-    let mut wrapped = Command::new("/bin/sh");
+    let mut wrapped = Command::new(ESCAPE_ONE[0]);
     wrapped
-        .args([
-            "-c",
-            "setsid sleep 30 </dev/null >/dev/null 2>&1 & exec \"$@\"",
-            "fastgate-fake-escape",
-        ])
+        .args(&ESCAPE_ONE[1..])
         .arg(command.get_program())
         .args(command.get_args());
     for (name, value) in command.get_envs() {

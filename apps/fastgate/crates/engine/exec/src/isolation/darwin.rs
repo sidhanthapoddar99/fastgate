@@ -16,6 +16,9 @@ pub mod census;
 pub mod group;
 pub mod ledger;
 pub mod policer;
+// The macOS producer home runs its producers here; Linux builds it only to test its rules.
+#[cfg(any(target_os = "macos", test))]
+pub(crate) mod producer;
 pub mod source;
 pub mod stop;
 pub mod tracker;

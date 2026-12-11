@@ -43,7 +43,7 @@ impl Runner<'_, '_> {
             destination,
             self.memory_wait,
             self.interrupt,
-            std::os::unix::net::UnixStream::try_clone,
+            fastgate_base::pipe::Writer::try_clone,
         );
         if estimate && let Ok(Some(finished)) = &mut finished {
             sizing::use_kernel_peak(finished);

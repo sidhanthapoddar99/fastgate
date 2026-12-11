@@ -48,6 +48,7 @@ pub(in crate::process) fn read_bytes(
     loop {
         let bytes = match stream.read(&mut chunk) {
             Ok(0) => return Ok(output),
+            Err(e) if ended(&e) => return Ok(output),
             Ok(n) => n,
             Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
             Err(e) => return Err(format!("tool output could not be read: {e}")),
@@ -62,6 +63,12 @@ pub(in crate::process) fn read_bytes(
     }
 }
 
+/// A pipe whose writers all closed ends some reads with a broken pipe instead of a zero read, as
+/// Windows does, so that error is the stream's end, never a fault.
+fn ended(error: &io::Error) -> bool {
+    error.kind() == io::ErrorKind::BrokenPipe
+}
+
 fn read_lines(stream: impl Read, tx: &Sender<Msg>, wrap: fn(String) -> Msg) {
     let mut reader = BufReader::new(stream);
     let mut buf = Vec::new();
@@ -69,6 +76,7 @@ fn read_lines(stream: impl Read, tx: &Sender<Msg>, wrap: fn(String) -> Msg) {
         buf.clear();
         match reader.read_until(b'\n', &mut buf) {
             Ok(0) => break,
+            Err(e) if ended(&e) => break,
             Err(e) => {
                 let _ = tx.send(Msg::Unread(format!(
                     "the child's output could not be read: {e}"

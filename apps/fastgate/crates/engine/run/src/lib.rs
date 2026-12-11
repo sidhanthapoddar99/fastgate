@@ -9,13 +9,11 @@
 pub mod case;
 pub mod command;
 pub mod contract;
-#[cfg_attr(windows, path = "folder/windows.rs")]
 pub mod folder;
 pub mod judge;
 pub mod language;
 pub mod machine;
 pub mod placement;
-#[cfg_attr(not(target_os = "linux"), path = "process/portable.rs")]
 pub mod process;
 pub mod session;
 pub mod verdict_cache;

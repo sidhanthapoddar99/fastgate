@@ -127,10 +127,12 @@ knows how a platform holds that tree, through a closed set of backends:
   retirement unknown and keeps the lease.
 
 A run's guard is refused only where the host's backend reports that it cannot
-hold the memory cap the run needs. The run engine and the CLI still keep a few
-platform forks, such as the per-target process path off Linux; `ctl check`
-counts them in `scripts/config/platform-forks.txt` and lets the count only
-fall.
+hold the memory cap the run needs. The run engine and the whole CLI take one
+path on every platform: a target, a case, a capture and an interrupt all go
+through exec's producer home, which places, ends and retires a process the way
+its backend can prove. `ctl check` fails a platform fork there. The one fork
+left is the `fastgate db` refusal off Linux, listed with its reason in
+`scripts/config/platform-forks.txt`.
 
 The macOS and Windows backends are cross-checked from Linux. Native runtime
 verification remains open. On those platforms, `fastgate db` and

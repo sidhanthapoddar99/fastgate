@@ -1,12 +1,8 @@
 //! `fastgate db copy` and `fastgate db drop`: a copy for a caller inside a database run, such as a
 //! pytest fixture, and its drop.
 
-use crate::frame::spec::{Doc, Example};
-#[cfg(target_os = "linux")]
-use crate::frame::spec::{Failure, Outcome};
-#[cfg(target_os = "linux")]
-use clap::ArgMatches;
-use clap::{Arg, Command};
+use crate::frame::spec::{Doc, Example, Failure, Outcome};
+use clap::{Arg, ArgMatches, Command};
 
 pub(super) const COPY_DOC: Doc = Doc {
     path: "db copy",
@@ -82,11 +78,10 @@ pub(super) fn drop_command() -> Command {
         )
 }
 
-#[cfg(target_os = "linux")]
 pub(super) fn copy(m: &ArgMatches) -> Result<Outcome, Failure> {
     let run_file = super::run_file()?;
     let handed =
-        fastgate_db::handout::copy(&run_file, m.get_one::<String>("case").map(String::as_str))?;
+        fastgate_db::cli::copy(&run_file, m.get_one::<String>("case").map(String::as_str))?;
     let mut text = format!("copy {}\n", handed.name);
     for (schema, url) in handed.schemas.iter().zip(&handed.urls) {
         text.push_str(&format!("schema {schema} {url}\n"));
@@ -97,11 +92,10 @@ pub(super) fn copy(m: &ArgMatches) -> Result<Outcome, Failure> {
     Ok(Outcome::new().text(text).field("copy", &handed))
 }
 
-#[cfg(target_os = "linux")]
 pub(super) fn drop(m: &ArgMatches) -> Result<Outcome, Failure> {
     let run_file = super::run_file()?;
     let name = m.get_one::<String>("name").expect("required");
-    fastgate_db::handout::drop(&run_file, name)?;
+    fastgate_db::cli::drop(&run_file, name)?;
     Ok(Outcome::new()
         .text(format!("dropped {name}"))
         .field("dropped", name))

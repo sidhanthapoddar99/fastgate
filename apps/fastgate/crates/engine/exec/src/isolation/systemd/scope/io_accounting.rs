@@ -1,10 +1,16 @@
-//! The existing opt-in system-manager I/O accounting installer.
+//! Exact write accounting for target scopes: whether the user manager delegates `io`, and when it
+//! does not, the drop-in that would make it, installed only through the opt-in installer.
 
+use crate::capabilities::writes::{Accounting, DropIn};
+use std::collections::BTreeSet;
 use std::io;
+use std::path::Path;
 use std::process::{Command, ExitStatus};
 
 #[doc(hidden)]
 pub const INSTALLER: &str = include_str!("io_install.py");
+
+const DROP_IN: &str = "60-fastgate-io-accounting.conf";
 
 pub fn install(path: &str, content: &str) -> io::Result<ExitStatus> {
     fastgate_base::launch::status(Command::new("/usr/bin/sudo").args([
@@ -18,3 +24,93 @@ pub fn install(path: &str, content: &str) -> io::Result<ExitStatus> {
         content,
     ]))
 }
+
+/// How the live user manager counts a scope's writes, with the drop-in that would make them exact.
+pub(crate) fn accounting() -> Accounting {
+    let uid = rustix::process::getuid().as_raw();
+    let unit = format!("user@{uid}.service");
+    if super::io_available() {
+        return Accounting::Exact;
+    }
+    match propose(&unit) {
+        Ok(fix) => Accounting::Fallback {
+            reason: "the live user manager does not expose io".to_owned(),
+            fix,
+        },
+        Err(reason) => Accounting::Fallback { reason, fix: None },
+    }
+}
+
+pub(crate) fn install_drop_in(fix: &DropIn) -> io::Result<()> {
+    let code = install(&fix.path, &fix.content)?;
+    if code.success() {
+        Ok(())
+    } else {
+        Err(io::Error::other(format!(
+            "systemd fix exited {code}; inspect {} and the system manager reload",
+            fix.path
+        )))
+    }
+}
+
+fn controllers(path: &Path) -> Result<BTreeSet<String>, String> {
+    std::fs::read_to_string(path)
+        .map_err(|error| format!("{}: {error}", path.display()))
+        .and_then(|value| parse(&value))
+}
+
+fn parse(value: &str) -> Result<BTreeSet<String>, String> {
+    let names: BTreeSet<_> = value.split_whitespace().map(str::to_owned).collect();
+    if names.iter().all(|name| {
+        name.bytes()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit())
+    }) {
+        Ok(names)
+    } else {
+        Err("systemd returned an invalid controller name".into())
+    }
+}
+
+fn propose(unit: &str) -> Result<Option<DropIn>, String> {
+    let path = Path::new(crate::isolation::systemd::cgroup::ROOT).join("cgroup.controllers");
+    if !controllers(&path)?.contains("io") {
+        return Err("the kernel's root cgroup does not provide io".into());
+    }
+    let out = fastgate_base::launch::output(Command::new("systemctl").args([
+        "show",
+        "--property=DelegateControllers",
+        "--value",
+        "--",
+        unit,
+    ]))
+    .map_err(|error| format!("systemctl: {error}"))?;
+    if !out.status.success() {
+        return Err(format!(
+            "systemctl could not read the controllers of {unit}"
+        ));
+    }
+    let configured = std::str::from_utf8(&out.stdout)
+        .map_err(|_| "systemd did not return controller names as UTF-8")?;
+    let names = parse(configured)?;
+    if names.is_empty() {
+        return Err(format!("systemd reported no controllers for {unit}"));
+    }
+    Ok(from_controllers(unit, names))
+}
+
+fn from_controllers(unit: &str, mut names: BTreeSet<String>) -> Option<DropIn> {
+    if !names.insert("io".to_owned()) {
+        // A restart or an ancestor of the user manager may be all that needs attention.
+        return None;
+    }
+    let names = names.into_iter().collect::<Vec<_>>().join(" ");
+    Some(DropIn {
+        path: format!("/etc/systemd/system/{unit}.d/{DROP_IN}"),
+        content: format!("[Service]\nDelegate={names}\n"),
+        reload: "sudo systemctl daemon-reload",
+        takes_effect: "After the next clean start of the user manager.",
+    })
+}
+
+#[cfg(test)]
+mod tests;

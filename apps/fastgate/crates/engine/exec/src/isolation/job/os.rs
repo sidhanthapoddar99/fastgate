@@ -29,7 +29,6 @@ pub(crate) fn os_error(error: firehazard::Error) -> io::Error {
 #[derive(Debug)]
 pub(crate) struct Job {
     handle: Mutex<job::OwnedHandle>,
-    name: Option<String>,
 }
 
 /// The limits a Job is made with.
@@ -47,7 +46,6 @@ impl Job {
         let handle = job::create_job_object_w(None, name).map_err(os_error)?;
         let job = Self {
             handle: Mutex::new(handle),
-            name: name.map(str::to_owned),
         };
         let mut limits = ExtendedLimitInformation::default();
         limits.basic_limit_information.limit_flags = limit::KILL_ON_JOB_CLOSE;
@@ -77,12 +75,7 @@ impl Job {
             job::open_job_object_w(access::GENERIC_READ | access::GENERIC_WRITE, false, name)?;
         Ok(Self {
             handle: Mutex::new(handle),
-            name: Some(name.to_owned()),
         })
-    }
-
-    pub(crate) fn name(&self) -> Option<&str> {
-        self.name.as_deref()
     }
 
     pub(crate) fn handle(&self) -> MutexGuard<'_, job::OwnedHandle> {
@@ -217,7 +210,6 @@ impl JobQuery for OsQuery {
         let job = match job::open_job_object_w(access::GENERIC_READ, false, name) {
             Ok(handle) => Job {
                 handle: Mutex::new(handle),
-                name: None,
             },
             Err(e) => return Ok(Opened::Unopenable(format!("{e:?}"))),
         };

@@ -8,7 +8,7 @@ use crate::isolation::handle::{Census, Handle};
 use crate::isolation::job::evidence::{Ended, ViolationWatch};
 use crate::isolation::job::held::Held;
 use crate::isolation::job::os::{Asked, Job};
-use crate::isolation::job::start::{Plan, spawn};
+use crate::isolation::job::start::{JobChild, Plan, spawn, spawn_env};
 use crate::isolation::job::{limits, run_job_name};
 use crate::isolation::poll;
 use crate::isolation::spec::{Level, UnitSpec};
@@ -200,6 +200,33 @@ impl Unit {
             ));
         }
         spawn(&unit.job, plan).map(Held::new)
+    }
+
+    /// Starts `plan` in this unit's Job, suspended until resumed. With `outer`, the process is
+    /// put in `outer`'s Job first, so this unit's Job nests in it at its first process; without,
+    /// it nests in the Job this process runs in. With `inherit` off, the tool gets only the
+    /// plan's variables.
+    pub(crate) fn start_job(
+        &self,
+        outer: Option<&Unit>,
+        plan: &Plan<'_>,
+        inherit: bool,
+    ) -> io::Result<JobChild> {
+        let unit = self.job_unit();
+        if !unit.made {
+            return Err(io::Error::other(
+                "work starts in a Job this process made, never in the run Job it runs inside",
+            ));
+        }
+        match outer {
+            Some(outer) => spawn_env(&[&outer.job_unit().job, &unit.job], plan, inherit),
+            None => spawn_env(&[&unit.job], plan, inherit),
+        }
+    }
+
+    /// How many processes the unit's Job and the Jobs nested in it hold now.
+    pub(crate) fn active(&self) -> io::Result<u32> {
+        self.job_unit().job.active()
     }
 
     /// Whether the unit holds a process now, from the kernel's count.

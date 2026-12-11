@@ -19,7 +19,7 @@ use fastgate_workspace::config::{JobId, RunKind};
 use std::sync::Mutex;
 use std::{
     fs::File,
-    process::{Command, Stdio},
+    process::Command,
 };
 
 pub(super) fn select(work: &Work<'_>) -> Result<Graph<RunId>, String> {

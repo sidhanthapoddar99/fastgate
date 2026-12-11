@@ -9,7 +9,13 @@ pub enum Call {
     Create(u64),
     Record(u64),
     Spawn(u64),
+    /// A producer home's producer exists in the unit.
+    ProducerStart(u64),
+    /// The queue's final handoff authorized a producer's workload.
+    Authorize(u64),
     Release(u64),
+    /// A producer home ended the unit's processes.
+    Kill(u64),
     Stop(u64),
     /// A process that has only the unit's name ended its tree after its supervisor died.
     Sweep(u64),
@@ -19,7 +25,7 @@ pub enum Call {
 
 static CALLS: Mutex<Vec<Call>> = Mutex::new(Vec::new());
 
-pub(super) fn push(call: Call) {
+pub(crate) fn push(call: Call) {
     CALLS
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -43,7 +49,10 @@ impl Call {
             Self::Create(id)
             | Self::Record(id)
             | Self::Spawn(id)
+            | Self::ProducerStart(id)
+            | Self::Authorize(id)
             | Self::Release(id)
+            | Self::Kill(id)
             | Self::Stop(id)
             | Self::Sweep(id)
             | Self::Retire(id)

@@ -1,6 +1,6 @@
 //! One native case inside an already verified workload allocation.
 
-#[cfg(any(windows, target_os = "macos"))]
+#[cfg(target_os = "macos")]
 mod pipes;
 #[cfg(target_os = "linux")]
 mod unix;
@@ -31,6 +31,7 @@ use std::time::Instant;
 const HELPER: &str = "__fastgate-native-case";
 #[cfg(unix)]
 const REPORT: &str = "process-outcome";
+#[cfg(unix)]
 const CLEANUP: Duration = Duration::from_secs(6);
 
 pub struct Finished {
@@ -65,6 +66,9 @@ pub struct Request<'a> {
     pub cap: Duration,
     pub grace: Duration,
     pub max_output: usize,
+    /// The home the case belongs to. Where a case gets a home of its own, that home nests in
+    /// this one.
+    pub home: &'a crate::producer::Home,
 }
 
 /// A scoped worker may launch cases only while it is part of that verified allocation.
@@ -99,17 +103,21 @@ pub fn run(request: Request<'_>) -> io::Result<Finished> {
         .expect("the supervisor has a control pipe");
     let pid = child.id();
     let mut observed = drain::capture(
-        child,
+        crate::producer::Producer::from_child(child),
         &limits,
         started,
         ByteBudget::new(request.max_output),
         &mut || unix::cancel(pid),
     )
     .map_err(|failure| {
-        let _ = super::owned::reap(failure.child);
+        let _ = super::owned::reap(failure.child.into_child());
         io::Error::other(failure.why)
     })?;
-    let Some(mut child) = observed.child.take() else {
+    let Some(mut child) = observed
+        .child
+        .take()
+        .map(crate::producer::Exited::into_child)
+    else {
         return Err(io::Error::other(
             "the case supervisor did not supply an owned exit",
         ));
@@ -322,6 +330,45 @@ fn parent_present() -> io::Result<bool> {
             Ok(_) => return Ok(pipes[0].revents().is_empty()),
             Err(rustix::io::Errno::INTR) => {}
             Err(error) => return Err(error.into()),
+        }
+    }
+}
+
+/// Runs one case beside its siblings. On Linux the run's own process groups stay shared while it
+/// runs, so no exclusive capture reaps a sibling's tree under it.
+pub fn run_beside_siblings(request: Request<'_>) -> Result<Finished, String> {
+    #[cfg(target_os = "linux")]
+    return crate::isolation::group::tree::with_parallel_children(|| run(request))
+        .and_then(|result| result.map_err(|e| e.to_string()));
+    #[cfg(not(target_os = "linux"))]
+    return run(request).map_err(|why| why.to_string());
+}
+
+/// Proves the tree every case of a group shared retired, once every case joined and reaped its
+/// own child. Unknown blocks later launches.
+pub fn finish_group(grace: Duration) -> (super::Retire, Option<String>) {
+    use super::{Retire, owned};
+    #[cfg(target_os = "linux")]
+    {
+        use crate::isolation::group::{retire, tree};
+        if owned::children().is_empty() && tree::no_children() == Ok(true) {
+            return (Retire::Clean, None);
+        }
+        let (retired, why) = retire::tree(grace, || {});
+        if retired == Retire::Unknown || !owned::children().is_empty() {
+            owned::block_launches();
+            return (Retire::Unknown, why);
+        }
+        (retired, why)
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = grace;
+        if owned::launches_blocked() {
+            let why = "a native case did not prove its tree retired".to_owned();
+            (Retire::Unknown, Some(why))
+        } else {
+            (Retire::Clean, None)
         }
     }
 }

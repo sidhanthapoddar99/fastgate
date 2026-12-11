@@ -96,7 +96,6 @@ impl Outcome {
         }
     }
 
-    #[cfg(target_os = "linux")]
     pub(crate) fn supervised_output(&mut self) -> Option<&mut super::emit::Printed> {
         match &mut self.output {
             Output::Supervised(printed) => Some(printed),

@@ -147,7 +147,6 @@ pub(crate) struct Ctx<'a> {
     pub(crate) admission: &'a super::admission::Waits,
     pub(crate) live: Option<&'a super::events::Live>,
     pub(crate) run_config: Option<&'a Result<crate::commands::run::Prepared, Failure>>,
-    #[cfg(target_os = "linux")]
     pub(crate) insight_receipts:
         Option<&'a std::sync::Mutex<Vec<fastgate_analytics::insights::MemorySample>>>,
     pub(crate) event_address: Option<&'a fastgate_link::events::Endpoint>,

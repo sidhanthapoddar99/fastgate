@@ -1,54 +1,5 @@
-# Code that still forks on the platform outside the machine layer, with its count of forking lines.
-# The platform fork check in ctl check holds each file to exactly its count, so the list only shrinks;
-# move a fork behind exec's isolation backends or the queue's machine module and lower its line.
-1 apps/fastgate/crates/engine/run/src/case/junit/tests.rs
-13 apps/fastgate/crates/engine/run/src/command/per_file.rs
-4 apps/fastgate/crates/engine/run/src/command/per_file/execute.rs
-2 apps/fastgate/crates/engine/run/src/folder.rs
-2 apps/fastgate/crates/engine/run/src/lib.rs
-1 apps/fastgate/crates/engine/run/src/machine/tests.rs
-2 apps/fastgate/crates/engine/run/src/process/busy.rs
-17 apps/fastgate/crates/engine/run/src/process/file_launch.rs
-2 apps/fastgate/crates/engine/run/src/process/portable.rs
-3 apps/fastgate/crates/engine/run/src/session/environment.rs
-14 apps/fastgate/crates/engine/run/src/session/mod.rs
-6 apps/fastgate/crates/engine/run/src/session/per_file.rs
-9 apps/fastgate/crates/engine/run/src/session/per_file/launch.rs
-1 apps/fastgate/crates/engine/run/src/session/steps.rs
-4 apps/fastgate/crates/engine/run/src/session/target.rs
-2 apps/fastgate/crates/engine/run/src/session/watchers.rs
-4 apps/fastgate/crates/interface/cli/src/commands/db/handout.rs
-8 apps/fastgate/crates/interface/cli/src/commands/db/mod.rs
-2 apps/fastgate/crates/interface/cli/src/commands/db/session.rs
-18 apps/fastgate/crates/interface/cli/src/commands/doctor/budget.rs
-17 apps/fastgate/crates/interface/cli/src/commands/doctor/io_accounting.rs
-4 apps/fastgate/crates/interface/cli/src/commands/gate.rs
-7 apps/fastgate/crates/interface/cli/src/commands/gate/git_target/handed.rs
-2 apps/fastgate/crates/interface/cli/src/commands/gate/plan.rs
-8 apps/fastgate/crates/interface/cli/src/commands/gate/report.rs
-3 apps/fastgate/crates/interface/cli/src/commands/gate/report/tests.rs
-2 apps/fastgate/crates/interface/cli/src/commands/insights.rs
-1 apps/fastgate/crates/interface/cli/src/commands/mod.rs
-12 apps/fastgate/crates/interface/cli/src/commands/native_check/mod.rs
-5 apps/fastgate/crates/interface/cli/src/commands/native_check/pick.rs
-7 apps/fastgate/crates/interface/cli/src/commands/native_check/probe.rs
-13 apps/fastgate/crates/interface/cli/src/commands/queue/exec.rs
-3 apps/fastgate/crates/interface/cli/src/commands/queue/exec/sizing.rs
-2 apps/fastgate/crates/interface/cli/src/commands/queue/mod.rs
-1 apps/fastgate/crates/interface/cli/src/commands/queue/show.rs
-27 apps/fastgate/crates/interface/cli/src/commands/run.rs
-2 apps/fastgate/crates/interface/cli/src/commands/run/disks.rs
-4 apps/fastgate/crates/interface/cli/src/commands/run/session_environment.rs
-4 apps/fastgate/crates/interface/cli/src/commands/tui.rs
-3 apps/fastgate/crates/interface/cli/src/commands/tui/settings.rs
-2 apps/fastgate/crates/interface/cli/src/commands/wrap_db.rs
-5 apps/fastgate/crates/interface/cli/src/frame/admission.rs
-1 apps/fastgate/crates/interface/cli/src/frame/emit.rs
-1 apps/fastgate/crates/interface/cli/src/frame/events.rs
-3 apps/fastgate/crates/interface/cli/src/frame/events/agent.rs
-10 apps/fastgate/crates/interface/cli/src/frame/events/foreground.rs
-3 apps/fastgate/crates/interface/cli/src/frame/events/observe.rs
-2 apps/fastgate/crates/interface/cli/src/frame/mod.rs
-1 apps/fastgate/crates/interface/cli/src/frame/outcome.rs
-1 apps/fastgate/crates/interface/cli/src/frame/spec.rs
-3 apps/fastgate/crates/interface/cli/src/frame/worker.rs
+# Code that forks on the platform outside the machine layer, with its count of forking lines.
+# The platform fork check in ctl check holds each file to exactly its count, so the list only shrinks.
+# The database broker's commands run only where the broker runs, and the broker's server and session
+# types exist only on Linux, so the CLI picks its refusal off Linux with one path line.
+1 apps/fastgate/crates/interface/cli/src/commands/db/mod.rs

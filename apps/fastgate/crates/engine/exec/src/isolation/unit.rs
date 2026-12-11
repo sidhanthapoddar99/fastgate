@@ -128,6 +128,19 @@ enum Os {
 }
 
 impl Unit {
+    /// The slice at `dir` that this process runs inside, which its lease's launcher made and owns,
+    /// with the limits read back from it and the kill evidence its manager keeps. Only a host
+    /// whose leases are slices has one; elsewhere there is none to enter.
+    pub fn enclosing_lease_slice(dir: std::path::PathBuf, applied: Applied) -> Option<Self> {
+        #[cfg(target_os = "linux")]
+        return Some(Self::enclosing_slice(dir, applied, linux::hold_lease_unit));
+        #[cfg(not(target_os = "linux"))]
+        {
+            let _ = (dir, applied);
+            None
+        }
+    }
+
     /// The slice this process runs inside, which its lease's launcher made and owns, with the
     /// limits read back from the lease's slice.
     #[cfg(target_os = "linux")]
@@ -227,16 +240,27 @@ impl Unit {
         }
     }
 
-    /// The unit of the run's `index`th target or step, inside this one.
-    #[cfg(target_os = "linux")]
-    pub fn target(&self, index: usize) -> Option<Slice> {
-        self.run_slice().map(|slice| slice.target(index))
+    /// The slice of the run's `index`th target or step, inside this one; none where no slice
+    /// holds the run.
+    pub fn target(&self, index: usize) -> Option<crate::producer::Slice> {
+        #[cfg(target_os = "linux")]
+        return self.run_slice().map(|slice| slice.target(index));
+        #[cfg(not(target_os = "linux"))]
+        {
+            let _ = index;
+            None
+        }
     }
 
-    /// One part of a target, with its own memory peak and scope names.
-    #[cfg(target_os = "linux")]
-    pub fn part(&self, target: usize, part: usize) -> Option<Slice> {
-        self.run_slice().map(|slice| slice.part(target, part))
+    /// The slice of one part of a target, with its own memory peak and scope names.
+    pub fn part(&self, target: usize, part: usize) -> Option<crate::producer::Slice> {
+        #[cfg(target_os = "linux")]
+        return self.run_slice().map(|slice| slice.part(target, part));
+        #[cfg(not(target_os = "linux"))]
+        {
+            let _ = (target, part);
+            None
+        }
     }
 
     #[cfg(target_os = "linux")]

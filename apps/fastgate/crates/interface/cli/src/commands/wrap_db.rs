@@ -73,7 +73,6 @@ fn command() -> Command {
         )
 }
 
-#[cfg(target_os = "linux")]
 fn run(_ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
     let words: Vec<OsString> = m
         .get_many::<OsString>("program")
@@ -82,13 +81,8 @@ fn run(_ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
         .collect();
     let run_file = super::db::run_file()?;
     let (program, args) = words.split_first().expect("one word at least");
-    let ended = fastgate_db::wrap::wrap_scoped(&run_file, program, args)?;
+    let ended = fastgate_db::cli::wrap(&run_file, program, args)?;
     Ok(Outcome::new()
         .diagnostics(ended.warnings)
         .exit(super::db::passing_on(&ended.status)))
-}
-
-#[cfg(not(target_os = "linux"))]
-fn run(_ctx: &Ctx, _args: &ArgMatches) -> Result<Outcome, Failure> {
-    Err(fastgate_db::unavailable().into())
 }

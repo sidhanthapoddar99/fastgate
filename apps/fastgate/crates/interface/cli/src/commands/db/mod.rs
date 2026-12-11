@@ -3,28 +3,13 @@
 //! copy to a caller inside a run. `wrap-db`, the per-case wrapper, is its own command.
 
 mod handout;
-#[cfg(target_os = "linux")]
-mod resolve;
+#[cfg_attr(not(target_os = "linux"), path = "refused.rs")]
+mod served;
 mod session;
-#[cfg(target_os = "linux")]
-mod status;
 
 use super::load_args::{CONFIG_VARS, load_args};
 use crate::frame::spec::{Ctx, Doc, EnvVar, Example, Failure, Group, Outcome, Spec};
 use clap::{Arg, ArgAction, ArgMatches, Command};
-#[cfg(target_os = "linux")]
-use fastgate_diag::{Diagnostic, codes::cli as cli_code};
-
-#[cfg(target_os = "linux")]
-fn maintain_borrower(
-    store: &fastgate_queue::Store,
-    action: fastgate_db::BorrowerAction<'_>,
-) -> fastgate_diag::Result<()> {
-    match action {
-        fastgate_db::BorrowerAction::Prepare(run) => store.settle_retained_tree(run).map(|_| ()),
-        fastgate_db::BorrowerAction::Cleaned(run) => store.acknowledge_tree(run),
-    }
-}
 
 const RUN_FILE_VAR: EnvVar = EnvVar {
     name: fastgate_base::env::DB_RUN_FILE_ENV,
@@ -152,30 +137,25 @@ fn command() -> Command {
         .subcommand(handout::drop_command())
 }
 
-#[cfg(target_os = "linux")]
 fn run(ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
     match m.subcommand() {
-        Some(("status", _)) => status::status(),
-        Some(("gc", sub)) => status::gc(sub.get_flag("stop")),
-        Some(("session", sub)) => session::run(ctx, sub),
         Some(("copy", sub)) => handout::copy(sub),
         Some(("drop", sub)) => handout::drop(sub),
-        _ => Err(Diagnostic::error(
-            &cli_code::MISSING_COMMAND,
-            "`fastgate db` needs a subcommand",
-        )
-        .into()),
+        _ => served::served(ctx, m),
     }
 }
 
-/// The run file this process's run set, for `copy`, `drop` and `wrap-db`.
-#[cfg(target_os = "linux")]
+/// The run file this process's run set, for `copy`, `drop` and `wrap-db`. Where the broker cannot
+/// run, its refusal comes first, so nothing is read.
 pub(crate) fn run_file() -> Result<std::path::PathBuf, Failure> {
+    if let Some(refused) = fastgate_db::cli::refusal() {
+        return Err(refused.into());
+    }
     std::env::var_os(fastgate_base::env::DB_RUN_FILE_ENV)
         .filter(|v| !v.is_empty())
         .map(std::path::PathBuf::from)
         .ok_or_else(|| {
-            Diagnostic::error(
+            fastgate_diag::Diagnostic::error(
                 &fastgate_diag::codes::db::NO_RUN_FILE,
                 format!("{} is not set", fastgate_base::env::DB_RUN_FILE_ENV),
             )
@@ -184,15 +164,9 @@ pub(crate) fn run_file() -> Result<std::path::PathBuf, Failure> {
 }
 
 /// How a wrapper passes its child's end on: the same exit code, or death by the same signal.
-#[cfg(target_os = "linux")]
 pub(crate) fn passing_on(status: &std::process::ExitStatus) -> crate::frame::spec::Exit {
-    match fastgate_db::child::pass_on(status) {
-        fastgate_db::child::PassOn::Code(c) => crate::frame::spec::Exit::Child(c),
-        fastgate_db::child::PassOn::Signal(s) => crate::frame::spec::Exit::Signal(s),
+    match fastgate_db::cli::pass_on(status) {
+        fastgate_db::cli::PassOn::Code(c) => crate::frame::spec::Exit::Child(c),
+        fastgate_db::cli::PassOn::Signal(s) => crate::frame::spec::Exit::Signal(s),
     }
-}
-
-#[cfg(not(target_os = "linux"))]
-fn run(_ctx: &Ctx, _args: &ArgMatches) -> Result<Outcome, Failure> {
-    Err(fastgate_db::unavailable().into())
 }

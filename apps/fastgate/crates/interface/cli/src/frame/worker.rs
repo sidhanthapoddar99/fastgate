@@ -45,10 +45,9 @@ pub(crate) struct Coordinator {
     pub supervisor: (u32, u64),
 }
 
-#[cfg(target_os = "linux")]
 impl Coordinator {
     pub(crate) fn current(run: fastgate_base::RunId) -> fastgate_diag::Result<Self> {
-        let supervisor = fastgate_link::this_process().map_err(|_| no_start_time())?;
+        let supervisor = fastgate_link::this_process().map_err(|e| no_start_time(&e))?;
         Ok(Self { run, supervisor })
     }
 
@@ -60,15 +59,8 @@ impl Coordinator {
 
 /// Why a coordinator could not name itself, in the words and code the queue gives for its own
 /// start time.
-#[cfg(target_os = "linux")]
-fn no_start_time() -> Box<fastgate_diag::Diagnostic> {
-    fastgate_diag::Diagnostic::io(
-        &fastgate_diag::codes::queue::MACHINE_UNREADABLE,
-        &fastgate_base::proc::stat_path("self"),
-        "read",
-        &"no start time",
-    )
-    .boxed()
+fn no_start_time(why: &io::Error) -> Box<fastgate_diag::Diagnostic> {
+    fastgate_queue::machine::procs::unnamed_self(&why.to_string())
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize)]
@@ -135,7 +127,6 @@ impl Recipe {
         Self(Sha256::digest(recipe.as_bytes()).into())
     }
 
-    #[cfg(target_os = "linux")]
     pub(crate) fn bind(self, assignment: &impl Serialize) -> io::Result<Self> {
         let mut digest = Sha256::new();
         digest.update(self.0);
@@ -202,7 +193,7 @@ mod tests {
 mod start_time_tests {
     #[test]
     fn a_coordinator_that_cannot_name_itself_says_so_in_the_queues_words() {
-        let diagnostic = super::no_start_time();
+        let diagnostic = super::no_start_time(&std::io::Error::other("unreadable"));
         assert_eq!(
             diagnostic.cause,
             "/proc/self/stat could not be read: no start time"

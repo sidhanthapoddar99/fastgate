@@ -265,10 +265,10 @@ if (( source_inventory_ok )); then check_doc_pointers "$manifest_list"
 else could_not_run "could not enumerate files for the doc pointer check"; fi
 
 step "platform forks"
-# The run engine, the queue outside its machine layer and disk probe, and the CLI's commands and
-# frame run one execution path on every platform, reaching the platform only through exec's
-# isolation backends or the queue's machine module, so a fork on target_os there is a second path
-# that only one platform tests. Forks not yet moved are listed with their count, which only shrinks.
+# The run engine, the queue outside its machine layer and disk probe, and the whole CLI run one
+# execution path on every platform, reaching the platform only through exec's isolation backends,
+# base, or the queue's machine module, so a fork on target_os there is a second path that only one
+# platform tests. A fork that must stay is listed with its count and reason, and the count only shrinks.
 if (( source_inventory_ok )); then
   check_platform_forks "$manifest_list" scripts/config/platform-forks.txt
 else could_not_run "could not enumerate files for the platform fork check"; fi

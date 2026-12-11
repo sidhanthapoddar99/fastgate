@@ -51,7 +51,6 @@ impl Details {
         details
     }
 
-    #[cfg(any(test, target_os = "linux"))]
     pub(crate) fn merge(&mut self, doc: &Value) {
         let Some(details) = read(doc) else { return };
         self.add_dropped(details.bytes_dropped);

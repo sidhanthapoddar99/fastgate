@@ -70,7 +70,7 @@ pub(in crate::commands::native_check) fn check(
     } else {
         let parent = lease
             .enclosing_slice()?
-            .map(|root| crate::commands::run::lease_unit(lease, &root, root.clone()));
+            .and_then(|root| crate::commands::run::lease_unit(lease, &root, root.clone()));
         Session::under(parent.as_ref(), register)
     }
     .map_err(|error| {

@@ -33,8 +33,9 @@ rustix.workspace = true
 winapi-util.workspace = true
 
 [dev-dependencies]
-# A test build takes its scratch from the fixture runtime, never the account's.
-fastgate-exec = { workspace = true, features = ["test-scratch"] }
+# A test build takes its scratch from the fixture runtime, never the account's, and can run its
+# targets on a fake isolation backend.
+fastgate-exec = { workspace = true, features = ["test-isolation", "test-scratch"] }
 
 [lints]
 workspace = true

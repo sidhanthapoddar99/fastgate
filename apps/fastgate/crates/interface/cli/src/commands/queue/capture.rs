@@ -5,9 +5,8 @@ mod credentials;
 use credentials::secrets;
 use std::ffi::OsString;
 use std::fs::File;
+use fastgate_base::pipe::{self, Reader, Writer};
 use std::io::{self, ErrorKind, Read, Write};
-use std::os::fd::{AsFd, OwnedFd};
-use std::os::unix::net::UnixStream;
 use std::process::Stdio;
 use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
 use std::time::{Duration, Instant};
@@ -25,9 +24,9 @@ impl Capture {
     pub(in crate::commands) fn start(
         log: File,
         argv: &[OsString],
-        duplicate: impl FnOnce(&UnixStream) -> io::Result<UnixStream>,
+        duplicate: impl FnOnce(&Writer) -> io::Result<Writer>,
     ) -> io::Result<(Self, Stdio, Stdio)> {
-        let (reader, writer) = UnixStream::pair()?;
+        let (reader, writer) = pipe::pair()?;
         let copy = duplicate(&writer)?;
         let capture = Self::reader(
             reader,
@@ -41,8 +40,8 @@ impl Capture {
         let values = secrets(argv);
         // A capture socket or pipeline can receive both descriptors. Filter their original
         // byte order together so a credential can span writes to stdout and stderr.
-        if same_capture_sink(io::stdout(), io::stderr())? {
-            let (reader, writer) = UnixStream::pair()?;
+        if pipe::stdout_shares_stderr()? {
+            let (reader, writer) = pipe::pair()?;
             let copy = writer.try_clone()?;
             let capture = Self::reader(reader, io::stdout(), values)?;
             return Ok((vec![capture], fd(writer), fd(copy)));
@@ -55,8 +54,8 @@ impl Capture {
         stderr: impl Write + Send + 'static,
         values: Vec<Vec<u8>>,
     ) -> io::Result<(Vec<Self>, Stdio, Stdio)> {
-        let (out, out_writer) = UnixStream::pair()?;
-        let (err, err_writer) = UnixStream::pair()?;
+        let (out, out_writer) = pipe::pair()?;
+        let (err, err_writer) = pipe::pair()?;
         let out = Self::reader(out, stdout, values.clone())?;
         match Self::reader(err, stderr, values) {
             Ok(err) => Ok((vec![out, err], fd(out_writer), fd(err_writer))),
@@ -69,11 +68,11 @@ impl Capture {
     }
 
     fn reader(
-        input: UnixStream,
+        mut input: Reader,
         sink: impl Write + Send + 'static,
         secrets: Vec<Vec<u8>>,
     ) -> io::Result<Self> {
-        input.set_read_timeout(Some(Duration::from_millis(100)))?;
+        input.set_read_timeout(Duration::from_millis(100))?;
         let (done, signal) = mpsc::channel();
         let worker = std::thread::Builder::new()
             .name("fastgate-output".into())
@@ -99,25 +98,8 @@ pub(in crate::commands) fn finish_all(captures: Vec<Capture>) -> Vec<io::Error> 
         .collect()
 }
 
-fn same_capture_sink(out: impl AsFd, err: impl AsFd) -> io::Result<bool> {
-    use rustix::fs::{FileType, OFlags, fcntl_getfl, fstat};
-    let stdout = fstat(&out)?;
-    let stderr = fstat(&err)?;
-    if (stdout.st_dev, stdout.st_ino) != (stderr.st_dev, stderr.st_ino) {
-        return Ok(false);
-    }
-    match FileType::from_raw_mode(stdout.st_mode) {
-        FileType::Socket => Ok(true),
-        FileType::Fifo => {
-            let writable = |flags: OFlags| flags & OFlags::ACCMODE != OFlags::RDONLY;
-            Ok(writable(fcntl_getfl(&out)?) && writable(fcntl_getfl(&err)?))
-        }
-        _ => Ok(false),
-    }
-}
-
-fn fd(stream: UnixStream) -> Stdio {
-    Stdio::from(OwnedFd::from(stream))
+fn fd(writer: Writer) -> Stdio {
+    Stdio::from(writer)
 }
 
 enum Drain {
@@ -143,7 +125,7 @@ impl Drain {
 }
 
 fn filter(
-    mut input: UnixStream,
+    mut input: Reader,
     mut output: impl Write,
     secrets: &[Vec<u8>],
     done: Receiver<()>,
@@ -212,15 +194,6 @@ mod tests {
         let faults = finish_all(vec![capture("first filter"), capture("second filter")]);
         let messages: Vec<_> = faults.iter().map(ToString::to_string).collect();
         assert_eq!(messages, ["first filter", "second filter"]);
-    }
-
-    #[test]
-    fn only_the_two_pipe_writers_share_a_capture_filter() {
-        let (reader, writer) = io::pipe().expect("pipe");
-        let other = writer.try_clone().expect("duplicate writer");
-        assert!(same_capture_sink(&writer, &other).expect("identical writers"));
-        assert!(!same_capture_sink(&writer, &reader).expect("read end"));
-        assert!(!same_capture_sink(&reader, &writer).expect("read end"));
     }
 
     #[test]

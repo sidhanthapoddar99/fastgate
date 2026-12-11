@@ -3,14 +3,11 @@
 //! lasts until every process it started has exited. The caller can name a repeatable workload
 //! whose own scope supplies resource estimates for later admissions.
 
-#[cfg(target_os = "linux")]
 mod attempt;
 mod request;
 mod sizing;
 
-#[cfg(target_os = "linux")]
 use super::capture;
-#[cfg(target_os = "linux")]
 use attempt::{Attempt, Runner};
 use sizing::Sizing;
 
@@ -23,20 +20,15 @@ use fastgate_base::RunId;
 use fastgate_base::format::{bytes, duration};
 use fastgate_diag::{Diagnostic, codes::queue as code};
 use fastgate_queue::Ended;
-#[cfg(target_os = "linux")]
 use fastgate_queue::Finished;
 use fastgate_queue::Launch;
 use fastgate_queue::history::Measured;
 use fastgate_queue::launch::Interrupt;
 use fastgate_queue::launch::StartWait;
 use fastgate_schedule::{Ask, Class, Priority};
-#[cfg(not(target_os = "linux"))]
-use fastgate_store::logs::TextLog;
 use fastgate_store::{Area, logs::Activity};
 use serde::Serialize;
 use std::ffi::OsString;
-#[cfg(unix)]
-use std::os::unix::process::ExitStatusExt;
 use std::path::PathBuf;
 
 pub(super) fn command() -> Command {
@@ -155,7 +147,9 @@ impl Report {
                 Ended::Retired(_) => "retired",
             },
             exit_code: status.and_then(|s| s.code()),
-            signal: status.and_then(signal),
+            signal: status
+                .as_ref()
+                .and_then(fastgate_base::process::ending::exit_signal),
             left: finished.map_or(0, |f| f.left),
             measured: finished.and_then(|f| f.measured),
             expected_ms: lease.record().ticket.expected_ms,
@@ -165,17 +159,6 @@ impl Report {
     }
 }
 
-#[cfg(unix)]
-fn signal(status: std::process::ExitStatus) -> Option<i32> {
-    status.signal()
-}
-
-#[cfg(windows)]
-fn signal(_: std::process::ExitStatus) -> Option<i32> {
-    None
-}
-
-#[cfg(target_os = "linux")]
 pub(super) fn run(ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
     let (home, mut queue, mut warnings) = open()?;
     let logs = home.path(Area::Logs);
@@ -285,7 +268,6 @@ fn interrupted_outcome(
     report.diagnostic(stopped)
 }
 
-#[cfg(target_os = "linux")]
 enum Destination<'a> {
     Log(&'a std::path::Path, std::fs::File),
     Inherit,
@@ -293,7 +275,6 @@ enum Destination<'a> {
 
 /// Starts the command under the lease, its output in the log at `output` when one is named, and
 /// waits for it; `None` when the run was cancelled before it started.
-#[cfg(target_os = "linux")]
 fn launch(
     lease: &mut fastgate_queue::Lease,
     argv: &[OsString],
@@ -301,8 +282,8 @@ fn launch(
     memory_wait: StartWait,
     interrupt: &Interrupt,
     duplicate: impl FnOnce(
-        &std::os::unix::net::UnixStream,
-    ) -> std::io::Result<std::os::unix::net::UnixStream>,
+        &fastgate_base::pipe::Writer,
+    ) -> std::io::Result<fastgate_base::pipe::Writer>,
 ) -> Result<Option<Finished>, Failure> {
     let run = lease.run().clone();
     let failure = |e: std::io::Error| {
@@ -363,7 +344,6 @@ fn launch(
 }
 
 /// The warnings a finished run earns: a run that could not be measured, and processes it left.
-#[cfg(target_os = "linux")]
 fn warn(
     lease: &fastgate_queue::Lease,
     ended: &Ended,
@@ -491,92 +471,3 @@ fn outcome(
 
 #[cfg(all(test, target_os = "linux"))]
 mod tests;
-
-#[cfg(not(target_os = "linux"))]
-pub(super) fn run(ctx: &Ctx, args: &ArgMatches) -> Result<Outcome, Failure> {
-    use crate::commands::portable;
-    use fastgate_schedule::Wait;
-    let (home, mut queue, mut warnings) = open()?;
-    let logs = home.path(Area::Logs);
-    let activity = ctx
-        .json
-        .then(|| Activity::start(&logs))
-        .transpose()
-        .map_err(log_fault)?;
-    let project = project(&queue, args, &mut warnings)?;
-    let mut request = request::request(&project, args)?;
-    let requested = Requested::from(&request.ask);
-    let sizing = args
-        .get_one::<String>("estimate")
-        .map(|key| Sizing::load(&queue, &mut request, key))
-        .transpose()?;
-    let (target, priority) = (request.target.clone(), request.priority);
-    queue.disk_paths.push(project.root);
-    let argv: Vec<OsString> = args
-        .get_many::<OsString>("command")
-        .expect("required")
-        .cloned()
-        .collect();
-    let wait = if args.get_flag("no-wait") {
-        Wait::No
-    } else {
-        Wait::Until(portable::deadline())
-    };
-    let interrupt = Interrupt::catch().map_err(portable::fault)?;
-    let run = request.run.clone();
-    let mut lease = queue.admit_observed(request, wait, &interrupt, &mut |verdict| {
-        ctx.admission.observe(&run, &target, verdict);
-    })?;
-    let (output, capture, streams) = if let Some(activity) = activity {
-        let (file, path) = log_file(&logs, lease.run())?;
-        let (mut read, write) = std::io::pipe().map_err(log_fault)?;
-        let streams = (write.try_clone().map_err(log_fault)?, write);
-        let capture = std::thread::Builder::new()
-            .spawn(move || {
-                let _activity = activity;
-                std::io::copy(&mut read, &mut TextLog::new(file))
-            })
-            .map_err(log_fault)?;
-        (Some(path), Some(capture), Some(streams))
-    } else {
-        (None, None, None)
-    };
-    let launched = lease.launch_observed(&argv, StartWait::No, &interrupt, |cmd| {
-        if let Some((out, err)) = streams {
-            cmd.stdout(out).stderr(err);
-        }
-    });
-    let finished = match launched? {
-        Launch::Started(started) => started.wait_observed(&interrupt, |_| {})?,
-        Launch::Cancelled => {
-            return Ok(interrupted_outcome(
-                lease.run(),
-                warnings,
-                Failure(Vec::new()),
-                output,
-            ));
-        }
-    };
-    if let Some(capture) = capture {
-        capture
-            .join()
-            .map_err(|_| log_fault("output reader stopped"))?
-            .map_err(log_fault)?;
-    }
-    if let Some(sizing) = sizing {
-        warnings.extend(sizing.record(&finished));
-    }
-    let asked = Asked {
-        project: project.id,
-        target,
-        priority,
-        requested,
-    };
-    let report = Report::new(asked, &lease, &finished.ended, Some(&finished), output);
-    let result = outcome(report, &finished.ended, &argv, warnings)?;
-    Ok(if interrupt.requested() {
-        result.exit(Exit::Interrupted)
-    } else {
-        result
-    })
-}

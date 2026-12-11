@@ -10,6 +10,7 @@
 pub mod evidence;
 pub mod limits;
 pub mod presence;
+pub(crate) mod producer;
 pub mod query;
 pub mod start;
 

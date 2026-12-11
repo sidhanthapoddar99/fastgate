@@ -7,234 +7,71 @@
 //! through a name in it.
 
 mod producer;
+use fastgate_base::fs::claimed::Claimed;
 use fastgate_exec::scratch::Scratch;
 pub use producer::Producer;
 
-use nix::fcntl::{OFlag, openat, renameat};
-use nix::sys::stat::{FileStat, Mode, fstat, mkdirat};
-use nix::unistd::{UnlinkatFlags, unlinkat};
-use std::ffi::OsStr;
 use std::fs::File;
-use std::io::{Read, Write};
-use std::os::fd::OwnedFd;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 /// A folder this run made.
 #[derive(Debug, Clone)]
-pub struct Folder {
-    path: PathBuf,
-    dev: u64,
-    ino: u64,
-    uid: u32,
-}
+pub struct Folder(Claimed);
 
 impl Folder {
-    const DIRECTORY: OFlag = OFlag::O_RDONLY
-        .union(OFlag::O_DIRECTORY)
-        .union(OFlag::O_NOFOLLOW)
-        .union(OFlag::O_CLOEXEC);
-
     /// Makes the folder at `path`, which must not exist yet, readable by its user alone.
     pub fn claim(path: &Path) -> Result<Self, String> {
-        use std::os::unix::fs::DirBuilderExt;
-        std::fs::DirBuilder::new()
-            .mode(0o700)
-            .create(path)
-            .map_err(|e| format!("{} could not be made this run's own: {e}", path.display()))?;
-        let fd = Self::open_path(path)?;
-        Self::claimed(path.to_owned(), &fd)
+        Claimed::claim(path).map(Self)
     }
 
     /// Reopen a coordinator-owned directory by the identity recorded when it was claimed.
     pub fn reopen_claim(path: &Path, identity: (u64, u64)) -> Result<Self, String> {
-        let fd = Self::open_path(path)?;
-        let st = stat_of(&fd, path)?;
-        if stat_id(&st) != identity
-            || st.st_uid != rustix::process::geteuid().as_raw()
-            || st.st_mode & 0o077 != 0
-        {
-            return Err(format!(
-                "{} is no longer this invocation's private folder",
-                path.display()
-            ));
-        }
-        Self::claimed(path.to_owned(), &fd)
+        Claimed::reopen_claim(path, identity).map(Self)
     }
 
     /// Opens an existing private run folder without creating it or following its final name.
     pub fn open_private(path: &Path) -> Result<Self, String> {
-        let fd = Self::open_path(path)?;
-        let st = stat_of(&fd, path)?;
-        if st.st_uid != rustix::process::geteuid().as_raw() || st.st_mode & 0o077 != 0 {
-            return Err(format!("{} is not a private run folder", path.display()));
-        }
-        Self::claimed(path.to_owned(), &fd)
+        Claimed::open_private(path).map(Self)
     }
 
     pub fn identity(&self) -> (u64, u64) {
-        (self.dev, self.ino)
-    }
-
-    fn claimed(path: PathBuf, fd: &OwnedFd) -> Result<Self, String> {
-        let st = stat_of(fd, &path)?;
-        Ok(Self {
-            path,
-            dev: stat_id(&st).0,
-            ino: stat_id(&st).1,
-            uid: st.st_uid,
-        })
+        self.0.identity()
     }
 
     /// Claims a directory beneath this run's verified folder.
     pub fn claim_child(&self, name: &str) -> Result<Self, String> {
-        file_name(name)?;
-        let dir = self.open()?;
-        let path = self.path.join(name);
-        let failed = |e| format!("{} could not be made this run's own: {e}", path.display());
-        mkdirat(&dir, name, Mode::S_IRWXU).map_err(failed)?;
-        let fd = openat(&dir, name, Self::DIRECTORY, Mode::empty()).map_err(failed)?;
-        Self::claimed(path, &fd)
+        self.0.claim_child(name).map(Self)
     }
 
     /// Opens a private log as a new file. An existing entry is always a fault.
     pub fn new_file(&self, name: &str) -> Result<File, String> {
-        file_name(name)?;
-        let flags =
-            OFlag::O_WRONLY | OFlag::O_CREAT | OFlag::O_EXCL | OFlag::O_NOFOLLOW | OFlag::O_CLOEXEC;
-        openat(&self.open()?, name, flags, Mode::S_IRUSR | Mode::S_IWUSR)
-            .map(File::from)
-            .map_err(|e| {
-                format!(
-                    "the log {} could not be created: {e}",
-                    self.path.join(name).display()
-                )
-            })
+        self.0.new_file(name)
     }
 
     pub fn path(&self) -> &Path {
-        &self.path
+        self.0.path()
     }
 
     /// The bytes of a regular file in this exact folder, or `None` when the name is absent.
     pub fn read(&self, name: &str) -> Result<Option<Vec<u8>>, String> {
-        self.read_bounded(name, usize::MAX)
+        self.0.read(name)
     }
 
     /// Like `read`, refusing a record larger than the limit.
     pub fn read_bounded(&self, name: &str, max: usize) -> Result<Option<Vec<u8>>, String> {
-        file_name(name)?;
-        let dir = self.open()?;
-        let shown = self.path.join(name);
-        let flags = OFlag::O_RDONLY | OFlag::O_NOFOLLOW | OFlag::O_NONBLOCK | OFlag::O_CLOEXEC;
-        let fd = match openat(&dir, name, flags, Mode::empty()) {
-            Ok(fd) => fd,
-            Err(nix::errno::Errno::ENOENT) => return Ok(None),
-            Err(nix::errno::Errno::ELOOP) => {
-                return Err(format!(
-                    "{} is a link, not a file a child wrote",
-                    shown.display()
-                ));
-            }
-            Err(e) => return Err(format!("{}: {e}", shown.display())),
-        };
-        let st = stat_of(&fd, &shown)?;
-        self.own(&st, &shown)?;
-        let mut bytes = Vec::new();
-        std::fs::File::from(fd)
-            .take((max as u64).saturating_add(1))
-            .read_to_end(&mut bytes)
-            .map_err(|e| format!("{}: {e}", shown.display()))?;
-        if bytes.len() > max {
-            return Err(format!("{} exceeded the record limit", shown.display()));
-        }
-        Ok(Some(bytes))
+        self.0.read_bounded(name, max)
     }
 
     /// Puts `bytes` at `name` in a new file renamed over the name, so the name is replaced, never
     /// written through.
     pub fn replace(&self, name: &str, bytes: &[u8]) -> Result<(), String> {
-        file_name(name)?;
-        let dir = self.open()?;
-        let shown = self.path.join(name);
-        let fresh = format!(".{name}.fastgate-new");
-        let _ = unlinkat(&dir, fresh.as_str(), UnlinkatFlags::NoRemoveDir);
-        let flags =
-            OFlag::O_WRONLY | OFlag::O_CREAT | OFlag::O_EXCL | OFlag::O_NOFOLLOW | OFlag::O_CLOEXEC;
-        let fd = openat(&dir, fresh.as_str(), flags, Mode::S_IRUSR | Mode::S_IWUSR)
-            .map_err(|e| format!("{} could not be written: {e}", shown.display()))?;
-        let mut file = std::fs::File::from(fd);
-        file.write_all(bytes)
-            .and_then(|()| file.sync_all())
-            .map_err(|e| format!("{} could not be written: {e}", shown.display()))?;
-        renameat(&dir, fresh.as_str(), &dir, name)
-            .map_err(|e| format!("{} could not be written: {e}", shown.display()))
+        self.0.replace(name, bytes)
     }
 
     /// Removes `name` from the folder, when it is there; a link is removed itself.
     pub fn remove(&self, name: &str) -> Result<(), String> {
-        match unlinkat(&self.open()?, name, UnlinkatFlags::NoRemoveDir) {
-            Ok(()) | Err(nix::errno::Errno::ENOENT) => Ok(()),
-            Err(e) => Err(format!(
-                "{} could not be removed: {e}",
-                self.path.join(name).display()
-            )),
-        }
+        self.0.remove(name)
     }
-
-    /// The folder, opened without following a link, and checked to be the one this run made.
-    fn open(&self) -> Result<OwnedFd, String> {
-        let fd = Self::open_path(&self.path)?;
-        let st = stat_of(&fd, &self.path)?;
-        if stat_id(&st) != (self.dev, self.ino) {
-            return Err(format!(
-                "{} is no longer the folder this run made",
-                self.path.display()
-            ));
-        }
-        Ok(fd)
-    }
-
-    fn open_path(path: &Path) -> Result<OwnedFd, String> {
-        nix::fcntl::open(path, Self::DIRECTORY, Mode::empty())
-            .map_err(|e| format!("{} could not be opened: {e}", path.display()))
-    }
-
-    /// Whether the file `st` is one a child of this run wrote: a regular file of the folder's owner
-    /// with one name.
-    fn own(&self, st: &FileStat, shown: &Path) -> Result<(), String> {
-        let refuse = |why: &str| Err(format!("{} {why}", shown.display()));
-        if st.st_mode & libc::S_IFMT != libc::S_IFREG {
-            return refuse("is not a regular file");
-        }
-        if st.st_uid != self.uid {
-            return refuse("belongs to another user than its folder");
-        }
-        if st.st_nlink != 1 {
-            return refuse("has another name too, so it may be a file from elsewhere");
-        }
-        Ok(())
-    }
-}
-
-fn file_name(name: &str) -> Result<(), String> {
-    if Path::new(name).file_name() != Some(OsStr::new(name)) {
-        return Err("a run artifact needs a single file name".to_owned());
-    }
-    Ok(())
-}
-
-#[cfg(target_os = "linux")]
-fn stat_id(st: &FileStat) -> (u64, u64) {
-    (st.st_dev, st.st_ino)
-}
-
-#[cfg(target_os = "macos")]
-fn stat_id(st: &FileStat) -> (u64, u64) {
-    (u64::from(st.st_dev.cast_unsigned()), st.st_ino)
-}
-
-fn stat_of(fd: &OwnedFd, shown: &Path) -> Result<FileStat, String> {
-    fstat(fd).map_err(|e| format!("{} could not be looked at: {e}", shown.display()))
 }
 
 #[cfg(test)]

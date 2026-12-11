@@ -1,16 +1,18 @@
-//! A native case on Windows: the case runs in a Job of its own, which it is in from its first
-//! instruction and which nests in the target's Job, so the target's commit cap charges every live
-//! case together. The case is proved gone when the kernel counts no process in its Job.
+//! A native case on Windows runs as the one producer of a case home: its Job nests in the Job of
+//! the home that asked for it, so that home's commit cap charges every live case together. The
+//! case sits in its Job from its first instruction, and it is proved gone when the kernel counts
+//! no process in its Job.
 
-use super::{Finished, Request, pipes};
-use crate::isolation::job::os::{Asked, Job};
-use crate::isolation::job::start::{Plan, spawn};
+use super::{Finished, Request};
+use crate::process::Retire;
+use crate::process::capture::ByteBudget;
+use crate::process::drain::{self, Limits, Termination};
+use crate::producer::{Cpu, Gate, Home, Sharing, Spec};
 use std::io;
 use std::path::Path;
 use std::process::ExitCode;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
-
-const TICK: Duration = Duration::from_millis(2);
 
 pub(super) fn verify_allocation(path: Option<&Path>) -> io::Result<()> {
     if path.is_some() {
@@ -21,79 +23,104 @@ pub(super) fn verify_allocation(path: Option<&Path>) -> io::Result<()> {
     Ok(())
 }
 
-/// Whether the Job holds no process once `deadline` passes, polling until then.
-fn retired(job: &Job, deadline: Instant) -> io::Result<bool> {
-    loop {
-        if job.active()? == 0 {
-            return Ok(true);
-        }
-        let left = deadline.saturating_duration_since(Instant::now());
-        if left.is_zero() {
-            return Ok(false);
-        }
-        std::thread::sleep(left.min(TICK));
-    }
-}
-
 pub(super) fn run(request: Request<'_>) -> io::Result<Finished> {
-    let (program, args) = request
-        .argv
-        .split_first()
-        .ok_or(io::ErrorKind::InvalidInput)?;
-    let (job, _) = Job::create(None, Asked::default())?;
-    let plan = Plan {
-        program: Path::new(program),
-        args,
-        env: request.environment,
-        cwd: Some(request.cwd),
+    static CASES: AtomicUsize = AtomicUsize::new(0);
+    let limits = Limits {
+        cap: Some(request.cap),
+        grace: request.grace,
     };
+    limits.check().map_err(io::Error::other)?;
     let started = Instant::now();
     let deadline = started
         .checked_add(request.cap)
         .ok_or_else(|| io::Error::other("case time limit overflow"))?;
-    let mut child = spawn(&job, &plan)?;
-    let (stdout, stderr) = pipes::output_pipes(
-        child.stdout.take().expect("case stdout is a pipe"),
-        child.stderr.take().expect("case stderr is a pipe"),
-        request.max_output,
-    )?;
-    child.resume()?;
-    let (ended, timed_out) = loop {
-        let now = Instant::now();
-        if child.try_wait()?.is_some() {
-            break (now, now >= deadline);
-        }
-        if now >= deadline {
-            break (now, true);
-        }
-        std::thread::sleep(TICK.min(deadline.saturating_duration_since(now)));
+    let home = request
+        .home
+        .case(CASES.fetch_add(1, Ordering::Relaxed), deadline)
+        .map_err(io::Error::other)?;
+    let spec = Spec {
+        argv: request.argv,
+        env: request.environment.to_vec(),
+        unexported: &[],
+        // The case's whole environment is named in the request.
+        isolated: true,
+        cwd: request.cwd,
+        marker: request.evidence.join("ready"),
     };
-    let grace = ended
-        .checked_add(request.grace)
-        .ok_or(io::ErrorKind::InvalidInput)?;
-    let leaked = !timed_out && !retired(&job, grace)?;
-    if timed_out || leaked {
-        job.terminate()?;
-        if !retired(&job, Instant::now() + super::CLEANUP)? {
-            return Err(io::Error::other("the case Job Object did not retire"));
+    let mut placed = |_: u32| Ok(());
+    let mut gate = Gate {
+        deadline: Some(deadline),
+        check: None,
+        placed: &mut placed,
+    };
+    let producer = home
+        .start(&spec, &mut gate)
+        .map_err(|error| io::Error::other(error.cause))?;
+    // The case is placed before its workload runs, so a kill always meets the workload.
+    let mut kill = || home.kill().is_ok();
+    let drained = drain::capture(
+        producer,
+        &limits,
+        started,
+        ByteBudget::new(request.max_output),
+        &mut kill,
+    );
+    let mut seen = match drained {
+        Ok(seen) => seen,
+        Err(failure) => {
+            retire(&home, vec![failure.child])?;
+            return Err(io::Error::other(failure.why));
         }
+    };
+    let Some(leader) = seen.child.take() else {
+        // The exit watcher still owns the leader, so the Job cannot be shown empty.
+        let _ = home.kill();
+        crate::process::owned::block_launches();
+        return Err(io::Error::other("the case's exit could not be confirmed"));
+    };
+    let retired = retire(&home, vec![leader])?;
+    if let Some(why) = seen.unread.take().or(seen.unseen.take()) {
+        return Err(io::Error::other(why));
     }
-    let read_until = Instant::now() + super::CLEANUP;
+    let timed_out = matches!(
+        seen.termination,
+        Termination::StartupCap | Termination::WorkloadCap
+    );
+    let leaked = !timed_out
+        && (seen.termination == Termination::PipeGrace
+            || seen.abandoned
+            || retired == Retire::Killed);
+    let [stdout, stderr] = seen.take_captured();
     Ok(Finished {
-        exit: child
-            .try_wait()?
-            .map(|code| i32::from_ne_bytes(code.to_ne_bytes())),
-        wall: ended.saturating_duration_since(started),
+        exit: seen.exit,
+        wall: seen.wall.unwrap_or_else(|| started.elapsed()),
         timed_out,
         leaked,
         survivors: false,
-        stdout: pipes::finish(stdout, read_until)?,
-        stderr: pipes::finish(stderr, read_until)?,
-        cpu: job.cpu().ok(),
-        peak_bytes: job.peak_commit().ok(),
+        stdout,
+        stderr,
+        cpu: match home.cpu() {
+            Cpu::Usec(usec) => Some(Duration::from_micros(usec)),
+            Cpu::Unknown | Cpu::Absent => None,
+        },
+        peak_bytes: home.sample().peak_bytes,
     })
 }
 
+/// Reaps the case and proves its Job empty, ending what outlived the grace. A Job that cannot be
+/// shown empty fails the case, and the home has already blocked later starts.
+fn retire(home: &Home, exited: Vec<crate::producer::Exited>) -> io::Result<Retire> {
+    let retired = home.retire(exited, Sharing::Exclusive);
+    match (retired.retire, retired.fault) {
+        (Retire::Unknown, fault) => Err(io::Error::other(
+            fault.unwrap_or_else(|| "the case Job Object did not retire".into()),
+        )),
+        (_, Some(why)) => Err(io::Error::other(why)),
+        (retire, None) => Ok(retire),
+    }
+}
+
+/// No helper process runs a Windows case: each starts inside its Job directly.
 pub(super) fn dispatch() -> Option<ExitCode> {
-    crate::supervisor::dispatch()
+    None
 }

@@ -50,6 +50,13 @@ fn role() {
             std::process::exit(7);
         }
         "spawn-sleeper" => spawn_sleeper(),
+        "orphan" => orphan(),
+        "show-var" => {
+            let set = std::env::var_os(arg()).is_some();
+            print!("{}", if set { "var-is-set" } else { "var-is-unset" });
+            let _ = std::io::stdout().flush();
+            std::process::exit(0);
+        }
         "alloc" => alloc(),
         "creep" => creep(),
         "gated" => gated(),
@@ -58,6 +65,22 @@ fn role() {
         "holder" => holder(),
         other => panic!("no role {other}"),
     }
+}
+
+/// Starts a sleeping copy of itself and exits at once, leaving the copy running in its Job.
+fn orphan() {
+    let (program, args) = argv();
+    // The sleeper is ended with this process's Job, which is what the check watches.
+    #[expect(clippy::zombie_processes, reason = "its Job ends it")]
+    let child = std::process::Command::new(program)
+        .args(args)
+        .envs(env("sleep", ""))
+        .stdout(std::process::Stdio::null())
+        .spawn()
+        .expect("a sleeper");
+    println!("sleeper {}", child.id());
+    let _ = std::io::stdout().flush();
+    std::process::exit(0);
 }
 
 /// Starts a sleeping copy of itself, prints its ID, and sleeps.

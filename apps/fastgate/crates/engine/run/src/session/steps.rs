@@ -115,7 +115,6 @@ fn one(
             .with_work_check(share.work_check()),
         Err(d) => return failed(log, d.cause.clone()),
     };
-    #[cfg(target_os = "linux")]
     let launcher = launcher.with_unit_evidence(share.unit());
     let ended = launcher.run(&step.argv, &[], Some(step.timeout), &mut |_| true);
     let finished = launcher.finish();

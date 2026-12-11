@@ -4,7 +4,7 @@ mod report;
 
 use super::share::{ShareMove, TargetShare};
 use super::{
-    Channel, Command, Driver, Failed, Failure, ObservedExit, ObservedRun, Recipe, Retired, Stdio,
+    Channel, Command, Driver, Failed, Failure, ObservedExit, ObservedRun, Recipe, Retired,
     TargetJob, WorkPhase, WorkerPlan, capture_fault, code, fault, output_fault, reports,
 };
 use crate::frame::LogDirectory;
@@ -349,12 +349,12 @@ impl Driver<'_, '_> {
             }
             abort.load(Ordering::Acquire) || self.stop_for(&job.run)
         };
-        let out = Stdio::from(report.try_clone().map_err(output_fault)?);
+        let out = report.try_clone().map_err(output_fault)?;
         let limit = self.work.loaded.config.runs[job.part.as_ref().unwrap_or(&job.target)].timeout;
         let run = self.capture.run_redirected_observed(
             &command,
             limit,
-            [out, Stdio::null()],
+            Some(out),
             &check,
             &mut observe,
         );

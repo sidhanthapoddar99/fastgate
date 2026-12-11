@@ -6,13 +6,11 @@
 use super::seen::CaseSeen;
 use crate::frame::emit::Printed;
 use crate::runview::failures::Failure;
-#[cfg(target_os = "linux")]
 use crate::runview::model::Model;
 use crate::runview::model::Snapshot;
 use crate::runview::model::human::{count, millis, ordinal};
 use crate::runview::verdict::single_line;
 use serde_json::Value;
-#[cfg(target_os = "linux")]
 use std::time::Instant;
 
 /// The cause lines one failure shows beside its first.
@@ -80,7 +78,6 @@ pub(super) fn place(wait: &fastgate_status::wait::QueueWait) -> String {
     }
 }
 
-#[cfg(target_os = "linux")]
 /// The queue's line in the log.
 pub(super) fn queue_text(model: &Model, now: Instant) -> String {
     let snap = model.snapshot(now);

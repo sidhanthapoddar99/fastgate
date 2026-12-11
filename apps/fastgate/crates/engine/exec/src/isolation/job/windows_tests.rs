@@ -1,6 +1,7 @@
 //! The Job backend against a real Windows kernel. Each check that measures something prints one
 //! `measured:` line, which a real-machine run collects with `--nocapture`.
 
+mod home;
 mod roles;
 
 use super::evidence::{Ended, ViolationWatch};
@@ -349,30 +350,6 @@ fn the_cost_of_one_case_job_and_process_is_measured() {
         "case-start-cost",
         format!("{:?} per case", began.elapsed() / CASES),
     );
-}
-
-#[test]
-fn a_held_fastgate_process_enters_its_run_job_and_waits_for_its_start() {
-    let (program, args) = roles::argv();
-    let mut command = std::process::Command::new(program);
-    command
-        .args(args)
-        .envs(roles::env("gated", ""))
-        .stdout(std::process::Stdio::piped());
-    let mut tree =
-        crate::supervisor::Tree::spawn_held(&mut command, "r1", Some(256 << 20)).expect("held");
-    let key = tree.membership_key().expect("a run Job").to_owned();
-    assert!(super::is_run_job_name(&key));
-    assert!(crate::supervisor::verify_member(&key, tree.identity()).expect("read"));
-    std::thread::sleep(Duration::from_millis(200));
-    assert!(
-        tree.try_wait().expect("read").is_none(),
-        "it waits for its start"
-    );
-    let out = tree.stdout.take().expect("stdout");
-    tree.release().expect("released");
-    let out = read_all(out);
-    assert!(out.contains("entered"), "{out}");
 }
 
 #[test]

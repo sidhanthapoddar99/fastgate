@@ -6,11 +6,8 @@
 
 use super::super::supervisor::fault;
 use crate::frame::spec::Failure;
+use fastgate_base::os_str::{Unit, ascii, ascii_units, from_units, to_units};
 use std::ffi::{OsStr, OsString};
-#[cfg(unix)]
-use std::os::unix::ffi::{OsStrExt, OsStringExt};
-#[cfg(windows)]
-use std::os::windows::ffi::{OsStrExt, OsStringExt};
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
@@ -19,36 +16,21 @@ const HANDOFF: &str = "__gate-worktree";
 /// The encoded worktree this process hands on, once it resolved or took one.
 static KEPT: OnceLock<OsString> = OnceLock::new();
 
-#[cfg(unix)]
+/// The value is the resolver's process ID, a colon and the path's exact code units, so a path that
+/// is not Unicode keeps its value.
 fn value(pid: u32, path: &Path) -> OsString {
-    let mut bytes = format!("{pid}:").into_bytes();
-    bytes.extend_from_slice(path.as_os_str().as_bytes());
-    OsString::from_vec(bytes)
+    let mut units: Vec<Unit> = ascii_units(&format!("{pid}:"));
+    units.extend(to_units(path.as_os_str()));
+    from_units(&units)
 }
 
 /// The process ID and the absolute path, or `None` for a value this module did not write.
-#[cfg(unix)]
 fn parse(value: &OsStr) -> Option<(u32, PathBuf)> {
-    let bytes = value.as_bytes();
-    let colon = bytes.iter().position(|byte| *byte == b':')?;
-    let pid = std::str::from_utf8(&bytes[..colon]).ok()?.parse().ok()?;
-    let path = PathBuf::from(OsStr::from_bytes(&bytes[colon + 1..]));
-    path.is_absolute().then_some((pid, path))
-}
-
-#[cfg(windows)]
-fn value(pid: u32, path: &Path) -> OsString {
-    let mut wide: Vec<_> = format!("{pid}:").encode_utf16().collect();
-    wide.extend(path.as_os_str().encode_wide());
-    OsString::from_wide(&wide)
-}
-
-#[cfg(windows)]
-fn parse(value: &OsStr) -> Option<(u32, PathBuf)> {
-    let wide: Vec<_> = value.encode_wide().collect();
-    let colon = wide.iter().position(|unit| *unit == u16::from(b':'))?;
-    let pid = String::from_utf16(&wide[..colon]).ok()?.parse().ok()?;
-    let path = PathBuf::from(OsString::from_wide(&wide[colon + 1..]));
+    let units = to_units(value);
+    let colon_unit = ascii_units(":");
+    let colon = units.iter().position(|unit| colon_unit[..] == [*unit])?;
+    let pid = ascii(&units[..colon])?.parse().ok()?;
+    let path = PathBuf::from(from_units(&units[colon + 1..]));
     path.is_absolute().then_some((pid, path))
 }
 
@@ -110,30 +92,45 @@ pub(super) fn current_dir() -> Result<PathBuf, Failure> {
         .map_err(|error| fault(format!("the current folder could not be read ({error})")))
 }
 
-#[cfg(all(test, unix))]
+#[cfg(test)]
 mod tests {
     use super::{parse, take, value};
-    use std::ffi::OsStr;
-    use std::os::unix::ffi::OsStrExt;
-    use std::path::{Path, PathBuf};
+    use fastgate_base::os_str::{NEVER_UNICODE, from_units, to_units};
+    use std::ffi::{OsStr, OsString};
+    use std::path::PathBuf;
+
+    /// An absolute path on this platform, with `tail` after it.
+    fn absolute(tail: &str) -> PathBuf {
+        let mut path = OsString::from(std::env::temp_dir());
+        path.push(tail);
+        path.into()
+    }
 
     #[test]
     fn the_value_holds_any_absolute_path_exactly() {
-        for path in ["/a/slot-1", "/a:b/new\nline", "/"] {
-            assert_eq!(parse(&value(7, Path::new(path))), Some((7, path.into())));
+        for tail in ["/a/slot-1", "/a:b/new\nline", ""] {
+            let path = absolute(tail);
+            assert_eq!(parse(&value(7, &path)), Some((7, path.clone())), "{path:?}");
         }
-        let odd = Path::new(OsStr::from_bytes(b"/a/\xff"));
-        assert_eq!(parse(&value(9, odd)), Some((9, odd.to_owned())));
-        for broken in ["", "/a", "7", "x:/a", "7:a/relative", "-1:/a"] {
+        let mut units = to_units(absolute("/a/").as_os_str());
+        units.push(NEVER_UNICODE);
+        let odd = PathBuf::from(from_units(&units));
+        assert!(odd.to_str().is_none(), "{odd:?}");
+        assert_eq!(parse(&value(9, &odd)), Some((9, odd.clone())));
+        let relative = format!("7:a{}relative", std::path::MAIN_SEPARATOR);
+        for broken in ["", "/a", "7", "x:/a", &relative, "-1:/a"] {
             assert_eq!(parse(OsStr::new(broken)), None, "{broken:?}");
         }
+        let mut wrong_pid = OsString::from("-1:");
+        wrong_pid.push(absolute("/a"));
+        assert_eq!(parse(&wrong_pid), None);
     }
 
     #[test]
     fn a_worker_takes_its_supervisors_worktree_or_refuses() {
-        let handed = value(7, Path::new("/a/slot-1"));
-        let path = Some(PathBuf::from("/a/slot-1"));
-        assert_eq!(take(Some(&handed), true, 8).ok(), Some(path));
+        let path = absolute("/a/slot-1");
+        let handed = value(7, &path);
+        assert_eq!(take(Some(&handed), true, 8).ok(), Some(Some(path)));
         for missing in [None, Some(OsStr::new("garbage"))] {
             assert!(take(missing, true, 8).is_err(), "{missing:?}");
         }
@@ -141,11 +138,9 @@ mod tests {
 
     #[test]
     fn another_process_takes_only_the_worktree_it_resolved_before_its_restart() {
-        let handed = value(7, Path::new("/a/slot-1"));
-        assert_eq!(
-            take(Some(&handed), false, 7).ok(),
-            Some(Some("/a/slot-1".into()))
-        );
+        let path = absolute("/a/slot-1");
+        let handed = value(7, &path);
+        assert_eq!(take(Some(&handed), false, 7).ok(), Some(Some(path)));
         for (value, pid) in [(Some(handed.as_os_str()), 8), (None, 7)] {
             assert_eq!(take(value, false, pid).ok(), Some(None), "{value:?}");
         }

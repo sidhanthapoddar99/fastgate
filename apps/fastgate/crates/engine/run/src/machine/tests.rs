@@ -75,8 +75,41 @@ fn a_window_reset_waits_for_a_sample_that_has_begun() {
 fn the_watch_reads_the_load() {
     let w = LoadWatch::start().expect("start watcher");
     std::thread::sleep(Duration::from_millis(50));
-    // Windows keeps no load average, so its watch reads none rather than a guess.
-    assert_eq!(w.stop().load_max.is_some(), !cfg!(windows));
+    let seen = w.stop();
+    // A host that keeps no load average reads none rather than a guess.
+    if kept_here() {
+        assert!(seen.load_max.is_some(), "{seen:?}");
+    } else {
+        assert_eq!(seen.load_probed(), Probed::Known(None));
+        assert_eq!(seen.over_full_probed(), Probed::Known(None));
+    }
+}
+
+#[test]
+fn a_reading_the_host_keeps_is_known_or_unread_and_one_it_lacks_does_not_apply() {
+    let calm = Seen {
+        load_max: Some(0.5),
+        over_full: false,
+        unread: false,
+    };
+    let missed = Seen {
+        unread: true,
+        ..calm
+    };
+    let full = Seen {
+        over_full: true,
+        ..calm
+    };
+    assert_eq!(calm.over_full_on(true), Probed::Known(Some(false)));
+    assert_eq!(full.over_full_on(true), Probed::Known(Some(true)));
+    assert!(matches!(missed.over_full_on(true), Probed::Unread(_)));
+    assert_eq!(calm.load_on(true), Probed::Known(Some(0.5)));
+    assert!(matches!(missed.load_on(true), Probed::Unread(_)));
+    assert!(matches!(Seen::default().load_on(true), Probed::Unread(_)));
+    for seen in [calm, missed, full] {
+        assert_eq!(seen.over_full_on(false), Probed::Known(None));
+        assert_eq!(seen.load_on(false), Probed::Known(None));
+    }
 }
 
 #[test]

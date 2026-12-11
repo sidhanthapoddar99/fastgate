@@ -160,7 +160,7 @@ pub(crate) use windows::spawn_in;
 #[cfg(windows)]
 pub use windows::{JobChild, Plan};
 #[cfg(windows)]
-pub(crate) use windows::{enter, spawn};
+pub(crate) use windows::{enter, spawn, spawn_env};
 
 #[cfg(test)]
 mod tests;

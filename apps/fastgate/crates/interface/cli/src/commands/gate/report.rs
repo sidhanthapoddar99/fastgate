@@ -12,7 +12,6 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use std::{path::PathBuf, time::Duration};
 
-#[cfg(target_os = "linux")]
 mod insights;
 mod timing;
 
@@ -68,13 +67,11 @@ pub(super) struct Report {
     insight_memory: Vec<fastgate_analytics::insights::MemorySample>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(super) leaf_insight_memory: Vec<fastgate_analytics::insights::MemorySample>,
-    #[cfg(not(target_os = "linux"))]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) pending_timings: Option<crate::runview::record::Pending>,
     #[serde(skip)]
     show_insights: bool,
     #[serde(skip)]
-    #[cfg(target_os = "linux")]
     measured_insight_work: bool,
 }
 
@@ -146,7 +143,6 @@ impl Row {
         Self::new(status, elapsed, Some(details), text)
     }
 
-    #[cfg(target_os = "linux")]
     pub(super) fn attach_temp(
         &mut self,
         usage: &fastgate_queue::launch::TempUsage,
@@ -232,10 +228,8 @@ impl Report {
             insights: None,
             insight_memory: Vec::new(),
             leaf_insight_memory: Vec::new(),
-            #[cfg(not(target_os = "linux"))]
             pending_timings: None,
             show_insights: false,
-            #[cfg(target_os = "linux")]
             measured_insight_work: false,
         }
     }
@@ -316,10 +310,7 @@ impl Report {
         self.insight_memory
             .extend(worker.leaf_insight_memory.into_iter().take(128));
         self.failure = worker.failure;
-        #[cfg(not(target_os = "linux"))]
-        {
-            self.pending_timings = worker.pending_timings;
-        }
+        self.pending_timings = worker.pending_timings;
         Ok(())
     }
 
@@ -363,7 +354,6 @@ impl Report {
                 self.leaf_insight_memory.clear();
                 encode(&self)
             }
-            #[cfg(not(target_os = "linux"))]
             Err(_) if self.pending_timings.is_some() => {
                 self.pending_timings = None;
                 encode(&self)

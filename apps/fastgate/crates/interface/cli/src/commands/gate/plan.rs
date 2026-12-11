@@ -47,7 +47,6 @@ impl<'a> Mode<'a> {
         }
     }
 
-    #[cfg(target_os = "linux")]
     pub(super) fn test_only(&self) -> bool {
         matches!(self, Self::Test(_))
     }
@@ -155,7 +154,6 @@ impl Inputs {
         }
     }
 
-    #[cfg(target_os = "linux")]
     pub(super) fn native_pair(&self) -> Result<[pick::Pick; 2], Failure> {
         for kind in [Kind::Lint, Kind::Typecheck] {
             pick::require_automatic(kind, &self.loaded)?;

@@ -1,5 +1,11 @@
 use super::*;
+use crate::isolation::group::tree;
+use crate::isolation::systemd::scope;
+use crate::process::guard;
+use crate::scratch::Scratch;
 use std::os::unix::process::CommandExt;
+use std::path::Path;
+use std::process::{Command, Stdio};
 
 #[test]
 fn a_capture_cap_before_or_after_exec_is_a_timeout() {
@@ -60,7 +66,7 @@ fn assert_observed_capture_stops() {
     let run = session.run_redirected_observed(
         &command,
         Duration::from_secs(10),
-        [Stdio::null(), Stdio::null()],
+        None,
         &check,
         &mut |pid| pid.is_some(),
     );

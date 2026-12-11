@@ -129,7 +129,7 @@ impl Reserved {
 pub(super) fn worker_unit(
     lease: &Lease,
 ) -> Result<Option<fastgate_exec::isolation::Unit>, Failure> {
-    Ok(worker_dirs(lease)?.map(|(root, dir)| lease_unit(lease, &root, dir)))
+    Ok(worker_dirs(lease)?.and_then(|(root, dir)| lease_unit(lease, &root, dir)))
 }
 
 /// The `limits` field a report of work inside `lease` gives, read from the lease's unit. A unit
@@ -139,13 +139,14 @@ pub(crate) fn lease_limits(lease: &Lease) -> Option<serde_json::Value> {
     crate::runview::limits::field(unit.limits().as_ref())
 }
 
-/// `dir`, inside `lease`'s slice at `root`, as a unit with the limits read back from `root`.
+/// `dir`, inside `lease`'s slice at `root`, as a unit with the limits read back from `root`, on a
+/// host whose leases are slices.
 pub(crate) fn lease_unit(
     lease: &Lease,
     root: &Path,
     dir: PathBuf,
-) -> fastgate_exec::isolation::Unit {
-    fastgate_exec::isolation::Unit::enclosing_slice(dir, lease.slice_applied(root), hold_evidence)
+) -> Option<fastgate_exec::isolation::Unit> {
+    fastgate_exec::isolation::Unit::enclosing_lease_slice(dir, lease.slice_applied(root))
 }
 
 /// The words for a refusal of a command inside its lease: `guard` for a required guard the lease
@@ -205,7 +206,7 @@ impl Machine for Reserved {
             unit: self
                 .slice
                 .clone()
-                .map(|(root, dir)| lease_unit(&self.lease, &root, dir)),
+                .and_then(|(root, dir)| lease_unit(&self.lease, &root, dir)),
             work_check: std::sync::Arc::new(move |phase, deadline, allow| {
                 check(phase == WorkPhase::Preflight, deadline, allow)
             }),
@@ -241,23 +242,6 @@ impl Share for ShareOf {
     fn staging_logs(&self) -> std::io::Result<Option<PathBuf>> {
         fastgate_queue::launch::TempDirectories::staging_logs()
     }
-}
-
-/// Pins a unit made below the lease's slice, and reads after its retirement whether systemd
-/// recorded an OOM kill in it.
-fn hold_evidence(
-    dir: &Path,
-    deadline: Option<std::time::Instant>,
-) -> Result<fastgate_exec::isolation::UnitCheck, String> {
-    use fastgate_exec::isolation::systemd::lease::HeldUnit;
-    let unit = HeldUnit::hold_until(dir, deadline)?;
-    let name = dir.display().to_string();
-    Ok(Box::new(move || {
-        if unit.killed()? {
-            return Err(format!("systemd recorded an OOM kill in {name}"));
-        }
-        Ok(())
-    }))
 }
 
 pub(super) struct Work<'a> {
@@ -493,7 +477,7 @@ pub(super) fn gate_launch(
         capture::{ObservedExit, Session},
         owned::WorkPhase,
     };
-    use std::process::{Command, Stdio};
+    use std::process::Command;
 
     let parent = worker_unit(lease)?;
     let capture = Session::under(parent.as_ref(), |path| {
@@ -519,11 +503,11 @@ pub(super) fn gate_launch(
     let check = |phase, deadline, allow: &mut dyn FnMut() -> fastgate_diag::Result<()>| {
         check(phase == WorkPhase::Preflight, deadline, allow)
     };
-    let out = Stdio::from(report.try_clone().map_err(output_fault)?);
+    let out = report.try_clone().map_err(output_fault)?;
     let timeout = fastgate_run::session::start_budget(&work.loaded.config, &work.picked.targets);
     let interrupt = fastgate_queue::launch::Interrupt::catch().map_err(output_fault)?;
     let result = capture
-        .run_redirected_observed(&command, timeout, [out, Stdio::null()], &check, &mut |_| {
+        .run_redirected_observed(&command, timeout, Some(out), &check, &mut |_| {
             interrupt.requested()
         })
         .exit;
@@ -785,7 +769,7 @@ fn sample_peaks(slice: &Path, work: &Work<'_>, peaks: &mut [Option<u64>]) {
             Some(RunKind::Parts(parts)) => parts.len(),
             _ => 0,
         };
-        let reading = fastgate_exec::isolation::systemd::scope::leased_target_peak(
+        let reading = fastgate_exec::isolation::leased_target_peak(
             slice,
             work.run_id,
             index,

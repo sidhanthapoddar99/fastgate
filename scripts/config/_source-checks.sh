@@ -81,13 +81,13 @@ check_doc_pointers() {
 }
 
 # Whether $1 is code that must hold one execution path for every platform: the run engine, the
-# queue outside its machine layer and its disk probe, and the CLI's commands and frame. Each of
-# them reaches a platform only through exec's isolation backends or the queue's machine module.
+# queue outside its machine layer and its disk probe, and the whole CLI. Each of them reaches a
+# platform only through exec's isolation backends, base, or the queue's machine module.
 platform_fork_scoped() {
   case "$1" in
     apps/fastgate/crates/engine/queue/src/machine/*|apps/fastgate/crates/engine/queue/src/disk.rs) return 1 ;;
     apps/fastgate/crates/engine/run/src/*.rs|apps/fastgate/crates/engine/queue/src/*.rs) return 0 ;;
-    apps/fastgate/crates/interface/cli/src/commands/*.rs|apps/fastgate/crates/interface/cli/src/frame/*.rs) return 0 ;;
+    apps/fastgate/crates/interface/cli/src/*.rs) return 0 ;;
   esac
   return 1
 }
@@ -126,10 +126,10 @@ check_platform_forks() {
         could_not_run "could not interpret the platform fork match for $file"; return
       fi
       [[ $rest =~ ^[[:blank:]]*// ]] && continue
-      if [[ $rest =~ ^[[:blank:]]*\#\[cfg\(all\(test,\ target_os\ =\ \"linux\"\)\)\][[:blank:]]*$ ]]; then
+      if [[ $rest =~ ^[[:blank:]]*\#\[cfg\(all\(test,\ (target_os\ =\ \"linux\"|unix)\)\)\][[:blank:]]*$ ]]; then
         next=$(sed -n "$((line + 1))p" -- "$file") || { could_not_run "could not read $file"; return; }
         [[ $next =~ $module ]] && continue
-        fail "$file:$line gates something other than a test module with the Linux test form — that form is for test modules only"
+        fail "$file:$line gates something other than a test module with a test form — the Linux and Unix test forms are for test modules only"
         continue
       fi
       found[$file]=$(( ${found[$file]:-0} + 1 ))
@@ -145,5 +145,5 @@ check_platform_forks() {
       fail "$path forks on the platform $count times, under its allowance of ${allowed[$path]} — lower it in $allowance"
     fi
   done
-  pass "no run, queue, command or frame code forks on the platform beyond its recorded allowance"
+  pass "no run, queue or CLI code forks on the platform beyond its recorded allowance"
 }

@@ -1,0 +1,7 @@
+== producer group record
+boot <boot>
+<pid> <pid> <start>
+
+== run slice claim
+boot <boot>
+{"name":"app-qfixture-rnr27raun0c1.slice","nonce":"<nonce>","logical":"20261210-0000-fixture","phase":{"state":"pending"}}

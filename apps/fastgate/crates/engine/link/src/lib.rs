@@ -47,6 +47,15 @@ impl Link {
         Link::Portable
     }
 
+    /// Whether this link checks that each event comes from the worker it expects.
+    pub fn checks_peer(self) -> bool {
+        match self {
+            #[cfg(target_os = "linux")]
+            Link::Native => true,
+            Link::Portable => false,
+        }
+    }
+
     /// Every link this platform builds, for tests that must pass under each.
     pub fn every() -> &'static [Link] {
         #[cfg(target_os = "linux")]

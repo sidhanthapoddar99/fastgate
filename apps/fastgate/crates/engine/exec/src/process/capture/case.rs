@@ -49,14 +49,20 @@ fn capture_child(
     mut kill: impl FnMut() -> io::Result<()>,
 ) -> Result<RawOutput, Failed> {
     let mut forced = Ok(());
-    let observed = drain::capture(child, limits, started, bytes, &mut || {
-        forced = kill();
-        forced.is_ok()
-    });
+    let observed = drain::capture(
+        crate::producer::Producer::from_child(child),
+        limits,
+        started,
+        bytes,
+        &mut || {
+            forced = kill();
+            forced.is_ok()
+        },
+    );
     let result = match observed {
         Ok(observed) => finish(observed, limits.cap.expect("every case has a cap")),
         Err(error) => {
-            reap_failed_monitor(error.child);
+            reap_failed_monitor(error.child.into_child());
             Err(Failed::Incomplete(error.why))
         }
     };
@@ -86,6 +92,7 @@ fn finish(mut observed: drain::Drained, cap: Duration) -> Result<RawOutput, Fail
     let mut child = observed
         .child
         .take()
+        .map(crate::producer::Exited::into_child)
         .ok_or_else(|| Failed::Incomplete("the case did not supply an owned exit".into()))?;
     if observed.unseen.is_some() {
         reap_failed_monitor(child);

@@ -15,8 +15,6 @@ pub(super) fn start(
 #[cfg(test)]
 mod tests {
     use super::*;
-    #[cfg(target_os = "linux")]
-    use fastgate_exec::process::owned;
     use std::io;
     use std::thread::JoinHandle;
 
@@ -24,20 +22,26 @@ mod tests {
         Err(io::Error::other("fixture thread limit"))
     }
 
-    #[cfg(target_os = "linux")]
-    #[test]
-    fn a_signal_watcher_start_failure_blocks_launch_with_exit_3() {
-        let found = start(
-            || owned::install_watcher_with(no_thread),
-            || panic!("a failed signal watcher must stop preparation"),
-        );
-        let Err(fault) = found else {
-            panic!("preparation passed")
-        };
-        assert_eq!(fault.exit_code(), 3);
-        assert!(
-            fault.cause.contains("signal watcher") && fault.cause.contains("fixture thread limit")
-        );
+    #[cfg(all(test, target_os = "linux"))]
+    mod signals {
+        use super::*;
+        use fastgate_exec::process::owned;
+
+        #[test]
+        fn a_signal_watcher_start_failure_blocks_launch_with_exit_3() {
+            let found = start(
+                || owned::install_watcher_with(no_thread),
+                || panic!("a failed signal watcher must stop preparation"),
+            );
+            let Err(fault) = found else {
+                panic!("preparation passed")
+            };
+            assert_eq!(fault.exit_code(), 3);
+            assert!(
+                fault.cause.contains("signal watcher")
+                    && fault.cause.contains("fixture thread limit")
+            );
+        }
     }
 
     #[test]

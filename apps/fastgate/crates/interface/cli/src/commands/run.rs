@@ -20,25 +20,33 @@ use fastgate_run::folder::Folder;
 use fastgate_store::{Area, Home, ProjectId};
 use fastgate_workspace::config::Loaded;
 mod disks;
-#[cfg(target_os = "linux")]
 mod gate;
-#[cfg(target_os = "linux")]
 mod machine;
-#[cfg(target_os = "linux")]
 pub(crate) use machine::{lease_limits, lease_unit};
-#[cfg(not(target_os = "linux"))]
-mod portable;
-#[cfg(not(target_os = "linux"))]
-use portable as machine;
-#[cfg(not(target_os = "linux"))]
-pub(super) use portable::gate_tests;
 pub(crate) mod per_file;
-#[cfg(target_os = "linux")]
 pub(super) use gate::{gate_request, gate_tests};
 mod checkout;
 pub(crate) mod session_environment;
 use fastgate_run::session::{self, Report, Request};
 use std::time::{SystemTime, UNIX_EPOCH};
+
+use fastgate_exec::isolation::host::HOLDS_WRITE_CAP;
+
+/// The failing examples every host shows; a host that holds no write cap adds its refusal.
+const FAILING: [Example; 3] = [
+    Example {
+        run: "fastgate run --changed main",
+        does: "Exit 3: nothing changed since main, so nothing was checked",
+    },
+    Example {
+        run: "fastgate run no-such-target",
+        does: "Exit 2: no target has that name",
+    },
+    Example {
+        run: "fastgate run t --filter no-such-case",
+        does: "Exit 2: no case name holds that text; the closest names are listed",
+    },
+];
 
 pub(crate) const SPEC: Spec = Spec {
     name: "run",
@@ -57,32 +65,27 @@ pub(crate) const SPEC: Spec = Spec {
                 does: "The cases whose name holds `t` in the targets the changes since the commit before HEAD reach, from a named project file with options set over it; `--headless`, the last mode given, prints nothing, and the managed log takes every line as the run goes",
             },
             Example {
-                #[cfg(target_os = "linux")]
-                run: "fastgate run t --no-fail-fast --case t --max-output 20 --agent --why --write-cap 1073741824",
-                #[cfg(not(target_os = "linux"))]
-                run: "fastgate run t --no-fail-fast --case t --max-output 20 --agent --why",
+                run: if HOLDS_WRITE_CAP {
+                    "fastgate run t --no-fail-fast --case t --max-output 20 --agent --why --write-cap 1073741824"
+                } else {
+                    "fastgate run t --no-fail-fast --case t --max-output 20 --agent --why"
+                },
                 does: "Run one case by its whole ID and print a compact report",
             },
         ],
-        failing: &[
-            Example {
-                run: "fastgate run --changed main",
-                does: "Exit 3: nothing changed since main, so nothing was checked",
-            },
-            Example {
-                run: "fastgate run no-such-target",
-                does: "Exit 2: no target has that name",
-            },
-            Example {
-                run: "fastgate run t --filter no-such-case",
-                does: "Exit 2: no case name holds that text; the closest names are listed",
-            },
-            #[cfg(not(target_os = "linux"))]
-            Example {
-                run: "fastgate run t --write-cap 1073741824",
-                does: "Exit 3: write caps are unsupported on this platform",
-            },
-        ],
+        failing: if HOLDS_WRITE_CAP {
+            &FAILING
+        } else {
+            &[
+                FAILING[0],
+                FAILING[1],
+                FAILING[2],
+                Example {
+                    run: "fastgate run t --write-cap 1073741824",
+                    does: "Exit 3: write caps are unsupported on this platform",
+                },
+            ]
+        },
         related: &["plan", "times", "why --help"],
         exit_codes: &[
             (
@@ -277,7 +280,6 @@ fn verify_worker_selection(
     Ok(())
 }
 
-#[cfg(target_os = "linux")]
 fn verify_worker_recipe(
     worker: Option<&crate::frame::WorkerPlan>,
     job: Option<&crate::frame::worker::TargetJob>,
@@ -399,7 +401,6 @@ fn execute(ctx: &Ctx, m: &ArgMatches, (guard, loaded): &Prepared) -> Result<Outc
         .then(|| super::cache::run_activity(home, &project))
         .transpose()?;
     let commit = head_of(opened);
-    #[cfg(target_os = "linux")]
     let machine = if nothing.is_none() {
         let (mut queue, warnings) = super::queue::open_for(home)?;
         queue.disk_paths.extend(disks::logs(loaded, log_flag(m)));
@@ -511,21 +512,6 @@ fn execute(ctx: &Ctx, m: &ArgMatches, (guard, loaded): &Prepared) -> Result<Outc
     } else {
         None
     };
-    #[cfg(not(target_os = "linux"))]
-    let machine = if nothing.is_none() {
-        if let Some(worker) = &ctx.run_worker {
-            if !matches!(worker, crate::frame::WorkerPlan::Run { .. }) {
-                return Err(machine::unleased());
-            }
-            let lease = machine::verify(home, loaded, &project, &picked)?;
-            run_id = lease.run().to_string();
-            Some(machine::Reserved::new(&lease))
-        } else {
-            return machine::launch(ctx, home, &project, loaded, &picked, &run_id, log_flag(m));
-        }
-    } else {
-        None
-    };
     let run_dir = report_directory(home, &project, &run_id, target_job)?;
     let mut diags = loaded.warnings.clone();
     diags.extend(home.warnings().iter().cloned());
@@ -541,11 +527,7 @@ fn execute(ctx: &Ctx, m: &ArgMatches, (guard, loaded): &Prepared) -> Result<Outc
             )
         }
         (None, Some(machine)) => {
-            #[cfg(target_os = "linux")]
             let scratch = Scratch::start(home.root(), &run_id, &mut scratch_warnings)?;
-            #[cfg(not(target_os = "linux"))]
-            let scratch = super::portable::scratch(home, &run_id, &mut scratch_warnings)?;
-            #[cfg(target_os = "linux")]
             machine.register_scratch(scratch.path())?;
             let run = Started {
                 loaded,
@@ -784,7 +766,6 @@ fn targets(
                 diags.push(warn(d));
                 Default::default()
             });
-    #[cfg(target_os = "linux")]
     let cache = if run.machine.borrows_enclosing_grant() {
         Err("checkout builds preserve memory in the enclosing grant".to_owned())
     } else if matches!(guard, Guard::Required)
@@ -797,9 +778,7 @@ fn targets(
     } else {
         Err("this run has no guarded native Cargo target".to_owned())
     };
-    #[cfg(target_os = "linux")]
     let progress = std::cell::RefCell::new(progress);
-    #[cfg(target_os = "linux")]
     let close = || progress.borrow_mut().case_failed();
 
     let part = run.job.and_then(|job| job.part.as_ref());
@@ -829,23 +808,17 @@ fn targets(
         machine: run.machine,
         case_key: &|id| keys.as_ref().map(|keys| keys.for_case(id)),
         scratch: run.scratch,
-        #[cfg(target_os = "linux")]
         build_cache: cache
             .as_ref()
             .map(fastgate_queue::builds::Cache::directory)
             .map_err(String::as_str),
-        #[cfg(not(target_os = "linux"))]
-        build_cache: Err("RAM Cargo placement requires a Linux allocation"),
         threads: u32::MAX,
         queue_job: run.job.is_some(),
         guard,
         fail_fast: run.fail_fast,
-        #[cfg(target_os = "linux")]
         close_on_failure: run
             .job
             .map(|_| &close as &dyn Fn() -> fastgate_diag::Result<()>),
-        #[cfg(not(target_os = "linux"))]
-        close_on_failure: None,
     };
     let mut verdicts = run.verdict_args.and_then(|args| {
         let scope = fastgate_run::verdict_cache::Scope {
@@ -867,13 +840,9 @@ fn targets(
     let observer = verdicts
         .as_mut()
         .map(|store| store as &mut dyn session::VerdictCache);
-    #[cfg(target_os = "linux")]
     let report =
         session::run_with_verdict_cache(&req, &mut |e| progress.borrow_mut().event(e), observer)?;
-    #[cfg(not(target_os = "linux"))]
-    let report = session::run_with_verdict_cache(&req, &mut |e| progress.event(e), observer)?;
     let verdict_notes = verdicts.map_or_else(Default::default, |verdicts| verdicts.finish(&report));
-    #[cfg(target_os = "linux")]
     if report.exit() == 0
         && report
             .targets
@@ -900,7 +869,6 @@ fn targets(
     Ok((report, timing, verdict_notes))
 }
 
-#[cfg(target_os = "linux")]
 fn targets_use_cargo(config: &fastgate_workspace::config::Config, names: &[String]) -> bool {
     names
         .iter()

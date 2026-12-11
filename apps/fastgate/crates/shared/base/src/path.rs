@@ -4,11 +4,11 @@
 //! the environment or a tool has the plain form (`C:\…`). The two forms never compare equal, so
 //! every resolved path is kept in the plain form where one exists. Windows also writes `\` between
 //! names, while the path glob dialect and Git write `/`. On Unix every helper here returns its
-//! input unchanged.
+//! input unchanged. A checkout file label is written with `/` on every platform.
 
 use std::borrow::Cow;
 use std::io;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 /// `path` with every link resolved, in the plain form where one names the same file.
 pub fn canonical(path: impl AsRef<Path>) -> io::Result<PathBuf> {
@@ -26,6 +26,25 @@ pub fn plain(path: PathBuf) -> PathBuf {
 pub fn slashes(path: &Path) -> Option<String> {
     let text = path.to_str()?;
     Some(with_slashes(text, std::path::MAIN_SEPARATOR).into_owned())
+}
+
+/// Whether `file` is a checkout file label: names joined by `/`, none of them empty, `.` or `..`,
+/// with no NUL, that the platform reads as plain names. Windows also refuses a `\`, which it
+/// reads as a separator, and a `:`, which names a drive or a stream.
+pub fn checkout_label(file: &str) -> bool {
+    label_on(file, cfg!(windows))
+}
+
+fn label_on(file: &str, windows: bool) -> bool {
+    !file.is_empty()
+        && !file.contains('\0')
+        && (!windows || !file.contains(['\\', ':']))
+        && file
+            .split('/')
+            .all(|piece| !matches!(piece, "" | "." | ".."))
+        && Path::new(file)
+            .components()
+            .all(|component| matches!(component, Component::Normal(_)))
 }
 
 fn with_slashes(text: &str, separator: char) -> Cow<'_, str> {
@@ -101,6 +120,26 @@ mod tests {
         }
         assert_eq!(plain_windows(r"\\?\C:\fg\com10"), r"C:\fg\com10");
         assert_eq!(plain_windows(r"\\?\C:\fg\console"), r"C:\fg\console");
+    }
+
+    #[test]
+    fn a_checkout_label_is_plain_names_joined_by_slashes() {
+        for label in ["a.spec", "cases/example.spec", "x/y/z"] {
+            assert!(checkout_label(label), "{label}");
+        }
+        for not in [
+            "", "/abs", "a//b", "a/", "./a", "a/./b", "a/../b", "..", "a\0b",
+        ] {
+            assert!(!checkout_label(not), "{not:?}");
+        }
+    }
+
+    #[test]
+    fn a_windows_checkout_label_excludes_native_separators_and_stream_names() {
+        assert!(label_on("cases/example.spec", true));
+        assert!(!label_on(r"cases\example.spec", true));
+        assert!(!label_on("cases/example.spec:other", true));
+        assert!(label_on("cases/example.spec:other", false));
     }
 
     #[test]

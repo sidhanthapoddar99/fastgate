@@ -8,24 +8,10 @@ use crate::lifecycle;
 use crate::runfile::RunFile;
 use crate::timing::{self, HandoutCopy, HandoutDrop};
 use fastgate_diag::{Diagnostic, codes::db as code};
-use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::atomic::AtomicBool;
 
-/// A copy handed out.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Handed {
-    pub name: String,
-    pub shard: usize,
-    pub schemas: Vec<String>,
-    /// The variables a case gets, bound to this copy.
-    pub env: BTreeMap<String, String>,
-    /// One URL per schema.
-    pub urls: Vec<String>,
-    /// The password of the copy's own role, which the URLs hold too.
-    pub password: String,
-}
+pub use crate::handed::Handed;
 
 /// Make a copy in the run of `run_file` for `case`, and run `after-copy` for it.
 pub fn copy(run_file: &Path, case: Option<&str>) -> fastgate_diag::Result<Handed> {

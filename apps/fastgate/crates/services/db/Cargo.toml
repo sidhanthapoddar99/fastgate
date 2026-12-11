@@ -16,19 +16,21 @@ path = "tests/main.rs"
 test-fixtures = []
 
 [dependencies]
+fastgate-base.workspace = true
 fastgate-diag.workspace = true
+serde.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+signal-hook.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
-fastgate-base.workspace = true
 fastgate-queue.workspace = true
 fastgate-schedule.workspace = true
 globset.workspace = true
 libc.workspace = true
 rustix.workspace = true
-serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
-signal-hook.workspace = true
 
 [target.'cfg(target_os = "linux")'.dev-dependencies]
 fastgate-db = { workspace = true, features = ["test-fixtures"] }

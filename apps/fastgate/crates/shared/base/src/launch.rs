@@ -55,14 +55,39 @@ pub fn replace(command: &mut Command) -> io::Error {
 }
 
 /// Restart this executable with the original program name and inherited descriptors.
-#[cfg(target_os = "linux")]
+#[cfg(unix)]
 pub fn replace_current(configure: impl FnOnce(&mut Command)) -> io::Error {
     use std::os::unix::process::CommandExt;
 
-    let mut command = Command::new("/proc/self/exe");
+    let program = if cfg!(target_os = "linux") {
+        std::path::PathBuf::from("/proc/self/exe")
+    } else {
+        match std::env::current_exe() {
+            Ok(program) => program,
+            Err(error) => return error,
+        }
+    };
+    let mut command = Command::new(program);
     command.arg0(std::env::args_os().next().unwrap_or_default());
     configure(&mut command);
     replace(&mut command)
+}
+
+/// Restart this executable with the same standard streams. Windows cannot replace a running
+/// image, so the restart runs as a child and this process exits with its code; a caller sees one
+/// run either way. Returns only when the restart could not start.
+#[cfg(windows)]
+pub fn replace_current(configure: impl FnOnce(&mut Command)) -> io::Error {
+    let program = match std::env::current_exe() {
+        Ok(program) => program,
+        Err(error) => return error,
+    };
+    let mut command = Command::new(program);
+    configure(&mut command);
+    match status(&mut command) {
+        Ok(ended) => std::process::exit(ended.code().unwrap_or(1)),
+        Err(error) => error,
+    }
 }
 
 #[cfg(test)]

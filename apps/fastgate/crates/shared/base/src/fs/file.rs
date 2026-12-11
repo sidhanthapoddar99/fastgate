@@ -78,6 +78,19 @@ pub fn id_at(path: &Path) -> io::Result<FileId> {
     id_from_file(&open_windows(path, false, false)?)
 }
 
+/// Identity held by a Unix `stat` record read from an open descriptor.
+#[cfg(unix)]
+pub fn id_from_stat(stat: &rustix::fs::Stat) -> FileId {
+    #[cfg(target_os = "macos")]
+    let device = u64::from(stat.st_dev.cast_unsigned());
+    #[cfg(not(target_os = "macos"))]
+    let device = stat.st_dev;
+    FileId {
+        device,
+        inode: stat.st_ino,
+    }
+}
+
 /// Identity of a resolved file or directory, following a link intentionally.
 #[cfg(unix)]
 pub fn id_following(path: &Path) -> io::Result<FileId> {

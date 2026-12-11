@@ -1,0 +1,20 @@
+the child has no executable
+the target's systemd invocation could not be retired
+the process tree outlived the kill grace
+processes the child left behind held its output past the grace, and were killed
+the time cap expired before workload exec could be confirmed
+the isolated command environment has an invalid variable name
+the queue's TMPDIR could not be carried
+native cases require an enclosing scoped allocation
+the case backend cannot prove process-tree retirement
+a producer's tree did not retire cleanly (Unknown)
+a producer's tree did not retire cleanly (Killed)
+`cargo` could not be started: No such file or directory (os error 2)
+could not remove startup marker /fixture/logs/target.guard0: Permission denied (os error 13)
+`cargo` could not be executed; see /fixture/logs/target.log
+the child did not reach the start of its command inside the slice with swap off (No such file or directory (os error 2)); see /fixture/logs/target.log
+`cargo` could not be started (No such file or directory (os error 2)); see /fixture/logs/target.log
+exit Some(0) after 1.2s
+exit None after 0.0s
+the memory guard cannot start: why; no target ran. Set FASTGATE_GUARD=off only on a machine with no user systemd, such as CI
+FASTGATE_GUARD=off: children run with no memory guard, and no peak memory is measured; no swap: verified

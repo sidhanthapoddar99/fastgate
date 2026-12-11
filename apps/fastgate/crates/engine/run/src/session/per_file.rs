@@ -48,18 +48,13 @@ pub(super) fn execute(
     ));
     let selection = selection(target, plan);
     watch.begin_window();
-    #[cfg(target_os = "linux")]
     let read = || busy::reading(group.slice.as_ref());
-    #[cfg(not(target_os = "linux"))]
-    let read = || busy::Reading::Unknown;
     let (mut batch, measured) = busy::watched(&read, || group.collect(&selection, &log, progress));
-    #[cfg(target_os = "linux")]
+    // The target's slice measures its peak where it has one; elsewhere each case's own home did.
     let peak = group
         .slice
         .as_ref()
-        .and_then(crate::process::scope::Slice::peak_bytes);
-    #[cfg(not(target_os = "linux"))]
-    let peak = batch.peak;
+        .map_or(batch.peak, crate::process::scope::Slice::peak_bytes);
     if matches!(&selection, Listing::Cases(files) if !files.is_empty())
         && let Err(why) = plan.recheck(req.root, settings)
     {
@@ -110,7 +105,6 @@ fn selection(target: &target::In<'_>, plan: &Plan) -> Listing {
 struct Batch {
     rows: Vec<CaseResult>,
     faults: Vec<Diagnostic>,
-    #[cfg(not(target_os = "linux"))]
     peak: Option<u64>,
     writes: Option<Result<Usage, &'static str>>,
     first_failure: Option<CaseId>,
@@ -119,10 +113,7 @@ struct Batch {
 
 impl Batch {
     fn case(&mut self, result: Completed) {
-        #[cfg(not(target_os = "linux"))]
-        {
-            self.peak = self.peak.max(result.peak);
-        }
+        self.peak = self.peak.max(result.peak);
         self.rows.extend(result.row);
         self.faults.extend(result.faults);
         self.writes = Some(match self.writes.take() {

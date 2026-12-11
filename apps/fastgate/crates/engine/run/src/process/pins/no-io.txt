@@ -1,0 +1,173 @@
+== start without a slice
+| /bin/bash
+--
+| -p
+--
+| -c
+--
+| acknowledge() {
+|   local reply
+|   IFS= read -r reply
+| }
+| acknowledge || exit 125
+| export -n FASTGATE_GUARD_V_0 || exit 125
+| export -n FASTGATE_GUARD_V_1 || exit 125
+| export -n FASTGATE_GUARD_V_2 || exit 125
+| check_name() {
+|   local attrs
+|   if attrs=$(declare -p "$1" 2>/dev/null); then
+|     attrs=${attrs#declare -}; attrs=${attrs%% *}
+|     case "$attrs" in *[raA]*) echo "fastgate: cannot export target variable $1" >&2; return 1;; esac
+|   fi
+| }
+| shopt -s execfail || exit 125
+| check_name CARGO_TARGET_DIR || exit 125
+| check_name RUSTFLAGS || exit 125
+| check_name EXTRA || exit 125
+| unset -v INVOCATION_ID || exit 125
+| printf ready > "$1" || exit 125
+| CARGO_TARGET_DIR=${FASTGATE_GUARD_V_0} RUSTFLAGS=${FASTGATE_GUARD_V_1} EXTRA=${FASTGATE_GUARD_V_2} exec -- "${@:2}"
+| # Only a failed exec returns. Truncating the existing marker needs no new space.
+| : >| "$1" || kill -KILL "$$"
+| exit 125
+--
+| fastgate-start
+--
+| /fixture/logs/target.guard0
+--
+| /usr/bin/env
+--
+| CARGO_FEATURE_test-x=1
+--
+| wrapper
+--
+| --flag
+--
+| runner
+--
+| --case
+--
+| a b
+--
+marker /fixture/logs/target.guard0
+env odd-name=kept
+env FASTGATE_GUARD_V_0=/fixture/target
+env FASTGATE_GUARD_V_1=-C debuginfo=0
+env FASTGATE_GUARD_V_2=x
+
+== start in a slice
+error FG6031 the memory guard cannot start: the child environment has an invalid variable name; no target ran. Set FASTGATE_GUARD=off only on a machine with no user systemd, such as CI
+
+== first of two starts in one slice
+error FG6031 the memory guard cannot start: the child environment has an invalid variable name; no target ran. Set FASTGATE_GUARD=off only on a machine with no user systemd, such as CI
+
+== second of two starts in one slice
+error FG6031 the memory guard cannot start: the child environment has an invalid variable name; no target ran. Set FASTGATE_GUARD=off only on a machine with no user systemd, such as CI
+
+== isolated start without a slice, with an invalid name
+error FG6024 the isolated command environment has an invalid variable name
+
+== isolated start in a slice
+| systemd-run
+--
+| --user
+--
+| --scope
+--
+| --quiet
+--
+| --collect
+--
+| -p
+--
+| OOMPolicy=kill
+--
+| --expand-environment=no
+--
+| --unit=wl1fs3oavpoo
+--
+| --description=fastgate 20261210-0000-fixture/2
+--
+| --slice=app-qfixture-rnr27raun0c1-ten5s5j87uqs.slice
+--
+| --
+--
+| bash
+--
+| -p
+--
+| -c
+--
+| check_scope() {
+|   local root=$1 want=$2 cg limit
+|   cg=$(sed -n 's/^0:://p' /proc/self/cgroup 2>/dev/null)
+|   case "$cg/" in
+|     "$want"/*) ;;
+|     *) echo "fastgate: this child is in cgroup ${cg:-(unreadable)}, not under $want" >&2; return 1 ;;
+|   esac
+|   limit=$(cat "$root${want%/*}/memory.swap.max" 2>/dev/null)
+|   if [ "$limit" != 0 ]; then
+|     echo "fastgate: the run's slice ${want%/*} reads memory.swap.max ${limit:-(unreadable)}, not 0" >&2
+|     return 1
+|   fi
+| }
+| check_scope "$2" "$3" || exit 125
+| set -- "$1" "${@:4}"
+| acknowledge() {
+|   local reply
+|   IFS= read -r reply
+| }
+| acknowledge || exit 125
+| export -n FASTGATE_GUARD_V_0 || exit 125
+| export -n FASTGATE_GUARD_V_1 || exit 125
+| export -n FASTGATE_GUARD_V_2 || exit 125
+| check_name() {
+|   local attrs
+|   if attrs=$(declare -p "$1" 2>/dev/null); then
+|     attrs=${attrs#declare -}; attrs=${attrs%% *}
+|     case "$attrs" in *[raA]*) echo "fastgate: cannot export target variable $1" >&2; return 1;; esac
+|   fi
+| }
+| shopt -s execfail || exit 125
+| check_name CARGO_TARGET_DIR || exit 125
+| check_name RUSTFLAGS || exit 125
+| check_name EXTRA || exit 125
+| names=$(compgen -e) || exit 125
+| for name in $names; do export -n "$name"; done
+| unset -v INVOCATION_ID || exit 125
+| printf ready > "$1" || exit 125
+| CARGO_TARGET_DIR=${FASTGATE_GUARD_V_0} RUSTFLAGS=${FASTGATE_GUARD_V_1} EXTRA=${FASTGATE_GUARD_V_2} exec -- "${@:2}"
+| # Only a failed exec returns. Truncating the existing marker needs no new space.
+| : >| "$1" || kill -KILL "$$"
+| exit 125
+--
+| fastgate-guard
+--
+| /fixture/logs/target.guard0
+--
+| /sys/fs/cgroup
+--
+| /fixture-manager/app.slice/app-qfixture.slice/app-qfixture-rnr27raun0c1.slice/app-qfixture-rnr27raun0c1-ten5s5j87uqs.slice
+--
+| /usr/bin/env
+--
+| CARGO_FEATURE_test-x=1
+--
+| wrapper
+--
+| --flag
+--
+| runner
+--
+| --case
+--
+| a b
+--
+marker /fixture/logs/target.guard0
+env FASTGATE_GUARD_V_0=/fixture/target
+env FASTGATE_GUARD_V_1=-C debuginfo=0
+env FASTGATE_GUARD_V_2=x
+
+== a file launch's start in a slice
+error FG6031 the memory guard cannot start: the child environment has an invalid variable name; no target ran. Set FASTGATE_GUARD=off only on a machine with no user systemd, such as CI
+

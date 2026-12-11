@@ -51,6 +51,18 @@ pub fn this_process() -> fastgate_diag::Result<(u32, u64)> {
     Ok((me.pid, stamp(&me.birth)))
 }
 
+/// Why this process could not name itself, in the words [`this_process`] gives.
+#[cfg(target_os = "linux")]
+pub fn unnamed_self(_why: &str) -> Box<fastgate_diag::Diagnostic> {
+    super::unreadable(&proc::stat_path("self"), "no start time")
+}
+
+/// Why this process could not name itself, in the words [`this_process`] gives.
+#[cfg(not(target_os = "linux"))]
+pub fn unnamed_self(why: &str) -> Box<fastgate_diag::Diagnostic> {
+    super::unreadable(std::path::Path::new("this process"), why)
+}
+
 /// A process's start time in clock ticks since boot, or `None` when it is gone.
 #[cfg(target_os = "linux")]
 pub fn start_of(pid: u32) -> Option<u64> {

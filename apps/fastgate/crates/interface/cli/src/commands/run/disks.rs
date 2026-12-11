@@ -1,7 +1,6 @@
 //! Resolve the disks an individual job or a serial run can write to.
 
 use crate::frame::spec::Failure;
-#[cfg(target_os = "linux")]
 use crate::frame::worker::TargetJob;
 use fastgate_diag::{Diagnostic, codes::run as code};
 use fastgate_workspace::config::{Loaded, Run, RunKind};
@@ -42,7 +41,6 @@ fn add_selection(
     Ok(())
 }
 
-#[cfg(target_os = "linux")]
 pub(super) fn job(loaded: &Loaded, job: &TargetJob) -> Result<Vec<PathBuf>, Failure> {
     let mut paths = vec![loaded.root.clone()];
     let name = job.part.as_ref().unwrap_or(&job.target);
