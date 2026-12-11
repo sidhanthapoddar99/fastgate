@@ -353,7 +353,7 @@ impl Slice {
             "--scope".into(),
             "--quiet".into(),
             "-p".into(),
-            "OOMPolicy=kill".into(),
+            "OOMPolicy=continue".into(),
             "--expand-environment=no".into(),
             format!("--unit={unit}"),
             format!("--description=fastgate {}", self.logical),
@@ -377,7 +377,9 @@ impl Slice {
         Ok(args)
     }
 
-    /// The startup shell is still gated while the parent pins its direct scope and slice.
+    /// The startup shell is still gated while the parent pins its direct scope and slice. The
+    /// scope is set to end as a whole when the kernel kills one of its processes for memory, before
+    /// the gate opens, because it starts with `OOMPolicy=continue`.
     pub fn producer_scope(&self, pid: u32, deadline: Option<Instant>) -> Result<PathBuf, String> {
         let proc = format!("/proc/{pid}/cgroup");
         let read = || {
@@ -393,12 +395,14 @@ impl Slice {
             placed = read();
             placed.is_some()
         });
-        placed.ok_or_else(|| {
+        let scope = placed.ok_or_else(|| {
             format!(
                 "producer {pid} did not enter a scope under {}",
                 self.dir.display()
             )
-        })
+        })?;
+        cgroup::kill_as_group(&scope, deadline)?;
+        Ok(scope)
     }
 }
 

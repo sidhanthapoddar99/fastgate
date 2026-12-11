@@ -122,7 +122,7 @@ impl Slice {
                 "-p",
                 "TimeoutStopSec=10s",
                 "-p",
-                "OOMPolicy=kill",
+                "OOMPolicy=continue",
             ]);
         if write_cap && super::scope::io_available() {
             cmd.args(["-p", "IOAccounting=yes"]);
@@ -205,6 +205,8 @@ impl Slice {
             ));
         }
         memory_high.verify(&self.dir)?;
+        // The payload has not started, so no process of the scope can be killed alone.
+        cgroup::kill_as_group(&scope, deadline)?;
         let (owner, monitor) = self.bind_launcher_monitor(receipt)?;
         let slice = HeldUnit::from_slice(&self.dir, monitor);
         Ok(HeldUnit::hold_while(&scope, Some(deadline), cancelled)?
@@ -448,7 +450,11 @@ mod tests {
         assert!(available(), "the test needs the user manager");
         let (slice, mut child) = occupied_slice();
         let configured = slice.cap(64 << 20);
-        let group = read_memory_limit(&slice.dir().join(&slice.scope), "memory.oom.group");
+        // systemd leaves the group kill to fastgate, which sets it before the payload starts.
+        let scope = slice.dir().join(&slice.scope);
+        let left = read_memory_limit(&scope, "memory.oom.group");
+        let set = cgroup::kill_as_group(&scope, Instant::now() + Duration::from_secs(5));
+        let group = read_memory_limit(&scope, "memory.oom.group");
         let output = user_command("systemctl")
             .args([
                 "--user",
@@ -463,6 +469,8 @@ mod tests {
         slice.stop();
         child.wait().expect("reap the fixture");
         configured.expect("the pressure policy was installed");
+        assert_eq!(left.expect("systemd's launcher group"), 0);
+        set.expect("fastgate sets the launcher group");
         assert_eq!(group.expect("kernel's launcher group"), 1);
         let output = output.expect("query the unit");
         assert!(output.status.success(), "{output:?}");

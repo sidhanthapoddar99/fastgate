@@ -14,7 +14,10 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+mod counted;
 mod final_evidence;
+
+use counted::{ParentKills, or_counted, unaccounted_kills};
 
 pub use crate::isolation::outcome::{CapHits, LauncherOom, SliceMemory};
 
@@ -98,6 +101,9 @@ impl Slice {
         };
         let (scope, failed) = scope_invocation.map_or((Ok(false), None), |invocation| {
             scope_oom_evidence(&self.scope, invocation)
+        });
+        let scope = or_counted(scope, || {
+            Ok(owned && unaccounted_kills(pin, &self.scope).is_some_and(|kills| kills > 0))
         });
         Ok((launcher_oom_cause(oom.filter(|_| owned), scope)?, failed))
     }
@@ -282,6 +288,20 @@ pub struct HeldUnit {
     dir: PathBuf,
     fd: Arc<OwnedFd>,
     scope: Option<(String, String)>,
+    parent: Option<ParentKills>,
+}
+
+fn pin_dir(dir: &Path) -> Result<OwnedFd, String> {
+    let path = dir.to_path_buf();
+    fastgate_base::bounded_io::with_deadline(move || {
+        open(
+            path,
+            OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+            Mode::empty(),
+        )
+        .map_err(Into::into)
+    })
+    .map_err(|e| format!("could not pin {} for memory evidence: {e}", dir.display()))
 }
 
 impl HeldUnit {
@@ -309,6 +329,7 @@ impl HeldUnit {
             dir: dir.to_owned(),
             fd: Arc::new(fd),
             scope: None,
+            parent: None,
         }
     }
 
@@ -324,8 +345,8 @@ impl HeldUnit {
         })
     }
 
-    /// Pin an owned cgroup while the command is still gated. Scope group-kill policy is checked
-    /// here, once, from the bit set by systemd's OOMPolicy property.
+    /// Pin an owned cgroup while the command is still gated. A scope's group kill is checked here,
+    /// once, from the bit fastgate set when it placed the scope.
     pub fn hold(dir: &Path) -> Result<Self, String> {
         Self::hold_until(dir, None)
     }
@@ -355,33 +376,26 @@ impl HeldUnit {
             .file_name()
             .and_then(|u| u.to_str())
             .ok_or("invalid systemd unit name")?;
-        let path = dir.to_path_buf();
-        let fd = fastgate_base::bounded_io::with_deadline(move || {
-            open(
-                path,
-                OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
-                Mode::empty(),
-            )
-            .map_err(Into::into)
-        })
-        .map(Arc::new)
-        .map_err(|e| format!("could not pin {} for memory evidence: {e}", dir.display()))?;
-        let scope = if unit.ends_with(".scope") {
+        let fd = Arc::new(pin_dir(dir)?);
+        let (scope, parent) = if unit.ends_with(".scope") {
+            let parent = ParentKills::hold(dir)?;
             let Some(invocation) = await_scope_invocation(unit, dir, &fd, end, cancelled)? else {
                 return Ok(None);
             };
-            Some((unit.to_owned(), invocation))
+            (Some((unit.to_owned(), invocation)), Some(parent))
         } else {
-            None
+            (None, None)
         };
         Ok(Some(Self {
             dir: dir.to_owned(),
             fd,
             scope,
+            parent,
         }))
     }
 
-    /// Either oomd mark, or a retained oom-kill result, proves the unit must not pass.
+    /// Either oomd mark, a retained oom-kill result, or a kernel OOM kill counted in a scope's
+    /// slice since the scope was held, proves the unit must not pass.
     pub fn killed(&self) -> Result<bool, String> {
         let (result, failed) = self.kill_evidence();
         if let Some(failed) = failed {
@@ -391,13 +405,14 @@ impl HeldUnit {
     }
 
     pub fn kill_evidence(&self) -> (Result<bool, String>, Option<FailedScope>) {
-        let recorded = self
+        let (recorded, failed) = self
             .scope
             .as_ref()
             .map_or((Ok(false), None), |(unit, invocation)| {
                 scope_killed(unit, invocation)
             });
-        self.with_oomd_marks(recorded)
+        let counted = || self.parent.as_ref().map_or(Ok(false), ParentKills::rose);
+        self.with_oomd_marks((or_counted(recorded, counted), failed))
     }
 
     fn with_oomd_marks(
@@ -438,9 +453,9 @@ fn await_scope_invocation(
     let policy = fastgate_base::bounded_io::with_deadline(move || {
         crate::isolation::systemd::cgroup::retirement_file_now(&pin, "memory.oom.group")
     })
-    .map_err(|e| format!("could not read OOMPolicy for {unit}: {e}"))?;
+    .map_err(|e| format!("could not read the OOM group kill for {unit}: {e}"))?;
     if !policy.is_some_and(|policy| policy.trim() == "1") {
-        return Err(format!("{unit} did not apply OOMPolicy=kill"));
+        return Err(format!("{unit} does not end as a whole on an OOM kill"));
     }
     loop {
         if cancelled()? {
@@ -613,9 +628,9 @@ mod tests {
         write("memory.peak", "2048");
         write("memory.events.local", "max 2\noom 0\noom_kill 0\n");
         let unit = HeldUnit::from_slice(dir.path(), pin);
-        let before = unit.cap_baseline();
-        // The advisory read has a 50 ms window. It runs on this thread, so it never waits behind
-        // the shared readers that other tests keep busy.
+        // The advisory reads have a 50 ms window. They run on this thread, so they never wait
+        // behind the shared readers that other tests keep busy.
+        let before = fastgate_base::bounded_io::testing::inline(|| unit.cap_baseline());
         let sampled = || {
             fastgate_base::bounded_io::testing::inline(|| {
                 local_cap_events(&unit.fd, dir.path(), before)

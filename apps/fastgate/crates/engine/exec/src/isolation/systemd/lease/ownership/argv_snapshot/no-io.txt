@@ -182,7 +182,7 @@ word: MemorySwapMax=0
 word: -p
 word: TimeoutStopSec=10s
 word: -p
-word: OOMPolicy=kill
+word: OOMPolicy=continue
 word: -p
 word: MemoryMax=1073741824
 word: --description=fast-gate launch fixture+1.ack
@@ -205,7 +205,7 @@ word: MemorySwapMax=0
 word: -p
 word: TimeoutStopSec=10s
 word: -p
-word: OOMPolicy=kill
+word: OOMPolicy=continue
 word: -p
 word: MemoryMax=1073741824
 word: --description=fast-gate launch fixture+1.ack
@@ -228,7 +228,7 @@ word: MemorySwapMax=0
 word: -p
 word: TimeoutStopSec=10s
 word: -p
-word: OOMPolicy=kill
+word: OOMPolicy=continue
 word: --description=fast-gate launch fixture+1.ack
 word: --
 word: /fixture/fastgate

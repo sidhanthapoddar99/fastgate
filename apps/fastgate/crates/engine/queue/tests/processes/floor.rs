@@ -267,6 +267,95 @@ fn a_lost_launcher_settles_from_the_slice_kernel_oom_evidence() {
     assert_memory_retirement(&finished, &dir);
 }
 
+/// The payload's own allocation overruns the launcher's scope. The kernel ends the whole scope at
+/// once, the launcher with it, and systemd never marks the scope failed with `oom-kill`, which a
+/// desktop reports as an application it stopped for low memory. The kernel's kill count below the
+/// run's slice still settles the lost launcher as a memory retirement.
+#[test]
+fn a_launcher_scope_oom_ends_the_whole_scope_without_a_failed_unit() {
+    use fastgate_queue::machine::procs::exited_within;
+
+    let _one = serial();
+    let root = tempfile::tempdir().expect("fixture");
+    let q = helper::queue(root.path());
+    if !q.scopes || !fastgate_queue::scope::available() {
+        return;
+    }
+    let mut request = helper::request(OOM_RUN, "p", Class::Suite, 1);
+    request.ask.memory = OOM_CAP;
+    let mut lease = q.admit(request, Wait::No, &mut |_| {}).expect("lease");
+    let (gate, input) = held::Gate::new();
+    let mut command: Vec<std::ffi::OsString> = vec![
+        "/bin/bash".into(),
+        "-c".into(),
+        format!("{}\nexec \"$@\"", held::hold_script()).into(),
+        "oom-payload".into(),
+    ];
+    command.extend(helper::launcher());
+    *command.last_mut().expect("internal helper mode") = "fgq-oom-scope".into();
+    command.push((OOM_CAP + (64 << 20)).to_string().into());
+    let Launch::Started(started) = lease
+        .launch(&command, |cmd| {
+            cmd.stdin(input);
+        })
+        .expect("launch")
+    else {
+        panic!("the command did not start");
+    };
+    let mut run = helper::HeldLaunch::new(started, gate);
+    let proof = run.gate.ready().duplicate();
+    wait_for_start_receipt(run.started());
+    let id = RunId::new(OOM_RUN).expect("id");
+    let record = q
+        .store
+        .launch_record(&id)
+        .expect("read launch")
+        .expect("launch record");
+    let dir = record.slice_dir.expect("owned slice");
+    let unit = record.scope.expect("launcher scope");
+    capped_without_throttle(&dir, &dir.join(&unit));
+    let ack = q
+        .store
+        .root()
+        .join("launch")
+        .join(record.ack.expect("start receipt"));
+    let mut cleanup = held::SliceCleanup::new(q.store.lease_path(&id).with_extension("run"));
+    cleanup.remember();
+
+    run.gate.release();
+    for process in [&proof.payload, &proof.launcher] {
+        assert_eq!(exited_within(process, Duration::from_secs(15)), Ok(true));
+    }
+    // Read before the waiter settles, which would clear a failed record.
+    let shown = std::process::Command::new("systemctl")
+        .args([
+            "--user",
+            "show",
+            "-p",
+            "Result",
+            "-p",
+            "ActiveState",
+            "--",
+            &unit,
+        ])
+        .output()
+        .expect("ask systemd for the launcher scope");
+    let shown = String::from_utf8_lossy(&shown.stdout);
+    assert!(!shown.contains("oom-kill"), "{shown}");
+    assert!(!shown.contains("ActiveState=failed"), "{shown}");
+    let events = std::fs::read_to_string(dir.join("memory.events")).expect("run slice events");
+    assert_interrupted_receipt(&ack);
+    let finished = run.wait().expect("verified OOM with proven unlink");
+    let Ended::Retired(why) = &finished.ended else {
+        panic!("{finished:?}");
+    };
+    assert!(
+        why.contains("OOM kill in the launcher scope") || why.contains("hard memory cap"),
+        "{why}; {events}"
+    );
+    assert!(!dir.exists(), "the original cgroup must be gone");
+}
+
 /// Hold the launcher alive while the quiet sibling scope records a kernel kill.
 fn start_oom_fixture(q: &Queue) -> (Lease, Box<Started>, held::Gate) {
     let mut request = helper::request(OOM_RUN, "p", Class::Suite, 1);

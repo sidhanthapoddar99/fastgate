@@ -51,6 +51,30 @@ pub(crate) fn within<T: Send + 'static>(
     IO.run(deadline, work)
 }
 
+/// Makes the kernel end every process of the scope at `dir` when it kills one of them for memory,
+/// and reads the bit back. Scopes start with `OOMPolicy=continue`, so systemd neither sets this
+/// bit nor marks the unit failed with `oom-kill`, which a desktop reports as an application it
+/// stopped for low memory; fastgate sets the bit itself before any workload runs instead. systemd
+/// writes 0 back only when it applies the unit's settings again, which fastgate never asks of a
+/// running scope.
+pub(crate) fn kill_as_group(dir: &Path, deadline: Instant) -> Result<(), String> {
+    use std::io::Write;
+    let file = dir.join("memory.oom.group");
+    let target = file.clone();
+    let read = within(deadline, move || {
+        std::fs::OpenOptions::new()
+            .write(true)
+            .open(&target)?
+            .write_all(b"1")?;
+        std::fs::read_to_string(&target)
+    })
+    .map_err(|e| format!("{} could not be set to 1: {e}", file.display()))?;
+    if read.trim() != "1" {
+        return Err(format!("{} reads {}, not 1", file.display(), read.trim()));
+    }
+    Ok(())
+}
+
 /// The manager's ID binds an activation to the linked inode, even when its pathname is reused.
 pub fn verify_id(group: &OwnedFd, manager_id: Option<&str>) -> Result<rustix::fs::Stat, String> {
     let expected = manager_id
