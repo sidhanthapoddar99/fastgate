@@ -57,6 +57,10 @@ pub(super) fn run(request: Request<'_>) -> io::Result<Finished> {
             stop_supervisor(&mut child, pid)?;
             return Err(io::ErrorKind::Interrupted.into());
         }
+        if request.stop.is_some_and(|stop| stop()) {
+            stop_supervisor(&mut child, pid)?;
+            return Err(super::stopped());
+        }
         if let Some(exit) = child.try_wait()? {
             break exit;
         }

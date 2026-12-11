@@ -102,6 +102,9 @@ impl Launcher {
         Ok(())
     }
 
+    /// Runs one native case in its own folder. With `stop`, the case is stopped once that answers
+    /// true, and gives an error, never a result.
+    #[allow(clippy::too_many_arguments)]
     pub fn native_case(
         &self,
         cwd: &Path,
@@ -110,6 +113,7 @@ impl Launcher {
         extra_env: &[(String, String)],
         cap: std::time::Duration,
         bytes: usize,
+        stop: Option<&dyn Fn() -> bool>,
     ) -> fastgate_diag::Result<fastgate_exec::process::native_case::Finished> {
         use fastgate_base::env::{CASE_LEASE_ENV, LEASE_ENV, SLICE_ENV};
         use fastgate_exec::process::native_case;
@@ -132,6 +136,7 @@ impl Launcher {
             grace: self.grace,
             max_output: bytes,
             home: &self.home,
+            stop,
         });
         // A supervisor that failed reports no CPU, so the target's CPU stays unknown.
         let cpu = finished.as_ref().ok().and_then(|done| done.cpu);

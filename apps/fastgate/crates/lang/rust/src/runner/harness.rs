@@ -1,5 +1,7 @@
 //! Parse the inventory and the completed single-case transcript emitted by libtest.
 
+mod parallel;
+
 use super::{
     cargo::{Binary, path_text},
     incomplete, pretty, remaining,
@@ -37,15 +39,18 @@ pub(super) fn discover<'a>(
     mode: RunIgnored,
     configured_filter: Option<&str>,
     filter: Option<&Filter>,
+    width: u32,
     deadline: Instant,
 ) -> fastgate_diag::Result<Inventory<'a>> {
     let mut inventory = Inventory {
         cases: Vec::new(),
         skipped: Vec::new(),
     };
+    let mut listed = listed(ctx, binaries, width, deadline).into_iter();
     for binary in binaries {
-        let all = list(ctx, binary, false, deadline)?;
-        let ignored = list(ctx, binary, true, deadline)?;
+        let mut next = || judged(ctx, binary, listed.next().flatten());
+        let all = next()?;
+        let ignored = next()?;
         if !ignored.is_subset(&all) {
             return Err(incomplete(
                 ctx,
@@ -82,12 +87,65 @@ pub(super) fn discover<'a>(
     Ok(inventory)
 }
 
+/// One listing call as it ended: its stderr, kept for the log, and its names or why it has none.
+struct Listed {
+    stderr: Vec<u8>,
+    names: Result<BTreeSet<String>, String>,
+}
+
+/// Lists every binary twice, all cases and then the ignored ones, with up to `width` calls at
+/// once. The result keeps that order: two slots per binary. A call that failed stops every later
+/// call: one not yet started never starts, so its slot stays empty, and one already running is
+/// stopped and gives an error. Only slots after a failure can be empty or stopped, and judging
+/// ends at that failure, so neither is ever read.
+fn listed(
+    ctx: &RunCtx<'_>,
+    binaries: &[Binary],
+    width: u32,
+    deadline: Instant,
+) -> Vec<Option<fastgate_diag::Result<Listed>>> {
+    let calls: Vec<_> = binaries
+        .iter()
+        .flat_map(|binary| [(binary, false), (binary, true)])
+        .collect();
+    let mut slots = parallel::in_order(calls.len(), width as usize, |index, stop| {
+        let (binary, ignored) = calls[index];
+        let result = list(ctx, binary, ignored, deadline, stop);
+        let failed = !matches!(result, Ok(Listed { names: Ok(_), .. }));
+        (result, failed)
+    });
+    if let Some(panicked) = slots.panic.take() {
+        std::panic::resume_unwind(panicked);
+    }
+    slots.done
+}
+
+/// Notes a listing's stderr in the target's log, then gives its names. A listing is missing only
+/// when a failed call before it kept it from starting, and a missing one is never an empty list.
+fn judged(
+    ctx: &RunCtx<'_>,
+    binary: &Binary,
+    listed: Option<fastgate_diag::Result<Listed>>,
+) -> fastgate_diag::Result<BTreeSet<String>> {
+    let listed = listed.ok_or_else(|| {
+        incomplete(
+            ctx,
+            format!("{} did not finish listing its tests", binary.id),
+        )
+    })??;
+    for line in String::from_utf8_lossy(&listed.stderr).lines() {
+        ctx.launcher.note(line);
+    }
+    listed.names.map_err(|why| incomplete(ctx, why))
+}
+
 fn list(
     ctx: &RunCtx<'_>,
     binary: &Binary,
     ignored: bool,
     deadline: Instant,
-) -> fastgate_diag::Result<BTreeSet<String>> {
+    stop: &dyn Fn() -> bool,
+) -> fastgate_diag::Result<Listed> {
     let mut args = vec![
         binary.executable.clone(),
         "--list".into(),
@@ -106,17 +164,17 @@ fn list(
         &binary.env,
         remaining(ctx, deadline)?,
         MAX_OUTPUT,
+        Some(stop),
     )?;
-    for line in String::from_utf8_lossy(&output.stderr).lines() {
-        launcher.note(line);
-    }
-    if output.exit != Some(0) || output.timed_out || output.leaked || output.survivors {
-        return Err(incomplete(
-            ctx,
-            format!("{} did not finish listing its tests", binary.id),
-        ));
-    }
-    names(&output.stdout).map_err(|why| incomplete(ctx, format!("{}: {why}", binary.id)))
+    let names = if output.exit != Some(0) || output.timed_out || output.leaked || output.survivors {
+        Err(format!("{} did not finish listing its tests", binary.id))
+    } else {
+        names(&output.stdout).map_err(|why| format!("{}: {why}", binary.id))
+    };
+    Ok(Listed {
+        stderr: output.stderr,
+        names,
+    })
 }
 
 fn names(bytes: &[u8]) -> Result<BTreeSet<String>, &'static str> {
@@ -217,6 +275,7 @@ impl Case<'_> {
             &environment,
             cap,
             CASE_CAPTURE,
+            None,
         )?;
         let forced = output.leaked || output.survivors;
         let captures = Captured {

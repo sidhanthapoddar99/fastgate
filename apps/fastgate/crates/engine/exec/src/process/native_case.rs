@@ -69,6 +69,9 @@ pub struct Request<'a> {
     /// The home the case belongs to. Where a case gets a home of its own, that home nests in
     /// this one.
     pub home: &'a crate::producer::Home,
+    /// Asked while the case runs, when given. Once it answers true the case is stopped with its
+    /// whole tree, and the run gives an interrupted error, never a result.
+    pub stop: Option<&'a dyn Fn() -> bool>,
 }
 
 /// A scoped worker may launch cases only while it is part of that verified allocation.
@@ -102,12 +105,16 @@ pub fn run(request: Request<'_>) -> io::Result<Finished> {
         .take()
         .expect("the supervisor has a control pipe");
     let pid = child.id();
-    let mut observed = drain::capture(
+    let mut watch = request.stop.map(watch);
+    let mut observed = drain::capture_observed(
         crate::producer::Producer::from_child(child),
         &limits,
         started,
         ByteBudget::new(request.max_output),
         &mut || unix::cancel(pid),
+        watch
+            .as_mut()
+            .map(|watch| watch as &mut dyn FnMut() -> drain::Observation),
     )
     .map_err(|failure| {
         let _ = super::owned::reap(failure.child.into_child());
@@ -123,6 +130,9 @@ pub fn run(request: Request<'_>) -> io::Result<Finished> {
         ));
     };
     let status = child.wait()?;
+    if observed.termination == drain::Termination::Stopped {
+        return Err(stopped());
+    }
     if !status.success()
         || observed.abandoned
         || observed.unread.is_some()
@@ -147,6 +157,28 @@ pub fn run(request: Request<'_>) -> io::Result<Finished> {
         cpu: outcome.cpu,
         peak_bytes: outcome.peak_bytes,
     })
+}
+
+/// Turns a stop check into what the drain asks while the case runs: nothing changes until the
+/// check answers true.
+#[cfg(any(target_os = "linux", windows))]
+fn watch(stop: &dyn Fn() -> bool) -> impl FnMut() -> super::drain::Observation + '_ {
+    use super::drain::Observation;
+    move || {
+        if stop() {
+            Observation::Stop
+        } else {
+            Observation::Waiting
+        }
+    }
+}
+
+/// A case its caller stopped. It has no verdict, so it can never be read as one.
+fn stopped() -> io::Error {
+    io::Error::new(
+        io::ErrorKind::Interrupted,
+        "the case was stopped by its caller",
+    )
 }
 
 #[cfg(unix)]
