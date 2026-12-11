@@ -632,6 +632,9 @@ mod tests {
             active: BTreeMap::new(),
             shares: BTreeMap::new(),
             pools: Default::default(),
+            folders: super::super::super::folders::Folders::new(
+                fastgate_run::folder::Folder::claim(&root.path().join("run")).unwrap(),
+            ),
             interrupted: false,
             sampled: Default::default(),
         }
@@ -701,10 +704,9 @@ mod tests {
             (JobId::Target("alpha".into()), 1),
             (JobId::Target("beta".into()), 1),
         ]);
-        let groups = [vec!["alpha".to_owned(), "beta".to_owned()]];
         batch
             .pools
-            .open(super::super::super::build_width::pools(&ready, &groups));
+            .open(super::super::super::build_width::pools(&ready, |_| Some(0)));
         for id in ready.keys() {
             batch
                 .shares

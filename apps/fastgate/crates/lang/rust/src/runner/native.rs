@@ -140,16 +140,46 @@ impl RustRunner<'_> {
                 }));
             return;
         }
-        let docs = docs::run(
+        let docs = self
+            .funded_doctests(ctx, filter, sink, member, planned)
+            .unwrap_or_else(|why| Executed::stopped(*why));
+        docs::append(ctx, native, docs);
+    }
+
+    /// The doctest pass. Rustdoc compiles each doctest, so a pass its output folder funds waits
+    /// for the folder's other funded builds and then runs as wide as the folder's idle threads.
+    fn funded_doctests(
+        &self,
+        ctx: &RunCtx<'_>,
+        filter: Option<&Filter>,
+        sink: &mut dyn ResultSink,
+        member: &pool::slots::Member,
+        planned: &Planned<'_>,
+    ) -> fastgate_diag::Result<Executed> {
+        // A pass with no doctest to compile neither waits for the folder's builds nor counts.
+        let compiles = planned
+            .doc_packages
+            .iter()
+            .any(|package| package.has_doctests);
+        let funding = self
+            .funding
+            .as_ref()
+            .filter(|_| compiles)
+            .and_then(crate::jobs::Funding::outside_group);
+        let funded = super::shared::funding::fund(ctx, (funding, None), member, planned.deadline)?;
+        let width = docs::Width {
+            own: planned.width,
+            funded: funded.jobs(),
+        };
+        Ok(docs::run(
             self.settings,
             ctx,
             planned.doc_packages,
             filter,
             sink,
-            planned.width,
+            width,
             planned.deadline,
-        );
-        docs::append(ctx, native, docs);
+        ))
     }
 
     /// The pool's feeder: builds the target's tests, starting each binary's cases as it links,
@@ -177,6 +207,8 @@ impl RustRunner<'_> {
     ) -> fastgate_diag::Result<Fed> {
         let (ctx, width, deadline) = (early.ctx, planned.width, planned.deadline);
         let (built, started) = self.build_following(feed, early, planned);
+        // From here the target's own work, listing and cases, runs on its threads.
+        super::shared::funding::mark(ctx, self.funding.as_ref(), early.member, deadline)?;
         let (built, features) = built?;
         let binaries = match built {
             cargo::Build::Ready(binaries) => binaries,
@@ -229,7 +261,7 @@ impl RustRunner<'_> {
                 &self.settings.build,
                 planned.metadata,
                 (early.member, Some(&stream)),
-                self.group_jobs,
+                self.funding.as_ref(),
                 planned.deadline,
             );
             done.store(true, Ordering::Release);

@@ -31,7 +31,7 @@ pub fn wait_for(count: usize) {
 "#;
 
 /// A workspace of the named crates with their test sources, each depending on `marks`.
-fn workspace(config: &str, crates: &[(&str, &str)]) -> Sample {
+pub(super) fn workspace(config: &str, crates: &[(&str, &str)]) -> Sample {
     let sample = Sample::new();
     let root = sample.dir.path();
     fs::write(root.join("fastgate.toml"), config).expect("config");
@@ -92,14 +92,14 @@ fn run(sample: &Sample, targets: &[&str]) -> (Value, i32) {
     (doc, code(&out))
 }
 
-fn target<'a>(doc: &'a Value, name: &str) -> &'a Value {
+pub(super) fn target<'a>(doc: &'a Value, name: &str) -> &'a Value {
     doc["targets"]
         .as_array()
         .and_then(|rows| rows.iter().find(|row| row["name"] == name))
         .unwrap_or_else(|| panic!("no row for {name}: {doc}"))
 }
 
-fn log(row: &Value) -> String {
+pub(super) fn log(row: &Value) -> String {
     fs::read_to_string(row["log"].as_str().expect("a log")).expect("the target's log")
 }
 
