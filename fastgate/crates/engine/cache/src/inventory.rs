@@ -34,22 +34,29 @@ pub(crate) fn map_paths(
 ) -> Result<BTreeSet<PathBuf>, Unkeyable> {
     let mut paths: BTreeSet<String> = git.into_iter().collect();
     for path in observed {
-        let Ok(path) = path.into_os_string().into_string() else {
-            return Err(Unkeyable("an observed path is not UTF-8".into()));
-        };
-        paths.insert(path);
+        paths.insert(text(path)?);
     }
     Ok(unit_paths(&reached_by(compiled, paths)?, units))
+}
+
+/// An observed path as the text the selection rules match.
+pub(crate) fn text(path: PathBuf) -> Result<String, Unkeyable> {
+    path.into_os_string()
+        .into_string()
+        .map_err(|_| Unkeyable("an observed path is not UTF-8".into()))
 }
 
 /// Every unit that `paths` reach through the model's rules, with the paths that reach it.
 pub(crate) type Reached = BTreeMap<String, BTreeSet<String>>;
 
-/// What `paths` reach through the selection model's rules.
+/// What `paths` reach through the selection model's rules. Each path is mapped on its own, so what
+/// two sets reach together is what each of them reaches, joined.
 pub(crate) fn reached_by(
     compiled: &Compiled,
     paths: BTreeSet<String>,
 ) -> Result<Reached, Unkeyable> {
+    #[cfg(test)]
+    tests::MAPPED.with(|mapped| mapped.set(mapped.get() + paths.len()));
     let changes = Changes {
         paths: paths.into_iter().collect(),
         outside: Vec::new(),
@@ -76,6 +83,8 @@ pub(crate) mod tests {
     thread_local! {
         /// How many times this thread opened a checkout to list a unit's inputs.
         pub(crate) static OPENS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+        /// How many paths this thread mapped through the selection rules.
+        pub(crate) static MAPPED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     }
     use fastgate_workspace::config::{Find, LoadOptions, load};
     use std::fs;

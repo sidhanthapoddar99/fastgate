@@ -3,7 +3,7 @@
 //! new listing, and it sees an added file and an edited one.
 
 use super::*;
-use crate::inventory::tests::OPENS;
+use crate::inventory::tests::{MAPPED, OPENS};
 
 fn opens() -> usize {
     OPENS.with(std::cell::Cell::get)
@@ -57,4 +57,22 @@ fn a_listing_that_maps_its_files_once_finds_what_a_fresh_mapping_finds() {
     let mapped = Listing::of(&fixture.project.compiled);
     assert_eq!(stamps(&request, &mapped), fresh);
     assert_eq!(stamps(&request, &mapped), fresh, "the kept mapping differs");
+}
+
+#[test]
+fn a_file_git_does_not_list_is_mapped_alone_and_the_rest_only_once() {
+    let fixture = owned_tree("", "", "");
+    let root = fixture.project.root.clone();
+    let tools = [shell()];
+    let request = fixture.request(&root, &tools);
+    let ignored = Path::new("app/node_modules-copy/source.txt");
+    let fresh = stamps(&request, &Listing::default());
+    assert!(fresh.iter().any(|stamp| stamp.key().0 == ignored));
+
+    let listing = Listing::of(&fixture.project.compiled);
+    let mapped = || MAPPED.with(std::cell::Cell::get);
+    assert_eq!(stamps(&request, &listing), fresh);
+    let first = mapped();
+    assert_eq!(stamps(&request, &listing), fresh);
+    assert_eq!(mapped() - first, 1, "only the ignored file is mapped again");
 }

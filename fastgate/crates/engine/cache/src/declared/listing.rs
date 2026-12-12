@@ -7,7 +7,7 @@
 use super::excludes::{Entries, GitIgnored};
 use crate::Unkeyable;
 use crate::input::{InputKind, InputStamp};
-use crate::inventory::{Reached, map_paths, reached_by, unit_paths};
+use crate::inventory::{Reached, map_paths, reached_by, text, unit_paths};
 use fastgate_workspace::git::Repo;
 use fastgate_workspace::select::Compiled;
 use std::collections::{BTreeMap, BTreeSet};
@@ -44,9 +44,10 @@ impl<'a> Listing<'a> {
         }
     }
 
-    /// The paths that reach `units` among the listed files `git` and the `observed` ones. The
-    /// mapping is kept when `compiled` is this listing's model, and used again whenever the files
-    /// are the ones it mapped; any other set is mapped on its own.
+    /// The paths that reach `units` among the listed files `git` and the `observed` ones. When
+    /// `compiled` is this listing's model and the files are the ones it mapped, the kept mapping
+    /// answers for them, and only observed paths Git does not list are mapped here. Any other set
+    /// is mapped on its own.
     pub(super) fn mapped(
         &self,
         compiled: &Compiled,
@@ -65,11 +66,19 @@ impl<'a> Listing<'a> {
             if let Ok((listed, reached)) = kept
                 && git.len() == listed.len()
                 && git.iter().all(|path| listed.contains(path))
-                && observed
-                    .iter()
-                    .all(|path| path.to_str().is_some_and(|path| listed.contains(path)))
             {
-                return Ok(unit_paths(reached, units));
+                let mut unlisted = BTreeSet::new();
+                for path in observed {
+                    let path = text(path)?;
+                    if !listed.contains(&path) {
+                        unlisted.insert(path);
+                    }
+                }
+                let mut found = unit_paths(reached, units);
+                if !unlisted.is_empty() {
+                    found.extend(unit_paths(&reached_by(compiled, unlisted)?, units));
+                }
+                return Ok(found);
             }
         }
         map_paths(compiled, units, observed.into_iter(), git.to_vec())
