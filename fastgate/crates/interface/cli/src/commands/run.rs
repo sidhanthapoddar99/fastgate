@@ -58,12 +58,12 @@ pub(crate) const SPEC: Spec = Spec {
         path: "run",
         examples: &[
             Example {
-                run: "fastgate run --events --cache",
-                does: "Stream JSON Lines and reuse eligible whole-target passes",
+                run: "fastgate run t --events --no-cache",
+                does: "Run the target's tests fresh and stream JSON Lines",
             },
             Example {
-                run: "fastgate run --changed HEAD~1 --config fastgate.toml --tier heavy --budget 1m --filter t --agent --headless --log ~/.fastgate/logs/run.log",
-                does: "The cases whose name holds `t` in the targets the changes since the commit before HEAD reach, from a named project file with options set over it; `--headless`, the last mode given, prints nothing, and the managed log takes every line as the run goes",
+                run: "fastgate run --changed HEAD~1 --config fastgate.toml --tier heavy --budget 1m --cache --cache-shadow --agent --headless --log ~/.fastgate/logs/run.log",
+                does: "Run affected targets and record which Rust and declared-input command targets could have reused a pass. Headless mode sends the output to the managed log.",
             },
             Example {
                 run: if HOLDS_WRITE_CAP {

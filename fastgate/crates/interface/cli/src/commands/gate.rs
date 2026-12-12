@@ -40,8 +40,8 @@ pub(crate) const SPEC: Spec = Spec {
                 does: "Check the full configuration with verdict reuse for eligible test targets",
             },
             Example {
-                run: "fastgate gate --test-target app-tests",
-                does: "Run just the named test suite",
+                run: "fastgate gate --test-target app-tests --no-cache",
+                does: "Run just the named test suite fresh",
             },
         ],
         failing: &[
