@@ -86,6 +86,7 @@ impl Driver<'_, '_> {
         }
         verdicts.draw_test_samples();
         let decided = verdicts.decide_all(&asked);
+        let shared = verdicts.shared_metadata();
         batch.sampled = decided.sampled;
         let mut reports = Vec::new();
         for (name, (pass, skipped)) in decided.reused {
@@ -94,6 +95,9 @@ impl Driver<'_, '_> {
                 // Without the log that names its origin, the target runs in its worker instead.
                 None => verdicts.forget(&name),
             }
+        }
+        if !shared.is_empty() && reports.len() < asked.len() {
+            batch.shared_metadata = write_shared_metadata(dir, &shared);
         }
         let notes = verdicts.keep_reused();
         for report in reports {
@@ -267,4 +271,22 @@ fn reused_run(target: TargetReport) -> Report {
         stopped: None,
         limits: None,
     }
+}
+
+/// Writes the coordinator's pre-run `cargo metadata` answers into the run's own invocation folder
+/// and returns the sealed reference for `TargetJob`. Returns `None` on any I/O or serialization
+/// failure so workers fall back to asking Cargo themselves.
+fn write_shared_metadata(
+    dir: &Folder,
+    shared: &verdict_cache::SharedMetadata,
+) -> Option<crate::frame::worker::SharedMetadataRef> {
+    use sha2::{Digest, Sha256};
+    const FILE: &str = ".shared-metadata.json";
+    let bytes = serde_json::to_vec(shared).ok()?;
+    let _ = fastgate_base::fs::atomic::write(&dir.path().join(FILE), &bytes).ok()?;
+    let sha256 = fastgate_base::hex::encode(Sha256::digest(&bytes));
+    Some(crate::frame::worker::SharedMetadataRef {
+        file: FILE.to_owned(),
+        sha256,
+    })
 }

@@ -127,15 +127,14 @@ fn lock_until(
     end: Instant,
     check: &dyn Fn() -> fastgate_diag::Result<()>,
 ) -> fastgate_diag::Result<FileLock> {
+    let mut wait = Duration::from_micros(250);
     while Instant::now() < end {
         check()?;
         match file.try_lock() {
             Ok(()) => return Ok(FileLock::from_locked(file)),
             Err(TryLockError::WouldBlock) => {
-                std::thread::sleep(
-                    end.saturating_duration_since(Instant::now())
-                        .min(Duration::from_millis(5)),
-                );
+                std::thread::sleep(end.saturating_duration_since(Instant::now()).min(wait));
+                wait = (wait * 2).min(Duration::from_millis(5));
             }
             Err(TryLockError::Error(e)) => return Err(io(path, "locked", &e)),
         }

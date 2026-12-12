@@ -644,6 +644,7 @@ mod tests {
             ),
             interrupted: false,
             sampled: Default::default(),
+            shared_metadata: None,
         }
     }
 

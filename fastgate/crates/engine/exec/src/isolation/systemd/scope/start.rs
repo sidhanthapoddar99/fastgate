@@ -142,9 +142,10 @@ shopt -s execfail || exit 125
     // The scope launcher can set a new invocation ID and bash can set PWD or OLDPWD. Remove them
     // here; any explicit workload value is installed from its carrier below.
     text.push_str("unset -v INVOCATION_ID PWD OLDPWD || exit 125\n");
-    if environment.isolated && !names.contains(&"SHLVL") {
+    if !names.contains(&"SHLVL") {
         // Bash decrements and re-exports `SHLVL` right before `exec`, even when unset, unless it
-        // is an array variable (which bash never exports).
+        // is an array variable (which bash never exports). Suppress it for every start that does
+        // not carry `SHLVL` explicitly so fastgate workers inherit a clean environment.
         text.push_str("unset -v SHLVL && declare -a SHLVL || exit 125\n");
     }
     for name in environment.removed {

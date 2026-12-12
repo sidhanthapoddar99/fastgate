@@ -107,6 +107,11 @@ impl Run<'_> {
     /// The second look at every match, through a listing taken after every first look ended, then
     /// the config and each target's cache generation, read once more.
     fn confirm_all(&mut self, matched: Vec<Matched>, decided: &mut Decided) {
+        if self.answers.has_shared() {
+            // A worker that matched a cached pass using coordinator pre-run metadata asks Cargo
+            // fresh before confirming reuse.
+            self.answers.reset();
+        }
         let loaded = self.loaded;
         let confirmations = Listing::of(&loaded.compiled);
         let mut confirmed = Vec::new();

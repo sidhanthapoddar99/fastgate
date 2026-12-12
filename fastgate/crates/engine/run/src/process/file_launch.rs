@@ -89,8 +89,9 @@ impl Launcher {
         }
         use owned::WorkPhase;
         if let Some(check) = &self.work_check {
+            // Native cases do not bracket a scope spawn, so one preflight check already verifies
+            // the enclosing lease, disk space and memory floor without a redundant second pass.
             check(WorkPhase::Preflight, Some(deadline), &mut || Ok(()))?;
-            check(WorkPhase::Handoff, Some(deadline), &mut || Ok(()))?;
         }
         fastgate_exec::process::native_case::verify_allocation(self.lease_slice.as_deref())
             .map_err(|why| fastgate_exec::process::guard::unavailable(&why.to_string()))?;

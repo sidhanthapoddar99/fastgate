@@ -47,6 +47,18 @@ pub(crate) struct TargetJob {
     /// drew it for a verification sample when it decided reuse for the whole run.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub sample: bool,
+    /// Pre-run `cargo metadata` answers captured by the coordinator in the invocation folder,
+    /// sealed by SHA-256 digest.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shared_metadata: Option<SharedMetadataRef>,
+}
+
+/// Reference to a coordinator's pre-run `cargo metadata` answers in the run's invocation folder.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct SharedMetadataRef {
+    pub file: String,
+    pub sha256: String,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -276,6 +288,7 @@ needs = ["prep"]
             build_threads: None,
             logs: LogDirectory::Invocation((5, 8)),
             sample: false,
+            shared_metadata: None,
         };
         let current = job.selection.clone();
         for (target, expected) in [("second", true), ("foreign", false)] {

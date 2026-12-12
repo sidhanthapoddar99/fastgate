@@ -135,7 +135,19 @@ impl Slice {
             cmd.arg(format!("--description={description}"));
         }
         keep_runtime(&mut cmd);
-        cmd.arg("--").args(launcher);
+        // `systemd-run --scope` injects a fresh `INVOCATION_ID` after fastgate cleaned its
+        // environment. Remove it through bash (`exec -- "$@"`) before the launcher starts so
+        // binary paths containing `=` or spaces never get parsed as assignments and bash does not
+        // re-export `SHLVL`.
+        cmd.arg("--")
+            .args([
+                "/bin/bash",
+                "-p",
+                "-c",
+                "unset -v INVOCATION_ID PWD OLDPWD && unset -v SHLVL && declare -a SHLVL && exec -- \"$@\"",
+                "fastgate-launch",
+            ])
+            .args(launcher);
         cmd
     }
 

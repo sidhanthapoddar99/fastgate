@@ -1,0 +1,395 @@
+//! Pre-run `cargo metadata` answers shared from a coordinator to its workers inside one run.
+//!
+//! Only `cargo metadata` is shared: compiler and Cargo version probes (`rustc -vV`, `cargo -vV`)
+//! can run through shims or proxies whose file identity does not change when the selected
+//! toolchain changes, so every worker asks those for itself.
+//!
+//! Each entry is keyed by an HMAC-SHA256 digest (using the store's private `case-key`) over the
+//! query and effective environment, the `cargo` executable path found on `PATH` and its canonical
+//! target with their file identities, and every manifest file the answer names. A worker that
+//! cannot verify every part asks Cargo itself.
+
+use crate::language::ToolQuery;
+use fastgate_base::fs::inspect::Identity;
+use fastgate_store::CaseKeys;
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use std::collections::{BTreeMap, BTreeSet};
+use std::ffi::{OsStr, OsString};
+use std::path::{Path, PathBuf};
+
+/// Serializable set of pre-run `cargo metadata` answers captured by one coordinator.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SharedMetadata {
+    entries: Vec<SharedEntry>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SharedEntry {
+    key_digest: String,
+    cargo: ToolIdentity,
+    manifests: Vec<(PathBuf, Identity)>,
+    answer: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ToolIdentity {
+    found_path: PathBuf,
+    found_identity: Identity,
+    resolved_path: PathBuf,
+    resolved_identity: Identity,
+}
+
+impl SharedMetadata {
+    /// Whether this bundle carries no shared metadata answers.
+    pub fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+
+    /// Returns a matching shared `cargo metadata` answer if the keyed query/environment digest,
+    /// resolved `cargo` path and identity, and every manifest identity all still hold.
+    pub(super) fn lookup(
+        &self,
+        keys: &CaseKeys,
+        query: &ToolQuery,
+        effective: &[(OsString, OsString)],
+        launched: &BTreeMap<String, String>,
+    ) -> Option<String> {
+        if !is_cargo_metadata(query) {
+            return None;
+        }
+        let digest = key_digest(keys, query, effective);
+        let entry = self.entries.iter().find(|e| e.key_digest == digest)?;
+        verify_entry(entry, query, launched).then(|| entry.answer.clone())
+    }
+
+    /// Records a successful `cargo metadata` answer when `cargo` and every manifest it names can
+    /// be identified cleanly. Non-metadata probes (such as `rustc -vV` and `cargo -vV`) are never
+    /// recorded.
+    pub(super) fn record(
+        &mut self,
+        keys: &CaseKeys,
+        query: &ToolQuery,
+        effective: &[(OsString, OsString)],
+        launched: &BTreeMap<String, String>,
+        answer: &str,
+    ) {
+        if !is_cargo_metadata(query) {
+            return;
+        }
+        let Some(cargo) = resolve_tool(query, launched) else {
+            return;
+        };
+        let Some(manifests) = metadata_manifests(query, answer) else {
+            return;
+        };
+        if manifests.is_empty() {
+            return;
+        }
+        let key_digest = key_digest(keys, query, effective);
+        if self.entries.iter().any(|e| e.key_digest == key_digest) {
+            return;
+        }
+        self.entries.push(SharedEntry {
+            key_digest,
+            cargo,
+            manifests,
+            answer: answer.to_owned(),
+        });
+    }
+}
+
+fn verify_entry(
+    entry: &SharedEntry,
+    query: &ToolQuery,
+    launched: &BTreeMap<String, String>,
+) -> bool {
+    let Some(cargo) = resolve_tool(query, launched) else {
+        return false;
+    };
+    if cargo != entry.cargo {
+        return false;
+    }
+    !entry.manifests.is_empty()
+        && entry
+            .manifests
+            .iter()
+            .all(|(path, expected)| stamp_regular_file(path).as_ref() == Some(expected))
+}
+
+fn key_digest(keys: &CaseKeys, query: &ToolQuery, effective: &[(OsString, OsString)]) -> String {
+    let mut hasher = Sha256::new();
+    hash_bytes(&mut hasher, query.program.as_bytes());
+    hash_bytes(&mut hasher, query.cwd.as_os_str().as_encoded_bytes());
+    hash_len(&mut hasher, query.args.len());
+    for arg in &query.args {
+        hash_bytes(&mut hasher, arg.as_bytes());
+    }
+    hash_len(&mut hasher, effective.len());
+    for (name, value) in effective {
+        hash_bytes(&mut hasher, name.as_encoded_bytes());
+        hash_bytes(&mut hasher, value.as_encoded_bytes());
+    }
+    let raw: [u8; 32] = hasher.finalize().into();
+    fastgate_base::hex::encode(keys.for_result(&raw))
+}
+
+fn hash_len(hasher: &mut Sha256, len: usize) {
+    hasher.update((len as u64).to_le_bytes());
+}
+
+fn hash_bytes(hasher: &mut Sha256, bytes: &[u8]) {
+    hash_len(hasher, bytes.len());
+    hasher.update(bytes);
+}
+
+fn resolve_tool(query: &ToolQuery, launched: &BTreeMap<String, String>) -> Option<ToolIdentity> {
+    let path = launched.get("PATH").map(OsStr::new).unwrap_or_default();
+    let found_path = fastgate_base::executable::candidates(&query.cwd, path, &query.program)
+        .find(|candidate| fastgate_base::executable::is_executable(candidate))?;
+    let found_meta = std::fs::symlink_metadata(&found_path).ok()?;
+    let found_identity = Identity::from_path(&found_path, &found_meta).ok()?;
+    let resolved_path = fastgate_base::path::canonical(&found_path).ok()?;
+    let resolved_meta = std::fs::metadata(&resolved_path).ok()?;
+    if !resolved_meta.is_file() {
+        return None;
+    }
+    let resolved_identity = Identity::from_path(&resolved_path, &resolved_meta).ok()?;
+    Some(ToolIdentity {
+        found_path,
+        found_identity,
+        resolved_path,
+        resolved_identity,
+    })
+}
+
+fn is_cargo_metadata(query: &ToolQuery) -> bool {
+    let cargo = Path::new(&query.program)
+        .file_stem()
+        .and_then(OsStr::to_str)
+        .is_some_and(|stem| stem.eq_ignore_ascii_case("cargo"));
+    cargo && query.args.first().map(String::as_str) == Some("metadata")
+}
+
+fn metadata_manifests(query: &ToolQuery, answer: &str) -> Option<Vec<(PathBuf, Identity)>> {
+    #[derive(Deserialize)]
+    struct MetadataView {
+        workspace_root: PathBuf,
+        packages: Vec<PackageView>,
+    }
+    #[derive(Deserialize)]
+    struct PackageView {
+        manifest_path: PathBuf,
+    }
+    let view: MetadataView = serde_json::from_str(answer).ok()?;
+    let mut paths = BTreeSet::new();
+    paths.insert(view.workspace_root.join("Cargo.toml"));
+    for package in view.packages {
+        paths.insert(package.manifest_path);
+    }
+    for pair in query.args.windows(2) {
+        if pair[0] == "--manifest-path" {
+            paths.insert(PathBuf::from(&pair[1]));
+        }
+    }
+    paths
+        .into_iter()
+        .map(|path| stamp_regular_file(&path).map(|id| (path, id)))
+        .collect()
+}
+
+fn stamp_regular_file(path: &Path) -> Option<Identity> {
+    let meta = std::fs::symlink_metadata(path).ok()?;
+    if !meta.is_file() {
+        return None;
+    }
+    Identity::from_path(path, &meta).ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use fastgate_store::{Home, Located, Source};
+    use std::fs;
+
+    fn make_executable(path: &Path, body: &str) {
+        fs::write(path, body).unwrap();
+        fastgate_base::executable::mark_executable(path).unwrap();
+    }
+
+    fn effective(env: &BTreeMap<String, String>) -> Vec<(OsString, OsString)> {
+        env.iter()
+            .map(|(k, v)| (OsString::from(k), OsString::from(v)))
+            .collect()
+    }
+
+    fn test_keys(dir: &Path) -> CaseKeys {
+        let located = Located {
+            path: dir.to_path_buf(),
+            source: Source::Variable,
+        };
+        Home::open(&located).unwrap().case_keys().unwrap()
+    }
+
+    fn metadata_fixture(dir: &Path) -> (PathBuf, PathBuf, String) {
+        let root_manifest = dir.join("Cargo.toml");
+        let pkg_dir = dir.join("pkg");
+        fs::create_dir(&pkg_dir).unwrap();
+        let pkg_manifest = pkg_dir.join("Cargo.toml");
+        fs::write(&root_manifest, "[workspace]\nmembers = ['pkg']\n").unwrap();
+        fs::write(
+            &pkg_manifest,
+            "[package]\nname = 'pkg'\nversion = '0.1.0'\n",
+        )
+        .unwrap();
+        let answer = serde_json::json!({
+            "workspace_root": dir,
+            "packages": [{ "manifest_path": pkg_manifest }]
+        })
+        .to_string();
+        (root_manifest, pkg_manifest, answer)
+    }
+
+    #[test]
+    fn non_metadata_probes_are_never_recorded_or_shared() {
+        let dir = tempfile::tempdir().unwrap();
+        let keys = test_keys(&dir.path().join("home"));
+        let bin = dir.path().join("bin");
+        fs::create_dir(&bin).unwrap();
+        make_executable(&bin.join("rustc"), "#!/bin/sh\necho 1\n");
+        make_executable(&bin.join("cargo"), "#!/bin/sh\necho 1\n");
+
+        let mut env = BTreeMap::new();
+        env.insert("PATH".into(), bin.to_string_lossy().into_owned());
+        let mut shared = SharedMetadata::default();
+        for program in ["rustc", "cargo"] {
+            let query = ToolQuery {
+                program: program.into(),
+                args: vec!["-vV".into()],
+                cwd: dir.path().to_owned(),
+            };
+            shared.record(&keys, &query, &effective(&env), &env, "version 1.100.1\n");
+            assert_eq!(shared.lookup(&keys, &query, &effective(&env), &env), None);
+        }
+        assert!(shared.is_empty());
+    }
+
+    #[test]
+    fn shared_metadata_uses_keyed_digest_omits_secrets_and_misses_on_changes() {
+        let dir = tempfile::tempdir().unwrap();
+        let keys_a = test_keys(&dir.path().join("home-a"));
+        let keys_b = test_keys(&dir.path().join("home-b"));
+        let bin = dir.path().join("bin");
+        fs::create_dir(&bin).unwrap();
+        let cargo = bin.join("cargo");
+        make_executable(&cargo, "#!/bin/sh\nexit 0\n");
+
+        let (root_manifest, pkg_manifest, answer) = metadata_fixture(dir.path());
+        let mut env = BTreeMap::new();
+        env.insert("PATH".into(), bin.to_string_lossy().into_owned());
+        env.insert("API_SECRET".into(), "top-secret-token-value".into());
+        let query = ToolQuery {
+            program: "cargo".into(),
+            args: vec![
+                "metadata".into(),
+                "--no-deps".into(),
+                "--manifest-path".into(),
+                root_manifest.to_string_lossy().into_owned(),
+            ],
+            cwd: dir.path().to_owned(),
+        };
+
+        let mut shared = SharedMetadata::default();
+        shared.record(&keys_a, &query, &effective(&env), &env, &answer);
+        let json = serde_json::to_string(&shared).unwrap();
+        assert!(!json.contains("top-secret-token-value"), "{json}");
+
+        let decoded: SharedMetadata = serde_json::from_str(&json).unwrap();
+        assert_eq!(
+            decoded
+                .lookup(&keys_a, &query, &effective(&env), &env)
+                .as_deref(),
+            Some(answer.as_str())
+        );
+        // Another home's key cannot match the keyed digest.
+        assert_eq!(
+            decoded.lookup(&keys_b, &query, &effective(&env), &env),
+            None
+        );
+
+        let mut different = env.clone();
+        different.insert("RUSTFLAGS".into(), "-C debuginfo=0".into());
+        assert_eq!(
+            decoded.lookup(&keys_a, &query, &effective(&different), &different),
+            None
+        );
+
+        // Editing a member manifest invalidates the shared metadata answer.
+        fs::write(
+            &pkg_manifest,
+            "[package]\nname = 'pkg'\nversion = '0.1.0'\n# edited\n",
+        )
+        .unwrap();
+        assert_eq!(
+            decoded.lookup(&keys_a, &query, &effective(&env), &env),
+            None
+        );
+    }
+
+    #[test]
+    fn shared_metadata_misses_when_cargo_symlink_or_path_order_changes() {
+        let dir = tempfile::tempdir().unwrap();
+        let keys = test_keys(&dir.path().join("home"));
+        let bin_a = dir.path().join("bin_a");
+        let bin_b = dir.path().join("bin_b");
+        fs::create_dir(&bin_a).unwrap();
+        fs::create_dir(&bin_b).unwrap();
+        let target1 = dir.path().join("cargo-v1");
+        let target2 = dir.path().join("cargo-v2");
+        make_executable(&target1, "#!/bin/sh\necho v1\n");
+        make_executable(&target2, "#!/bin/sh\necho v2-longer\n");
+        let link = bin_a.join("cargo");
+        fastgate_base::fs::link::symlink(&target1, &link).unwrap();
+
+        let (root_manifest, _, answer) = metadata_fixture(dir.path());
+        let mut env = BTreeMap::new();
+        let joined = std::env::join_paths([&bin_b, &bin_a]).unwrap();
+        env.insert("PATH".into(), joined.to_string_lossy().into_owned());
+        let query = ToolQuery {
+            program: "cargo".into(),
+            args: vec![
+                "metadata".into(),
+                "--no-deps".into(),
+                "--manifest-path".into(),
+                root_manifest.to_string_lossy().into_owned(),
+            ],
+            cwd: dir.path().to_owned(),
+        };
+        let mut shared = SharedMetadata::default();
+        shared.record(&keys, &query, &effective(&env), &env, &answer);
+        assert_eq!(
+            shared
+                .lookup(&keys, &query, &effective(&env), &env)
+                .as_deref(),
+            Some(answer.as_str())
+        );
+
+        // Putting another binary earlier on PATH invalidates the shared answer.
+        make_executable(&bin_b.join("cargo"), "#!/bin/sh\necho shadow\n");
+        assert_eq!(shared.lookup(&keys, &query, &effective(&env), &env), None);
+        fs::remove_file(bin_b.join("cargo")).unwrap();
+        assert!(
+            shared
+                .lookup(&keys, &query, &effective(&env), &env)
+                .is_some()
+        );
+
+        // Retargeting the symlink invalidates the shared answer.
+        fs::remove_file(&link).unwrap();
+        fastgate_base::fs::link::symlink(&target2, &link).unwrap();
+        assert_eq!(shared.lookup(&keys, &query, &effective(&env), &env), None);
+    }
+}

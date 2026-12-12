@@ -9,6 +9,7 @@ mod tools;
 
 pub use decide::{Decided, Reused};
 pub use shadow::{Agreement, Binary, LastPass, Shadow};
+pub use tools::SharedMetadata;
 
 use crate::language::{Languages, PassInputs};
 use crate::session::{Report, ReusedPass, TargetReport, VerdictCache, run_redactor};
@@ -124,18 +125,20 @@ impl Snapshot {
 impl<'a> Run<'a> {
     pub fn new(run: Scope<'a>, reload: Reload<'a>) -> Option<Self> {
         let repo = Repo::open(&run.loaded.root).ok()?;
+        let store = Results::open_verdict(run.home, run.project).ok()?;
+        let keys = run.home.case_keys().ok()?;
         Some(Self {
             loaded: run.loaded,
             languages: run.languages,
             mode: run.mode,
             external_state: !run.loaded.config.external.is_empty()
                 || !run.loaded.project.database.is_empty(),
-            answers: tools::Answers::default(),
+            answers: tools::Answers::new(keys),
             reload,
             run_id: run.run_id,
             dir: run.dir,
             configs: run.loaded.consulted_files.keys().cloned().collect(),
-            store: Results::open_verdict(run.home, run.project).ok()?,
+            store,
             tree: repo.head_tree().ok().flatten(),
             common_git_dir: repo.common_dir().ok()?,
             repo,
@@ -150,6 +153,17 @@ impl<'a> Run<'a> {
     /// the verification sample.
     pub fn sample_every_match(&mut self) {
         self.sample = SampleRate::ALWAYS;
+    }
+
+    /// Installs pre-run `cargo metadata` answers captured by this run's coordinator.
+    pub fn with_shared_metadata(&mut self, metadata: SharedMetadata) {
+        self.answers.install_shared(metadata);
+    }
+
+    /// Returns the verified pre-run `cargo metadata` answers captured in this run, to hand to
+    /// workers.
+    pub fn shared_metadata(&self) -> SharedMetadata {
+        self.answers.export_shared()
     }
 
     /// Drops what the run decided for `target`, so whatever runs it decides again.
@@ -220,7 +234,7 @@ impl<'a> Run<'a> {
                 let derived = self
                     .languages
                     .pass_inputs(&loaded.root, run, launched, &mut |query| {
-                        answers.ask(query, launched)
+                        answers.ask(query, environment, launched)
                     })
                     .ok_or_else(|| Unkeyable("the language gives no pass proof".into()))?
                     .map_err(Unkeyable)?;
@@ -269,7 +283,7 @@ impl<'a> Run<'a> {
         let retired = fastgate_diag::exit_code(&report.diagnostics) == 0;
         // The tools answered before the commands ran. Asking again after them is what lets a
         // compiler that changed during the run refuse the store.
-        self.answers = tools::Answers::default();
+        self.answers.reset();
         // Every command has ended, so one listing serves every target's second snapshot.
         let loaded = self.loaded;
         let ended = Listing::of(&loaded.compiled);

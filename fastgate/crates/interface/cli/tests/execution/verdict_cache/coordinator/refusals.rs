@@ -286,3 +286,191 @@ fn a_config_file_made_between_the_two_looks_runs_every_target_fresh() {
         assert!(row(&report, name)["reused"].is_null(), "{name}: {report}");
     }
 }
+
+#[test]
+fn a_compiler_wrapper_that_changes_during_a_multi_target_run_stores_no_pass() {
+    let project = workspace();
+    let root = root(&project);
+    let beta_src = root.join("beta/src/lib.rs");
+    let original = fs::read_to_string(&beta_src).unwrap();
+    fs::write(
+        &beta_src,
+        format!(
+            "{original}\n#[test]\nfn moves_toolchain() {{\n    \
+             std::fs::write(std::env::var(\"FIXTURE_TOOLCHAIN_MARK\").unwrap(), \"mark: moved\\n\").unwrap();\n}}\n"
+        ),
+    )
+    .unwrap();
+    common::git(&root, &["add", "-A"]);
+    common::git(&root, &["commit", "-qm", "beta mutates toolchain mark"]);
+
+    let compiler = Compiler::new();
+    let env = compiler.env();
+    let first = run_all(&project, &env);
+    let why = row(&first, "beta")["cache"]["why"]
+        .as_str()
+        .unwrap_or_default();
+    assert!(why.contains("toolchain changed"), "{first}");
+
+    // Restoring the pre-run compiler report must not reuse beta because its pass was never stored.
+    fs::write(&compiler.mark, "mark: one\n").unwrap();
+    let before = executions(&project).len();
+    let second = run_all(&project, &env);
+    let ran = executions(&project)[before..].to_vec();
+    assert!(ran.iter().any(|name| name == "beta"), "{ran:?} {second}");
+    assert!(row(&second, "beta")["reused"].is_null(), "{second}");
+}
+
+/// Compiler wrapper ABA: coordinator probes `mark: one`, wrapper immediately flips to `mark: two`
+/// before workers start and compiles with `--cfg two`, then the test flips back to `mark: one`.
+/// Because workers ask `rustc -vV` themselves before and after, `alpha` sees `two != one`, stores
+/// no pass, and a rerun under `mark: one` runs fresh and fails rather than reusing a false pass.
+#[test]
+fn a_rustc_wrapper_aba_switch_between_coordinator_and_worker_stores_no_pass() {
+    let project = workspace();
+    let root = root(&project);
+    let tools = tempfile::tempdir().unwrap();
+    let mark = tools.path().join("mark");
+    let arm = tools.path().join("arm");
+    let rustc = tools.path().join("rustc");
+    fs::write(&mark, "mark: one\n").unwrap();
+    fs::write(&arm, "").unwrap();
+    fs::write(
+        &rustc,
+        format!(
+            "#!/bin/sh\nM=\"$FIXTURE_TOOLCHAIN_MARK\"\n\
+             if [ \"$1\" = -vV ]; then rustc -vV; cat \"$M\"; \
+             if mv '{a}' '{a}.fired' 2>/dev/null; then printf 'mark: two\\n' > \"$M\"; fi; \
+             exit 0; fi\n\
+             if grep -q two \"$M\"; then exec rustc --cfg two \"$@\"; fi\n\
+             exec rustc \"$@\"\n",
+            a = arm.display()
+        ),
+    )
+    .unwrap();
+    fs::set_permissions(&rustc, fs::Permissions::from_mode(0o700)).unwrap();
+
+    let alpha_src = root.join("alpha/src/lib.rs");
+    let original = fs::read_to_string(&alpha_src).unwrap();
+    fs::write(
+        &alpha_src,
+        format!(
+            "{original}\n#[test]\nfn aba() {{\n    \
+             std::fs::write(std::env::var(\"FIXTURE_TOOLCHAIN_MARK\").unwrap(), \"mark: one\\n\").unwrap();\n    \
+             assert!(cfg!(two), \"built by compiler one\");\n}}\n"
+        ),
+    )
+    .unwrap();
+    common::git(&root, &["add", "-A"]);
+    common::git(&root, &["commit", "-qm", "alpha aba"]);
+
+    let env = [
+        ("RUSTC", rustc.to_str().unwrap()),
+        ("FIXTURE_TOOLCHAIN_MARK", mark.to_str().unwrap()),
+    ];
+    let (exit, first) = run_in_shell(&project, &["--no-fail-fast"], &env);
+    assert_eq!(exit, 0, "{first}");
+    assert!(tools.path().join("arm.fired").exists(), "{first}");
+    let why = row(&first, "alpha")["cache"]["why"]
+        .as_str()
+        .unwrap_or_default();
+    assert!(why.contains("toolchain changed"), "{first}");
+
+    // Drop Cargo's compiled artifact so a fresh run must compile under `mark: one` (which fails).
+    let _ = fs::remove_dir_all(root.join("target"));
+    let (exit2, second) = run_in_shell(&project, &["--no-fail-fast"], &env);
+    assert_eq!(
+        exit2, 1,
+        "rerun under mark: one must fail, not reuse: {second}"
+    );
+    assert!(row(&second, "alpha")["reused"].is_null(), "{second}");
+}
+
+/// PATH-resolved rustup-style proxy ABA: the proxy binary's file identity never changes, only the
+/// `settings.toml` default toolchain it reads switches `1.100.1 -> 1.99.1 -> 1.100.1` across
+/// coordinator lookup, worker build, and test execution. Workers must probe `rustc -vV` themselves
+/// so the mismatched build is never stored under `1.100.1`.
+#[test]
+fn a_path_rustc_proxy_aba_switch_between_coordinator_and_worker_stores_no_pass() {
+    let project = workspace();
+    let root = root(&project);
+    let tools = tempfile::tempdir().unwrap();
+    let settings = tools.path().join("settings.toml");
+    let arm = tools.path().join("arm");
+    let real_rustc = which_real("rustc");
+    fs::write(&settings, "default_toolchain = \"1.100.1\"\n").unwrap();
+    fs::write(&arm, "").unwrap();
+    let proxy = tools.path().join("rustc");
+    fs::write(
+        &proxy,
+        format!(
+            "#!/bin/sh\n\
+             S='{s}'\n\
+             if [ \"$1\" = -vV ] || [ \"$1\" = -V ]; then\n\
+               '{real}' \"$@\"\n\
+               grep default_toolchain \"$S\"\n\
+               if [ \"$1\" = -vV ] && mv '{a}' '{a}.fired' 2>/dev/null; then\n\
+                 printf 'default_toolchain = \"1.99.1\"\\n' > \"$S\"\n\
+               fi\n\
+               exit 0\n\
+             fi\n\
+             exec '{real}' \"$@\"\n",
+            s = settings.display(),
+            real = real_rustc.display(),
+            a = arm.display(),
+        ),
+    )
+    .unwrap();
+    fs::set_permissions(&proxy, fs::Permissions::from_mode(0o700)).unwrap();
+
+    fs::write(
+        root.join("alpha/build.rs"),
+        "fn main() {\n\
+            println!(\"cargo:rustc-check-cfg=cfg(old)\");\n\
+            let o = std::process::Command::new(std::env::var(\"RUSTC\").unwrap()).arg(\"-V\").output().unwrap();\n\
+            if String::from_utf8_lossy(&o.stdout).contains(\"1.99.1\") { println!(\"cargo:rustc-cfg=old\"); }\n\
+         }\n",
+    )
+    .unwrap();
+    let alpha_src = root.join("alpha/src/lib.rs");
+    let original = fs::read_to_string(&alpha_src).unwrap();
+    fs::write(
+        &alpha_src,
+        format!(
+            "{original}\n#[test]\nfn proxy_aba() {{\n    \
+             std::fs::write(\"{}\", \"default_toolchain = \\\"1.100.1\\\"\\n\").unwrap();\n    \
+             assert!(cfg!(old), \"built by 1.100.1\");\n}}\n",
+            settings.display()
+        ),
+    )
+    .unwrap();
+    common::git(&root, &["add", "-A"]);
+    common::git(&root, &["commit", "-qm", "alpha proxy aba"]);
+
+    let orig_path = std::env::var("PATH").unwrap_or_default();
+    let path = format!("{}:{orig_path}", tools.path().display());
+    let env = [("PATH", path.as_str())];
+    let (exit, first) = run_in_shell(&project, &["--no-fail-fast"], &env);
+    assert_eq!(exit, 0, "{first}");
+    assert!(tools.path().join("arm.fired").exists(), "{first}");
+    let why = row(&first, "alpha")["cache"]["why"]
+        .as_str()
+        .unwrap_or_default();
+    assert!(why.contains("toolchain changed"), "{first}");
+
+    // Drop Cargo's compiled artifact so a fresh run must compile under `1.100.1` (which fails).
+    let _ = fs::remove_dir_all(root.join("target"));
+    let (exit2, second) = run_in_shell(&project, &["--no-fail-fast"], &env);
+    assert_eq!(
+        exit2, 1,
+        "rerun under 1.100.1 must fail, not reuse: {second}"
+    );
+    assert!(row(&second, "alpha")["reused"].is_null(), "{second}");
+}
+
+fn which_real(name: &str) -> PathBuf {
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    fastgate_base::executable::candidates(Path::new("."), &path, name)
+        .find(|p| fastgate_base::executable::is_executable(p))
+        .expect("executable on PATH")
+}

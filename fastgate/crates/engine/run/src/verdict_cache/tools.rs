@@ -2,8 +2,14 @@
 //! environment and nothing else, each at most once per phase: once while the run looks passes
 //! up, and once again after its commands, before it stores any.
 
+mod shared;
+
+pub use shared::SharedMetadata;
+
 use crate::language::ToolQuery;
+use fastgate_store::CaseKeys;
 use std::collections::BTreeMap;
+use std::ffi::OsString;
 use std::io::Read;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
@@ -15,23 +21,72 @@ const LIMIT: Duration = Duration::from_secs(20);
 /// The most a tool may print. A larger answer is refused, never cut.
 const MAX_BYTES: u64 = 32 << 20;
 
-type Asked = (ToolQuery, Vec<(String, String)>);
+type Asked = (ToolQuery, Vec<(OsString, OsString)>);
 
-/// Each question's answer, by the question and the environment it ran in.
-#[derive(Default)]
-pub(super) struct Answers(BTreeMap<Asked, Result<String, String>>);
+/// Each question's answer, by the question and its effective environment.
+pub(super) struct Answers {
+    keys: CaseKeys,
+    local: BTreeMap<Asked, Result<String, String>>,
+    shared: Option<SharedMetadata>,
+    recorded: SharedMetadata,
+}
 
 impl Answers {
+    pub(super) fn new(keys: CaseKeys) -> Self {
+        Self {
+            keys,
+            local: BTreeMap::new(),
+            shared: None,
+            recorded: SharedMetadata::default(),
+        }
+    }
+
+    pub(super) fn install_shared(&mut self, metadata: SharedMetadata) {
+        if !metadata.is_empty() {
+            self.shared = Some(metadata);
+        }
+    }
+
+    pub(super) fn has_shared(&self) -> bool {
+        self.shared.is_some()
+    }
+
+    /// Clears all cached and inherited probe answers while keeping the store's HMAC key.
+    pub(super) fn reset(&mut self) {
+        self.shared = None;
+        self.local.clear();
+        self.recorded = SharedMetadata::default();
+    }
+
+    pub(super) fn export_shared(&self) -> SharedMetadata {
+        self.recorded.clone()
+    }
+
     pub(super) fn ask(
         &mut self,
         query: &ToolQuery,
+        effective: &[(OsString, OsString)],
         env: &BTreeMap<String, String>,
     ) -> Result<String, String> {
-        let asked = (query.clone(), env.clone().into_iter().collect());
-        self.0
-            .entry(asked)
-            .or_insert_with(|| run(query, env))
-            .clone()
+        let asked = (query.clone(), effective.to_vec());
+        if let Some(cached) = self.local.get(&asked) {
+            return cached.clone();
+        }
+        if let Some(answer) = self
+            .shared
+            .as_ref()
+            .and_then(|shared| shared.lookup(&self.keys, query, effective, env))
+        {
+            self.local.insert(asked, Ok(answer.clone()));
+            return Ok(answer);
+        }
+        let result = run(query, env);
+        if let Ok(answer) = &result {
+            self.recorded
+                .record(&self.keys, query, effective, env, answer);
+        }
+        self.local.insert(asked, result.clone());
+        result
     }
 }
 

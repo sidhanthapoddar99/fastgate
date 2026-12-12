@@ -83,6 +83,9 @@ struct Batch {
     /// The targets the run's reuse decision drew for a verification sample, whose workers run
     /// them fresh to compare with their matching passes.
     sampled: BTreeSet<String>,
+    /// Pre-run `cargo metadata` answers captured by the coordinator for ready targets that run in
+    /// workers.
+    shared_metadata: Option<crate::frame::worker::SharedMetadataRef>,
 }
 
 enum WorkerEvent {
@@ -109,9 +112,16 @@ impl Driver<'_, '_> {
             spans: BTreeMap::new(),
             interrupted: false,
             sampled: BTreeSet::new(),
+            shared_metadata: None,
         };
         self.settle_reused(&mut batch, &dir)?;
-        self.drive(&mut batch, logs)?;
+        let driven = self.drive(&mut batch, logs);
+        // Remove the coordinator's shared metadata file as soon as all workers have finished so
+        // no keyed environment hashes remain in the run's log folder.
+        if let Some(meta_ref) = batch.shared_metadata.take() {
+            let _ = std::fs::remove_file(dir.path().join(&meta_ref.file));
+        }
+        driven?;
         report::render_selection(self, &dir, batch)
     }
 
@@ -229,6 +239,10 @@ impl Driver<'_, '_> {
                         .or_else(|| batch.folders.build_threads(id)),
                     logs,
                     sample: part.is_none() && batch.sampled.contains(target),
+                    shared_metadata: (part.is_none()
+                        && self.work.loaded.config.runs[target].needs.is_empty())
+                    .then(|| batch.shared_metadata.clone())
+                    .flatten(),
                 };
                 let run = job.run.clone();
                 let funded = share(TargetShare::Ready, ShareMove::Fund(threads))?;

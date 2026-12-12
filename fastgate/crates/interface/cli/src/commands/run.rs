@@ -900,10 +900,17 @@ fn targets(
             }),
         )
     });
-    if let Some(verdicts) = verdicts.as_mut()
-        && run.job.is_some_and(|job| job.sample)
-    {
-        verdicts.sample_every_match();
+    if let Some(verdicts) = verdicts.as_mut() {
+        if run.job.is_some_and(|job| job.sample) {
+            verdicts.sample_every_match();
+        }
+        if let Some(metadata) = run
+            .job
+            .and_then(|job| job.shared_metadata.as_ref())
+            .and_then(|meta_ref| load_shared_metadata(run.invocation_folder, meta_ref))
+        {
+            verdicts.with_shared_metadata(metadata);
+        }
     }
     let observer = verdicts
         .as_mut()
@@ -1082,6 +1089,37 @@ fn new_run_id(started: SystemTime) -> String {
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| d.as_millis());
     format!("{ms}-{}", std::process::id())
+}
+
+/// Reads and verifies the coordinator's pre-run `cargo metadata` answers from `invocation_folder`.
+/// Checks regular-file type and byte cap before reading so a large or special file is never pulled
+/// into memory. Any missing file, invalid filename, size/digest mismatch or malformed JSON returns
+/// `None` so the worker asks Cargo itself.
+fn load_shared_metadata(
+    invocation_folder: &Folder,
+    meta_ref: &crate::frame::worker::SharedMetadataRef,
+) -> Option<fastgate_run::verdict_cache::SharedMetadata> {
+    use fastgate_base::fs::regular;
+    use sha2::{Digest, Sha256};
+    const MAX_BYTES: usize = 32 << 20;
+    let valid_name = !meta_ref.file.is_empty()
+        && !meta_ref.file.contains(['/', '\\'])
+        && meta_ref.file != "."
+        && meta_ref.file != "..";
+    if !valid_name {
+        return None;
+    }
+    let path = invocation_folder.path().join(&meta_ref.file);
+    let file = regular::open(&path).ok()??;
+    if file.metadata().ok()?.len() > MAX_BYTES as u64 {
+        return None;
+    }
+    let bytes = regular::read_from(file, MAX_BYTES).ok()?;
+    let actual = fastgate_base::hex::encode(Sha256::digest(&bytes));
+    if actual != meta_ref.sha256 {
+        return None;
+    }
+    serde_json::from_slice(&bytes).ok()
 }
 
 #[cfg(test)]

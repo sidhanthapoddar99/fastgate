@@ -99,6 +99,27 @@ fn write_crate(root: &Path, name: &str) {
     .unwrap();
 }
 
+fn assert_no_shared_metadata_left(root: &Path) {
+    fn walk(dir: &Path) {
+        let Ok(entries) = fs::read_dir(dir) else {
+            return;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            assert_ne!(
+                path.file_name().and_then(|n| n.to_str()),
+                Some(".shared-metadata.json"),
+                "shared metadata file left behind: {}",
+                path.display()
+            );
+            if path.is_dir() {
+                walk(&path);
+            }
+        }
+    }
+    walk(root);
+}
+
 fn has_stage(report: &Value, name: &str) -> bool {
     report["stages"]
         .as_array()
@@ -185,17 +206,25 @@ fn assert_cold_run(cold: &Value) {
         assert!(has_stage(cold, stage), "missing stage {stage} in cold run");
     }
     let counts = cold["counts"].as_object().expect("counts object");
+    assert_cold_counts(counts);
+}
+
+fn assert_cold_counts(counts: &serde_json::Map<String, Value>) {
     let workers = counts["worker_processes"].as_u64().unwrap_or(0);
     let re_execs = counts["re_execs"].as_u64().unwrap_or(0);
     assert_eq!(workers, 4, "{counts:?}");
     assert_eq!(
+        re_execs, 0,
+        "coordinator and workers must not restart: {counts:?}"
+    );
+    assert_eq!(
         counts["config_loads"].as_u64(),
-        Some(1 + workers + re_execs),
+        Some(1 + workers),
         "{counts:?}"
     );
     assert_eq!(
         counts["cargo_metadata_calls"].as_u64(),
-        Some(8),
+        Some(5),
         "{counts:?}"
     );
     assert_eq!(
@@ -231,9 +260,10 @@ fn assert_reused_run(reused: &Value) {
     let workers = counts["worker_processes"].as_u64().unwrap_or(0);
     let re_execs = counts["re_execs"].as_u64().unwrap_or(0);
     assert_eq!(workers, 1, "{counts:?}");
+    assert_eq!(re_execs, 0, "coordinator must not restart: {counts:?}");
     assert_eq!(
         counts["config_loads"].as_u64(),
-        Some(1 + workers + re_execs),
+        Some(1 + workers),
         "{counts:?}"
     );
     assert_eq!(counts["git_processes"].as_u64(), Some(14), "{counts:?}");
@@ -258,6 +288,7 @@ fn multi_target_run_reports_stages_and_pinned_counts() {
 
     let cold = fixture.run_json(&[], &[]);
     assert_cold_run(&cold);
+    assert_no_shared_metadata_left(fixture.sample.home.path());
 
     let mut reused = Value::Null;
     for _ in 0..5 {
@@ -281,13 +312,20 @@ fn multi_target_run_reports_stages_and_pinned_counts() {
     assert!(re_exec.is_object(), "expected fully reused re-exec run");
     assert_valid_spans(&re_exec);
     assert!(has_stage(&re_exec, "session_re_exec"));
-    assert_eq!(
-        re_exec["counts"]["re_execs"].as_u64().unwrap_or(0),
-        reused["counts"]["re_execs"].as_u64().unwrap_or(0) + 1
-    );
+    assert_eq!(re_exec["counts"]["re_execs"].as_u64(), Some(1));
     assert_eq!(
         re_exec["counts"]["config_loads"].as_u64().unwrap_or(0),
         reused["counts"]["config_loads"].as_u64().unwrap_or(0) + 1
+    );
+
+    // Stripped session variables cause only the starter to restart, never coordinator or workers.
+    let no_cache_re_exec =
+        fixture.run_json(&["--no-cache"], &[("SHLVL", "2"), ("HC_TERMINAL_ID", "t1")]);
+    assert_valid_spans(&no_cache_re_exec);
+    assert_eq!(no_cache_re_exec["counts"]["re_execs"].as_u64(), Some(1));
+    assert_eq!(
+        no_cache_re_exec["counts"]["worker_processes"].as_u64(),
+        Some(4)
     );
 
     fs::write(

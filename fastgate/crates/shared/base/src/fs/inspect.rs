@@ -65,7 +65,7 @@ pub fn regular(root: &Path, relative: &Path) -> io::Result<bool> {
 }
 
 /// File identity, length, and available change times.
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Identity {
     device: u64,
     inode: u64,

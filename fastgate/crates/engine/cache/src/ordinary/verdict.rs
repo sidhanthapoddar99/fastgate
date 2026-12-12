@@ -15,7 +15,7 @@ use std::{collections::BTreeMap, ffi::OsString, fs, io, path::Path};
 
 // Only this protocol uses this format. Changing what a pass proves requires a new format,
 // regardless of the product version on disk.
-const FORMAT: &str = "declared-verdict-v3";
+const FORMAT: &str = "declared-verdict-v4";
 
 #[derive(Clone, Deserialize, Serialize)]
 pub struct VerdictKey {
