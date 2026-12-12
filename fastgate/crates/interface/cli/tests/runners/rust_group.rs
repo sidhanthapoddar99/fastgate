@@ -233,19 +233,9 @@ fn peak_jobs(log: &str) -> u32 {
         .unwrap_or(0)
 }
 
-/// `beta` and `gamma` reuse their passes and end at once while `alpha` builds the group on all
-/// three members' threads. Their threads must stay with that build, so `zeta`, which builds on
-/// its own, waits for them rather than compiling beside it on top of the lease.
-#[test]
-fn members_that_end_before_the_group_build_keep_funding_it() {
+fn workspace_with_zeta(config: &str) -> Sample {
     let sample = workspace("");
     let root = sample.dir.path();
-    let config = "[share]\ncpu = \"3\"\n\
-[target.alpha]\nrunner = 'rust'\npackages = ['alpha']\ncache-inputs = 'declared'\n\
-[target.beta]\nrunner = 'rust'\npackages = ['beta']\ncache-inputs = 'declared'\n\
-[target.gamma]\nrunner = 'rust'\npackages = ['gamma']\ncache-inputs = 'declared'\n\
-[target.zeta]\nrunner = 'rust'\npackages = ['zeta']\nfeatures = ['x']\n\
-target-dir = 'target-zeta'\n";
     fs::write(root.join("fastgate.toml"), config).expect("config");
     fs::write(root.join("alpha/src/lib.rs"), "#[test]\nfn alpha() {}\n").expect("alpha");
     let zeta = root.join("zeta");
@@ -270,6 +260,186 @@ target-dir = 'target-zeta'\n";
     fs::write(root.join(".gitignore"), "/target\n/target-zeta\n").expect("ignore");
     crate::common::git(root, &["add", "-A"]);
     crate::common::git(root, &["commit", "-qm", "zeta"]);
+    sample
+}
+
+/// `beta` and `gamma` have no stored pass when the coordinator decides reuse, so the coordinator
+/// launches workers for `alpha`, `beta` and `gamma` together (holding all three threads). Between
+/// the coordinator's decision and the workers' own reuse lookups, another run stores verified
+/// passes for `beta` and `gamma`, so they reuse them and retire in their workers while `alpha`
+/// builds the group on all three threads. Their threads must stay with that build, so `zeta`,
+/// which builds on its own, waits for them rather than compiling beside it on top of the lease.
+#[test]
+fn members_that_end_before_the_group_build_keep_funding_it() {
+    let config = "[share]\ncpu = \"3\"\n\
+[target.alpha]\nrunner = 'rust'\npackages = ['alpha']\ncache-inputs = 'declared'\n\
+[target.beta]\nrunner = 'rust'\npackages = ['beta']\ncache-inputs = 'declared'\n\
+[target.gamma]\nrunner = 'rust'\npackages = ['gamma']\ncache-inputs = 'declared'\n\
+[target.zeta]\nrunner = 'rust'\npackages = ['zeta']\nfeatures = ['x']\n\
+target-dir = 'target-zeta'\n";
+    let sample = workspace_with_zeta(config);
+    let root = sample.dir.path();
+    let alpha_build_rs = r#"fn main() {
+    println!("cargo::rerun-if-changed=src/lib.rs");
+    let slow = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../target/.slow-alpha");
+    if slow.exists() {
+        std::thread::sleep(std::time::Duration::from_secs(5));
+    }
+}
+"#;
+    fs::write(root.join("alpha/build.rs"), alpha_build_rs).expect("alpha build script");
+    fs::write(root.join("zeta/build.rs"), SLOW_BUILD).expect("zeta build script");
+    crate::common::git(root, &["add", "-A"]);
+    crate::common::git(root, &["commit", "-qm", "slow build scripts"]);
+
+    let tools = tempfile::tempdir().expect("tools");
+    let builds = tools.path().join("builds");
+    let outer_lease = tools.path().join("outer-lease");
+    let stored = tools.path().join("stored");
+    let gate_lock = tools.path().join("gate.lock");
+    let home_dir = sample.home.path().join("fastgate");
+    let fastgate_bin = env!("CARGO_BIN_EXE_fastgate");
+    // A `cargo` shim that records every `--no-run` build with its start/end/jobs, and once the
+    // coordinator's reuse check (`cargo -vV` #1) has missed, stores verified passes for `beta` and
+    // `gamma` via a real concurrent `fastgate run beta gamma` before any worker checks reuse.
+    let path = fixture::cargo_shim(
+        tools.path(),
+        &format!(
+            r#"
+if [ "$1" = -vV ]; then
+    if [ ! -f '{stored}' ]; then
+        if [ ! -f '{outer_lease}' ]; then
+            exec 9>'{gate_lock}'
+            flock 9
+            if [ ! -f '{outer_lease}' ]; then
+                printf '%s' "${{FASTGATE_LEASE:-}}" > '{outer_lease}'
+            fi
+            flock -u 9
+        elif [ "${{FASTGATE_LEASE:-}}" = "$(cat '{outer_lease}')" ]; then
+            exec 9>'{gate_lock}'
+            flock 9
+            if [ ! -f '{stored}' ]; then
+                env -u FASTGATE_LEASE -u FASTGATE_LEASE_THREADS -u FASTGATE_CASE_LEASE -u FASTGATE_RUN_DIR -u FG_TEMP_CONTROL -u TMPDIR \
+                    '{fastgate_bin}' run beta gamma --json --no-fail-fast > '{tools}/store.json'
+                mkdir -p '{root}/target'
+                touch '{root}/target/.slow-alpha'
+                printf '#[test]\nfn alpha() {{}}\n// after concurrent store\n' > '{root}/alpha/src/lib.rs'
+                touch '{stored}'
+            fi
+            flock -u 9
+        fi
+    fi
+fi
+if [ "$1" = test ]; then
+    for arg in "$@"; do
+        if [ "$arg" = --no-run ]; then
+            start=$(date +%s.%N)
+            "$real" "$@"
+            status=$?
+            if [ -f '{root}/target/.slow-alpha' ]; then
+                echo "$start $(date +%s.%N) ${{CARGO_BUILD_JOBS:-0}}" >> '{builds}'
+            fi
+            exit $status
+        fi
+    done
+fi
+"#,
+            stored = stored.display(),
+            gate_lock = gate_lock.display(),
+            outer_lease = outer_lease.display(),
+            fastgate_bin = fastgate_bin,
+            tools = tools.path().display(),
+            root = root.display(),
+            builds = builds.display(),
+        ),
+    );
+
+    let queue = tempfile::tempdir_in("/dev/shm").expect("queue");
+    let reused = |doc: &Value| {
+        ["beta", "gamma"]
+            .iter()
+            .all(|name| target(doc, name)["reused"]["origin"].is_string())
+    };
+    let mut doc = Value::Null;
+    for attempt in 0..3 {
+        let _ = fs::remove_file(&outer_lease);
+        let _ = fs::remove_file(&stored);
+        let _ = fs::remove_file(root.join("target/.slow-alpha"));
+        fs::write(&builds, "").expect("clear the build log");
+        let edit = format!("// attempt {attempt}\n");
+        fs::write(
+            root.join("alpha/src/lib.rs"),
+            format!("#[test]\nfn alpha() {{}}\n{edit}"),
+        )
+        .expect("alpha edit");
+        fs::write(root.join("zeta/build.rs"), format!("{SLOW_BUILD}{edit}"))
+            .expect("zeta build script");
+        // Ensure beta and gamma have no pass yet before this attempt's coordinator runs.
+        for name in ["beta", "gamma"] {
+            fs::write(
+                root.join(format!("{name}/src/lib.rs")),
+                format!("#[test]\nfn {name}() {{}}\n{edit}"),
+            )
+            .expect("edit");
+        }
+        let (mut cmd, _runtime) = fixture::command(root, &home_dir);
+        let out = cmd
+            .env("FASTGATE_PRIVATE_QUEUE", queue.path())
+            .env(
+                "FG_TEST_RUNTIME",
+                crate::common::scratch_runtime(queue.path()),
+            )
+            .env("PATH", &path)
+            .args([
+                "run",
+                "alpha",
+                "beta",
+                "gamma",
+                "zeta",
+                "--json",
+                "--no-fail-fast",
+            ])
+            .output()
+            .expect("run");
+        doc = serde_json::from_slice(&out.stdout)
+            .unwrap_or_else(|err| panic!("{err}: {}", stdout(&out)));
+        assert_eq!(code(&out), 0, "{doc}");
+        let sampled = ["beta", "gamma"]
+            .iter()
+            .any(|name| target(&doc, name)["cache"]["state"] == "sampled");
+        if !sampled {
+            break;
+        }
+    }
+    assert!(
+        reused(&doc),
+        "beta and gamma reused the passes stored after coordinator reuse: {doc}"
+    );
+    let log = fs::read_to_string(&builds).expect("build log");
+    assert!(
+        log.lines().any(|line| line.ends_with(" 3")),
+        "the group build ran on all three threads:\n{log}"
+    );
+    let peak = peak_jobs(&log);
+    assert!(
+        peak <= 3,
+        "{peak} compiler jobs at once on a 3-thread lease:\n{log}"
+    );
+}
+
+/// Passes settled before any worker starts hold no threads, so the remaining builds share the
+/// whole lease side by side and never exceed it.
+#[test]
+fn reused_members_settled_before_workers_leave_their_threads_for_other_builds() {
+    let config = "[share]\ncpu = \"3\"\n\
+[target.alpha]\nrunner = 'rust'\npackages = ['alpha']\ncache-inputs = 'declared'\n\
+[target.beta]\nrunner = 'rust'\npackages = ['beta']\ncache-inputs = 'declared'\n\
+[target.gamma]\nrunner = 'rust'\npackages = ['gamma']\ncache-inputs = 'declared'\n\
+[target.zeta]\nrunner = 'rust'\npackages = ['zeta']\nfeatures = ['x']\n\
+target-dir = 'target-zeta'\n";
+    let sample = workspace_with_zeta(config);
+    let root = sample.dir.path();
+    let zeta = root.join("zeta");
     let tools = tempfile::tempdir().expect("tools");
     let path = timed(tools.path());
     // One queue and scratch folder for every run, so a reused pass sees the same environment.
@@ -293,8 +463,6 @@ target-dir = 'target-zeta'\n";
         assert_eq!(code(&out), 0, "{doc}");
         doc
     };
-    // A lookup can draw a matching pass for a verification sample, which runs fresh, so warm up
-    // until beta and gamma both reuse a stored pass.
     let reused = |doc: &Value| {
         ["beta", "gamma"]
             .iter()
@@ -309,8 +477,6 @@ target-dir = 'target-zeta'\n";
         std::thread::sleep(std::time::Duration::from_secs(3));
     }
     assert!(reused(&warm), "beta and gamma never reused a pass: {warm}");
-    // A verification sample may run a matching pass fresh. Only then is the edited run repeated,
-    // with new edits so alpha's and zeta's build scripts run their slow builds again.
     let mut doc = Value::Null;
     for attempt in 0..3 {
         let edit = format!("// edit {attempt}\n");
@@ -333,14 +499,25 @@ target-dir = 'target-zeta'\n";
     }
     assert!(reused(&doc), "beta and gamma reused their passes: {doc}");
     let log = fs::read_to_string(tools.path().join("builds")).expect("build log");
+    let jobs: Vec<u32> = log
+        .lines()
+        .map(|line| {
+            line.split(' ')
+                .nth(2)
+                .expect("job count")
+                .parse()
+                .expect("u32")
+        })
+        .collect();
+    assert_eq!(jobs.len(), 2, "alpha and zeta both built:\n{log}");
     assert!(
-        log.lines().any(|line| line.ends_with(" 3")),
-        "the group build ran on all three threads: {log}"
+        jobs.iter().all(|&j| j < 3),
+        "reused members held no threads for alpha:\n{log}"
     );
-    let peak = peak_jobs(&log);
-    assert!(
-        peak <= 3,
-        "{peak} compiler jobs at once on a 3-thread lease:\n{log}"
+    assert_eq!(
+        peak_jobs(&log),
+        3,
+        "alpha and zeta together used the whole 3-thread lease and no more:\n{log}"
     );
 }
 
