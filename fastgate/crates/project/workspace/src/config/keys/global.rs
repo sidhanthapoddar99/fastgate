@@ -34,6 +34,18 @@ pub struct GlobalFile {
     /// This machine's log setting for every project. A project's own `[log]` wins over it.
     #[serde(default)]
     pub log: LogSection,
+    /// Machine-wide defaults for Cargo's test profile.
+    #[serde(default)]
+    pub rust: RustSection,
+}
+
+/// The Rust settings that can be set for every project.
+#[derive(Debug, Clone, PartialEq, Default, Deserialize, Serialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(deny_unknown_fields, rename_all = "kebab-case")]
+pub struct RustSection {
+    #[serde(default)]
+    pub test_profile: super::test_profile::TestProfile,
 }
 
 /// `[cache]`: retention in the fastgate home. Sizes are in bytes.
@@ -150,11 +162,13 @@ fn default_starve_after() -> Sourced<String> {
 }
 
 /// The top-level keys of [`GlobalFile`].
-pub const GLOBAL_KEYS: &[&str] = &["defaults", "reserve", "builds", "log", "db", "cache"];
+pub const GLOBAL_KEYS: &[&str] = &[
+    "defaults", "reserve", "builds", "log", "db", "cache", "rust",
+];
 
 /// The sections a global config shares with project files. They are the lowest file layer
 /// under the project's own values.
-pub const SHARED_SECTIONS: &[&str] = &["defaults", "log"];
+pub const SHARED_SECTIONS: &[&str] = &["defaults", "log", "rust"];
 
 /// The file's name inside fastgate's home.
 pub const GLOBAL_FILE: &str = "fastgate.toml";

@@ -112,6 +112,9 @@ pub fn global_layer(tree: &Node) -> Vec<Diagnostic> {
     if let Some(node) = tree.at(&["log"]) {
         check_fields::<crate::config::keys::project::LogSection>(node, "log", &sink);
     }
+    if let Some(node) = tree.at(&["rust"]) {
+        check_fields::<crate::config::keys::global::RustSection>(node, "rust", &sink);
+    }
     if let Some(node) = tree.at(&["cache"]) {
         check_fields::<CacheRetention>(node, "cache", &sink);
     }

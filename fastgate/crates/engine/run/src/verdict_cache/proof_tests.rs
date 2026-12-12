@@ -92,6 +92,7 @@ fn rust_run(group: bool) -> fastgate_workspace::config::Run {
                 features: Vec::new(),
                 target_dir: None,
                 profile: None,
+                test_profile: Default::default(),
                 targets: RustTargets::default(),
                 group: group.then(|| {
                     Box::new(RustGroup {

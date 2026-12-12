@@ -4,6 +4,7 @@ mod cargo;
 mod format;
 mod packages;
 
+pub(crate) use cargo::Sources as CargoSources;
 pub(crate) use format::{format_configs, has_edition, manifest};
 
 use fastgate_workspace::check::{Tool, Unit};
@@ -90,7 +91,8 @@ pub(crate) fn document(path: &Path) -> Result<Option<toml::Value>, String> {
     };
     let bytes = fastgate_base::fs::regular::read_from(file, 1024 * 1024)
         .map_err(|_| format!("could not read Rust config {}", path.display()))?;
-    let text = std::str::from_utf8(&bytes).map_err(|_| "Rust config is not UTF-8")?;
+    let text = std::str::from_utf8(&bytes)
+        .map_err(|_| format!("Rust config {} is not UTF-8", path.display()))?;
     toml::from_str(text)
         .map(Some)
         .map_err(|_| format!("could not parse Rust config {}", path.display()))

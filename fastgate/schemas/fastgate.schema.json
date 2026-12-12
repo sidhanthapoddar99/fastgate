@@ -77,7 +77,8 @@
       "description": "How the Rust test targets of one Cargo workspace build.",
       "default": {
         "build-once": true,
-        "one-target": "alone"
+        "one-target": "alone",
+        "test-profile": {}
       }
     },
     "rule": {
@@ -350,6 +351,11 @@
           "$ref": "#/$defs/OneTarget",
           "description": "What a run that selects exactly one of those targets builds: `alone`, its own packages with\ntheir own features, or `group`, every target it agrees with, with the features they get\ntogether.",
           "default": "alone"
+        },
+        "test-profile": {
+          "$ref": "#/$defs/TestProfile",
+          "description": "Override selected fields of Cargo's default test profile.",
+          "default": {}
         }
       },
       "description": "`[rust]`: how the Rust test targets of one Cargo workspace build. Targets build together when\nthey agree on their folder, command wrapper, variables, steps, manifest, output folder and\nprofile, and each names its packages. A target with features builds with them when it names one\npackage by its name, each feature is that package's own, and every other such target that names\nthat package asks the same features of it. Cargo then turns them on in that package, and in\nothers only where its feature table carries them. Targets that name their kinds build with\nthose that name theirs, and targets that take Cargo's default kinds with each other."
@@ -368,6 +374,71 @@
         }
       ],
       "description": "What a run with exactly one Rust target of a build group builds."
+    },
+    "TestProfile": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "opt-level": {
+          "description": "Optimization level: 0 through 3, or \"s\" or \"z\".",
+          "$ref": "#/$defs/OptLevel"
+        },
+        "debug": {
+          "description": "Debug information level. Use 0, 1, 2, false, true, \"none\", \"line-directives-only\",\n\"line-tables-only\", \"limited\", or \"full\".",
+          "$ref": "#/$defs/DebugInfo"
+        },
+        "incremental": {
+          "type": "boolean",
+          "description": "Whether Cargo requests incremental compilation."
+        }
+      },
+      "description": "Overrides for the default Cargo test profile. Omitted fields keep Cargo's settings."
+    },
+    "OptLevel": {
+      "anyOf": [
+        {
+          "type": "integer",
+          "format": "uint8",
+          "minimum": 0,
+          "maximum": 3
+        },
+        {
+          "$ref": "#/$defs/SizeMode"
+        }
+      ]
+    },
+    "SizeMode": {
+      "type": "string",
+      "enum": [
+        "s",
+        "z"
+      ]
+    },
+    "DebugInfo": {
+      "anyOf": [
+        {
+          "type": "integer",
+          "format": "uint8",
+          "minimum": 0,
+          "maximum": 2
+        },
+        {
+          "type": "boolean"
+        },
+        {
+          "$ref": "#/$defs/DebugName"
+        }
+      ]
+    },
+    "DebugName": {
+      "type": "string",
+      "enum": [
+        "none",
+        "line-directives-only",
+        "line-tables-only",
+        "limited",
+        "full"
+      ]
     },
     "RuleDef": {
       "type": "object",

@@ -514,3 +514,55 @@ follows = ["test"]
         assert!(out.status.success(), "{rung}: {}", stderr(&out));
     }
 }
+
+#[cfg(feature = "schema")]
+#[test]
+fn rust_test_profile_fields_report_their_own_values_and_sources() {
+    let project = Project::new(&[
+        (
+            "fastgate.toml",
+            &format!("{TARGET}\n[rust.test-profile]\nopt-level = 1\ndebug = 'limited'\n"),
+        ),
+        (
+            "fastgate.local.toml",
+            "[rust.test-profile]\nopt-level = 'z'\n",
+        ),
+    ]);
+    std::fs::write(
+        project.home.path().join("fastgate.toml"),
+        "[rust.test-profile]\nopt-level = 3\ndebug = true\nincremental = false\n",
+    )
+    .unwrap();
+    let env = [("FASTGATE_HOME", project.home.path().to_str().unwrap())];
+    let (show, output) = project.json(&["config", "show", "--effective", "--json"], &env);
+    assert!(output.status.success(), "{show}");
+    let fields = [
+        (
+            "opt-level",
+            serde_json::json!("z"),
+            "fastgate.local.toml",
+            2,
+        ),
+        ("debug", serde_json::json!("limited"), "fastgate.toml", 1),
+        ("incremental", serde_json::json!(false), "fastgate.toml", 0),
+    ];
+    for (field, value, file, overrides) in fields {
+        let key = format!("rust.test-profile.{field}");
+        let rows = show["values"].as_array().expect("config values");
+        let row = rows
+            .iter()
+            .find(|row| row["key"] == key)
+            .expect("profile row");
+        assert_eq!(row["value"], value);
+        assert!(
+            row["source"]["file"].as_str().unwrap().ends_with(file),
+            "{row}"
+        );
+        let (explain, output) = project.json(&["config", "explain", &key, "--json"], &env);
+        assert!(output.status.success(), "{explain}");
+        assert_eq!(explain["value"], row["value"]);
+        assert_eq!(explain["source"], row["source"]);
+        assert_eq!(explain["files"].as_array().unwrap().len(), 3);
+        assert_eq!(row["overrides"].as_array().unwrap().len(), overrides);
+    }
+}

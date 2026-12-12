@@ -253,3 +253,33 @@ fn a_compiler_that_changes_during_the_run_stores_no_pass() {
     assert_eq!(count(&fixture), 2, "{second}");
     assert!(second["targets"][0]["reused"].is_null(), "{second}");
 }
+
+#[test]
+fn changing_the_global_rust_test_profile_invalidates_a_stored_pass() {
+    let project = project(TARGET);
+    let global = project.sample.home.path().join("fastgate/fastgate.toml");
+    fixture::configure_home(global.parent().unwrap());
+    let set = |level| {
+        fs::write(
+            &global,
+            format!(
+                "{}\n[rust.test-profile]\nopt-level = {level}\n",
+                fixture::DISK_RESERVE
+            ),
+        )
+        .unwrap();
+    };
+    set(1);
+    run(&project, &[]);
+    reused(&project);
+    let before = count(&project);
+    set(0);
+    let changed = run(&project, &[]);
+    assert_eq!(count(&project), before + 1, "{changed}");
+    assert!(changed["targets"][0]["reused"].is_null(), "{changed}");
+    assert!(
+        changed["targets"][0]["cache"]["origin"].is_null(),
+        "{changed}"
+    );
+    reused(&project);
+}

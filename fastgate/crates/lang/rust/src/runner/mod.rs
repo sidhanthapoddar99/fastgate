@@ -12,6 +12,7 @@ mod native;
 mod pool;
 mod pretty;
 mod shared;
+mod test_profile;
 
 use fastgate_base::fs::inspect::Identity;
 use fastgate_diag::{Diagnostic, codes::run as code};
@@ -74,6 +75,7 @@ struct Planned<'p> {
     doc_packages: &'p [DocPackage],
     width: u32,
     deadline: Instant,
+    profile_config: Option<&'p str>,
 }
 
 pub(super) struct DocPackage {
@@ -127,6 +129,16 @@ impl RustRunner<'_> {
         } else {
             Vec::new()
         };
+        let profile_config =
+            test_profile::prepare(ctx, &self.settings.build, &metadata.workspace_root)?;
+        let planned = Planned {
+            metadata: &metadata,
+            automatic_docs,
+            doc_packages: &doc_packages,
+            width,
+            deadline,
+            profile_config: profile_config.as_deref(),
+        };
         if self.settings.doc_only
             || automatic_docs && matches!(filter, Some(Filter::Case(id)) if is_doc(id))
         {
@@ -134,14 +146,13 @@ impl RustRunner<'_> {
             let docs = docs::run(
                 self.settings,
                 ctx,
-                &doc_packages,
+                &planned,
                 filter,
                 sink,
                 docs::Width {
                     own: width,
                     funded: None,
                 },
-                deadline,
             );
             docs::append(ctx, &mut executed, docs);
             return Ok(executed);
@@ -151,13 +162,6 @@ impl RustRunner<'_> {
         ctx.afterwards.run(&|line| ctx.launcher.note(line));
         // Joined before the build, so the slots stay lent while another target builds for this one.
         let member = pool::slots::Member::join(ctx, deadline);
-        let planned = Planned {
-            metadata: &metadata,
-            automatic_docs,
-            doc_packages: &doc_packages,
-            width,
-            deadline,
-        };
         let executed = self.native(ctx, filter, phase, sink, &member, &planned);
         // Lending the target's idle slots is the run's work, not the target's, so it waits until
         // the target's report is made.

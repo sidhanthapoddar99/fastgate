@@ -27,7 +27,7 @@ pub(super) fn explain_key(m: &ArgMatches) -> Result<Outcome, Failure> {
     let e = explain(key)?;
     let mut text = explanation_text(&e);
     let (options, mut diagnostics) = load_options(m)?;
-    let source = match load(&options) {
+    let effective = match load(&options) {
         Ok(loaded) => {
             diagnostics.extend(loaded.warnings.iter().cloned());
             if matches!(
@@ -40,10 +40,7 @@ pub(super) fn explain_key(m: &ArgMatches) -> Result<Outcome, Failure> {
             ) {
                 cache::write_exclusions(&mut text, &loaded.project.cache);
             }
-            effective(&loaded)
-                .into_iter()
-                .find(|row| row.key == key)
-                .map(|row| row.source)
+            effective(&loaded).into_iter().find(|row| row.key == key)
         }
         Err(faults) if matches!(&options.find, fastgate_workspace::config::Find::File(_)) => {
             return Err(Failure(faults));
@@ -51,12 +48,12 @@ pub(super) fn explain_key(m: &ArgMatches) -> Result<Outcome, Failure> {
         // The schema remains available when there is no valid project to describe.
         Err(_) => None,
     };
-    if let Some(source) = &source {
-        text.push_str(&format!("source: {source}\n"));
+    if let Some(row) = &effective {
+        text.push_str(&format!("value: {}\nsource: {}\n", row.value, row.source));
     }
     let mut out = Outcome::new().text(text).diagnostics(diagnostics);
-    if let Some(source) = source {
-        out = out.field("source", &source);
+    if let Some(row) = effective {
+        out = out.field("value", &row.value).field("source", &row.source);
     }
     if let Ok(Value::Object(map)) = serde_json::to_value(&e) {
         for (k, v) in map {

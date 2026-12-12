@@ -147,6 +147,14 @@ pub fn resolve(
     for def in file.database.values() {
         faults.extend(super::database::merged_faults(def));
     }
+    let test_profile = file.rust.test_profile.normalized();
+    for run in runs.values_mut() {
+        if let RunKind::Rust(test) = &mut run.kind
+            && test.build.profile.is_none()
+        {
+            test.build.test_profile = test_profile;
+        }
+    }
     super::runs::check_parts(&file.target, &mut faults);
     let steps = steps_of(file, &paths, &mut faults);
     if !faults.is_empty() {

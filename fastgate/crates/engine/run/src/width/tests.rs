@@ -21,6 +21,7 @@ fn rust(threads: Option<u32>) -> RunKind {
             features: Vec::new(),
             target_dir: None,
             profile: None,
+            test_profile: Default::default(),
             targets: RustTargets::default(),
             group: None,
         },

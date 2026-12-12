@@ -208,6 +208,23 @@ impl Launcher {
     pub fn configured_environment(&self, key: &str) -> Option<&str> {
         self.env.get(key).map(String::as_str)
     }
+
+    /// The environment a tool sees before a command wrapper can change it.
+    pub fn tool_environment(
+        &self,
+        include: impl Fn(&std::ffi::OsStr) -> bool,
+    ) -> std::collections::BTreeMap<std::ffi::OsString, std::ffi::OsString> {
+        let mut values = std::collections::BTreeMap::new();
+        if !self.isolated_environment {
+            values.extend(std::env::vars_os().filter(|(name, _)| include(name)));
+        }
+        for (name, value) in &self.env {
+            if include(std::ffi::OsStr::new(name)) {
+                values.insert(name.into(), value.into());
+            }
+        }
+        values
+    }
 }
 
 /// One native case's launch: where it runs, what it runs, and its time and output limits.

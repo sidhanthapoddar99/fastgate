@@ -43,10 +43,24 @@ pub(super) fn metadata(
     let result = super::shared::metadata(ctx, &args, deadline)?;
     log_lines(ctx, &result.stderr);
     if result.end.exit != Some(0) || result.end.killed {
-        return Err(incomplete(
-            ctx,
-            "Cargo metadata did not complete successfully",
-        ));
+        let mut fault = incomplete(ctx, "Cargo metadata did not complete successfully");
+        if !build.test_profile.is_empty() && !result.end.killed {
+            // Cargo reads its config before answering metadata. Keep its cause and filename,
+            // if provided, even when profile preparation could not read them itself.
+            let stderr = String::from_utf8_lossy(&result.stderr);
+            let summary = stderr
+                .lines()
+                .map(str::trim)
+                .filter(|line| !line.is_empty())
+                .take_while(|line| !line.contains(" |"))
+                .take(4)
+                .collect::<Vec<_>>()
+                .join(" ");
+            if !summary.is_empty() {
+                fault = fault.note(ctx.launcher.redact(&summary)).boxed();
+            }
+        }
+        return Err(fault);
     }
     serde_json::from_slice(&result.stdout)
         .map_err(|why| incomplete(ctx, format!("Cargo metadata could not be read: {why}")))
@@ -235,21 +249,12 @@ pub(super) const ALONE: &str = "alone";
 pub(super) fn build(
     ctx: &RunCtx<'_>,
     settings: &RustBuild,
-    metadata: &Metadata,
+    planned: &super::Planned<'_>,
     (member, stream): (&super::pool::slots::Member, Option<&Stream<'_>>),
     funding: Option<&Funding>,
-    deadline: Instant,
 ) -> fastgate_diag::Result<(Build, &'static str)> {
     if let Some(group) = &settings.group {
-        let built = super::group::build(
-            ctx,
-            settings,
-            group,
-            metadata,
-            (member, stream),
-            funding,
-            deadline,
-        )?;
+        let built = super::group::build(ctx, settings, group, planned, (member, stream), funding)?;
         if let Some(built) = built {
             return Ok((built, GROUP));
         }
@@ -257,25 +262,25 @@ pub(super) fn build(
             .note("fastgate: building the target alone, with its own packages' features");
     }
     let funding = funding.and_then(Funding::outside_group);
-    alone(ctx, settings, metadata, (member, stream, funding), deadline).map(|built| (built, ALONE))
+    alone(ctx, settings, planned, (member, stream, funding)).map(|built| (built, ALONE))
 }
 
 /// A build of the target's own packages, as wide as the run funds it when its output folder does.
 fn alone(
     ctx: &RunCtx<'_>,
     settings: &RustBuild,
-    metadata: &Metadata,
+    planned: &super::Planned<'_>,
     (member, stream, funding): (
         &super::pool::slots::Member,
         Option<&Stream<'_>>,
         Option<&Funding>,
     ),
-    deadline: Instant,
 ) -> fastgate_diag::Result<Build> {
+    let (metadata, deadline) = (planned.metadata, planned.deadline);
     let mut args = words(&["cargo", "test", "--no-run", "--message-format=json"]);
     args.extend(super::args::cargo_args(settings, "--profile"));
     args.extend(super::args::cargo_target_args(&settings.targets));
-    let placed = super::placed(ctx, args);
+    let placed = super::args::test_command(ctx, args, planned.profile_config);
     // Waiting for the folder's other funded builds is no build time.
     let funded = super::shared::funding::fund(ctx, (funding, None), member, deadline)?;
     let result = ctx

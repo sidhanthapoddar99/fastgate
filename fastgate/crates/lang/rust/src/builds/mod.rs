@@ -204,6 +204,7 @@ mod tests {
                     features: vec![],
                     target_dir: None,
                     profile: None,
+                    test_profile: Default::default(),
                     targets: Default::default(),
                     group: None,
                 },

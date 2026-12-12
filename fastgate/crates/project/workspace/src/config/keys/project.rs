@@ -267,6 +267,9 @@ pub struct RustSection {
     /// together.
     #[serde(default)]
     pub one_target: Sourced<OneTarget>,
+    /// Override selected fields of Cargo's default test profile.
+    #[serde(default)]
+    pub test_profile: super::test_profile::TestProfile,
 }
 
 impl Default for RustSection {
@@ -274,6 +277,7 @@ impl Default for RustSection {
         Self {
             build_once: default_build_once(),
             one_target: Sourced::default(),
+            test_profile: Default::default(),
         }
     }
 }

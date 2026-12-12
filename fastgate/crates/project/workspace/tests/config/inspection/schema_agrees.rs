@@ -6,6 +6,41 @@ use std::path::Path;
 
 const TARGET: &str = "[target.t]\nrunner = \"command\"\ncommand = [\"true\"]\n";
 
+#[test]
+fn the_rust_test_profile_schema_and_loader_accept_the_same_values() {
+    let project = schema::project();
+    let fragment = schema::fragment();
+    let global = schema::global();
+    for (setting, allowed) in [
+        ("opt-level = 3", true),
+        ("opt-level = 'z'", true),
+        ("opt-level = 4", false),
+        ("opt-level = -1", false),
+        ("opt-level = '3'", false),
+        ("debug = true", true),
+        ("debug = 2", true),
+        ("debug = 'line-directives-only'", true),
+        ("debug = 3", false),
+        ("debug = 'some'", false),
+        ("incremental = false", true),
+        ("incremental = 1", false),
+    ] {
+        let part = format!("[rust.test-profile]\n{setting}\n");
+        let whole = format!("{part}{TARGET}");
+        assert_eq!(valid(&project, &whole), allowed, "{setting}");
+        assert_eq!(valid(&fragment, &part), allowed, "{setting}");
+        assert_eq!(valid(&global, &part), allowed, "{setting}");
+        assert_eq!(loads(&[("fastgate.toml", &whole)]), allowed, "{setting}");
+        let home = tempfile::tempdir().unwrap();
+        std::fs::write(home.path().join("fastgate.toml"), &part).unwrap();
+        assert_eq!(
+            fastgate_workspace::config::load_global(home.path()).is_ok(),
+            allowed,
+            "{setting}"
+        );
+    }
+}
+
 fn valid(schema: &serde_json::Value, toml_text: &str) -> bool {
     let doc: toml::Value = toml::from_str(toml_text).expect("TOML");
     let doc = serde_json::to_value(doc).expect("JSON");

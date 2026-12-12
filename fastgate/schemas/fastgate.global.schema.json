@@ -51,6 +51,13 @@
       "default": {
         "enabled": true
       }
+    },
+    "rust": {
+      "$ref": "#/$defs/RustSection",
+      "description": "Machine-wide defaults for Cargo's test profile.",
+      "default": {
+        "test-profile": {}
+      }
     }
   },
   "title": "fastgate global config",
@@ -213,6 +220,82 @@
         }
       },
       "description": "`[log]`: each run's log, the readable progress and results, and its report, the document\n`--json` prints. `--log` names the file for one run, and `--headless` always writes one."
+    },
+    "RustSection": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "test-profile": {
+          "$ref": "#/$defs/TestProfile",
+          "default": {}
+        }
+      },
+      "description": "The Rust settings that can be set for every project."
+    },
+    "TestProfile": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "opt-level": {
+          "description": "Optimization level: 0 through 3, or \"s\" or \"z\".",
+          "$ref": "#/$defs/OptLevel"
+        },
+        "debug": {
+          "description": "Debug information level. Use 0, 1, 2, false, true, \"none\", \"line-directives-only\",\n\"line-tables-only\", \"limited\", or \"full\".",
+          "$ref": "#/$defs/DebugInfo"
+        },
+        "incremental": {
+          "type": "boolean",
+          "description": "Whether Cargo requests incremental compilation."
+        }
+      },
+      "description": "Overrides for the default Cargo test profile. Omitted fields keep Cargo's settings."
+    },
+    "OptLevel": {
+      "anyOf": [
+        {
+          "type": "integer",
+          "format": "uint8",
+          "minimum": 0,
+          "maximum": 3
+        },
+        {
+          "$ref": "#/$defs/SizeMode"
+        }
+      ]
+    },
+    "SizeMode": {
+      "type": "string",
+      "enum": [
+        "s",
+        "z"
+      ]
+    },
+    "DebugInfo": {
+      "anyOf": [
+        {
+          "type": "integer",
+          "format": "uint8",
+          "minimum": 0,
+          "maximum": 2
+        },
+        {
+          "type": "boolean"
+        },
+        {
+          "$ref": "#/$defs/DebugName"
+        }
+      ]
+    },
+    "DebugName": {
+      "type": "string",
+      "enum": [
+        "none",
+        "line-directives-only",
+        "line-tables-only",
+        "limited",
+        "full"
+      ]
     }
   }
 }

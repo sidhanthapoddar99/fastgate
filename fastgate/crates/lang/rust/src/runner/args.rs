@@ -46,3 +46,15 @@ pub(super) fn cargo_target_args(targets: &RustTargets) -> impl Iterator<Item = S
             .flat_map(|name| ["--test".into(), name.clone()]),
     )
 }
+
+/// Place Cargo's profile config before the harness's own arguments.
+pub(super) fn test_command(
+    ctx: &fastgate_run::contract::RunCtx<'_>,
+    mut argv: Vec<String>,
+    config: Option<&str>,
+) -> Vec<String> {
+    if let Some(path) = config {
+        argv.splice(2..2, ["--config".into(), path.into()]);
+    }
+    super::placed(ctx, argv)
+}

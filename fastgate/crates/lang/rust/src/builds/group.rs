@@ -173,7 +173,8 @@ pub fn pool(config: &Config, groups: &[Vec<String>], name: &str, meets: bool) ->
 
 /// The Cargo output folder a Rust target writes, as a key two targets share when they agree on
 /// every setting that chooses it: folder, command wrapper, variables, manifest, output folder and
-/// profile. `None` for a target of another runner, or one that runs documentation tests alone,
+/// Cargo profile name. This key is for funding builds that write to the same output folder.
+/// `None` for a target of another runner, or one that runs documentation tests alone,
 /// which builds no tests of its own.
 pub fn output_folder(run: &Run) -> Option<String> {
     let RunKind::Rust(test) = &run.kind else {
@@ -365,6 +366,7 @@ fn agree(a: &Run, b: &Run) -> bool {
         && x.build.manifest == y.build.manifest
         && x.build.target_dir == y.build.target_dir
         && x.build.profile == y.build.profile
+        && x.build.test_profile == y.build.test_profile
         && x.build.targets.is_default() == y.build.targets.is_default()
 }
 

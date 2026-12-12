@@ -110,7 +110,7 @@ impl RunKind {
 }
 
 /// Cargo inputs for the Rust runner.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct RustBuild {
     pub manifest: String,
     pub manifest_declared: PathBuf,
@@ -122,6 +122,28 @@ pub struct RustBuild {
     /// The build this target shares with the other targets of its group in this run, or `None`
     /// when it builds alone. The config never sets it; a run fills it in for its selection.
     pub group: Option<Box<RustGroup>>,
+    /// Applied only when the target uses Cargo's default test profile.
+    pub test_profile: crate::config::TestProfile,
+}
+
+impl std::fmt::Debug for RustBuild {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let mut build = f.debug_struct("RustBuild");
+        build
+            .field("manifest", &self.manifest)
+            .field("manifest_declared", &self.manifest_declared)
+            .field("packages", &self.packages)
+            .field("features", &self.features)
+            .field("target_dir", &self.target_dir)
+            .field("profile", &self.profile)
+            .field("targets", &self.targets)
+            .field("group", &self.group);
+        // The passing-result key uses this representation. Keep older keys when nothing applies.
+        if !self.test_profile.is_empty() {
+            build.field("test_profile", &self.test_profile);
+        }
+        build.finish()
+    }
 }
 
 /// One Cargo build for several Rust targets that agree on everything but their packages, features
@@ -494,6 +516,7 @@ fn rust_kind(
         features: strings(&def.features),
         target_dir,
         profile: def.profile.as_ref().map(|v| v.value.clone()),
+        test_profile: Default::default(),
         targets: RustTargets {
             lib: def.lib.as_ref().is_some_and(|v| v.value),
             bins: def.bins.as_ref().is_some_and(|v| v.value),

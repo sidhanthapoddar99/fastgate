@@ -171,15 +171,7 @@ impl RustRunner<'_> {
             own: planned.width,
             funded: funded.jobs(),
         };
-        Ok(docs::run(
-            self.settings,
-            ctx,
-            planned.doc_packages,
-            filter,
-            sink,
-            width,
-            planned.deadline,
-        ))
+        Ok(docs::run(self.settings, ctx, planned, filter, sink, width))
     }
 
     /// The pool's feeder: builds the target's tests, starting each binary's cases as it links,
@@ -259,10 +251,9 @@ impl RustRunner<'_> {
             let built = cargo::build(
                 early.ctx,
                 &self.settings.build,
-                planned.metadata,
+                planned,
                 (early.member, Some(&stream)),
                 self.funding.as_ref(),
-                planned.deadline,
             );
             done.store(true, Ordering::Release);
             (built, follower.join().ok())

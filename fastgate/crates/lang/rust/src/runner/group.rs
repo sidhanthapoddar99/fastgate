@@ -14,7 +14,7 @@
 mod call;
 
 use super::cargo::{self, Artifact, Build, BuildMessages};
-use super::{incomplete, placed, shared};
+use super::{Planned, incomplete, shared};
 use crate::jobs::Funding;
 use crate::metadata::runner::{Metadata, Target};
 use fastgate_diag::{Diagnostic, codes::run as code};
@@ -22,7 +22,6 @@ use fastgate_run::contract::RunCtx;
 use fastgate_workspace::config::{RustBuild, RustGroup, RustTargets};
 use std::collections::BTreeSet;
 use std::path::PathBuf;
-use std::time::Instant;
 
 /// The target's test binaries from the group's build, or `None` when the target must build alone,
 /// with the reason written to its log. `funding` says how wide the run funds the build, when wider
@@ -31,17 +30,17 @@ pub(super) fn build(
     ctx: &RunCtx<'_>,
     settings: &RustBuild,
     group: &RustGroup,
-    metadata: &Metadata,
+    planned: &Planned<'_>,
     stream: (
         &super::pool::slots::Member,
         Option<&super::cargo::Stream<'_>>,
     ),
     funding: Option<&Funding>,
-    deadline: Instant,
 ) -> fastgate_diag::Result<Option<Build>> {
+    let (metadata, deadline) = (planned.metadata, planned.deadline);
     let call = call::of(ctx, metadata, group)?;
     let funding = funded(&call, funding);
-    let argv = placed(ctx, command(settings, &call));
+    let argv = super::args::test_command(ctx, command(settings, &call), planned.profile_config);
     let outputs = outputs(ctx, settings, metadata);
     // Asked before the build: Cargo's answer can need a command whose retirement proof covers
     // the whole process tree, which cases started while Cargo builds would then be part of.

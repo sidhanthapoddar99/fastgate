@@ -22,6 +22,82 @@ pub(super) fn watch_from(
     home: Option<std::ffi::OsString>,
     watched: &mut BTreeSet<PathBuf>,
 ) -> Result<Option<PathBuf>, String> {
+    let mut sources = Sources::default();
+    let home = sources.collect(cwd, cargo_home, home, |_, _| Ok(()))?;
+    watched.extend(sources.watched);
+    Ok(home)
+}
+
+/// Cargo configs in merge order, alongside absent candidates watched for later creation.
+#[derive(Default)]
+pub(crate) struct Sources {
+    watched: BTreeSet<PathBuf>,
+}
+
+impl Sources {
+    pub(crate) fn collect(
+        &mut self,
+        cwd: &Path,
+        cargo_home: Option<std::ffi::OsString>,
+        home: Option<std::ffi::OsString>,
+        mut visit: impl FnMut(&Path, &toml::Value) -> Result<(), String>,
+    ) -> Result<Option<PathBuf>, String> {
+        let home = config_home(cwd, cargo_home, home)?;
+        let parents: Vec<_> = cwd.ancestors().map(|path| path.join(".cargo")).collect();
+        for folder in home.iter().cloned().chain(parents.into_iter().rev()) {
+            for name in ["config", "config.toml"] {
+                let config = folder.join(name);
+                self.watched.insert(config.clone());
+                if regular(&config)? {
+                    self.includes(&config, &mut BTreeSet::new(), &mut visit)?;
+                    break;
+                }
+            }
+        }
+        Ok(home)
+    }
+
+    fn includes(
+        &mut self,
+        path: &Path,
+        stack: &mut BTreeSet<PathBuf>,
+        visit: &mut impl FnMut(&Path, &toml::Value) -> Result<(), String>,
+    ) -> Result<(), String> {
+        if stack.len() >= 32 || !stack.insert(path.to_owned()) {
+            return Err(format!(
+                "Cargo config includes a cycle or too many ancestors at {}",
+                path.display()
+            ));
+        }
+        let doc =
+            document(path)?.ok_or_else(|| format!("missing Cargo config {}", path.display()))?;
+        if let Some(items) = doc.get("include") {
+            let items = items.as_array().ok_or_else(|| {
+                format!(
+                    "Cargo config include in {} must be an array",
+                    path.display()
+                )
+            })?;
+            for item in items {
+                let (name, optional) =
+                    entry(item).map_err(|why| format!("Cargo config {}: {why}", path.display()))?;
+                let included = relative(path.parent().expect("absolute config file"), name)?;
+                self.watched.insert(included.clone());
+                if regular(&included)? || !optional {
+                    self.includes(&included, stack, visit)?;
+                }
+            }
+        }
+        stack.remove(path);
+        visit(path, &doc)
+    }
+}
+
+fn config_home(
+    cwd: &Path,
+    cargo_home: Option<std::ffi::OsString>,
+    home: Option<std::ffi::OsString>,
+) -> Result<Option<PathBuf>, String> {
     let cargo_home = cargo_home
         .map(|value| {
             if Path::new(&value)
@@ -34,51 +110,7 @@ pub(super) fn watch_from(
             Ok(value)
         })
         .transpose()?;
-    let home = crate::toolchain::home(cwd, cargo_home, home);
-    for folder in cwd
-        .ancestors()
-        .map(|path| path.join(".cargo"))
-        .chain(home.clone())
-    {
-        for name in ["config", "config.toml"] {
-            let config = folder.join(name);
-            watched.insert(config.clone());
-            if regular(&config)? {
-                includes(&config, watched, &mut BTreeSet::new())?;
-                break;
-            }
-        }
-    }
-    Ok(home)
-}
-
-fn includes(
-    path: &Path,
-    watched: &mut BTreeSet<PathBuf>,
-    stack: &mut BTreeSet<PathBuf>,
-) -> Result<(), String> {
-    if stack.len() >= 32 || !stack.insert(path.to_owned()) {
-        return Err(format!(
-            "Cargo config includes a cycle or too many ancestors at {}",
-            path.display()
-        ));
-    }
-    let doc = document(path)?.ok_or_else(|| format!("missing Cargo config {}", path.display()))?;
-    if let Some(items) = doc.get("include") {
-        let items = items
-            .as_array()
-            .ok_or("Cargo config include must be an array")?;
-        for item in items {
-            let (name, optional) = entry(item)?;
-            let included = relative(path.parent().expect("absolute config file"), name)?;
-            watched.insert(included.clone());
-            if regular(&included)? || !optional {
-                includes(&included, watched, stack)?;
-            }
-        }
-    }
-    stack.remove(path);
-    Ok(())
+    Ok(crate::toolchain::home(cwd, cargo_home, home))
 }
 
 fn entry(item: &toml::Value) -> Result<(&str, bool), String> {
@@ -159,10 +191,21 @@ mod tests {
             "include = [{ path = 'optional.toml', optional = true }]\n",
         )
         .unwrap();
-        let mut watched = BTreeSet::new();
-        includes(&start, &mut watched, &mut BTreeSet::new()).unwrap();
-        assert_eq!(watched, BTreeSet::from([nested.clone(), optional]));
+        let mut sources = Sources::default();
+        let mut order = Vec::new();
+        sources
+            .includes(&start, &mut BTreeSet::new(), &mut |path, _| {
+                order.push(path.to_owned());
+                Ok(())
+            })
+            .unwrap();
+        assert_eq!(sources.watched, BTreeSet::from([nested.clone(), optional]));
+        assert_eq!(order, [nested.clone(), start.clone()]);
         std::fs::write(&nested, "include = ['config.toml']\n").unwrap();
-        assert!(includes(&start, &mut watched, &mut BTreeSet::new()).is_err());
+        assert!(
+            sources
+                .includes(&start, &mut BTreeSet::new(), &mut |_, _| Ok(()))
+                .is_err()
+        );
     }
 }

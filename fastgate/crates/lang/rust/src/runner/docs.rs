@@ -2,8 +2,8 @@
 
 mod scan;
 
-use super::DocPackage;
 use super::ids::RUSTDOC_PREFIX;
+use super::{DocPackage, Planned};
 use fastgate_diag::{Diagnostic, codes::run as code};
 use fastgate_exec::process::Retire;
 use fastgate_exec::process::capture::MAX_OUTPUT;
@@ -36,12 +36,12 @@ impl Width {
 pub(super) fn run(
     settings: &RustTest,
     ctx: &RunCtx<'_>,
-    packages: &[DocPackage],
+    planned: &Planned<'_>,
     filter: Option<&Filter>,
     sink: &mut dyn ResultSink,
     width: Width,
-    deadline: Instant,
 ) -> Executed {
+    let packages = planned.doc_packages;
     let mut result = evidence(Vec::new(), Some(0), false, None);
     if !settings.doc_only && !settings.build.targets.is_default() {
         return result;
@@ -70,7 +70,8 @@ pub(super) fn run(
             selection,
             width,
             jobs,
-            deadline,
+            deadline: planned.deadline,
+            profile_config: planned.profile_config,
         };
         let package_result = run_package(settings, ctx, package, step, sink)
             .unwrap_or_else(|why| Executed::stopped(*why));
@@ -89,6 +90,7 @@ struct Step<'a> {
     /// The compiler jobs the run funds, when more than the target's own share.
     jobs: Option<u32>,
     deadline: Instant,
+    profile_config: Option<&'a str>,
 }
 
 fn run_package(
@@ -116,7 +118,7 @@ fn run_package(
         settings.run_ignored,
         ctx.run.budget,
     );
-    let argv = super::placed(
+    let argv = super::args::test_command(
         ctx,
         command(
             &settings.build,
@@ -125,6 +127,7 @@ fn run_package(
             step.width,
             step.selection,
         ),
+        step.profile_config,
     );
     let mut environment = vec![("RUST_TEST_NOCAPTURE".into(), "0".into())];
     environment.extend(step.jobs.map(crate::jobs::variable));

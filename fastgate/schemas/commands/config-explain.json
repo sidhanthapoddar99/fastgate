@@ -29,6 +29,9 @@
         "source": {
           "$ref": "envelope.json#/$defs/source"
         },
+        "value": {
+          "description": "The effective value of the key when a project supplies one, with secrets masked."
+        },
         "kind": {
           "type": "string"
         },
