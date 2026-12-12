@@ -270,6 +270,7 @@ fn evidence(
 
         warnings: Vec::new(),
         build_mode: None,
+        shared_build: None,
         binaries: Vec::new(),
     }
 }

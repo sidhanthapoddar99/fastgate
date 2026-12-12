@@ -63,6 +63,40 @@ impl InputStamp {
         self.observation == other.observation
     }
 
+    /// Whether the observed file's change or modification time is at or after `boundary`
+    /// (`(unix_secs, subsec_nanos)`).
+    pub(crate) fn changed_since(&self, boundary: (i64, i64)) -> bool {
+        self.observation
+            .as_ref()
+            .is_some_and(|rev| rev.changed_since(boundary))
+    }
+
+    /// Feeds everything compared between two looks of one run — path, kind, content digest, and
+    /// filesystem observation — into `hash`.
+    pub(crate) fn feed_verdict_state(&self, hash: &mut Sha256) {
+        let path = self.path.as_os_str().as_encoded_bytes();
+        hash.update((path.len() as u64).to_le_bytes());
+        hash.update(path);
+        let kind: u8 = match self.kind {
+            InputKind::Content => 0,
+            InputKind::NativeContent => 1,
+            InputKind::Executable => 2,
+            InputKind::FileBytes => 3,
+            InputKind::Metadata => 4,
+            InputKind::DirectoryListing => 5,
+            InputKind::WorkingDirectory => 6,
+        };
+        hash.update([kind]);
+        hash.update(self.digest);
+        match &self.observation {
+            None => hash.update([0]),
+            Some(rev) => {
+                hash.update([1]);
+                rev.feed_verdict_state(hash);
+            }
+        }
+    }
+
     /// Keep checkout paths relative so a pass can be checked in the consuming worktree.
     pub fn relative_to(mut self, root: &Path) -> Self {
         if let Ok(relative) = self.path.strip_prefix(root) {

@@ -9,7 +9,7 @@ use fastgate_diag::{Diagnostic, codes::run as code};
 use fastgate_exec::process::Retire;
 use fastgate_exec::process::capture::MAX_OUTPUT;
 use fastgate_exec::process::drain::Watch;
-use fastgate_run::contract::RunCtx;
+use fastgate_run::contract::{RunCtx, SharedBuild};
 use fastgate_run::process::Captured;
 use fastgate_workspace::config::RustBuild;
 use serde::Deserialize;
@@ -252,17 +252,17 @@ pub(super) fn build(
     planned: &super::Planned<'_>,
     (member, stream): (&super::pool::slots::Member, Option<&Stream<'_>>),
     funding: Option<&Funding>,
-) -> fastgate_diag::Result<(Build, &'static str)> {
+) -> fastgate_diag::Result<(Build, &'static str, Option<SharedBuild>)> {
     if let Some(group) = &settings.group {
         let built = super::group::build(ctx, settings, group, planned, (member, stream), funding)?;
-        if let Some(built) = built {
-            return Ok((built, GROUP));
+        if let Some((built, shared_build)) = built {
+            return Ok((built, GROUP, shared_build));
         }
         ctx.launcher
             .note("fastgate: building the target alone, with its own packages' features");
     }
     let funding = funding.and_then(Funding::outside_group);
-    alone(ctx, settings, planned, (member, stream, funding)).map(|built| (built, ALONE))
+    alone(ctx, settings, planned, (member, stream, funding)).map(|built| (built, ALONE, None))
 }
 
 /// A build of the target's own packages, as wide as the run funds it when its output folder does.

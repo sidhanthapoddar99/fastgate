@@ -19,7 +19,7 @@ mod watchers;
 pub use fail_fast::{CaseOutcome, Move, NativeStop, Phase, Stopped, TargetCompletion};
 pub use parts::{PartReport, StopReason};
 
-use crate::contract::{CasePriority, Filter};
+use crate::contract::{BuilderCompiler, CasePriority, Filter};
 use crate::driver::Event;
 use crate::folder::Folder;
 use crate::machine::{LoadWatch, Machine, Need, Seen, Share};
@@ -72,6 +72,9 @@ pub struct Request<'a> {
     pub queue_job: bool,
     /// The most test processes the run asks for.
     pub threads: u32,
+    /// Whether another worker of this run may store a pass from a build this one makes, so a
+    /// builder that stores none itself still names its compiler.
+    pub shares_passes: bool,
 }
 
 /// One target's result.
@@ -92,6 +95,8 @@ pub struct TargetReport {
     /// How the runner built the tests it ran, when it names one, such as Rust's `group` or
     /// `alone` features. `None` when nothing was built or the runner has one way to build.
     pub build_mode: Option<&'static str>,
+    /// Present when the target used a build another target of the run made.
+    pub shared_build: Option<crate::contract::SharedBuild>,
     /// The test executables the runner built and ran, as each was when its build ended.
     pub binaries: Vec<crate::contract::BuiltBinary>,
     pub wall: Duration,
@@ -127,6 +132,18 @@ pub trait VerdictCache {
         target: &str,
         environment: &BTreeMap<String, String>,
     ) -> Option<(ReusedPass, usize)>;
+
+    /// The compiler version report already read when snapshotting `target` before it runs, if any.
+    fn compiler_answer(&self, _target: &str) -> Option<&str> {
+        None
+    }
+
+    /// Snapshots every eligible target before a multi-target serial run starts its first target.
+    fn prepare_starting_snapshots(&mut self, _asked: &[(String, BTreeMap<String, String>)]) {}
+
+    /// A target of a multi-target serial run ran its commands, which may have changed a tool that
+    /// the next target's key names.
+    fn commands_ran(&mut self) {}
 }
 
 impl TargetReport {
@@ -460,6 +477,23 @@ fn each_target(
     progress: &mut dyn FnMut(Event<'_>),
     mut cache: Option<&mut dyn VerdictCache>,
 ) -> (Vec<TargetReport>, Option<Stopped>) {
+    let mut shares_passes = req.shares_passes;
+    if req.targets.len() > 1
+        && req.filter.is_none()
+        && req.part.is_none()
+        && let Some(cache) = cache.as_deref_mut()
+    {
+        let asked = serial_snapshot_asked(req, share, slice, cache);
+        if !asked.is_empty() {
+            cache.prepare_starting_snapshots(&asked);
+            shares_passes = true;
+        }
+    }
+    let compiler = if shares_passes {
+        BuilderCompiler::Probe
+    } else {
+        BuilderCompiler::Skip
+    };
     let mut targets = Vec::new();
     let mut phase = Phase::Running;
     for (index, name) in req.targets.iter().enumerate() {
@@ -476,6 +510,7 @@ fn each_target(
             dir: req.dir,
             filter: req.filter,
             part: None,
+            compiler,
         };
         targets.push(match steps::run_needed(req, run, done, slice, share) {
             Some((step, why)) => steps::blocked(req, name, &step, why.as_deref()),
@@ -489,6 +524,11 @@ fn each_target(
         });
         if let Some(ended) = targets.last() {
             progress(Event::End(name, ended.status));
+            if ended.reused.is_none()
+                && let Some(cache) = cache.as_deref_mut()
+            {
+                cache.commands_ran();
+            }
         }
         if !matches!(phase, Phase::Running) {
             phase.advance(Move::Finished(req.targets[index + 1..].to_vec()));
@@ -525,25 +565,33 @@ fn run_target(
             Ok(env) => env,
             Err(d) => return faulted(t.name, t.dir.path().join(format!("{}.log", t.name)), *d),
         };
-        if let Some(cache) = cache.filter(|cache| verdict_eligible(req, t, &**cache))
-            && let Some(reused) = reuse(req, t, cache, &env)
-        {
-            return reused;
+        let mut builder_compiler = t.compiler;
+        if let Some(cache) = cache.filter(|cache| verdict_eligible(req, t, &**cache)) {
+            if let Some(reused) = reuse(req, t, cache, &env) {
+                return reused;
+            }
+            if let Some(answer) = cache.compiler_answer(t.name) {
+                builder_compiler = BuilderCompiler::Known(answer);
+            }
         }
-        return target::run(req, t, watch, progress, phase, Some(env)).report;
+        return target::run(req, t, watch, progress, phase, Some(env), builder_compiler).report;
     }
     let Some(cache) = cache.filter(|cache| verdict_eligible(req, t, &**cache)) else {
-        return target::run(req, t, watch, progress, phase, None).report;
+        return target::run(req, t, watch, progress, phase, None, t.compiler).report;
     };
     // A Rust target keeps fastgate's environment, so reuse never changes what its tests see; its
     // key holds every variable instead. A command target runs in an isolated one.
     if matches!(t.run.kind, fastgate_workspace::config::RunKind::Rust(_)) {
         let Some(env) = kept_environment(t.environment(req), &t.run.env, &req.config.pass_env)
         else {
-            return target::run(req, t, watch, progress, phase, None).report;
+            return target::run(req, t, watch, progress, phase, None, t.compiler).report;
         };
-        return reuse(req, t, cache, &env)
-            .unwrap_or_else(|| target::run(req, t, watch, progress, phase, None).report);
+        return reuse(req, t, cache, &env).unwrap_or_else(|| {
+            let compiler = cache
+                .compiler_answer(t.name)
+                .map_or(t.compiler, BuilderCompiler::Known);
+            target::run(req, t, watch, progress, phase, None, compiler).report
+        });
     }
     let cwd = t.run.cwd.as_deref().unwrap_or(req.root);
     let env = match environment::isolate(
@@ -556,8 +604,64 @@ fn run_target(
         Ok(env) => env,
         Err(d) => return faulted(t.name, t.dir.path().join(format!("{}.log", t.name)), *d),
     };
-    reuse(req, t, cache, &env)
-        .unwrap_or_else(|| target::run(req, t, watch, progress, phase, Some(env)).report)
+    reuse(req, t, cache, &env).unwrap_or_else(|| {
+        target::run(
+            req,
+            t,
+            watch,
+            progress,
+            phase,
+            Some(env),
+            BuilderCompiler::Skip,
+        )
+        .report
+    })
+}
+
+fn serial_snapshot_asked(
+    req: &Request<'_>,
+    share: &dyn Share,
+    slice: Option<&RunUnit>,
+    cache: &dyn VerdictCache,
+) -> Vec<(String, BTreeMap<String, String>)> {
+    req.targets
+        .iter()
+        .enumerate()
+        .filter_map(|(index, name)| {
+            let run = req.config.runs.get(name)?;
+            if !matches!(run.kind, fastgate_workspace::config::RunKind::Rust(_)) {
+                return None;
+            }
+            let t = target::In {
+                name,
+                run,
+                index,
+                share,
+                slice,
+                dir: req.dir,
+                filter: req.filter,
+                part: None,
+                compiler: BuilderCompiler::Skip,
+            };
+            if !verdict_eligible(req, &t, cache) {
+                return None;
+            }
+            let env = if req.config.strict_env {
+                let cwd = run.cwd.as_deref().unwrap_or(req.root);
+                strict_environment(
+                    cwd,
+                    t.environment(req),
+                    &run.env,
+                    &req.config.pass_env,
+                    req.languages.inherited_env(),
+                )
+                .ok()?
+            } else {
+                kept_environment(t.environment(req), &run.env, &req.config.pass_env)?
+            };
+            Some((name.clone(), env))
+        })
+        .collect()
 }
 
 fn verdict_eligible(req: &Request<'_>, t: &target::In<'_>, cache: &dyn VerdictCache) -> bool {
@@ -656,6 +760,7 @@ pub fn reused_report(
         tool: None,
         filterable: false,
         build_mode: None,
+        shared_build: None,
         binaries: Vec::new(),
         wall: Duration::ZERO,
         peak_bytes: None,
@@ -709,6 +814,7 @@ fn faulted(name: &str, log: PathBuf, d: Diagnostic) -> TargetReport {
         tool: None,
         filterable: false,
         build_mode: None,
+        shared_build: None,
         binaries: Vec::new(),
         wall: Duration::ZERO,
         peak_bytes: None,

@@ -81,6 +81,15 @@ impl Revision {
         hash.update(self.ctime.0.to_le_bytes());
         hash.update(self.ctime.1.to_le_bytes());
     }
+
+    pub(super) fn feed_verdict_state(&self, hash: &mut Sha256) {
+        self.add_identity(hash);
+        hash.update(self.mode.to_le_bytes());
+    }
+
+    pub(super) fn changed_since(&self, boundary: (i64, i64)) -> bool {
+        self.modified_after(boundary)
+    }
 }
 
 impl Snapshot {

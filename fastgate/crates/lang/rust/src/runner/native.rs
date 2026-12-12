@@ -7,19 +7,25 @@ use super::{
 };
 use fastgate_diag::Diagnostic;
 use fastgate_run::case::CaseId;
-use fastgate_run::contract::{BuiltBinary, Executed, Filter, ResultSink, RunCtx, Schedule};
+use fastgate_run::contract::{
+    BuiltBinary, Executed, Filter, ResultSink, RunCtx, Schedule, SharedBuild,
+};
 use fastgate_run::session::Phase;
 use std::collections::BTreeSet;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-/// What the feeder gives back: the features the tests were built with, the test executables as
-/// the build left them, and the target's inventory or why its tests did not build.
+/// What the feeder gives back: the features the tests were built with, whether the target used
+/// another target's build, the test executables as the build left them, and the target's inventory
+/// or why its tests did not build.
 type Fed = (
     &'static str,
+    Option<SharedBuild>,
     Vec<BuiltBinary>,
     Result<harness::Inventory, Diagnostic>,
 );
+
+type Built = (cargo::Build, &'static str, Option<SharedBuild>);
 
 impl RustRunner<'_> {
     /// Builds, lists and runs the target's cases, then its doctests, as a member of the run's pool.
@@ -85,11 +91,12 @@ impl RustRunner<'_> {
                 "the Rust case feeder stopped unexpectedly",
             ));
         };
-        let (features, tested, inventory) = outcome?;
+        let (features, shared_build, tested, inventory) = outcome?;
         let inventory = match inventory {
             Ok(inventory) => inventory,
             Err(why) => {
                 let mut unbuilt = unbuilt(why, features);
+                unbuilt.shared_build = shared_build;
                 unbuilt.faults = fed.run.faults;
                 return Ok(unbuilt);
             }
@@ -108,6 +115,7 @@ impl RustRunner<'_> {
             self.settle(fed.run, filter, phase, inventory)
         };
         native.build_mode = Some(features);
+        native.shared_build = shared_build;
         native.binaries = tested;
         Ok(native)
     }
@@ -186,7 +194,7 @@ impl RustRunner<'_> {
         planned: &Planned<'_>,
     ) -> fastgate_diag::Result<Fed> {
         let fed = self.build_and_list(feed, early, planned);
-        if !matches!(fed, Ok((_, _, Ok(_)))) {
+        if !matches!(fed, Ok((_, _, _, Ok(_)))) {
             feed.discard();
         }
         fed
@@ -202,10 +210,10 @@ impl RustRunner<'_> {
         let (built, started) = self.build_following(feed, early, planned);
         // From here the target's own work, listing and cases, runs on its threads.
         super::shared::funding::mark(ctx, self.funding.as_ref(), early.member, deadline)?;
-        let (built, features) = built?;
+        let (built, features, shared_build) = built?;
         let binaries = match built {
             cargo::Build::Ready(binaries) => binaries,
-            cargo::Build::Failed(why) => return Ok((features, Vec::new(), Err(why))),
+            cargo::Build::Failed(why) => return Ok((features, shared_build, Vec::new(), Err(why))),
         };
         // Pinned before the case width joins each binary's variables, as the build left them.
         let tested: Vec<_> = binaries.iter().map(super::pinned).collect();
@@ -228,7 +236,7 @@ impl RustRunner<'_> {
             // A follower that stopped unexpectedly may have added cases it cannot account for.
             None => feed.discard(),
         }
-        Ok((features, tested, Ok(inventory)))
+        Ok((features, shared_build, tested, Ok(inventory)))
     }
 
     /// Runs Cargo while a follower reads its messages and starts each linked binary's cases.
@@ -239,10 +247,7 @@ impl RustRunner<'_> {
         feed: &pool::Feed<'_, '_>,
         early: &early::Early<'_, '_>,
         planned: &Planned<'_>,
-    ) -> (
-        fastgate_diag::Result<(cargo::Build, &'static str)>,
-        Option<Vec<early::Started>>,
-    ) {
+    ) -> (fastgate_diag::Result<Built>, Option<Vec<early::Started>>) {
         let (watch, pieces) = early::channel();
         let stream = cargo::Stream {
             watch,

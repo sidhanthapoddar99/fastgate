@@ -181,6 +181,7 @@ Every error code, its exit code and its title:
   FG6031  3  the memory guard is required but cannot start here
   FG6032  2  FASTGATE_GUARD has a value fastgate does not know
   FG6033  3  the report names a case twice, or a case that was not selected
+  FG6034  1  inputs or compiler changed while the run was going
   FG7001  3  Docker is not available
   FG7002  3  a Docker command failed
   FG7003  3  the test server did not accept connections in time
@@ -1158,6 +1159,14 @@ exit: Some(0)
       "title": "the report names a case twice, or a case that was not selected",
       "explain": "Each selected case must have exactly one row in the runner's report. A row repeated, or a row for a case the inventory never selected, means two results claim one case or a result belongs to a case fastgate cannot place, so no verdict built on the report can be trusted.",
       "next": "fastgate run --max-output 100"
+    },
+    {
+      "code": "FG6034",
+      "exit_class": "failed",
+      "exit_code": 1,
+      "title": "inputs or compiler changed while the run was going",
+      "explain": "One or more targets used a build another target of this run made after their own inputs or compiler changed. Their result is for the code before the change and was not stored as a reusable pass. Run again to test the current code.",
+      "next": "fastgate run"
     },
     {
       "code": "FG7001",

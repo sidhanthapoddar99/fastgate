@@ -321,6 +321,7 @@ fn unbuilt(why: Diagnostic, features: &'static str) -> Executed {
 
         warnings: Vec::new(),
         build_mode: Some(features),
+        shared_build: None,
         binaries: Vec::new(),
     }
 }
@@ -344,6 +345,7 @@ fn result(ids: Vec<CaseId>, rows: Vec<CaseResult>, faults: Vec<Diagnostic>) -> E
 
         warnings: Vec::new(),
         build_mode: None,
+        shared_build: None,
         binaries: Vec::new(),
     }
 }

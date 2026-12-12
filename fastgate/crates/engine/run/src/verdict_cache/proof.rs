@@ -123,3 +123,61 @@ fn pass_counts(target: &TargetReport) -> Option<PassCounts> {
         skipped: target.skipped,
     })
 }
+
+/// Checks whether a target that used another target's build (`shared`) may store its pass: its
+/// inputs when its worker started must match the coordinator's starting snapshot, and the
+/// builder's compiler must match the worker's compiler. Returns `None` when allowed, or
+/// `Some((note, change))` where `change` names what moved while the run was going (`None` when no
+/// starting snapshot was given).
+pub(super) fn shared_build_check(
+    shared: &crate::contract::SharedBuild,
+    before: &super::Snapshot,
+    coordinator_snapshot: Option<&str>,
+) -> Option<(&'static str, Option<super::SharedChange>)> {
+    use super::SharedChange;
+    let Some(expected) = coordinator_snapshot else {
+        return Some((
+            "the target used another target's build without a starting snapshot, so its pass was not stored",
+            None,
+        ));
+    };
+    let compiler_changed = before
+        .compiler()
+        .is_some_and(|expected_compiler| shared.compiler.as_deref() != Some(expected_compiler));
+    let (files_changed, toolchain_changed) = match expected.split_once(':') {
+        Some((exp_inputs, exp_toolchain)) => (
+            exp_inputs != before.inputs_digest(),
+            exp_toolchain != before.toolchain_digest() || compiler_changed,
+        ),
+        None => (expected != before.digest(), compiler_changed),
+    };
+    match (files_changed, toolchain_changed) {
+        (false, false) => None,
+        (true, false) => Some((
+            "its files changed while the run was going and it used another target's build, so its pass was not stored",
+            Some(SharedChange::Files),
+        )),
+        (false, true) => Some((
+            "the compiler changed while the run was going and it used another target's build, so its pass was not stored",
+            Some(SharedChange::Compiler),
+        )),
+        (true, true) => Some((
+            "its files and compiler changed while the run was going and it used another target's build, so its pass was not stored",
+            Some(SharedChange::Both),
+        )),
+    }
+}
+
+/// Whether a Rust target's binaries were built another way than its key says: the key holds the
+/// group the run planned, but a target whose group build failed elsewhere builds alone, with its
+/// own feature set, so its pass would answer for binaries the key does not describe.
+pub(super) fn built_other_than_keyed(
+    run: Option<&fastgate_workspace::config::Run>,
+    built: Option<&'static str>,
+) -> bool {
+    let planned_group = matches!(
+        run.map(|run| &run.kind),
+        Some(fastgate_workspace::config::RunKind::Rust(rust)) if rust.build.group.is_some()
+    );
+    planned_group && built != Some("group")
+}

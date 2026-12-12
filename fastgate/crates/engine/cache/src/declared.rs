@@ -115,6 +115,42 @@ impl RunInputs {
         }
         Ok(())
     }
+
+    /// Feeds every stamp with its filesystem observation and every dependency store revision into
+    /// `hash`, matching everything [`verify_verdict_unchanged`](Self::verify_verdict_unchanged)
+    /// compares.
+    pub fn feed_verdict_state(&self, hash: &mut sha2::Sha256) {
+        use sha2::Digest;
+        hash.update((self.stamps.len() as u64).to_le_bytes());
+        for stamp in &self.stamps {
+            stamp.feed_verdict_state(hash);
+        }
+        hash.update((self.stores.len() as u64).to_le_bytes());
+        for (path, store) in &self.stores {
+            let bytes = path.as_os_str().as_encoded_bytes();
+            hash.update((bytes.len() as u64).to_le_bytes());
+            hash.update(bytes);
+            store.feed_verdict_state(hash);
+        }
+    }
+
+    /// Up to `limit` stamped paths whose observed change or modification time is at or after
+    /// `boundary` (`(unix_secs, subsec_nanos)`).
+    pub fn changed_since(&self, boundary: (i64, i64), limit: usize) -> Vec<PathBuf> {
+        let mut out = Vec::new();
+        for stamp in &self.stamps {
+            if out.len() >= limit {
+                break;
+            }
+            if stamp.changed_since(boundary) {
+                let path = stamp.key().0.to_path_buf();
+                if !out.contains(&path) {
+                    out.push(path);
+                }
+            }
+        }
+        out
+    }
 }
 
 /// What a language derives that a target's tests read beyond its declared inputs.

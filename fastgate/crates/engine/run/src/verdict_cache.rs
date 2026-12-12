@@ -84,16 +84,52 @@ pub struct Run<'a> {
     shadow: Option<shadow::Ledger>,
     /// How often a matching pass is run fresh to verify it.
     sample: SampleRate,
+    /// Starting snapshot digests captured before the run started any target, keyed by target name.
+    starting_snapshots: BTreeMap<String, String>,
+    /// When the run took the starting snapshots of its cacheable targets, as Unix `(secs, nanos)`,
+    /// or `None` when it took none. A file that changed later is named when a shared build is
+    /// older than it.
+    run_started: Option<(i64, i64)>,
+    /// Targets that used another target's build after their own inputs or compiler changed from
+    /// the starting snapshot.
+    stale_shared_build: Vec<(String, StaleSharedBuild)>,
+}
+
+/// What moved while the run was going for a target that used another target's build.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SharedChange {
+    Files,
+    Compiler,
+    Both,
+}
+
+impl SharedChange {
+    pub fn merge(self, other: Self) -> Self {
+        if self == other { self } else { Self::Both }
+    }
+}
+
+/// Details of a target that used another target's build after its starting inputs or compiler
+/// moved: what changed, plus up to three stamped files newer than the run's start.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct StaleSharedBuild {
+    pub change: SharedChange,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub files: Vec<String>,
 }
 
 pub type Notes = BTreeMap<String, VerdictNote>;
 
-/// What a run's verdict decisions left: each considered target's note and, in shadow mode, every
+/// What a run's verdict decisions left: each considered target's note, any targets that used
+/// another target's build after their own inputs or compiler changed, and in shadow mode every
 /// target's shadow record.
 #[derive(Default)]
 pub struct Finished {
     pub notes: Notes,
     pub shadow: BTreeMap<String, Shadow>,
+    pub stale_shared_build: Vec<(String, StaleSharedBuild)>,
 }
 
 struct Pending {
@@ -115,11 +151,61 @@ struct Snapshot {
 impl Snapshot {
     fn verify_unchanged(&self, after: &Self) -> Result<(), Unkeyable> {
         self.inputs.verify_verdict_unchanged(&after.inputs)?;
-        if self.facts != after.facts {
+        if self.toolchain_digest() != after.toolchain_digest() {
             return Err(Unkeyable("the toolchain changed during the command".into()));
+        }
+        if self.facts != after.facts {
+            return Err(Unkeyable(
+                "the packages or their test targets changed during the command".into(),
+            ));
         }
         Ok(())
     }
+
+    /// Two SHA-256 hex digests joined by `:`, covering (1) every stamp with its filesystem
+    /// observation, every dependency store revision and non-compiler facts, and (2) compiler and
+    /// Cargo version facts, so a change to only the compiler is never reported as a file change.
+    pub(super) fn digest(&self) -> String {
+        format!("{}:{}", self.inputs_digest(), self.toolchain_digest())
+    }
+
+    pub(super) fn inputs_digest(&self) -> String {
+        use sha2::{Digest, Sha256};
+        let mut hash = Sha256::new();
+        hash.update(b"fastgate-snapshot-inputs-v1\0");
+        self.inputs.feed_verdict_state(&mut hash);
+        for (key, value) in self.facts.iter().filter(|(k, _)| !is_toolchain_fact(k)) {
+            hash.update((key.len() as u64).to_le_bytes());
+            hash.update(key.as_bytes());
+            hash.update((value.len() as u64).to_le_bytes());
+            hash.update(value.as_bytes());
+        }
+        fastgate_base::hex::encode(hash.finalize())
+    }
+
+    pub(super) fn toolchain_digest(&self) -> String {
+        use sha2::{Digest, Sha256};
+        let mut hash = Sha256::new();
+        hash.update(b"fastgate-snapshot-toolchain-v1\0");
+        for (key, value) in self.facts.iter().filter(|(k, _)| is_toolchain_fact(k)) {
+            hash.update((key.len() as u64).to_le_bytes());
+            hash.update(key.as_bytes());
+            hash.update((value.len() as u64).to_le_bytes());
+            hash.update(value.as_bytes());
+        }
+        fastgate_base::hex::encode(hash.finalize())
+    }
+
+    pub(super) fn compiler(&self) -> Option<&str> {
+        self.facts
+            .iter()
+            .find(|(key, _)| key == "rustc")
+            .map(|(_, value)| value.as_str())
+    }
+}
+
+fn is_toolchain_fact(key: &str) -> bool {
+    matches!(key, "rustc" | "cargo")
 }
 
 impl<'a> Run<'a> {
@@ -146,7 +232,25 @@ impl<'a> Run<'a> {
             decisions: BTreeMap::new(),
             shadow: run.shadow.then(shadow::Ledger::default),
             sample: SampleRate::DEFAULT,
+            starting_snapshots: BTreeMap::new(),
+            run_started: None,
+            stale_shared_build: Vec::new(),
         })
+    }
+
+    /// Gives the worker the digest of the coordinator's starting snapshot of `target` (and when
+    /// the run began), so it can check whether inputs moved before storing a pass that used
+    /// another target's build.
+    pub fn set_coordinator_snapshot(
+        &mut self,
+        target: impl Into<String>,
+        digest: Option<String>,
+        started_at: Option<(i64, i64)>,
+    ) {
+        if let Some(digest) = digest {
+            self.starting_snapshots.insert(target.into(), digest);
+        }
+        self.run_started = started_at;
     }
 
     /// Runs every matching pass fresh to verify it, for a target whose coordinator already drew
@@ -341,11 +445,16 @@ impl<'a> Run<'a> {
                 .collect()
         });
         let decisions = std::mem::take(&mut self.decisions);
+        let stale_shared_build = std::mem::take(&mut self.stale_shared_build);
         let notes = {
             let _write = fastgate_base::trace::span("cache_store_write");
             self.keep_notes(decisions)
         };
-        Finished { notes, shadow }
+        Finished {
+            notes,
+            shadow,
+            stale_shared_build,
+        }
     }
 
     fn publish(
@@ -367,12 +476,35 @@ impl<'a> Run<'a> {
         if !self.config_matches() {
             return Ok("config changed during the run");
         }
-        if built_other_than_keyed(self.loaded.config.runs.get(&target.name), target.build_mode) {
+        if proof::built_other_than_keyed(
+            self.loaded.config.runs.get(&target.name),
+            target.build_mode,
+        ) {
             return Ok(
                 "the target built alone after its group's build failed, so its pass is not stored",
             );
         }
         pending.before.verify_unchanged(&after)?;
+        if let Some(shared) = &target.shared_build
+            && let Some((why, change)) = proof::shared_build_check(
+                shared,
+                &pending.before,
+                self.starting_snapshots
+                    .get(&target.name)
+                    .map(String::as_str),
+            )
+        {
+            if let Some(change) = change {
+                let files = if change == SharedChange::Compiler {
+                    Vec::new()
+                } else {
+                    self.changed_files_since(&pending.before)
+                };
+                self.stale_shared_build
+                    .push((target.name.clone(), StaleSharedBuild { change, files }));
+            }
+            return Ok(why);
+        }
         let pass = self.proved_pass(target);
         let agreed = pending.sampled.as_ref().map(|sampled| {
             pass.as_ref().is_some_and(|(now, _)| {
@@ -416,6 +548,27 @@ impl<'a> Run<'a> {
             return Ok("the pass could not be stored");
         }
         Ok("the report did not prove a complete zero-retry pass")
+    }
+
+    /// Up to three of the target's files that changed after the run began.
+    fn changed_files_since(&self, before: &Snapshot) -> Vec<String> {
+        let Some(boundary) = self.run_started else {
+            return Vec::new();
+        };
+        let redactor = run_redactor(&self.loaded.config, None);
+        before
+            .inputs
+            .changed_since(boundary, 3)
+            .into_iter()
+            .map(|path| {
+                let shown = path
+                    .strip_prefix(&self.loaded.root)
+                    .unwrap_or(&path)
+                    .display()
+                    .to_string();
+                redactor.apply(&shown)
+            })
+            .collect()
     }
 }
 
@@ -465,6 +618,33 @@ impl VerdictCache for Run<'_> {
         let asked = [(target.to_owned(), environment.clone())];
         self.decide_all(&asked).reused.remove(target)
     }
+
+    fn compiler_answer(&self, target: &str) -> Option<&str> {
+        self.pending
+            .get(target)
+            .and_then(|pending| pending.before.compiler())
+    }
+
+    fn prepare_starting_snapshots(&mut self, asked: &[(String, BTreeMap<String, String>)]) {
+        if self.run_started.is_none() {
+            self.run_started = unix_now();
+        }
+        self.starting_snapshots = self.snapshots(asked);
+    }
+
+    fn commands_ran(&mut self) {
+        self.answers.reset();
+    }
+}
+
+fn unix_now() -> Option<(i64, i64)> {
+    let since = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .ok()?;
+    Some((
+        since.as_secs().try_into().ok()?,
+        i64::from(since.subsec_nanos()),
+    ))
 }
 
 /// Whether the config these options load now is the one the run loaded. When every file the load
@@ -497,17 +677,3 @@ fn fresh(why: impl Into<String>) -> VerdictNote {
 mod proof_tests;
 #[cfg(test)]
 mod tests;
-
-/// Whether a Rust target's binaries were built another way than its key says: the key holds the
-/// group the run planned, but a target whose group build failed elsewhere builds alone, with its
-/// own feature set, so its pass would answer for binaries the key does not describe.
-fn built_other_than_keyed(
-    run: Option<&fastgate_workspace::config::Run>,
-    built: Option<&'static str>,
-) -> bool {
-    let planned_group = matches!(
-        run.map(|run| &run.kind),
-        Some(fastgate_workspace::config::RunKind::Rust(rust)) if rust.build.group.is_some()
-    );
-    planned_group && built != Some("group")
-}

@@ -26,6 +26,7 @@ pub(super) fn render_selection(
         .map(|(id, reason)| (id.clone(), reason));
     let steps = std::mem::take(&mut batch.steps);
     let mut warnings = Vec::new();
+    let mut stale_shared = Vec::new();
     let mut reports = reports::Reports::new(driver.work);
     for target in &driver.work.picked.targets {
         if let Some(parts) = driver.parts(target) {
@@ -49,8 +50,12 @@ pub(super) fn render_selection(
                 &mut batch,
                 stop.as_ref(),
                 &mut warnings,
+                &mut stale_shared,
             )?;
         }
+    }
+    if !stale_shared.is_empty() {
+        warnings.push(crate::commands::run::stale_shared_warning(&stale_shared));
     }
     let stop = stop
         .as_ref()
@@ -107,12 +112,23 @@ fn add_leaf(
     batch: &mut Batch,
     stop: Option<&(JobId, StopReason)>,
     warnings: &mut Vec<Diagnostic>,
+    stale_shared: &mut Vec<(String, fastgate_run::verdict_cache::StaleSharedBuild)>,
 ) -> Result<(), Failure> {
     let id = JobId::Target(target.into());
     let fail_fast =
         stop.is_some_and(|(trigger, reason)| *trigger != id && *reason == StopReason::CaseFailure);
     match batch.take(&id)? {
-        Some(Settled::Judged(packet)) if packet.has_target() => reports.push(*packet),
+        Some(Settled::Judged(packet)) if packet.has_target() => {
+            if let Some(stale) = packet
+                .worker
+                .evidence
+                .as_ref()
+                .and_then(|evidence| evidence.stale_shared_build.clone())
+            {
+                stale_shared.push((target.to_owned(), stale));
+            }
+            reports.push(*packet);
+        }
         Some(Settled::Judged(packet)) => reports.refused(target, *packet),
         Some(result) => {
             if let Settled::Unjudged(failure) = result {
@@ -332,6 +348,7 @@ fn render(
                 reason: cause,
                 filter_missed,
                 cases: Vec::new(),
+                stale_shared_build: None,
             }),
 
             timings: Default::default(),
@@ -604,6 +621,7 @@ mod tests {
                     reason: None,
                     filter_missed: missed,
                     cases: Vec::new(),
+                    stale_shared_build: None,
                 }),
 
                 timings: Default::default(),
@@ -645,6 +663,8 @@ mod tests {
             interrupted: false,
             sampled: Default::default(),
             shared_metadata: None,
+            snapshots: Default::default(),
+            started_at: None,
         }
     }
 

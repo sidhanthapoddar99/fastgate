@@ -600,6 +600,9 @@ fn execute(ctx: &Ctx, m: &ArgMatches, (guard, loaded): &Prepared) -> Result<Outc
             .iter()
             .flat_map(|t| t.diagnostics.iter().cloned()),
     );
+    if target_job.is_none() && !verdicts.stale_shared_build.is_empty() {
+        diags.push(stale_shared_warning(&verdicts.stale_shared_build));
+    }
     let shown = Shown {
         verdict_notes: &verdicts.notes,
         shadow: &verdicts.shadow,
@@ -616,7 +619,8 @@ fn execute(ctx: &Ctx, m: &ArgMatches, (guard, loaded): &Prepared) -> Result<Outc
         .field("root", &loaded.root)
         .diagnostics(diags)
         .exit(worst(&report));
-    let outcome = worker_evidence(outcome, target_job, &report);
+    let stale_shared = merge_stale_shared(&verdicts.stale_shared_build);
+    let outcome = worker_evidence(outcome, target_job, &report, stale_shared);
     Ok(with_timings(
         ctx,
         home,
@@ -710,20 +714,83 @@ fn prepare_stream(ctx: &Ctx<'_>, s: Stream<'_>, fresh: bool) {
     }
 }
 
+fn merge_stale_shared(
+    entries: &[(String, fastgate_run::verdict_cache::StaleSharedBuild)],
+) -> Option<fastgate_run::verdict_cache::StaleSharedBuild> {
+    use fastgate_run::verdict_cache::{SharedChange, StaleSharedBuild};
+    let change = entries
+        .iter()
+        .map(|(_, stale)| stale.change)
+        .reduce(SharedChange::merge)?;
+    let mut files = Vec::new();
+    for (_, stale) in entries {
+        for file in &stale.files {
+            if !files.contains(file) {
+                files.push(file.clone());
+            }
+            if files.len() >= 3 {
+                break;
+            }
+        }
+        if files.len() >= 3 {
+            break;
+        }
+    }
+    Some(StaleSharedBuild { change, files })
+}
+
+pub(super) fn stale_shared_warning(
+    targets: &[(String, fastgate_run::verdict_cache::StaleSharedBuild)],
+) -> Diagnostic {
+    use fastgate_run::verdict_cache::SharedChange;
+    let names = targets
+        .iter()
+        .map(|(name, _)| name.as_str())
+        .collect::<Vec<_>>()
+        .join(", ");
+    let merged = merge_stale_shared(targets);
+    let kind = merged.as_ref().map_or(SharedChange::Files, |s| s.change);
+    let files = merged.map_or_else(Vec::new, |s| s.files);
+    let changed = if files.is_empty() {
+        String::new()
+    } else {
+        format!(" ({})", files.join(", "))
+    };
+    let file_advice = "run again if you edited them; if a test writes them, write them somewhere else or list them in [cache] exclude";
+    let cause = match kind {
+        SharedChange::Files => format!(
+            "files changed while the run was going for {names}{changed}; the result is for the code before the change — {file_advice}"
+        ),
+        SharedChange::Compiler => format!(
+            "the compiler changed while the run was going for {names}; the result is for the build before the change — run again"
+        ),
+        SharedChange::Both => format!(
+            "files and the compiler changed while the run was going for {names}{changed}; the result is for the code before the change — {file_advice}"
+        ),
+    };
+    Diagnostic::warning(&code::SHARED_BUILD_CHANGED, cause)
+}
+
 fn worker_evidence(
     outcome: Outcome,
     job: Option<&crate::frame::TargetJob>,
     report: &Report,
+    stale_shared_build: Option<fastgate_run::verdict_cache::StaleSharedBuild>,
 ) -> Outcome {
     match job {
-        Some(job) => leaf_evidence(outcome, job.part.as_deref(), report),
+        Some(job) => leaf_evidence(outcome, job.part.as_deref(), report, stale_shared_build),
         None => outcome,
     }
 }
 
 /// `outcome` with the evidence a worker's report gives for its leaf: the whole target in
 /// `report`, or its `part`.
-fn leaf_evidence(outcome: Outcome, part: Option<&str>, report: &Report) -> Outcome {
+fn leaf_evidence(
+    outcome: Outcome,
+    part: Option<&str>,
+    report: &Report,
+    stale_shared_build: Option<fastgate_run::verdict_cache::StaleSharedBuild>,
+) -> Outcome {
     let [target] = report.targets.as_slice() else {
         return outcome;
     };
@@ -739,6 +806,7 @@ fn leaf_evidence(outcome: Outcome, part: Option<&str>, report: &Report) -> Outco
         } else {
             Vec::new()
         },
+        stale_shared_build,
     })
 }
 
@@ -874,6 +942,7 @@ fn targets(
             .map(fastgate_queue::builds::Cache::directory)
             .map_err(String::as_str),
         threads: u32::MAX,
+        shares_passes: run.job.is_some_and(|job| job.started_at.is_some()),
         queue_job: run.job.is_some(),
         guard,
         fail_fast: run.fail_fast,
@@ -901,13 +970,20 @@ fn targets(
             }),
         )
     });
-    if let Some(verdicts) = verdicts.as_mut() {
-        if run.job.is_some_and(|job| job.sample) {
+    if let Some(verdicts) = verdicts.as_mut()
+        && let Some(job) = run.job
+    {
+        if job.sample {
             verdicts.sample_every_match();
         }
-        if let Some(metadata) = run
-            .job
-            .and_then(|job| job.shared_metadata.as_ref())
+        verdicts.set_coordinator_snapshot(
+            job.target.clone(),
+            job.coordinator_snapshot.clone(),
+            job.started_at,
+        );
+        if let Some(metadata) = job
+            .shared_metadata
+            .as_ref()
             .and_then(|meta_ref| load_shared_metadata(run.invocation_folder, meta_ref))
         {
             verdicts.with_shared_metadata(metadata);

@@ -4,6 +4,7 @@ use super::unreadable;
 use crate::Unkeyable;
 #[cfg(target_os = "linux")]
 use rustix::fs::Stat;
+use sha2::{Digest, Sha256};
 use std::{
     collections::BTreeMap,
     fs::Metadata,
@@ -18,6 +19,26 @@ pub(in crate::declared) struct StoreRevision {
     pub(super) consulted: Revisions,
 }
 
+impl StoreRevision {
+    pub(in crate::declared) fn feed_verdict_state(&self, hash: &mut Sha256) {
+        self.directory.feed_verdict_state(hash);
+        match &self.alias {
+            None => hash.update([0]),
+            Some(alias) => {
+                hash.update([1]);
+                alias.feed_verdict_state(hash);
+            }
+        }
+        hash.update((self.consulted.len() as u64).to_le_bytes());
+        for (path, rev) in &self.consulted {
+            let bytes = path.as_os_str().as_encoded_bytes();
+            hash.update((bytes.len() as u64).to_le_bytes());
+            hash.update(bytes);
+            rev.feed_verdict_state(hash);
+        }
+    }
+}
+
 pub(super) type Revisions = BTreeMap<PathBuf, Revision>;
 
 #[derive(Debug, Eq, PartialEq)]
@@ -26,6 +47,17 @@ pub(super) struct Revision {
     inode: u64,
     modified: (i64, i64),
     changed: (i64, i64),
+}
+
+impl Revision {
+    fn feed_verdict_state(&self, hash: &mut Sha256) {
+        hash.update(self.device.to_le_bytes());
+        hash.update(self.inode.to_le_bytes());
+        hash.update(self.modified.0.to_le_bytes());
+        hash.update(self.modified.1.to_le_bytes());
+        hash.update(self.changed.0.to_le_bytes());
+        hash.update(self.changed.1.to_le_bytes());
+    }
 }
 
 #[cfg(target_os = "linux")]

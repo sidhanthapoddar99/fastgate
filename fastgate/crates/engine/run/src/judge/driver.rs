@@ -46,6 +46,8 @@ pub struct Driven {
     pub filterable: bool,
     /// How the runner built the tests it ran, as `Executed` names it.
     pub build_mode: Option<&'static str>,
+    /// Present when the target used a build another target of the run made.
+    pub shared_build: Option<crate::contract::SharedBuild>,
     /// The test executables the runner built, as `Executed` names them.
     pub binaries: Vec<crate::contract::BuiltBinary>,
 }
@@ -109,6 +111,7 @@ pub fn drive<R: Runner + ?Sized>(
     );
     let tool = executed.tool.shown();
     let build_mode = executed.build_mode;
+    let shared_build = executed.shared_build;
     Driven {
         evidence: Evidence {
             target: ctx.target.to_owned(),
@@ -126,6 +129,7 @@ pub fn drive<R: Runner + ?Sized>(
         tool,
         filterable: caps.filter,
         build_mode,
+        shared_build,
         binaries: executed.binaries,
     }
 }

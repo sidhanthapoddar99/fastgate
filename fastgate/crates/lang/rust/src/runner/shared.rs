@@ -16,6 +16,7 @@
 //! [`funding`] says.
 
 pub(super) mod funding;
+mod globs;
 
 use super::cargo::{Stream, capture_streamed};
 use super::pool::slots::Member;
@@ -23,10 +24,10 @@ use crate::jobs::Funding;
 use fastgate_base::fs::flock::FileLock;
 use fastgate_exec::process::capture::MAX_OUTPUT;
 use fastgate_exec::process::drain::Watch;
-use fastgate_run::contract::RunCtx;
+use fastgate_run::contract::{BuilderCompiler, RunCtx, SharedBuild};
 use fastgate_run::process::{Captured, Ended};
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::ffi::OsString;
@@ -51,6 +52,15 @@ struct Record {
     stderr: String,
     /// Each executable Cargo named, with its identity when the build ended.
     files: BTreeMap<PathBuf, Value>,
+    /// The compiler version answer the builder used, when recorded.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    compiler: Option<String>,
+}
+
+/// Output of a shared Cargo call, plus whether this target used another target's build.
+pub(super) struct Built {
+    pub captured: Captured,
+    pub shared_build: Option<SharedBuild>,
 }
 
 /// One shared Cargo call: where its record goes, the files that must be unchanged before the
@@ -79,7 +89,7 @@ pub(super) fn build(
     outputs: &Path,
     (member, stream): (&Member, Option<&Stream<'_>>),
     deadline: Instant,
-) -> fastgate_diag::Result<Captured> {
+) -> fastgate_diag::Result<Built> {
     let call = Shared {
         folder: outputs.join(FOLDER),
         argv,
@@ -115,7 +125,7 @@ pub(super) fn metadata(
         prune: false,
         build: false,
     };
-    shared(ctx, &call, (None, None), deadline)
+    shared(ctx, &call, (None, None), deadline).map(|built| built.captured)
 }
 
 /// `call`, shared through its record. `member` is the target's place in the run's case pool, whose
@@ -125,12 +135,15 @@ fn shared(
     call: &Shared<'_>,
     (member, stream): (Option<&Member>, Option<&Stream<'_>>),
     deadline: Instant,
-) -> fastgate_diag::Result<Captured> {
+) -> fastgate_diag::Result<Built> {
     let argv = call.argv;
     // A call no record can hold runs Cargo for this target alone.
     let unshared = || {
         let funding = (call.funding, None);
-        fresh(ctx, argv, funding, (member, stream), call.build, deadline)
+        fresh(ctx, argv, funding, (member, stream), call.build, deadline).map(|captured| Built {
+            captured,
+            shared_build: None,
+        })
     };
     if ctx.invocation.is_empty() {
         return unshared();
@@ -166,6 +179,7 @@ fn shared(
     let Some(_held) = hold(ctx, &lock, member, tail.as_mut(), deadline)? else {
         return unshared();
     };
+    let followed_live = tail.as_ref().is_some_and(|tail| tail.read > 0);
     let path = folder.join(format!("{name}.json"));
     let cached = {
         let _record = call
@@ -173,16 +187,27 @@ fn shared(
             .then(|| fastgate_base::trace::target_span("build_record", ctx.target));
         read(&path, argv, call.stamps)
     };
-    if let Some(captured) = cached {
+    if let Some((captured, compiler)) = cached {
         if let Some(note) = call.reused {
             ctx.launcher.note(note);
         }
-        return Ok(captured);
+        return Ok(Built {
+            captured,
+            shared_build: call.build.then_some(SharedBuild { compiler }),
+        });
     }
     let shown = stream.map(|stream| Stream {
         watch: copied(&live, &stream.watch),
         quiet: stream.quiet,
     });
+    // Asked before the build. A command's end settles the target's whole process tree, so a question
+    // after it would stop the cases that the build's output already started. Such cases run here too
+    // when the target followed a build that left no record, and then nothing is asked.
+    let compiler = match ctx.builder_compiler {
+        BuilderCompiler::Known(answer) if call.build => Some(answer.to_owned()),
+        BuilderCompiler::Probe if call.build && !followed_live => builder_compiler(ctx, deadline),
+        _ => None,
+    };
     let funding = (call.funding, Some(name.as_str()));
     let made = fresh(
         ctx,
@@ -200,12 +225,15 @@ fn shared(
         let _record = call
             .build
             .then(|| fastgate_base::trace::target_span("build_record", ctx.target));
-        keep(&path, argv, &made, call.stamps);
+        keep(&path, argv, &made, compiler.as_deref(), call.stamps);
         if call.prune {
             prune(folder);
         }
     }
-    Ok(made)
+    Ok(Built {
+        captured: made,
+        shared_build: (call.build && followed_live).then_some(SharedBuild { compiler: None }),
+    })
 }
 
 /// `stream`, with each piece also appended to the live copy at `live` that the run's other
@@ -417,22 +445,25 @@ fn read(
     path: &Path,
     argv: &[String],
     stamps: fn(&str) -> Option<BTreeMap<PathBuf, Value>>,
-) -> Option<Captured> {
+) -> Option<(Captured, Option<String>)> {
     let bytes = fastgate_base::fs::regular::read(path, 3 * MAX_OUTPUT).ok()??;
     let record: Record = serde_json::from_slice(&bytes).ok()?;
     if record.argv != argv || record.files != stamps(&record.stdout)? {
         return None;
     }
-    Some(Captured {
-        end: Ended {
-            exit: record.exit,
-            signal: None,
-            killed: false,
-            wall: Duration::ZERO,
+    Some((
+        Captured {
+            end: Ended {
+                exit: record.exit,
+                signal: None,
+                killed: false,
+                wall: Duration::ZERO,
+            },
+            stdout: record.stdout.into_bytes(),
+            stderr: record.stderr.into_bytes(),
         },
-        stdout: record.stdout.into_bytes(),
-        stderr: record.stderr.into_bytes(),
-    })
+        record.compiler,
+    ))
 }
 
 /// Keeps a finished call for the run's later targets. A call that cannot be kept is only not
@@ -441,6 +472,7 @@ fn keep(
     path: &Path,
     argv: &[String],
     captured: &Captured,
+    compiler: Option<&str>,
     stamps: fn(&str) -> Option<BTreeMap<PathBuf, Value>>,
 ) {
     let Ok(stdout) = String::from_utf8(captured.stdout.clone()) else {
@@ -455,10 +487,31 @@ fn keep(
         stderr: String::from_utf8_lossy(&captured.stderr).into_owned(),
         stdout,
         files,
+        compiler: compiler.map(str::to_owned),
     };
     if let Ok(bytes) = serde_json::to_vec(&record) {
         let _ = fastgate_base::fs::atomic::write(path, &bytes);
     }
+}
+
+/// The compiler version report for a builder that did not already snapshot it, or `None` if it
+/// cannot be read.
+fn builder_compiler(ctx: &RunCtx<'_>, deadline: Instant) -> Option<String> {
+    let program = ctx
+        .launcher
+        .configured_environment("RUSTC")
+        .or_else(|| ctx.launcher.configured_environment("CARGO_BUILD_RUSTC"))
+        .map(str::to_owned)
+        .or_else(|| std::env::var("RUSTC").ok())
+        .or_else(|| std::env::var("CARGO_BUILD_RUSTC").ok())
+        .unwrap_or_else(|| "rustc".to_owned());
+    let argv = [program, "-vV".to_owned()];
+    let out = super::cargo::capture(ctx, &argv, &[], deadline, 64 * 1024).ok()?;
+    if out.end.exit != Some(0) || out.end.killed {
+        return None;
+    }
+    let text = String::from_utf8(out.stdout).ok()?;
+    (!text.trim().is_empty()).then_some(text)
 }
 
 /// The identity of every executable Cargo's build messages name, or `None` when one cannot be read.
@@ -479,8 +532,9 @@ fn executables(stdout: &str) -> Option<BTreeMap<PathBuf, Value>> {
     Some(files)
 }
 
-/// The identity of the workspace manifest and of every package manifest Cargo's metadata names,
-/// or `None` when the answer or one manifest cannot be read.
+/// The identity of the workspace manifest, the folders its member globs could pick, the lockfile
+/// and every package manifest Cargo's metadata names, or `None` when one of them cannot be read or
+/// a glob reaches too far to list.
 fn manifests(stdout: &str) -> Option<BTreeMap<PathBuf, Value>> {
     #[derive(Deserialize)]
     struct Answer {
@@ -492,15 +546,30 @@ fn manifests(stdout: &str) -> Option<BTreeMap<PathBuf, Value>> {
         manifest_path: PathBuf,
     }
     let answer: Answer = serde_json::from_str(stdout).ok()?;
-    std::iter::once(answer.workspace_root.join("Cargo.toml"))
-        .chain(
-            answer
-                .packages
-                .into_iter()
-                .map(|package| package.manifest_path),
-        )
-        .map(|path| identity(&path).map(|identity| (path, identity)))
-        .collect()
+    let root_manifest = answer.workspace_root.join("Cargo.toml");
+    let folders = globs::member_folders(&answer.workspace_root, &root_manifest)?;
+    let mut files = BTreeMap::new();
+    for package in answer.packages {
+        let id = identity(&package.manifest_path)?;
+        files.insert(package.manifest_path, id);
+    }
+    let lockfile = answer.workspace_root.join("Cargo.lock");
+    files.insert(lockfile.clone(), identity_or_absent(&lockfile)?);
+    // Last, because the root may be a package too, and its plain identity would drop the folders.
+    let workspace = json!({ "file": identity(&root_manifest)?, "members": folders });
+    files.insert(root_manifest, workspace);
+    Some(files)
+}
+
+fn identity_or_absent(path: &Path) -> Option<Value> {
+    match std::fs::symlink_metadata(path) {
+        Ok(meta) => {
+            let id = fastgate_base::fs::inspect::Identity::from_path(path, &meta).ok()?;
+            serde_json::to_value(id).ok()
+        }
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Some(Value::Null),
+        Err(_) => None,
+    }
 }
 
 fn identity(path: &Path) -> Option<Value> {
@@ -551,6 +620,28 @@ mod tests {
             &BTreeMap::new(),
             process,
         )
+    }
+
+    #[test]
+    fn a_root_that_is_a_package_still_shows_a_new_member_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let package = "[package]\nname = 'root'\n";
+        std::fs::create_dir_all(root.join("crates/a")).unwrap();
+        std::fs::write(root.join("crates/a/Cargo.toml"), package).unwrap();
+        let manifest = root.join("Cargo.toml");
+        let workspace = format!("{package}[workspace]\nmembers = ['crates/*']\n");
+        std::fs::write(&manifest, workspace).unwrap();
+        let answer = json!({
+            "workspace_root": root,
+            "packages": [{ "manifest_path": manifest }],
+        })
+        .to_string();
+        let before = manifests(&answer).unwrap();
+        assert_eq!(manifests(&answer).unwrap(), before);
+        std::fs::create_dir_all(root.join("crates/b")).unwrap();
+        std::fs::write(root.join("crates/b/Cargo.toml"), package).unwrap();
+        assert_ne!(manifests(&answer).unwrap(), before);
     }
 
     #[test]

@@ -208,8 +208,12 @@ pub(super) fn end(printed: &mut Printed, doc: &Value, max: usize, kept: Option<&
     let mut lines = crate::runview::limits::lines(doc);
     let before = lines.len();
     lines.push(verdict_line(doc));
+    let warnings = warning_lines(doc);
+    let warning_count = warnings.len();
+    lines.extend(warnings);
     let next = doc["next_action"].as_object().map(|_| next_line(doc));
-    let fixed = 2 + before + usize::from(next.is_some()) + usize::from(kept.is_some());
+    let fixed =
+        2 + before + warning_count + usize::from(next.is_some()) + usize::from(kept.is_some());
     lines.extend(failure_lines(doc, max.saturating_sub(fixed)));
     lines.extend(next);
     if let Some(log) = kept {
@@ -217,6 +221,19 @@ pub(super) fn end(printed: &mut Printed, doc: &Value, max: usize, kept: Option<&
         printed.stderr.clear();
     }
     printed.stdout = lines.join("\n") + "\n";
+}
+
+/// Run-level warnings that must appear in the compact plain-text report even when a log is kept.
+fn warning_lines(doc: &Value) -> Vec<String> {
+    let code = fastgate_diag::codes::run::SHARED_BUILD_CHANGED.id;
+    doc["diagnostics"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|d| d["code"].as_str() == Some(code))
+        .filter_map(|d| d["cause"].as_str())
+        .map(|cause| format!("warning[{code}]: {}", single_line(cause)))
+        .collect()
 }
 
 /// The headless end: nothing, unless no log could keep the result, when the diagnostics and why

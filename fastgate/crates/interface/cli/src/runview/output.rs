@@ -442,6 +442,7 @@ mod tests {
             tool: None,
             filterable: true,
             build_mode: None,
+            shared_build: None,
             binaries: Vec::new(),
             wall: std::time::Duration::from_millis(1_250),
             peak_bytes: Some(peak),

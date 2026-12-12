@@ -32,6 +32,9 @@ pub(super) struct In<'a> {
     pub dir: &'a Folder,
     pub filter: Option<&'a Filter>,
     pub part: Option<Part<'a>>,
+    /// Who names the compiler of a build that other targets of the run may use, unless the
+    /// target's own snapshot already did.
+    pub compiler: crate::contract::BuilderCompiler<'a>,
 }
 
 impl In<'_> {
@@ -138,6 +141,7 @@ pub(super) fn run(
     progress: &mut dyn FnMut(Event<'_>),
     phase: &mut Phase,
     isolated_env: Option<BTreeMap<String, String>>,
+    builder_compiler: crate::contract::BuilderCompiler<'_>,
 ) -> Leaf {
     let scoped_target = In {
         run: req.scoped.get(t.name).unwrap_or(t.run),
@@ -186,6 +190,7 @@ pub(super) fn run(
         launcher: &launcher,
         invocation: req.invocation,
         placement: Some(&placement),
+        builder_compiler,
         afterwards: &afterwards,
     };
     progress(in_part(
@@ -248,6 +253,7 @@ pub(super) fn run(
         tool: pass.tool,
         filterable: pass.filterable,
         build_mode: pass.build_mode,
+        shared_build: pass.shared_build,
         binaries: pass.binaries,
         wall: started.elapsed(),
         peak_scope: super::peak_scope(peak_bytes),
@@ -292,6 +298,7 @@ pub(super) struct Pass {
     tool: Option<String>,
     filterable: bool,
     build_mode: Option<&'static str>,
+    shared_build: Option<crate::contract::SharedBuild>,
     binaries: Vec<crate::contract::BuiltBinary>,
     pub peak_bytes: Option<u64>,
     pub busy: Option<crate::process::busy::Busy>,
@@ -333,6 +340,7 @@ pub(super) fn judged(
         tool: driven.tool,
         filterable: driven.filterable,
         build_mode: driven.build_mode,
+        shared_build: driven.shared_build,
         binaries: driven.binaries,
         peak_bytes: finished.peak_bytes,
         busy,
@@ -417,6 +425,7 @@ fn drive(
             tool: None,
             filterable: false,
             build_mode: None,
+            shared_build: None,
             binaries: Vec::new(),
         }
     }

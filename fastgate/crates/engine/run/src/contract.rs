@@ -86,6 +86,8 @@ pub struct RunCtx<'a> {
     pub invocation: &'a str,
     /// Where the target's build outputs go, when its language manages them.
     pub placement: Option<&'a crate::placement::Placement>,
+    /// Whether a shared build record should carry the builder's compiler version answer.
+    pub builder_compiler: BuilderCompiler<'a>,
     /// Work the runner leaves for after the target's report is made.
     pub afterwards: &'a Afterwards,
 }
@@ -279,9 +281,30 @@ pub struct Executed {
     /// How the runner built the tests it ran, when it can build them more than one way, such as
     /// Rust's `group` or `alone` features. `None` when it built nothing or has one way.
     pub build_mode: Option<&'static str>,
+    /// Present when the target used a build another target of the run made (read back from its
+    /// shared record or followed live), with the compiler answer that builder recorded.
+    pub shared_build: Option<SharedBuild>,
     /// The test executables the runner built and ran, as each was when its build ended. Empty when
     /// the runner builds none or does not name them.
     pub binaries: Vec<BuiltBinary>,
+}
+
+/// Whether a shared build record needs the builder's compiler version answer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BuilderCompiler<'a> {
+    /// No target in this run can store a cached pass.
+    Skip,
+    /// The builder already read its compiler version report for its own snapshot.
+    Known(&'a str),
+    /// Another target in this run may store a pass, so the builder should read its compiler answer.
+    Probe,
+}
+
+/// Evidence that a target used a build another target of the same run made.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SharedBuild {
+    /// The compiler version answer the builder recorded for that shared build, when known.
+    pub compiler: Option<String>,
 }
 
 /// One test executable a runner built.
@@ -304,6 +327,7 @@ impl Executed {
             tool: ToolObservation::NotApplicable,
             warnings: Vec::new(),
             build_mode: None,
+            shared_build: None,
             binaries: Vec::new(),
         }
     }

@@ -86,6 +86,10 @@ struct Batch {
     /// Pre-run `cargo metadata` answers captured by the coordinator for ready targets that run in
     /// workers.
     shared_metadata: Option<crate::frame::worker::SharedMetadataRef>,
+    /// Starting snapshot digest of each target the coordinator snapshotted before any worker ran.
+    snapshots: BTreeMap<String, String>,
+    /// Unix `(secs, nanos)` captured right before the coordinator took starting snapshots.
+    started_at: Option<(i64, i64)>,
 }
 
 enum WorkerEvent {
@@ -98,6 +102,10 @@ impl Driver<'_, '_> {
     pub(super) fn parallel(&self, graph: Graph<RunId>) -> Result<super::Outcome, Failure> {
         let dir = super::super::super::run_dir(self.home, self.work.project, self.work.run_id)?;
         let logs = LogDirectory::Invocation(dir.identity());
+        let started_at = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .ok()
+            .and_then(|d| Some((d.as_secs().try_into().ok()?, i64::from(d.subsec_nanos()))));
         let mut batch = Batch {
             graph,
             steps: Vec::new(),
@@ -113,6 +121,8 @@ impl Driver<'_, '_> {
             interrupted: false,
             sampled: BTreeSet::new(),
             shared_metadata: None,
+            snapshots: BTreeMap::new(),
+            started_at,
         };
         self.settle_reused(&mut batch, &dir)?;
         let driven = self.drive(&mut batch, logs);
@@ -225,6 +235,13 @@ impl Driver<'_, '_> {
                 {
                     logs = LogDirectory::GraphJob(identity);
                 }
+                let coordinator_snapshot = part
+                    .is_none()
+                    .then(|| batch.snapshots.get(target).cloned())
+                    .flatten();
+                // Every worker learns that some target may store a pass, so a builder that stores
+                // none itself still names its compiler.
+                let started_at = batch.started_at.filter(|_| !batch.snapshots.is_empty());
                 let job = TargetJob {
                     selection: self.work.picked.targets.clone(),
                     target: target.into(),
@@ -243,6 +260,8 @@ impl Driver<'_, '_> {
                         && self.work.loaded.config.runs[target].needs.is_empty())
                     .then(|| batch.shared_metadata.clone())
                     .flatten(),
+                    coordinator_snapshot,
+                    started_at,
                 };
                 let run = job.run.clone();
                 let funded = share(TargetShare::Ready, ShareMove::Fund(threads))?;

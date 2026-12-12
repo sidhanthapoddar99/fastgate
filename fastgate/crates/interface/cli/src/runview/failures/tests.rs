@@ -133,6 +133,7 @@ fn failed_target(case: &str) -> TargetReport {
         tool: None,
         filterable: true,
         build_mode: None,
+        shared_build: None,
         binaries: Vec::new(),
         wall: std::time::Duration::ZERO,
         peak_bytes: None,

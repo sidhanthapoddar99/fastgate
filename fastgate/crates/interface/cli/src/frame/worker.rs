@@ -51,6 +51,15 @@ pub(crate) struct TargetJob {
     /// sealed by SHA-256 digest.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub shared_metadata: Option<SharedMetadataRef>,
+    /// Digest of the coordinator's starting snapshot of this target, when it took one, so a worker
+    /// that uses another target's build stores a pass only if its inputs did not move.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub coordinator_snapshot: Option<String>,
+    /// When the coordinator took its starting snapshots, as Unix `(secs, nanos)`, and `None` when
+    /// it took none. A shared build that is older than its inputs then names the files that
+    /// changed later.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub started_at: Option<(i64, i64)>,
 }
 
 /// Reference to a coordinator's pre-run `cargo metadata` answers in the run's invocation folder.
@@ -162,6 +171,8 @@ pub(crate) struct JobEvidence {
     pub reason: Option<fastgate_run::session::StopReason>,
     pub filter_missed: bool,
     pub cases: Vec<fastgate_analytics::timings::CaseRow>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stale_shared_build: Option<fastgate_run::verdict_cache::StaleSharedBuild>,
 }
 
 /// The effective recipe used for admission. It travels only in the worker's anonymous
@@ -289,6 +300,8 @@ needs = ["prep"]
             logs: LogDirectory::Invocation((5, 8)),
             sample: false,
             shared_metadata: None,
+            coordinator_snapshot: None,
+            started_at: None,
         };
         let current = job.selection.clone();
         for (target, expected) in [("second", true), ("foreign", false)] {
@@ -311,6 +324,23 @@ needs = ["prep"]
         let decoded: WorkerPlan =
             serde_json::from_str(&serde_json::to_string(&sampled).unwrap()).unwrap();
         assert!(decoded.target().is_some_and(|job| job.sample));
+        let with_digest = WorkerPlan::Target(Box::new(TargetJob {
+            coordinator_snapshot: Some("a".repeat(64)),
+            ..job.clone()
+        }));
+        let plain_len = serde_json::to_string(&WorkerPlan::Target(Box::new(job)))
+            .unwrap()
+            .len();
+        let digest_len = serde_json::to_string(&with_digest).unwrap().len();
+        assert_eq!(digest_len - plain_len, 90);
+        let decoded: WorkerPlan =
+            serde_json::from_str(&serde_json::to_string(&with_digest).unwrap()).unwrap();
+        assert_eq!(
+            decoded
+                .target()
+                .and_then(|job| job.coordinator_snapshot.as_deref()),
+            Some("a".repeat(64).as_str())
+        );
         let plan = WorkerPlan::Run {
             targets: current.clone(),
             coordinator: None,

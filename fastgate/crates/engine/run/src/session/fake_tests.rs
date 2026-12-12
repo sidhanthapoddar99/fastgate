@@ -138,6 +138,7 @@ fn run_in(
         close_on_failure: None,
         queue_job: false,
         threads: 1,
+        shares_passes: false,
     };
     run(&req, &mut |_| {}).expect("the run reports")
 }

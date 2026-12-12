@@ -24,16 +24,18 @@ use std::collections::BTreeMap;
 type Asked = Vec<(String, BTreeMap<String, String>)>;
 
 impl Driver<'_, '_> {
-    /// Settles each ready target that reuses a verified pass, and marks each one the decision
-    /// drew for a verification sample. A run in shadow mode reuses nothing, so its workers decide.
+    /// Settles each ready target that reuses a verified pass, records each snapshotted target's
+    /// starting digest, and marks each one drawn for a verification sample. A run in shadow mode
+    /// reuses nothing, so the coordinator only records starting digests and lets workers decide.
     pub(super) fn settle_reused(&self, batch: &mut Batch, dir: &Folder) -> Result<(), Failure> {
         let _span = fastgate_base::trace::span("coordinator_reuse");
         let Some((mode, args)) = self.work.reuse else {
             return Ok(());
         };
-        if crate::commands::run::reuse::shadow(args) || self.interrupt.requested() {
+        if self.interrupt.requested() {
             return Ok(());
         }
+        let shadow = crate::commands::run::reuse::shadow(args);
         let go_cache = || {
             self.home
                 .cache_dir(fastgate_store::CacheShare::Go, self.work.project)
@@ -56,7 +58,7 @@ impl Driver<'_, '_> {
             dir,
             languages: &languages,
             mode,
-            shadow: false,
+            shadow,
         };
         let reload = Box::new(move || {
             crate::commands::load_args::load_options(args)
@@ -64,6 +66,13 @@ impl Driver<'_, '_> {
                 .map(|(options, _)| options)
         });
         match verdict_cache::Run::new(scope, reload) {
+            Some(mut verdicts) if shadow => {
+                let asked = self.asked(batch, &planned.config, &languages, &verdicts);
+                if !asked.is_empty() {
+                    batch.snapshots = verdicts.snapshots(&asked);
+                }
+                Ok(())
+            }
             Some(verdicts) => {
                 let decided = (&planned.config, &languages, verdicts);
                 self.settle_decided(batch, (dir, max_output(args)), decided)
@@ -88,6 +97,7 @@ impl Driver<'_, '_> {
         let decided = verdicts.decide_all(&asked);
         let shared = verdicts.shared_metadata();
         batch.sampled = decided.sampled;
+        batch.snapshots = decided.snapshots;
         let mut reports = Vec::new();
         for (name, (pass, skipped)) in decided.reused {
             match session::reused_report(dir, &name, pass, skipped) {
@@ -223,7 +233,7 @@ impl Driver<'_, '_> {
             .field("root", &self.work.loaded.root)
             .diagnostics(diagnostics)
             .exit(worst(&report));
-        outcome = leaf_evidence(outcome, None, &report);
+        outcome = leaf_evidence(outcome, None, &report, None);
         if keys {
             let started = (self.work.commit, self.work.started);
             let row = timing_row(run.as_str(), started, &report, shown.picked);

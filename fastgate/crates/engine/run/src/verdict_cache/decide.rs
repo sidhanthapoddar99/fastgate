@@ -20,12 +20,13 @@ use std::ffi::OsString;
 /// A reused pass and the cases its runner reported as skipped.
 pub type Reused = (ReusedPass, usize);
 
-/// What one decision found: the targets that reuse a pass, and those whose matching pass was
-/// drawn for a verification sample, which must run fresh and be compared with it.
+/// What one decision found: the targets that reuse a pass, those whose matching pass was drawn for
+/// a verification sample, and each snapshotted target's starting digest.
 #[derive(Default)]
 pub struct Decided {
     pub reused: BTreeMap<String, Reused>,
     pub sampled: BTreeSet<String>,
+    pub snapshots: BTreeMap<String, String>,
 }
 
 /// What a first look at one target found: its inputs, its key, the store's attempt and the note
@@ -72,7 +73,7 @@ impl Run<'_> {
             }
             return decided;
         }
-        let matched = self.look_up_all(asked);
+        let matched = self.look_up_all(asked, &mut decided.snapshots);
         for target in asked.iter().map(|(target, _)| target) {
             if self
                 .pending
@@ -88,14 +89,44 @@ impl Run<'_> {
         decided
     }
 
+    /// Takes only the starting snapshot digest of each target in `asked`, sharing one listing and
+    /// touching no cached verdicts. Used by shadow mode, where workers decide reuse themselves but
+    /// still need the coordinator's starting snapshot to guard shared builds.
+    pub fn snapshots(
+        &mut self,
+        asked: &[(String, BTreeMap<String, String>)],
+    ) -> BTreeMap<String, String> {
+        let mut digests = BTreeMap::new();
+        if !self.config_matches() {
+            return digests;
+        }
+        let loaded = self.loaded;
+        let listing = Listing::of(&loaded.compiled);
+        for (target, environment) in asked {
+            let rust = matches!(self.loaded.config.runs[target].kind, RunKind::Rust(_));
+            let effective = effective_environment(environment, rust);
+            let prior = self.tree.as_ref().map_or_else(Vec::new, |tree| {
+                self.store.tree_prior(&self.loaded.root, target, tree)
+            });
+            if let Ok(before) = self.snapshot(target, &effective, environment, &prior, &listing) {
+                digests.insert(target.clone(), before.digest());
+            }
+        }
+        digests
+    }
+
     /// The first look at every asked target, through one listing of this moment. Returns the
     /// matches that wait for their second look.
-    fn look_up_all(&mut self, asked: &[(String, BTreeMap<String, String>)]) -> Vec<Matched> {
+    fn look_up_all(
+        &mut self,
+        asked: &[(String, BTreeMap<String, String>)],
+        snapshots: &mut BTreeMap<String, String>,
+    ) -> Vec<Matched> {
         let loaded = self.loaded;
         let lookups = Listing::of(&loaded.compiled);
         let mut matched = Vec::new();
         for (target, environment) in asked {
-            match self.look_up(target, environment, &lookups) {
+            match self.look_up(target, environment, &lookups, snapshots) {
                 Ok(Some(found)) => matched.push(found),
                 Ok(None) => {}
                 Err(why) => self.refuse(target, why),
@@ -152,6 +183,7 @@ impl Run<'_> {
         target: &str,
         environment: &BTreeMap<String, String>,
         listing: &Listing<'_>,
+        snapshots: &mut BTreeMap<String, String>,
     ) -> Result<Option<Matched>, String> {
         let rust = matches!(self.loaded.config.runs[target].kind, RunKind::Rust(_));
         let launched = environment.clone();
@@ -160,6 +192,7 @@ impl Run<'_> {
             let _snap = fastgate_base::trace::target_span("cache_before_snapshot", target);
             self.keyed(target, &environment, &launched, listing)?
         };
+        snapshots.insert(target.to_owned(), before.digest());
         let (attempt, decision) = self
             .store
             .lookup_verdict(

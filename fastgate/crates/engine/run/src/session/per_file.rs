@@ -274,6 +274,7 @@ fn report(
         tool: None,
         filterable: true,
         build_mode: None,
+        shared_build: None,
         binaries: Vec::new(),
         wall: samples.wall,
         peak_bytes: samples.peak,

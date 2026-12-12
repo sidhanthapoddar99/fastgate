@@ -228,6 +228,16 @@ pub const FLAKY_CASE: Code = Code {
     next: Some("fastgate run"),
 };
 
+pub const SHARED_BUILD_CHANGED: Code = Code {
+    id: "FG6034",
+    exit: ExitClass::Failed,
+    title: "inputs or compiler changed while the run was going",
+    explain: "One or more targets used a build another target of this run made after their own \
+inputs or compiler changed. Their result is for the code before the change and was not stored as \
+a reusable pass. Run again to test the current code.",
+    next: Some("fastgate run"),
+};
+
 pub const ALL: &[&Code] = &[
     &SERIAL_PARTS,
     &UNKNOWN_STEP,
@@ -252,4 +262,5 @@ pub const ALL: &[&Code] = &[
     &REPORT_DISAGREES,
     &NO_GUARD,
     &BAD_GUARD,
+    &SHARED_BUILD_CHANGED,
 ];

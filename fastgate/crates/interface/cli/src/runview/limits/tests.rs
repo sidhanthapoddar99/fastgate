@@ -238,6 +238,7 @@ fn target(cell: &Cell, note: Option<String>) -> TargetReport {
         tool: None,
         filterable: true,
         build_mode: None,
+        shared_build: None,
         binaries: Vec::new(),
         wall: Duration::from_millis(1_250),
         peak_bytes: (cell.peak_scope() != "none").then_some(384 << 20),

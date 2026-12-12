@@ -18,7 +18,7 @@ use super::{Planned, incomplete, shared};
 use crate::jobs::Funding;
 use crate::metadata::runner::{Metadata, Target};
 use fastgate_diag::{Diagnostic, codes::run as code};
-use fastgate_run::contract::RunCtx;
+use fastgate_run::contract::{RunCtx, SharedBuild};
 use fastgate_workspace::config::{RustBuild, RustGroup, RustTargets};
 use std::collections::BTreeSet;
 use std::path::PathBuf;
@@ -36,7 +36,7 @@ pub(super) fn build(
         Option<&super::cargo::Stream<'_>>,
     ),
     funding: Option<&Funding>,
-) -> fastgate_diag::Result<Option<Build>> {
+) -> fastgate_diag::Result<Option<(Build, Option<SharedBuild>)>> {
     let (metadata, deadline) = (planned.metadata, planned.deadline);
     let (call, funding, argv, outputs, own) = {
         let _plan = fastgate_base::trace::target_span("build_plan", ctx.target);
@@ -54,7 +54,9 @@ pub(super) fn build(
         (call, funding, argv, outputs, own)
     };
     let quiet = stream.1.map(|stream| stream.quiet);
-    let built = shared::build(ctx, &argv, funding, &outputs, stream, deadline)?;
+    let shared_out = shared::build(ctx, &argv, funding, &outputs, stream, deadline)?;
+    let built = shared_out.captured;
+    let shared_build = shared_out.shared_build;
     cargo::log_lines(ctx, &built.stderr);
     if built.end.killed {
         return Err(incomplete(ctx, "Cargo exceeded the Rust target deadline"));
@@ -78,12 +80,14 @@ pub(super) fn build(
         finished,
         &mut parsed,
     ) {
-        Outcome::Take => parsed.ready(ctx, metadata, quiet, deadline).map(Some),
+        Outcome::Take => parsed
+            .ready(ctx, metadata, quiet, deadline)
+            .map(|build| Some((build, shared_build))),
         Outcome::Alone(why) => {
             ctx.launcher.note(&why);
             Ok(None)
         }
-        Outcome::Failed(broken) => Ok(Some(failed(ctx, &broken))),
+        Outcome::Failed(broken) => Ok(Some((failed(ctx, &broken), shared_build))),
         Outcome::Fault(why) => Err(incomplete(ctx, why)),
     }
 }
