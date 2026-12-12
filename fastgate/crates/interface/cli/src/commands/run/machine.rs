@@ -339,7 +339,8 @@ impl Work<'_> {
         match self.worker_command {
             Some(args) => crate::frame::worker_args_for(plan, channel, args.iter().cloned()),
             None => {
-                let mut replay = crate::commands::gate::replay_args().peekable();
+                let mut replay =
+                    crate::frame::strip_trace_args(crate::commands::gate::replay_args()).peekable();
                 if replay.next_if(|word| word == "__run").is_some() {
                     let _ = replay.next();
                     if replay.next_if(|word| word == "__live").is_some() {
@@ -451,55 +452,64 @@ fn serial(
             .saturating_mul(jobs.min(u64::from(threads)).max(1))
             .min(memory);
     }
-    let history = forecast::load(queue, work, &mut request)?;
-    warnings.extend(
-        queue
-            .fit_default_memory(&mut request)
-            .map_err(queue_fault)?,
-    );
-    if queue
-        .disk_policy(&request.worktree)?
-        .is_some_and(|policy| fastgate_queue::disk::needs_reclamation(&policy))
-    {
-        fastgate_exec::scratch::Scratch::sweep_only(&mut warnings);
-    }
-    let run = request.run.clone();
-    let target = match work.picked.targets.as_slice() {
-        [target] => target.as_str(),
-        _ => "run:targets",
+    let (history, interrupt, mut lease) = {
+        let _admit = fastgate_base::trace::span("queue_admission");
+        let history = forecast::load(queue, work, &mut request)?;
+        warnings.extend(
+            queue
+                .fit_default_memory(&mut request)
+                .map_err(queue_fault)?,
+        );
+        if queue
+            .disk_policy(&request.worktree)?
+            .is_some_and(|policy| fastgate_queue::disk::needs_reclamation(&policy))
+        {
+            fastgate_exec::scratch::Scratch::sweep_only(&mut warnings);
+        }
+        let run = request.run.clone();
+        let target = match work.picked.targets.as_slice() {
+            [target] => target.as_str(),
+            _ => "run:targets",
+        };
+        let timeout =
+            fastgate_run::session::start_budget(&work.loaded.config, &work.picked.targets);
+        let interrupt = fastgate_queue::launch::Interrupt::catch().map_err(output_fault)?;
+        let admitted = queue.admit_observed(
+            request,
+            Wait::Until(StartWait::deadline_after(timeout)?),
+            &interrupt,
+            &mut |verdict| ctx.admission.observe_in(queue, &run, target, verdict),
+        );
+        if interrupt.requested() {
+            warnings.push(Diagnostic::error(
+                &code::CANCELLED,
+                "the run was interrupted before it started",
+            ));
+            return Ok(Outcome::supervised(emit::failed(
+                ctx.json,
+                &ctx.path[0],
+                &warnings,
+                130,
+            )));
+        }
+        (history, interrupt, admitted.map_err(queue_fault)?)
     };
-    let timeout = fastgate_run::session::start_budget(&work.loaded.config, &work.picked.targets);
-    let interrupt = fastgate_queue::launch::Interrupt::catch().map_err(output_fault)?;
-    let admitted = queue.admit_observed(
-        request,
-        Wait::Until(StartWait::deadline_after(timeout)?),
-        &interrupt,
-        &mut |verdict| ctx.admission.observe_in(queue, &run, target, verdict),
-    );
-    if interrupt.requested() {
-        warnings.push(Diagnostic::error(
-            &code::CANCELLED,
-            "the run was interrupted before it started",
-        ));
-        return Ok(Outcome::supervised(emit::failed(
-            ctx.json,
-            &ctx.path[0],
-            &warnings,
-            130,
-        )));
-    }
-    let mut lease = admitted.map_err(queue_fault)?;
-    let plan = crate::frame::WorkerPlan::Run {
-        targets: work.picked.targets.clone(),
-        coordinator: None,
+    let (plan, output) = {
+        let _setup = fastgate_base::trace::span("run_setup");
+        let plan = crate::frame::WorkerPlan::Run {
+            targets: work.picked.targets.clone(),
+            coordinator: None,
+        };
+        let output =
+            crate::frame::worker::Recipe::new(work.loaded, &queue.limits, &work.picked.rust_scopes)
+                .bind(&plan)
+                .and_then(|recipe| recipe.report(c"fastgate-report"))
+                .map_err(output_fault)?
+                .into_file();
+        (plan, output)
     };
-    let output =
-        crate::frame::worker::Recipe::new(work.loaded, &queue.limits, &work.picked.rust_scopes)
-            .bind(&plan)
-            .and_then(|recipe| recipe.report(c"fastgate-report"))
-            .map_err(output_fault)?
-            .into_file();
     let mut peaks = vec![None; work.picked.targets.len()];
+    fastgate_base::trace::record_worker_process();
     let finished = match supervised(
         ctx, &mut lease, &output, work, &plan, &interrupt, &mut peaks,
     )? {
@@ -515,6 +525,7 @@ fn serial(
         }
     };
     if matches!(finished.0.ended, Ended::Retired(_)) {
+        let _retire = fastgate_base::trace::span("scope_retire");
         fastgate_exec::scratch::Scratch::sweep_only(&mut warnings);
     }
     let (outcome, mut timings) = finish(
@@ -524,6 +535,7 @@ fn serial(
         warnings,
         work.picked.targets.iter().zip(peaks),
     )?;
+    let _report = fastgate_base::trace::span("report");
     forecast::record(history, &finished.0, outcome.exit_code(ctx.json));
     if let Some(timing) = &mut timings
         && let [target] = work.picked.targets.as_slice()
@@ -961,7 +973,9 @@ fn settled_run(
     mut warnings: Vec<Diagnostic>,
     finished: Option<&fastgate_queue::Finished>,
 ) -> Result<(Outcome, Option<crate::runview::record::Pending>), Failure> {
+    let _report = fastgate_base::trace::span("report");
     let (mut packet, _) = emit::read_job_packet(file).map_err(output_fault)?;
+    fastgate_base::trace::merge_settled(std::mem::take(&mut packet.trace));
     if packet.document["exit_code"] != exit
         || packet.document["command"] != "run"
         || packet.document["ok"] != (exit == 0)

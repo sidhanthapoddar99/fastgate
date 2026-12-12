@@ -38,17 +38,21 @@ pub(super) fn build(
     funding: Option<&Funding>,
 ) -> fastgate_diag::Result<Option<Build>> {
     let (metadata, deadline) = (planned.metadata, planned.deadline);
-    let call = call::of(ctx, metadata, group)?;
-    let funding = funded(&call, funding);
-    let argv = super::args::test_command(ctx, command(settings, &call), planned.profile_config);
-    let outputs = outputs(ctx, settings, metadata);
-    // Asked before the build: Cargo's answer can need a command whose retirement proof covers
-    // the whole process tree, which cases started while Cargo builds would then be part of.
-    let own: BTreeSet<String> = metadata
-        .picked(ctx, settings, deadline)?
-        .into_keys()
-        .cloned()
-        .collect();
+    let (call, funding, argv, outputs, own) = {
+        let _plan = fastgate_base::trace::target_span("build_plan", ctx.target);
+        let call = call::of(ctx, metadata, group)?;
+        let funding = funded(&call, funding);
+        let argv = super::args::test_command(ctx, command(settings, &call), planned.profile_config);
+        let outputs = outputs(ctx, settings, metadata);
+        // Asked before the build: Cargo's answer can need a command whose retirement proof covers
+        // the whole process tree, which cases started while Cargo builds would then be part of.
+        let own: BTreeSet<String> = metadata
+            .picked(ctx, settings, deadline)?
+            .into_keys()
+            .cloned()
+            .collect();
+        (call, funding, argv, outputs, own)
+    };
     let quiet = stream.1.map(|stream| stream.quiet);
     let built = shared::build(ctx, &argv, funding, &outputs, stream, deadline)?;
     cargo::log_lines(ctx, &built.stderr);

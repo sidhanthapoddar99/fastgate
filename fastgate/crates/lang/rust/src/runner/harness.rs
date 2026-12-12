@@ -189,6 +189,8 @@ fn list(
     deadline: Instant,
     stop: &dyn Fn() -> bool,
 ) -> fastgate_diag::Result<Listed> {
+    fastgate_base::trace::record_list_call();
+    let _list = fastgate_base::trace::agg_target_span("test_list", ctx.target);
     let mut args = vec![
         binary.executable.clone(),
         "--list".into(),
@@ -341,7 +343,10 @@ impl Case {
             stdout: output.stdout,
             stderr: output.stderr,
         };
-        let mut row = self.parse(ctx, &folder, captures, forced)?;
+        let mut row = {
+            let _judge = fastgate_base::trace::agg_target_span("judging", ctx.target);
+            self.parse(ctx, &folder, captures, forced)?
+        };
         row.cpu = output.cpu;
         row.peak_bytes = output.peak_bytes;
         folder

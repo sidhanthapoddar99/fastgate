@@ -171,6 +171,7 @@ impl Home {
 
     /// Starts one producer, placed in this home before its workload runs.
     pub fn start(&self, spec: &Spec<'_>, gate: &mut Gate<'_>) -> fastgate_diag::Result<Producer> {
+        fastgate_base::trace::observe_words(spec.argv);
         each_arm!(&self.os, arm => arm.start(spec, gate))
     }
 

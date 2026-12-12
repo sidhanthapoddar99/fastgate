@@ -151,6 +151,7 @@ pub(crate) fn check_start<T>(
             end.saturating_duration_since(Instant::now())
                 .min(fastgate_schedule::Wait::POLL)
         });
+        fastgate_base::trace::record_poll_wakeup();
         std::thread::sleep(poll);
     }
 }

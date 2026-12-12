@@ -134,6 +134,7 @@ impl Supervisor<'_> {
             } else {
                 POLL
             };
+            fastgate_base::trace::record_poll_wakeup();
             std::thread::sleep(sleep);
         } else if self.child_exited(pidfd) {
             let stamp = self.observe_exit();
@@ -248,6 +249,7 @@ impl Supervisor<'_> {
                 }
             }
         }
+        fastgate_base::trace::record_poll_wakeup();
         std::thread::sleep(POLL);
         match self.child.try_wait() {
             Ok(status) => status.is_some(),

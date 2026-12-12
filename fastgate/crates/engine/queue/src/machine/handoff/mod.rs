@@ -221,6 +221,7 @@ impl Handoff {
             match self.listener.accept() {
                 Ok((stream, _)) => break stream,
                 Err(e) if e.kind() == io::ErrorKind::WouldBlock && Instant::now() < deadline => {
+                    fastgate_base::trace::record_poll_wakeup();
                     std::thread::sleep(POLL);
                 }
                 Err(e) if e.kind() == io::ErrorKind::WouldBlock => return Err(timeout()),

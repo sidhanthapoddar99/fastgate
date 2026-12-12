@@ -83,6 +83,7 @@ impl<'a> Listing<'a> {
         opened: Option<&Repo>,
     ) -> Result<(Repo, Vec<String>), Unkeyable> {
         let listed = self.inventory.get_or_init(|| {
+            let _list = fastgate_base::trace::span("cache_checkout_list");
             crate::inventory::project_inventory(root, opened).map(|(repo, paths)| Inventory {
                 root: root.to_owned(),
                 repo,
@@ -99,9 +100,10 @@ impl<'a> Listing<'a> {
     /// The ignored entries Git lists for `repo`, listed once. Another checkout's are listed on
     /// their own.
     pub(super) fn ignored(&self, repo: &Repo) -> Result<Entries, Unkeyable> {
-        let (listed, entries) = self
-            .ignored
-            .get_or_init(|| (repo.clone(), GitIgnored::entries(repo)));
+        let (listed, entries) = self.ignored.get_or_init(|| {
+            let _list = fastgate_base::trace::span("cache_checkout_list");
+            (repo.clone(), GitIgnored::entries(repo))
+        });
         if listed == repo {
             entries.clone()
         } else {

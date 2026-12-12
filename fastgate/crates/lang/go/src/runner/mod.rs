@@ -71,7 +71,10 @@ impl Runner for GoRunner<'_> {
         } else {
             inventory.packages.names().collect()
         };
-        let attempt = self.run(ctx, &options, (&packages, &pattern), &expected, sink);
+        let attempt = {
+            let _run = fastgate_base::trace::target_span("go_test", ctx.target);
+            self.run(ctx, &options, (&packages, &pattern), &expected, sink)
+        };
         let (end, faults) = match attempt {
             Ok((end, faults)) => (Some(end), faults),
             Err(fault) => (None, vec![*fault]),
@@ -101,6 +104,8 @@ impl GoRunner<'_> {
     }
 
     fn list(&self, ctx: &RunCtx<'_>, options: &Options) -> Result<Inventory, Box<Listing>> {
+        fastgate_base::trace::record_list_call();
+        let _list = fastgate_base::trace::agg_target_span("test_list", ctx.target);
         let argv = self.argv(options, &[format!("-list={}", inventory::PATTERN)], &[]);
         let mut listed = Inventory::default();
         let ended = ctx

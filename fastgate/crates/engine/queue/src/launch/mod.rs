@@ -322,6 +322,7 @@ impl Lease {
         } = binding;
         let interrupted = || interrupt.is_some_and(Interrupt::requested);
         let registration = self.record().ticket.registration();
+        let _scope_start = fastgate_base::trace::span("scope_start");
         let (store, owns) = (self.store.clone(), !self.is_inherited());
         let slice = self.slice.clone();
         let deadline = wait.deadline()?;

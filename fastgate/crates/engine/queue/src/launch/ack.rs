@@ -353,6 +353,7 @@ fn poll_receipt(
         {
             return Ok(file);
         }
+        fastgate_base::trace::record_poll_wakeup();
         std::thread::sleep(RECEIPT_POLL.min(deadline.remaining()));
     }
     Err(std::io::Error::new(

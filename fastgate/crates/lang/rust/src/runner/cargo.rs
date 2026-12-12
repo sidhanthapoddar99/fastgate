@@ -283,9 +283,11 @@ fn alone(
     let placed = super::args::test_command(ctx, args, planned.profile_config);
     // Waiting for the folder's other funded builds is no build time.
     let funded = super::shared::funding::fund(ctx, (funding, None), member, deadline)?;
-    let result = ctx
-        .launcher
-        .building(|| capture_streamed(ctx, &placed, funded, deadline, MAX_OUTPUT, stream))?;
+    let result = {
+        let _compile = fastgate_base::trace::target_span("build_compile_link", ctx.target);
+        ctx.launcher
+            .building(|| capture_streamed(ctx, &placed, funded, deadline, MAX_OUTPUT, stream))?
+    };
     log_lines(ctx, &result.stderr);
     if result.end.killed {
         return Err(incomplete(ctx, "Cargo exceeded the Rust target deadline"));

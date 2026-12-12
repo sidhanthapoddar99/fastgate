@@ -325,6 +325,7 @@ pub(crate) fn pick(loaded: &Loaded, m: &ArgMatches) -> Result<Picked, Failure> {
         .map(|v| v.cloned().collect())
         .unwrap_or_default();
     if !names.is_empty() {
+        let _span = fastgate_base::trace::span("selection");
         return named(loaded, &names);
     }
     choose(loaded, m.get_one::<String>("changed").map(String::as_str))
@@ -341,6 +342,7 @@ pub(crate) fn choose(loaded: &Loaded, changed: Option<&str>) -> Result<Picked, F
         )?;
         return Ok(from_changed(loaded, made));
     }
+    let _span = fastgate_base::trace::span("selection");
     let plan = fastgate_workspace::select::full(compiled)?;
     Ok(from_plan(
         loaded,

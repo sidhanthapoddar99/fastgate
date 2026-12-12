@@ -247,13 +247,17 @@ pub(crate) fn changed(
     reference: &str,
     rung: Rung,
 ) -> Result<Made, Failure> {
-    let repo = fastgate_workspace::git::Repo::open(&loaded.root)?;
-    let changed = repo.changed(reference, |p| compiled.ignores_untracked(p))?;
-    let tracked = changed
-        .tracked_link
-        .is_none()
-        .then(|| repo.tracked().ok())
-        .flatten();
+    let (repo, changed, tracked) = {
+        let _span = fastgate_base::trace::span("change_detection");
+        let repo = fastgate_workspace::git::Repo::open(&loaded.root)?;
+        let changed = repo.changed(reference, |p| compiled.ignores_untracked(p))?;
+        let tracked = changed
+            .tracked_link
+            .is_none()
+            .then(|| repo.tracked().ok())
+            .flatten();
+        (repo, changed, tracked)
+    };
     changed_from(
         loaded,
         compiled,
@@ -274,6 +278,7 @@ pub(super) fn changed_from(
     changed: fastgate_workspace::git::Changed,
     tracked: Option<&[String]>,
 ) -> Result<Made, Failure> {
+    let _span = fastgate_base::trace::span("selection");
     let changes = Changes {
         paths: changed.paths,
         outside: changed.outside,

@@ -73,7 +73,10 @@ impl Packet {
             .as_ref()
             .is_some_and(|row| expected && row.matches(doc));
         let report_bytes = if timing.is_some() {
-            emit::bounded_json_len(&worker, JOB_REPORT_LIMIT).map_err(output_fault)?
+            let trace = std::mem::take(&mut worker.trace);
+            let bytes = emit::bounded_json_len(&worker, JOB_REPORT_LIMIT).map_err(output_fault)?;
+            worker.trace = trace;
+            bytes
         } else {
             packet_bytes
         };
@@ -313,6 +316,7 @@ impl<'a> Reports<'a> {
                     text: String::new(),
                     evidence: None,
                     timings: Default::default(),
+                    trace: Default::default(),
                 },
                 exit: 0,
                 bytes: 0,
@@ -337,6 +341,9 @@ impl<'a> Reports<'a> {
     ) -> Result<Outcome, Failure> {
         self.normalize_filter_misses()?;
         drop_repeated(&mut self.packets)?;
+        for packet in &mut self.packets {
+            fastgate_base::trace::merge(std::mem::take(&mut packet.worker.trace));
+        }
         let floor = match stop {
             Some((_, StopReason::CouldNotRun)) => 3,
             Some(_) => 1,

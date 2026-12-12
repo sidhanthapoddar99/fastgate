@@ -18,8 +18,8 @@ pub(crate) use bounded::read_at_most;
 pub(crate) const SCHEMA_VERSION: u32 = 1;
 
 pub(crate) const JOB_REPORT_LIMIT: usize = 4 << 20;
-// A fixed-size omission marker fits even when the report itself uses the full budget.
-const JOB_PACKET_LIMIT: usize = JOB_REPORT_LIMIT + 64;
+// Fixed-size omission markers (timings and trace) fit even when the report itself uses the full budget.
+const JOB_PACKET_LIMIT: usize = JOB_REPORT_LIMIT + 128;
 
 #[derive(Default, serde::Serialize, serde::Deserialize)]
 #[serde(tag = "state", content = "rows", rename_all = "snake_case")]
@@ -46,42 +46,99 @@ pub(crate) struct JobPacket {
     pub evidence: Option<super::worker::JobEvidence>,
     #[serde(default, skip_serializing_if = "JobTimings::is_none")]
     pub timings: JobTimings,
+    #[serde(
+        default,
+        skip_serializing_if = "fastgate_base::trace::TracePacket::is_empty"
+    )]
+    pub trace: fastgate_base::trace::TracePacket,
 }
 
 pub(crate) fn job_result(command: &str, result: Result<Outcome, Failure>) -> Printed {
+    pack_job_result(command, result, false)
+}
+
+pub(crate) fn job_result_with_trace(command: &str, result: Result<Outcome, Failure>) -> Printed {
+    pack_job_result(command, result, true)
+}
+
+fn worker_trace(attach_trace: bool) -> fastgate_base::trace::TracePacket {
+    if attach_trace {
+        fastgate_base::trace::snapshot_exit()
+    } else {
+        fastgate_base::trace::TracePacket::default()
+    }
+}
+
+fn pack_job_result(command: &str, result: Result<Outcome, Failure>, attach_trace: bool) -> Printed {
     let packed = match result {
         Ok(mut outcome) => {
             let timings = outcome.timings.take();
             let evidence = outcome.evidence.take();
             outcome.into_output(
                 |outcome| {
+                    let (text, json) = {
+                        let _span = attach_trace.then(|| fastgate_base::trace::span("report"));
+                        (
+                            render_outcome(false, command, outcome, JOB_REPORT_LIMIT)?,
+                            render_outcome(true, command, outcome, JOB_REPORT_LIMIT)?,
+                        )
+                    };
                     pack_job(
-                        render_outcome(false, command, outcome, JOB_REPORT_LIMIT)?,
-                        render_outcome(true, command, outcome, JOB_REPORT_LIMIT)?,
+                        text,
+                        json,
                         evidence.as_ref(),
                         timings.as_ref(),
+                        worker_trace(attach_trace),
                     )
                 },
                 |mut printed| {
                     let document = printed.run_document.take().ok_or_else(|| {
                         io::Error::other("the delegated worker did not supply a combined report")
                     })?;
-                    pack_document(printed, document, evidence.as_ref(), timings.as_ref())
+                    pack_document(
+                        printed,
+                        document,
+                        evidence.as_ref(),
+                        timings.as_ref(),
+                        worker_trace(attach_trace),
+                    )
                 },
             )
         }
-        Err(failure) => return job_failed(command, &failure.diagnostics(), failure.exit_code()),
+        Err(failure) => {
+            return job_failed_with_trace(
+                command,
+                &failure.diagnostics(),
+                failure.exit_code(),
+                worker_trace(attach_trace),
+            );
+        }
     };
     unpacked(command, packed)
 }
 
 /// A worker's job report that ends in `diags` with `exit`, such as a stop by a signal.
 pub(crate) fn job_failed(command: &str, diags: &[Diagnostic], exit: u8) -> Printed {
+    job_failed_with_trace(
+        command,
+        diags,
+        exit,
+        fastgate_base::trace::TracePacket::default(),
+    )
+}
+
+fn job_failed_with_trace(
+    command: &str,
+    diags: &[Diagnostic],
+    exit: u8,
+    trace: fastgate_base::trace::TracePacket,
+) -> Printed {
     let packed = pack_job(
         failed(false, command, diags, exit),
         failed(true, command, diags, exit),
         None,
         None,
+        trace,
     );
     unpacked(command, packed)
 }
@@ -106,6 +163,7 @@ fn pack_job(
     json: Printed,
     evidence: Option<&super::worker::JobEvidence>,
     timings: Option<&crate::runview::record::Pending>,
+    trace: fastgate_base::trace::TracePacket,
 ) -> io::Result<Printed> {
     if text.exit != json.exit {
         return Err(io::Error::other(
@@ -113,7 +171,7 @@ fn pack_job(
         ));
     }
     let document = serde_json::from_str(&json.stdout).map_err(io::Error::other)?;
-    pack_document(text, document, evidence, timings)
+    pack_document(text, document, evidence, timings, trace)
 }
 
 fn pack_document(
@@ -121,6 +179,7 @@ fn pack_document(
     document: Value,
     evidence: Option<&super::worker::JobEvidence>,
     timings: Option<&crate::runview::record::Pending>,
+    trace: fastgate_base::trace::TracePacket,
 ) -> io::Result<Printed> {
     let mut packet = JobPacket {
         document,
@@ -130,6 +189,7 @@ fn pack_document(
         timings: timings
             .cloned()
             .map_or(JobTimings::None, |rows| JobTimings::Pending(Box::new(rows))),
+        trace,
     };
     let stdout = encode_job(&mut packet)?;
     Ok(Printed {
@@ -142,22 +202,58 @@ fn pack_document(
 }
 
 fn encode_job(packet: &mut JobPacket) -> io::Result<String> {
-    let bounded = match bounded_json(packet, JOB_REPORT_LIMIT) {
-        Err(_) if crate::runview::failure_output::omit(&mut packet.document) > 0 => {
-            bounded_json(packet, JOB_REPORT_LIMIT)
+    encode_job_with_limit(packet, JOB_REPORT_LIMIT, JOB_PACKET_LIMIT)
+}
+
+fn encode_job_with_limit(
+    packet: &mut JobPacket,
+    report_limit: usize,
+    packet_limit: usize,
+) -> io::Result<String> {
+    let first = bounded_json(packet, report_limit);
+    if first.is_ok() {
+        return first;
+    }
+    let trace_dropped = !packet.trace.is_empty();
+    if trace_dropped {
+        packet.trace = fastgate_base::trace::TracePacket::default();
+        if let Ok(encoded) = bounded_json(packet, report_limit) {
+            return Ok(mark_trace_omitted_if_fits(packet, encoded, packet_limit));
         }
-        result => result,
-    };
-    if let Ok(encoded) = bounded {
-        return Ok(encoded);
+    }
+    if crate::runview::failure_output::omit(&mut packet.document) > 0
+        && let Ok(encoded) = bounded_json(packet, report_limit)
+    {
+        return Ok(if trace_dropped {
+            mark_trace_omitted_if_fits(packet, encoded, packet_limit)
+        } else {
+            encoded
+        });
     }
     if matches!(packet.timings, JobTimings::Pending(_)) {
         packet.timings = JobTimings::None;
-        bounded_json_len(packet, JOB_REPORT_LIMIT)?;
-        packet.timings = JobTimings::Omitted;
-        return bounded_json(packet, JOB_PACKET_LIMIT);
+        if bounded_json_len(packet, report_limit).is_ok() {
+            packet.timings = JobTimings::Omitted;
+            let encoded = bounded_json(packet, packet_limit)?;
+            return Ok(if trace_dropped {
+                mark_trace_omitted_if_fits(packet, encoded, packet_limit)
+            } else {
+                encoded
+            });
+        }
     }
-    bounded
+    first
+}
+
+fn mark_trace_omitted_if_fits(packet: &mut JobPacket, encoded: String, limit: usize) -> String {
+    packet.trace = fastgate_base::trace::TracePacket::omitted_only();
+    match bounded_json(packet, limit) {
+        Ok(marked) => marked,
+        Err(_) => {
+            packet.trace = fastgate_base::trace::TracePacket::default();
+            encoded
+        }
+    }
 }
 
 /// An oversized optional failure transcript must not replace a judged result with an I/O fault.
@@ -177,21 +273,37 @@ pub(crate) fn read_job_packet(mut file: std::fs::File) -> io::Result<(JobPacket,
 }
 
 /// A job report from its encoded bytes, and how many of them count against the combined report
-/// limit.
+/// limit (excluding trace data and omission markers).
 pub(crate) fn parse_job_packet(bytes: &[u8]) -> io::Result<(JobPacket, usize)> {
-    if bytes.len() > JOB_PACKET_LIMIT {
+    parse_job_packet_with_limit(bytes, JOB_REPORT_LIMIT, JOB_PACKET_LIMIT)
+}
+
+fn parse_job_packet_with_limit(
+    bytes: &[u8],
+    report_limit: usize,
+    packet_limit: usize,
+) -> io::Result<(JobPacket, usize)> {
+    if bytes.len() > packet_limit {
         return Err(io::Error::other("the worker report exceeded its limit"));
     }
     let mut packet: JobPacket = serde_json::from_slice(bytes).map_err(io::Error::other)?;
-    let report_bytes = if matches!(packet.timings, JobTimings::Omitted) {
-        packet.timings = JobTimings::None;
-        let report_bytes = bounded_json_len(&packet, JOB_REPORT_LIMIT)?;
-        packet.timings = JobTimings::Omitted;
-        report_bytes
-    } else if bytes.len() <= JOB_REPORT_LIMIT {
-        bytes.len()
-    } else {
+    let timings_omitted = matches!(packet.timings, JobTimings::Omitted);
+    if bytes.len() > report_limit && !timings_omitted && !packet.trace.omitted {
         return Err(io::Error::other("the worker report exceeded its limit"));
+    }
+    let report_bytes = if timings_omitted || !packet.trace.is_empty() {
+        let trace = std::mem::take(&mut packet.trace);
+        if timings_omitted {
+            packet.timings = JobTimings::None;
+        }
+        let report_bytes = bounded_json_len(&packet, report_limit);
+        packet.trace = trace;
+        if timings_omitted {
+            packet.timings = JobTimings::Omitted;
+        }
+        report_bytes?
+    } else {
+        bytes.len()
     };
     Ok((packet, report_bytes))
 }

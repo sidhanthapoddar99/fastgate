@@ -206,6 +206,8 @@ impl Loaded {
 
 /// Loads the project config. On failure, every diagnostic found, warnings included.
 pub fn load(options: &LoadOptions) -> Result<Loaded, Vec<Diagnostic>> {
+    fastgate_base::trace::record_config_load();
+    let _span = fastgate_base::trace::span("config_load");
     let mut found = Found::default();
     let (root, file) = discover::find_with(&options.find, |path, absent| match absent {
         discover::Absent::Config => {

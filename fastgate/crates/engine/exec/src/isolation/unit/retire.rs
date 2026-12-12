@@ -57,6 +57,7 @@ impl Unit {
                     Err(illegal) => Retirement::Unknown(illegal.to_string()),
                 };
             }
+            fastgate_base::trace::record_poll_wakeup();
             std::thread::sleep(POLL);
             let tick = StopEvent::Tick {
                 now: Instant::now(),

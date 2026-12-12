@@ -49,7 +49,10 @@ pub(super) fn execute(
     watch.begin_window();
     let reading = group.reader();
     let read = || busy::Sample::from(reading());
-    let (mut batch, measured) = busy::watched(&read, || group.collect(&selection, &log, progress));
+    let (mut batch, measured) = busy::watched(&read, || {
+        let _run = fastgate_base::trace::target_span("command_run", target.name);
+        group.collect(&selection, &log, progress)
+    });
     let peak = group.peak(batch.peak);
     if matches!(&selection, Listing::Cases(files) if !files.is_empty())
         && let Err(why) = plan.recheck(req.root, settings)

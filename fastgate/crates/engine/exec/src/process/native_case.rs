@@ -119,6 +119,7 @@ fn run_alone(request: Request<'_>) -> io::Result<Finished> {
     limits.check().map_err(io::Error::other)?;
     let report = request.evidence.join(REPORT);
     let mut supervisor = supervisor_command(&request, &report)?;
+    fastgate_base::trace::record_child_process();
     let mut child = super::owned::launching(|| reaper::spawn(&mut supervisor))?;
     // Child::wait closes its stdin. Keep the parent-lifetime pipe through retirement.
     let _control = child

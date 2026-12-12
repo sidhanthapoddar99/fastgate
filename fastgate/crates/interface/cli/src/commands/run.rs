@@ -382,73 +382,91 @@ fn execute(ctx: &Ctx, m: &ArgMatches, (guard, loaded): &Prepared) -> Result<Outc
     let max_output = max_output(m);
     let nothing = runview::nothing_to_run(&picked);
     let opened = &Checkout::new(&loaded.root);
-    let project = runview::project_id_with(loaded, || Ok(opened.repo()?.common_dir()?))?;
-    let home = &Home::open(&fastgate_store::locate()?)?;
-    let _logs = runview::managed_logs(loaded, home, log_flag(m))?;
-    let started = SystemTime::now();
-    let mut run_id = new_run_id(started);
-    prepare_stream(
-        ctx,
-        Stream {
-            loaded,
-            home,
-            project: &project,
-            run_id: &run_id,
-            picked: &picked,
-            filter: filter.as_ref(),
-            log: log_flag(m),
-        },
-        true,
-    );
-    let _activity = nothing
-        .is_none()
-        .then(|| super::cache::run_activity(home, &project))
-        .transpose()?;
-    let commit = head_of(opened);
+    let project = {
+        let _span = fastgate_base::trace::span("change_detection");
+        runview::project_id_with(loaded, || Ok(opened.repo()?.common_dir()?))?
+    };
+    let (home, _logs, started, mut run_id, _activity) = {
+        let _setup = fastgate_base::trace::span("run_setup");
+        let home = Home::open(&fastgate_store::locate()?)?;
+        let logs = runview::managed_logs(loaded, &home, log_flag(m))?;
+        let started = SystemTime::now();
+        let run_id = new_run_id(started);
+        prepare_stream(
+            ctx,
+            Stream {
+                loaded,
+                home: &home,
+                project: &project,
+                run_id: &run_id,
+                picked: &picked,
+                filter: filter.as_ref(),
+                log: log_flag(m),
+            },
+            true,
+        );
+        let activity = nothing
+            .is_none()
+            .then(|| super::cache::run_activity(&home, &project))
+            .transpose()?;
+        (home, logs, started, run_id, activity)
+    };
+    let home = &home;
+    let commit = {
+        let _span = fastgate_base::trace::span("change_detection");
+        head_of(opened)
+    };
     let machine = if nothing.is_none() {
-        let (mut queue, warnings) = super::queue::open_for(home)?;
-        queue.disk_paths.extend(disks::logs(loaded, log_flag(m)));
-        let delegated = target_job.is_some()
-            || matches!(
-                ctx.run_worker.as_ref(),
-                Some(crate::frame::WorkerPlan::Run {
-                    coordinator: Some(_),
-                    ..
-                }),
-            );
-        let lease = if delegated {
-            queue.enclosing()?
-        } else {
-            queue.enclosing_for_run(ctx.run_worker.is_some())?
+        let (mut queue, warnings, lease) = {
+            let _setup = fastgate_base::trace::span("run_setup");
+            let (mut queue, warnings) = super::queue::open_for(home)?;
+            queue.disk_paths.extend(disks::logs(loaded, log_flag(m)));
+            let delegated = target_job.is_some()
+                || matches!(
+                    ctx.run_worker.as_ref(),
+                    Some(crate::frame::WorkerPlan::Run {
+                        coordinator: Some(_),
+                        ..
+                    }),
+                );
+            let lease = if delegated {
+                queue.enclosing()?
+            } else {
+                queue.enclosing_for_run(ctx.run_worker.is_some())?
+            };
+            (queue, warnings, lease)
         };
         match lease {
             Some(lease) => {
-                if ctx.run_worker.is_some() {
-                    machine::stop_on_cancel(&lease)?;
-                }
-                if write_cap.is_some() && ctx.run_worker.is_none() {
-                    return Err(Diagnostic::error(
-                        &code::CANNOT_START,
-                        "a write cap requires a new run lease",
-                    )
-                    .into());
-                }
-                verify_worker_recipe(
-                    ctx.run_worker.as_ref(),
-                    target_job,
-                    loaded,
-                    &queue.limits,
-                    &lease,
-                    &picked.rust_scopes,
-                )?;
-                let checkout = machine::verify_scope(
-                    &queue,
-                    &lease,
-                    (loaded, opened),
-                    &project,
-                    &picked.targets,
-                    target_job.is_some(),
-                )?;
+                let checkout = {
+                    let _verify = fastgate_base::trace::span("worker_verify");
+                    if ctx.run_worker.is_some() {
+                        machine::stop_on_cancel(&lease)?;
+                    }
+                    if write_cap.is_some() && ctx.run_worker.is_none() {
+                        return Err(Diagnostic::error(
+                            &code::CANNOT_START,
+                            "a write cap requires a new run lease",
+                        )
+                        .into());
+                    }
+                    verify_worker_recipe(
+                        ctx.run_worker.as_ref(),
+                        target_job,
+                        loaded,
+                        &queue.limits,
+                        &lease,
+                        &picked.rust_scopes,
+                    )?;
+                    machine::verify_scope(
+                        &queue,
+                        &lease,
+                        (loaded, opened),
+                        &project,
+                        &picked.targets,
+                        target_job.is_some(),
+                    )?
+                };
                 if let Some(job) = target_job {
                     run_id = job.run.to_string();
                 } else if let Some(crate::frame::WorkerPlan::Run { coordinator, .. }) =
@@ -478,6 +496,7 @@ fn execute(ctx: &Ctx, m: &ArgMatches, (guard, loaded): &Prepared) -> Result<Outc
                     if let Some(outcome) = machine::coordinate(ctx, home, &queue, &lease, &work)? {
                         return Ok(outcome);
                     }
+                    fastgate_base::trace::set_role(fastgate_base::trace::ProcessRole::Worker);
                 }
                 let outputs = target_job.map_or_else(
                     || disks::selection(loaded, &picked.targets),
@@ -499,7 +518,10 @@ fn execute(ctx: &Ctx, m: &ArgMatches, (guard, loaded): &Prepared) -> Result<Outc
             }
             None if ctx.run_worker.is_some() => return Err(machine::unleased()),
             None => {
-                let _hold = checkout::hold(opened)?;
+                let _hold = {
+                    let _setup = fastgate_base::trace::span("run_setup");
+                    checkout::hold(opened)?
+                };
                 let work = machine::Work {
                     loaded,
                     project: &project,

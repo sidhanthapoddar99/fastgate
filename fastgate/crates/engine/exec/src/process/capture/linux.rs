@@ -146,6 +146,7 @@ impl Session {
         bytes: impl Into<ByteBudget>,
         check: Option<WorkCheck<'_>>,
     ) -> Result<Output, Failed> {
+        fastgate_base::trace::observe_command(command);
         self.run_with_gate(
             command,
             Launch { isolated, input },
@@ -187,6 +188,7 @@ impl Session {
         let wall = std::cell::Cell::new(None);
         let stopped = std::cell::Cell::new(false);
         let proved = std::cell::Cell::new(false);
+        fastgate_base::trace::observe_command(command);
         let exit = self
             .run_with_gate(
                 command,

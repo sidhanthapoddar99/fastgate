@@ -35,3 +35,4 @@ pub use run_id::RunId;
 pub mod secret;
 pub mod terminal;
 pub mod time;
+pub mod trace;

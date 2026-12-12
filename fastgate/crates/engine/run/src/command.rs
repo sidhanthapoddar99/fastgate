@@ -82,9 +82,12 @@ impl Runner for CommandRunner<'_> {
             }
             return miss;
         }
-        let ended = match self.run(ctx, sink) {
-            Ok(end) => end,
-            Err(d) => return Executed::stopped(*d),
+        let ended = {
+            let _run = fastgate_base::trace::target_span("command_run", ctx.target);
+            match self.run(ctx, sink) {
+                Ok(end) => end,
+                Err(d) => return Executed::stopped(*d),
+            }
         };
         Executed {
             inventory: Listing::Cases(if self.junit {

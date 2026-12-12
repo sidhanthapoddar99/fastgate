@@ -740,6 +740,7 @@ version = "0.0.0"
 name = "fastgate-lang-go"
 version = "0.0.0"
 dependencies = [
+ "fastgate-base",
  "fastgate-diag",
  "fastgate-run",
  "fastgate-workspace",

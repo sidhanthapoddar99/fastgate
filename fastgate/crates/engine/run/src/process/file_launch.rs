@@ -81,6 +81,7 @@ impl FileLog {
 impl Launcher {
     /// Verify the enclosing allocation once, before its native case pool starts.
     pub fn authorize_native_cases(&self, deadline: Instant) -> fastgate_diag::Result<()> {
+        let _auth = fastgate_base::trace::span("authorize_cases");
         if self.scoped() && self.lease_slice.is_none() {
             return Err(fastgate_exec::process::guard::unavailable(
                 super::texts::NATIVE_NEEDS_ALLOCATION,
@@ -208,6 +209,7 @@ impl Launcher {
         folder: &Folder,
         runner: &str,
     ) -> fastgate_diag::Result<Folder> {
+        fastgate_base::trace::record_case_temp_dir();
         let index = self.starts.fetch_add(1, Ordering::Relaxed);
         folder
             .claim_child(&format!("{runner}-{index}"))

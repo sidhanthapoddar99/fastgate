@@ -4,6 +4,7 @@ use std::io;
 use std::process::{Child, Command, ExitStatus, Output};
 
 pub fn spawn(command: &mut Command) -> io::Result<Child> {
+    crate::trace::observe_command(command);
     #[cfg(target_os = "linux")]
     return crate::reaper::spawn(command);
     #[cfg(not(target_os = "linux"))]
@@ -12,6 +13,7 @@ pub fn spawn(command: &mut Command) -> io::Result<Child> {
 
 /// Capture stdout and stderr. The helper has no input.
 pub fn output(command: &mut Command) -> io::Result<Output> {
+    crate::trace::observe_command(command);
     #[cfg(target_os = "linux")]
     return crate::reaper::output(command);
     #[cfg(not(target_os = "linux"))]

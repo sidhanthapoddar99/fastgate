@@ -36,6 +36,7 @@ impl Answers {
 }
 
 fn run(query: &ToolQuery, env: &BTreeMap<String, String>) -> Result<String, String> {
+    let _tools = fastgate_base::trace::span("cache_tool_probe");
     let failed = |why: &str| format!("`{} {}` {why}", query.program, query.args.join(" "));
     let mut command = Command::new(&query.program);
     command
@@ -63,7 +64,10 @@ fn run(query: &ToolQuery, env: &BTreeMap<String, String>) -> Result<String, Stri
     let status = loop {
         match child.try_wait() {
             Ok(Some(status)) => break Ok(status),
-            Ok(None) if Instant::now() < end => std::thread::sleep(Duration::from_millis(5)),
+            Ok(None) if Instant::now() < end => {
+                fastgate_base::trace::record_poll_wakeup();
+                std::thread::sleep(Duration::from_millis(5));
+            }
             Ok(None) => break Err(failed("did not finish in time")),
             Err(_) => break Err(failed("could not be waited for")),
         }

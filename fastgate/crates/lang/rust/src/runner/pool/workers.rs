@@ -74,6 +74,7 @@ fn has_room(pool: &Pool<'_, '_>, queue: &Queue<'_, Arc<Case>>, counts: &Counts) 
         if queue.finished() || Instant::now() >= pool.deadline {
             return false;
         }
+        fastgate_base::trace::record_poll_wakeup();
         std::thread::sleep(BORROW_TICK);
     }
 }
@@ -95,6 +96,7 @@ pub(super) fn borrow<'s, 'e: 's>(
         pool.member.wants(wants);
         let slot = wants.then(|| pool.member.borrow()).flatten();
         let Some(slot) = slot else {
+            fastgate_base::trace::record_poll_wakeup();
             std::thread::sleep(BORROW_TICK);
             continue;
         };
@@ -109,6 +111,7 @@ pub(super) fn borrow<'s, 'e: 's>(
             });
         if started.is_err() {
             counts.running.fetch_sub(1, Ordering::AcqRel);
+            fastgate_base::trace::record_poll_wakeup();
             std::thread::sleep(BORROW_TICK);
         }
     }

@@ -96,7 +96,10 @@ impl Early<'_, '_> {
         loop {
             let piece = match pieces.recv_timeout(TICK) {
                 Ok(piece) => piece,
-                Err(mpsc::RecvTimeoutError::Timeout) if !done.load(Ordering::Acquire) => continue,
+                Err(mpsc::RecvTimeoutError::Timeout) if !done.load(Ordering::Acquire) => {
+                    fastgate_base::trace::record_poll_wakeup();
+                    continue;
+                }
                 Err(_) => return started,
             };
             for binary in self.read(&mut reading, &piece) {
@@ -189,6 +192,7 @@ impl Early<'_, '_> {
             if let Some(slot) = self.member.borrow() {
                 break slot;
             }
+            fastgate_base::trace::record_poll_wakeup();
             std::thread::sleep(SLOT_TICK);
         };
         let _active = self.quiet.enter()?;

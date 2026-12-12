@@ -102,40 +102,46 @@ pub(super) fn dispatch(
     work: &Work<'_>,
     graph: Graph<RunId>,
 ) -> Result<Outcome, Failure> {
-    let interrupt = Interrupt::catch_coordinator().map_err(output_fault)?;
-    let parent = super::worker_unit(lease)?;
-    // Targets run side by side only in a unit whose nested units retire apart. A lease held in a
-    // unit its launcher keeps, a session or a Job, nests each target's own unit in it, so the
-    // host's backend says whether they retire apart.
-    let parallel = match parent.as_ref() {
-        Some(unit) => unit.parallel(),
-        None => lease.held_unit()? && fastgate_exec::isolation::host::declared(false).parallel,
-    };
-    let capture = Session::under(parent.as_ref(), |path| {
-        lease.register_scratch(path).map_err(|fault| fault.cause)
-    })
-    .map_err(capture_fault)?;
-    let forward = Mutex::new(
-        ctx.event_address
-            .and_then(|address| Client::open(address, work.run_id, None)),
-    );
-    let driver = Driver {
-        ctx,
-        home,
-        lease,
-        limits,
-        work,
-        capture,
-        interrupt,
-        stop: Mutex::new(None),
-        forward,
-        // Without a cgroup, capture serializes to keep the retirement attribution exact.
-        width: lease.threads(),
-        parallel,
-        groups: fastgate_lang_rust::builds::group::together(
-            &work.loaded.config,
-            &work.picked.targets,
-        ),
+    let driver = {
+        let _setup = fastgate_base::trace::span("run_setup");
+        let interrupt = Interrupt::catch_coordinator().map_err(output_fault)?;
+        let parent = super::worker_unit(lease)?;
+        // Targets run side by side only in a unit whose nested units retire apart. A lease held in a
+        // unit its launcher keeps, a session or a Job, nests each target's own unit in it, so the
+        // host's backend says whether they retire apart.
+        let parallel = match parent.as_ref() {
+            Some(unit) => unit.parallel(),
+            None => lease.held_unit()? && fastgate_exec::isolation::host::declared(false).parallel,
+        };
+        let capture = {
+            let _scope = fastgate_base::trace::span("coordinator_scope_start");
+            Session::under(parent.as_ref(), |path| {
+                lease.register_scratch(path).map_err(|fault| fault.cause)
+            })
+            .map_err(capture_fault)?
+        };
+        let forward = Mutex::new(
+            ctx.event_address
+                .and_then(|address| Client::open(address, work.run_id, None)),
+        );
+        Driver {
+            ctx,
+            home,
+            lease,
+            limits,
+            work,
+            capture,
+            interrupt,
+            stop: Mutex::new(None),
+            forward,
+            // Without a cgroup, capture serializes to keep the retirement attribution exact.
+            width: lease.threads(),
+            parallel,
+            groups: fastgate_lang_rust::builds::group::together(
+                &work.loaded.config,
+                &work.picked.targets,
+            ),
+        }
     };
     driver.parallel(graph)
 }

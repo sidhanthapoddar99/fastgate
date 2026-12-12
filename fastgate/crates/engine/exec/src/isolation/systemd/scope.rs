@@ -69,6 +69,7 @@ impl RunSlice {
         deadline: Instant,
         record: impl Fn(&SliceClaim) -> Result<(), String>,
     ) -> Result<Self, StartFailure> {
+        let _scope_start = fastgate_base::trace::span("scope_start");
         let manager = manager::guarded_until(deadline).map_err(StartFailure::Unsubmitted)?;
         Self::start_guarded(run_id, parent, manager, record)
     }
@@ -215,6 +216,7 @@ impl RunSlice {
 
     /// Try cleanup within the owning operation's deadline. On failure the claim remains valid.
     pub fn stop_until(&self, deadline: Instant) -> Result<(), String> {
+        let _retire = fastgate_base::trace::span("scope_retire");
         if Instant::now() >= deadline {
             return Err("the runner slice stop deadline elapsed".into());
         }

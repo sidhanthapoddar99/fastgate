@@ -259,7 +259,10 @@ impl Started {
         let coordinated = matches!(receipt, ReceiptOwner::Coordinator);
         let (status, sampled, startup_end) =
             match self.poll(&cutoff, &interrupted, observe, coordinated) {
-                Ok(ended) => ended,
+                Ok(ended) => {
+                    fastgate_base::trace::mark_launcher_exit();
+                    ended
+                }
                 Err(d) => {
                     let _ = std::thread::Builder::new().spawn(move || self.child.wait());
                     return Err(d);
@@ -305,6 +308,7 @@ impl Started {
         receipt: ReceiptOwner,
         asked: &dyn Fn() -> bool,
     ) -> fastgate_diag::Result<Finished> {
+        let _retire = fastgate_base::trace::span("scope_retire");
         let wall_ms = fastgate_base::time::millis(self.began.elapsed());
         let peak = sampled.as_ref().and_then(|sample| sample.peak);
         let recorder = sampled.as_ref().map(|sample| sample.recorder);
@@ -585,6 +589,9 @@ impl Started {
                 .map_err(|e| e.to_string()),
             None => machine::procs::exited_within(pidfd, wait),
         };
+        if matches!(exited, Ok(false)) {
+            fastgate_base::trace::record_poll_wakeup();
+        }
         exited.map_err(|why| self.unknown(&why))
     }
 
@@ -737,6 +744,7 @@ impl Started {
             match presence {
                 Presence::Absent => return Ok(None),
                 Presence::Present | Presence::Retiring if Instant::now() < limit => {
+                    fastgate_base::trace::record_poll_wakeup();
                     std::thread::sleep(POLL);
                 }
                 Presence::Present | Presence::Retiring => {
@@ -852,6 +860,7 @@ fn wait_for_empty(dir: &Path, held: &Pin, deadline: Option<Instant>) -> Option<R
         if Instant::now() >= end {
             break;
         }
+        fastgate_base::trace::record_poll_wakeup();
         std::thread::sleep(POLL.min(end.saturating_duration_since(Instant::now())));
     }
     observation_error

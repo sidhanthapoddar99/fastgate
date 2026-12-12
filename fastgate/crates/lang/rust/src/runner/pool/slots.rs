@@ -169,6 +169,7 @@ impl Member {
             if Instant::now() >= self.deadline {
                 return false;
             }
+            fastgate_base::trace::record_poll_wakeup();
             std::thread::sleep(TICK);
         }
     }
@@ -303,6 +304,7 @@ impl Member {
         let mut started = None;
         while Instant::now() < self.deadline && !stop() && another_waits(dir, &self.name) {
             started.get_or_insert_with(Instant::now);
+            fastgate_base::trace::record_poll_wakeup();
             std::thread::sleep(LINGER_TICK);
         }
         started.map_or(Duration::ZERO, |started| started.elapsed())

@@ -45,6 +45,19 @@ pub(crate) fn worker_args_with(
     worker_args_for(plan, live, crate::commands::gate::replay_args())
 }
 
+pub(crate) fn strip_trace_args(
+    args: impl IntoIterator<Item = OsString>,
+) -> impl Iterator<Item = OsString> {
+    let mut iter = args.into_iter().peekable();
+    if iter
+        .next_if(|word| word == fastgate_base::trace::ARG_MARKER)
+        .is_some()
+    {
+        let _ = iter.next();
+    }
+    iter
+}
+
 pub(crate) fn worker_args_for(
     plan: &WorkerPlan,
     live: Option<&fastgate_link::events::Endpoint>,
@@ -53,14 +66,31 @@ pub(crate) fn worker_args_for(
     let exe = std::env::current_exe()?;
     let selected = serde_json::to_string(plan)?;
     let channel = live.map(serde_json::to_string).transpose()?;
+    let (role, target) = match plan {
+        WorkerPlan::Target(job) => (
+            fastgate_base::trace::ProcessRole::Worker,
+            Some(job.target.clone()),
+        ),
+        WorkerPlan::Run { .. } => (fastgate_base::trace::ProcessRole::Coordinator, None),
+        _ => (fastgate_base::trace::ProcessRole::Worker, None),
+    };
+    let trace_seed = fastgate_base::trace::seed_for_child(role, target)
+        .map(|seed| serde_json::to_string(&seed))
+        .transpose()?;
     Ok(std::iter::once(exe.into_os_string())
+        .chain(trace_seed.into_iter().flat_map(|seed| {
+            [
+                OsString::from(fastgate_base::trace::ARG_MARKER),
+                seed.into(),
+            ]
+        }))
         .chain(["__run".into(), selected.into()])
         .chain(
             channel
                 .into_iter()
                 .flat_map(|channel| ["__live".into(), channel.into()]),
         )
-        .chain(args)
+        .chain(strip_trace_args(args))
         .collect())
 }
 
@@ -79,6 +109,24 @@ pub(crate) fn main() -> std::process::ExitCode {
         let code = fastgate_queue::launch::launcher(&args[2..]);
         return std::process::ExitCode::from(u8::try_from(code).unwrap_or(1));
     }
+    if args
+        .get(1)
+        .is_some_and(|arg| arg == fastgate_base::trace::ARG_MARKER)
+    {
+        if let Some(seed) = args
+            .get(2)
+            .and_then(|s| s.to_str())
+            .and_then(|s| serde_json::from_str(s).ok())
+        {
+            fastgate_base::trace::init_from_seed(seed);
+        } else {
+            fastgate_base::trace::init_starter();
+        }
+        args.drain(1..3.min(args.len()));
+    } else {
+        fastgate_base::trace::init_starter();
+    }
+    let cli_parse = fastgate_base::trace::span("cli_parse");
     let run_worker = if args.get(1).is_some_and(|arg| arg == "__run") {
         let Some(targets) = args
             .get(2)
@@ -102,7 +150,13 @@ pub(crate) fn main() -> std::process::ExitCode {
     panic::set_json(wants_json(&args));
     panic::install();
     let (printed, panics) = panic::guard(AssertUnwindSafe(|| {
-        invoke(&args, run_worker, address.as_ref(), &stream)
+        invoke(
+            &args,
+            run_worker,
+            address.as_ref(),
+            &stream,
+            Some(cli_parse),
+        )
     }));
     let printed = match printed {
         Some(p) if panics.is_empty() => p,
@@ -157,6 +211,7 @@ fn invoke(
     run_worker: Option<WorkerPlan>,
     address: Option<&fastgate_link::events::Endpoint>,
     stream: &OnceCell<Foreground>,
+    mut cli_parse: Option<fastgate_base::trace::SpanGuard>,
 ) -> Printed {
     let root = tree::tree();
     // Expand the worktree shorthand before parsing, so a worker can replay the same arguments.
@@ -179,6 +234,7 @@ fn invoke(
             let run = m.subcommand_matches("run");
             let json = json || run.is_some_and(|m| m.get_flag("events"));
             panic::set_json(json);
+            drop(cli_parse.take());
             dispatch(&root, &m, json, run_worker, address, stream)
         }
         Err(e) => {
@@ -272,6 +328,7 @@ fn dispatch(
     // foreground registers a signal callback or its writer publishes the first event.
     let run_config = (name == "run").then(|| crate::commands::run::prepare(sub));
     if name == "run" && run_worker.is_none() {
+        let _setup = fastgate_base::trace::span("run_setup");
         let max = sub.get_one::<usize>("max-output").copied().unwrap_or(30);
         stream.get_or_init(|| Foreground::start(run_mode(sub, json), max));
     }
@@ -303,7 +360,7 @@ fn dispatch(
         .as_ref()
         .is_some_and(|worker| name == "run" || worker.target().is_some())
     {
-        emit::job_result(&command, result)
+        emit::job_result_with_trace(&command, result)
     } else {
         let mut printed = emit::result(json, &command, result);
         ctx.admission.attach(json, &mut printed);

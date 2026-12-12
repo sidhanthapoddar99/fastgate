@@ -19,6 +19,7 @@ pub(super) fn render_selection(
     dir: &Folder,
     mut batch: Batch,
 ) -> Result<Outcome, Failure> {
+    let _report = fastgate_base::trace::span("report");
     let stop = batch
         .graph
         .stopped()
@@ -184,6 +185,9 @@ fn render(
         merged.add(name, batch.take(&id)?, stopped_peer, cause, &mut warnings)?;
     }
     reports::drop_repeated(&mut merged.packets)?;
+    for packet in &mut merged.packets {
+        fastgate_base::trace::merge(std::mem::take(&mut packet.worker.trace));
+    }
     let filter_missed = merged.packets.is_empty()
         && !merged.incomplete
         && merged.untouched.is_empty()
@@ -331,6 +335,7 @@ fn render(
             }),
 
             timings: Default::default(),
+            trace: Default::default(),
         },
         exit: merged.exit,
         bytes: merged.bytes,
@@ -602,6 +607,7 @@ mod tests {
                 }),
 
                 timings: Default::default(),
+                trace: Default::default(),
             },
         }
     }
@@ -628,6 +634,7 @@ mod tests {
             results: Default::default(),
             report_bytes: 0,
             timing_bytes: 0,
+            trace_stages: 0,
             spans: BTreeMap::new(),
             active: BTreeMap::new(),
             shares: BTreeMap::new(),
@@ -652,6 +659,64 @@ mod tests {
             Settled::Unjudged(_)
         ));
         assert_eq!(batch.report_bytes, JOB_REPORT_LIMIT);
+    }
+
+    #[test]
+    fn trace_bytes_never_unjudge_a_passing_leaf() {
+        let mut batch = report_batch();
+        let run = fastgate_base::RunId::new("2026-12-12T00-00-00Z-aaaa").unwrap();
+        let make_leaf = |target: &str| {
+            let packet = JobPacket {
+                document: json!({
+                    "command": "run",
+                    "ok": true,
+                    "exit_code": 0,
+                    "run_id": run.as_str(),
+                    "targets": [{
+                        "name": target,
+                        "status": "passed",
+                        "cases": {
+                            "selected": 1, "passed": 1, "failed": 0,
+                            "not_run": 0, "unjudged": 0, "skipped": 0,
+                        },
+                    }],
+                    "cases": {
+                        "selected": 1, "passed": 1, "failed": 0,
+                        "not_run": 0, "unjudged": 0, "skipped": 0,
+                    },
+                    "stopped": null,
+                    "failures": [],
+                    "diagnostics": [],
+                    "steps": [],
+                }),
+                text: "x".repeat(JOB_REPORT_LIMIT / 2 - 4096),
+                diagnostics: String::new(),
+                evidence: None,
+                timings: Default::default(),
+                trace: fastgate_base::trace::TracePacket {
+                    stages: (0..200)
+                        .map(|i| fastgate_base::trace::StageSpan {
+                            name: format!("stage_{i}"),
+                            process: fastgate_base::trace::ProcessRole::Worker,
+                            target: Some(target.into()),
+                            start_ms: 0.0,
+                            end_ms: 1.0,
+                            total_ms: None,
+                            calls: None,
+                        })
+                        .collect(),
+                    counts: fastgate_base::trace::Counts::default(),
+                    exited_us: None,
+                    omitted: false,
+                },
+            };
+            let encoded = serde_json::to_string_pretty(&packet).unwrap() + "\n";
+            reports::Packet::parse(&encoded, (&run, target), 0).unwrap()
+        };
+        let first = batch.retain_report(Settled::Judged(Box::new(make_leaf("a"))));
+        let second = batch.retain_report(Settled::Judged(Box::new(make_leaf("b"))));
+        assert!(matches!(first, Settled::Judged(_)));
+        assert!(matches!(second, Settled::Judged(_)));
     }
 
     /// A finished leaf whose processes were not shown retired keeps its width, and a leaf that

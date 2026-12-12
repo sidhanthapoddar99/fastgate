@@ -139,8 +139,9 @@ impl LogFile {
         if let Some(root) = &self.place.root {
             destination(root, &self.place.report, false).map_err(|error| error.to_string())?;
         }
+        let saved = report_for_disk(doc);
         let _written = fastgate_base::fs::atomic::write_with(&self.place.report, |file| {
-            serde_json::to_writer_pretty(file, doc).map_err(std::io::Error::other)
+            serde_json::to_writer_pretty(file, saved.as_ref()).map_err(std::io::Error::other)
         })
         .map_err(|d| d.cause)?;
         Ok(self.index(doc).err())
@@ -298,6 +299,31 @@ pub(super) fn keep(log: Option<LogFile>, doc: &Value) {
         Err(why) => format!("the run's log could not be kept: {why}"),
     };
     crate::frame::emit::write_diagnostic(&Diagnostic::warning(&code::HOME_IO, cause));
+}
+
+/// Matches `fastgate_analytics`'s 512 KiB limit on saved `report.json` files so insights keeps
+/// reading them even when stage timelines are large.
+const MAX_SAVED_REPORT_BYTES: usize = 512 << 10;
+
+fn report_for_disk(doc: &Value) -> std::borrow::Cow<'_, Value> {
+    if doc.get("stages").is_none() || fits_pretty(doc, MAX_SAVED_REPORT_BYTES) {
+        return std::borrow::Cow::Borrowed(doc);
+    }
+    let mut trimmed = doc.clone();
+    if let Some(fields) = trimmed.as_object_mut() {
+        fields.remove("stages");
+        fields.insert("stages_omitted".into(), json!(true));
+    }
+    if !fits_pretty(&trimmed, MAX_SAVED_REPORT_BYTES)
+        && let Some(fields) = trimmed.as_object_mut()
+    {
+        fields.remove("stages_omitted");
+    }
+    std::borrow::Cow::Owned(trimmed)
+}
+
+fn fits_pretty(doc: &Value, max_bytes: usize) -> bool {
+    crate::frame::emit::bounded_json_len(doc, max_bytes + 2).is_ok()
 }
 
 fn warn(doc: &mut Value, printed: &mut Printed, json: bool, cause: String) {

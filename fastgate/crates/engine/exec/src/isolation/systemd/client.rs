@@ -227,6 +227,7 @@ fn spawn_tracked(
                 if !permitted() {
                     return Err(io::ErrorKind::Interrupted.into());
                 }
+                fastgate_base::trace::observe_command(&cmd);
                 cmd.spawn()
             })
         },

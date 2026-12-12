@@ -40,6 +40,7 @@ impl Supervisor {
             .stdin(Stdio::from(OwnedFd::from(theirs)))
             .stdout(Stdio::null())
             .stderr(Stdio::null());
+        fastgate_base::trace::record_child_process();
         let child = owned::launching(|| reaper::spawn(&mut command))?;
         Ok(Self {
             child: Some(child),
@@ -136,29 +137,38 @@ pub(super) fn run(request: Request<'_>) -> io::Result<Finished> {
         .and_then(|end| end.checked_add(request.grace))
         .and_then(|end| end.checked_add(CLEANUP))
         .ok_or_else(|| io::Error::other("case timeout overflow"))?;
-    let mut supervisor = take()?;
-    let (stdout, stdout_write) = std::io::pipe()?;
-    let (stderr, stderr_write) = std::io::pipe()?;
-    let order = Order {
-        cap: request.cap,
-        grace: request.grace,
-        isolated: request.isolated,
-        removed: request.removed,
-        cwd: request.cwd,
-        argv: request.argv,
-        environment: request.environment,
+    let (mut supervisor, stdout, stderr) = {
+        let _start = fastgate_base::trace::agg_span("case_start");
+        let supervisor = take()?;
+        let (stdout, stdout_write) = std::io::pipe()?;
+        let (stderr, stderr_write) = std::io::pipe()?;
+        let order = Order {
+            cap: request.cap,
+            grace: request.grace,
+            isolated: request.isolated,
+            removed: request.removed,
+            cwd: request.cwd,
+            argv: request.argv,
+            environment: request.environment,
+        };
+        fastgate_base::trace::record_child_process();
+        // On any error the supervisor is dropped, which stops its case and retires it.
+        owned::launching(|| {
+            wire::send_case(
+                &supervisor.control,
+                &order,
+                stdout_write.into(),
+                stderr_write.into(),
+            )
+        })?;
+        (supervisor, stdout, stderr)
     };
-    // On any error the supervisor is dropped, which stops its case and retires it.
-    owned::launching(|| {
-        wire::send_case(
-            &supervisor.control,
-            &order,
-            stdout_write.into(),
-            stderr_write.into(),
-        )
-    })?;
     let mut exchange = Exchange::new([stdout, stderr], ByteBudget::new(request.max_output));
-    match exchange.run(&supervisor.control, limit, request.stop) {
+    let outcome = {
+        let _run = fastgate_base::trace::agg_span("case_run");
+        exchange.run(&supervisor.control, limit, request.stop)
+    };
+    match outcome {
         Ok(outcome) => {
             lock(&IDLE).push(supervisor);
             let [stdout, stderr] = exchange.captured;

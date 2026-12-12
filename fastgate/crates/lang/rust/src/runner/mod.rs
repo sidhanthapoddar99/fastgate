@@ -120,17 +120,30 @@ impl RustRunner<'_> {
             .checked_add(ctx.run.timeout)
             .ok_or_else(|| incomplete(ctx, "the Rust target deadline overflowed"))?;
         let width = fastgate_run::width::test_width(self.settings.threads, ctx.width);
-        let metadata = cargo::metadata(ctx, &self.settings.build, deadline)?;
-        let automatic_docs = (self.settings.doc_only || self.settings.build.targets.is_default())
-            && !matches!(self.schedule, Schedule::Around(_))
-            && !matches!(filter, Some(Filter::Case(id)) if !is_doc(id));
-        let doc_packages = if automatic_docs {
-            metadata.doc_packages(ctx, &self.settings.build, self.settings.doc_only, deadline)?
-        } else {
-            Vec::new()
+        let metadata = {
+            let _meta = fastgate_base::trace::target_span("metadata", ctx.target);
+            cargo::metadata(ctx, &self.settings.build, deadline)?
         };
-        let profile_config =
-            test_profile::prepare(ctx, &self.settings.build, &metadata.workspace_root)?;
+        let (automatic_docs, doc_packages, profile_config) = {
+            let _plan = fastgate_base::trace::target_span("build_plan", ctx.target);
+            let automatic_docs = (self.settings.doc_only
+                || self.settings.build.targets.is_default())
+                && !matches!(self.schedule, Schedule::Around(_))
+                && !matches!(filter, Some(Filter::Case(id)) if !is_doc(id));
+            let doc_packages = if automatic_docs {
+                metadata.doc_packages(
+                    ctx,
+                    &self.settings.build,
+                    self.settings.doc_only,
+                    deadline,
+                )?
+            } else {
+                Vec::new()
+            };
+            let profile_config =
+                test_profile::prepare(ctx, &self.settings.build, &metadata.workspace_root)?;
+            (automatic_docs, doc_packages, profile_config)
+        };
         let planned = Planned {
             metadata: &metadata,
             automatic_docs,
@@ -143,17 +156,20 @@ impl RustRunner<'_> {
             || automatic_docs && matches!(filter, Some(Filter::Case(id)) if is_doc(id))
         {
             let mut executed = result(Vec::new(), Vec::new(), Vec::new());
-            let docs = docs::run(
-                self.settings,
-                ctx,
-                &planned,
-                filter,
-                sink,
-                docs::Width {
-                    own: width,
-                    funded: None,
-                },
-            );
+            let docs = {
+                let _doctest = fastgate_base::trace::target_span("doctest", ctx.target);
+                docs::run(
+                    self.settings,
+                    ctx,
+                    &planned,
+                    filter,
+                    sink,
+                    docs::Width {
+                        own: width,
+                        funded: None,
+                    },
+                )
+            };
             docs::append(ctx, &mut executed, docs);
             return Ok(executed);
         }

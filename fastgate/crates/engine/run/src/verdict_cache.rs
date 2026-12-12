@@ -209,6 +209,7 @@ impl<'a> Run<'a> {
         prior: &[InputStamp],
         listing: &Listing<'_>,
     ) -> Result<Snapshot, Unkeyable> {
+        fastgate_base::trace::record_input_snapshot();
         let loaded = self.loaded;
         let run = &loaded.config.runs[target];
         let cargo = ["cargo".to_owned()];
@@ -326,7 +327,10 @@ impl<'a> Run<'a> {
                 .collect()
         });
         let decisions = std::mem::take(&mut self.decisions);
-        let notes = self.keep_notes(decisions);
+        let notes = {
+            let _write = fastgate_base::trace::span("cache_store_write");
+            self.keep_notes(decisions)
+        };
         Finished { notes, shadow }
     }
 
@@ -336,13 +340,16 @@ impl<'a> Run<'a> {
         pending: Pending,
         ended: &Listing<'_>,
     ) -> Result<&'static str, Unkeyable> {
-        let after = self.snapshot(
-            &target.name,
-            &pending.environment,
-            &pending.launched,
-            pending.before.inputs.stamps(),
-            ended,
-        )?;
+        let after = {
+            let _snap = fastgate_base::trace::target_span("cache_store_snapshot", &target.name);
+            self.snapshot(
+                &target.name,
+                &pending.environment,
+                &pending.launched,
+                pending.before.inputs.stamps(),
+                ended,
+            )?
+        };
         if !self.config_matches() {
             return Ok("config changed during the run");
         }
@@ -374,6 +381,7 @@ impl<'a> Run<'a> {
             });
         }
         if let Some((pass, report)) = pass {
+            let _write = fastgate_base::trace::target_span("cache_store_write", &target.name);
             let saved = self.store.remember_verdict(
                 &self.loaded.root,
                 &pending.attempt,

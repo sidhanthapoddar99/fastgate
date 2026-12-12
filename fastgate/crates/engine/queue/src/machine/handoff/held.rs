@@ -103,6 +103,7 @@ pub(crate) fn retire_unsubmitted(mut child: Child, deadline: Option<Instant>) ->
             let _ = std::thread::Builder::new().spawn(move || child.wait());
             return Err(timeout());
         }
+        fastgate_base::trace::record_poll_wakeup();
         std::thread::sleep(POLL);
     }
 }
@@ -294,6 +295,7 @@ impl Payload {
             if let Some(status) = self.try_wait()? {
                 return Ok(status);
             }
+            fastgate_base::trace::record_poll_wakeup();
             std::thread::sleep(POLL);
         }
     }

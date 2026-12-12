@@ -38,6 +38,7 @@ fn assert_refused(document: Value) {
         evidence: None,
 
         timings: Default::default(),
+        trace: Default::default(),
         document,
         text: "summary: passed\n".into(),
         diagnostics: String::new(),
@@ -69,6 +70,7 @@ fn a_warning_every_worker_repeats_is_told_once_and_one_of_its_own_is_kept() {
                 evidence: None,
 
                 timings: Default::default(),
+                trace: Default::default(),
                 document,
                 text: String::new(),
                 diagnostics: printed,
@@ -108,6 +110,7 @@ fn a_repeat_that_is_the_start_of_a_longer_diagnostic_never_cuts_it() {
                 evidence: None,
 
                 timings: Default::default(),
+                trace: Default::default(),
                 document,
                 text: String::new(),
                 diagnostics: printed,

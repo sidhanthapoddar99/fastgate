@@ -178,6 +178,7 @@ pub(in crate::runner) fn follow(
             }
         }
         let wait = crate::runner::remaining(ctx, deadline)?;
+        fastgate_base::trace::record_poll_wakeup();
         std::thread::sleep(super::POLL.min(wait));
     }
 }

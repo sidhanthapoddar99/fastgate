@@ -6,6 +6,7 @@ use fastgate_exec::producer::{ComposeFault, Composed, Gate, Producer, Spec};
 use std::{sync::atomic::Ordering, time::Instant};
 
 pub(super) struct ChildArgs {
+    pub(super) raw_argv: Vec<String>,
     pub(super) words: Vec<String>,
     pub(super) marker: std::path::PathBuf,
     pub(super) environment: Vec<(String, String)>,
@@ -76,9 +77,11 @@ impl Launcher {
             }
             ComposeFault::Prefix(why) => Diagnostic::error(&code::CANNOT_START, why).boxed(),
         })?;
+        let marker = spec.marker;
         Ok(ChildArgs {
+            raw_argv: argv,
             words: composed.words,
-            marker: spec.marker,
+            marker,
             environment: composed.environment,
         })
     }
@@ -90,6 +93,7 @@ impl Launcher {
         args: &ChildArgs,
         deadline: Option<Instant>,
     ) -> fastgate_diag::Result<Producer> {
+        fastgate_base::trace::observe_words(&args.raw_argv);
         let composed = Composed {
             words: args.words.clone(),
             environment: args.environment.clone(),

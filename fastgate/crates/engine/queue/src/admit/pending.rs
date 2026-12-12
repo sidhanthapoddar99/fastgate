@@ -68,6 +68,7 @@ impl Queue {
                 Step::Granted(lease) => return Ok(*lease),
                 Step::Waits(reason, poll) => {
                     waiting(&reason);
+                    fastgate_base::trace::record_poll_wakeup();
                     std::thread::sleep(poll);
                 }
             }

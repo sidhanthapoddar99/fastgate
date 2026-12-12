@@ -18,11 +18,14 @@ pub(super) fn base(event: &str, elapsed_ms: u64, run_id: Option<&str>) -> Value 
     })
 }
 
-pub(super) fn summary(
+pub(super) const SUMMARY_LIMIT: usize = emit::JOB_REPORT_LIMIT + 64 * 1024;
+
+pub(super) fn summary_with_limit(
     seq: u64,
     elapsed_ms: u64,
     run_id: Option<&str>,
     doc: &Value,
+    limit: usize,
 ) -> io::Result<String> {
     #[derive(serde::Serialize)]
     struct Summary<'a> {
@@ -32,8 +35,7 @@ pub(super) fn summary(
     }
     let mut event = base("summary", elapsed_ms, run_id);
     event["seq"] = json!(seq);
-    const LIMIT: usize = emit::JOB_REPORT_LIMIT + 64 * 1024;
-    let mut out = emit::Bounded::new(LIMIT);
+    let mut out = emit::Bounded::new(limit);
     serde_json::to_writer(&mut out, &Summary { event, report: doc }).map_err(io::Error::other)?;
     out.write_all(b"\n")?;
     out.finish()

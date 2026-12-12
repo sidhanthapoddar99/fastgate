@@ -134,18 +134,22 @@ impl Stream {
             self.live.failure(doc["run_id"].as_str(), None, failure);
         }
         let elapsed_ms = self.live.elapsed_ms();
-        let written = self.close_writer();
-        let (timings, show_insights) = {
-            let mut state = self.live.lock();
-            (state.timings.take(), state.show_insights)
+        let (written, timings, advice) = {
+            let _report = fastgate_base::trace::span("report");
+            let written = self.close_writer();
+            let (timings, show_insights) = {
+                let mut state = self.live.lock();
+                (state.timings.take(), state.show_insights)
+            };
+            let advice = insights::after_work(
+                timings.as_ref(),
+                self.live.mode,
+                show_insights,
+                printed.exit,
+                &mut doc,
+            );
+            (written, timings, advice)
         };
-        let advice = insights::after_work(
-            timings.as_ref(),
-            self.live.mode,
-            show_insights,
-            printed.exit,
-            &mut doc,
-        );
         self.prepare_report(&mut printed, &mut doc, &written, elapsed_ms);
         printed.stdout.push_str(&advice);
         finish_report(printed, doc, written.log, elapsed_ms, timings, deliver)
@@ -158,6 +162,7 @@ impl Stream {
         written: &wire::Written,
         elapsed_ms: u64,
     ) {
+        let report_span = fastgate_base::trace::span("report");
         let mut state = self.live.lock();
         verdict::add(
             printed,
@@ -181,6 +186,15 @@ impl Stream {
         );
         let scheme = state.progress.scheme();
         drop(state);
+        drop(report_span);
+        if doc["targets"].is_array() {
+            let trace = fastgate_base::trace::snapshot();
+            doc["stages"] = serde_json::json!(trace.stages);
+            doc["counts"] = serde_json::json!(trace.counts);
+            if trace.omitted {
+                doc["stages_omitted"] = serde_json::json!(true);
+            }
+        }
         match self.live.mode {
             Mode::Events => event_summary(printed, doc, written.seq, elapsed_ms),
             Mode::Json => printed.stdout = json_document(doc),
@@ -351,9 +365,52 @@ fn agree_with_exit(doc: &mut Value, exit: u8) {
     }
 }
 
+fn strip_trace_fields(doc: &mut Value) -> bool {
+    let Some(fields) = doc.as_object_mut() else {
+        return false;
+    };
+    let stages = fields.remove("stages").is_some();
+    let counts = fields.remove("counts").is_some();
+    let omitted = fields.remove("stages_omitted").is_some();
+    stages || counts || omitted
+}
+
+fn mark_stages_omitted_if_fits(
+    doc: &mut Value,
+    encoded: String,
+    encode: impl Fn(&Value) -> std::io::Result<String>,
+) -> String {
+    let Some(fields) = doc.as_object_mut() else {
+        return encoded;
+    };
+    fields.insert("stages_omitted".into(), json!(true));
+    if let Ok(marked) = encode(doc) {
+        return marked;
+    }
+    if let Some(fields) = doc.as_object_mut() {
+        fields.remove("stages_omitted");
+    }
+    encoded
+}
+
 fn event_summary(printed: &mut Printed, doc: &mut Value, seq: u64, elapsed_ms: u64) {
-    let summary = |doc: &Value| wire::summary(seq, elapsed_ms, doc["run_id"].as_str(), doc);
+    event_summary_with_limit(printed, doc, seq, elapsed_ms, wire::SUMMARY_LIMIT);
+}
+
+fn event_summary_with_limit(
+    printed: &mut Printed,
+    doc: &mut Value,
+    seq: u64,
+    elapsed_ms: u64,
+    limit: usize,
+) {
+    let summary =
+        |doc: &Value| wire::summary_with_limit(seq, elapsed_ms, doc["run_id"].as_str(), doc, limit);
     let mut encoded = summary(doc);
+    let trace_dropped = encoded.is_err() && strip_trace_fields(doc);
+    if trace_dropped {
+        encoded = summary(doc);
+    }
     if encoded.is_err()
         && doc
             .as_object_mut()
@@ -361,10 +418,16 @@ fn event_summary(printed: &mut Printed, doc: &mut Value, seq: u64, elapsed_ms: u
     {
         encoded = summary(doc);
     }
-    let encoded = match encoded {
-        Err(_) if crate::runview::failure_output::omit(doc) > 0 => summary(doc),
-        result => result,
-    };
+    if encoded.is_err() && crate::runview::failure_output::omit(doc) > 0 {
+        encoded = summary(doc);
+    }
+    let encoded = encoded.map(|ok| {
+        if trace_dropped {
+            mark_stages_omitted_if_fits(doc, ok, summary)
+        } else {
+            ok
+        }
+    });
     printed.stdout = match encoded {
         Ok(summary) => summary,
         Err(_) => {
@@ -374,7 +437,7 @@ fn event_summary(printed: &mut Printed, doc: &mut Value, seq: u64, elapsed_ms: u
             let fallback = emit::failed(true, "run", &[fault], printed.exit);
             let mut report = serde_json::from_str(&fallback.stdout).expect("a diagnostic envelope");
             verdict::add(printed, &mut report, elapsed_ms, None, Mode::Events);
-            wire::summary(seq, elapsed_ms, doc["run_id"].as_str(), &report)
+            wire::summary_with_limit(seq, elapsed_ms, doc["run_id"].as_str(), &report, limit)
                 .expect("the refusal fits the event limit")
         }
     };

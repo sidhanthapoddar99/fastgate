@@ -27,6 +27,7 @@ impl Driver<'_, '_> {
     /// Settles each ready target that reuses a verified pass, and marks each one the decision
     /// drew for a verification sample. A run in shadow mode reuses nothing, so its workers decide.
     pub(super) fn settle_reused(&self, batch: &mut Batch, dir: &Folder) -> Result<(), Failure> {
+        let _span = fastgate_base::trace::span("coordinator_reuse");
         let Some((mode, args)) = self.work.reuse else {
             return Ok(());
         };

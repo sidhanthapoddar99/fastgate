@@ -167,7 +167,13 @@ fn shared(
         return unshared();
     };
     let path = folder.join(format!("{name}.json"));
-    if let Some(captured) = read(&path, argv, call.stamps) {
+    let cached = {
+        let _record = call
+            .build
+            .then(|| fastgate_base::trace::target_span("build_record", ctx.target));
+        read(&path, argv, call.stamps)
+    };
+    if let Some(captured) = cached {
         if let Some(note) = call.reused {
             ctx.launcher.note(note);
         }
@@ -191,6 +197,9 @@ fn shared(
     }
     let made = made?;
     if (call.keeps)(&made) {
+        let _record = call
+            .build
+            .then(|| fastgate_base::trace::target_span("build_record", ctx.target));
         keep(&path, argv, &made, call.stamps);
         if call.prune {
             prune(folder);
@@ -283,6 +292,7 @@ fn fresh(
     };
     let call = || capture_streamed(ctx, argv, funded, deadline, MAX_OUTPUT, stream);
     if build {
+        let _compile = fastgate_base::trace::target_span("build_compile_link", ctx.target);
         ctx.launcher.building(call)
     } else {
         call()
@@ -340,6 +350,7 @@ pub(super) fn wait_for(
         if let Some(tail) = tail.as_deref_mut() {
             tail.follow();
         }
+        fastgate_base::trace::record_poll_wakeup();
         std::thread::sleep(POLL.min(wait));
     }
 }

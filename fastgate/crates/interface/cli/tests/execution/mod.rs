@@ -8,6 +8,7 @@ mod parts;
 mod plan;
 mod run;
 mod session_environment;
+mod stage_timers;
 mod steps;
 mod verdict_cache;
 

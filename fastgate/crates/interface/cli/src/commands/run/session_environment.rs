@@ -59,6 +59,8 @@ fn enter(config: &Config) -> Result<(), Failure> {
     let colorterm = std::env::var("COLORTERM").ok();
     let display_args =
         crate::commands::gate::display_handoff_args(term.as_deref(), colorterm.as_deref());
+    let trace_seed =
+        fastgate_base::trace::handoff_re_exec().and_then(|seed| serde_json::to_string(&seed).ok());
     // Restart the same executable with the same PID, arguments and descriptors. This runs before
     // admission so tool probes, prepare steps and runners share the same environment.
     let why = fastgate_base::launch::replace_current(|command| {
@@ -66,7 +68,14 @@ fn enter(config: &Config) -> Result<(), Failure> {
         command
             .args(crate::commands::gate::handoff_args())
             .args(display_args)
-            .args(crate::commands::gate::replay_args());
+            .args(
+                trace_seed
+                    .iter()
+                    .flat_map(|seed| [fastgate_base::trace::ARG_MARKER, seed.as_str()]),
+            )
+            .args(crate::frame::strip_trace_args(
+                crate::commands::gate::replay_args(),
+            ));
         for name in names {
             command.env_remove(name);
         }

@@ -322,7 +322,10 @@ pub(super) fn judged(
     evidence
         .faults
         .extend(retire_fault(ctx.target, finished.retire));
-    let verdict = verdict::decide(&evidence);
+    let verdict = {
+        let _judge = fastgate_base::trace::agg_target_span("judging", ctx.target);
+        verdict::decide(&evidence)
+    };
     let first_failed = around::first_failed(&evidence, &verdict);
     Pass {
         verdict,

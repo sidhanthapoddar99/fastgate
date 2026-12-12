@@ -66,13 +66,13 @@ impl MonotonicDeadline {
 }
 
 #[cfg(unix)]
-fn monotonic_now() -> Option<Duration> {
+pub fn monotonic_now() -> Option<Duration> {
     let now = rustix::time::clock_gettime(rustix::time::ClockId::Monotonic);
     Some(Duration::new(now.tv_sec as u64, now.tv_nsec as u32))
 }
 
 #[cfg(windows)]
-fn monotonic_now() -> Option<Duration> {
+pub fn monotonic_now() -> Option<Duration> {
     use std::sync::OnceLock;
     static FREQUENCY: OnceLock<Option<u64>> = OnceLock::new();
     let frequency = (*FREQUENCY.get_or_init(|| {

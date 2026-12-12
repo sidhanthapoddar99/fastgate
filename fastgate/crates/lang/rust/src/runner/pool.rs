@@ -188,6 +188,7 @@ pub(super) fn execute_fed<R: Send>(
     let counts = Counts::default();
     let mut reader = Reader::default();
     let mut result = None;
+    let mut test_run = None;
     std::thread::scope(|scope| {
         let (send, receive) = mpsc::sync_channel::<Msg>(pool.member.width().max(1));
         start_dispatcher(scope, pool, (&queue, &counts), send.clone());
@@ -207,6 +208,11 @@ pub(super) fn execute_fed<R: Send>(
             queue.stop();
         }
         for msg in receive {
+            if matches!(msg, Msg::Release(_)) {
+                test_run.get_or_insert_with(|| {
+                    fastgate_base::trace::target_span("test_run", pool.ctx.target)
+                });
+            }
             reader.read(msg, &mut run, sink);
         }
         if let Ok(feeder) = feeder {
@@ -219,6 +225,7 @@ pub(super) fn execute_fed<R: Send>(
     if counts.ran.load(Ordering::Acquire) > 0 {
         retire(pool, &mut run, &counts);
     }
+    drop(test_run);
     Fed {
         run,
         feed: result,

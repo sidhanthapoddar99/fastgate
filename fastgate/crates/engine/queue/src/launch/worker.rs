@@ -37,6 +37,7 @@ impl Lease {
             match found.map(|ack| ack.start) {
                 Some(Start::Started(pid, start)) if (pid, start) == me => return Ok(()),
                 None | Some(Start::Authorizing) if Instant::now() < end => {
+                    fastgate_base::trace::record_poll_wakeup();
                     std::thread::sleep(Duration::from_millis(5));
                 }
                 _ => {

@@ -61,6 +61,8 @@ impl Settled {
     }
 }
 
+const MAX_TRACE_STAGES: usize = 16_384;
+
 struct Batch {
     graph: Graph<RunId>,
     steps: Vec<Value>,
@@ -75,6 +77,7 @@ struct Batch {
     results: BTreeMap<JobId, Settled>,
     report_bytes: usize,
     timing_bytes: usize,
+    trace_stages: usize,
     spans: BTreeMap<JobId, (Instant, Option<Instant>)>,
     interrupted: bool,
     /// The targets the run's reuse decision drew for a verification sample, whose workers run
@@ -102,6 +105,7 @@ impl Driver<'_, '_> {
             results: BTreeMap::new(),
             report_bytes: 0,
             timing_bytes: 0,
+            trace_stages: 0,
             spans: BTreeMap::new(),
             interrupted: false,
             sampled: BTreeSet::new(),
@@ -160,8 +164,12 @@ impl Driver<'_, '_> {
                         batch.interrupted = interrupted;
                         return Ok(());
                     }
-                    if let Ok(event) = receive.recv_timeout(Duration::from_millis(50)) {
-                        self.observe(batch, event)?;
+                    match receive.recv_timeout(Duration::from_millis(50)) {
+                        Ok(event) => self.observe(batch, event)?,
+                        Err(mpsc::RecvTimeoutError::Timeout) => {
+                            fastgate_base::trace::record_poll_wakeup();
+                        }
+                        Err(mpsc::RecvTimeoutError::Disconnected) => {}
                     }
                 }
             })();
@@ -384,6 +392,7 @@ impl Driver<'_, '_> {
         };
         let mut birth = None;
         let mut verified_exec = false;
+        fastgate_base::trace::record_worker_process();
         let mut observe = |pid| {
             if let Some(pid) = pid {
                 verified_exec = true;
@@ -528,6 +537,15 @@ impl Batch {
                 } else if let Err(failure) = packet.omit_timings("combined timing limit") {
                     return Settled::Unjudged(failure);
                 }
+            }
+            let total_stages = self
+                .trace_stages
+                .saturating_add(packet.worker.trace.stages.len());
+            if total_stages <= MAX_TRACE_STAGES {
+                self.trace_stages = total_stages;
+            } else {
+                packet.worker.trace.stages.clear();
+                packet.worker.trace.omitted = true;
             }
             if let Some(steps) = packet.worker.document["steps"].as_array() {
                 self.steps.extend(steps.iter().cloned());

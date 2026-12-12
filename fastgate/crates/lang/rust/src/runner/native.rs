@@ -171,6 +171,7 @@ impl RustRunner<'_> {
             own: planned.width,
             funded: funded.jobs(),
         };
+        let _docs = fastgate_base::trace::target_span("doctest", ctx.target);
         Ok(docs::run(self.settings, ctx, planned, filter, sink, width))
     }
 
@@ -218,7 +219,10 @@ impl RustRunner<'_> {
             })
             .collect();
         ctx.launcher.authorize_native_cases(deadline)?;
-        let inventory = harness::discover(ctx, &binaries, early.choice, width, deadline)?;
+        let inventory = {
+            let _discover = fastgate_base::trace::target_span("test_discover", ctx.target);
+            harness::discover(ctx, &binaries, early.choice, width, deadline)?
+        };
         match started {
             Some(started) => self.start_rest(feed, early, width, (&started, &binaries), &inventory),
             // A follower that stopped unexpectedly may have added cases it cannot account for.

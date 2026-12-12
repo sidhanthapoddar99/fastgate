@@ -151,7 +151,10 @@ impl Run<'_> {
         let rust = matches!(self.loaded.config.runs[target].kind, RunKind::Rust(_));
         let launched = environment.clone();
         let environment = effective_environment(environment, rust);
-        let (before, key) = self.keyed(target, &environment, &launched, listing)?;
+        let (before, key) = {
+            let _snap = fastgate_base::trace::target_span("cache_before_snapshot", target);
+            self.keyed(target, &environment, &launched, listing)?
+        };
         let (attempt, decision) = self
             .store
             .lookup_verdict(
@@ -270,15 +273,17 @@ impl Run<'_> {
     /// after every first look of this decision ended.
     fn look_again(&mut self, found: &Matched, listing: &Listing<'_>) -> Result<(), String> {
         let looked = &found.looked;
-        let after = self
-            .snapshot(
+        let after = {
+            let _snap = fastgate_base::trace::target_span("cache_confirm_snapshot", &looked.target);
+            self.snapshot(
                 &looked.target,
                 &looked.environment,
                 &looked.launched,
                 looked.before.inputs.stamps(),
                 listing,
             )
-            .map_err(|why| why.0)?;
+            .map_err(|why| why.0)?
+        };
         looked.before.verify_unchanged(&after).map_err(|why| why.0)
     }
 
