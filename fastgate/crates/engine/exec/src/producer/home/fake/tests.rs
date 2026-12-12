@@ -109,6 +109,7 @@ impl Fixture {
             argv: &argv,
             env: Vec::new(),
             unexported: &[],
+            removed: &[],
             isolated: false,
             cwd: self.folder.path(),
             marker: self.marker(),

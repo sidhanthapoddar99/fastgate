@@ -165,9 +165,8 @@ pub struct Theme {
 impl Theme {
     /// The scheme, drawn in 24-bit colour when the terminal says it can.
     pub fn detect(scheme: Scheme) -> Self {
-        let ct = std::env::var("COLORTERM")
-            .unwrap_or_default()
-            .to_lowercase();
+        let (_, colorterm) = fastgate_base::env::display_term();
+        let ct = colorterm.to_lowercase();
         Self {
             scheme,
             truecolor: ct.contains("truecolor") || ct.contains("24bit"),
@@ -179,8 +178,8 @@ impl Theme {
     /// terminal's own 16 colours, because a terminal that claims neither may draw an indexed
     /// colour as garbage.
     pub fn inline(scheme: Scheme) -> Self {
-        let read = |name| std::env::var(name).unwrap_or_default().to_lowercase();
-        let (colorterm, term) = (read("COLORTERM"), read("TERM"));
+        let (term, colorterm) = fastgate_base::env::display_term();
+        let (colorterm, term) = (colorterm.to_lowercase(), term.to_lowercase());
         let truecolor = colorterm.contains("truecolor") || colorterm.contains("24bit");
         let scheme = if truecolor || term.contains("256") {
             scheme

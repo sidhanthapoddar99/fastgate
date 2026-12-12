@@ -16,7 +16,10 @@ use fastgate_cache::{
     Unkeyable,
     declared::{self, Derived, Listing, RunInputs},
     input::InputStamp,
-    ordinary::{Attempt, Results, SampleRate, VerdictKey, VerdictNote, VerdictPass, VerdictState},
+    ordinary::{
+        Attempt, ChangedEnvironment, Results, SampleRate, VerdictKey, VerdictNote, VerdictPass,
+        VerdictState,
+    },
 };
 use fastgate_store::{Home, ProjectId};
 use fastgate_workspace::{
@@ -463,6 +466,7 @@ fn fresh(why: impl Into<String>) -> VerdictNote {
         state: VerdictState::Fresh,
         why: why.into(),
         changed: Vec::new(),
+        changed_environment: ChangedEnvironment::Unchanged,
         origin: None,
     }
 }

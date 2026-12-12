@@ -12,6 +12,7 @@ use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
 const HANDOFF: &str = "__gate-worktree";
+const DISPLAY_HANDOFF: &str = "__display-term";
 
 /// The encoded worktree this process hands on, once it resolved or took one.
 static KEPT: OnceLock<OsString> = OnceLock::new();
@@ -36,19 +37,58 @@ fn parse(value: &OsStr) -> Option<(u32, PathBuf)> {
 
 /// The worktree this process must take instead of resolving its name.
 pub(super) fn inherited(worker: bool) -> Result<Option<PathBuf>, Failure> {
-    let (value, _) = invocation();
+    let (value, _, _) = invocation();
     take(value.as_deref(), worker, std::process::id())
 }
 
-fn invocation() -> (Option<OsString>, impl Iterator<Item = OsString>) {
-    let mut args = std::env::args_os().skip(1).peekable();
-    let value = args.next_if(|arg| arg == HANDOFF).and_then(|_| args.next());
-    (value, args)
+/// The `(TERM, COLORTERM)` display hint handed across a self-restart, if present.
+pub(crate) fn display_term() -> Option<(String, String)> {
+    let (_, display, _) = invocation();
+    let raw = display?;
+    raw.to_str().map(fastgate_base::env::decode_display_term)
 }
 
-/// The arguments after argv[0] and the optional worktree handoff.
+/// Hidden arguments carrying `(TERM, COLORTERM)` across one self-restart.
+pub(crate) fn display_handoff_args(term: Option<&str>, colorterm: Option<&str>) -> Vec<OsString> {
+    match fastgate_base::env::encode_display_term(term, colorterm) {
+        Some(encoded) => vec![DISPLAY_HANDOFF.into(), encoded.into()],
+        None => Vec::new(),
+    }
+}
+
+fn invocation() -> (
+    Option<OsString>,
+    Option<OsString>,
+    impl Iterator<Item = OsString>,
+) {
+    parse_invocation(std::env::args_os().skip(1))
+}
+
+fn parse_invocation(
+    args: impl IntoIterator<Item = OsString>,
+) -> (
+    Option<OsString>,
+    Option<OsString>,
+    impl Iterator<Item = OsString>,
+) {
+    let mut args = args.into_iter().peekable();
+    let mut worktree = None;
+    let mut display = None;
+    loop {
+        if worktree.is_none() && args.next_if(|arg| arg == HANDOFF).is_some() {
+            worktree = args.next();
+        } else if display.is_none() && args.next_if(|arg| arg == DISPLAY_HANDOFF).is_some() {
+            display = args.next();
+        } else {
+            break;
+        }
+    }
+    (worktree, display, args)
+}
+
+/// The arguments after argv[0] and any private handoff pairs (worktree and display hint).
 pub(crate) fn replay_args() -> impl Iterator<Item = OsString> {
-    invocation().1
+    invocation().2
 }
 
 fn take(value: Option<&OsStr>, worker: bool, pid: u32) -> Result<Option<PathBuf>, Failure> {
@@ -94,7 +134,7 @@ pub(super) fn current_dir() -> Result<PathBuf, Failure> {
 
 #[cfg(test)]
 mod tests {
-    use super::{parse, take, value};
+    use super::{display_handoff_args, parse, parse_invocation, take, value};
     use fastgate_base::os_str::{NEVER_UNICODE, from_units, to_units};
     use std::ffi::{OsStr, OsString};
     use std::path::PathBuf;
@@ -145,5 +185,24 @@ mod tests {
             assert_eq!(take(value, false, pid).ok(), Some(None), "{value:?}");
         }
         assert_eq!(take(Some(OsStr::new("x")), false, 7).ok(), Some(None));
+    }
+
+    #[test]
+    fn display_handoff_is_stripped_from_replay_args() {
+        let mut argv: Vec<OsString> = vec!["__gate-worktree".into(), "7:/tmp/slot".into()];
+        argv.extend(display_handoff_args(
+            Some("xterm-256color"),
+            Some("truecolor"),
+        ));
+        argv.extend(["run".into(), "rust".into()]);
+        let (worktree, display, replay) = parse_invocation(argv);
+        assert_eq!(worktree.as_deref(), Some(OsStr::new("7:/tmp/slot")));
+        let decoded = display
+            .as_deref()
+            .and_then(OsStr::to_str)
+            .map(fastgate_base::env::decode_display_term);
+        assert_eq!(decoded, Some(("xterm-256color".into(), "truecolor".into())));
+        let rest: Vec<OsString> = replay.collect();
+        assert_eq!(rest, vec![OsString::from("run"), OsString::from("rust")]);
     }
 }

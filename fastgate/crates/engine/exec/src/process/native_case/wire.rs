@@ -29,6 +29,8 @@ pub(super) const REPLY_LIMIT: usize = 4096;
 pub(super) struct Order<'a> {
     pub(super) cap: Duration,
     pub(super) grace: Duration,
+    pub(super) isolated: bool,
+    pub(super) removed: &'a [&'static str],
     pub(super) cwd: &'a Path,
     pub(super) argv: &'a [String],
     pub(super) environment: &'a [(String, String)],
@@ -38,6 +40,8 @@ pub(super) struct Order<'a> {
 pub(super) struct Case {
     pub(super) cap: Duration,
     pub(super) grace: Duration,
+    pub(super) isolated: bool,
+    pub(super) removed: Vec<OsString>,
     pub(super) cwd: OsString,
     pub(super) argv: Vec<OsString>,
     pub(super) environment: Vec<(OsString, OsString)>,
@@ -106,6 +110,11 @@ fn encode(request: &Order<'_>) -> io::Result<Vec<u8>> {
     };
     field(request.cap.as_nanos().to_string().as_bytes())?;
     field(request.grace.as_nanos().to_string().as_bytes())?;
+    field(if request.isolated { b"1" } else { b"0" })?;
+    field(request.removed.len().to_string().as_bytes())?;
+    for name in request.removed {
+        field(name.as_bytes())?;
+    }
     field(request.cwd.as_os_str().as_bytes())?;
     field(request.argv.len().to_string().as_bytes())?;
     for argument in request.argv {
@@ -168,6 +177,15 @@ fn decode(payload: &[u8], stdout: OwnedFd, stderr: OwnedFd) -> io::Result<Case> 
     let mut fields = Fields(body.split(|byte| *byte == 0));
     let cap = fields.duration()?;
     let grace = fields.duration()?;
+    let isolated = match fields.next()? {
+        b"1" => true,
+        b"0" => false,
+        _ => return Err(invalid()),
+    };
+    let removed_count = fields.count()?;
+    let removed = (0..removed_count)
+        .map(|_| fields.text())
+        .collect::<io::Result<Vec<_>>>()?;
     let cwd = fields.text()?;
     let argc = fields.count()?;
     let argv = (0..argc)
@@ -183,6 +201,8 @@ fn decode(payload: &[u8], stdout: OwnedFd, stderr: OwnedFd) -> io::Result<Case> 
     Ok(Case {
         cap,
         grace,
+        isolated,
+        removed,
         cwd,
         argv,
         environment,
@@ -257,6 +277,8 @@ mod tests {
             cwd: Path::new("/tmp"),
             cap: Duration::from_nanos(7),
             grace: Duration::from_secs(2),
+            isolated: true,
+            removed: &["LC_ALL"],
         };
         let (mut out, out_write) = std::io::pipe().unwrap();
         let (_err, err_write) = std::io::pipe().unwrap();
@@ -264,6 +286,8 @@ mod tests {
         let case = receive_case(&supervisor).unwrap().expect("a case");
         assert_eq!(case.cap, Duration::from_nanos(7));
         assert_eq!(case.grace, Duration::from_secs(2));
+        assert!(case.isolated);
+        assert_eq!(case.removed, [OsString::from("LC_ALL")]);
         assert_eq!(case.cwd, "/tmp");
         assert_eq!(case.argv, ["/bin/echo", "a b", ""]);
         assert_eq!(

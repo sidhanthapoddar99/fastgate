@@ -36,7 +36,11 @@ fn environment_hints(loaded: &Loaded, hints: &mut Vec<String>) {
     let mut stripped = Vec::new();
     let mut unlisted = 0;
     for (name, _) in std::env::vars_os() {
-        let remove = strips(&name, &loaded.config.strip_session_env);
+        let remove = strips(
+            &name,
+            &loaded.config.strip_session_env,
+            &loaded.config.pass_env,
+        );
         match name.into_string() {
             Ok(name) if remove => stripped.push(name),
             Ok(name) if is_name(&name) => (),

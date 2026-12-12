@@ -66,6 +66,9 @@ pub(crate) fn worker_args_for(
 
 /// Runs fastgate with this process's arguments and returns its exit code.
 pub(crate) fn main() -> std::process::ExitCode {
+    if let Some((term, colorterm)) = crate::commands::gate::display_term() {
+        fastgate_base::env::set_display_term(term, colorterm);
+    }
     let mut args: Vec<OsString> = std::env::args_os()
         .take(1)
         .chain(crate::commands::gate::replay_args())

@@ -211,6 +211,7 @@ impl Unit {
         outer: Option<&Unit>,
         plan: &Plan<'_>,
         inherit: bool,
+        removed: &[&str],
     ) -> io::Result<JobChild> {
         let unit = self.job_unit();
         if !unit.made {
@@ -219,8 +220,8 @@ impl Unit {
             ));
         }
         match outer {
-            Some(outer) => spawn_env(&[&outer.job_unit().job, &unit.job], plan, inherit),
-            None => spawn_env(&[&unit.job], plan, inherit),
+            Some(outer) => spawn_env(&[&outer.job_unit().job, &unit.job], plan, inherit, removed),
+            None => spawn_env(&[&unit.job], plan, inherit, removed),
         }
     }
 

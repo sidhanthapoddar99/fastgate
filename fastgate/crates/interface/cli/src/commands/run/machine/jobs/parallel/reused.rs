@@ -14,12 +14,12 @@ use crate::runview::output::{self, Shown};
 use fastgate_base::RunId;
 use fastgate_diag::{Diagnostic, Severity};
 use fastgate_run::folder::Folder;
+use fastgate_run::language::Languages;
 use fastgate_run::session::graph::{Observation, State};
 use fastgate_run::session::{self, Report, TargetReport};
 use fastgate_run::verdict_cache::{self, Notes};
 use fastgate_workspace::config::{Config, JobId, RunKind};
 use std::collections::BTreeMap;
-use std::path::Path;
 
 type Asked = Vec<(String, BTreeMap<String, String>)>;
 
@@ -30,10 +30,7 @@ impl Driver<'_, '_> {
         let Some((mode, args)) = self.work.reuse else {
             return Ok(());
         };
-        if crate::commands::run::reuse::shadow(args)
-            || self.interrupt.requested()
-            || !pwd_names_cwd()
-        {
+        if crate::commands::run::reuse::shadow(args) || self.interrupt.requested() {
             return Ok(());
         }
         let go_cache = || {
@@ -67,7 +64,7 @@ impl Driver<'_, '_> {
         });
         match verdict_cache::Run::new(scope, reload) {
             Some(verdicts) => {
-                let decided = (&planned.config, verdicts);
+                let decided = (&planned.config, &languages, verdicts);
                 self.settle_decided(batch, (dir, max_output(args)), decided)
             }
             None => Ok(()),
@@ -80,9 +77,9 @@ impl Driver<'_, '_> {
         &self,
         batch: &mut Batch,
         (dir, max_output): (&Folder, usize),
-        (planned, mut verdicts): (&Config, verdict_cache::Run<'_>),
+        (planned, languages, mut verdicts): (&Config, &Languages<'_>, verdict_cache::Run<'_>),
     ) -> Result<(), Failure> {
-        let asked = self.asked(batch, planned, &verdicts);
+        let asked = self.asked(batch, planned, languages, &verdicts);
         if asked.is_empty() {
             return Ok(());
         }
@@ -107,7 +104,13 @@ impl Driver<'_, '_> {
     /// Each ready whole Rust target of the planned `config` that may reuse a pass, with the
     /// environment its worker would key it by: the lease's variables and the target's own over
     /// fastgate's.
-    fn asked(&self, batch: &Batch, config: &Config, verdicts: &verdict_cache::Run<'_>) -> Asked {
+    fn asked(
+        &self,
+        batch: &Batch,
+        config: &Config,
+        languages: &Languages<'_>,
+        verdicts: &verdict_cache::Run<'_>,
+    ) -> Asked {
         if self.work.filter.is_some() {
             return Vec::new();
         }
@@ -130,7 +133,20 @@ impl Driver<'_, '_> {
                 }
                 let mut environment: BTreeMap<_, _> = lease.iter().cloned().collect();
                 environment.extend(run.env.clone());
-                Some((name.clone(), session::kept_environment(environment)?))
+                let env = if config.strict_env {
+                    let cwd = run.cwd.as_deref().unwrap_or(&self.work.loaded.root);
+                    session::strict_environment(
+                        cwd,
+                        environment,
+                        &run.env,
+                        &config.pass_env,
+                        languages.inherited_env(),
+                    )
+                    .ok()?
+                } else {
+                    session::kept_environment(environment, &run.env, &config.pass_env)?
+                };
+                Some((name.clone(), env))
             })
             .collect()
     }
@@ -225,20 +241,6 @@ impl Driver<'_, '_> {
         diagnostics.extend(keys.as_ref().err().cloned());
         (diagnostics, keys.is_ok())
     }
-}
-
-/// Whether this process's `PWD` names its working folder. A worker starts in that folder, and the
-/// shell that starts it keeps such a `PWD` as it is but replaces any other with the folder's
-/// resolved path. A target's key holds `PWD`, so only then is the `PWD` this process keys a target
-/// by the one its worker would key and run it with.
-fn pwd_names_cwd() -> bool {
-    use fastgate_base::fs::file::id_following;
-    let Some(pwd) = std::env::var_os("PWD").map(std::path::PathBuf::from) else {
-        return false;
-    };
-    pwd.is_absolute()
-        && id_following(&pwd)
-            .is_ok_and(|named| id_following(Path::new(".")).is_ok_and(|cwd| cwd == named))
 }
 
 /// The note `notes` keeps for `name` alone, as the run of that one target would show it.

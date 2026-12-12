@@ -521,7 +521,12 @@
         "state": { "enum": ["fresh", "reused", "sampled"] },
         "why": { "type": "string" },
         "origin": { "type": "string" },
-        "changed": { "type": "array", "items": { "type": "string" } }
+        "changed": { "type": "array", "items": { "type": "string" } },
+        "changed_environment": {
+          "type": ["array", "null"],
+          "items": { "type": "string" },
+          "description": "Environment variable names whose keyed hashes differed when `changed` includes \"environment\"; null when the previous record predates per-name hashes."
+        }
       }
     },
     "shadow": {

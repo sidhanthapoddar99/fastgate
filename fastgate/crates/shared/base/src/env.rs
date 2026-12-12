@@ -31,6 +31,33 @@ pub const TOOL_WIDTH_ENV_NAMES: [&str; 4] = [
     "CTEST_PARALLEL_LEVEL",
 ];
 
+/// Internal control variable active while a queue lease owns `TMPDIR`.
+pub const TEMP_CONTROL_ENV: &str = "FG_TEMP_CONTROL";
+
+/// Per-start shell and systemd variables removed by the startup guard.
+pub const LAUNCHER_STRIPPED_NAMES: [&str; 4] = ["INVOCATION_ID", "PWD", "OLDPWD", "SHLVL"];
+
+/// Exact variable names that `[cache] pass-env` must refuse beside every `FASTGATE_*` name:
+/// the shell, systemd or fastgate itself sets or omits each per start, so the pass key does not
+/// hold an inherited value for them.
+pub const PASS_ENV_RESERVED: [&str; 11] = {
+    let [inv, pwd, oldpwd, shlvl] = LAUNCHER_STRIPPED_NAMES;
+    let [cargo, rust, cmake, ctest] = TOOL_WIDTH_ENV_NAMES;
+    [
+        "_",
+        oldpwd,
+        pwd,
+        shlvl,
+        inv,
+        TEMP_CONTROL_ENV,
+        "TMPDIR",
+        cargo,
+        rust,
+        cmake,
+        ctest,
+    ]
+};
+
 /// Every variable supplied by a verified lease. The slots binding is optional.
 pub const LEASE_ENV_NAMES: [&str; 8] = {
     let [cargo, rust, cmake, ctest] = TOOL_WIDTH_ENV_NAMES;
@@ -207,36 +234,197 @@ pub fn default_path() -> Option<std::ffi::OsString> {
     cfg!(unix).then(|| "/usr/local/bin:/usr/bin:/bin".into())
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use std::collections::BTreeSet;
-
-    #[test]
-    fn every_fastgate_name_is_distinct_and_shares_the_prefix() {
-        let names: BTreeSet<&str> = ALL.into_iter().collect();
-        assert_eq!(names.len(), ALL.len());
-        assert!(names.iter().all(|name| name.starts_with(PREFIX)));
+/// Encodes `TERM` and `COLORTERM` into one argument value for fastgate's self-restart, returning
+/// `None` when neither is set.
+pub fn encode_display_term(term: Option<&str>, colorterm: Option<&str>) -> Option<String> {
+    if term.is_none() && colorterm.is_none() {
+        return None;
     }
+    let clean = |s: Option<&str>| s.unwrap_or_default().replace(['\x1f', '\0'], "");
+    Some(format!("{}\x1f{}", clean(term), clean(colorterm)))
+}
 
-    #[test]
-    fn the_lease_list_holds_the_lease_names_and_the_tool_widths() {
-        assert_eq!(LEASE_ENV_NAMES[..3], [LEASE_ENV, THREADS_ENV, MEMORY_ENV]);
-        assert_eq!(LEASE_ENV_NAMES[3..7], TOOL_WIDTH_ENV_NAMES);
-        assert_eq!(LEASE_ENV_NAMES[7], SLOTS_ENV);
-    }
-
-    #[test]
-    fn a_name_is_folded_to_upper_case_only_where_case_is_ignored() {
-        assert_eq!(fold_name_on("Path".into(), true), "PATH");
-        assert_eq!(fold_name_on("Path".into(), false), "Path");
-    }
-
-    #[test]
-    fn the_carried_names_are_the_locale_and_java_and_windows_adds_its_system_root() {
-        let names = carried_names();
-        assert_eq!(names[..4], ["JAVA_HOME", "LANG", "LC_ALL", "LC_CTYPE"]);
-        assert_eq!(names.contains(&"SYSTEMROOT"), cfg!(windows));
-        assert_eq!(default_path().is_some(), cfg!(unix));
+/// Decodes a display-term handoff value back into `(TERM, COLORTERM)`.
+pub fn decode_display_term(raw: &str) -> (String, String) {
+    match raw.split_once('\x1f') {
+        Some((term, colorterm)) => (term.to_owned(), colorterm.to_owned()),
+        None => (raw.to_owned(), String::new()),
     }
 }
+
+static DISPLAY_TERM: std::sync::OnceLock<(String, String)> = std::sync::OnceLock::new();
+
+/// Records `(TERM, COLORTERM)` handed through fastgate's self-restart arguments before
+/// [`display_term`] is read. Later calls have no effect.
+pub fn set_display_term(term: String, colorterm: String) {
+    let _ = DISPLAY_TERM.set((term, colorterm));
+}
+
+/// Reads `(TERM, COLORTERM)` once for fastgate's own terminal display, using the values handed
+/// across a self-restart when present, else the process's `TERM` and `COLORTERM`.
+pub fn display_term() -> (&'static str, &'static str) {
+    let (term, colorterm) = DISPLAY_TERM.get_or_init(|| {
+        (
+            std::env::var("TERM").unwrap_or_default(),
+            std::env::var("COLORTERM").unwrap_or_default(),
+        )
+    });
+    (term.as_str(), colorterm.as_str())
+}
+
+/// The fixed locale fastgate installs before keying or running tests on Unix hosts. Probes once
+/// when needed and picks the first available of `C.UTF-8`, `en_US.UTF-8`, and `C`. Processes that
+/// already inherit the chosen locale skip the probe. Windows uses code pages rather than POSIX
+/// `LC_ALL`, so it leaves the inherited locale untouched.
+pub fn fixed_locale() -> Option<&'static str> {
+    #[cfg(unix)]
+    {
+        static LOCALE: std::sync::OnceLock<&'static str> = std::sync::OnceLock::new();
+        Some(*LOCALE.get_or_init(probe_fixed_locale))
+    }
+    #[cfg(not(unix))]
+    {
+        None
+    }
+}
+
+#[cfg(unix)]
+fn probe_fixed_locale() -> &'static str {
+    let current = std::env::var("LC_ALL").ok();
+    let leased = std::env::var_os(LEASE_ENV).is_some();
+    let macos_has_c_utf8 =
+        cfg!(target_os = "macos") && std::path::Path::new("/usr/share/locale/C.UTF-8").exists();
+    if let Some(kept) = inherited_fixed_locale(
+        current.as_deref(),
+        leased,
+        cfg!(target_os = "macos"),
+        macos_has_c_utf8,
+    ) {
+        return kept;
+    }
+    let run = |program: &str| {
+        let mut command = std::process::Command::new(program);
+        command.arg("-a").env("LC_ALL", "C");
+        crate::launch::output(&mut command)
+    };
+    let output = match run("locale") {
+        Ok(out) => Ok(out),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => run("/usr/bin/locale"),
+        Err(err) => Err(err),
+    };
+    let Ok(output) = output else {
+        return "C";
+    };
+    if !output.status.success() {
+        return "C";
+    }
+    select_fixed_locale(&String::from_utf8_lossy(&output.stdout))
+}
+
+/// Reuses an inherited `LC_ALL` without spawning `locale -a` when it already names the locale
+/// fastgate would pick: `C.UTF-8` is always top priority, leased coordinator/worker processes
+/// inherit whatever the starter selected, and macOS hosts without `C.UTF-8` select `en_US.UTF-8`.
+#[cfg(any(unix, test))]
+fn inherited_fixed_locale(
+    lc_all: Option<&str>,
+    leased: bool,
+    macos: bool,
+    macos_has_c_utf8: bool,
+) -> Option<&'static str> {
+    match lc_all {
+        Some("C.UTF-8") => Some("C.UTF-8"),
+        Some("en_US.UTF-8") if leased || (macos && !macos_has_c_utf8) => Some("en_US.UTF-8"),
+        Some("C") if leased => Some("C"),
+        _ => None,
+    }
+}
+
+#[cfg(any(unix, test))]
+fn select_fixed_locale(available: &str) -> &'static str {
+    let mut has_en_us_utf8 = false;
+    for line in available.lines() {
+        let trimmed = line.trim();
+        if trimmed.eq_ignore_ascii_case("C.UTF-8") || trimmed.eq_ignore_ascii_case("C.utf8") {
+            return "C.UTF-8";
+        }
+        if trimmed.eq_ignore_ascii_case("en_US.UTF-8") || trimmed.eq_ignore_ascii_case("en_US.utf8")
+        {
+            has_en_us_utf8 = true;
+        }
+    }
+    if has_en_us_utf8 { "en_US.UTF-8" } else { "C" }
+}
+
+/// Whether `name` is a POSIX locale environment variable (`LANG`, `LANGUAGE`, or `LC_*`).
+pub fn is_locale_name(name: &str) -> bool {
+    matches!(name, "LANG" | "LANGUAGE") || name.starts_with("LC_")
+}
+
+/// Whether `name` belongs to the built-in tool list that strict environment mode forwards to tests
+/// beside declared `env`, `pass-env`, and language-specific variables.
+pub fn is_strict_tool_name(name: &str) -> bool {
+    const COMMON: &[&str] = &[
+        "PATH",
+        "HOME",
+        "TMPDIR",
+        "LC_ALL",
+        "CARGO",
+        "CARGO_HOME",
+        "RUSTUP_HOME",
+        "RUSTUP_TOOLCHAIN",
+        "RUSTC",
+        "RUSTDOC",
+        "RUSTFLAGS",
+        "RUSTDOCFLAGS",
+        "RUST_TEST_THREADS",
+        "RUST_BACKTRACE",
+        "RUST_LIB_BACKTRACE",
+        "CC",
+        "CXX",
+        "AR",
+        "LD",
+        "CFLAGS",
+        "CXXFLAGS",
+        "CPPFLAGS",
+        "LDFLAGS",
+        "PKG_CONFIG",
+        "PKG_CONFIG_PATH",
+        "PKG_CONFIG_LIBDIR",
+        "PKG_CONFIG_SYSROOT_DIR",
+        "CMAKE_BUILD_PARALLEL_LEVEL",
+        "CTEST_PARALLEL_LEVEL",
+    ];
+    const WINDOWS_EXTRA: &[&str] = &[
+        "TEMP",
+        "TMP",
+        "SYSTEMROOT",
+        "USERPROFILE",
+        "COMSPEC",
+        "PATHEXT",
+    ];
+    const CARGO_EXCLUDED_PREFIXES: &[&str] = &["CARGO_BIN_EXE_", "CARGO_PKG_", "CARGO_MANIFEST_"];
+    const CARGO_EXCLUDED_EXACT: &[&str] = &[
+        "CARGO_CRATE_NAME",
+        "CARGO_PRIMARY_PACKAGE",
+        "CARGO_TARGET_TMPDIR",
+    ];
+    if COMMON.contains(&name) {
+        return true;
+    }
+    if cfg!(windows) && WINDOWS_EXTRA.contains(&name) {
+        return true;
+    }
+    if fixed_locale().is_none() && is_locale_name(name) {
+        return true;
+    }
+    if name.starts_with("CARGO_") {
+        return !CARGO_EXCLUDED_EXACT.contains(&name)
+            && !CARGO_EXCLUDED_PREFIXES
+                .iter()
+                .any(|prefix| name.starts_with(prefix));
+    }
+    name.starts_with("RUSTUP_") || name.starts_with("RUSTC_") || name.starts_with("RUSTDOC_")
+}
+
+#[cfg(test)]
+mod tests;

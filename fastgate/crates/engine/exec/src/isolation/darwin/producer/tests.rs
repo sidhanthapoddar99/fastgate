@@ -10,6 +10,7 @@ fn spec<'a>(argv: &'a [String], cwd: &'a std::path::Path) -> Spec<'a> {
         argv,
         env: Vec::new(),
         unexported: &[],
+        removed: &[],
         isolated: false,
         cwd,
         marker: cwd.join("unused-marker"),

@@ -21,6 +21,8 @@ const FORMAT: &str = "declared-verdict-v3";
 pub struct VerdictKey {
     pub selector: String,
     pub parts: BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub environment: BTreeMap<String, String>,
 }
 
 pub struct VerdictPass {
@@ -222,9 +224,14 @@ impl Results {
         }
         parts.insert("action".into(), hash(arguments));
         let mut env = Sha256::new();
+        let mut environment_hashes = BTreeMap::new();
         for (name, value) in environment {
             feed(&mut env, b"name", name.as_encoded_bytes());
             recipe::value(&mut env, b"value", value, root);
+            let mut item = Sha256::new();
+            feed(&mut item, b"name", name.as_encoded_bytes());
+            recipe::value(&mut item, b"value", value, root);
+            environment_hashes.insert(name.to_string_lossy().into_owned(), hash(item));
         }
         parts.insert("environment".into(), hash(env));
         let mut stamps = BTreeMap::<_, Sha256>::new();
@@ -265,6 +272,7 @@ impl Results {
         VerdictKey {
             selector: hash(selector),
             parts,
+            environment: environment_hashes,
         }
     }
 }

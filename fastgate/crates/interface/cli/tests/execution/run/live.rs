@@ -79,9 +79,20 @@ fn a_terminal_gets_the_live_view_and_no_color_the_same_lines_plainly() {
     let colour = [("TERM", "xterm-256color"), ("COLORTERM", "truecolor")];
     let (code, shown) = on_a_terminal(&s, &["run", "t"], &colour, None);
     assert_eq!(code, Some(0), "{shown}");
-    assert!(shown.contains("\u{1b}["), "colour on a terminal: {shown:?}");
+    assert!(
+        shown.contains("\u{1b}[38;2;"),
+        "truecolor preserved across self-restart: {shown:?}"
+    );
     assert!(shown.contains("Passed"), "{shown:?}");
     assert!(shown.contains('✓'), "{shown:?}");
+
+    let (code, shown) = on_a_terminal(&s, &["run", "t"], &[("TERM", "dumb")], None);
+    assert_eq!(code, Some(0), "{shown}");
+    assert!(
+        !shown.contains('\u{1b}'),
+        "TERM=dumb preserved across self-restart: {shown:?}"
+    );
+    assert!(shown.contains("Passed"), "{shown:?}");
 }
 
 #[test]

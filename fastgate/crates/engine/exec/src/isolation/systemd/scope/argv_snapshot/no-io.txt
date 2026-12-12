@@ -55,7 +55,7 @@
 |   fi
 | }
 | shopt -s execfail || exit 125
-| unset -v INVOCATION_ID || exit 125
+| unset -v INVOCATION_ID PWD OLDPWD || exit 125
 | printf ready > "$1" || exit 125
 | exec -- "${@:2}"
 | # Only a failed exec returns. Truncating the existing marker needs no new space.
@@ -132,7 +132,7 @@
 | shopt -s execfail || exit 125
 | check_name CARGO_TARGET_DIR || exit 125
 | check_name RUSTFLAGS || exit 125
-| unset -v INVOCATION_ID || exit 125
+| unset -v INVOCATION_ID PWD OLDPWD || exit 125
 | printf ready > "$1" || exit 125
 | CARGO_TARGET_DIR=${FASTGATE_GUARD_V_0} RUSTFLAGS=${FASTGATE_GUARD_V_1} exec -- "${@:2}"
 | # Only a failed exec returns. Truncating the existing marker needs no new space.
@@ -211,7 +211,7 @@
 | shopt -s execfail || exit 125
 | check_name CARGO_TARGET_DIR || exit 125
 | check_name RUSTFLAGS || exit 125
-| unset -v INVOCATION_ID || exit 125
+| unset -v INVOCATION_ID PWD OLDPWD || exit 125
 | printf ready > "$1" || exit 125
 | CARGO_TARGET_DIR=${FASTGATE_GUARD_V_0} RUSTFLAGS=${FASTGATE_GUARD_V_1} exec -- "${@:2}"
 | # Only a failed exec returns. Truncating the existing marker needs no new space.
@@ -290,9 +290,10 @@
 | shopt -s execfail || exit 125
 | check_name CARGO_TARGET_DIR || exit 125
 | check_name RUSTFLAGS || exit 125
-| names=$(compgen -e) || exit 125
+| names=$(compgen -e || true)
 | for name in $names; do export -n "$name"; done
-| unset -v INVOCATION_ID || exit 125
+| unset -v INVOCATION_ID PWD OLDPWD || exit 125
+| unset -v SHLVL && declare -a SHLVL || exit 125
 | printf ready > "$1" || exit 125
 | CARGO_TARGET_DIR=${FASTGATE_GUARD_V_0} RUSTFLAGS=${FASTGATE_GUARD_V_1} exec -- "${@:2}"
 | # Only a failed exec returns. Truncating the existing marker needs no new space.
@@ -332,7 +333,7 @@
 | shopt -s execfail || exit 125
 | check_name CARGO_TARGET_DIR || exit 125
 | check_name RUSTFLAGS || exit 125
-| unset -v INVOCATION_ID || exit 125
+| unset -v INVOCATION_ID PWD OLDPWD || exit 125
 | printf ready > "$1" || exit 125
 | CARGO_TARGET_DIR=${FASTGATE_GUARD_V_0} RUSTFLAGS=${FASTGATE_GUARD_V_1} exec -- "${@:2}"
 | # Only a failed exec returns. Truncating the existing marker needs no new space.
@@ -368,9 +369,10 @@
 | shopt -s execfail || exit 125
 | check_name CARGO_TARGET_DIR || exit 125
 | check_name RUSTFLAGS || exit 125
-| names=$(compgen -e) || exit 125
+| names=$(compgen -e || true)
 | for name in $names; do export -n "$name"; done
-| unset -v INVOCATION_ID || exit 125
+| unset -v INVOCATION_ID PWD OLDPWD || exit 125
+| unset -v SHLVL && declare -a SHLVL || exit 125
 | printf ready > "$1" || exit 125
 | CARGO_TARGET_DIR=${FASTGATE_GUARD_V_0} RUSTFLAGS=${FASTGATE_GUARD_V_1} exec -- "${@:2}"
 | # Only a failed exec returns. Truncating the existing marker needs no new space.

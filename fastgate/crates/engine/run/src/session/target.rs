@@ -375,6 +375,10 @@ fn launcher(
     }
     let launcher = Launcher::new(cwd, &t.run.wrap, &env, t.dir, log_name, slice, t.share)?
         .with_unexported_env(req.languages.unexported_env())
+        .with_removed_env(super::environment::dropped_locale_vars(
+            &t.run.env,
+            &req.config.pass_env,
+        ))
         .with_isolated_environment(isolated)
         .with_redactor(super::run_redactor(req.config, req.filter))
         .with_work_check(t.share.work_check());

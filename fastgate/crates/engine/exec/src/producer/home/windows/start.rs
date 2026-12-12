@@ -58,7 +58,7 @@ pub(super) fn start(
         shares_output: false,
     };
     let mut child = unit
-        .start_job(outer, &plan, !spec.isolated)
+        .start_job(outer, &plan, !spec.isolated, spec.removed)
         .map_err(|e| fault(&e))?;
     let out = child.stdout.take().map(|s| Box::new(s) as Stream);
     let err = child.stderr.take().map(|s| Box::new(s) as Stream);

@@ -164,7 +164,14 @@ impl Run<'_> {
             .into_attempt()
             .map_err(|_| "the cache is disabled or its generation could not be read")?;
         let mut note = fresh("there is no matching verified pass");
-        note.changed = self.store.verdict_changes(&self.loaded.root, target, &key);
+        let diff = self.store.verdict_changes(&self.loaded.root, target, &key);
+        note.changed = diff.parts;
+        note.changed_environment = diff.environment;
+        if let Some(detail) = note.changed_environment.describe() {
+            note.why.push_str(" (");
+            note.why.push_str(&detail);
+            note.why.push(')');
+        }
         let looked = Looked {
             target: target.into(),
             environment,

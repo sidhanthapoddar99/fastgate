@@ -178,6 +178,7 @@ impl FakeHome {
             argv: &argv,
             env: spec.env.clone(),
             unexported: spec.unexported,
+            removed: spec.removed,
             isolated: spec.isolated,
             cwd: spec.cwd,
             marker,

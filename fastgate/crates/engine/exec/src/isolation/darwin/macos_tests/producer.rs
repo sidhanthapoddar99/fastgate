@@ -12,6 +12,7 @@ fn started(groups: &Groups, script: &str, cwd: &std::path::Path) -> Producer {
         argv: &argv,
         env: Vec::new(),
         unexported: &[],
+        removed: &[],
         isolated: false,
         cwd,
         marker: cwd.join("unused-marker"),

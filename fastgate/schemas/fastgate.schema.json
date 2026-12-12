@@ -37,7 +37,9 @@
         "include-ignored": [],
         "default-excludes": true,
         "exclude": [],
-        "strip-session-env": []
+        "strip-session-env": [],
+        "env-mode": "inherit",
+        "pass-env": []
       }
     },
     "log": {
@@ -248,14 +250,60 @@
           "items": {
             "type": "string",
             "pattern": "^[A-Za-z_][A-Za-z0-9_]*$",
-            "not": {
-              "pattern": "^(HOME|PATH)$|^(FASTGATE_|FG_|GIT_|LD_|XDG_)"
-            }
+            "anyOf": [
+              {
+                "enum": [
+                  "XDG_SESSION_CLASS",
+                  "XDG_SESSION_DESKTOP",
+                  "XDG_SESSION_EXTRA_DEVICE_ACCESS",
+                  "XDG_SESSION_ID",
+                  "XDG_SESSION_PATH",
+                  "XDG_SESSION_TYPE"
+                ]
+              },
+              {
+                "not": {
+                  "pattern": "^(HOME|PATH)$|^(FASTGATE_|FG_|GIT_|LD_|XDG_)"
+                }
+              }
+            ]
           },
           "description": "Additional exact inherited environment names to remove before launching workloads."
+        },
+        "env-mode": {
+          "$ref": "#/$defs/EnvMode",
+          "description": "How inherited environment variables reach tests: `inherit` keeps everything outside the\nsession noise list (default); `strict` forwards only declared variables (`env` and\n`pass-env`) and the built-in tool list.",
+          "default": "inherit"
+        },
+        "pass-env": {
+          "type": "array",
+          "default": [],
+          "items": {
+            "type": "string",
+            "pattern": "^[A-Za-z_][A-Za-z0-9_]*$",
+            "not": {
+              "pattern": "^(FASTGATE_|(_|OLDPWD|PWD|SHLVL|INVOCATION_ID|FG_TEMP_CONTROL|TMPDIR|CARGO_BUILD_JOBS|RUST_TEST_THREADS|CMAKE_BUILD_PARALLEL_LEVEL|CTEST_PARALLEL_LEVEL)$)"
+            }
+          },
+          "description": "Exact inherited environment names kept for workloads: in `inherit` mode they override\nbuilt-in session stripping; in `strict` mode they are forwarded beside `env` and the\nbuilt-in tool list."
         }
       },
       "description": "`[cache]`: settings for input walks and the inherited run environment."
+    },
+    "EnvMode": {
+      "oneOf": [
+        {
+          "type": "string",
+          "const": "inherit",
+          "description": "Inherit fastgate's environment after session noise and locale normalization."
+        },
+        {
+          "type": "string",
+          "const": "strict",
+          "description": "Forward only declared variables (`env` and `pass-env`) and the built-in tool list."
+        }
+      ],
+      "description": "How inherited environment variables reach tests."
     },
     "LogSection": {
       "type": "object",

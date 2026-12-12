@@ -78,6 +78,10 @@ pub struct Request<'a> {
     /// one, instead of a supervisor started for this case alone. Such a supervisor lives until
     /// [`finish_group`], so only a pool of cases that ends with it may ask for one.
     pub pooled: bool,
+    /// Start the case with only `environment` and nothing inherited from the supervisor.
+    pub isolated: bool,
+    /// Inherited environment variables removed before applying `environment`.
+    pub removed: &'a [&'static str],
 }
 
 /// A scoped worker may launch cases only while it is part of that verified allocation.
@@ -212,7 +216,12 @@ fn supervisor_command(request: &Request<'_>, report: &Path) -> io::Result<Comman
         .arg(report)
         .arg(request.cap.as_nanos().to_string())
         .arg(request.grace.as_nanos().to_string())
-        .args(request.argv)
+        .arg(if request.isolated { "1" } else { "0" })
+        .args(request.argv);
+    for name in request.removed {
+        supervisor.env_remove(name);
+    }
+    supervisor
         .envs(
             request
                 .environment
@@ -263,8 +272,16 @@ fn supervise(mut args: impl Iterator<Item = std::ffi::OsString>) -> io::Result<(
     };
     let cap = duration()?;
     let grace = duration()?;
+    let isolated = match args.next().and_then(|s| s.into_string().ok()).as_deref() {
+        Some("1") => true,
+        Some("0") => false,
+        _ => return Err(io::ErrorKind::InvalidInput.into()),
+    };
     let program = args.next().ok_or(io::ErrorKind::InvalidInput)?;
     let mut command = Command::new(program);
+    if isolated {
+        command.env_clear();
+    }
     command
         .args(args)
         .stdin(Stdio::null())

@@ -27,7 +27,7 @@ const LOOK: Duration = Duration::from_secs(1);
 /// `NO_COLOR` set.
 fn colours(terminal: bool) -> bool {
     let no_color = std::env::var_os("NO_COLOR").is_some_and(|v| !v.is_empty());
-    let dumb = std::env::var("TERM").is_ok_and(|t| t == "dumb");
+    let dumb = fastgate_base::env::display_term().0 == "dumb";
     terminal && !no_color && !dumb
 }
 

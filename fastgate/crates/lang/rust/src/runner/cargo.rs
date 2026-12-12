@@ -377,7 +377,11 @@ fn configured(ctx: &RunCtx<'_>, name: &str) -> Option<String> {
     ctx.launcher
         .configured_environment(name)
         .map(str::to_owned)
-        .or_else(|| std::env::var(name).ok())
+        .or_else(|| {
+            (!ctx.launcher.is_isolated())
+                .then(|| std::env::var(name).ok())
+                .flatten()
+        })
 }
 
 #[derive(Default, Clone)]
@@ -667,7 +671,11 @@ fn loader_env(
         .launcher
         .configured_environment(key)
         .map(Into::into)
-        .or_else(|| std::env::var_os(key));
+        .or_else(|| {
+            (!ctx.launcher.is_isolated())
+                .then(|| std::env::var_os(key))
+                .flatten()
+        });
     let combined = std::env::join_paths(
         paths.into_iter().chain(
             previous

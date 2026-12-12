@@ -1,6 +1,8 @@
 //! What a target's key holds of its runner and environment.
 
-use fastgate_base::env::{CASE_LEASE_ENV, JUNIT_ENV, LEASE_ENV, LEASE_ENV_NAMES, RUN_DIR_ENV};
+use fastgate_base::env::{
+    CASE_LEASE_ENV, JUNIT_ENV, LEASE_ENV, LEASE_ENV_NAMES, RUN_DIR_ENV, TEMP_CONTROL_ENV,
+};
 use fastgate_workspace::config::{Loaded, RunKind};
 use std::{collections::BTreeMap, ffi::OsString};
 
@@ -37,11 +39,19 @@ pub(super) fn effective_environment(
     rust: bool,
 ) -> Vec<(OsString, OsString)> {
     // The runner supplies fresh output paths and a lease token even for identical invocations.
-    let metered_tmpdir = std::env::var_os("FG_TEMP_CONTROL").is_some();
+    let metered_tmpdir = std::env::var_os(TEMP_CONTROL_ENV).is_some();
+    effective_environment_with(environment, rust, metered_tmpdir)
+}
+
+fn effective_environment_with(
+    environment: &BTreeMap<String, String>,
+    rust: bool,
+    metered_tmpdir: bool,
+) -> Vec<(OsString, OsString)> {
     environment
         .iter()
         .filter(|(name, _)| match name.as_str() {
-            "TMPDIR" | "FG_TEMP_CONTROL" => !metered_tmpdir,
+            "TMPDIR" | TEMP_CONTROL_ENV => !metered_tmpdir,
             RUN_DIR_ENV | JUNIT_ENV | LEASE_ENV => false,
             name => {
                 !(rust
@@ -102,6 +112,60 @@ mod tests {
             "timeout = \"5m\"\n",
         ] {
             assert_ne!(base, action_with(setting), "{setting}");
+        }
+    }
+
+    #[test]
+    fn every_name_dropped_by_key_or_launcher_is_refused_in_pass_env() {
+        use fastgate_base::env::{
+            ALL, LAUNCHER_STRIPPED_NAMES, LEASE_ENV_NAMES, TEMP_CONTROL_ENV, TOOL_WIDTH_ENV_NAMES,
+        };
+        use fastgate_workspace::config::session_environment::can_pass;
+        use std::collections::{BTreeMap, BTreeSet};
+
+        let mut candidates = BTreeSet::new();
+        candidates.extend(ALL);
+        candidates.extend(LEASE_ENV_NAMES);
+        candidates.extend(TOOL_WIDTH_ENV_NAMES);
+        candidates.extend(LAUNCHER_STRIPPED_NAMES);
+        candidates.extend([
+            "_",
+            TEMP_CONTROL_ENV,
+            "TMPDIR",
+            "DISPLAY",
+            "LANG",
+            "_CUSTOM",
+        ]);
+        let env: BTreeMap<String, String> = candidates
+            .iter()
+            .map(|&name| (name.to_owned(), "v".to_owned()))
+            .collect();
+
+        for rust in [false, true] {
+            for metered_tmpdir in [false, true] {
+                let kept: BTreeSet<String> =
+                    super::effective_environment_with(&env, rust, metered_tmpdir)
+                        .into_iter()
+                        .map(|(k, _)| k.into_string().unwrap())
+                        .collect();
+                for name in env.keys() {
+                    if !kept.contains(name) {
+                        assert!(
+                            !can_pass(name),
+                            "`{name}` is dropped from the pass key (rust={rust}, metered_tmpdir={metered_tmpdir}) but `can_pass` allowed it"
+                        );
+                    }
+                }
+            }
+        }
+        for name in LAUNCHER_STRIPPED_NAMES {
+            assert!(
+                !can_pass(name),
+                "`{name}` is stripped by the launcher but `can_pass` allowed it"
+            );
+        }
+        for allowed in ["DISPLAY", "LANG", "_CUSTOM"] {
+            assert!(can_pass(allowed), "{allowed} should be allowed");
         }
     }
 }

@@ -101,6 +101,7 @@ impl Home {
         Ok(Composed {
             words: spec.argv.to_vec(),
             environment: spec.env.clone(),
+            removed: spec.removed.to_vec(),
             isolated: spec.isolated,
         })
     }
@@ -116,6 +117,7 @@ impl Home {
             argv: &composed.words,
             env: composed.environment.clone(),
             unexported: &[],
+            removed: &composed.removed,
             isolated: composed.isolated,
             cwd,
             marker: PathBuf::new(),

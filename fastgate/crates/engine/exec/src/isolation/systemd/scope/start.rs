@@ -90,6 +90,24 @@ pub(super) fn wait_script(names: &[&str], environment: Environment<'_>) -> Resul
     exec_script("", names, environment)
 }
 
+/// Clears `command`'s environment for an isolated start so foreign names (including names that are
+/// not shell identifiers) never reach the startup shell. When starting inside a slice, keeps only
+/// the minimal host names `systemd-run` and `check_scope` need; the shell unexports them before
+/// `exec`.
+pub(crate) fn clear_isolated_command(command: &mut Command, in_slice: bool) {
+    command.env_clear();
+    if in_slice {
+        if let Some(path) = std::env::var_os("PATH").or_else(fastgate_base::env::default_path) {
+            command.env("PATH", path);
+        }
+        for name in ["XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS"] {
+            if let Some(value) = std::env::var_os(name) {
+                command.env(name, value);
+            }
+        }
+    }
+}
+
 fn exec_script(
     check: &str,
     names: &[&str],
@@ -118,12 +136,17 @@ shopt -s execfail || exit 125
         text.push_str(&format!("check_name {name} || exit 125\n"));
     }
     if environment.isolated {
-        text.push_str("names=$(compgen -e) || exit 125\n");
+        text.push_str("names=$(compgen -e || true)\n");
         text.push_str("for name in $names; do export -n \"$name\"; done\n");
     }
-    // The scope launcher can set a new invocation ID after fastgate cleaned its own environment.
-    // Remove it here. An explicit workload value is installed from its carrier below.
-    text.push_str("unset -v INVOCATION_ID || exit 125\n");
+    // The scope launcher can set a new invocation ID and bash can set PWD or OLDPWD. Remove them
+    // here; any explicit workload value is installed from its carrier below.
+    text.push_str("unset -v INVOCATION_ID PWD OLDPWD || exit 125\n");
+    if environment.isolated && !names.contains(&"SHLVL") {
+        // Bash decrements and re-exports `SHLVL` right before `exec`, even when unset, unless it
+        // is an array variable (which bash never exports).
+        text.push_str("unset -v SHLVL && declare -a SHLVL || exit 125\n");
+    }
     for name in environment.removed {
         if !valid_name(name) {
             return Err("the child environment has an unsupported removal".into());

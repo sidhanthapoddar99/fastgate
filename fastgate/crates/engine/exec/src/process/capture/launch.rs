@@ -42,6 +42,9 @@ impl Launch {
         let prefix =
             scope::startup_prefix(slice, marker, &names, environment).map_err(Failed::Start)?;
         let mut child = Command::new(&prefix[0]);
+        if self.isolated {
+            scope::clear_isolated_command(&mut child, slice.is_some());
+        }
         child
             .args(&prefix[1..])
             .process_group(0)

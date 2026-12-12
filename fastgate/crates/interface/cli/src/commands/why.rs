@@ -148,9 +148,28 @@ fn describe(name: &str, target: &explain::Target) -> String {
             let _ = writeln!(text, "  origin run {origin}");
         }
         if let Some(changed) = cache["changed"].as_array() {
-            let names: Vec<_> = changed
+            let names: Vec<String> = changed
                 .iter()
                 .filter_map(serde_json::Value::as_str)
+                .map(|part| {
+                    if part == "environment" {
+                        match cache.get("changed_environment") {
+                            Some(serde_json::Value::Array(vars)) => {
+                                let vars: Vec<_> =
+                                    vars.iter().filter_map(serde_json::Value::as_str).collect();
+                                if vars.is_empty() {
+                                    "environment (unknown)".into()
+                                } else {
+                                    format!("environment ({})", vars.join(", "))
+                                }
+                            }
+                            Some(serde_json::Value::Null) => "environment (unknown)".into(),
+                            _ => part.to_owned(),
+                        }
+                    } else {
+                        part.to_owned()
+                    }
+                })
                 .collect();
             if !names.is_empty() {
                 let _ = writeln!(

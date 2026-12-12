@@ -92,8 +92,14 @@ impl Fixture {
 
     fn command(&self, variant: &str) -> Command {
         let mut command = self.sample.command();
-        let locale = if variant == "one" { "C" } else { "C.UTF-8" };
-        command.env("PATH", &self.search).env("LANG", locale);
+        let java_home = if variant == "one" {
+            "/fixture/jdk-1"
+        } else {
+            "/fixture/jdk-2"
+        };
+        command
+            .env("PATH", &self.search)
+            .env("JAVA_HOME", java_home);
         command
     }
 

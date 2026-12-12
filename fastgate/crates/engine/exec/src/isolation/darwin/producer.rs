@@ -323,6 +323,10 @@ fn command(spec: &Spec<'_>) -> fastgate_diag::Result<Command> {
         .stderr(Stdio::piped());
     if spec.isolated {
         command.env_clear();
+    } else {
+        for name in spec.removed {
+            command.env_remove(name);
+        }
     }
     command.envs(spec.env.iter().map(|(name, value)| (name, value)));
     Ok(command)

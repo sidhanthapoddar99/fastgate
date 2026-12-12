@@ -200,12 +200,50 @@ fn session_environment_names_are_exact_and_cannot_remove_run_controls() {
         ("GIT_DIR", false),
         ("LD_PRELOAD", false),
         ("XDG_CONFIG_HOME", false),
+        ("XDG_RUNTIME_DIR", false),
+        ("XDG_DATA_DIRS", false),
+        ("XDG_SESSION_UNKNOWN", false),
+        ("XDG_SESSION_ID", true),
+        ("XDG_SESSION_TYPE", true),
     ] {
         let section = format!("[cache]\nstrip-session-env = ['{name}']\n");
         let complete = format!("{section}{TARGET}");
         assert_eq!(valid(&project, &complete), ok, "project schema {name}");
         assert_eq!(valid(&fragment, &section), ok, "fragment schema {name}");
         assert_eq!(loads(&[("fastgate.toml", &complete)]), ok, "loader {name}");
+    }
+    for (setting, ok) in [
+        ("env-mode = 'inherit'", true),
+        ("env-mode = 'strict'", true),
+        ("env-mode = 'session'", false),
+        ("env-mode = true", false),
+        ("pass-env = ['APP_MODE']", true),
+        ("pass-env = ['_CUSTOM']", true),
+        ("pass-env = ['TMPDIR_EXTRA']", true),
+        ("pass-env = ['DISPLAY', 'LC_ALL']", true),
+        ("pass-env = ['APP_*']", false),
+        ("pass-env = ['APP=1']", false),
+        ("pass-env = ['OLDPWD']", false),
+        ("pass-env = ['_']", false),
+        ("pass-env = ['PWD']", false),
+        ("pass-env = ['SHLVL']", false),
+        ("pass-env = ['INVOCATION_ID']", false),
+        ("pass-env = ['FASTGATE_LEASE_SLOTS']", false),
+        ("pass-env = ['FASTGATE_JUNIT']", false),
+        ("pass-env = ['FG_TEMP_CONTROL']", false),
+        ("pass-env = ['TMPDIR']", false),
+        ("pass-env = ['CARGO_BUILD_JOBS']", false),
+        ("pass-env = ['RUST_TEST_THREADS']", false),
+    ] {
+        let section = format!("[cache]\n{setting}\n");
+        let complete = format!("{section}{TARGET}");
+        assert_eq!(valid(&project, &complete), ok, "project schema {setting}");
+        assert_eq!(valid(&fragment, &section), ok, "fragment schema {setting}");
+        assert_eq!(
+            loads(&[("fastgate.toml", &complete)]),
+            ok,
+            "loader {setting}"
+        );
     }
 }
 

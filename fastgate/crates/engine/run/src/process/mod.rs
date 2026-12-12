@@ -67,6 +67,7 @@ pub struct Launcher {
     /// Prefixes of variables whose names a shell cannot export, passed through `env` after the
     /// guard.
     unexported_env: Vec<&'static str>,
+    removed_env: Vec<&'static str>,
     isolated_environment: bool,
     log: Arc<Mutex<TextLog>>,
     log_path: PathBuf,
@@ -196,6 +197,7 @@ impl Launcher {
             wrap: wrap.to_vec(),
             env: env.clone(),
             unexported_env: Vec::new(),
+            removed_env: Vec::new(),
             isolated_environment: false,
             log,
             log_path,
@@ -226,6 +228,11 @@ impl Launcher {
     /// the command through `env` after the guard.
     pub fn with_unexported_env(mut self, prefixes: Vec<&'static str>) -> Self {
         self.unexported_env = prefixes;
+        self
+    }
+
+    pub(crate) fn with_removed_env(mut self, names: Vec<&'static str>) -> Self {
+        self.removed_env = names;
         self
     }
 

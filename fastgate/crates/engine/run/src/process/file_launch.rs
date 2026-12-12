@@ -167,8 +167,15 @@ impl Launcher {
         use fastgate_exec::process::native_case;
         let args: Vec<_> = self.wrap.iter().chain(argv).cloned().collect();
         let mut env = self.child_env(extra_env);
+        if self.isolated_environment && self.queue_controls_tmpdir() {
+            let tmpdir = std::env::var("TMPDIR")
+                .map_err(|_| Diagnostic::error(&code::CANNOT_START, super::texts::NO_TMPDIR))?;
+            env.push(("TMPDIR".to_owned(), tmpdir));
+        }
         env.retain(|(key, _)| key != SLICE_ENV);
-        if let Some(slice) = std::env::var_os(SLICE_ENV).and_then(|s| s.into_string().ok()) {
+        if !self.isolated_environment
+            && let Some(slice) = std::env::var_os(SLICE_ENV).and_then(|s| s.into_string().ok())
+        {
             env.push((SLICE_ENV.to_owned(), slice));
         }
         if let Some(lease) = self.env.get(LEASE_ENV) {
@@ -186,6 +193,8 @@ impl Launcher {
             home: &self.home,
             stop,
             pooled,
+            isolated: self.isolated_environment,
+            removed: &self.removed_env,
         });
         // A supervisor that failed reports no CPU, so the target's CPU stays unknown.
         let cpu = finished.as_ref().ok().and_then(|done| done.cpu);
@@ -209,6 +218,11 @@ impl Launcher {
         self.env.get(key).map(String::as_str)
     }
 
+    /// Whether this launcher isolates child processes to its configured environment alone.
+    pub fn is_isolated(&self) -> bool {
+        self.isolated_environment
+    }
+
     /// The environment a tool sees before a command wrapper can change it.
     pub fn tool_environment(
         &self,
@@ -224,6 +238,14 @@ impl Launcher {
         if !self.isolated_environment {
             for (name, value) in std::env::vars_os() {
                 if let Ok(name) = name.into_string() {
+                    let folded = fastgate_base::env::fold_name(name.clone());
+                    if self
+                        .removed_env
+                        .iter()
+                        .any(|removed| fastgate_base::env::fold_name((*removed).into()) == folded)
+                    {
+                        continue;
+                    }
                     insert(name, value);
                 }
             }

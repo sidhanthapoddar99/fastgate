@@ -7,7 +7,7 @@ mod plan;
 mod report;
 mod supervisor;
 
-pub(crate) use git_target::{handoff_args, replay_args};
+pub(crate) use git_target::{display_handoff_args, display_term, handoff_args, replay_args};
 
 use super::load_args::load_args;
 use crate::frame::spec::{Ctx, Doc, Example, Failure, Group, Outcome, Spec};

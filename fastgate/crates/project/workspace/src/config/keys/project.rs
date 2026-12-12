@@ -121,6 +121,32 @@ pub struct CacheSection {
         schemars(schema_with = "crate::config::session_environment::schema")
     )]
     pub strip_session_env: Vec<Sourced<String>>,
+    /// How inherited environment variables reach tests: `inherit` keeps everything outside the
+    /// session noise list (default); `strict` forwards only declared variables (`env` and
+    /// `pass-env`) and the built-in tool list.
+    #[serde(default)]
+    pub env_mode: Sourced<EnvMode>,
+    /// Exact inherited environment names kept for workloads: in `inherit` mode they override
+    /// built-in session stripping; in `strict` mode they are forwarded beside `env` and the
+    /// built-in tool list.
+    #[serde(default)]
+    #[cfg_attr(
+        feature = "schema",
+        schemars(schema_with = "crate::config::session_environment::pass_env_schema")
+    )]
+    pub pass_env: Vec<Sourced<String>>,
+}
+
+/// How inherited environment variables reach tests.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize, Serialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(rename_all = "kebab-case")]
+pub enum EnvMode {
+    /// Inherit fastgate's environment after session noise and locale normalization.
+    #[default]
+    Inherit,
+    /// Forward only declared variables (`env` and `pass-env`) and the built-in tool list.
+    Strict,
 }
 
 impl Default for CacheSection {
@@ -131,6 +157,8 @@ impl Default for CacheSection {
             default_excludes: default_excludes(),
             exclude: Vec::new(),
             strip_session_env: Vec::new(),
+            env_mode: Sourced::default(),
+            pass_env: Vec::new(),
         }
     }
 }

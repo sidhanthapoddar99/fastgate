@@ -36,6 +36,8 @@ pub(crate) use windows::end_each as end_these_jobs;
 pub struct Composed {
     pub words: Vec<String>,
     pub environment: Vec<(String, String)>,
+    /// Inherited environment variables removed before applying `environment`.
+    pub removed: Vec<&'static str>,
     /// The producer gets only `environment`, nothing of this process's own.
     pub isolated: bool,
 }

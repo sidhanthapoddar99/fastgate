@@ -92,9 +92,13 @@ impl JobChild {
 /// How long an ended tool may take to be gone, in milliseconds.
 const DISCARD_WAIT_MS: u32 = 5_000;
 
-/// This process's variables, as UTF-16.
-fn inherited() -> Vec<Var> {
+/// This process's variables, as UTF-16, excluding `removed`.
+fn inherited(removed: &[&str]) -> Vec<Var> {
     std::env::vars_os()
+        .filter(|(name, _)| {
+            name.to_str()
+                .is_none_or(|name| !removed.iter().any(|drop| name.eq_ignore_ascii_case(drop)))
+        })
         .map(|(name, value)| (name.encode_wide().collect(), value.encode_wide().collect()))
         .collect()
 }
@@ -152,12 +156,17 @@ pub(crate) fn spawn(job: &Job, plan: &Plan<'_>) -> io::Result<JobChild> {
 /// Starts `plan` in each of `jobs` in order, the way [`spawn`] starts it in one. Each Job after
 /// the first that holds no process yet nests in the one before it.
 pub(crate) fn spawn_in(jobs: &[&Job], plan: &Plan<'_>) -> io::Result<JobChild> {
-    spawn_env(jobs, plan, true)
+    spawn_env(jobs, plan, true, &[])
 }
 
 /// Starts `plan` the way [`spawn_in`] does. With `inherit` off, the tool gets only the plan's
 /// variables, none of this process's.
-pub(crate) fn spawn_env(jobs: &[&Job], plan: &Plan<'_>, inherit: bool) -> io::Result<JobChild> {
+pub(crate) fn spawn_env(
+    jobs: &[&Job],
+    plan: &Plan<'_>,
+    inherit: bool,
+    removed: &[&str],
+) -> io::Result<JobChild> {
     let job = jobs
         .first()
         .ok_or_else(|| io::Error::other("a tool starts in at least one Job"))?;
@@ -165,7 +174,11 @@ pub(crate) fn spawn_env(jobs: &[&Job], plan: &Plan<'_>, inherit: bool) -> io::Re
     let program = text(&resolved, "program")?;
     let line = command_line(program, plan.args).map_err(io::Error::other)?;
     let mut line: Vec<u16> = line.encode_utf16().chain([0]).collect();
-    let base = if inherit { inherited() } else { Vec::new() };
+    let base = if inherit {
+        inherited(removed)
+    } else {
+        Vec::new()
+    };
     let block = environment_block(merged(base, plan.env)).map_err(io::Error::other)?;
     let cwd = plan.cwd.map(|cwd| text(cwd, "folder")).transpose()?;
 

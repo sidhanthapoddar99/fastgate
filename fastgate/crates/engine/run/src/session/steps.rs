@@ -100,7 +100,21 @@ fn one(
     if let Err(d) = req.config.verify_step_paths(req.root, step) {
         return failed(log, d.to_string());
     }
-    let mut env = super::environment::run(req, &step.env, share);
+    let drop_lc_all = super::environment::drops_fixed_locale(&step.env, &req.config.pass_env);
+    let mut env = if req.config.strict_env {
+        match super::environment::strict(
+            req.root,
+            super::environment::run(req, &step.env, share),
+            &req.config.pass_env,
+            req.languages.inherited_env(),
+            drop_lc_all,
+        ) {
+            Ok(env) => env,
+            Err(d) => return failed(log, d.cause.clone()),
+        }
+    } else {
+        super::environment::run(req, &step.env, share)
+    };
     if std::env::var_os("FG_TEMP_CONTROL").is_none() {
         env.insert(
             "TMPDIR".into(),
@@ -111,6 +125,11 @@ fn one(
     {
         Ok(l) => l
             .with_unexported_env(req.languages.unexported_env())
+            .with_removed_env(super::environment::dropped_locale_vars(
+                &step.env,
+                &req.config.pass_env,
+            ))
+            .with_isolated_environment(req.config.strict_env)
             .with_redactor(super::run_redactor(req.config, req.filter))
             .with_work_check(share.work_check()),
         Err(d) => return failed(log, d.cause.clone()),

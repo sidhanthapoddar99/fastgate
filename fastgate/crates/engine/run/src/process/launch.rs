@@ -34,7 +34,7 @@ impl Launcher {
         env
     }
 
-    fn queue_controls_tmpdir(&self) -> bool {
+    pub(super) fn queue_controls_tmpdir(&self) -> bool {
         self.work_check.is_some() && std::env::var_os("FG_TEMP_CONTROL").is_some()
     }
 
@@ -62,6 +62,7 @@ impl Launcher {
             argv: &argv,
             env,
             unexported: &self.unexported_env,
+            removed: &self.removed_env,
             isolated: self.isolated_environment,
             cwd: &self.root,
             marker,
@@ -92,6 +93,7 @@ impl Launcher {
         let composed = Composed {
             words: args.words.clone(),
             environment: args.environment.clone(),
+            removed: self.removed_env.clone(),
             isolated: self.isolated_environment,
         };
         let mut placed = |_pid: u32| {

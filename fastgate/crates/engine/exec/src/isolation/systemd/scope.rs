@@ -239,7 +239,7 @@ use crate::isolation::systemd::cgroup::ROOT as CGROUP_ROOT;
 pub const REFUSED_EXIT: i32 = 125;
 
 mod start;
-pub(crate) use start::Environment;
+pub(crate) use start::{Environment, clear_isolated_command};
 use start::{check_script, start_transient, wait_script};
 pub use start::{valid_name, workload_observed};
 

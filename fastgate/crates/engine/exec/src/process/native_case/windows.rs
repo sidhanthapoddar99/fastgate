@@ -42,6 +42,7 @@ pub(super) fn run(request: Request<'_>) -> io::Result<Finished> {
         argv: request.argv,
         env: request.environment.to_vec(),
         unexported: &[],
+        removed: request.removed,
         // The case's whole environment is named in the request.
         isolated: true,
         cwd: request.cwd,

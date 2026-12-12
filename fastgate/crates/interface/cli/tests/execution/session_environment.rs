@@ -1,3 +1,7 @@
+mod overrides;
+mod reuse;
+mod strict;
+
 use crate::common::{LIGHT_JOBS, Sample, code, stdout};
 
 #[test]

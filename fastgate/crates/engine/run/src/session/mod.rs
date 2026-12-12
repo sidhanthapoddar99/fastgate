@@ -512,20 +512,47 @@ fn run_target(
     phase: &mut Phase,
     cache: Option<&mut (dyn VerdictCache + '_)>,
 ) -> TargetReport {
+    let drop_lc_all = environment::drops_fixed_locale(&t.run.env, &req.config.pass_env);
+    if req.config.strict_env {
+        let cwd = t.run.cwd.as_deref().unwrap_or(req.root);
+        let env = match environment::strict(
+            cwd,
+            t.environment(req),
+            &req.config.pass_env,
+            req.languages.inherited_env(),
+            drop_lc_all,
+        ) {
+            Ok(env) => env,
+            Err(d) => return faulted(t.name, t.dir.path().join(format!("{}.log", t.name)), *d),
+        };
+        if let Some(cache) = cache.filter(|cache| verdict_eligible(req, t, &**cache))
+            && let Some(reused) = reuse(req, t, cache, &env)
+        {
+            return reused;
+        }
+        return target::run(req, t, watch, progress, phase, Some(env)).report;
+    }
     let Some(cache) = cache.filter(|cache| verdict_eligible(req, t, &**cache)) else {
         return target::run(req, t, watch, progress, phase, None).report;
     };
     // A Rust target keeps fastgate's environment, so reuse never changes what its tests see; its
     // key holds every variable instead. A command target runs in an isolated one.
     if matches!(t.run.kind, fastgate_workspace::config::RunKind::Rust(_)) {
-        let Some(env) = kept_environment(t.environment(req)) else {
+        let Some(env) = kept_environment(t.environment(req), &t.run.env, &req.config.pass_env)
+        else {
             return target::run(req, t, watch, progress, phase, None).report;
         };
         return reuse(req, t, cache, &env)
             .unwrap_or_else(|| target::run(req, t, watch, progress, phase, None).report);
     }
     let cwd = t.run.cwd.as_deref().unwrap_or(req.root);
-    let env = match environment::isolate(cwd, t.environment(req), req.languages.inherited_env()) {
+    let env = match environment::isolate(
+        cwd,
+        t.environment(req),
+        &req.config.pass_env,
+        req.languages.inherited_env(),
+        drop_lc_all,
+    ) {
         Ok(env) => env,
         Err(d) => return faulted(t.name, t.dir.path().join(format!("{}.log", t.name)), *d),
     };
@@ -570,10 +597,38 @@ fn reuse(
 }
 
 /// The environment a Rust target that keeps fastgate's own runs with, as its reuse is keyed:
-/// fastgate's variables under `configured`, the lease's and the target's own. `None` when a
-/// variable is not UTF-8, because such a value cannot be keyed.
-pub fn kept_environment(configured: BTreeMap<String, String>) -> Option<BTreeMap<String, String>> {
-    environment::inherited(configured)
+/// fastgate's variables under `configured`, the lease's and the target's own. Drops fastgate's
+/// fixed `LC_ALL` when `target_env` sets another locale variable without setting `LC_ALL` and
+/// `pass_env` does not list `LC_ALL`.
+/// `None` when a variable is not UTF-8, because such a value cannot be keyed.
+pub fn kept_environment(
+    configured: BTreeMap<String, String>,
+    target_env: &BTreeMap<String, String>,
+    pass_env: &[String],
+) -> Option<BTreeMap<String, String>> {
+    environment::inherited(
+        configured,
+        environment::drops_fixed_locale(target_env, pass_env),
+    )
+}
+
+/// The environment a target runs with and is keyed by when strict mode (`[cache] env-mode =
+/// "strict"`) is enabled: the built-in tool list, language-carried variables, `pass_env`, and
+/// `configured`.
+pub fn strict_environment<'a>(
+    cwd: &Path,
+    configured: BTreeMap<String, String>,
+    target_env: &BTreeMap<String, String>,
+    pass_env: &[String],
+    languages: impl Iterator<Item = &'a str>,
+) -> fastgate_diag::Result<BTreeMap<String, String>> {
+    environment::strict(
+        cwd,
+        configured,
+        pass_env,
+        languages,
+        environment::drops_fixed_locale(target_env, pass_env),
+    )
 }
 
 /// The report of `name`, which reuses a verified pass, after its log in `dir` names the run the

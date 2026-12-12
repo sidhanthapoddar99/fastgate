@@ -1,7 +1,7 @@
 //! A run of several Rust targets decides reuse once, before any worker starts: a target that
 //! reuses its pass starts no worker, so a fully reused run reports a width of 0, while an edited
-//! target in the same run still goes to a worker and runs fresh. A run whose `PWD` does not name
-//! its folder leaves every decision to its workers, which still reuse.
+//! target in the same run still goes to a worker and runs fresh. Because `PWD` is stripped before
+//! admission, even a run whose `PWD` names another folder still reuses in the coordinator.
 
 mod plan;
 mod refusals;
@@ -157,13 +157,16 @@ fn a_fully_reused_run_starts_no_worker_and_an_edited_target_still_runs_fresh() {
     assert!(!a_worker_ran(&report), "{report}");
     assert_eq!(report["cases"]["passed"], 3, "{report}");
 
-    // A `PWD` that names another folder is not the one a worker would see, so each worker decides
-    // its own target, and still reuses its pass unless it draws a sample.
+    // `PWD` is stripped before admission, so a `PWD` that names another folder still reuses
+    // directly in the coordinator without starting workers (unless a verification sample is drawn).
     let before = executions(&project).len();
-    let (exit, workers) = run_targets(&project, &[], &NAMES, &[("PWD", "/")]);
-    assert_eq!(exit, 0, "{workers}");
-    assert!(a_worker_ran(&workers), "{workers}");
-    reused_unless_sampled(&workers, &NAMES, &executions(&project)[before..]);
+    let (exit, other_pwd) = run_targets(&project, &[], &NAMES, &[("PWD", "/")]);
+    assert_eq!(exit, 0, "{other_pwd}");
+    let ran = executions(&project)[before..].to_vec();
+    reused_unless_sampled(&other_pwd, &NAMES, &ran);
+    if ran.is_empty() {
+        assert!(!a_worker_ran(&other_pwd), "{other_pwd}");
+    }
 
     write_crate(project.sample.dir.path(), "gamma", "// edited\n");
     let before = executions(&project).len();

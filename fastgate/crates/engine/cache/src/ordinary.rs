@@ -25,7 +25,7 @@ mod verdict_notes;
 pub use binaries::BinaryStamp;
 pub use lookup::{BoundLookup, Lookup};
 pub use verdict::{KeyedRun, VerdictKey, VerdictPass, VerdictScope};
-pub use verdict_notes::{VerdictNote, VerdictState};
+pub use verdict_notes::{ChangedEnvironment, VerdictDiff, VerdictNote, VerdictState};
 
 const MAX_ENTRY: usize = 16 << 20;
 const MAX_AGE: Duration = Duration::from_secs(30 * 24 * 60 * 60);

@@ -69,27 +69,48 @@ pub fn project_layer(tree: &Node) -> Vec<Diagnostic> {
 }
 
 fn session_environment(node: &Node, faults: &mut Vec<Diagnostic>) {
-    let Some(Node {
+    if let Some(Node {
         value: Value::Array(names),
         ..
     }) = node.at(&["strip-session-env"])
-    else {
-        return;
-    };
-    for (index, name) in names.iter().enumerate() {
-        if let Value::String(value) = &name.value
-            && !crate::config::session_environment::can_strip(value)
-        {
-            let key = join_index("cache.strip-session-env", name.local_index.unwrap_or(index));
-            let why = if crate::config::session_environment::is_name(value) {
-                "this name is reserved for tool lookup, the runtime, Git or fastgate itself"
-            } else {
-                "use one exact shell environment name per entry"
-            };
-            faults.push(name.source.place(
-                Diagnostic::error(&fastgate_diag::codes::config::BAD_VALUE, why),
-                &key,
-            ));
+    {
+        for (index, name) in names.iter().enumerate() {
+            if let Value::String(value) = &name.value
+                && !crate::config::session_environment::can_strip(value)
+            {
+                let key = join_index("cache.strip-session-env", name.local_index.unwrap_or(index));
+                let why = if crate::config::session_environment::is_name(value) {
+                    "this name is reserved for tool lookup, the runtime, Git or fastgate itself"
+                } else {
+                    "use one exact shell environment name per entry"
+                };
+                faults.push(name.source.place(
+                    Diagnostic::error(&fastgate_diag::codes::config::BAD_VALUE, why),
+                    &key,
+                ));
+            }
+        }
+    }
+    if let Some(Node {
+        value: Value::Array(names),
+        ..
+    }) = node.at(&["pass-env"])
+    {
+        for (index, name) in names.iter().enumerate() {
+            if let Value::String(value) = &name.value
+                && !crate::config::session_environment::can_pass(value)
+            {
+                let key = join_index("cache.pass-env", name.local_index.unwrap_or(index));
+                let why = if crate::config::session_environment::is_name(value) {
+                    "this name cannot be listed in `cache.pass-env` because the shell, systemd or fastgate sets or omits it per start, so the pass key does not hold it"
+                } else {
+                    "use one exact shell environment name per entry"
+                };
+                faults.push(name.source.place(
+                    Diagnostic::error(&fastgate_diag::codes::config::BAD_VALUE, why),
+                    &key,
+                ));
+            }
         }
     }
 }

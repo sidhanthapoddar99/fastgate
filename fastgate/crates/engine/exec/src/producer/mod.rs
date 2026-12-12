@@ -80,6 +80,8 @@ pub struct Spec<'a> {
     /// Prefixes of variables whose names a shell cannot export, passed through `env` after the
     /// startup checks.
     pub unexported: &'a [&'static str],
+    /// Inherited environment variables to unset before applying `env`.
+    pub removed: &'a [&'static str],
     /// Only the named variables reach the workload.
     pub isolated: bool,
     pub cwd: &'a Path,

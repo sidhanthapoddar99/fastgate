@@ -142,6 +142,8 @@ pub(super) fn run(request: Request<'_>) -> io::Result<Finished> {
     let order = Order {
         cap: request.cap,
         grace: request.grace,
+        isolated: request.isolated,
+        removed: request.removed,
         cwd: request.cwd,
         argv: request.argv,
         environment: request.environment,

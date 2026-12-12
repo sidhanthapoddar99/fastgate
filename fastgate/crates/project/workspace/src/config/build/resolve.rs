@@ -24,6 +24,10 @@ pub struct Config {
     /// `project.id`, when the file sets one.
     pub project_id: Option<String>,
     pub strip_session_env: Vec<String>,
+    /// `[cache] env-mode = "strict"`: forward only declared variables and the built-in tool list.
+    pub strict_env: bool,
+    /// `[cache] pass-env`: inherited names kept in both `inherit` and `strict` modes.
+    pub pass_env: Vec<String>,
     /// `defaults.tier`.
     pub tier: Tier,
     /// `defaults.budget`.
@@ -126,6 +130,28 @@ pub fn resolve(
         .iter()
         .map(|name| name.value.clone())
         .collect();
+    let pass_env: Vec<_> = file
+        .cache
+        .pass_env
+        .iter()
+        .map(|name| name.value.clone())
+        .collect();
+    for pass in &file.cache.pass_env {
+        if let Some(strip) = file
+            .cache
+            .strip_session_env
+            .iter()
+            .find(|strip| strip.value == pass.value)
+        {
+            faults.push(pass.diagnostic(
+                &codes::config::BAD_VALUE,
+                format!(
+                    "`{}` cannot appear in both `cache.pass-env` and `cache.strip-session-env` (also set in {})",
+                    pass.value, strip.source
+                ),
+            ));
+        }
+    }
     for (name, target) in &file.target {
         check_name(name, target, "target", &mut faults);
         check_lease_env(&target.value.env, &mut faults);
@@ -163,6 +189,8 @@ pub fn resolve(
     Ok(Config {
         project_id: file.project.id.as_ref().map(|s| s.value.clone()),
         strip_session_env,
+        strict_env: file.cache.env_mode.value == project::EnvMode::Strict,
+        pass_env,
         tier,
         budget,
         fail_fast: file.defaults.fail_fast.value,

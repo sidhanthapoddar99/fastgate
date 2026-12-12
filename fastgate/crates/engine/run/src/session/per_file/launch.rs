@@ -234,12 +234,31 @@ impl<'a, 'r> Group<'a, 'r> {
             .map(|slice| slice.case(index, self.deadline))
             .transpose()
             .map_err(bad)?;
-        let env = self.t.environment(self.req);
         let cwd = self.t.run.cwd.as_deref().unwrap_or(self.req.root);
+        let drop_lc_all = crate::session::environment::drops_fixed_locale(
+            &self.t.run.env,
+            &self.req.config.pass_env,
+        );
+        let env = if self.req.config.strict_env {
+            crate::session::environment::strict(
+                cwd,
+                self.t.environment(self.req),
+                &self.req.config.pass_env,
+                self.req.languages.inherited_env(),
+                drop_lc_all,
+            )?
+        } else {
+            self.t.environment(self.req)
+        };
         let launcher = self
             .log
             .launch(cwd, &self.t.run.wrap, &env, &folder, slice)
             .with_unexported_env(self.req.languages.unexported_env())
+            .with_removed_env(crate::session::environment::dropped_locale_vars(
+                &self.t.run.env,
+                &self.req.config.pass_env,
+            ))
+            .with_isolated_environment(self.req.config.strict_env)
             .with_redactor(self.redactor.clone())
             .with_work_check(self.t.share.work_check());
         let launcher = launcher

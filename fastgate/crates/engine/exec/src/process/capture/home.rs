@@ -93,6 +93,7 @@ impl Session {
             argv: &argv,
             env: environment(command, isolated)?,
             unexported: &[],
+            removed: &[],
             // The whole environment is named above, so nothing else reaches the tool.
             isolated: true,
             cwd: &cwd,
@@ -146,6 +147,7 @@ impl Session {
             argv: &argv,
             env,
             unexported: &[],
+            removed: &[],
             isolated: true,
             cwd: &cwd,
             marker: self.folder.path().join("ready"),

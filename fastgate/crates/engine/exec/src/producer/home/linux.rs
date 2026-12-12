@@ -115,15 +115,15 @@ impl LinuxHome {
             .into_iter()
             .partition(|(name, _)| slice.is_some() || scope::valid_name(name));
         let names: Vec<&str> = carried.iter().map(|(k, _)| k.as_str()).collect();
-        let prefix = if spec.isolated {
-            if !env.is_empty() {
-                return Err(ComposeFault::InvalidIsolatedName);
-            }
-            scope::start_isolated_prefix
-        } else {
-            scope::start_prefix
+        if spec.isolated && !env.is_empty() {
+            return Err(ComposeFault::InvalidIsolatedName);
+        }
+        let environment = scope::Environment {
+            isolated: spec.isolated,
+            removed: spec.removed,
         };
-        let mut words = prefix(slice, &spec.marker, &names).map_err(ComposeFault::Prefix)?;
+        let mut words = scope::startup_prefix(slice, &spec.marker, &names, environment)
+            .map_err(ComposeFault::Prefix)?;
         // Bash preserves non-shell Unix keys in the inherited environment. They cannot bind a
         // variable in the guard-off acknowledgement shell.
         env.extend(scope::guard_env(&carried));
@@ -135,6 +135,7 @@ impl LinuxHome {
         Ok(Composed {
             words,
             environment: env,
+            removed: spec.removed.to_vec(),
             isolated: spec.isolated,
         })
     }
@@ -171,6 +172,9 @@ impl LinuxHome {
         let words = &composed.words;
         let mut cmd = Command::new(&words[0]);
         cmd.args(&words[1..]);
+        if composed.isolated {
+            scope::clear_isolated_command(&mut cmd, self.slice.is_some());
+        }
         cmd.current_dir(cwd)
             .envs(composed.environment.iter().map(|(k, v)| (k, v)))
             .stdin(Stdio::piped())

@@ -245,26 +245,57 @@ fn inherited_terminal_values_are_hidden_and_share_a_verdict() {
 }
 
 #[test]
-fn a_changed_inherited_locale_runs_fresh_with_the_new_value() {
+fn a_changed_inherited_carried_variable_runs_fresh_and_fixed_locale_reuses() {
     let f = Fixture::new();
     f.write(
         "reporter",
         &REPORTER.replace(
             "printf '%s\\n' \"$VARIANT\"",
-            "printf '%s\\n' \"$LANG\" > \"$git_dir/locale\"\nprintf '%s\\n' \"$VARIANT\"",
+            "printf '%s|%s|%s\\n' \"${LANG-unset}\" \"${LC_ALL-unset}\" \"${JAVA_HOME-unset}\" > \"$git_dir/locale\"\nprintf '%s\\n' \"$VARIANT\"",
         ),
     );
     f.prime();
+    assert_eq!(
+        fs::read_to_string(f.root().join(".git/locale")).unwrap(),
+        "unset|C.UTF-8|/fixture/jdk-1\n"
+    );
+
+    // Changing inherited LANG/LC_ALL keeps the fixed C.UTF-8 locale and reuses the pass.
+    let mut reused = false;
+    for _ in 0..5 {
+        let before = f.count();
+        let report = passed(
+            f.command("one")
+                .env("LANG", "fr_FR.UTF-8")
+                .env("LC_ALL", "fr_FR.UTF-8")
+                .args(["run", "--cache", "--json", "t"])
+                .output()
+                .unwrap(),
+        );
+        if f.count() == before {
+            assert_eq!(report["targets"][0]["cache"]["state"], "reused", "{report}");
+            reused = true;
+            break;
+        }
+    }
+    assert!(reused, "inherited locale change prevented reuse");
+
+    // Changing a carried variable outside the noise list misses and names it.
     let before = f.count();
     let report = f.run("two");
     assert_eq!(f.count(), before + 1);
     assert_eq!(
         fs::read_to_string(f.root().join(".git/locale")).unwrap(),
-        "C.UTF-8\n"
+        "unset|C.UTF-8|/fixture/jdk-2\n"
     );
     assert_eq!(
         report["targets"][0]["cache"]["changed"],
         serde_json::json!(["environment"]),
+        "{report}"
+    );
+    assert_eq!(
+        report["targets"][0]["cache"]["changed_environment"],
+        serde_json::json!(["JAVA_HOME"]),
         "{report}"
     );
 }

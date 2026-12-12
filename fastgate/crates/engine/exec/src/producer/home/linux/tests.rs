@@ -37,6 +37,7 @@ fn spec<'a>(argv: &'a [String], isolated: bool, odd: bool) -> Spec<'a> {
         argv,
         env: env(odd),
         unexported: &["CARGO_FEATURE_"],
+        removed: &[],
         isolated,
         cwd: Path::new("/fixture/root"),
         marker: "/fixture/logs/target.guard0".into(),

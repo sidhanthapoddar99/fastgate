@@ -46,6 +46,8 @@ pub(super) fn serve() -> io::Result<()> {
 /// copies of the output pipes close once the case holds them.
 fn spawn(case: Case) -> io::Result<Child> {
     let Case {
+        isolated,
+        removed,
         cwd,
         argv,
         environment,
@@ -61,17 +63,27 @@ fn spawn(case: Case) -> io::Result<Child> {
         .stdin(Stdio::null())
         .stdout(Stdio::from(stdout))
         .stderr(Stdio::from(stderr))
-        .process_group(0)
-        .envs(environment.iter().map(|(name, value)| {
-            let mut prefixed = std::ffi::OsString::from(NATIVE_CASE_ENV_PREFIX);
-            prefixed.push(name);
-            (prefixed, value)
-        }))
-        .envs(std::env::vars_os().filter_map(|(key, value)| {
-            key.to_str()?
-                .strip_prefix(NATIVE_CASE_ENV_PREFIX)
-                .map(|key| (key.to_owned(), value))
-        }))
-        .envs(environment.iter().map(|(name, value)| (name, value)));
+        .process_group(0);
+    if isolated {
+        command
+            .env_clear()
+            .envs(environment.iter().map(|(name, value)| (name, value)));
+    } else {
+        for name in &removed {
+            command.env_remove(name);
+        }
+        command
+            .envs(environment.iter().map(|(name, value)| {
+                let mut prefixed = std::ffi::OsString::from(NATIVE_CASE_ENV_PREFIX);
+                prefixed.push(name);
+                (prefixed, value)
+            }))
+            .envs(std::env::vars_os().filter_map(|(key, value)| {
+                key.to_str()?
+                    .strip_prefix(NATIVE_CASE_ENV_PREFIX)
+                    .map(|key| (key.to_owned(), value))
+            }))
+            .envs(environment.iter().map(|(name, value)| (name, value)));
+    }
     command.spawn()
 }

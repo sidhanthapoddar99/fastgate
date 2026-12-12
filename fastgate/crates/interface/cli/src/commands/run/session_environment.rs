@@ -1,11 +1,12 @@
-//! Remove inherited session state before either the coordinator or a child can observe it.
+//! Remove inherited session state and normalize the locale before admission or execution.
 
 use crate::frame::spec::Failure;
-use fastgate_base::env::RETIRED_SEED_ENV;
+use fastgate_base::env::{RETIRED_SEED_ENV, display_term, fixed_locale, fold_name, is_locale_name};
 use fastgate_diag::codes::run::CANNOT_START;
 use fastgate_diag::{Diagnostic, codes::config::BAD_VALUE};
 use fastgate_workspace::config::Loaded;
 use fastgate_workspace::config::{Config, session_environment};
+use std::ffi::OsStr;
 
 pub(crate) fn load(args: &clap::ArgMatches) -> Result<Loaded, Failure> {
     let loaded = crate::selection::load(args)?;
@@ -16,26 +17,61 @@ pub(crate) fn load(args: &clap::ArgMatches) -> Result<Loaded, Failure> {
         ).into());
     }
     enter(&loaded.config)?;
+    // Latch fastgate's own terminal display hints once after any self-restart.
+    let _ = display_term();
     Ok(loaded)
 }
 
 fn enter(config: &Config) -> Result<(), Failure> {
+    let locale = fixed_locale();
+    let passed = |name: &str| {
+        let folded = fold_name(name.to_owned());
+        config
+            .pass_env
+            .iter()
+            .any(|item| fold_name(item.clone()) == folded)
+    };
+    let pass_other_locale = config.pass_env.iter().any(|name| {
+        let folded = fold_name(name.clone());
+        is_locale_name(&folded) && folded != "LC_ALL"
+    });
+    let pass_lc_all = passed("LC_ALL");
     let names: Vec<_> = std::env::vars_os()
         .map(|(name, _)| name)
-        .filter(|name| session_environment::strips(name, &config.strip_session_env))
+        .filter(|name| {
+            session_environment::strips(name, &config.strip_session_env, &config.pass_env)
+                || (locale.is_some()
+                    && name.to_str().is_some_and(|n| {
+                        let folded = fold_name(n.to_owned());
+                        is_locale_name(&folded)
+                            && !passed(n)
+                            && (folded != "LC_ALL" || pass_other_locale)
+                    }))
+        })
         .collect();
-    if names.is_empty() {
+    let set_locale = locale
+        .filter(|_| !pass_lc_all && !pass_other_locale)
+        .filter(|want| std::env::var_os("LC_ALL").as_deref() != Some(OsStr::new(*want)));
+    if names.is_empty() && set_locale.is_none() {
         return Ok(());
     }
+    let term = std::env::var("TERM").ok();
+    let colorterm = std::env::var("COLORTERM").ok();
+    let display_args =
+        crate::commands::gate::display_handoff_args(term.as_deref(), colorterm.as_deref());
     // Restart the same executable with the same PID, arguments and descriptors. This runs before
     // admission so tool probes, prepare steps and runners share the same environment.
     let why = fastgate_base::launch::replace_current(|command| {
-        // Pass the resolved worktree before the arguments the gate will replay.
+        // Pass the resolved worktree and display hint before the arguments the gate will replay.
         command
             .args(crate::commands::gate::handoff_args())
+            .args(display_args)
             .args(crate::commands::gate::replay_args());
         for name in names {
             command.env_remove(name);
+        }
+        if let Some(want) = set_locale {
+            command.env("LC_ALL", want);
         }
     });
     Err(Diagnostic::error(
