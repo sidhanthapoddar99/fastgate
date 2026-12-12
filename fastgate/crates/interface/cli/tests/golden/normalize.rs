@@ -44,6 +44,9 @@ const LIVE_KEYS: &[&str] = &[
     "cpu_ms",
     "commit",
     "boot_id",
+    // Where a command's time went.
+    "stages",
+    "poll_wakeups",
 ];
 
 /// Keys that describe the host itself: its size, load, pressure, disks and name. Only the
