@@ -1,21 +1,35 @@
 //! Deciding whether targets reuse their verified passes, several at once.
 //!
-//! Every lookup of one decision shares one listing of the checkout, and each input is stamped once
-//! for all of them. Each matching pass is then confirmed by a second look: a new listing, taken
-//! after every lookup ended, stamps each input again, and a match whose inputs moved between the
-//! two looks runs fresh. So a file that changed while a lookup read it never lets a target reuse a
-//! pass, however many targets were decided together.
+//! Snapshots of one decision run side by side on scoped threads (at most
+//! `min(available_parallelism, 8, targets)`, with no thread spawned for one target) sharing one
+//! listing of the checkout so each tool query runs once and each input is stamped once across all
+//! targets. Store lookups, notes, decisions and pending state stay on the calling thread in the
+//! asked order.
+//!
+//! Each matching pass is confirmed by a second look through [`Listing::next`], created only after
+//! every first look has ended: it reads Git and every file stat fresh while reusing the first
+//! look's selection mapping when the model and file list are unchanged. Any target whose inputs
+//! moved between looks, or whose snapshot thread panicked, runs fresh.
 
 use super::key::{action, effective_environment};
 use super::{Pending, Run, Snapshot, fresh};
 use crate::session::ReusedPass;
+use fastgate_cache::Unkeyable;
 use fastgate_cache::declared::Listing;
+use fastgate_cache::input::InputStamp;
 use fastgate_cache::ordinary::{
     Attempt, KeyedRun, Lookup, VerdictKey, VerdictNote, VerdictPass, VerdictScope, VerdictState,
 };
 use fastgate_workspace::config::RunKind;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
+use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Mutex, PoisonError};
+use std::thread::Builder;
+
+/// Maximum scoped worker threads used for parallel target snapshots.
+const MAX_SNAPSHOT_THREADS: usize = 8;
 
 /// A reused pass and the cases its runner reported as skipped.
 pub type Reused = (ReusedPass, usize);
@@ -27,6 +41,15 @@ pub struct Decided {
     pub reused: BTreeMap<String, Reused>,
     pub sampled: BTreeSet<String>,
     pub snapshots: BTreeMap<String, String>,
+}
+
+/// Prepared inputs for taking one target's first snapshot without touching `self.store` from a
+/// worker thread.
+struct LookupJob {
+    target: String,
+    effective: Vec<(OsString, OsString)>,
+    launched: BTreeMap<String, String>,
+    prior: Vec<InputStamp>,
 }
 
 /// What a first look at one target found: its inputs, its key, the store's attempt and the note
@@ -47,7 +70,68 @@ struct Matched {
     pass: VerdictPass,
 }
 
-impl Run<'_> {
+pub(super) fn snapshot_width(limit: Option<usize>) -> usize {
+    let cores = std::thread::available_parallelism()
+        .map(usize::from)
+        .unwrap_or(1);
+    let default = cores.min(MAX_SNAPSHOT_THREADS);
+    limit.map_or(default, |cap| cap.min(default))
+}
+
+/// Runs `work` over `items` on the calling thread and up to `max_threads - 1` scoped helpers,
+/// preserving `items` order. A helper the OS refuses to start is done without, because the calling
+/// thread finishes whatever is left. A panic becomes an `Err` for its own item, never a silent
+/// reuse.
+pub(super) fn run_parallel<T: Sync, R: Send>(
+    items: &[T],
+    max_threads: usize,
+    work: impl Fn(&T) -> Result<R, Unkeyable> + Sync,
+) -> Vec<Result<R, Unkeyable>> {
+    let helpers = max_threads.min(items.len()).saturating_sub(1);
+    run_with_helpers(items, work, (0..helpers).map(|_| Ok(Builder::new())))
+}
+
+fn run_with_helpers<T: Sync, R: Send>(
+    items: &[T],
+    work: impl Fn(&T) -> Result<R, Unkeyable> + Sync,
+    helpers: impl Iterator<Item = std::io::Result<Builder>>,
+) -> Vec<Result<R, Unkeyable>> {
+    let next = AtomicUsize::new(0);
+    let slots: Vec<Mutex<Option<Result<R, Unkeyable>>>> =
+        items.iter().map(|_| Mutex::new(None)).collect();
+    let drain = || {
+        while let Some((item, slot)) = {
+            let index = next.fetch_add(1, Ordering::Relaxed);
+            items.get(index).zip(slots.get(index))
+        } {
+            // An item whose work panicked stays `None` and becomes `Err` below.
+            if let Ok(outcome) = catch_unwind(AssertUnwindSafe(|| work(item))) {
+                *slot.lock().unwrap_or_else(PoisonError::into_inner) = Some(outcome);
+            }
+        }
+    };
+    std::thread::scope(|scope| {
+        for helper in helpers {
+            if helper
+                .and_then(|thread| thread.spawn_scoped(scope, drain))
+                .is_err()
+            {
+                break;
+            }
+        }
+        drain();
+    });
+    slots
+        .into_iter()
+        .map(|slot| {
+            slot.into_inner()
+                .unwrap_or_else(PoisonError::into_inner)
+                .unwrap_or_else(|| Err(Unkeyable("a snapshot worker panicked".into())))
+        })
+        .collect()
+}
+
+impl<'a> Run<'a> {
     /// In a test build, draws every match for a verification sample while the file that
     /// `FG_TEST_DRAW_SAMPLES` names exists, so a test can follow a drawn target to the worker that
     /// verifies it. The test keeps the variable's value the same on every run, because a Rust
@@ -66,6 +150,14 @@ impl Run<'_> {
     /// Decides each of `asked`, a target and the environment it runs with. A target that cannot
     /// reuse a pass keeps the note that says why, and a fresh run of it stores what it proves.
     pub fn decide_all(&mut self, asked: &[(String, BTreeMap<String, String>)]) -> Decided {
+        self.decide_all_with(asked, || {})
+    }
+
+    pub(super) fn decide_all_with(
+        &mut self,
+        asked: &[(String, BTreeMap<String, String>)],
+        between_looks: impl FnOnce(),
+    ) -> Decided {
         let mut decided = Decided::default();
         if !self.config_matches() {
             for (target, _) in asked {
@@ -73,7 +165,7 @@ impl Run<'_> {
             }
             return decided;
         }
-        let matched = self.look_up_all(asked, &mut decided.snapshots);
+        let (matched, lookups) = self.look_up_all(asked, &mut decided.snapshots);
         for target in asked.iter().map(|(target, _)| target) {
             if self
                 .pending
@@ -84,14 +176,15 @@ impl Run<'_> {
             }
         }
         if !matched.is_empty() {
-            self.confirm_all(matched, &mut decided);
+            between_looks();
+            self.confirm_all(matched, lookups, &mut decided);
         }
         decided
     }
 
     /// Takes only the starting snapshot digest of each target in `asked`, sharing one listing and
-    /// touching no cached verdicts. Used by shadow mode, where workers decide reuse themselves but
-    /// still need the coordinator's starting snapshot to guard shared builds.
+    /// touching no cached verdicts. Used by shadow mode and serial runs, where targets still need
+    /// starting snapshots to guard shared builds.
     pub fn snapshots(
         &mut self,
         asked: &[(String, BTreeMap<String, String>)],
@@ -100,56 +193,106 @@ impl Run<'_> {
         if !self.config_matches() {
             return digests;
         }
-        let loaded = self.loaded;
-        let listing = Listing::of(&loaded.compiled);
-        for (target, environment) in asked {
-            let rust = matches!(self.loaded.config.runs[target].kind, RunKind::Rust(_));
-            let effective = effective_environment(environment, rust);
-            let prior = self.tree.as_ref().map_or_else(Vec::new, |tree| {
-                self.store.tree_prior(&self.loaded.root, target, tree)
-            });
-            if let Ok(before) = self.snapshot(target, &effective, environment, &prior, &listing) {
-                digests.insert(target.clone(), before.digest());
+        let jobs = self.prepare_jobs(asked);
+        let listing = Listing::of(&self.loaded.compiled);
+        let reader = self.reader();
+        let taken = run_parallel(&jobs, self.snapshot_width(), |job| {
+            reader.snapshot(
+                &job.target,
+                &job.effective,
+                &job.launched,
+                &job.prior,
+                &listing,
+            )
+        });
+        for (job, outcome) in jobs.into_iter().zip(taken) {
+            if let Ok(before) = outcome {
+                digests.insert(job.target, before.digest());
             }
         }
         digests
     }
 
-    /// The first look at every asked target, through one listing of this moment. Returns the
-    /// matches that wait for their second look.
+    fn prepare_jobs(&self, asked: &[(String, BTreeMap<String, String>)]) -> Vec<LookupJob> {
+        asked
+            .iter()
+            .map(|(target, environment)| {
+                let rust = matches!(self.loaded.config.runs[target].kind, RunKind::Rust(_));
+                let effective = effective_environment(environment, rust);
+                // A Merkle tree can locate previous stat hints. The live inventory still
+                // verifies membership and each hint's identity, including untracked inputs.
+                let prior = self.tree.as_ref().map_or_else(Vec::new, |tree| {
+                    self.store.tree_prior(&self.loaded.root, target, tree)
+                });
+                LookupJob {
+                    target: target.clone(),
+                    effective,
+                    launched: environment.clone(),
+                    prior,
+                }
+            })
+            .collect()
+    }
+
+    /// The first look at every asked target, side by side through one listing of this moment.
+    /// Store lookups and state updates stay on the calling thread in `asked` order. Returns the
+    /// matches waiting for their second look along with the first listing.
     fn look_up_all(
         &mut self,
         asked: &[(String, BTreeMap<String, String>)],
         snapshots: &mut BTreeMap<String, String>,
-    ) -> Vec<Matched> {
-        let loaded = self.loaded;
-        let lookups = Listing::of(&loaded.compiled);
+    ) -> (Vec<Matched>, Listing<'a>) {
+        let jobs = self.prepare_jobs(asked);
+        let lookups = Listing::of(&self.loaded.compiled);
+        let reader = self.reader();
+        let taken = run_parallel(&jobs, self.snapshot_width(), |job| {
+            let _snap = fastgate_base::trace::target_span("cache_before_snapshot", &job.target);
+            reader.snapshot(
+                &job.target,
+                &job.effective,
+                &job.launched,
+                &job.prior,
+                &lookups,
+            )
+        });
         let mut matched = Vec::new();
-        for (target, environment) in asked {
-            match self.look_up(target, environment, &lookups, snapshots) {
+        for (job, outcome) in jobs.into_iter().zip(taken) {
+            match self.finish_lookup(job, outcome, snapshots) {
                 Ok(Some(found)) => matched.push(found),
                 Ok(None) => {}
-                Err(why) => self.refuse(target, why),
+                Err((target, why)) => self.refuse(&target, why),
             }
         }
-        matched
+        (matched, lookups)
     }
 
-    /// The second look at every match, through a listing taken after every first look ended, then
-    /// the config and each target's cache generation, read once more.
-    fn confirm_all(&mut self, matched: Vec<Matched>, decided: &mut Decided) {
+    /// The second look at every match, side by side through a fresh listing made after every first
+    /// look ended, then the config and each target's cache generation, read once more.
+    fn confirm_all(&mut self, matched: Vec<Matched>, lookups: Listing<'a>, decided: &mut Decided) {
         if self.answers.has_shared() {
             // A worker that matched a cached pass using coordinator pre-run metadata asks Cargo
             // fresh before confirming reuse.
             self.answers.reset();
         }
-        let loaded = self.loaded;
-        let confirmations = Listing::of(&loaded.compiled);
+        let confirmations = lookups.next();
+        let reader = self.reader();
+        let outcomes = run_parallel(&matched, self.snapshot_width(), |found| {
+            let looked = &found.looked;
+            let _snap = fastgate_base::trace::target_span("cache_confirm_snapshot", &looked.target);
+            let after = reader.snapshot(
+                &looked.target,
+                &looked.environment,
+                &looked.launched,
+                looked.before.inputs.stamps(),
+                &confirmations,
+            )?;
+            looked.before.verify_unchanged(&after)
+        });
         let mut confirmed = Vec::new();
-        for found in matched {
-            match self.look_again(&found, &confirmations) {
+        for (found, outcome) in matched.into_iter().zip(outcomes) {
+            match outcome {
                 Ok(()) => confirmed.push(found),
-                Err(why) => self.refuse(&found.looked.target, why),
+                Err(why) => self.refuse(&found.looked.target, why.0),
             }
         }
         // One config check after every second look covers each of them.
@@ -176,36 +319,65 @@ impl Run<'_> {
         self.decisions.insert(target.into(), (None, fresh(why)));
     }
 
-    /// The first look: the target's inputs and key, and the pass the store holds for that key. A
-    /// miss, or a match drawn for a sample outside shadow mode, is decided here.
-    fn look_up(
+    /// Keys one target's first snapshot and queries the store on the calling thread. A miss, or a
+    /// match drawn for a sample outside shadow mode, is decided here.
+    fn finish_lookup(
         &mut self,
-        target: &str,
-        environment: &BTreeMap<String, String>,
-        listing: &Listing<'_>,
+        job: LookupJob,
+        outcome: Result<Snapshot, Unkeyable>,
         snapshots: &mut BTreeMap<String, String>,
-    ) -> Result<Option<Matched>, String> {
-        let rust = matches!(self.loaded.config.runs[target].kind, RunKind::Rust(_));
-        let launched = environment.clone();
-        let environment = effective_environment(environment, rust);
-        let (before, key) = {
-            let _snap = fastgate_base::trace::target_span("cache_before_snapshot", target);
-            self.keyed(target, &environment, &launched, listing)?
+    ) -> Result<Option<Matched>, (String, String)> {
+        let LookupJob {
+            target,
+            effective: environment,
+            launched,
+            ..
+        } = job;
+        let before = match outcome {
+            Ok(before) => before,
+            Err(why) => return Err((target, why.0)),
         };
-        snapshots.insert(target.to_owned(), before.digest());
-        let (attempt, decision) = self
+        let run = &self.loaded.config.runs[&target];
+        let Some(action) = action(self.loaded, run) else {
+            return Err((target, "the runner has no whole-target proof".into()));
+        };
+        let key = self.store.verdict_key_with(
+            VerdictScope {
+                root: &self.loaded.root,
+                common_git_dir: &self.common_git_dir,
+                project_prefix: &self.repo.prefix,
+            },
+            &target,
+            KeyedRun {
+                action: &action,
+                environment: &environment,
+                configs: &self.configs,
+                inputs: before.inputs.stamps(),
+                facts: &before.facts,
+            },
+        );
+        snapshots.insert(target.clone(), before.digest());
+        let (attempt, decision) = match self
             .store
             .lookup_verdict(
                 &self.loaded.root,
-                target,
+                &target,
                 &key,
                 before.inputs.stamps(),
                 self.sample,
             )
             .into_attempt()
-            .map_err(|_| "the cache is disabled or its generation could not be read")?;
+        {
+            Ok(found) => found,
+            Err(_) => {
+                return Err((
+                    target,
+                    "the cache is disabled or its generation could not be read".into(),
+                ));
+            }
+        };
         let mut note = fresh("there is no matching verified pass");
-        let diff = self.store.verdict_changes(&self.loaded.root, target, &key);
+        let diff = self.store.verdict_changes(&self.loaded.root, &target, &key);
         note.changed = diff.parts;
         note.changed_environment = diff.environment;
         if let Some(detail) = note.changed_environment.describe() {
@@ -214,7 +386,7 @@ impl Run<'_> {
             note.why.push(')');
         }
         let looked = Looked {
-            target: target.into(),
+            target,
             environment,
             launched,
             before,
@@ -271,60 +443,6 @@ impl Run<'_> {
         self.pending.insert(target, pending);
     }
 
-    /// The target's inputs as they are now and the key they give with its action and environment.
-    fn keyed(
-        &mut self,
-        target: &str,
-        environment: &[(OsString, OsString)],
-        launched: &BTreeMap<String, String>,
-        listing: &Listing<'_>,
-    ) -> Result<(Snapshot, VerdictKey), String> {
-        // A Merkle tree can locate previous stat hints. The live inventory still
-        // verifies membership and each hint's identity, including untracked inputs.
-        let prior = self.tree.as_ref().map_or_else(Vec::new, |tree| {
-            self.store.tree_prior(&self.loaded.root, target, tree)
-        });
-        let before = self
-            .snapshot(target, environment, launched, &prior, listing)
-            .map_err(|why| why.0)?;
-        let run = &self.loaded.config.runs[target];
-        let action = action(self.loaded, run).ok_or("the runner has no whole-target proof")?;
-        let key = self.store.verdict_key_with(
-            VerdictScope {
-                root: &self.loaded.root,
-                common_git_dir: &self.common_git_dir,
-                project_prefix: &self.repo.prefix,
-            },
-            target,
-            KeyedRun {
-                action: &action,
-                environment,
-                configs: &self.configs,
-                inputs: before.inputs.stamps(),
-                facts: &before.facts,
-            },
-        );
-        Ok((before, key))
-    }
-
-    /// The second look: the match's inputs and toolchain read again through `listing`, taken
-    /// after every first look of this decision ended.
-    fn look_again(&mut self, found: &Matched, listing: &Listing<'_>) -> Result<(), String> {
-        let looked = &found.looked;
-        let after = {
-            let _snap = fastgate_base::trace::target_span("cache_confirm_snapshot", &looked.target);
-            self.snapshot(
-                &looked.target,
-                &looked.environment,
-                &looked.launched,
-                looked.before.inputs.stamps(),
-                listing,
-            )
-            .map_err(|why| why.0)?
-        };
-        looked.before.verify_unchanged(&after).map_err(|why| why.0)
-    }
-
     /// A confirmed match: reused, or in shadow mode run fresh to compare with it.
     fn settle(&mut self, found: Matched) -> Option<Reused> {
         let Matched { mut looked, pass } = found;
@@ -353,5 +471,39 @@ impl Run<'_> {
             passed: pass.counts.passed.get(),
         };
         Some((reused, pass.counts.skipped))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_refused_helper_leaves_its_items_to_the_threads_that_run() {
+        let items: Vec<usize> = (0..12).collect();
+        for started in [0, 2] {
+            let helpers = (0..7).map(|lane| {
+                if lane < started {
+                    Ok(Builder::new())
+                } else {
+                    Err(std::io::Error::other("thread limit"))
+                }
+            });
+            let out = run_with_helpers(&items, |item| Ok(item * 2), helpers);
+            let out: Vec<usize> = out.into_iter().map(|r| r.unwrap()).collect();
+            assert_eq!(out, items.iter().map(|item| item * 2).collect::<Vec<_>>());
+        }
+    }
+
+    #[test]
+    fn a_panic_fails_its_own_item_only() {
+        for threads in [1, 4] {
+            let out = run_parallel(&[0, 1, 2, 3], threads, |item| {
+                assert_ne!(*item, 1, "simulated");
+                Ok(*item)
+            });
+            let kept: Vec<Option<i32>> = out.into_iter().map(Result::ok).collect();
+            assert_eq!(kept, [Some(0), None, Some(2), Some(3)]);
+        }
     }
 }

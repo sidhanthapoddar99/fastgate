@@ -1,6 +1,8 @@
 //! Runs the questions a language asks its own tools while it keys a pass, in the target's
-//! environment and nothing else, each at most once per phase: once while the run looks passes
-//! up, and once again after its commands, before it stores any.
+//! environment and nothing else, each at most once per phase across concurrent snapshots: once
+//! while the run looks passes up, and once again after its commands, before it stores any. Each
+//! `(query, effective_env)` gets one `OnceLock` cell so two threads asking the same question wait
+//! for a single tool invocation.
 
 mod shared;
 
@@ -12,6 +14,9 @@ use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::io::Read;
 use std::process::{Command, Stdio};
+#[cfg(test)]
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 
 /// How long one question may take. A tool that stalls, such as Cargo waiting on a lock another
@@ -22,23 +27,43 @@ const LIMIT: Duration = Duration::from_secs(20);
 const MAX_BYTES: u64 = 32 << 20;
 
 type Asked = (ToolQuery, Vec<(OsString, OsString)>);
+type AnswerCell = Arc<OnceLock<Result<String, String>>>;
 
-/// Each question's answer, by the question and its effective environment.
+/// Each question's answer, by the question and its effective environment, safe to query from
+/// several threads at once.
 pub(super) struct Answers {
     keys: CaseKeys,
-    local: BTreeMap<Asked, Result<String, String>>,
+    local: Mutex<BTreeMap<Asked, AnswerCell>>,
     shared: Option<SharedMetadata>,
-    recorded: SharedMetadata,
+    recorded: Mutex<SharedMetadata>,
+    #[cfg(test)]
+    calls: AtomicUsize,
+    #[cfg(test)]
+    run_delay: Duration,
 }
 
 impl Answers {
     pub(super) fn new(keys: CaseKeys) -> Self {
         Self {
             keys,
-            local: BTreeMap::new(),
+            local: Mutex::new(BTreeMap::new()),
             shared: None,
-            recorded: SharedMetadata::default(),
+            recorded: Mutex::new(SharedMetadata::default()),
+            #[cfg(test)]
+            calls: AtomicUsize::new(0),
+            #[cfg(test)]
+            run_delay: Duration::ZERO,
         }
+    }
+
+    #[cfg(test)]
+    pub(super) fn calls(&self) -> usize {
+        self.calls.load(Ordering::SeqCst)
+    }
+
+    #[cfg(test)]
+    pub(super) fn set_run_delay(&mut self, delay: Duration) {
+        self.run_delay = delay;
     }
 
     pub(super) fn install_shared(&mut self, metadata: SharedMetadata) {
@@ -54,39 +79,57 @@ impl Answers {
     /// Clears all cached and inherited probe answers while keeping the store's HMAC key.
     pub(super) fn reset(&mut self) {
         self.shared = None;
-        self.local.clear();
-        self.recorded = SharedMetadata::default();
+        self.local
+            .get_mut()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clear();
+        *self
+            .recorded
+            .get_mut()
+            .unwrap_or_else(PoisonError::into_inner) = SharedMetadata::default();
     }
 
     pub(super) fn export_shared(&self) -> SharedMetadata {
-        self.recorded.clone()
+        self.recorded
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
     }
 
     pub(super) fn ask(
-        &mut self,
+        &self,
         query: &ToolQuery,
         effective: &[(OsString, OsString)],
         env: &BTreeMap<String, String>,
     ) -> Result<String, String> {
         let asked = (query.clone(), effective.to_vec());
-        if let Some(cached) = self.local.get(&asked) {
-            return cached.clone();
-        }
-        if let Some(answer) = self
-            .shared
-            .as_ref()
-            .and_then(|shared| shared.lookup(&self.keys, query, effective, env))
-        {
-            self.local.insert(asked, Ok(answer.clone()));
-            return Ok(answer);
-        }
-        let result = run(query, env);
-        if let Ok(answer) = &result {
-            self.recorded
-                .record(&self.keys, query, effective, env, answer);
-        }
-        self.local.insert(asked, result.clone());
-        result
+        let cell = {
+            let mut local = self.local.lock().unwrap_or_else(PoisonError::into_inner);
+            Arc::clone(local.entry(asked).or_default())
+        };
+        cell.get_or_init(|| {
+            if let Some(answer) = self
+                .shared
+                .as_ref()
+                .and_then(|shared| shared.lookup(&self.keys, query, effective, env))
+            {
+                return Ok(answer);
+            }
+            #[cfg(test)]
+            {
+                self.calls.fetch_add(1, Ordering::SeqCst);
+                if !self.run_delay.is_zero() {
+                    std::thread::sleep(self.run_delay);
+                }
+            }
+            let result = run(query, env);
+            if let Ok(answer) = &result {
+                let mut recorded = self.recorded.lock().unwrap_or_else(PoisonError::into_inner);
+                recorded.record(&self.keys, query, effective, env, answer);
+            }
+            result
+        })
+        .clone()
     }
 }
 
@@ -148,4 +191,66 @@ fn run(query: &ToolQuery, env: &BTreeMap<String, String>) -> Result<String, Stri
         return Err(failed("printed more than the key reads"));
     }
     String::from_utf8(bytes).map_err(|_| failed("printed text that is not UTF-8"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use fastgate_store::{Home, Located, Source};
+    use std::sync::Barrier;
+
+    #[test]
+    fn many_threads_asking_the_same_question_run_the_tool_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let located = Located {
+            path: dir.path().join("home"),
+            source: Source::Variable,
+        };
+        let keys = Home::open(&located).unwrap().case_keys().unwrap();
+
+        let query = ToolQuery {
+            program: "git".into(),
+            args: vec!["--version".into()],
+            cwd: dir.path().to_owned(),
+        };
+        let path = std::env::var("PATH").unwrap_or_default();
+        let mut env = BTreeMap::new();
+        env.insert("PATH".into(), path.clone());
+        let effective = vec![(OsString::from("PATH"), OsString::from(path))];
+        let mut answers = Answers::new(keys);
+        answers.set_run_delay(Duration::from_millis(50));
+
+        let threads = 8;
+        let barrier = Barrier::new(threads);
+        let results: Vec<_> = std::thread::scope(|scope| {
+            let handles: Vec<_> = (0..threads)
+                .map(|_| {
+                    let query = &query;
+                    let effective = &effective;
+                    let env = &env;
+                    let answers = &answers;
+                    let barrier = &barrier;
+                    scope.spawn(move || {
+                        barrier.wait();
+                        answers.ask(query, effective, env)
+                    })
+                })
+                .collect();
+            handles
+                .into_iter()
+                .map(|handle| handle.join().unwrap())
+                .collect()
+        });
+
+        let first = results[0].as_ref().expect("git --version succeeded");
+        assert!(first.contains("git version"), "{first:?}");
+        for result in &results {
+            assert_eq!(result.as_ref().ok(), Some(first));
+        }
+        assert_eq!(
+            answers.calls(),
+            1,
+            "tool must run exactly once across concurrent callers"
+        );
+    }
 }

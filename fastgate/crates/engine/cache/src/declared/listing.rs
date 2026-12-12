@@ -1,8 +1,9 @@
-//! What the snapshots of one moment share. Several targets checked together list the checkout
-//! once, ask Git for its ignored entries once, map its files through the selection model once and
-//! stamp each input once, so their cost grows with the inputs, not with the targets. A snapshot that must prove nothing changed since an earlier
-//! one takes a new `Listing`, because only a listing made after the earlier snapshot ended can see
-//! a file added or edited during it.
+//! What the snapshots of one moment share, across threads. Several targets checked together list
+//! the checkout once, ask Git for its ignored entries once, map its files through the selection
+//! model once and claim one cell per input so no file is stamped twice. A snapshot that must prove
+//! nothing changed since an earlier one takes a fresh `Listing` via [`Listing::next`] after every
+//! earlier snapshot has ended: it reads the disk, Git and every stamp again, keeping only the
+//! earlier selection mapping when the model is the same and the fresh file list is equal.
 
 use super::excludes::{Entries, GitIgnored};
 use crate::Unkeyable;
@@ -10,22 +11,48 @@ use crate::input::{InputKind, InputStamp};
 use crate::inventory::{Reached, map_paths, reached_by, text, unit_paths};
 use fastgate_workspace::git::Repo;
 use fastgate_workspace::select::Compiled;
+use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, OnceLock, PoisonError};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
-/// The listing of one checkout at one moment, filled as the first snapshot asks for each part.
+type StampKey = (PathBuf, PathBuf, InputKind);
+pub(super) type StampCell = Arc<OnceLock<Result<InputStamp, Unkeyable>>>;
+type Mapped = Arc<(BTreeSet<String>, Reached)>;
+
+/// The inputs one snapshot claimed from a listing: those it was first to register (`owned`) and
+/// those another snapshot already registered (`shared`), plus a turn index that spreads concurrent
+/// helpers across `shared`.
+pub(super) struct Claimed {
+    pub(super) owned: Vec<(PathBuf, InputKind, StampCell)>,
+    pub(super) shared: Vec<(PathBuf, InputKind, StampCell)>,
+    pub(super) turn: usize,
+}
+
+/// The listing of one checkout at one moment, filled as concurrent snapshots ask for each part.
 #[derive(Default)]
 pub struct Listing<'a> {
     /// The selection model whose mapping of the listed files this listing keeps, when it keeps
     /// one. Held, so no other model can take its place while the listing lives.
     model: Option<&'a Compiled>,
+    /// A mapping kept from an earlier listing of `model`, reused only when the fresh file list
+    /// equals its listed set.
+    prior_reached: Option<Mapped>,
     /// The listed files and what they reach through `model`.
-    reached: OnceLock<Result<(BTreeSet<String>, Reached), Unkeyable>>,
+    reached: OnceLock<Result<Mapped, Unkeyable>>,
     inventory: OnceLock<Result<Inventory, Unkeyable>>,
     ignored: OnceLock<(Repo, Result<Entries, Unkeyable>)>,
-    /// Each stamp by the resolved root it is relative to, its path and its kind.
-    stamps: Mutex<BTreeMap<(PathBuf, PathBuf, InputKind), InputStamp>>,
+    /// One cell per resolved root, path and kind, so concurrent snapshots share each stamp without
+    /// stamping any file twice.
+    stamps: Mutex<BTreeMap<StampKey, StampCell>>,
+    /// Counts snapshots that share cells already registered by another snapshot, so concurrent
+    /// helpers enter the shared list from different offsets instead of queuing on one cell.
+    shared_turns: AtomicUsize,
+    #[cfg(test)]
+    stamp_calls: AtomicUsize,
+    #[cfg(test)]
+    mapped_paths: AtomicUsize,
 }
 
 /// The checkout that holds a root and every file under it Git tracks or would add.
@@ -44,10 +71,22 @@ impl<'a> Listing<'a> {
         }
     }
 
+    /// A fresh listing made after an earlier moment ended: checkout inventory, ignored entries and
+    /// every file stamp are read from disk again, while the earlier pure mapping is carried forward
+    /// to reuse only if the model is the same and the fresh file list is equal.
+    pub fn next(self) -> Self {
+        let prior_reached = self.reached.into_inner().and_then(Result::ok);
+        Self {
+            model: self.model,
+            prior_reached,
+            ..Self::default()
+        }
+    }
+
     /// The paths that reach `units` among the listed files `git` and the `observed` ones. When
-    /// `compiled` is this listing's model and the files are the ones it mapped, the kept mapping
-    /// answers for them, and only observed paths Git does not list are mapped here. Any other set
-    /// is mapped on its own.
+    /// `compiled` is this listing's model and the files are the ones it mapped (or carried from an
+    /// equal earlier listing), the kept mapping answers for them, and only observed paths Git does
+    /// not list are mapped here. Any other set is mapped on its own.
     pub(super) fn mapped(
         &self,
         compiled: &Compiled,
@@ -60,13 +99,19 @@ impl<'a> Listing<'a> {
             .is_some_and(|model| std::ptr::eq(model, compiled))
         {
             let kept = self.reached.get_or_init(|| {
+                if let Some(prior) = &self.prior_reached
+                    && same_list(git, &prior.0)
+                {
+                    return Ok(Arc::clone(prior));
+                }
                 let listed: BTreeSet<String> = git.iter().cloned().collect();
-                reached_by(compiled, listed.clone()).map(|reached| (listed, reached))
+                self.record_mapped(listed.len());
+                reached_by(compiled, listed.clone()).map(|reached| Arc::new((listed, reached)))
             });
-            if let Ok((listed, reached)) = kept
-                && git.len() == listed.len()
-                && git.iter().all(|path| listed.contains(path))
+            if let Ok(mapped) = kept
+                && same_list(git, &mapped.0)
             {
+                let (listed, reached) = mapped.as_ref();
                 let mut unlisted = BTreeSet::new();
                 for path in observed {
                     let path = text(path)?;
@@ -76,11 +121,13 @@ impl<'a> Listing<'a> {
                 }
                 let mut found = unit_paths(reached, units);
                 if !unlisted.is_empty() {
+                    self.record_mapped(unlisted.len());
                     found.extend(unit_paths(&reached_by(compiled, unlisted)?, units));
                 }
                 return Ok(found);
             }
         }
+        self.record_mapped(git.len() + observed.len());
         map_paths(compiled, units, observed.into_iter(), git.to_vec())
     }
 
@@ -120,18 +167,71 @@ impl<'a> Listing<'a> {
         }
     }
 
-    /// The stamp this listing already took of `path` as `kind`, relative to `root`.
-    pub(super) fn stamp(&self, root: &Path, path: &Path, kind: InputKind) -> Option<InputStamp> {
-        let key = (root.to_owned(), path.to_owned(), kind);
-        let stamps = self.stamps.lock().unwrap_or_else(PoisonError::into_inner);
-        stamps.get(&key).cloned()
+    /// Registers cells for `inputs` under one lock, splitting the ones this snapshot claimed first
+    /// from the ones already registered by another snapshot.
+    pub(super) fn claim(&self, root: &Path, inputs: Vec<(PathBuf, InputKind)>) -> Claimed {
+        let mut owned = Vec::new();
+        let mut shared = Vec::new();
+        {
+            let mut stamps = self.stamps.lock().unwrap_or_else(PoisonError::into_inner);
+            for (path, kind) in inputs {
+                let key = (root.to_owned(), path.clone(), kind);
+                match stamps.entry(key) {
+                    Entry::Vacant(slot) => {
+                        let cell = Arc::new(OnceLock::new());
+                        slot.insert(Arc::clone(&cell));
+                        owned.push((path, kind, cell));
+                    }
+                    Entry::Occupied(slot) => {
+                        shared.push((path, kind, Arc::clone(slot.get())));
+                    }
+                }
+            }
+        }
+        let turn = if shared.is_empty() {
+            0
+        } else {
+            self.shared_turns.fetch_add(1, Ordering::Relaxed)
+        };
+        Claimed {
+            owned,
+            shared,
+            turn,
+        }
     }
 
-    /// Keeps the stamp of `path` as `kind`, relative to `root`, so the next snapshot of this
-    /// moment takes it instead of reading the file again.
-    pub(super) fn keep(&self, root: &Path, path: PathBuf, kind: InputKind, stamp: &InputStamp) {
-        let key = (root.to_owned(), path, kind);
-        let mut stamps = self.stamps.lock().unwrap_or_else(PoisonError::into_inner);
-        stamps.insert(key, stamp.clone());
+    /// Initializes `cell` once for this listing and returns a copy of its result.
+    pub(super) fn fill_stamp(
+        &self,
+        cell: &StampCell,
+        compute: impl FnOnce() -> Result<InputStamp, Unkeyable>,
+    ) -> Result<InputStamp, Unkeyable> {
+        cell.get_or_init(|| {
+            #[cfg(test)]
+            self.stamp_calls.fetch_add(1, Ordering::Relaxed);
+            compute()
+        })
+        .clone()
     }
+
+    fn record_mapped(&self, count: usize) {
+        #[cfg(test)]
+        self.mapped_paths.fetch_add(count, Ordering::Relaxed);
+        #[cfg(not(test))]
+        let _ = count;
+    }
+
+    #[cfg(test)]
+    pub(crate) fn stamp_calls(&self) -> usize {
+        self.stamp_calls.load(Ordering::Relaxed)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn mapped_paths(&self) -> usize {
+        self.mapped_paths.load(Ordering::Relaxed)
+    }
+}
+
+fn same_list(git: &[String], listed: &BTreeSet<String>) -> bool {
+    git.len() == listed.len() && git.iter().all(|path| listed.contains(path))
 }

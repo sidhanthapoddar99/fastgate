@@ -93,6 +93,19 @@ pub struct Run<'a> {
     /// Targets that used another target's build after their own inputs or compiler changed from
     /// the starting snapshot.
     stale_shared_build: Vec<(String, StaleSharedBuild)>,
+    #[cfg(test)]
+    snapshot_threads: Option<usize>,
+}
+
+/// The read-only, thread-safe view of a run that taking a snapshot reads. `Run` itself holds a
+/// `Reload` box and a shadow ledger that need not be `Sync`.
+#[derive(Clone, Copy)]
+struct Reader<'a> {
+    loaded: &'a Loaded,
+    languages: &'a Languages<'a>,
+    answers: &'a tools::Answers,
+    configs: &'a [PathBuf],
+    repo: &'a Repo,
 }
 
 /// What moved while the run was going for a target that used another target's build.
@@ -235,7 +248,27 @@ impl<'a> Run<'a> {
             starting_snapshots: BTreeMap::new(),
             run_started: None,
             stale_shared_build: Vec::new(),
+            #[cfg(test)]
+            snapshot_threads: None,
         })
+    }
+
+    fn reader(&self) -> Reader<'_> {
+        Reader {
+            loaded: self.loaded,
+            languages: self.languages,
+            answers: &self.answers,
+            configs: &self.configs,
+            repo: &self.repo,
+        }
+    }
+
+    fn snapshot_width(&self) -> usize {
+        #[cfg(test)]
+        let limit = self.snapshot_threads;
+        #[cfg(not(test))]
+        let limit = None;
+        decide::snapshot_width(limit)
     }
 
     /// Gives the worker the digest of the coordinator's starting snapshot of `target` (and when
@@ -317,69 +350,6 @@ impl<'a> Run<'a> {
         })
     }
 
-    /// The target's inputs now, listed and stamped through `listing`, which every snapshot of the
-    /// same moment shares.
-    fn snapshot(
-        &mut self,
-        target: &str,
-        environment: &[(OsString, OsString)],
-        launched: &BTreeMap<String, String>,
-        prior: &[InputStamp],
-        listing: &Listing<'_>,
-    ) -> Result<Snapshot, Unkeyable> {
-        fastgate_base::trace::record_input_snapshot();
-        let loaded = self.loaded;
-        let run = &loaded.config.runs[target];
-        let cargo = ["cargo".to_owned()];
-        let (tools, derived) = match &run.kind {
-            RunKind::Command { argv, .. } => (&argv[..1], None),
-            RunKind::Rust(_) => {
-                let answers = &mut self.answers;
-                let derived = self
-                    .languages
-                    .pass_inputs(&loaded.root, run, launched, &mut |query| {
-                        answers.ask(query, environment, launched)
-                    })
-                    .ok_or_else(|| Unkeyable("the language gives no pass proof".into()))?
-                    .map_err(Unkeyable)?;
-                (&cargo[..], Some(derived))
-            }
-            _ => return Err(Unkeyable("the runner has no whole-target proof".into())),
-        };
-        let request = declared::Request {
-            root: &loaded.root,
-            cwd: run.cwd.as_deref().unwrap_or(&loaded.root),
-            protected_dirs: &[],
-            compiled: &loaded.compiled,
-            targets: [target].into(),
-            tools,
-            configs: &self.configs,
-            search: &declared::search(environment),
-            project: &loaded.project,
-            repo: Some(&self.repo),
-        };
-        let until = Instant::now() + Duration::from_secs(4);
-        let Some(PassInputs {
-            folders,
-            files,
-            facts,
-        }) = derived
-        else {
-            let inputs = declared::collect_shared_verdict(&request, None, listing, prior, until)?;
-            return Ok(Snapshot {
-                inputs,
-                facts: Vec::new(),
-            });
-        };
-        let derived = Derived {
-            folders: &folders,
-            files: &files,
-        };
-        let inputs =
-            declared::collect_shared_verdict(&request, Some(&derived), listing, prior, until)?;
-        Ok(Snapshot { inputs, facts })
-    }
-
     /// Stores the passes the run proved. `cap` says whether the run's unit kept clear of its hard
     /// memory cap, read once every target here has ended: an `Err` gives why no pass is stored,
     /// because an allocation the cap refused can end in a passing exit.
@@ -389,18 +359,48 @@ impl<'a> Run<'a> {
         // compiler that changed during the run refuse the store.
         self.answers.reset();
         // Every command has ended, so one listing serves every target's second snapshot.
-        let loaded = self.loaded;
-        let ended = Listing::of(&loaded.compiled);
-        for target in &report.targets {
-            let publication = self.pending.remove(&target.name).map(|pending| {
-                if !retired {
-                    Ok(Cow::Borrowed("the run did not retire cleanly"))
-                } else if let Err(why) = &cap {
-                    Ok(Cow::Owned(why.clone()))
-                } else {
-                    self.publish(target, pending, &ended).map(Cow::Borrowed)
-                }
-            });
+        let mut jobs: Vec<(usize, Pending)> = Vec::new();
+        let mut skipped: BTreeMap<usize, Cow<'static, str>> = BTreeMap::new();
+        for (index, target) in report.targets.iter().enumerate() {
+            let Some(pending) = self.pending.remove(&target.name) else {
+                continue;
+            };
+            if !retired {
+                skipped.insert(index, Cow::Borrowed("the run did not retire cleanly"));
+            } else if let Err(why) = &cap {
+                skipped.insert(index, Cow::Owned(why.clone()));
+            } else {
+                jobs.push((index, pending));
+            }
+        }
+        let ended = Listing::of(&self.loaded.compiled);
+        let reader = self.reader();
+        let afters = decide::run_parallel(&jobs, self.snapshot_width(), |(index, pending)| {
+            let name = &report.targets[*index].name;
+            let _snap = fastgate_base::trace::target_span("cache_store_snapshot", name);
+            reader.snapshot(
+                name,
+                &pending.environment,
+                &pending.launched,
+                pending.before.inputs.stamps(),
+                &ended,
+            )
+        });
+        let mut ready: BTreeMap<usize, (Pending, Result<Snapshot, Unkeyable>)> = jobs
+            .into_iter()
+            .zip(afters)
+            .map(|((index, pending), after)| (index, (pending, after)))
+            .collect();
+        for (index, target) in report.targets.iter().enumerate() {
+            let publication = if let Some(reason) = skipped.remove(&index) {
+                Some(Ok(reason))
+            } else {
+                ready.remove(&index).map(|(pending, after)| {
+                    after
+                        .and_then(|after| self.publish(target, pending, after))
+                        .map(Cow::Borrowed)
+                })
+            };
             // By default a run reports only the targets it considered, so a run with nothing
             // eligible reads as it did before reuse.
             if self.mode == Mode::Rust
@@ -461,18 +461,8 @@ impl<'a> Run<'a> {
         &mut self,
         target: &TargetReport,
         pending: Pending,
-        ended: &Listing<'_>,
+        after: Snapshot,
     ) -> Result<&'static str, Unkeyable> {
-        let after = {
-            let _snap = fastgate_base::trace::target_span("cache_store_snapshot", &target.name);
-            self.snapshot(
-                &target.name,
-                &pending.environment,
-                &pending.launched,
-                pending.before.inputs.stamps(),
-                ended,
-            )?
-        };
         if !self.config_matches() {
             return Ok("config changed during the run");
         }
@@ -569,6 +559,70 @@ impl<'a> Run<'a> {
                 redactor.apply(&shown)
             })
             .collect()
+    }
+}
+
+impl Reader<'_> {
+    /// The target's inputs now, listed and stamped through `listing`, which every snapshot of the
+    /// same moment shares across threads.
+    fn snapshot(
+        &self,
+        target: &str,
+        environment: &[(OsString, OsString)],
+        launched: &BTreeMap<String, String>,
+        prior: &[InputStamp],
+        listing: &Listing<'_>,
+    ) -> Result<Snapshot, Unkeyable> {
+        fastgate_base::trace::record_input_snapshot();
+        let loaded = self.loaded;
+        let run = &loaded.config.runs[target];
+        let cargo = ["cargo".to_owned()];
+        let (tools, derived) = match &run.kind {
+            RunKind::Command { argv, .. } => (&argv[..1], None),
+            RunKind::Rust(_) => {
+                let derived = self
+                    .languages
+                    .pass_inputs(&loaded.root, run, launched, &mut |query| {
+                        self.answers.ask(query, environment, launched)
+                    })
+                    .ok_or_else(|| Unkeyable("the language gives no pass proof".into()))?
+                    .map_err(Unkeyable)?;
+                (&cargo[..], Some(derived))
+            }
+            _ => return Err(Unkeyable("the runner has no whole-target proof".into())),
+        };
+        let request = declared::Request {
+            root: &loaded.root,
+            cwd: run.cwd.as_deref().unwrap_or(&loaded.root),
+            protected_dirs: &[],
+            compiled: &loaded.compiled,
+            targets: [target].into(),
+            tools,
+            configs: self.configs,
+            search: &declared::search(environment),
+            project: &loaded.project,
+            repo: Some(self.repo),
+        };
+        let until = Instant::now() + Duration::from_secs(4);
+        let Some(PassInputs {
+            folders,
+            files,
+            facts,
+        }) = derived
+        else {
+            let inputs = declared::collect_shared_verdict(&request, None, listing, prior, until)?;
+            return Ok(Snapshot {
+                inputs,
+                facts: Vec::new(),
+            });
+        };
+        let derived = Derived {
+            folders: &folders,
+            files: &files,
+        };
+        let inputs =
+            declared::collect_shared_verdict(&request, Some(&derived), listing, prior, until)?;
+        Ok(Snapshot { inputs, facts })
     }
 }
 
@@ -673,6 +727,8 @@ fn fresh(why: impl Into<String>) -> VerdictNote {
     }
 }
 
+#[cfg(test)]
+mod decide_tests;
 #[cfg(test)]
 mod proof_tests;
 #[cfg(test)]

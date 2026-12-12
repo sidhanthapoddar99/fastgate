@@ -295,8 +295,11 @@ fn inside(root: &Path, folders: &[PathBuf]) -> Result<Vec<PathBuf>, Unkeyable> {
         .collect()
 }
 
-/// Stamps each input, the one `listing` already took of it when it took one. `roots` is the root
-/// the request names and the same root resolved.
+/// Stamps each input through `listing`'s per-input cells. Under one lock, a snapshot claims the
+/// cells nobody registered yet and collects the already-registered ones. It stamps its owned cells
+/// first, then walks the shared ones in reverse from a spread-out start so concurrent snapshots
+/// help finish shared inputs instead of queuing behind a slow owner. Each target checks its own
+/// `until` before touching a cell, so one target running out of time never fails another.
 fn snapshot(
     inputs: impl Iterator<Item = (PathBuf, InputKind)>,
     (requested_root, root): (&Path, &Path),
@@ -304,27 +307,72 @@ fn snapshot(
     prior: &[InputStamp],
     until: Instant,
 ) -> Result<Vec<InputStamp>, Unkeyable> {
-    let mut stamps = BTreeSet::new();
+    let keys: Vec<(PathBuf, InputKind)> = inputs
+        .map(|(path, kind)| {
+            let path = match path.strip_prefix(requested_root) {
+                Ok(relative) => root.join(relative),
+                Err(_) => path,
+            };
+            (path, kind)
+        })
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect();
     let prior: BTreeMap<_, _> = prior.iter().map(|input| (input.key(), input)).collect();
-    for (path, kind) in inputs.collect::<BTreeSet<_>>() {
-        probe::remaining(until).map_err(|_| refusal("the declared input check timed out"))?;
-        let path = match path.strip_prefix(requested_root) {
-            Ok(relative) => root.join(relative),
-            Err(_) => path,
-        };
-        if let Some(stamp) = listing.stamp(root, &path, kind) {
-            stamps.insert(stamp);
-            continue;
+    let claimed = listing.claim(root, keys);
+    let mut stamps = BTreeSet::new();
+    for (path, kind, cell) in claimed.owned {
+        stamps.insert(stamp_cell(
+            root, &path, kind, &cell, listing, &prior, until,
+        )?);
+    }
+    let shared_len = claimed.shared.len();
+    if shared_len > 0 {
+        let start = reverse_start(shared_len, claimed.turn);
+        for offset in 0..shared_len {
+            let index = (start + shared_len - offset) % shared_len;
+            let (path, kind, cell) = &claimed.shared[index];
+            stamps.insert(stamp_cell(root, path, *kind, cell, listing, &prior, until)?);
         }
-        let key = path.strip_prefix(root).unwrap_or(&path);
-        let hint = prior.get(&(key, kind)).copied();
-        let stamp = recheck_input(root, path.clone(), kind, hint)
-            .map_err(|_| refusal("a declared input could not be fingerprinted"))?
-            .relative_to(root);
-        listing.keep(root, path, kind, &stamp);
-        stamps.insert(stamp);
     }
     Ok(stamps.into_iter().collect())
+}
+
+fn stamp_cell(
+    root: &Path,
+    path: &Path,
+    kind: InputKind,
+    cell: &listing::StampCell,
+    listing: &Listing<'_>,
+    prior: &BTreeMap<(&Path, InputKind), &InputStamp>,
+    until: Instant,
+) -> Result<InputStamp, Unkeyable> {
+    probe::remaining(until).map_err(|_| refusal("the declared input check timed out"))?;
+    listing.fill_stamp(cell, || {
+        let key = path.strip_prefix(root).unwrap_or(path);
+        let hint = prior.get(&(key, kind)).copied();
+        recheck_input(root, path.to_path_buf(), kind, hint)
+            .map(|stamp| stamp.relative_to(root))
+            .map_err(|_| refusal("a declared input could not be fingerprinted"))
+    })
+}
+
+/// Starting index for a reverse walk over `len` shared cells. Turn 0 starts at the far end
+/// (`len - 1`) from the owner; later turns split the remaining spans so up to eight concurrent
+/// readers do not queue on the same cell.
+fn reverse_start(len: usize, turn: usize) -> usize {
+    const FRACS: [(usize, usize); 8] = [
+        (0, 1),
+        (1, 2),
+        (1, 4),
+        (3, 4),
+        (1, 8),
+        (5, 8),
+        (3, 8),
+        (7, 8),
+    ];
+    let (num, den) = FRACS[turn % FRACS.len()];
+    len - 1 - (len * num) / den
 }
 
 pub(crate) fn settings(path: &Path) -> bool {

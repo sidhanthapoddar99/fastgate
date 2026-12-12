@@ -76,3 +76,171 @@ fn a_file_git_does_not_list_is_mapped_alone_and_the_rest_only_once() {
     assert_eq!(stamps(&request, &listing), fresh);
     assert_eq!(mapped() - first, 1, "only the ignored file is mapped again");
 }
+
+#[test]
+fn second_look_reuses_mapping_for_equal_list_and_remaps_when_file_added() {
+    let fixture = Fixture::new("", "default", Some("*.txt"));
+    let root = fixture.project.root.clone();
+    let tools = [shell()];
+    let request = fixture.request(&root, &tools);
+
+    let first = Listing::of(&fixture.project.compiled);
+    let first_stamps = stamps(&request, &first);
+    assert!(first.mapped_paths() > 0, "first look must map the checkout");
+    assert!(first.stamp_calls() > 0);
+
+    let second = first.next();
+    let second_stamps = stamps(&request, &second);
+    assert_eq!(second_stamps, first_stamps);
+    assert_eq!(
+        second.mapped_paths(),
+        0,
+        "second look must reuse the first mapping when the file list is equal"
+    );
+    assert!(
+        second.stamp_calls() > 0,
+        "second look must still re-stat every file fresh"
+    );
+
+    fs::write(root.join("added.txt"), "added\n").unwrap();
+    let third = second.next();
+    let third_stamps = stamps(&request, &third);
+    assert!(
+        third.mapped_paths() > 0,
+        "second look must remap once a file is added to the checkout"
+    );
+    assert!(
+        third_stamps
+            .iter()
+            .any(|stamp| stamp.key().0 == Path::new("added.txt")),
+        "added file must reach the remapped target"
+    );
+}
+
+#[test]
+fn concurrent_snapshots_stamp_each_shared_file_once_per_look() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let mut config = String::new();
+    for i in 0..6 {
+        config.push_str(&format!(
+            "[target.t{i}]\nrunner = \"command\"\ncache-inputs = \"declared\"\n\
+             command = [\"/bin/sh\", \"shared.sh\"]\nowns = [\"own_{i}.txt\"]\n\
+             reads = [\"shared.sh\", \"common.txt\"]\n\n"
+        ));
+        fs::write(root.join(format!("own_{i}.txt")), format!("own {i}\n")).unwrap();
+    }
+    fs::write(root.join("fastgate.toml"), config).unwrap();
+    fs::write(root.join("shared.sh"), "exit 0\n").unwrap();
+    fs::write(root.join("common.txt"), "common\n").unwrap();
+    fs::write(root.join("Cargo.lock"), "# lock\n").unwrap();
+    git(root, &["init", "-q"]);
+    git(root, &["add", "--", "."]);
+
+    let loaded = load(&LoadOptions::files_only(Find::Upward(root.to_owned()))).unwrap();
+    let tools = [shell()];
+    let target_names: Vec<String> = (0..6).map(|i| format!("t{i}")).collect();
+    fn make_req<'a>(
+        loaded: &'a fastgate_workspace::config::Loaded,
+        tools: &'a [String],
+        name: &'a str,
+    ) -> Request<'a> {
+        Request {
+            root: &loaded.root,
+            cwd: &loaded.root,
+            protected_dirs: &[],
+            compiled: &loaded.compiled,
+            targets: BTreeSet::from([name]),
+            tools,
+            configs: std::slice::from_ref(&loaded.file),
+            search: OsStr::new(if cfg!(windows) { "" } else { "/usr/bin:/bin" }),
+            project: &loaded.project,
+            repo: None,
+        }
+    }
+
+    let expected: Vec<Vec<InputStamp>> = target_names
+        .iter()
+        .map(|name| stamps(&make_req(&loaded, &tools, name), &Listing::default()))
+        .collect();
+    let unique_inputs: BTreeSet<_> = expected
+        .iter()
+        .flatten()
+        .map(|stamp| (stamp.key().0.to_path_buf(), stamp.key().1))
+        .collect();
+
+    let run_parallel_look = |listing: &Listing<'_>| {
+        let barrier = std::sync::Barrier::new(target_names.len());
+        std::thread::scope(|scope| {
+            let handles: Vec<_> = target_names
+                .iter()
+                .map(|name| {
+                    let req = make_req(&loaded, &tools, name);
+                    let barrier = &barrier;
+                    scope.spawn(move || {
+                        barrier.wait();
+                        stamps(&req, listing)
+                    })
+                })
+                .collect();
+            handles
+                .into_iter()
+                .map(|handle| handle.join().unwrap())
+                .collect::<Vec<_>>()
+        })
+    };
+
+    let first = Listing::of(&loaded.compiled);
+    assert_eq!(run_parallel_look(&first), expected);
+    assert_eq!(
+        first.stamp_calls(),
+        unique_inputs.len(),
+        "each unique input must be stamped once across all concurrent snapshots"
+    );
+
+    let second = first.next();
+    assert_eq!(run_parallel_look(&second), expected);
+    assert_eq!(
+        second.stamp_calls(),
+        unique_inputs.len(),
+        "the second look must stamp each unique input fresh once"
+    );
+}
+
+#[test]
+fn a_timed_out_target_does_not_fail_another_sharing_the_listing() {
+    let fixture = Fixture::new("", "default", Some("test.sh"));
+    let root = fastgate_base::path::canonical(&fixture.project.root).unwrap();
+    let inputs: Vec<(PathBuf, InputKind)> = ["test.sh", "unit.sh", "Cargo.lock"]
+        .into_iter()
+        .map(|name| (root.join(name), InputKind::Content))
+        .collect();
+    let listing = Listing::of(&fixture.project.compiled);
+
+    let expired = Instant::now() - Duration::from_secs(1);
+    let err = snapshot(
+        inputs.clone().into_iter(),
+        (&root, &root),
+        &listing,
+        &[],
+        expired,
+    )
+    .unwrap_err();
+    assert!(err.0.contains("timed out"), "{err:?}");
+    assert_eq!(
+        listing.stamp_calls(),
+        0,
+        "a timed-out snapshot must not initialize claimed cells"
+    );
+
+    let ok = snapshot(
+        inputs.into_iter(),
+        (&root, &root),
+        &listing,
+        &[],
+        deadline(),
+    )
+    .expect("a healthy target sharing the listing must still succeed");
+    assert_eq!(ok.len(), 3);
+    assert_eq!(listing.stamp_calls(), 3);
+}
