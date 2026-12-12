@@ -63,10 +63,7 @@ impl Setup {
                 .collect::<BTreeMap<_, _>>(),
             flags: flags
                 .iter()
-                .map(|(k, v)| FlagValue {
-                    key: (*k).to_owned(),
-                    value: (*v).to_owned(),
-                })
+                .map(|(k, v)| FlagValue::option(*k, *v))
                 .collect(),
             running_version: None,
         }

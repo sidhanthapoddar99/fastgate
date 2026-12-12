@@ -110,9 +110,10 @@ Every error code, its exit code and its title:
   FG2030  2  no config key has this name
   FG2031  2  one config file was used in more than one layer
   FG2032  2  the built-in directory list has no effect when git-ignore is on
-  FG2033  2  this config key has moved to a new table
+  FG2033  1  this config key has moved to a new table
   FG2034  2  a config key is set under both its old and new names in one file
   FG2035  2  this project requires a newer version of fastgate
+  FG2038  2  invalid --set override or disallowed key
   FG3001  2  the project is not inside a git work tree
   FG3002  2  the ref names no commit
   FG3003  2  the ref has no merge base with HEAD
@@ -594,11 +595,11 @@ exit: Some(0)
     },
     {
       "code": "FG2033",
-      "exit_class": "usage",
-      "exit_code": 2,
+      "exit_class": "failed",
+      "exit_code": 1,
       "title": "this config key has moved to a new table",
       "explain": "The old key name still loads during the transition window, with a warning naming its replacement. Update the file to the new table and key name.",
-      "next": "fastgate config show"
+      "next": "fastgate config migrate"
     },
     {
       "code": "FG2034",
@@ -615,6 +616,14 @@ exit: Some(0)
       "title": "this project requires a newer version of fastgate",
       "explain": "The project's [general] min-version is newer than the running fastgate binary. Upgrade fastgate before running commands in this repository.",
       "next": "fastgate --version"
+    },
+    {
+      "code": "FG2038",
+      "exit_class": "usage",
+      "exit_code": 2,
+      "title": "invalid --set override or disallowed key",
+      "explain": "`--set <key>=<value>` sets a flag-settable option by its canonical name, or `budget`, `threads` or `timeout` on an existing target. It cannot set machine tables, legacy key names or scope keys, and cannot create a target, rule or group.",
+      "next": "fastgate config show"
     },
     {
       "code": "FG3001",
@@ -941,7 +950,7 @@ exit: Some(0)
       "exit_class": "could-not-run",
       "exit_code": 3,
       "title": "two projects claim one folder in the home",
-      "explain": "Each project's folder in the home records the project ID that made it, in `.project-id`. This folder records a different ID, so two projects would mix their cached results and run records, and fastgate writes nothing there. Give one of the projects its own `project.id` in its `fastgate.toml`, or move the folder aside if it is left from a project that is gone.",
+      "explain": "Each project's folder in the home records the project ID that made it, in `.project-id`. This folder records a different ID, so two projects would mix their cached results and run records, and fastgate writes nothing there. Give one of the projects its own `general.id` in its `fastgate.toml`, or move the folder aside if it is left from a project that is gone.",
       "next": "fastgate help home-folder"
     },
     {
@@ -1549,7 +1558,7 @@ exit: Some(0)
       "exit_class": "usage",
       "exit_code": 2,
       "title": "a nested run belongs to a different project",
-      "explain": "A nested run can only use a lease charged to its own project. Use the same project config for both runs, or remove a conflicting explicit `project.id` so both can derive the ID from the same Git repository.",
+      "explain": "A nested run can only use a lease charged to its own project. Use the same project config for both runs, or remove a conflicting explicit `general.id` so both can derive the ID from the same Git repository.",
       "next": "fastgate help config-files"
     },
     {

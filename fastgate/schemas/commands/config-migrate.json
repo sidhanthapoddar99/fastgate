@@ -1,0 +1,68 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "fastgate config migrate --json",
+  "description": "Rewrite old config keys into the new sections in place, keeping comments.",
+  "allOf": [
+    {
+      "$ref": "envelope.json"
+    },
+    {
+      "type": "object",
+      "properties": {
+        "command": {
+          "enum": ["config migrate"]
+        },
+        "changed": {
+          "type": "boolean",
+          "description": "Whether any file had old keys to rewrite."
+        },
+        "dry_run": {
+          "type": "boolean",
+          "description": "Whether writing was skipped (--dry-run or --check)."
+        },
+        "files": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["path", "diff", "written"],
+            "additionalProperties": false,
+            "properties": {
+              "path": { "type": "string" },
+              "diff": { "type": "string" },
+              "written": { "type": "boolean" }
+            }
+          }
+        },
+        "extra_json_old_keys": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["file", "old_key", "new_key"],
+            "additionalProperties": false,
+            "properties": {
+              "file": { "type": "string" },
+              "old_key": { "type": "string" },
+              "new_key": { "type": "string" }
+            }
+          }
+        },
+        "global_note": {
+          "type": "string",
+          "description": "Coexistence note printed when migrating the global config file."
+        }
+      },
+      "if": {
+        "properties": {
+          "ok": {
+            "const": true
+          }
+        },
+        "required": ["ok"]
+      },
+      "then": {
+        "required": ["changed", "dry_run", "files", "extra_json_old_keys"]
+      }
+    }
+  ],
+  "unevaluatedProperties": false
+}

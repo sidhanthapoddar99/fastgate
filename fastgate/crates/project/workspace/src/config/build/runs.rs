@@ -7,6 +7,7 @@ mod go;
 mod per_file;
 use super::paths::Paths;
 use super::resolve::location;
+use super::settings::{BuildSettings, EffectiveSettings};
 use super::values::command_fault;
 use crate::config::de::Sourced;
 use crate::config::keys::target::{self, Runner, StepDef, TargetDef};
@@ -36,6 +37,9 @@ pub struct Run {
     pub needs: Vec<String>,
     /// The outer time limit of each process the target starts.
     pub timeout: Duration,
+    /// Effective build and run settings in force for this target, keyed into passes and shown in
+    /// `run --json`.
+    pub settings: EffectiveSettings,
 }
 
 /// The time limit of a process when its target or step sets none.
@@ -110,7 +114,7 @@ impl RunKind {
 }
 
 /// Cargo inputs for the Rust runner.
-#[derive(Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RustBuild {
     pub manifest: String,
     pub manifest_declared: PathBuf,
@@ -122,28 +126,9 @@ pub struct RustBuild {
     /// The build this target shares with the other targets of its group in this run, or `None`
     /// when it builds alone. The config never sets it; a run fills it in for its selection.
     pub group: Option<Box<RustGroup>>,
-    /// Applied only when the target uses Cargo's default test profile.
-    pub test_profile: crate::config::TestProfile,
-}
-
-impl std::fmt::Debug for RustBuild {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let mut build = f.debug_struct("RustBuild");
-        build
-            .field("manifest", &self.manifest)
-            .field("manifest_declared", &self.manifest_declared)
-            .field("packages", &self.packages)
-            .field("features", &self.features)
-            .field("target_dir", &self.target_dir)
-            .field("profile", &self.profile)
-            .field("targets", &self.targets)
-            .field("group", &self.group);
-        // The passing-result key uses this representation. Keep older keys when nothing applies.
-        if !self.test_profile.is_empty() {
-            build.field("test_profile", &self.test_profile);
-        }
-        build.finish()
-    }
+    /// Effective build settings (such as test-profile overrides) applied when the target uses
+    /// Cargo's default test profile.
+    pub settings: BuildSettings,
 }
 
 /// One Cargo build for several Rust targets that agree on everything but their packages, features
@@ -162,10 +147,12 @@ pub struct RustGroup {
     pub targets: RustTargets,
     /// Each member's own share of the build, in member order.
     pub shares: Vec<RustShare>,
+    /// The agreed build settings every member of the group shares.
+    pub build_settings: BuildSettings,
 }
 
 /// What one member of a group asks of the group's build.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct RustShare {
     /// The member's target name.
     pub name: String,
@@ -178,7 +165,7 @@ pub struct RustShare {
 }
 
 /// An empty set takes Cargo's default selection, which includes documentation tests.
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, PartialEq, Eq, Default, serde::Serialize)]
 pub struct RustTargets {
     pub lib: bool,
     pub bins: bool,
@@ -297,6 +284,7 @@ pub(super) fn run_of(
         budget,
         needs: def.needs.iter().map(|n| n.value.clone()).collect(),
         timeout: timeout_of(def.timeout.as_ref(), faults),
+        settings: EffectiveSettings::default(),
     };
     (faults.len() == before).then_some(run)
 }
@@ -516,7 +504,7 @@ fn rust_kind(
         features: strings(&def.features),
         target_dir,
         profile: def.profile.as_ref().map(|v| v.value.clone()),
-        test_profile: Default::default(),
+        settings: BuildSettings::default(),
         targets: RustTargets {
             lib: def.lib.as_ref().is_some_and(|v| v.value),
             bins: def.bins.as_ref().is_some_and(|v| v.value),

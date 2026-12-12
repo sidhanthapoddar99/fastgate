@@ -16,4 +16,5 @@ pub mod reserve;
 pub mod resolve;
 mod rules;
 pub mod runs;
+pub mod settings;
 mod values;

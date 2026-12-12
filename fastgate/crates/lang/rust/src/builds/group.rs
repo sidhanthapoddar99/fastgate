@@ -33,7 +33,8 @@
 
 use fastgate_workspace::config::project::OneTarget;
 use fastgate_workspace::config::{
-    Config, Loaded, Run, RunKind, RustBuild, RustGroup, RustShare, RustTargets, RustTest,
+    BuildSettings, Config, Loaded, Run, RunKind, RustBuild, RustGroup, RustShare, RustTargets,
+    RustTest,
 };
 use sha2::{Digest, Sha256};
 use std::borrow::Cow;
@@ -125,19 +126,26 @@ pub fn declared(config: &Config) -> Vec<RustGroup> {
     }
     agreeing
         .into_iter()
-        .map(|(_, shares)| group(keeping_features_apart(shares)))
+        .map(|(first, shares)| {
+            let build_settings = match &first.kind {
+                RunKind::Rust(test) => test.build.settings,
+                _ => BuildSettings::default(),
+            };
+            group(keeping_features_apart(shares), build_settings)
+        })
         .filter(|group| group.members.len() >= 2)
         .collect()
 }
 
 /// One call for `shares`, in their order.
-fn group(shares: Vec<RustShare>) -> RustGroup {
+fn group(shares: Vec<RustShare>, build_settings: BuildSettings) -> RustGroup {
     let mut group = RustGroup {
         members: Vec::new(),
         packages: Vec::new(),
         features: Vec::new(),
         targets: RustTargets::default(),
         shares: Vec::new(),
+        build_settings,
     };
     for share in shares {
         join(&mut group, share);
@@ -366,7 +374,7 @@ fn agree(a: &Run, b: &Run) -> bool {
         && x.build.manifest == y.build.manifest
         && x.build.target_dir == y.build.target_dir
         && x.build.profile == y.build.profile
-        && x.build.test_profile == y.build.test_profile
+        && x.build.settings == y.build.settings
         && x.build.targets.is_default() == y.build.targets.is_default()
 }
 

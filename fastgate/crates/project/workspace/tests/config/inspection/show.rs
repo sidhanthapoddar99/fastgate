@@ -99,10 +99,7 @@ fn an_overridden_value_lists_what_it_overrode() {
         find: Find::Upward(dir.path().into()),
         home: None,
         env: BTreeMap::from([("FASTGATE_BUDGET".into(), "4s".into())]),
-        flags: vec![FlagValue {
-            key: "defaults.budget".into(),
-            value: "5s".into(),
-        }],
+        flags: vec![FlagValue::option("defaults.budget", "5s")],
         running_version: None,
     };
     let loaded = load(&options).expect("loads");

@@ -290,6 +290,12 @@ fn target_values(node: &Node, key: &str, faults: &mut Vec<Diagnostic>) {
         {
             faults.push(d);
         }
+        if let Some(n) = entry.node.at(&["timeout"])
+            && let Value::String(text) = &n.value
+            && let Some(d) = duration::fault(text, &n.source, &join_key(&at, "timeout"))
+        {
+            faults.push(d);
+        }
         if let Some(n) = entry.node.at(&["owns"])
             && let Some(owns) = read::<Sourced<Vec<String>>>(n, &join_key(&at, "owns"), &quiet)
         {

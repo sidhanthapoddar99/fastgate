@@ -13,7 +13,7 @@ a home whose second number is newer than it.
 {HOME_LAYOUT}
 Each entry has one owner crate, named in parentheses, and only it writes there. Files are written to a
 temporary name, flushed, then renamed, so a reader never sees half a file. A project's ID is
-`project.id`, else one derived from the repository's git common folder, so every worktree of a repo
+`general.id`, else one derived from the repository's git common folder, so every worktree of a repo
 shares it. Cargo build folders stay beside each checkout. The Go runner shares its trimmed build
 cache at cache/<project>/go in this home.
 
@@ -22,7 +22,7 @@ wrong as warnings and still describes the rest. To keep working while you look i
 FASTGATE_HOME at a fresh folder. A lost or broken VERSION is repaired by restoring the two numbers
 the home was written in. An entry of the wrong kind, or a link below the home, is moved aside. A
 home other users can reach is closed with chmod -R go-rwx. A project folder records its project in
-.project-id; two projects that claim one folder need their own project.id.
+.project-id; two projects that claim one folder need their own general.id.
 
 Related:
   fastgate home status    where the home is and what it holds

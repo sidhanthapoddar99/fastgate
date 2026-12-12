@@ -4,11 +4,12 @@
 //! model's own validation in `fastgate-select`.
 
 use super::graph::RunGraph;
-use super::join::Resolver;
+use super::join::{Place, Resolver};
 use super::names::check_name;
 use super::paths::{ExternalInput, Paths};
 use super::rules::{explicit_rule, owns_rule, patterns};
 use super::runs::{Run, RunKind, Step, check_needs, run_of, step_of};
+use super::settings::{BuildSettings, resolve_target};
 use crate::config::de::Sourced;
 use crate::config::keys::project::{self, ProjectFile, Runner, TargetDef};
 use crate::config::load::Layer;
@@ -99,13 +100,16 @@ impl Config {
     }
 }
 
-/// Builds the config, or every fault found on the way.
+/// Per-target winning setting places, kept on `Loaded` beside `Config` for `run --json`.
+pub type SettingSources = BTreeMap<String, BTreeMap<String, Place>>;
+
+/// Builds the config and its per-target winning setting places, or every fault found on the way.
 pub fn resolve(
     file: &ProjectFile,
     layers: &[Layer],
     root: &Path,
     home: Option<&Path>,
-) -> Result<Config, Vec<Diagnostic>> {
+) -> Result<(Config, SettingSources), Vec<Diagnostic>> {
     let mut faults = Vec::new();
     let paths = Paths::new(root, home, file, &mut faults);
     let resolver = Resolver::new(layers);
@@ -128,6 +132,7 @@ pub fn resolve(
         }
     }
     let mut runs = BTreeMap::new();
+    let mut setting_sources = BTreeMap::new();
     let mut checks = BTreeMap::new();
     let strip_session_env: Vec<_> = file
         .cache
@@ -174,6 +179,9 @@ pub fn resolve(
             let fast_budget = resolver.target_fast_budget(target.value.runner, &mut faults);
             if let Some(mut run) = run_of(target, heavy, fast_budget, &paths, &mut faults) {
                 apply_joined_run(name, &resolver, test_profile, &mut run);
+                let (effective, sources) = resolve_target(&resolver, name, &target.value, &run);
+                run.settings = effective;
+                setting_sources.insert(name.clone(), sources);
                 runs.insert(name.clone(), run);
             }
         }
@@ -187,27 +195,30 @@ pub fn resolve(
     if !faults.is_empty() {
         return Err(faults);
     }
-    Ok(Config {
-        project_id: file.general.id.as_ref().map(|s| s.value.clone()),
-        show_insights: resolver.show_insights(),
-        strip_session_env,
-        strict_env: file.cache.env_mode.value == project::EnvMode::Strict,
-        pass_env,
-        tier: default_tier,
-        budget,
-        fail_fast: resolver.fail_fast(),
-        log,
-        model,
-        graph: RunGraph::compile(&runs),
-        runs,
-        checks,
-        steps,
-        external: paths.external,
-        rust: RustBuilds {
-            build_once: resolver.rust_build_once(),
-            one_target: resolver.rust_one_target(),
+    Ok((
+        Config {
+            project_id: file.general.id.as_ref().map(|s| s.value.clone()),
+            show_insights: resolver.show_insights(),
+            strip_session_env,
+            strict_env: file.cache.env_mode.value == project::EnvMode::Strict,
+            pass_env,
+            tier: default_tier,
+            budget,
+            fail_fast: resolver.fail_fast(),
+            log,
+            model,
+            graph: RunGraph::compile(&runs),
+            runs,
+            checks,
+            steps,
+            external: paths.external,
+            rust: RustBuilds {
+                build_once: resolver.rust_build_once(),
+                one_target: resolver.rust_one_target(),
+            },
         },
-    })
+        setting_sources,
+    ))
 }
 
 fn apply_joined_run(
@@ -220,7 +231,9 @@ fn apply_joined_run(
         RunKind::Rust(test) => {
             test.threads = resolver.target_threads(name, Runner::Rust);
             if test.build.profile.is_none() {
-                test.build.test_profile = test_profile;
+                test.build.settings = BuildSettings {
+                    profile: test_profile,
+                };
             }
         }
         RunKind::Go(go) => {

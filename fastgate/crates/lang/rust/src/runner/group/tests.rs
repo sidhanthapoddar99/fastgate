@@ -55,6 +55,7 @@ pub(super) fn group(shares: Vec<RustShare>) -> RustGroup {
         features: shares.iter().flat_map(|s| s.features.clone()).collect(),
         targets,
         shares,
+        build_settings: Default::default(),
     }
 }
 
@@ -66,6 +67,7 @@ pub(super) fn call(group: &RustGroup, index: usize) -> call::Call<'_> {
         targets: group.targets.clone(),
         share: &group.shares[index],
         split: false,
+        build_settings: group.build_settings,
     }
 }
 

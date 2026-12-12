@@ -141,7 +141,7 @@ fn rust_profile(
     let RunKind::Rust(r) = &loaded.config.runs[target].kind else {
         panic!("expected rust target {target}");
     };
-    r.build.test_profile
+    r.build.settings.profile
 }
 
 #[test]

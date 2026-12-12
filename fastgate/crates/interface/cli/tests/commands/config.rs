@@ -693,3 +693,142 @@ fn global_deprecation_warning_appears_once_in_a_run() {
         stderr(&checked)
     );
 }
+
+fn fast_and_slow_target() -> Project {
+    Project::new(&[(
+        "fastgate.toml",
+        "[target.a]\nrunner = \"command\"\ncommand = [\"true\"]\njunit = false\n\
+         [target.b]\nrunner = \"command\"\ncommand = [\"sleep\", \"0.5\"]\n",
+    )])
+}
+
+#[test]
+fn set_overrides_reach_config_show_explain_and_plan() {
+    let project = fast_and_slow_target();
+    let env = [("FASTGATE_GUARD", "off")];
+    let (show_doc, show_out) = project.json(
+        &[
+            "config",
+            "show",
+            "--json",
+            "--set",
+            "test.budget=12s",
+            "--set",
+            "target.b.budget=100ms",
+        ],
+        &env,
+    );
+    assert_eq!(show_out.status.code(), Some(0), "{show_doc}");
+    assert!(
+        show_doc["values"]
+            .as_array()
+            .expect("values")
+            .iter()
+            .any(|row| row["key"] == "target.b.budget" && row["value"] == "100ms"),
+        "{show_doc}"
+    );
+
+    #[cfg(feature = "schema")]
+    {
+        let (exp_doc, exp_out) = project.json(
+            &[
+                "config",
+                "explain",
+                "b",
+                "budget",
+                "--json",
+                "--set",
+                "target.b.budget=100ms",
+            ],
+            &env,
+        );
+        assert_eq!(exp_out.status.code(), Some(0), "{exp_doc}");
+        assert_eq!(exp_doc["value"], "100ms");
+        assert_eq!(exp_doc["in_pass_key"], false);
+    }
+
+    let (plan_doc, plan_out) =
+        project.json(&["plan", "--json", "--set", "general.tier=heavy"], &env);
+    assert_eq!(plan_out.status.code(), Some(0), "{plan_doc}");
+
+    let (bad_doc, bad_out) =
+        project.json(&["config", "show", "--json", "--set", "ram.budget=0"], &env);
+    assert_eq!(bad_out.status.code(), Some(2), "{bad_doc}");
+    assert_eq!(bad_doc["diagnostics"][0]["code"], "FG2038");
+}
+
+/// The coordinator and its workers must see the same value, so `b` runs out of its 100 ms.
+#[test]
+fn a_set_override_reaches_a_runs_workers_and_its_report() {
+    let project = fast_and_slow_target();
+    let env = [("FASTGATE_GUARD", "off")];
+    let (run_doc, run_out) = project.json(
+        &[
+            "run",
+            "--json",
+            "--no-fail-fast",
+            "--set",
+            "target.b.budget=100ms",
+            "a",
+            "b",
+        ],
+        &env,
+    );
+    assert_eq!(run_out.status.code(), Some(1), "{run_doc}");
+    assert_eq!(run_doc["set"], serde_json::json!(["target.b.budget=100ms"]));
+    let targets = run_doc["targets"].as_array().expect("targets");
+    let b = targets
+        .iter()
+        .find(|t| t["name"] == "b")
+        .expect("target b row");
+    assert_eq!(b["status"], "failed", "{b}");
+    assert_eq!(b["settings"]["schema"], 1, "{b}");
+    assert_eq!(b["settings"]["run"]["budget_ms"], 100, "{b}");
+    assert_eq!(
+        b["settings"]["sources"]["budget"]["source"], "flag --set target.b.budget=100ms",
+        "{b}"
+    );
+    assert_eq!(run_doc["failures"][0]["why"], "timed_out", "{run_doc}");
+}
+
+const OLD_KEYS: &str = "# keep me\n[project]\nid = \"demo\"\n[defaults]\nbudget = \"15s\"\nfail_fast = false\n[target.t]\nrunner = \"command\"\ncommand = [\"true\"]\n";
+
+/// Runs `config migrate` with `flags` and returns its document, its exit code and the file after it.
+fn migrate(project: &Project, flags: &[&str]) -> (serde_json::Value, Option<i32>, String) {
+    let args = [&["config", "migrate", "--json"], flags].concat();
+    let (doc, out) = project.json(&args, &[("FASTGATE_GUARD", "off")]);
+    let file = project.dir.path().join("fastgate.toml");
+    let text = std::fs::read_to_string(file).expect("config");
+    (doc, out.status.code(), text)
+}
+
+#[test]
+fn config_migrate_shows_the_change_and_writes_nothing_when_asked_to() {
+    let project = Project::new(&[("fastgate.toml", OLD_KEYS)]);
+    let (dry, code, text) = migrate(&project, &["--dry-run"]);
+    assert_eq!((code, text.as_str()), (Some(0), OLD_KEYS), "{dry}");
+    assert_eq!(
+        (&dry["changed"], &dry["dry_run"]),
+        (&true.into(), &true.into())
+    );
+    assert_eq!(dry["files"][0]["written"], false);
+
+    let (check, code, text) = migrate(&project, &["--check"]);
+    assert_eq!((code, text.as_str()), (Some(1), OLD_KEYS), "{check}");
+    assert_eq!(check["changed"], true);
+}
+
+#[test]
+fn config_migrate_rewrites_in_place_keeps_comments_and_then_has_nothing_to_do() {
+    let project = Project::new(&[("fastgate.toml", OLD_KEYS)]);
+    let (applied, code, text) = migrate(&project, &[]);
+    assert_eq!(code, Some(0), "{applied}");
+    assert_eq!(applied["files"][0]["written"], true);
+    for kept in ["# keep me", "[general]", "[test]", "fail-fast = false"] {
+        assert!(text.contains(kept), "{kept}: {text}");
+    }
+
+    let (second, code, again) = migrate(&project, &["--check"]);
+    assert_eq!((code, again), (Some(0), text), "{second}");
+    assert_eq!(second["changed"], false);
+}

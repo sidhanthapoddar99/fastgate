@@ -17,7 +17,7 @@ pub(super) fn prepare(
     build: &RustBuild,
     workspace: &Path,
 ) -> fastgate_diag::Result<Option<String>> {
-    if build.profile.is_some() || build.test_profile.is_empty() {
+    if build.profile.is_some() || build.settings.profile.is_empty() {
         return Ok(None);
     }
     let cwd = ctx.run.cwd.as_deref().unwrap_or(ctx.root);
@@ -27,7 +27,7 @@ pub(super) fn prepare(
         cwd,
         workspace,
         &env,
-        build.test_profile,
+        build.settings.profile,
     )
     .map(Some)
     .map_err(|why| super::incomplete(ctx, why))

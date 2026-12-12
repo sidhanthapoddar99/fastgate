@@ -296,7 +296,7 @@ pub const NESTED_PROJECT_MISMATCH: Code = Code {
     exit: ExitClass::Usage,
     title: "a nested run belongs to a different project",
     explain: "A nested run can only use a lease charged to its own project. Use the same project \
-config for both runs, or remove a conflicting explicit `project.id` so both can derive the ID \
+config for both runs, or remove a conflicting explicit `general.id` so both can derive the ID \
 from the same Git repository.",
     next: Some("fastgate help config-files"),
 };

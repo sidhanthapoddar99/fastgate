@@ -105,6 +105,9 @@ impl SampleRate {
     /// Every matching pass runs fresh to verify it.
     pub const ALWAYS: Self = Self(10_000);
 
+    /// No matching pass is drawn, for a test that counts exactly which targets are reused.
+    pub const NEVER: Self = Self(0);
+
     pub fn for_declared(self) -> Self {
         Self(self.0.saturating_mul(4).min(10_000))
     }

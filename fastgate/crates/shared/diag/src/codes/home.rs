@@ -130,7 +130,7 @@ pub const PROJECT_CLASH: Code = Code {
     title: "two projects claim one folder in the home",
     explain: "Each project's folder in the home records the project ID that made it, in \
 `.project-id`. This folder records a different ID, so two projects would mix their cached results and \
-run records, and fastgate writes nothing there. Give one of the projects its own `project.id` in \
+run records, and fastgate writes nothing there. Give one of the projects its own `general.id` in \
 its `fastgate.toml`, or move the folder aside if it is left from a project that is gone.",
     next: Some("fastgate help home-folder"),
 };

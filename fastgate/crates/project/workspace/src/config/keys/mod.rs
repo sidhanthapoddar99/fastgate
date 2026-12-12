@@ -6,5 +6,6 @@ pub mod database;
 pub mod global;
 pub mod options;
 pub mod project;
+pub(crate) mod set;
 pub mod target;
 pub mod test_profile;

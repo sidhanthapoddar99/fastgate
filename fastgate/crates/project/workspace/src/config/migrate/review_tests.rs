@@ -1,0 +1,296 @@
+//! Permanent regression tests for comment, formatting, BOM, CRLF, verifier, and file-safety
+//! guarantees of `fastgate config migrate`.
+
+use super::*;
+
+const TARGET_T: &str = "[target.t]\nrunner = \"command\"\ncommand = [\"true\"]\n";
+
+fn rewritten(text: &str) -> String {
+    let shown = Path::new("fastgate.toml");
+    let new = rewrite::rewrite_toml(text, false, "fastgate.toml").expect("rewrites");
+    verify::verify_migration(text, &new, false, shown).expect("passes all three checks");
+    new
+}
+
+#[test]
+fn review_comment_and_layout_cases_preserve_every_comment_and_untouched_line() {
+    let out = rewritten(&format!(
+        "# top\n[defaults] # why fast\nbudget = \"5s\" # five\n# last words\n\n{TARGET_T}"
+    ));
+    assert_eq!(
+        out,
+        format!("# top\n[test] # why fast\nbudget = \"5s\" # five\n# last words\n\n{TARGET_T}")
+    );
+
+    let out = rewritten(&format!(
+        "# about defaults\n[defaults] # hdr\nbudget = \"5s\"\n\n[test]\nthreads = 2\n\n{TARGET_T}"
+    ));
+    assert!(
+        out.contains("# about defaults\n# hdr\nbudget = \"5s\"\n"),
+        "{out}"
+    );
+    assert!(out.contains("[test]\nthreads = 2\n"), "{out}");
+
+    let out = rewritten(&format!(
+        "# about defaults\n[defaults] # hdr\n# tier words\ntier = \"fast\"\n# budget words\nbudget = \"5s\"\n\n{TARGET_T}"
+    ));
+    for c in [
+        "# about defaults",
+        "# hdr",
+        "# tier words",
+        "# budget words",
+    ] {
+        assert_eq!(out.matches(c).count(), 1, "missing/dup `{c}` in:\n{out}");
+    }
+
+    let out = rewritten(&format!(
+        "# keep me\n[defaults] # and me\n# and this\n\n{TARGET_T}"
+    ));
+    assert_eq!(
+        out,
+        format!("# keep me\n# and me\n# and this\n\n{TARGET_T}")
+    );
+
+    let out = rewritten(&format!(
+        "# t\n[testing] # x\nbudget = \"5s\"\n# end\n{TARGET_T}"
+    ));
+    assert_eq!(
+        out,
+        format!("# t\n[test] # x\nbudget = \"5s\"\n# end\n{TARGET_T}")
+    );
+
+    let out = rewritten(&format!(
+        "{TARGET_T}\n[defaults]\nbudget = \"5s\"\n# commented = out\n"
+    ));
+    assert!(out.ends_with("# commented = out\n"), "{out}");
+    let out = rewritten(&format!("{TARGET_T}\n[defaults]\nbudget = \"5s\" # x"));
+    assert_eq!(out, format!("{TARGET_T}\n[test]\nbudget = \"5s\" # x"));
+}
+
+#[test]
+fn inline_dotted_array_and_quoted_cases_preserve_comments_and_order() {
+    let out = rewritten(&format!(
+        "# d\ndefaults = {{ budget = \"5s\", tier = \"fast\" }} # tail\nrust = {{ build-once = true, threads = 3 }} # rtail\n\n{TARGET_T}"
+    ));
+    for c in ["# d", "# tail", "# rtail"] {
+        assert_eq!(out.matches(c).count(), 1, "missing/dup `{c}` in:\n{out}");
+    }
+    let out = rewritten(&format!(
+        "defaults = {{ # c1\n  budget = \"5s\", # c2\n  tier = \"fast\",\n}}\n\n{TARGET_T}"
+    ));
+    for c in ["# c1", "# c2"] {
+        assert_eq!(out.matches(c).count(), 1, "missing/dup `{c}` in:\n{out}");
+    }
+
+    let out = rewritten(&format!(
+        "# dd\ndefaults.budget = \"5s\" # tail\n# tt\ndefaults.tier = \"fast\"\nrust.build-once = true # bo\n\n{TARGET_T}"
+    ));
+    assert_eq!(
+        out,
+        format!(
+            "# dd\ntest.budget = \"5s\" # tail\n# tt\ngeneral.tier = \"fast\"\nrust.test.build-once = true # bo\n\n{TARGET_T}"
+        )
+    );
+    let out = rewritten(&format!(
+        "[rust]\n# op\ntest-profile.debug = 0 # z\nthreads = 2\n\n{TARGET_T}"
+    ));
+    assert_eq!(
+        out,
+        format!("[rust]\n# op\ntest.profile.debug = 0 # z\nthreads = 2\n\n{TARGET_T}")
+    );
+
+    let out = rewritten(&format!(
+        "{TARGET_T}\n# r1\n[[rule]]\npaths = [\"a\"]\ntargets = [\"t\"]\n\n# dd\n[defaults]\nbudget = \"5s\"\n\n# r2\n[[rule]]\npaths = [\"b\"]\ntargets = [\"t\"]\n"
+    ));
+    assert!(out.contains("# dd\n[test]\nbudget = \"5s\"\n"), "{out}");
+
+    let out = rewritten(&format!("[\"defaults\"]\n\"budget\" = '5s'\n\n{TARGET_T}"));
+    assert_eq!(out, format!("[test]\n\"budget\" = '5s'\n\n{TARGET_T}"));
+
+    let out = rewritten(&format!(
+        "test.threads = 2\n[defaults]\nbudget = \"5s\"\n\n{TARGET_T}"
+    ));
+    assert!(
+        out.contains("test.threads = 2\ntest.budget = \"5s\"\n"),
+        "{out}"
+    );
+}
+
+#[test]
+fn crlf_mixed_crlf_multiline_string_and_bom_are_preserved() {
+    let crlf_in = format!(
+        "# a\r\n[defaults]\r\nbudget = \"5s\" # b\r\n\r\n{}",
+        TARGET_T.replace('\n', "\r\n")
+    );
+    let crlf_out = rewritten(&crlf_in);
+    assert_eq!(
+        crlf_out.matches("\r\n").count(),
+        crlf_in.matches("\r\n").count()
+    );
+    assert!(crlf_out.contains("[test]\r\n"), "{crlf_out:?}");
+
+    let multi = "[defaults]\r\nbudget = \"5s\"\r\n[target.t]\r\nrunner = \"command\"\r\ncommand = [\"true\"]\r\ndescription = \"\"\"a\r\nb\"\"\"\r\n";
+    let multi_out = rewritten(multi);
+    assert!(
+        multi_out.contains("description = \"\"\"a\r\nb\"\"\"\r\n"),
+        "{multi_out:?}"
+    );
+
+    let mixed = format!("[defaults]\nbudget = \"5s\"\n# dos line\r\n{TARGET_T}");
+    let mixed_out = rewritten(&mixed);
+    assert!(mixed_out.contains("# dos line\r\n"), "{mixed_out:?}");
+
+    let bom_in = format!("\u{feff}[defaults]\nbudget = \"5s\"\n{TARGET_T}");
+    let bom_out = rewritten(&bom_in);
+    assert!(bom_out.starts_with('\u{feff}'), "{bom_out:?}");
+    assert_eq!(
+        bom_out,
+        format!("\u{feff}[test]\nbudget = \"5s\"\n{TARGET_T}")
+    );
+}
+
+#[test]
+fn global_migration_preserves_header_and_inline_comments() {
+    let old = "# c\n[builds] # cc\nram-budget = \"1GiB\"\n[cache]\nkeep-days = 4 # k\npass-env = [\"A\"]\n";
+    let new = rewrite::rewrite_toml(old, true, "fastgate.toml").expect("rewrites");
+    verify::verify_migration(old, &new, true, Path::new("fastgate.toml")).expect("verifies");
+    assert_eq!(
+        new,
+        "# c\n[ram] # cc\nbudget = \"1GiB\"\n[cache]\npass-env = [\"A\"]\n\n[retention]\nkeep-days = 4 # k\n"
+    );
+}
+
+#[test]
+fn pre_write_verifier_catches_all_three_checks_and_lists_manual_moves() {
+    let old = "\u{feff}# keep\r\n[defaults]\r\nbudget = \"5s\"\r\n[target.t]\r\nrunner = \"command\"\r\ncommand = [\"true\"]\r\n";
+    let shown = Path::new("fastgate.toml");
+
+    let bad_value = old.replace("[defaults]", "[test]").replace("5s", "9s");
+    let err = verify::verify_migration(old, &bad_value, false, shown).expect_err("must fail");
+    assert!(
+        err[0]
+            .notes
+            .iter()
+            .any(|n| n.contains("defaults.budget -> test.budget")),
+        "{err:?}"
+    );
+
+    let dropped_comment = old
+        .replace("# keep\r\n", "")
+        .replace("[defaults]", "[test]");
+    let err = verify::verify_migration(old, &dropped_comment, false, shown).expect_err("must fail");
+    assert!(err[0].cause.contains("comments"), "{err:?}");
+    assert!(
+        err[0]
+            .notes
+            .iter()
+            .any(|n| n.contains("defaults.budget -> test.budget")),
+        "{err:?}"
+    );
+    let dropped_bom = old
+        .trim_start_matches('\u{feff}')
+        .replace("[defaults]", "[test]");
+    let err = verify::verify_migration(old, &dropped_bom, false, shown).expect_err("must fail");
+    assert!(err[0].cause.contains("BOM"), "{err:?}");
+
+    let bad_eol = old
+        .replace("[defaults]", "[test]")
+        .replace("[target.t]\r\n", "[target.t]\n");
+    let err = verify::verify_migration(old, &bad_eol, false, shown).expect_err("must fail");
+    assert!(err[0].cause.contains("untouched line"), "{err:?}");
+    assert!(
+        err[0]
+            .notes
+            .iter()
+            .any(|n| n.contains("defaults.budget -> test.budget")),
+        "{err:?}"
+    );
+}
+
+#[test]
+fn read_only_and_hard_linked_files_refuse_and_write_nothing() {
+    let ro_dir = tempfile::tempdir().unwrap();
+    fs::create_dir(ro_dir.path().join(".git")).unwrap();
+    let ro_cfg = ro_dir.path().join("fastgate.toml");
+    let orig = format!("[defaults]\nbudget = \"5s\"\n{TARGET_T}");
+    fs::write(&ro_cfg, &orig).unwrap();
+    let mut perms = fs::metadata(&ro_cfg).unwrap().permissions();
+    perms.set_readonly(true);
+    fs::set_permissions(&ro_cfg, perms).unwrap();
+    let err = migrate_project(
+        &Find::Upward(ro_dir.path().into()),
+        None,
+        MigrateOptions::default(),
+    )
+    .expect_err("read-only must fail");
+    assert!(err[0].cause.contains("read-only"), "{err:?}");
+    assert_eq!(fs::read_to_string(&ro_cfg).unwrap(), orig);
+
+    let hl_dir = tempfile::tempdir().unwrap();
+    fs::create_dir(hl_dir.path().join(".git")).unwrap();
+    let hl_cfg = hl_dir.path().join("fastgate.toml");
+    fs::write(&hl_cfg, &orig).unwrap();
+    let other = hl_dir.path().join("other.toml");
+    fs::hard_link(&hl_cfg, &other).unwrap();
+    let err = migrate_project(
+        &Find::Upward(hl_dir.path().into()),
+        None,
+        MigrateOptions::default(),
+    )
+    .expect_err("hard link must fail");
+    assert!(err[0].cause.contains("hard links"), "{err:?}");
+    assert_eq!(fs::read_to_string(&hl_cfg).unwrap(), orig);
+    assert_eq!(fs::read_to_string(&other).unwrap(), orig);
+}
+
+#[cfg(unix)]
+#[test]
+fn symlinked_project_and_include_files_edit_target_and_name_target_path() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::create_dir(dir.path().join(".git")).unwrap();
+    fs::create_dir(dir.path().join("sub")).unwrap();
+
+    let real_main = dir.path().join("real.toml");
+    let real_inc = dir.path().join("real-inc.toml");
+    fs::write(
+        &real_main,
+        format!("[project]\ninclude = [\"sub/*.toml\"]\n[defaults]\nbudget = \"5s\"\n{TARGET_T}"),
+    )
+    .unwrap();
+    fs::write(&real_inc, "[rust]\nbuild-once = true\n").unwrap();
+    std::os::unix::fs::symlink("real.toml", dir.path().join("fastgate.toml")).unwrap();
+    std::os::unix::fs::symlink("../real-inc.toml", dir.path().join("sub/a.toml")).unwrap();
+
+    let report = migrate_project(
+        &Find::Upward(dir.path().into()),
+        None,
+        MigrateOptions::default(),
+    )
+    .expect("symlinks migrate their targets");
+    assert_eq!(report.files.len(), 2);
+    assert!(
+        fs::symlink_metadata(dir.path().join("fastgate.toml"))
+            .unwrap()
+            .file_type()
+            .is_symlink()
+    );
+    assert!(
+        fs::symlink_metadata(dir.path().join("sub/a.toml"))
+            .unwrap()
+            .file_type()
+            .is_symlink()
+    );
+    let paths: Vec<_> = report.files.iter().map(|f| f.path.clone()).collect();
+    assert!(paths.iter().any(|p| p.ends_with("real.toml")), "{paths:?}");
+    assert!(
+        paths.iter().any(|p| p.ends_with("real-inc.toml")),
+        "{paths:?}"
+    );
+    assert!(report.files[0].diff.contains("--- real.toml"));
+    assert!(fs::read_to_string(&real_main).unwrap().contains("[test]"));
+    assert!(
+        fs::read_to_string(&real_inc)
+            .unwrap()
+            .contains("[rust.test]")
+    );
+}

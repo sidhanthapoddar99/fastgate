@@ -4,7 +4,7 @@
 //! into one tree, and the typed config is read from that.
 
 mod discover;
-mod include;
+pub(in crate::config) mod include;
 mod layers;
 mod lenient;
 mod machine;
@@ -19,8 +19,10 @@ use layers::{Found, MachineRole, global_layer, project_layers};
 pub use machine::MachineFolder;
 
 use crate::config::build::check;
+use crate::config::build::join::Place;
 use crate::config::build::read::read_project;
 use crate::config::build::resolve::{Config, resolve};
+use crate::config::build::settings::TargetSettingsReport;
 use crate::config::de::Sink;
 use crate::config::keys::global::{GLOBAL_FILE, GlobalFile, SHARED_SECTIONS};
 use crate::config::keys::options::{FlagValue, env_layer, flag_layer};
@@ -74,6 +76,17 @@ impl LoadOptions {
             flags: Vec::new(),
             running_version: None,
         }
+    }
+
+    /// The `--set <key>=<value>` overrides passed on the command line, in order.
+    pub fn set_args(&self) -> Vec<&str> {
+        self.flags
+            .iter()
+            .filter_map(|flag| match flag {
+                FlagValue::Set(raw) => Some(raw.as_str()),
+                FlagValue::Option { .. } => None,
+            })
+            .collect()
     }
 }
 
@@ -134,6 +147,8 @@ pub struct Loaded {
     /// The typed file read from `tree`, with defaults filled in.
     pub project: ProjectFile,
     pub config: Config,
+    /// Winning setting places per target, beside `Run.settings`, for `run --json`. Never hashed.
+    pub setting_sources: BTreeMap<String, BTreeMap<String, Place>>,
     /// `config.model` validated and compiled, once: every glob built and every name checked.
     pub compiled: crate::select::Compiled,
     pub warnings: Vec<Diagnostic>,
@@ -142,6 +157,19 @@ pub struct Loaded {
 impl Loaded {
     pub fn show_insights(&self) -> bool {
         self.config.show_insights
+    }
+
+    /// Effective settings and winning places for `target`, for `run --json`.
+    pub fn target_settings_report(&self, target: &str) -> Option<TargetSettingsReport> {
+        let run = self.config.runs.get(target)?;
+        Some(TargetSettingsReport {
+            settings: run.settings.clone(),
+            sources: self
+                .setting_sources
+                .get(target)
+                .cloned()
+                .unwrap_or_default(),
+        })
     }
 
     /// Whether this target explicitly permits path-independent tree reuse.
@@ -226,7 +254,7 @@ pub fn load(options: &LoadOptions) -> Result<Loaded, Vec<Diagnostic>> {
     } = gather(options, &root, &file, user_home.as_deref(), &mut found)
         .map_err(|d| with_root(vec![*d], &root))?;
     let warnings = found.warnings;
-    let (tree, project, config) =
+    let (tree, project, config, setting_sources) =
         check_and_resolve(&layers, &root, user_home.as_deref(), found.faults)
             .map_err(|faults| with_warnings(with_root(faults, &root), &warnings))?;
     // The checks that need the whole model: every name, glob and cover. A model that fails them
@@ -247,6 +275,7 @@ pub fn load(options: &LoadOptions) -> Result<Loaded, Vec<Diagnostic>> {
         tree,
         project,
         config,
+        setting_sources,
         compiled,
         warnings,
     })
@@ -316,14 +345,13 @@ fn gather(
         file: None,
         tree: env_layer(&options.env),
     };
-    let flags = flag_layer(&options.flags)
-        .inspect_err(|d| found.faults.push(*d.clone()))
-        .ok()
-        .map(|tree| Layer {
-            kind: LayerKind::Flags,
-            file: None,
-            tree,
-        });
+    let (flags_tree, flag_faults) = flag_layer(&options.flags);
+    found.faults.extend(flag_faults);
+    let mut flags = Some(Layer {
+        kind: LayerKind::Flags,
+        file: None,
+        tree: flags_tree,
+    });
     let home = options.home.as_deref();
     let folder = machine::choose(
         root,
@@ -342,6 +370,13 @@ fn gather(
         .filter_map(|layer| layer.file.clone())
         .collect();
     layers::check_roles(&layers, found);
+    if let Some(flags_layer) = flags.as_mut() {
+        crate::config::keys::set::check_target_overrides(
+            &mut flags_layer.tree,
+            &layers,
+            &mut found.faults,
+        );
+    }
     layers.extend([Some(env), flags].into_iter().flatten());
     layers.retain(|l| !is_empty(&l.tree));
     Ok(Gathered {
@@ -380,6 +415,14 @@ fn machine_layers(
     layers
 }
 
+/// The merged tree, the typed file, the run's config, and where each target's settings come from.
+type Resolved = (
+    Node,
+    ProjectFile,
+    Config,
+    BTreeMap<String, BTreeMap<String, Place>>,
+);
+
 /// Checks each layer on its own, so an override never hides a bad value below it, then reads
 /// the merged tree and resolves it for what only the whole shows: required keys, rule actions,
 /// group edges and names. Every check runs on what read cleanly, so one fault never hides
@@ -390,7 +433,7 @@ fn check_and_resolve(
     root: &Path,
     user_home: Option<&Path>,
     mut faults: Vec<Diagnostic>,
-) -> Result<(Node, ProjectFile, Config), Vec<Diagnostic>> {
+) -> Result<Resolved, Vec<Diagnostic>> {
     add_new(&mut faults, layers.iter().flat_map(check_layer).collect());
     let tree = stack(layers, &mut faults);
     let sink = Sink::default();
@@ -402,7 +445,9 @@ fn check_and_resolve(
         .collect();
     add_new(&mut faults, fresh);
     match resolve(&project, layers, root, user_home) {
-        Ok(config) if faults.is_empty() => Ok((tree, project, config)),
+        Ok((config, setting_sources)) if faults.is_empty() => {
+            Ok((tree, project, config, setting_sources))
+        }
         Ok(_) => Err(faults),
         Err(more) => {
             let fresh = more.into_iter().filter(|d| !follows(d, &faults)).collect();

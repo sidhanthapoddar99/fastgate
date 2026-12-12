@@ -11,7 +11,7 @@
 //! look's selection mapping when the model and file list are unchanged. Any target whose inputs
 //! moved between looks, or whose snapshot thread panicked, runs fresh.
 
-use super::key::{action, effective_environment};
+use super::key::{action, effective_environment, settings};
 use super::{Pending, Run, Snapshot, fresh};
 use crate::session::ReusedPass;
 use fastgate_cache::Unkeyable;
@@ -350,6 +350,7 @@ impl<'a> Run<'a> {
             &target,
             KeyedRun {
                 action: &action,
+                settings: &settings(run),
                 environment: &environment,
                 configs: &self.configs,
                 inputs: before.inputs.stamps(),

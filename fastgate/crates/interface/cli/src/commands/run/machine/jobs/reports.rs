@@ -416,6 +416,10 @@ impl<'a> Reports<'a> {
             "stopped": null,
             "next": [],
         });
+        let set_overrides = self.work.loaded.options.set_args();
+        if !set_overrides.is_empty() {
+            doc["set"] = json!(set_overrides);
+        }
         merge_measurements(&mut doc, &self.packets)?;
         // Every leaf runs in the one lease, so the first leaf that names its limits names them
         // for the run.

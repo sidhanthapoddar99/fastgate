@@ -46,12 +46,27 @@ pub fn option(key: &str) -> Option<&'static OptionDef> {
     OPTIONS.iter().find(|o| o.key == lookup)
 }
 
-/// A value given on the command line for one option.
+/// A value given on the command line for one option or via `--set <key>=<value>`, in command-line
+/// order so a later override wins.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct FlagValue {
-    /// The dotted config key, one of [`OPTIONS`].
-    pub key: String,
-    pub value: String,
+pub enum FlagValue {
+    /// A dedicated flag from [`OPTIONS`] (`--tier`, `--budget`, `--config-dir`).
+    Option { key: String, value: String },
+    /// A repeatable `--set <key>=<value>` override, parsed and typed against the schema.
+    Set(String),
+}
+
+impl FlagValue {
+    pub fn option(key: impl Into<String>, value: impl Into<String>) -> Self {
+        Self::Option {
+            key: key.into(),
+            value: value.into(),
+        }
+    }
+
+    pub fn set(raw: impl Into<String>) -> Self {
+        Self::Set(raw.into())
+    }
 }
 
 /// The layer the environment sets: every listed variable that is present.
@@ -68,22 +83,43 @@ pub fn env_layer(env: &BTreeMap<String, String>) -> Node {
     root
 }
 
-/// The layer the flags set. A key outside [`OPTIONS`] is an error in the caller.
-pub fn flag_layer(flags: &[FlagValue]) -> fastgate_diag::Result<Node> {
+/// The layer the flags set, plus every diagnostic found while parsing or checking each override.
+pub fn flag_layer(flags: &[FlagValue]) -> (Node, Vec<Diagnostic>) {
     let mut root = empty();
+    let mut faults = Vec::new();
     for f in flags {
-        let opt = option(&f.key).ok_or_else(|| {
-            Diagnostic::error(
-                &codes::cli::INTERNAL,
-                format!("`{}` is not an option a flag can set", f.key),
-            )
-        })?;
-        let source = Source::Flag {
-            flag: opt.flag.to_owned(),
-        };
-        insert(&mut root, opt.key, &f.value, source);
+        match f {
+            FlagValue::Option { key, value } => match option(key) {
+                Some(opt) => {
+                    let source = Source::Flag {
+                        flag: opt.flag.to_owned(),
+                    };
+                    insert(&mut root, opt.key, value, source);
+                }
+                None => faults.push(Diagnostic::error(
+                    &codes::cli::INTERNAL,
+                    format!("`{key}` is not an option a flag can set"),
+                )),
+            },
+            FlagValue::Set(raw) => {
+                // Validate each `--set` on its own before merging into `root`, so a later `--set`
+                // on the same key cannot hide a bad value in an earlier one.
+                let mut single = empty();
+                match super::set::apply(&mut single, raw) {
+                    Ok(()) => {
+                        let single_faults = crate::config::build::check::project_layer(&single);
+                        if single_faults.is_empty() {
+                            let _ = super::set::apply(&mut root, raw);
+                        } else {
+                            faults.extend(single_faults);
+                        }
+                    }
+                    Err(diag) => faults.push(*diag),
+                }
+            }
+        }
     }
-    Ok(root)
+    (root, faults)
 }
 
 fn empty() -> Node {
@@ -130,19 +166,12 @@ mod tests {
         assert_eq!(tier.source.to_string(), "env FASTGATE_TIER");
         assert!(tree.at(&["test", "budget"]).is_none());
 
-        let flags = [FlagValue {
-            key: "test.budget".into(),
-            value: "5s".into(),
-        }];
-        let tree = flag_layer(&flags).expect("known key");
+        let flags = [FlagValue::option("test.budget", "5s")];
+        let (tree, faults) = flag_layer(&flags);
+        assert!(faults.is_empty(), "{faults:?}");
         let budget = tree.at(&["test", "budget"]).expect("budget");
         assert_eq!(budget.source.to_string(), "flag --budget");
-        assert!(
-            flag_layer(&[FlagValue {
-                key: "rule".into(),
-                value: "x".into()
-            }])
-            .is_err()
-        );
+        let (_, bad_faults) = flag_layer(&[FlagValue::option("rule", "x")]);
+        assert!(!bad_faults.is_empty());
     }
 }

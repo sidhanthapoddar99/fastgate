@@ -275,12 +275,14 @@ fn render(cell: &Cell, limits: Option<&Described>, note: Option<String>) -> Rend
         reasons: BTreeMap::new(),
         rust_scopes: BTreeMap::new(),
     };
-    let (notes, runs) = (BTreeMap::new(), BTreeMap::new());
+    let (notes, runs, sources) = (BTreeMap::new(), BTreeMap::new(), BTreeMap::new());
     let outcome = output::outcome(&Shown {
         verdict_notes: &notes,
         shadow: &Default::default(),
         explain_cache: false,
         runs: &runs,
+        setting_sources: &sources,
+        set_overrides: &[],
         picked: &picked,
         report: &report,
         run_id: "r",

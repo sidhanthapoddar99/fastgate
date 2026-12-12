@@ -9,7 +9,7 @@ mod supervisor;
 
 pub(crate) use git_target::{display_handoff_args, display_term, handoff_args, replay_args};
 
-use super::load_args::load_args;
+use super::load_args::{load_args, set_arg};
 use crate::frame::spec::{Ctx, Doc, Example, Failure, Group, Outcome, Spec};
 use clap::{Arg, ArgAction, ArgGroup, ArgMatches, Command};
 use fastgate_schedule::Cap;
@@ -36,7 +36,7 @@ pub(crate) const SPEC: Spec = Spec {
                 does: "Check the uncommitted changes",
             },
             Example {
-                run: "fastgate gate --all --cache --config fastgate.toml --tier heavy --budget 1m --max-threads 4 --max-memory 8GiB",
+                run: "fastgate gate --all --cache --config fastgate.toml --tier heavy --budget 1m --set test.fail-fast=false --max-threads 4 --max-memory 8GiB",
                 does: "Check the full configuration with verdict reuse for eligible test targets",
             },
             Example {
@@ -114,6 +114,7 @@ fn command() -> Command {
         .group(ArgGroup::new("selection").args(["changed", "delta", "all", "test-target", "test-all"]))
         .args(limits::args())
         .args(load_args())
+        .arg(set_arg())
 }
 
 fn toggle(name: &'static str, help: &'static str) -> Arg {

@@ -93,7 +93,7 @@ fn rust_run(group: bool) -> fastgate_workspace::config::Run {
                 features: Vec::new(),
                 target_dir: None,
                 profile: None,
-                test_profile: Default::default(),
+                settings: Default::default(),
                 targets: RustTargets::default(),
                 group: group.then(|| {
                     Box::new(RustGroup {
@@ -102,6 +102,7 @@ fn rust_run(group: bool) -> fastgate_workspace::config::Run {
                         features: Vec::new(),
                         targets: RustTargets::default(),
                         shares: Vec::new(),
+                        build_settings: Default::default(),
                     })
                 }),
             },
@@ -117,6 +118,7 @@ fn rust_run(group: bool) -> fastgate_workspace::config::Run {
         budget: None,
         needs: Vec::new(),
         timeout: DEFAULT_TIMEOUT,
+        settings: Default::default(),
     }
 }
 

@@ -1,6 +1,6 @@
 //! Old-to-new config key table and canonical key lookup.
 
-pub(super) struct Rename {
+pub(in crate::config) struct Rename {
     pub old: &'static [&'static str],
     pub new: &'static [&'static str],
     pub old_dotted: &'static str,
@@ -9,7 +9,7 @@ pub(super) struct Rename {
     pub in_project: bool,
 }
 
-pub(super) const RENAMES: &[Rename] = &[
+pub(in crate::config) const RENAMES: &[Rename] = &[
     Rename {
         old: &["project", "id"],
         new: &["general", "id"],
@@ -132,7 +132,7 @@ pub(super) const RENAMES: &[Rename] = &[
     },
 ];
 
-pub(super) struct EmptyTable {
+pub(in crate::config) struct EmptyTable {
     pub path: &'static [&'static str],
     pub old_dotted: &'static str,
     pub replacement: &'static str,
@@ -140,7 +140,7 @@ pub(super) struct EmptyTable {
     pub in_project: bool,
 }
 
-pub(super) const EMPTY_TABLES: &[EmptyTable] = &[
+pub(in crate::config) const EMPTY_TABLES: &[EmptyTable] = &[
     EmptyTable {
         path: &["project"],
         old_dotted: "project",

@@ -6,8 +6,9 @@
 
 mod renames;
 
+use renames::Rename;
 pub(crate) use renames::canonical_key;
-use renames::{EMPTY_TABLES, RENAMES, Rename};
+pub(in crate::config) use renames::{EMPTY_TABLES, RENAMES};
 
 use super::{Found, LayerKind};
 use crate::config::tree::source::Source;
@@ -35,6 +36,22 @@ pub(super) fn check_min_version(tree: &Node, current: Option<&str>) -> Option<Di
         ),
     );
     Some(node.source.place(diag, "general.min-version"))
+}
+
+/// Normalizes one standalone tree (used to verify migrated TOML matches original semantics).
+/// Returns `(faults, warnings)`.
+pub(in crate::config) fn normalize_standalone(
+    tree: &mut Node,
+    is_global: bool,
+) -> (Vec<Diagnostic>, Vec<Diagnostic>) {
+    let kind = if is_global {
+        LayerKind::Global
+    } else {
+        LayerKind::Project
+    };
+    let mut found = Found::default();
+    normalize_layer(tree, &kind, &mut found);
+    (found.faults, found.warnings)
 }
 
 /// Normalizes `[testing]` and legacy keys in one file's tree, recording warnings (`FG2033`) and

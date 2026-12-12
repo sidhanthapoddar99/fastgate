@@ -207,6 +207,7 @@ fn command(settings: &RustBuild, call: &call::Call<'_>) -> Vec<String> {
         features: call.features.clone(),
         targets: call.targets.clone(),
         group: None,
+        settings: call.build_settings,
         ..settings.clone()
     };
     let mut args = cargo::words(&["cargo", "test", "--no-run", "--message-format=json"]);

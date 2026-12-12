@@ -1,20 +1,24 @@
-//! What a target's key holds of its runner and environment.
+//! What a target's key holds of its runner, effective settings and environment.
 
 use fastgate_base::env::{
     CASE_LEASE_ENV, JUNIT_ENV, LEASE_ENV, LEASE_ENV_NAMES, RUN_DIR_ENV, TEMP_CONTROL_ENV,
 };
-use fastgate_workspace::config::{Loaded, RunKind};
-use std::{collections::BTreeMap, ffi::OsString};
+use fastgate_workspace::config::keys::target::RunIgnored;
+use fastgate_workspace::config::{
+    Loaded, Run, RunKind, RustBuild, RustGroup, RustShare, RustTargets, RustTest,
+};
+use serde::Serialize;
+use std::{collections::BTreeMap, ffi::OsString, path::Path};
 
-/// What the target runs, as its key holds it: the runner's kind, folder, budget and timeout, and
-/// a command's words or every Rust setting. `None` for a runner with no whole-target proof.
-pub(super) fn action(
-    loaded: &Loaded,
-    run: &fastgate_workspace::config::Run,
-) -> Option<Vec<OsString>> {
+/// What the target runs, as its key holds it: the runner's kind, folder, and a command's words or
+/// the structural Rust target identity (never a `Debug` print, and excluding effective settings
+/// which enter the key's `settings` part). `None` for a runner with no whole-target proof.
+pub(super) fn action(loaded: &Loaded, run: &Run) -> Option<Vec<OsString>> {
     let (kind, words) = match &run.kind {
-        RunKind::Command { argv, .. } => ("test:command-junit", argv.clone()),
-        RunKind::Rust(rust) => ("test:rust", vec![format!("{rust:?}")]),
+        RunKind::Command {
+            argv, junit: true, ..
+        } => ("test:command-junit", argv.clone()),
+        RunKind::Rust(rust) => ("test:rust", vec![rust_action_json(rust)]),
         _ => return None,
     };
     let mut action = vec![
@@ -24,11 +28,107 @@ pub(super) fn action(
             .unwrap_or(&loaded.root)
             .as_os_str()
             .to_owned(),
-        format!("{:?}", run.budget).into(),
-        format!("{:?}", run.timeout).into(),
     ];
     action.extend(words.into_iter().map(OsString::from));
     Some(action)
+}
+
+/// Canonical bytes of `run`'s effective settings for the verdict key's `settings` part.
+pub(super) fn settings(run: &Run) -> Vec<u8> {
+    run.settings.key_bytes()
+}
+
+/// Structural identity of a Rust test target, serialized deterministically without `Debug`.
+/// Excludes `build.settings` and `threads` because those enter the verdict key via `settings`.
+#[derive(Serialize)]
+struct RustAction<'a> {
+    case_wrap: &'a [String],
+    doc_only: bool,
+    features: &'a [String],
+    #[serde(skip_serializing_if = "Option::is_none")]
+    filter: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    group: Option<RustGroupAction<'a>>,
+    manifest: &'a str,
+    manifest_declared: &'a Path,
+    packages: &'a [String],
+    #[serde(skip_serializing_if = "Option::is_none")]
+    profile: Option<&'a str>,
+    run_ignored: RunIgnored,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    target_dir: Option<&'a str>,
+    targets: &'a RustTargets,
+}
+
+#[derive(Serialize)]
+struct RustGroupAction<'a> {
+    features: &'a [String],
+    members: &'a [String],
+    packages: &'a [String],
+    shares: &'a [RustShare],
+    targets: &'a RustTargets,
+}
+
+impl<'a> From<&'a RustGroup> for RustGroupAction<'a> {
+    fn from(group: &'a RustGroup) -> Self {
+        let RustGroup {
+            members,
+            packages,
+            features,
+            targets,
+            shares,
+            // Every member's own settings are equal to these, and they are in its `settings` part.
+            build_settings: _,
+        } = group;
+        Self {
+            features,
+            members,
+            packages,
+            shares,
+            targets,
+        }
+    }
+}
+
+/// Takes each struct apart by name, so a field added later does not compile until it enters the key
+/// here or is left out with its reason.
+fn rust_action_json(rust: &RustTest) -> String {
+    let RustTest {
+        build,
+        doc_only,
+        case_wrap,
+        filter,
+        run_ignored,
+        // In the key's `settings` part.
+        threads: _,
+    } = rust;
+    let RustBuild {
+        manifest,
+        manifest_declared,
+        packages,
+        features,
+        target_dir,
+        profile,
+        targets,
+        group,
+        // In the key's `settings` part.
+        settings: _,
+    } = build;
+    let payload = RustAction {
+        case_wrap,
+        doc_only: *doc_only,
+        features,
+        filter: filter.as_deref(),
+        group: group.as_deref().map(RustGroupAction::from),
+        manifest,
+        manifest_declared,
+        packages,
+        profile: profile.as_deref(),
+        run_ignored: *run_ignored,
+        target_dir: target_dir.as_deref(),
+        targets,
+    };
+    serde_json::to_string(&payload).expect("RustAction serializes to JSON")
 }
 
 /// The environment a key holds. A Rust target's is all of fastgate's, so `rust` also leaves out
@@ -65,100 +165,187 @@ fn effective_environment_with(
 
 #[cfg(test)]
 mod tests {
-    use super::action;
-    use fastgate_workspace::config::{Find, LoadOptions, load};
+    use super::{action, settings};
+    use fastgate_workspace::config::{Find, LoadOptions, TargetSetting, load};
     use std::fs;
 
     const BASE: &str = "[target.t]\nrunner = \"rust\"\npackages = [\"a\"]\n";
 
-    /// The action of target `t` when its table adds `extra` to `BASE`.
-    fn action_with(extra: &str) -> Vec<String> {
+    fn load_fixture(cfg: &str) -> fastgate_workspace::config::Loaded {
         let dir = tempfile::tempdir().unwrap();
-        // A `.git` folder bounds the walk up to the project file.
         fs::create_dir(dir.path().join(".git")).unwrap();
         fs::write(
             dir.path().join("Cargo.toml"),
             "[workspace]\nmembers = [\"a\"]\n",
         )
         .unwrap();
-        fs::write(dir.path().join("fastgate.toml"), format!("{BASE}{extra}")).unwrap();
-        let loaded = load(&LoadOptions::files_only(Find::Upward(dir.path().into()))).unwrap();
-        // The key spells the checkout's root as one marker, so the fixture's folder is too.
+        fs::write(dir.path().join("fastgate.toml"), cfg).unwrap();
+        load(&LoadOptions::files_only(Find::Upward(dir.path().into()))).unwrap()
+    }
+
+    fn key_parts(cfg: &str) -> (Vec<String>, Vec<u8>) {
+        let loaded = load_fixture(cfg);
         let root = loaded.root.to_string_lossy().into_owned();
-        action(&loaded, &loaded.config.runs["t"])
+        let run = &loaded.config.runs["t"];
+        let act = action(&loaded, run)
             .unwrap()
             .iter()
             .map(|word| word.to_string_lossy().replace(&root, "<root>"))
-            .collect()
+            .collect();
+        (act, settings(run))
     }
 
     #[test]
-    fn an_unchanged_rust_target_has_the_same_action() {
-        assert_eq!(action_with(""), action_with(""));
+    fn an_unchanged_rust_target_has_the_same_action_and_settings() {
+        assert_eq!(key_parts(BASE), key_parts(BASE));
     }
 
     #[test]
-    fn old_style_and_new_style_configs_produce_identical_action_matching_0_1_214() {
-        let load_action = |cfg: &str| {
-            let dir = tempfile::tempdir().unwrap();
-            fs::create_dir(dir.path().join(".git")).unwrap();
-            fs::write(
-                dir.path().join("Cargo.toml"),
-                "[workspace]\nmembers = [\"a\"]\n",
-            )
-            .unwrap();
-            fs::write(dir.path().join("fastgate.toml"), cfg).unwrap();
-            let loaded = load(&LoadOptions::files_only(Find::Upward(dir.path().into()))).unwrap();
-            let root = loaded.root.to_string_lossy().into_owned();
-            action(&loaded, &loaded.config.runs["t"])
-                .unwrap()
-                .iter()
-                .map(|word| word.to_string_lossy().replace(&root, "<root>"))
-                .collect::<Vec<_>>()
-        };
-
-        // Exact 0.1.214 old-style config with no [rust.test-profile] set.
+    fn old_style_and_new_style_configs_produce_identical_typed_key_parts() {
         let old_plain = "[project]\nid = \"old-pass\"\n[defaults]\ntier = \"fast\"\nbudget = \"30s\"\nfail_fast = true\n[rust]\nbuild-once = true\none-target = \"alone\"\n[target.t]\nrunner = \"rust\"\npackages = [\"a\"]\n";
         let new_plain = "[general]\nid = \"old-pass\"\ntier = \"fast\"\n[test]\nbudget = \"30s\"\nfail-fast = true\n[rust.test]\nbuild-once = true\none-target = \"alone\"\n[target.t]\nrunner = \"rust\"\npackages = [\"a\"]\n";
-        let a_old_plain = load_action(old_plain);
-        let a_new_plain = load_action(new_plain);
-        assert_eq!(a_old_plain, a_new_plain);
-        // Must match 0.1.214's exact Debug format (omitting empty test_profile).
-        assert_eq!(a_old_plain[0], "test:rust");
-        assert_eq!(a_old_plain[1], "<root>");
-        assert_eq!(a_old_plain[2], "Some(30s)");
-        assert_eq!(a_old_plain[3], "3600s");
-        assert!(
-            !a_old_plain[4].contains("test_profile"),
-            "{}",
-            a_old_plain[4]
-        );
+        let (a_old, s_old) = key_parts(old_plain);
+        let (a_new, s_new) = key_parts(new_plain);
+        assert_eq!(a_old, a_new);
+        assert_eq!(s_old, s_new);
+        // Typed JSON action, never Rust Debug output.
+        assert_eq!(a_old[0], "test:rust");
+        assert_eq!(a_old[1], "<root>");
+        assert!(!a_old[2].contains("RustTest"), "{}", a_old[2]);
+        assert!(!a_old[2].contains("RustBuild"), "{}", a_old[2]);
 
-        // Old-style with [rust.test-profile] vs new-style [rust.test.profile].
-        let old_prof = format!(
-            "{old_plain}[rust.test-profile]\nopt-level = 0\ndebug = 0\nincremental = true\n"
+        // "project" and unset-with-no-default produce identical settings bytes.
+        let explicit_project = format!(
+            "{new_plain}[rust.test.profile]\nopt-level = \"project\"\ndebug = \"project\"\nincremental = \"project\"\n"
         );
-        let new_prof = format!(
-            "{new_plain}[rust.test.profile]\nopt-level = 0\ndebug = 0\nincremental = true\n"
+        assert_eq!(key_parts(new_plain), key_parts(&explicit_project));
+
+        // Equivalent debug & duration spellings produce identical settings bytes.
+        let spell_a = format!(
+            "{new_plain}[rust.test.profile]\nopt-level = 0\ndebug = false\nincremental = true\n"
         );
-        assert_eq!(load_action(&old_prof), load_action(&new_prof));
+        let spell_b = "[general]\nid = \"old-pass\"\ntier = \"fast\"\n[test]\nbudget = \"30000ms\"\nfail-fast = true\n[rust.test]\nbuild-once = true\none-target = \"alone\"\n[rust.test.profile]\nopt-level = 0\ndebug = \"none\"\nincremental = true\n[target.t]\nrunner = \"rust\"\npackages = [\"a\"]\n";
+        assert_eq!(key_parts(&spell_a), key_parts(spell_b));
     }
 
     #[test]
-    fn each_rust_setting_changes_the_action() {
-        let base = action_with("");
-        for setting in [
+    fn each_rust_setting_changes_its_own_key_part() {
+        let (base_action, base_settings) = key_parts(BASE);
+        for target_field in [
             "features = [\"extra\"]\n",
             "profile = \"release\"\n",
             "run-ignored = \"all\"\n",
             "target-dir = \"build\"\n",
             "lib = true\n",
-            "threads = 2\n",
             "filter = \"only\"\n",
-            "budget = \"45s\"\n",
-            "timeout = \"5m\"\n",
         ] {
-            assert_ne!(base, action_with(setting), "{setting}");
+            let (act, _) = key_parts(&format!("{BASE}{target_field}"));
+            assert_ne!(base_action, act, "action should change for {target_field}");
+        }
+        for setting_field in ["threads = 2\n", "budget = \"45s\"\n", "timeout = \"5m\"\n"] {
+            let (act, set) = key_parts(&format!("{BASE}{setting_field}"));
+            assert_eq!(base_action, act, "action stays stable for {setting_field}");
+            assert_ne!(
+                base_settings, set,
+                "settings should change for {setting_field}"
+            );
+        }
+        for profile_field in [
+            "[rust.test.profile]\nopt-level = 0\n",
+            "[rust.test.profile]\ndebug = 0\n",
+            "[rust.test.profile]\nincremental = false\n",
+        ] {
+            let (act, set) = key_parts(&format!("{profile_field}{BASE}"));
+            assert_eq!(base_action, act, "action stays stable for {profile_field}");
+            assert_ne!(
+                base_settings, set,
+                "settings should change for {profile_field}"
+            );
+        }
+    }
+
+    #[test]
+    fn every_target_setting_mutation_matches_its_pass_key_flag() {
+        // Explicit budget so changing tier does not trigger HEAVY_WITHOUT_BUDGET.
+        let rust_base = "[target.t]\nrunner = \"rust\"\npackages = [\"a\"]\nbudget = \"30s\"\n";
+        let loaded_base = load_fixture(rust_base);
+        let def = &loaded_base.project.target["t"].value;
+        let base_key = key_parts(rust_base);
+
+        for &setting in TargetSetting::all() {
+            let mutated = match setting {
+                TargetSetting::Threads => format!("[rust.test]\nthreads = 2\n{rust_base}"),
+                TargetSetting::Budget => {
+                    "[target.t]\nrunner = \"rust\"\npackages = [\"a\"]\nbudget = \"45s\"\n"
+                        .to_owned()
+                }
+                TargetSetting::Timeout => format!("{rust_base}timeout = \"5m\"\n"),
+                TargetSetting::Tier => format!("{rust_base}tier = \"heavy\"\n"),
+                TargetSetting::FailFast => format!("[test]\nfail-fast = false\n{rust_base}"),
+                TargetSetting::ShowInsights => {
+                    format!("[general]\nshow-insights = false\n{rust_base}")
+                }
+                TargetSetting::RustBuildOnce => {
+                    format!("[rust.test]\nbuild-once = false\n{rust_base}")
+                }
+                TargetSetting::RustOneTarget => {
+                    format!("[rust.test]\none-target = \"group\"\n{rust_base}")
+                }
+                TargetSetting::RustProfileOptLevel => {
+                    format!("[rust.test.profile]\nopt-level = 1\n{rust_base}")
+                }
+                TargetSetting::RustProfileDebug => {
+                    format!("[rust.test.profile]\ndebug = 0\n{rust_base}")
+                }
+                TargetSetting::RustProfileIncremental => {
+                    format!("[rust.test.profile]\nincremental = false\n{rust_base}")
+                }
+            };
+            let mutated_key = key_parts(&mutated);
+            let changed = mutated_key != base_key;
+            let expected = setting.participation(def).in_pass_key;
+            assert_eq!(
+                changed, expected,
+                "setting {setting:?}: key changed={changed}, participation.in_pass_key={expected}"
+            );
+        }
+
+        // Command with junit: action is Some and budget/timeout/threads change settings.
+        let junit_base = "[target.t]\nrunner = \"command\"\ncommand = [\"true\"]\njunit = true\nbudget = \"10s\"\n";
+        let loaded_junit = load_fixture(junit_base);
+        let junit_def = &loaded_junit.project.target["t"].value;
+        let junit_key = key_parts(junit_base);
+        for (setting, cfg) in [
+            (
+                TargetSetting::Budget,
+                "[target.t]\nrunner = \"command\"\ncommand = [\"true\"]\njunit = true\nbudget = \"20s\"\n",
+            ),
+            (
+                TargetSetting::Timeout,
+                "[target.t]\nrunner = \"command\"\ncommand = [\"true\"]\njunit = true\nbudget = \"10s\"\ntimeout = \"5m\"\n",
+            ),
+            (
+                TargetSetting::Threads,
+                "[target.t]\nrunner = \"command\"\ncommand = [\"true\"]\njunit = true\nbudget = \"10s\"\nthreads = 2\n",
+            ),
+            (
+                TargetSetting::FailFast,
+                "[test]\nfail-fast = false\n[target.t]\nrunner = \"command\"\ncommand = [\"true\"]\njunit = true\nbudget = \"10s\"\n",
+            ),
+        ] {
+            assert_eq!(
+                key_parts(cfg) != junit_key,
+                setting.participation(junit_def).in_pass_key,
+                "junit command {setting:?}"
+            );
+        }
+
+        // Command without junit: action() is None (no verdict pass stored).
+        let plain_loaded = load_fixture("[target.t]\nrunner = \"command\"\ncommand = [\"true\"]\n");
+        assert!(action(&plain_loaded, &plain_loaded.config.runs["t"]).is_none());
+        let plain_def = &plain_loaded.project.target["t"].value;
+        for &setting in TargetSetting::all() {
+            assert!(!setting.participation(plain_def).in_pass_key);
         }
     }
 

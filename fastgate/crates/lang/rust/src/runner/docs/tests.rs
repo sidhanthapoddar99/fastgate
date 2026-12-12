@@ -164,7 +164,7 @@ fn cargo_arguments_keep_the_exact_package_and_pass_literal_case_arguments() {
         packages: vec!["all-old-packages".to_owned()],
         features: vec!["optional".to_owned()],
         profile: Some("checked".to_owned()),
-        test_profile: Default::default(),
+        settings: Default::default(),
         target_dir: Some("custom-target".to_owned()),
         targets: Default::default(),
         group: None,

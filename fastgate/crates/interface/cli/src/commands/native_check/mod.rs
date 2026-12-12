@@ -9,7 +9,7 @@ mod worker;
 
 pub(super) use gate::{SharedClippy, borrowed_rung};
 
-use super::load_args::load_args;
+use super::load_args::{load_args, set_arg};
 use crate::frame::spec::{Ctx, Exit, Failure, Outcome};
 use clap::{Arg, ArgMatches, Command};
 use fastgate_diag::findings::{Summary, UnitResult, report};
@@ -89,6 +89,7 @@ pub(super) fn command(kind: Kind) -> Command {
             kind.label()
         )))
         .args(load_args())
+        .arg(set_arg())
 }
 
 pub(super) fn run(kind: Kind, ctx: &Ctx<'_>, m: &ArgMatches) -> Result<Outcome, Failure> {

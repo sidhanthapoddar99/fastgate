@@ -257,6 +257,7 @@ pub const ALL: &[&Code] = &[
     &DEPRECATED_KEY,
     &DUPLICATE_KEY,
     &MIN_VERSION,
+    &BAD_SET,
 ];
 
 pub const IGNORED_CACHE_EXCLUDES: Code = Code {
@@ -269,10 +270,10 @@ pub const IGNORED_CACHE_EXCLUDES: Code = Code {
 
 pub const DEPRECATED_KEY: Code = Code {
     id: "FG2033",
-    exit: ExitClass::Usage,
+    exit: ExitClass::Failed,
     title: "this config key has moved to a new table",
     explain: "The old key name still loads during the transition window, with a warning naming its replacement. Update the file to the new table and key name.",
-    next: Some("fastgate config show"),
+    next: Some("fastgate config migrate"),
 };
 
 pub const DUPLICATE_KEY: Code = Code {
@@ -289,4 +290,12 @@ pub const MIN_VERSION: Code = Code {
     title: "this project requires a newer version of fastgate",
     explain: "The project's [general] min-version is newer than the running fastgate binary. Upgrade fastgate before running commands in this repository.",
     next: Some("fastgate --version"),
+};
+
+pub const BAD_SET: Code = Code {
+    id: "FG2038",
+    exit: ExitClass::Usage,
+    title: "invalid --set override or disallowed key",
+    explain: "`--set <key>=<value>` sets a flag-settable option by its canonical name, or `budget`, `threads` or `timeout` on an existing target. It cannot set machine tables, legacy key names or scope keys, and cannot create a target, rule or group.",
+    next: Some("fastgate config show"),
 };

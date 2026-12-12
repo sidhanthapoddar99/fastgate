@@ -111,6 +111,14 @@ command = [\"true\"]
 selection = \"opt-in\"
 threads = 2
 
+[target.junit-cmd]
+runner = \"command\"
+command = [\"true\"]
+junit = true
+budget = \"2s\"
+threads = 2
+timeout = \"10m\"
+
 [target.go-api]
 runner = \"go\"
 
@@ -134,7 +142,12 @@ fn explain_target_command_and_go_rules() {
     let pb = explain_target(&l, "plain", "budget").expect("plain budget");
     assert!(pb.applies);
     assert_eq!(pb.value, Some(serde_json::json!("100ms")));
-    assert!(pb.in_pass_key);
+    assert!(!pb.in_pass_key, "command without junit stores no pass");
+    assert!(
+        !explain_target(&l, "plain", "timeout")
+            .expect("plain timeout")
+            .in_pass_key
+    );
     assert!(
         explain_target(&l, "plain", "target.plain.budget")
             .expect("target.plain.budget")
@@ -155,6 +168,18 @@ fn explain_target_command_and_go_rules() {
             .expect("plain2 test.threads")
             .applies
     );
+}
+
+#[test]
+fn explain_target_names_the_settings_a_stored_pass_is_keyed_on() {
+    let s = Setup::new(&[("fastgate.toml", MULTI_RUNNER_CFG)], &[]);
+    let l = s.load(&[], &[]).expect("loads");
+
+    for key in ["budget", "test.budget", "threads", "timeout"] {
+        let j = explain_target(&l, "junit-cmd", key).expect(key);
+        assert!(j.applies, "junit-cmd {key}");
+        assert!(j.in_pass_key, "command with junit stores a pass for {key}");
+    }
 
     for key in [
         "budget",

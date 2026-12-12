@@ -1,7 +1,7 @@
 //! `fastgate plan`: what a run would do and why. Each target with its reasons, its tier and its
 //! last time; `--explain <path>` shows what one path selects.
 
-use super::load_args::{CONFIG_VARS, load_args};
+use super::load_args::{CONFIG_VARS, load_args, set_arg};
 use crate::frame::spec::{Ctx, Doc, Example, Failure, Group, Outcome, Spec};
 use crate::frame::usage_error::quote;
 use crate::runview;
@@ -31,7 +31,7 @@ pub(crate) const SPEC: Spec = Spec {
                 does: "The targets the changes since the merge base with main reach, and why",
             },
             Example {
-                run: "fastgate plan --explain src/lib.rs --rung test --config fastgate.toml --tier heavy --budget 1m",
+                run: "fastgate plan --explain src/lib.rs --rung test --config fastgate.toml --tier heavy --budget 1m --set test.fail-fast=false",
                 does: "The test targets one path selects and why, from a named project file with options set over it",
             },
         ],
@@ -100,6 +100,7 @@ fn command() -> Command {
                 .help("The gate rung to plan: the test targets, or the lint, format or typecheck units that follow what the changes select"),
         )
         .args(load_args())
+        .arg(set_arg())
 }
 
 /// The rung `--rung` names.

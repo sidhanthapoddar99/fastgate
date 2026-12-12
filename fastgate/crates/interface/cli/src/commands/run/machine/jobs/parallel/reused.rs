@@ -216,11 +216,14 @@ impl Driver<'_, '_> {
         let name = target.name.clone();
         let report = reused_run(target);
         let note = only(notes, &name);
+        let set_overrides = self.work.loaded.options.set_args();
         let shown = Shown {
             verdict_notes: &note,
             shadow: &BTreeMap::new(),
             explain_cache: self.work.explain_cache,
             runs: &self.work.loaded.config.runs,
+            setting_sources: &self.work.loaded.setting_sources,
+            set_overrides: &set_overrides,
             picked: self.work.picked,
             report: &report,
             run_id: run.as_str(),

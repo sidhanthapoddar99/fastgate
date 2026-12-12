@@ -1,11 +1,12 @@
-//! `fastgate config show|explain|schema`: every option and where it came from, what a key
-//! means, and the JSON Schemas.
+//! `fastgate config show|explain|schema|migrate`: every option and where it came from, what a key
+//! means, the JSON Schemas, and in-place migration from old keys.
 
 mod cache;
+mod migrate;
 #[cfg(feature = "schema")]
 mod schemas;
 
-use super::load_args::{CONFIG_VARS, load_args, load_options};
+use super::load_args::{CONFIG_VARS, load_args, load_options, set_arg};
 use crate::frame::spec::{Ctx, Doc, Example, Failure, Group, Outcome, Spec};
 use clap::{Arg, ArgAction, ArgMatches, Command};
 use fastgate_diag::{Diagnostic, codes};
@@ -25,7 +26,7 @@ const SHOW: Doc = Doc {
             does: "Every key in force in one named file, built-in defaults included",
         },
         Example {
-            run: "fastgate config show --config-dir .fastgate-settings --tier heavy --budget 1m",
+            run: "fastgate config show --config-dir .fastgate-settings --tier heavy --budget 1m --set test.fail-fast=false",
             does: "Read the machine settings from a named folder and override the tier and budget",
         },
     ],
@@ -50,7 +51,7 @@ const EXPLAIN: Doc = Doc {
     path: "config explain",
     examples: &[
         Example {
-            run: "fastgate config explain test.budget --config fastgate.toml --tier heavy --budget 1m",
+            run: "fastgate config explain test.budget --config fastgate.toml --tier heavy --budget 1m --set test.fail-fast=false",
             does: "What the time budget is and where the named project gets it with these flags",
         },
         Example {
@@ -125,6 +126,7 @@ pub(crate) const SPEC: Spec = Spec {
         SHOW,
         EXPLAIN,
         SCHEMA,
+        migrate::MIGRATE,
     ],
     env: CONFIG_VARS,
 };
@@ -136,6 +138,7 @@ fn command() -> Command {
         .subcommand(show_command())
         .subcommand(explain_command())
         .subcommand(schema_command())
+        .subcommand(migrate::command())
 }
 
 fn show_command() -> Command {
@@ -154,6 +157,7 @@ fn show_command() -> Command {
                 .help("Show every key in force, with built-in defaults and inherited values too"),
         )
         .args(load_args())
+        .arg(set_arg())
 }
 
 fn explain_command() -> Command {
@@ -172,6 +176,7 @@ fn explain_command() -> Command {
                 .help("The setting key to resolve for the named target"),
         )
         .args(load_args())
+        .arg(set_arg())
 }
 
 fn schema_command() -> Command {
@@ -195,6 +200,7 @@ fn schema_command() -> Command {
 fn run(_ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
     match m.subcommand() {
         Some(("show", sub)) => show(sub),
+        Some(("migrate", sub)) => migrate::run(sub),
         #[cfg(feature = "schema")]
         Some(("explain", sub)) => schemas::explain_key(sub),
         #[cfg(feature = "schema")]
@@ -207,7 +213,7 @@ fn run(_ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
         .into()),
         _ => Err(Diagnostic::error(
             &codes::cli::MISSING_COMMAND,
-            "`fastgate config` needs a subcommand: show, explain or schema",
+            "`fastgate config` needs a subcommand: show, explain, schema or migrate",
         )
         .into()),
     }

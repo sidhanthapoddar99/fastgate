@@ -70,6 +70,7 @@ impl Checkout {
         let facts = [("rustc".to_owned(), rustc.to_owned())];
         let run = KeyedRun {
             action: &action,
+            settings: &[],
             environment: &environment,
             configs: std::slice::from_ref(&self.project.file),
             inputs: inputs.stamps(),

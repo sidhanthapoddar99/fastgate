@@ -13,7 +13,7 @@ use crate::builds::group::extend_once;
 use crate::metadata::runner::Metadata;
 use crate::runner::cargo::Artifact;
 use fastgate_run::contract::RunCtx;
-use fastgate_workspace::config::{RustGroup, RustShare, RustTargets};
+use fastgate_workspace::config::{BuildSettings, RustGroup, RustShare, RustTargets};
 use std::collections::BTreeSet;
 
 /// The packages, features and target kinds of one group call, and the share of the target that
@@ -27,6 +27,8 @@ pub(super) struct Call<'g> {
     /// The group builds in one call for each set of kinds its members name, so this call is not
     /// the group's one build.
     pub split: bool,
+    /// The agreed build settings shared by every member of the group.
+    pub build_settings: BuildSettings,
 }
 
 /// The call the target `ctx.target` of `group` makes.
@@ -49,6 +51,7 @@ pub(super) fn of<'g>(
             targets: group.targets.clone(),
             share,
             split: false,
+            build_settings: group.build_settings,
         });
     }
     ctx.launcher.note(
@@ -61,6 +64,7 @@ pub(super) fn of<'g>(
         targets: share.targets.clone(),
         share,
         split: true,
+        build_settings: group.build_settings,
     };
     for other in group
         .shares

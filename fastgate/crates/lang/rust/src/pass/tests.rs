@@ -128,7 +128,7 @@ fn rust(packages: &[&str]) -> Run {
                 features: Vec::new(),
                 target_dir: None,
                 profile: None,
-                test_profile: Default::default(),
+                settings: Default::default(),
                 targets: RustTargets::default(),
                 group: None,
             },
@@ -144,6 +144,7 @@ fn rust(packages: &[&str]) -> Run {
         budget: None,
         needs: Vec::new(),
         timeout: DEFAULT_TIMEOUT,
+        settings: Default::default(),
     }
 }
 
@@ -182,6 +183,7 @@ fn a_grouped_target_reads_every_manifest_of_its_groups_call() {
             features: Vec::new(),
             targets: RustTargets::default(),
             shares: Vec::new(),
+            build_settings: Default::default(),
         }));
     }
     let (grouped, _) = workspace.inputs_of(&run, &[], &[]).unwrap();

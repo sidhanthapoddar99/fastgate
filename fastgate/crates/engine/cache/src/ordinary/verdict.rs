@@ -15,7 +15,7 @@ use std::{collections::BTreeMap, ffi::OsString, fs, io, path::Path};
 
 // Only this protocol uses this format. Changing what a pass proves requires a new format,
 // regardless of the product version on disk.
-const FORMAT: &str = "declared-verdict-v4";
+const FORMAT: &str = "declared-verdict-v5";
 
 #[derive(Clone, Deserialize, Serialize)]
 pub struct VerdictKey {
@@ -35,6 +35,8 @@ pub struct VerdictPass {
 #[derive(Clone, Copy)]
 pub struct KeyedRun<'a> {
     pub action: &'a [OsString],
+    /// Canonical encoding of the target's effective settings, hashed as its own `settings` part.
+    pub settings: &'a [u8],
     pub environment: &'a [(OsString, OsString)],
     pub configs: &'a [std::path::PathBuf],
     pub inputs: &'a [InputStamp],
@@ -179,6 +181,7 @@ impl Results {
             target,
             KeyedRun {
                 action,
+                settings: &[],
                 environment,
                 configs,
                 inputs,
@@ -198,6 +201,7 @@ impl Results {
     ) -> VerdictKey {
         let KeyedRun {
             action,
+            settings,
             environment,
             configs,
             inputs,
@@ -223,6 +227,11 @@ impl Results {
             recipe::value(&mut arguments, b"argument", word, root);
         }
         parts.insert("action".into(), hash(arguments));
+        if !settings.is_empty() {
+            let mut settings_hash = Sha256::new();
+            feed(&mut settings_hash, b"settings", settings);
+            parts.insert("settings".into(), hash(settings_hash));
+        }
         let mut env = Sha256::new();
         let mut environment_hashes = BTreeMap::new();
         for (name, value) in environment {

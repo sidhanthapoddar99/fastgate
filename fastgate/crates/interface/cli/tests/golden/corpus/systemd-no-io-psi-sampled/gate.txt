@@ -156,6 +156,23 @@ exit: Some(0)
               "unjudged": 0,
               "skipped": 0
             },
+            "settings": {
+              "build": {},
+              "run": {
+                "timeout_ms": 3600000
+              },
+              "schema": 1,
+              "sources": {
+                "timeout": {
+                  "value": "60m",
+                  "file": null,
+                  "line": null,
+                  "column": null,
+                  "table": null,
+                  "source": "built-in"
+                }
+              }
+            },
             "cpu_ms": <live>,
             "waiting_ms": <live>,
             "effective_width": <live>,
@@ -402,6 +419,23 @@ exit: Some(1)
               "not_run": 0,
               "unjudged": 0,
               "skipped": 0
+            },
+            "settings": {
+              "build": {},
+              "run": {
+                "timeout_ms": 3600000
+              },
+              "schema": 1,
+              "sources": {
+                "timeout": {
+                  "value": "60m",
+                  "file": null,
+                  "line": null,
+                  "column": null,
+                  "table": null,
+                  "source": "built-in"
+                }
+              }
             },
             "cpu_ms": <live>,
             "waiting_ms": <live>,

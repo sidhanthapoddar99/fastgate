@@ -2,7 +2,7 @@
 //! budget, reconcile the results with what was selected, and keep the times in the home's store.
 
 use super::load_args::{
-    self, BUDGET_VAR, CONFIG_DIR_VAR, CONFIG_VAR, HOME_VAR, TIER_VAR, load_args,
+    self, BUDGET_VAR, CONFIG_DIR_VAR, CONFIG_VAR, HOME_VAR, TIER_VAR, load_args, set_arg,
 };
 use crate::commands::queue::project::Checkout;
 use crate::frame::spec::EnvVar;
@@ -62,7 +62,7 @@ pub(crate) const SPEC: Spec = Spec {
                 does: "Run the target's tests fresh and stream JSON Lines",
             },
             Example {
-                run: "fastgate run --changed HEAD~1 --config fastgate.toml --tier heavy --budget 1m --cache --cache-shadow --agent --headless --log ~/.fastgate/logs/run.log",
+                run: "fastgate run --changed HEAD~1 --config fastgate.toml --tier heavy --budget 1m --set test.fail-fast=false --cache --cache-shadow --agent --headless --log ~/.fastgate/logs/run.log",
                 does: "Run affected targets and record which Rust and declared-input command targets could have reused a pass. Headless mode sends the output to the managed log.",
             },
             Example {
@@ -185,6 +185,7 @@ fn command() -> Command {
                 .help("Stop this Linux run once measured writes exceed BYTES"),
         )
         .args(load_args())
+        .arg(set_arg())
 }
 
 /// The printed modes a person or an agent picks between. They override each other, the last one
@@ -603,11 +604,14 @@ fn execute(ctx: &Ctx, m: &ArgMatches, (guard, loaded): &Prepared) -> Result<Outc
     if target_job.is_none() && !verdicts.stale_shared_build.is_empty() {
         diags.push(stale_shared_warning(&verdicts.stale_shared_build));
     }
+    let set_overrides = loaded.options.set_args();
     let shown = Shown {
         verdict_notes: &verdicts.notes,
         shadow: &verdicts.shadow,
         explain_cache: m.get_flag("why"),
         runs: &loaded.config.runs,
+        setting_sources: &loaded.setting_sources,
+        set_overrides: &set_overrides,
         picked: &picked,
         report: &report,
         run_id: &run_id,

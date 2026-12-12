@@ -4,6 +4,7 @@
 use crate::config::build::join::{
     Loser, Place, Resolver, Spec, wide_budget_paths, wide_threads_paths,
 };
+use crate::config::build::settings::TargetSetting;
 use crate::config::keys::project::{Runner, Tier};
 use crate::config::keys::target::TargetDef;
 use crate::config::load::{Loaded, migrate};
@@ -70,17 +71,17 @@ fn resolve_for_target(
     key: &str,
     shown: &str,
 ) -> fastgate_diag::Result<TargetExplanation> {
-    let runner = def.runner;
     match key {
         "test.threads" | "rust.threads" | "rust.test.threads" | "go.threads"
         | "go.test.threads" | "threads" | "target.threads" => {
-            Ok(explain_threads(resolver, target, runner, key, shown))
+            Ok(explain_threads(resolver, target, def, key, shown))
         }
         "test.budget" | "rust.test.budget" | "go.test.budget" | "budget" | "target.budget" => {
             Ok(explain_budget(resolver, target, def, key, shown))
         }
         "general.tier" | "tier" | "target.tier" => {
             let named = ["target", target, "tier"];
+            let part = TargetSetting::Tier.participation(def);
             Ok(resolve_one(
                 resolver,
                 shown,
@@ -89,37 +90,42 @@ fn resolve_for_target(
                     named_path: Some(&named),
                     wide_paths: &[&["general", "tier"]],
                     built_in: Some(json!("fast")),
-                    in_pass_key: false,
-                    in_group_key: false,
+                    in_pass_key: part.in_pass_key,
+                    in_group_key: part.in_group_key,
                 },
             ))
         }
         "timeout" | "target.timeout" => Ok(explain_timeout(resolver, target, def, shown)),
-        "test.fail-fast" => Ok(explain_fail_fast(resolver, target, runner, shown)),
-        "general.show-insights" => Ok(resolve_wide(
-            resolver,
-            shown,
-            target,
-            &["general", "show-insights"],
-            Some(json!(true)),
-            false,
-            false,
-        )),
+        "test.fail-fast" => Ok(explain_fail_fast(resolver, target, def, shown)),
+        "general.show-insights" => {
+            let part = TargetSetting::ShowInsights.participation(def);
+            Ok(resolve_wide(
+                resolver,
+                shown,
+                target,
+                &["general", "show-insights"],
+                Some(json!(true)),
+                part.in_pass_key,
+                part.in_group_key,
+            ))
+        }
         "rust.test.build-once" => Ok(explain_rust_only(
             resolver,
             target,
-            runner,
+            def,
             shown,
             &["rust", "test", "build-once"],
             Some(json!(true)),
+            TargetSetting::RustBuildOnce,
         )),
         "rust.test.one-target" => Ok(explain_rust_only(
             resolver,
             target,
-            runner,
+            def,
             shown,
             &["rust", "test", "one-target"],
             Some(json!("alone")),
+            TargetSetting::RustOneTarget,
         )),
         "rust.test.profile.opt-level" => Ok(explain_rust_profile(
             resolver,
@@ -127,16 +133,23 @@ fn resolve_for_target(
             def,
             shown,
             "opt-level",
+            TargetSetting::RustProfileOptLevel,
         )),
-        "rust.test.profile.debug" => {
-            Ok(explain_rust_profile(resolver, target, def, shown, "debug"))
-        }
+        "rust.test.profile.debug" => Ok(explain_rust_profile(
+            resolver,
+            target,
+            def,
+            shown,
+            "debug",
+            TargetSetting::RustProfileDebug,
+        )),
         "rust.test.profile.incremental" => Ok(explain_rust_profile(
             resolver,
             target,
             def,
             shown,
             "incremental",
+            TargetSetting::RustProfileIncremental,
         )),
         _ => Err(Diagnostic::error(
             &codes::config::UNKNOWN_OPTION,
@@ -146,17 +159,14 @@ fn resolve_for_target(
     }
 }
 
-fn stores_verdict_pass(def: &TargetDef) -> bool {
-    matches!(def.runner, Runner::Rust) || (def.runner == Runner::Command && def.per_file.is_none())
-}
-
 fn explain_threads(
     resolver: &Resolver,
     target: &str,
-    runner: Runner,
+    def: &TargetDef,
     key: &str,
     shown: &str,
 ) -> TargetExplanation {
+    let runner = def.runner;
     let applies = match key {
         "rust.threads" | "rust.test.threads" => runner == Runner::Rust,
         "go.threads" | "go.test.threads" => runner == Runner::Go,
@@ -167,6 +177,7 @@ fn explain_threads(
         return not_applicable_runner(shown, target, runner);
     }
     let named = ["target", target, "threads"];
+    let part = TargetSetting::Threads.participation(def);
     resolve_one(
         resolver,
         shown,
@@ -175,8 +186,8 @@ fn explain_threads(
             named_path: Some(&named),
             wide_paths: wide_threads_paths(runner),
             built_in: None,
-            in_pass_key: runner == Runner::Rust,
-            in_group_key: false,
+            in_pass_key: part.in_pass_key,
+            in_group_key: part.in_group_key,
         },
     )
 }
@@ -224,6 +235,7 @@ fn explain_budget(
     };
     let tier = def.tier.unwrap_or_else(|| resolver.tier());
     let built_in = (per_case && tier == Tier::Fast).then(|| json!("30s"));
+    let part = TargetSetting::Budget.participation(def);
     resolve_one(
         resolver,
         shown,
@@ -232,8 +244,8 @@ fn explain_budget(
             named_path: Some(&named),
             wide_paths: wide,
             built_in,
-            in_pass_key: stores_verdict_pass(def),
-            in_group_key: false,
+            in_pass_key: part.in_pass_key,
+            in_group_key: part.in_group_key,
         },
     )
 }
@@ -248,6 +260,7 @@ fn explain_timeout(
         return not_applicable_runner(shown, target, def.runner);
     }
     let named = ["target", target, "timeout"];
+    let part = TargetSetting::Timeout.participation(def);
     resolve_one(
         resolver,
         shown,
@@ -256,8 +269,8 @@ fn explain_timeout(
             named_path: Some(&named),
             wide_paths: &[],
             built_in: Some(json!("60m")),
-            in_pass_key: stores_verdict_pass(def),
-            in_group_key: false,
+            in_pass_key: part.in_pass_key,
+            in_group_key: part.in_group_key,
         },
     )
 }
@@ -265,38 +278,50 @@ fn explain_timeout(
 fn explain_fail_fast(
     resolver: &Resolver,
     target: &str,
-    runner: Runner,
+    def: &TargetDef,
     shown: &str,
 ) -> TargetExplanation {
+    let runner = def.runner;
     if !matches!(
         runner,
         Runner::Rust | Runner::Go | Runner::Command | Runner::Parts
     ) {
         return not_applicable_runner(shown, target, runner);
     }
+    let part = TargetSetting::FailFast.participation(def);
     resolve_wide(
         resolver,
         shown,
         target,
         &["test", "fail-fast"],
         Some(json!(true)),
-        false,
-        false,
+        part.in_pass_key,
+        part.in_group_key,
     )
 }
 
 fn explain_rust_only(
     resolver: &Resolver,
     target: &str,
-    runner: Runner,
+    def: &TargetDef,
     shown: &str,
     path: &[&str],
     built_in: Option<Value>,
+    setting: TargetSetting,
 ) -> TargetExplanation {
-    if runner != Runner::Rust {
-        return not_applicable_runner(shown, target, runner);
+    if def.runner != Runner::Rust {
+        return not_applicable_runner(shown, target, def.runner);
     }
-    resolve_wide(resolver, shown, target, path, built_in, false, true)
+    let part = setting.participation(def);
+    resolve_wide(
+        resolver,
+        shown,
+        target,
+        path,
+        built_in,
+        part.in_pass_key,
+        part.in_group_key,
+    )
 }
 
 fn explain_rust_profile(
@@ -305,6 +330,7 @@ fn explain_rust_profile(
     def: &TargetDef,
     shown: &str,
     field: &str,
+    setting: TargetSetting,
 ) -> TargetExplanation {
     if def.runner != Runner::Rust {
         return not_applicable_runner(shown, target, def.runner);
@@ -317,7 +343,16 @@ fn explain_rust_profile(
         );
     }
     let path = ["rust", "test", "profile", field];
-    resolve_wide(resolver, shown, target, &path, None, true, true)
+    let part = setting.participation(def);
+    resolve_wide(
+        resolver,
+        shown,
+        target,
+        &path,
+        None,
+        part.in_pass_key,
+        part.in_group_key,
+    )
 }
 
 fn resolve_wide(

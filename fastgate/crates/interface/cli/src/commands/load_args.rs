@@ -2,7 +2,7 @@
 //! the process's environment, so a flag means the same thing in every command.
 
 use crate::frame::spec::{EnvVar, Failure};
-use clap::{Arg, ArgMatches};
+use clap::{Arg, ArgAction, ArgMatches};
 use fastgate_base::env::CONFIG_ENV;
 use fastgate_diag::{Diagnostic, codes};
 use fastgate_workspace::config::{CONFIG_DIR, FlagValue, LoadOptions, OPTIONS};
@@ -53,12 +53,25 @@ pub(crate) fn given(m: &ArgMatches) -> Vec<OsString> {
     {
         out.extend(["--config".into(), p.as_os_str().to_owned()]);
     }
+    let mut ordered: Vec<(usize, OsString, OsString)> = Vec::new();
     for opt in OPTIONS {
         if typed(opt.key)
             && let Some(v) = m.get_one::<String>(opt.key)
         {
-            out.extend([opt.flag.into(), v.into()]);
+            let pos = m.index_of(opt.key).unwrap_or(0);
+            ordered.push((pos, opt.flag.into(), v.into()));
         }
+    }
+    if typed("set")
+        && let (Some(indices), Some(values)) = (m.indices_of("set"), m.get_many::<String>("set"))
+    {
+        for (pos, v) in indices.zip(values) {
+            ordered.push((pos, "--set".into(), v.into()));
+        }
+    }
+    ordered.sort_by_key(|(pos, _, _)| *pos);
+    for (_, flag, val) in ordered {
+        out.extend([flag, val]);
     }
     out
 }
@@ -80,6 +93,16 @@ pub(crate) fn load_args() -> Vec<Arg> {
         );
     }
     args
+}
+
+/// Repeatable `--set <key>=<value>` override in the flags layer, attached to `run`, `gate`,
+/// `lint`, `typecheck`, `plan`, `config show` and `config explain`.
+pub(crate) fn set_arg() -> Arg {
+    Arg::new("set")
+        .long("set")
+        .action(ArgAction::Append)
+        .value_name("KEY=VALUE")
+        .help("Overrides one config key in the flags layer (repeatable; later wins)")
 }
 
 pub(crate) fn config_file_arg() -> Arg {
@@ -109,18 +132,22 @@ fn known_vars() -> Vec<&'static str> {
 /// The load options these arguments, the process's environment and fastgate's home give, and
 /// the warnings reading the environment raised.
 pub(crate) fn load_options(m: &ArgMatches) -> Result<(LoadOptions, Vec<Diagnostic>), Failure> {
-    let flags = OPTIONS
-        .iter()
-        .filter_map(|opt| {
-            m.try_get_one::<String>(opt.key)
-                .ok()
-                .flatten()
-                .map(|v| FlagValue {
-                    key: opt.key.to_owned(),
-                    value: v.clone(),
-                })
-        })
-        .collect();
+    let mut ordered: Vec<(usize, FlagValue)> = Vec::new();
+    for opt in OPTIONS {
+        if let Some(v) = m.try_get_one::<String>(opt.key).ok().flatten() {
+            let pos = m.index_of(opt.key).unwrap_or(0);
+            ordered.push((pos, FlagValue::option(opt.key, v.clone())));
+        }
+    }
+    if let Ok(Some(values)) = m.try_get_many::<String>("set")
+        && let Some(indices) = m.indices_of("set")
+    {
+        for (pos, v) in indices.zip(values) {
+            ordered.push((pos, FlagValue::set(v.clone())));
+        }
+    }
+    ordered.sort_by_key(|(pos, _)| *pos);
+    let flags = ordered.into_iter().map(|(_, flag)| flag).collect();
     options_from(m.get_one::<PathBuf>("config").cloned(), flags)
 }
 

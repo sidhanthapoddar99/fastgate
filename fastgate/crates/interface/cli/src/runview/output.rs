@@ -22,6 +22,12 @@ pub(crate) struct Shown<'a> {
     pub shadow: &'a std::collections::BTreeMap<String, fastgate_run::verdict_cache::Shadow>,
     pub explain_cache: bool,
     pub runs: &'a std::collections::BTreeMap<String, fastgate_workspace::config::Run>,
+    pub setting_sources: &'a std::collections::BTreeMap<
+        String,
+        std::collections::BTreeMap<String, fastgate_workspace::config::Place>,
+    >,
+    /// Raw `--set <key>=<value>` overrides passed to this run, in order.
+    pub set_overrides: &'a [&'a str],
     pub picked: &'a Picked,
     pub report: &'a Report,
     pub run_id: &'a str,
@@ -258,6 +264,9 @@ fn fields(
             json!(truncated || fails.len() > failures::MAX_FAILURES),
         ),
     ];
+    if !s.set_overrides.is_empty() {
+        fields.push(("set", json!(s.set_overrides)));
+    }
     if let Some(limits) = super::limits::field(s.report.limits.as_ref()) {
         let at = fields
             .iter()
@@ -346,6 +355,17 @@ fn target_json(shown: &Shown<'_>, t: &TargetReport) -> Value {
         && let Some(detail) = super::cache::detail(&t.name, shown.runs)
     {
         doc["build_cache"] = json!(detail);
+    }
+    if let Some(run) = shown.runs.get(&t.name) {
+        let report = fastgate_workspace::config::TargetSettingsReport {
+            settings: run.settings.clone(),
+            sources: shown
+                .setting_sources
+                .get(&t.name)
+                .cloned()
+                .unwrap_or_default(),
+        };
+        doc["settings"] = json!(report);
     }
     let cpu = t.busy.map(|b| millis(b.cpu));
     busy_fields(&mut doc, cpu, t.busy.map(|b| millis(b.waiting)), ms(t.wall));

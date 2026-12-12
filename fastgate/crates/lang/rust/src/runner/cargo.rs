@@ -44,7 +44,7 @@ pub(super) fn metadata(
     log_lines(ctx, &result.stderr);
     if result.end.exit != Some(0) || result.end.killed {
         let mut fault = incomplete(ctx, "Cargo metadata did not complete successfully");
-        if !build.test_profile.is_empty() && !result.end.killed {
+        if !build.settings.profile.is_empty() && !result.end.killed {
             // Cargo reads its config before answering metadata. Keep its cause and filename,
             // if provided, even when profile preparation could not read them itself.
             let stderr = String::from_utf8_lossy(&result.stderr);

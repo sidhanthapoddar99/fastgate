@@ -24,16 +24,16 @@
 4. `fastgate.extra.json` beside it, for options a tool writes;
 5. `fastgate.local.toml` beside it, for one person's settings in one checkout. Git must ignore it (FG2026);
 6. `FASTGATE_*` variables, such as `FASTGATE_BUDGET`;
-7. command-line flags, such as `--budget`.
+7. command-line flags, such as `--budget` and repeatable `--set <key>=<value>` (new names only; later overrides win; `--budget 5s` is identical to `--set test.budget=5s`; target overrides accept `budget`, `threads` and `timeout` of an existing target; disallowed or malformed values fail with `FG2038`).
 
 When several layers and wide tables set the same option (such as `threads` or `budget`), fastgate joins them per file:
 
 1. A target's own `[target.<name>]` key beats every wide table in every file; between two files that name the target, the higher file wins.
 2. Within one file, the narrowest wide table wins: category (`[test]`, also spelled `[testing]`), then language (`[rust]`, `[go]`), then language-and-category (`[rust.test]`, `[go.test]`).
 3. Across files, the highest file that sets the option anywhere wins, even through a wider table (for example `[test] threads` in `fastgate.local.toml` beats `[rust.test] threads` in `fastgate.toml`). Wide `threads` is a ceiling for Rust and Go targets and never applies to `command` targets.
-4. Set `[general] min-version = "0.1.214"` in `fastgate.toml` to stop older fastgate binaries with `FG2035` before reading newer keys. Old table names (`[project]`, `[defaults]`, `[rust.test-profile]`, global `[builds]`, global `[cache]` retention) still load with one `FG2033` warning each; setting both old and new names in the same project file is `FG2034`.
+4. Set `[general] min-version = "0.1.214"` in `fastgate.toml` to stop older fastgate binaries with `FG2035` before reading newer keys. Old table names (`[project]`, `[defaults]`, `[rust.test-profile]`, global `[builds]`, global `[cache]` retention) still load with one `FG2033` warning each; setting both old and new names in the same project file is `FG2034`. Run `fastgate config migrate` (`--dry-run`, `--check`, or `--global`) to rewrite old keys into the new tables in place while keeping comments. It replaces each file atomically and does not preserve extended attributes.
 
-`fastgate config show` prints every value set, with the file, line and column it came from. `fastgate config explain <target> <key>` prints the winning value, every losing layer or table, and whether the setting enters the pass key or build group. `fastgate config schema` prints the JSON Schema of `fastgate.toml`.
+`fastgate config show` prints every value set, with the file, line and column it came from. `fastgate config explain <target> <key>` prints the winning value, every losing layer or table, and whether the setting enters the pass key or build group. `fastgate config schema` prints the JSON Schema of `fastgate.toml`. `fastgate run --json` includes each target's effective `settings` record (and winning sources) and any `--set` overrides passed to the run.
 
 
 ## Targets

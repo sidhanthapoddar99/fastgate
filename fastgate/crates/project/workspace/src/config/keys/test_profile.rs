@@ -166,6 +166,10 @@ impl TestProfile {
         self == Self::default()
     }
 
+    pub fn is_empty_ref(&self) -> bool {
+        self.is_empty()
+    }
+
     /// Equivalent Cargo spellings share a build and a test result.
     pub(crate) fn normalized(self) -> Self {
         use DebugInfo::{Flag, Level, Named};

@@ -1,0 +1,158 @@
+//! `fastgate config migrate`: rewrites old config keys into the new sections in place.
+
+use crate::commands::load_args::config_file_arg;
+use crate::frame::spec::{Doc, Example, Exit, Failure, Outcome};
+use clap::{Arg, ArgAction, ArgMatches, Command};
+use fastgate_diag::{Diagnostic, codes};
+use fastgate_workspace::config::migrate::{MigrateOptions, migrate_global, migrate_project};
+use fastgate_workspace::config::{CONFIG_DIR, Find};
+use std::path::PathBuf;
+
+pub(super) const MIGRATE: Doc = Doc {
+    path: "config migrate",
+    examples: &[
+        Example {
+            run: "fastgate config migrate --dry-run",
+            does: "Show the unified diff of every file that would change, without writing",
+        },
+        Example {
+            run: "fastgate config migrate --check",
+            does: "Exit 1 if any project config file still uses old keys, without writing",
+        },
+        Example {
+            run: "fastgate config migrate --global --dry-run",
+            does: "Preview migrating the global fastgate.toml",
+        },
+    ],
+    failing: &[Example {
+        run: "fastgate config migrate --config missing.toml",
+        does: "Exit 2: the named project file does not exist",
+    }],
+    related: &["config show", "config schema"],
+    schema: Some(include_str!(
+        "../../../../../../schemas/commands/config-migrate.json"
+    )),
+    ..Doc::EMPTY
+};
+
+pub(super) fn command() -> Command {
+    Command::new("migrate")
+        .about("Rewrite old config keys into the new tables in place, keeping comments")
+        .arg(config_file_arg())
+        .arg(
+            Arg::new("global")
+                .long("global")
+                .action(ArgAction::SetTrue)
+                .conflicts_with("config")
+                .help("Migrate the global fastgate.toml instead of project files"),
+        )
+        .arg(
+            Arg::new("dry-run")
+                .long("dry-run")
+                .action(ArgAction::SetTrue)
+                .help("Print the diff without modifying any file"),
+        )
+        .arg(
+            Arg::new("check")
+                .long("check")
+                .action(ArgAction::SetTrue)
+                .help(
+                    "Print the diff without modifying any file and exit 1 if any file would change",
+                ),
+        )
+}
+
+pub(super) fn run(m: &ArgMatches) -> Result<Outcome, Failure> {
+    let opts = MigrateOptions {
+        dry_run: m.get_flag("dry-run"),
+        check: m.get_flag("check"),
+    };
+    let report = if m.get_flag("global") {
+        let dir = global_dir(m)?;
+        migrate_global(&dir, opts).map_err(Failure)?
+    } else {
+        let find = match m.get_one::<PathBuf>("config") {
+            Some(path) => Find::File(path.clone()),
+            None => Find::Upward(std::env::current_dir().map_err(|e| {
+                Failure(vec![Diagnostic::error(
+                    &codes::cli::INTERNAL,
+                    format!("the current folder could not be read: {e}"),
+                )])
+            })?),
+        };
+        migrate_project(&find, std::env::home_dir().as_deref(), opts).map_err(Failure)?
+    };
+    let (exit, diagnostics) = if opts.check && report.has_changes() {
+        (
+            Exit::Failed,
+            vec![Diagnostic::error(
+                &codes::config::DEPRECATED_KEY,
+                format!(
+                    "{} file(s) still use old config keys; run `fastgate config migrate`",
+                    report.files.len()
+                ),
+            )],
+        )
+    } else {
+        (Exit::Passed, Vec::new())
+    };
+    let text = render_text(&report, opts);
+    let mut out = Outcome::new()
+        .text(text)
+        .field("changed", report.has_changes())
+        .field("dry_run", opts.dry_run || opts.check)
+        .field("files", &report.files)
+        .field("extra_json_old_keys", &report.extra_json_old_keys)
+        .diagnostics(diagnostics)
+        .exit(exit);
+    if let Some(note) = report.global_note {
+        out = out.field("global_note", note);
+    }
+    Ok(out)
+}
+
+fn global_dir(m: &ArgMatches) -> Result<PathBuf, Failure> {
+    if let Some(dir) = m.try_get_one::<String>(CONFIG_DIR.key).ok().flatten() {
+        return Ok(PathBuf::from(dir));
+    }
+    if let Ok(dir) = std::env::var(CONFIG_DIR.env)
+        && !dir.is_empty()
+    {
+        return Ok(PathBuf::from(dir));
+    }
+    Ok(fastgate_store::locate()?.path)
+}
+
+fn render_text(
+    report: &fastgate_workspace::config::migrate::MigrateReport,
+    opts: MigrateOptions,
+) -> String {
+    let mut text = String::new();
+    if report.files.is_empty() {
+        text.push_str("no old config keys found; nothing changed\n");
+    } else {
+        for file in &report.files {
+            text.push_str(&file.diff);
+        }
+        if opts.dry_run || opts.check {
+            text.push_str("dry run: no files were modified\n");
+        } else {
+            text.push_str(&format!("migrated {} file(s)\n", report.files.len()));
+        }
+    }
+    if !report.extra_json_old_keys.is_empty() {
+        text.push_str("fastgate.extra.json is not rewritten automatically; old keys found:\n");
+        for item in &report.extra_json_old_keys {
+            text.push_str(&format!(
+                "  {} -> {} ({})\n",
+                item.old_key,
+                item.new_key,
+                item.file.display()
+            ));
+        }
+    }
+    if let Some(note) = report.global_note {
+        text.push_str(&format!("note: {note}\n"));
+    }
+    text
+}

@@ -38,7 +38,7 @@ impl IncludeGlobs {
 
 /// The included files that can be read, sorted by absolute path, and the search that found them.
 /// An error fails the load, but the parts that can be read are still checked.
-pub(in crate::config::load) fn resolve(
+pub(in crate::config) fn resolve(
     root: &Path,
     project_file: &Path,
     globs: &[Sourced<String>],

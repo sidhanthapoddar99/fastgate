@@ -158,6 +158,11 @@
         "limits": {
           "$ref": "#/$defs/limits"
         },
+        "set": {
+          "type": "array",
+          "items": { "type": "string" },
+          "description": "The `--set <key>=<value>` overrides passed to this run, in command-line order."
+        },
         "truncated": {
           "type": "boolean",
           "description": "Some failure details exceed the output limits. The logs hold the rest."
@@ -782,6 +787,10 @@
           "description": "Where the target's time went, as its runner timed it. A split target sums its parts'. null, unknown, when a split target's part started and gave no report or no phases, because the sum would leave that part's time out."
         },
         "tmpfs": { "$ref": "envelope.json#/$defs/tmpfs" },
+        "settings": {
+          "$ref": "#/$defs/target_settings",
+          "description": "Effective build and run settings in force for this target, with each winning setting's source."
+        },
         "parts": {
           "type": "array",
           "items": { "$ref": "#/$defs/part" }
@@ -969,6 +978,56 @@
         "log": {
           "type": "string"
         }
+      }
+    },
+    "target_settings": {
+      "type": "object",
+      "required": ["schema", "build", "run"],
+      "additionalProperties": false,
+      "properties": {
+        "schema": { "type": "integer", "minimum": 1 },
+        "build": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "profile": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "opt-level": { "oneOf": [{ "type": "integer", "minimum": 0, "maximum": 3 }, { "enum": ["s", "z"] }] },
+                "debug": { "oneOf": [{ "type": "integer", "minimum": 0, "maximum": 2 }, { "type": "boolean" }, { "enum": ["none", "line-directives-only", "line-tables-only", "limited", "full"] }] },
+                "incremental": { "type": "boolean" }
+              }
+            }
+          }
+        },
+        "run": {
+          "type": "object",
+          "required": ["timeout_ms"],
+          "additionalProperties": false,
+          "properties": {
+            "budget_ms": { "type": "integer", "minimum": 0 },
+            "threads": { "type": "integer", "minimum": 1 },
+            "timeout_ms": { "type": "integer", "minimum": 0 }
+          }
+        },
+        "sources": {
+          "type": "object",
+          "additionalProperties": { "$ref": "#/$defs/setting_place" }
+        }
+      }
+    },
+    "setting_place": {
+      "type": "object",
+      "required": ["value", "file", "line", "column", "table"],
+      "additionalProperties": false,
+      "properties": {
+        "value": {},
+        "file": { "type": ["string", "null"] },
+        "line": { "type": ["integer", "null"], "minimum": 1 },
+        "column": { "type": ["integer", "null"], "minimum": 1 },
+        "table": { "type": ["string", "null"] },
+        "source": { "type": "string" }
       }
     }
   }

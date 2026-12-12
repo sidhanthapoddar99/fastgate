@@ -253,6 +253,9 @@ fn render(
             json!({"target": target, "why": why})).collect::<Vec<_>>(),
         "next": [],
     });
+    if let Some(settings) = driver.work.loaded.target_settings_report(target) {
+        document["targets"][0]["settings"] = json!(settings);
+    }
     if driver.work.explain_cache
         && let Some(detail) = crate::runview::cache::detail(target, &driver.work.loaded.config.runs)
     {

@@ -14,7 +14,7 @@ use crate::config::de::Sourced;
 use fastgate_diag::{Diagnostic, Severity, codes};
 use globset::GlobMatcher;
 pub use observed::IncludeGlobs;
-pub(super) use observed::resolve;
+pub(in crate::config) use observed::resolve;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Component, Path, PathBuf};
 use std::time::Instant;

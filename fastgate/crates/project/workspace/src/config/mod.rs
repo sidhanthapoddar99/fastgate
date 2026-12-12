@@ -12,6 +12,7 @@ pub mod build;
 pub mod de;
 pub mod keys;
 pub mod load;
+pub mod migrate;
 pub mod secret;
 pub mod session_environment;
 pub mod tree;
@@ -19,10 +20,15 @@ pub mod view;
 
 pub use build::checks::Check;
 pub use build::graph::{JobId, RunGraph};
+pub use build::join::Place;
 pub use build::resolve::{Config, Log, RustBuilds};
 pub use build::runs::{
     DEFAULT_TIMEOUT, GoTest, PerFile, Run, RunKind, RustBuild, RustGroup, RustScope, RustShare,
     RustTargets, RustTest, Step, StepPath,
+};
+pub use build::settings::{
+    BuildSettings, EffectiveSettings, KeyParticipation, RunSettings, SETTINGS_SCHEMA,
+    TargetSetting, TargetSettingsReport, stores_verdict_pass,
 };
 pub use keys::database;
 pub use keys::options::{CONFIG_DIR, FlagValue, OPTIONS, OptionDef};

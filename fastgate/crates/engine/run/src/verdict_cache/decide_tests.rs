@@ -9,7 +9,7 @@ use crate::folder::Folder;
 use crate::language::{Language, Languages, PassInputs, ToolQuery};
 use crate::session::{Report, ReusedPass, TargetReport};
 use crate::{CaseId, CaseResult, CaseStatus, Reported, TargetStatus};
-use fastgate_cache::ordinary::VerdictState;
+use fastgate_cache::ordinary::{SampleRate, VerdictState};
 use fastgate_store::{Home, Located, ProjectId, Source};
 use fastgate_workspace::config::{Find, LoadOptions, Loaded, Run as TargetConfig, RunKind, load};
 use std::collections::{BTreeMap, BTreeSet};
@@ -152,7 +152,7 @@ fn make_run<'a>(
     languages: &'a Languages<'a>,
 ) -> Run<'a> {
     let options = loaded.options.clone();
-    Run::new(
+    let mut run = Run::new(
         Scope {
             loaded,
             home,
@@ -165,7 +165,9 @@ fn make_run<'a>(
         },
         Box::new(move || Some(options.clone())),
     )
-    .expect("verdict cache run")
+    .expect("verdict cache run");
+    run.sample = SampleRate::NEVER;
+    run
 }
 
 fn prime_targets(

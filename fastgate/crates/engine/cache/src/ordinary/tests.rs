@@ -195,3 +195,103 @@ fn sibling_project_namespaces_and_external_path_operands_are_distinct() {
     let (x, y) = both(&|root| format!("/mnt{}/bin", root.display()));
     assert_ne!(x, y);
 }
+
+#[test]
+fn settings_enters_its_own_part_and_coexists_with_v4_receipts() {
+    let fixture = Fixture::new();
+    let store = Results::open_verdict(&fixture.home, &fixture.project).unwrap();
+    let root = fixture.root.path();
+    let git = root.join(".git");
+    let scope = VerdictScope {
+        root,
+        common_git_dir: &git,
+        project_prefix: "",
+    };
+    let input = root.join("src.rs");
+    fs::write(&input, "fn main() {}").unwrap();
+    let stamp = declared_input(root, input, InputKind::NativeContent).unwrap();
+    let rel = stamp.clone().relative_to(root);
+
+    let key_a = store.verdict_key_with(
+        scope,
+        "t",
+        KeyedRun {
+            action: &["test:rust".into()],
+            settings: b"fastgate-settings\x001\0{\"build\":{},\"run\":{\"timeout_ms\":3600000},\"schema\":1}",
+            environment: &[],
+            configs: &[],
+            inputs: std::slice::from_ref(&rel),
+            facts: &[],
+        },
+    );
+    let key_b = store.verdict_key_with(
+        scope,
+        "t",
+        KeyedRun {
+            action: &["test:rust".into()],
+            settings: b"fastgate-settings\x001\0{\"build\":{\"profile\":{\"debug\":0}},\"run\":{\"timeout_ms\":3600000},\"schema\":1}",
+            environment: &[],
+            configs: &[],
+            inputs: std::slice::from_ref(&rel),
+            facts: &[],
+        },
+    );
+    assert_ne!(key_a.selector, key_b.selector);
+    assert_eq!(key_a.parts["action"], key_b.parts["action"]);
+    assert_ne!(key_a.parts["settings"], key_b.parts["settings"]);
+
+    // Store a v5 pass under key_a and a synthetic v4 receipt in the same ordinary-v2 store;
+    // both stay readable without colliding.
+    store
+        .remember_verdict(
+            root,
+            &attempt(&store, root, "t", &key_a),
+            &key_a,
+            VerdictPass {
+                origin: "v5-run".into(),
+                counts: counts(),
+                cases: store.verdict_cases(["c1"]),
+            },
+            vec![stamp.clone()],
+            None,
+        )
+        .unwrap();
+    let mut v4_key = key_a.clone();
+    v4_key.selector = "a".repeat(64);
+    store
+        .remember_verdict(
+            root,
+            &attempt(&store, root, "t", &v4_key),
+            &v4_key,
+            VerdictPass {
+                origin: "v4-run".into(),
+                counts: counts(),
+                cases: store.verdict_cases(["c1"]),
+            },
+            vec![stamp],
+            None,
+        )
+        .unwrap();
+
+    let (_, hit_v5) = store
+        .lookup_verdict(root, "t", &key_a, std::slice::from_ref(&rel), SampleRate(0))
+        .into_attempt()
+        .unwrap();
+    assert!(matches!(hit_v5, Lookup::Hit(p) if p.origin == "v5-run"));
+    let (_, hit_v4) = store
+        .lookup_verdict(
+            root,
+            "t",
+            &v4_key,
+            std::slice::from_ref(&rel),
+            SampleRate(0),
+        )
+        .into_attempt()
+        .unwrap();
+    assert!(matches!(hit_v4, Lookup::Hit(p) if p.origin == "v4-run"));
+    let (_, miss_b) = store
+        .lookup_verdict(root, "t", &key_b, std::slice::from_ref(&rel), SampleRate(0))
+        .into_attempt()
+        .unwrap();
+    assert!(matches!(miss_b, Lookup::Miss(_)));
+}
