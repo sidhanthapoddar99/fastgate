@@ -1,6 +1,7 @@
 //! The Go test stream. A package has one final event, and each case has its own final event.
 
 use fastgate_diag::{Diagnostic, Location};
+use fastgate_run::judge::tool_error::{ToolError, link_error};
 use serde::Deserialize;
 use std::collections::BTreeMap;
 
@@ -32,8 +33,8 @@ enum State {
 pub(crate) struct Packages {
     states: BTreeMap<String, State>,
     pub build_failed: bool,
-    /// Each package's first compiler error, as `file:line:column: message`.
-    errors: BTreeMap<String, String>,
+    /// What each package's failed build printed, line by line.
+    builds: BTreeMap<String, Vec<String>>,
 }
 
 impl Packages {
@@ -41,12 +42,11 @@ impl Packages {
         if event.action == "build-fail" {
             self.build_failed = true;
         }
-        if event.action == "build-output"
-            && let Some(error) = compiler_error(&event.output)
-        {
-            self.errors
+        if event.action == "build-output" {
+            self.builds
                 .entry(event.import_path.clone())
-                .or_insert_with(|| error.to_owned());
+                .or_default()
+                .push(event.output.clone());
         }
         if !event.test.is_empty() {
             if self.states.get(&event.package) != Some(&State::Started) {
@@ -78,15 +78,18 @@ impl Packages {
         }
     }
 
-    /// `failure` with the compiler's error as its reason and its place: the first by package name,
-    /// because the order Go builds packages in differs from run to run.
-    pub(crate) fn explain(&self, mut failure: Diagnostic) -> Diagnostic {
-        let Some((place, message)) = self.errors.values().next().and_then(|e| placed(e)) else {
-            return failure;
-        };
-        failure.cause = format!("{}: {}", failure.cause, message);
-        failure.location = Some(place);
-        failure
+    /// `failure` with the build's error as its reason: the first by package name, because the order
+    /// Go builds packages in differs from run to run.
+    pub(crate) fn explain(
+        &self,
+        redact: &dyn Fn(&str) -> String,
+        failure: Diagnostic,
+    ) -> Diagnostic {
+        let error = self
+            .builds
+            .iter()
+            .find_map(|(package, printed)| build_error(package, &redact(&printed.concat())));
+        ToolError::explain(error, failure)
     }
 
     pub(crate) fn names(&self) -> impl Iterator<Item = &str> {
@@ -120,12 +123,28 @@ pub(crate) fn read(line: &str) -> Result<Event, String> {
     serde_json::from_str(line).map_err(|e| format!("invalid go test JSON: {e}"))
 }
 
-/// The compiler error in one line of a build's output. A line that starts with `#` names the
-/// package, and the line's other forms, such as a linker's, carry no place.
-fn compiler_error(output: &str) -> Option<&str> {
-    let line = output.trim();
-    let line = line.strip_prefix("vet: ").unwrap_or(line);
-    (!line.starts_with('#') && placed(line).is_some()).then_some(line)
+/// What was wrong in `package`, from what its build printed: the compiler's first error, else the
+/// linker's, else the first line, which names no fault by itself, with the package. A line that
+/// starts with `#` names the package.
+fn build_error(package: &str, printed: &str) -> Option<ToolError> {
+    let lines = || {
+        let lines = printed.lines().map(str::trim);
+        lines.filter(|line| !line.is_empty() && !line.starts_with('#'))
+    };
+    let compiler = lines().find_map(|line| {
+        let (place, message) = placed(line.strip_prefix("vet: ").unwrap_or(line))?;
+        Some(ToolError {
+            text: message.to_owned(),
+            place: Some(place),
+        })
+    });
+    let text = |text| ToolError { text, place: None };
+    compiler
+        .or_else(|| link_error(lines()).map(|why| text(format!("linking failed: {why}"))))
+        .or_else(|| {
+            let first = lines().next()?;
+            Some(text(format!("{first} (package `{package}`)")))
+        })
 }
 
 /// The place and the message of `file:line:column: message`.
@@ -157,8 +176,31 @@ mod tests {
             packages.event(&read(&line).expect("event")).expect("order");
         }
         let failure = Diagnostic::error(&TARGET_FAILED, "no build");
-        let said = packages.explain(failure);
+        let said = packages.explain(&|text| text.to_owned(), failure);
         assert_eq!(said.cause, "no build: cannot use \"no\" as int value");
         assert_eq!(said.location, Some(Location::file("a/a.go").at(3, 23)));
+        let words = "cannot use \"no\" as int value";
+        assert_eq!(said.tool_error.as_deref(), Some(words));
+    }
+
+    #[test]
+    fn a_build_that_failed_outside_the_compiler_says_the_linker_or_its_package() {
+        let text = |printed: &str| build_error("p/a", printed).map(|error| error.text);
+        let link = |name: &str| {
+            text(&format!(
+                "# p/a.test\n/go/link: running gcc failed: exit status 1\n/usr/bin/gcc -o \
+                 /tmp/b1/a.test\n/usr/bin/ld: /tmp/go-link-1/0.o: undefined reference to `{name}'\n"
+            ))
+        };
+        assert_eq!(
+            link("x").as_deref(),
+            Some("linking failed: undefined reference to `x'")
+        );
+        assert_ne!(link("x"), link("y"));
+        assert_eq!(
+            text("# p/a\nno room\n").as_deref(),
+            Some("no room (package `p/a`)")
+        );
+        assert_eq!(text("# p/a\n"), None);
     }
 }

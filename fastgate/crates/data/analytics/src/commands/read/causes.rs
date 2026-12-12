@@ -2,7 +2,7 @@
 
 use super::{Passed, Place, Seen, lines};
 use crate::commands::Cause;
-use rusqlite::Connection;
+use rusqlite::{Connection, OptionalExtension};
 use std::collections::HashMap;
 
 /// One failure of a kept command.
@@ -31,49 +31,35 @@ struct Pass {
 /// Passes by project, target and worktree, oldest first.
 type Passes = HashMap<(String, String, String), Vec<Pass>>;
 
-/// The newest `limit` causes, from the commands that started before `before_ms`.
+/// The newest `limit` causes, from the commands that started before `before_ms`. A cause only
+/// later commands met is left out before the causes are counted, so it takes no other's place.
 pub(super) fn seen(conn: &Connection, limit: usize, before_ms: i64) -> rusqlite::Result<Vec<Seen>> {
-    let mut statement = conn.prepare(
-        "SELECT project, cause_key, target, location, cause, first_ms, last_ms FROM failure_cause
-         ORDER BY last_ms DESC, cause_key LIMIT ?1",
-    )?;
-    let limit = i64::try_from(limit).unwrap_or(i64::MAX);
-    let mut causes = statement
-        .query_map([limit], |row| {
-            Ok(Seen {
-                project: row.get(0)?,
-                key: row.get(1)?,
-                cause: Cause {
-                    target: row.get(2)?,
-                    location: row.get(3)?,
-                    lines: lines(row.get::<_, Option<String>>(4)?.as_deref()),
-                },
-                status: String::new(),
-                first_ms: row.get(5)?,
-                first_commit: None,
-                last_ms: row.get(6)?,
-                commands: 0,
-                last_command: String::new(),
-                cases: Vec::new(),
-                case_count: 0,
-                rerun: None,
-                log: None,
-                places: Vec::new(),
-            })
-        })?
-        .collect::<rusqlite::Result<Vec<_>>>()?;
-    let mut met = met(conn, before_ms)?;
+    let mut met: Vec<_> = met(conn, before_ms)?.into_iter().collect();
+    let newest = |met: &[Met]| met.last().map(|m| m.ended_ms);
+    met.sort_unstable_by(|(a, a_met), (b, b_met)| {
+        newest(b_met).cmp(&newest(a_met)).then_with(|| a.cmp(b))
+    });
+    met.truncate(limit);
     let passes = passes(conn, before_ms)?;
-    for cause in &mut causes {
-        let key = (cause.project.clone(), cause.key.clone());
-        if let Some(met) = met.remove(&key) {
-            fill(cause, &met, &passes);
+    let mut statement = conn.prepare(
+        "SELECT target, location, cause, first_ms FROM failure_cause
+         WHERE project = ?1 AND cause_key = ?2",
+    )?;
+    let mut out = Vec::with_capacity(met.len());
+    for ((project, key), met) in met {
+        let found = statement.query_row([&project, &key], |row| {
+            let cause = Cause {
+                target: row.get(0)?,
+                location: row.get(1)?,
+                lines: lines(row.get::<_, Option<String>>(2)?.as_deref()),
+            };
+            Ok((cause, row.get(3)?))
+        });
+        if let Some((cause, first_ms)) = found.optional()? {
+            out.push(told((project, key), cause, first_ms, &met, &passes));
         }
     }
-    // A cause whose last command is gone has nothing left to show.
-    causes.retain(|cause| !cause.places.is_empty());
-    causes.sort_by_key(|cause| std::cmp::Reverse(cause.last_ms));
-    Ok(causes)
+    Ok(out)
 }
 
 /// Every kept failure by project and cause, oldest first.
@@ -146,6 +132,34 @@ fn passes(conn: &Connection, before_ms: i64) -> rusqlite::Result<Passes> {
     Ok(out)
 }
 
+/// One cause with what its failures say of it, oldest first in `met`.
+fn told(
+    (project, key): (String, String),
+    cause: Cause,
+    first_ms: i64,
+    met: &[Met],
+    passes: &Passes,
+) -> Seen {
+    let mut seen = Seen {
+        project,
+        key,
+        cause,
+        status: String::new(),
+        first_ms,
+        first_commit: None,
+        last_ms: first_ms,
+        commands: 0,
+        last_command: String::new(),
+        cases: Vec::new(),
+        case_count: 0,
+        rerun: None,
+        log: None,
+        places: Vec::new(),
+    };
+    fill(&mut seen, met, passes);
+    seen
+}
+
 /// Fills `cause` from its failures, oldest first.
 fn fill(cause: &mut Seen, met: &[Met], passes: &Passes) {
     let Some((first, last)) = met.first().zip(met.last()) else {
@@ -153,6 +167,8 @@ fn fill(cause: &mut Seen, met: &[Met], passes: &Passes) {
     };
     cause.status.clone_from(&last.status);
     cause.last_ms = last.ended_ms;
+    // A command dated ahead can be the one that met it first; the first one shown is then meant.
+    cause.first_ms = cause.first_ms.min(first.ended_ms);
     if first.started_ms <= cause.first_ms {
         cause.first_commit.clone_from(&first.commit);
     }

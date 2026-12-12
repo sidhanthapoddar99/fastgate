@@ -22,6 +22,44 @@ fn config(sample: &Sample, text: &str) {
     fs::write(sample.dir.path().join("fastgate.toml"), text).expect("config");
 }
 
+/// One target fails, two are cancelled for it, and one could never run.
+#[test]
+fn only_a_target_with_a_fault_of_its_own_is_kept_as_a_failure() {
+    let sample = Sample::new();
+    let slow = "runner = 'command'\ncommand = ['sh', '-c', 'sleep 30']\n";
+    config(
+        &sample,
+        &format!(
+            "[target.bad]\nrunner = 'command'\ncommand = ['sh', '-c', 'sleep 0.3; exit 1']\n\
+             [target.slow-a]\n{slow}[target.slow-b]\n{slow}"
+        ),
+    );
+    let (doc, out) = sample.json(&["run", "--json"]);
+    assert_eq!(code(&out), 1, "{doc}");
+    let failures = "SELECT f.target || '|' || f.status || '|' || c.cause FROM command_failure f
+        JOIN failure_cause c USING (cause_key)";
+    assert_eq!(
+        rows(&sample, failures),
+        ["bad|failed|the command exited 1"],
+        "{doc}"
+    );
+    config(
+        &sample,
+        "[target.good]\nrunner = 'command'\ncommand = ['true']\n\
+         [target.gone]\nrunner = 'command'\ncommand = ['no-such-program-x']\n",
+    );
+    let (doc, out) = sample.json(&["run", "--json", "--no-fail-fast"]);
+    assert_eq!(code(&out), 3, "{doc}");
+    let kept = rows(&sample, &format!("{failures} WHERE f.target <> 'bad'"));
+    let [gone] = kept.as_slice() else {
+        panic!("{kept:?}: {doc}");
+    };
+    assert!(
+        gone.starts_with("gone|not_run|`no-such-program-x` could not be executed"),
+        "{gone}"
+    );
+}
+
 #[test]
 fn a_runs_row_holds_the_numbers_its_report_printed() {
     let sample = Sample::new();

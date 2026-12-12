@@ -1,139 +1,145 @@
-//! The compiler's own words for why a build failed. Without them every failed build of a target
-//! reads the same, whatever is wrong with the code.
+//! Why a build failed, in the words of the tool that failed: the compiler, the linker or a
+//! package's build script. Cargo hands the same text over as JSON or prints it, so both are read
+//! by one reader, and one fault reads the same whichever way its target was built.
 
-use fastgate_diag::{Diagnostic, Location};
+use fastgate_diag::Location;
+use fastgate_run::judge::tool_error::{ToolError, link_error};
 use serde_json::Value;
 
-/// One error the compiler reported.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub(in crate::runner) struct CompileError {
-    /// Its first line, such as ``error[E0308]: mismatched types (expected `u32`, found `&str`)``.
-    text: String,
-    place: Option<Location>,
+const SCRIPT_FAILED: &str = "error: failed to run custom build command for `";
+
+/// The error in one of Cargo's JSON messages, or `None` for a warning and for any other message.
+pub(in crate::runner) fn read(
+    message: &Value,
+    redact: &dyn Fn(&str) -> String,
+) -> Option<ToolError> {
+    let said = &message["message"];
+    if message["reason"] != "compiler-message" || said["level"] != "error" {
+        return None;
+    }
+    let text = said["rendered"]
+        .as_str()
+        .or_else(|| said["message"].as_str())
+        .unwrap_or_default();
+    let text = redact(text);
+    let package = message["package_id"].as_str().map(package_name);
+    Some(first(&text, package).unwrap_or_else(|| ToolError {
+        text: text.lines().next().unwrap_or_default().trim().to_owned(),
+        place: None,
+    }))
 }
 
-impl CompileError {
-    /// The error in one of Cargo's JSON messages, or `None` for a warning and for any other message.
-    pub(in crate::runner) fn read(message: &Value) -> Option<Self> {
-        let said = &message["message"];
-        if message["reason"] != "compiler-message" || said["level"] != "error" {
-            return None;
-        }
-        let first = |text: &Value| {
-            let line = text
-                .as_str()?
-                .lines()
-                .find(|line| !line.trim().is_empty())?;
-            Some(line.trim().to_owned())
-        };
-        let mut text = first(&said["rendered"])
-            .or_else(|| first(&said["message"]))
-            .unwrap_or_default();
-        let span = said["spans"]
-            .as_array()
-            .and_then(|spans| spans.iter().find(|span| span["is_primary"] == true));
-        if let Some(label) = span.and_then(|span| first(&span["label"])) {
-            text.push_str(&format!(" ({label})"));
-        }
-        let place = span.and_then(|span| {
-            let number = |key: &str| u32::try_from(span[key].as_u64()?).ok();
-            let file = Location::file(span["file_name"].as_str()?);
-            Some(file.at(number("line_start")?, number("column_start")?))
-        });
-        Some(Self { text, place })
-    }
+/// The first error in what Cargo printed for a person.
+pub(in crate::runner) fn printed(
+    stderr: &[u8],
+    redact: &dyn Fn(&str) -> String,
+) -> Option<ToolError> {
+    let stderr = redact(&String::from_utf8_lossy(stderr));
+    let package = stderr
+        .split_once("error: could not compile `")
+        .and_then(|(_, rest)| Some(rest.split_once('`')?.0));
+    first(&stderr, package)
+}
 
-    /// The first error in what Cargo printed for a person: the compiler's, or Cargo's own when a
-    /// build failed outside the compiler, such as in a build script.
-    pub(in crate::runner) fn printed(stderr: &[u8]) -> Option<Self> {
-        let stderr = String::from_utf8_lossy(stderr);
-        let mut lines = stderr.lines().map(str::trim);
-        let first = lines.find(|line| line.starts_with("error"))?;
-        let excerpt: Vec<&str> = lines.take_while(|line| !line.is_empty()).collect();
-        // The compiler marks the place with `^^^` and says there what is wrong with it.
-        let label = excerpt
-            .iter()
-            .filter(|line| line.starts_with('|'))
-            .find_map(|line| Some(line.rsplit_once('^')?.1.trim()))
-            .filter(|label| !label.is_empty());
-        Some(Self {
-            text: label.map_or_else(|| first.to_owned(), |label| format!("{first} ({label})")),
-            place: excerpt.iter().find_map(|line| printed_place(line)),
-        })
-    }
-
-    /// `failure` with this error as its reason and its place.
-    pub(in crate::runner) fn explain(error: Option<Self>, mut failure: Diagnostic) -> Diagnostic {
-        let Some(error) = error.filter(|error| !error.text.is_empty()) else {
-            return failure;
-        };
-        failure.cause.push_str(": ");
-        failure.cause.push_str(&error.text);
-        failure.location = error.place;
-        failure
+/// The name in a package ID such as `path+file:///w/a#0.1.0` or `registry+…#name@1.0.0`.
+fn package_name(id: &str) -> &str {
+    let (source, rest) = id.split_once('#').unwrap_or((id, ""));
+    match rest.split_once('@') {
+        Some((name, _)) => name,
+        None => source.rsplit('/').next().unwrap_or(source),
     }
 }
 
-/// The place in a ` --> file:line:column` line.
-fn printed_place(line: &str) -> Option<Location> {
-    let (rest, column) = line.strip_prefix("--> ")?.rsplit_once(':')?;
+/// Whether a line of Cargo's output starts an error. What a build script printed is indented.
+fn starts(line: &str) -> bool {
+    line.starts_with("error:") || line.starts_with("error[")
+}
+
+fn first(text: &str, package: Option<&str>) -> Option<ToolError> {
+    let mut lines = text.lines().skip_while(|line| !starts(line));
+    let error = lines.next()?.trim();
+    let rest: Vec<&str> = lines
+        .take_while(|line| !starts(line) && !line.starts_with("warning"))
+        .collect();
+    Some(if error.starts_with("error: linking with ") {
+        let text = match (link_error(rest.iter().copied()), package) {
+            (Some(why), _) => format!("error: linking failed: {why}"),
+            // Nothing says what is wrong, so the package keeps two such faults apart.
+            (None, Some(package)) => format!("{error} (package `{package}`)"),
+            (None, None) => error.to_owned(),
+        };
+        ToolError { text, place: None }
+    } else if let Some(script) = error.strip_prefix(SCRIPT_FAILED) {
+        build_script(script, &rest)
+    } else {
+        compiler(error, &rest)
+    })
+}
+
+/// The compiler's message, which can take several lines, what it says at the place it marks with
+/// `^^^`, and that place.
+fn compiler(error: &str, rest: &[&str]) -> ToolError {
+    let shown: Vec<&str> = rest
+        .iter()
+        .map(|line| line.trim())
+        .take_while(|line| !line.is_empty())
+        .collect();
+    let mut text = error.to_owned();
+    for line in shown
+        .iter()
+        .take_while(|line| !line.starts_with("-->") && !line.starts_with(['|', '=']))
+    {
+        text.push(' ');
+        text.push_str(line);
+    }
+    // After the mark stands its label, or the mark of another place.
+    let label = shown
+        .iter()
+        .filter(|line| line.starts_with('|'))
+        .find_map(|line| Some(line.rsplit_once('^')?.1.trim()))
+        .filter(|label| !label.is_empty() && !label.starts_with('-'));
+    if let Some(label) = label {
+        text.push_str(&format!(" ({label})"));
+    }
+    let place = shown
+        .iter()
+        .find_map(|line| place(line.strip_prefix("--> ")?));
+    ToolError { text, place }
+}
+
+/// Why a package's build script failed: what it panicked with, or the last line it printed.
+/// `script` starts with the package's name, and its version and folder follow.
+fn build_script(script: &str, rest: &[&str]) -> ToolError {
+    let name = script.split([' ', '`']).next().unwrap_or(script);
+    let said: Vec<&str> = rest
+        .iter()
+        .map(|line| line.trim())
+        .skip_while(|line| *line != "--- stderr")
+        .skip(1)
+        .filter(|line| !line.is_empty() && !line.starts_with("note: run with `RUST_BACKTRACE"))
+        .collect();
+    let panic = said.iter().enumerate().find_map(|(at, line)| {
+        let place = place(line.split_once("panicked at ")?.1.strip_suffix(':')?);
+        Some((said.get(at + 1)?, place))
+    });
+    let (why, place) = match panic {
+        Some((why, place)) => (Some(why), place),
+        None => (said.last(), None),
+    };
+    let mut text = format!("{SCRIPT_FAILED}{name}`");
+    if let Some(why) = why {
+        text.push_str(": ");
+        text.push_str(why);
+    }
+    ToolError { text, place }
+}
+
+/// The place in `file:line:column`.
+fn place(text: &str) -> Option<Location> {
+    let (rest, column) = text.rsplit_once(':')?;
     let (file, line) = rest.rsplit_once(':')?;
     Some(Location::file(file).at(line.parse().ok()?, column.parse().ok()?))
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use fastgate_diag::codes::run::TARGET_FAILED;
-    use serde_json::json;
-
-    #[test]
-    fn a_failed_build_says_the_compilers_error_and_its_place() {
-        let message = json!({"reason": "compiler-message", "message": {
-            "level": "error",
-            "message": "mismatched types",
-            "rendered": "error[E0308]: mismatched types\n --> src/lib.rs:1:20\n",
-            "spans": [
-                {"is_primary": false, "file_name": "src/b.rs", "line_start": 9, "column_start": 9},
-                {"is_primary": true, "file_name": "src/lib.rs", "line_start": 1,
-                 "column_start": 20, "label": "expected `u32`, found `&str`"},
-            ],
-        }});
-        let error = CompileError::read(&message);
-        let said = CompileError::explain(error, Diagnostic::error(&TARGET_FAILED, "no build"));
-        assert_eq!(
-            said.cause,
-            "no build: error[E0308]: mismatched types (expected `u32`, found `&str`)"
-        );
-        assert_eq!(said.location, Some(Location::file("src/lib.rs").at(1, 20)));
-    }
-
-    #[test]
-    fn a_warning_is_no_error_and_a_failed_build_script_is_cargos() {
-        let warning = json!({"reason": "compiler-message", "message": {"level": "warning"}});
-        assert_eq!(CompileError::read(&warning), None);
-        let stderr = b"   Compiling a v0.0.0\nerror: failed to run custom build command for `a`\n";
-        let error = CompileError::printed(stderr).expect("an error");
-        assert_eq!(
-            error.text,
-            "error: failed to run custom build command for `a`"
-        );
-        assert_eq!(CompileError::printed(b"warning: unused\n"), None);
-    }
-
-    #[test]
-    fn a_printed_error_reads_as_the_same_one_in_cargos_messages() {
-        let stderr = "   Compiling a v0.0.0 (/w/a)\nerror[E0308]: mismatched types\n \
-                      --> a/src/lib.rs:1:21\n  |\n1 | pub fn a() -> u32 { \"no\" }\n  \
-                      |               ---   ^^^^ expected `u32`, found `&str`\n  \
-                      |               |\n\nerror: could not compile `a`\n";
-        let error = CompileError::printed(stderr.as_bytes()).expect("an error");
-        assert_eq!(
-            error,
-            CompileError {
-                text: "error[E0308]: mismatched types (expected `u32`, found `&str`)".into(),
-                place: Some(Location::file("a/src/lib.rs").at(1, 21)),
-            }
-        );
-    }
-}
+mod tests;

@@ -118,12 +118,15 @@ pub(super) fn add(tx: &Transaction<'_>, reading: &DiskReading) -> rusqlite::Resu
         clamp(reading.counter),
         reading.read_ms,
     ])?;
-    // The days are counted, so a reading dated far ahead costs at most the oldest day.
+    // Counted apart up to today and after it, as the days of the commands are.
     tx.prepare_cached(
-        "DELETE FROM disk_day WHERE disk = ?1 AND day <
-           (SELECT day FROM disk_day WHERE disk = ?1 ORDER BY day DESC LIMIT 1 OFFSET ?2)",
+        "DELETE FROM disk_day WHERE disk = ?1 AND (
+           day < (SELECT day FROM disk_day WHERE disk = ?1 AND day <= ?2
+             ORDER BY day DESC LIMIT 1 OFFSET ?3)
+           OR (day > ?2 AND day < (SELECT day FROM disk_day WHERE disk = ?1 AND day > ?2
+             ORDER BY day DESC LIMIT 1 OFFSET ?3)))",
     )?
-    .execute(params![reading.disk, KEEP_DAYS - 1])?;
+    .execute(params![reading.disk, today, KEEP_DAYS - 1])?;
     Ok(())
 }
 

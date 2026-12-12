@@ -13,13 +13,13 @@
 
 mod call;
 
-use super::cargo::compile_error::CompileError;
 use super::cargo::{self, Artifact, Build, BuildMessages};
 use super::{Planned, incomplete, shared};
 use crate::jobs::Funding;
 use crate::metadata::runner::{Metadata, Target};
 use fastgate_diag::{Diagnostic, codes::run as code};
 use fastgate_run::contract::{RunCtx, SharedBuild};
+use fastgate_run::judge::tool_error::ToolError;
 use fastgate_workspace::config::{RustBuild, RustGroup, RustTargets};
 use std::collections::BTreeSet;
 use std::path::PathBuf;
@@ -331,9 +331,9 @@ fn library(kind: &[String]) -> bool {
 }
 
 /// The target's failure: Cargo reported a compile error in one of its own packages.
-fn failed(ctx: &RunCtx<'_>, broken: &[&str], error: Option<CompileError>) -> Build {
+fn failed(ctx: &RunCtx<'_>, broken: &[&str], error: Option<ToolError>) -> Build {
     let names = ticked(broken);
-    Build::Failed(CompileError::explain(
+    Build::Failed(ToolError::explain(
         error,
         Diagnostic::error(
             &code::TARGET_FAILED,

@@ -61,6 +61,8 @@ fastgate-exec = { workspace = true, features = ["test-isolation", "test-scratch"
 fastgate-link = { workspace = true, features = ["test-link"] }
 fastgate-queue = { workspace = true, features = ["test-machine", "test-queue"] }
 fastgate-run = { workspace = true, features = ["test-retirement", "test-sample", "test-scratch"] }
+# A test build never uses the account's own home.
+fastgate-store = { workspace = true, features = ["test-home"] }
 jsonschema.workspace = true
 regex.workspace = true
 serde_json.workspace = true

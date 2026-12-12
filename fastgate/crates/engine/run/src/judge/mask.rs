@@ -27,9 +27,10 @@ pub fn shown(
     v
 }
 
-/// `d` with `redact` applied to its cause, place, notes and next command.
+/// `d` with `redact` applied to its cause, its tool's words, place, notes and next command.
 pub fn mask_diagnostic(d: &mut Diagnostic, redact: &dyn Fn(&str) -> String) {
     d.cause = redact(&d.cause);
+    d.tool_error = d.tool_error.as_deref().map(redact);
     if let Some(place) = &mut d.location
         && let Some(file) = place.file.to_str()
     {
@@ -89,6 +90,7 @@ mod tests {
             .at(Location::file("src/key.rs").at(1, 2))
             .note("key")
             .next("cat key");
+        said.tool_error = Some("a key".into());
         mask_diagnostic(&mut said, &|s| s.replace("key", "*"));
         assert!(
             !format!("{said:?}").replace("key: None", "").contains("key"),

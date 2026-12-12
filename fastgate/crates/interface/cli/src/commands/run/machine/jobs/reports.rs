@@ -408,7 +408,7 @@ impl<'a> Reports<'a> {
                 packet.worker.document["targets"].as_array().into_iter().flatten().cloned()
             }).collect::<Vec<_>>(),
             "failures": collect(&self.packets, "failures")?,
-            "diagnostics": collect(&self.packets, "diagnostics")?,
+            "diagnostics": diagnostics(&self.packets)?,
             "cases": counts(&self.packets)?,
             "steps": steps,
             "left_out": self.work.picked.left_out.iter().map(|(target, why)|
@@ -680,6 +680,25 @@ pub(super) fn collect(packets: &[Packet], key: &str) -> Result<Vec<Value>, Failu
         result.extend(array.iter().cloned());
     }
     Ok(result)
+}
+
+/// Every leaf's diagnostics, each with the target whose worker reported it. Their words cannot say
+/// it: one can name another target, or a package with a target's name.
+fn diagnostics(packets: &[Packet]) -> Result<Vec<Value>, Failure> {
+    let mut all = Vec::new();
+    for packet in packets {
+        let mut own = collect(std::slice::from_ref(packet), "diagnostics")?;
+        if let [target] = packet.worker.document["targets"]
+            .as_array()
+            .map_or(&[][..], Vec::as_slice)
+        {
+            for diagnostic in &mut own {
+                diagnostic["target"] = target["name"].clone();
+            }
+        }
+        all.append(&mut own);
+    }
+    Ok(all)
 }
 
 pub(super) fn append_warnings(

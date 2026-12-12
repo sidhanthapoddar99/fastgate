@@ -109,6 +109,9 @@ pub struct Diagnostic {
     pub next: Option<String>,
     /// Extra lines, each one fact, such as the allowed values.
     pub notes: Vec<String>,
+    /// The words of the tool that failed, such as a compiler's first error, where `cause` puts
+    /// them in a sentence of fastgate's own. One fault has the same words in every run.
+    pub tool_error: Option<String>,
 }
 
 impl Diagnostic {
@@ -121,6 +124,7 @@ impl Diagnostic {
             location: None,
             next: None,
             notes: Vec::new(),
+            tool_error: None,
         }
     }
 

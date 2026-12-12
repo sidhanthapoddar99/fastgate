@@ -2,7 +2,7 @@
 
 mod scan;
 
-use super::cargo::compile_error::CompileError;
+use super::cargo::compile_error;
 use super::ids::RUSTDOC_PREFIX;
 use super::{DocPackage, Planned};
 use fastgate_diag::{Diagnostic, codes::run as code};
@@ -12,6 +12,7 @@ use fastgate_run::case::{CaseId, CaseResult, Reported};
 use fastgate_run::contract::{
     Executed, Filter, Listing, Report, ResultSink, RunCtx, RunEnd, ToolObservation,
 };
+use fastgate_run::judge::tool_error::ToolError;
 use fastgate_workspace::config::{RustBuild, RustTest, project::RunIgnored};
 use std::time::Instant;
 
@@ -161,8 +162,8 @@ fn run_package(
         scan::Evidence::Cases(rows) => (rows, None),
         scan::Evidence::BuildFailed => (
             Vec::new(),
-            Some(CompileError::explain(
-                CompileError::printed(&captured.stderr),
+            Some(ToolError::explain(
+                compile_error::printed(&captured.stderr, &|text| ctx.launcher.redact(text)),
                 *problem(
                     &code::TARGET_FAILED,
                     ctx.target,

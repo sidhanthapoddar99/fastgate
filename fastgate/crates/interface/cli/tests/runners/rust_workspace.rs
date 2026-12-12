@@ -210,6 +210,28 @@ fn a_broken_builds_kept_cause_is_the_compilers_error_without_its_secret() {
 }
 
 #[test]
+fn a_failed_link_and_a_failed_build_script_are_kept_with_what_went_wrong() {
+    let sample = project();
+    let root = sample.dir.path();
+    let kept = |failed: &str, words: &str| {
+        let (doc, exit) = run(&sample, &[], &[]);
+        assert_eq!(exit, 1, "{doc}");
+        let (status, out) = sample.json(&["status", "--machine"]);
+        assert_eq!(code(&out), 0, "{status}");
+        let cause = status["status"]["commands"]["causes"][0]["cause"].to_string();
+        assert!(cause.contains(failed) && cause.contains(words), "{cause}");
+    };
+    let missing = "unsafe extern \"C\" { fn nope_a(); }\n\
+                   #[test]\nfn t() { unsafe { nope_a() } }\n";
+    fs::write(root.join("src/lib.rs"), missing).expect("source");
+    kept("error: linking failed: ", "nope_a");
+    fs::write(root.join("src/lib.rs"), "").expect("source");
+    let script = "fn main() { panic!(\"no libfoo\"); }";
+    fs::write(root.join("build.rs"), script).expect("script");
+    kept("failed to run custom build command for `", ": no libfoo");
+}
+
+#[test]
 fn builtin_runs_and_judges_doc_cases_including_compile_fail() {
     let sample = project();
     let root = sample.dir.path();

@@ -692,6 +692,7 @@ dependencies = [
  "fastgate-exec",
  "fastgate-queue",
  "fastgate-schedule",
+ "fastgate-store",
  "globset",
  "libc",
  "rustix",
@@ -894,10 +895,12 @@ dependencies = [
  "fastgate-diag",
  "getrandom 0.4.3",
  "libc",
+ "nix",
  "rustix",
  "serde",
  "sha2",
  "tempfile",
+ "toml",
 ]
 
 [[package]]

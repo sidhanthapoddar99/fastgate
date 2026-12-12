@@ -29,6 +29,8 @@ impl Home {
     /// The home at `located` for a command that only reads, or `None` when no home is there yet.
     /// Nothing is created or raised: a home that exists must name a format this build can read.
     pub fn existing(located: &Located) -> fastgate_diag::Result<Option<Self>> {
+        #[cfg(any(test, feature = "test-home"))]
+        crate::account::refused(&located.path)?;
         let root = match fastgate_base::path::canonical(&located.path) {
             Ok(root) => root,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
@@ -50,6 +52,8 @@ impl Home {
     /// is read and checked before anything else is created, so two builds opening a new home at once
     /// agree on one format. A newer build then raises the format written to its own.
     pub fn open_as(located: &Located, ours: Version) -> fastgate_diag::Result<Self> {
+        #[cfg(any(test, feature = "test-home"))]
+        crate::account::refused(&located.path)?;
         let mut written = atomic::create_dir(&located.path)?;
         let root = fastgate_base::path::canonical(&located.path)
             .map_err(|e| io_fault(&located.path, "resolved", &e))?;

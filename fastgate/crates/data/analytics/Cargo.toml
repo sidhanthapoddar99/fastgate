@@ -20,6 +20,8 @@ serde_json.workspace = true
 sha2.workspace = true
 
 [dev-dependencies]
+# A test build never uses the account's own home.
+fastgate-store = { workspace = true, features = ["test-home"] }
 tempfile.workspace = true
 
 [lints]

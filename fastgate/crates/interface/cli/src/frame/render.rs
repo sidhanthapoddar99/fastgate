@@ -70,6 +70,9 @@ pub(crate) struct Json<'a> {
     /// The command to run next, never empty: see [`hint`].
     pub next: String,
     pub notes: &'a [String],
+    /// The words of the tool that failed, without fastgate's sentence around them.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tool_error: Option<&'a str>,
     /// The same diagnostic as [`text`] prints it, so a reader needs no second call.
     pub rendered: String,
 }
@@ -106,6 +109,7 @@ pub(crate) fn json(d: &Diagnostic) -> Json<'_> {
         location: d.location.as_ref().map(JsonLocation::from),
         next: hint(d),
         notes: &d.notes,
+        tool_error: d.tool_error.as_deref(),
         rendered: text(d),
     }
 }

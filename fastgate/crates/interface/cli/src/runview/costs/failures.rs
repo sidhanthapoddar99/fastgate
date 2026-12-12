@@ -20,26 +20,25 @@ pub(super) fn all(
 ) -> Vec<Failed> {
     let mut out: Vec<Failed> = array(&tests["failures"]).filter_map(case).collect();
     for target in array(&tests["targets"]) {
-        let (Some(name), Some(status)) = (target["name"].as_str(), target["status"].as_str())
-        else {
-            continue;
-        };
-        if matches!(status, FAILED | NOT_RUN) && out.iter().all(|f| f.cause.target != name) {
-            let log = target["log"].as_str().filter(|log| !log.is_empty());
-            out.extend(said(name, status, tests).map(|f| Failed {
-                log: log.map(str::to_owned),
-                ..f
-            }));
+        if let Some(name) = target["name"].as_str()
+            && out.iter().all(|f| f.cause.target != name)
+        {
+            out.extend(of_target(name, target, tests));
         }
     }
     for rung in rungs::checks(rungs) {
         if matches!(rung.status, FAILED | NOT_RUN) {
-            out.extend(finding(rung).or_else(|| said(rung.name, rung.status, rung.details)));
+            out.extend(
+                finding(rung)
+                    .or_else(|| errors(rung.details).find_map(|e| said(rung.name, rung.status, e)))
+                    .or_else(|| silent(rung.name, rung.status)),
+            );
         }
     }
     if out.is_empty() && !matches!(exit, 0 | 130) {
         let status = if exit == 1 { FAILED } else { NOT_RUN };
-        out.extend(said(name, status, doc).or_else(|| said(name, status, tests)));
+        let mut errors = errors(doc).chain(errors(tests));
+        out.extend(errors.find_map(|error| said(name, status, error)));
     }
     out
 }
@@ -77,24 +76,61 @@ fn finding(rung: &Rung<'_>) -> Option<Failed> {
     Some(failed(rung.name, rung.status, place(finding), vec![line]))
 }
 
-/// The error in `report` that names `target`, else its first error.
-fn said(target: &str, status: &str, report: &Value) -> Option<Failed> {
-    let errors = || array(&report["diagnostics"]).filter(|d| d["severity"] == "error");
-    let quoted = format!("`{target}`");
-    let error = errors()
-        .find(|d| {
-            d["cause"]
-                .as_str()
-                .is_some_and(|cause| cause.contains(&quoted))
+/// Why one target failed, in its own words only. Another target's error says nothing about this one,
+/// and a target that another one stopped, or that never started, has no fault of its own: its row
+/// carries the state it was left in.
+fn of_target(name: &str, target: &Value, report: &Value) -> Option<Failed> {
+    const NO_FAULT: [&str; 6] = [
+        "blocked",
+        "not_started",
+        "expired_before_exec",
+        "fail_fast_before_exec",
+        "fail_fast_after_exec",
+        "stopped",
+    ];
+    let status = target["status"].as_str()?;
+    let left = target["state"].as_str();
+    if !matches!(status, FAILED | NOT_RUN) || left.is_some_and(|left| NO_FAULT.contains(&left)) {
+        return None;
+    }
+    let quoted = format!("`{name}`");
+    let alone = array(&report["targets"]).count() == 1;
+    let own = |error: &&Value| match error["target"].as_str() {
+        Some(owner) => owner == name,
+        // Only a run of several targets names them, and nothing but its target fails a run of one.
+        None => {
+            let cause = error["cause"].as_str();
+            alone || cause.is_some_and(|cause| cause.contains(&quoted))
+        }
+    };
+    let log = target["log"].as_str().filter(|log| !log.is_empty());
+    errors(report)
+        .filter(own)
+        .find_map(|error| said(name, status, error))
+        .or_else(|| silent(name, status))
+        .map(|f| Failed {
+            log: log.map(str::to_owned),
+            ..f
         })
-        .or_else(|| errors().next())?;
-    let lines = error["cause"].as_str()?.lines().take(6).map(str::to_owned);
-    Some(failed(
-        target,
-        status,
-        place(&error["location"]),
-        lines.collect(),
-    ))
+}
+
+fn errors(report: &Value) -> impl Iterator<Item = &Value> {
+    array(&report["diagnostics"]).filter(|d| d["severity"] == "error")
+}
+
+/// A failure in the words of `error`: those of the tool that failed, which are the same however
+/// the target was built, else fastgate's own.
+fn said(target: &str, status: &str, error: &Value) -> Option<Failed> {
+    let words = error["tool_error"]
+        .as_str()
+        .or_else(|| error["cause"].as_str())?;
+    let lines = words.lines().take(6).map(str::to_owned).collect();
+    Some(failed(target, status, place(&error["location"]), lines))
+}
+
+/// A failure that came with no words: its status is all that is known.
+fn silent(target: &str, status: &str) -> Option<Failed> {
+    (status == FAILED).then(|| failed(target, status, None, vec![status.to_owned()]))
 }
 
 fn failed(target: &str, status: &str, location: Option<String>, lines: Vec<String>) -> Failed {

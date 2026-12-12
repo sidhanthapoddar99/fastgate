@@ -29,6 +29,8 @@ rustix.workspace = true
 [dev-dependencies]
 # A test build takes its scratch from the fixture runtime, never the account's.
 fastgate-exec = { workspace = true, features = ["test-scratch"] }
+# A test build never uses the account's own home.
+fastgate-store = { workspace = true, features = ["test-home"] }
 tempfile.workspace = true
 
 [lints]

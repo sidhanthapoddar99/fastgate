@@ -37,6 +37,8 @@ fastgate-db = { workspace = true, features = ["test-fixtures"] }
 # A test build takes its scratch from the fixture runtime, never the account's.
 fastgate-exec = { workspace = true, features = ["test-scratch"] }
 fastgate-queue = { workspace = true, features = ["test-queue"] }
+# A test build never uses the account's own home.
+fastgate-store = { workspace = true, features = ["test-home"] }
 tempfile.workspace = true
 
 [lints]

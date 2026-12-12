@@ -31,12 +31,15 @@ pub struct Located {
 
 /// The home for this process's environment. The user's home folder comes from
 /// `std::env::home_dir`, which reads `HOME` and falls back to the system's user record, so a
-/// process with no `HOME` still finds it.
+/// process with no `HOME` still finds it. A test build refuses the account's own home.
 pub fn locate() -> fastgate_diag::Result<Located> {
-    locate_from(
+    let located = locate_from(
         std::env::var_os(fastgate_base::env::HOME_ENV),
         account_home().map(PathBuf::into_os_string),
-    )
+    )?;
+    #[cfg(any(test, feature = "test-home"))]
+    crate::account::refused(&located.path)?;
+    Ok(located)
 }
 
 #[cfg(unix)]

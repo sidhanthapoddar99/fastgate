@@ -124,6 +124,7 @@ impl GoRunner<'_> {
             && (listed.packages.build_failed || listed.packages.failed().next().is_some())
         {
             return Err(Box::new(Listing::Unbuilt(listed.packages.explain(
+                &|text| ctx.launcher.redact(text),
                 Diagnostic::error(
                     &code::TARGET_FAILED,
                     format!(
@@ -170,22 +171,25 @@ impl GoRunner<'_> {
             ctx.target_cap(),
             &mut |line| results.line(line, sink, &|text| ctx.launcher.redact(text)),
         )?;
-        Ok(report(ctx.target, ended, results, expected))
+        Ok(report(ctx, ended, results, expected))
     }
 }
 
 fn report(
-    target: &str,
+    ctx: &RunCtx<'_>,
     ended: Ended,
     results: Results,
     expected: &[&str],
 ) -> (RunEnd, Vec<Diagnostic>) {
+    let target = ctx.target;
     let mut faults = Vec::new();
     if results.packages.build_failed {
-        faults.push(results.packages.explain(Diagnostic::error(
+        let failure = Diagnostic::error(
             &code::TARGET_FAILED,
             format!("target `{target}`: Go could not build its tests"),
-        )));
+        );
+        let redact = |text: &str| ctx.launcher.redact(text);
+        faults.push(results.packages.explain(&redact, failure));
     }
     if let Some(why) = &results.fault {
         faults.push(Diagnostic::error(&code::REPORT_DISAGREES, why.clone()));

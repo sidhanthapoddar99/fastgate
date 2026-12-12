@@ -29,7 +29,7 @@ pub(crate) const TIMINGS_SCHEMA: u32 = 2;
 pub(crate) const CASE_KEYS_SCHEMA: u32 = 3;
 pub(crate) const COMPLETION_SCHEMA: u32 = 4;
 pub(crate) const NATIVE_TIMINGS_SCHEMA: u32 = 7;
-pub(crate) const COMMANDS_SCHEMA: u32 = 8;
+pub(crate) const COMMANDS_SCHEMA: u32 = 9;
 
 /// Every step, oldest first. Step 1 creates `meta`, where the oldest usable schema lives.
 pub const MIGRATIONS: &[Migration] = &[
@@ -70,8 +70,13 @@ pub const MIGRATIONS: &[Migration] = &[
         oldest_usable: 4,
     },
     Migration {
-        version: COMMANDS_SCHEMA,
+        version: 8,
         sql: COMMANDS,
+        oldest_usable: 4,
+    },
+    Migration {
+        version: COMMANDS_SCHEMA,
+        sql: KEPT_DAYS,
         oldest_usable: 4,
     },
 ];
@@ -272,7 +277,36 @@ CREATE TABLE day_total (
   phases_unknown INTEGER NOT NULL,
   PRIMARY KEY (day, project, kind, target, worktree)
 ) STRICT;
+CREATE TABLE disk_day (
+  day TEXT NOT NULL,
+  disk TEXT NOT NULL,
+  bytes INTEGER NOT NULL,
+  since_ms INTEGER NOT NULL,
+  boot TEXT NOT NULL,
+  counter INTEGER NOT NULL,
+  read_ms INTEGER NOT NULL,
+  partial INTEGER NOT NULL,
+  PRIMARY KEY (day, disk)
+) STRICT;
+";
+
+/// Step 9 names the days that have commands, so pruning counts days and trusts no date, and keeps
+/// each disk's newest reading once instead of on every day.
+const KEPT_DAYS: &str = "
 CREATE TABLE command_day (day TEXT PRIMARY KEY NOT NULL) STRICT;
+INSERT INTO command_day (day)
+  SELECT day FROM day_total
+  UNION SELECT date(started_ms / 1000, 'unixepoch', 'localtime') FROM command_run;
+CREATE TABLE disk_last (
+  disk TEXT PRIMARY KEY NOT NULL,
+  day TEXT NOT NULL,
+  boot TEXT NOT NULL,
+  counter INTEGER NOT NULL,
+  read_ms INTEGER NOT NULL
+) STRICT;
+INSERT OR REPLACE INTO disk_last (disk, day, boot, counter, read_ms)
+  SELECT disk, day, boot, counter, read_ms FROM disk_day ORDER BY read_ms;
+ALTER TABLE disk_day RENAME TO disk_day_before;
 CREATE TABLE disk_day (
   disk TEXT NOT NULL,
   day TEXT NOT NULL,
@@ -281,13 +315,9 @@ CREATE TABLE disk_day (
   partial INTEGER NOT NULL,
   PRIMARY KEY (disk, day)
 ) STRICT;
-CREATE TABLE disk_last (
-  disk TEXT PRIMARY KEY NOT NULL,
-  day TEXT NOT NULL,
-  boot TEXT NOT NULL,
-  counter INTEGER NOT NULL,
-  read_ms INTEGER NOT NULL
-) STRICT;
+INSERT INTO disk_day (disk, day, bytes, since_ms, partial)
+  SELECT disk, day, bytes, since_ms, partial FROM disk_day_before;
+DROP TABLE disk_day_before;
 ";
 
 /// The two numbers of a store.

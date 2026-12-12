@@ -308,30 +308,47 @@ fn insert_failures(tx: &Transaction<'_>, c: &Command, ended_ms: i64) -> rusqlite
     Ok(())
 }
 
-/// Keeps the newest [`KEEP_DAYS`] days that have commands, and drops what is before them.
+/// Keeps the newest [`KEEP_DAYS`] days up to `today` that have commands, and as many after it.
 ///
-/// The days are counted, never measured from this command's date, because a computer's clock can
-/// be wrong. One date far ahead then costs at most the oldest day, not the history. One far behind
-/// is itself the oldest day. And a computer that was off for months still has what it had.
-fn prune(tx: &Transaction<'_>, day: &str) -> rusqlite::Result<()> {
+/// The days are counted, never measured from a date, because a computer's clock can be wrong. A
+/// day after today was written while the clock was ahead, or the clock is behind now and the day
+/// is a true one. The two sides are counted apart, so neither takes room from the other, and a
+/// computer that was off for months still has what it had.
+fn prune(tx: &Transaction<'_>, today: &str) -> rusqlite::Result<()> {
     let new = tx
         .prepare_cached("INSERT OR IGNORE INTO command_day (day) VALUES (?1)")?
-        .execute([day])?;
+        .execute([today])?;
     if new == 0 {
         return Ok(());
     }
-    let oldest: Option<String> = tx
-        .prepare_cached("SELECT day FROM command_day ORDER BY day DESC LIMIT 1 OFFSET ?1")?
-        .query_row([KEEP_DAYS - 1], |row| row.get(0))
-        .optional()?;
-    let Some(oldest) = oldest else {
+    let dropped: Vec<String> = tx
+        .prepare_cached(
+            "DELETE FROM command_day WHERE day NOT IN (
+               SELECT day FROM (SELECT day FROM command_day WHERE day <= ?1
+                 ORDER BY day DESC LIMIT ?2)
+               UNION ALL
+               SELECT day FROM (SELECT day FROM command_day WHERE day > ?1
+                 ORDER BY day DESC LIMIT ?2))
+             RETURNING day",
+        )?
+        .query_map(params![today, KEEP_DAYS], |row| row.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    if dropped.is_empty() {
         return Ok(());
-    };
-    tx.execute("DELETE FROM command_day WHERE day < ?1", [&oldest])?;
-    tx.execute("DELETE FROM day_total WHERE day < ?1", [&oldest])?;
+    }
+    for day in &dropped {
+        tx.execute("DELETE FROM day_total WHERE day = ?1", [day])?;
+        tx.execute(
+            "DELETE FROM command_run WHERE started_ms >= 1000 * unixepoch(?1, 'utc')
+               AND started_ms < 1000 * unixepoch(?1, '+1 day', 'utc')",
+            [day],
+        )?;
+    }
+    // A command kept under another time zone can lie just before the day it was counted in.
     tx.execute(
-        "DELETE FROM command_run WHERE started_ms < 1000 * unixepoch(?1, 'utc')",
-        [&oldest],
+        "DELETE FROM command_run WHERE started_ms <
+           (SELECT 1000 * unixepoch(min(day), '-1 day', 'utc') FROM command_day)",
+        [],
     )?;
     tx.execute(
         "DELETE FROM failure_cause WHERE NOT EXISTS (

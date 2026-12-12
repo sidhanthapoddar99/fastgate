@@ -9,7 +9,7 @@ publish.workspace = true
 [features]
 test-retirement = []
 test-sample = []
-test-scratch = ["fastgate-exec/test-scratch"]
+test-scratch = ["fastgate-exec/test-scratch", "fastgate-store/test-home"]
 
 [dependencies]
 fastgate-base.workspace = true
@@ -38,6 +38,8 @@ winapi-util.workspace = true
 # A test build takes its scratch from the fixture runtime, never the account's, and can run its
 # targets on a fake isolation backend.
 fastgate-exec = { workspace = true, features = ["test-isolation", "test-scratch"] }
+# A test build never uses the account's own home.
+fastgate-store = { workspace = true, features = ["test-home"] }
 
 [lints]
 workspace = true

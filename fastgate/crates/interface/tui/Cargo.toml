@@ -13,6 +13,8 @@ ratatui.workspace = true
 toml_edit.workspace = true
 
 [dev-dependencies]
+# A test build never uses the account's own home.
+fastgate-status = { workspace = true, features = ["test-home"] }
 serde_json.workspace = true
 
 [lints]

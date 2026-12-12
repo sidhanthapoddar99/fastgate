@@ -6,6 +6,10 @@ rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
 
+[features]
+# Keeps the tests of a crate that uses this one out of the account's own home.
+test-home = ["fastgate-store/test-home"]
+
 [dependencies]
 fastgate-analytics.workspace = true
 fastgate-base.workspace = true
@@ -21,6 +25,8 @@ serde_json.workspace = true
 [dev-dependencies]
 # A test build takes its scratch from the fixture runtime, never the account's.
 fastgate-exec = { workspace = true, features = ["test-scratch"] }
+# A test build never uses the account's own home.
+fastgate-store = { workspace = true, features = ["test-home"] }
 tempfile.workspace = true
 
 [lints]

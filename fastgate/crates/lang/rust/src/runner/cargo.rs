@@ -7,12 +7,12 @@ use super::{DocPackage, incomplete, remaining};
 use crate::jobs::Funding;
 use crate::metadata::Query;
 use crate::metadata::runner::{Metadata, Package};
-use compile_error::CompileError;
 use fastgate_diag::{Diagnostic, codes::run as code};
 use fastgate_exec::process::Retire;
 use fastgate_exec::process::capture::MAX_OUTPUT;
 use fastgate_exec::process::drain::Watch;
 use fastgate_run::contract::{RunCtx, SharedBuild};
+use fastgate_run::judge::tool_error::ToolError;
 use fastgate_run::process::Captured;
 use fastgate_workspace::config::RustBuild;
 use serde::Deserialize;
@@ -299,10 +299,10 @@ fn alone(
     match (result.end.exit, parsed.finished) {
         (Some(0), Some(true)) => {}
         (Some(101), Some(false)) => {
-            let error = parsed
-                .first_error(|_| true)
-                .or_else(|| CompileError::printed(&result.stderr));
-            return Ok(Build::Failed(CompileError::explain(
+            let error = parsed.first_error(|_| true).or_else(|| {
+                compile_error::printed(&result.stderr, &|text| ctx.launcher.redact(text))
+            });
+            return Ok(Build::Failed(ToolError::explain(
                 error,
                 Diagnostic::error(
                     &code::TARGET_FAILED,
@@ -323,7 +323,7 @@ fn alone(
 impl BuildMessages {
     /// The error of the first broken package that `counts`, in the order of their IDs, because the
     /// order Cargo builds them in differs from run to run.
-    pub(super) fn first_error(&self, counts: impl Fn(&str) -> bool) -> Option<CompileError> {
+    pub(super) fn first_error(&self, counts: impl Fn(&str) -> bool) -> Option<ToolError> {
         let mut broken = self.broken.iter();
         broken
             .find(|(package, _)| counts(package))
@@ -411,7 +411,7 @@ pub(super) struct BuildMessages {
     linked: BTreeSet<PathBuf>,
     dynamic_runtime: bool,
     /// The packages whose code Cargo reported an error in, each with its first one.
-    pub broken: BTreeMap<String, CompileError>,
+    pub broken: BTreeMap<String, ToolError>,
 }
 
 /// The compiled target an artifact message names.
@@ -504,7 +504,9 @@ impl BuildMessages {
                 {
                     ctx.launcher.note(rendered);
                 }
-                if let Some(error) = CompileError::read(&message) {
+                if let Some(error) =
+                    compile_error::read(&message, &|text| ctx.launcher.redact(text))
+                {
                     let package = message["package_id"].as_str().ok_or_else(|| {
                         incomplete(ctx, "a Cargo compiler error named no package")
                     })?;

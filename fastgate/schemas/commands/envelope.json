@@ -140,6 +140,14 @@
               "type": "string"
             }
           },
+          "target": {
+            "type": "string",
+            "description": "In a run of several targets, the one whose worker reported it. Absent on a diagnostic about the whole run."
+          },
+          "tool_error": {
+            "type": "string",
+            "description": "The words of the tool that failed, such as the compiler's first error, without fastgate's sentence around them. Cut at 2,000 characters."
+          },
           "rendered": {
             "type": "string"
           }

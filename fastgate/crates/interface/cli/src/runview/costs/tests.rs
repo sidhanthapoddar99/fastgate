@@ -174,6 +174,86 @@ fn a_target_that_failed_before_any_case_gives_its_own_error_as_the_cause() {
 }
 
 #[test]
+fn a_target_is_given_no_cause_but_its_own() {
+    let left = |state: &str| {
+        let mut row = target(state, "not_run");
+        row["state"] = json!(state);
+        row
+    };
+    let error = |owner: Option<&str>, cause: &str| {
+        let mut error = json!({"severity": "error", "cause": cause, "location": null});
+        if let Some(owner) = owner {
+            error["target"] = json!(owner);
+        }
+        error
+    };
+    let doc = json!({
+        "run_id": "r",
+        "targets": [
+            target("api", "failed"),
+            target("silent", "failed"),
+            target("unsaid", "not_run"),
+            target("gone", "not_run"),
+            left("blocked"),
+            left("not_started"),
+            left("fail_fast_before_exec"),
+            left("fail_fast_after_exec"),
+            left("stopped"),
+            left("unjudged"),
+        ],
+        "diagnostics": [
+            // It names a package that shares its name with another target.
+            error(Some("api"), "target `api`: no build (`silent` did not compile)"),
+            error(Some("gone"), "`no-such-program` could not be executed"),
+            error(None, "`fail_fast_after_exec`: cancelled after payload exec"),
+            error(None, "`unjudged`: the report was refused"),
+        ],
+    });
+    let failures = run(&doc, &stages(200, &[]), 1).expect("kept").failures;
+    let shown: Vec<_> = failures
+        .iter()
+        .map(|f| (f.cause.target.as_str(), f.cause.lines[0].as_str()))
+        .collect();
+    assert_eq!(
+        shown,
+        [
+            ("api", "target `api`: no build (`silent` did not compile)"),
+            ("silent", "failed"),
+            ("gone", "`no-such-program` could not be executed"),
+            ("unjudged", "`unjudged`: the report was refused"),
+        ]
+    );
+}
+
+#[test]
+fn every_error_of_a_run_of_one_target_is_its_own() {
+    let doc = json!({
+        "run_id": "r",
+        "targets": [target("gone", "not_run")],
+        "diagnostics": [{"severity": "error", "cause": "`x` could not be executed"}],
+    });
+    let failures = run(&doc, &stages(200, &[]), 3).expect("kept").failures;
+    assert_eq!(failures[0].cause.target, "gone");
+}
+
+#[test]
+fn a_failed_build_is_kept_in_the_tools_words() {
+    let failure = |cause: &str| {
+        let error = json!({
+            "severity": "error", "cause": cause, "target": "api", "location": null,
+            "tool_error": "error[E0308]: mismatched types",
+        });
+        let doc =
+            json!({"run_id": "r", "targets": [target("api", "failed")], "diagnostics": [error]});
+        run(&doc, &stages(200, &[]), 1).expect("kept").failures
+    };
+    let alone = failure("target `api`: no build: error[E0308]: mismatched types");
+    assert_eq!(alone[0].cause.lines, ["error[E0308]: mismatched types"]);
+    let grouped = failure("target `api`: no build (`api` did not compile): error[E0308]");
+    assert_eq!(alone[0].cause, grouped[0].cause);
+}
+
+#[test]
 fn a_gate_is_one_command_with_its_steps_beside_its_targets() {
     let dir = tempfile::tempdir().expect("temp");
     let lint = json!({"units": [

@@ -242,17 +242,135 @@ fn one_wrong_date_takes_away_at_most_the_oldest_day_and_is_not_shown() {
             .expect("kept");
         assert!(read.kept >= u64::from(KEEP_DAYS), "{wrong}: {}", read.kept);
         assert_eq!(read.ahead, u64::from(wrong > 0));
-        assert!(read.commands.iter().all(|c| c.id != "wrong"));
+        // One far behind is the oldest there is, and goes with the next new day.
+        assert!(wrong < 0 || read.commands.iter().all(|c| c.id != "wrong"));
         assert_eq!(read.commands[0].id, "right again");
         assert!(
-            read.causes
-                .iter()
-                .all(|c| c.cause.lines != ["cause of wrong"])
+            wrong < 0
+                || read
+                    .causes
+                    .iter()
+                    .all(|c| c.cause.lines != ["cause of wrong"])
         );
+        assert!(read.commands.iter().any(|c| c.id == "d-90"));
         assert!(read.causes.len() >= KEEP_DAYS as usize);
         let oldest = read.days.iter().map(|day| day.age).max();
         assert!(oldest >= Some(KEEP_DAYS - 2), "{oldest:?}");
+        keep(&mut store, &on_day("next", 1));
+        let behind =
+            format!("SELECT count(*) FROM command_run WHERE started_ms < {NOON} - 399 * {DAY}");
+        assert_eq!(one::<i64>(dir.path(), &behind), 0);
     }
+}
+
+#[test]
+fn days_after_today_take_no_room_from_the_days_up_to_it() {
+    let dir = tempfile::tempdir().expect("temp");
+    let mut store = open(dir.path());
+    let days = i64::from(KEEP_DAYS);
+    let count = |sql: &str| one::<i64>(dir.path(), sql);
+    let all = "SELECT count(*) FROM command_day";
+    let disks = "SELECT count(*) FROM disk_day";
+    let mut write = |day: i64| {
+        let disks = &[reading("a", NOON - 900 * DAY, NOON + day * DAY, 1)];
+        let command = on_day(&format!("d{day}"), day);
+        let command = Some(&command);
+        let ended = Ended {
+            command,
+            disks,
+            ..Ended::default()
+        };
+        record_ended(&mut store, ended).expect("record");
+    };
+    // The clock was ahead for five days, then right for as many days as are kept, and more.
+    (400..405).for_each(&mut write);
+    (0..days + 3).for_each(&mut write);
+    assert_eq!(count(all), days + 5);
+    let wrong = format!("SELECT count(*) FROM command_run WHERE started_ms > {NOON} + 399 * {DAY}");
+    assert_eq!(count(&wrong), 5);
+    // Then far behind for longer than is kept: every true day stays, and the store stops growing.
+    (-500..-500 + days + 9).for_each(&mut write);
+    assert_eq!(count(all), 2 * days);
+    assert_eq!(count("SELECT count(*) FROM command_run"), 2 * days);
+    let newest = format!(
+        "SELECT count(*) FROM command_run WHERE started_ms >= {NOON} + 8 * {DAY}
+           AND started_ms < {NOON} + 399 * {DAY}"
+    );
+    assert_eq!(
+        count(&newest),
+        days - 5,
+        "the true days beside the wrong ones"
+    );
+    assert!(count(disks) <= 2 * days);
+}
+
+#[test]
+fn causes_dated_ahead_never_fill_the_list() {
+    let dir = tempfile::tempdir().expect("temp");
+    let mut store = open(dir.path());
+    keep(&mut store, &on_day("true", 0));
+    let mut ahead = on_day("ahead", 400);
+    ahead.failures = (0..100)
+        .flat_map(|n| on_day(&format!("ahead {n}"), 400).failures)
+        .collect();
+    for (n, failure) in ahead.failures.iter_mut().enumerate() {
+        failure.case_id = format!("case {n}");
+    }
+    // It also met the true cause, which is then not the first time.
+    ahead.failures.extend(on_day("true", 400).failures);
+    keep(&mut store, &ahead);
+    let reader = Reader::open(&dir.path().join("store.sqlite"), MIGRATIONS).expect("reader");
+    let read = read(&reader, NOW, (5, 5)).expect("read").expect("kept");
+    let shown: Vec<_> = read.causes.iter().map(|c| &c.cause.lines[0]).collect();
+    assert_eq!(shown, ["cause of true"]);
+    assert_eq!(read.causes[0].last_ms, NOON + 4_000);
+}
+
+/// The step that first kept commands has been used, so its tables are converted as they are.
+#[test]
+fn a_store_of_the_first_commands_schema_keeps_its_commands_and_disks() {
+    let dir = tempfile::tempdir().expect("temp");
+    let path = dir.path().join("store.sqlite");
+    let mut first = Store::open_at(&path, &MIGRATIONS[..8]).expect("first");
+    first
+        .batch(|tx| {
+            tx.execute_batch(&format!(
+                "INSERT INTO command_run (id, project, started_ms, command, worktree, fastgate,
+                   exit, whole_ns) VALUES ('a', 'p', {NOON}, 'run', '/w', '0', 3, 1);
+                 INSERT INTO day_total VALUES
+                   ('2026-01-02', 'p', 'test', 't', '/w', 1, 0, 0, 1, 0, 0, 1, 0, 1, 0, 0, 0, 0);
+                 INSERT INTO disk_day VALUES
+                   ('2026-12-11', 'd', 10, 5, 'boot', 900, {NOON} - {DAY}, 1),
+                   ('2026-12-12', 'd', 20, 6, 'boot', 950, {NOON}, 0);"
+            ))
+        })
+        .expect("rows");
+    drop(first);
+    let mut store = open(dir.path());
+    let text = |sql: &str| one::<String>(dir.path(), sql);
+    let day = format!("SELECT date({NOON} / 1000, 'unixepoch', 'localtime')");
+    assert_eq!(
+        text("SELECT group_concat(day, ' ') FROM (SELECT day FROM command_day ORDER BY day)"),
+        format!("2026-01-02 {}", text(&day))
+    );
+    assert_eq!(
+        text("SELECT day || ' ' || boot || ' ' || counter FROM disk_last"),
+        "2026-12-12 boot 950"
+    );
+    assert_eq!(
+        text("SELECT group_concat(bytes || ' ' || partial, ', ') FROM disk_day"),
+        "10 1, 20 0"
+    );
+    keep(&mut store, &on_day("b", 1));
+    let ended = Ended {
+        disks: &[reading("boot", NOON - 5 * DAY, NOON + DAY, 990)],
+        ..Ended::default()
+    };
+    record_ended(&mut store, ended).expect("record");
+    assert_eq!(
+        one::<i64>(dir.path(), "SELECT sum(bytes) FROM disk_day"),
+        70
+    );
 }
 
 #[test]

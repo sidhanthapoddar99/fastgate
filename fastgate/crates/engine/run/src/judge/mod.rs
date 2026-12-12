@@ -5,4 +5,5 @@
 pub mod driver;
 pub mod evidence;
 pub mod mask;
+pub mod tool_error;
 pub mod verdict;

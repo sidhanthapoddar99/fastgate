@@ -539,7 +539,8 @@ exit: Some(1)
       "location": null,
       "next": "fastgate run --max-output 100",
       "notes": [],
-      "rendered": "error[FG6010]: target `fail`: 1 case(s) failed\n  hint: run fastgate run --max-output 100\n"
+      "rendered": "error[FG6010]: target `fail`: 1 case(s) failed\n  hint: run fastgate run --max-output 100\n",
+      "target": "fail"
     }
   ],
   "cases": {
