@@ -1,0 +1,90 @@
+#!/usr/bin/env bash
+# aws/up.sh — `ctl aws up`: start the one benchmark server, prove that it will end by itself, and leave it
+# running for push and run. A server that fails a proof is ended at once.
+set -euo pipefail
+source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)/../common/_lib.sh"; cd "$CTL_ROOT"
+source "$CTL_ROOT/scripts/aws/_server.sh"
+
+usage() { print_help "aws up" "start the benchmark server" 'aws up [--hours N] [--dry-run] [-h]' \
+"Starts one $INSTANCE_TYPE tagged project=$TAG. It costs about \$$HOURLY_USD an hour while it runs, and it ends
+by itself after the hours given.
+
+Options
+  --hours N     1 to $MAX_HOURS   (default: BENCH_AWS_HOURS in .env, else $MAX_HOURS)
+  --dry-run     print every command and run none
+  -h, --help    show this help
+
+It refuses when a tagged server is already pending or running. After the launch it checks that a
+shutdown terminates the server, that its disk goes with it, and that the shutdown timer is set; when
+one is wrong, it terminates the server at once." \
+"Next: ctl aws push, then ctl aws run <plan>. ctl aws down ends the server early."; }
+
+hours=''
+while (( $# )); do
+  case "$1" in
+    -h|--help) usage; exit 0 ;;
+    --hours) hours="${2:-}"; shift 2 || die "--hours needs a number" ;;
+    --dry-run) DRY=1; shift ;;
+    *) die "unknown argument $1; run ctl aws up -h" ;;
+  esac
+done
+aws_setup
+hours="${hours:-${BENCH_AWS_HOURS:-$MAX_HOURS}}"
+disk="${BENCH_AWS_DISK_GB:-300}"
+[[ $hours =~ ^[1-9][0-9]?$ ]] && (( hours <= MAX_HOURS )) || die "the hours must be 1 to $MAX_HOURS, not $hours"
+[[ $disk =~ ^[1-9][0-9]{0,4}$ ]] || die "BENCH_AWS_DISK_GB must be a whole number of GB, not $disk"
+
+running=$(servers pending,running) || die "refused: AWS did not say whether a server runs already"
+[[ -z $running ]] || die "refused: a server tagged project=$TAG is up already: $(cut -f1,2 <<< "$running" | tr '\t\n' '  ')"
+
+step "launching"
+mkdir -p "$LOGS_DIR/aws"
+boot="$LOGS_DIR/aws/user-data.sh"
+{ head -n 1 "$CTL_ROOT/scripts/aws/_boot.sh"; echo "HOURS=$hours"; tail -n +2 "$CTL_ROOT/scripts/aws/_boot.sh"; } > "$boot"
+image=$(value ami-dryrun "${AWS[@]}" ssm get-parameter --name "$IMAGE" --query Parameter.Value --output text)
+group=$(value sg-dryrun "${AWS[@]}" ec2 describe-security-groups --filters "Name=tag:project,Values=$TAG" \
+  --query 'SecurityGroups[0].GroupId' --output text)
+[[ $image == ami-* ]] || die "AWS named no Ubuntu image: $image"
+[[ $group == sg-* ]] || die "no security group is tagged project=$TAG"
+
+INSTANCE=$(value i-dryrun "${AWS[@]}" ec2 run-instances --image-id "$image" --instance-type "$INSTANCE_TYPE" --count 1 \
+  --key-name "$BENCH_AWS_KEY_NAME" --security-group-ids "$group" --instance-initiated-shutdown-behavior terminate \
+  --block-device-mappings "[{\"DeviceName\":\"/dev/sda1\",\"Ebs\":{\"VolumeSize\":$disk,\"VolumeType\":\"gp3\",\"DeleteOnTermination\":true}}]" \
+  --user-data "file://$boot" --metadata-options HttpTokens=required \
+  --tag-specifications "ResourceType=instance,Tags=[{Key=project,Value=$TAG},{Key=Name,Value=$HOST},{Key=hours,Value=$hours}]" \
+                       "ResourceType=volume,Tags=[{Key=project,Value=$TAG}]" \
+  --query 'Instances[0].InstanceId' --output text)
+[[ $INSTANCE == i-* ]] || die "run-instances gave no instance id: $INSTANCE"
+
+# Until every proof holds, this script owns the server: an interrupt or an error ends it too. After
+# that nothing here may end it, because it must outlive this shell.
+abandon() { trap - EXIT; warn "ending $INSTANCE, because it was not proved safe to leave running"; terminate_server || true; exit 1; }
+trap abandon EXIT
+trap 'exit 130' INT TERM HUP
+
+try "${AWS[@]}" ec2 wait instance-running --instance-ids "$INSTANCE"
+id="$INSTANCE"; find_server "$id"
+
+step "checking that it ends by itself"
+behaviour=$(value terminate "${AWS[@]}" ec2 describe-instance-attribute --instance-id "$id" \
+  --attribute instanceInitiatedShutdownBehavior --query 'InstanceInitiatedShutdownBehavior.Value' --output text)
+[[ $behaviour == terminate ]] || die "a shutdown would $behaviour the server, not terminate it"
+ok "a shutdown terminates it"
+deleted=$(value True "${AWS[@]}" ec2 describe-instances --instance-ids "$id" \
+  --query 'Reservations[0].Instances[0].BlockDeviceMappings[].Ebs.DeleteOnTermination' --output text)
+[[ $deleted =~ ^True([[:space:]]+True)*$ ]] || die "a disk would outlive the server: DeleteOnTermination is ${deleted:-not answered}"
+ok "its disk goes with it"
+timer=''
+for _ in {1..40}; do    # sshd and the boot script need a minute or two
+  timer=$(value 'Shutdown scheduled for (dry run)' "${SSH[@]}" 'shutdown --show' 2>&1) || true
+  [[ $timer != *'scheduled for'* ]] || break
+  sleep "$POLL"
+done
+[[ $timer == *'scheduled for'* ]] || die "no shutdown timer is set on the server: ${timer:-no answer}"
+ok "its timer is set: ${timer%%,*}"
+trap - EXIT INT TERM HUP
+
+hr
+say "server    $id ($INSTANCE_TYPE)"
+say "ends      by itself at $(date -u -d "$LAUNCHED + $hours hours" '+%F %H:%M UTC')"
+say "cost      about \$$HOURLY_USD an hour in us-east-1, at most \$$(awk -v h="$hours" -v r="$HOURLY_USD" 'BEGIN { printf "%.2f", h * r }'), and the disk"

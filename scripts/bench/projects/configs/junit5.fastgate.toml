@@ -1,0 +1,95 @@
+# fastgate.toml for junit-team/junit-framework (JUnit 5/6, Gradle), for the benchmark.
+# One command target per Gradle project that holds tests. Each runs that project's `test` task
+# through the repo's own Gradle wrapper, then merges Gradle's per-class JUnit XML into the one
+# report fastgate reads. Every target asks for all 8 threads, so the queue runs them one at a time
+# and two Gradle builds never contend for one project folder.
+# Each target runs Gradle with --no-daemon and the Kotlin compiler in-process: fastgate kills any
+# process a target leaves behind and fails the target (FG6027), and a Gradle or Kotlin daemon is
+# exactly such a process. So fastgate pays one Gradle JVM start per target, which the own command
+# (one `./gradlew test` with the daemon) does not.
+# platform-tooling-support-tests is left out of both tools: its tests start Gradle and Maven builds,
+# whose daemons outlive the test command, so fastgate fails the target with FG6027 even when all its
+# 126 tests pass.
+# Each target deletes its project's old JUnit XML and runs its test task with --rerun, because
+# Gradle marks an unchanged test task UP-TO-DATE and would leave the last run's XML for fastgate
+# to read as a pass. junit-merge.py gives each passing case that shows no retry fastgate.retries = 0
+# (the benchmark passes no retry option), which result reuse needs. Reuse-eligible targets get no HOME, so the
+# command sets it. threads stays 8: two Gradle builds in one project folder contend for its locks.
+# Selection is coarse on purpose: every test project tests the main modules through JUnit Jupiter
+# itself, so an edit to any main module selects every test project. A test-source edit selects
+# only its own project.
+
+[project]
+id = "junit5"
+
+[defaults]
+budget = "10m"
+
+[group.everything]
+reaches = ["@default"]
+
+[[rule]]
+paths = ["**/*.md", ".github/**", ".idea/**", ".editorconfig", ".gitattributes", ".gitignore", ".jitpack.yml", "KEYS"]
+ignore = true
+
+[[rule]]
+paths = ["jupiter-tests/**"]
+owner = "jupiter-tests"
+
+[[rule]]
+paths = ["platform-tests/**"]
+owner = "platform-tests"
+
+[[rule]]
+paths = ["platform-tooling-support-tests/**"]
+ignore = true
+
+[[rule]]
+paths = ["documentation/**"]
+owner = "documentation"
+
+[[rule]]
+paths = ["junit-vintage-engine/src/test/**"]
+owner = "junit-vintage-engine"
+
+# Main modules, the build logic and the wrapper: every test project reads them.
+[[rule]]
+paths = ["junit-*/**", "gradle/**", "*.gradle.kts", "gradle.properties", "gradlew", "gradlew.bat"]
+owner = "everything"
+
+[target.jupiter-tests]
+runner = "command"
+command = ["bash", "-c", "export HOME=\"$(getent passwd \"$(id -u)\" | cut -d: -f6)\"; rm -rf jupiter-tests/build/test-results/test; ./gradlew --no-daemon -Pkotlin.compiler.execution.strategy=in-process :jupiter-tests:test --rerun --console=plain; e=$?; python3 \"$HOME/fastgate-lab/bench/scripts/junit-merge.py\" \"$FASTGATE_JUNIT\" 'jupiter-tests/build/test-results/test/*.xml'; exit $e"]
+junit = true
+threads = 8
+cache-inputs = "declared"
+path-independent = true
+description = "The Jupiter API, engine and params tests"
+
+[target.platform-tests]
+runner = "command"
+command = ["bash", "-c", "export HOME=\"$(getent passwd \"$(id -u)\" | cut -d: -f6)\"; rm -rf platform-tests/build/test-results/test; ./gradlew --no-daemon -Pkotlin.compiler.execution.strategy=in-process :platform-tests:test --rerun --console=plain; e=$?; python3 \"$HOME/fastgate-lab/bench/scripts/junit-merge.py\" \"$FASTGATE_JUNIT\" 'platform-tests/build/test-results/test/*.xml'; exit $e"]
+junit = true
+threads = 8
+cache-inputs = "declared"
+path-independent = true
+description = "The JUnit Platform tests"
+
+
+[target.documentation]
+runner = "command"
+command = ["bash", "-c", "export HOME=\"$(getent passwd \"$(id -u)\" | cut -d: -f6)\"; rm -rf documentation/build/test-results/test; ./gradlew --no-daemon -Pkotlin.compiler.execution.strategy=in-process :documentation:test --rerun --console=plain; e=$?; python3 \"$HOME/fastgate-lab/bench/scripts/junit-merge.py\" \"$FASTGATE_JUNIT\" 'documentation/build/test-results/test/*.xml'; exit $e"]
+junit = true
+threads = 8
+cache-inputs = "declared"
+path-independent = true
+description = "The user guide's example tests"
+
+[target.junit-vintage-engine]
+runner = "command"
+command = ["bash", "-c", "export HOME=\"$(getent passwd \"$(id -u)\" | cut -d: -f6)\"; rm -rf junit-vintage-engine/build/test-results/test; ./gradlew --no-daemon -Pkotlin.compiler.execution.strategy=in-process :junit-vintage-engine:test --rerun --console=plain; e=$?; python3 \"$HOME/fastgate-lab/bench/scripts/junit-merge.py\" \"$FASTGATE_JUNIT\" 'junit-vintage-engine/build/test-results/test/*.xml'; exit $e"]
+junit = true
+threads = 8
+cache-inputs = "declared"
+path-independent = true
+description = "The Vintage engine's tests"

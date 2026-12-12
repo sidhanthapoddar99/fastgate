@@ -1,0 +1,67 @@
+# fastgate.toml for rust-lang/regex tested on wasm32-wasip1 under wasmtime, for the benchmark.
+# fastgate's built-in Rust runner runs native test binaries only, so each package is a command
+# target running Cargo's own WASM test command. Stable libtest writes no JUnit, so each target is
+# one case. Cargo's build lock serialises the targets' builds in the shared target folder.
+# wasm32-wasip1 has no threads, and regex-automata's four pool thread_owner tests spawn threads, which aborts the whole
+# test binary; the own command skips the same test.
+
+[project]
+id = "regex"
+
+[defaults]
+budget = "30m"
+
+[group.everything]
+reaches = ["@default"]
+
+# regex-test is the shared test-data harness of regex, regex-automata and regex-lite.
+[group.test-harness]
+reaches = ["regex", "regex-automata", "regex-lite"]
+
+[[rule]]
+paths = ["**/*.md", ".github/**", "bench/**", "fuzz/**", "record/**", "regex-cli/**", "regex-capi/**",
+         "Cross.toml", "rustfmt.toml", "cliff.toml", "LICENSE-*", "UNICODE.md", "bump", "tag",
+         "test", ".gitignore", ".ignore", ".vim/**", "examples/**"]
+ignore = true
+
+[[rule]]
+paths = ["regex-test/**", "testdata/**"]
+owner = "test-harness"
+
+[[rule]]
+paths = ["Cargo.toml"]
+owner = "everything"
+
+[target.regex-syntax]
+runner = "command"
+command = ["cargo", "test", "--target", "wasm32-wasip1", "--locked", "--no-fail-fast", "-p", "regex-syntax"]
+env = { CARGO_TARGET_WASM32_WASIP1_RUNNER = "wasmtime" }
+threads = 8
+owns = ["regex-syntax/**"]
+reaches = ["regex-automata", "regex"]
+description = "regex-syntax's tests on wasm32-wasip1"
+
+[target.regex-automata]
+runner = "command"
+command = ["cargo", "test", "--target", "wasm32-wasip1", "--locked", "--no-fail-fast", "-p", "regex-automata", "--", "--skip", "util::pool::tests::thread_owner"]
+env = { CARGO_TARGET_WASM32_WASIP1_RUNNER = "wasmtime" }
+threads = 8
+owns = ["regex-automata/**"]
+reaches = ["regex"]
+description = "regex-automata's tests on wasm32-wasip1"
+
+[target.regex-lite]
+runner = "command"
+command = ["cargo", "test", "--target", "wasm32-wasip1", "--locked", "--no-fail-fast", "-p", "regex-lite"]
+env = { CARGO_TARGET_WASM32_WASIP1_RUNNER = "wasmtime" }
+threads = 8
+owns = ["regex-lite/**"]
+description = "regex-lite's tests on wasm32-wasip1"
+
+[target.regex]
+runner = "command"
+command = ["cargo", "test", "--target", "wasm32-wasip1", "--locked", "--no-fail-fast", "-p", "regex"]
+env = { CARGO_TARGET_WASM32_WASIP1_RUNNER = "wasmtime" }
+threads = 8
+owns = ["src/**", "tests/**", "build.rs"]
+description = "the regex crate's tests on wasm32-wasip1"

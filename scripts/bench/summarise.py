@@ -1,0 +1,220 @@
+#!/usr/bin/env python3
+"""One table per project and cell of a benchmark run, and a verdict on every sample.
+
+Usage:
+  python3 -I summarise.py --results <results dir> --plan <plan.json> [--out <dir>]
+                                     prints the tables, and writes summary.md and summary.json to --out
+                                     (default: the results folder's parent)
+  python3 -I summarise.py --canary <sample dir> --plan <plan.json> [--max-crates N]
+                                     judges one cold sample before the rest of a run
+
+The plan is the one runner.py ran. A block may tell this script three things:
+  "expect": {"cold": [passed, skipped], ...}   the case counts a fastgate sample of the cell must have
+  "first_apart": ["leaf-edit"]                 cells whose first sample does work the later ones reuse,
+                                               so it gets a table of its own
+  "test_times": ["<target>", ...]              targets whose test time gets a table, over the cold samples
+
+A sample fails when it did not exit 0, when fastgate gave no single report, when its case counts are not
+the expected ones, or when a fresh cell reused a pass. A failed sample is listed and never counted: the
+numbers are medians over the passing ones. Build and test ms are the report's phases summed over
+targets, so targets that run side by side can sum to more than the wall.
+Exit status: 0 when every sample passed and none is missing, 1 otherwise, 2 on bad input.
+"""
+import argparse
+import importlib.util
+import json
+import statistics
+import sys
+import tomllib
+from pathlib import Path
+
+NOT_GREEN = ("failed", "not_run", "unjudged")
+
+
+def load_check_sample():
+    sys.dont_write_bytecode = True
+    spec = importlib.util.spec_from_file_location("check_sample", Path(__file__).resolve().parent / "check-sample.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+CHECK = load_check_sample()
+
+
+def stat(text, key):
+    """One number of a cgroup stat file's text, or None."""
+    return next((int(line.split()[1]) for line in (text or "").splitlines() if line.startswith(f"{key} ")), None)
+
+
+def slice_peak(sample):
+    """The most memory the user slice's processes held, from the sampler's one-second rows."""
+    lines = [line.split(",") for line in CHECK.read(sample / "samples.csv").splitlines()]
+    if not lines or "user_slice_mem_bytes" not in lines[0]:
+        return None
+    at = lines[0].index("user_slice_mem_bytes")
+    return max((int(cells[at]) for cells in lines[1:] if len(cells) > at and cells[at]), default=None)
+
+
+def why_failed(row, found, expected):
+    why = []
+    if row["exit"] != 0:
+        why.append(f"exit {row['exit']}")
+    if row["wall_s"] is None:
+        why.append("no wall time")
+    if row["tool"].startswith("fastgate") and row["scenario"] != "four-worktrees":
+        counts = (row["cases"]["passed"], row["cases"]["skipped"])
+        if len(found) != 1:
+            why.append(f"{len(found)} reports")
+        elif any(row["cases"][key] for key in NOT_GREEN) or (expected and counts != tuple(expected)):
+            why.append(f"cases {row['cases']}" + (f", not {expected[0]} passed and {expected[1]} skipped" if expected else ""))
+    if "CACHE" in row["flags"] and row["scenario"] in CHECK.FRESH:
+        why.append(f"a fresh cell reused a pass: {row['cache_state']}")
+    return why
+
+
+def judge(sample, expect):
+    """Every number of one sample, and why it failed, if it did."""
+    row = CHECK.check(sample, 8)
+    metrics = json.loads(CHECK.read(sample / "metrics.json") or "{}")
+    found = CHECK.reports(CHECK.read(sample / "stdout.log"))
+    report = found[0] if len(found) == 1 else {}
+    cases, phases = report.get("cases") or {}, report.get("phases") or {}
+    before, after = (stat(metrics.get(f"user_slice_cpu_{when}"), "usage_usec") for when in ("before", "after"))
+    targets = [size for path, size in (metrics.get("disk_kept_paths") or {}).items() if Path(path).name == "target"]
+    row.update(
+        wall_s=metrics.get("wall_s"), build_ms=phases.get("build_ms"), test_ms=phases.get("test_ms"),
+        test_ms_by_target={t["name"]: (t.get("phases") or {}).get("test_ms") for t in report.get("targets") or []},
+        bytes_written=metrics.get("bytes_written"), target_bytes=sum(targets) if targets else None,
+        cpu_s=(after - before) / 1e6 if None not in (before, after) else None, memory_peak_bytes=slice_peak(sample),
+        cases={key: cases.get(key) for key in ("passed", "skipped", *NOT_GREEN)},
+        instance=metrics.get("instance", "unknown"))
+    row["failed_because"] = why_failed(row, found, expect.get("cold" if row["scenario"] == "canary" else row["scenario"]))
+    return row
+
+
+def label(results, tool):
+    """An arm's name with the profile it ran, from the config kept with the results; else the tool's name."""
+    try:
+        home = tomllib.loads((results / "configs" / tool / "home.fastgate.toml").read_text())
+    except OSError:
+        return tool
+    profile = home.get("rust", {}).get("test-profile", {})
+    return f"{tool}: " + (", ".join(f"{k} = {json.dumps(v)}" for k, v in profile.items()) or "stock")
+
+
+def number(rows, key, scale=1, digits=0):
+    values = [row[key] for row in rows if row.get(key) is not None]
+    return f"{statistics.median(values) / scale:,.{digits}f}" if values else "-"
+
+
+def cell_table(title, tools, want):
+    """One cell's table. `tools` maps a tool's label to its samples in this table."""
+    lines = [f"## {title}", "",
+             "| Tool | Passed samples | Wall s, each | Wall s | Build ms | Test ms | Compiled crates | Compiled again | Written GB | "
+             "Target GB | CPU-s | Peak GB | Cases passed / skipped |", "|---" * 13 + "|"]
+    for tool, rows in tools.items():
+        good = [row for row in rows if not row["failed_because"]]
+        walls = ", ".join(f"{row['wall_s']:.1f}" for row in good) or "-"
+        counts = "; ".join(sorted({f"{row['cases']['passed']} / {row['cases']['skipped']}" for row in rows})) or "-"
+        numbers = [number(good, "wall_s", digits=1), number(good, "build_ms"), number(good, "test_ms"),
+                   number(good, "compiling_distinct"), number(good, "compiling_repeats"), number(good, "bytes_written", 1e9, 2),
+                   number(good, "target_bytes", 1e9, 2), number(good, "cpu_s"), number(good, "memory_peak_bytes", 1e9, 1)]
+        lines.append(f"| {tool} | {len(good)} of {want} | {walls} | {' | '.join(numbers)} | {counts} |")
+    return lines + [""]
+
+
+def test_time_table(title, names, tools):
+    lines = [f"## {title}, test ms per target", "", f"| Tool | {' | '.join(names)} |", "|---" * (len(names) + 1) + "|"]
+    for tool, rows in tools.items():
+        good = [row["test_ms_by_target"] for row in rows if not row["failed_because"]]
+        lines.append(f"| {tool} | {' | '.join(number(good, name) for name in names)} |")
+    return lines + [""]
+
+
+def block_tables(results, block):
+    """The tables of one plan block, its judged samples, and the samples the plan asked for and lacks."""
+    repo, lines, every, missing = block["repo"], [], [], []
+    for cell in block["scenarios"]:
+        want = block.get("samples", {}).get(cell, 3)
+        folder = results / repo / cell
+        ran = [path.name for path in sorted(folder.glob("*")) if path.is_dir()]
+        asked = block.get("scenario_tools", {}).get(cell) or block.get("tools") or ran
+        tools = {}
+        for tool in dict.fromkeys([*asked, *ran]):
+            rows = [judge(path, block.get("expect", {})) for path in sorted((folder / tool).glob("[0-9][0-9]"))]
+            tools[label(results, tool)] = rows
+            every += rows
+            if len(rows) < want:
+                missing.append(f"{repo}/{cell}/{tool}: {len(rows)} of {want} samples")
+        title = f"{repo}, {cell}"
+        if cell in block.get("first_apart", []):
+            lines += cell_table(f"{title}, the first sample", {tool: rows[:1] for tool, rows in tools.items()}, 1)
+            lines += cell_table(f"{title}, the later samples", {tool: rows[1:] for tool, rows in tools.items()}, want - 1)
+        else:
+            lines += cell_table(title, tools, want)
+        if cell == "cold" and block.get("test_times"):
+            lines += test_time_table(title, block["test_times"], tools)
+    return lines, every, missing
+
+
+def summarise(results, plan):
+    lines, every, missing = [], [], []
+    for block in plan:
+        more, rows, gaps = block_tables(results, block)
+        lines, every, missing = lines + more, every + rows, missing + gaps
+    if not every:
+        raise ValueError(f"no samples of the plan under {results}")
+    name = lambda row: f"{row['repo']}/{row['scenario']}/{row['tool']}/{row['sample']}"
+    failed = [f"{name(row)}: {'; '.join(row['failed_because'])}" for row in every if row["failed_because"]]
+    flagged = [f"{name(row)}: {', '.join(row['flags'])}" for row in every if row["flags"]]
+    for title, entries in (("Failed samples", failed), ("Missing samples", missing), ("Flags from check-sample.py", flagged)):
+        lines += [f"## {title}", "", *([f"- {entry}" for entry in entries] or ["none"]), ""]
+    machines = ", ".join(sorted({row["instance"] for row in every}))
+    return [f"Machine: {machines}", "", *lines], every, bool(failed or missing)
+
+
+def judge_canary(sample, plan, max_crates):
+    expect = next((block.get("expect", {}) for block in plan if block["repo"] == sample.resolve().parts[-4]), {})
+    row = judge(sample, expect)
+    CHECK.show({**row, "wall_s": row["wall_s"] and round(row["wall_s"], 1)})
+    why = row["failed_because"] + row["flags"]
+    # No count at all is as bad as too many: it means the logs were not read, not that nothing was built.
+    # Every line counts, not every distinct crate: a split build compiles the same crates again, so its
+    # distinct count is no higher than a single build's.
+    if max_crates and not row["compiling"]:
+        why.append("no Compiling line in the target logs")
+    elif max_crates and row["compiling"] > max_crates:
+        why.append(f"{row['compiling']} crates compiled, over {max_crates}, {row['compiling_repeats']} of them again: "
+                   "the build is split")
+    print(f"canary: {'; '.join(why) or 'accepted'}")
+    return 1 if why else 0
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    what = parser.add_mutually_exclusive_group(required=True)
+    what.add_argument("--results", type=Path)
+    what.add_argument("--canary", type=Path)
+    parser.add_argument("--plan", type=Path, required=True)
+    parser.add_argument("--out", type=Path)
+    parser.add_argument("--max-crates", type=int, help="with --canary: more Compiling lines than this fail it")
+    args = parser.parse_args()
+    try:
+        plan = json.loads(args.plan.read_text())
+        if args.canary:
+            return judge_canary(args.canary, plan, args.max_crates)
+        lines, rows, bad = summarise(args.results, plan)
+    except (OSError, ValueError) as error:
+        print(f"summarise: {error}", file=sys.stderr)
+        return 2
+    out = args.out or args.results.resolve().parent
+    out.mkdir(parents=True, exist_ok=True)
+    (out / "summary.md").write_text("\n".join(lines))
+    (out / "summary.json").write_text(json.dumps(rows, indent=2) + "\n")
+    print("\n".join(lines))
+    return 1 if bad else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

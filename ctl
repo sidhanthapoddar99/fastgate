@@ -17,6 +17,7 @@
 #   Configuration  setup [env] · check · status
 #   Worktrees      worktree create|list|remove|trim (named worktrees on a pool of warm slots in .worktrees/)
 #   Releases       merge · release status (what the release workflows on GitHub would publish)
+#   Benchmarks     aws up|status|push|run|pull|down|daily (one tagged server that ends by itself)
 #
 set -euo pipefail
 # The physical path (pwd -P): a checkout reached through a symlink still has one path, and builds,
@@ -69,6 +70,14 @@ ctl_help() {
   row "worktree trim [--days N] [--dry-run]" "delete Cargo outputs no build used for N days, in every slot"
   printf '\n%sReleases%s (published by the release workflows on GitHub after the CI gate passes)\n' "$C_B" "$C_RESET"
   row "release status"                  "each released part: its version here, its tag, whether the registry and GitHub have it"
+  printf '\n%sBenchmarks on AWS%s (one server tagged project=fastgate; every command takes --dry-run)\n' "$C_B" "$C_RESET"
+  row "aws up [--hours N]"              "start the server, and prove that it ends by itself"
+  row "aws status"                      "the server's id, age, time left, cost so far and plan"
+  row "aws push --commit REF | --slot NAME" "send that fastgate, the bench scripts and the private projects, and build there"
+  row "aws run <plan>"                  "start one benchmark plan on the idle server"
+  row "aws pull [--to DIR]"             "copy every run's results here"
+  row "aws down [--force]"              "pull the results, end the server, and prove that it and its disk are gone"
+  row "aws daily --commit REF"          "up, push, run, pull and down in one go"
   printf '%s-h/--help works on every command:  ctl <command> --help%s\n' "$C_DIM" "$C_RESET"
 }
 
@@ -113,6 +122,14 @@ case "$cmd" in
               ""|-h|--help) print_help release "what the release workflows on GitHub publish" 'release status [-h]' \
                 $'Subcommands\n  status   each released part: its version here, its tag, and whether the registry and GitHub have it\n\nPublishing runs on GitHub, never here: a release workflow publishes a new version after the CI gate passes.' ;;
               *) err "unknown release subcommand: $sub"; say "run ${C_B}ctl release --help${C_RESET}"; exit 1 ;;
+            esac ;;
+  # ── benchmarks on AWS ────────────────────────────────────
+  aws)      sub="${1:-}"
+            case "$sub" in
+              up|status|push|run|pull|down|daily) shift; run "aws/$sub" "$@" ;;
+              ""|-h|--help) print_help aws "run benchmarks on one AWS server" 'aws up|status|push|run|pull|down|daily [-h]' \
+                $'Subcommands\n  up       start the server, and prove that it ends by itself\n  status   its id, age, time left, cost so far and plan\n  push     send a fastgate commit or worktree and the bench scripts, and build there\n  run      start one benchmark plan\n  pull     copy every run\'s results here\n  down     pull, end the server, and prove that it and its disk are gone\n  daily    all of these in one go\n\nSettings are in the AWS section of .env. Every subcommand takes --dry-run, which calls neither AWS nor ssh.' ;;
+              *) err "unknown aws subcommand: $sub"; say "run ${C_B}ctl aws --help${C_RESET}"; exit 1 ;;
             esac ;;
   # ── meta ─────────────────────────────────────────────────
   help|-h|--help) ctl_help | help_wrap ;;

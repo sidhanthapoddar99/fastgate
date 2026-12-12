@@ -1,0 +1,56 @@
+# fastgate.toml for vite 1bec96efa: one command target per package that holds unit tests, each running
+# the repo's own Vitest config on that package with a JUnit report, so a change selects its package.
+# The three targets split the 8 threads (6 + 1 + 1) so a full run starts all three at once; with
+# 8 threads each they queued one after another (8.6 s against 3.4 s for one Vitest run).
+# The unit tests import the built workspace packages, which the adapter builds before any run.
+# vitest-retries.mjs is fastgate's reporter: it writes the JUnit report with fastgate.retries on
+# every case, which result reuse needs. The adapter commits it beside this file.
+
+# fastgate 0.1.198 (5c2b3a57) asks for its whole memory budget on a first run, then waits for that
+# plus the reserve to be free, which an idle 32 GiB machine never has. 85% of the budget leaves room.
+[share]
+memory = "85%"
+
+[defaults]
+budget = "1m"
+
+[group.repo]
+reaches = ["@default"]
+description = "Root manifests, the lockfile and the shared Vitest and TypeScript configs"
+
+[[rule]]
+paths = ["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml", "vitest.config.ts", "tsconfig*.json", ".npmrc", "vitest-retries.mjs"]
+owner = "repo"
+
+# End-to-end playgrounds and docs are not part of the unit suite.
+[[rule]]
+paths = ["docs/**", "playground/**", "*.md", ".github/**", "vitest.config.e2e.ts"]
+ignore = true
+
+[target.vite]
+runner = "command"
+command = ["sh", "-c", "export HOME=\"$(getent passwd \"$(id -u)\" | cut -d: -f6)\"; exec pnpm exec vitest run packages/vite --maxWorkers=6 --reporter=default --reporter=./vitest-retries.mjs"]
+threads = 6
+junit = true
+owns = ["packages/vite/**"]
+reaches = ["plugin-legacy"]   # plugin-legacy's tests import vite
+cache-inputs = "declared"
+path-independent = true
+
+[target.create-vite]
+runner = "command"
+command = ["sh", "-c", "export HOME=\"$(getent passwd \"$(id -u)\" | cut -d: -f6)\"; exec pnpm exec vitest run packages/create-vite --maxWorkers=1 --reporter=default --reporter=./vitest-retries.mjs"]
+threads = 1
+junit = true
+owns = ["packages/create-vite/**"]
+cache-inputs = "declared"
+path-independent = true
+
+[target.plugin-legacy]
+runner = "command"
+command = ["sh", "-c", "export HOME=\"$(getent passwd \"$(id -u)\" | cut -d: -f6)\"; exec pnpm exec vitest run packages/plugin-legacy --maxWorkers=1 --reporter=default --reporter=./vitest-retries.mjs"]
+threads = 1
+junit = true
+owns = ["packages/plugin-legacy/**"]
+cache-inputs = "declared"
+path-independent = true

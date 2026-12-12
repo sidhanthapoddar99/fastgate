@@ -53,6 +53,7 @@ These bind every agent on every change.
 | Docs home | `../fastgate-docs/`, its own unpublished repo beside this one: the agent-ks tracker, committed on its `main` |
 | Sibling repos | none; NeuraSutra Studio is a user, not a dependency |
 | Test runner | `ctl test` runs `cargo test --workspace --locked --no-fail-fast` under the template memory lid, including doctests. |
+| Benchmarks | `ctl aws` runs `scripts/bench/` on one AWS server tagged `project=fastgate`. Projects that are not public stay in the folder `BENCH_PRIVATE_DIR` names, never in this repo, because it may be published. |
 | State machines | the explicit form is an enum with one move function; every allowed move goes through it, with a test for each move (Sid, D8) |
 | Gate selection | The app owns its Cargo workspace and Rust suites. Licences, `fastgate/VERSION` and skill prose reach only the check rung. Skill templates reach the app because its tests read them. Paths with no owner run the full ladder. |
 

@@ -1,0 +1,95 @@
+# Helpers every adapter sources. CONFIGS is exported by the runner (or the prep scripts).
+
+# Put the repo's fastgate config at the checkout root, where fastgate reads every path from, and
+# commit it in this checkout (a local commit on the instance only). An untracked or ignored config
+# is missing from HEAD, so `fastgate run --changed HEAD` sees "no earlier input state" for it and
+# selects every target, which would turn every edit into a full run. Worktrees made from this
+# checkout's HEAD carry the commit, so calling this again there commits nothing.
+# Extra files a config's commands need in the checkout, such as a retry reporter, go in with it:
+# an untracked file would count as a change. $3... = files under $CONFIGS/files/ to copy to the root.
+install_config() {      # $1 = checkout, $2 = repo, $3... = extra files
+  local checkout=$1 repo=$2 file; shift 2
+  cp "$CONFIGS/$repo.fastgate.toml" "$checkout/fastgate.toml"
+  for file in "$@"; do cp "$CONFIGS/files/$file" "$checkout/$file"; done
+  if [[ -n $(git -C "$checkout" status --porcelain --ignored -- fastgate.toml "$@") ]]; then
+    git -C "$checkout" add -f fastgate.toml "$@"
+    git -C "$checkout" -c user.name=fastgate-bench -c user.email=bench@localhost \
+      commit -q --no-verify -m "fastgate config for the benchmark" -- fastgate.toml "$@"
+  fi
+}
+
+# Two fastgate tools share one config: `fastgate` runs with result reuse (--cache), and
+# `fastgate-nocache` runs every selected target fresh. Each has its own checkout and home.
+# An adapter may add labelled variants, such as `fastgate-canary` with its own config: every
+# `fastgate-*` tool is fastgate, and each runs with --cache unless its name ends in -nocache.
+# A name ending in -shadow runs with --cache-shadow instead: every target runs fresh, and each
+# target's JSON row records whether a verified pass would have let the run skip it.
+# Rust targets reuse passes by default since 0.1.204, so a fresh run must say --no-cache. The cold
+# cell is always fresh. CELL is the runner's plain shell variable, never exported, because a Rust
+# pass key holds the whole environment and the cell's name would split it.
+is_fastgate() { [[ $1 == fastgate || $1 == fastgate-* ]]; }
+fastgate_cache_flag() { # $1 = tool
+  is_fastgate "$1" || return 0
+  case $1:${CELL:-} in
+    *-shadow:*) echo --cache-shadow ;;
+    *-nocache:*|*:cold) echo --no-cache ;;
+    *) echo --cache ;;
+  esac
+}
+
+# Common fastgate settings: a per-tool home, and RAM scratch space on /dev/shm, because
+# Ubuntu's /tmp is on disk and fastgate refuses a scratch root that is not tmpfs (FG8011).
+fastgate_env() {        # $1 = cache home, $2 = tool (needed only by an arm)
+  export FASTGATE_HOME="$1/fastgate" FASTGATE_TMPFS_DIR=/dev/shm
+  fastgate_reserve "${2:-}"
+}
+
+# An arm is a tool named fastgate-arm-*: the same project config as its siblings, and a home whose
+# fastgate.toml adds the arm's own $CONFIGS/homes/<tool>.toml. Both the home and the tool must name
+# the same arm, so one arm's profile never lands in another's home. The user's real home is refused.
+fastgate_home_allowed() { # $1 = tool
+  local owner; owner=$(basename "$(dirname "${FASTGATE_HOME:?}")")
+  if [[ $(realpath -m "$FASTGATE_HOME") == "$(realpath -m "$HOME/.fastgate")" ]]; then
+    echo "refusing to write the real fastgate home $FASTGATE_HOME" >&2; return 1
+  fi
+  if [[ $1 == fastgate-arm-* || $owner == fastgate-arm-* ]] && [[ $1 != "$owner" ]]; then
+    echo "refusing to write $FASTGATE_HOME for ${1:-an unnamed tool}: each arm has its own home" >&2; return 1
+  fi
+}
+
+# The default reserve keeps 25% of the threads free, so a target with threads = 8 can never
+# start on an 8-thread machine (FG8011, "fastgate may hold at most 6"). The own commands use
+# all 8 threads, so fastgate gets all 8 too. fastgate reads the reserve only from its home.
+fastgate_reserve() {    # $1 = tool
+  local tool=${1:-} arm=''
+  fastgate_home_allowed "$tool" || return 1
+  if [[ $tool == fastgate-arm-* ]]; then arm=$(cat "$CONFIGS/homes/$tool.toml") || return 1; fi
+  mkdir -p "$FASTGATE_HOME" || return 1
+  # Write the file only when its content changes: fastgate keys a config outside the checkout by
+  # inode, size and mtime, so rewriting the same bytes before every run defeated result reuse.
+  # FG_RAM_BUDGET (such as 14GiB) lets fastgate place native Cargo builds in RAM; unset keeps them on disk.
+  local want
+  want=$(printf '[reserve]\ncpu = "0"\n'; [[ -z ${FG_RAM_BUDGET:-} ]] || printf '[builds]\nram-budget = "%s"\n' "$FG_RAM_BUDGET"
+    [[ -z $arm ]] || printf '%s\n' "$arm")
+  [[ -f $FASTGATE_HOME/fastgate.toml && $(cat "$FASTGATE_HOME/fastgate.toml") == "$want" ]] || printf '%s\n' "$want" > "$FASTGATE_HOME/fastgate.toml"
+}
+
+# fastgate checks what an agent's change reaches: the uncommitted changes when there are any,
+# otherwise every default target; `fastgate` reuses verified passes, `fastgate-nocache` does not.
+# make_cold empties the cache home, which deletes the reserve file, so write it again just
+# before every run.
+fastgate_run() {        # $1 = tool
+  local cache; cache=$(fastgate_cache_flag "$1")
+  fastgate_reserve "$1" || return 1
+  # The runner starts every sample in a new systemd scope, which sets a new INVOCATION_ID. A Rust
+  # target's pass key holds fastgate's whole environment, so before 0.1.212, which strips it, no run
+  # could match the last one; a shell an agent types into has no such variable.
+  unset INVOCATION_ID
+  if [[ -n $(git status --porcelain --untracked-files=no) ]]; then
+    fastgate run --json --no-fail-fast $cache --changed HEAD
+  else
+    fastgate run --json --no-fail-fast $cache
+  fi
+}
+
+tree_dirty() { [[ -n $(git status --porcelain --untracked-files=no) ]]; }
