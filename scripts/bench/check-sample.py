@@ -16,7 +16,9 @@ packages, and the repeats (a package compiled more than once in one sample). A b
 targets share counts once.
 
 Flags, each a reason not to roll a config out to the fleet:
-  NARROW   width under half the machine's cores (--cores, default 8): the one-core trap's mark
+  NARROW   in a cold cell, effective_width (the cores a run kept busy, on average) under half the
+           machine's cores (--cores, default 8): the one-core trap's mark. Not width, which is only the
+           most test processes that one target ran at once, and 1 is common in a healthy run
   WIDTH    effective_width under a quarter of width (idle cores, a lock, or the width accounting)
   PROFILE  a tool whose profile turns debug info off (*-profile, or an arm whose home config, kept in
            results/configs/<tool>/, sets debug = 0) and whose Cargo built with it, or another tool whose
@@ -126,10 +128,10 @@ def check(sample, cores):
         flags.append("EXIT")
     if fastgate and not found:
         flags.append("NO-REPORT")
-    if row["width"] is not None and row["width"] < cores / 2:
-        flags.append("NARROW")
     if row["width"] and row["effective_width"] is not None and row["effective_width"] < row["width"] / 4:
         flags.append("WIDTH")
+    if scenario in FRESH and row["effective_width"] is not None and row["effective_width"] < cores / 2:
+        flags.append("NARROW")
     fresh = scenario in FRESH or tool.endswith("-nocache")
     if fastgate and (set(row["cache_state"]) - {"None", "fresh"} if fresh else "None" in row["cache_state"]):
         flags.append("CACHE")

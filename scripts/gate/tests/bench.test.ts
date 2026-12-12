@@ -37,9 +37,24 @@ test("a shared build counts when no log holds the build itself", async () => {
   expect(await compiled("orphan", [build(3), REPLAY + build(9)])).toEqual([4, 2, 2]);
 });
 
+test("a cold run is narrow by the cores it kept busy, not by one target's processes", async () => {
+  const narrow = async (name: string, width: number, effective: number) => {
+    const sample = join(fixture, name, "repo", "cold", "fastgate", "01");
+    await mkdir(sample, { recursive: true });
+    await writeFile(join(sample, "metrics.json"), JSON.stringify({ exit: 0, wall_s: 3 }));
+    const report = { schema_version: 1, targets: [], width, effective_width: effective };
+    await writeFile(join(sample, "stdout.log"), JSON.stringify(report, null, 2));
+    const ran = Bun.spawn(["python3", "-I", join(root, "scripts/bench/check-sample.py"), sample], { stdout: "pipe" });
+    return /flags .*NARROW/.test(await new Response(ran.stdout).text());
+  };
+  expect(await narrow("healthy", 1, 7)).toBe(false);
+  expect(await narrow("one-core", 8, 1.2)).toBe(true);
+});
+
 test("bench scripts accept both rust.test.profile and legacy rust.test-profile", async () => {
   const py = `
 import importlib.util, json, pathlib, sys, tempfile
+sys.dont_write_bytecode = True
 root = pathlib.Path(${JSON.stringify(root)})
 def load(name, rel):
     spec = importlib.util.spec_from_file_location(name, root / rel)
