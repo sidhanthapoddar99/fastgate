@@ -305,7 +305,7 @@ pub fn run_with_verdict_cache(
     Ok(Report {
         no_work: None,
         targets,
-        filter: req.filter.map(|f| kept_filter(req, f)),
+        filter: req.filter.map(|f| kept_filter(req.config, f)),
         steps: done.reports,
         width,
         queue,
@@ -397,11 +397,12 @@ pub fn run_redactor(config: &Config, filter: Option<&Filter>) -> crate::process:
     }
 }
 
-fn kept_filter(req: &Request<'_>, f: &Filter) -> String {
+/// The filter as records keep it: its flag and its text, without the secrets the run knows.
+pub fn kept_filter(config: &Config, f: &Filter) -> String {
     format!(
         "{} {}",
         f.flag(),
-        run_redactor(req.config, req.filter).apply(f.text())
+        run_redactor(config, Some(f)).apply(f.text())
     )
 }
 

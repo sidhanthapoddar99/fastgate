@@ -44,9 +44,17 @@ const LIVE_KEYS: &[&str] = &[
     "cpu_ms",
     "commit",
     "boot_id",
-    // Where a command's time went.
+    // Where a command's time went, and the day it ended on.
     "stages",
     "poll_wakeups",
+    "whole_ms",
+    "ready_ms",
+    "tested_ms",
+    "finished_ms",
+    "start_ms",
+    "end_ms",
+    "full_ms",
+    "day",
 ];
 
 /// Keys that describe the host itself: its size, load, pressure, disks and name. Only the
@@ -75,6 +83,7 @@ pub(super) const HOST_KEYS: &[&str] = &[
     "filesystem_device",
     "total",
     "available",
+    "free",
     "allocated_bytes",
 ];
 

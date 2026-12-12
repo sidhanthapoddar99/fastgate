@@ -4,10 +4,10 @@ pub use super::writes_usage::Usage;
 #[cfg(target_os = "linux")]
 mod linux;
 #[cfg(target_os = "linux")]
-pub use linux::{Reading, Window, cgroup_bytes, sampling_available};
+pub use linux::{Reading, Window, by_ended_children, cgroup_bytes, sampling_available};
 #[cfg(target_os = "linux")]
 pub(crate) use linux::{proc_bytes, reaping};
 #[cfg(not(target_os = "linux"))]
 mod uncounted;
 #[cfg(not(target_os = "linux"))]
-pub use uncounted::{Reading, Window};
+pub use uncounted::{Reading, Window, by_ended_children};

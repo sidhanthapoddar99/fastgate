@@ -16,6 +16,11 @@ impl Window {
     }
 }
 
+/// What this process's ended children wrote, which nothing counts here.
+pub fn by_ended_children() -> Option<u64> {
+    None
+}
+
 /// A unit's write counter, which no unit keeps here.
 #[derive(Debug, Clone, Copy)]
 pub struct Reading;

@@ -1,6 +1,9 @@
 //! Keeping a finished run in the home's store.
 
-use fastgate_analytics::timings::{CaseRow, Completion, KEEP_RUNS, RunRow, TargetRow};
+use super::costs::Costs;
+use fastgate_analytics::Store;
+use fastgate_analytics::commands::{self, DiskReading, Ended};
+use fastgate_analytics::timings::{CaseRow, Completion, RunRow, TargetRow};
 use fastgate_run::session::{PartReport, Report, Stopped, TargetCompletion, TargetReport};
 use fastgate_store::{Home, ProjectId};
 use std::path::Path;
@@ -85,11 +88,107 @@ pub(crate) fn defer(
     }
 }
 
+/// How long an interrupted command waits for the store, so Ctrl-C ends it soon.
+const INTERRUPTED_WAIT: std::time::Duration = std::time::Duration::from_secs(1);
+
+/// How long a command with no timings to keep waits for the store. Nothing later needs its costs,
+/// so a busy store may not hold its verdict back for long.
+const COSTS_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// Keeps what a finished command leaves, all in one transaction: its timings, its costs and the
+/// disks' counters. The store only serves later commands, so one that cannot be written is a
+/// warning.
+pub(crate) fn settle(history: Option<History>, costs: Option<Costs>, exit: u8) {
+    if let Err(fault) = keep(history, costs, exit) {
+        crate::frame::emit::write_diagnostic(&fastgate_diag::Diagnostic {
+            severity: fastgate_diag::Severity::Warning,
+            ..*fault
+        });
+    }
+}
+
+fn keep(history: Option<History>, costs: Option<Costs>, exit: u8) -> fastgate_diag::Result<()> {
+    let Some(home) = history
+        .as_ref()
+        .map(|history| &history.home)
+        .or_else(|| costs.as_ref().map(|costs| &costs.origin.home))
+        .cloned()
+    else {
+        return Ok(());
+    };
+    let runs = history.map(|history| history.kept(exit)).transpose()?;
+    let runs: Vec<_> = runs.iter().flatten().map(Kept::rows).collect();
+    if runs.is_empty() && costs.is_none() {
+        return Ok(());
+    }
+    let mut store = match exit {
+        130 => Store::open_brief(&home, INTERRUPTED_WAIT)?,
+        _ if runs.is_empty() => Store::open_brief(&home, COSTS_WAIT)?,
+        _ => Store::open(&home)?,
+    };
+    let disks = costs
+        .as_ref()
+        .map(|costs| disks([home.root(), &costs.origin.root]))
+        .unwrap_or_default();
+    let command = costs
+        .map(|costs| costs.settled(&mut store, exit))
+        .transpose()?;
+    commands::record_ended(
+        &mut store,
+        Ended {
+            runs: &runs,
+            command: command.as_ref(),
+            disks: &disks,
+        },
+    )
+}
+
+/// The counters of the disks behind these folders, each disk once. A disk that cannot be read is
+/// left out; the view reads it again and says why.
+fn disks(folders: [&Path; 2]) -> Vec<DiskReading> {
+    let Ok(boot) = fastgate_exec::disk::boot() else {
+        return Vec::new();
+    };
+    let time = |ms: u64| i64::try_from(ms).unwrap_or(i64::MAX);
+    let mut found = std::collections::BTreeMap::new();
+    for disk in folders
+        .into_iter()
+        .filter_map(|folder| fastgate_exec::disk::behind(folder).ok())
+        .flatten()
+    {
+        let read_ms = time(fastgate_base::time::now_ms());
+        found.entry(disk.id.clone()).or_insert(DiskReading {
+            disk: disk.id,
+            boot: boot.id.clone(),
+            booted_ms: time(boot.at_ms),
+            read_ms,
+            counter: disk.written,
+        });
+    }
+    found.into_values().collect()
+}
+
+/// One run's rows, ready to write.
+struct Kept {
+    run: RunRow,
+    targets: Vec<TargetRow>,
+    cases: Vec<CaseRow>,
+}
+
+impl Kept {
+    fn rows(&self) -> (RunRow, &[TargetRow], &[CaseRow]) {
+        (self.run.clone(), &self.targets, &self.cases)
+    }
+}
+
 impl History {
-    pub(crate) fn settle(self, exit: u8) {
+    /// The rows worth keeping after `exit`: none of an interrupted run, and no pass of a run that
+    /// could not finish its work.
+    fn kept(self, exit: u8) -> fastgate_diag::Result<Vec<Kept>> {
         if exit == 130 {
-            return;
+            return Ok(Vec::new());
         }
+        let mut kept = Vec::new();
         for mut row in self.rows {
             if exit >= 3 {
                 row.targets.retain(|target| target.status != "passed");
@@ -99,15 +198,11 @@ impl History {
                         .any(|target| target.target == case.target)
                 });
             }
-            if !row.targets.is_empty()
-                && let Err(fault) = row.save(&self.home, &self.project, &self.root)
-            {
-                crate::frame::emit::write_diagnostic(&fastgate_diag::Diagnostic {
-                    severity: fastgate_diag::Severity::Warning,
-                    ..*fault
-                });
+            if !row.targets.is_empty() {
+                kept.push(row.kept(&self.project, &self.root)?);
             }
         }
+        Ok(kept)
     }
 }
 
@@ -166,7 +261,7 @@ impl Pending {
             })
     }
 
-    fn save(self, home: &Home, project: &ProjectId, root: &Path) -> fastgate_diag::Result<()> {
+    fn kept(self, project: &ProjectId, root: &Path) -> fastgate_diag::Result<Kept> {
         let Timing {
             commit,
             started,
@@ -185,20 +280,18 @@ impl Pending {
             over_full,
             filter,
         };
-        save(home, project, details, &self.targets, &self.cases)
+        Ok(Kept {
+            run: run_row(project, details)?,
+            targets: self.targets,
+            cases: self.cases,
+        })
     }
 }
 
-pub(crate) fn save(
-    home: &Home,
-    project: &ProjectId,
-    run: Details<'_>,
-    targets: &[TargetRow],
-    cases: &[CaseRow],
-) -> fastgate_diag::Result<()> {
+fn run_row(project: &ProjectId, run: Details<'_>) -> fastgate_diag::Result<RunRow> {
     let started_ms =
         epoch_ms(run.started).ok_or_else(|| fastgate_analytics::timings::no_start_time(run.id))?;
-    let run = RunRow {
+    Ok(RunRow {
         id: run.id.to_owned(),
         project: project.as_str().to_owned(),
         started_ms,
@@ -209,9 +302,7 @@ pub(crate) fn save(
         over_full: run.over_full,
         fastgate: crate::version::shown().to_owned(),
         filter: run.filter,
-    };
-    let mut store = fastgate_analytics::Store::open(home)?;
-    fastgate_analytics::timings::record(&mut store, &run, targets, cases, KEEP_RUNS)
+    })
 }
 
 /// `at` in milliseconds since 1970, or `None` for a time not after 1970 or past what the store
@@ -325,18 +416,26 @@ mod tests {
             peak_scope: None,
             log: None,
         };
-        let run = Details {
-            root: home.root(),
-            commit: None,
-            id,
-            started,
-            width: 1,
-            load_max: None,
-            over_full: false,
-            filter: None,
+        let history = History {
+            home: home.clone(),
+            project: ProjectId::explicit("history").expect("project"),
+            root: home.root().to_owned(),
+            rows: vec![Pending {
+                id: id.into(),
+                timing: Timing {
+                    commit: None,
+                    started,
+                    width: 1,
+                    load_max: None,
+                    over_full: false,
+                    filter: None,
+                },
+                targets: vec![target],
+                cases: Vec::new(),
+                memory: None,
+            }],
         };
-        let project = ProjectId::explicit("history").expect("project");
-        save(home, &project, run, &[target], &[])
+        keep(Some(history), None, 0)
     }
 
     fn kept(home: &Home) -> Vec<(String, i64)> {

@@ -12,7 +12,7 @@ A waiting run prints a line such as `run <id> waiting (place 1): it needs 1 thre
 |---|---|
 | `fastgate queue` | what runs and what waits on the machine, in every project; it reads only |
 | `fastgate queue why <run>` | what a waiting run waits for, and behind which runs |
-| `fastgate status --machine` | the queue's leases and waiting runs, the machine's CPU, memory and pressure, fastgate's own share, recent runs and times, and what fastgate can use on this machine |
+| `fastgate status --machine` | the queue's leases and waiting runs, the machine's CPU, memory and pressure, fastgate's own share, recent runs and times, what each kept command cost and why it failed, what the disks took each day, and what fastgate can use on this machine |
 | `fastgate tui` | the same document as a live view that refreshes every second |
 
 A part of `status --machine` that could not be read says `unknown` and why, never 0 or idle.

@@ -19,6 +19,7 @@ pub(crate) use observe::Plan;
 use super::emit::{self, Printed};
 use crate::frame::render;
 use crate::runview::{
+    costs,
     failures::{self, Failure},
     verdict::{self, Action},
 };
@@ -82,6 +83,7 @@ struct State {
     waits: usize,
     retention: Option<crate::runview::explain::Retention>,
     timings: Option<crate::runview::record::History>,
+    origin: Option<costs::Origin>,
     show_insights: bool,
     progress: observe::Progress,
 }
@@ -150,9 +152,10 @@ impl Stream {
             );
             (written, timings, advice)
         };
-        self.prepare_report(&mut printed, &mut doc, &written, elapsed_ms);
+        let costs = self.prepare_report(&mut printed, &mut doc, &written, elapsed_ms);
         printed.stdout.push_str(&advice);
-        finish_report(printed, doc, written.log, elapsed_ms, timings, deliver)
+        let kept = (timings, costs);
+        finish_report(printed, doc, written.log, elapsed_ms, kept, deliver)
     }
 
     fn prepare_report(
@@ -161,7 +164,7 @@ impl Stream {
         doc: &mut Value,
         written: &wire::Written,
         elapsed_ms: u64,
-    ) {
+    ) -> Option<costs::Costs> {
         let report_span = fastgate_base::trace::span("report");
         let mut state = self.live.lock();
         verdict::add(
@@ -185,16 +188,19 @@ impl Stream {
             self.live.mode.json(),
         );
         let scheme = state.progress.scheme();
+        let origin = state.origin.take();
         drop(state);
         drop(report_span);
+        let trace = fastgate_base::trace::snapshot();
         if doc["targets"].is_array() {
-            let trace = fastgate_base::trace::snapshot();
             doc["stages"] = serde_json::json!(trace.stages);
             doc["counts"] = serde_json::json!(trace.counts);
             if trace.omitted {
                 doc["stages_omitted"] = serde_json::json!(true);
             }
         }
+        // Taken before the output is made, because a long report drops fields to fit its limit.
+        let costs = self.costs(origin, doc, trace, (elapsed_ms, printed.exit));
         match self.live.mode {
             Mode::Events => event_summary(printed, doc, written.seq, elapsed_ms),
             Mode::Json => printed.stdout = json_document(doc),
@@ -203,6 +209,21 @@ impl Stream {
             Mode::Agent => agent::end(printed, doc, self.live.max_output, log_path.as_deref()),
             Mode::Headless => agent::silent(printed, log_path.as_deref()),
         }
+        costs
+    }
+
+    /// What the run cost. One that failed before it knew its project is kept too, because nobody
+    /// would learn of it otherwise; a command line the parser refused never was a run.
+    fn costs(
+        &self,
+        origin: Option<costs::Origin>,
+        doc: &Value,
+        trace: fastgate_base::trace::TracePacket,
+        (elapsed_ms, exit): (u64, u8),
+    ) -> Option<costs::Costs> {
+        let failed = !matches!(exit, 0 | INTERRUPTED) && self.live.mode != Mode::Usage;
+        let origin = origin.or_else(|| failed.then(costs::Origin::here).flatten())?;
+        costs::of_run(origin, doc, trace, (elapsed_ms, exit))
     }
 
     fn close_writer(&mut self) -> wire::Written {
@@ -244,6 +265,11 @@ impl Live {
 
     pub(crate) fn keep_timings(&self, timings: crate::runview::record::History) {
         self.lock().timings = Some(timings);
+    }
+
+    /// Where the run's costs are kept once it settles.
+    pub(crate) fn origin(&self, origin: costs::Origin) {
+        self.lock().origin = Some(origin);
     }
 
     pub(crate) fn show_insights(&self, enabled: bool) {
@@ -338,7 +364,10 @@ fn finish_report(
     mut doc: Value,
     mut log: Option<log::LogFile>,
     elapsed_ms: u64,
-    timings: Option<crate::runview::record::History>,
+    (timings, costs): (
+        Option<crate::runview::record::History>,
+        Option<costs::Costs>,
+    ),
     deliver: impl FnOnce(&Printed) -> fastgate_diag::Result<()>,
 ) -> u8 {
     // Its exit is fixed, so keep the interrupt report even if the output blocks.
@@ -349,9 +378,7 @@ fn finish_report(
         refuse(&mut printed, &mut doc, elapsed_ms, &fault);
         emit::write_diagnostic(&fault);
     }
-    if let Some(timings) = timings {
-        timings.settle(printed.exit);
-    }
+    crate::runview::record::settle(timings, costs, printed.exit);
     log::keep(log, &doc);
     printed.exit
 }

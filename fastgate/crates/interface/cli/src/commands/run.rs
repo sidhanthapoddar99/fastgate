@@ -417,6 +417,17 @@ fn execute(ctx: &Ctx, m: &ArgMatches, (guard, loaded): &Prepared) -> Result<Outc
         let _span = fastgate_base::trace::span("change_detection");
         head_of(opened)
     };
+    if let Some(live) = ctx.live {
+        live.origin(runview::costs::Origin {
+            home: home.clone(),
+            project: Some(project.clone()),
+            root: loaded.root.clone(),
+            commit: commit.clone(),
+            filter: filter
+                .as_ref()
+                .map(|filter| session::kept_filter(&loaded.config, filter)),
+        });
+    }
     let machine = if nothing.is_none() {
         let (mut queue, warnings, lease) = {
             let _setup = fastgate_base::trace::span("run_setup");

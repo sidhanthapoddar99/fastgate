@@ -1,0 +1,252 @@
+//! What a command leaves in the history: one row for the command, its targets' costs and the
+//! causes of its failures, equal to what its report printed.
+
+use crate::common::{Sample, code};
+use serde_json::Value;
+use std::fs;
+
+/// The rows `sql` gives, each with its columns joined by `|`, as text.
+fn rows(sample: &Sample, sql: &str) -> Vec<String> {
+    let reader = fastgate_analytics::timings::open_reader_at(&sample.home.path().join("fastgate"))
+        .expect("the history opens")
+        .expect("a history");
+    let connection = reader.connection();
+    let mut statement = connection.prepare(sql).expect(sql);
+    let rows = statement
+        .query_map([], |row| row.get::<_, String>(0))
+        .expect(sql);
+    rows.map(|row| row.expect("a text row")).collect()
+}
+
+fn config(sample: &Sample, text: &str) {
+    fs::write(sample.dir.path().join("fastgate.toml"), text).expect("config");
+}
+
+#[test]
+fn a_runs_row_holds_the_numbers_its_report_printed() {
+    let sample = Sample::new();
+    config(
+        &sample,
+        "[target.good]\nrunner = 'command'\ncommand = ['true']\n\
+         [target.bad]\nrunner = 'command'\ncommand = ['sh', '-c', 'echo boom; exit 1']\n",
+    );
+    let (doc, out) = sample.json(&["run", "--json", "--no-fail-fast", "good", "bad"]);
+    assert_eq!(code(&out), 1, "{doc}");
+    let whole = doc["verdict"]["elapsed_ms"].as_u64().expect("elapsed");
+    assert_eq!(
+        rows(
+            &sample,
+            "SELECT id || '|' || command || '|' || exit || '|' || (whole_ns / 1000000) FROM command_run"
+        ),
+        [format!(
+            "{}|run|1|{whole}",
+            doc["run_id"].as_str().expect("id")
+        )]
+    );
+    let parts = "SELECT CAST(waited_ns + ready_ns + built_ns + tested_ns + finished_ns - whole_ns \
+                 AS TEXT) FROM command_run WHERE parts_reason IS NULL";
+    assert_eq!(rows(&sample, parts), ["0"]);
+    let mut reported: Vec<String> = doc["targets"]
+        .as_array()
+        .expect("targets")
+        .iter()
+        .map(|t| {
+            let text = |key: &str| match &t[key] {
+                Value::String(text) => text.clone(),
+                Value::Null => "unknown".into(),
+                number => number.to_string(),
+            };
+            format!(
+                "{}|{}|{}",
+                text("name"),
+                text("status"),
+                text("write_bytes")
+            )
+        })
+        .collect();
+    reported.sort();
+    assert_eq!(
+        rows(
+            &sample,
+            "SELECT target || '|' || status || '|' || ifnull(write_bytes, 'unknown') \
+             FROM command_target ORDER BY target"
+        ),
+        reported
+    );
+    assert_eq!(
+        rows(
+            &sample,
+            "SELECT target || '|' || status FROM command_failure"
+        ),
+        ["bad|failed"]
+    );
+    assert_eq!(
+        rows(
+            &sample,
+            "SELECT target || '|' || runs || '|' || failed FROM day_total ORDER BY target"
+        ),
+        ["bad|1|1", "good|1|0"]
+    );
+    the_document_says_the_same(&sample, &doc);
+}
+
+fn each_target_agrees(run: &Value, report: &Value) {
+    for target in report["targets"].as_array().expect("targets") {
+        let shown = run["targets"]
+            .as_array()
+            .expect("targets")
+            .iter()
+            .find(|shown| shown["target"] == target["name"])
+            .expect("the target");
+        assert_eq!(shown["status"], target["status"]);
+        let wall = target["wall_ms"].as_f64().expect("a time");
+        assert_eq!(shown["wall_ms"], wall as u64);
+        match target["write_bytes"].as_u64() {
+            Some(bytes) => assert_eq!(shown["writes"]["bytes"], bytes),
+            None => assert_eq!(shown["writes"]["state"], "unknown"),
+        }
+    }
+}
+
+/// `fastgate status --machine --json` against the report of the one command kept.
+fn the_document_says_the_same(sample: &Sample, report: &Value) {
+    let (doc, out) = sample.json(&["status", "--machine"]);
+    assert_eq!(code(&out), 0, "{doc}");
+    let commands = &doc["status"]["commands"];
+    let [run] = commands["runs"].as_array().expect("runs").as_slice() else {
+        panic!("one command: {commands:#}");
+    };
+    assert_eq!(run["id"], report["run_id"]);
+    assert_eq!(run["result"], "failed");
+    assert_eq!(run["whole_ms"], report["verdict"]["elapsed_ms"]);
+    let parts = ["waited", "ready", "built", "tested", "finished"]
+        .map(|part| run["parts"][format!("{part}_ms")].as_u64().expect("a part"));
+    assert_eq!(Some(parts.iter().sum()), run["whole_ms"].as_u64());
+    each_target_agrees(run, report);
+    assert_eq!(commands["causes"][0]["now"], "failing");
+    assert_eq!(commands["causes"][0]["target"], "bad");
+    assert_eq!(commands["days"][0]["failed"], 1);
+    assert_eq!(commands["days"][0]["whole_ms"][0], run["whole_ms"]);
+    let sum = |key: &str, of: &Value| -> u64 {
+        let rows = of.as_array().expect("rows").iter();
+        rows.filter_map(|row| row[key].as_u64()).sum()
+    };
+    assert_eq!(
+        sum("write_bytes", &commands["targets"]),
+        sum("write_bytes", &report["targets"])
+    );
+}
+
+#[test]
+fn a_run_with_a_broken_config_is_kept_under_the_project_it_had() {
+    let sample = Sample::new();
+    let good = "[project]\nid = 'named'\n[target.t]\nrunner = 'command'\ncommand = ['true']\n";
+    config(&sample, good);
+    assert_eq!(code(&sample.run(&["run", "t"])), 0);
+    config(&sample, &format!("{good}colour = 'red'\n"));
+    assert_eq!(code(&sample.run(&["run", "t"])), 2);
+    // A command line the parser refuses never was a run.
+    assert_eq!(code(&sample.run(&["run", "--no-such-flag"])), 2);
+    assert_eq!(
+        rows(
+            &sample,
+            "SELECT project || '|' || exit FROM command_run ORDER BY started_ms"
+        ),
+        ["named|0", "named|2"]
+    );
+    let causes = rows(
+        &sample,
+        "SELECT f.status || '|' || c.location || '|' || c.cause FROM command_failure f \
+         JOIN failure_cause c USING (cause_key)",
+    );
+    assert!(
+        causes.len() == 1
+            && causes[0].starts_with("not_run|")
+            && causes[0].contains("fastgate.toml:6")
+            && causes[0].contains("colour"),
+        "{causes:?}"
+    );
+}
+
+#[test]
+fn a_secret_a_failing_test_prints_never_reaches_the_history() {
+    let sample = Sample::new();
+    config(
+        &sample,
+        "[target.t]\nrunner = 'command'\ncommand = ['sh', '-c', 'echo \"token $API_TOKEN\"; exit 1']\n",
+    );
+    let secret = "s3cr3t-value-9f31";
+    let out = sample.run_env(&["run", "t"], &[("API_TOKEN", secret)]);
+    assert_eq!(code(&out), 1);
+    let home = sample.home.path().join("fastgate");
+    for entry in fs::read_dir(home).expect("home").flatten() {
+        if entry.file_type().expect("type").is_file() {
+            let bytes = fs::read(entry.path()).expect("read");
+            let found = bytes.windows(secret.len()).any(|w| w == secret.as_bytes());
+            assert!(!found, "{}", entry.path().display());
+        }
+    }
+}
+
+#[test]
+fn a_gate_is_one_row_with_its_steps_beside_its_targets() {
+    if crate::common::guard_off() {
+        return;
+    }
+    let sample = crate::analysis::gate::fixture();
+    for _ in 0..2 {
+        let (doc, out) = sample.json(&["gate", "--all", "--json"]);
+        assert_eq!(code(&out), 0, "{doc}");
+    }
+    let commands = rows(
+        &sample,
+        "SELECT command || '|' || exit || '|' || ifnull(parts_reason, 'whole') FROM command_run",
+    );
+    assert_eq!(commands, ["gate|0|whole", "gate|0|whole"]);
+    assert_eq!(
+        rows(
+            &sample,
+            "SELECT DISTINCT kind || '|' || target FROM command_target ORDER BY kind, target"
+        ),
+        [
+            "check|check",
+            "lint|lint",
+            "test|app-tests",
+            "typecheck|typecheck"
+        ]
+    );
+    let timed = "SELECT kind FROM command_target WHERE start_ns IS NULL OR end_ns < start_ns";
+    assert_eq!(
+        rows(&sample, timed),
+        [""; 0],
+        "each has its place on the time line"
+    );
+}
+
+#[test]
+fn a_reused_pass_is_kept_apart_with_the_time_of_the_run_that_earned_it() {
+    let fixture = super::stage_timers::Fixture::new();
+    for _ in 0..2 {
+        fixture.run_json(&[], &[]);
+    }
+    let reused = rows(
+        &fixture.sample,
+        "SELECT r.target || '|' || (r.saved_ns = t.wall_ns) FROM command_reused r \
+         JOIN command_target t ON t.target = r.target \
+         ORDER BY r.target",
+    );
+    assert_eq!(reused, ["alpha|1", "beta|1", "gamma|1"]);
+    let built = rows(
+        &fixture.sample,
+        "SELECT DISTINCT CAST(built_ns > 0 AS TEXT) FROM command_run WHERE id IN \
+         (SELECT command_id FROM command_target)",
+    );
+    assert_eq!(built, ["1"], "the first run built its targets");
+    assert_eq!(
+        rows(
+            &fixture.sample,
+            "SELECT target || '|' || runs || '|' || reused FROM day_total ORDER BY target"
+        ),
+        ["alpha|1|1", "beta|1|1", "gamma|1|1"]
+    );
+}

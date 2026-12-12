@@ -29,6 +29,7 @@ pub(crate) const TIMINGS_SCHEMA: u32 = 2;
 pub(crate) const CASE_KEYS_SCHEMA: u32 = 3;
 pub(crate) const COMPLETION_SCHEMA: u32 = 4;
 pub(crate) const NATIVE_TIMINGS_SCHEMA: u32 = 7;
+pub(crate) const COMMANDS_SCHEMA: u32 = 8;
 
 /// Every step, oldest first. Step 1 creates `meta`, where the oldest usable schema lives.
 pub const MIGRATIONS: &[Migration] = &[
@@ -66,6 +67,11 @@ pub const MIGRATIONS: &[Migration] = &[
     Migration {
         version: NATIVE_TIMINGS_SCHEMA,
         sql: NATIVE_TIMINGS,
+        oldest_usable: 4,
+    },
+    Migration {
+        version: COMMANDS_SCHEMA,
+        sql: COMMANDS,
         oldest_usable: 4,
     },
 ];
@@ -160,6 +166,123 @@ CREATE TABLE native_timing (
   wall_ms INTEGER NOT NULL CHECK (wall_ms >= 0)
 ) STRICT;
 CREATE INDEX native_timing_by_unit ON native_timing (project, unit, sequence DESC);
+";
+
+// Every row here is in a table of its own, so an older build neither reads nor prunes it: it would
+// take a reused pass in `target_run` for a very fast run. A `_reason` says why the numbers beside
+// it are unknown, and is null when they were measured.
+const COMMANDS: &str = "
+CREATE TABLE command_run (
+  id TEXT PRIMARY KEY NOT NULL,
+  project TEXT NOT NULL,
+  started_ms INTEGER NOT NULL CHECK (started_ms > 0),
+  command TEXT NOT NULL,
+  worktree TEXT NOT NULL,
+  commit_id TEXT,
+  filter TEXT,
+  fastgate TEXT NOT NULL,
+  exit INTEGER NOT NULL,
+  whole_ns INTEGER NOT NULL CHECK (whole_ns >= 0),
+  waited_ns INTEGER,
+  ready_ns INTEGER,
+  built_ns INTEGER,
+  tested_ns INTEGER,
+  finished_ns INTEGER,
+  parts_reason TEXT,
+  wait_reason TEXT
+) STRICT;
+CREATE INDEX command_run_by_start ON command_run (started_ms);
+CREATE TABLE command_target (
+  command_id TEXT NOT NULL REFERENCES command_run (id) ON DELETE CASCADE,
+  kind TEXT NOT NULL,
+  target TEXT NOT NULL,
+  status TEXT NOT NULL,
+  start_ns INTEGER,
+  end_ns INTEGER,
+  wall_ns INTEGER NOT NULL,
+  write_bytes INTEGER,
+  write_source TEXT,
+  write_reason TEXT,
+  cpu_ns INTEGER,
+  waiting_ns INTEGER,
+  cpu_reason TEXT,
+  build_ns INTEGER,
+  test_ns INTEGER,
+  lock_wait_ns INTEGER,
+  phases_reason TEXT,
+  placement TEXT,
+  placement_reason TEXT,
+  peak_bytes INTEGER,
+  log TEXT,
+  passed INTEGER,
+  failed INTEGER,
+  skipped INTEGER,
+  not_run INTEGER,
+  PRIMARY KEY (command_id, kind, target)
+) STRICT;
+CREATE TABLE command_reused (
+  command_id TEXT NOT NULL REFERENCES command_run (id) ON DELETE CASCADE,
+  target TEXT NOT NULL,
+  origin TEXT NOT NULL,
+  saved_ns INTEGER,
+  PRIMARY KEY (command_id, target)
+) STRICT;
+CREATE TABLE failure_cause (
+  project TEXT NOT NULL,
+  cause_key TEXT NOT NULL,
+  target TEXT NOT NULL,
+  location TEXT,
+  cause TEXT NOT NULL,
+  first_ms INTEGER NOT NULL,
+  last_ms INTEGER NOT NULL,
+  PRIMARY KEY (project, cause_key)
+) STRICT;
+CREATE TABLE command_failure (
+  command_id TEXT NOT NULL REFERENCES command_run (id) ON DELETE CASCADE,
+  target TEXT NOT NULL,
+  case_id TEXT NOT NULL,
+  cause_key TEXT NOT NULL,
+  status TEXT NOT NULL,
+  why TEXT,
+  same_cause INTEGER NOT NULL,
+  same_cases TEXT NOT NULL,
+  rerun TEXT,
+  log TEXT,
+  PRIMARY KEY (command_id, target, case_id)
+) STRICT;
+CREATE INDEX command_failure_by_cause ON command_failure (cause_key);
+CREATE TABLE day_total (
+  day TEXT NOT NULL,
+  project TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  target TEXT NOT NULL,
+  worktree TEXT NOT NULL,
+  runs INTEGER NOT NULL,
+  failed INTEGER NOT NULL,
+  reused INTEGER NOT NULL,
+  wall_ns INTEGER NOT NULL,
+  saved_ns INTEGER NOT NULL,
+  saved_unknown INTEGER NOT NULL,
+  write_bytes INTEGER NOT NULL,
+  write_unknown INTEGER NOT NULL,
+  cpu_ns INTEGER NOT NULL,
+  cpu_unknown INTEGER NOT NULL,
+  build_ns INTEGER NOT NULL,
+  test_ns INTEGER NOT NULL,
+  phases_unknown INTEGER NOT NULL,
+  PRIMARY KEY (day, project, kind, target, worktree)
+) STRICT;
+CREATE TABLE disk_day (
+  day TEXT NOT NULL,
+  disk TEXT NOT NULL,
+  bytes INTEGER NOT NULL,
+  since_ms INTEGER NOT NULL,
+  boot TEXT NOT NULL,
+  counter INTEGER NOT NULL,
+  read_ms INTEGER NOT NULL,
+  partial INTEGER NOT NULL,
+  PRIMARY KEY (day, disk)
+) STRICT;
 ";
 
 /// The two numbers of a store.

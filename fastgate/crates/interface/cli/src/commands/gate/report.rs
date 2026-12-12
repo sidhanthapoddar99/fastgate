@@ -12,6 +12,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use std::{path::PathBuf, time::Duration};
 
+mod costs;
 mod insights;
 mod timing;
 
@@ -19,7 +20,7 @@ mod timing;
 mod tests;
 
 pub(super) const REPORT_LIMIT: usize = 4 * emit::JOB_REPORT_LIMIT;
-const RUNGS: [&str; 4] = ["lint", "typecheck", "test", "check"];
+pub(super) const RUNGS: [&str; 4] = ["lint", "typecheck", "test", "check"];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -69,6 +70,14 @@ pub(super) struct Report {
     pub(super) leaf_insight_memory: Vec<fastgate_analytics::insights::MemorySample>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) pending_timings: Option<crate::runview::record::Pending>,
+    /// The worker's stages, for the supervisor's record of where the time went.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    trace: Option<fastgate_base::trace::TracePacket>,
+    /// Why the stages are not whole.
+    #[serde(skip)]
+    lost_stages: Option<&'static str>,
+    #[serde(skip)]
+    pub(super) origin: Option<crate::runview::costs::Origin>,
     #[serde(skip)]
     show_insights: bool,
     #[serde(skip)]
@@ -81,6 +90,9 @@ pub(super) struct Row {
     elapsed_ms: Option<u64>,
     details: Option<Value>,
     text: String,
+    /// What the step's processes wrote, where the system counts it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) write_bytes: Option<u64>,
 }
 
 impl Row {
@@ -95,6 +107,7 @@ impl Row {
             elapsed_ms: Some(fastgate_base::time::millis(elapsed)),
             details,
             text,
+            write_bytes: None,
         }
     }
 
@@ -163,6 +176,7 @@ impl Row {
             elapsed_ms: None,
             details: None,
             text: String::new(),
+            write_bytes: None,
         }
     }
 }
@@ -229,6 +243,9 @@ impl Report {
             insight_memory: Vec::new(),
             leaf_insight_memory: Vec::new(),
             pending_timings: None,
+            trace: None,
+            lost_stages: None,
+            origin: None,
             show_insights: false,
             measured_insight_work: false,
         }
@@ -311,6 +328,13 @@ impl Report {
             .extend(worker.leaf_insight_memory.into_iter().take(128));
         self.failure = worker.failure;
         self.pending_timings = worker.pending_timings;
+        match worker.trace {
+            Some(trace) => {
+                fastgate_base::trace::merge(trace);
+                self.lost_stages = None;
+            }
+            None => self.lost_stages = Some("the gate worker's stages did not fit its report"),
+        }
         Ok(())
     }
 
@@ -344,24 +368,32 @@ impl Report {
 
     pub(super) fn worker(mut self, warnings: Vec<Diagnostic>) -> Result<Outcome, Failure> {
         self.add(warnings);
-        let encode = |report: &Self| {
-            serde_json::to_value(report)
-                .map_err(std::io::Error::other)
-                .and_then(|value| emit::bounded_json(&value, REPORT_LIMIT))
-        };
-        let stdout = match encode(&self) {
-            Err(_) if !self.leaf_insight_memory.is_empty() => {
-                self.leaf_insight_memory.clear();
-                encode(&self)
-            }
-            Err(_) if self.pending_timings.is_some() => {
-                self.pending_timings = None;
-                encode(&self)
-            }
-            result => result,
+        self.trace = Some(fastgate_base::trace::snapshot());
+        let mut encoded = self.encoded(REPORT_LIMIT);
+        while encoded.is_err() && self.drop_extra() {
+            encoded = self.encoded(REPORT_LIMIT);
         }
-        .map_err(|error| fault(error.to_string()))?;
+        let stdout = encoded.map_err(|error| fault(error.to_string()))?;
         Ok(printed(self.exit(), stdout, String::new()))
+    }
+
+    fn encoded(&self, limit: usize) -> std::io::Result<String> {
+        serde_json::to_value(self)
+            .map_err(std::io::Error::other)
+            .and_then(|value| emit::bounded_json(&value, limit))
+    }
+
+    /// Drops one part the verdict does not need, the cheapest to lose first, so a long report
+    /// still fits. False when only the verdict is left.
+    fn drop_extra(&mut self) -> bool {
+        if self.trace.take().is_some() {
+            return true;
+        }
+        if !self.leaf_insight_memory.is_empty() {
+            self.leaf_insight_memory.clear();
+            return true;
+        }
+        self.pending_timings.take().is_some()
     }
 
     pub(super) fn publish(mut self, json: bool, warnings: Vec<Diagnostic>) -> Outcome {

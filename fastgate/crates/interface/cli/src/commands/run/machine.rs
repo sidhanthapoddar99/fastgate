@@ -643,13 +643,13 @@ fn keep_timings(
             receipts.extend(rows.iter().filter_map(|row| row.memory.clone()).take(128));
         }
         // The native ladder consumes this verified run before its outer report is written.
-        History {
+        let history = History {
             home: home.clone(),
             project: work.project.clone(),
             root: work.loaded.root.clone(),
             rows,
-        }
-        .settle(outcome.exit_code(true));
+        };
+        record::settle(Some(history), None, outcome.exit_code(true));
     } else {
         record::defer(ctx.live, home, work.project, &work.loaded.root, rows);
     }

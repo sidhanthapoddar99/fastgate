@@ -1,0 +1,245 @@
+//! Every command the store keeps: what each cost, what failed, and the totals of each day.
+
+use super::Part;
+use serde::{Deserialize, Serialize};
+
+/// The kept commands, every project.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Commands {
+    /// The newest commands, newest first. The numbers of the days count every kept one.
+    pub runs: Vec<CommandRun>,
+    /// How many commands are kept, and when the oldest started.
+    pub kept: u64,
+    pub oldest_ms: Option<i64>,
+    /// A command, a cause and a day's totals are kept this long.
+    pub keep_days: u32,
+    /// The causes met last, newest first.
+    pub causes: Vec<FailureCause>,
+    /// Per day and project, how its commands went.
+    pub days: Vec<CommandDay>,
+    /// Per day, what each target cost in each worktree.
+    pub targets: Vec<TargetDay>,
+    pub read_at_ms: u64,
+}
+
+/// One command, such as one `fastgate gate`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CommandRun {
+    pub id: String,
+    pub project: String,
+    pub worktree: String,
+    /// `run` or `gate`.
+    pub command: String,
+    /// `passed`, `failed`, `not_run` or `interrupted`.
+    pub result: String,
+    pub started_ms: i64,
+    pub commit: Option<String>,
+    pub filter: Option<String>,
+    #[serde(rename = "fast_gate")]
+    pub fastgate: String,
+    /// From the command to its verdict, or `None` for a run an older fastgate kept.
+    pub whole_ms: Option<u64>,
+    /// Where the whole time went. The five add up to it.
+    pub parts: Part<CommandParts>,
+    /// What held it in the queue, when anything did.
+    pub wait_reason: Option<String>,
+    pub targets: Vec<TargetCost>,
+    pub reused: Vec<ReusedPass>,
+    pub failures: Vec<CommandFailure>,
+}
+
+/// A command's whole time, each moment counted once: as building while anything builds, as
+/// testing when only tests run.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CommandParts {
+    pub waited_ms: u64,
+    pub ready_ms: u64,
+    pub built_ms: u64,
+    pub tested_ms: u64,
+    pub finished_ms: u64,
+}
+
+/// What one target, or one check of a gate, cost.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct TargetCost {
+    /// `test`, `lint`, `typecheck` or `check`.
+    pub kind: String,
+    pub target: String,
+    pub status: String,
+    /// When its first stage began and its last ended, from the command's start.
+    pub start_ms: Option<u64>,
+    pub end_ms: Option<u64>,
+    pub wall_ms: u64,
+    pub cases: Option<CaseCounts>,
+    pub writes: Part<Writes>,
+    pub cpu: Part<Cpu>,
+    pub phases: Part<TargetPhases>,
+    /// Where its build outputs went, and why, when it keeps any.
+    pub placement: Option<String>,
+    pub placement_reason: Option<String>,
+    pub peak_bytes: Option<u64>,
+    pub log: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CaseCounts {
+    pub passed: u32,
+    pub failed: u32,
+    pub skipped: u32,
+    /// Not run or not judged.
+    pub not_run: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Writes {
+    pub bytes: u64,
+    /// The counter that says so.
+    pub source: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Cpu {
+    pub cpu_ms: u64,
+    /// The time none of its processes used a CPU, or `None` when its parts ran at once.
+    pub waiting_ms: Option<u64>,
+}
+
+/// `None` is a phase the target did not have.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TargetPhases {
+    pub build_ms: Option<u64>,
+    pub test_ms: Option<u64>,
+    pub lock_wait_ms: Option<u64>,
+}
+
+/// A target whose earlier pass was used in place of a run.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReusedPass {
+    pub target: String,
+    /// The run that earned the pass.
+    pub origin: String,
+    /// How long that run took, or `None` when no such run is kept any more.
+    pub saved_ms: Option<u64>,
+}
+
+/// One failing test of a command, or a whole target or command that could not work.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CommandFailure {
+    pub target: String,
+    /// `None` when no single test failed.
+    pub case_id: Option<String>,
+    /// `failed`, or `not_run` when nothing could be judged.
+    pub status: String,
+    pub why: Option<String>,
+    pub location: Option<String>,
+    /// The first lines of the cause.
+    pub cause: Vec<String>,
+    /// The other tests that failed the same way: how many, and the first of them.
+    pub same_cause: u32,
+    pub same_cases: Vec<String>,
+    pub rerun: Option<String>,
+    pub log: Option<String>,
+}
+
+/// Equal failures of every kept command, as one.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FailureCause {
+    pub project: String,
+    /// The same for equal causes in one project.
+    pub key: String,
+    pub target: String,
+    pub location: Option<String>,
+    pub cause: Vec<String>,
+    pub now: CauseState,
+    pub first_ms: i64,
+    /// The commit it was first met at, while that command is kept.
+    pub first_commit: Option<String>,
+    pub last_ms: i64,
+    /// How many commands met it, and the newest of them.
+    pub commands: u32,
+    pub last_command: String,
+    /// The tests that met it in the newest one: how many, and the first of them.
+    pub case_count: u32,
+    pub cases: Vec<String>,
+    pub rerun: Option<String>,
+    pub log: Option<String>,
+    /// The worktrees it was met in, newest first.
+    pub places: Vec<CausePlace>,
+}
+
+/// Where a cause stands now.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum CauseState {
+    /// In some worktree nothing has passed since it failed.
+    Failing,
+    /// The same, for work that could not run at all.
+    NotRun,
+    /// It passes now, and has come back after a pass before.
+    Sometimes,
+    Passes,
+    /// Every worktree it was met in is gone, so nothing can say.
+    Gone,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CausePlace {
+    pub worktree: String,
+    pub last_ms: i64,
+    /// When the same work last passed here, before or after the failure, and at which commit.
+    pub passed_ms: Option<i64>,
+    pub passed_commit: Option<String>,
+    /// How many times it came back here after a pass.
+    pub came_back: u32,
+    /// The folder is no longer there.
+    pub gone: bool,
+}
+
+/// How one project's commands went on one day.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CommandDay {
+    /// Days before today.
+    pub age: u32,
+    pub project: String,
+    pub passed: u32,
+    pub failed: u32,
+    pub not_run: u32,
+    pub interrupted: u32,
+    /// How long each command took, oldest first, without the interrupted ones.
+    pub whole_ms: Vec<u64>,
+    /// The sum of every command's parts, without the `parts_unknown` that could not say.
+    pub parts: CommandParts,
+    pub parts_unknown: u32,
+}
+
+/// What one target cost in one worktree on one day. Each sum leaves out the runs that its
+/// `_unknown` counts, so it is a floor while that is not zero.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TargetDay {
+    /// Days before today, and the day itself.
+    pub age: u32,
+    pub day: String,
+    pub project: String,
+    /// `test`, `lint`, `typecheck` or `check`.
+    pub kind: String,
+    pub target: String,
+    pub worktree: String,
+    pub runs: u64,
+    pub failed: u64,
+    pub wall_ms: u64,
+    /// The runs that used an earlier pass, which `runs` does not count, and the time that saved.
+    pub reused: u64,
+    pub saved_ms: u64,
+    pub saved_unknown: u64,
+    pub write_bytes: u64,
+    pub write_unknown: u64,
+    pub cpu_ms: u64,
+    pub cpu_unknown: u64,
+    pub build_ms: u64,
+    pub test_ms: u64,
+    pub phases_unknown: u64,
+    /// The commit of the day's first run.
+    pub first_commit: Option<String>,
+    /// How long each pass of the whole target took, oldest first.
+    pub full_ms: Vec<u64>,
+}

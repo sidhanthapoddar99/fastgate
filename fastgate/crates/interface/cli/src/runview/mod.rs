@@ -6,6 +6,7 @@ pub(crate) mod retained;
 
 pub(crate) mod cache;
 pub(crate) mod cap;
+pub(crate) mod costs;
 pub(crate) mod explain;
 pub(crate) mod failure_output;
 pub(crate) mod failures;

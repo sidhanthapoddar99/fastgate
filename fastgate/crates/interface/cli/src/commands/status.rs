@@ -151,6 +151,8 @@ fn text(s: &Status) -> String {
             part(&s.timings, |t| format!("{} targets timed", t.targets.len())),
         ),
         ("builds", builds),
+        ("wrote", optional(s.commands.as_ref(), wrote)),
+        ("disk", optional(s.disks.as_ref(), disks)),
         (
             "config",
             part(&s.config, |c| {
@@ -184,6 +186,39 @@ fn text(s: &Status) -> String {
         let _ = writeln!(out, "{:<10}{}", "can use", capability(c));
     }
     out
+}
+
+/// A part an older document does not have.
+fn optional<T>(p: Option<&Part<T>>, read: impl FnOnce(&T) -> String) -> String {
+    p.map_or_else(|| known(None), |p| part(p, read))
+}
+
+/// What fastgate's runs wrote today, with the runs that could not say.
+fn wrote(c: &fastgate_status::Commands) -> String {
+    let today = || c.targets.iter().filter(|t| t.age == 0);
+    let wrote: u64 = today().map(|t| t.write_bytes).sum();
+    let unknown: u64 = today().map(|t| t.write_unknown).sum();
+    let mut out = format!("{} today by fastgate's runs", bytes(wrote));
+    if unknown > 0 {
+        let _ = write!(out, ", {unknown} not measured");
+    }
+    out
+}
+
+/// What everything wrote to each disk today, and how worn the disk is.
+fn disks(d: &fastgate_status::Disks) -> String {
+    let one = |disk: &fastgate_status::DiskView| {
+        let today = disk.days.iter().find(|day| day.age == 0);
+        let floor = if today.is_some_and(|day| day.partial) {
+            "at least "
+        } else {
+            ""
+        };
+        let today = known(today.map(|day| format!("{floor}{}", bytes(day.bytes))));
+        let wear = part(&disk.wear, |wear| format!("{}% used", wear.percent_used));
+        format!("{} {today} today by everything, wear {wear}", disk.name)
+    };
+    d.disks.iter().map(one).collect::<Vec<_>>().join(" · ")
 }
 
 fn machine(m: &fastgate_status::Machine) -> String {

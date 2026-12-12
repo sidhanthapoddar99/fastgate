@@ -27,26 +27,35 @@ pub fn record(
     if run.started_ms <= 0 {
         return Err(no_start_time(&run.id));
     }
-    store.batch(|tx| {
-        insert_run(tx, run)?;
-        let mut insert = tx.prepare_cached(INSERT_TARGET)?;
-        for t in targets {
-            insert_target(&mut insert, &run.id, t)?;
-        }
-        let mut insert = tx.prepare_cached(INSERT_CASE)?;
-        for c in cases {
-            insert_case(&mut insert, &run.id, c)?;
-        }
-        let mut prune = Prune::prepare(tx)?;
-        for t in targets {
-            prune.run(&run.project, &t.target, keep)?;
-        }
-        tx.prepare_cached(
-            "DELETE FROM run WHERE project = ?1 AND id NOT IN (SELECT run_id FROM target_run)",
-        )?
-        .execute([&run.project])?;
-        Ok(())
-    })
+    store.batch(|tx| insert_rows(tx, run, targets, cases, keep))
+}
+
+/// The writes of [`record`], for a batch that holds more than one run's rows.
+pub(crate) fn insert_rows(
+    tx: &Transaction<'_>,
+    run: &RunRow,
+    targets: &[TargetRow],
+    cases: &[CaseRow],
+    keep: usize,
+) -> rusqlite::Result<()> {
+    insert_run(tx, run)?;
+    let mut insert = tx.prepare_cached(INSERT_TARGET)?;
+    for t in targets {
+        insert_target(&mut insert, &run.id, t)?;
+    }
+    let mut insert = tx.prepare_cached(INSERT_CASE)?;
+    for c in cases {
+        insert_case(&mut insert, &run.id, c)?;
+    }
+    let mut prune = Prune::prepare(tx)?;
+    for t in targets {
+        prune.run(&run.project, &t.target, keep)?;
+    }
+    tx.prepare_cached(
+        "DELETE FROM run WHERE project = ?1 AND id NOT IN (SELECT run_id FROM target_run)",
+    )?
+    .execute([&run.project])?;
+    Ok(())
 }
 
 /// `FG5012`: run `id` has no start time after 1970, so it is not written. History is ordered by
@@ -180,6 +189,6 @@ pub(crate) fn nanos(d: Duration) -> i64 {
     i64::try_from(d.as_nanos()).unwrap_or(i64::MAX)
 }
 
-fn clamp(bytes: u64) -> i64 {
+pub(crate) fn clamp(bytes: u64) -> i64 {
     i64::try_from(bytes).unwrap_or(i64::MAX)
 }

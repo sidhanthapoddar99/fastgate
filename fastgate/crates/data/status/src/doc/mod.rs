@@ -2,12 +2,19 @@
 //! view draws. Each part is read on its own, so one that fails leaves the others standing, and a
 //! part or a number that could not be read says so, never 0 or idle.
 
+mod commands;
+mod disks;
 mod history;
 mod insights;
 mod machine;
 mod project;
 mod queue;
 
+pub use commands::{
+    CaseCounts, CausePlace, CauseState, CommandDay, CommandFailure, CommandParts, CommandRun,
+    Commands, Cpu, FailureCause, ReusedPass, TargetCost, TargetDay, TargetPhases, Writes,
+};
+pub use disks::{DiskDay, DiskFolder, DiskView, DiskWear, Disks, OnDisks};
 pub use history::{
     CaseFailure, CaseLists, CaseTimes, History, RunResult, TargetResult, TargetTimes, Timings,
 };
@@ -49,6 +56,12 @@ pub struct Status {
     /// Older status documents have no insight part.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub insights: Option<Part<ProjectInsights>>,
+    /// Every kept command with its cost and causes. Older status documents have neither this nor
+    /// the disks.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub commands: Option<Part<Commands>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub disks: Option<Part<Disks>>,
     pub config: Part<ConfigView>,
     /// What fastgate can use on this machine, and the command that turns each on.
     pub capabilities: Vec<Capability>,

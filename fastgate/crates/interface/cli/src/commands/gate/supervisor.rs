@@ -172,6 +172,13 @@ fn supervise(
         mut queue,
         mut warnings,
     } = Machine::open(inputs)?;
+    report.origin = Some(runview::costs::Origin {
+        home: home.clone(),
+        project: Some(project.clone()),
+        root: inputs.loaded.root.clone(),
+        commit: inputs.repo.head().ok().flatten(),
+        filter: None,
+    });
     let _logs = runview::managed_logs(&inputs.loaded, &home, None)?;
     if queue.enclosing_for_run(false)?.is_some() || queue.child_memory_budget().is_some() {
         return Err(fault("a gate needs its own machine admission"));
@@ -236,12 +243,14 @@ impl Coordinator<'_, '_> {
             warnings,
         )?;
         let timeout = fastgate_run::session::start_budget(&loaded.config, &picked.targets);
+        let admitting = fastgate_base::trace::span("queue_admission");
         let admitted = queue.admit_observed(
             request,
             Wait::Until(StartWait::deadline_after(timeout)?),
             interrupt,
             &mut |verdict| self.ctx.admission.observe_in(queue, &id, TARGET, verdict),
         );
+        drop(admitting);
         if interrupt.requested() {
             report.interrupt_worker();
             return Ok(());
@@ -273,6 +282,7 @@ fn launch_worker(
             Launch::Started(started) => started.wait_observed(interrupt, |_| {}).map(Some),
             Launch::Cancelled => Ok(None),
         });
+    report.await_stages();
     settle::settle(report, capture, launched, interrupt, lease.memory())
 }
 

@@ -22,13 +22,13 @@ fn without_session(cmd: &mut std::process::Command) {
         cmd.env("LC_ALL", locale);
     }
 }
-struct Fixture {
-    sample: Sample,
+pub(super) struct Fixture {
+    pub(super) sample: Sample,
     runtime: tempfile::TempDir,
 }
 
 impl Fixture {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         let sample = Sample::new();
         let root = sample.dir.path();
         let mut config = String::new();
@@ -76,7 +76,7 @@ impl Fixture {
         serde_json::from_str(&stdout).unwrap_or_else(|e| panic!("bad json: {e}\n{stdout}"))
     }
 
-    fn run_json(&self, extra: &[&str], env: &[(&str, &str)]) -> Value {
+    pub(super) fn run_json(&self, extra: &[&str], env: &[(&str, &str)]) -> Value {
         let mut args = vec!["run", "--json"];
         args.extend_from_slice(extra);
         args.extend_from_slice(&NAMES);

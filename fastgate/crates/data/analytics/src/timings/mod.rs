@@ -26,6 +26,7 @@ pub use recent::{
 pub use stats::{Stats, percentile};
 pub use worktree::{WorktreeResult, worktree_results};
 pub use write::{KEEP_RUNS, no_start_time, record};
+pub(crate) use write::{clamp, insert_rows, nanos};
 
 use serde::Serialize;
 use std::time::Duration;

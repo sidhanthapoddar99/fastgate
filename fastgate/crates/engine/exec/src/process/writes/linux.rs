@@ -89,6 +89,12 @@ fn usage() -> Option<u64> {
     u64::try_from(usage.as_ref().ru_oublock).ok()
 }
 
+/// Bytes written so far by every process this one started that has ended, with what those started.
+/// Two readings around some work give what that work wrote, when nothing else ended between them.
+pub fn by_ended_children() -> Option<u64> {
+    usage()?.checked_mul(512)
+}
+
 pub(crate) fn reaping<T, E>(wait: impl FnOnce() -> Result<Option<T>, E>) -> Result<Option<T>, E> {
     let mut waited = crate::process::lock(&WAITED);
     let before = usage();

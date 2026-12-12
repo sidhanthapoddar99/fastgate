@@ -7,7 +7,10 @@
 //! process, and again on a refresh; the build folders rarely, on a thread of their own. So a
 //! view that asks once a second costs little, and each slow part carries the time it was read.
 
+mod commands;
+mod disks;
 mod insights;
+mod stored_parts;
 
 use crate::doc::{Builds, Capability, CaseLists, FORMAT, Part, Point, Remote, Status};
 use crate::read::{self, history};
@@ -82,6 +85,8 @@ pub struct Gatherer {
     cases: Option<Stored<CaseLists>>,
     cases_wanted: bool,
     insights: insights::Reader,
+    commands: commands::Reader,
+    disks: disks::Reader,
     builds: Arc<Mutex<Option<Part<Builds>>>>,
     builds_started: Option<Instant>,
     /// Set while a walk of the build folders runs on its thread, so only one runs at a time and
@@ -113,6 +118,8 @@ impl Gatherer {
             failures: fastgate_analytics::timings::KnownFailures::default(),
             cases: None,
             insights: insights::Reader::default(),
+            commands: commands::Reader::default(),
+            disks: disks::Reader::default(),
             builds: Arc::new(Mutex::new(None)),
             builds_started: None,
             walking: Arc::new(AtomicBool::new(false)),
@@ -129,6 +136,8 @@ impl Gatherer {
         self.failures = fastgate_analytics::timings::KnownFailures::default();
         self.cases = None;
         self.insights = insights::Reader::default();
+        self.commands = commands::Reader::default();
+        self.disks = disks::Reader::default();
         // A walk already running answers this ask too.
         if !self.walking.load(Ordering::Acquire) {
             self.builds_started = None;
@@ -151,7 +160,14 @@ impl Gatherer {
         let look = self.look(now, at_ms);
         let machine = Part::from_result(read::machine::read(look.busy_threads));
         let builds = self.builds(&look.queue, at_ms);
-        let parts = StoreParts::of(self.store.as_ref().map(|s| &s.read), self.cases_part());
+        let parts =
+            stored_parts::StoreParts::of(self.store.as_ref().map(|s| &s.read), self.cases_part());
+        let home = self.setup.home.as_deref().ok();
+        let folders = [
+            ("home", home),
+            ("folder", Some(self.setup.folder.as_path())),
+        ];
+        let disks = self.disks.get(&folders, self.commands.disks(), now, at_ms);
         let config = self.slow.as_ref().map(|s| &s.config);
         let status = Status {
             format: FORMAT,
@@ -166,6 +182,8 @@ impl Gatherer {
                 Err(why) => Part::Unknown { why },
             },
             insights: Some(self.insights.get(&self.setup.home, config, now, at_ms)),
+            commands: Some(self.commands.part()),
+            disks: Some(disks),
             capabilities: self
                 .capabilities
                 .get_or_insert_with(read::capabilities::read)
@@ -300,6 +318,12 @@ impl Gatherer {
             let read = Stored::read(home, stamp, now, |r| history::read(r, at_ms, known));
             self.store = Some(read);
         }
+        let history = self
+            .store
+            .as_ref()
+            .and_then(|s| s.read.as_ref().ok()?.as_ref());
+        self.commands
+            .refresh(home, stamp, history, (now, at_ms), STORE_EVERY);
         if self.cases_wanted && !Stored::stands(self.cases.as_ref(), &stamp, now, CASES_EVERY) {
             let read = Stored::read(home, stamp, now, |r| history::read_cases(r, at_ms));
             self.cases = Some(read);
@@ -378,45 +402,6 @@ impl Gatherer {
         lock(&self.builds).clone().unwrap_or_else(|| Part::Unknown {
             why: "the build folders are being measured".into(),
         })
-    }
-}
-
-/// The history, timings and per-project parts from one read of the store.
-struct StoreParts {
-    history: Part<crate::doc::History>,
-    timings: Part<crate::doc::Timings>,
-    /// The projects, or why the store could not be read.
-    projects: Result<Vec<crate::doc::ProjectStats>, String>,
-}
-
-impl StoreParts {
-    fn of(store: Option<&Result<Option<history::Read>, String>>, cases: Part<CaseLists>) -> Self {
-        let unknown = |why: String| Self {
-            history: Part::Unknown { why: why.clone() },
-            timings: Part::Unknown { why: why.clone() },
-            projects: Err(why),
-        };
-        match store {
-            Some(Ok(Some(read))) => Self {
-                history: Part::Read(read.history.clone()),
-                timings: Part::Read(crate::doc::Timings {
-                    targets: read.targets.clone(),
-                    cases,
-                    read_at_ms: read.history.read_at_ms,
-                }),
-                projects: Ok(read.projects.clone()),
-            },
-            Some(Ok(None)) => {
-                let why = "no runs yet: the store holds no timings".to_owned();
-                Self {
-                    history: Part::None { why: why.clone() },
-                    timings: Part::None { why },
-                    projects: Ok(Vec::new()),
-                }
-            }
-            Some(Err(why)) => unknown(why.clone()),
-            None => unknown("fastgate's home could not be found".to_owned()),
-        }
     }
 }
 

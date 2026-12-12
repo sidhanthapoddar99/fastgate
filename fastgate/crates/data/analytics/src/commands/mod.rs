@@ -1,0 +1,127 @@
+//! One row per command a person or an agent ran, with what it cost: where its whole time went, what
+//! each target wrote and used, what it reused, and why it failed.
+//!
+//! The run history keeps a target's last runs. This keeps every command for [`KEEP_DAYS`] and adds
+//! each one to its day's totals, so a total over a month does not shrink on a busy day.
+
+mod cause;
+mod disk;
+mod parts;
+mod read;
+#[cfg(test)]
+mod tests;
+mod write;
+
+pub use cause::{Cause, cause_key};
+pub use disk::{DiskReading, so_far};
+pub use parts::{Parts, Span, extent, split};
+pub use read::{DayRow, DiskDay, Passed, Place, Read, Seen, Today, WholeRow, read};
+pub use write::{Ended, project_of, record_ended};
+
+use std::time::Duration;
+
+/// How many days of commands, causes, day totals and disk days the store keeps: a month and the
+/// month before it to compare with, and one more to spare.
+pub const KEEP_DAYS: u32 = 92;
+
+/// A number, or why it is unknown. An unmeasured number is never stored or shown as zero.
+pub type Measured<T> = Result<T, String>;
+
+/// One finished command.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Command {
+    pub id: String,
+    pub project: String,
+    /// When it started, in milliseconds since the Unix epoch.
+    pub started_ms: i64,
+    /// What was asked for, such as `run` or `gate`.
+    pub command: String,
+    pub worktree: String,
+    pub commit: Option<String>,
+    /// The cases asked for, when the command ran only some. Such a pass says nothing of the rest.
+    pub filter: Option<String>,
+    pub fastgate: String,
+    pub exit: u8,
+    /// From the command to its verdict.
+    pub whole: Duration,
+    /// Where the whole time went; the parts add up to it.
+    pub parts: Measured<Parts>,
+    /// What held it in the queue the longest.
+    pub wait_reason: Option<String>,
+    pub targets: Vec<TargetCost>,
+    pub reused: Vec<Reused>,
+    pub failures: Vec<Failed>,
+}
+
+/// What one target that ran cost.
+#[derive(Debug, Clone, PartialEq)]
+pub struct TargetCost {
+    /// `test`, or the name of the gate's step: `lint`, `typecheck` or `check`.
+    pub kind: String,
+    pub target: String,
+    pub status: String,
+    /// When its first stage began and its last ended, from the command's start.
+    pub span: Option<(Duration, Duration)>,
+    /// Zero for a target that never started.
+    pub wall: Duration,
+    pub cases: Option<Cases>,
+    /// The bytes it wrote and the counter that says so.
+    pub writes: Measured<(u64, String)>,
+    pub cpu: Measured<Busy>,
+    pub phases: Measured<Phases>,
+    /// Where its build outputs went and why, when it keeps any.
+    pub placement: Option<(String, Option<String>)>,
+    pub peak_bytes: Option<u64>,
+    pub log: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Cases {
+    pub passed: u32,
+    pub failed: u32,
+    pub skipped: u32,
+    /// Not run or not judged.
+    pub not_run: u32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Busy {
+    pub cpu: Duration,
+    /// The time none of its processes used a CPU. `None` for a target whose parts ran at once.
+    pub waiting: Option<Duration>,
+}
+
+/// A target's own phases. `None` means it had no such phase.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Phases {
+    pub build: Option<Duration>,
+    pub test: Option<Duration>,
+    pub lock_wait: Option<Duration>,
+}
+
+/// A target whose verified pass was reused.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Reused {
+    pub target: String,
+    /// The run that earned the pass.
+    pub origin: String,
+    /// How long that run took. The store works it out as it writes the command, so it is ignored
+    /// in a command to write. `None` when no such run is kept any more.
+    pub saved: Option<Duration>,
+}
+
+/// One failing case, or a whole command that could not work.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Failed {
+    pub cause: Cause,
+    /// Empty when the whole command could not work.
+    pub case_id: String,
+    /// `failed`, or `not_run` when nothing could be judged.
+    pub status: String,
+    pub why: Option<String>,
+    /// How many other cases failed the same way, and the first of their names.
+    pub same_cause: u32,
+    pub same_cases: Vec<String>,
+    pub rerun: Option<String>,
+    pub log: Option<String>,
+}

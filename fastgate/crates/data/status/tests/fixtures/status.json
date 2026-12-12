@@ -406,9 +406,18 @@
       "target": "fastgate",
       "kind": "test",
       "subject": "live_concurrent",
-      "evidence": {"case_median_ms": 24000, "target_width": 12},
+      "evidence": {
+       "case_median_ms": 24000,
+       "target_width": 12
+      },
       "message": "Split this long test so other workers can help.",
-      "next": ["fastgate", "run", "fastgate", "--case", "live_concurrent"],
+      "next": [
+       "fastgate",
+       "run",
+       "fastgate",
+       "--case",
+       "live_concurrent"
+      ],
       "strength": 24000
      }
     ]
@@ -422,14 +431,466 @@
       "target": "web",
       "kind": "test",
       "subject": null,
-      "evidence": {"log_bytes": 1048576},
+      "evidence": {
+       "log_bytes": 1048576
+      },
       "message": "Quiet this target's log. Keep the output needed to diagnose failures.",
-      "next": ["fastgate", "last", "web"],
+      "next": [
+       "fastgate",
+       "last",
+       "web"
+      ],
       "strength": 1048576
      }
     ]
    }
   ]
+ },
+ "commands": {
+  "state": "read",
+  "runs": [
+   {
+    "id": "20261201T100930-77c1",
+    "project": "studio-3c1d2e4f5a6b",
+    "worktree": "/work/studio/.worktrees/slot-2",
+    "command": "gate",
+    "result": "failed",
+    "started_ms": 1764590070000,
+    "commit": "4bae43e3",
+    "filter": null,
+    "fast_gate": "0.1.52",
+    "whole_ms": 206000,
+    "parts": {
+     "state": "read",
+     "waited_ms": 18000,
+     "ready_ms": 8000,
+     "built_ms": 112000,
+     "tested_ms": 64000,
+     "finished_ms": 4000
+    },
+    "wait_reason": "needs 12.0 GiB, 8.1 GiB is free",
+    "targets": [
+     {
+      "kind": "test",
+      "target": "api",
+      "status": "failed",
+      "start_ms": 26000,
+      "end_ms": 202000,
+      "wall_ms": 176000,
+      "cases": {
+       "passed": 1209,
+       "failed": 2,
+       "skipped": 4,
+       "not_run": 0
+      },
+      "writes": {
+       "state": "read",
+       "bytes": 9600000000,
+       "source": "cgroup-io"
+      },
+      "cpu": {
+       "state": "read",
+       "cpu_ms": 1654400,
+       "waiting_ms": 2000
+      },
+      "phases": {
+       "state": "read",
+       "build_ms": 112000,
+       "test_ms": 64000,
+       "lock_wait_ms": 0
+      },
+      "placement": "disk",
+      "placement_reason": "no RAM budget is set",
+      "peak_bytes": 11811160064,
+      "log": "/home/u/.fastgate/runs/studio-3c1d2e4f5a6b/20261201T100930-77c1/api.log"
+     },
+     {
+      "kind": "test",
+      "target": "web",
+      "status": "passed",
+      "start_ms": 26000,
+      "end_ms": 120000,
+      "wall_ms": 94000,
+      "cases": {
+       "passed": 183,
+       "failed": 0,
+       "skipped": 0,
+       "not_run": 0
+      },
+      "writes": {
+       "state": "unknown",
+       "why": "another run wrote in the same group at the same time"
+      },
+      "cpu": {
+       "state": "unknown",
+       "why": "the runner did not say"
+      },
+      "phases": {
+       "state": "read",
+       "build_ms": null,
+       "test_ms": null,
+       "lock_wait_ms": null
+      },
+      "placement": null,
+      "placement_reason": null,
+      "peak_bytes": 6442450944,
+      "log": "/home/u/.fastgate/runs/studio-3c1d2e4f5a6b/20261201T100930-77c1/web.log"
+     },
+     {
+      "kind": "lint",
+      "target": "lint",
+      "status": "passed",
+      "start_ms": 26000,
+      "end_ms": 35000,
+      "wall_ms": 9000,
+      "cases": null,
+      "writes": {
+       "state": "unknown",
+       "why": "another run wrote in the same group at the same time"
+      },
+      "cpu": {
+       "state": "unknown",
+       "why": "the runner did not say"
+      },
+      "phases": {
+       "state": "read",
+       "build_ms": null,
+       "test_ms": null,
+       "lock_wait_ms": null
+      },
+      "placement": null,
+      "placement_reason": null,
+      "peak_bytes": null,
+      "log": null
+     }
+    ],
+    "reused": [
+     {
+      "target": "vector",
+      "origin": "20261201T094512-3e90",
+      "saved_ms": 104000
+     },
+     {
+      "target": "types",
+      "origin": "20261130T081500-11aa",
+      "saved_ms": null
+     }
+    ],
+    "failures": [
+     {
+      "target": "api",
+      "case_id": "billing::invoices::rounds_half_even",
+      "status": "failed",
+      "why": "assertion",
+      "location": "crates/api/tests/invoices.rs:88:9",
+      "cause": [
+       "assertion `left == right` failed: rounds half even",
+       "  left: 1.25",
+       " right: 1.24"
+      ],
+      "same_cause": 1,
+      "same_cases": [
+       "billing::invoices::rounds_to_cents"
+      ],
+      "rerun": "fastgate run --no-fail-fast api --case 'billing::invoices::rounds_half_even'",
+      "log": "/home/u/.fastgate/runs/studio-3c1d2e4f5a6b/20261201T100930-77c1/api.log"
+     }
+    ]
+   },
+   {
+    "id": "20261130T170200-0c41",
+    "project": "studio-3c1d2e4f5a6b",
+    "worktree": "/work/studio/.worktrees/slot-2",
+    "command": "run",
+    "result": "passed",
+    "started_ms": 1764529400000,
+    "commit": "77aa10c2",
+    "filter": null,
+    "fast_gate": "0.1.40",
+    "whole_ms": null,
+    "parts": {
+     "state": "unknown",
+     "why": "this run was kept by an older fastgate, which did not measure it"
+    },
+    "wait_reason": null,
+    "targets": [
+     {
+      "kind": "test",
+      "target": "api",
+      "status": "passed",
+      "start_ms": null,
+      "end_ms": null,
+      "wall_ms": 150000,
+      "cases": null,
+      "writes": {
+       "state": "unknown",
+       "why": "this run was kept by an older fastgate, which did not measure it"
+      },
+      "cpu": {
+       "state": "unknown",
+       "why": "this run was kept by an older fastgate, which did not measure it"
+      },
+      "phases": {
+       "state": "unknown",
+       "why": "this run was kept by an older fastgate, which did not measure it"
+      },
+      "placement": null,
+      "placement_reason": null,
+      "peak_bytes": null,
+      "log": null
+     }
+    ],
+    "reused": [],
+    "failures": []
+   }
+  ],
+  "kept": 3,
+  "oldest_ms": 1764500400000,
+  "keep_days": 92,
+  "causes": [
+   {
+    "project": "studio-3c1d2e4f5a6b",
+    "key": "9f2c5d1e0a7b4c3d8e6f1a2b3c4d5e6f",
+    "target": "api",
+    "location": "crates/api/tests/invoices.rs:88:9",
+    "cause": [
+     "assertion `left == right` failed: rounds half even",
+     "  left: 1.25",
+     " right: 1.24"
+    ],
+    "now": "failing",
+    "first_ms": 1764590070000,
+    "first_commit": "4bae43e3",
+    "last_ms": 1764590070000,
+    "commands": 1,
+    "last_command": "20261201T100930-77c1",
+    "case_count": 2,
+    "cases": [
+     "billing::invoices::rounds_half_even",
+     "billing::invoices::rounds_to_cents"
+    ],
+    "rerun": "fastgate run --no-fail-fast api --case 'billing::invoices::rounds_half_even'",
+    "log": "/home/u/.fastgate/runs/studio-3c1d2e4f5a6b/20261201T100930-77c1/api.log",
+    "places": [
+     {
+      "worktree": "/work/studio/.worktrees/slot-2",
+      "last_ms": 1764590070000,
+      "passed_ms": 1764529400000,
+      "passed_commit": "77aa10c2",
+      "came_back": 0,
+      "gone": false
+     }
+    ]
+   }
+  ],
+  "days": [
+   {
+    "age": 0,
+    "project": "studio-3c1d2e4f5a6b",
+    "passed": 0,
+    "failed": 1,
+    "not_run": 0,
+    "interrupted": 0,
+    "whole_ms": [
+     206000
+    ],
+    "parts": {
+     "waited_ms": 18000,
+     "ready_ms": 8000,
+     "built_ms": 112000,
+     "tested_ms": 64000,
+     "finished_ms": 4000
+    },
+    "parts_unknown": 0
+   },
+   {
+    "age": 1,
+    "project": "studio-3c1d2e4f5a6b",
+    "passed": 1,
+    "failed": 0,
+    "not_run": 0,
+    "interrupted": 1,
+    "whole_ms": [
+     160000
+    ],
+    "parts": {
+     "waited_ms": 0,
+     "ready_ms": 9000,
+     "built_ms": 90000,
+     "tested_ms": 58000,
+     "finished_ms": 3000
+    },
+    "parts_unknown": 1
+   }
+  ],
+  "targets": [
+   {
+    "age": 1,
+    "day": "2026-11-30",
+    "project": "studio-3c1d2e4f5a6b",
+    "kind": "test",
+    "target": "api",
+    "worktree": "/work/studio/.worktrees/slot-2",
+    "runs": 2,
+    "failed": 0,
+    "wall_ms": 300000,
+    "reused": 0,
+    "saved_ms": 0,
+    "saved_unknown": 0,
+    "write_bytes": 8600000000,
+    "write_unknown": 1,
+    "cpu_ms": 2700000,
+    "cpu_unknown": 0,
+    "build_ms": 180000,
+    "test_ms": 120000,
+    "phases_unknown": 0,
+    "first_commit": "4bae43e3",
+    "full_ms": [
+     150000
+    ]
+   },
+   {
+    "age": 0,
+    "day": "2026-12-01",
+    "project": "studio-3c1d2e4f5a6b",
+    "kind": "test",
+    "target": "api",
+    "worktree": "/work/studio/.worktrees/slot-2",
+    "runs": 1,
+    "failed": 1,
+    "wall_ms": 176000,
+    "reused": 0,
+    "saved_ms": 0,
+    "saved_unknown": 0,
+    "write_bytes": 9600000000,
+    "write_unknown": 0,
+    "cpu_ms": 1584000,
+    "cpu_unknown": 0,
+    "build_ms": 105600,
+    "test_ms": 70400,
+    "phases_unknown": 0,
+    "first_commit": "4bae43e3",
+    "full_ms": []
+   },
+   {
+    "age": 0,
+    "day": "2026-12-01",
+    "project": "studio-3c1d2e4f5a6b",
+    "kind": "test",
+    "target": "web",
+    "worktree": "/work/studio/.worktrees/slot-2",
+    "runs": 1,
+    "failed": 0,
+    "wall_ms": 94000,
+    "reused": 0,
+    "saved_ms": 0,
+    "saved_unknown": 0,
+    "write_bytes": 0,
+    "write_unknown": 1,
+    "cpu_ms": 846000,
+    "cpu_unknown": 0,
+    "build_ms": 56400,
+    "test_ms": 37600,
+    "phases_unknown": 0,
+    "first_commit": "4bae43e3",
+    "full_ms": [
+     94000
+    ]
+   },
+   {
+    "age": 0,
+    "day": "2026-12-01",
+    "project": "studio-3c1d2e4f5a6b",
+    "kind": "test",
+    "target": "vector",
+    "worktree": "/work/studio/.worktrees/slot-2",
+    "runs": 0,
+    "failed": 0,
+    "wall_ms": 0,
+    "reused": 1,
+    "saved_ms": 104000,
+    "saved_unknown": 0,
+    "write_bytes": 0,
+    "write_unknown": 0,
+    "cpu_ms": 0,
+    "cpu_unknown": 0,
+    "build_ms": 0,
+    "test_ms": 0,
+    "phases_unknown": 0,
+    "first_commit": null,
+    "full_ms": []
+   }
+  ],
+  "read_at_ms": 1764590398000
+ },
+ "disks": {
+  "state": "read",
+  "disks": [
+   {
+    "name": "nvme0n1",
+    "model": "Example 2TB",
+    "write_rate": 212000000,
+    "wear": {
+     "state": "read",
+     "percent_used": 3,
+     "written": 63146442752000,
+     "asked_at_ms": 1764589800000
+    },
+    "wear_fix": null,
+    "days": [
+     {
+      "age": 1,
+      "day": "2026-11-30",
+      "bytes": 702000000000,
+      "since_ms": 1764490400000,
+      "partial": true
+     },
+     {
+      "age": 0,
+      "day": "2026-12-01",
+      "bytes": 611000000000,
+      "since_ms": 1764547200000,
+      "partial": false
+     }
+    ]
+   },
+   {
+    "name": "sda",
+    "model": null,
+    "write_rate": null,
+    "wear": {
+     "state": "unknown",
+     "why": "sda is not an NVMe disk, and other disks report their wear each in their own way"
+    },
+    "wear_fix": null,
+    "days": []
+   }
+  ],
+  "folders": [
+   {
+    "what": "home",
+    "on": {
+     "state": "read",
+     "disks": [
+      "nvme0n1"
+     ]
+    },
+    "free": 429000000000,
+    "total": 2000000000000
+   },
+   {
+    "what": "folder",
+    "on": {
+     "state": "read",
+     "disks": [
+      "sda"
+     ]
+    },
+    "free": null,
+    "total": null
+   }
+  ],
+  "read_at_ms": 1764590400000
  },
  "config": {
   "state": "read",

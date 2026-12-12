@@ -1,0 +1,120 @@
+//! The targets a run's report lists: what each one that ran cost, and which passes it reused.
+
+use super::{Stages, array};
+use fastgate_analytics::commands::{Busy, Cases, Measured, Phases, Reused, TargetCost};
+use serde_json::Value;
+use std::time::Duration;
+
+/// Every target that did not reuse a pass, in the report's order.
+pub(super) fn run(doc: &Value, stages: &Stages) -> Vec<TargetCost> {
+    array(&doc["targets"])
+        .filter(|target| origin(target).is_none())
+        .filter_map(|target| cost(target, stages))
+        .collect()
+}
+
+pub(super) fn reused(doc: &Value) -> Vec<Reused> {
+    array(&doc["targets"])
+        .filter_map(|target| {
+            Some(Reused {
+                target: target["name"].as_str()?.to_owned(),
+                origin: origin(target)?.to_owned(),
+                saved: None,
+            })
+        })
+        .collect()
+}
+
+fn origin(target: &Value) -> Option<&str> {
+    target["reused"]["origin"].as_str()
+}
+
+fn cost(target: &Value, stages: &Stages) -> Option<TargetCost> {
+    let name = target["name"].as_str()?;
+    let wall = target["wall_ms"]
+        .as_f64()
+        .filter(|ms| *ms > 0.0)
+        .map_or(Duration::ZERO, |ms| Duration::from_secs_f64(ms / 1000.0));
+    let started = !wall.is_zero();
+    Some(TargetCost {
+        kind: "test".into(),
+        target: name.to_owned(),
+        status: target["status"].as_str()?.to_owned(),
+        span: stages.extent(name),
+        wall,
+        cases: cases(&target["cases"]),
+        writes: ran(started, || writes(target)),
+        cpu: ran(started, || busy(target)),
+        phases: ran(started, || phases(&target["phases"])),
+        placement: target["build_placement"].as_str().map(|name| {
+            let reason = target["build_placement_reason"].as_str();
+            (name.to_owned(), reason.map(str::to_owned))
+        }),
+        peak_bytes: target["peak_bytes"].as_u64(),
+        log: text(&target["log"]),
+    })
+}
+
+fn ran<T>(started: bool, read: impl FnOnce() -> Measured<T>) -> Measured<T> {
+    if started {
+        read()
+    } else {
+        Err("it never started".into())
+    }
+}
+
+fn writes(target: &Value) -> Measured<(u64, String)> {
+    match (
+        target["write_bytes"].as_u64(),
+        text(&target["write_source"]),
+    ) {
+        (Some(bytes), Some(source)) => Ok((bytes, source)),
+        _ => Err(text(&target["write_reason"])
+            .unwrap_or_else(|| "the report gives no reason".to_owned())),
+    }
+}
+
+fn busy(target: &Value) -> Measured<Busy> {
+    target["cpu_ms"]
+        .as_u64()
+        .map(|cpu| Busy {
+            cpu: Duration::from_millis(cpu),
+            waiting: millis(&target["waiting_ms"]),
+        })
+        .ok_or_else(|| "this system did not count its processor time".into())
+}
+
+fn phases(phases: &Value) -> Measured<Phases> {
+    if !phases.is_object() {
+        return Err("a part of it did not report its building and testing".into());
+    }
+    Ok(Phases {
+        build: millis(&phases["build_ms"]),
+        test: millis(&phases["test_ms"]),
+        lock_wait: millis(&phases["lock_wait_ms"]),
+    })
+}
+
+fn cases(counts: &Value) -> Option<Cases> {
+    let count = |key: &str| {
+        let count = counts[key].as_u64()?;
+        Some(u32::try_from(count).unwrap_or(u32::MAX))
+    };
+    Some(Cases {
+        passed: count("passed")?,
+        failed: count("failed")?,
+        skipped: count("skipped")?,
+        not_run: count("not_run")?.saturating_add(count("unjudged")?),
+    })
+}
+
+fn millis(value: &Value) -> Option<Duration> {
+    value.as_u64().map(Duration::from_millis)
+}
+
+fn text(value: &Value) -> Option<String> {
+    value
+        .as_str()
+        .filter(|text| !text.is_empty())
+        .map(str::to_owned)
+}

@@ -212,6 +212,13 @@ pub fn record_input_snapshot() {
     }
 }
 
+/// Milliseconds since the trace's clock started, at the first process of this command.
+pub fn elapsed_ms() -> f64 {
+    RECORDER
+        .get()
+        .map_or(0.0, |rec| rec.relative_us(now_us()) as f64 / 1000.0)
+}
+
 pub fn merge(packet: TracePacket) {
     if let Some(rec) = RECORDER.get() {
         rec.merge(packet);

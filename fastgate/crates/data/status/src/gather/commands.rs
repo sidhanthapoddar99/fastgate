@@ -1,0 +1,57 @@
+//! The kept commands, read again after a command ends and when a new day begins.
+
+use super::disks::Kept;
+use crate::doc::{Commands, Part};
+use crate::read::commands::{Read, read};
+use crate::read::history;
+use crate::stored::{Stamp, Stored};
+use std::path::Path;
+use std::time::{Duration, Instant};
+
+#[derive(Default)]
+pub(super) struct Reader(Option<Stored<Read>>);
+
+impl Reader {
+    /// Reads the store again when it is due. `history` gives the runs of older versions.
+    pub(super) fn refresh(
+        &mut self,
+        home: &Path,
+        stamp: Stamp,
+        history: Option<&history::Read>,
+        (now, at_ms): (Instant, u64),
+        every: Duration,
+    ) {
+        // Every age counts from today, so a new day is read again although no file changed.
+        let today = self.kept().and_then(|read| read.today.as_ref());
+        let new_day = today
+            .is_some_and(|today| i64::try_from(at_ms).is_ok_and(|at_ms| at_ms >= today.ends_ms));
+        if new_day || !Stored::stands(self.0.as_ref(), &stamp, now, every) {
+            let runs = history.map_or(&[][..], |read| &read.history.runs);
+            self.0 = Some(Stored::read(home, stamp, now, |r| read(r, at_ms, runs)));
+        }
+    }
+
+    fn kept(&self) -> Option<&Read> {
+        self.0.as_ref()?.read.as_ref().ok()?.as_ref()
+    }
+
+    pub(super) fn disks(&self) -> Kept<'_> {
+        self.kept().map_or_else(Kept::default, |read| Kept {
+            days: &read.disks,
+            today: read.today.as_ref(),
+        })
+    }
+
+    pub(super) fn part(&self) -> Part<Commands> {
+        match self.0.as_ref().map(|stored| &stored.read) {
+            Some(Ok(Some(read))) => Part::Read(read.commands.clone()),
+            Some(Ok(None)) => Part::None {
+                why: "no runs yet: the store holds no commands".into(),
+            },
+            Some(Err(why)) => Part::Unknown { why: why.clone() },
+            None => Part::Unknown {
+                why: "fastgate's home could not be found".into(),
+            },
+        }
+    }
+}

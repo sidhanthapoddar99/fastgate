@@ -159,15 +159,23 @@ impl Waits {
         }
     }
 
-    pub(super) fn attach(&self, json: bool, printed: &mut Printed) {
+    /// Each ticket that waited, with what held it. Null when none did.
+    pub(crate) fn evidence(&self) -> serde_json::Value {
         let tickets = self
             .tickets
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         if tickets.is_empty() {
+            return serde_json::Value::Null;
+        }
+        serde_json::to_value(&*tickets).expect("admission evidence serializes")
+    }
+
+    pub(super) fn attach(&self, json: bool, printed: &mut Printed) {
+        let evidence = self.evidence();
+        if evidence.is_null() {
             return;
         }
-        let evidence = serde_json::to_value(&*tickets).expect("admission evidence serializes");
         if json {
             let mut document: serde_json::Value =
                 serde_json::from_str(&printed.stdout).expect("a JSON command receipt");

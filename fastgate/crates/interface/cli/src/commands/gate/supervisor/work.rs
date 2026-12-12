@@ -18,6 +18,9 @@ use fastgate_queue::{Lease, Queue, launch::Interrupt};
 use fastgate_store::{Home, ProjectId};
 use std::time::{Duration, Instant};
 
+/// The test step's place among the gate's steps.
+const TESTS: usize = 2;
+
 pub(super) struct Work<'a, 'b> {
     pub(super) ctx: &'a Ctx<'a>,
     pub(super) args: &'a ArgMatches,
@@ -46,9 +49,17 @@ impl Work<'_, '_> {
         let mut tests = Some(tests);
         for index in report.requested_rungs() {
             let start = Instant::now();
-            let row = if interrupt.requested() {
+            let written = fastgate_exec::process::writes::by_ended_children();
+            let mut row = if interrupt.requested() {
                 Row::new(Status::Interrupted, Duration::ZERO, None, String::new())
             } else {
+                // The tests time their own stages.
+                let _check = (index != TESTS).then(|| {
+                    fastgate_base::trace::target_span(
+                        "check_run",
+                        super::super::report::RUNGS[index],
+                    )
+                });
                 let (name, outcome) = match index {
                     0 => (
                         "lint",
@@ -66,7 +77,7 @@ impl Work<'_, '_> {
                             clippy.as_mut(),
                         ),
                     ),
-                    2 => {
+                    TESTS => {
                         if !self.mode.test_only() {
                             self.verify_test_selection(binding)?;
                         }
@@ -82,6 +93,9 @@ impl Work<'_, '_> {
                 };
                 Row::outcome(name, outcome, start.elapsed())
             };
+            row.write_bytes = fastgate_exec::process::writes::by_ended_children()
+                .zip(written)
+                .and_then(|(after, before)| after.checked_sub(before));
             let stop = row.status.stops();
             report.rungs[index] = row;
             capture::checkpoint(report, index)?;

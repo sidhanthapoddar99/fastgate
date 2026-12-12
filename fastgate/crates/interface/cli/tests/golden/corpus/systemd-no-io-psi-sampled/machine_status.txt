@@ -156,6 +156,144 @@ exit: Some(0)
       ],
       "read_at_ms": <live>
     },
+    "commands": {
+      "state": "read",
+      "runs": [
+        {
+          "id": "<run>",
+          "project": "<project-name>-<hex>",
+          "worktree": "<project>",
+          "command": "run",
+          "result": "passed",
+          "started_ms": <live>,
+          "commit": <live>,
+          "filter": null,
+          "fast_gate": "<version>",
+          "whole_ms": <live>,
+          "parts": {
+            "state": "read",
+            "waited_ms": <live>,
+            "ready_ms": <live>,
+            "built_ms": 0,
+            "tested_ms": <live>,
+            "finished_ms": <live>
+          },
+          "wait_reason": null,
+          "targets": [
+            {
+              "kind": "test",
+              "target": "pass",
+              "status": "passed",
+              "start_ms": <live>,
+              "end_ms": <live>,
+              "wall_ms": <live>,
+              "cases": {
+                "passed": 1,
+                "failed": 0,
+                "skipped": 0,
+                "not_run": 0
+              },
+              "writes": {
+                "state": "read",
+                "bytes": 0,
+                "source": "getrusage"
+              },
+              "cpu": {
+                "state": "read",
+                "cpu_ms": <live>,
+                "waiting_ms": <live>
+              },
+              "phases": {
+                "state": "read",
+                "build_ms": null,
+                "test_ms": null,
+                "lock_wait_ms": null
+              },
+              "placement": "disk",
+              "placement_reason": "this runner has no managed native Cargo entry",
+              "peak_bytes": <live>,
+              "log": "<home>/fastgate/logs/<project-name>-<hex>-<hex>/<run>/pass.log"
+            }
+          ],
+          "reused": [],
+          "failures": []
+        }
+      ],
+      "kept": 1,
+      "oldest_ms": <ms>,
+      "keep_days": 92,
+      "causes": [],
+      "days": [
+        {
+          "age": 0,
+          "project": "<project-name>-<hex>",
+          "passed": 1,
+          "failed": 0,
+          "not_run": 0,
+          "interrupted": 0,
+          "whole_ms": <live>,
+          "parts": {
+            "waited_ms": <live>,
+            "ready_ms": <live>,
+            "built_ms": 0,
+            "tested_ms": <live>,
+            "finished_ms": <live>
+          },
+          "parts_unknown": 0
+        }
+      ],
+      "targets": [
+        {
+          "age": 0,
+          "day": <live>,
+          "project": "<project-name>-<hex>",
+          "kind": "test",
+          "target": "pass",
+          "worktree": "<project>",
+          "runs": 1,
+          "failed": 0,
+          "wall_ms": <live>,
+          "reused": 0,
+          "saved_ms": 0,
+          "saved_unknown": 0,
+          "write_bytes": 0,
+          "write_unknown": 0,
+          "cpu_ms": <live>,
+          "cpu_unknown": 0,
+          "build_ms": 0,
+          "test_ms": 0,
+          "phases_unknown": 0,
+          "first_commit": "<hex>",
+          "full_ms": <live>
+        }
+      ],
+      "read_at_ms": <live>
+    },
+    "disks": {
+      "state": "read",
+      "disks": [],
+      "folders": [
+        {
+          "what": "home",
+          "on": {
+            "state": "unknown",
+            "why": "the folder is on tmpfs, which is not a disk of this computer"
+          },
+          "free": <live>,
+          "total": <live>
+        },
+        {
+          "what": "folder",
+          "on": {
+            "state": "unknown",
+            "why": "the folder is on tmpfs, which is not a disk of this computer"
+          },
+          "free": <live>,
+          "total": <live>
+        }
+      ],
+      "read_at_ms": <live>
+    },
     "config": {
       "state": "read",
       "root": "<project>",

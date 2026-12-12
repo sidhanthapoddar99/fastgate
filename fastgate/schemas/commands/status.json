@@ -18,6 +18,437 @@
     }
   ],
   "$defs": {
+    "command_parts": {
+      "type": "object",
+      "required": ["waited_ms", "ready_ms", "built_ms", "tested_ms", "finished_ms"],
+      "properties": {
+        "waited_ms": {"type": "integer", "minimum": 0},
+        "ready_ms": {"type": "integer", "minimum": 0},
+        "built_ms": {"type": "integer", "minimum": 0},
+        "tested_ms": {"type": "integer", "minimum": 0},
+        "finished_ms": {"type": "integer", "minimum": 0}
+      },
+      "description": "A command's whole time, each moment counted once. The five add up to it."
+    },
+    "command_target": {
+      "type": "object",
+      "required": [
+        "kind",
+        "target",
+        "status",
+        "start_ms",
+        "end_ms",
+        "wall_ms",
+        "cases",
+        "writes",
+        "cpu",
+        "phases",
+        "placement",
+        "placement_reason",
+        "peak_bytes",
+        "log"
+      ],
+      "properties": {
+        "kind": {"enum": ["test", "lint", "typecheck", "check"]},
+        "target": {"type": "string"},
+        "status": {"type": "string"},
+        "start_ms": {"oneOf": [{"type": "integer", "minimum": 0}, {"type": "null"}]},
+        "end_ms": {"oneOf": [{"type": "integer", "minimum": 0}, {"type": "null"}]},
+        "wall_ms": {"type": "integer", "minimum": 0},
+        "cases": {
+          "oneOf": [
+            {
+              "type": "object",
+              "required": ["passed", "failed", "skipped", "not_run"],
+              "properties": {
+                "passed": {"type": "integer", "minimum": 0},
+                "failed": {"type": "integer", "minimum": 0},
+                "skipped": {"type": "integer", "minimum": 0},
+                "not_run": {"type": "integer", "minimum": 0}
+              }
+            },
+            {"type": "null"}
+          ]
+        },
+        "writes": {
+          "oneOf": [
+            {
+              "type": "object",
+              "required": ["state", "bytes", "source"],
+              "properties": {
+                "state": {"const": "read"},
+                "bytes": {"type": "integer", "minimum": 0},
+                "source": {"type": "string"}
+              }
+            },
+            {"$ref": "#/$defs/not_read"}
+          ]
+        },
+        "cpu": {
+          "oneOf": [
+            {
+              "type": "object",
+              "required": ["state", "cpu_ms", "waiting_ms"],
+              "properties": {
+                "state": {"const": "read"},
+                "cpu_ms": {"type": "integer", "minimum": 0},
+                "waiting_ms": {"oneOf": [{"type": "integer", "minimum": 0}, {"type": "null"}]}
+              }
+            },
+            {"$ref": "#/$defs/not_read"}
+          ]
+        },
+        "phases": {
+          "oneOf": [
+            {
+              "type": "object",
+              "required": ["state", "build_ms", "test_ms", "lock_wait_ms"],
+              "properties": {
+                "state": {"const": "read"},
+                "build_ms": {"oneOf": [{"type": "integer", "minimum": 0}, {"type": "null"}]},
+                "test_ms": {"oneOf": [{"type": "integer", "minimum": 0}, {"type": "null"}]},
+                "lock_wait_ms": {"oneOf": [{"type": "integer", "minimum": 0}, {"type": "null"}]}
+              }
+            },
+            {"$ref": "#/$defs/not_read"}
+          ]
+        },
+        "placement": {"oneOf": [{"type": "string"}, {"type": "null"}]},
+        "placement_reason": {"oneOf": [{"type": "string"}, {"type": "null"}]},
+        "peak_bytes": {"oneOf": [{"type": "integer", "minimum": 0}, {"type": "null"}]},
+        "log": {"oneOf": [{"type": "string"}, {"type": "null"}]}
+      }
+    },
+    "command_failure": {
+      "type": "object",
+      "required": [
+        "target",
+        "case_id",
+        "status",
+        "why",
+        "location",
+        "cause",
+        "same_cause",
+        "same_cases",
+        "rerun",
+        "log"
+      ],
+      "properties": {
+        "target": {"type": "string"},
+        "case_id": {"oneOf": [{"type": "string"}, {"type": "null"}]},
+        "status": {"type": "string"},
+        "why": {"oneOf": [{"type": "string"}, {"type": "null"}]},
+        "location": {"oneOf": [{"type": "string"}, {"type": "null"}]},
+        "cause": {"type": "array", "items": {"type": "string"}},
+        "same_cause": {"type": "integer", "minimum": 0},
+        "same_cases": {"type": "array", "items": {"type": "string"}},
+        "rerun": {"oneOf": [{"type": "string"}, {"type": "null"}]},
+        "log": {"oneOf": [{"type": "string"}, {"type": "null"}]}
+      }
+    },
+    "command_run": {
+      "type": "object",
+      "required": [
+        "id",
+        "project",
+        "worktree",
+        "command",
+        "result",
+        "started_ms",
+        "commit",
+        "filter",
+        "fast_gate",
+        "whole_ms",
+        "parts",
+        "wait_reason",
+        "targets",
+        "reused",
+        "failures"
+      ],
+      "properties": {
+        "id": {"type": "string"},
+        "project": {"type": "string"},
+        "worktree": {"type": "string"},
+        "command": {"type": "string"},
+        "result": {"enum": ["passed", "failed", "not_run", "interrupted"]},
+        "started_ms": {"type": "integer"},
+        "commit": {"oneOf": [{"type": "string"}, {"type": "null"}]},
+        "filter": {"oneOf": [{"type": "string"}, {"type": "null"}]},
+        "fast_gate": {"type": "string"},
+        "whole_ms": {"oneOf": [{"type": "integer", "minimum": 0}, {"type": "null"}]},
+        "parts": {
+          "oneOf": [
+            {
+              "type": "object",
+              "required": ["state", "waited_ms", "ready_ms", "built_ms", "tested_ms", "finished_ms"],
+              "properties": {
+                "state": {"const": "read"},
+                "waited_ms": {"type": "integer", "minimum": 0},
+                "ready_ms": {"type": "integer", "minimum": 0},
+                "built_ms": {"type": "integer", "minimum": 0},
+                "tested_ms": {"type": "integer", "minimum": 0},
+                "finished_ms": {"type": "integer", "minimum": 0}
+              }
+            },
+            {"$ref": "#/$defs/not_read"}
+          ]
+        },
+        "wait_reason": {"oneOf": [{"type": "string"}, {"type": "null"}]},
+        "targets": {"type": "array", "items": {"$ref": "#/$defs/command_target"}},
+        "reused": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["target", "origin", "saved_ms"],
+            "properties": {
+              "target": {"type": "string"},
+              "origin": {"type": "string"},
+              "saved_ms": {"oneOf": [{"type": "integer", "minimum": 0}, {"type": "null"}]}
+            }
+          }
+        },
+        "failures": {"type": "array", "items": {"$ref": "#/$defs/command_failure"}}
+      },
+      "description": "One command, such as one gate. whole_ms is null and parts is unknown for a run an older fastgate kept."
+    },
+    "failure_cause": {
+      "type": "object",
+      "required": [
+        "project",
+        "key",
+        "target",
+        "location",
+        "cause",
+        "now",
+        "first_ms",
+        "first_commit",
+        "last_ms",
+        "commands",
+        "last_command",
+        "case_count",
+        "cases",
+        "rerun",
+        "log",
+        "places"
+      ],
+      "properties": {
+        "project": {"type": "string"},
+        "key": {"type": "string"},
+        "target": {"type": "string"},
+        "location": {"oneOf": [{"type": "string"}, {"type": "null"}]},
+        "cause": {"type": "array", "items": {"type": "string"}},
+        "now": {"enum": ["failing", "not-run", "sometimes", "passes", "gone"]},
+        "first_ms": {"type": "integer"},
+        "first_commit": {"oneOf": [{"type": "string"}, {"type": "null"}]},
+        "last_ms": {"type": "integer"},
+        "commands": {"type": "integer", "minimum": 0},
+        "last_command": {"type": "string"},
+        "case_count": {"type": "integer", "minimum": 0},
+        "cases": {"type": "array", "items": {"type": "string"}},
+        "rerun": {"oneOf": [{"type": "string"}, {"type": "null"}]},
+        "log": {"oneOf": [{"type": "string"}, {"type": "null"}]},
+        "places": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["worktree", "last_ms", "passed_ms", "passed_commit", "came_back", "gone"],
+            "properties": {
+              "worktree": {"type": "string"},
+              "last_ms": {"type": "integer"},
+              "passed_ms": {"oneOf": [{"type": "integer"}, {"type": "null"}]},
+              "passed_commit": {"oneOf": [{"type": "string"}, {"type": "null"}]},
+              "came_back": {"type": "integer", "minimum": 0},
+              "gone": {"type": "boolean"}
+            }
+          }
+        }
+      },
+      "description": "Equal failures as one. failing and not-run: nothing has passed since in some worktree. sometimes: it passes now and came back after a pass before. gone: every worktree it was met in is gone."
+    },
+    "command_day": {
+      "type": "object",
+      "required": [
+        "age",
+        "project",
+        "passed",
+        "failed",
+        "not_run",
+        "interrupted",
+        "whole_ms",
+        "parts",
+        "parts_unknown"
+      ],
+      "properties": {
+        "age": {"type": "integer", "minimum": 0},
+        "project": {"type": "string"},
+        "passed": {"type": "integer", "minimum": 0},
+        "failed": {"type": "integer", "minimum": 0},
+        "not_run": {"type": "integer", "minimum": 0},
+        "interrupted": {"type": "integer", "minimum": 0},
+        "whole_ms": {"type": "array", "items": {"type": "integer", "minimum": 0}},
+        "parts": {"$ref": "#/$defs/command_parts"},
+        "parts_unknown": {"type": "integer", "minimum": 0}
+      }
+    },
+    "target_day": {
+      "type": "object",
+      "required": [
+        "age",
+        "day",
+        "project",
+        "kind",
+        "target",
+        "worktree",
+        "runs",
+        "failed",
+        "wall_ms",
+        "reused",
+        "saved_ms",
+        "saved_unknown",
+        "write_bytes",
+        "write_unknown",
+        "cpu_ms",
+        "cpu_unknown",
+        "build_ms",
+        "test_ms",
+        "phases_unknown",
+        "first_commit",
+        "full_ms"
+      ],
+      "properties": {
+        "age": {"type": "integer", "minimum": 0},
+        "day": {"type": "string"},
+        "project": {"type": "string"},
+        "kind": {"enum": ["test", "lint", "typecheck", "check"]},
+        "target": {"type": "string"},
+        "worktree": {"type": "string"},
+        "runs": {"type": "integer", "minimum": 0},
+        "failed": {"type": "integer", "minimum": 0},
+        "wall_ms": {"type": "integer", "minimum": 0},
+        "reused": {"type": "integer", "minimum": 0},
+        "saved_ms": {"type": "integer", "minimum": 0},
+        "saved_unknown": {"type": "integer", "minimum": 0},
+        "write_bytes": {"type": "integer", "minimum": 0},
+        "write_unknown": {"type": "integer", "minimum": 0},
+        "cpu_ms": {"type": "integer", "minimum": 0},
+        "cpu_unknown": {"type": "integer", "minimum": 0},
+        "build_ms": {"type": "integer", "minimum": 0},
+        "test_ms": {"type": "integer", "minimum": 0},
+        "phases_unknown": {"type": "integer", "minimum": 0},
+        "first_commit": {"oneOf": [{"type": "string"}, {"type": "null"}]},
+        "full_ms": {"type": "array", "items": {"type": "integer", "minimum": 0}}
+      },
+      "description": "What one target cost in one worktree on one day. A sum leaves out the runs its _unknown counts, so it is a floor while that is not 0."
+    },
+    "part_commands": {
+      "oneOf": [
+        {
+          "type": "object",
+          "required": [
+            "state",
+            "runs",
+            "kept",
+            "oldest_ms",
+            "keep_days",
+            "causes",
+            "days",
+            "targets",
+            "read_at_ms"
+          ],
+          "properties": {
+            "state": {"const": "read"},
+            "runs": {"type": "array", "items": {"$ref": "#/$defs/command_run"}},
+            "kept": {"type": "integer", "minimum": 0},
+            "oldest_ms": {"oneOf": [{"type": "integer"}, {"type": "null"}]},
+            "keep_days": {"type": "integer", "minimum": 0},
+            "causes": {"type": "array", "items": {"$ref": "#/$defs/failure_cause"}},
+            "days": {"type": "array", "items": {"$ref": "#/$defs/command_day"}},
+            "targets": {"type": "array", "items": {"$ref": "#/$defs/target_day"}},
+            "read_at_ms": {"type": "integer", "minimum": 0}
+          }
+        },
+        {"$ref": "#/$defs/not_read"}
+      ]
+    },
+    "disk": {
+      "type": "object",
+      "required": ["name", "model", "write_rate", "wear", "wear_fix", "days"],
+      "properties": {
+        "name": {"type": "string"},
+        "model": {"oneOf": [{"type": "string"}, {"type": "null"}]},
+        "write_rate": {"oneOf": [{"type": "integer", "minimum": 0}, {"type": "null"}]},
+        "wear": {
+          "oneOf": [
+            {
+              "type": "object",
+              "required": ["state", "percent_used", "written", "asked_at_ms"],
+              "properties": {
+                "state": {"const": "read"},
+                "percent_used": {"type": "integer", "minimum": 0},
+                "written": {"type": "integer", "minimum": 0},
+                "asked_at_ms": {"type": "integer", "minimum": 0}
+              }
+            },
+            {"$ref": "#/$defs/not_read"}
+          ]
+        },
+        "wear_fix": {"oneOf": [{"type": "string"}, {"type": "null"}]},
+        "days": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["age", "day", "bytes", "since_ms", "partial"],
+            "properties": {
+              "age": {"type": "integer", "minimum": 0},
+              "day": {"type": "string"},
+              "bytes": {"type": "integer", "minimum": 0},
+              "since_ms": {"type": "integer"},
+              "partial": {"type": "boolean"}
+            }
+          }
+        }
+      },
+      "description": "A physical disk. write_rate needs two readings, so one document has null. A day's bytes are everything's; partial makes them a floor."
+    },
+    "part_disks": {
+      "oneOf": [
+        {
+          "type": "object",
+          "required": ["state", "disks", "folders", "read_at_ms"],
+          "properties": {
+            "state": {"const": "read"},
+            "disks": {"type": "array", "items": {"$ref": "#/$defs/disk"}},
+            "folders": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": ["what", "on", "free", "total"],
+                "properties": {
+                  "what": {"enum": ["home", "folder"]},
+                  "on": {
+                    "oneOf": [
+                      {
+                        "type": "object",
+                        "required": ["state", "disks"],
+                        "properties": {
+                          "state": {"const": "read"},
+                          "disks": {"type": "array", "items": {"type": "string"}}
+                        }
+                      },
+                      {"$ref": "#/$defs/not_read"}
+                    ]
+                  },
+                  "free": {"oneOf": [{"type": "integer", "minimum": 0}, {"type": "null"}]},
+                  "total": {"oneOf": [{"type": "integer", "minimum": 0}, {"type": "null"}]}
+                }
+              }
+            },
+            "read_at_ms": {"type": "integer", "minimum": 0}
+          }
+        },
+        {"$ref": "#/$defs/not_read"}
+      ]
+    },
     "worktree": {
       "type": "object",
       "required": ["root", "project", "targets", "changes_by_commit"],
@@ -126,6 +557,8 @@
         "insights": {
           "$ref": "#/$defs/part_insights"
         },
+        "commands": {"$ref": "#/$defs/part_commands"},
+        "disks": {"$ref": "#/$defs/part_disks"},
         "config": {
           "$ref": "#/$defs/part_config"
         },

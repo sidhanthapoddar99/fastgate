@@ -2,6 +2,7 @@
 
 pub mod affinity;
 pub mod capabilities;
+pub mod disk;
 pub mod isolation;
 pub mod process;
 pub mod producer;

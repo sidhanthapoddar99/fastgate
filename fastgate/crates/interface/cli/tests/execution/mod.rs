@@ -4,6 +4,7 @@ mod events;
 mod frame;
 mod grant_pressure;
 mod graph_queue;
+mod kept_costs;
 mod parts;
 mod plan;
 mod run;

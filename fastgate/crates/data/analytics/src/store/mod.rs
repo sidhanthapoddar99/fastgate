@@ -14,7 +14,7 @@ mod migrate;
 pub(crate) mod peek;
 
 pub(crate) use migrate::{
-    CASE_KEYS_SCHEMA, COMPLETION_SCHEMA, NATIVE_TIMINGS_SCHEMA, TIMINGS_SCHEMA,
+    CASE_KEYS_SCHEMA, COMMANDS_SCHEMA, COMPLETION_SCHEMA, NATIVE_TIMINGS_SCHEMA, TIMINGS_SCHEMA,
 };
 pub use migrate::{MIGRATIONS, Migration, OLDEST_KEY, Schema, check_usable, schema as read_schema};
 
@@ -22,12 +22,16 @@ use fastgate_base::fs::regular::{self, Refused};
 use fastgate_diag::{Diagnostic, Location, codes::home as code};
 use fastgate_store::Area;
 use fastgate_store::Home;
+use rusqlite::config::DbConfig;
 use rusqlite::{Connection, ErrorCode, OpenFlags, Transaction, TransactionBehavior};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 /// How long a writer waits for its turn before the write fails.
 pub const BUSY_TIMEOUT: Duration = Duration::from_secs(60);
+
+/// The longest write-ahead log a brief writer leaves behind, about 25 commands.
+const LONGEST_LOG: u64 = 1 << 20;
 
 /// The most the `-wal` file keeps after a checkpoint, so one large write does not leave a large file.
 const JOURNAL_SIZE_LIMIT: i64 = 64 << 20;
@@ -47,6 +51,28 @@ impl Store {
     /// Opens the home's store, creating and migrating it when needed.
     pub fn open(home: &Home) -> fastgate_diag::Result<Self> {
         Self::open_at(&home.path(Area::Store), MIGRATIONS)
+    }
+
+    /// As [`Store::open`], for a command that should end at once: it gives up on another writer
+    /// after `wait`, and its rows stay in the write-ahead log when it closes. Copying them into the
+    /// store waits for the disk, several times as long as the write, and the next command that
+    /// keeps timings copies them with its own. Every opener reads the log first, so one that has
+    /// grown past [`LONGEST_LOG`] is copied after all.
+    pub fn open_brief(home: &Home, wait: Duration) -> fastgate_diag::Result<Self> {
+        Self::open_brief_at(&home.path(Area::Store), wait)
+    }
+
+    pub(crate) fn open_brief_at(path: &Path, wait: Duration) -> fastgate_diag::Result<Self> {
+        let log = std::fs::metadata(peek::side(path, "-wal")).map_or(0, |log| log.len());
+        let store = Self::open_at_wait(path, MIGRATIONS, wait)?;
+        store
+            .conn
+            .set_db_config(
+                DbConfig::SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE,
+                log < LONGEST_LOG,
+            )
+            .map_err(|e| open_error(path, &e))?;
+        Ok(store)
     }
 
     /// Opens the store at `path` with these migration steps.

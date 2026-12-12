@@ -139,10 +139,13 @@ fn run(ctx: &Ctx<'_>, args: &ArgMatches) -> Result<Outcome, Failure> {
             Err(fault) => report.refused(fault).worker(Vec::new()),
         };
     }
-    Ok(match result {
-        Ok(warnings) => report.publish(ctx.json, warnings),
-        Err(fault) => report.refused(fault).publish(ctx.json, Vec::new()),
-    })
+    let (mut report, warnings) = match result {
+        Ok(warnings) => (report, warnings),
+        Err(fault) => (report.refused(fault), Vec::new()),
+    };
+    let costs = report.costs(ctx.admission.evidence());
+    crate::runview::record::settle(None, costs, report.exit());
+    Ok(report.publish(ctx.json, warnings))
 }
 
 /// Apply the same empty-selection verdict in either worker.
