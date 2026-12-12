@@ -81,6 +81,7 @@ for _ in {1..40}; do    # sshd and the boot script need a minute or two
   sleep "$POLL"
 done
 [[ $timer == *'scheduled for'* ]] || die "no shutdown timer is set on the server: ${timer:-no answer}"
+timer=$(grep -m1 'scheduled for' <<< "$timer")    # ssh's own notes come on the same stream
 ok "its timer is set: ${timer%%,*}"
 trap - EXIT INT TERM HUP
 
