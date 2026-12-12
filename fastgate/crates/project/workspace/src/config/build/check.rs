@@ -8,11 +8,15 @@ use super::duration;
 use super::values::{command_fault, file_command_fault, file_matcher, owns_fault};
 use crate::config::de::{Sink, Sourced, check_fields, read, unknown_key};
 use crate::config::keys::beta::BetaSection;
-use crate::config::keys::global::{Builds, CacheRetention, GLOBAL_KEYS, Reserve};
-use crate::config::keys::project::{
-    CacheSection, Defaults, ExternalDef, GroupDef, PROJECT_KEYS, ProjectSection, RuleDef,
-    RustSection, SelectionSection, ShareSection, StepDef, TargetDef,
+use crate::config::keys::global::{
+    GLOBAL_KEYS, GlobalCacheSection, GlobalGeneralSection, RamSection, Reserve, RetentionSection,
 };
+use crate::config::keys::project::{
+    CacheSection, ExternalDef, GeneralSection, GoSection, GoTestSection, GroupDef, PROJECT_KEYS,
+    RuleDef, RustSection, RustTestSection, SelectionSection, ShareSection, StepDef, TargetDef,
+    TestSection,
+};
+use crate::config::keys::test_profile::ProfileSection;
 use crate::config::tree::{Node, Value, join_index, join_key};
 use fastgate_base::amount::Unit;
 use fastgate_diag::{Diagnostic, codes};
@@ -32,8 +36,8 @@ pub fn project_layer(tree: &Node) -> Vec<Diagnostic> {
     for (name, entry) in &top.entries {
         let node = &entry.node;
         match name.as_str() {
-            "project" => check_fields::<ProjectSection>(node, name, &sink),
-            "defaults" => defaults(node, &sink, &mut faults),
+            "general" => general(node, &sink, &mut faults),
+            "test" => test_section(node, &sink, &mut faults),
             "selection" => check_fields::<SelectionSection>(node, name, &sink),
             "cache" => {
                 check_fields::<CacheSection>(node, name, &sink);
@@ -47,7 +51,8 @@ pub fn project_layer(tree: &Node) -> Vec<Diagnostic> {
                 let forms = [("cpu", Unit::Threads), ("memory", Unit::Memory)];
                 amounts(node, name, &forms, &mut faults);
             }
-            "rust" => check_fields::<RustSection>(node, name, &sink),
+            "rust" => rust_section(node, &sink, &mut faults),
+            "go" => go_section(node, &sink, &mut faults),
             "rule" => each_element::<RuleDef>(node, name, &sink),
             "group" => each_entry::<GroupDef>(node, name, &sink),
             "target" => {
@@ -120,28 +125,38 @@ pub fn global_layer(tree: &Node) -> Vec<Diagnostic> {
     let sink = Sink::default();
     let mut faults = Vec::new();
     known_keys(tree, GLOBAL_KEYS, &sink);
-    if let Some(node) = tree.at(&["defaults"]) {
-        defaults(node, &sink, &mut faults);
+    if let Some(node) = tree.at(&["general"]) {
+        check_fields::<GlobalGeneralSection>(node, "general", &sink);
     }
-    if let Some(node) = tree.at(&["db"]) {
-        check_fields::<crate::config::keys::database::DbSection>(node, "db", &sink);
-        faults.extend(super::database::db_section_faults(node));
+    if let Some(node) = tree.at(&["test"]) {
+        test_section(node, &sink, &mut faults);
     }
-    if let Some(node) = tree.at(&["reserve"]) {
-        reserve(node, &sink, &mut faults);
+    if let Some(node) = tree.at(&["rust"]) {
+        rust_section(node, &sink, &mut faults);
+    }
+    if let Some(node) = tree.at(&["go"]) {
+        go_section(node, &sink, &mut faults);
+    }
+    if let Some(node) = tree.at(&["cache"]) {
+        check_fields::<GlobalCacheSection>(node, "cache", &sink);
+        session_environment(node, &mut faults);
     }
     if let Some(node) = tree.at(&["log"]) {
         check_fields::<crate::config::keys::project::LogSection>(node, "log", &sink);
     }
-    if let Some(node) = tree.at(&["rust"]) {
-        check_fields::<crate::config::keys::global::RustSection>(node, "rust", &sink);
+    if let Some(node) = tree.at(&["ram"]) {
+        check_fields::<RamSection>(node, "ram", &sink);
+        amounts(node, "ram", &[("budget", Unit::Memory)], &mut faults);
     }
-    if let Some(node) = tree.at(&["cache"]) {
-        check_fields::<CacheRetention>(node, "cache", &sink);
+    if let Some(node) = tree.at(&["reserve"]) {
+        reserve(node, &sink, &mut faults);
     }
-    if let Some(node) = tree.at(&["builds"]) {
-        check_fields::<Builds>(node, "builds", &sink);
-        amounts(node, "builds", &[("ram-budget", Unit::Memory)], &mut faults);
+    if let Some(node) = tree.at(&["retention"]) {
+        check_fields::<RetentionSection>(node, "retention", &sink);
+    }
+    if let Some(node) = tree.at(&["db"]) {
+        check_fields::<crate::config::keys::database::DbSection>(node, "db", &sink);
+        faults.extend(super::database::db_section_faults(node));
     }
     let mut all = sink.into_diagnostics();
     all.append(&mut faults);
@@ -186,11 +201,70 @@ fn known_keys(tree: &Node, allowed: &[&str], sink: &Sink) {
     }
 }
 
-fn defaults(node: &Node, sink: &Sink, faults: &mut Vec<Diagnostic>) {
-    check_fields::<Defaults>(node, "defaults", sink);
+fn general(node: &Node, sink: &Sink, faults: &mut Vec<Diagnostic>) {
+    check_fields::<GeneralSection>(node, "general", sink);
+    if let Some(ver) = node.at(&["min-version"])
+        && let Value::String(text) = &ver.value
+        && fastgate_base::version::parse_semver(text).is_none()
+    {
+        faults.push(ver.source.place(
+            Diagnostic::error(
+                &codes::config::BAD_VALUE,
+                format!("`{text}` is not a valid version; use MAJOR.MINOR.PATCH, such as `0.2.0`"),
+            ),
+            "general.min-version",
+        ));
+    }
+}
+
+fn test_section(node: &Node, sink: &Sink, faults: &mut Vec<Diagnostic>) {
+    check_fields::<TestSection>(node, "test", sink);
+    check_budget(node, "test.budget", faults);
+}
+
+fn rust_section(node: &Node, sink: &Sink, faults: &mut Vec<Diagnostic>) {
+    check_fields_except::<RustSection>(node, "rust", &["test"], sink);
+    if let Some(test) = node.at(&["test"]) {
+        check_fields_except::<RustTestSection>(test, "rust.test", &["profile"], sink);
+        check_budget(test, "rust.test.budget", faults);
+        if let Some(profile) = test.at(&["profile"]) {
+            check_fields::<ProfileSection>(profile, "rust.test.profile", sink);
+        }
+    }
+}
+
+fn go_section(node: &Node, sink: &Sink, faults: &mut Vec<Diagnostic>) {
+    check_fields_except::<GoSection>(node, "go", &["test"], sink);
+    if let Some(test) = node.at(&["test"]) {
+        check_fields::<GoTestSection>(test, "go.test", sink);
+        check_budget(test, "go.test.budget", faults);
+    }
+}
+
+/// Checks each field of `node` as `T`, skipping nested sub-tables that are checked on their own
+/// so a fault in one field never hides another fault in the same sub-table.
+fn check_fields_except<T: DeserializeOwned>(node: &Node, key: &str, skip: &[&str], sink: &Sink) {
+    let Some(table) = node.table() else {
+        check_fields::<T>(node, key, sink);
+        return;
+    };
+    let mut filtered = crate::config::tree::Table::default();
+    for (name, entry) in &table.entries {
+        if !skip.contains(&name.as_str()) {
+            filtered.entries.insert(name.clone(), entry.clone());
+        }
+    }
+    let part = Node {
+        value: Value::Table(filtered),
+        ..node.clone_shallow()
+    };
+    check_fields::<T>(&part, key, sink);
+}
+
+fn check_budget(node: &Node, key: &str, faults: &mut Vec<Diagnostic>) {
     if let Some(budget) = node.at(&["budget"])
         && let Value::String(text) = &budget.value
-        && let Some(d) = duration::fault(text, &budget.source, "defaults.budget")
+        && let Some(d) = duration::fault(text, &budget.source, key)
     {
         faults.push(d);
     }

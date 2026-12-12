@@ -36,8 +36,8 @@ pub(super) fn check(tree: &Node, faults: &mut Vec<Diagnostic>) {
             }
         }
     }
-    if let Some(node) = tree.at(&["project", "include"]) {
-        list(node, "project.include", Kind::Include, faults);
+    if let Some(node) = tree.at(&["general", "include"]) {
+        list(node, "general.include", Kind::Include, faults);
     }
     if let Some(node) = tree.at(&["cache", "exclude"]) {
         list(node, "cache.exclude", Kind::FolderName, faults);

@@ -19,16 +19,16 @@ pub struct ProjectFile {
     /// user's home with `~/`. Setting it in a file gives a warning on every load.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub config_dir: Option<Sourced<String>>,
-    /// The project's name and the files merged into this one.
+    /// Project identity, included files, minimum fastgate version, insights and default tier.
     #[serde(default)]
-    pub project: ProjectSection,
-    /// Settings every target takes unless it sets its own.
+    pub general: GeneralSection,
+    /// Cross-language test defaults. Also accepted as `[testing]`.
     #[serde(default)]
-    pub defaults: Defaults,
+    pub test: TestSection,
     /// How changed paths are found.
     #[serde(default)]
     pub selection: SelectionSection,
-    /// Directory exclusions for the declared results cache walk.
+    /// Directory exclusions for the declared results cache walk and inherited environment rules.
     #[serde(default)]
     pub cache: CacheSection,
     /// Where each run writes its log, `run.log`, and its report, `report.json`.
@@ -45,9 +45,12 @@ pub struct ProjectFile {
     /// its worktrees. Without it, a project may use the whole budget.
     #[serde(default)]
     pub share: ShareSection,
-    /// How the Rust test targets of one Cargo workspace build.
+    /// Rust language and Rust test settings.
     #[serde(default)]
     pub rust: RustSection,
+    /// Go language and Go test settings.
+    #[serde(default)]
+    pub go: GoSection,
     /// Ownership rules, tried in order: a changed path takes the owner of the first rule whose
     /// `paths` match it and whose `except` does not. A path no rule matches runs every default
     /// target. Each target's `owns` adds a rule after all of these.
@@ -80,8 +83,8 @@ pub const NAME_PATTERN: &str = "^[A-Za-z0-9][A-Za-z0-9_-]*$";
 /// The top-level keys of [`ProjectFile`], in file order.
 pub const PROJECT_KEYS: &[&str] = &[
     "config-dir",
-    "project",
-    "defaults",
+    "general",
+    "test",
     "selection",
     "cache",
     "log",
@@ -89,6 +92,7 @@ pub const PROJECT_KEYS: &[&str] = &[
     "external",
     "share",
     "rust",
+    "go",
     "rule",
     "group",
     "target",
@@ -167,49 +171,58 @@ fn default_excludes() -> Sourced<bool> {
     Sourced::default_value(true)
 }
 
+/// `[general]`: project identity, includes, minimum version, insights and default tier.
 #[derive(Debug, Clone, PartialEq, Default, Deserialize, Serialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields, rename_all = "kebab-case")]
-pub struct ProjectSection {
+pub struct GeneralSection {
+    /// Minimum fastgate version required to read this file (`MAJOR.MINOR.PATCH`), such as
+    /// `"0.2.0"`. Checked before any other key in `fastgate.toml`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(regex(pattern = fastgate_base::version::VERSION_PATTERN)))]
+    pub min_version: Option<Sourced<String>>,
     /// The project's ID, which names its share of fastgate's home. Without one, the project is
     /// named by its git common folder, so every worktree of a repository shares one ID.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub id: Option<Sourced<String>>,
     /// Globs of more TOML files merged in path order, such as `fastgate.d/*.toml`. A path
     /// starts from the project root, /, or the user's home with ~/. Each key may be set in
-    /// one file only; `[[rule]]`
-    /// lists join, this file's rules first.
+    /// one file only; `[[rule]]` lists join, this file's rules first.
     #[serde(default)]
     pub include: Vec<Sourced<String>>,
     /// Show new or worsening performance insights after a text run. Defaults to true.
     /// False silences the text suggestions while preserving the structured reports.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub show_insights: Option<Sourced<bool>>,
-}
-
-#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
-#[cfg_attr(feature = "schema", derive(JsonSchema))]
-#[serde(deny_unknown_fields, rename_all = "kebab-case")]
-pub struct Defaults {
     /// The tier a target runs in when it sets none.
     #[serde(default)]
     pub tier: Sourced<Tier>,
+}
+
+/// `[test]` (also accepted as `[testing]`): cross-language test defaults.
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(deny_unknown_fields, rename_all = "kebab-case")]
+pub struct TestSection {
     /// The time budget of one test in the fast tier: whole numbers above zero with units `h`,
     /// `m`, `s` and `ms`, each once, largest first, such as `30s` or `1m30s`.
     #[serde(default = "default_budget")]
     #[cfg_attr(feature = "schema", schemars(regex(pattern = fastgate_base::duration::PATTERN), length(min = 1)))]
     pub budget: Sourced<String>,
     /// Stop the selection after the first failing case, then run its neighbours.
-    #[serde(rename = "fail_fast", default = "default_fail_fast")]
+    #[serde(default = "default_fail_fast")]
     pub fail_fast: Sourced<bool>,
+    /// Ceiling on concurrent test cases per Rust or Go target. Never applies to `command` targets.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub threads: Option<Sourced<std::num::NonZeroU32>>,
 }
 
-impl Default for Defaults {
+impl Default for TestSection {
     fn default() -> Self {
         Self {
-            tier: Sourced::default(),
             budget: default_budget(),
             fail_fast: default_fail_fast(),
+            threads: None,
         }
     }
 }
@@ -274,17 +287,31 @@ pub struct ShareSection {
     pub memory: Option<Sourced<String>>,
 }
 
-/// `[rust]`: how the Rust test targets of one Cargo workspace build. Targets build together when
-/// they agree on their folder, command wrapper, variables, steps, manifest, output folder and
-/// profile, and each names its packages. A target with features builds with them when it names one
-/// package by its name, each feature is that package's own, and every other such target that names
-/// that package asks the same features of it. Cargo then turns them on in that package, and in
-/// others only where its feature table carries them. Targets that name their kinds build with
-/// those that name theirs, and targets that take Cargo's default kinds with each other.
-#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+/// `[rust]`: Rust language settings and `[rust.test]` test settings.
+#[derive(Debug, Clone, PartialEq, Default, Deserialize, Serialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields, rename_all = "kebab-case")]
 pub struct RustSection {
+    /// Ceiling on threads across Rust categories.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub threads: Option<Sourced<std::num::NonZeroU32>>,
+    /// How Rust test targets of one Cargo workspace build and run.
+    #[serde(default)]
+    pub test: RustTestSection,
+}
+
+/// `[rust.test]`: how Rust test targets of one Cargo workspace build and run.
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(deny_unknown_fields, rename_all = "kebab-case")]
+pub struct RustTestSection {
+    /// Ceiling on concurrent test cases per Rust target.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub threads: Option<Sourced<std::num::NonZeroU32>>,
+    /// Per-case time budget for fast-tier Rust targets, overriding `[test] budget`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(regex(pattern = fastgate_base::duration::PATTERN), length(min = 1)))]
+    pub budget: Option<Sourced<String>>,
     /// Build a run's Rust targets that agree with one `cargo test --no-run` for all their
     /// declared packages, so Cargo compiles each crate once. `false` gives every target its own
     /// Cargo call.
@@ -297,17 +324,46 @@ pub struct RustSection {
     pub one_target: Sourced<OneTarget>,
     /// Override selected fields of Cargo's default test profile.
     #[serde(default)]
-    pub test_profile: super::test_profile::TestProfile,
+    pub profile: super::test_profile::ProfileSection,
 }
 
-impl Default for RustSection {
+impl Default for RustTestSection {
     fn default() -> Self {
         Self {
+            threads: None,
+            budget: None,
             build_once: default_build_once(),
             one_target: Sourced::default(),
-            test_profile: Default::default(),
+            profile: Default::default(),
         }
     }
+}
+
+/// `[go]`: Go language settings and `[go.test]` test settings.
+#[derive(Debug, Clone, PartialEq, Default, Deserialize, Serialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(deny_unknown_fields, rename_all = "kebab-case")]
+pub struct GoSection {
+    /// Ceiling on threads across Go categories.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub threads: Option<Sourced<std::num::NonZeroU32>>,
+    /// Go test settings.
+    #[serde(default)]
+    pub test: GoTestSection,
+}
+
+/// `[go.test]`: Go test defaults.
+#[derive(Debug, Clone, PartialEq, Default, Deserialize, Serialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(deny_unknown_fields, rename_all = "kebab-case")]
+pub struct GoTestSection {
+    /// Ceiling on concurrent test cases per Go target.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub threads: Option<Sourced<std::num::NonZeroU32>>,
+    /// Per-case time budget for fast-tier Go targets, overriding `[test] budget`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(regex(pattern = fastgate_base::duration::PATTERN), length(min = 1)))]
+    pub budget: Option<Sourced<String>>,
 }
 
 fn default_build_once() -> Sourced<bool> {

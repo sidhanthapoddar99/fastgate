@@ -19,6 +19,9 @@ pub struct Node {
     /// For an element of an array, its index in the file that wrote it. Merging joins `rule`
     /// lists, so an error about a rule names its place in its own file, not in the joined list.
     pub local_index: Option<usize>,
+    /// When a renamed key or alias was normalized to its new path, the original table and key
+    /// spelling (such as `defaults.budget` or `testing.threads`) for diagnostics and `explain`.
+    pub original_key: Option<String>,
 }
 
 impl Node {
@@ -28,6 +31,7 @@ impl Node {
             value: Value::Bool(false),
             source: self.source.clone(),
             local_index: self.local_index,
+            original_key: self.original_key.clone(),
         }
     }
 
@@ -37,6 +41,7 @@ impl Node {
             value,
             source,
             local_index: None,
+            original_key: None,
         }
     }
 }

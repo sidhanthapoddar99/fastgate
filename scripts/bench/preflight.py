@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Stop a run of profile arms before it starts, unless every arm tests the same project with the same
-fastgate and their configs differ in nothing but [rust.test-profile].
+fastgate and their configs differ in nothing but [rust.test.profile] (or legacy [rust.test-profile]).
 
 runner.py calls check() for a plan block with a "preflight" entry: {"version": "0.1.212", "commit":
 "<the project's pinned commit>"}. When nothing is wrong, the configs are copied beside the results, so the run can be
@@ -20,14 +20,34 @@ def output(*command, cwd, env=None):
     return subprocess.run(command, cwd=cwd, env=env, check=True, text=True, capture_output=True).stdout
 
 
+PROFILE_PREFIXES = ("rust.test.profile.", "rust.test-profile.")
+
+
 def split_profile(text):
     """A home config without its test profile, and that profile."""
     home = tomllib.loads(text)
     rust = home.get("rust", {})
-    profile = rust.pop("test-profile", {})
+    test = rust.get("test", {})
+    profile = test.pop("profile", None)
+    if profile is None:
+        profile = rust.pop("test-profile", {})
+    if not test:
+        rust.pop("test", None)
     if not rust:
         home.pop("rust", None)
     return home, profile
+
+
+def profile_lines(shown):
+    """Normalized `key = value` lines for `[rust.test.profile]` or legacy `[rust.test-profile]`."""
+    out = []
+    for line in shown.splitlines():
+        left = line.split("  ")[0]
+        for prefix in PROFILE_PREFIXES:
+            if left.startswith(prefix):
+                out.append(left[len(prefix):])
+                break
+    return sorted(out)
 
 
 def check_checkout(checkout, commit):
@@ -75,8 +95,8 @@ def check(arms, homes, keep, version, commit):
             # version. Whether it applies the arm's profile is the proof.
             shown = output("mise", "exec", "--", "env", f"FASTGATE_HOME={cache_home / 'fastgate'}", "fastgate",
                            "config", "show", cwd=checkout)
-            used = sorted(line.split("  ")[0] for line in shown.splitlines() if line.startswith("rust.test-profile."))
-            if used != sorted(f"rust.test-profile.{key} = {json.dumps(value)}" for key, value in profile.items()):
+            used = profile_lines(shown)
+            if used != sorted(f"{key} = {json.dumps(value)}" for key, value in profile.items()):
                 found.append(f"fastgate applies {used or 'no profile'}, not the arm's own")
             seen[tool] = {"fastgate": f"{path} {hashlib.sha256(open(path, 'rb').read()).hexdigest()}",
                           "project config": (checkout / CONFIG).read_text(), "home config": home, "profile": profile}

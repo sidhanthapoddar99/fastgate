@@ -98,6 +98,53 @@ mod tests {
     }
 
     #[test]
+    fn old_style_and_new_style_configs_produce_identical_action_matching_0_1_214() {
+        let load_action = |cfg: &str| {
+            let dir = tempfile::tempdir().unwrap();
+            fs::create_dir(dir.path().join(".git")).unwrap();
+            fs::write(
+                dir.path().join("Cargo.toml"),
+                "[workspace]\nmembers = [\"a\"]\n",
+            )
+            .unwrap();
+            fs::write(dir.path().join("fastgate.toml"), cfg).unwrap();
+            let loaded = load(&LoadOptions::files_only(Find::Upward(dir.path().into()))).unwrap();
+            let root = loaded.root.to_string_lossy().into_owned();
+            action(&loaded, &loaded.config.runs["t"])
+                .unwrap()
+                .iter()
+                .map(|word| word.to_string_lossy().replace(&root, "<root>"))
+                .collect::<Vec<_>>()
+        };
+
+        // Exact 0.1.214 old-style config with no [rust.test-profile] set.
+        let old_plain = "[project]\nid = \"old-pass\"\n[defaults]\ntier = \"fast\"\nbudget = \"30s\"\nfail_fast = true\n[rust]\nbuild-once = true\none-target = \"alone\"\n[target.t]\nrunner = \"rust\"\npackages = [\"a\"]\n";
+        let new_plain = "[general]\nid = \"old-pass\"\ntier = \"fast\"\n[test]\nbudget = \"30s\"\nfail-fast = true\n[rust.test]\nbuild-once = true\none-target = \"alone\"\n[target.t]\nrunner = \"rust\"\npackages = [\"a\"]\n";
+        let a_old_plain = load_action(old_plain);
+        let a_new_plain = load_action(new_plain);
+        assert_eq!(a_old_plain, a_new_plain);
+        // Must match 0.1.214's exact Debug format (omitting empty test_profile).
+        assert_eq!(a_old_plain[0], "test:rust");
+        assert_eq!(a_old_plain[1], "<root>");
+        assert_eq!(a_old_plain[2], "Some(30s)");
+        assert_eq!(a_old_plain[3], "3600s");
+        assert!(
+            !a_old_plain[4].contains("test_profile"),
+            "{}",
+            a_old_plain[4]
+        );
+
+        // Old-style with [rust.test-profile] vs new-style [rust.test.profile].
+        let old_prof = format!(
+            "{old_plain}[rust.test-profile]\nopt-level = 0\ndebug = 0\nincremental = true\n"
+        );
+        let new_prof = format!(
+            "{new_plain}[rust.test.profile]\nopt-level = 0\ndebug = 0\nincremental = true\n"
+        );
+        assert_eq!(load_action(&old_prof), load_action(&new_prof));
+    }
+
+    #[test]
     fn each_rust_setting_changes_the_action() {
         let base = action_with("");
         for setting in [

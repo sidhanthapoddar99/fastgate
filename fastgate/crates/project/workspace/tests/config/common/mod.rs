@@ -68,6 +68,7 @@ impl Setup {
                     value: (*v).to_owned(),
                 })
                 .collect(),
+            running_version: None,
         }
     }
 
@@ -82,7 +83,7 @@ impl Setup {
 
 pub(super) fn budget_source(l: &Loaded) -> String {
     l.tree
-        .at(&["defaults", "budget"])
+        .at(&["test", "budget"])
         .map_or_else(|| Source::Default.to_string(), |n| n.source.to_string())
 }
 

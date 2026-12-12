@@ -1,8 +1,8 @@
 # What the worktrees of one repository share
 
-fastgate names a project by its repository's Git common directory, the folder `git rev-parse --git-common-dir` prints. Every worktree of one repository has the same common directory, so every worktree is the same project, with one share of the fastgate home. `[project] id` in `fastgate.toml` replaces the derived name. `fastgate status` prints the project's ID after the checkout path, so you can see that two worktrees agree.
+fastgate names a project by its repository's Git common directory, the folder `git rev-parse --git-common-dir` prints. Every worktree of one repository has the same common directory, so every worktree is the same project, with one share of the fastgate home. `[general] id` in `fastgate.toml` replaces the derived name. `fastgate status` prints the project's ID after the checkout path, so you can see that two worktrees agree.
 
-Two separate clones have two common directories, so they are two projects and share nothing. Give both the same `[project] id` when they should share a project budget and home records.
+Two separate clones have two common directories, so they are two projects and share nothing. Give both the same `[general] id` when they should share a project budget and home records.
 
 ## Shared across worktrees
 

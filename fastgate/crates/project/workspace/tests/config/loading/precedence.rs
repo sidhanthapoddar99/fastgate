@@ -49,7 +49,7 @@ fn a_global_value_no_layer_overrides_stands_with_its_source() {
     );
     let l = s.load(&[], &[]).expect("loads");
     assert_eq!(l.config.tier, Tier::Heavy);
-    let tier = l.tree.at(&["defaults", "tier"]).expect("tier");
+    let tier = l.tree.at(&["general", "tier"]).expect("tier");
     assert!(
         tier.source.to_string().ends_with("fastgate.toml:2:8"),
         "{}",
@@ -77,7 +77,7 @@ fn project_cache_exclusions_coexist_with_global_retention() {
     assert!(loaded.tree.at(&["cache", "keep-days"]).is_none());
     let global =
         fastgate_workspace::config::load_global(s.home.path()).expect("global cache loads");
-    assert_eq!(global.global.cache.keep_days.get(), 7);
+    assert_eq!(global.global.retention.keep_days.get(), 7);
 }
 
 #[test]
@@ -98,7 +98,7 @@ fn a_bad_value_from_a_variable_names_the_variable() {
 #[test]
 fn a_key_the_global_config_does_not_know_is_a_warning_and_a_project_key_an_error() {
     let global =
-        "[future-section]\nenabled = true\n[reserve]\nnew-knob = 1\n[defaults]\nlater = true\n";
+        "[future-section]\nenabled = true\n[reserve]\nnew-knob = 1\n[general]\nlater = true\n";
     let s = Setup::new(&[("fastgate.toml", TARGET)], &[("fastgate.toml", global)]);
     let l = s.load(&[], &[]).expect("an older version still loads");
     let keys: Vec<&str> = l
@@ -109,7 +109,7 @@ fn a_key_the_global_config_does_not_know_is_a_warning_and_a_project_key_an_error
         .collect();
     assert_eq!(
         keys,
-        ["future-section", "defaults.later", "reserve.new-knob"]
+        ["future-section", "general.later", "reserve.new-knob"]
     );
     assert!(
         l.warnings

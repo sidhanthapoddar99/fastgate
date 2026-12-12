@@ -86,14 +86,9 @@ fn a_key_in_two_project_files_and_project_in_an_include_are_errors() {
         &[
             (
                 "fastgate.toml",
-                &format!(
-                    "[project]\ninclude = [\"more.toml\"]\n[defaults]\ntier = \"fast\"\n{TARGET}"
-                ),
+                &format!("[general]\ninclude = [\"more.toml\"]\ntier = \"fast\"\n{TARGET}"),
             ),
-            (
-                "more.toml",
-                "[project]\nid = \"x\"\n[defaults]\ntier = \"heavy\"\n",
-            ),
+            ("more.toml", "[general]\nid = \"x\"\ntier = \"heavy\"\n"),
         ],
         &[],
     );
@@ -110,14 +105,14 @@ fn a_key_in_two_project_files_and_project_in_an_include_are_errors() {
     assert_eq!(
         got,
         [
-            ("FG2018", Some(("more.toml".into(), Some(1)))),
-            ("FG2019", Some(("more.toml".into(), Some(4))))
+            ("FG2018", Some(("more.toml".into(), Some(2)))),
+            ("FG2019", Some(("more.toml".into(), Some(3))))
         ],
-        "a refused `project` is left out, and the rest of the include still merges"
+        "a refused `general.id` is left out, and the rest of the include still merges"
     );
     std::fs::write(
         s.project.path().join("more.toml"),
-        "[defaults]\ntier = \"heavy\"\n",
+        "[general]\ntier = \"heavy\"\n",
     )
     .expect("write");
     let err = s.load(&[], &[]).expect_err("set twice");
@@ -127,7 +122,7 @@ fn a_key_in_two_project_files_and_project_in_an_include_are_errors() {
         (loc.file.as_path(), loc.line),
         (Path::new("more.toml"), Some(2))
     );
-    assert_eq!(err[0].notes[0], "first set at fastgate.toml:4:8");
+    assert_eq!(err[0].notes[0], "first set at fastgate.toml:3:8");
 }
 
 #[test]
@@ -157,7 +152,7 @@ fn include_globs_are_checked() {
     let s = Setup::new(
         &[(
             "fastgate.toml",
-            &format!("[project]\ninclude = [\"parts/*.toml\"]\n{TARGET}"),
+            &format!("[general]\ninclude = [\"parts/*.toml\"]\n{TARGET}"),
         )],
         &[],
     );
@@ -181,7 +176,7 @@ fn an_include_may_not_reach_outside_the_root_through_a_link() {
     let s = Setup::new(
         &[(
             "fastgate.toml",
-            &format!("[project]\ninclude = [\"parts/*.toml\"]\n{TARGET}"),
+            &format!("[general]\ninclude = [\"parts/*.toml\"]\n{TARGET}"),
         )],
         &[],
     );
@@ -286,7 +281,7 @@ fn a_file_name_that_is_not_utf8_keeps_its_value_and_its_exact_path() {
     let s = Setup::new(
         &[(
             "fastgate.toml",
-            &format!("[project]\ninclude = [\"parts/*.toml\"]\n{TARGET}"),
+            &format!("[general]\ninclude = [\"parts/*.toml\"]\n{TARGET}"),
         )],
         &[],
     );
@@ -297,7 +292,7 @@ fn a_file_name_that_is_not_utf8_keeps_its_value_and_its_exact_path() {
         .expect("an include named in any bytes loads");
     assert_eq!(l.config.tier, Tier::Heavy);
     assert_eq!(
-        l.project.defaults.tier.source.file(),
+        l.project.general.tier.source.file(),
         Some(Path::new("parts").join(bad).as_path())
     );
 
@@ -404,7 +399,7 @@ fn a_glob_refuses_each_matching_special_file_even_beside_a_regular_include() {
                 d.cause.contains(path)
                     && d.cause.contains("regular configuration file")
                     && d.location.as_ref().and_then(|loc| loc.key.as_deref())
-                        == Some("project.include[0]")
+                        == Some("general.include[0]")
             }),
             "{errors:?}"
         );

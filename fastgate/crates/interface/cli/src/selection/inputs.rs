@@ -52,7 +52,7 @@ pub(crate) fn unverified_with_tracked(
 fn config_unknown(loaded: &Loaded, tracked: Option<&[String]>, changes: &Changes) -> bool {
     if loaded
         .project
-        .project
+        .general
         .include
         .iter()
         .any(|glob| glob.value.contains(['*', '?', '[', '{']))

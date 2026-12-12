@@ -3,7 +3,7 @@ use fastgate_base::format::bytes;
 use fastgate_queue::builds::{self, Budget, Holding, Inventory};
 use fastgate_queue::{Store, machine};
 use fastgate_store::Area;
-use fastgate_workspace::config::global::Builds;
+use fastgate_workspace::config::global::RamSection;
 use serde::Serialize;
 use std::fmt::Write;
 
@@ -30,9 +30,9 @@ pub(super) struct Report {
 }
 
 impl Report {
-    fn empty(config: &Builds, checkouts: u32) -> Self {
+    fn empty(config: &RamSection, checkouts: u32) -> Self {
         Self {
-            mode: if config.ram_budget.is_some() {
+            mode: if config.budget.is_some() {
                 "configured"
             } else {
                 "disk"
@@ -57,9 +57,9 @@ impl Report {
         let home = fastgate_store::locate()?;
         let global = fastgate_workspace::config::load_global(&home.path)
             .map_err(crate::frame::spec::Failure)?;
-        let builds = &global.global.builds;
+        let ram = &global.global.ram;
         let checkouts = args.get_one::<u32>("ram-checkouts").copied().unwrap_or(1);
-        let mut result = Self::empty(builds, checkouts);
+        let mut result = Self::empty(ram, checkouts);
         if let Some(why) = builds::NOT_OFFERED {
             result.mode = "disk";
             result.note = Some(why.into());
@@ -77,7 +77,7 @@ impl Report {
     ) -> Result<(), String> {
         let seen = machine::probe().map_err(|d| d.cause)?;
         let limits = crate::commands::queue::limits(&global.reserve).map_err(|d| d.cause)?;
-        let budget = crate::commands::queue::ram_budget(&global.builds, seen.memory_total)?;
+        let budget = crate::commands::queue::ram_budget(&global.ram, seen.memory_total)?;
         self.record_budget(budget);
         let store = Store::existing(&Area::Queue.path(home)).map_err(|d| d.cause)?;
         let mut inventory = builds::inventory(store.as_ref()).map_err(|e| e.to_string())?;
@@ -116,7 +116,7 @@ impl Report {
         )?;
         self.proposed_checkouts = count;
         self.proposed_bytes = Some(bytes);
-        self.config = Some(format!("[builds]\nram-budget = \"{}GiB\"", bytes / GIB));
+        self.config = Some(format!("[ram]\nbudget = \"{}GiB\"", bytes / GIB));
         if count < self.requested_checkouts {
             self.note = Some("the proposal covers fewer checkouts than requested".into());
         }

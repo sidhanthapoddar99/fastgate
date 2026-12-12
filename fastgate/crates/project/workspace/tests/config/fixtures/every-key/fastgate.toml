@@ -1,23 +1,38 @@
 # A project config that sets every key fastgate.toml takes. Tests read it; keep it complete.
 config-dir = "machine"
 
-[project]
+[general]
+min-version = "0.1.0"
 id = "sample"
 include = []
 show-insights = true
-
-[defaults]
 tier = "fast"
+
+[test]
 budget = "30s"
-fail_fast = false
+fail-fast = false
+threads = 4
+
 [rust]
+threads = 4
+
+[rust.test]
+threads = 4
+budget = "30s"
 build-once = true
 one-target = "alone"
 
-[rust.test-profile]
+[rust.test.profile]
 opt-level = 0
 debug = "line-tables-only"
 incremental = true
+
+[go]
+threads = 4
+
+[go.test]
+threads = 4
+budget = "30s"
 
 [selection]
 ignore-untracked = ["Binary/**", "ISSetupFile/**"]

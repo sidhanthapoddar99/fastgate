@@ -19,8 +19,8 @@ fn config_show_effective_includes_defaults() {
     );
     assert_eq!(printed.exit, 0, "{}", printed.stderr);
     for row in [
-        "defaults.budget = \"30s\"  built-in default",
-        "target.t.tier = \"fast\"  from defaults.tier, built-in default",
+        "test.budget = \"30s\"  built-in default",
+        "target.t.tier = \"fast\"  from general.tier, built-in default",
     ] {
         assert!(printed.stdout.contains(row), "{}", printed.stdout);
     }

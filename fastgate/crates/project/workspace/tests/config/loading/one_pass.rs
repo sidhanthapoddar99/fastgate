@@ -108,10 +108,7 @@ fn a_broken_project_file_does_not_stop_the_extra_json_being_checked() {
     let s = Setup::new(
         &[
             ("fastgate.toml", "[target.t\n"),
-            (
-                "fastgate.extra.json",
-                "{\"defaults\": {\"tier\": \"warm\"}}",
-            ),
+            ("fastgate.extra.json", "{\"general\": {\"tier\": \"warm\"}}"),
         ],
         &[],
     );
@@ -133,7 +130,7 @@ fn a_bad_schema_line_keeps_the_rest_of_its_part() {
             ("fastgate.toml", TARGET),
             (
                 "fastgate.extra.json",
-                "{\"$schema\": 1, \"defaults\": {\"tier\": \"warm\"}}",
+                "{\"$schema\": 1, \"general\": {\"tier\": \"warm\"}}",
             ),
         ],
         &[],
@@ -154,7 +151,7 @@ fn a_bad_schema_line_keeps_the_rest_of_its_part() {
         .collect();
     assert_eq!(
         keys,
-        [Some("$schema".into()), Some("defaults.tier".into())],
+        [Some("$schema".into()), Some("general.tier".into())],
         "{err:?}"
     );
 }

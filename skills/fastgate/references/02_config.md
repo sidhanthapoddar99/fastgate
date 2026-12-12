@@ -1,6 +1,6 @@
 # Write and adapt fastgate.toml
 
-`fastgate.toml` names the targets (the checks fastgate can run), the groups, and the ordered `[[rule]]` list that gives each changed path an owner. Start from a template in `templates/`, then change it with the facts below. `fastgate config explain <key>` gives any key's meaning, type and default from the installed program.
+`fastgate.toml` names the targets (the checks fastgate can run), the groups, and the ordered `[[rule]]` list that gives each changed path an owner. Start from a template in `templates/`, then change it with the facts below. `fastgate config explain <key>` gives any key's meaning, type and default from the installed program, and `fastgate config explain <target> <key>` shows which file and table won a setting for one target and what lost.
 
 ## Contents
 
@@ -20,13 +20,20 @@
 
 1. built-in defaults;
 2. the global config, `fastgate.toml` in the fastgate home, for one machine;
-3. the project file and the files `project.include` merges into it;
+3. the project file and the files `general.include` merges into it;
 4. `fastgate.extra.json` beside it, for options a tool writes;
 5. `fastgate.local.toml` beside it, for one person's settings in one checkout. Git must ignore it (FG2026);
 6. `FASTGATE_*` variables, such as `FASTGATE_BUDGET`;
 7. command-line flags, such as `--budget`.
 
-`fastgate config show` prints every value set, with the file, line and column it came from. `fastgate config schema` prints the JSON Schema of `fastgate.toml`.
+When several layers and wide tables set the same option (such as `threads` or `budget`), fastgate joins them per file:
+
+1. A target's own `[target.<name>]` key beats every wide table in every file; between two files that name the target, the higher file wins.
+2. Within one file, the narrowest wide table wins: category (`[test]`, also spelled `[testing]`), then language (`[rust]`, `[go]`), then language-and-category (`[rust.test]`, `[go.test]`).
+3. Across files, the highest file that sets the option anywhere wins, even through a wider table (for example `[test] threads` in `fastgate.local.toml` beats `[rust.test] threads` in `fastgate.toml`). Wide `threads` is a ceiling for Rust and Go targets and never applies to `command` targets.
+4. Set `[general] min-version = "0.1.214"` in `fastgate.toml` to stop older fastgate binaries with `FG2035` before reading newer keys. Old table names (`[project]`, `[defaults]`, `[rust.test-profile]`, global `[builds]`, global `[cache]` retention) still load with one `FG2033` warning each; setting both old and new names in the same project file is `FG2034`.
+
+`fastgate config show` prints every value set, with the file, line and column it came from. `fastgate config explain <target> <key>` prints the winning value, every losing layer or table, and whether the setting enters the pass key or build group. `fastgate config schema` prints the JSON Schema of `fastgate.toml`.
 
 
 ## Targets
@@ -119,7 +126,7 @@ A `command` target with `rung = "lint"` or `"typecheck"` loads, but `fastgate ga
 
 ## Budgets and tiers
 
-Each test case is judged on its own time against its target's `budget`. A target that reports cases (a `rust` or `go` target, or a `command` target with `per-file` or `junit = true`) takes `[defaults] budget`, `30s` unless set, in the `fast` tier. In the `heavy` tier such a target sets its own `budget`, and FG6003 stops it without one. A case over its budget fails the run with FG6011, and the runner stops a case at three times its budget. Durations are whole numbers with `h`, `m`, `s` and `ms`, largest first, such as `1m30s`. `timeout` (default `60m`) is a separate backstop for a process that hangs outside any one case.
+Each test case is judged on its own time against its target's `budget`. A target that reports cases (a `rust` or `go` target, or a `command` target with `per-file` or `junit = true`) takes `[rust.test] budget` or `[go.test] budget` when set, otherwise `[test] budget`, `30s` unless set, in the `fast` tier. In the `heavy` tier such a target sets its own `budget`, and FG6003 stops it without one. A case over its budget fails the run with FG6011, and the runner stops a case at three times its budget. Durations are whole numbers with `h`, `m`, `s` and `ms`, largest first, such as `1m30s`. `timeout` (default `60m`) is a separate backstop for a process that hangs outside any one case.
 
 A whole-command target without `junit`, and a `parts` target, run as one case and get no budget unless they set one, so only `timeout` limits them. Set `budget` to judge the whole command's time, or turn on `junit` so each case is judged.
 
@@ -128,9 +135,9 @@ A whole-command target without `junit`, and a `parts` target, run as one case an
 - Commit `Cargo.lock`, as step 5 of `SKILL.md` § Adopt fastgate in a repository says. When a Rust target stops with exit 3 and a hint to run `mise install`, read the target's log first, because a missing lockfile shows only there.
 - The built-in runner applies `case-wrap` only to native test cases. The command receives the test executable and its arguments. For database tests, start a database session and set `case-wrap = ["fastgate", "wrap-db"]`.
 - `fastgate plan` can add Rust targets from Cargo metadata that the rules miss.
-- A run's Rust targets that agree on folder, wrapper, `env`, `needs`, manifest, `target-dir` and `profile`, and that each name `packages`, build with one `cargo test --no-run` for every package they declare, so Cargo compiles each crate once. Each target's `features` go to that call as `package/feature`, so they turn on in its own package, and in others only where that package's feature table carries them (`bx = ["a/y"]`); its tests then see the features Cargo unifies across the call, as one workspace `cargo test` with those features does. A target with `features` joins only when it names one package by its name, every feature is that package's own, and every other target that names that package asks the same features of it; otherwise it builds alone. A target whose own package fails to compile in a call that carries other targets' features builds alone, so another target's feature never fails it. The call selects every target kind a member names (`lib`, `bins`, `tests`, `test`), and each target runs only its own tests. When that would build a test some member does not run, the members that name the same kinds share a call instead. Targets that name no kinds group only with each other. Each target keeps its own verdict, and its `--json` report row says `"rust_build": "group"`; the build counts once in the run's `build_ms`, on the target that ran it. A pass stored from a group build is reused only by a group build, and one stored alone only by an alone build. A run that selects one such target builds it alone (`"alone"`), with its own features, unless `[rust] one-target = "group"`. `[rust] build-once = false` gives every target its own Cargo call.
-- Set `[rust.test-profile]` in the global `fastgate.toml`, the project file, or `fastgate.local.toml`. Each later layer overrides only the fields it sets. For example, `opt-level = 0` in the global file selects unoptimized tests across projects. Fastgate applies each set field to Cargo's default test profile and its existing package overrides. Cargo's usual incremental compilation rules still apply, including `CARGO_INCREMENTAL`. Targets that set `profile` use that profile's own settings.
-- Cargo controls its output directory by default. Set a positive `[builds] ram-budget` in the global config to let fastgate place eligible Rust builds on an existing tmpfs. An explicit `target-dir`, a custom Cargo output setting, or a run that borrows an enclosing lease keeps Cargo's original placement. Cargo keeps native and WASM output in their respective target profiles.
+- A run's Rust targets that agree on folder, wrapper, `env`, `needs`, manifest, `target-dir` and `profile`, and that each name `packages`, build with one `cargo test --no-run` for every package they declare, so Cargo compiles each crate once. Each target's `features` go to that call as `package/feature`, so they turn on in its own package, and in others only where that package's feature table carries them (`bx = ["a/y"]`); its tests then see the features Cargo unifies across the call, as one workspace `cargo test` with those features does. A target with `features` joins only when it names one package by its name, every feature is that package's own, and every other target that names that package asks the same features of it; otherwise it builds alone. A target whose own package fails to compile in a call that carries other targets' features builds alone, so another target's feature never fails it. The call selects every target kind a member names (`lib`, `bins`, `tests`, `test`), and each target runs only its own tests. When that would build a test some member does not run, the members that name the same kinds share a call instead. Targets that name no kinds group only with each other. Each target keeps its own verdict, and its `--json` report row says `"rust_build": "group"`; the build counts once in the run's `build_ms`, on the target that ran it. A pass stored from a group build is reused only by a group build, and one stored alone only by an alone build. A run that selects one such target builds it alone (`"alone"`), with its own features, unless `[rust.test] one-target = "group"`. `[rust.test] build-once = false` gives every target its own Cargo call.
+- Set `[rust.test.profile]` in the global `fastgate.toml`, the project file, or `fastgate.local.toml`. Each later layer overrides only the fields it sets; setting a field to `"project"` removes a lower layer's override and uses the project's own Cargo profile. For example, `opt-level = 0` in the global file selects unoptimized tests across projects. Fastgate applies each set field to Cargo's default test profile and its existing package overrides. Cargo's usual incremental compilation rules still apply, including `CARGO_INCREMENTAL`. Targets that set `profile` use that profile's own settings.
+- Cargo controls its output directory by default. Set a positive `[ram] budget` in the global config to let fastgate place eligible Rust builds on an existing tmpfs. An explicit `target-dir`, a custom Cargo output setting, or a run that borrows an enclosing lease keeps Cargo's original placement. Cargo keeps native and WASM output in their respective target profiles.
 
 ## `fastgate check`
 
@@ -162,15 +169,17 @@ Errors carry the file, line and column of the bad value. Fix every warning befor
 
 | Section | What it does | Learn more |
 |---|---|---|
-| `[project]` | `id`, `include` | `fastgate config explain project.id` |
-| `[defaults]` | `tier`, `budget`, `fail_fast` | `fastgate config explain defaults.budget` |
+| `[general]` | `min-version`, `id`, `include`, `show-insights`, `tier` | `fastgate config explain general.tier` |
+| `[test]` (`[testing]`) | `budget`, `fail-fast`, `threads` | `fastgate config explain test.budget` |
 | `[step.<name>]` | a preparation command several targets `needs`, run once per run | `fastgate config explain step` |
 | `[share]` | the most of the machine this project's runs may hold at once, across its worktrees | `06_queue-and-status.md` |
-| `[rust]` | `build-once` and `one-target`: whether a run's Rust targets share one Cargo build | `fastgate config explain rust.one-target` |
-| `[rust.test-profile]` | `opt-level`, `debug`, and `incremental` for Cargo's default test profile | `fastgate config explain rust.test-profile.opt-level` |
+| `[rust]` and `[rust.test]` | `threads`, `budget`, `build-once`, `one-target` | `fastgate config explain rust.test.one-target` |
+| `[rust.test.profile]` | `opt-level`, `debug`, and `incremental` (or `"project"`) for Cargo's default test profile | `fastgate config explain rust.test.profile.opt-level` |
+| `[go]` and `[go.test]` | `threads`, `budget` for Go test targets | `fastgate config explain go.test.budget` |
+| `[ram]` and `[retention]` (global) | machine RAM build `budget` and cache retention (`keep-days`, `max-pass-bytes`, `max-trace-bytes`) | `fastgate config explain ram.budget` |
 | `[log]` | where each run writes `run.log` and `report.json` | `fastgate config explain log.dir` |
 | `[selection]` | `ignore-untracked`: untracked paths that never count as changed | `fastgate config explain selection.ignore-untracked` |
-| `[cache]` | directory exclusions for the declared-inputs walk, `strip-session-env`, `env-mode`, and `pass-env` | `04_cache.md` |
+| `[cache]` | directory exclusions for the declared-inputs walk (project-only), plus `strip-session-env`, `env-mode`, and `pass-env` (project or global) | `04_cache.md` |
 | `[database.<name>]` | a test PostgreSQL server with a fresh copy per test case | `fastgate db --help` |
 | `[external]` | named filesystem trees targets read outside Git | `fastgate config explain external` |
 

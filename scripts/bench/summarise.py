@@ -99,7 +99,8 @@ def label(results, tool):
         home = tomllib.loads((results / "configs" / tool / "home.fastgate.toml").read_text())
     except OSError:
         return tool
-    profile = home.get("rust", {}).get("test-profile", {})
+    rust = home.get("rust", {})
+    profile = rust.get("test", {}).get("profile") or rust.get("test-profile", {})
     return f"{tool}: " + (", ".join(f"{k} = {json.dumps(v)}" for k, v in profile.items()) or "stock")
 
 

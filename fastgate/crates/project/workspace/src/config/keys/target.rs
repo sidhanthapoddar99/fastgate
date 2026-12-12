@@ -160,7 +160,7 @@ pub struct TargetDef {
     /// Variables set for every child of this target.
     #[serde(default)]
     pub env: BTreeMap<String, Sourced<String>>,
-    /// The time budget of one test case. Defaults to `defaults.budget` in the fast tier; a
+    /// The time budget of one test case. Defaults to `test.budget` in the fast tier; a
     /// heavy-tier target sets its own. A case over its budget fails.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "schema", schemars(regex(pattern = fastgate_base::duration::PATTERN), length(min = 1)))]
@@ -177,7 +177,7 @@ pub struct TargetDef {
     /// Which runs include this target.
     #[serde(default)]
     pub selection: Selection,
-    /// The tier this target runs in. Defaults to `defaults.tier`.
+    /// The tier this target runs in. Defaults to `general.tier`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tier: Option<Tier>,
     /// Globs of paths this target owns. Each target's `owns` becomes a rule after every

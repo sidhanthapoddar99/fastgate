@@ -50,16 +50,20 @@ const EXPLAIN: Doc = Doc {
     path: "config explain",
     examples: &[
         Example {
-            run: "fastgate config explain defaults.budget --config fastgate.toml --tier heavy --budget 1m",
+            run: "fastgate config explain test.budget --config fastgate.toml --tier heavy --budget 1m",
             does: "What the time budget is and where the named project gets it with these flags",
         },
         Example {
             run: "fastgate config explain target.web.covered-by",
             does: "What a target's covered-by key does",
         },
+        Example {
+            run: "fastgate config explain t general.tier",
+            does: "Which file and table won a setting for one target, and what lost",
+        },
     ],
     failing: &[Example {
-        run: "fastgate config explain defaults.tieer",
+        run: "fastgate config explain general.tieer",
         does: "Exit 2: no config key has this name",
     }],
     related: &["config show"],
@@ -154,11 +158,18 @@ fn show_command() -> Command {
 
 fn explain_command() -> Command {
     Command::new("explain")
-        .about("What a config key does, its default and its source in this project")
+        .about("What a config key does, or which file and table won a setting for one target")
+        .arg(
+            Arg::new("first")
+                .value_name("KEY|TARGET")
+                .required(true)
+                .help("A dotted key (general.tier, target.<name>.reaches), or a target name followed by a key"),
+        )
         .arg(
             Arg::new("key")
-                .required(true)
-                .help("A dotted key, such as defaults.tier, rule.paths or target.<name>.reaches"),
+                .value_name("KEY")
+                .required(false)
+                .help("The setting key to resolve for the named target"),
         )
         .args(load_args())
 }
@@ -257,7 +268,7 @@ fn show_config(
         .field("effective", is_effective)
         .field("values", &rows)
         .diagnostics(diagnostics)
-        .next("fastgate config explain defaults.tier"))
+        .next("fastgate config explain general.tier"))
 }
 
 #[derive(Serialize)]

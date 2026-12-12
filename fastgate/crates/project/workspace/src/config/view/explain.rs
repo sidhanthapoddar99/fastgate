@@ -37,12 +37,14 @@ pub struct Allowed {
     pub description: Option<String>,
 }
 
-/// Explains a dotted key, such as `defaults.tier`, `rule.paths` or `target.<name>.reaches`. A
+/// Explains a dotted key, such as `general.tier`, `rule.paths` or `target.<name>.reaches`. A
 /// real target name, `*` and `<name>` all stand for any name; `rule[0]` is the same as `rule`.
 pub fn explain(key: &str) -> fastgate_diag::Result<Explanation> {
-    let steps = steps(key).map_err(|why| {
+    let lookup = crate::config::load::migrate::canonical_key(key);
+    let effective_key = lookup.as_deref().unwrap_or(key);
+    let steps = steps(effective_key).map_err(|why| {
         Diagnostic::error(&codes::config::UNKNOWN_OPTION, why).note(
-            "a key is dotted names, such as defaults.tier, rule[0].paths or target.<name>.reaches",
+            "a key is dotted names, such as general.tier, rule[0].paths or target.<name>.reaches",
         )
     })?;
     let found: Vec<(&'static str, Found)> = [

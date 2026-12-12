@@ -149,12 +149,18 @@ impl Outcome {
     }
 
     pub(crate) fn diagnostic(mut self, d: Diagnostic) -> Self {
-        self.diagnostics.push(d);
+        if !(d.severity == Severity::Warning && self.diagnostics.contains(&d)) {
+            self.diagnostics.push(d);
+        }
         self
     }
 
     pub(crate) fn diagnostics(mut self, ds: impl IntoIterator<Item = Diagnostic>) -> Self {
-        self.diagnostics.extend(ds);
+        for d in ds {
+            if !(d.severity == Severity::Warning && self.diagnostics.contains(&d)) {
+                self.diagnostics.push(d);
+            }
+        }
         self
     }
 

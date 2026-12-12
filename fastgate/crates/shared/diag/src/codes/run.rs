@@ -31,11 +31,11 @@ pub const HEAVY_WITHOUT_BUDGET: Code = Code {
     id: "FG6003",
     exit: ExitClass::Usage,
     title: "a heavy-tier target sets no budget",
-    explain: "A fast-tier target takes `defaults.budget` for each test case. A heavy-tier target holds \
+    explain: "A fast-tier target takes `test.budget` for each test case. A heavy-tier target holds \
 slow cases on purpose, such as sweeps and real limits, so the fast budget would fail them and no other \
 number is written down. Set `budget` on the target, such as `budget = \"5m\"`; raising a budget is a \
 recorded decision.",
-    next: Some("fastgate config explain defaults.budget"),
+    next: Some("fastgate config explain test.budget"),
 };
 
 pub const CASE_FAILED: Code = Code {

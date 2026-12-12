@@ -3,6 +3,7 @@
 
 #[cfg(feature = "schema")]
 pub mod explain;
+pub mod explain_target;
 #[cfg(feature = "schema")]
 mod key_path;
 #[cfg(feature = "schema")]

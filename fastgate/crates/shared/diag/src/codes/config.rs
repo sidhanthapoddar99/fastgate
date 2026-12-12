@@ -111,7 +111,7 @@ pub const BAD_INCLUDE: Code = Code {
     id: "FG2017",
     exit: ExitClass::Usage,
     title: "an include is not valid",
-    explain: "`project.include` lists paths and globs such as `fastgate.d/*.toml`. Relative globs stay \
+    explain: "`general.include` lists paths and globs such as `fastgate.d/*.toml`. Relative globs stay \
 in the project. An explicit absolute or home-prefixed folder can hold external parts, and a link may \
 not leave the include's root. A literal path must name a file. Parts merge in path order.",
     next: Some("fastgate help config-files"),
@@ -120,9 +120,11 @@ not leave the include's root. A literal path must name a file. Parts merge in pa
 pub const NOT_IN_INCLUDE: Code = Code {
     id: "FG2018",
     exit: ExitClass::Usage,
-    title: "this key belongs only in fastgate.toml",
-    explain: "`[project]` names the project and its includes, so only the project file itself may set it. \
-Only a project or its local TOML may choose config-dir. Project sections belong in the project files.",
+    title: "this key is not allowed in this config file",
+    explain: "Each config key belongs to specific files: `general.min-version`, `general.id`, and \
+`general.include` belong only in `fastgate.toml`; `config-dir` and `[share]` belong in `fastgate.toml` \
+or `fastgate.local.toml`; `[ram]`, `[retention]`, `[reserve]`, and `[db]` belong in the global \
+`fastgate.toml`; and targets, rules, steps, and groups belong in project files.",
     next: Some("fastgate help config-files"),
 };
 
@@ -150,7 +152,7 @@ pub const EMPTY_INCLUDE: Code = Code {
     id: "FG2021",
     exit: ExitClass::Usage,
     title: "an include glob matches no file",
-    explain: "A glob in `project.include` matched no file, so it adds nothing. This is a warning: an \
+    explain: "A glob in `general.include` matched no file, so it adds nothing. This is a warning: an \
 empty folder of parts can be on purpose. Remove the glob if it is a leftover.",
     next: Some("fastgate help config-files"),
 };
@@ -221,7 +223,7 @@ pub const UNKNOWN_OPTION: Code = Code {
     id: "FG2030",
     exit: ExitClass::Usage,
     title: "no config key has this name",
-    explain: "`fastgate config explain <key>` takes a dotted key such as `defaults.tier`, \
+    explain: "`fastgate config explain <key>` takes a dotted key such as `general.tier`, \
 `rule.paths` or `target.<name>.reaches`. A name in angle brackets stands for any target or group name.",
     next: Some("fastgate config show"),
 };
@@ -252,6 +254,9 @@ pub const ALL: &[&Code] = &[
     &UNKNOWN_OPTION,
     &MULTIPLE_FILE_ROLES,
     &IGNORED_CACHE_EXCLUDES,
+    &DEPRECATED_KEY,
+    &DUPLICATE_KEY,
+    &MIN_VERSION,
 ];
 
 pub const IGNORED_CACHE_EXCLUDES: Code = Code {
@@ -260,4 +265,28 @@ pub const IGNORED_CACHE_EXCLUDES: Code = Code {
     title: "the built-in directory list has no effect when git-ignore is on",
     explain: "Git's ignore rules determine which paths a declared input glob skips when +`git-ignore` is on. The `cache.default-excludes` setting only controls the built-in list +for targets with `git-ignore` turned off.",
     next: Some("fastgate config explain cache.default-excludes"),
+};
+
+pub const DEPRECATED_KEY: Code = Code {
+    id: "FG2033",
+    exit: ExitClass::Usage,
+    title: "this config key has moved to a new table",
+    explain: "The old key name still loads during the transition window, with a warning naming its replacement. Update the file to the new table and key name.",
+    next: Some("fastgate config show"),
+};
+
+pub const DUPLICATE_KEY: Code = Code {
+    id: "FG2034",
+    exit: ExitClass::Usage,
+    title: "a config key is set under both its old and new names in one file",
+    explain: "Setting the same setting under its old and new names, or under both [test] and [testing], in one project or local file is ambiguous. In the global file both names may stand together only when their values are equal.",
+    next: Some("fastgate config show"),
+};
+
+pub const MIN_VERSION: Code = Code {
+    id: "FG2035",
+    exit: ExitClass::Usage,
+    title: "this project requires a newer version of fastgate",
+    explain: "The project's [general] min-version is newer than the running fastgate binary. Upgrade fastgate before running commands in this repository.",
+    next: Some("fastgate --version"),
 };

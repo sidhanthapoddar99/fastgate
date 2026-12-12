@@ -2,7 +2,9 @@
 //! not any one project's. These types are its one definition, as `project` is for the project file.
 
 use crate::config::de::Sourced;
-use crate::config::keys::project::{Defaults, LogSection};
+use crate::config::keys::project::{
+    EnvMode, GoSection, LogSection, RustSection, TestSection, Tier,
+};
 #[cfg(feature = "schema")]
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -14,45 +16,82 @@ use serde::{Deserialize, Serialize};
 #[serde(deny_unknown_fields, rename_all = "kebab-case")]
 #[cfg_attr(feature = "schema", schemars(title = "fastgate global config"))]
 pub struct GlobalFile {
-    /// This machine's defaults for every project. A project's own `[defaults]` win over them.
+    /// This machine's general defaults (`tier`, `show-insights`). A project's own `[general]` wins over them.
     #[serde(default)]
-    pub defaults: Defaults,
-    /// Resource budgets for the broker’s test PostgreSQL servers.
+    pub general: GlobalGeneralSection,
+    /// This machine's cross-language test defaults. Also accepted as `[testing]`.
     #[serde(default)]
-    pub db: super::database::DbSection,
+    pub test: TestSection,
+    /// Machine-wide Rust language and test defaults.
+    #[serde(default)]
+    pub rust: RustSection,
+    /// Machine-wide Go language and test defaults.
+    #[serde(default)]
+    pub go: GoSection,
+    /// Machine-wide environment filtering for test runs (`strip-session-env`, `env-mode`, `pass-env`).
+    #[serde(default)]
+    pub cache: GlobalCacheSection,
+    /// This machine's log setting for every project. A project's own `[log]` wins over it.
+    #[serde(default)]
+    pub log: LogSection,
+    /// Retained native build output on tmpfs, across all checkouts on this machine.
+    #[serde(default)]
+    pub ram: RamSection,
     /// How much of the machine fastgate leaves free for everything else, and how its runs share
     /// the rest. Every fastgate run on the machine, from every project and worktree, waits in one
     /// queue until its share fits.
     #[serde(default)]
     pub reserve: Reserve,
-    /// Retained native build output on tmpfs, across all checkouts on this machine.
-    #[serde(default)]
-    pub builds: Builds,
     /// Retention of completed runs and reusable cache entries.
     #[serde(default)]
-    pub cache: CacheRetention,
-    /// This machine's log setting for every project. A project's own `[log]` wins over it.
+    pub retention: RetentionSection,
+    /// Resource budgets for the broker’s test PostgreSQL servers.
     #[serde(default)]
-    pub log: LogSection,
-    /// Machine-wide defaults for Cargo's test profile.
-    #[serde(default)]
-    pub rust: RustSection,
+    pub db: super::database::DbSection,
 }
 
-/// The Rust settings that can be set for every project.
+/// `[general]` keys allowed in the global config.
 #[derive(Debug, Clone, PartialEq, Default, Deserialize, Serialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields, rename_all = "kebab-case")]
-pub struct RustSection {
+pub struct GlobalGeneralSection {
+    /// Show new or worsening performance insights after a text run. Defaults to true.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub show_insights: Option<Sourced<bool>>,
+    /// The tier a target runs in when it sets none.
     #[serde(default)]
-    pub test_profile: super::test_profile::TestProfile,
+    pub tier: Sourced<Tier>,
 }
 
-/// `[cache]`: retention in the fastgate home. Sizes are in bytes.
+/// `[cache]` keys allowed in the global config (inherited environment filtering).
+#[derive(Debug, Clone, PartialEq, Default, Deserialize, Serialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(deny_unknown_fields, rename_all = "kebab-case")]
+pub struct GlobalCacheSection {
+    /// Additional exact inherited environment names to remove before launching workloads.
+    #[serde(default)]
+    #[cfg_attr(
+        feature = "schema",
+        schemars(schema_with = "crate::config::session_environment::schema")
+    )]
+    pub strip_session_env: Vec<Sourced<String>>,
+    /// How inherited environment variables reach tests: `inherit` (default) or `strict`.
+    #[serde(default)]
+    pub env_mode: Sourced<EnvMode>,
+    /// Exact inherited environment names kept for workloads.
+    #[serde(default)]
+    #[cfg_attr(
+        feature = "schema",
+        schemars(schema_with = "crate::config::session_environment::pass_env_schema")
+    )]
+    pub pass_env: Vec<Sourced<String>>,
+}
+
+/// `[retention]`: retention in the fastgate home. Sizes are in bytes.
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(default, deny_unknown_fields, rename_all = "kebab-case")]
-pub struct CacheRetention {
+pub struct RetentionSection {
     /// Days to keep run artifacts and their retained logs.
     pub keep_days: std::num::NonZeroU32,
     /// Bytes of stored passing results to keep per project. Zero drops all passes.
@@ -61,7 +100,7 @@ pub struct CacheRetention {
     pub max_trace_bytes: u64,
 }
 
-impl Default for CacheRetention {
+impl Default for RetentionSection {
     fn default() -> Self {
         Self {
             keep_days: std::num::NonZeroU32::new(30).unwrap(),
@@ -71,25 +110,25 @@ impl Default for CacheRetention {
     }
 }
 
-/// `[builds]`: capacity for verified RAM-backed native build targets.
+/// `[ram]`: capacity for verified RAM-backed native build targets.
 #[derive(Debug, Clone, PartialEq, Default, Deserialize, Serialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields, rename_all = "kebab-case")]
-pub struct Builds {
+pub struct RamSection {
     /// Machine-wide RAM build budget. A positive value opts into builds on an existing tmpfs.
     /// If unset or zero, builds stay on disk.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "schema", schemars(regex(pattern = fastgate_base::amount::MEMORY_PATTERN)))]
-    pub ram_budget: Option<Sourced<String>>,
+    pub budget: Option<Sourced<String>>,
 }
 
-impl Builds {
+impl RamSection {
     /// Resolve an explicit cache budget, including zero.
     pub fn budget_bytes(&self, memory_total: u64) -> fastgate_diag::Result<Option<u64>> {
         use fastgate_base::amount::{self, Unit};
         use fastgate_diag::codes::queue::BAD_AMOUNT;
 
-        self.ram_budget
+        self.budget
             .as_ref()
             .map(|setting| {
                 amount::parse(&setting.value, Unit::Memory)
@@ -163,12 +202,21 @@ fn default_starve_after() -> Sourced<String> {
 
 /// The top-level keys of [`GlobalFile`].
 pub const GLOBAL_KEYS: &[&str] = &[
-    "defaults", "reserve", "builds", "log", "db", "cache", "rust",
+    "general",
+    "test",
+    "rust",
+    "go",
+    "cache",
+    "log",
+    "ram",
+    "reserve",
+    "retention",
+    "db",
 ];
 
 /// The sections a global config shares with project files. They are the lowest file layer
 /// under the project's own values.
-pub const SHARED_SECTIONS: &[&str] = &["defaults", "log", "rust"];
+pub const SHARED_SECTIONS: &[&str] = &["general", "test", "rust", "go", "cache", "log"];
 
 /// The file's name inside fastgate's home.
 pub const GLOBAL_FILE: &str = "fastgate.toml";

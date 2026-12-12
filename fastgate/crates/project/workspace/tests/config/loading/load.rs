@@ -273,13 +273,13 @@ fn rust_targets_take_shared_cargo_selectors_and_reject_foreign_keys() {
 
 #[test]
 fn retired_rust_engines_get_normal_config_diagnostics() {
-    let config = "[defaults]\nrust-runner = 'cargo-test'\n[target.rust]\nrunner = 'nextest'\n[target.leaf]\nrunner = 'cargo-test'\n";
+    let config = "[test]\nrust-runner = 'cargo-test'\n[target.rust]\nrunner = 'nextest'\n[target.leaf]\nrunner = 'cargo-test'\n";
     let diagnostics = errors(&[("fastgate.toml", config)]);
     let at = places(&diagnostics);
     assert!(at.iter().any(|(code, _, line, key)| {
         *code == fastgate_diag::codes::config::UNKNOWN_KEY.id
             && *line == 2
-            && key == "defaults.rust-runner"
+            && key == "test.rust-runner"
     }));
     for (line, key, runner) in [
         (4, "target.rust.runner", "nextest"),
@@ -427,8 +427,9 @@ fn no_file_is_its_own_error() {
 
 #[test]
 fn every_kind_of_fault_names_its_file_line_and_key() {
-    let text = r#"[defaults]
+    let text = r#"[test]
 budget = "30"
+[general]
 tier = "warm"
 
 [[rule]]
@@ -464,34 +465,29 @@ command = ["x"]
     assert_eq!(
         places(&read),
         [
-            ("FG2013", "fastgate.toml".into(), 3, "defaults.tier".into()),
+            ("FG2013", "fastgate.toml".into(), 4, "general.tier".into()),
             (
                 "FG2011",
                 "fastgate.toml".into(),
-                22,
+                23,
                 "target.t.reaches".into()
             ),
-            ("FG2010", "fastgate.toml".into(), 26, "target.u.ownz".into()),
-            (
-                "FG2014",
-                "fastgate.toml".into(),
-                2,
-                "defaults.budget".into()
-            ),
-            ("FG2015", "fastgate.toml".into(), 5, "rule[0]".into()),
-            ("FG2015", "fastgate.toml".into(), 8, "rule[1]".into()),
-            ("FG2013", "fastgate.toml".into(), 13, "rule[2]".into()),
-            ("FG2016", "fastgate.toml".into(), 17, "group.g".into()),
+            ("FG2010", "fastgate.toml".into(), 27, "target.u.ownz".into()),
+            ("FG2014", "fastgate.toml".into(), 2, "test.budget".into()),
+            ("FG2015", "fastgate.toml".into(), 6, "rule[0]".into()),
+            ("FG2015", "fastgate.toml".into(), 9, "rule[1]".into()),
+            ("FG2013", "fastgate.toml".into(), 14, "rule[2]".into()),
+            ("FG2016", "fastgate.toml".into(), 18, "group.g".into()),
             (
                 "FG2020",
                 "fastgate.toml".into(),
-                28,
+                29,
                 "target.\"@bad\"".into()
             ),
             (
                 "FG2012",
                 "fastgate.toml".into(),
-                24,
+                25,
                 "target.u.command".into()
             ),
         ]
@@ -505,32 +501,27 @@ command = ["x"]
     assert_eq!(
         places(&resolved),
         [
-            (
-                "FG2014",
-                "fastgate.toml".into(),
-                2,
-                "defaults.budget".into()
-            ),
-            ("FG2015", "fastgate.toml".into(), 5, "rule[0]".into()),
-            ("FG2015", "fastgate.toml".into(), 8, "rule[1]".into()),
-            ("FG2013", "fastgate.toml".into(), 13, "rule[2]".into()),
-            ("FG2016", "fastgate.toml".into(), 17, "group.g".into()),
+            ("FG2014", "fastgate.toml".into(), 2, "test.budget".into()),
+            ("FG2015", "fastgate.toml".into(), 6, "rule[0]".into()),
+            ("FG2015", "fastgate.toml".into(), 9, "rule[1]".into()),
+            ("FG2013", "fastgate.toml".into(), 14, "rule[2]".into()),
+            ("FG2016", "fastgate.toml".into(), 18, "group.g".into()),
             (
                 "FG2020",
                 "fastgate.toml".into(),
-                28,
+                29,
                 "target.\"@bad\"".into()
             ),
             (
                 "FG2012",
                 "fastgate.toml".into(),
-                20,
+                21,
                 "target.t.command".into()
             ),
             (
                 "FG2012",
                 "fastgate.toml".into(),
-                24,
+                25,
                 "target.u.command".into()
             ),
         ]

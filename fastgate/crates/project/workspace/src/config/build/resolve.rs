@@ -4,13 +4,14 @@
 //! model's own validation in `fastgate-select`.
 
 use super::graph::RunGraph;
+use super::join::Resolver;
 use super::names::check_name;
 use super::paths::{ExternalInput, Paths};
 use super::rules::{explicit_rule, owns_rule, patterns};
 use super::runs::{Run, RunKind, Step, check_needs, run_of, step_of};
-use crate::config::build::duration;
 use crate::config::de::Sourced;
-use crate::config::keys::project::{self, ProjectFile, TargetDef};
+use crate::config::keys::project::{self, ProjectFile, Runner, TargetDef};
+use crate::config::load::Layer;
 use crate::select::model::{Group, Name};
 use crate::select::{GroupEdges, Model, Rung, SelectionKind, Target, Tier};
 use fastgate_diag::{Diagnostic, Location, codes};
@@ -21,18 +22,20 @@ use std::time::Duration;
 /// A loaded project config.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Config {
-    /// `project.id`, when the file sets one.
+    /// `general.id`, when the file sets one.
     pub project_id: Option<String>,
+    /// `general.show-insights`, defaulting to true.
+    pub show_insights: bool,
     pub strip_session_env: Vec<String>,
     /// `[cache] env-mode = "strict"`: forward only declared variables and the built-in tool list.
     pub strict_env: bool,
     /// `[cache] pass-env`: inherited names kept in both `inherit` and `strict` modes.
     pub pass_env: Vec<String>,
-    /// `defaults.tier`.
+    /// `general.tier`.
     pub tier: Tier,
-    /// `defaults.budget`.
+    /// `test.budget`.
     pub budget: Duration,
-    /// `defaults.fail_fast`.
+    /// `test.fail-fast`.
     pub fail_fast: bool,
     /// `[log]`: whether every run writes its log, and the folder that keeps it.
     pub log: Log,
@@ -99,13 +102,15 @@ impl Config {
 /// Builds the config, or every fault found on the way.
 pub fn resolve(
     file: &ProjectFile,
+    layers: &[Layer],
     root: &Path,
     home: Option<&Path>,
 ) -> Result<Config, Vec<Diagnostic>> {
     let mut faults = Vec::new();
     let paths = Paths::new(root, home, file, &mut faults);
-    let budget = budget_of(&file.defaults.budget, &mut faults);
-    let tier = tier(file.defaults.tier.value);
+    let resolver = Resolver::new(layers);
+    let budget = resolver.default_budget(&mut faults);
+    let default_tier = tier(resolver.tier());
     let log = log_of(&file.log, root, home, &mut faults);
     let mut model = Model {
         ignore_untracked: patterns(&file.selection.ignore_untracked, &mut faults),
@@ -152,11 +157,13 @@ pub fn resolve(
             ));
         }
     }
+    let test_profile = resolver.rust_test_profile();
     for (name, target) in &file.target {
         check_name(name, target, "target", &mut faults);
         check_lease_env(&target.value.env, &mut faults);
         model.rules.extend(owns_rule(name, target, &mut faults));
-        let t = target_of(target, tier, &mut faults);
+        let effective_tier = tier(resolver.target_tier(name));
+        let t = target_of(target, effective_tier, &mut faults);
         let heavy = t.tier == Tier::Heavy;
         if let Some(tool) = target.value.runner.tool() {
             checks.extend(
@@ -164,22 +171,16 @@ pub fn resolve(
                     .map(|check| (name.clone(), check)),
             );
         } else {
-            runs.extend(
-                run_of(target, heavy, budget, &paths, &mut faults).map(|run| (name.clone(), run)),
-            );
+            let fast_budget = resolver.target_fast_budget(target.value.runner, &mut faults);
+            if let Some(mut run) = run_of(target, heavy, fast_budget, &paths, &mut faults) {
+                apply_joined_run(name, &resolver, test_profile, &mut run);
+                runs.insert(name.clone(), run);
+            }
         }
         model.targets.insert(name.clone(), t);
     }
     for def in file.database.values() {
         faults.extend(super::database::merged_faults(def));
-    }
-    let test_profile = file.rust.test_profile.normalized();
-    for run in runs.values_mut() {
-        if let RunKind::Rust(test) = &mut run.kind
-            && test.build.profile.is_none()
-        {
-            test.build.test_profile = test_profile;
-        }
     }
     super::runs::check_parts(&file.target, &mut faults);
     let steps = steps_of(file, &paths, &mut faults);
@@ -187,13 +188,14 @@ pub fn resolve(
         return Err(faults);
     }
     Ok(Config {
-        project_id: file.project.id.as_ref().map(|s| s.value.clone()),
+        project_id: file.general.id.as_ref().map(|s| s.value.clone()),
+        show_insights: resolver.show_insights(),
         strip_session_env,
         strict_env: file.cache.env_mode.value == project::EnvMode::Strict,
         pass_env,
-        tier,
+        tier: default_tier,
         budget,
-        fail_fast: file.defaults.fail_fast.value,
+        fail_fast: resolver.fail_fast(),
         log,
         model,
         graph: RunGraph::compile(&runs),
@@ -202,10 +204,30 @@ pub fn resolve(
         steps,
         external: paths.external,
         rust: RustBuilds {
-            build_once: file.rust.build_once.value,
-            one_target: file.rust.one_target.value,
+            build_once: resolver.rust_build_once(),
+            one_target: resolver.rust_one_target(),
         },
     })
+}
+
+fn apply_joined_run(
+    name: &str,
+    resolver: &Resolver,
+    test_profile: crate::config::TestProfile,
+    run: &mut Run,
+) {
+    match &mut run.kind {
+        RunKind::Rust(test) => {
+            test.threads = resolver.target_threads(name, Runner::Rust);
+            if test.build.profile.is_none() {
+                test.build.test_profile = test_profile;
+            }
+        }
+        RunKind::Go(go) => {
+            go.threads = resolver.target_threads(name, Runner::Go);
+        }
+        _ => {}
+    }
 }
 
 /// The steps targets share, by name, with every `needs` checked against them.
@@ -252,13 +274,6 @@ fn check_lease_env(env: &BTreeMap<String, Sourced<String>>, faults: &mut Vec<Dia
             format!("{name} comes from the queue grant"),
         ));
     }
-}
-
-fn budget_of(budget: &Sourced<String>, faults: &mut Vec<Diagnostic>) -> Duration {
-    fastgate_base::duration::parse(&budget.value).unwrap_or_else(|_| {
-        faults.extend(duration::fault(&budget.value, &budget.source, &budget.key));
-        Duration::ZERO
-    })
 }
 
 /// The model needs a file location for everything it holds. Only options come from variables

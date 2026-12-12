@@ -14,18 +14,21 @@ fn the_rust_test_profile_schema_and_loader_accept_the_same_values() {
     for (setting, allowed) in [
         ("opt-level = 3", true),
         ("opt-level = 'z'", true),
+        ("opt-level = 'project'", true),
         ("opt-level = 4", false),
         ("opt-level = -1", false),
         ("opt-level = '3'", false),
         ("debug = true", true),
         ("debug = 2", true),
         ("debug = 'line-directives-only'", true),
+        ("debug = 'project'", true),
         ("debug = 3", false),
         ("debug = 'some'", false),
         ("incremental = false", true),
+        ("incremental = 'project'", true),
         ("incremental = 1", false),
     ] {
-        let part = format!("[rust.test-profile]\n{setting}\n");
+        let part = format!("[rust.test.profile]\n{setting}\n");
         let whole = format!("{part}{TARGET}");
         assert_eq!(valid(&project, &whole), allowed, "{setting}");
         assert_eq!(valid(&fragment, &part), allowed, "{setting}");
@@ -147,9 +150,9 @@ fn the_project_schema_and_the_loader_agree() {
             false,
         ),
         (format!("[group.g]\ndescription = \"x\"\n{TARGET}"), false),
-        (format!("[defaults]\nbudget = \"0s\"\n{TARGET}"), false),
-        (format!("[defaults]\nbudget = \"1s1s\"\n{TARGET}"), false),
-        (format!("[defaults]\nbudgte = \"5s\"\n{TARGET}"), false),
+        (format!("[test]\nbudget = \"0s\"\n{TARGET}"), false),
+        (format!("[test]\nbudget = \"1s1s\"\n{TARGET}"), false),
+        (format!("[test]\nbudgte = \"5s\"\n{TARGET}"), false),
         (format!("{TARGET}owns = []\n"), false),
     ];
     for (text, ok) in cases {
@@ -250,16 +253,18 @@ fn session_environment_names_are_exact_and_cannot_remove_run_controls() {
 #[test]
 fn the_fragment_schema_and_the_loader_agree_on_a_part() {
     let fragment = schema::fragment();
-    let main = format!("[project]\ninclude = [\"part.toml\"]\n{TARGET}");
+    let main = format!("[general]\ninclude = [\"part.toml\"]\n{TARGET}");
     let cases = [
         ("[[rule]]\npaths = [\"a\"]\nowner = \"t\"\n", true),
         ("[target.t]\nreaches = []\ndescription = \"x\"\n", true),
-        ("[defaults]\nbudget = \"5s\"\n", true),
+        ("[test]\nbudget = \"5s\"\n", true),
+        ("[general]\ntier = \"heavy\"\n", true),
         ("[[rule]]\npaths = [\"a\"]\n", false),
         ("[[rule]]\npaths = []\nignore = true\n", false),
-        ("[defaults]\nbudget = \"0s\"\n", false),
+        ("[test]\nbudget = \"0s\"\n", false),
         ("[target.t]\nrung = \"lnt\"\n", false),
-        ("[project]\nid = \"x\"\n", false),
+        ("[general]\nid = \"x\"\n", false),
+        ("[general]\nmin-version = \"0.1.0\"\n", false),
         ("\"$schema\" = \"fastgate.fragment.schema.json\"\n", true),
         ("[target.t]\nrunner = \"shell\"\n", false),
         ("[target.t]\nselection = \"sometimes\"\n", false),
@@ -289,9 +294,9 @@ fn the_fragment_schema_and_the_loader_agree_on_a_part() {
 fn the_fragment_schema_and_the_loader_agree_on_the_extra_json() {
     let fragment = schema::fragment();
     let cases = [
-        (r#"{"$schema": "x", "defaults": {"tier": "heavy"}}"#, true),
+        (r#"{"$schema": "x", "general": {"tier": "heavy"}}"#, true),
         (r#"{"target": {"t": {"selection": "affected"}}}"#, true),
-        (r#"{"project": {"id": "x"}}"#, false),
+        (r#"{"general": {"id": "x"}}"#, false),
         (r#"{"target": {"t": {"runner": 5}}}"#, false),
         (r#"{"rule": [{"paths": ["a"]}]}"#, false),
     ];

@@ -134,12 +134,12 @@ pub(crate) fn limits(
     ))
 }
 
-/// The RAM build budget the global config's `[builds]` sets on a machine with `memory_total` bytes.
+/// The RAM build budget the global config's `[ram]` sets on a machine with `memory_total` bytes.
 pub(crate) fn ram_budget(
-    builds: &fastgate_workspace::config::global::Builds,
+    ram: &fastgate_workspace::config::global::RamSection,
     memory_total: u64,
 ) -> Result<fastgate_queue::builds::Budget, String> {
-    let bytes = builds.budget_bytes(memory_total).map_err(|d| d.cause)?;
+    let bytes = ram.budget_bytes(memory_total).map_err(|d| d.cause)?;
     Ok(fastgate_queue::builds::Budget::from_bytes(bytes))
 }
 

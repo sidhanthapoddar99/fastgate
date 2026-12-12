@@ -2,17 +2,6 @@
   "type": "object",
   "additionalProperties": false,
   "properties": {
-    "database": {
-      "type": "object",
-      "additionalProperties": {
-        "$ref": "#/$defs/DatabaseDef"
-      },
-      "description": "Test databases, by name: a shared server, a template per migration set, and a fresh copy\nfor each test case.",
-      "default": {},
-      "propertyNames": {
-        "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]*$"
-      }
-    },
     "step": {
       "type": "object",
       "additionalProperties": {
@@ -24,13 +13,20 @@
         "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]*$"
       }
     },
-    "defaults": {
-      "$ref": "#/$defs/Defaults",
-      "description": "Settings every target takes unless it sets its own.",
+    "general": {
+      "$ref": "#/$defs/GeneralSection",
+      "description": "Project identity, included files, minimum fastgate version, insights and default tier.",
       "default": {
-        "tier": "fast",
+        "include": [],
+        "tier": "fast"
+      }
+    },
+    "test": {
+      "$ref": "#/$defs/TestSection",
+      "description": "Cross-language test defaults. Also accepted as `[testing]`.",
+      "default": {
         "budget": "30s",
-        "fail_fast": true
+        "fail-fast": true
       }
     },
     "selection": {
@@ -42,7 +38,7 @@
     },
     "cache": {
       "$ref": "#/$defs/CacheSection",
-      "description": "Directory exclusions for the declared results cache walk.",
+      "description": "Directory exclusions for the declared results cache walk and inherited environment rules.",
       "default": {
         "git-ignore": true,
         "include-ignored": [],
@@ -80,12 +76,12 @@
         "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]*$"
       }
     },
-    "target": {
+    "database": {
       "type": "object",
       "additionalProperties": {
-        "$ref": "#/$defs/TargetDef"
+        "$ref": "#/$defs/DatabaseDef"
       },
-      "description": "The checks fastgate can run, by name.",
+      "description": "Test databases, by name: a shared server, a template per migration set, and a fresh copy\nfor each test case.",
       "default": {},
       "propertyNames": {
         "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]*$"
@@ -93,11 +89,20 @@
     },
     "rust": {
       "$ref": "#/$defs/RustSection",
-      "description": "How the Rust test targets of one Cargo workspace build.",
+      "description": "Rust language and Rust test settings.",
       "default": {
-        "build-once": true,
-        "one-target": "alone",
-        "test-profile": {}
+        "test": {
+          "build-once": true,
+          "one-target": "alone",
+          "profile": {}
+        }
+      }
+    },
+    "go": {
+      "$ref": "#/$defs/GoSection",
+      "description": "Go language and Go test settings.",
+      "default": {
+        "test": {}
       }
     },
     "rule": {
@@ -119,6 +124,17 @@
         "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]*$"
       }
     },
+    "target": {
+      "type": "object",
+      "additionalProperties": {
+        "$ref": "#/$defs/TargetDef"
+      },
+      "description": "The checks fastgate can run, by name.",
+      "default": {},
+      "propertyNames": {
+        "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]*$"
+      }
+    },
     "$schema": {
       "type": "string",
       "description": "The schema's URL or path, for editors."
@@ -128,29 +144,7 @@
   "description": "`fastgate.toml`, at the project root. The root is the base of every path in it.",
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$defs": {
-    "ProjectSection": {
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "id": {
-          "type": "string",
-          "description": "The project's ID, which names its share of fastgate's home. Without one, the project is\nnamed by its git common folder, so every worktree of a repository shares one ID."
-        },
-        "include": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          },
-          "description": "Globs of more TOML files merged in path order, such as `fastgate.d/*.toml`. A path\nstarts from the project root, /, or the user's home with ~/. Each key may be set in\none file only; `[[rule]]`\nlists join, this file's rules first.",
-          "default": []
-        },
-        "show-insights": {
-          "type": "boolean",
-          "description": "Show new or worsening performance insights after a text run. Defaults to true.\nFalse silences the text suggestions while preserving the structured reports."
-        }
-      }
-    },
-    "Defaults": {
+    "GeneralSection": {
       "type": "object",
       "additionalProperties": false,
       "properties": {
@@ -159,19 +153,12 @@
           "description": "The tier a target runs in when it sets none.",
           "default": "fast"
         },
-        "budget": {
-          "type": "string",
-          "description": "The time budget of one test in the fast tier: whole numbers above zero with units `h`,\n`m`, `s` and `ms`, each once, largest first, such as `30s` or `1m30s`.",
-          "minLength": 1,
-          "pattern": "^([1-9][0-9]*h)?([1-9][0-9]*m)?([1-9][0-9]*s)?([1-9][0-9]*ms)?$",
-          "default": "30s"
-        },
-        "fail_fast": {
+        "show-insights": {
           "type": "boolean",
-          "description": "Stop the selection after the first failing case, then run its neighbours.",
-          "default": true
+          "description": "Show new or worsening performance insights after a text run. Defaults to true.\nFalse silences the text suggestions while preserving the structured reports."
         }
-      }
+      },
+      "description": "`[general]`: project identity, includes, minimum version, insights and default tier."
     },
     "Tier": {
       "type": "string",
@@ -180,6 +167,31 @@
         "heavy"
       ],
       "description": "The tier a target runs in."
+    },
+    "TestSection": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "budget": {
+          "type": "string",
+          "description": "The time budget of one test in the fast tier: whole numbers above zero with units `h`,\n`m`, `s` and `ms`, each once, largest first, such as `30s` or `1m30s`.",
+          "minLength": 1,
+          "pattern": "^([1-9][0-9]*h)?([1-9][0-9]*m)?([1-9][0-9]*s)?([1-9][0-9]*ms)?$",
+          "default": "30s"
+        },
+        "fail-fast": {
+          "type": "boolean",
+          "description": "Stop the selection after the first failing case, then run its neighbours.",
+          "default": true
+        },
+        "threads": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 1,
+          "description": "Ceiling on concurrent test cases per Rust or Go target. Never applies to `command` targets."
+        }
+      },
+      "description": "`[test]` (also accepted as `[testing]`): cross-language test defaults."
     },
     "SelectionSection": {
       "type": "object",
@@ -374,6 +386,40 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
+        "threads": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 1,
+          "description": "Ceiling on threads across Rust categories."
+        },
+        "test": {
+          "$ref": "#/$defs/RustTestSection",
+          "description": "How Rust test targets of one Cargo workspace build and run.",
+          "default": {
+            "build-once": true,
+            "one-target": "alone",
+            "profile": {}
+          }
+        }
+      },
+      "description": "`[rust]`: Rust language settings and `[rust.test]` test settings."
+    },
+    "RustTestSection": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "threads": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 1,
+          "description": "Ceiling on concurrent test cases per Rust target."
+        },
+        "budget": {
+          "type": "string",
+          "description": "Per-case time budget for fast-tier Rust targets, overriding `[test] budget`.",
+          "minLength": 1,
+          "pattern": "^([1-9][0-9]*h)?([1-9][0-9]*m)?([1-9][0-9]*s)?([1-9][0-9]*ms)?$"
+        },
         "build-once": {
           "type": "boolean",
           "description": "Build a run's Rust targets that agree with one `cargo test --no-run` for all their\ndeclared packages, so Cargo compiles each crate once. `false` gives every target its own\nCargo call.",
@@ -384,13 +430,13 @@
           "description": "What a run that selects exactly one of those targets builds: `alone`, its own packages with\ntheir own features, or `group`, every target it agrees with, with the features they get\ntogether.",
           "default": "alone"
         },
-        "test-profile": {
-          "$ref": "#/$defs/TestProfile",
+        "profile": {
+          "$ref": "#/$defs/ProfileSection",
           "description": "Override selected fields of Cargo's default test profile.",
           "default": {}
         }
       },
-      "description": "`[rust]`: how the Rust test targets of one Cargo workspace build. Targets build together when\nthey agree on their folder, command wrapper, variables, steps, manifest, output folder and\nprofile, and each names its packages. A target with features builds with them when it names one\npackage by its name, each feature is that package's own, and every other such target that names\nthat package asks the same features of it. Cargo then turns them on in that package, and in\nothers only where its feature table carries them. Targets that name their kinds build with\nthose that name theirs, and targets that take Cargo's default kinds with each other."
+      "description": "`[rust.test]`: how Rust test targets of one Cargo workspace build and run."
     },
     "OneTarget": {
       "oneOf": [
@@ -407,24 +453,35 @@
       ],
       "description": "What a run with exactly one Rust target of a build group builds."
     },
-    "TestProfile": {
+    "ProfileSection": {
       "type": "object",
       "additionalProperties": false,
       "properties": {
         "opt-level": {
-          "description": "Optimization level: 0 through 3, or \"s\" or \"z\".",
-          "$ref": "#/$defs/OptLevel"
+          "description": "Optimization level: `\"project\"`, 0 through 3, or `\"s\"` or `\"z\"`.",
+          "$ref": "#/$defs/ProfileValue_OptLevel"
         },
         "debug": {
-          "description": "Debug information level. Use 0, 1, 2, false, true, \"none\", \"line-directives-only\",\n\"line-tables-only\", \"limited\", or \"full\".",
-          "$ref": "#/$defs/DebugInfo"
+          "description": "Debug information level: `\"project\"`, 0, 1, 2, false, true, `\"none\"`,\n`\"line-directives-only\"`, `\"line-tables-only\"`, `\"limited\"`, or `\"full\"`.",
+          "$ref": "#/$defs/ProfileValue_DebugInfo"
         },
         "incremental": {
-          "type": "boolean",
-          "description": "Whether Cargo requests incremental compilation."
+          "description": "Whether Cargo requests incremental compilation: `\"project\"`, true, or false.",
+          "$ref": "#/$defs/ProfileValue_boolean"
         }
       },
-      "description": "Overrides for the default Cargo test profile. Omitted fields keep Cargo's settings."
+      "description": "`[rust.test.profile]`: overrides for Cargo's default test profile. Use `\"project\"` to undo a\nlower file's override and let Cargo use the project's own setting."
+    },
+    "ProfileValue_OptLevel": {
+      "anyOf": [
+        {
+          "const": "project",
+          "description": "Pass no override; let Cargo use the project's own value."
+        },
+        {
+          "$ref": "#/$defs/OptLevel"
+        }
+      ]
     },
     "OptLevel": {
       "anyOf": [
@@ -444,6 +501,17 @@
       "enum": [
         "s",
         "z"
+      ]
+    },
+    "ProfileValue_DebugInfo": {
+      "anyOf": [
+        {
+          "const": "project",
+          "description": "Pass no override; let Cargo use the project's own value."
+        },
+        {
+          "$ref": "#/$defs/DebugInfo"
+        }
       ]
     },
     "DebugInfo": {
@@ -471,6 +539,54 @@
         "limited",
         "full"
       ]
+    },
+    "ProfileValue_boolean": {
+      "anyOf": [
+        {
+          "const": "project",
+          "description": "Pass no override; let Cargo use the project's own value."
+        },
+        {
+          "type": "boolean"
+        }
+      ]
+    },
+    "GoSection": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "threads": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 1,
+          "description": "Ceiling on threads across Go categories."
+        },
+        "test": {
+          "$ref": "#/$defs/GoTestSection",
+          "description": "Go test settings.",
+          "default": {}
+        }
+      },
+      "description": "`[go]`: Go language settings and `[go.test]` test settings."
+    },
+    "GoTestSection": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "threads": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 1,
+          "description": "Ceiling on concurrent test cases per Go target."
+        },
+        "budget": {
+          "type": "string",
+          "description": "Per-case time budget for fast-tier Go targets, overriding `[test] budget`.",
+          "minLength": 1,
+          "pattern": "^([1-9][0-9]*h)?([1-9][0-9]*m)?([1-9][0-9]*s)?([1-9][0-9]*ms)?$"
+        }
+      },
+      "description": "`[go.test]`: Go test defaults."
     },
     "RuleDef": {
       "type": "object",
@@ -775,7 +891,7 @@
         },
         "budget": {
           "type": "string",
-          "description": "The time budget of one test case. Defaults to `defaults.budget` in the fast tier; a\nheavy-tier target sets its own. A case over its budget fails.",
+          "description": "The time budget of one test case. Defaults to `test.budget` in the fast tier; a\nheavy-tier target sets its own. A case over its budget fails.",
           "minLength": 1,
           "pattern": "^([1-9][0-9]*h)?([1-9][0-9]*m)?([1-9][0-9]*s)?([1-9][0-9]*ms)?$"
         },
@@ -799,7 +915,7 @@
           "default": "default"
         },
         "tier": {
-          "description": "The tier this target runs in. Defaults to `defaults.tier`.",
+          "description": "The tier this target runs in. Defaults to `general.tier`.",
           "$ref": "#/$defs/Tier"
         },
         "owns": {

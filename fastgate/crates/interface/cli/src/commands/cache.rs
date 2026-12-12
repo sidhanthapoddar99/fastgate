@@ -130,7 +130,7 @@ fn run(_: &Ctx, args: &ArgMatches) -> Result<Outcome, Failure> {
 }
 
 fn policy(global: &fastgate_workspace::config::load::LoadedGlobal) -> Policy {
-    let retention = &global.global.cache;
+    let retention = &global.global.retention;
     Policy {
         keep_days: retention.keep_days.get(),
         max_pass_bytes: retention.max_pass_bytes,

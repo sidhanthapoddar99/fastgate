@@ -1,0 +1,405 @@
+//! `fastgate config explain <target> <key>`: explains which layer and table won a setting for a
+//! specific target, and every value that lost with its reason.
+
+use crate::config::build::join::{
+    Loser, Place, Resolver, Spec, wide_budget_paths, wide_threads_paths,
+};
+use crate::config::keys::project::{Runner, Tier};
+use crate::config::keys::target::TargetDef;
+use crate::config::load::{Loaded, migrate};
+use fastgate_diag::{Diagnostic, codes};
+use serde::Serialize;
+use serde_json::{Value, json};
+
+/// Target-scoped explanation of one config key.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct TargetExplanation {
+    pub key: String,
+    pub target: String,
+    pub applies: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub not_applicable_reason: Option<String>,
+    pub value: Option<Value>,
+    pub winner: Option<Place>,
+    pub losers: Vec<Loser>,
+    pub reason: Option<String>,
+    pub built_in: Option<Value>,
+    pub in_pass_key: bool,
+    pub in_group_key: bool,
+}
+
+/// Resolves `raw_key` for `target` in `loaded`, returning the winning value, winner place, losers
+/// and key-participation flags.
+pub fn explain_target(
+    loaded: &Loaded,
+    target: &str,
+    raw_key: &str,
+) -> fastgate_diag::Result<TargetExplanation> {
+    let Some(target_def) = loaded.project.target.get(target) else {
+        let mut diag = Diagnostic::error(
+            &codes::run::UNKNOWN_TARGET,
+            format!("no target is called `{target}`"),
+        );
+        let known: Vec<&str> = loaded.project.target.keys().map(String::as_str).collect();
+        if !known.is_empty() {
+            diag = diag.note(format!("known targets: {}", known.join(", ")));
+        }
+        return Err(diag.into());
+    };
+    let canonical = migrate::canonical_key(raw_key).unwrap_or_else(|| raw_key.to_owned());
+    let key = normalize_target_key(&canonical, target);
+    let resolver = Resolver::new(&loaded.layers);
+    resolve_for_target(&resolver, target, &target_def.value, key, &canonical)
+}
+
+fn normalize_target_key<'a>(key: &'a str, target: &str) -> &'a str {
+    let prefix = format!("target.{target}.");
+    match key.strip_prefix(&prefix) {
+        Some("threads") => "target.threads",
+        Some("budget") => "target.budget",
+        Some("tier") => "target.tier",
+        Some("timeout") => "target.timeout",
+        _ => key,
+    }
+}
+
+fn resolve_for_target(
+    resolver: &Resolver,
+    target: &str,
+    def: &TargetDef,
+    key: &str,
+    shown: &str,
+) -> fastgate_diag::Result<TargetExplanation> {
+    let runner = def.runner;
+    match key {
+        "test.threads" | "rust.threads" | "rust.test.threads" | "go.threads"
+        | "go.test.threads" | "threads" | "target.threads" => {
+            Ok(explain_threads(resolver, target, runner, key, shown))
+        }
+        "test.budget" | "rust.test.budget" | "go.test.budget" | "budget" | "target.budget" => {
+            Ok(explain_budget(resolver, target, def, key, shown))
+        }
+        "general.tier" | "tier" | "target.tier" => {
+            let named = ["target", target, "tier"];
+            Ok(resolve_one(
+                resolver,
+                shown,
+                target,
+                Spec {
+                    named_path: Some(&named),
+                    wide_paths: &[&["general", "tier"]],
+                    built_in: Some(json!("fast")),
+                    in_pass_key: false,
+                    in_group_key: false,
+                },
+            ))
+        }
+        "timeout" | "target.timeout" => Ok(explain_timeout(resolver, target, def, shown)),
+        "test.fail-fast" => Ok(explain_fail_fast(resolver, target, runner, shown)),
+        "general.show-insights" => Ok(resolve_wide(
+            resolver,
+            shown,
+            target,
+            &["general", "show-insights"],
+            Some(json!(true)),
+            false,
+            false,
+        )),
+        "rust.test.build-once" => Ok(explain_rust_only(
+            resolver,
+            target,
+            runner,
+            shown,
+            &["rust", "test", "build-once"],
+            Some(json!(true)),
+        )),
+        "rust.test.one-target" => Ok(explain_rust_only(
+            resolver,
+            target,
+            runner,
+            shown,
+            &["rust", "test", "one-target"],
+            Some(json!("alone")),
+        )),
+        "rust.test.profile.opt-level" => Ok(explain_rust_profile(
+            resolver,
+            target,
+            def,
+            shown,
+            "opt-level",
+        )),
+        "rust.test.profile.debug" => {
+            Ok(explain_rust_profile(resolver, target, def, shown, "debug"))
+        }
+        "rust.test.profile.incremental" => Ok(explain_rust_profile(
+            resolver,
+            target,
+            def,
+            shown,
+            "incremental",
+        )),
+        _ => Err(Diagnostic::error(
+            &codes::config::UNKNOWN_OPTION,
+            format!("no target setting is called `{shown}`"),
+        )
+        .into()),
+    }
+}
+
+fn stores_verdict_pass(def: &TargetDef) -> bool {
+    matches!(def.runner, Runner::Rust) || (def.runner == Runner::Command && def.per_file.is_none())
+}
+
+fn explain_threads(
+    resolver: &Resolver,
+    target: &str,
+    runner: Runner,
+    key: &str,
+    shown: &str,
+) -> TargetExplanation {
+    let applies = match key {
+        "rust.threads" | "rust.test.threads" => runner == Runner::Rust,
+        "go.threads" | "go.test.threads" => runner == Runner::Go,
+        "test.threads" => matches!(runner, Runner::Rust | Runner::Go),
+        _ => matches!(runner, Runner::Rust | Runner::Go | Runner::Command),
+    };
+    if !applies {
+        return not_applicable_runner(shown, target, runner);
+    }
+    let named = ["target", target, "threads"];
+    resolve_one(
+        resolver,
+        shown,
+        target,
+        Spec {
+            named_path: Some(&named),
+            wide_paths: wide_threads_paths(runner),
+            built_in: None,
+            in_pass_key: runner == Runner::Rust,
+            in_group_key: false,
+        },
+    )
+}
+
+fn explain_budget(
+    resolver: &Resolver,
+    target: &str,
+    def: &TargetDef,
+    key: &str,
+    shown: &str,
+) -> TargetExplanation {
+    let runner = def.runner;
+    let per_case = matches!(runner, Runner::Rust | Runner::Go)
+        || (runner == Runner::Command
+            && (def.per_file.is_some() || def.junit.as_ref().is_some_and(|j| j.value)));
+    match key {
+        "rust.test.budget" if runner != Runner::Rust => {
+            return not_applicable_runner(shown, target, runner);
+        }
+        "go.test.budget" if runner != Runner::Go => {
+            return not_applicable_runner(shown, target, runner);
+        }
+        "test.budget" if !per_case => {
+            if runner == Runner::Command {
+                return not_applicable(
+                    shown,
+                    target,
+                    format!(
+                        "{shown} does not apply to command target {target} without junit or per-file; set [target.{target}] budget directly"
+                    ),
+                );
+            }
+            return not_applicable_runner(shown, target, runner);
+        }
+        _ if !matches!(runner, Runner::Rust | Runner::Go | Runner::Command) => {
+            return not_applicable_runner(shown, target, runner);
+        }
+        _ => {}
+    }
+    let named = ["target", target, "budget"];
+    let wide = if per_case {
+        wide_budget_paths(runner)
+    } else {
+        &[]
+    };
+    let tier = def.tier.unwrap_or_else(|| resolver.tier());
+    let built_in = (per_case && tier == Tier::Fast).then(|| json!("30s"));
+    resolve_one(
+        resolver,
+        shown,
+        target,
+        Spec {
+            named_path: Some(&named),
+            wide_paths: wide,
+            built_in,
+            in_pass_key: stores_verdict_pass(def),
+            in_group_key: false,
+        },
+    )
+}
+
+fn explain_timeout(
+    resolver: &Resolver,
+    target: &str,
+    def: &TargetDef,
+    shown: &str,
+) -> TargetExplanation {
+    if def.runner == Runner::Parts {
+        return not_applicable_runner(shown, target, def.runner);
+    }
+    let named = ["target", target, "timeout"];
+    resolve_one(
+        resolver,
+        shown,
+        target,
+        Spec {
+            named_path: Some(&named),
+            wide_paths: &[],
+            built_in: Some(json!("60m")),
+            in_pass_key: stores_verdict_pass(def),
+            in_group_key: false,
+        },
+    )
+}
+
+fn explain_fail_fast(
+    resolver: &Resolver,
+    target: &str,
+    runner: Runner,
+    shown: &str,
+) -> TargetExplanation {
+    if !matches!(
+        runner,
+        Runner::Rust | Runner::Go | Runner::Command | Runner::Parts
+    ) {
+        return not_applicable_runner(shown, target, runner);
+    }
+    resolve_wide(
+        resolver,
+        shown,
+        target,
+        &["test", "fail-fast"],
+        Some(json!(true)),
+        false,
+        false,
+    )
+}
+
+fn explain_rust_only(
+    resolver: &Resolver,
+    target: &str,
+    runner: Runner,
+    shown: &str,
+    path: &[&str],
+    built_in: Option<Value>,
+) -> TargetExplanation {
+    if runner != Runner::Rust {
+        return not_applicable_runner(shown, target, runner);
+    }
+    resolve_wide(resolver, shown, target, path, built_in, false, true)
+}
+
+fn explain_rust_profile(
+    resolver: &Resolver,
+    target: &str,
+    def: &TargetDef,
+    shown: &str,
+    field: &str,
+) -> TargetExplanation {
+    if def.runner != Runner::Rust {
+        return not_applicable_runner(shown, target, def.runner);
+    }
+    if def.profile.is_some() {
+        return not_applicable(
+            shown,
+            target,
+            format!("{shown} does not apply to target {target}, which sets its own Cargo profile"),
+        );
+    }
+    let path = ["rust", "test", "profile", field];
+    resolve_wide(resolver, shown, target, &path, None, true, true)
+}
+
+fn resolve_wide(
+    resolver: &Resolver,
+    shown: &str,
+    target: &str,
+    path: &[&str],
+    built_in: Option<Value>,
+    in_pass_key: bool,
+    in_group_key: bool,
+) -> TargetExplanation {
+    resolve_one(
+        resolver,
+        shown,
+        target,
+        Spec {
+            named_path: None,
+            wide_paths: &[path],
+            built_in,
+            in_pass_key,
+            in_group_key,
+        },
+    )
+}
+
+fn resolve_one(resolver: &Resolver, key: &str, target: &str, spec: Spec<'_>) -> TargetExplanation {
+    let (_, trail) = resolver.resolve(&spec);
+    TargetExplanation {
+        key: key.to_owned(),
+        target: target.to_owned(),
+        applies: true,
+        not_applicable_reason: None,
+        value: trail.value,
+        winner: trail.winner,
+        losers: trail.losers,
+        reason: trail.reason,
+        built_in: trail.built_in,
+        in_pass_key: trail.in_pass_key,
+        in_group_key: trail.in_group_key,
+    }
+}
+
+fn not_applicable_runner(key: &str, target: &str, runner: Runner) -> TargetExplanation {
+    not_applicable(
+        key,
+        target,
+        format!(
+            "{key} does not apply to target {target}, whose runner is \"{}\"",
+            runner_name(runner)
+        ),
+    )
+}
+
+fn not_applicable(key: &str, target: &str, reason: String) -> TargetExplanation {
+    TargetExplanation {
+        key: key.to_owned(),
+        target: target.to_owned(),
+        applies: false,
+        not_applicable_reason: Some(reason),
+        value: None,
+        winner: None,
+        losers: Vec::new(),
+        reason: None,
+        built_in: None,
+        in_pass_key: false,
+        in_group_key: false,
+    }
+}
+
+fn runner_name(runner: Runner) -> &'static str {
+    match runner {
+        Runner::Command => "command",
+        Runner::Rust => "rust",
+        Runner::Go => "go",
+        Runner::Parts => "parts",
+        Runner::Ruff => "ruff",
+        Runner::Oxlint => "oxlint",
+        Runner::Oxfmt => "oxfmt",
+        Runner::Mypy => "mypy",
+        Runner::Ty => "ty",
+        Runner::Tsc => "tsc",
+        Runner::Clippy => "clippy",
+        Runner::Rustfmt => "rustfmt",
+    }
+}

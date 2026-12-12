@@ -105,7 +105,7 @@ Decide these yourself, then name each one in your reply to the user:
 
 - a budget above the default, or a target in the heavy tier, because a slow case fails on purpose;
 - `cache-inputs = "declared"` on a target, because it promises that the rules name every input;
-- an explicit `[project] id`, because it names the project's share of the home;
+- an explicit `[general] id`, because it names the project's share of the home;
 - `selection = "opt-in"` on a target, because the target then never runs on a change.
 
 Stop and ask the user before:

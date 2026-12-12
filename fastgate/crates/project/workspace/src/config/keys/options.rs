@@ -27,21 +27,23 @@ pub const CONFIG_DIR: OptionDef = OptionDef {
 
 pub const OPTIONS: &[OptionDef] = &[
     OptionDef {
-        key: "defaults.tier",
+        key: "general.tier",
         env: env::TIER_ENV,
         flag: "--tier",
     },
     OptionDef {
-        key: "defaults.budget",
+        key: "test.budget",
         env: env::BUDGET_ENV,
         flag: "--budget",
     },
     CONFIG_DIR,
 ];
 
-/// The option with this dotted key.
+/// The option with this dotted key (accepting legacy aliases during the transition).
 pub fn option(key: &str) -> Option<&'static OptionDef> {
-    OPTIONS.iter().find(|o| o.key == key)
+    let canonical = crate::config::load::migrate::canonical_key(key);
+    let lookup = canonical.as_deref().unwrap_or(key);
+    OPTIONS.iter().find(|o| o.key == lookup)
 }
 
 /// A value given on the command line for one option.
@@ -123,17 +125,17 @@ mod tests {
             ("FASTGATE_OTHER".to_owned(), "x".to_owned()),
         ]);
         let tree = env_layer(&env);
-        let tier = tree.at(&["defaults", "tier"]).expect("tier");
+        let tier = tree.at(&["general", "tier"]).expect("tier");
         assert_eq!(tier.value, Value::String("heavy".into()));
         assert_eq!(tier.source.to_string(), "env FASTGATE_TIER");
-        assert!(tree.at(&["defaults", "budget"]).is_none());
+        assert!(tree.at(&["test", "budget"]).is_none());
 
         let flags = [FlagValue {
-            key: "defaults.budget".into(),
+            key: "test.budget".into(),
             value: "5s".into(),
         }];
         let tree = flag_layer(&flags).expect("known key");
-        let budget = tree.at(&["defaults", "budget"]).expect("budget");
+        let budget = tree.at(&["test", "budget"]).expect("budget");
         assert_eq!(budget.source.to_string(), "flag --budget");
         assert!(
             flag_layer(&[FlagValue {

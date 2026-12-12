@@ -21,8 +21,8 @@ pub fn read_project(root: &Node, sink: &Sink) -> ProjectFile {
     }
     ProjectFile {
         config_dir: section(top, "config-dir", sink),
-        project: section(top, "project", sink),
-        defaults: section(top, "defaults", sink),
+        general: section(top, "general", sink),
+        test: section(top, "test", sink),
         selection: section(top, "selection", sink),
         cache: section(top, "cache", sink),
         log: section(top, "log", sink),
@@ -30,6 +30,7 @@ pub fn read_project(root: &Node, sink: &Sink) -> ProjectFile {
         external: each_in_table(top, "external", sink),
         share: section(top, "share", sink),
         rust: section(top, "rust", sink),
+        go: section(top, "go", sink),
         rule: each_in_array(top, "rule", sink),
         group: each_in_table(top, "group", sink),
         target: each_in_table(top, "target", sink),
@@ -85,9 +86,8 @@ mod tests {
     use std::path::Path;
 
     const SAMPLE: &str = r#"
-[project]
+[general]
 id = "s"
-[defaults]
 tier = "heavy"
 [[rule]]
 paths = ["a/**"]

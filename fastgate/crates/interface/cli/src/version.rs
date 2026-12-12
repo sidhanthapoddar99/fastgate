@@ -25,18 +25,5 @@ pub(crate) fn shown() -> &'static str {
 
 fn parse(text: &str) -> Option<&str> {
     let version = text.strip_suffix('\n')?;
-    let mut fields = version.split('.');
-    let component = |field: &str| {
-        !field.is_empty()
-            && (field.len() == 1 || !field.starts_with('0'))
-            && field.bytes().all(|byte| byte.is_ascii_digit())
-    };
-    (fields
-        .by_ref()
-        .take(3)
-        .filter(|field| component(field))
-        .count()
-        == 3
-        && fields.next().is_none())
-    .then_some(version)
+    fastgate_base::version::parse_semver(version).map(|_| version)
 }

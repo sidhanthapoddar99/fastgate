@@ -1,0 +1,206 @@
+//! Round-2 tests for empty old tables, duration/size equivalence in global collisions,
+//! global `[rust.test]` / `[cache]` env settings, `[rust.test.profile]` error messages and
+//! multi-fault reporting, and `explain_target` runner/pass-key parity.
+
+use crate::config::common::*;
+use fastgate_workspace::config::project::OneTarget;
+use fastgate_workspace::config::view::explain_target::explain_target;
+
+#[test]
+fn empty_old_tables_load_with_fg2033_in_every_layer() {
+    let empty_tables = "[defaults]\n# tier = \"fast\"\n[project]\n# id = \"x\"\n[rust.test-profile]\n# debug = 0\n";
+    let empty_global = format!("{empty_tables}[builds]\n# ram-budget = \"4GiB\"\n");
+    let main = format!("[general]\ninclude = [\"part.toml\"]\n{empty_tables}{TARGET}");
+    let s = Setup::new(
+        &[
+            ("fastgate.toml", &main),
+            ("part.toml", empty_tables),
+            ("fastgate.local.toml", empty_tables),
+            (
+                "fastgate.extra.json",
+                r#"{"defaults": {}, "project": {}, "rust": {"test-profile": {}}}"#,
+            ),
+        ],
+        &[("fastgate.toml", &empty_global)],
+    );
+    let l = s
+        .load(&[], &[])
+        .expect("empty old tables load in every layer");
+    let fg2033: Vec<_> = l
+        .warnings
+        .iter()
+        .filter(|w| w.code.id == "FG2033")
+        .collect();
+    // 3 in project + 3 in include + 3 in local + 3 in extra + 4 in global = 16 warnings.
+    assert_eq!(fg2033.len(), 16, "{fg2033:#?}");
+}
+
+#[test]
+fn equivalent_durations_and_sizes_in_global_do_not_collide_while_unequal_do() {
+    let eq_global = "[defaults]\nbudget = \"1m\"\n[test]\nbudget = \"60s\"\n\
+                     [builds]\nram-budget = \"1GiB\"\n[ram]\nbudget = \"1024MiB\"\n";
+    let s = Setup::new(
+        &[("fastgate.toml", TARGET)],
+        &[("fastgate.toml", eq_global)],
+    );
+    let g = fastgate_workspace::config::load_global(s.home.path())
+        .expect("1m == 60s and 1GiB == 1024MiB");
+    assert_eq!(g.global.test.budget.value, "60s");
+    assert!(s.load(&[], &[]).is_ok());
+
+    let neq_global = "[defaults]\nbudget = \"1m\"\n[test]\nbudget = \"61s\"\n";
+    std::fs::write(s.home.path().join("fastgate.toml"), neq_global).expect("write");
+    let err = fastgate_workspace::config::load_global(s.home.path()).expect_err("1m != 61s");
+    assert_eq!(err[0].code.id, "FG2034", "{err:?}");
+}
+
+#[test]
+fn global_rust_build_and_cache_env_settings_take_effect() {
+    let global = "[rust.test]\nbuild-once = false\none-target = \"group\"\n\
+                  [cache]\nenv-mode = \"strict\"\nstrip-session-env = [\"GLOBAL_SID\"]\npass-env = [\"GLOBAL_KEEP\"]\n";
+    let s = Setup::new(&[("fastgate.toml", TARGET)], &[("fastgate.toml", global)]);
+    let l = s.load(&[], &[]).expect("global settings load");
+    assert!(!l.config.rust.build_once);
+    assert_eq!(l.config.rust.one_target, OneTarget::Group);
+    assert!(l.config.strict_env);
+    assert_eq!(l.config.strip_session_env, ["GLOBAL_SID"]);
+    assert_eq!(l.config.pass_env, ["GLOBAL_KEEP"]);
+
+    // Legacy [rust] build-once and one-target in global also take effect.
+    let legacy_global = "[rust]\nbuild-once = false\none-target = \"group\"\n";
+    std::fs::write(s.home.path().join("fastgate.toml"), legacy_global).expect("write");
+    let l2 = s.load(&[], &[]).expect("legacy global rust loads");
+    assert!(!l2.config.rust.build_once);
+    assert_eq!(l2.config.rust.one_target, OneTarget::Group);
+}
+
+#[test]
+fn profile_faults_name_allowed_values_and_report_multiple_faults_in_one_table() {
+    let bad =
+        format!("[rust.test.profile]\nopt-level = 9\ndebug = \"bogus\"\nincremental = 1\n{TARGET}");
+    let s = Setup::new(&[("fastgate.toml", &bad)], &[]);
+    let err = s.load(&[], &[]).expect_err("all three profile faults");
+    assert_eq!(err.len(), 3, "{err:#?}");
+    for d in &err {
+        assert!(!d.cause.contains("untagged"), "{}", d.cause);
+        assert!(!d.cause.contains("Raw"), "{}", d.cause);
+        assert!(d.cause.contains("\"project\""), "{}", d.cause);
+    }
+    let keys: Vec<_> = err
+        .iter()
+        .filter_map(|d| d.location.as_ref().and_then(|l| l.key.as_deref()))
+        .collect();
+    assert!(keys.contains(&"rust.test.profile.opt-level"), "{keys:?}");
+    assert!(keys.contains(&"rust.test.profile.debug"), "{keys:?}");
+    assert!(keys.contains(&"rust.test.profile.incremental"), "{keys:?}");
+}
+
+const MULTI_RUNNER_CFG: &str = "\
+[test]
+budget = \"9s\"
+threads = 3
+
+[target.plain]
+runner = \"command\"
+command = [\"true\"]
+budget = \"100ms\"
+
+[target.plain2]
+runner = \"command\"
+command = [\"true\"]
+selection = \"opt-in\"
+threads = 2
+
+[target.go-api]
+runner = \"go\"
+
+[target.parts]
+runner = \"parts\"
+parts = [\"plain2\"]
+
+[target.lintr]
+runner = \"ruff\"
+version = \"0.14.0\"
+rung = \"lint\"
+selection = \"opt-in\"
+paths = [\".\"]
+";
+
+#[test]
+fn explain_target_command_and_go_rules() {
+    let s = Setup::new(&[("fastgate.toml", MULTI_RUNNER_CFG)], &[]);
+    let l = s.load(&[], &[]).expect("loads");
+
+    let pb = explain_target(&l, "plain", "budget").expect("plain budget");
+    assert!(pb.applies);
+    assert_eq!(pb.value, Some(serde_json::json!("100ms")));
+    assert!(pb.in_pass_key);
+    assert!(
+        explain_target(&l, "plain", "target.plain.budget")
+            .expect("target.plain.budget")
+            .applies
+    );
+    assert!(
+        !explain_target(&l, "plain", "test.budget")
+            .expect("plain test.budget")
+            .applies
+    );
+
+    let pt = explain_target(&l, "plain2", "threads").expect("plain2 threads");
+    assert!(pt.applies);
+    assert_eq!(pt.value, Some(serde_json::json!(2)));
+    assert!(!pt.in_pass_key);
+    assert!(
+        !explain_target(&l, "plain2", "test.threads")
+            .expect("plain2 test.threads")
+            .applies
+    );
+
+    for key in [
+        "budget",
+        "test.budget",
+        "go.test.budget",
+        "threads",
+        "test.threads",
+        "go.threads",
+        "go.test.threads",
+        "timeout",
+    ] {
+        let g = explain_target(&l, "go-api", key).expect(key);
+        assert!(g.applies, "{key}");
+        assert!(!g.in_pass_key, "go target stores no pass for {key}");
+    }
+}
+
+#[test]
+fn explain_target_parts_and_lint_rules() {
+    let s = Setup::new(&[("fastgate.toml", MULTI_RUNNER_CFG)], &[]);
+    let l = s.load(&[], &[]).expect("loads");
+
+    for key in ["timeout", "threads", "budget", "test.budget"] {
+        assert!(
+            !explain_target(&l, "parts", key).expect(key).applies,
+            "parts {key}"
+        );
+    }
+    assert!(
+        explain_target(&l, "parts", "tier")
+            .expect("parts tier")
+            .applies
+    );
+    assert!(
+        explain_target(&l, "parts", "test.fail-fast")
+            .expect("parts fail-fast")
+            .applies
+    );
+
+    let lt = explain_target(&l, "lintr", "timeout").expect("lintr timeout");
+    assert!(lt.applies);
+    assert!(!lt.in_pass_key);
+    for key in ["test.fail-fast", "budget", "threads"] {
+        assert!(
+            !explain_target(&l, "lintr", key).expect(key).applies,
+            "lintr {key}"
+        );
+    }
+}

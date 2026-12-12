@@ -1,6 +1,9 @@
 mod extra_json;
 mod graph;
 mod includes;
+mod join_rule;
+mod layout;
+mod layout_round2;
 mod load;
 mod one_pass;
 mod path_independence;

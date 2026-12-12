@@ -65,12 +65,12 @@ fn an_include_glob_does_not_enter_a_linked_folder_and_says_so() {
     assert_eq!(w.len(), 1, "{:?}", l.warnings);
     assert!(w[0].cause.contains("parts/link"), "{}", w[0].cause);
     let loc = w[0].location.as_ref().expect("placed at the glob");
-    assert_eq!(loc.key.as_deref(), Some("project.include[0]"));
+    assert_eq!(loc.key.as_deref(), Some("general.include[0]"));
 
     // The same link as a fixed folder of the glob is not entered either.
     std::fs::write(
         s.project.path().join("fastgate.toml"),
-        format!("[project]\ninclude = [\"parts/link/*.toml\"]\n{TARGET}"),
+        format!("[general]\ninclude = [\"parts/link/*.toml\"]\n{TARGET}"),
     )
     .expect("write");
     let l = s.load(&[], &[]).expect("loads");

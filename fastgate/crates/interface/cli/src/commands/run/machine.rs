@@ -176,8 +176,7 @@ impl Reserved {
             )
         })?;
         let machine = fastgate_queue::machine::probe().map_err(|d| d.cause)?;
-        let budget =
-            crate::commands::queue::ram_budget(&global.global.builds, machine.memory_total)?;
+        let budget = crate::commands::queue::ram_budget(&global.global.ram, machine.memory_total)?;
         match budget {
             Budget::Configured(0) => Err("the configured machine RAM build budget is zero".into()),
             Budget::Unconfigured => Err("RAM builds require an explicit positive budget".into()),
@@ -1002,11 +1001,14 @@ fn settled_run(
         let diagnostics = packet.document["diagnostics"]
             .as_array_mut()
             .ok_or_else(|| fault("the runner's report has no diagnostics"))?;
-        diagnostics
-            .push(serde_json::to_value(crate::frame::render::json(warning)).map_err(output_fault)?);
-        packet
-            .diagnostics
-            .push_str(&crate::frame::render::text(warning));
+        let rendered =
+            serde_json::to_value(crate::frame::render::json(warning)).map_err(output_fault)?;
+        if !diagnostics.contains(&rendered) {
+            diagnostics.push(rendered);
+            packet
+                .diagnostics
+                .push_str(&crate::frame::render::text(warning));
+        }
     }
     if let Some(usage) = finished.and_then(|f| f.temp.as_ref()) {
         packet.document["tmpfs"] = serde_json::to_value(usage).map_err(output_fault)?;
@@ -1076,9 +1078,11 @@ fn relay(
             .as_array_mut()
             .ok_or_else(|| fault("the runner's report has no diagnostics"))?;
         for warning in &warnings {
-            entries.push(
-                serde_json::to_value(crate::frame::render::json(warning)).map_err(output_fault)?,
-            );
+            let rendered =
+                serde_json::to_value(crate::frame::render::json(warning)).map_err(output_fault)?;
+            if !entries.contains(&rendered) {
+                entries.push(rendered);
+            }
         }
     }
     if let Some(usage) = temp {

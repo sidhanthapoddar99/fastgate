@@ -58,6 +58,7 @@ impl LoadOptions {
             home,
             env,
             flags,
+            running_version: None,
         };
         Ok((
             options,

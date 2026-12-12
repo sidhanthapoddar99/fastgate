@@ -72,7 +72,8 @@ fn key(loaded: &Loaded, pick: &Pick, width: u32) -> Result<String, Failure> {
     let config = serde_json::to_vec(&(
         loaded.root.as_os_str().as_encoded_bytes(),
         pick.kind,
-        &loaded.project.defaults,
+        &loaded.project.general.tier,
+        &loaded.project.test,
         &pick.units,
         settings,
         scale(pick.paths.len()),

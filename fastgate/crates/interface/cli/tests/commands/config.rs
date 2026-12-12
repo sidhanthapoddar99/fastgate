@@ -195,12 +195,12 @@ fn config_show_names_the_source_of_every_value_in_every_layer() {
             .find(|v| v["key"] == k)
             .unwrap_or_else(|| panic!("no {k}"))
     };
-    let budget = by_key("defaults.budget");
+    let budget = by_key("test.budget");
     assert_eq!(budget["value"], "5s");
     assert_eq!(budget["source"]["kind"], "flag");
     assert_eq!(budget["overrides"][0]["source"]["var"], "FASTGATE_BUDGET");
     assert_eq!(budget["overrides"][1]["source"]["line"], 2);
-    let tier = by_key("defaults.tier");
+    let tier = by_key("general.tier");
     assert_eq!(
         Path::new(tier["source"]["file"].as_str().expect("file")),
         p.home.path().join("fastgate.toml")
@@ -437,7 +437,7 @@ fn the_local_file_loads_an_absolute_machine_path_and_home_prefixed_includes() {
     let values = doc["values"].as_array().expect("effective values");
     let budget = values
         .iter()
-        .find(|row| row["key"] == "defaults.budget")
+        .find(|row| row["key"] == "test.budget")
         .expect("budget");
     assert_eq!(budget["value"], "8s");
     assert!(
@@ -547,7 +547,7 @@ fn rust_test_profile_fields_report_their_own_values_and_sources() {
         ("incremental", serde_json::json!(false), "fastgate.toml", 0),
     ];
     for (field, value, file, overrides) in fields {
-        let key = format!("rust.test-profile.{field}");
+        let key = format!("rust.test.profile.{field}");
         let rows = show["values"].as_array().expect("config values");
         let row = rows
             .iter()
@@ -565,4 +565,131 @@ fn rust_test_profile_fields_report_their_own_values_and_sources() {
         assert_eq!(explain["files"].as_array().unwrap().len(), 3);
         assert_eq!(row["overrides"].as_array().unwrap().len(), overrides);
     }
+}
+
+#[cfg(feature = "schema")]
+#[test]
+fn config_explain_for_target_reports_winner_and_losers() {
+    let project = Project::new(&[
+        (
+            "fastgate.toml",
+            "[rust.test]\nthreads = 8\n[target.api]\nrunner = \"rust\"\npackages = [\"api\"]\n",
+        ),
+        ("fastgate.local.toml", "[test]\nthreads = 4\n"),
+    ]);
+    let (doc, out) = project.json(
+        &["config", "explain", "api", "rust.test.threads", "--json"],
+        &[],
+    );
+    assert_eq!(out.status.code(), Some(0), "{doc}");
+    assert_eq!(doc["applies"], true);
+    assert_eq!(doc["target"], "api");
+    assert_eq!(doc["value"], 4);
+    assert_eq!(doc["winner"]["table"], "[test] threads");
+    assert_eq!(doc["losers"][0]["table"], "[rust.test] threads");
+    assert_eq!(
+        doc["losers"][0]["reason"],
+        "a higher file wins, even through a wider table"
+    );
+    assert_eq!(doc["in_pass_key"], true);
+    assert_eq!(doc["in_group_key"], false);
+
+    let text = project.run(&["config", "explain", "api", "rust.test.threads"], &[]);
+    assert_eq!(text.status.code(), Some(0));
+    let stdout = String::from_utf8_lossy(&text.stdout);
+    assert!(
+        stdout.contains("rust.test.threads = 4   for target api"),
+        "{stdout}"
+    );
+    assert!(stdout.contains("[test] threads"), "{stdout}");
+    assert!(stdout.contains("[rust.test] threads"), "{stdout}");
+}
+
+#[cfg(feature = "schema")]
+#[test]
+fn config_explain_for_target_reports_not_applicable_and_unknown_target() {
+    let project = Project::new(&[(
+        "fastgate.toml",
+        "[target.web]\nrunner = \"command\"\ncommand = [\"true\"]\n",
+    )]);
+    let (na_doc, na_out) = project.json(
+        &["config", "explain", "web", "rust.test.threads", "--json"],
+        &[],
+    );
+    assert_eq!(na_out.status.code(), Some(0), "{na_doc}");
+    assert_eq!(na_doc["applies"], false);
+    assert!(
+        na_doc["not_applicable_reason"]
+            .as_str()
+            .is_some_and(|s| s.contains("command"))
+    );
+
+    let (bad_doc, bad_out) = project.json(
+        &["config", "explain", "missing", "test.budget", "--json"],
+        &[],
+    );
+    assert_eq!(bad_out.status.code(), Some(2), "{bad_doc}");
+    assert_eq!(bad_doc["diagnostics"][0]["code"], "FG6029");
+}
+
+#[test]
+fn min_version_stops_the_cli_with_fg2035_before_other_errors() {
+    let project = Project::new(&[(
+        "fastgate.toml",
+        "[general]\nmin-version = \"99.0.0\"\n[future]\nunknown = true\n[target.t]\nrunner = \"command\"\ncommand = [\"true\"]\n",
+    )]);
+    let (doc, out) = project.json(&["check", "--json"], &[]);
+    assert_eq!(out.status.code(), Some(2), "{doc}");
+    let diags = doc["diagnostics"].as_array().expect("diagnostics");
+    assert_eq!(diags.len(), 1, "{doc}");
+    assert_eq!(diags[0]["code"], "FG2035");
+}
+
+#[cfg(feature = "schema")]
+#[test]
+fn command_budget_explain_agrees_with_real_run() {
+    let project = Project::new(&[(
+        "fastgate.toml",
+        "[target.plain]\nrunner = \"command\"\ncommand = [\"sleep\", \"0.5\"]\nbudget = \"100ms\"\n",
+    )]);
+    let (explained, exp_out) =
+        project.json(&["config", "explain", "plain", "budget", "--json"], &[]);
+    assert_eq!(exp_out.status.code(), Some(0), "{explained}");
+    assert_eq!(explained["applies"], true);
+    assert_eq!(explained["value"], "100ms");
+
+    let (ran, run_out) = project.json(&["run", "--json", "plain"], &[("FASTGATE_GUARD", "off")]);
+    assert_eq!(run_out.status.code(), Some(1), "{ran}");
+    assert_eq!(ran["failures"][0]["why"], "timed_out", "{ran}");
+}
+
+#[test]
+fn global_deprecation_warning_appears_once_in_a_run() {
+    let project = Project::new(&[("fastgate.toml", TARGET)]);
+    let fg_home = project.home.path().join(".fastgate");
+    std::fs::create_dir_all(&fg_home).expect("mkdir .fastgate");
+    std::fs::write(
+        fg_home.join("fastgate.toml"),
+        "[defaults]\nbudget = \"10s\"\n",
+    )
+    .expect("write global");
+    let env = [("FASTGATE_GUARD", "off")];
+    let (doc, out) = project.json(&["run", "--json", "t"], &env);
+    assert_eq!(out.status.code(), Some(0), "{doc}");
+    let count = doc["diagnostics"]
+        .as_array()
+        .expect("diagnostics")
+        .iter()
+        .filter(|d| d["code"] == "FG2033")
+        .count();
+    assert_eq!(count, 1, "{doc}");
+
+    let checked = project.run(&["check"], &env);
+    assert_eq!(checked.status.code(), Some(0), "{}", stderr(&checked));
+    assert_eq!(
+        stderr(&checked).matches("warning[FG2033]").count(),
+        1,
+        "{}",
+        stderr(&checked)
+    );
 }

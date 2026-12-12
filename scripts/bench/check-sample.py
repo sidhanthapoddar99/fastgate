@@ -87,7 +87,9 @@ def debug_off(sample, tool):
     home = sample.resolve().parents[3] / "configs" / tool / "home.fastgate.toml"
     if not home.is_file():
         return tool.endswith("-profile")
-    return tomllib.loads(home.read_text()).get("rust", {}).get("test-profile", {}).get("debug") in (0, False, "none")
+    rust = tomllib.loads(home.read_text()).get("rust", {})
+    profile = rust.get("test", {}).get("profile") or rust.get("test-profile", {})
+    return profile.get("debug") in (0, False, "none")
 
 
 def check(sample, cores):

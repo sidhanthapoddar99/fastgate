@@ -57,9 +57,9 @@ fn the_effective_view_adds_defaults_and_inherited_values() {
         (except.value.clone(), &except.source),
         (serde_json::json!([]), &Source::Default)
     );
-    // Not set: taken from defaults.tier, with that key's source.
+    // Not set: taken from general.tier, with that key's source.
     let tier = get("target.agent-protocol.tier");
-    assert_eq!(tier.from_key.as_deref(), Some("defaults.tier"));
+    assert_eq!(tier.from_key.as_deref(), Some("general.tier"));
     let (line, column) = every_key_position(r#"tier = "fast""#, r#""fast""#);
     assert_eq!(
         tier.source.to_string(),
@@ -103,11 +103,12 @@ fn an_overridden_value_lists_what_it_overrode() {
             key: "defaults.budget".into(),
             value: "5s".into(),
         }],
+        running_version: None,
     };
     let loaded = load(&options).expect("loads");
     let row = set_values(&loaded)
         .into_iter()
-        .find(|r| r.key == "defaults.budget")
+        .find(|r| r.key == "test.budget")
         .expect("budget");
     assert_eq!(row.value, "5s");
     assert_eq!(row.source.to_string(), "flag --budget");

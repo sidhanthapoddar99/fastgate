@@ -28,13 +28,13 @@ pub(crate) const CONFIG_DIR_VAR: EnvVar = EnvVar {
 
 pub(crate) const TIER_VAR: EnvVar = EnvVar {
     name: OPTIONS[0].env,
-    meaning: "defaults.tier over every config file, as --tier does",
+    meaning: "general.tier over every config file, as --tier does",
     default: None,
 };
 
 pub(crate) const BUDGET_VAR: EnvVar = EnvVar {
     name: OPTIONS[1].env,
-    meaning: "defaults.budget over every config file, as --budget does",
+    meaning: "test.budget over every config file, as --budget does",
     default: None,
 };
 
@@ -141,8 +141,10 @@ fn options_from(
             format!("the current folder could not be read: {e}"),
         )])
     })?;
-    let options = LoadOptions::from_process(cwd, config, Some(home), flags, &known_vars())?;
-    Ok(options)
+    let (mut options, warnings) =
+        LoadOptions::from_process(cwd, config, Some(home), flags, &known_vars())?;
+    options.running_version = crate::version::read().map(str::to_owned);
+    Ok((options, warnings))
 }
 
 #[cfg(test)]

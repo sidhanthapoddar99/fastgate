@@ -36,3 +36,42 @@ test("two builds of the same crates count twice", async () => {
 test("a shared build counts when no log holds the build itself", async () => {
   expect(await compiled("orphan", [build(3), REPLAY + build(9)])).toEqual([4, 2, 2]);
 });
+
+test("bench scripts accept both rust.test.profile and legacy rust.test-profile", async () => {
+  const py = `
+import importlib.util, json, pathlib, sys, tempfile
+root = pathlib.Path(${JSON.stringify(root)})
+def load(name, rel):
+    spec = importlib.util.spec_from_file_location(name, root / rel)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+preflight = load("preflight", "scripts/bench/preflight.py")
+check_sample = load("check_sample", "scripts/bench/check-sample.py")
+summarise = load("summarise", "scripts/bench/summarise.py")
+
+old_toml = '[reserve]\\ncpu = "0"\\n[rust.test-profile]\\ndebug = 0\\nopt-level = 1\\n'
+new_toml = '[reserve]\\ncpu = "0"\\n[rust.test.profile]\\ndebug = 0\\nopt-level = 1\\n'
+assert preflight.split_profile(old_toml) == preflight.split_profile(new_toml)
+assert preflight.profile_lines("rust.test-profile.debug = 0  home\\nrust.test-profile.opt-level = 1  home\\n") == ["debug = 0", "opt-level = 1"]
+assert preflight.profile_lines("rust.test.profile.debug = 0  home\\nrust.test.profile.opt-level = 1  home\\n") == ["debug = 0", "opt-level = 1"]
+
+with tempfile.TemporaryDirectory() as tmp:
+    base = pathlib.Path(tmp)
+    for tag, body in [("old", old_toml), ("new", new_toml)]:
+        cfg = base / "configs" / tag
+        cfg.mkdir(parents=True)
+        (cfg / "home.fastgate.toml").write_text(body)
+        sample = base / "repo" / "cold" / tag / "01"
+        sample.mkdir(parents=True)
+        assert check_sample.debug_off(sample, tag) is True
+        assert summarise.label(base, tag) == f"{tag}: debug = 0, opt-level = 1"
+print("ok")
+`;
+  const ran = Bun.spawn(["python3", "-I", "-c", py], { stdout: "pipe", stderr: "pipe" });
+  const exit = await ran.exited;
+  const stderr = await new Response(ran.stderr).text();
+  const stdout = await new Response(ran.stdout).text();
+  expect({ exit, stdout: stdout.trim(), stderr }).toEqual({ exit: 0, stdout: "ok", stderr: "" });
+});

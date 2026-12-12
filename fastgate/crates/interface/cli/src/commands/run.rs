@@ -419,7 +419,8 @@ fn execute(ctx: &Ctx, m: &ArgMatches, (guard, loaded): &Prepared) -> Result<Outc
     let machine = if nothing.is_none() {
         let (mut queue, warnings, lease) = {
             let _setup = fastgate_base::trace::span("run_setup");
-            let (mut queue, warnings) = super::queue::open_for(home)?;
+            let (mut queue, mut warnings) = super::queue::open_for(home)?;
+            warnings.retain(|w| !loaded.warnings.contains(w));
             queue.disk_paths.extend(disks::logs(loaded, log_flag(m)));
             let delegated = target_job.is_some()
                 || matches!(

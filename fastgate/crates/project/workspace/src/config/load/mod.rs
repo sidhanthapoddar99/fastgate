@@ -8,8 +8,10 @@ mod include;
 mod layers;
 mod lenient;
 mod machine;
+pub(in crate::config) mod migrate;
 pub(in crate::config) mod path;
 pub mod process;
+mod roles;
 
 pub use discover::find;
 pub use include::IncludeGlobs;
@@ -58,6 +60,8 @@ pub struct LoadOptions {
     pub env: BTreeMap<String, String>,
     /// Option values from flags, in the order given; a later one wins.
     pub flags: Vec<FlagValue>,
+    /// The running fastgate version, compared against `[general] min-version` when present.
+    pub running_version: Option<String>,
 }
 
 impl LoadOptions {
@@ -68,6 +72,7 @@ impl LoadOptions {
             home: None,
             env: BTreeMap::new(),
             flags: Vec::new(),
+            running_version: None,
         }
     }
 }
@@ -136,11 +141,7 @@ pub struct Loaded {
 
 impl Loaded {
     pub fn show_insights(&self) -> bool {
-        self.project
-            .project
-            .show_insights
-            .as_ref()
-            .is_none_or(|show| show.value)
+        self.config.show_insights
     }
 
     /// Whether this target explicitly permits path-independent tree reuse.
@@ -177,7 +178,7 @@ impl Loaded {
 
     /// Could a changed project-relative path belong to an include, even if it was deleted?
     pub fn declares_include(&self, path: &Path) -> fastgate_diag::Result<bool> {
-        for declared in &self.project.project.include {
+        for declared in &self.project.general.include {
             if include::names_path(&self.root, std::env::home_dir().as_deref(), declared, path)? {
                 return Ok(true);
             }
@@ -222,7 +223,8 @@ pub fn load(options: &LoadOptions) -> Result<Loaded, Vec<Diagnostic>> {
         layers,
         machine_folder,
         includes,
-    } = gather(options, &root, &file, user_home.as_deref(), &mut found);
+    } = gather(options, &root, &file, user_home.as_deref(), &mut found)
+        .map_err(|d| with_root(vec![*d], &root))?;
     let warnings = found.warnings;
     let (tree, project, config) =
         check_and_resolve(&layers, &root, user_home.as_deref(), found.faults)
@@ -306,8 +308,8 @@ fn gather(
     file: &Path,
     user_home: Option<&Path>,
     found: &mut Found,
-) -> Gathered {
-    let project = layers::project_layer(root, file, found);
+) -> fastgate_diag::Result<Gathered> {
+    let project = layers::project_layer(root, file, options.running_version.as_deref(), found)?;
     let local = layers::local_layer(root, file, found);
     let env = Layer {
         kind: LayerKind::Env,
@@ -342,11 +344,11 @@ fn gather(
     layers::check_roles(&layers, found);
     layers.extend([Some(env), flags].into_iter().flatten());
     layers.retain(|l| !is_empty(&l.tree));
-    Gathered {
+    Ok(Gathered {
         layers,
         machine_folder: folder,
         includes,
-    }
+    })
 }
 
 fn machine_layers(
@@ -399,7 +401,7 @@ fn check_and_resolve(
         .filter(|d| !follows(d, &faults))
         .collect();
     add_new(&mut faults, fresh);
-    match resolve(&project, root, user_home) {
+    match resolve(&project, layers, root, user_home) {
         Ok(config) if faults.is_empty() => Ok((tree, project, config)),
         Ok(_) => Err(faults),
         Err(more) => {

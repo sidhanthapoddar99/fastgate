@@ -36,3 +36,4 @@ pub mod secret;
 pub mod terminal;
 pub mod time;
 pub mod trace;
+pub mod version;

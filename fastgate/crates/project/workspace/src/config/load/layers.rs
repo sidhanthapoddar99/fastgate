@@ -1,12 +1,11 @@
 //! Reads each file layer: the global config, the project file and its includes, extra JSON and local TOML.
 
 use super::discover::{present, unreadable};
+use super::migrate;
+use super::roles;
 use super::{ConfigFile, EXTRA_FILE, LOCAL_FILE, Layer, LayerKind, PROJECT_FILE, include};
-use crate::config::CONFIG_DIR;
 use crate::config::de::Sourced;
 use crate::config::de::{Sink, read};
-use crate::config::keys::global::GLOBAL_KEYS;
-use crate::config::keys::project::PROJECT_KEYS;
 use crate::config::tree::{Node, Value, json_doc, toml_doc};
 use fastgate_diag::{Diagnostic, Severity, codes};
 use std::collections::BTreeMap;
@@ -79,10 +78,13 @@ pub(super) fn global_layer(file: &Path, role: MachineRole, found: &mut Found) ->
         return None;
     }
     let mut tree = read_toml(Path::new(""), file, found)?;
-    // Project exclusions and global retention use separate [cache] tables.
-    for key in PROJECT_KEYS.iter().filter(|key| !GLOBAL_KEYS.contains(key)) {
-        refuse(&mut tree, key, "the machine settings", found);
-    }
+    let kind = if matches!(role, MachineRole::Reserve) {
+        LayerKind::Reserve
+    } else {
+        LayerKind::Global
+    };
+    migrate::normalize_layer(&mut tree, &kind, found);
+    roles::enforce(&mut tree, &kind, "the machine settings", found);
     if matches!(role, MachineRole::Settings)
         && let Value::Table(table) = &mut tree.value
         && let Some(reserve) = table.entries.remove("reserve")
@@ -96,14 +98,11 @@ pub(super) fn global_layer(file: &Path, role: MachineRole, found: &mut Found) ->
             .push(reserve.key_source.place(warning, "reserve"));
     }
     let mut tree = super::lenient::drop_unknown(tree, &mut found.warnings);
-    let kind = if matches!(role, MachineRole::Reserve) {
-        if let Value::Table(table) = &mut tree.value {
-            table.entries.retain(|key, _| key == "reserve");
-        }
-        LayerKind::Reserve
-    } else {
-        LayerKind::Global
-    };
+    if matches!(role, MachineRole::Reserve)
+        && let Value::Table(table) = &mut tree.value
+    {
+        table.entries.retain(|key, _| key == "reserve");
+    }
     Some(file_layer(kind, file, tree))
 }
 
@@ -120,21 +119,31 @@ pub(super) fn project_layers(
     let mut layers = main_and_includes(root, file, project, home, found);
     let extra = file.with_file_name(EXTRA_FILE);
     if found.optional_present(&extra) == Some(true)
-        && let Some(tree) = read_json(root, &extra, found)
+        && let Some(mut tree) = read_json(root, &extra, found)
     {
-        let mut tree = tree;
-        refuse(&mut tree, "project", "the extra JSON", found);
-        refuse(&mut tree, "share", "the extra JSON", found);
-        refuse(&mut tree, CONFIG_DIR.key, "the extra JSON", found);
+        migrate::normalize_layer(&mut tree, &LayerKind::Extra, found);
+        roles::enforce(&mut tree, &LayerKind::Extra, "the extra JSON", found);
         layers.push(file_layer(LayerKind::Extra, &extra, tree));
     }
     layers.extend(local);
     layers
 }
 
-pub(super) fn project_layer(root: &Path, file: &Path, found: &mut Found) -> Option<Layer> {
-    let tree = read_toml(root, file, found)?;
-    Some(file_layer(LayerKind::Project, file, tree))
+pub(super) fn project_layer(
+    root: &Path,
+    file: &Path,
+    running_version: Option<&str>,
+    found: &mut Found,
+) -> fastgate_diag::Result<Option<Layer>> {
+    let Some(mut tree) = read_toml(root, file, found) else {
+        return Ok(None);
+    };
+    if let Some(diag) = migrate::check_min_version(&tree, running_version) {
+        return Err(diag.into());
+    }
+    migrate::normalize_layer(&mut tree, &LayerKind::Project, found);
+    roles::enforce(&mut tree, &LayerKind::Project, PROJECT_FILE, found);
+    Ok(Some(file_layer(LayerKind::Project, file, tree)))
 }
 
 pub(super) fn local_layer(root: &Path, file: &Path, found: &mut Found) -> Option<Layer> {
@@ -143,7 +152,8 @@ pub(super) fn local_layer(root: &Path, file: &Path, found: &mut Found) -> Option
         return None;
     }
     let mut tree = read_toml(root, &local, found)?;
-    refuse(&mut tree, "project", "the local TOML", found);
+    migrate::normalize_layer(&mut tree, &LayerKind::Local, found);
+    roles::enforce(&mut tree, &LayerKind::Local, "the local TOML", found);
     Some(file_layer(LayerKind::Local, &local, tree))
 }
 
@@ -159,12 +169,12 @@ fn main_and_includes(
     let Some(main) = project else {
         return Vec::new();
     };
-    // The include list is read on its own, so a fault elsewhere in `[project]` does not stop
+    // The include list is read on its own, so a fault elsewhere in `[general]` does not stop
     // the includes; the layer check reports that fault.
     let globs: Vec<Sourced<String>> = main
         .tree
-        .at(&["project", "include"])
-        .and_then(|n| read(n, "project.include", &Sink::default()))
+        .at(&["general", "include"])
+        .and_then(|n| read(n, "general.include", &Sink::default()))
         .unwrap_or_default();
     let (includes, diags, include_globs) = include::resolve(root, file, &globs, home);
     found.include_globs = include_globs;
@@ -173,9 +183,8 @@ fn main_and_includes(
     for inc in includes {
         let part = read_toml(root, &inc, found).and_then(|t| part_root(t, &mut found.faults));
         if let Some(mut tree) = part {
-            refuse(&mut tree, "project", "an included file", found);
-            refuse(&mut tree, "share", "an included file", found);
-            refuse(&mut tree, CONFIG_DIR.key, "an included file", found);
+            migrate::normalize_layer(&mut tree, &LayerKind::Include, found);
+            roles::enforce(&mut tree, &LayerKind::Include, "an included file", found);
             layers.push(file_layer(LayerKind::Include, &inc, tree));
         }
     }
@@ -226,23 +235,6 @@ fn part_root(mut tree: Node, faults: &mut Vec<Diagnostic>) -> Option<Node> {
         faults.push(entry.node.source.place(diag, "$schema"));
     }
     Some(tree)
-}
-
-/// Reject a key whose meaning depends on the file's role before lenient filtering or merge.
-fn refuse(tree: &mut Node, key: &str, what: &str, found: &mut Found) {
-    if let Value::Table(t) = &mut tree.value
-        && let Some(entry) = t.entries.remove(key)
-    {
-        let place = match key {
-            "share" | "config-dir" => format!("{PROJECT_FILE} or {LOCAL_FILE}"),
-            _ => PROJECT_FILE.to_owned(),
-        };
-        let diag = Diagnostic::error(
-            &codes::config::NOT_IN_INCLUDE,
-            format!("`{key}` is set in {what}; set it in {place}"),
-        );
-        found.faults.push(entry.key_source.place(diag, key));
-    }
 }
 
 /// Reads and parses one TOML file. Sources name it relative to the root when it sits under it.

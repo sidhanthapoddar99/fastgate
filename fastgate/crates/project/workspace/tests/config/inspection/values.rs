@@ -8,13 +8,13 @@ fn a_number_never_passes_a_string_field() {
         let s = Setup::new(
             &[(
                 "fastgate.toml",
-                &format!("[defaults]\nbudget = {budget}\n{TARGET}"),
+                &format!("[test]\nbudget = {budget}\n{TARGET}"),
             )],
             &[],
         );
         let err = s.load(&[], &[]).expect_err(budget);
         let loc = err[0].location.as_ref().expect("located");
-        assert_eq!(loc.key.as_deref(), Some("defaults.budget"), "{budget}");
+        assert_eq!(loc.key.as_deref(), Some("test.budget"), "{budget}");
         assert!(
             ["FG2011", "FG2013"].contains(&err[0].code.id),
             "{budget}: {}",

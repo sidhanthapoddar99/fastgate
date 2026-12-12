@@ -7,6 +7,7 @@ pub(in crate::config) mod checks;
 mod database;
 pub mod duration;
 pub mod graph;
+pub mod join;
 mod names;
 mod paths;
 pub use paths::ExternalInput;

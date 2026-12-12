@@ -73,7 +73,7 @@ fn mask(rows: &mut [Row]) {
 }
 
 /// Every key in force, set or not: a key no layer set shows its built-in default, and a
-/// target's tier shows the `defaults.tier` it takes.
+/// target's tier shows the `general.tier` it takes.
 pub fn effective(loaded: &Loaded) -> Vec<Row> {
     let typed = serde_json::to_value(&loaded.project).unwrap_or(Json::Null);
     let mut rows = Vec::new();
@@ -88,14 +88,14 @@ pub fn effective(loaded: &Loaded) -> Vec<Row> {
             secret: secret_path(path),
         });
     });
-    let tier = &loaded.project.defaults.tier;
+    let tier = &loaded.project.general.tier;
     for (name, target) in &loaded.project.target {
         if target.value.tier.is_none() {
             rows.push(Row {
                 key: join_key(&join_key("target", name), "tier"),
                 value: serde_json::to_value(tier.value).unwrap_or(Json::Null),
                 source: tier.source.clone(),
-                from_key: Some("defaults.tier".into()),
+                from_key: Some("general.tier".into()),
                 overrides: Vec::new(),
                 secret: false,
             });

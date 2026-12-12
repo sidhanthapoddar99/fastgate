@@ -4,7 +4,7 @@
 
 After work runs, `fastgate run --json` and `fastgate gate --json` may include an `insights` array. Each suggestion has a code, unit kind, target, optional subject, evidence with units in the key names, and a `next` argument vector. Use the Analytics page of `fastgate tui` or `fastgate status --machine --json` to read the project's saved suggestions. Insights are advisory and leave the selection and verdict alone.
 
-The terminal reports up to three new or worsening suggestions. Set `show-insights = false` under `[project]` in `fastgate.toml` to silence those lines. Structured suggestions remain available.
+The terminal reports up to three new or worsening suggestions. Set `show-insights = false` under `[general]` in `fastgate.toml` to silence those lines. Structured suggestions remain available.
 
 | Code | Evidence and action |
 |---|---|

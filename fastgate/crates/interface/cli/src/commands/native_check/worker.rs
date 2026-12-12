@@ -34,6 +34,7 @@ pub(super) fn run(
     let home = fastgate_store::Home::open(&fastgate_store::locate()?)?;
     let project = crate::runview::project_id_with(loaded, || Ok(repo.common_dir()?))?;
     let (mut queue, mut warnings) = queue::open_for(&home)?;
+    warnings.retain(|w| !loaded.warnings.contains(w));
     warnings.extend(home.warnings().iter().cloned());
     let (cap, checkout_cap) = queue::project::caps(&queue, loaded, &mut warnings)?;
     match queue.enclosing_for_run(ctx.run_worker.is_some())? {

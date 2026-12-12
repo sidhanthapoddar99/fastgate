@@ -22,7 +22,6 @@ pub fn fragment() -> Value {
         top.insert("title".into(), Value::from("fastgate.toml part"));
     }
     if let Some(props) = v.get_mut("properties").and_then(Value::as_object_mut) {
-        props.remove("project");
         props.remove("config-dir");
         props.remove("share");
         props.insert(
@@ -31,6 +30,15 @@ pub fn fragment() -> Value {
         );
     }
     if let Some(defs) = v.get_mut("$defs").and_then(Value::as_object_mut) {
+        if let Some(general_props) = defs
+            .get_mut("GeneralSection")
+            .and_then(|d| d.get_mut("properties"))
+            .and_then(Value::as_object_mut)
+        {
+            general_props.remove("min-version");
+            general_props.remove("id");
+            general_props.remove("include");
+        }
         for (name, def) in defs.iter_mut() {
             if name != "RuleDef"
                 && let Some(def) = def.as_object_mut()
