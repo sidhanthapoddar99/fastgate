@@ -12,7 +12,8 @@ the runner copied to fastgate-run/; for any other tool it reads stdout.log and s
 
 Printed per sample: exit, wall seconds, width and effective_width, each target's cache.state and
 build_placement, Cargo's `Finished` profile line, and the `Compiling` lines: all of them, the distinct
-packages, and the repeats (a package compiled more than once in one sample).
+packages, and the repeats (a package compiled more than once in one sample). A build that several
+targets share counts once.
 
 Flags, each a reason not to roll a config out to the fleet:
   NARROW   width under half the machine's cores (--cores, default 8): the one-core trap's mark
@@ -36,6 +37,8 @@ from collections import Counter
 from pathlib import Path
 
 COMPILING = re.compile(r"^\s*Compiling (\S+ v\S+)")
+# fastgate writes a shared build's whole output into each target's log, below this line in all but one.
+REPLAY = "fastgate: reused this run's Cargo build"
 FRESH = ("cold", "canary")
 FINISHED = re.compile(r"Finished `([^`]+)` profile \[([^\]]+)\]")
 
@@ -61,11 +64,21 @@ def read(path):
         return ""
 
 
+def build_lines(text):
+    """What identifies one Cargo build: the crates it compiled, in order, and when it finished."""
+    return tuple(line for line in text.splitlines() if COMPILING.match(line) or FINISHED.search(line))
+
+
 def cargo_text(sample, fastgate):
     """Cargo's output for one sample: the copied target logs for fastgate, else the tool's own logs."""
     if fastgate:
         logs = sorted(sample.glob("fastgate-run/*/*.log"))
-        return "".join(read(log) for log in logs), len(logs)
+        texts = [(log.parent, read(log)) for log in logs]
+        # A replay is left out only when its run's own build is in another log, so a build that no log
+        # owns is still counted.
+        built = {(run, build_lines(text)) for run, text in texts if REPLAY not in text}
+        return "".join(text for run, text in texts
+                       if REPLAY not in text or (run, build_lines(text)) not in built), len(logs)
     return read(sample / "stderr.log") + read(sample / "stdout.log"), None
 
 
