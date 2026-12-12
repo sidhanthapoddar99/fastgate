@@ -6,10 +6,12 @@
 
 use super::emit;
 use super::rules::{
-    destination_tables_and_prefixes, format_path, format_segment, inline_contains_old,
-    is_empty_old_table, manual_moves, must_open_inline, path_eq, rename_of,
+    destination_tables_and_prefixes, empty_old_table_replacement, format_path, format_segment,
+    inline_contains_old, is_empty_old_table, manual_moves, must_open_inline, path_eq, rename_of,
 };
-use super::scan::{Doc, InlineEntry, InlineTableInfo, Section, default_eol, scan, strip_bom};
+use super::scan::{
+    Doc, InlineEntry, InlineTableInfo, Section, default_eol, scan, section_body_end, strip_bom,
+};
 use crate::config::load::migrate::RENAMES;
 use crate::config::tree::{Node, Value, toml_doc};
 use fastgate_diag::{Diagnostic, codes};
@@ -230,17 +232,12 @@ impl Plan {
     }
 
     fn plan_section_headers(&mut self, doc: &Doc<'_>) {
+        // First pass: non-empty old sections claim destination tables.
         for (sec_idx, sec) in doc.sections.iter().enumerate() {
             let Some(header) = &sec.header else {
                 continue;
             };
-            if header.is_array || path_eq(&header.path, &["testing"]) {
-                continue;
-            }
-            if sec.stmts.is_empty() {
-                if is_empty_old_table(&header.path, self.is_global) {
-                    self.header_actions[sec_idx] = HeaderAction::RemoveKeepComments;
-                }
+            if header.is_array || path_eq(&header.path, &["testing"]) || sec.stmts.is_empty() {
                 continue;
             }
             if !section_all_old_or_opened(sec, self.is_global, &self.dest_prefixes) {
@@ -259,6 +256,67 @@ impl Plan {
                 self.header_actions[sec_idx] = HeaderAction::RemoveKeepComments;
             }
         }
+        // Second pass: empty old sections move comments to existing destinations, rename in place
+        // when comments would otherwise fall under a preceding table, or strip at root.
+        for (sec_idx, sec) in doc.sections.iter().enumerate() {
+            let Some(header) = &sec.header else {
+                continue;
+            };
+            if header.is_array || path_eq(&header.path, &["testing"]) || !sec.stmts.is_empty() {
+                continue;
+            }
+            if !is_empty_old_table(&header.path, self.is_global) {
+                continue;
+            }
+            self.plan_empty_old_section(doc, sec_idx, sec, &header.path);
+        }
+    }
+
+    fn plan_empty_old_section(
+        &mut self,
+        doc: &Doc<'_>,
+        sec_idx: usize,
+        sec: &Section,
+        path: &[String],
+    ) {
+        let Some(header) = &sec.header else {
+            return;
+        };
+        let mut dest = empty_old_table_replacement(path, self.is_global);
+        if path_eq(path, &["defaults"]) {
+            let test = vec!["test".to_owned()];
+            let general = vec!["general".to_owned()];
+            if self.table_sections.contains_key(&test) || self.dotted_homes.contains_key(&test) {
+                dest = Some(test);
+            } else if self.table_sections.contains_key(&general)
+                || self.dotted_homes.contains_key(&general)
+            {
+                dest = Some(general);
+            }
+        }
+        let body_end = section_body_end(doc, sec);
+        let has_body_comments =
+            ((header.line_idx + 1)..body_end).any(|idx| doc.lines[idx].is_comment_only());
+        let has_comments = header.inline_comment.is_some() || has_body_comments;
+        if let Some(dst) = dest {
+            if self.table_sections.contains_key(&dst) || self.dotted_homes.contains_key(&dst) {
+                self.header_actions[sec_idx] = HeaderAction::RemoveMoveComments(dst);
+                return;
+            }
+            let preceded_by_kept_table = (1..sec_idx).any(|prev| {
+                doc.sections[prev].header.is_some()
+                    && matches!(
+                        self.header_actions[prev],
+                        HeaderAction::Keep | HeaderAction::RenameInPlace(_)
+                    )
+            });
+            if has_comments && preceded_by_kept_table {
+                self.header_actions[sec_idx] = HeaderAction::RenameInPlace(dst.clone());
+                self.table_sections.insert(dst, sec_idx);
+                return;
+            }
+        }
+        self.header_actions[sec_idx] = HeaderAction::RemoveKeepComments;
     }
 
     fn plan_direct_old_section(&mut self, sec_idx: usize, sec: &Section) {

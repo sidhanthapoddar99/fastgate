@@ -214,11 +214,16 @@ mod tests {
         assert!(!a_old[2].contains("RustTest"), "{}", a_old[2]);
         assert!(!a_old[2].contains("RustBuild"), "{}", a_old[2]);
 
-        // "project" and unset-with-no-default produce identical settings bytes.
+        // Built-in debug = 0 matches explicit debug = 0 / false / "none", and differs from
+        // debug = "project" (which removes the built-in override).
+        let explicit_zero = format!("{new_plain}[rust.test.profile]\ndebug = 0\n");
+        assert_eq!(key_parts(new_plain), key_parts(&explicit_zero));
         let explicit_project = format!(
             "{new_plain}[rust.test.profile]\nopt-level = \"project\"\ndebug = \"project\"\nincremental = \"project\"\n"
         );
-        assert_eq!(key_parts(new_plain), key_parts(&explicit_project));
+        assert_ne!(key_parts(new_plain), key_parts(&explicit_project));
+        let project_debug_only = format!("{new_plain}[rust.test.profile]\ndebug = \"project\"\n");
+        assert_eq!(key_parts(&explicit_project), key_parts(&project_debug_only));
 
         // Equivalent debug & duration spellings produce identical settings bytes.
         let spell_a = format!(
@@ -252,7 +257,8 @@ mod tests {
         }
         for profile_field in [
             "[rust.test.profile]\nopt-level = 0\n",
-            "[rust.test.profile]\ndebug = 0\n",
+            "[rust.test.profile]\ndebug = 2\n",
+            "[rust.test.profile]\ndebug = \"project\"\n",
             "[rust.test.profile]\nincremental = false\n",
         ] {
             let (act, set) = key_parts(&format!("{profile_field}{BASE}"));
@@ -295,10 +301,42 @@ mod tests {
                     format!("[rust.test.profile]\nopt-level = 1\n{rust_base}")
                 }
                 TargetSetting::RustProfileDebug => {
-                    format!("[rust.test.profile]\ndebug = 0\n{rust_base}")
+                    format!("[rust.test.profile]\ndebug = 2\n{rust_base}")
                 }
                 TargetSetting::RustProfileIncremental => {
                     format!("[rust.test.profile]\nincremental = false\n{rust_base}")
+                }
+                TargetSetting::RustProfileCodegenUnits => {
+                    format!("[rust.test.profile]\ncodegen-units = 16\n{rust_base}")
+                }
+                TargetSetting::RustProfileSplitDebuginfo => {
+                    format!("[rust.test.profile]\nsplit-debuginfo = \"unpacked\"\n{rust_base}")
+                }
+                TargetSetting::RustProfileDepsOptLevel => {
+                    format!("[rust.test.profile.dependencies]\nopt-level = 1\n{rust_base}")
+                }
+                TargetSetting::RustProfileDepsDebug => {
+                    format!("[rust.test.profile.dependencies]\ndebug = 2\n{rust_base}")
+                }
+                TargetSetting::RustProfileDepsCodegenUnits => {
+                    format!("[rust.test.profile.dependencies]\ncodegen-units = 8\n{rust_base}")
+                }
+                TargetSetting::RustProfileDepsSplitDebuginfo => {
+                    format!(
+                        "[rust.test.profile.dependencies]\nsplit-debuginfo = \"off\"\n{rust_base}"
+                    )
+                }
+                TargetSetting::RustProfilePackage => {
+                    format!("[rust.test.profile.package.a]\nopt-level = 1\n{rust_base}")
+                }
+                TargetSetting::RustClippyAllTargets => {
+                    format!("[rust.lint]\nall-targets = false\n{rust_base}")
+                }
+                TargetSetting::RustClippyNoDeps => {
+                    format!("[rust.lint]\nno-deps = false\n{rust_base}")
+                }
+                TargetSetting::RustClippyThreads => {
+                    format!("[rust.lint]\nthreads = 2\n{rust_base}")
                 }
             };
             let mutated_key = key_parts(&mutated);

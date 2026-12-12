@@ -34,7 +34,8 @@ pub use keys::database;
 pub use keys::options::{CONFIG_DIR, FlagValue, OPTIONS, OptionDef};
 pub use keys::project::CacheSection;
 pub use keys::test_profile::{
-    DebugInfo, DebugName, OptLevel, ProfileSection, ProfileValue, SizeMode, TestProfile,
+    DebugInfo, DebugName, OptLevel, PackageProfile, PackageProfileSection, ProfileSection,
+    ProfileValue, SizeMode, SplitDebuginfo, TestProfile,
 };
 pub use keys::{global, options, project};
 pub use load::process::env_vars;

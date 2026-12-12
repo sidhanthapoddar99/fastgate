@@ -284,12 +284,16 @@ fn alone(
     args.extend(super::args::cargo_args(settings, "--profile"));
     args.extend(super::args::cargo_target_args(&settings.targets));
     let placed = super::args::test_command(ctx, args, planned.profile_config);
+    let extra_env = super::shared::incremental_env_pair(planned.incremental_env);
     // Waiting for the folder's other funded builds is no build time.
     let funded = super::shared::funding::fund(ctx, (funding, None), member, deadline)?;
     let result = {
         let _compile = fastgate_base::trace::target_span("build_compile_link", ctx.target);
-        ctx.launcher
-            .building(|| capture_streamed(ctx, &placed, funded, deadline, MAX_OUTPUT, stream))?
+        ctx.launcher.building(|| {
+            capture_streamed(
+                ctx, &placed, &extra_env, funded, deadline, MAX_OUTPUT, stream,
+            )
+        })?
     };
     log_lines(ctx, &result.stderr);
     if result.end.killed {
@@ -751,12 +755,14 @@ pub(super) struct Stream<'q> {
 pub(super) fn capture_streamed(
     ctx: &RunCtx<'_>,
     args: &[String],
+    extra_env: &[(String, String)],
     funded: super::shared::funding::Funded,
     deadline: Instant,
     bytes: usize,
     stream: Option<&Stream<'_>>,
 ) -> fastgate_diag::Result<Captured> {
-    let env = funded.env();
+    let mut env = funded.env();
+    env.extend_from_slice(extra_env);
     let Some(stream) = stream else {
         // `capture` ends in an error whenever Cargo's tree is not shown retired.
         let captured = capture(ctx, args, &env, deadline, bytes);

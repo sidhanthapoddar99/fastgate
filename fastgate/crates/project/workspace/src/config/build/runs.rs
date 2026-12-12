@@ -11,6 +11,7 @@ use super::settings::{BuildSettings, EffectiveSettings};
 use super::values::command_fault;
 use crate::config::de::Sourced;
 use crate::config::keys::target::{self, Runner, StepDef, TargetDef};
+use crate::config::tree::source::Source;
 use crate::select::Pattern;
 use crate::select::matcher::PatternSet;
 use fastgate_base::env::RETIRED_SEED_ENV;
@@ -40,6 +41,16 @@ pub struct Run {
     /// Effective build and run settings in force for this target, keyed into passes and shown in
     /// `run --json`.
     pub settings: EffectiveSettings,
+    /// Crates named in `[rust.test.profile.package.<name>]` from project, include, extra, local
+    /// or `--set` layers, checked against Cargo metadata for `FG2039`. Never enters the pass or
+    /// group key.
+    pub strict_profile_packages: BTreeMap<String, Source>,
+    /// True when a configuration layer explicitly set `rust.test.profile.debug` rather than
+    /// relying on the built-in `0` default. Never enters the pass or group key.
+    pub explicit_profile_debug: bool,
+    /// Manifest paths of every Rust target in the project, used to validate
+    /// `strict_profile_packages` across multi-workspace projects without false `FG2039`.
+    pub rust_manifests: Vec<PathBuf>,
 }
 
 /// The time limit of a process when its target or step sets none.
@@ -285,6 +296,9 @@ pub(super) fn run_of(
         needs: def.needs.iter().map(|n| n.value.clone()).collect(),
         timeout: timeout_of(def.timeout.as_ref(), faults),
         settings: EffectiveSettings::default(),
+        strict_profile_packages: BTreeMap::new(),
+        explicit_profile_debug: false,
+        rust_manifests: Vec::new(),
     };
     (faults.len() == before).then_some(run)
 }

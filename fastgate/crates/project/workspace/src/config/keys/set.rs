@@ -1,8 +1,10 @@
 //! Parsing and validating `--set <key>=<value>` overrides for the flags layer.
 
 use crate::config::load::{Layer, LayerKind, migrate};
+use crate::config::secret::{MASK, mask_values};
 use crate::config::tree::source::Source;
 use crate::config::tree::{Entry, Node, Table, Value};
+use fastgate_base::secret::{Always, hides};
 use fastgate_diag::{Diagnostic, codes};
 
 /// Canonical non-target keys accepted by `--set` (new names only).
@@ -19,10 +21,32 @@ const ALLOWED_KEYS: &[&str] = &[
     "rust.test.profile.opt-level",
     "rust.test.profile.debug",
     "rust.test.profile.incremental",
+    "rust.test.profile.codegen-units",
+    "rust.test.profile.split-debuginfo",
+    "rust.test.profile.dependencies.opt-level",
+    "rust.test.profile.dependencies.debug",
+    "rust.test.profile.dependencies.codegen-units",
+    "rust.test.profile.dependencies.split-debuginfo",
+    "rust.lint.threads",
+    "rust.typecheck.threads",
     "go.threads",
     "go.test.threads",
     "go.test.budget",
     "cache.env-mode",
+];
+
+/// Package-level profile fields accepted under `rust.test.profile.package.<crate>.<field>`.
+const ALLOWED_PACKAGE_PROFILE_FIELDS: &[&str] =
+    &["opt-level", "debug", "codegen-units", "split-debuginfo"];
+
+/// Scope keys that may only be set in the project file, never via `--set`.
+const SCOPE_ONLY_KEYS: &[&str] = &[
+    "rust.all-targets",
+    "rust.no-deps",
+    "rust.lint.all-targets",
+    "rust.lint.no-deps",
+    "rust.typecheck.all-targets",
+    "rust.typecheck.no-deps",
 ];
 
 /// Machine-only top-level sections refused in `--set` with a targeted message.
@@ -133,6 +157,22 @@ fn validate_key(raw: &str, dotted: &str, segments: &[String]) -> fastgate_diag::
                 "`--set` on a target may only change `budget`, `threads` or `timeout` of an existing target",
             ));
         }
+        if segments.len() == 6
+            && segments[0] == "rust"
+            && segments[1] == "test"
+            && segments[2] == "profile"
+            && segments[3] == "package"
+            && !segments[4].is_empty()
+            && ALLOWED_PACKAGE_PROFILE_FIELDS.contains(&segments[5].as_str())
+        {
+            return Ok(());
+        }
+    }
+    if SCOPE_ONLY_KEYS.contains(&dotted) {
+        return Err(bad_set(
+            raw,
+            &format!("`{dotted}` decides which code is checked; set it in fastgate.toml only"),
+        ));
     }
     if ALLOWED_KEYS.contains(&dotted) {
         return Ok(());
@@ -257,6 +297,52 @@ fn insert_value(root: &mut Node, segments: &[String], value: Value, source: Sour
 fn bad_set(raw: &str, why: &str) -> Box<Diagnostic> {
     Box::new(Diagnostic::error(
         &codes::config::BAD_SET,
-        format!("`--set {raw}`: {why}"),
+        format!("`--set {}`: {why}", shown(raw)),
     ))
+}
+
+/// `raw` without a secret in its value, because a report and the history keep the refusal.
+fn shown(raw: &str) -> String {
+    match raw.split_once('=') {
+        Some((key, value)) if hides(key.trim(), value, Always::Variables) => {
+            format!("{key}={MASK}")
+        }
+        _ => mask_values(raw, &[""; 0]),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_refused_override_never_repeats_a_secret() {
+        for (raw, kept) in [
+            (
+                "target.t.env.API_TOKEN=s3cr3t-value",
+                "target.t.env.API_TOKEN=[redacted]",
+            ),
+            (
+                "x.url=postgres://me:pa55word@host/db",
+                "x.url=postgres://me:[redacted]@host/db",
+            ),
+            ("test.treads=4", "test.treads=4"),
+        ] {
+            let refused = apply(
+                &mut Node::new(
+                    Value::Table(Table::default()),
+                    Source::Flag {
+                        flag: String::new(),
+                    },
+                ),
+                raw,
+            )
+            .expect_err(raw);
+            assert!(
+                refused.cause.starts_with(&format!("`--set {kept}`")),
+                "{}",
+                refused.cause
+            );
+        }
+    }
 }

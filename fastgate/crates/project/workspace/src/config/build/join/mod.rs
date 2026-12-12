@@ -9,7 +9,10 @@
 
 mod settings;
 
-pub use settings::{wide_budget_paths, wide_threads_paths};
+pub use settings::{
+    wide_budget_paths, wide_clippy_all_targets_paths, wide_clippy_no_deps_paths,
+    wide_clippy_threads_paths, wide_threads_paths,
+};
 
 use crate::config::keys::global::SHARED_SECTIONS;
 use crate::config::load::{Layer, LayerKind};

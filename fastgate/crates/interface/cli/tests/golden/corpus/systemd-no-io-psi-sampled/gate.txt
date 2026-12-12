@@ -161,7 +161,7 @@ exit: Some(0)
               "run": {
                 "timeout_ms": 3600000
               },
-              "schema": 1,
+              "schema": 2,
               "sources": {
                 "timeout": {
                   "value": "60m",
@@ -425,7 +425,7 @@ exit: Some(1)
               "run": {
                 "timeout_ms": 3600000
               },
-              "schema": 1,
+              "schema": 2,
               "sources": {
                 "timeout": {
                   "value": "60m",

@@ -65,6 +65,17 @@ pub fn explain(key: &str) -> fastgate_diag::Result<Explanation> {
     let dotted = first.key.join(".");
     let opt = option(&dotted);
     let mut files: Vec<_> = found.iter().map(|(f, _)| *f).collect();
+    if matches!(
+        dotted.as_str(),
+        "rust.all-targets"
+            | "rust.no-deps"
+            | "rust.lint.all-targets"
+            | "rust.lint.no-deps"
+            | "rust.typecheck.all-targets"
+            | "rust.typecheck.no-deps"
+    ) {
+        files.retain(|f| *f == "fastgate.toml");
+    }
     if dotted == crate::config::CONFIG_DIR.key || dotted == "share" || dotted.starts_with("share.")
     {
         files.push(crate::config::LOCAL_FILE);

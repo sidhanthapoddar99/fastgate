@@ -294,3 +294,102 @@ fn symlinked_project_and_include_files_edit_target_and_name_target_path() {
             .contains("[rust.test]")
     );
 }
+
+#[test]
+fn moved_old_table_moves_tail_and_blank_separated_comments_and_never_leaks_into_neighbor() {
+    // Tail comment after moved table stays in [test], not [target.web].
+    let out = rewritten(
+        "[test]\nthreads = 2\n\n[target.web]\nrunner = \"command\"\ncommand = [\"true\"]\n\n[defaults]\nbudget = \"5s\"\n# budget = \"60s\"   # slow laptops: use this one\n",
+    );
+    assert!(
+        out.contains("[test]\nthreads = 2\nbudget = \"5s\"\n# budget = \"60s\"   # slow laptops: use this one\n"),
+        "{out}"
+    );
+    assert!(
+        out.trim_end().ends_with("command = [\"true\"]"),
+        "comment leaked under [target.web]:\n{out}"
+    );
+
+    // Comment separated from key by a blank line moves with the key into [test].
+    let out = rewritten(&format!(
+        "[test]\nthreads = 2\n\n{TARGET_T}\n[defaults]\n# Budget: agreed with the team.\n\nbudget = \"5s\"\n\n# Fail fast: no.\n\nfail_fast = false\n"
+    ));
+    assert!(
+        out.contains("# Budget: agreed with the team.\nbudget = \"5s\"\n# Fail fast: no.\nfail-fast = false\n"),
+        "{out}"
+    );
+    assert!(
+        out.trim_end().ends_with("command = [\"true\"]"),
+        "comment leaked under [target.t]:\n{out}"
+    );
+
+    // Tail comment in [defaults] moves to [test], while header comment directly above [target.t] stays with [target.t].
+    let out = rewritten(
+        "[test]\nthreads = 2\n\n[target.a]\nrunner = \"command\"\ncommand = [\"true\"]\n\n[defaults]\n# five is enough\nbudget = \"5s\"\n# tier = \"fast\"   # turn on for CI\n\n# targets\n[target.t]\nrunner = \"command\"\ncommand = [\"true\"]\n",
+    );
+    assert!(
+        out.contains("# five is enough\nbudget = \"5s\"\n# tier = \"fast\"   # turn on for CI\n"),
+        "{out}"
+    );
+    assert!(out.contains("# targets\n[target.t]\n"), "{out}");
+
+    // Empty [defaults] with a comment after [target.t] becomes [test], not a comment inside [target.t].
+    let out = rewritten(&format!("{TARGET_T}\n[defaults]\n# budget = \"60s\"\n"));
+    assert_eq!(out, format!("{TARGET_T}\n[test]\n# budget = \"60s\"\n"));
+
+    // Empty [defaults] with a comment when [test] already exists moves its comment into [test].
+    let out = rewritten(&format!(
+        "[test]\nthreads = 2\n\n{TARGET_T}\n[defaults]\n# budget = \"60s\"\n"
+    ));
+    assert!(
+        out.contains("[test]\nthreads = 2\n# budget = \"60s\"\n"),
+        "{out}"
+    );
+    assert!(out.trim_end().ends_with("command = [\"true\"]"), "{out}");
+}
+
+#[test]
+fn multiline_string_whose_last_line_starts_with_hash_migrates_cleanly() {
+    let out = rewritten(
+        "[test]\nthreads = 2\n[target.t]\nrunner = \"command\"\ncommand = [\"true\"]\ndescription = \"\"\"\n[defaults]\nbudget = \"9s\"\n# x\"\"\"\n[defaults]\nbudget = \"5s\"\n",
+    );
+    assert!(
+        out.contains("description = \"\"\"\n[defaults]\nbudget = \"9s\"\n# x\"\"\"\n"),
+        "{out}"
+    );
+    assert!(
+        out.contains("[test]\nthreads = 2\nbudget = \"5s\"\n"),
+        "{out}"
+    );
+}
+
+#[test]
+fn verifier_catches_comment_leaking_into_unrelated_table() {
+    let old = "[test]\nthreads = 2\n\n[target.web]\nrunner = \"command\"\ncommand = [\"true\"]\n\n[defaults]\nbudget = \"5s\"\n# budget = \"60s\"\n";
+    let leaked = "[test]\nthreads = 2\nbudget = \"5s\"\n\n[target.web]\nrunner = \"command\"\ncommand = [\"true\"]\n\n# budget = \"60s\"\n";
+    let err = verify::verify_migration(old, leaked, false, Path::new("fastgate.toml"))
+        .expect_err("leaked comment must be refused");
+    assert!(
+        err[0].cause.contains("unrelated table") || err[0].cause.contains("changed the table"),
+        "{err:?}"
+    );
+}
+
+#[test]
+fn empty_old_table_with_leading_comment_and_existing_general_migrates_cleanly() {
+    for input in [
+        format!("{TARGET_T}\n# defaults live here\n[defaults]\n"),
+        format!("# settings\n[project]\n\n{TARGET_T}"),
+        format!("{TARGET_T}\n# machine defaults\n[defaults]\n\n[go]\nthreads = 2\n"),
+        format!("{TARGET_T}\n# project\n[project]\n\n[rust]\nthreads = 2\n"),
+        format!(
+            "[general]\nmin-version = \"0.1.0\"\n\n{TARGET_T}\n# d-note\n[defaults]\n# body-note\n\n[go]\nthreads = 2\n"
+        ),
+    ] {
+        let out = rewritten(&input);
+        assert!(
+            !out.contains("[defaults]") && !out.contains("[project]"),
+            "{out}"
+        );
+    }
+}

@@ -15,6 +15,20 @@ threads = 4
 
 [rust]
 threads = 4
+all-targets = true
+no-deps = true
+
+[rust.lint]
+all-targets = true
+no-deps = true
+threads = 4
+
+[rust.typecheck]
+all-targets = true
+no-deps = true
+threads = 4
+
+[rust.format]
 
 [rust.test]
 threads = 4
@@ -26,6 +40,20 @@ one-target = "alone"
 opt-level = 0
 debug = "line-tables-only"
 incremental = true
+codegen-units = 16
+split-debuginfo = "unpacked"
+
+[rust.test.profile.dependencies]
+opt-level = 1
+debug = 0
+codegen-units = 8
+split-debuginfo = "off"
+
+[rust.test.profile.package.agent-gateway]
+opt-level = 2
+debug = 1
+codegen-units = 4
+split-debuginfo = "packed"
 
 [go]
 threads = 4

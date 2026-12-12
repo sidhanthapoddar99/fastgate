@@ -161,6 +161,7 @@ mod tests {
                 launcher: Vec::new(),
                 executable: None,
                 project_file: None,
+                clippy: Default::default(),
             };
             let files = ["a/src/lib.rs", "b/src/lib.rs", "shared/Cargo.toml"].map(str::to_owned);
             watch(&unit, self.0.path(), &files).unwrap()

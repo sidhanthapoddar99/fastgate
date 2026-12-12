@@ -19,7 +19,8 @@ pub fn run(
     watch: &Watch,
     result: &UnitResult,
 ) -> invoke::Result<Evidence> {
-    let argv = fastgate_lint::run::checked_args(unit, ctx)?;
+    let _ = fastgate_lint::run::checked_args(unit, ctx)?;
+    let argv = crate::lint::clippy_argv(unit.clippy, ctx.threads);
     let cwd = unit.cwd(ctx.root);
     let workspace = crate::lint::metadata(unit, ctx, &cwd.join("Cargo.toml"))?;
     let packages = workspace.selected(unit, &cwd)?;

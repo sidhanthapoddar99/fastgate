@@ -2,7 +2,7 @@
 //! still refuses every change a fresh load would see: an included file, a new local file, a new
 //! include match and a changed variable.
 
-use super::config_unchanged;
+use super::{config_unchanged, unpermitted_reason_for};
 use fastgate_workspace::config::{Find, LoadOptions, Loaded, OPTIONS, load};
 use std::{cell::Cell, fs, path::Path};
 
@@ -117,4 +117,22 @@ fn a_checkout_boundary_that_appears_below_the_project_does_not_match() {
     let before = RELOADS.with(Cell::get);
     assert!(!config_unchanged(&loaded, &options));
     assert!(RELOADS.with(Cell::get) > before);
+}
+
+#[test]
+fn rust_target_without_declared_inputs_says_how_to_enable_reuse() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::create_dir(dir.path().join(".git")).unwrap();
+    write(
+        dir.path(),
+        "fastgate.toml",
+        "[target.r]\nrunner = \"rust\"\npackages = [\"a\"]\n",
+    );
+    let options = LoadOptions::files_only(Find::Upward(dir.path().to_owned()));
+    let loaded = load(&options).unwrap();
+    let why = unpermitted_reason_for(&loaded, "r");
+    assert!(
+        why.contains("cache-inputs = \"declared\""),
+        "expected declared-inputs guidance, got: {why}"
+    );
 }

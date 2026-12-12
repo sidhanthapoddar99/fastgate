@@ -405,6 +405,7 @@ mod width_tests {
             version: String::new(),
             project_file: None,
             args: Vec::new(),
+            clippy: Default::default(),
         }
     }
 

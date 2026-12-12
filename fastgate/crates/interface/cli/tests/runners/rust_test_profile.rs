@@ -217,24 +217,25 @@ fn rust_test_profile_rewrites_existing_selectors_for_one_group_and_its_doctests(
     let packages = doc["profile"]["test"]["package"].as_table().unwrap();
     assert_eq!(
         packages.keys().map(String::as_str).collect::<Vec<_>>(),
-        ["*", "profile-main:0.1.0"]
+        ["*", "profile-main:0.1.0", "profile-second@0.1.0"]
     );
     let artifacts = workspace.artifacts();
-    assert!(
-        artifacts
-            .iter()
-            .any(|row| row["target"]["name"] == "profile_helper")
-    );
-    assert_eq!(
-        artifacts
-            .iter()
-            .filter(|row| row["profile"]["test"] == true)
-            .count(),
-        2
-    );
-    for row in &artifacts {
-        assert_profile(row, "0", 0);
-    }
+    let helper = artifacts
+        .iter()
+        .find(|row| row["target"]["name"] == "profile_helper")
+        .unwrap();
+    assert_profile(helper, "2", 0);
+    let main_test = artifacts
+        .iter()
+        .find(|row| row["target"]["name"] == "profile_main" && row["profile"]["test"] == true)
+        .unwrap();
+    // Named project crate keeps its own opt-level while debug = 0 applies everywhere.
+    assert_profile(main_test, "s", 0);
+    let second_test = artifacts
+        .iter()
+        .find(|row| row["target"]["name"] == "profile_second" && row["profile"]["test"] == true)
+        .unwrap();
+    assert_profile(second_test, "0", 0);
 }
 
 #[test]
@@ -339,5 +340,149 @@ fn assert_shared_build(workspace: &Workspace) {
             && calls.contains("-p profile-main")
             && calls.contains("-p profile-second"),
         "{calls}"
+    );
+}
+
+#[test]
+fn project_with_ignored_package_env_and_dead_url_selector_runs_green_without_new_keys() {
+    let sample = Sample::new();
+    let root = sample.dir.path();
+    let odd = root.join("odd-dir");
+    write(
+        root,
+        "Cargo.toml",
+        &format!(
+            "[workspace]\nmembers = ['odd-dir']\nresolver = '3'\n\
+             [profile.dev.package.'path+file://{}#0.1.0']\nopt-level = 2\n",
+            odd.display()
+        ),
+    );
+    write(
+        root,
+        "odd-dir/Cargo.toml",
+        "[package]\nname = 'own-b'\nversion = '0.1.0'\nedition = '2021'\n",
+    );
+    write(root, "odd-dir/src/lib.rs", "#[test]\nfn ok() {}\n");
+    write(
+        root,
+        "fastgate.toml",
+        "[target.b]\nrunner = 'rust'\npackages = ['own-b']\nlib = true\n",
+    );
+    let lock = std::process::Command::new("cargo")
+        .args(["generate-lockfile", "--offline", "-q"])
+        .current_dir(root)
+        .status()
+        .unwrap();
+    assert!(lock.success());
+    let home = sample.home.path().join("fastgate=fixture");
+    let out = fixture::run(
+        root,
+        &home,
+        &["run", "--json", "b"],
+        &[("CARGO_PROFILE_DEV_PACKAGE_DEP_OPT_LEVEL", "2")],
+    );
+    assert_eq!(code(&out), 0, "{}\n{}", stdout(&out), stderr(&out));
+    let doc: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(doc["targets"][0]["status"], "passed", "{doc}");
+}
+
+#[test]
+fn missing_other_workspace_lockfile_is_named_in_unknown_crate_error() {
+    let sample = Sample::new();
+    let root = sample.dir.path();
+    write(root, "x/Cargo.toml", "[workspace]\nmembers = ['one']\n");
+    write(
+        root,
+        "x/one/Cargo.toml",
+        "[package]\nname = 'one'\nversion = '0.1.0'\nedition = '2021'\n",
+    );
+    write(root, "x/one/src/lib.rs", "#[test]\nfn ok() {}\n");
+    write(root, "y/Cargo.toml", "[workspace]\nmembers = ['two']\n");
+    write(
+        root,
+        "y/two/Cargo.toml",
+        "[package]\nname = 'two'\nversion = '0.1.0'\nedition = '2021'\n",
+    );
+    write(root, "y/two/src/lib.rs", "#[test]\nfn ok() {}\n");
+    write(
+        root,
+        "fastgate.toml",
+        "[rust.test.profile.package.one]\nopt-level = 1\n\
+         [target.one]\nrunner = 'rust'\nmanifest = 'x/Cargo.toml'\npackages = ['one']\nlib = true\n\
+         [target.two]\nrunner = 'rust'\nmanifest = 'y/Cargo.toml'\npackages = ['two']\nlib = true\n",
+    );
+    let lock = std::process::Command::new("cargo")
+        .args(["generate-lockfile", "--offline", "-q"])
+        .current_dir(root.join("y"))
+        .status()
+        .unwrap();
+    assert!(lock.success());
+    let home = sample.home.path().join("fastgate=fixture");
+    let out = fixture::run(root, &home, &["run", "--json", "two"], &[]);
+    assert_eq!(code(&out), 2, "{}\n{}", stdout(&out), stderr(&out));
+    let text = format!("{}{}", stdout(&out), stderr(&out));
+    assert!(
+        text.contains("FG2039") && text.contains("x/Cargo.lock"),
+        "{text}"
+    );
+}
+
+#[test]
+fn cross_build_target_keeps_host_build_dependency_in_resolved_metadata() {
+    let sample = Sample::new();
+    let root = sample.dir.path();
+    let tools = tempfile::tempdir().unwrap();
+    let meta_calls = tools.path().join("meta.calls");
+    fs::write(&meta_calls, "").unwrap();
+    let path = fixture::cargo_shim(
+        tools.path(),
+        &format!(
+            "if [ \"$1\" = metadata ]; then printf '%s\\n' \"$*\" >> '{}'; fi\n",
+            meta_calls.display()
+        ),
+    );
+    write(
+        root,
+        "Cargo.toml",
+        "[workspace]\nmembers = ['app', 'hdep']\nresolver = '3'\n",
+    );
+    write(
+        root,
+        "hdep/Cargo.toml",
+        "[package]\nname = 'hdep'\nversion = '0.1.0'\nedition = '2021'\n",
+    );
+    write(root, "hdep/src/lib.rs", "pub fn v() -> u32 { 1 }\n");
+    write(
+        root,
+        "app/Cargo.toml",
+        "[package]\nname = 'app'\nversion = '0.1.0'\nedition = '2021'\n\
+         [target.'cfg(target_arch = \"x86_64\")'.build-dependencies]\nhdep = { path = '../hdep' }\n",
+    );
+    write(root, "app/build.rs", "fn main() { let _ = hdep::v(); }\n");
+    write(root, "app/src/lib.rs", "#[test]\nfn ok() {}\n");
+    write(
+        root,
+        ".cargo/config.toml",
+        "[build]\ntarget = 'aarch64-unknown-linux-gnu'\n",
+    );
+    write(
+        root,
+        "fastgate.toml",
+        "[rust.test.profile.package.hdep]\nopt-level = 3\n\
+         [target.app]\nrunner = 'rust'\npackages = ['app']\nlib = true\n",
+    );
+    let lock = std::process::Command::new("cargo")
+        .args(["generate-lockfile", "--offline", "-q"])
+        .current_dir(root)
+        .status()
+        .unwrap();
+    assert!(lock.success());
+    let home = sample.home.path().join("fastgate=fixture");
+    let _ = fixture::run(root, &home, &["run", "--json", "app"], &[("PATH", &path)]);
+    let recorded = fs::read_to_string(&meta_calls).unwrap();
+    assert!(
+        recorded.contains("--filter-platform aarch64-unknown-linux-gnu")
+            && recorded.matches("--filter-platform ").count() >= 2,
+        "expected both target and host --filter-platform in metadata call:\n{recorded}"
     );
 }

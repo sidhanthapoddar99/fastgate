@@ -17,7 +17,7 @@ use std::collections::BTreeMap;
 use std::num::NonZeroU32;
 
 /// Raised whenever a field changes meaning or the rule turning fields into tool arguments changes.
-pub const SETTINGS_SCHEMA: u32 = 1;
+pub const SETTINGS_SCHEMA: u32 = 2;
 
 /// Every target-level setting that enters either `EffectiveSettings`, build grouping, or
 /// `config explain <target> <key>`.
@@ -34,6 +34,16 @@ pub enum TargetSetting {
     RustProfileOptLevel,
     RustProfileDebug,
     RustProfileIncremental,
+    RustProfileCodegenUnits,
+    RustProfileSplitDebuginfo,
+    RustProfileDepsOptLevel,
+    RustProfileDepsDebug,
+    RustProfileDepsCodegenUnits,
+    RustProfileDepsSplitDebuginfo,
+    RustProfilePackage,
+    RustClippyAllTargets,
+    RustClippyNoDeps,
+    RustClippyThreads,
 }
 
 /// Whether a setting enters a target's pass key or its Rust build group key.
@@ -58,6 +68,16 @@ impl TargetSetting {
             Self::RustProfileOptLevel,
             Self::RustProfileDebug,
             Self::RustProfileIncremental,
+            Self::RustProfileCodegenUnits,
+            Self::RustProfileSplitDebuginfo,
+            Self::RustProfileDepsOptLevel,
+            Self::RustProfileDepsDebug,
+            Self::RustProfileDepsCodegenUnits,
+            Self::RustProfileDepsSplitDebuginfo,
+            Self::RustProfilePackage,
+            Self::RustClippyAllTargets,
+            Self::RustClippyNoDeps,
+            Self::RustClippyThreads,
         ]
     }
 
@@ -70,7 +90,16 @@ impl TargetSetting {
                 in_pass_key: stores_pass,
                 in_group_key: false,
             },
-            Self::RustProfileOptLevel | Self::RustProfileDebug | Self::RustProfileIncremental => {
+            Self::RustProfileOptLevel
+            | Self::RustProfileDebug
+            | Self::RustProfileIncremental
+            | Self::RustProfileCodegenUnits
+            | Self::RustProfileSplitDebuginfo
+            | Self::RustProfileDepsOptLevel
+            | Self::RustProfileDepsDebug
+            | Self::RustProfileDepsCodegenUnits
+            | Self::RustProfileDepsSplitDebuginfo
+            | Self::RustProfilePackage => {
                 let active = def.runner == Runner::Rust && def.profile.is_none();
                 KeyParticipation {
                     in_pass_key: active,
@@ -81,10 +110,16 @@ impl TargetSetting {
                 in_pass_key: false,
                 in_group_key: def.runner == Runner::Rust,
             },
-            Self::Tier | Self::FailFast | Self::ShowInsights => KeyParticipation {
-                in_pass_key: false,
+            Self::RustClippyAllTargets | Self::RustClippyNoDeps => KeyParticipation {
+                in_pass_key: def.runner == Runner::Clippy,
                 in_group_key: false,
             },
+            Self::Tier | Self::FailFast | Self::ShowInsights | Self::RustClippyThreads => {
+                KeyParticipation {
+                    in_pass_key: false,
+                    in_group_key: false,
+                }
+            }
         }
     }
 }
@@ -137,10 +172,10 @@ impl EffectiveSettings {
 }
 
 /// Build-time settings that change compiled bytes. Absent fields mean no override (`"project"`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Default, Deserialize, Serialize)]
 pub struct BuildSettings {
     #[serde(default, skip_serializing_if = "TestProfile::is_empty_ref")]
-    pub profile: TestProfile,
+    pub profile: Box<TestProfile>,
 }
 
 impl BuildSettings {
@@ -187,7 +222,7 @@ pub(super) fn resolve_target(
     run: &Run,
 ) -> (EffectiveSettings, BTreeMap<String, Place>) {
     let (build, threads) = match &run.kind {
-        RunKind::Rust(rust) => (rust.build.settings, rust.threads),
+        RunKind::Rust(rust) => (rust.build.settings.clone(), rust.threads),
         RunKind::Go(go) => (BuildSettings::default(), go.threads),
         RunKind::Command { threads, .. } => (BuildSettings::default(), *threads),
         RunKind::PerFile(pf) => (BuildSettings::default(), pf.threads),
@@ -260,15 +295,81 @@ fn collect_sources(resolver: &Resolver, name: &str, def: &TargetDef) -> BTreeMap
         },
     );
     if runner == Runner::Rust && def.profile.is_none() {
-        for field in ["opt-level", "debug", "incremental"] {
-            let path = ["rust", "test", "profile", field];
+        collect_rust_profile_sources(resolver, &mut sources);
+    }
+    sources
+}
+
+fn collect_rust_profile_sources(resolver: &Resolver, sources: &mut BTreeMap<String, Place>) {
+    for field in [
+        "opt-level",
+        "debug",
+        "incremental",
+        "codegen-units",
+        "split-debuginfo",
+    ] {
+        let path = ["rust", "test", "profile", field];
+        insert_winner(
+            sources,
+            &format!("rust.test.profile.{field}"),
+            resolver,
+            &Spec {
+                named_path: None,
+                wide_paths: &[&path],
+                built_in: (field == "debug").then(|| json!(0)),
+                in_pass_key: true,
+                in_group_key: true,
+            },
+        );
+    }
+    for field in ["opt-level", "codegen-units"] {
+        let path = ["rust", "test", "profile", "dependencies", field];
+        insert_winner(
+            sources,
+            &format!("rust.test.profile.dependencies.{field}"),
+            resolver,
+            &Spec {
+                named_path: None,
+                wide_paths: &[&path],
+                built_in: None,
+                in_pass_key: true,
+                in_group_key: true,
+            },
+        );
+    }
+    for field in ["debug", "split-debuginfo"] {
+        let dep_path = ["rust", "test", "profile", "dependencies", field];
+        let base_path = ["rust", "test", "profile", field];
+        insert_winner(
+            sources,
+            &format!("rust.test.profile.dependencies.{field}"),
+            resolver,
+            &Spec {
+                named_path: None,
+                wide_paths: &[&dep_path, &base_path],
+                built_in: None,
+                in_pass_key: true,
+                in_group_key: true,
+            },
+        );
+    }
+    for crate_name in resolver.rust_profile_package_names() {
+        for field in ["opt-level", "debug", "codegen-units", "split-debuginfo"] {
+            let path = [
+                "rust",
+                "test",
+                "profile",
+                "package",
+                crate_name.as_str(),
+                field,
+            ];
             insert_winner(
-                &mut sources,
-                &format!("rust.test.profile.{field}"),
+                sources,
+                &format!("rust.test.profile.package.{crate_name}.{field}"),
                 resolver,
                 &Spec {
-                    named_path: None,
-                    wide_paths: &[&path],
+                    named_path: Some(&path),
+                    wide_paths: &[],
                     built_in: None,
                     in_pass_key: true,
                     in_group_key: true,
@@ -276,7 +377,6 @@ fn collect_sources(resolver: &Resolver, name: &str, def: &TargetDef) -> BTreeMap
             );
         }
     }
-    sources
 }
 
 fn insert_winner(

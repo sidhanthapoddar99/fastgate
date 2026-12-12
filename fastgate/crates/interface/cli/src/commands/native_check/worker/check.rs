@@ -105,7 +105,15 @@ pub(in crate::commands::native_check) fn check(
         })
         .err();
     let mut scheduled = schedule::run(&jobs, (home, project), |job| {
-        run_jobs(std::slice::from_ref(job), ctx, threads).remove(0)
+        let capped = loaded
+            .config
+            .checks
+            .get(&job.unit.name)
+            .and_then(|check| check.threads)
+            .map_or(threads, |limit| threads.min(limit.get() as usize).max(1));
+        let mut job_ctx = ctx;
+        job_ctx.threads = capped;
+        run_jobs(std::slice::from_ref(job), job_ctx, capped).remove(0)
     });
     observed.fresh_work.set(scheduled.fresh_work);
     let fresh = scheduled.results.clone();

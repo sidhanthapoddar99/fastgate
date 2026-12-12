@@ -257,7 +257,9 @@ pub const ALL: &[&Code] = &[
     &DEPRECATED_KEY,
     &DUPLICATE_KEY,
     &MIN_VERSION,
+    &FORBIDDEN_SETTING,
     &BAD_SET,
+    &UNKNOWN_PROFILE_CRATE,
 ];
 
 pub const IGNORED_CACHE_EXCLUDES: Code = Code {
@@ -292,10 +294,26 @@ pub const MIN_VERSION: Code = Code {
     next: Some("fastgate --version"),
 };
 
+pub const FORBIDDEN_SETTING: Code = Code {
+    id: "FG2037",
+    exit: ExitClass::Usage,
+    title: "this setting is never overridden by fastgate",
+    explain: "fastgate refuses settings that can turn a failing check into a passing one or change which code is compiled, such as `debug-assertions`, `overflow-checks`, `panic`, `lto`, `build-override`, features or `cfg`. Set them in the project's own manifest or Cargo config.",
+    next: Some("fastgate config show"),
+};
+
 pub const BAD_SET: Code = Code {
     id: "FG2038",
     exit: ExitClass::Usage,
     title: "invalid --set override or disallowed key",
     explain: "`--set <key>=<value>` sets a flag-settable option by its canonical name, or `budget`, `threads` or `timeout` on an existing target. It cannot set machine tables, legacy key names or scope keys, and cannot create a target, rule or group.",
+    next: Some("fastgate config show"),
+};
+
+pub const UNKNOWN_PROFILE_CRATE: Code = Code {
+    id: "FG2039",
+    exit: ExitClass::Usage,
+    title: "a profile package override names no crate in this project",
+    explain: "A `[rust.test.profile.package.<name>]` entry in the project file, includes, extra JSON, local file or `--set` must match a crate in the Cargo workspace or its dependency graph. Check the crate spelling or remove the entry.",
     next: Some("fastgate config show"),
 };

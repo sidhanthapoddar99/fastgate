@@ -145,6 +145,9 @@ fn rust(packages: &[&str]) -> Run {
         needs: Vec::new(),
         timeout: DEFAULT_TIMEOUT,
         settings: Default::default(),
+        strict_profile_packages: Default::default(),
+        explicit_profile_debug: false,
+        rust_manifests: Default::default(),
     }
 }
 

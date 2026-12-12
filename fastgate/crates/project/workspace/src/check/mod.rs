@@ -5,4 +5,4 @@ pub mod tool;
 pub mod unit;
 
 pub use tool::{Discovery, Mode, Tool};
-pub use unit::Unit;
+pub use unit::{ClippyOptions, Unit};

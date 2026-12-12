@@ -4,7 +4,7 @@ use super::rewrite::{HeaderAction, Plan, StmtAction};
 use super::rules::{
     format_path, format_segment, inline_contains_old, is_empty_old_table, rename_of,
 };
-use super::scan::{Doc, InlineTableInfo, Section, Stmt};
+use super::scan::{Doc, InlineTableInfo, Section, Stmt, section_body_end};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// Applies `plan` to `doc` using `eol` for newly synthesized lines.
@@ -96,7 +96,7 @@ impl<'a> Editor<'a> {
                 }
                 self.slots[header.line_idx].content = None;
                 if !comments.is_empty() {
-                    let anchor = self.section_anchor(sec_idx, sec, plan);
+                    let anchor = self.section_anchor(doc, sec_idx, sec, plan);
                     self.push_header_comments(dst_tbl, comments, anchor, plan);
                 }
             }
@@ -105,6 +105,11 @@ impl<'a> Editor<'a> {
 
     fn apply_section_stmts(&mut self, doc: &Doc<'_>, sec_idx: usize, sec: &Section, plan: &Plan) {
         let floor = sec.header.as_ref().map_or(0, |h| h.line_idx + 1);
+        let section_removed_dst = match &plan.header_actions[sec_idx] {
+            HeaderAction::RemoveMoveComments(dst) => Some(dst.clone()),
+            _ => None,
+        };
+        let mut last_moved_dst = section_removed_dst.clone();
         for (stmt_idx, stmt) in sec.stmts.iter().enumerate() {
             let prev_end = if stmt_idx == 0 {
                 floor
@@ -125,15 +130,31 @@ impl<'a> Editor<'a> {
                     dst_table,
                     dst_leaf,
                 } => {
-                    let mut lines = self.take_leading_comments(doc, stmt.first_line, prev_end);
+                    let mut lines = if section_removed_dst.is_some() {
+                        self.take_all_comments_in_range(doc, prev_end, stmt.first_line)
+                    } else {
+                        self.take_leading_comments(doc, stmt.first_line, prev_end)
+                    };
                     let moved_key = self.target_key_text(dst_table, dst_leaf, plan);
                     lines.extend(self.take_stmt_lines(doc, stmt, &moved_key));
-                    let anchor = self.section_anchor(sec_idx, sec, plan);
+                    let anchor = self.section_anchor(doc, sec_idx, sec, plan);
                     self.push_body_lines(dst_table, lines, anchor, plan);
+                    last_moved_dst = Some(dst_table.clone());
                 }
                 StmtAction::OpenInline => {
                     self.apply_open_inline(doc, sec_idx, sec, stmt, prev_end, plan);
                 }
+            }
+        }
+        if let Some(tail_dst) = last_moved_dst
+            && section_removed_dst.is_some()
+        {
+            let tail_start = sec.stmts.last().map_or(floor, |s| s.last_line + 1);
+            let body_end = section_body_end(doc, sec);
+            let tail_comments = self.take_all_comments_in_range(doc, tail_start, body_end);
+            if !tail_comments.is_empty() {
+                let anchor = self.section_anchor(doc, sec_idx, sec, plan);
+                self.push_body_lines(&tail_dst, tail_comments, anchor, plan);
             }
         }
     }
@@ -173,7 +194,7 @@ impl<'a> Editor<'a> {
             }
             return;
         }
-        let anchor = self.inline_anchor(sec_idx, sec, stmt, plan);
+        let anchor = self.inline_anchor(doc, sec_idx, sec, stmt, plan);
         let mut attached_comments = false;
         for (dst_tbl, dst_leaf, raw_val) in entries_out {
             if !attached_comments && !comments.is_empty() {
@@ -197,19 +218,33 @@ impl<'a> Editor<'a> {
         format_segment(dst_leaf)
     }
 
-    fn section_anchor(&self, sec_idx: usize, sec: &Section, plan: &Plan) -> usize {
+    fn section_anchor(&self, doc: &Doc<'_>, sec_idx: usize, sec: &Section, plan: &Plan) -> usize {
         if sec.stmts.iter().enumerate().any(|(i, _)| {
             matches!(
                 plan.stmt_actions[sec_idx][i],
                 StmtAction::Keep | StmtAction::RenameKeyInPlace(_)
             )
         }) {
-            return self.section_insert_line[sec_idx];
+            let insert = self.section_insert_line[sec_idx];
+            // Place newly created sections after any trailing comments belonging to `sec`, so
+            // comments of a kept table never end up inside the newly emitted table below it.
+            let body_end = section_body_end(doc, sec);
+            let last_comment = (insert..body_end)
+                .rev()
+                .find(|&idx| self.slots[idx].content.is_some() && doc.lines[idx].is_comment_only());
+            return last_comment.unwrap_or(insert);
         }
         sec.stmts.last().map_or(sec.line_start, |s| s.last_line)
     }
 
-    fn inline_anchor(&self, sec_idx: usize, sec: &Section, stmt: &Stmt, plan: &Plan) -> usize {
+    fn inline_anchor(
+        &self,
+        doc: &Doc<'_>,
+        sec_idx: usize,
+        sec: &Section,
+        stmt: &Stmt,
+        plan: &Plan,
+    ) -> usize {
         let has_staying = sec.stmts.iter().enumerate().any(|(i, _)| {
             matches!(
                 plan.stmt_actions[sec_idx][i],
@@ -217,10 +252,31 @@ impl<'a> Editor<'a> {
             )
         });
         if has_staying {
-            self.section_insert_line[sec_idx]
+            self.section_anchor(doc, sec_idx, sec, plan)
         } else {
             stmt.last_line
         }
+    }
+
+    fn take_all_comments_in_range(
+        &mut self,
+        doc: &Doc<'_>,
+        start: usize,
+        end: usize,
+    ) -> Vec<String> {
+        let mut taken = Vec::new();
+        for idx in start..end {
+            if self.slots[idx].content.is_some()
+                && doc.lines[idx].is_comment_only()
+                && let Some(mut line) = self.slots[idx].content.take()
+            {
+                if !line.ends_with('\n') {
+                    line.push_str(self.eol);
+                }
+                taken.push(line);
+            }
+        }
+        taken
     }
 
     fn take_leading_comments(
@@ -328,17 +384,32 @@ impl<'a> Editor<'a> {
         let had_trailing_nl = doc.src.ends_with('\n');
         let mut out = String::with_capacity(doc.src.len() + 64);
         let mut last_was_inserted = false;
-        for slot in &self.slots {
+        let mut prev_was_comment = false;
+        let mut saw_removed_since_content = false;
+        for (idx, slot) in self.slots.iter().enumerate() {
             if let Some(line) = &slot.content {
+                let starts_header_or_comment = doc.lines[idx].is_comment_only()
+                    || line.trim_start_matches([' ', '\t']).starts_with('[');
+                if saw_removed_since_content && prev_was_comment && starts_header_or_comment {
+                    ensure_blank_before_section(&mut out, self.eol);
+                }
                 out.push_str(line);
                 last_was_inserted = false;
+                prev_was_comment = doc.lines[idx].is_comment_only();
+                saw_removed_since_content = false;
+            } else {
+                saw_removed_since_content = true;
             }
             if !slot.after_same_table.is_empty() {
                 ensure_line_ended(&mut out, self.eol);
+                let mut ends_with_comment = false;
                 for line in &slot.after_same_table {
                     out.push_str(line);
+                    ends_with_comment = line.trim_matches([' ', '\t', '\r', '\n']).starts_with('#');
                 }
                 last_was_inserted = true;
+                prev_was_comment = ends_with_comment;
+                saw_removed_since_content = ends_with_comment;
             }
             for &sec_id in &slot.after_new_secs {
                 let sec = &self.new_secs[sec_id];
@@ -357,6 +428,8 @@ impl<'a> Editor<'a> {
                     out.push_str(line);
                 }
                 last_was_inserted = true;
+                prev_was_comment = false;
+                saw_removed_since_content = false;
             }
         }
         if !had_trailing_nl

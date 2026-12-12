@@ -409,15 +409,11 @@ impl<'a> Run<'a> {
             {
                 continue;
             }
+            let loaded = self.loaded;
             let (_, note) = self
                 .decisions
                 .entry(target.name.clone())
-                .or_insert_with(|| {
-                    (
-                        None,
-                        fresh("no whole-target proof was available for this runner or selection"),
-                    )
-                });
+                .or_insert_with(|| (None, fresh(unpermitted_reason_for(loaded, &target.name))));
             if let Some(result) = publication {
                 note.why.push_str(". ");
                 match result {
@@ -560,6 +556,36 @@ impl<'a> Run<'a> {
             })
             .collect()
     }
+}
+
+fn unpermitted_reason_for(loaded: &Loaded, target: &str) -> &'static str {
+    let Some(run) = loaded.config.runs.get(target) else {
+        return "no whole-target proof was available for this runner or selection";
+    };
+    let definition = loaded.project.target.get(target);
+    if let RunKind::Rust(rust) = &run.kind {
+        if definition.is_none_or(|d| d.value.cache_inputs.is_none()) {
+            return "the target does not set `cache-inputs = \"declared\"`";
+        }
+        if definition
+            .and_then(|d| d.value.path_independent.as_ref())
+            .is_some_and(|setting| !setting.value)
+        {
+            return "the target sets `path-independent = false`";
+        }
+        if !rust.case_wrap.is_empty() {
+            return "the target sets `case-wrap`, whose external state is outside the pass key";
+        }
+        if loaded
+            .config
+            .external
+            .iter()
+            .any(|external| external.targets.contains(target))
+        {
+            return "the target reads an external tree outside the pass key";
+        }
+    }
+    "no whole-target proof was available for this runner or selection"
 }
 
 impl Reader<'_> {

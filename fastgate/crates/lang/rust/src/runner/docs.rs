@@ -74,6 +74,7 @@ pub(super) fn run(
             jobs,
             deadline: planned.deadline,
             profile_config: planned.profile_config,
+            incremental_env: planned.incremental_env,
         };
         let package_result = run_package(settings, ctx, package, step, sink)
             .unwrap_or_else(|why| Executed::stopped(*why));
@@ -93,6 +94,7 @@ struct Step<'a> {
     jobs: Option<u32>,
     deadline: Instant,
     profile_config: Option<&'a str>,
+    incremental_env: Option<&'static str>,
 }
 
 fn run_package(
@@ -133,6 +135,7 @@ fn run_package(
     );
     let mut environment = vec![("RUST_TEST_NOCAPTURE".into(), "0".into())];
     environment.extend(step.jobs.map(crate::jobs::variable));
+    environment.extend(super::shared::incremental_env_pair(step.incremental_env));
     let captured = ctx.launcher.testing(|| {
         super::lock_wait::watched(ctx, |watch| {
             ctx.launcher

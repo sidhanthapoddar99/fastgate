@@ -4,7 +4,7 @@
 const FILE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../VERSION");
 
 #[cfg(fastgate_embedded_version)]
-pub fn read() -> Option<&'static str> {
+pub(crate) fn read() -> Option<&'static str> {
     parse(include_str!("../../../../VERSION"))
 }
 

@@ -108,6 +108,13 @@ fn target_explanation_text(e: &TargetExplanation) -> String {
     );
     if let Some(w) = &e.winner {
         out.push_str(&format_place_line("won", w));
+        if matches!(
+            e.key.as_str(),
+            "rust.test.profile.debug" | "rust.test.profile.dependencies.debug"
+        ) && w.source.as_deref() == Some("built-in")
+        {
+            out.push_str("  to use the project's own value: debug = \"project\"\n");
+        }
     }
     for loser in &e.losers {
         out.push_str(&format_place_line("lost", &loser.place));

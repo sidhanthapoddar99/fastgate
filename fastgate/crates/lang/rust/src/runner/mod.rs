@@ -76,6 +76,7 @@ struct Planned<'p> {
     width: u32,
     deadline: Instant,
     profile_config: Option<&'p str>,
+    incremental_env: Option<&'static str>,
 }
 
 pub(super) struct DocPackage {
@@ -140,9 +141,8 @@ impl RustRunner<'_> {
             } else {
                 Vec::new()
             };
-            let profile_config =
-                test_profile::prepare(ctx, &self.settings.build, &metadata.workspace_root)?;
-            (automatic_docs, doc_packages, profile_config)
+            let profile = test_profile::prepare(ctx, &self.settings.build, &metadata, deadline)?;
+            (automatic_docs, doc_packages, profile)
         };
         let planned = Planned {
             metadata: &metadata,
@@ -150,7 +150,8 @@ impl RustRunner<'_> {
             doc_packages: &doc_packages,
             width,
             deadline,
-            profile_config: profile_config.as_deref(),
+            profile_config: profile_config.config_arg.as_deref(),
+            incremental_env: profile_config.incremental_env,
         };
         if self.settings.doc_only
             || automatic_docs && matches!(filter, Some(Filter::Case(id)) if is_doc(id))

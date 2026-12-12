@@ -232,6 +232,7 @@ mod tests {
             version: "1".into(),
             project_file: None,
             args: vec![],
+            clippy: Default::default(),
         }
     }
 

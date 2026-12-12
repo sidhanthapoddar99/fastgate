@@ -88,6 +88,16 @@ pub fn effective(loaded: &Loaded) -> Vec<Row> {
             secret: secret_path(path),
         });
     });
+    if loaded.project.rust.test.profile.debug.is_none() {
+        rows.push(Row {
+            key: "rust.test.profile.debug".into(),
+            value: Json::from(0),
+            source: Source::Default,
+            from_key: None,
+            overrides: Vec::new(),
+            secret: false,
+        });
+    }
     let tier = &loaded.project.general.tier;
     for (name, target) in &loaded.project.target {
         if target.value.tier.is_none() {

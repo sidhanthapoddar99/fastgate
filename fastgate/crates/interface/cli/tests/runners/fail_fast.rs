@@ -359,13 +359,13 @@ fn an_unrunnable_neighbour_stays_unrun_and_keeps_the_first_failure() {
     let tools = tempfile::tempdir().expect("tool fixture");
     let path = fixture::cargo_shim(
         tools.path(),
-        r#"if [ "$1 $2" = 'test --no-run' ]; then
+        r#"case "$1 $* " in 'test '*' --no-run '*)
     if [ -e fixture-first-build ]; then
         printf '%s\n' '{"reason":"build-finished","success":false}'
         exit 101
     fi
     : > fixture-first-build
-fi"#,
+esac"#,
     );
     let out = fixture::run(
         dir,

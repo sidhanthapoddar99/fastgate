@@ -2,10 +2,11 @@
 //! specific target, and every value that lost with its reason.
 
 use crate::config::build::join::{
-    Loser, Place, Resolver, Spec, wide_budget_paths, wide_threads_paths,
+    Loser, Place, Resolver, Spec, wide_budget_paths, wide_clippy_all_targets_paths,
+    wide_clippy_no_deps_paths, wide_clippy_threads_paths, wide_threads_paths,
 };
 use crate::config::build::settings::TargetSetting;
-use crate::config::keys::project::{Runner, Tier};
+use crate::config::keys::project::{Rung, Runner, Tier};
 use crate::config::keys::target::TargetDef;
 use crate::config::load::{Loaded, migrate};
 use fastgate_diag::{Diagnostic, codes};
@@ -151,11 +152,87 @@ fn resolve_for_target(
             "incremental",
             TargetSetting::RustProfileIncremental,
         )),
-        _ => Err(Diagnostic::error(
-            &codes::config::UNKNOWN_OPTION,
-            format!("no target setting is called `{shown}`"),
-        )
-        .into()),
+        "rust.test.profile.codegen-units" => Ok(explain_rust_profile(
+            resolver,
+            target,
+            def,
+            shown,
+            "codegen-units",
+            TargetSetting::RustProfileCodegenUnits,
+        )),
+        "rust.test.profile.split-debuginfo" => Ok(explain_rust_profile(
+            resolver,
+            target,
+            def,
+            shown,
+            "split-debuginfo",
+            TargetSetting::RustProfileSplitDebuginfo,
+        )),
+        "rust.test.profile.dependencies.opt-level" => Ok(explain_rust_profile_deps(
+            resolver,
+            target,
+            def,
+            shown,
+            "opt-level",
+            false,
+            TargetSetting::RustProfileDepsOptLevel,
+        )),
+        "rust.test.profile.dependencies.debug" => Ok(explain_rust_profile_deps(
+            resolver,
+            target,
+            def,
+            shown,
+            "debug",
+            true,
+            TargetSetting::RustProfileDepsDebug,
+        )),
+        "rust.test.profile.dependencies.codegen-units" => Ok(explain_rust_profile_deps(
+            resolver,
+            target,
+            def,
+            shown,
+            "codegen-units",
+            false,
+            TargetSetting::RustProfileDepsCodegenUnits,
+        )),
+        "rust.test.profile.dependencies.split-debuginfo" => Ok(explain_rust_profile_deps(
+            resolver,
+            target,
+            def,
+            shown,
+            "split-debuginfo",
+            true,
+            TargetSetting::RustProfileDepsSplitDebuginfo,
+        )),
+        "rust.all-targets" | "rust.lint.all-targets" | "rust.typecheck.all-targets" => Ok(
+            explain_rust_clippy(resolver, target, def, key, shown, ClippyKey::AllTargets),
+        ),
+        "rust.no-deps" | "rust.lint.no-deps" | "rust.typecheck.no-deps" => Ok(explain_rust_clippy(
+            resolver,
+            target,
+            def,
+            key,
+            shown,
+            ClippyKey::NoDeps,
+        )),
+        "rust.lint.threads" | "rust.typecheck.threads" => Ok(explain_rust_clippy(
+            resolver,
+            target,
+            def,
+            key,
+            shown,
+            ClippyKey::Threads,
+        )),
+        other => {
+            if let Some(exp) = explain_rust_profile_package(resolver, target, def, other, shown) {
+                return Ok(exp);
+            }
+            Err(Diagnostic::error(
+                &codes::config::UNKNOWN_OPTION,
+                format!("no target setting is called `{shown}`"),
+            )
+            .into())
+        }
     }
 }
 
@@ -168,13 +245,17 @@ fn explain_threads(
 ) -> TargetExplanation {
     let runner = def.runner;
     let applies = match key {
-        "rust.threads" | "rust.test.threads" => runner == Runner::Rust,
+        "rust.threads" => matches!(runner, Runner::Rust | Runner::Clippy),
+        "rust.test.threads" => runner == Runner::Rust,
         "go.threads" | "go.test.threads" => runner == Runner::Go,
         "test.threads" => matches!(runner, Runner::Rust | Runner::Go),
         _ => matches!(runner, Runner::Rust | Runner::Go | Runner::Command),
     };
     if !applies {
         return not_applicable_runner(shown, target, runner);
+    }
+    if runner == Runner::Clippy {
+        return explain_rust_clippy(resolver, target, def, key, shown, ClippyKey::Threads);
     }
     let named = ["target", target, "threads"];
     let part = TargetSetting::Threads.participation(def);
@@ -349,9 +430,162 @@ fn explain_rust_profile(
         shown,
         target,
         &path,
-        None,
+        (field == "debug").then(|| json!(0)),
         part.in_pass_key,
         part.in_group_key,
+    )
+}
+
+fn explain_rust_profile_deps(
+    resolver: &Resolver,
+    target: &str,
+    def: &TargetDef,
+    shown: &str,
+    field: &str,
+    inherits_base: bool,
+    setting: TargetSetting,
+) -> TargetExplanation {
+    if def.runner != Runner::Rust {
+        return not_applicable_runner(shown, target, def.runner);
+    }
+    if def.profile.is_some() {
+        return not_applicable(
+            shown,
+            target,
+            format!("{shown} does not apply to target {target}, which sets its own Cargo profile"),
+        );
+    }
+    let dep_path = ["rust", "test", "profile", "dependencies", field];
+    let base_path = ["rust", "test", "profile", field];
+    let part = setting.participation(def);
+    let wide: &[&[&str]] = if inherits_base {
+        &[&dep_path, &base_path]
+    } else {
+        &[&dep_path]
+    };
+    resolve_one(
+        resolver,
+        shown,
+        target,
+        Spec {
+            named_path: None,
+            wide_paths: wide,
+            built_in: (field == "debug").then(|| json!(0)),
+            in_pass_key: part.in_pass_key,
+            in_group_key: part.in_group_key,
+        },
+    )
+}
+
+fn explain_rust_profile_package(
+    resolver: &Resolver,
+    target: &str,
+    def: &TargetDef,
+    key: &str,
+    shown: &str,
+) -> Option<TargetExplanation> {
+    let rest = key.strip_prefix("rust.test.profile.package.")?;
+    let (crate_name, field) = rest.rsplit_once('.')?;
+    if crate_name.is_empty()
+        || !matches!(
+            field,
+            "opt-level" | "debug" | "codegen-units" | "split-debuginfo"
+        )
+    {
+        return None;
+    }
+    if def.runner != Runner::Rust {
+        return Some(not_applicable_runner(shown, target, def.runner));
+    }
+    if def.profile.is_some() {
+        return Some(not_applicable(
+            shown,
+            target,
+            format!("{shown} does not apply to target {target}, which sets its own Cargo profile"),
+        ));
+    }
+    let named = ["rust", "test", "profile", "package", crate_name, field];
+    let part = TargetSetting::RustProfilePackage.participation(def);
+    Some(resolve_one(
+        resolver,
+        shown,
+        target,
+        Spec {
+            named_path: Some(&named),
+            wide_paths: &[],
+            built_in: None,
+            in_pass_key: part.in_pass_key,
+            in_group_key: part.in_group_key,
+        },
+    ))
+}
+
+#[derive(Clone, Copy)]
+enum ClippyKey {
+    AllTargets,
+    NoDeps,
+    Threads,
+}
+
+fn explain_rust_clippy(
+    resolver: &Resolver,
+    target: &str,
+    def: &TargetDef,
+    key: &str,
+    shown: &str,
+    kind: ClippyKey,
+) -> TargetExplanation {
+    if def.runner != Runner::Clippy {
+        return not_applicable_runner(shown, target, def.runner);
+    }
+    let expected_rung = if key.starts_with("rust.lint.") {
+        Some(Rung::Lint)
+    } else if key.starts_with("rust.typecheck.") {
+        Some(Rung::Typecheck)
+    } else {
+        None
+    };
+    if let Some(expected) = expected_rung
+        && def.rung != expected
+    {
+        return not_applicable(
+            shown,
+            target,
+            format!(
+                "{shown} does not apply to target {target}, whose rung is {:?}",
+                def.rung
+            ),
+        );
+    }
+    let (wide_paths, built_in, setting) = match kind {
+        ClippyKey::AllTargets => (
+            wide_clippy_all_targets_paths(def.rung),
+            Some(json!(true)),
+            TargetSetting::RustClippyAllTargets,
+        ),
+        ClippyKey::NoDeps => (
+            wide_clippy_no_deps_paths(def.rung),
+            Some(json!(true)),
+            TargetSetting::RustClippyNoDeps,
+        ),
+        ClippyKey::Threads => (
+            wide_clippy_threads_paths(def.rung),
+            None,
+            TargetSetting::RustClippyThreads,
+        ),
+    };
+    let part = setting.participation(def);
+    resolve_one(
+        resolver,
+        shown,
+        target,
+        Spec {
+            named_path: None,
+            wide_paths,
+            built_in,
+            in_pass_key: part.in_pass_key,
+            in_group_key: part.in_group_key,
+        },
     )
 }
 

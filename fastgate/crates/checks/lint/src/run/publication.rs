@@ -90,6 +90,7 @@ mod tests {
             version: "7.0.2".into(),
             project_file: None,
             args: Vec::new(),
+            clippy: Default::default(),
         }
     }
 }

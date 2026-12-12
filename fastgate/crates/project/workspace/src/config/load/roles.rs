@@ -12,6 +12,14 @@ use fastgate_diag::{Diagnostic, codes};
 
 const GLOBAL_ONLY_SECTIONS: &[&str] = &["ram", "reserve", "retention", "db"];
 const MAIN_ONLY_GENERAL_KEYS: &[&str] = &["min-version", "id", "include"];
+const PROJECT_ONLY_RUST_KEYS: &[&[&str]] = &[
+    &["rust", "all-targets"],
+    &["rust", "no-deps"],
+    &["rust", "lint", "all-targets"],
+    &["rust", "lint", "no-deps"],
+    &["rust", "typecheck", "all-targets"],
+    &["rust", "typecheck", "no-deps"],
+];
 
 /// Refuses keys that `kind` is not allowed to set, removing them from `tree` and recording
 /// `FG2018` faults in `found`.
@@ -19,7 +27,8 @@ pub(super) fn enforce(tree: &mut Node, kind: &LayerKind, what: &str, found: &mut
     match kind {
         LayerKind::Global | LayerKind::Reserve => enforce_global(tree, what, found),
         LayerKind::Project => enforce_project_main(tree, what, found),
-        LayerKind::Include | LayerKind::Extra => enforce_fragment(tree, what, found),
+        LayerKind::Include => enforce_include(tree, what, found),
+        LayerKind::Extra => enforce_extra(tree, what, found),
         LayerKind::Local => enforce_local(tree, what, found),
         LayerKind::Env | LayerKind::Flags => {}
     }
@@ -31,8 +40,9 @@ fn enforce_global(tree: &mut Node, what: &str, found: &mut Found) {
     }
     refuse_top(tree, "project", what, PROJECT_FILE, found);
     for key in MAIN_ONLY_GENERAL_KEYS {
-        refuse_nested(tree, "general", key, what, PROJECT_FILE, found);
+        refuse_path(tree, &["general", key], what, PROJECT_FILE, found);
     }
+    refuse_project_only_rust(tree, what, found);
 }
 
 fn enforce_project_main(tree: &mut Node, what: &str, found: &mut Found) {
@@ -41,7 +51,7 @@ fn enforce_project_main(tree: &mut Node, what: &str, found: &mut Found) {
     }
 }
 
-fn enforce_fragment(tree: &mut Node, what: &str, found: &mut Found) {
+fn enforce_include(tree: &mut Node, what: &str, found: &mut Found) {
     for key in GLOBAL_ONLY_SECTIONS {
         refuse_top(tree, key, what, "the global fastgate.toml", found);
     }
@@ -61,8 +71,13 @@ fn enforce_fragment(tree: &mut Node, what: &str, found: &mut Found) {
         found,
     );
     for key in MAIN_ONLY_GENERAL_KEYS {
-        refuse_nested(tree, "general", key, what, PROJECT_FILE, found);
+        refuse_path(tree, &["general", key], what, PROJECT_FILE, found);
     }
+}
+
+fn enforce_extra(tree: &mut Node, what: &str, found: &mut Found) {
+    enforce_include(tree, what, found);
+    refuse_project_only_rust(tree, what, found);
 }
 
 fn enforce_local(tree: &mut Node, what: &str, found: &mut Found) {
@@ -71,7 +86,14 @@ fn enforce_local(tree: &mut Node, what: &str, found: &mut Found) {
     }
     refuse_top(tree, "project", what, PROJECT_FILE, found);
     for key in MAIN_ONLY_GENERAL_KEYS {
-        refuse_nested(tree, "general", key, what, PROJECT_FILE, found);
+        refuse_path(tree, &["general", key], what, PROJECT_FILE, found);
+    }
+    refuse_project_only_rust(tree, what, found);
+}
+
+fn refuse_project_only_rust(tree: &mut Node, what: &str, found: &mut Found) {
+    for path in PROJECT_ONLY_RUST_KEYS {
+        refuse_path(tree, path, what, PROJECT_FILE, found);
     }
 }
 
@@ -90,25 +112,25 @@ fn refuse_top(tree: &mut Node, key: &str, what: &str, place: &str, found: &mut F
     }
 }
 
-fn refuse_nested(
-    tree: &mut Node,
-    section: &str,
-    key: &str,
-    what: &str,
-    place: &str,
-    found: &mut Found,
-) {
-    let Value::Table(top) = &mut tree.value else {
+fn refuse_path(tree: &mut Node, path: &[&str], what: &str, place: &str, found: &mut Found) {
+    let Some((last, parents)) = path.split_last() else {
         return;
     };
-    let Some(section_entry) = top.entries.get_mut(section) else {
+    let mut current = tree;
+    for segment in parents {
+        let Value::Table(table) = &mut current.value else {
+            return;
+        };
+        let Some(entry) = table.entries.get_mut(*segment) else {
+            return;
+        };
+        current = &mut entry.node;
+    }
+    let Value::Table(table) = &mut current.value else {
         return;
     };
-    let Value::Table(sub) = &mut section_entry.node.value else {
-        return;
-    };
-    if let Some(entry) = sub.entries.remove(key) {
-        let dotted = format!("{section}.{key}");
+    if let Some(entry) = table.entries.remove(*last) {
+        let dotted = path.join(".");
         push_refusal(&dotted, entry, what, place, found);
     }
 }

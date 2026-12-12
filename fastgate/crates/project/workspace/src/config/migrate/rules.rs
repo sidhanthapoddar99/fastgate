@@ -36,6 +36,28 @@ pub(super) fn is_empty_old_table(path: &[String], is_global: bool) -> bool {
     })
 }
 
+/// Default replacement table for an empty old table, used when its comments would otherwise fall
+/// under a preceding unrelated table.
+pub(super) fn empty_old_table_replacement(path: &[String], is_global: bool) -> Option<Vec<String>> {
+    if path_eq(path, &["testing"]) || path_eq(path, &["defaults"]) {
+        return Some(vec!["test".to_owned()]);
+    }
+    if path_eq(path, &["project"]) {
+        return Some(vec!["general".to_owned()]);
+    }
+    if path_eq(path, &["rust", "test-profile"]) {
+        return Some(vec![
+            "rust".to_owned(),
+            "test".to_owned(),
+            "profile".to_owned(),
+        ]);
+    }
+    if is_global && path_eq(path, &["builds"]) {
+        return Some(vec!["ram".to_owned()]);
+    }
+    None
+}
+
 /// Whether `path` equals a static slice of segment names.
 pub(super) fn path_eq(path: &[String], expected: &[&str]) -> bool {
     path.len() == expected.len() && path.iter().zip(expected).all(|(a, b)| a == b)

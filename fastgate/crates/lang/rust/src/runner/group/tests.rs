@@ -67,7 +67,7 @@ pub(super) fn call(group: &RustGroup, index: usize) -> call::Call<'_> {
         targets: group.targets.clone(),
         share: &group.shares[index],
         split: false,
-        build_settings: group.build_settings,
+        build_settings: group.build_settings.clone(),
     }
 }
 

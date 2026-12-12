@@ -221,6 +221,9 @@ mod tests {
             needs: vec![],
             timeout: fastgate_workspace::config::DEFAULT_TIMEOUT,
             settings: Default::default(),
+            strict_profile_packages: Default::default(),
+            explicit_profile_debug: false,
+            rust_manifests: Default::default(),
         }
     }
 

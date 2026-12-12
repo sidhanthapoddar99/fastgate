@@ -11,6 +11,8 @@ mod rust_funding;
 mod rust_group;
 mod rust_one_call;
 mod rust_order;
+mod rust_overrides;
+mod rust_overrides_cases;
 mod rust_pool;
 mod rust_test_profile;
 mod rust_workspace;

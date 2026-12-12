@@ -1,36 +1,336 @@
-//! Override the fields of Cargo's default test profile, including its existing package tables.
+//! Override the fields of Cargo's default test profile across own crates, dependencies, and
+//! named packages, leaving `build-override` and the project's named crate optimization levels
+//! intact unless explicitly overridden.
+
+mod plan;
 
 use crate::inputs::{CargoSources, document};
+use crate::metadata::{Query, profile as resolved_meta, runner as runner_meta};
 use fastgate_run::contract::RunCtx;
 use fastgate_run::folder::Folder;
 use fastgate_workspace::config::{RustBuild, TestProfile};
+use plan::{
+    CrateGraph, ExistingFields, ProfileField, has_explicit_override_for_selector,
+    render_profile_toml, selector_matches, validate_strict_packages,
+};
+use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::{OsStr, OsString};
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::time::Instant;
 use toml::{Table, Value};
 
 type Environment = BTreeMap<OsString, OsString>;
 
+/// Prepared Cargo profile inputs for a test build: an optional generated `--config <file>` path
+/// and an optional `CARGO_INCREMENTAL` value (`"1"` or `"0"`).
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub(super) struct PreparedProfile {
+    pub config_arg: Option<String>,
+    pub incremental_env: Option<&'static str>,
+}
+
+#[derive(Deserialize)]
+struct Lockfile {
+    #[serde(default)]
+    package: Vec<LockPackage>,
+}
+
+#[derive(Deserialize)]
+struct LockPackage {
+    name: String,
+    version: String,
+}
+
 pub(super) fn prepare(
     ctx: &RunCtx<'_>,
     build: &RustBuild,
-    workspace: &Path,
-) -> fastgate_diag::Result<Option<String>> {
-    if build.profile.is_some() || build.settings.profile.is_empty() {
-        return Ok(None);
+    metadata: &runner_meta::Metadata,
+    deadline: Instant,
+) -> fastgate_diag::Result<PreparedProfile> {
+    let has_strict = !ctx.run.strict_profile_packages.is_empty();
+    if build.profile.is_some() || (build.settings.profile.is_empty() && !has_strict) {
+        return Ok(PreparedProfile::default());
     }
+    let profile = &*build.settings.profile;
     let cwd = ctx.run.cwd.as_deref().unwrap_or(ctx.root);
     let env = ctx.launcher.tool_environment(profile_environment);
-    prepare_config(
+    let current_lock = read_workspace_lock(&metadata.workspace_root, ctx.root);
+    let current_lock_pkgs = current_lock.packages();
+    let pkg_hits_ws = package_hits_workspace(profile, metadata, current_lock_pkgs);
+    let needs_resolved = !profile.dependencies.is_empty() || pkg_hits_ws;
+
+    let mut graph = if needs_resolved {
+        let platforms = resolve_platforms(ctx, cwd, &env, deadline);
+        let resolved = resolved_metadata(ctx, build, &platforms, deadline)?;
+        CrateGraph::from_resolved(&resolved)
+    } else {
+        CrateGraph::from_runner(metadata)
+    };
+
+    if has_strict {
+        let (mut known, lock_notes) =
+            collect_known_crates(ctx, metadata, current_lock_pkgs, &graph);
+        if current_lock_pkgs.is_none() && !needs_resolved && has_unknown_strict(ctx, &known) {
+            let platforms = resolve_platforms(ctx, cwd, &env, deadline);
+            let resolved = resolved_metadata(ctx, build, &platforms, deadline)?;
+            graph = CrateGraph::from_resolved(&resolved);
+            for c in &graph.crates {
+                known.push((c.name.clone(), c.version.clone()));
+            }
+        }
+        validate_strict_packages(&ctx.run.strict_profile_packages, &known, &lock_notes)?;
+    }
+
+    let incremental_env = profile
+        .incremental
+        .map(|on| if on { "1" } else { "0" })
+        .filter(|_| {
+            ctx.launcher
+                .configured_environment("CARGO_INCREMENTAL")
+                .is_none()
+        });
+    if profile.is_empty() {
+        return Ok(PreparedProfile {
+            config_arg: None,
+            incremental_env,
+        });
+    }
+    let config_arg = prepare_config(
         ctx.invocation_folder,
         cwd,
-        workspace,
+        &metadata.workspace_root,
         &env,
-        build.settings.profile,
+        profile,
+        ctx.run.explicit_profile_debug,
+        &graph,
     )
-    .map(Some)
-    .map_err(|why| super::incomplete(ctx, why))
+    .map_err(|why| super::incomplete(ctx, why))?;
+    Ok(PreparedProfile {
+        config_arg,
+        incremental_env,
+    })
+}
+
+fn package_hits_workspace(
+    profile: &TestProfile,
+    metadata: &runner_meta::Metadata,
+    lock: Option<&[(String, String)]>,
+) -> bool {
+    if profile.package.is_empty() {
+        return false;
+    }
+    let Some(lock) = lock else {
+        return true;
+    };
+    profile.package.keys().any(|spec| {
+        lock.iter().any(|(n, v)| selector_matches(spec, n, v))
+            || metadata
+                .packages
+                .iter()
+                .any(|p| selector_matches(spec, &p.name, &p.version))
+    })
+}
+
+enum LockRead {
+    Loaded(Vec<(String, String)>),
+    Missing(PathBuf),
+    Broken(PathBuf),
+}
+
+impl LockRead {
+    fn packages(&self) -> Option<&[(String, String)]> {
+        match self {
+            Self::Loaded(pkgs) => Some(pkgs),
+            Self::Missing(_) | Self::Broken(_) => None,
+        }
+    }
+}
+
+fn collect_known_crates(
+    ctx: &RunCtx<'_>,
+    metadata: &runner_meta::Metadata,
+    current_lock: Option<&[(String, String)]>,
+    graph: &CrateGraph,
+) -> (Vec<(String, String)>, Vec<String>) {
+    let mut known: Vec<(String, String)> = graph
+        .crates
+        .iter()
+        .map(|c| (c.name.clone(), c.version.clone()))
+        .collect();
+    for p in &metadata.packages {
+        known.push((p.name.clone(), p.version.clone()));
+    }
+    if let Some(lock) = current_lock {
+        known.extend(lock.iter().cloned());
+    }
+    let mut visited_dirs = BTreeSet::new();
+    visited_dirs.insert(metadata.workspace_root.clone());
+    let mut lock_notes = Vec::new();
+    for manifest in &ctx.run.rust_manifests {
+        let abs = if manifest.is_absolute() {
+            manifest.clone()
+        } else {
+            ctx.root.join(manifest)
+        };
+        let Some(dir) = abs.parent() else {
+            continue;
+        };
+        if !visited_dirs.insert(dir.to_path_buf()) {
+            continue;
+        }
+        match read_workspace_lock(dir, ctx.root) {
+            LockRead::Loaded(other_lock) => known.extend(other_lock),
+            LockRead::Missing(path) => {
+                lock_notes.push(format!("`{}` is missing", relative_path(ctx.root, &path)));
+            }
+            LockRead::Broken(path) => {
+                lock_notes.push(format!(
+                    "`{}` could not be read",
+                    relative_path(ctx.root, &path)
+                ));
+            }
+        }
+    }
+    (known, lock_notes)
+}
+
+fn relative_path(root: &Path, path: &Path) -> String {
+    path.strip_prefix(root)
+        .unwrap_or(path)
+        .display()
+        .to_string()
+}
+
+fn has_unknown_strict(ctx: &RunCtx<'_>, known: &[(String, String)]) -> bool {
+    ctx.run
+        .strict_profile_packages
+        .keys()
+        .any(|spec| !known.iter().any(|(n, v)| selector_matches(spec, n, v)))
+}
+
+fn read_workspace_lock(start_dir: &Path, stop_root: &Path) -> LockRead {
+    let mut dir = start_dir;
+    loop {
+        let candidate = dir.join("Cargo.lock");
+        if candidate.is_file() {
+            let Ok(text) = std::fs::read_to_string(&candidate) else {
+                return LockRead::Broken(candidate);
+            };
+            let Ok(parsed) = toml::from_str::<Lockfile>(&text) else {
+                return LockRead::Broken(candidate);
+            };
+            return LockRead::Loaded(
+                parsed
+                    .package
+                    .into_iter()
+                    .map(|p| (p.name, p.version))
+                    .collect(),
+            );
+        }
+        if dir == stop_root {
+            return LockRead::Missing(start_dir.join("Cargo.lock"));
+        }
+        let Some(parent) = dir.parent() else {
+            return LockRead::Missing(start_dir.join("Cargo.lock"));
+        };
+        dir = parent;
+    }
+}
+
+fn resolve_platforms(
+    ctx: &RunCtx<'_>,
+    cwd: &Path,
+    env: &Environment,
+    deadline: Instant,
+) -> Vec<String> {
+    let mut platforms = if let Some(target) = env
+        .get(OsStr::new("CARGO_BUILD_TARGET"))
+        .and_then(|v| v.to_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        vec![target.to_owned()]
+    } else {
+        let mut configured = Vec::new();
+        let _ = CargoSources::default().collect(
+            cwd,
+            |key| env.get(OsStr::new(key)).cloned(),
+            |_file, doc| {
+                read_build_targets(doc, &mut configured);
+                Ok(())
+            },
+        );
+        configured
+    };
+    if let Some(host) = super::shared::host_triple(ctx, deadline)
+        && !platforms.iter().any(|p| p == &host)
+    {
+        platforms.push(host);
+    }
+    platforms
+}
+
+fn read_build_targets(doc: &Value, out: &mut Vec<String>) {
+    let Some(target) = doc.get("build").and_then(|b| b.get("target")) else {
+        return;
+    };
+    match target {
+        Value::String(s) if !s.is_empty() => {
+            out.clear();
+            out.push(s.clone());
+        }
+        Value::Array(items) => {
+            let list: Vec<String> = items
+                .iter()
+                .filter_map(|v| v.as_str())
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned)
+                .collect();
+            if !list.is_empty() {
+                *out = list;
+            }
+        }
+        _ => {}
+    }
+}
+
+fn resolved_metadata(
+    ctx: &RunCtx<'_>,
+    build: &RustBuild,
+    platforms: &[String],
+    deadline: Instant,
+) -> fastgate_diag::Result<resolved_meta::Metadata> {
+    let query = Query {
+        offline: false,
+        resolve: true,
+    };
+    let mut args = vec!["cargo".to_owned()];
+    let words = query.words();
+    // Insert `--filter-platform` before `--manifest-path`.
+    let (head, tail) = words.split_at(words.len().saturating_sub(1));
+    args.extend(head.iter().copied().map(str::to_owned));
+    for platform in platforms {
+        args.push("--filter-platform".to_owned());
+        args.push(platform.clone());
+    }
+    args.extend(tail.iter().copied().map(str::to_owned));
+    args.push(build.manifest.clone());
+    let result = super::shared::metadata(ctx, &args, deadline)?;
+    super::cargo::log_lines(ctx, &result.stderr);
+    if result.end.exit != Some(0) || result.end.killed {
+        return Err(super::incomplete(
+            ctx,
+            "Cargo resolved metadata did not complete successfully",
+        ));
+    }
+    serde_json::from_slice(&result.stdout).map_err(|why| {
+        super::incomplete(
+            ctx,
+            format!("Cargo resolved metadata could not be read: {why}"),
+        )
+    })
 }
 
 fn prepare_config(
@@ -38,9 +338,14 @@ fn prepare_config(
     cwd: &Path,
     workspace: &Path,
     env: &Environment,
-    profile: TestProfile,
-) -> Result<String, String> {
-    let text = config(cwd, workspace, env, profile)?;
+    profile: &TestProfile,
+    explicit_debug: bool,
+    graph: &CrateGraph,
+) -> Result<Option<String>, String> {
+    let Some(text) = config_with_explicit(cwd, workspace, env, profile, explicit_debug, graph)?
+    else {
+        return Ok(None);
+    };
     // Targets of a group pass the same path to Cargo if and only if they have the same overrides.
     let hash = fastgate_base::hex::encode(Sha256::digest(text.as_bytes()));
     let name = format!(".cargo-test-profile-{hash}.toml");
@@ -49,57 +354,64 @@ fn prepare_config(
         .to_str()
         .ok_or_else(|| format!("Cargo config path {} is not UTF-8", path.display()))?;
     folder.write_once(&name, text.as_bytes())?;
-    Ok(argument.to_owned())
+    Ok(Some(argument.to_owned()))
 }
 
 fn profile_environment(name: &str) -> bool {
-    matches!(name, "CARGO_HOME" | "HOME" | "USERPROFILE") || name.starts_with("CARGO_PROFILE_")
+    matches!(
+        name,
+        "CARGO_HOME" | "HOME" | "USERPROFILE" | "CARGO_BUILD_TARGET"
+    ) || name.starts_with("CARGO_PROFILE_")
 }
 
+#[cfg(test)]
 fn config(
     cwd: &Path,
     workspace: &Path,
     env: &Environment,
-    settings: TestProfile,
-) -> Result<String, String> {
+    settings: &TestProfile,
+    graph: &CrateGraph,
+) -> Result<Option<String>, String> {
+    config_with_explicit(cwd, workspace, env, settings, false, graph)
+}
+
+fn config_with_explicit(
+    cwd: &Path,
+    workspace: &Path,
+    env: &Environment,
+    settings: &TestProfile,
+    explicit_debug: bool,
+    graph: &CrateGraph,
+) -> Result<Option<String>, String> {
     let mut profiles = BTreeMap::new();
     let manifest = workspace.join("Cargo.toml");
     let doc = document(&manifest)?
         .ok_or_else(|| format!("Cargo manifest {} disappeared", manifest.display()))?;
-    read_profiles(&manifest, &doc, &mut profiles)?;
+    read_profiles(&manifest, &doc, false, &mut profiles)?;
     CargoSources::default()
         .collect(
             cwd,
             |key| env.get(OsStr::new(key)).cloned(),
-            |file, doc| read_profiles(file, doc, &mut profiles),
+            |file, doc| read_profiles(file, doc, true, &mut profiles),
         )?
         .ok_or("the target's environment places no Cargo home")?;
-    let packages = selectors(&profiles, env)?;
-    let mut test = Table::try_from(settings).map_err(|why| why.to_string())?;
-    if !packages.is_empty() {
-        let packages = packages
-            .into_iter()
-            .map(|selector| (selector, Value::Table(test.clone())))
-            .collect();
-        test.insert("package".into(), Value::Table(packages));
-    }
-    let profile = Table::from_iter([("test".into(), Value::Table(test))]);
-    toml::to_string(&Table::from_iter([(
-        "profile".into(),
-        Value::Table(profile),
-    )]))
-    .map_err(|why| why.to_string())
+    let existing = selectors(&profiles, env, settings, explicit_debug, graph)?;
+    render_profile_toml(settings, &existing, graph)
 }
 
 #[derive(Default)]
 struct Profile {
     inherits: Option<String>,
-    packages: BTreeSet<String>,
+    packages: BTreeMap<String, ExistingFields>,
+    /// Selectors defined in Cargo config files (not `Cargo.toml`), where Cargo honors exact-case
+    /// `CARGO_PROFILE_<P>_PACKAGE_<sel>_<FIELD>` environment variables.
+    config_packages: BTreeSet<String>,
 }
 
 fn read_profiles(
     file: &Path,
     doc: &Value,
+    from_config: bool,
     profiles: &mut BTreeMap<String, Profile>,
 ) -> Result<(), String> {
     let Some(profile) = doc.get("profile") else {
@@ -124,11 +436,19 @@ fn read_profiles(
             );
         }
         if let Some(packages) = fields.get("package") {
-            profile.packages.extend(
-                table(file, &format!("{key}.package"), packages)?
-                    .keys()
-                    .cloned(),
-            );
+            for (selector, pkg_val) in table(file, &format!("{key}.package"), packages)? {
+                let pkg_fields = table(file, &format!("{key}.package.{selector}"), pkg_val)?;
+                if from_config {
+                    profile.config_packages.insert(selector.clone());
+                }
+                let entry = profile.packages.entry(selector.clone()).or_default();
+                entry.merge(ExistingFields {
+                    opt_level: pkg_fields.contains_key("opt-level"),
+                    debug: pkg_fields.contains_key("debug"),
+                    codegen_units: pkg_fields.contains_key("codegen-units"),
+                    split_debuginfo: pkg_fields.contains_key("split-debuginfo"),
+                });
+            }
         }
     }
     Ok(())
@@ -140,14 +460,17 @@ fn table<'a>(file: &Path, key: &str, value: &'a Value) -> Result<&'a Table, Stri
         .ok_or_else(|| format!("Cargo {key} in {} must be a table", file.display()))
 }
 
-/// Only selectors Cargo already applies are eligible, so the generated config never promotes
-/// a package over an existing build override.
+/// Collects every package selector Cargo already applies along the `test` inheritance chain and
+/// which profile fields each selector sets.
 fn selectors(
     profiles: &BTreeMap<String, Profile>,
     env: &Environment,
-) -> Result<BTreeSet<String>, String> {
+    settings: &TestProfile,
+    explicit_debug: bool,
+    graph: &CrateGraph,
+) -> Result<BTreeMap<String, ExistingFields>, String> {
     let mut seen = BTreeSet::new();
-    let mut packages = BTreeSet::new();
+    let mut packages: BTreeMap<String, ExistingFields> = BTreeMap::new();
     let mut next = Some("test");
     while let Some(name) = next {
         if !seen.insert(name) {
@@ -157,10 +480,19 @@ fn selectors(
             "CARGO_PROFILE_{}_",
             name.to_ascii_uppercase().replace('-', "_")
         );
-        reject_package_env(env, &prefix)?;
         let profile = profiles.get(name);
         if let Some(profile) = profile {
-            packages.extend(profile.packages.iter().cloned());
+            reject_conflicting_package_env(
+                env,
+                &prefix,
+                &profile.config_packages,
+                settings,
+                explicit_debug,
+                graph,
+            )?;
+            for (sel, fields) in &profile.packages {
+                packages.entry(sel.clone()).or_default().merge(*fields);
+            }
         }
         let inherits = format!("{prefix}INHERITS");
         next = if let Some(parent) = env.get(OsStr::new(&inherits)) {
@@ -189,15 +521,39 @@ fn selectors(
     Ok(packages)
 }
 
-fn reject_package_env(env: &Environment, prefix: &str) -> Result<(), String> {
-    let package = format!("{prefix}PACKAGE");
-    if let Some(key) = env.keys().filter_map(|key| key.to_str()).find(|key| {
-        key.strip_prefix(&package)
-            .is_some_and(|tail| tail.is_empty() || tail.starts_with('_'))
-    }) {
-        return Err(format!(
-            "cannot recover a Cargo package selector from {key}"
-        ));
+const PACKAGE_ENV_FIELDS: &[(&str, &str, ProfileField)] = &[
+    ("OPT_LEVEL", "opt-level", ProfileField::OptLevel),
+    ("DEBUG", "debug", ProfileField::Debug),
+    ("CODEGEN_UNITS", "codegen-units", ProfileField::CodegenUnits),
+    (
+        "SPLIT_DEBUGINFO",
+        "split-debuginfo",
+        ProfileField::SplitDebuginfo,
+    ),
+];
+
+/// Cargo reads `CARGO_PROFILE_<P>_PACKAGE_<sel>_<FIELD>` only when `[profile.<p>.package.<sel>]`
+/// exists in a Cargo config file with that exact case-sensitive selector string. Refuse only that
+/// active form, and only when fastgate explicitly sets a key for the same crate and field.
+fn reject_conflicting_package_env(
+    env: &Environment,
+    prefix: &str,
+    config_packages: &BTreeSet<String>,
+    settings: &TestProfile,
+    explicit_debug: bool,
+    graph: &CrateGraph,
+) -> Result<(), String> {
+    for sel in config_packages {
+        for &(env_suffix, field_name, field) in PACKAGE_ENV_FIELDS {
+            let key = format!("{prefix}PACKAGE_{sel}_{env_suffix}");
+            if env.contains_key(OsStr::new(&key))
+                && has_explicit_override_for_selector(sel, field, settings, explicit_debug, graph)
+            {
+                return Err(format!(
+                    "Cargo profile variable `{key}` conflicts with fastgate's `{field_name}` setting for `{sel}`"
+                ));
+            }
+        }
     }
     Ok(())
 }

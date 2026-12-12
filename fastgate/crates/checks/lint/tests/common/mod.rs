@@ -96,6 +96,7 @@ impl Project {
             version: version.into(),
             project_file: None,
             args: args.iter().map(|a| (*a).to_owned()).collect(),
+            clippy: Default::default(),
         }
     }
 

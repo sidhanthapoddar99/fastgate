@@ -10,7 +10,7 @@ use fastgate_lint::language::{Check, Language, Toolchain};
 use fastgate_lint::parse::Report;
 use fastgate_lint::run::{Ctx, invoke};
 use fastgate_lint::tool::{Argv, Exit};
-use fastgate_workspace::check::{Mode, Tool, Unit};
+use fastgate_workspace::check::{ClippyOptions, Mode, Tool, Unit};
 use std::collections::BTreeSet;
 use std::path::Path;
 
@@ -18,24 +18,31 @@ use std::path::Path;
 pub(crate) fn argv(tool: Tool, threads: usize) -> Argv {
     let owned = |words: &[&str]| words.iter().map(|word| (*word).to_owned()).collect();
     match tool {
-        Tool::Clippy => Argv {
-            head: owned(&[
-                "clippy",
-                "--locked",
-                "--all-targets",
-                "--no-deps",
-                "--message-format=json",
-            ]),
-            tail: Vec::new(),
-            threads: vec!["-j".to_owned(), threads.max(1).to_string()],
-            env: vec![("CARGO_BUILD_WARNINGS".to_owned(), "deny".to_owned())],
-        },
+        Tool::Clippy => clippy_argv(ClippyOptions::default(), threads),
         _ => Argv {
             head: owned(&["--check", "--files-with-diff", "--color", "never"]),
             tail: owned(&["--config", "skip_children=true"]),
             threads: Vec::new(),
             env: Vec::new(),
         },
+    }
+}
+
+/// Clippy's words for `options` and `threads`.
+pub(crate) fn clippy_argv(options: ClippyOptions, threads: usize) -> Argv {
+    let mut head = vec!["clippy".to_owned(), "--locked".to_owned()];
+    if options.all_targets {
+        head.push("--all-targets".to_owned());
+    }
+    if options.no_deps {
+        head.push("--no-deps".to_owned());
+    }
+    head.push("--message-format=json".to_owned());
+    Argv {
+        head,
+        tail: Vec::new(),
+        threads: vec!["-j".to_owned(), threads.max(1).to_string()],
+        env: vec![("CARGO_BUILD_WARNINGS".to_owned(), "deny".to_owned())],
     }
 }
 
@@ -215,6 +222,17 @@ mod tests {
             ]
         );
         assert_eq!(clippy.env, [("CARGO_BUILD_WARNINGS".into(), "deny".into())]);
+        let scoped = clippy_argv(
+            ClippyOptions {
+                all_targets: false,
+                no_deps: false,
+            },
+            3,
+        );
+        assert_eq!(
+            scoped.words(&[], &[]),
+            ["clippy", "--locked", "--message-format=json", "-j", "3"]
+        );
         let rustfmt = argv(Tool::Rustfmt, 8);
         assert_eq!(
             rustfmt.words(&[], &["a.rs".into()]),

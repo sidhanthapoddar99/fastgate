@@ -55,7 +55,8 @@ pub(super) fn build(
         (call, funding, argv, outputs, own)
     };
     let quiet = stream.1.map(|stream| stream.quiet);
-    let shared_out = shared::build(ctx, &argv, funding, &outputs, stream, deadline)?;
+    let extra_env = shared::incremental_env_pair(planned.incremental_env);
+    let shared_out = shared::build(ctx, &argv, &extra_env, funding, &outputs, stream, deadline)?;
     let built = shared_out.captured;
     let shared_build = shared_out.shared_build;
     cargo::log_lines(ctx, &built.stderr);
@@ -211,7 +212,7 @@ fn command(settings: &RustBuild, call: &call::Call<'_>) -> Vec<String> {
         features: call.features.clone(),
         targets: call.targets.clone(),
         group: None,
-        settings: call.build_settings,
+        settings: call.build_settings.clone(),
         ..settings.clone()
     };
     let mut args = cargo::words(&["cargo", "test", "--no-run", "--message-format=json"]);

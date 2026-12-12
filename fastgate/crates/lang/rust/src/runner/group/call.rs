@@ -51,7 +51,7 @@ pub(super) fn of<'g>(
             targets: group.targets.clone(),
             share,
             split: false,
-            build_settings: group.build_settings,
+            build_settings: group.build_settings.clone(),
         });
     }
     ctx.launcher.note(
@@ -64,7 +64,7 @@ pub(super) fn of<'g>(
         targets: share.targets.clone(),
         share,
         split: true,
-        build_settings: group.build_settings,
+        build_settings: group.build_settings.clone(),
     };
     for other in group
         .shares

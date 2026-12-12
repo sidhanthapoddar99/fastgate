@@ -128,7 +128,7 @@ pub fn declared(config: &Config) -> Vec<RustGroup> {
         .into_iter()
         .map(|(first, shares)| {
             let build_settings = match &first.kind {
-                RunKind::Rust(test) => test.build.settings,
+                RunKind::Rust(test) => test.build.settings.clone(),
                 _ => BuildSettings::default(),
             };
             group(keeping_features_apart(shares), build_settings)

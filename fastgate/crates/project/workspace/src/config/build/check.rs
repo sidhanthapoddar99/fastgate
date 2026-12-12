@@ -9,14 +9,15 @@ use super::values::{command_fault, file_command_fault, file_matcher, owns_fault}
 use crate::config::de::{Sink, Sourced, check_fields, read, unknown_key};
 use crate::config::keys::beta::BetaSection;
 use crate::config::keys::global::{
-    GLOBAL_KEYS, GlobalCacheSection, GlobalGeneralSection, RamSection, Reserve, RetentionSection,
+    GLOBAL_KEYS, GlobalCacheSection, GlobalGeneralSection, GlobalRustCheckSection,
+    GlobalRustSection, RamSection, Reserve, RetentionSection,
 };
 use crate::config::keys::project::{
     CacheSection, ExternalDef, GeneralSection, GoSection, GoTestSection, GroupDef, PROJECT_KEYS,
-    RuleDef, RustSection, RustTestSection, SelectionSection, ShareSection, StepDef, TargetDef,
-    TestSection,
+    RuleDef, RustClippySection, RustFormatSection, RustSection, RustTestSection, SelectionSection,
+    ShareSection, StepDef, TargetDef, TestSection,
 };
-use crate::config::keys::test_profile::ProfileSection;
+use crate::config::keys::test_profile::{PackageProfileSection, ProfileSection};
 use crate::config::tree::{Node, Value, join_index, join_key};
 use fastgate_base::amount::Unit;
 use fastgate_diag::{Diagnostic, codes};
@@ -51,7 +52,7 @@ pub fn project_layer(tree: &Node) -> Vec<Diagnostic> {
                 let forms = [("cpu", Unit::Threads), ("memory", Unit::Memory)];
                 amounts(node, name, &forms, &mut faults);
             }
-            "rust" => rust_section(node, &sink, &mut faults),
+            "rust" => rust_section(node, false, &sink, &mut faults),
             "go" => go_section(node, &sink, &mut faults),
             "rule" => each_element::<RuleDef>(node, name, &sink),
             "group" => each_entry::<GroupDef>(node, name, &sink),
@@ -132,7 +133,7 @@ pub fn global_layer(tree: &Node) -> Vec<Diagnostic> {
         test_section(node, &sink, &mut faults);
     }
     if let Some(node) = tree.at(&["rust"]) {
-        rust_section(node, &sink, &mut faults);
+        rust_section(node, true, &sink, &mut faults);
     }
     if let Some(node) = tree.at(&["go"]) {
         go_section(node, &sink, &mut faults);
@@ -222,14 +223,142 @@ fn test_section(node: &Node, sink: &Sink, faults: &mut Vec<Diagnostic>) {
     check_budget(node, "test.budget", faults);
 }
 
-fn rust_section(node: &Node, sink: &Sink, faults: &mut Vec<Diagnostic>) {
-    check_fields_except::<RustSection>(node, "rust", &["test"], sink);
-    if let Some(test) = node.at(&["test"]) {
+fn rust_section(node: &Node, is_global: bool, sink: &Sink, faults: &mut Vec<Diagnostic>) {
+    let cleaned = strip_forbidden_rust(node, "rust", false, faults);
+    if is_global {
+        check_fields_except::<GlobalRustSection>(
+            &cleaned,
+            "rust",
+            &["test", "lint", "typecheck"],
+            sink,
+        );
+    } else {
+        check_fields_except::<RustSection>(
+            &cleaned,
+            "rust",
+            &["test", "lint", "typecheck", "format"],
+            sink,
+        );
+    }
+    if let Some(test) = cleaned.at(&["test"]) {
         check_fields_except::<RustTestSection>(test, "rust.test", &["profile"], sink);
         check_budget(test, "rust.test.budget", faults);
         if let Some(profile) = test.at(&["profile"]) {
-            check_fields::<ProfileSection>(profile, "rust.test.profile", sink);
+            rust_profile_section(profile, sink);
         }
+    }
+    rust_check_subtables(&cleaned, is_global, sink);
+}
+
+fn rust_check_subtables(cleaned: &Node, is_global: bool, sink: &Sink) {
+    for section in ["lint", "typecheck"] {
+        if let Some(sub) = cleaned.at(&[section]) {
+            let key = join_key("rust", section);
+            if is_global {
+                check_fields::<GlobalRustCheckSection>(sub, &key, sink);
+            } else {
+                check_fields::<RustClippySection>(sub, &key, sink);
+            }
+        }
+    }
+    if !is_global && let Some(format) = cleaned.at(&["format"]) {
+        check_fields::<RustFormatSection>(format, "rust.format", sink);
+    }
+}
+
+fn rust_profile_section(profile: &Node, sink: &Sink) {
+    check_fields_except::<ProfileSection>(
+        profile,
+        "rust.test.profile",
+        &["dependencies", "package"],
+        sink,
+    );
+    if let Some(deps) = profile.at(&["dependencies"]) {
+        check_fields::<PackageProfileSection>(deps, "rust.test.profile.dependencies", sink);
+    }
+    if let Some(packages) = profile.at(&["package"]) {
+        each_entry::<PackageProfileSection>(packages, "rust.test.profile.package", sink);
+    }
+}
+
+/// Removes every never-change Rust setting under `[rust]` and records `FG2037` for each, so
+/// callers never also emit `FG2010` for the same key. At the crate-name map level of
+/// `[rust.test.profile.package]`, keys are crate names and are not checked against the forbidden
+/// list; their inner tables are checked as normal.
+fn strip_forbidden_rust(
+    node: &Node,
+    path: &str,
+    keys_are_crate_names: bool,
+    faults: &mut Vec<Diagnostic>,
+) -> Node {
+    let Some(table) = node.table() else {
+        return node.clone();
+    };
+    let mut kept = crate::config::tree::Table::default();
+    for (name, entry) in &table.entries {
+        let child_path = join_key(path, name);
+        if !keys_are_crate_names && let Some(why) = forbidden_rust_reason(name) {
+            let diag = Diagnostic::error(
+                &codes::config::FORBIDDEN_SETTING,
+                format!("`{child_path}` is not a fastgate setting: {why}"),
+            );
+            faults.push(entry.key_source.place(diag, &child_path));
+            continue;
+        }
+        let child_is_crate_map = child_path == "rust.test.profile.package";
+        let child_node = strip_forbidden_rust(&entry.node, &child_path, child_is_crate_map, faults);
+        kept.entries.insert(
+            name.clone(),
+            crate::config::tree::Entry {
+                key_source: entry.key_source.clone(),
+                node: child_node,
+            },
+        );
+    }
+    Node {
+        value: Value::Table(kept),
+        ..node.clone_shallow()
+    }
+}
+
+fn forbidden_rust_reason(name: &str) -> Option<&'static str> {
+    match name {
+        "debug-assertions" => {
+            Some("turning it off removes every `debug_assert!`; set it in Cargo.toml")
+        }
+        "overflow-checks" => {
+            Some("turning it off would hide overflows a test should catch; set it in Cargo.toml")
+        }
+        "panic" => Some(
+            "`abort` breaks `#[should_panic]` and changes what runs on unwind; set it in Cargo.toml",
+        ),
+        "lto" | "rpath" | "strip" => {
+            Some("it changes how the final binary is put together; set it in Cargo.toml")
+        }
+        "features"
+        | "all-features"
+        | "no-default-features"
+        | "cfg"
+        | "check-cfg"
+        | "edition"
+        | "target"
+        | "target-triple"
+        | "target-cpu"
+        | "target-feature"
+        | "rustflags" => {
+            Some("it changes which code is compiled; set it in Cargo.toml or on a target")
+        }
+        "build-override" => Some(
+            "fastgate does not change how build scripts and proc macros compile; set it in Cargo.toml",
+        ),
+        "release" | "bench" => {
+            Some("release and bench profiles are what ships; set them in Cargo.toml")
+        }
+        "lints" | "clippy" | "allow" | "warn" | "deny" | "forbid" => Some(
+            "lint levels and rules belong to the project; set them in Cargo.toml or clippy.toml",
+        ),
+        "run-ignored" => Some("it changes which tests count; set it on a target in fastgate.toml"),
+        _ => None,
     }
 }
 

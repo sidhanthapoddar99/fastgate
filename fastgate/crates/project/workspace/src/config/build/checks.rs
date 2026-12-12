@@ -1,22 +1,27 @@
 //! Resolve configured lint, format and typecheck targets into native units.
 
+use super::join::Resolver;
 use super::runs::timeout_of;
-use crate::check::{Tool, Unit, paths::normalize};
+use crate::check::{ClippyOptions, Tool, Unit, paths::normalize};
 use crate::config::de::Sourced;
 use crate::config::keys::target::{Rung, TargetDef};
 use fastgate_diag::{Diagnostic, codes};
+use std::num::NonZeroU32;
 use std::time::Duration;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Check {
     pub unit: Unit,
     pub timeout: Duration,
+    /// Optional ceiling on the tool's thread parallelism (never enters the pass key).
+    pub threads: Option<NonZeroU32>,
 }
 
 pub(super) fn resolve(
     name: &str,
     at: &Sourced<TargetDef>,
     tool: Tool,
+    resolver: &Resolver,
     faults: &mut Vec<Diagnostic>,
 ) -> Option<Check> {
     let before = faults.len();
@@ -37,6 +42,19 @@ pub(super) fn resolve(
         ));
     }
     refuse_unread_settings(at, tool, faults);
+    let clippy = if tool == Tool::Clippy {
+        ClippyOptions {
+            all_targets: resolver.rust_clippy_all_targets(target.rung),
+            no_deps: resolver.rust_clippy_no_deps(target.rung),
+        }
+    } else {
+        ClippyOptions::default()
+    };
+    let threads = if tool == Tool::Clippy {
+        resolver.rust_clippy_threads(target.rung)
+    } else {
+        None
+    };
     let mut unit = Unit {
         name: name.to_owned(),
         tool,
@@ -47,6 +65,7 @@ pub(super) fn resolve(
         version: optional(&target.version).unwrap_or_default(),
         project_file: optional(&target.project_file),
         args: words(&target.args),
+        clippy,
     };
     for invalid in unit.validate() {
         let diagnostic = format!("unit `{name}`: {}", invalid.reason);
@@ -63,7 +82,11 @@ pub(super) fn resolve(
     unit.project_file = unit
         .project_file
         .map(|file| normalize(&file).expect("validated project file"));
-    Some(Check { unit, timeout })
+    Some(Check {
+        unit,
+        timeout,
+        threads,
+    })
 }
 
 fn optional(value: &Option<Sourced<String>>) -> Option<String> {

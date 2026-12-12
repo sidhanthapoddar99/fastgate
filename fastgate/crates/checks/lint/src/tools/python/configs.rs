@@ -159,6 +159,7 @@ mod tests {
             version: "1".into(),
             project_file: None,
             args: args.iter().map(|a| (*a).to_owned()).collect(),
+            clippy: Default::default(),
         }
     }
 

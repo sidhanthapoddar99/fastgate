@@ -16,12 +16,15 @@ pub(super) struct Line<'a> {
     pub start: usize,
     /// Byte offset of line end including trailing `\n` when present.
     pub end_with_lf: usize,
+    /// Whether this line is outside every header and statement and holds only a `#...` comment.
+    pub is_comment_only: bool,
 }
 
 impl Line<'_> {
-    /// Whether the line contains only horizontal whitespace and a `#...` comment.
+    /// Whether the line is a standalone `#...` comment line (never part of a multiline string or
+    /// array).
     pub(super) fn is_comment_only(&self) -> bool {
-        self.text.trim_matches([' ', '\t', '\r']).starts_with('#')
+        self.is_comment_only
     }
 }
 
@@ -114,6 +117,7 @@ pub(super) fn split_lines(body: &str) -> Vec<Line<'_>> {
                 text: &body[start..i],
                 start,
                 end_with_lf: i + 1,
+                is_comment_only: false,
             });
             start = i + 1;
         }
@@ -123,6 +127,7 @@ pub(super) fn split_lines(body: &str) -> Vec<Line<'_>> {
             text: &body[start..],
             start,
             end_with_lf: body.len(),
+            is_comment_only: false,
         });
     }
     lines
@@ -147,10 +152,53 @@ pub(super) fn extract_comments(body: &str) -> Vec<&str> {
     out
 }
 
+/// Extracts every `#...` comment in `body` together with its physical line index.
+pub(super) fn extract_comments_with_lines<'a>(
+    body: &'a str,
+    lines: &[Line<'a>],
+) -> Vec<(usize, &'a str)> {
+    let mut out = Vec::new();
+    let mut cur = Cursor::new(body);
+    while !cur.eof() {
+        match cur.peek() {
+            Some(b'#') => {
+                let span = cur.scan_comment();
+                let line_idx = line_of_offset(lines, span.start);
+                out.push((line_idx, &body[span]));
+            }
+            Some(b'"') => cur.skip_basic_or_multiline(),
+            Some(b'\'') => cur.skip_literal_or_multiline(),
+            _ => cur.advance_char(),
+        }
+    }
+    out
+}
+
+/// Returns the exclusive end line of `sec`'s own body, stopping before any contiguous comment-only
+/// block directly attached above the next section's header.
+pub(super) fn section_body_end(doc: &Doc<'_>, sec: &Section) -> usize {
+    if sec.line_end >= doc.lines.len() {
+        return doc.lines.len();
+    }
+    let floor = sec.stmts.last().map_or_else(
+        || {
+            sec.header
+                .as_ref()
+                .map_or(sec.line_start, |h| h.line_idx + 1)
+        },
+        |s| s.last_line + 1,
+    );
+    let mut end = sec.line_end;
+    while end > floor && doc.lines[end - 1].is_comment_only() {
+        end -= 1;
+    }
+    end
+}
+
 /// Scans a validated TOML document body into lines, sections, headers, statements, and inline
 /// tables.
 pub(super) fn scan(body: &str) -> Doc<'_> {
-    let lines = split_lines(body);
+    let mut lines = split_lines(body);
     let mut sections = vec![Section {
         header: None,
         stmts: Vec::new(),
@@ -185,6 +233,24 @@ pub(super) fn scan(body: &str) -> Doc<'_> {
                 sec.stmts.push(stmt);
             }
         }
+    }
+    let mut in_code = vec![false; lines.len()];
+    for sec in &sections {
+        if let Some(header) = &sec.header
+            && header.line_idx < in_code.len()
+        {
+            in_code[header.line_idx] = true;
+        }
+        for stmt in &sec.stmts {
+            let end = stmt.last_line.min(in_code.len().saturating_sub(1));
+            for flag in &mut in_code[stmt.first_line..=end] {
+                *flag = true;
+            }
+        }
+    }
+    for (idx, line) in lines.iter_mut().enumerate() {
+        line.is_comment_only =
+            !in_code[idx] && line.text.trim_matches([' ', '\t', '\r']).starts_with('#');
     }
     Doc {
         src: body,

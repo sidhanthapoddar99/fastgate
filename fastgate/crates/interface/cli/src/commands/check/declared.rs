@@ -28,6 +28,41 @@ pub(super) fn inspect(
     if !loaded.config.runs.is_empty() || !loaded.config.checks.is_empty() {
         environment_hints(loaded, hints);
     }
+    clippy_reuse_hints(loaded, hints);
+}
+
+fn clippy_reuse_hints(loaded: &Loaded, hints: &mut Vec<String>) {
+    use fastgate_workspace::check::Tool;
+    use fastgate_workspace::select::Rung;
+
+    let clippy_units = |rung| {
+        loaded
+            .config
+            .checks
+            .iter()
+            .filter(move |(name, check)| {
+                check.unit.tool == Tool::Clippy
+                    && loaded
+                        .config
+                        .model
+                        .targets
+                        .get(*name)
+                        .is_some_and(|t| t.rung == rung)
+            })
+            .map(|(name, check)| (name.as_str(), &check.unit))
+    };
+    let lint_units: Vec<_> = clippy_units(Rung::Lint).collect();
+    for (tc_name, tc_unit) in clippy_units(Rung::Typecheck) {
+        for &(lint_name, lint_unit) in &lint_units {
+            if lint_unit.same_target(tc_unit) && lint_unit.clippy != tc_unit.clippy {
+                hints.push(format!(
+                    "typecheck unit `{tc_name}` cannot reuse lint unit `{lint_name}`'s Clippy \
+                     result because `[rust.lint]` and `[rust.typecheck]` set different \
+                     `all-targets` or `no-deps` values"
+                ));
+            }
+        }
+    }
 }
 
 fn environment_hints(loaded: &Loaded, hints: &mut Vec<String>) {

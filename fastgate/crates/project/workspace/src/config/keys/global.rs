@@ -3,7 +3,7 @@
 
 use crate::config::de::Sourced;
 use crate::config::keys::project::{
-    EnvMode, GoSection, LogSection, RustSection, TestSection, Tier,
+    EnvMode, GoSection, LogSection, RustTestSection, TestSection, Tier,
 };
 #[cfg(feature = "schema")]
 use schemars::JsonSchema;
@@ -24,7 +24,7 @@ pub struct GlobalFile {
     pub test: TestSection,
     /// Machine-wide Rust language and test defaults.
     #[serde(default)]
-    pub rust: RustSection,
+    pub rust: GlobalRustSection,
     /// Machine-wide Go language and test defaults.
     #[serde(default)]
     pub go: GoSection,
@@ -48,6 +48,36 @@ pub struct GlobalFile {
     /// Resource budgets for the broker’s test PostgreSQL servers.
     #[serde(default)]
     pub db: super::database::DbSection,
+}
+
+/// `[rust]` keys allowed in the global config (scope keys `all-targets` and `no-deps` belong in
+/// the project file only).
+#[derive(Debug, Clone, PartialEq, Default, Deserialize, Serialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(deny_unknown_fields, rename_all = "kebab-case")]
+pub struct GlobalRustSection {
+    /// Ceiling on threads across Rust categories.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub threads: Option<Sourced<std::num::NonZeroU32>>,
+    /// How Rust test targets of one Cargo workspace build and run.
+    #[serde(default)]
+    pub test: RustTestSection,
+    /// Machine-wide Clippy lint defaults (`threads`).
+    #[serde(default)]
+    pub lint: GlobalRustCheckSection,
+    /// Machine-wide Clippy typecheck defaults (`threads`).
+    #[serde(default)]
+    pub typecheck: GlobalRustCheckSection,
+}
+
+/// `[rust.lint]` and `[rust.typecheck]` keys allowed in the global config.
+#[derive(Debug, Clone, PartialEq, Default, Deserialize, Serialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(deny_unknown_fields, rename_all = "kebab-case")]
+pub struct GlobalRustCheckSection {
+    /// Ceiling on Clippy's `-j` parallelism.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub threads: Option<Sourced<std::num::NonZeroU32>>,
 }
 
 /// `[general]` keys allowed in the global config.

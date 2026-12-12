@@ -63,11 +63,19 @@ pub(super) struct Built {
     pub shared_build: Option<SharedBuild>,
 }
 
+/// Builds the extra-env list for `CARGO_INCREMENTAL` when fastgate overrides incremental mode.
+pub(super) fn incremental_env_pair(value: Option<&'static str>) -> Vec<(String, String)> {
+    value
+        .map(|val| vec![("CARGO_INCREMENTAL".to_owned(), val.to_owned())])
+        .unwrap_or_default()
+}
+
 /// One shared Cargo call: where its record goes, the files that must be unchanged before the
 /// record is read back, which results are kept, and what the target's log says on a reuse.
 struct Shared<'a> {
     folder: PathBuf,
     argv: &'a [String],
+    extra_env: &'a [(String, String)],
     /// How the run funds this call's compiler jobs; never part of the record's key.
     funding: Option<&'a Funding>,
     stamps: fn(&str) -> Option<BTreeMap<PathBuf, Value>>,
@@ -85,6 +93,7 @@ struct Shared<'a> {
 pub(super) fn build(
     ctx: &RunCtx<'_>,
     argv: &[String],
+    extra_env: &[(String, String)],
     funding: Option<&Funding>,
     outputs: &Path,
     (member, stream): (&Member, Option<&Stream<'_>>),
@@ -93,6 +102,7 @@ pub(super) fn build(
     let call = Shared {
         folder: outputs.join(FOLDER),
         argv,
+        extra_env,
         funding,
         stamps: executables,
         keeps: |built| !built.end.killed,
@@ -113,11 +123,12 @@ pub(super) fn metadata(
     deadline: Instant,
 ) -> fastgate_diag::Result<Captured> {
     let Some(run) = ctx.folder.path().parent() else {
-        return fresh(ctx, argv, (None, None), (None, None), false, deadline);
+        return fresh(ctx, argv, &[], (None, None), (None, None), false, deadline);
     };
     let call = Shared {
         folder: run.join(METADATA),
         argv,
+        extra_env: &[],
         funding: None,
         stamps: manifests,
         keeps: |answer| answer.end.exit == Some(0) && !answer.end.killed,
@@ -140,7 +151,16 @@ fn shared(
     // A call no record can hold runs Cargo for this target alone.
     let unshared = || {
         let funding = (call.funding, None);
-        fresh(ctx, argv, funding, (member, stream), call.build, deadline).map(|captured| Built {
+        fresh(
+            ctx,
+            argv,
+            call.extra_env,
+            funding,
+            (member, stream),
+            call.build,
+            deadline,
+        )
+        .map(|captured| Built {
             captured,
             shared_build: None,
         })
@@ -158,14 +178,23 @@ fn shared(
     }
     let cwd = ctx.run.cwd.as_deref().unwrap_or(ctx.root);
     let process = cargo_variables(std::env::vars_os(), |name| {
-        ctx.launcher.configured_environment(name)
+        call.extra_env
+            .iter()
+            .rev()
+            .find(|(k, _)| k == name)
+            .map(|(_, v)| v.as_str())
+            .or_else(|| ctx.launcher.configured_environment(name))
     });
+    let mut configured = ctx.run.env.clone();
+    for (k, v) in call.extra_env {
+        configured.insert(k.clone(), v.clone());
+    }
     let name = key(
         ctx.invocation,
         cwd,
         argv,
         &ctx.run.wrap,
-        &ctx.run.env,
+        &configured,
         &process,
     );
     let live = folder.join(format!("{name}.live"));
@@ -212,6 +241,7 @@ fn shared(
     let made = fresh(
         ctx,
         argv,
+        call.extra_env,
         funding,
         (member, shown.as_ref()),
         call.build,
@@ -309,6 +339,7 @@ impl<'w> Tail<'w> {
 fn fresh(
     ctx: &RunCtx<'_>,
     argv: &[String],
+    extra_env: &[(String, String)],
     funding: (Option<&Funding>, Option<&str>),
     (member, stream): (Option<&Member>, Option<&Stream<'_>>),
     build: bool,
@@ -318,7 +349,7 @@ fn fresh(
         Some(member) => funding::fund(ctx, funding, member, deadline)?,
         None => funding::Funded::own(),
     };
-    let call = || capture_streamed(ctx, argv, funded, deadline, MAX_OUTPUT, stream);
+    let call = || capture_streamed(ctx, argv, extra_env, funded, deadline, MAX_OUTPUT, stream);
     if build {
         let _compile = fastgate_base::trace::target_span("build_compile_link", ctx.target);
         ctx.launcher.building(call)
@@ -492,6 +523,17 @@ fn keep(
     if let Ok(bytes) = serde_json::to_vec(&record) {
         let _ = fastgate_base::fs::atomic::write_unflushed(path, &bytes);
     }
+}
+
+/// The compiler's host target triple from `rustc -vV`, when available.
+pub(super) fn host_triple(ctx: &RunCtx<'_>, deadline: Instant) -> Option<String> {
+    let report = builder_compiler(ctx, deadline)?;
+    report.lines().find_map(|line| {
+        line.strip_prefix("host:")
+            .map(str::trim)
+            .filter(|host| !host.is_empty())
+            .map(str::to_owned)
+    })
 }
 
 /// The compiler version report for a builder that did not already snapshot it, or `None` if it

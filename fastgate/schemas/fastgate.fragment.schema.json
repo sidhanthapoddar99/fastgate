@@ -95,7 +95,10 @@
           "build-once": true,
           "one-target": "alone",
           "profile": {}
-        }
+        },
+        "lint": {},
+        "typecheck": {},
+        "format": {}
       }
     },
     "go": {
@@ -392,6 +395,14 @@
           "minimum": 1,
           "description": "Ceiling on threads across Rust categories."
         },
+        "all-targets": {
+          "type": "boolean",
+          "description": "Pass `--all-targets` to Clippy for both lint and typecheck (project file only). Defaults to\ntrue."
+        },
+        "no-deps": {
+          "type": "boolean",
+          "description": "Pass `--no-deps` to Clippy for both lint and typecheck (project file only). Defaults to\ntrue."
+        },
         "test": {
           "$ref": "#/$defs/RustTestSection",
           "description": "How Rust test targets of one Cargo workspace build and run.",
@@ -400,9 +411,24 @@
             "one-target": "alone",
             "profile": {}
           }
+        },
+        "lint": {
+          "$ref": "#/$defs/RustClippySection",
+          "description": "Settings for Clippy targets in the lint rung.",
+          "default": {}
+        },
+        "typecheck": {
+          "$ref": "#/$defs/RustClippySection",
+          "description": "Settings for Clippy targets in the typecheck rung.",
+          "default": {}
+        },
+        "format": {
+          "$ref": "#/$defs/RustFormatSection",
+          "description": "Settings for rustfmt targets (takes no keys yet).",
+          "default": {}
         }
       },
-      "description": "`[rust]`: Rust language settings and `[rust.test]` test settings."
+      "description": "`[rust]`: Rust language settings and `[rust.test]`, `[rust.lint]`, `[rust.typecheck]` settings."
     },
     "RustTestSection": {
       "type": "object",
@@ -458,16 +484,36 @@
       "additionalProperties": false,
       "properties": {
         "opt-level": {
-          "description": "Optimization level: `\"project\"`, 0 through 3, or `\"s\"` or `\"z\"`.",
+          "description": "Optimization level for own workspace crates whose level the project did not set:\n`\"project\"`, 0 through 3, or `\"s\"` or `\"z\"`.",
           "$ref": "#/$defs/ProfileValue_OptLevel"
         },
         "debug": {
-          "description": "Debug information level: `\"project\"`, 0, 1, 2, false, true, `\"none\"`,\n`\"line-directives-only\"`, `\"line-tables-only\"`, `\"limited\"`, or `\"full\"`.",
-          "$ref": "#/$defs/ProfileValue_DebugInfo"
+          "description": "Debug information level for every crate of the test build: `\"project\"`, 0, 1, 2, false,\ntrue, `\"none\"`, `\"line-directives-only\"`, `\"line-tables-only\"`, `\"limited\"`, or `\"full\"`.\nDefaults to `0` (debug info off). Set `\"project\"` to keep the project's Cargo setting, or\npass `--set rust.test.profile.debug=project` or `line-tables-only` for one run.",
+          "$ref": "#/$defs/ProfileValue_DebugInfo",
+          "default": 0
         },
         "incremental": {
-          "description": "Whether Cargo requests incremental compilation: `\"project\"`, true, or false.",
+          "description": "Whether Cargo requests incremental compilation: `\"project\"`, true, or false. Also sets\n`CARGO_INCREMENTAL` for that Cargo call unless the target's own `env` sets it.",
           "$ref": "#/$defs/ProfileValue_boolean"
+        },
+        "codegen-units": {
+          "description": "Number of codegen units for own workspace crates whose value the project did not set:\n`\"project\"` or a whole number above 0.",
+          "$ref": "#/$defs/ProfileValue_NonZeroU32"
+        },
+        "split-debuginfo": {
+          "description": "Split debuginfo mode for every crate of the test build: `\"project\"`, `\"off\"`, `\"packed\"`,\nor `\"unpacked\"`.",
+          "$ref": "#/$defs/ProfileValue_SplitDebuginfo"
+        },
+        "dependencies": {
+          "$ref": "#/$defs/PackageProfileSection",
+          "description": "Overrides for every non-build dependency crate outside the workspace."
+        },
+        "package": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/PackageProfileSection"
+          },
+          "description": "Overrides for named crates (own workspace crates or dependencies)."
         }
       },
       "description": "`[rust.test.profile]`: overrides for Cargo's default test profile. Use `\"project\"` to undo a\nlower file's override and let Cargo use the project's own setting."
@@ -550,6 +596,87 @@
           "type": "boolean"
         }
       ]
+    },
+    "ProfileValue_NonZeroU32": {
+      "anyOf": [
+        {
+          "const": "project",
+          "description": "Pass no override; let Cargo use the project's own value."
+        },
+        {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 1
+        }
+      ]
+    },
+    "ProfileValue_SplitDebuginfo": {
+      "anyOf": [
+        {
+          "const": "project",
+          "description": "Pass no override; let Cargo use the project's own value."
+        },
+        {
+          "$ref": "#/$defs/SplitDebuginfo"
+        }
+      ]
+    },
+    "SplitDebuginfo": {
+      "type": "string",
+      "enum": [
+        "off",
+        "packed",
+        "unpacked"
+      ]
+    },
+    "PackageProfileSection": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "opt-level": {
+          "description": "Optimization level: `\"project\"`, 0 through 3, or `\"s\"` or `\"z\"`.",
+          "$ref": "#/$defs/ProfileValue_OptLevel"
+        },
+        "debug": {
+          "description": "Debug information level: `\"project\"`, 0, 1, 2, false, true, `\"none\"`,\n`\"line-directives-only\"`, `\"line-tables-only\"`, `\"limited\"`, or `\"full\"`.",
+          "$ref": "#/$defs/ProfileValue_DebugInfo"
+        },
+        "codegen-units": {
+          "description": "Number of codegen units: `\"project\"` or a whole number above 0.",
+          "$ref": "#/$defs/ProfileValue_NonZeroU32"
+        },
+        "split-debuginfo": {
+          "description": "Split debuginfo mode: `\"project\"`, `\"off\"`, `\"packed\"`, or `\"unpacked\"`.",
+          "$ref": "#/$defs/ProfileValue_SplitDebuginfo"
+        }
+      },
+      "description": "`[rust.test.profile.dependencies]` and `[rust.test.profile.package.<name>]`: per-crate profile\noverrides (does not accept `incremental`, which Cargo applies only at the profile root)."
+    },
+    "RustClippySection": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "all-targets": {
+          "type": "boolean",
+          "description": "Pass `--all-targets` to Clippy so tests, examples and benches are checked too (project file\nonly). Defaults to true."
+        },
+        "no-deps": {
+          "type": "boolean",
+          "description": "Pass `--no-deps` to Clippy so local path dependencies outside the unit are not linted\n(project file only). Defaults to true."
+        },
+        "threads": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 1,
+          "description": "Ceiling on Clippy's `-j` parallelism."
+        }
+      },
+      "description": "`[rust.lint]` and `[rust.typecheck]`: Clippy scope and parallelism settings."
+    },
+    "RustFormatSection": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "`[rust.format]`: reserved table for rustfmt settings (takes no keys yet)."
     },
     "GoSection": {
       "type": "object",

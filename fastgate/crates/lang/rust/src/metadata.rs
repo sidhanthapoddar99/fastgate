@@ -131,12 +131,15 @@ pub mod lint {
 /// Output missing any other field is still read.
 pub mod runner {
     use serde::Deserialize;
+    use std::collections::BTreeSet;
     use std::path::PathBuf;
 
     /// A Cargo workspace as the runner reads it.
     #[derive(Deserialize)]
     pub struct Metadata {
         pub packages: Vec<Package>,
+        #[serde(default)]
+        pub workspace_members: BTreeSet<String>,
         pub workspace_default_members: Vec<String>,
         pub workspace_root: PathBuf,
         /// Cargo's output folder when no command-line flag moves it.
@@ -167,6 +170,62 @@ pub mod runner {
         /// Features that must be on before Cargo builds it at all.
         #[serde(default, rename = "required-features")]
         pub required_features: Vec<String>,
+    }
+}
+
+/// What per-crate test-profile planning reads when `.dependencies` or `.package.<name>` is set:
+/// the resolved package graph with edge kinds and target kinds (so build-only and proc-macro
+/// dependencies stay on Cargo's `build-override`).
+pub mod profile {
+    use serde::Deserialize;
+    use std::collections::BTreeSet;
+
+    #[derive(Deserialize)]
+    pub struct Metadata {
+        pub workspace_members: BTreeSet<String>,
+        pub packages: Vec<Package>,
+        pub resolve: Option<Resolve>,
+    }
+
+    #[derive(Deserialize)]
+    pub struct Package {
+        pub id: String,
+        pub name: String,
+        pub version: String,
+        #[serde(default)]
+        pub targets: Vec<Target>,
+    }
+
+    #[derive(Deserialize)]
+    pub struct Target {
+        #[serde(default)]
+        pub kind: Vec<String>,
+    }
+
+    #[derive(Deserialize)]
+    pub struct Resolve {
+        pub nodes: Vec<Node>,
+    }
+
+    #[derive(Deserialize)]
+    pub struct Node {
+        pub id: String,
+        #[serde(default)]
+        pub deps: Vec<NodeDep>,
+    }
+
+    #[derive(Deserialize)]
+    pub struct NodeDep {
+        pub pkg: String,
+        #[serde(default)]
+        pub dep_kinds: Vec<DepKind>,
+    }
+
+    #[derive(Deserialize)]
+    pub struct DepKind {
+        /// `None` for normal dependency, `Some("dev")` for dev-dependency, `Some("build")` for
+        /// build-dependency.
+        pub kind: Option<String>,
     }
 }
 

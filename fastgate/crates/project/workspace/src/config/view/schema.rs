@@ -83,6 +83,12 @@ pub fn global() -> Value {
 /// that may be null: the schema drops every null its Rust `Option`s add.
 fn clean(mut v: Value) -> Value {
     strip_null(&mut v);
+    if let Some(debug_prop) = v
+        .pointer_mut("/$defs/ProfileSection/properties/debug")
+        .and_then(Value::as_object_mut)
+    {
+        debug_prop.insert("default".into(), Value::from(0));
+    }
     v
 }
 

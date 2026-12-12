@@ -4,6 +4,24 @@ use super::paths::{entries, normalize};
 use super::tool::Tool;
 use std::path::PathBuf;
 
+/// Clippy scope options resolved from `[rust]`, `[rust.lint]` or `[rust.typecheck]`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ClippyOptions {
+    /// Pass `--all-targets` to `cargo clippy`. Defaults to `true`.
+    pub all_targets: bool,
+    /// Pass `--no-deps` to `cargo clippy`. Defaults to `true`.
+    pub no_deps: bool,
+}
+
+impl Default for ClippyOptions {
+    fn default() -> Self {
+        Self {
+            all_targets: true,
+            no_deps: true,
+        }
+    }
+}
+
 /// What one unit runs. The config builds it from a target whose runner is a tool.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Unit {
@@ -27,6 +45,8 @@ pub struct Unit {
     pub project_file: Option<String>,
     /// Options for tools with per-file coverage.
     pub args: Vec<String>,
+    /// Clippy scope flags (`--all-targets`, `--no-deps`); default for non-Clippy tools.
+    pub clippy: ClippyOptions,
 }
 
 /// A configuration error in a field shared by the loader and the engine.
@@ -39,6 +59,12 @@ pub struct Invalid {
 impl Unit {
     /// Whether these units invoke the same native check, apart from their reporting names.
     pub fn same_invocation(&self, other: &Self) -> bool {
+        self.same_target(other) && self.clippy == other.clippy
+    }
+
+    /// Whether these units target the same tool, root, paths, version and arguments, ignoring
+    /// Clippy scope options (`all-targets`, `no-deps`).
+    pub fn same_target(&self, other: &Self) -> bool {
         let Self {
             name: _,
             tool,
@@ -49,6 +75,7 @@ impl Unit {
             version,
             project_file,
             args,
+            clippy: _,
         } = self;
         *tool == other.tool
             && *root == other.root
@@ -160,6 +187,7 @@ mod tests {
             version: "1".into(),
             project_file: None,
             args: vec![],
+            clippy: ClippyOptions::default(),
         }
     }
 

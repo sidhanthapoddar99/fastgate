@@ -16,8 +16,8 @@ use crate::config::load::Layer;
 use crate::select::model::{Group, Name};
 use crate::select::{GroupEdges, Model, Rung, SelectionKind, Target, Tier};
 use fastgate_diag::{Diagnostic, Location, codes};
-use std::collections::BTreeMap;
-use std::path::Path;
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 /// A loaded project config.
@@ -163,6 +163,7 @@ pub fn resolve(
         }
     }
     let test_profile = resolver.rust_test_profile();
+    let strict_profile_packages = resolver.rust_test_profile_strict_packages();
     for (name, target) in &file.target {
         check_name(name, target, "target", &mut faults);
         check_lease_env(&target.value.env, &mut faults);
@@ -172,13 +173,19 @@ pub fn resolve(
         let heavy = t.tier == Tier::Heavy;
         if let Some(tool) = target.value.runner.tool() {
             checks.extend(
-                super::checks::resolve(name, target, tool, &mut faults)
+                super::checks::resolve(name, target, tool, &resolver, &mut faults)
                     .map(|check| (name.clone(), check)),
             );
         } else {
             let fast_budget = resolver.target_fast_budget(target.value.runner, &mut faults);
             if let Some(mut run) = run_of(target, heavy, fast_budget, &paths, &mut faults) {
-                apply_joined_run(name, &resolver, test_profile, &mut run);
+                apply_joined_run(
+                    name,
+                    &resolver,
+                    &test_profile,
+                    &strict_profile_packages,
+                    &mut run,
+                );
                 let (effective, sources) = resolve_target(&resolver, name, &target.value, &run);
                 run.settings = effective;
                 setting_sources.insert(name.clone(), sources);
@@ -186,6 +193,20 @@ pub fn resolve(
             }
         }
         model.targets.insert(name.clone(), t);
+    }
+    let rust_manifests: Vec<PathBuf> = runs
+        .values()
+        .filter_map(|run| match &run.kind {
+            RunKind::Rust(test) => Some(PathBuf::from(&test.build.manifest)),
+            _ => None,
+        })
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    for run in runs.values_mut() {
+        if matches!(run.kind, RunKind::Rust(ref test) if test.build.profile.is_none()) {
+            run.rust_manifests = rust_manifests.clone();
+        }
     }
     for def in file.database.values() {
         faults.extend(super::database::merged_faults(def));
@@ -224,7 +245,8 @@ pub fn resolve(
 fn apply_joined_run(
     name: &str,
     resolver: &Resolver,
-    test_profile: crate::config::TestProfile,
+    test_profile: &crate::config::TestProfile,
+    strict_profile_packages: &BTreeMap<String, crate::config::Source>,
     run: &mut Run,
 ) {
     match &mut run.kind {
@@ -232,8 +254,10 @@ fn apply_joined_run(
             test.threads = resolver.target_threads(name, Runner::Rust);
             if test.build.profile.is_none() {
                 test.build.settings = BuildSettings {
-                    profile: test_profile,
+                    profile: Box::new(test_profile.clone()),
                 };
+                run.strict_profile_packages = strict_profile_packages.clone();
+                run.explicit_profile_debug = resolver.rust_test_profile_debug_is_explicit();
             }
         }
         RunKind::Go(go) => {

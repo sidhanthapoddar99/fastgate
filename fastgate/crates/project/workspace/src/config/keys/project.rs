@@ -287,7 +287,7 @@ pub struct ShareSection {
     pub memory: Option<Sourced<String>>,
 }
 
-/// `[rust]`: Rust language settings and `[rust.test]` test settings.
+/// `[rust]`: Rust language settings and `[rust.test]`, `[rust.lint]`, `[rust.typecheck]` settings.
 #[derive(Debug, Clone, PartialEq, Default, Deserialize, Serialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields, rename_all = "kebab-case")]
@@ -295,10 +295,51 @@ pub struct RustSection {
     /// Ceiling on threads across Rust categories.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub threads: Option<Sourced<std::num::NonZeroU32>>,
+    /// Pass `--all-targets` to Clippy for both lint and typecheck (project file only). Defaults to
+    /// true.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub all_targets: Option<Sourced<bool>>,
+    /// Pass `--no-deps` to Clippy for both lint and typecheck (project file only). Defaults to
+    /// true.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub no_deps: Option<Sourced<bool>>,
     /// How Rust test targets of one Cargo workspace build and run.
     #[serde(default)]
     pub test: RustTestSection,
+    /// Settings for Clippy targets in the lint rung.
+    #[serde(default)]
+    pub lint: RustClippySection,
+    /// Settings for Clippy targets in the typecheck rung.
+    #[serde(default)]
+    pub typecheck: RustClippySection,
+    /// Settings for rustfmt targets (takes no keys yet).
+    #[serde(default)]
+    pub format: RustFormatSection,
 }
+
+/// `[rust.lint]` and `[rust.typecheck]`: Clippy scope and parallelism settings.
+#[derive(Debug, Clone, PartialEq, Default, Deserialize, Serialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(deny_unknown_fields, rename_all = "kebab-case")]
+pub struct RustClippySection {
+    /// Pass `--all-targets` to Clippy so tests, examples and benches are checked too (project file
+    /// only). Defaults to true.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub all_targets: Option<Sourced<bool>>,
+    /// Pass `--no-deps` to Clippy so local path dependencies outside the unit are not linted
+    /// (project file only). Defaults to true.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub no_deps: Option<Sourced<bool>>,
+    /// Ceiling on Clippy's `-j` parallelism.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub threads: Option<Sourced<std::num::NonZeroU32>>,
+}
+
+/// `[rust.format]`: reserved table for rustfmt settings (takes no keys yet).
+#[derive(Debug, Clone, PartialEq, Default, Deserialize, Serialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(deny_unknown_fields, rename_all = "kebab-case")]
+pub struct RustFormatSection {}
 
 /// `[rust.test]`: how Rust test targets of one Cargo workspace build and run.
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]

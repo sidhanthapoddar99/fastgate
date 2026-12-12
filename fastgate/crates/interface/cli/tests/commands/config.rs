@@ -782,7 +782,7 @@ fn a_set_override_reaches_a_runs_workers_and_its_report() {
         .find(|t| t["name"] == "b")
         .expect("target b row");
     assert_eq!(b["status"], "failed", "{b}");
-    assert_eq!(b["settings"]["schema"], 1, "{b}");
+    assert_eq!(b["settings"]["schema"], 2, "{b}");
     assert_eq!(b["settings"]["run"]["budget_ms"], 100, "{b}");
     assert_eq!(
         b["settings"]["sources"]["budget"]["source"], "flag --set target.b.budget=100ms",
@@ -831,4 +831,70 @@ fn config_migrate_rewrites_in_place_keeps_comments_and_then_has_nothing_to_do() 
     let (second, code, again) = migrate(&project, &["--check"]);
     assert_eq!((code, again), (Some(0), text), "{second}");
     assert_eq!(second["changed"], false);
+}
+
+#[cfg(feature = "schema")]
+#[test]
+fn config_explain_shows_builtin_debug_zero_and_project_opt_back_in() {
+    let project = Project::new(&[(
+        "fastgate.toml",
+        "[target.api]\nrunner = \"rust\"\npackages = [\"api\"]\n",
+    )]);
+    let (key_doc, key_out) = project.json(
+        &["config", "explain", "rust.test.profile.debug", "--json"],
+        &[],
+    );
+    assert_eq!(key_out.status.code(), Some(0), "{key_doc}");
+    assert_eq!(key_doc["default"], 0, "{key_doc}");
+
+    let text = project.run(
+        &["config", "explain", "api", "rust.test.profile.debug"],
+        &[],
+    );
+    assert_eq!(text.status.code(), Some(0));
+    let out = String::from_utf8_lossy(&text.stdout);
+    assert!(
+        out.contains("rust.test.profile.debug = 0   for target api"),
+        "{out}"
+    );
+    assert!(out.contains("built-in"), "{out}");
+    assert!(
+        out.contains("to use the project's own value: debug = \"project\""),
+        "{out}"
+    );
+    assert!(out.contains("in the pass key: yes"), "{out}");
+    assert!(out.contains("in the build group: yes"), "{out}");
+
+    let deps = project.run(
+        &[
+            "config",
+            "explain",
+            "api",
+            "rust.test.profile.dependencies.debug",
+        ],
+        &[],
+    );
+    assert_eq!(deps.status.code(), Some(0));
+    let deps_out = String::from_utf8_lossy(&deps.stdout);
+    assert!(deps_out.contains("built-in"), "{deps_out}");
+    assert!(
+        deps_out.contains("to use the project's own value: debug = \"project\""),
+        "{deps_out}"
+    );
+
+    let opted_out = Project::new(&[(
+        "fastgate.toml",
+        "[rust.test.profile]\ndebug = \"project\"\n[target.api]\nrunner = \"rust\"\npackages = [\"api\"]\n",
+    )]);
+    let text2 = opted_out.run(
+        &["config", "explain", "api", "rust.test.profile.debug"],
+        &[],
+    );
+    assert_eq!(text2.status.code(), Some(0));
+    let out2 = String::from_utf8_lossy(&text2.stdout);
+    assert!(
+        out2.contains("rust.test.profile.debug = project   for target api"),
+        "{out2}"
+    );
+    assert!(!out2.contains("to use the project's own value"), "{out2}");
 }

@@ -113,7 +113,9 @@ Every error code, its exit code and its title:
   FG2033  1  this config key has moved to a new table
   FG2034  2  a config key is set under both its old and new names in one file
   FG2035  2  this project requires a newer version of fastgate
+  FG2037  2  this setting is never overridden by fastgate
   FG2038  2  invalid --set override or disallowed key
+  FG2039  2  a profile package override names no crate in this project
   FG3001  2  the project is not inside a git work tree
   FG3002  2  the ref names no commit
   FG3003  2  the ref has no merge base with HEAD
@@ -618,11 +620,27 @@ exit: Some(0)
       "next": "fastgate --version"
     },
     {
+      "code": "FG2037",
+      "exit_class": "usage",
+      "exit_code": 2,
+      "title": "this setting is never overridden by fastgate",
+      "explain": "fastgate refuses settings that can turn a failing check into a passing one or change which code is compiled, such as `debug-assertions`, `overflow-checks`, `panic`, `lto`, `build-override`, features or `cfg`. Set them in the project's own manifest or Cargo config.",
+      "next": "fastgate config show"
+    },
+    {
       "code": "FG2038",
       "exit_class": "usage",
       "exit_code": 2,
       "title": "invalid --set override or disallowed key",
       "explain": "`--set <key>=<value>` sets a flag-settable option by its canonical name, or `budget`, `threads` or `timeout` on an existing target. It cannot set machine tables, legacy key names or scope keys, and cannot create a target, rule or group.",
+      "next": "fastgate config show"
+    },
+    {
+      "code": "FG2039",
+      "exit_class": "usage",
+      "exit_code": 2,
+      "title": "a profile package override names no crate in this project",
+      "explain": "A `[rust.test.profile.package.<name>]` entry in the project file, includes, extra JSON, local file or `--set` must match a crate in the Cargo workspace or its dependency graph. Check the crate spelling or remove the entry.",
       "next": "fastgate config show"
     },
     {
