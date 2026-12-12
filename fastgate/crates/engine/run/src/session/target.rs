@@ -179,6 +179,7 @@ pub(super) fn run(
         run: t.run,
         folder: &folder,
         shared: t.dir,
+        invocation_folder: req.invocation_folder,
         scratch: req.scratch,
         width,
         case_order: part_order.as_deref().unwrap_or(priorities),

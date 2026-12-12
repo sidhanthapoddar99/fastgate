@@ -68,6 +68,11 @@ impl Folder {
         self.0.replace(name, bytes)
     }
 
+    /// Publishes a new file, accepting a concurrent writer's identical contents.
+    pub fn write_once(&self, name: &str, bytes: &[u8]) -> Result<(), String> {
+        self.0.write_once(name, bytes)
+    }
+
     /// Removes `name` from the folder, when it is there; a link is removed itself.
     pub fn remove(&self, name: &str) -> Result<(), String> {
         self.0.remove(name)

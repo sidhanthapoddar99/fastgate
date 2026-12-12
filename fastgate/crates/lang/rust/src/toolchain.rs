@@ -4,16 +4,37 @@
 use fastgate_lint::language::Toolchain;
 use fastgate_lint::run::invoke;
 use fastgate_workspace::check::{Tool, Unit};
+use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
 /// Cargo treats an empty CARGO_HOME as unset and resolves a relative value from its cwd.
-pub fn home(cwd: &Path, cargo_home: Option<OsString>, home: Option<OsString>) -> Option<PathBuf> {
-    cargo_home
+pub fn home(cwd: &Path, get: impl Fn(&str) -> Option<OsString>) -> Option<PathBuf> {
+    get("CARGO_HOME")
         .filter(|path| !path.is_empty())
         .map(|path| cwd.join(path))
-        .or_else(|| home.map(|path| cwd.join(path).join(".cargo")))
+        .or_else(|| {
+            let home = if cfg!(windows) { "USERPROFILE" } else { "HOME" };
+            get(home)
+                .filter(|path| !path.is_empty())
+                .map(|path| cwd.join(path).join(".cargo"))
+        })
+}
+
+/// Looks up an effective environment name with the host's rules.
+pub(crate) fn configured<'a>(env: &'a BTreeMap<String, String>, key: &str) -> Option<&'a str> {
+    env.get(key)
+        .or_else(|| {
+            if cfg!(windows) {
+                env.iter()
+                    .find(|(name, _)| name.eq_ignore_ascii_case(key))
+                    .map(|(_, value)| value)
+            } else {
+                None
+            }
+        })
+        .map(String::as_str)
 }
 
 /// A pinned toolchain's `bin` folder, which a lint tool runs from.

@@ -68,3 +68,83 @@ fn unreadable_sources_and_ambiguous_environment_overrides_stop_generation() {
     let error = config(root, root, &env, settings()).unwrap_err();
     assert!(error.contains(name), "{error}");
 }
+
+#[test]
+fn concurrent_profile_preparations_publish_one_complete_file() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    std::fs::write(
+        root.join("Cargo.toml"),
+        "[profile.dev.package.'*']\nopt-level = 2",
+    )
+    .unwrap();
+    let env = environment(root);
+    let folder = Folder::claim(&root.join("coordinator=1")).unwrap();
+    let gate = std::sync::Barrier::new(8);
+    let paths = std::thread::scope(|scope| {
+        let threads: Vec<_> = (0..8)
+            .map(|_| {
+                scope.spawn(|| {
+                    gate.wait();
+                    prepare_config(&folder, root, root, &env, settings()).unwrap()
+                })
+            })
+            .collect();
+        threads
+            .into_iter()
+            .map(|thread| thread.join().unwrap())
+            .collect::<Vec<_>>()
+    });
+    assert!(paths.iter().all(|path| path == &paths[0]), "{paths:?}");
+    let path = Path::new(&paths[0]);
+    assert_eq!(
+        std::fs::read_to_string(path).unwrap(),
+        config(root, root, &env, settings()).unwrap()
+    );
+    let file = std::fs::File::open(path).unwrap();
+    let identity = fastgate_base::fs::file::id_from_file(&file).unwrap();
+    assert_eq!(
+        prepare_config(&folder, root, root, &env, settings()).unwrap(),
+        paths[0]
+    );
+    assert_eq!(fastgate_base::fs::file::id_at(path).unwrap(), identity);
+    assert_eq!(std::fs::read_dir(folder.path()).unwrap().count(), 1);
+}
+
+#[test]
+fn a_conflicting_profile_file_stands_and_preparation_refuses_it() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    std::fs::write(root.join("Cargo.toml"), "").unwrap();
+    let env = environment(root);
+    let folder = Folder::claim(&root.join("coordinator")).unwrap();
+    let path = prepare_config(&folder, root, root, &env, settings()).unwrap();
+    let text = std::fs::read_to_string(&path)
+        .unwrap()
+        .replace("= 0", "= 1");
+    std::fs::write(&path, &text).unwrap();
+    let error = prepare_config(&folder, root, root, &env, settings()).unwrap_err();
+    assert!(error.contains("different contents"), "{error}");
+    assert_eq!(std::fs::read_to_string(path).unwrap(), text);
+}
+
+#[test]
+fn empty_inherits_names_its_source() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let manifest = root.join("Cargo.toml");
+    std::fs::write(&manifest, "[profile.test]\ninherits = ''").unwrap();
+    let mut env = environment(root);
+    let error = config(root, root, &env, settings()).unwrap_err();
+    assert!(
+        error.contains("profile.test.inherits") && error.contains("Cargo.toml"),
+        "{error}"
+    );
+    std::fs::write(&manifest, "").unwrap();
+    env.insert("CARGO_PROFILE_TEST_INHERITS".into(), "".into());
+    let error = config(root, root, &env, settings()).unwrap_err();
+    assert!(
+        error.contains("CARGO_PROFILE_TEST_INHERITS") && error.contains("nonempty"),
+        "{error}"
+    );
+}

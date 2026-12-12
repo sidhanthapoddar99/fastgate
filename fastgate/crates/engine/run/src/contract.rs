@@ -72,6 +72,8 @@ pub struct RunCtx<'a> {
     /// job's own when it runs apart. Work that one target does with the run's other targets, such
     /// as sharing their test slots, meets here.
     pub shared: &'a crate::folder::Folder,
+    /// The coordinator's verified folder, shared even by parts and graph jobs.
+    pub invocation_folder: &'a crate::folder::Folder,
     pub scratch: &'a fastgate_exec::scratch::Scratch,
     /// How many test processes may run at once, from the run's share of the machine.
     pub width: u32,

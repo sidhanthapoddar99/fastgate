@@ -212,16 +212,24 @@ impl Launcher {
     /// The environment a tool sees before a command wrapper can change it.
     pub fn tool_environment(
         &self,
-        include: impl Fn(&std::ffi::OsStr) -> bool,
+        include: impl Fn(&str) -> bool,
     ) -> std::collections::BTreeMap<std::ffi::OsString, std::ffi::OsString> {
-        let mut values = std::collections::BTreeMap::new();
+        let mut values = BTreeMap::new();
+        let mut insert = |name: String, value| {
+            let name = fastgate_base::env::fold_name(name);
+            if include(&name) {
+                values.insert(name.into(), value);
+            }
+        };
         if !self.isolated_environment {
-            values.extend(std::env::vars_os().filter(|(name, _)| include(name)));
+            for (name, value) in std::env::vars_os() {
+                if let Ok(name) = name.into_string() {
+                    insert(name, value);
+                }
+            }
         }
         for (name, value) in &self.env {
-            if include(std::ffi::OsStr::new(name)) {
-                values.insert(name.into(), value.into());
-            }
+            insert(name.clone(), value.into());
         }
         values
     }

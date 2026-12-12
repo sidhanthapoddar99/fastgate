@@ -2,6 +2,7 @@
 
 use crate::inputs::{CargoSources, document};
 use fastgate_run::contract::RunCtx;
+use fastgate_run::folder::Folder;
 use fastgate_workspace::config::{RustBuild, TestProfile};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
@@ -21,26 +22,38 @@ pub(super) fn prepare(
     }
     let cwd = ctx.run.cwd.as_deref().unwrap_or(ctx.root);
     let env = ctx.launcher.tool_environment(profile_environment);
-    let text = config(cwd, workspace, &env, build.test_profile)
-        .map_err(|why| super::incomplete(ctx, why))?;
+    prepare_config(
+        ctx.invocation_folder,
+        cwd,
+        workspace,
+        &env,
+        build.test_profile,
+    )
+    .map(Some)
+    .map_err(|why| super::incomplete(ctx, why))
+}
+
+fn prepare_config(
+    folder: &Folder,
+    cwd: &Path,
+    workspace: &Path,
+    env: &Environment,
+    profile: TestProfile,
+) -> Result<String, String> {
+    let text = config(cwd, workspace, env, profile)?;
     // Targets of a group pass the same path to Cargo if and only if they have the same overrides.
     let hash = fastgate_base::hex::encode(Sha256::digest(text.as_bytes()));
     let name = format!(".cargo-test-profile-{hash}.toml");
-    ctx.shared
-        .replace(&name, text.as_bytes())
-        .map_err(|why| super::incomplete(ctx, why))?;
-    let path = ctx.shared.path().join(name);
+    let path = folder.path().join(&name);
     let argument = path
-        .into_os_string()
-        .into_string()
-        .map_err(|_| super::incomplete(ctx, "the generated Cargo config path is not UTF-8"))?;
-    Ok(Some(argument))
+        .to_str()
+        .ok_or_else(|| format!("Cargo config path {} is not UTF-8", path.display()))?;
+    folder.write_once(&name, text.as_bytes())?;
+    Ok(argument.to_owned())
 }
 
-fn profile_environment(name: &OsStr) -> bool {
-    name.to_str().is_some_and(|name| {
-        matches!(name, "CARGO_HOME" | "HOME" | "USERPROFILE") || name.starts_with("CARGO_PROFILE_")
-    })
+fn profile_environment(name: &str) -> bool {
+    matches!(name, "CARGO_HOME" | "HOME" | "USERPROFILE") || name.starts_with("CARGO_PROFILE_")
 }
 
 fn config(
@@ -54,12 +67,10 @@ fn config(
     let doc = document(&manifest)?
         .ok_or_else(|| format!("Cargo manifest {} disappeared", manifest.display()))?;
     read_profiles(&manifest, &doc, &mut profiles)?;
-    let home = if cfg!(windows) { "USERPROFILE" } else { "HOME" };
     CargoSources::default()
         .collect(
             cwd,
-            env.get(OsStr::new("CARGO_HOME")).cloned(),
-            env.get(OsStr::new(home)).cloned(),
+            |key| env.get(OsStr::new(key)).cloned(),
             |file, doc| read_profiles(file, doc, &mut profiles),
         )?
         .ok_or("the target's environment places no Cargo home")?;
@@ -102,6 +113,7 @@ fn read_profiles(
             profile.inherits = Some(
                 parent
                     .as_str()
+                    .filter(|parent| !parent.is_empty())
                     .ok_or_else(|| {
                         format!(
                             "Cargo {key}.inherits in {} must name a profile",
@@ -155,7 +167,14 @@ fn selectors(
             Some(
                 parent
                     .to_str()
-                    .ok_or_else(|| format!("{inherits} is not UTF-8"))?,
+                    .ok_or_else(|| format!("{inherits} is not UTF-8"))
+                    .and_then(|parent| {
+                        if parent.is_empty() {
+                            Err(format!("{inherits} must name a nonempty Cargo profile"))
+                        } else {
+                            Ok(parent)
+                        }
+                    })?,
             )
         } else {
             profile

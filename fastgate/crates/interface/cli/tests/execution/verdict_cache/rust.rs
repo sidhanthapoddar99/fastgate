@@ -283,3 +283,32 @@ fn changing_the_global_rust_test_profile_invalidates_a_stored_pass() {
     );
     reused(&project);
 }
+
+#[test]
+fn editing_cargo_profile_tables_invalidates_a_stored_rust_test_profile_pass() {
+    let project = project(&format!("{TARGET}\n[rust.test-profile]\nopt-level = 0\n"));
+    let root = project.sample.dir.path();
+    let cargo_config = root.join(".cargo/config.toml");
+    fs::create_dir(cargo_config.parent().unwrap()).unwrap();
+    fs::write(&cargo_config, "[profile.test]\ndebug = 1\n").unwrap();
+    run(&project, &[]);
+    for (file, body) in [
+        (cargo_config, "[profile.test]\ndebug = 2\n"),
+        (
+            root.join("Cargo.toml"),
+            "[package]\nname = 'reuse-fixture'\nversion = '0.1.0'\nedition = '2024'\n[profile.dev.package.reuse-fixture]\ndebug = 0\n",
+        ),
+    ] {
+        reused(&project);
+        let before = count(&project);
+        fs::write(&file, body).unwrap();
+        let changed = run(&project, &[]);
+        assert_eq!(count(&project), before + 1, "{}: {changed}", file.display());
+        assert!(changed["targets"][0]["reused"].is_null(), "{changed}");
+        assert!(
+            changed["targets"][0]["cache"]["origin"].is_null(),
+            "{changed}"
+        );
+    }
+    reused(&project);
+}

@@ -124,6 +124,7 @@ fn run_in(
         scoped: &BTreeMap::new(),
         languages: &languages,
         dir: &dir,
+        invocation_folder: &dir,
         run_id: &run_id,
         invocation: &run_id,
         filter: None,

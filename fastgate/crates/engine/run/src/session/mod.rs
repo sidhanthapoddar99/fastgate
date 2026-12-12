@@ -48,6 +48,8 @@ pub struct Request<'a> {
     pub languages: &'a crate::language::Languages<'a>,
     /// The run's own folder: logs, reports and tool configs.
     pub dir: &'a Folder,
+    /// The coordinator's folder when this job writes to a child folder of its own.
+    pub invocation_folder: &'a Folder,
     pub run_id: &'a str,
     /// The ID every worker of this one run shares and no other run has: the coordinator's run in
     /// a worker, else `run_id`.

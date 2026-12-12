@@ -522,7 +522,7 @@ fn execute(ctx: &Ctx, m: &ArgMatches, (guard, loaded): &Prepared) -> Result<Outc
     } else {
         None
     };
-    let run_dir = report_directory(home, &project, &run_id, target_job)?;
+    let (run_dir, coordinator_dir) = report_directory(home, &project, &run_id, target_job)?;
     let mut diags = loaded.warnings.clone();
     diags.extend(home.warnings().iter().cloned());
     let mut scratch_warnings = Vec::new();
@@ -546,6 +546,7 @@ fn execute(ctx: &Ctx, m: &ArgMatches, (guard, loaded): &Prepared) -> Result<Outc
                 run_id: &run_id,
                 started,
                 run_dir: &run_dir,
+                invocation_folder: coordinator_dir.as_ref().unwrap_or(&run_dir),
                 scratch: &scratch,
                 machine,
                 job: target_job,
@@ -749,6 +750,7 @@ struct Started<'a> {
     run_id: &'a str,
     started: SystemTime,
     run_dir: &'a Folder,
+    invocation_folder: &'a Folder,
     scratch: &'a fastgate_exec::scratch::Scratch,
     machine: &'a machine::Reserved,
     job: Option<&'a crate::frame::TargetJob>,
@@ -833,6 +835,7 @@ fn targets(
         scoped: &scoped,
         languages: &languages,
         dir: run.run_dir,
+        invocation_folder: run.invocation_folder,
         run_id: run.run_id,
         // A worker's own run ID names its job alone; its coordinator's names the whole run.
         invocation: run
@@ -1022,42 +1025,32 @@ fn report_directory(
     project: &ProjectId,
     run_id: &str,
     worker: Option<&crate::frame::TargetJob>,
-) -> Result<Folder, Failure> {
+) -> Result<(Folder, Option<Folder>), Failure> {
     if let Some(worker) = worker {
         let (runs, _) = home.project_dir(Area::Logs, project)?;
-        return worker_log_folder(&runs, run_id, worker, true)
+        return worker_log_folder(&runs, run_id, worker)
             .map_err(|why| Diagnostic::error(&code::CANNOT_START, why).into());
     }
-    run_dir(home, project, run_id)
+    run_dir(home, project, run_id).map(|folder| (folder, None))
 }
 
 fn worker_log_folder(
     runs: &std::path::Path,
     run_id: &str,
     worker: &crate::frame::TargetJob,
-    claim: bool,
-) -> Result<Folder, String> {
+) -> Result<(Folder, Option<Folder>), String> {
     use crate::frame::LogDirectory;
     let (LogDirectory::Invocation(identity) | LogDirectory::GraphJob(identity)) = worker.logs
     else {
-        let path = runs.join(run_id);
-        return if claim {
-            Folder::claim(&path)
-        } else {
-            Folder::open_private(&path)
-        };
+        return Folder::claim(&runs.join(run_id)).map(|folder| (folder, None));
     };
     let root = Folder::reopen_claim(&runs.join(worker.coordinator.run.as_str()), identity)?;
     let child = match (worker.logs, &worker.part) {
         (LogDirectory::GraphJob(_), _) => format!("job-{run_id}"),
         (_, Some(part)) => format!("part-{run_id}-{part}"),
-        (_, None) => return Ok(root),
+        (_, None) => return Ok((root, None)),
     };
-    if claim {
-        root.claim_child(&child)
-    } else {
-        Folder::open_private(&root.path().join(child))
-    }
+    root.claim_child(&child).map(|child| (child, Some(root)))
 }
 
 /// A run ID no other run takes: the start time in milliseconds and this process's ID. Nothing reads

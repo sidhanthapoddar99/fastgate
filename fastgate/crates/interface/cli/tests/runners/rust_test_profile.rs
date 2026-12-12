@@ -3,7 +3,7 @@
 use crate::common::{Sample, code, fixture, stderr, stdout};
 use serde_json::Value;
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 const HOST: &str = "[profile.dev.build-override]\nopt-level = 3\ndebug = 2\n";
 const TEST_PROFILE: &str =
@@ -66,7 +66,7 @@ impl Workspace {
     }
 
     fn output(&self, targets: &[&str]) -> std::process::Output {
-        let home = self.sample.home.path().join("fastgate");
+        let home = self.sample.home.path().join("fastgate=fixture");
         fixture::configure_home(&home);
         write(
             &home,
@@ -83,12 +83,35 @@ impl Workspace {
         )
     }
 
+    fn captures(&self, kind: &str) -> impl Iterator<Item = PathBuf> {
+        let prefix = format!("{kind}.");
+        fs::read_dir(self.tools.path())
+            .unwrap()
+            .filter_map(move |entry| {
+                let entry = entry.unwrap();
+                (entry.file_name().to_string_lossy().starts_with(&prefix)
+                    && entry.file_type().unwrap().is_dir())
+                .then(|| entry.path())
+            })
+    }
+
     fn generated(&self, kind: &str) -> String {
-        fs::read_to_string(self.tools.path().join(format!("{kind}.toml"))).unwrap()
+        let mut copies = self
+            .captures(kind)
+            .map(|dir| fs::read_to_string(dir.join("config.toml")).unwrap());
+        let first = copies.next().expect("Cargo received a config");
+        assert!(
+            copies.all(|other| other == first),
+            "Cargo received different configs"
+        );
+        first
     }
 
     fn artifacts(&self) -> Vec<Value> {
-        fs::read_to_string(self.tools.path().join("build.json"))
+        let mut builds = self.captures("build");
+        let build = builds.next().expect("recorded build");
+        assert!(builds.next().is_none(), "more than one build");
+        fs::read_to_string(build.join("output"))
             .unwrap()
             .lines()
             .map(|line| serde_json::from_str::<Value>(line).expect("Cargo JSON"))
@@ -141,12 +164,12 @@ if [ "$1" = test ]; then
         previous=$arg
     done
     if [ -n "$kind" ]; then
-        if [ -n "$config" ]; then cp "$config" '{path}'/"$kind.toml"; fi
+        capture=$(mktemp -d '{path}'/"$kind.XXXXXX") || exit 1
+        if [ -n "$config" ]; then cp "$config" "$capture/config.toml" || exit 1; fi
         echo "$*" >> '{path}'/"$kind.calls"
-        "$real" "$@" > '{path}'/"$kind.output"
+        "$real" "$@" > "$capture/output"
         status=$?
-        cat '{path}'/"$kind.output"
-        cp '{path}'/"$kind.output" '{path}'/"$kind.json"
+        cat "$capture/output"
         exit "$status"
     fi
 fi
@@ -243,7 +266,14 @@ fn rust_test_profile_leaves_build_dependencies_under_their_existing_host_setting
 fn rust_test_profile_does_not_apply_to_an_explicit_release_profile() {
     let release = Workspace::new("[profile.release]\nopt-level = 2\ndebug = 1", None);
     release.run(&["release"]);
-    assert!(!release.tools.path().join("build.toml").exists());
+    assert!(
+        !release
+            .captures("build")
+            .next()
+            .unwrap()
+            .join("config.toml")
+            .exists()
+    );
     let artifacts = release.artifacts();
     let tests: Vec<_> = artifacts
         .iter()
@@ -261,4 +291,53 @@ fn rust_test_profile_names_an_unreadable_cargo_config_before_any_build() {
     assert_ne!(code(&out), 0, "{}", stdout(&out));
     assert!(stdout(&out).contains("config.toml"), "{}", stdout(&out));
     assert!(!workspace.tools.path().join("build.calls").exists());
+}
+
+#[test]
+fn rust_test_profile_groups_parts_across_separate_worker_folders() {
+    let workspace = Workspace::new("", None);
+    let targets = TARGETS.replace("runner = 'rust'", "runner = 'rust'\nselection = 'opt-in'");
+    write(
+        workspace.sample.dir.path(),
+        "fastgate.toml",
+        &format!("{targets}\n[target.suite]\nrunner = 'parts'\nparts = ['main', 'second']\n"),
+    );
+    let report = workspace.run(&["suite"]);
+    let parts = report["targets"][0]["parts"].as_array().unwrap();
+    assert_eq!(parts.len(), 2, "{report}");
+    assert!(
+        parts.iter().all(|part| part["status"] == "passed"),
+        "{report}"
+    );
+    assert_shared_build(&workspace);
+}
+
+#[test]
+fn rust_test_profile_groups_targets_with_the_same_prepare_step() {
+    let workspace = Workspace::new("", None);
+    let targets = TARGETS.replace("runner = 'rust'", "runner = 'rust'\nneeds = ['prep']");
+    write(
+        workspace.sample.dir.path(),
+        "fastgate.toml",
+        &format!("{targets}\n[step.prep]\ncommand = ['true']\n"),
+    );
+    let report = workspace.run(&["main", "second"]);
+    let targets = report["targets"].as_array().unwrap();
+    assert_eq!(targets.len(), 2, "{report}");
+    assert!(
+        targets.iter().all(|target| target["rust_build"] == "group"),
+        "{report}"
+    );
+    assert_shared_build(&workspace);
+}
+
+fn assert_shared_build(workspace: &Workspace) {
+    let calls = fs::read_to_string(workspace.tools.path().join("build.calls")).unwrap();
+    assert_eq!(calls.lines().count(), 1, "{calls}");
+    assert!(
+        calls.contains("--config ")
+            && calls.contains("-p profile-main")
+            && calls.contains("-p profile-second"),
+        "{calls}"
+    );
 }

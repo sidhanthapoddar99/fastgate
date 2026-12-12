@@ -15,7 +15,9 @@ mod sys;
 
 use super::file::FileId;
 use std::fs::File;
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 /// A folder this process made.
 #[derive(Debug, Clone)]
@@ -78,10 +80,67 @@ impl Claimed {
         sys::replace(self, name, bytes)
     }
 
+    /// Publishes complete bytes once. A concurrent writer's identical file also succeeds.
+    pub fn write_once(&self, name: &str, bytes: &[u8]) -> Result<(), String> {
+        if self.matches(name, bytes)? {
+            return Ok(());
+        }
+        let dir = super::dir::Dir::open(self.path()).map_err(|why| why.to_string())?;
+        let id = dir.id().map_err(|why| why.to_string())?;
+        if (id.device, id.inode) != self.identity() {
+            return Err(format!(
+                "{} is no longer the claimed folder",
+                self.path.display()
+            ));
+        }
+        match publish(&dir, name, bytes) {
+            Ok(()) => Ok(()),
+            Err(_) if self.matches(name, bytes)? => Ok(()),
+            Err(why) => Err(format!(
+                "{} could not be published: {why}",
+                self.path.join(name).display()
+            )),
+        }
+    }
+
+    fn matches(&self, name: &str, bytes: &[u8]) -> Result<bool, String> {
+        match self.read_bounded(name, bytes.len())? {
+            Some(existing) if existing == bytes => Ok(true),
+            None => Ok(false),
+            Some(_) => Err(format!(
+                "{} has different contents",
+                self.path.join(name).display()
+            )),
+        }
+    }
+
     /// Removes `name` from the folder, when it is there; a link is removed itself.
     pub fn remove(&self, name: &str) -> Result<(), String> {
         sys::remove(self, name)
     }
+}
+
+fn publish(dir: &super::dir::Dir, name: &str, bytes: &[u8]) -> io::Result<()> {
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let (temp, mut file) = loop {
+        let temp = format!(
+            "{}{}",
+            super::atomic::temp_prefix(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        );
+        match dir.create_new(&temp) {
+            Ok(file) => break (temp, file),
+            Err(why) if why.kind() == io::ErrorKind::AlreadyExists => continue,
+            Err(why) => return Err(why),
+        }
+    };
+    let written = file.write_all(bytes);
+    drop(file);
+    let result = written.and_then(|()| dir.rename_new(&temp, name));
+    if result.is_err() {
+        let _ = dir.remove(&temp);
+    }
+    result
 }
 
 #[cfg(test)]

@@ -131,7 +131,7 @@ impl Setting {
 
 impl Config {
     pub(super) fn read(cwd: &Path, values: &BTreeMap<String, String>) -> Result<Self, String> {
-        let home = crate::toolchain::home(cwd, env(values, "CARGO_HOME"), env(values, "HOME"));
+        let home = crate::toolchain::home(cwd, |name| env(values, name));
         let mut config = Self {
             home,
             ..Self::default()
@@ -263,8 +263,7 @@ impl Config {
 }
 
 pub(super) fn env(values: &BTreeMap<String, String>, key: &str) -> Option<OsString> {
-    values
-        .get(key)
+    crate::toolchain::configured(values, key)
         .map(OsString::from)
         .or_else(|| std::env::var_os(key))
 }

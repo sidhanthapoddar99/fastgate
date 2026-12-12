@@ -65,8 +65,8 @@ pub(crate) fn cargo_configs(
     env: &BTreeMap<String, String>,
 ) -> Result<BTreeSet<PathBuf>, String> {
     let mut configs = BTreeSet::new();
-    let given = |name: &str| env.get(name).map(std::ffi::OsString::from);
-    cargo::watch_from(cwd, given("CARGO_HOME"), given("HOME"), &mut configs)?
+    let given = |name: &str| crate::toolchain::configured(env, name).map(std::ffi::OsString::from);
+    cargo::watch_from(cwd, given, &mut configs)?
         .ok_or("the target's environment places no Cargo home")?;
     Ok(configs)
 }
@@ -165,6 +165,50 @@ mod tests {
             let files = ["a/src/lib.rs", "b/src/lib.rs", "shared/Cargo.toml"].map(str::to_owned);
             watch(&unit, self.0.path(), &files).unwrap()
         }
+    }
+
+    #[test]
+    fn cargo_config_inputs_use_the_platform_home_and_prefer_cargo_home() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let unix = root.join("unix/.cargo/config.toml");
+        let windows = root.join("windows/.cargo/config.toml");
+        let custom = root.join("custom/config.toml");
+        for path in [&unix, &windows, &custom] {
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, "").unwrap();
+        }
+        let mut env = BTreeMap::from([
+            (
+                "HOME".into(),
+                root.join("unix").to_str().unwrap().to_owned(),
+            ),
+            (
+                "UserProfile".into(),
+                root.join("windows").to_str().unwrap().to_owned(),
+            ),
+        ]);
+        let (selected, other) = if cfg!(windows) {
+            (&windows, &unix)
+        } else {
+            (&unix, &windows)
+        };
+        let watched = cargo_configs(root, &env).unwrap();
+        assert!(
+            watched.contains(selected) && !watched.contains(other),
+            "{watched:?}"
+        );
+        let name = if cfg!(windows) {
+            "Cargo_Home"
+        } else {
+            "CARGO_HOME"
+        };
+        env.insert(name.into(), "custom".into());
+        let watched = cargo_configs(root, &env).unwrap();
+        assert!(
+            watched.contains(&custom) && !watched.contains(selected),
+            "{watched:?}"
+        );
     }
 
     #[test]

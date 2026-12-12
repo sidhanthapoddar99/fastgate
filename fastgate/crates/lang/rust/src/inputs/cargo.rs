@@ -5,25 +5,18 @@ use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 pub(super) fn watch(cwd: &Path, watched: &mut BTreeSet<PathBuf>) -> Result<(), String> {
-    watch_from(
-        cwd,
-        std::env::var_os("CARGO_HOME"),
-        std::env::var_os("HOME"),
-        watched,
-    )
-    .map(|_| ())
+    watch_from(cwd, |name| std::env::var_os(name), watched).map(|_| ())
 }
 
-/// Watches the configs Cargo reads from `cwd` with this `CARGO_HOME` and `HOME`, and returns
-/// Cargo's home folder, `None` when neither places it.
+/// Watches the configs Cargo reads from `cwd` in the supplied environment, and returns
+/// Cargo's home folder when the environment places it.
 pub(super) fn watch_from(
     cwd: &Path,
-    cargo_home: Option<std::ffi::OsString>,
-    home: Option<std::ffi::OsString>,
+    get: impl Fn(&str) -> Option<std::ffi::OsString>,
     watched: &mut BTreeSet<PathBuf>,
 ) -> Result<Option<PathBuf>, String> {
     let mut sources = Sources::default();
-    let home = sources.collect(cwd, cargo_home, home, |_, _| Ok(()))?;
+    let home = sources.collect(cwd, get, |_, _| Ok(()))?;
     watched.extend(sources.watched);
     Ok(home)
 }
@@ -38,11 +31,10 @@ impl Sources {
     pub(crate) fn collect(
         &mut self,
         cwd: &Path,
-        cargo_home: Option<std::ffi::OsString>,
-        home: Option<std::ffi::OsString>,
+        get: impl Fn(&str) -> Option<std::ffi::OsString>,
         mut visit: impl FnMut(&Path, &toml::Value) -> Result<(), String>,
     ) -> Result<Option<PathBuf>, String> {
-        let home = config_home(cwd, cargo_home, home)?;
+        let home = config_home(cwd, get)?;
         let parents: Vec<_> = cwd.ancestors().map(|path| path.join(".cargo")).collect();
         for folder in home.iter().cloned().chain(parents.into_iter().rev()) {
             for name in ["config", "config.toml"] {
@@ -95,10 +87,9 @@ impl Sources {
 
 fn config_home(
     cwd: &Path,
-    cargo_home: Option<std::ffi::OsString>,
-    home: Option<std::ffi::OsString>,
+    get: impl Fn(&str) -> Option<std::ffi::OsString>,
 ) -> Result<Option<PathBuf>, String> {
-    let cargo_home = cargo_home
+    let cargo_home = get("CARGO_HOME")
         .map(|value| {
             if Path::new(&value)
                 .components()
@@ -110,7 +101,13 @@ fn config_home(
             Ok(value)
         })
         .transpose()?;
-    Ok(crate::toolchain::home(cwd, cargo_home, home))
+    Ok(crate::toolchain::home(cwd, |key| {
+        if key == "CARGO_HOME" {
+            cargo_home.clone()
+        } else {
+            get(key)
+        }
+    }))
 }
 
 fn entry(item: &toml::Value) -> Result<(&str, bool), String> {
