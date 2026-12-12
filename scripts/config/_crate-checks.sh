@@ -5,8 +5,8 @@
 # through check.sh's fail and could_not_run, and reports could-not-run whenever a tool it reads through
 # fails, because a check that could not read its input never reports a pass.
 
-CRATE_WORKSPACE=.
-CRATE_EDGES_FILE=crates/dependencies.toml
+CRATE_WORKSPACE=fastgate
+CRATE_EDGES_FILE=fastgate/crates/dependencies.toml
 
 # crate_metadata — cargo metadata for the workspace, members only and without the network. Prints the
 # JSON; returns 1 when cargo is missing or cannot read the workspace.

@@ -1,6 +1,6 @@
 # fastgate — agent brief
 
-fastgate is one Rust command-line program that selects, builds, tests, lints and caches for every major language, for coding agents working across many worktrees and projects. Its first user is NeuraSutra Studio. The repo holds one app, the program, whose Cargo workspace is the repo root. It is open source under the MIT licence and ships as prebuilt binaries on GitHub Releases.
+fastgate is one Rust command-line program that selects, builds, tests, lints and caches for every major language, for coding agents working across many worktrees and projects. Its first user is NeuraSutra Studio. The repo holds one app, the program at `fastgate/`. It is open source under the MIT licence and ships as prebuilt binaries on GitHub Releases.
 
 This brief is a contract: audits compare the repo against the tables below, not against a general standard. Keep it matching reality. Update it in the same change that re-decides a choice, because a brief that lags the code is read as drift at the next audit.
 
@@ -31,7 +31,7 @@ These bind every agent on every change.
 - Every git worktree lives in a slot, `.worktrees/slot-<n>` in this repo, and nowhere else, because a slot reuses its warm builds and git ignores it. Pull the default branch in the main tree first, because `ctl worktree create <branch>` starts the branch from the main tree's HEAD. Create one with `ctl worktree create <branch>`, which prints the slot's path, not `git worktree add`, because only `ctl` puts a branch on a slot with its own ports. Free it with `ctl worktree remove <branch>` once the main tree has merged the branch, so the next worktree can take the slot. A free slot has no branch checked out, so never park a placeholder branch in one. Never move or delete a slot, because its fixed path keeps its builds valid. `ctl dev`, `test` and `gate` refuse in the main checkout, because its builds are cold; `WORKTREE_ONLY=0` lifts that only for a checkout with no slots, such as CI.
 - Load the `project-testing` skill before you write or fix a test, run or debug `ctl gate`, change the ladder, or offer a review pass, because the rules for those live there and this brief holds only this repo's choices. Load the `project-setup` skill for where things go and how they connect. Load the `project-release` skill before you add CI or a GitHub workflow, publish anything, or make or check a tag or a release, because what counts as a release and the registries' setup live there.
 - Run focused tests for what you change. Run the full ladder when the lead asks for it.
-- Leave `VERSION` alone on a working branch. `ctl merge <branch>` raises versions and checks the merged tree before it fast-forwards. Merge only when Sid authorizes the merge.
+- Leave `fastgate/VERSION` alone on a working branch. `ctl merge <branch>` raises versions and checks the merged tree before it fast-forwards. Merge only when Sid authorizes the merge.
 - Keep this file to current facts: what to do, with its reason. Git holds the history, and the tracker holds plans and deferrals. `ctl check` fails a brief over 200 lines, all briefs over 32 KiB together, or a date in a brief.
 
 ## Recorded choices
@@ -39,7 +39,7 @@ These bind every agent on every change.
 | Axis | Choice |
 |---|---|
 | Product | one CLI; no general backend service, frontend, desktop or mobile app, data engine or operator plane. The queue admits work across checkouts. Selected units run fresh by default, except a Rust test target with `cache-inputs = "declared"`, which reuses its verified pass unless `--no-cache` is given. |
-| App shape | the `<cli>` surface: a Cargo workspace at the repo root, crates under `crates/`, gate target `fastgate` |
+| App shape | the `<cli>` surface: a Cargo workspace at `fastgate/`, crates under `fastgate/crates/`, gate target `fastgate` |
 | Development sign-in | none, no user accounts |
 | Schema owner and migration style | none: the program's own SQLite store is owned by `fastgate-analytics` |
 | Theme modes | none for a web frontend; the terminal view has six colour themes, chosen with `fastgate tui theme <name>` or in its Settings page and saved as `theme` in `tui.toml` in fastgate's home, not in `fastgate.toml`, so fastgate versions without the view never read it and never warn about it |
@@ -48,19 +48,19 @@ These bind every agent on every change.
 | Optional pieces added | none |
 | Package stage | published program: prebuilt binaries on GitHub Releases; `publish = false` for crates.io |
 | CI and releases | none yet; the `project-release` skill adds them |
-| Versioned parts | `fastgate` from `VERSION`. The CLI and libraries keep Cargo version `0.0.0`. Release builds embed the product version. Dev and test binaries look it up at runtime. A version raise keeps their bytes. |
+| Versioned parts | `fastgate` from `fastgate/VERSION`. The CLI and libraries keep Cargo version `0.0.0`. Release builds embed the product version. Dev and test binaries look it up at runtime. A version raise keeps their bytes. |
 | Licence | MIT: `LICENSE` at the root, `license` in the workspace |
 | Docs home | `../fastgate-docs/`, its own unpublished repo beside this one: the agent-ks tracker, committed on its `main` |
 | Sibling repos | none; NeuraSutra Studio is a user, not a dependency |
 | Test runner | `ctl test` runs `cargo test --workspace --locked --no-fail-fast` under the template memory lid, including doctests. |
 | State machines | the explicit form is an enum with one move function; every allowed move goes through it, with a test for each move (Sid, D8) |
-| Gate selection | The app owns its Cargo workspace and Rust suites: `crates/`, `reporters/`, `schemas/`, `.cargo/`, `.config/`, `Cargo.toml`, `Cargo.lock`, `clippy.toml` and `rust-toolchain.toml`. Licences, `VERSION` and skill prose reach only the check rung. Skill templates reach the app because its tests read them. Paths with no owner run the full ladder. |
+| Gate selection | The app owns its Cargo workspace and Rust suites. Licences, `fastgate/VERSION` and skill prose reach only the check rung. Skill templates reach the app because its tests read them. Paths with no owner run the full ladder. |
 
 ## Skeletons
 
-Keep dependencies acyclic in `crates/`. Start supervised child processes in `fastgate-exec` so the same backend owns capture and retirement; a plain helper such as `git` starts through `fastgate_base::launch`, which registers it with the same child register. Use `fastgate-workspace` for config, project detection, selection and verified Git facts. Use `fastgate-store` for the home's layout and `fastgate-analytics` for persisted run records and timings. Keep the `status` document types in the `status` crate because the TUI reads them directly. Crates live in folder groups by job (`interface`, `engine`, `project`, `data`, `checks`, `lang`, `services`, `shared`), and a new crate goes in the group that matches its job.
+Keep dependencies acyclic in `fastgate/crates/`. Start supervised child processes in `fastgate-exec` so the same backend owns capture and retirement; a plain helper such as `git` starts through `fastgate_base::launch`, which registers it with the same child register. Use `fastgate-workspace` for config, project detection, selection and verified Git facts. Use `fastgate-store` for the home's layout and `fastgate-analytics` for persisted run records and timings. Keep the `status` document types in the `status` crate because the TUI reads them directly. Crates live in folder groups by job (`interface`, `engine`, `project`, `data`, `checks`, `lang`, `services`, `shared`), and a new crate goes in the group that matches its job.
 
-`crates/dependencies.toml` lists the workspace packages each crate may depend on, and `ctl check` fails on any edge it does not list. Crates never re-export each other's items, because a re-export lets a third crate use an edge the file does not list; `ctl check` fails a `pub use` of another workspace crate.
+`fastgate/crates/dependencies.toml` lists the workspace packages each crate may depend on, and `ctl check` fails on any edge it does not list. Crates never re-export each other's items, because a re-export lets a third crate use an edge the file does not list; `ctl check` fails a `pub use` of another workspace crate.
 
 | Folder | Package | Job |
 |---|---|---|
@@ -104,26 +104,26 @@ Crossing one obligates the restructure, or a deferral recorded in the tracker (w
 
 ## Styling
 
-No web frontend. The terminal view's palettes live in `crates/interface/tui/src/theme.rs`: each theme names its colours once, falls back to 256 colours when `COLORTERM` does not say truecolor, and the `terminal` theme uses only the terminal's own 16. A value that could not be read is drawn as `unknown` in the dim colour, never as 0. The run view takes the same themes through `Theme::inline`, which also falls back to the terminal's own 16 colours when neither `COLORTERM` nor `TERM` claims more, and draws plain text in the terminal's own colour. The committed screens in `crates/interface/tui/tests/screens.txt` and `crates/interface/tui/tests/run-screens.txt` are the reference; `FASTGATE_WRITE_SCREENS=1 ctl test fastgate` rewrites them after a deliberate change.
+No web frontend. The terminal view's palettes live in `fastgate/crates/interface/tui/src/theme.rs`: each theme names its colours once, falls back to 256 colours when `COLORTERM` does not say truecolor, and the `terminal` theme uses only the terminal's own 16. A value that could not be read is drawn as `unknown` in the dim colour, never as 0. The run view takes the same themes through `Theme::inline`, which also falls back to the terminal's own 16 colours when neither `COLORTERM` nor `TERM` claims more, and draws plain text in the terminal's own colour. The committed screens in `crates/interface/tui/tests/screens.txt` and `crates/interface/tui/tests/run-screens.txt` are the reference; `FASTGATE_WRITE_SCREENS=1 ctl test fastgate` rewrites them after a deliberate change.
 
 ## Exceptions to the standard layout
 
 - This CLI has no Compose stack or local data core. The template's data-service and schema settings are empty. So the repo keeps no `data/` folder: `.env.template` declares no `DATA_DIR`, and `ctl check` checks that folder only when `DATA_SVCS` names a service. `ctl dev` has no host app to reload.
-- `ctl test` and `ctl gate test` share the Rust worker. The full ladder takes the template's per-user lock and memory lid. A focused test also uses the lid. The scope preserves dollar signs in command arguments and closes gate lock descriptors before running tools. The Rust test worker uses umask 077 for private fixtures. From the repo root, which is the Cargo workspace, run raw commands as `scripts/common/memory-scope.sh -- cargo …`.
+- `ctl test` and `ctl gate test` share the Rust worker. The full ladder takes the template's per-user lock and memory lid. A focused test also uses the lid. The scope preserves dollar signs in command arguments and closes gate lock descriptors before running tools. The Rust test worker uses umask 077 for private fixtures. From the Cargo workspace, run raw commands as `../scripts/common/memory-scope.sh -- cargo …`.
+- fastgate is the repo's only app, so its Cargo workspace sits in `fastgate/` at the top level instead of `apps/fastgate/`. The gate target `fastgate` names that folder, and the version step reads `fastgate/VERSION`. `ctl check` and `ctl status` read `fastgate/` as well as `apps/`. The opt-in `audit`, `dead`, `fuzz`, `perf` and `clones` rungs still look only under `apps/`.
 - `doc-pointer scripts/common/_container-logs.sh` keeps the copied helper's link to the template documentation, so the helper stays identical to the template.
 - `scripts/config/check.sh` batches source size, doc pointer and platform fork checks through `scripts/config/_source-checks.sh`. Run the helper's fixtures with `bun --no-env-file test scripts/gate/tests/check-source.test.ts` when changing those checks.
 - `scripts/config/check.sh` checks the crate layering through `scripts/config/_crate-checks.sh`: it reads `cargo metadata --no-deps --offline` for the edges between workspace packages and greps each crate's `src/` for a `pub use` of another workspace crate.
-- `scripts/config/check.sh` reports an informational line count for tracked and unignored Rust under `apps/`, `crates/`, `tools/` and `vendor/`, including tests and vendored Rust. There is no Rust line cap. Neon's bloat-auditor reviews milestones for redundancy and over-engineering.
+- `scripts/config/check.sh` reports an informational line count for tracked and unignored Rust under `apps/`, `fastgate/`, `tools/` and `vendor/`, including tests and vendored Rust. There is no Rust line cap. Neon's bloat-auditor reviews milestones for redundancy and over-engineering.
 - `template-core scripts/gate/typecheck.sh`: after the host `cargo check`, the rust branch runs `cargo check --workspace --all-targets --no-default-features --target <t>` with `-D warnings` for each target in the app's `rust-toolchain.toml` `targets`, because the binaries ship for macOS and Windows and only a cross check proves code that only Linux uses stays behind its `cfg`. A repo with no `targets` runs only the host check. Default features are off because bundled SQLite needs a C cross compiler. A target the toolchain lacks exits 3.
-- fastgate is the repo's only app, so its Cargo workspace is the repo root instead of a folder under `apps/`: `Cargo.toml`, `crates/`, `schemas/`, `reporters/`, `.cargo/` and `.config/` sit beside `ctl`. The gate target `fastgate` names the folder `.`, `scripts/gate/_changed.sh` maps those paths to it by name, and the version step reads `VERSION` at the root. `ctl check` reads the root workspace for its lint-config, source and Rust line checks, as well as `apps/`. The opt-in `audit`, `dead`, `fuzz`, `perf` and `clones` rungs still look only under `apps/`.
 - `skills/fastgate/` is the agent skill for fastgate, beside the program so a changed flag and its skill text ship together.
-- `.cargo/config.toml` sets `FG_TEST_RUNTIME` to `target/fixture-runtime` for every Cargo process in the workspace, so every test build, a focused or hand-run one included, takes scratch from a fixture folder and never the account's. It is committed, not in `.env`, because it must hold for every Cargo process. The same file sets the Wild linker, and `rust-toolchain.toml` pins Rust, so the app owns its whole toolchain. A value already in the environment wins. Only test builds read it: the process crate's own tests, or the `test-scratch` feature, which every crate that uses `fastgate-exec` turns on for its tests with a dev-dependency, as a test checks.
+- `fastgate/.cargo/config.toml` sets `FG_TEST_RUNTIME` to `fastgate/target/fixture-runtime` for every Cargo process in the workspace, so every test build, a focused or hand-run one included, takes scratch from a fixture folder and never the account's. It is committed, not in `.env`, because it must hold for every Cargo process. The same file sets the Wild linker, and `fastgate/rust-toolchain.toml` beside it pins Rust, so the app owns its whole toolchain. A value already in the environment wins. Only test builds read it: the process crate's own tests, or the `test-scratch` feature, which every crate that uses `fastgate-exec` turns on for its tests with a dev-dependency, as a test checks.
 
 ## Stack
 
 | Area | Pick |
 |---|---|
-| Language | Rust 1.100.1 with clippy and rustfmt, pinned in `rust-toolchain.toml` and `.mise.toml`. The toolchain file also lists the `aarch64-apple-darwin` and `x86_64-pc-windows-msvc` targets, which the typecheck rung checks. Wild 0.11.0 links x86_64 Linux dev and test builds faster. The stripped release profile uses the toolchain driver. `ctl setup` installs the linker pin. |
+| Language | Rust 1.100.1 with clippy and rustfmt, pinned in `fastgate/rust-toolchain.toml` and `.mise.toml`. The toolchain file also lists the `aarch64-apple-darwin` and `x86_64-pc-windows-msvc` targets, which the typecheck rung checks. Wild 0.11.0 links x86_64 Linux dev and test builds faster. The stripped release profile uses the toolchain driver. `ctl setup` installs the linker pin. |
 | Argument parser | clap 4.6.10 |
 | Config readers | toml 1.2.3 (with spans), jsonc-parser 0.34.0 in strict mode, serde 1.0.229, serde_json 1.0.154 |
 | Globs | globset 0.4.22, one engine for rules and includes |
@@ -136,9 +136,9 @@ No web frontend. The terminal view's palettes live in `crates/interface/tui/src/
 | Settings writer | toml_edit 0.25.21, which saves the view's theme in `tui.toml` and keeps the file's comments |
 | Dev | mise, jq 1.8.2 and Go 1.27.4 for native runner fixtures |
 
-Crates added beyond this list, with their reasons: `README.md`, § Stack additions.
+Crates added beyond this list, with their reasons: `fastgate/README.md`, § Stack additions.
 
-`schemas/` holds the committed JSON Schemas: `fastgate.schema.json` for the merged project config, `fastgate.fragment.schema.json` for an included file or `fastgate.extra.json`, and `fastgate.global.schema.json`, which `fastgate config schema`, `--fragment` and `--global` print and a test compares; and `commands/`, one schema per command's `--json` document, each `allOf` the shared `envelope.json`.
+`fastgate/schemas/` holds the committed JSON Schemas: `fastgate.schema.json` for the merged project config, `fastgate.fragment.schema.json` for an included file or `fastgate.extra.json`, and `fastgate.global.schema.json`, which `fastgate config schema`, `--fragment` and `--global` print and a test compares; and `commands/`, one schema per command's `--json` document, each `allOf` the shared `envelope.json`.
 
 ## Commands
 

@@ -1,0 +1,46 @@
+# fastgate-db
+
+Brokers test PostgreSQL: one shared server per identity, a migrated template per migration set, and a fresh copy of the template for each test case, dropped when the case ends.
+
+The broker runs on Linux only. On other systems the crate holds just `unavailable`, which returns the `FG7021` diagnostic: the broker could not run on this system.
+
+## Public API
+
+| Module | What it gives |
+|---|---|
+| crate root | `Session`, `SessionOptions`, `Opened`, `Closed` and `finish_run`: a database run that starts or finds the server, builds the template, records the run and writes the run file. `Database` and `Hook` (from `spec`), `RunFile`, `Capacity`, and `Borrowers`, `BorrowerAction` and `BorrowerMaintenance`, through which the broker asks the queue whether a run's process tree has retired |
+| `spec` | `Database`, `Hook`, `Urls`: one database as a run uses it, resolved from config by the caller, so the broker reads no TOML |
+| `server` | `Server`, `Spec`, `Shard`, `Record`, `ensure`, `management`, `target`, `home_tag`: one shared server per identity, started under an exclusive lock and used under a shared one |
+| `template` | `ensure`, `Ready`, `key`, `retire`, `drop_database`, `wait_build_lock`, `scan_sql`, `server_url`: a template built once per migration set, scanned and sealed before it is published |
+| `copy` | `Copy`, `Created`, `plan`, `drop_copy`, `rename_sql`, `all_taken`, `DRAWS`: one copy per case, with its schemas renamed |
+| `lease` | `Lease`, `By`, `list`, `SUFFIX`: the file that says a copy is a run's and holds what its cleanup needs |
+| `lifecycle` | `open`, `cleanup`, `Opened`, `Cleaned`, `leased`, `urls`, `admissions`, `cases_dir_of`: a copy from its lease to its drop, shared by `wrap-db`, `db copy`, `db drop`, a session's end and `db gc` |
+| `wrap` | `wrap_scoped`, `Ended`, `case_name`: one case on its own copy, with the wrapper staying the test's parent |
+| `handout` | `copy`, `drop`, `Handed`: `db copy` and `db drop` for a caller inside a run, such as a pytest fixture |
+| `bind` | `bind`, `Bound`, `clear_inherited`: the variables a case and its hooks run with, all naming their own copy |
+| `child` | `Guard`, `PassOn`, `pass_on`, `die_by`, `shell_code`: run a test as a child and stay its parent, pass termination signals on, and end by the child's signal or its shell exit code |
+| `control` | `Control`: the session's private copy and drop socket for a test worker |
+| `gc` | `collect`, `Report`, `Stop`, `KEEP`: drop the copies of ended runs, forget those runs and stop idle servers; anything uncertain is kept and reported |
+| `status` | `report`, `Report` and its server, shard, database and run parts, `server_folders`, `idle_seconds`: what the broker holds, read only |
+| `records` | `RunRow`, `DbRow`, `start_run`, `forget_run`, `runs`, `databases`, `check_format`: the run rows in each server's management database |
+| `roles` | `OWNER`, `server_setup_sql`, `build_sql`, `lost`: who signs in where; each copy has a login role of its own, and `lost` finds roles whose copy is gone |
+| `ident` | `Identity` and the name rules: the `fg` prefixes, `copy_name`, `run_of_copy`, `template_name` |
+| `runfile` | `RunFile` and `FORMAT`: everything a case needs for one run, in one JSON file of format 3; a reader refuses any other format by its number |
+| `wire` | `Conn`, `Target`, `Endpoint`, `Row`, `PgError`, `scram`, `base64`: a small PostgreSQL client with SCRAM-SHA-256 sign-in and simple queries |
+| `procs`, `timing` | the start time that authenticates a socket peer, and `CopyTimings` and `DropTimings` |
+
+The `test-fixtures` feature adds the hidden `test_fixture` module: disposable Docker servers for the live tests.
+
+## Depends on
+
+- `fastgate-diag`, because every failure is a `Diagnostic` with a `db` code.
+- `fastgate-base`, for the run ID, atomic writes, file locks, child launch, hex, the clock, the boot ID, the run-file variable name and the path glob dialect of template inputs.
+- `fastgate-queue`, for the queue `Store` and `TreeState`: a copy is dropped only once the queue proves its run's tree has exited, and a session reserves through the `Queue`.
+- `fastgate-schedule`, for the `Request`, `Wait`, `Ask` and connection pool a session's reservation and its capacity use.
+- `fastgate-exec` (tests only, with `test-scratch`), so a test build takes scratch from the fixture runtime.
+
+## Tests
+
+Unit tests sit beside the code, such as `src/server/start/tests.rs` and `src/test_fixture/tests.rs`. The integration tests are one harness, `tests/main.rs`; the `tests/live*.rs` suites start real PostgreSQL servers in Docker through the fixture, each in a private home and queue.
+
+Run them with `./ctl test fastgate -- <filter>` from the repo root, or from `fastgate` with `../scripts/common/memory-scope.sh -- cargo test -p fastgate-db`. The live tests need Docker.

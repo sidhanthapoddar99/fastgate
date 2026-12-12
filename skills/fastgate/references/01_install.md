@@ -4,10 +4,10 @@ fastgate is one binary, `fastgate`, for Linux. It has no published release yet. 
 
 ## Build it from a checkout
 
-The fastgate repository's root is the program's Cargo workspace. Its `rust-toolchain.toml` pins the Rust version, and rustup installs that version on first use.
+The fastgate repository holds the program's Cargo workspace in `fastgate/`. Its `rust-toolchain.toml` pins the Rust version, and rustup installs that version on first use.
 
 ```sh
-cd <fastgate checkout>
+cd <fastgate checkout>/fastgate
 cargo build --release --locked     # writes target/release/fastgate
 ```
 

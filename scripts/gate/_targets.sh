@@ -22,7 +22,7 @@
 # it failed.
 # Mark Bun rows that use Vitest with `vitest` so a name filter uses the suite's own runner.
 GATE_TARGETS=(
-  "fastgate . rust lint typecheck test"
+  "fastgate fastgate rust lint typecheck test"
 )
 
 # gate_target_rows <rung> — "name folder ecosystem", one line per row that lists <rung>

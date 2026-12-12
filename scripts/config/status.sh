@@ -50,7 +50,7 @@ printf '  %s%-9s%s %s\n' "$C_DIM" "logs dir" "$C_RESET" "${LOGS_DIR-<unresolved>
 printf '  %s%-9s%s %s\n' "$C_DIM" "backup dir" "$C_RESET" "${BACKUP_DIR-<unresolved>}"
 
 step "deps (run \`ctl setup\` if missing)"
-for d in apps/*/ apps/packages/*/ apps/database/postgres/; do
+for d in fastgate/ apps/*/ apps/packages/*/ apps/database/postgres/; do
   n="${d#apps/}"; n="${n%/}"
   [[ -f "$d/pyproject.toml" ]] && { [[ -d "$d/.venv" ]]         && ok "$n .venv"         || warn "$n .venv missing"; }
   [[ -f "$d/package.json" ]]   && { [[ -d "$d/node_modules" ]]  && ok "$n node_modules"  || warn "$n node_modules missing"; }
