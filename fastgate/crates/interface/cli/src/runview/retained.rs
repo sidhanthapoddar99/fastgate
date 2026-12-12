@@ -178,9 +178,9 @@ fn read_json(path: &Path) -> io::Result<Option<Value>> {
             path.display()
         )));
     };
-    serde_json::from_slice(&bytes)
-        .map(Some)
-        .map_err(|e| io::Error::other(format!("{}: {e}", path.display())))
+    // A finished run leaves whole JSON. Anything else is what a power cut left of it, so that run
+    // has no report, and the runs before it still have theirs.
+    Ok(serde_json::from_slice(&bytes).ok())
 }
 
 fn open_regular(path: &Path) -> io::Result<Option<File>> {
@@ -203,5 +203,35 @@ mod tests {
         let ready = candidates(temp.path()).unwrap();
         assert_eq!(ready.len(), 1);
         assert_eq!(ready[0].1, temp.path().join("123-42").join(REPORT));
+    }
+
+    #[test]
+    fn a_report_a_power_cut_tore_hides_only_its_own_run() {
+        let temp = tempfile::tempdir().unwrap();
+        let report = serde_json::to_vec(&serde_json::json!({
+            "schema_version": crate::frame::emit::SCHEMA_VERSION,
+            "command": "run",
+            "run_id": "1-1",
+            "root": temp.path(),
+            "exit_code": 0,
+        }))
+        .unwrap();
+        let write = |name: &str, bytes: &[u8], age: u64| {
+            let run = temp.path().join(name);
+            fs::create_dir_all(&run).unwrap();
+            fs::write(run.join(REPORT), bytes).unwrap();
+            fs::File::options()
+                .write(true)
+                .open(run.join(REPORT))
+                .unwrap()
+                .set_modified(SystemTime::now() - std::time::Duration::from_secs(age))
+                .unwrap();
+        };
+        write("1-1", &report, 60);
+        for torn in [&report[..0], &report[..report.len() / 2], &[0; 40]] {
+            write("2-1", torn, 0);
+            let found = last([temp.path()], temp.path(), false).unwrap().unwrap();
+            assert_eq!(found.report["run_id"], "1-1");
+        }
     }
 }

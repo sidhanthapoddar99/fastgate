@@ -1,7 +1,7 @@
 //! Pass records with their declared input fingerprints.
 
 use crate::input::InputStamp;
-use crate::maintenance::{LockMode, ORDINARY, target_marker, with_ordinary, write_ordinary};
+use crate::maintenance::{self, LockMode, ORDINARY, target_marker, with_ordinary};
 use crate::{Unkeyable, key::feed};
 use fastgate_base::fs::{atomic, regular};
 use fastgate_base::hex;
@@ -18,6 +18,7 @@ use std::{
 mod binaries;
 mod lookup;
 mod recipe;
+mod sealed;
 mod stat_memo;
 mod verdict;
 mod verdict_notes;
@@ -270,12 +271,17 @@ fn publish(path: &Path, receipt: Receipt) -> Result<(), Unkeyable> {
             "the observed inputs exceeded the entry limit".into(),
         ));
     }
-    let _ = atomic::write(path, &data).map_err(unavailable)?;
-    Ok(())
+    atomic::write_unflushed(path, &sealed::seal(&data)).map_err(unavailable)
+}
+
+/// Keeps a hint or a note beside the passes, sealed like them.
+fn write_ordinary(path: &Path, data: &[u8]) -> io::Result<()> {
+    maintenance::write_ordinary(path, &sealed::seal(data))
 }
 
 fn read<T: DeserializeOwned>(path: &Path) -> Option<T> {
-    serde_json::from_slice(&regular::read(path, MAX_ENTRY).ok()??).ok()
+    let bytes = regular::read(path, sealed::HEAD + MAX_ENTRY).ok()??;
+    serde_json::from_slice(sealed::open(&bytes)?).ok()
 }
 
 fn unavailable(_: impl std::fmt::Debug) -> Unkeyable {

@@ -1,6 +1,7 @@
 //! Atomic writes: a file is written under a temporary name in the same folder, flushed to disk, then
 //! renamed over the target, and the folder is flushed too. A reader sees the old file or the new one,
-//! never part of one, and a process killed mid-write leaves the old file whole.
+//! never part of one, and a process killed mid-write leaves the old file whole. A file that can be
+//! made again is written the same way with no flush: [`write_unflushed`].
 //!
 //! A killed writer leaves its temporary file behind. Its name is [`TEMP_PREFIX`], the writer's
 //! process ID and a random part, so readers skip it and a later prune can tell whether its owner
@@ -66,6 +67,26 @@ pub fn write_with(
     temp.persist(path)
         .map_err(|e| fail(path, "renamed into place", e.error))?;
     Ok(flushed(&dir, sync_dir))
+}
+
+/// As [`write`], with no wait for the disk. Everyone on this boot sees the old file or the new one,
+/// whole. After a power cut the file can be empty, cut short or hold zeros, so this is for a file
+/// whose reader takes such bytes as no file, and whose loss costs time and never an answer. A wait
+/// stands behind everything the disk still has to write, which after a build is hundreds of
+/// megabytes.
+pub fn write_unflushed(path: &Path, bytes: &[u8]) -> fastgate_diag::Result<()> {
+    write_unflushed_with(path, |f| f.write_all(bytes))
+}
+
+/// As [`write_with`], with no wait for the disk: see [`write_unflushed`].
+pub fn write_unflushed_with(
+    path: &Path,
+    fill: impl FnOnce(&mut File) -> io::Result<()>,
+) -> fastgate_diag::Result<()> {
+    let (_, temp) = prepare_with(path, fill, |_| Ok(()))?;
+    temp.persist(path)
+        .map(drop)
+        .map_err(|e| fail(path, "renamed into place", e.error))
 }
 
 /// Writes `bytes` at `path` only if nothing is there yet. Returns whether this call created it;
@@ -227,6 +248,29 @@ pub fn private_dir_builder() -> std::fs::DirBuilder {
 mod tests {
     use super::*;
     use fastgate_diag::codes::home as code;
+
+    #[test]
+    fn a_write_with_no_wait_replaces_whole_files_the_same_way() {
+        let dir = tempfile::tempdir().expect("temp");
+        let path = dir.path().join("note.json");
+        write_unflushed(&path, b"one").expect("written");
+        write_unflushed(&path, b"two").expect("replaced");
+        assert_eq!(std::fs::read(&path).expect("read"), b"two");
+        let failed = write_unflushed_with(&path, |file| {
+            file.write_all(b"half")?;
+            Err(io::Error::other("stopped"))
+        });
+        assert!(failed.is_err());
+        assert_eq!(std::fs::read(&path).expect("read"), b"two");
+        let names = std::fs::read_dir(dir.path()).expect("list").count();
+        assert_eq!(names, 1, "no temporary file stays");
+        #[cfg(unix)]
+        {
+            let link = dir.path().join("link");
+            std::os::unix::fs::symlink(&path, &link).expect("link");
+            assert!(write_unflushed(&link, b"three").is_err());
+        }
+    }
 
     fn landed(w: fastgate_diag::Result<Written>) {
         assert!(matches!(w.expect("write"), Written::Durable));

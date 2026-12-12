@@ -140,7 +140,7 @@ impl LogFile {
             destination(root, &self.place.report, false).map_err(|error| error.to_string())?;
         }
         let saved = report_for_disk(doc);
-        let _written = fastgate_base::fs::atomic::write_with(&self.place.report, |file| {
+        fastgate_base::fs::atomic::write_unflushed_with(&self.place.report, |file| {
             serde_json::to_writer_pretty(file, saved.as_ref()).map_err(std::io::Error::other)
         })
         .map_err(|d| d.cause)?;
@@ -167,9 +167,8 @@ impl LogFile {
         }
         let _written = fastgate_store::entry_dir(parent).map_err(|d| d.cause)?;
         fastgate_run::folder::Folder::claim(folder)?;
-        let _written = fastgate_base::fs::atomic::write(&folder.join(LOCATION), &bytes)
-            .map_err(|d| d.cause)?;
-        Ok(())
+        fastgate_base::fs::atomic::write_unflushed(&folder.join(LOCATION), &bytes)
+            .map_err(|d| d.cause)
     }
 }
 

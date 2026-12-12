@@ -296,7 +296,7 @@ fn write_shared_metadata(
     use sha2::{Digest, Sha256};
     const FILE: &str = ".shared-metadata.json";
     let bytes = serde_json::to_vec(shared).ok()?;
-    let _ = fastgate_base::fs::atomic::write(&dir.path().join(FILE), &bytes).ok()?;
+    fastgate_base::fs::atomic::write_unflushed(&dir.path().join(FILE), &bytes).ok()?;
     let sha256 = fastgate_base::hex::encode(Sha256::digest(&bytes));
     Some(crate::frame::worker::SharedMetadataRef {
         file: FILE.to_owned(),

@@ -20,8 +20,7 @@ use std::{collections::BTreeMap, io, path::Path, time::SystemTime};
 
 pub(crate) fn write_ordinary(path: &Path, bytes: &[u8]) -> io::Result<()> {
     with_ordinary(path, LockMode::Shared, |path| {
-        let _ = atomic::write(path, bytes).map_err(io::Error::other)?;
-        Ok(())
+        atomic::write_unflushed(path, bytes).map_err(io::Error::other)
     })?
 }
 

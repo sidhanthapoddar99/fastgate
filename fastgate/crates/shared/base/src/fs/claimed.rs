@@ -75,7 +75,8 @@ impl Claimed {
     }
 
     /// Puts `bytes` at `name` in a new file renamed over the name, so the name is replaced, never
-    /// written through.
+    /// written through. There is no wait for the disk: what a run leaves in its own folder is read on
+    /// this boot, and a later reader takes a torn file as none.
     pub fn replace(&self, name: &str, bytes: &[u8]) -> Result<(), String> {
         sys::replace(self, name, bytes)
     }

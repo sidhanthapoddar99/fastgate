@@ -78,7 +78,8 @@ fn durations(
 }
 
 fn record(home: &Home, project: &str, timings: Vec<(&str, u64)>) -> fastgate_diag::Result<()> {
-    fastgate_analytics::timings::record_native(&mut Store::open(home)?, project, timings)
+    let mut store = Store::open_brief(home, fastgate_analytics::store::BUSY_TIMEOUT)?;
+    fastgate_analytics::timings::record_native(&mut store, project, timings)
 }
 
 fn order(history: &[Option<Duration>]) -> Vec<usize> {

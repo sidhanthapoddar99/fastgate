@@ -1,8 +1,8 @@
 //! Keeping a finished run in the home's store.
 
 use super::costs::Costs;
-use fastgate_analytics::Store;
 use fastgate_analytics::commands::{self, DiskReading, Ended};
+use fastgate_analytics::store::{self, Store};
 use fastgate_analytics::timings::{CaseRow, Completion, RunRow, TargetRow};
 use fastgate_run::session::{PartReport, Report, Stopped, TargetCompletion, TargetReport};
 use fastgate_store::{Home, ProjectId};
@@ -124,7 +124,7 @@ fn keep(history: Option<History>, costs: Option<Costs>, exit: u8) -> fastgate_di
     let mut store = match exit {
         130 => Store::open_brief(&home, INTERRUPTED_WAIT)?,
         _ if runs.is_empty() => Store::open_brief(&home, COSTS_WAIT)?,
-        _ => Store::open(&home)?,
+        _ => Store::open_brief(&home, store::BUSY_TIMEOUT)?,
     };
     let disks = costs
         .as_ref()

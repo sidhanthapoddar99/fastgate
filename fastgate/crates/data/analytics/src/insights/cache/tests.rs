@@ -41,6 +41,14 @@ fn snapshots_are_project_scoped_and_busy_publishers_do_not_wait() {
     assert!(read(home.root(), &b).unwrap().is_none());
     assert_eq!(read_projects(home.root()).unwrap()[0].0, "a");
 
+    let whole = fs::read(cache.join(SNAPSHOT)).unwrap();
+    for torn in [&whole[..0], &whole[..whole.len() / 2], &[0; 40]] {
+        fs::write(cache.join(SNAPSHOT), torn).unwrap();
+        assert!(read(home.root(), &a).is_err(), "a view says it is damaged");
+        assert!(refresh(&home, &a, Observation::default(), deadline).is_some());
+        assert!(read(home.root(), &a).unwrap().is_some(), "a run heals it");
+    }
+
     let other = project_directory(&home, &b).unwrap();
     fs::copy(cache.join(SNAPSHOT), other.join(SNAPSHOT)).unwrap();
     assert!(read(home.root(), &b).is_err());

@@ -490,7 +490,7 @@ fn keep(
         compiler: compiler.map(str::to_owned),
     };
     if let Ok(bytes) = serde_json::to_vec(&record) {
-        let _ = fastgate_base::fs::atomic::write(path, &bytes);
+        let _ = fastgate_base::fs::atomic::write_unflushed(path, &bytes);
     }
 }
 

@@ -295,3 +295,60 @@ fn settings_enters_its_own_part_and_coexists_with_v4_receipts() {
         .unwrap();
     assert!(matches!(miss_b, Lookup::Miss(_)));
 }
+
+#[test]
+fn a_pass_a_power_cut_tore_is_no_pass() {
+    let fixture = Fixture::new();
+    let store = Results::open_verdict(&fixture.home, &fixture.project).unwrap();
+    let root = fixture.root.path();
+    let input = root.join("one");
+    fs::write(&input, "evidence").unwrap();
+    let stamp = declared_input(root, input, InputKind::NativeContent).unwrap();
+    let inputs = [stamp.clone().relative_to(root)];
+    let scope = VerdictScope {
+        root,
+        common_git_dir: &root.join(".git"),
+        project_prefix: "",
+    };
+    let key = store.verdict_key(scope, "t", &["one".into()], &[], &[], &inputs);
+    let remember = || {
+        let pass = VerdictPass {
+            origin: "first".into(),
+            counts: counts(),
+            cases: store.verdict_cases(["case"]),
+        };
+        let attempt = attempt(&store, root, "t", &key);
+        store
+            .remember_verdict(root, &attempt, &key, pass, vec![stamp.clone()], None)
+            .unwrap();
+    };
+    let hit = || {
+        let (_, found) = store
+            .lookup_verdict(root, "t", &key, &inputs, SampleRate(0))
+            .into_attempt()
+            .unwrap();
+        matches!(found, Lookup::Hit(_))
+    };
+    remember();
+    assert!(hit());
+    let path = store.entry(&key.selector);
+    let whole = fs::read(&path).unwrap();
+    let mut other_run = whole.clone();
+    let at = other_run
+        .windows(5)
+        .position(|w| w == b"first")
+        .expect("the origin");
+    other_run[at..at + 5].copy_from_slice(b"other");
+    for torn in [
+        &whole[..0],
+        &whole[..whole.len() / 2],
+        &whole[sealed::HEAD..],
+        &vec![0; whole.len()],
+        &other_run,
+    ] {
+        fs::write(&path, torn).unwrap();
+        assert!(!hit(), "{} bytes", torn.len());
+    }
+    remember();
+    assert!(hit());
+}

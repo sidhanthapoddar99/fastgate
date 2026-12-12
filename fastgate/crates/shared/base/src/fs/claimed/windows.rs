@@ -85,9 +85,7 @@ pub(super) fn replace(folder: &Claimed, name: &str, bytes: &[u8]) -> Result<(), 
     let path = artifact(folder, name)?;
     let _parent = open(folder)?;
     let mut temp = tempfile::NamedTempFile::new_in(&folder.path).map_err(|why| at(&path, &why))?;
-    temp.write_all(bytes)
-        .and_then(|()| temp.as_file().sync_all())
-        .map_err(|why| at(&path, &why))?;
+    temp.write_all(bytes).map_err(|why| at(&path, &why))?;
     temp.persist(&path)
         .map(|_| ())
         .map_err(|why| at(&path, &why.error))

@@ -134,7 +134,6 @@ pub(super) fn replace(folder: &Claimed, name: &str, bytes: &[u8]) -> Result<(), 
         .map_err(|e| format!("{} could not be written: {}", shown.display(), errno(e)))?;
     let mut file = File::from(fd);
     file.write_all(bytes)
-        .and_then(|()| file.sync_all())
         .map_err(|e| format!("{} could not be written: {e}", shown.display()))?;
     rustix::fs::renameat(&dir, fresh.as_str(), &dir, name)
         .map_err(|e| format!("{} could not be written: {}", shown.display(), errno(e)))

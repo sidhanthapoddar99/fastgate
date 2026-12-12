@@ -68,7 +68,11 @@ pub(super) fn refresh(
     let dir = project_directory(home, project).ok()?;
     let _lock = FileLock::try_exclusive(publisher_lock(&dir).ok()?).ok()?;
     let path = dir.join(SNAPSHOT);
-    let old = read_saved(&path, &project.folder_name()).ok()?;
+    let old = match read_saved(&path, &project.folder_name()) {
+        // A power cut tore it, and nothing else would ever replace it.
+        Err(why) if why.kind() == io::ErrorKind::InvalidData => None,
+        read => read.ok()?,
+    };
     let snapshot = update(home, project, observation, deadline, old)?;
     if Instant::now() >= deadline {
         return None;
@@ -77,7 +81,7 @@ pub(super) fn refresh(
     if bytes.len() > MAX_SNAPSHOT {
         return None;
     }
-    let _ = atomic::write(&path, &bytes).ok()?;
+    atomic::write_unflushed(&path, &bytes).ok()?;
     Some(snapshot.snapshot)
 }
 
@@ -318,7 +322,8 @@ fn read_saved(path: &Path, folder: &str) -> io::Result<Option<Saved>> {
     else {
         return Ok(None);
     };
-    let saved: Saved = serde_json::from_slice(&bytes).map_err(io::Error::other)?;
+    let saved: Saved = serde_json::from_slice(&bytes)
+        .map_err(|why| io::Error::new(io::ErrorKind::InvalidData, why))?;
     let id =
         ProjectId::explicit(&saved.project).map_err(|why| io::Error::other(why.cause.clone()))?;
     if id.folder_name() != folder {

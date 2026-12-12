@@ -53,11 +53,10 @@ impl Store {
         Self::open_at(&home.path(Area::Store), MIGRATIONS)
     }
 
-    /// As [`Store::open`], for a command that should end at once: it gives up on another writer
-    /// after `wait`, and its rows stay in the write-ahead log when it closes. Copying them into the
-    /// store waits for the disk, several times as long as the write, and the next command that
-    /// keeps timings copies them with its own. Every opener reads the log first, so one that has
-    /// grown past [`LONGEST_LOG`] is copied after all.
+    /// As [`Store::open`], for a command that ends when its rows are kept: it gives up on another
+    /// writer after `wait`, and its rows stay in the write-ahead log when it closes. Copying them
+    /// into the store waits for the disk three times, behind whatever a build just wrote. Every
+    /// opener reads the log first, so one that has grown past [`LONGEST_LOG`] is copied after all.
     pub fn open_brief(home: &Home, wait: Duration) -> fastgate_diag::Result<Self> {
         Self::open_brief_at(&home.path(Area::Store), wait)
     }

@@ -261,7 +261,7 @@ fn a_receipt_with_a_reset_key_is_not_reused() {
     )
     .unwrap();
     let entry = v.store.entry(&key.selector);
-    let saved: serde_json::Value = serde_json::from_slice(&fs::read(&entry).unwrap()).unwrap();
+    let saved: serde_json::Value = read(&entry).unwrap();
     assert!(
         saved.get("reset").is_none(),
         "a new receipt wrote a reset key"
@@ -270,7 +270,7 @@ fn a_receipt_with_a_reset_key_is_not_reused() {
 
     let mut older = saved;
     older["reset"] = serde_json::json!([49, 50]);
-    fs::write(&entry, serde_json::to_vec(&older).unwrap()).unwrap();
+    fs::write(&entry, sealed::seal(&serde_json::to_vec(&older).unwrap())).unwrap();
 
     let Lookup::Miss(why) = v.lookup(&key, &inputs, 0) else {
         panic!("a receipt with a reset key was reused");
