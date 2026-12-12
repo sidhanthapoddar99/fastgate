@@ -23,6 +23,7 @@ pub(super) struct Reader {
 #[derive(Clone, Copy, Default)]
 pub(super) struct Kept<'a> {
     pub days: &'a [kept::DiskDay],
+    pub last: &'a [kept::Last],
     pub today: Option<&'a Today>,
 }
 
@@ -130,9 +131,9 @@ fn days(disk: &Disk, boot: &Boot, kept: Kept<'_>, at_ms: u64) -> Vec<DiskDay> {
     };
     let time = |ms: u64| i64::try_from(ms).unwrap_or(i64::MAX);
     let mut days: Vec<&kept::DiskDay> = kept.days.iter().filter(|d| d.disk == disk.id).collect();
-    days.sort_by_key(|day| day.read_ms);
     let now = kept::so_far(
-        days.last().copied(),
+        kept.last.iter().find(|last| last.disk == disk.id),
+        days.iter().copied().find(|day| day.day == today.day),
         today,
         &DiskReading {
             disk: disk.id.clone(),
@@ -191,18 +192,22 @@ mod tests {
 
     #[test]
     fn today_stands_after_the_kept_days_and_other_disks_are_left_out() {
-        let day = |disk: &str, day: &str, read_ms, counter| kept::DiskDay {
+        let day = |disk: &str, day: &str| kept::DiskDay {
             age: 1,
             day: day.into(),
             disk: disk.into(),
             bytes: 500,
             since_ms: 0,
             partial: false,
-            boot: "b".into(),
-            counter,
-            read_ms,
         };
-        let rows = [day("a", "d1", 10, 900), day("z", "d1", 11, 5)];
+        let rows = [day("a", "d1"), day("z", "d1")];
+        let last = [kept::Last {
+            disk: "a".into(),
+            day: "d1".into(),
+            boot: "b".into(),
+            counter: 900,
+            read_ms: 10,
+        }];
         let today = Today {
             day: "d2".into(),
             starts_ms: 15,
@@ -220,6 +225,7 @@ mod tests {
         };
         let kept = Kept {
             days: &rows,
+            last: &last,
             today: Some(&today),
         };
         let days = days(&disk, &boot, kept, 20);

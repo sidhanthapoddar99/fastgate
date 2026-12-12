@@ -1,7 +1,10 @@
 //! A failure's cause, and the key that is equal for equal causes.
 
+mod steady;
+
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+use steady::steady;
 
 /// Why a case failed: its first lines and its place, as the report shows them, already masked.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -12,16 +15,15 @@ pub struct Cause {
     pub lines: Vec<String>,
 }
 
-/// Equal for two failures of one target with one cause. The line and column are left out, because
-/// an edit above a test moves them, and so is what differs in every run: addresses, times, and
-/// numbers long enough to be a port or a process ID. A short number stays, because `409` and `500`
-/// are two causes.
-pub fn cause_key(cause: &Cause) -> String {
-    let file = cause.location.as_deref().map_or("", file_of);
-    let text: Vec<String> = cause.lines.iter().map(|line| steady(line)).collect();
+/// Equal for two failures of one target with one cause, in any checkout: `root` is the one the
+/// failure happened in. The file counts and the line in it does not, because an edit above a test
+/// moves it. The text counts without what differs in every run.
+pub fn cause_key(cause: &Cause, root: &str) -> String {
+    let file = steady(cause.location.as_deref().map_or("", file_of), root);
+    let text: Vec<String> = cause.lines.iter().map(|line| steady(line, root)).collect();
     let mut digest = Sha256::new();
     // The length of each field keeps two different splits of one text apart.
-    for field in [cause.target.as_str(), file, &text.join("\n")] {
+    for field in [cause.target.as_str(), &file, &text.join("\n")] {
         digest.update(field.len().to_le_bytes());
         digest.update(field);
     }
@@ -40,56 +42,6 @@ fn file_of(location: &str) -> &str {
         }
     }
     file
-}
-
-/// The fewest digits that read as a port, a process ID or a time, not as a value a test checks.
-const VARYING_DIGITS: usize = 4;
-
-/// `line` with `#` for each number that differs between runs.
-fn steady(line: &str) -> String {
-    let mut out = String::with_capacity(line.len());
-    let mut rest = line;
-    while let Some(at) = rest.find(|c: char| c.is_ascii_digit()) {
-        out.push_str(&rest[..at]);
-        rest = &rest[at..];
-        let (number, after) = number(rest);
-        let varies = number.starts_with("0x")
-            || number.bytes().filter(u8::is_ascii_digit).count() >= VARYING_DIGITS
-            || is_time(after);
-        out.push_str(if varies { "#" } else { number });
-        rest = after;
-    }
-    out.push_str(rest);
-    out
-}
-
-/// The number `text` starts with, hexadecimal after `0x` or decimal with one fraction, and the rest.
-fn number(text: &str) -> (&str, &str) {
-    let digits = |s: &str, hex: bool| {
-        s.find(|c: char| !(c.is_ascii_digit() || (hex && c.is_ascii_hexdigit())))
-            .unwrap_or(s.len())
-    };
-    if let Some(hex) = text.strip_prefix("0x") {
-        let end = digits(hex, true);
-        if end > 0 {
-            return text.split_at(2 + end);
-        }
-    }
-    let whole = digits(text, false);
-    let end = match text[whole..].strip_prefix('.').map(|f| digits(f, false)) {
-        Some(fraction) if fraction > 0 => whole + 1 + fraction,
-        _ => whole,
-    };
-    text.split_at(end)
-}
-
-/// Whether a number followed by `after` is a measured time, such as `1.24s`.
-fn is_time(after: &str) -> bool {
-    ["ms", "µs", "us", "ns", "s"].iter().any(|unit| {
-        after
-            .strip_prefix(unit)
-            .is_some_and(|next| !next.starts_with(|c: char| c.is_alphanumeric() || c == '_'))
-    })
 }
 
 #[cfg(test)]
@@ -114,7 +66,7 @@ mod tests {
             "src/a.rs:121:9",
             "no bind to 127.0.0.1:5217 at 0x55aa in 0.9s",
         );
-        assert_eq!(cause_key(&a), cause_key(&b));
+        assert_eq!(cause_key(&a, ""), cause_key(&b, ""));
     }
 
     #[test]
@@ -130,7 +82,56 @@ mod tests {
             target,
         ];
         for other in others {
-            assert_ne!(cause_key(&a), cause_key(&other));
+            assert_ne!(cause_key(&a, ""), cause_key(&other, ""));
+        }
+    }
+
+    /// The failures of one project in two checkouts, as fastgate reported them on a real machine:
+    /// cargo, pytest, vitest, and builds that rustc and Go refused. The second checkout's tests sit
+    /// some lines lower.
+    const REAL: &str = include_str!("../../tests/fixtures/causes.json");
+
+    #[derive(Deserialize)]
+    struct Checkout {
+        root: String,
+        failures: Vec<Real>,
+    }
+
+    #[derive(Deserialize)]
+    struct Real {
+        tool: String,
+        case: String,
+        location: Option<String>,
+        lines: Vec<String>,
+    }
+
+    #[test]
+    fn real_failures_keep_their_key_in_another_checkout_and_never_share_one() {
+        let checkouts: Vec<Checkout> = serde_json::from_str(REAL).expect("test data");
+        let keyed = |checkout: &Checkout| -> Vec<(String, String)> {
+            let failures = checkout.failures.iter().map(|real| {
+                let cause = Cause {
+                    target: real.tool.clone(),
+                    location: real.location.clone(),
+                    lines: real.lines.clone(),
+                };
+                let name = format!("{} {}", real.tool, real.case);
+                (name, cause_key(&cause, &checkout.root))
+            });
+            failures.collect()
+        };
+        let [first, second] = checkouts.as_slice() else {
+            panic!("two checkouts");
+        };
+        let first = keyed(first);
+        for (a, b) in first.iter().zip(&keyed(second)) {
+            assert_eq!(a, b);
+        }
+        let mut met = std::collections::BTreeMap::new();
+        for (name, key) in &first {
+            if let Some(other) = met.insert(key, name) {
+                panic!("`{other}` and `{name}` are two causes with one key");
+            }
         }
     }
 }

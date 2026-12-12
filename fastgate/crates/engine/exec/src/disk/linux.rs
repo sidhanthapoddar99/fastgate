@@ -1,11 +1,16 @@
 //! Disks as the kernel shows them in `/sys` and the mount table.
 
+use super::wear::Stream;
 use super::{Boot, Disk, Space};
+use crate::isolation::systemd::client::{self, Capture};
 use std::collections::BTreeMap;
 use std::fs;
+use std::io;
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
+use std::process::{Command, ExitStatus};
+use std::time::Instant;
 
 /// The kernel counts sectors of this size whatever the disk's own sector is.
 const SECTOR: u64 = 512;
@@ -29,6 +34,20 @@ pub(super) fn boot() -> Result<Boot, String> {
         id: id.to_owned(),
         at_ms: fastgate_base::time::now_ms().saturating_sub((up * 1000.0) as u64),
     })
+}
+
+/// Runs one question over the system bus until `end`, and reads one stream of it.
+pub(super) fn bus(
+    mut command: Command,
+    stream: Stream,
+    end: Instant,
+) -> io::Result<(ExitStatus, Vec<u8>)> {
+    let capture = match stream {
+        Stream::Answer => Capture::Stdout,
+        Stream::Refusal => Capture::Stderr,
+    };
+    client::plain_busctl_stderr(&mut command);
+    client::run_until(&mut command, capture, end)
 }
 
 pub(super) fn space(folder: &Path) -> Result<Space, String> {

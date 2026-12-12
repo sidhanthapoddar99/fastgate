@@ -219,6 +219,7 @@ exit: Some(0)
           "failures": []
         }
       ],
+      "ahead": 0,
       "kept": 1,
       "oldest_ms": <ms>,
       "keep_days": 92,

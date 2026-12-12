@@ -2,18 +2,23 @@
 
 use super::{duration, lines, measured, parts, unsigned};
 use crate::commands::{Busy, Cases, Cause, Command, Failed, Phases, Reused, TargetCost};
-use rusqlite::{Connection, Row};
+use rusqlite::{Connection, Row, params};
 
-pub(super) fn recent(conn: &Connection, limit: usize) -> rusqlite::Result<Vec<Command>> {
+/// The newest `limit` commands that started before `before_ms`.
+pub(super) fn recent(
+    conn: &Connection,
+    limit: usize,
+    before_ms: i64,
+) -> rusqlite::Result<Vec<Command>> {
     let mut statement = conn.prepare(
         "SELECT id, project, started_ms, command, worktree, commit_id, filter, fastgate, exit,
            whole_ns, waited_ns, ready_ns, built_ns, tested_ns, finished_ns, parts_reason,
            wait_reason
-         FROM command_run ORDER BY started_ms DESC, id DESC LIMIT ?1",
+         FROM command_run WHERE started_ms < ?2 ORDER BY started_ms DESC, id DESC LIMIT ?1",
     )?;
     let limit = i64::try_from(limit).unwrap_or(i64::MAX);
     let mut out = statement
-        .query_map([limit], command)?
+        .query_map(params![limit, before_ms], command)?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     let mut targets = conn.prepare(
         "SELECT kind, target, status, start_ns, end_ns, wall_ns, write_bytes, write_source,

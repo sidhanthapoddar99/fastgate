@@ -2,25 +2,27 @@
 
 use super::{DayRow, DiskDay, WholeRow, duration, parts, unsigned};
 use crate::commands::KEEP_DAYS;
+use crate::commands::disk::{Last, last_row};
 use rusqlite::{Connection, params};
 use std::collections::HashMap;
 
 /// The day a command ended, which is the day its totals are counted under.
 const ENDED: &str = "date((started_ms + whole_ns / 1000000) / 1000, 'unixepoch', 'localtime')";
 
-/// Days from a `YYYY-MM-DD` in `column` to today, for rows no older than the store keeps.
+/// Days from a `YYYY-MM-DD` in `column` to today. A row dated after today was made with the clock
+/// ahead, and one before the kept days is past every range, so neither is read.
 fn age(column: &str) -> String {
     format!("CAST(julianday(?1) - julianday({column}) AS INTEGER)")
 }
 
 pub(super) fn wholes(conn: &Connection, today: &str) -> rusqlite::Result<Vec<WholeRow>> {
     let mut statement = conn.prepare(&format!(
-        "SELECT max(0, {}), project, exit, whole_ns, waited_ns, ready_ns, built_ns, tested_ns,
+        "SELECT * FROM (SELECT {} AS age, project, exit, whole_ns, waited_ns, ready_ns, built_ns, tested_ns,
            finished_ns
-         FROM command_run ORDER BY started_ms",
+         FROM command_run ORDER BY started_ms) WHERE age BETWEEN 0 AND ?2",
         age(ENDED)
     ))?;
-    let rows = statement.query_map([today], |row| {
+    let rows = statement.query_map(params![today, KEEP_DAYS], |row| {
         Ok(WholeRow {
             age: row.get(0)?,
             project: row.get(1)?,
@@ -34,10 +36,11 @@ pub(super) fn wholes(conn: &Connection, today: &str) -> rusqlite::Result<Vec<Who
 
 pub(super) fn days(conn: &Connection, today: &str) -> rusqlite::Result<Vec<DayRow>> {
     let mut statement = conn.prepare(&format!(
-        "SELECT max(0, {}), day, project, kind, target, worktree, runs, failed, reused, wall_ns,
+        "SELECT {}, day, project, kind, target, worktree, runs, failed, reused, wall_ns,
            saved_ns, saved_unknown, write_bytes, write_unknown, cpu_ns, cpu_unknown, build_ns,
            test_ns, phases_unknown
-         FROM day_total WHERE day >= date(?1, ?2) ORDER BY day, project, kind, target, worktree",
+         FROM day_total WHERE day BETWEEN date(?1, ?2) AND ?1
+         ORDER BY day, project, kind, target, worktree",
         age("day")
     ))?;
     let rows = statement.query_map(params![today, format!("-{KEEP_DAYS} days")], |row| {
@@ -110,11 +113,11 @@ fn add_passes(conn: &Connection, rows: &mut [DayRow]) -> rusqlite::Result<()> {
 
 pub(super) fn disks(conn: &Connection, today: &str) -> rusqlite::Result<Vec<DiskDay>> {
     let mut statement = conn.prepare(&format!(
-        "SELECT max(0, {}), day, disk, bytes, since_ms, partial, boot, counter, read_ms
-         FROM disk_day ORDER BY disk, day",
+        "SELECT {}, day, disk, bytes, since_ms, partial FROM disk_day
+         WHERE day BETWEEN date(?1, ?2) AND ?1 ORDER BY disk, day",
         age("day")
     ))?;
-    let rows = statement.query_map([today], |row| {
+    let rows = statement.query_map(params![today, format!("-{KEEP_DAYS} days")], |row| {
         Ok(DiskDay {
             age: row.get(0)?,
             day: row.get(1)?,
@@ -122,10 +125,13 @@ pub(super) fn disks(conn: &Connection, today: &str) -> rusqlite::Result<Vec<Disk
             bytes: row.get::<_, i64>(3).map(unsigned)?,
             since_ms: row.get(4)?,
             partial: row.get(5)?,
-            boot: row.get(6)?,
-            counter: row.get(7)?,
-            read_ms: row.get(8)?,
         })
     })?;
+    rows.collect()
+}
+
+pub(super) fn last(conn: &Connection) -> rusqlite::Result<Vec<Last>> {
+    let mut statement = conn.prepare("SELECT disk, day, boot, counter, read_ms FROM disk_last")?;
+    let rows = statement.query_map([], last_row)?;
     rows.collect()
 }

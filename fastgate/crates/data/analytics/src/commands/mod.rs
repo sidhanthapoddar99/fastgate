@@ -13,15 +13,15 @@ mod tests;
 mod write;
 
 pub use cause::{Cause, cause_key};
-pub use disk::{DiskReading, so_far};
+pub use disk::{DiskReading, Last, so_far};
 pub use parts::{Parts, Span, extent, split};
 pub use read::{DayRow, DiskDay, Passed, Place, Read, Seen, Today, WholeRow, read};
 pub use write::{Ended, project_of, record_ended};
 
 use std::time::Duration;
 
-/// How many days of commands, causes, day totals and disk days the store keeps: a month and the
-/// month before it to compare with, and one more to spare.
+/// How many days with commands the store keeps of commands, causes, day totals and disk days: a
+/// month and the month before it to compare with, and one more to spare.
 pub const KEEP_DAYS: u32 = 92;
 
 /// A number, or why it is unknown. An unmeasured number is never stored or shown as zero.

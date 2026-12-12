@@ -187,6 +187,29 @@ fn a_compiler_build_failure_is_red() {
 }
 
 #[test]
+fn a_broken_builds_kept_cause_is_the_compilers_error_without_its_secret() {
+    let secret = "s3cr3t-value-123";
+    let sample = project();
+    let source =
+        "pub const KEY: &[u8] = include_bytes!(concat!(\"/\", env!(\"API_TOKEN\"), \".pem\"));";
+    fs::write(sample.dir.path().join("src/lib.rs"), source).expect("bad source");
+    let (doc, exit) = run(&sample, &[], &[("API_TOKEN", secret)]);
+    assert_eq!(exit, 1, "{doc}");
+    assert!(!doc.to_string().contains(secret), "{doc}");
+    let (status, out) = sample.json(&["status", "--machine"]);
+    assert_eq!(code(&out), 0, "{status}");
+    let cause = &status["status"]["commands"]["causes"][0];
+    let text = cause["cause"].to_string();
+    assert!(
+        text.contains("error: couldn't read `/[redacted].pem`"),
+        "{cause}"
+    );
+    let place = cause["location"].as_str().expect("a place");
+    assert!(place.starts_with("src/lib.rs:1:"), "{cause}");
+    assert!(!status.to_string().contains(secret), "{status}");
+}
+
+#[test]
 fn builtin_runs_and_judges_doc_cases_including_compile_fail() {
     let sample = project();
     let root = sample.dir.path();

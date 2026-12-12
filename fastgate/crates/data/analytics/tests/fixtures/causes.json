@@ -1,0 +1,892 @@
+[
+ {
+  "root": "/home/dev/api/.worktrees/slot-1",
+  "failures": [
+   {
+    "tool": "pytest",
+    "case": "py.test_api test_status",
+    "location": null,
+    "lines": [
+     "assert 409 == 201",
+     " +  where 409 = api(409)",
+     "def test_status():",
+     ">       assert api(409) == 201",
+     "E       assert 409 == 201",
+     "E        +  where 409 = api(409)"
+    ]
+   },
+   {
+    "tool": "pytest",
+    "case": "py.test_api test_other_status",
+    "location": null,
+    "lines": [
+     "assert 500 == 201",
+     " +  where 500 = api(500)",
+     "def test_other_status():",
+     ">       assert api(500) == 201",
+     "E       assert 500 == 201",
+     "E        +  where 500 = api(500)"
+    ]
+   },
+   {
+    "tool": "pytest",
+    "case": "py.test_api test_limit_small",
+    "location": null,
+    "lines": [
+     "assert 10000 == 1",
+     " +  where 10000 = api(10000)",
+     "def test_limit_small():",
+     ">       assert api(10000) == 1",
+     "E       assert 10000 == 1",
+     "E        +  where 10000 = api(10000)"
+    ]
+   },
+   {
+    "tool": "pytest",
+    "case": "py.test_api test_limit_big",
+    "location": null,
+    "lines": [
+     "assert 30000 == 1",
+     " +  where 30000 = api(30000)",
+     "def test_limit_big():",
+     ">       assert api(30000) == 1",
+     "E       assert 30000 == 1",
+     "E        +  where 30000 = api(30000)"
+    ]
+   },
+   {
+    "tool": "pytest",
+    "case": "py.test_api test_missing_file",
+    "location": null,
+    "lines": [
+     "FileNotFoundError: [Errno 2] No such file or directory: '/tmp/.fastgate-1000/run-f18bfb25-42d1-413c-b461-d77a6b73313a/data/pytest-of-dev/pytest-0/test_missing_file0/settings.json'",
+     "tmp_path = PosixPath('/tmp/.fastgate-1000/run-f18bfb25-42d1-413c-b461-d77a6b73313a/data/pytest-of-dev/pytest-0/test_missing_file0')",
+     "    def test_missing_file(tmp_path):",
+     ">       (tmp_path / \"settings.json\").read_text()",
+     "py/test_api.py:19:",
+     "_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _"
+    ]
+   },
+   {
+    "tool": "pytest",
+    "case": "py.test_api test_mkdtemp",
+    "location": null,
+    "lines": [
+     "RuntimeError: nothing in /tmp/.fastgate-1000/run-f18bfb25-42d1-413c-b461-d77a6b73313a/data/tmptxwj_jo9",
+     "def test_mkdtemp():",
+     "        d = tempfile.mkdtemp()",
+     ">       raise RuntimeError(f\"nothing in {d}\")",
+     "E       RuntimeError: nothing in /tmp/.fastgate-1000/run-f18bfb25-42d1-413c-b461-d77a6b73313a/data/tmptxwj_jo9",
+     "py/test_api.py:23: RuntimeError"
+    ]
+   },
+   {
+    "tool": "pytest",
+    "case": "py.test_api test_uuid",
+    "location": null,
+    "lines": [
+     "RuntimeError: job b12c71ea-5065-4606-96cf-fd4e01c3a149 was lost",
+     "def test_uuid():",
+     ">       raise RuntimeError(f\"job {uuid.uuid4()} was lost\")",
+     "E       RuntimeError: job b12c71ea-5065-4606-96cf-fd4e01c3a149 was lost",
+     "py/test_api.py:26: RuntimeError"
+    ]
+   },
+   {
+    "tool": "pytest",
+    "case": "py.test_api test_time",
+    "location": null,
+    "lines": [
+     "RuntimeError: stopped at 2026-12-12T19:48:59.477531+00:00",
+     "def test_time():",
+     ">       raise RuntimeError(f\"stopped at {datetime.datetime.now(datetime.timezone.utc).isoformat()}\")",
+     "E       RuntimeError: stopped at 2026-12-12T19:48:59.477531+00:00",
+     "py/test_api.py:29: RuntimeError"
+    ]
+   },
+   {
+    "tool": "pytest",
+    "case": "py.test_api test_epoch",
+    "location": null,
+    "lines": [
+     "RuntimeError: stopped at 1797104939478",
+     "def test_epoch():",
+     ">       raise RuntimeError(f\"stopped at {int(time.time()*1000)}\")",
+     "E       RuntimeError: stopped at 1797104939478",
+     "py/test_api.py:32: RuntimeError"
+    ]
+   },
+   {
+    "tool": "pytest",
+    "case": "py.test_api test_port",
+    "location": null,
+    "lines": [
+     "RuntimeError: connection refused: http://127.0.0.1:46689/health",
+     "def test_port():",
+     "        import socket",
+     "        s = socket.socket(); s.bind((\"127.0.0.1\", 0)); port = s.getsockname()[1]; s.close()",
+     ">       raise RuntimeError(f\"connection refused: http://127.0.0.1:{port}/health\")",
+     "E       RuntimeError: connection refused: http://127.0.0.1:46689/health"
+    ]
+   },
+   {
+    "tool": "pytest",
+    "case": "py.test_api test_pid",
+    "location": null,
+    "lines": [
+     "RuntimeError: process 4210 did not stop",
+     "def test_pid():",
+     ">       raise RuntimeError(f\"process {os.getpid()} did not stop\")",
+     "E       RuntimeError: process 4210 did not stop",
+     "py/test_api.py:40: RuntimeError"
+    ]
+   },
+   {
+    "tool": "pytest",
+    "case": "py.test_api test_object",
+    "location": null,
+    "lines": [
+     "RuntimeError: unexpected <object object at 0x733464581710>",
+     "def test_object():",
+     ">       raise RuntimeError(f\"unexpected {object()!r}\")",
+     "E       RuntimeError: unexpected <object object at 0x733464581710>",
+     "py/test_api.py:43: RuntimeError"
+    ]
+   },
+   {
+    "tool": "pytest",
+    "case": "py.test_api test_own_path",
+    "location": null,
+    "lines": [
+     "RuntimeError: bad config in /home/dev/api/.worktrees/slot-1/py/conf.toml",
+     "def test_own_path():",
+     ">       raise RuntimeError(f\"bad config in {pathlib.Path(__file__).parent / 'conf.toml'}\")",
+     "E       RuntimeError: bad config in /home/dev/api/.worktrees/slot-1/py/conf.toml",
+     "py/test_api.py:46: RuntimeError"
+    ]
+   },
+   {
+    "tool": "pytest",
+    "case": "py.test_api test_colour",
+    "location": null,
+    "lines": [
+     "RuntimeError: #x1B[31mred#x1B[0m alert",
+     "def test_colour():",
+     ">       raise RuntimeError(\"\\x1b[31mred\\x1b[0m alert\")",
+     "E       RuntimeError: #x1B[31mred#x1B[0m alert",
+     "py/test_api.py:49: RuntimeError"
+    ]
+   },
+   {
+    "tool": "vitest",
+    "case": "api.test.js status",
+    "location": null,
+    "lines": [
+     "expected 409 to be 201 // Object.is equality",
+     "AssertionError: expected 409 to be 201 // Object.is equality",
+     "- Expected",
+     "+ Received",
+     "- 201",
+     "+ 409"
+    ]
+   },
+   {
+    "tool": "vitest",
+    "case": "api.test.js other status",
+    "location": null,
+    "lines": [
+     "expected 500 to be 201 // Object.is equality",
+     "AssertionError: expected 500 to be 201 // Object.is equality",
+     "- Expected",
+     "+ Received",
+     "- 201",
+     "+ 500"
+    ]
+   },
+   {
+    "tool": "vitest",
+    "case": "api.test.js limit small",
+    "location": null,
+    "lines": [
+     "expected 10000 to be 1 // Object.is equality",
+     "AssertionError: expected 10000 to be 1 // Object.is equality",
+     "- Expected",
+     "+ Received",
+     "- 1",
+     "+ 10000"
+    ]
+   },
+   {
+    "tool": "vitest",
+    "case": "api.test.js limit big",
+    "location": null,
+    "lines": [
+     "expected 30000 to be 1 // Object.is equality",
+     "AssertionError: expected 30000 to be 1 // Object.is equality",
+     "- Expected",
+     "+ Received",
+     "- 1",
+     "+ 30000"
+    ]
+   },
+   {
+    "tool": "vitest",
+    "case": "api.test.js missing file",
+    "location": null,
+    "lines": [
+     "ENOENT: no such file or directory, open '/tmp/.fastgate-1000/run-ac327a45-3dbb-48d7-accc-4469f1175f0a/data/app-D3ovgM/settings.json'",
+     "Error: ENOENT: no such file or directory, open '/tmp/.fastgate-1000/run-ac327a45-3dbb-48d7-accc-4469f1175f0a/data/app-D3ovgM/settings.json'",
+     " ❯ api.test.js:12:30",
+     "⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯",
+     "Serialized Error: { errno: -2, code: 'ENOENT', syscall: 'open', path: '/tmp/.fastgate-1000/run-ac327a45-3dbb-48d7-accc-4469f1175f0a/data/app-D3ovgM/settings.json' }"
+    ]
+   },
+   {
+    "tool": "vitest",
+    "case": "api.test.js uuid",
+    "location": null,
+    "lines": [
+     "job 66469eea-63ff-4d6e-bc01-d93e9f8eb9f9 was lost",
+     "Error: job 66469eea-63ff-4d6e-bc01-d93e9f8eb9f9 was lost",
+     " ❯ api.test.js:13:28"
+    ]
+   },
+   {
+    "tool": "vitest",
+    "case": "api.test.js time",
+    "location": null,
+    "lines": [
+     "stopped at 2026-12-12T19:49:00.388Z",
+     "Error: stopped at 2026-12-12T19:49:00.388Z",
+     " ❯ api.test.js:14:28"
+    ]
+   },
+   {
+    "tool": "vitest",
+    "case": "api.test.js own path",
+    "location": null,
+    "lines": [
+     "bad config in /home/dev/api/.worktrees/slot-1/vt/conf.toml",
+     "Error: bad config in /home/dev/api/.worktrees/slot-1/vt/conf.toml",
+     " ❯ api.test.js:15:32"
+    ]
+   },
+   {
+    "tool": "vitest",
+    "case": "api.test.js object",
+    "location": null,
+    "lines": [
+     "expected { a: 1, b: { c: 2 } } to deeply equal { a: 1, b: { c: 3 } }",
+     "AssertionError: expected { a: 1, b: { c: 2 } } to deeply equal { a: 1, b: { c: 3 } }",
+     "- Expected",
+     "+ Received",
+     "  {",
+     "    \"a\": 1,"
+    ]
+   },
+   {
+    "tool": "vitest",
+    "case": "api.test.js undefined",
+    "location": null,
+    "lines": [
+     "Cannot read properties of undefined (reading 'foo')",
+     "TypeError: Cannot read properties of undefined (reading 'foo')",
+     " ❯ api.test.js:17:50"
+    ]
+   },
+   {
+    "tool": "vitest",
+    "case": "api.test.js slow",
+    "location": null,
+    "lines": [
+     "Test timed out in 150ms.",
+     "If this is a long-running test, pass a timeout value as the last argument or configure it globally with \"testTimeout\".",
+     "TestTimeoutError: Test timed out in 150ms.",
+     "If this is a long-running test, pass a timeout value as the last argument or configure it globally with \"testTimeout\".",
+     " ❯ api.test.js:18:1"
+    ]
+   },
+   {
+    "tool": "cargo",
+    "case": "rs limit_big",
+    "location": "rs/src/lib.rs:8:18",
+    "lines": [
+     "assertion `left == right` failed",
+     "  left: 30000",
+     " right: 1"
+    ]
+   },
+   {
+    "tool": "cargo",
+    "case": "rs limit_small",
+    "location": "rs/src/lib.rs:6:20",
+    "lines": [
+     "assertion `left == right` failed",
+     "  left: 10000",
+     " right: 1"
+    ]
+   },
+   {
+    "tool": "cargo",
+    "case": "rs missing_file",
+    "location": "rs/src/lib.rs:10:241",
+    "lines": [
+     "called `Result::unwrap()` on an `Err` value: \"/tmp/.fastgate-1000/run-9f3223a5-fba9-4133-b669-25af90b0e497/data/.tmp170a/settings.json: No such file or directory (os error 2)\""
+    ]
+   },
+   {
+    "tool": "cargo",
+    "case": "rs other_status",
+    "location": "rs/src/lib.rs:4:21",
+    "lines": [
+     "assertion `left == right` failed: create returns 201",
+     "  left: 500",
+     " right: 201"
+    ]
+   },
+   {
+    "tool": "cargo",
+    "case": "rs own_path",
+    "location": "rs/src/lib.rs:14:17",
+    "lines": [
+     "bad config in /home/dev/api/.worktrees/slot-1/rs/conf.toml"
+    ]
+   },
+   {
+    "tool": "cargo",
+    "case": "rs port",
+    "location": "rs/src/lib.rs:12:74",
+    "lines": [
+     "could not bind 127.0.0.1:46533"
+    ]
+   },
+   {
+    "tool": "cargo",
+    "case": "rs status",
+    "location": "rs/src/lib.rs:2:15",
+    "lines": [
+     "assertion `left == right` failed: create returns 201",
+     "  left: 409",
+     " right: 201"
+    ]
+   },
+   {
+    "tool": "build",
+    "case": "mismatch 0",
+    "location": "api/src/lib.rs:1:21",
+    "lines": [
+     "target `api`, package `api`: the doctest package failed to build: error[E0308]: mismatched types (expected `u32`, found `&str`)"
+    ]
+   },
+   {
+    "tool": "build",
+    "case": "mismatch 1",
+    "location": "api/src/lib.rs:1:21",
+    "lines": [
+     "target `api`: Cargo failed to build the tests: error[E0308]: mismatched types (expected `u32`, found `&str`)"
+    ]
+   },
+   {
+    "tool": "build",
+    "case": "unknown 0",
+    "location": "api/src/lib.rs:1:21",
+    "lines": [
+     "target `api`, package `api`: the doctest package failed to build: error[E0425]: cannot find function `missing` in this scope (not found in this scope)"
+    ]
+   },
+   {
+    "tool": "build",
+    "case": "unknown 1",
+    "location": "api/src/lib.rs:1:21",
+    "lines": [
+     "target `api`: Cargo failed to build the tests: error[E0425]: cannot find function `missing` in this scope (not found in this scope)"
+    ]
+   },
+   {
+    "tool": "build",
+    "case": "syntax 0",
+    "location": "api/src/lib.rs:1:24",
+    "lines": [
+     "target `api`, package `api`: the doctest package failed to build: error: this file contains an unclosed delimiter"
+    ]
+   },
+   {
+    "tool": "build",
+    "case": "syntax 1",
+    "location": "api/src/lib.rs:1:24",
+    "lines": [
+     "target `api`: Cargo failed to build the tests: error: this file contains an unclosed delimiter"
+    ]
+   },
+   {
+    "tool": "build",
+    "case": "mismatch_other 0",
+    "location": "api/src/lib.rs:1:22",
+    "lines": [
+     "target `api`, package `api`: the doctest package failed to build: error[E0308]: mismatched types (expected `bool`, found `&str`)"
+    ]
+   },
+   {
+    "tool": "build",
+    "case": "mismatch_other 1",
+    "location": "api/src/lib.rs:1:22",
+    "lines": [
+     "target `api`: Cargo failed to build the tests: error[E0308]: mismatched types (expected `bool`, found `&str`)"
+    ]
+   },
+   {
+    "tool": "build",
+    "case": "go 0",
+    "location": "p/p.go:3:23",
+    "lines": [
+     "target `api`: Go could not build or list its tests: cannot use \"no\" (untyped string constant) as int value in return statement"
+    ]
+   }
+  ]
+ },
+ {
+  "root": "/home/dev/api/.worktrees/slot-2",
+  "failures": [
+   {
+    "tool": "pytest",
+    "case": "py.test_api test_status",
+    "location": null,
+    "lines": [
+     "assert 409 == 201",
+     " +  where 409 = api(409)",
+     "def test_status():",
+     ">       assert api(409) == 201",
+     "E       assert 409 == 201",
+     "E        +  where 409 = api(409)"
+    ]
+   },
+   {
+    "tool": "pytest",
+    "case": "py.test_api test_other_status",
+    "location": null,
+    "lines": [
+     "assert 500 == 201",
+     " +  where 500 = api(500)",
+     "def test_other_status():",
+     ">       assert api(500) == 201",
+     "E       assert 500 == 201",
+     "E        +  where 500 = api(500)"
+    ]
+   },
+   {
+    "tool": "pytest",
+    "case": "py.test_api test_limit_small",
+    "location": null,
+    "lines": [
+     "assert 10000 == 1",
+     " +  where 10000 = api(10000)",
+     "def test_limit_small():",
+     ">       assert api(10000) == 1",
+     "E       assert 10000 == 1",
+     "E        +  where 10000 = api(10000)"
+    ]
+   },
+   {
+    "tool": "pytest",
+    "case": "py.test_api test_limit_big",
+    "location": null,
+    "lines": [
+     "assert 30000 == 1",
+     " +  where 30000 = api(30000)",
+     "def test_limit_big():",
+     ">       assert api(30000) == 1",
+     "E       assert 30000 == 1",
+     "E        +  where 30000 = api(30000)"
+    ]
+   },
+   {
+    "tool": "pytest",
+    "case": "py.test_api test_missing_file",
+    "location": null,
+    "lines": [
+     "FileNotFoundError: [Errno 2] No such file or directory: '/tmp/.fastgate-1000/run-bddcfa5d-b991-4e08-9fcf-cb322a3d6305/data/pytest-of-dev/pytest-0/test_missing_file0/settings.json'",
+     "tmp_path = PosixPath('/tmp/.fastgate-1000/run-bddcfa5d-b991-4e08-9fcf-cb322a3d6305/data/pytest-of-dev/pytest-0/test_missing_file0')",
+     "    def test_missing_file(tmp_path):",
+     ">       (tmp_path / \"settings.json\").read_text()",
+     "py/test_api.py:23:",
+     "_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _"
+    ]
+   },
+   {
+    "tool": "pytest",
+    "case": "py.test_api test_mkdtemp",
+    "location": null,
+    "lines": [
+     "RuntimeError: nothing in /tmp/.fastgate-1000/run-bddcfa5d-b991-4e08-9fcf-cb322a3d6305/data/tmpyti626te",
+     "def test_mkdtemp():",
+     "        d = tempfile.mkdtemp()",
+     ">       raise RuntimeError(f\"nothing in {d}\")",
+     "E       RuntimeError: nothing in /tmp/.fastgate-1000/run-bddcfa5d-b991-4e08-9fcf-cb322a3d6305/data/tmpyti626te",
+     "py/test_api.py:27: RuntimeError"
+    ]
+   },
+   {
+    "tool": "pytest",
+    "case": "py.test_api test_uuid",
+    "location": null,
+    "lines": [
+     "RuntimeError: job e86a4575-9db9-490a-a148-6a92856aad7b was lost",
+     "def test_uuid():",
+     ">       raise RuntimeError(f\"job {uuid.uuid4()} was lost\")",
+     "E       RuntimeError: job e86a4575-9db9-490a-a148-6a92856aad7b was lost",
+     "py/test_api.py:30: RuntimeError"
+    ]
+   },
+   {
+    "tool": "pytest",
+    "case": "py.test_api test_time",
+    "location": null,
+    "lines": [
+     "RuntimeError: stopped at 2026-12-12T19:49:06.932147+00:00",
+     "def test_time():",
+     ">       raise RuntimeError(f\"stopped at {datetime.datetime.now(datetime.timezone.utc).isoformat()}\")",
+     "E       RuntimeError: stopped at 2026-12-12T19:49:06.932147+00:00",
+     "py/test_api.py:33: RuntimeError"
+    ]
+   },
+   {
+    "tool": "pytest",
+    "case": "py.test_api test_epoch",
+    "location": null,
+    "lines": [
+     "RuntimeError: stopped at 1797104946933",
+     "def test_epoch():",
+     ">       raise RuntimeError(f\"stopped at {int(time.time()*1000)}\")",
+     "E       RuntimeError: stopped at 1797104946933",
+     "py/test_api.py:36: RuntimeError"
+    ]
+   },
+   {
+    "tool": "pytest",
+    "case": "py.test_api test_port",
+    "location": null,
+    "lines": [
+     "RuntimeError: connection refused: http://127.0.0.1:40615/health",
+     "def test_port():",
+     "        import socket",
+     "        s = socket.socket(); s.bind((\"127.0.0.1\", 0)); port = s.getsockname()[1]; s.close()",
+     ">       raise RuntimeError(f\"connection refused: http://127.0.0.1:{port}/health\")",
+     "E       RuntimeError: connection refused: http://127.0.0.1:40615/health"
+    ]
+   },
+   {
+    "tool": "pytest",
+    "case": "py.test_api test_pid",
+    "location": null,
+    "lines": [
+     "RuntimeError: process 15166 did not stop",
+     "def test_pid():",
+     ">       raise RuntimeError(f\"process {os.getpid()} did not stop\")",
+     "E       RuntimeError: process 15166 did not stop",
+     "py/test_api.py:44: RuntimeError"
+    ]
+   },
+   {
+    "tool": "pytest",
+    "case": "py.test_api test_object",
+    "location": null,
+    "lines": [
+     "RuntimeError: unexpected <object object at 0x7e63cf581710>",
+     "def test_object():",
+     ">       raise RuntimeError(f\"unexpected {object()!r}\")",
+     "E       RuntimeError: unexpected <object object at 0x7e63cf581710>",
+     "py/test_api.py:47: RuntimeError"
+    ]
+   },
+   {
+    "tool": "pytest",
+    "case": "py.test_api test_own_path",
+    "location": null,
+    "lines": [
+     "RuntimeError: bad config in /home/dev/api/.worktrees/slot-2/py/conf.toml",
+     "def test_own_path():",
+     ">       raise RuntimeError(f\"bad config in {pathlib.Path(__file__).parent / 'conf.toml'}\")",
+     "E       RuntimeError: bad config in /home/dev/api/.worktrees/slot-2/py/conf.toml",
+     "py/test_api.py:50: RuntimeError"
+    ]
+   },
+   {
+    "tool": "pytest",
+    "case": "py.test_api test_colour",
+    "location": null,
+    "lines": [
+     "RuntimeError: #x1B[31mred#x1B[0m alert",
+     "def test_colour():",
+     ">       raise RuntimeError(\"\\x1b[31mred\\x1b[0m alert\")",
+     "E       RuntimeError: #x1B[31mred#x1B[0m alert",
+     "py/test_api.py:53: RuntimeError"
+    ]
+   },
+   {
+    "tool": "vitest",
+    "case": "api.test.js status",
+    "location": null,
+    "lines": [
+     "expected 409 to be 201 // Object.is equality",
+     "AssertionError: expected 409 to be 201 // Object.is equality",
+     "- Expected",
+     "+ Received",
+     "- 201",
+     "+ 409"
+    ]
+   },
+   {
+    "tool": "vitest",
+    "case": "api.test.js other status",
+    "location": null,
+    "lines": [
+     "expected 500 to be 201 // Object.is equality",
+     "AssertionError: expected 500 to be 201 // Object.is equality",
+     "- Expected",
+     "+ Received",
+     "- 201",
+     "+ 500"
+    ]
+   },
+   {
+    "tool": "vitest",
+    "case": "api.test.js limit small",
+    "location": null,
+    "lines": [
+     "expected 10000 to be 1 // Object.is equality",
+     "AssertionError: expected 10000 to be 1 // Object.is equality",
+     "- Expected",
+     "+ Received",
+     "- 1",
+     "+ 10000"
+    ]
+   },
+   {
+    "tool": "vitest",
+    "case": "api.test.js limit big",
+    "location": null,
+    "lines": [
+     "expected 30000 to be 1 // Object.is equality",
+     "AssertionError: expected 30000 to be 1 // Object.is equality",
+     "- Expected",
+     "+ Received",
+     "- 1",
+     "+ 30000"
+    ]
+   },
+   {
+    "tool": "vitest",
+    "case": "api.test.js missing file",
+    "location": null,
+    "lines": [
+     "ENOENT: no such file or directory, open '/tmp/.fastgate-1000/run-ef62710c-3c34-4fe9-992c-11c5c6df17ae/data/app-78o3nu/settings.json'",
+     "Error: ENOENT: no such file or directory, open '/tmp/.fastgate-1000/run-ef62710c-3c34-4fe9-992c-11c5c6df17ae/data/app-78o3nu/settings.json'",
+     " ❯ api.test.js:15:30",
+     "⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯",
+     "Serialized Error: { errno: -2, code: 'ENOENT', syscall: 'open', path: '/tmp/.fastgate-1000/run-ef62710c-3c34-4fe9-992c-11c5c6df17ae/data/app-78o3nu/settings.json' }"
+    ]
+   },
+   {
+    "tool": "vitest",
+    "case": "api.test.js uuid",
+    "location": null,
+    "lines": [
+     "job c89e81c3-db95-470e-afae-899d3b414aff was lost",
+     "Error: job c89e81c3-db95-470e-afae-899d3b414aff was lost",
+     " ❯ api.test.js:16:28"
+    ]
+   },
+   {
+    "tool": "vitest",
+    "case": "api.test.js time",
+    "location": null,
+    "lines": [
+     "stopped at 2026-12-12T19:49:07.526Z",
+     "Error: stopped at 2026-12-12T19:49:07.526Z",
+     " ❯ api.test.js:17:28"
+    ]
+   },
+   {
+    "tool": "vitest",
+    "case": "api.test.js own path",
+    "location": null,
+    "lines": [
+     "bad config in /home/dev/api/.worktrees/slot-2/vt/conf.toml",
+     "Error: bad config in /home/dev/api/.worktrees/slot-2/vt/conf.toml",
+     " ❯ api.test.js:18:32"
+    ]
+   },
+   {
+    "tool": "vitest",
+    "case": "api.test.js object",
+    "location": null,
+    "lines": [
+     "expected { a: 1, b: { c: 2 } } to deeply equal { a: 1, b: { c: 3 } }",
+     "AssertionError: expected { a: 1, b: { c: 2 } } to deeply equal { a: 1, b: { c: 3 } }",
+     "- Expected",
+     "+ Received",
+     "  {",
+     "    \"a\": 1,"
+    ]
+   },
+   {
+    "tool": "vitest",
+    "case": "api.test.js undefined",
+    "location": null,
+    "lines": [
+     "Cannot read properties of undefined (reading 'foo')",
+     "TypeError: Cannot read properties of undefined (reading 'foo')",
+     " ❯ api.test.js:20:50"
+    ]
+   },
+   {
+    "tool": "vitest",
+    "case": "api.test.js slow",
+    "location": null,
+    "lines": [
+     "Test timed out in 150ms.",
+     "If this is a long-running test, pass a timeout value as the last argument or configure it globally with \"testTimeout\".",
+     "TestTimeoutError: Test timed out in 150ms.",
+     "If this is a long-running test, pass a timeout value as the last argument or configure it globally with \"testTimeout\".",
+     " ❯ api.test.js:21:1"
+    ]
+   },
+   {
+    "tool": "cargo",
+    "case": "rs limit_big",
+    "location": "rs/src/lib.rs:17:18",
+    "lines": [
+     "assertion `left == right` failed",
+     "  left: 30000",
+     " right: 1"
+    ]
+   },
+   {
+    "tool": "cargo",
+    "case": "rs limit_small",
+    "location": "rs/src/lib.rs:15:20",
+    "lines": [
+     "assertion `left == right` failed",
+     "  left: 10000",
+     " right: 1"
+    ]
+   },
+   {
+    "tool": "cargo",
+    "case": "rs missing_file",
+    "location": "rs/src/lib.rs:19:241",
+    "lines": [
+     "called `Result::unwrap()` on an `Err` value: \"/tmp/.fastgate-1000/run-8388d96a-d784-439b-a629-81e1fc540168/data/.tmp42ea/settings.json: No such file or directory (os error 2)\""
+    ]
+   },
+   {
+    "tool": "cargo",
+    "case": "rs other_status",
+    "location": "rs/src/lib.rs:13:21",
+    "lines": [
+     "assertion `left == right` failed: create returns 201",
+     "  left: 500",
+     " right: 201"
+    ]
+   },
+   {
+    "tool": "cargo",
+    "case": "rs own_path",
+    "location": "rs/src/lib.rs:23:17",
+    "lines": [
+     "bad config in /home/dev/api/.worktrees/slot-2/rs/conf.toml"
+    ]
+   },
+   {
+    "tool": "cargo",
+    "case": "rs port",
+    "location": "rs/src/lib.rs:21:74",
+    "lines": [
+     "could not bind 127.0.0.1:37231"
+    ]
+   },
+   {
+    "tool": "cargo",
+    "case": "rs status",
+    "location": "rs/src/lib.rs:11:15",
+    "lines": [
+     "assertion `left == right` failed: create returns 201",
+     "  left: 409",
+     " right: 201"
+    ]
+   },
+   {
+    "tool": "build",
+    "case": "mismatch 0",
+    "location": "api/src/lib.rs:10:21",
+    "lines": [
+     "target `api`, package `api`: the doctest package failed to build: error[E0308]: mismatched types (expected `u32`, found `&str`)"
+    ]
+   },
+   {
+    "tool": "build",
+    "case": "mismatch 1",
+    "location": "api/src/lib.rs:10:21",
+    "lines": [
+     "target `api`: Cargo failed to build the tests: error[E0308]: mismatched types (expected `u32`, found `&str`)"
+    ]
+   },
+   {
+    "tool": "build",
+    "case": "unknown 0",
+    "location": "api/src/lib.rs:10:21",
+    "lines": [
+     "target `api`, package `api`: the doctest package failed to build: error[E0425]: cannot find function `missing` in this scope (not found in this scope)"
+    ]
+   },
+   {
+    "tool": "build",
+    "case": "unknown 1",
+    "location": "api/src/lib.rs:10:21",
+    "lines": [
+     "target `api`: Cargo failed to build the tests: error[E0425]: cannot find function `missing` in this scope (not found in this scope)"
+    ]
+   },
+   {
+    "tool": "build",
+    "case": "syntax 0",
+    "location": "api/src/lib.rs:10:24",
+    "lines": [
+     "target `api`, package `api`: the doctest package failed to build: error: this file contains an unclosed delimiter"
+    ]
+   },
+   {
+    "tool": "build",
+    "case": "syntax 1",
+    "location": "api/src/lib.rs:10:24",
+    "lines": [
+     "target `api`: Cargo failed to build the tests: error: this file contains an unclosed delimiter"
+    ]
+   },
+   {
+    "tool": "build",
+    "case": "mismatch_other 0",
+    "location": "api/src/lib.rs:10:22",
+    "lines": [
+     "target `api`, package `api`: the doctest package failed to build: error[E0308]: mismatched types (expected `bool`, found `&str`)"
+    ]
+   },
+   {
+    "tool": "build",
+    "case": "mismatch_other 1",
+    "location": "api/src/lib.rs:10:22",
+    "lines": [
+     "target `api`: Cargo failed to build the tests: error[E0308]: mismatched types (expected `bool`, found `&str`)"
+    ]
+   },
+   {
+    "tool": "build",
+    "case": "go 0",
+    "location": "p/p.go:5:23",
+    "lines": [
+     "target `api`: Go could not build or list its tests: cannot use \"no\" (untyped string constant) as int value in return statement"
+    ]
+   }
+  ]
+ }
+]

@@ -2,6 +2,7 @@
 
 mod scan;
 
+use super::cargo::compile_error::CompileError;
 use super::ids::RUSTDOC_PREFIX;
 use super::{DocPackage, Planned};
 use fastgate_diag::{Diagnostic, codes::run as code};
@@ -160,11 +161,14 @@ fn run_package(
         scan::Evidence::Cases(rows) => (rows, None),
         scan::Evidence::BuildFailed => (
             Vec::new(),
-            Some(*problem(
-                &code::TARGET_FAILED,
-                ctx.target,
-                &package.name,
-                "the doctest package failed to build",
+            Some(CompileError::explain(
+                CompileError::printed(&captured.stderr),
+                *problem(
+                    &code::TARGET_FAILED,
+                    ctx.target,
+                    &package.name,
+                    "the doctest package failed to build",
+                ),
             )),
         ),
         scan::Evidence::Incomplete(rows, why) => (

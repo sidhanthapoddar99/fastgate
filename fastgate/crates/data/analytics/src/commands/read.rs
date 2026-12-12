@@ -4,6 +4,7 @@ mod causes;
 mod days;
 mod recent;
 
+use super::disk::Last;
 use super::{Cause, Command, Measured, Parts};
 use crate::Reader;
 use crate::store::COMMANDS_SCHEMA;
@@ -18,7 +19,10 @@ pub struct Read {
     pub today: Today,
     /// The newest commands, newest first.
     pub commands: Vec<Command>,
-    /// How many commands the store keeps, and when the oldest started.
+    /// How many commands dated after today the store keeps. The clock was ahead when they ran, so
+    /// nothing else here counts them until their day comes.
+    pub ahead: u64,
+    /// How many other commands it keeps, and when the oldest started.
     pub kept: u64,
     pub oldest_ms: Option<i64>,
     /// The causes seen last, newest first.
@@ -26,6 +30,8 @@ pub struct Read {
     pub wholes: Vec<WholeRow>,
     pub days: Vec<DayRow>,
     pub disks: Vec<DiskDay>,
+    /// Each disk's newest reading.
+    pub disk_last: Vec<Last>,
 }
 
 /// Today on this computer's calendar.
@@ -141,24 +147,20 @@ pub struct DiskDay {
     pub since_ms: i64,
     /// Some writes could not be counted, so `bytes` is a floor.
     pub partial: bool,
-    /// The last reading: its boot, its counter and its time.
-    pub boot: String,
-    pub counter: i64,
-    pub read_ms: i64,
 }
 
-/// Reads the newest `commands` and `causes`, and every day's numbers. `None` for a store an older
+/// Reads the newest `commands` and `causes`, and every day's numbers, as they stand at `now_ms`. `None` for a store an older
 /// fastgate made and this one has not written yet, which holds none of it.
 pub fn read(
     reader: &Reader,
-    commands: usize,
-    causes: usize,
+    now_ms: i64,
+    (commands, causes): (usize, usize),
 ) -> fastgate_diag::Result<Option<Read>> {
     if reader.schema()?.written < COMMANDS_SCHEMA {
         return Ok(None);
     }
     reader.in_one_snapshot(|reader| {
-        read_rows(reader.connection(), commands, causes)
+        read_rows(reader.connection(), now_ms, (commands, causes))
             .map(Some)
             .map_err(|e| {
                 let cause = format!("reading the kept commands from the store failed: {e}");
@@ -167,12 +169,16 @@ pub fn read(
     })
 }
 
-fn read_rows(conn: &Connection, commands: usize, causes: usize) -> rusqlite::Result<Read> {
+fn read_rows(
+    conn: &Connection,
+    now_ms: i64,
+    (commands, causes): (usize, usize),
+) -> rusqlite::Result<Read> {
     let today = conn.query_row(
-        "SELECT date('now', 'localtime'),
-           1000 * unixepoch('now', 'localtime', 'start of day', 'utc'),
-           1000 * unixepoch('now', 'localtime', 'start of day', '+1 day', 'utc')",
-        [],
+        "SELECT date(?1, 'unixepoch', 'localtime'),
+           1000 * unixepoch(?1, 'unixepoch', 'localtime', 'start of day', 'utc'),
+           1000 * unixepoch(?1, 'unixepoch', 'localtime', 'start of day', '+1 day', 'utc')",
+        [now_ms / 1000],
         |row| {
             Ok(Today {
                 day: row.get(0)?,
@@ -181,19 +187,24 @@ fn read_rows(conn: &Connection, commands: usize, causes: usize) -> rusqlite::Res
             })
         },
     )?;
-    let (kept, oldest_ms) = conn.query_row(
-        "SELECT count(*), min(started_ms) FROM command_run",
-        [],
-        |row| Ok((unsigned(row.get(0)?), row.get(1)?)),
+    let (kept, oldest_ms, ahead) = conn.query_row(
+        "SELECT count(*) FILTER (WHERE started_ms < ?1),
+           min(started_ms) FILTER (WHERE started_ms < ?1),
+           count(*) FILTER (WHERE started_ms >= ?1)
+         FROM command_run",
+        [today.ends_ms],
+        |row| Ok((unsigned(row.get(0)?), row.get(1)?, unsigned(row.get(2)?))),
     )?;
     Ok(Read {
-        commands: recent::recent(conn, commands)?,
+        commands: recent::recent(conn, commands, today.ends_ms)?,
+        ahead,
         kept,
         oldest_ms,
-        causes: causes::seen(conn, causes)?,
+        causes: causes::seen(conn, causes, today.ends_ms)?,
         wholes: days::wholes(conn, &today.day)?,
         days: days::days(conn, &today.day)?,
         disks: days::disks(conn, &today.day)?,
+        disk_last: days::last(conn)?,
         today,
     })
 }

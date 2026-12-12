@@ -21,10 +21,13 @@ impl Reader {
         (now, at_ms): (Instant, u64),
         every: Duration,
     ) {
-        // Every age counts from today, so a new day is read again although no file changed.
+        // Every age counts from today, so another day, a later one or the one a corrected clock
+        // gives, is read again although no file changed.
         let today = self.kept().and_then(|read| read.today.as_ref());
-        let new_day = today
-            .is_some_and(|today| i64::try_from(at_ms).is_ok_and(|at_ms| at_ms >= today.ends_ms));
+        let new_day = today.is_some_and(|today| {
+            i64::try_from(at_ms)
+                .is_ok_and(|at_ms| !(today.starts_ms..today.ends_ms).contains(&at_ms))
+        });
         if new_day || !Stored::stands(self.0.as_ref(), &stamp, now, every) {
             let runs = history.map_or(&[][..], |read| &read.history.runs);
             self.0 = Some(Stored::read(home, stamp, now, |r| read(r, at_ms, runs)));
@@ -38,6 +41,7 @@ impl Reader {
     pub(super) fn disks(&self) -> Kept<'_> {
         self.kept().map_or_else(Kept::default, |read| Kept {
             days: &read.disks,
+            last: &read.disk_last,
             today: read.today.as_ref(),
         })
     }

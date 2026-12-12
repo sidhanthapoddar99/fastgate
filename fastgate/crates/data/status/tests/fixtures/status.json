@@ -644,6 +644,7 @@
     "failures": []
    }
   ],
+  "ahead": 0,
   "kept": 3,
   "oldest_ms": 1764500400000,
   "keep_days": 92,

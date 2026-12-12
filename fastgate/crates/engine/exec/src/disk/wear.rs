@@ -6,6 +6,7 @@
 use serde_json::Value;
 use std::path::Path;
 use std::process::Command;
+use std::time::{Duration, Instant};
 
 const SERVICE: &str = "org.freedesktop.UDisks2";
 const ROOT: &str = "/org/freedesktop/UDisks2";
@@ -26,13 +27,24 @@ pub struct Unread {
     pub fix: Option<String>,
 }
 
-/// The wear of the disk the kernel calls `name`. It starts a helper and can take two seconds when
+/// The longest the questions about one disk may take together.
+const LIMIT: Duration = Duration::from_secs(2);
+
+/// Which stream of the helper is read.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Stream {
+    Answer,
+    Refusal,
+}
+
+/// The wear of the disk the kernel calls `name`. It starts a helper and can take [`LIMIT`] when
 /// the service hangs, so a run never asks it.
 pub fn wear(name: &str) -> Result<Wear, Unread> {
     if !Path::new("/sys/block").join(name).exists() {
         return Err(unread("fastgate reads a disk's wear only on Linux"));
     }
-    read(name, &ask)
+    let end = Instant::now() + LIMIT;
+    read(name, &|call| ask("busctl", call, end))
 }
 
 fn unread(reason: impl Into<String>) -> Unread {
@@ -82,23 +94,36 @@ fn read(name: &str, ask: &dyn Fn(&[&str]) -> Result<Value, Unread>) -> Result<We
     }
 }
 
-fn ask(call: &[&str]) -> Result<Value, Unread> {
-    let mut command = Command::new("busctl");
-    command
-        .args([
-            "--system",
-            "--timeout=2",
-            "--allow-interactive-authorization=no",
-            "--auto-start=no",
-            "--json=short",
-        ])
-        .args(call);
-    let out = fastgate_base::launch::output(&mut command)
-        .map_err(|e| unread(format!("`busctl` could not ask the udisks service: {e}")))?;
-    if !out.status.success() {
-        return Err(refused(&String::from_utf8_lossy(&out.stderr)));
+/// Asks over the system bus, giving up at `end` even when `busctl` ignores its own time limit.
+fn ask(program: &str, call: &[&str], end: Instant) -> Result<Value, Unread> {
+    let command = || {
+        let mut command = Command::new(program);
+        command
+            .args([
+                "--system",
+                "--allow-interactive-authorization=no",
+                "--auto-start=no",
+                "--json=short",
+            ])
+            .args(call);
+        command
+    };
+    let failed = |e: std::io::Error| {
+        unread(match e.kind() {
+            std::io::ErrorKind::TimedOut => format!(
+                "the udisks service did not answer within {} seconds",
+                LIMIT.as_secs()
+            ),
+            _ => format!("`busctl` could not ask the udisks service: {e}"),
+        })
+    };
+    let (status, said) = super::host::bus(command(), Stream::Answer, end).map_err(failed)?;
+    if !status.success() {
+        // One call keeps one stream, so the reason of a refusal is asked for on its own.
+        let (_, why) = super::host::bus(command(), Stream::Refusal, end).map_err(failed)?;
+        return Err(refused(&String::from_utf8_lossy(&why)));
     }
-    serde_json::from_slice(&out.stdout).map_err(|e| {
+    serde_json::from_slice(&said).map_err(|e| {
         unread(format!(
             "the udisks service's answer could not be read: {e}"
         ))
@@ -161,5 +186,24 @@ mod tests {
         let other = refused("Call failed: Access denied");
         assert_eq!(other.fix, None);
         assert!(other.reason.contains("Access denied"));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_helper_that_hangs_is_given_up_on_at_the_limit() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().expect("temp");
+        let fake = dir.path().join("hangs");
+        std::fs::write(&fake, "#!/bin/sh\nsleep 3 &\nsleep 3\n").expect("write");
+        std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o700)).expect("mode");
+        let began = Instant::now();
+        let end = began + Duration::from_millis(300);
+        let why = ask(fake.to_str().expect("path"), &["call"], end).expect_err("no answer");
+        assert!(why.reason.contains("did not answer within"), "{why:?}");
+        assert!(
+            began.elapsed() < Duration::from_secs(2),
+            "{:?}",
+            began.elapsed()
+        );
     }
 }

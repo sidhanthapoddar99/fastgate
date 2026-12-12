@@ -96,7 +96,7 @@ fn insert_command(tx: &Transaction<'_>, c: &Command) -> rusqlite::Result<()> {
     }
     insert_reused(tx, &day, c)?;
     insert_failures(tx, c, ended_ms)?;
-    prune(tx, c.started_ms, &day)
+    prune(tx, &day)
 }
 
 fn insert_target(tx: &Transaction<'_>, id: &str, t: &TargetCost) -> rusqlite::Result<()> {
@@ -270,7 +270,7 @@ fn earned(tx: &Transaction<'_>, project: &str, r: &Reused) -> rusqlite::Result<O
 
 fn insert_failures(tx: &Transaction<'_>, c: &Command, ended_ms: i64) -> rusqlite::Result<()> {
     for f in &c.failures {
-        let key = cause_key(&f.cause);
+        let key = cause_key(&f.cause, &c.worktree);
         tx.prepare_cached(
             "INSERT INTO failure_cause (project, cause_key, target, location, cause, first_ms, last_ms)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6)
@@ -308,14 +308,36 @@ fn insert_failures(tx: &Transaction<'_>, c: &Command, ended_ms: i64) -> rusqlite
     Ok(())
 }
 
-/// Drops what is older than [`KEEP_DAYS`] before the command that was just written.
-fn prune(tx: &Transaction<'_>, now_ms: i64, day: &str) -> rusqlite::Result<()> {
-    let oldest = now_ms - i64::from(KEEP_DAYS) * 86_400_000;
-    tx.prepare_cached("DELETE FROM command_run WHERE started_ms < ?1")?
-        .execute([oldest])?;
-    tx.prepare_cached("DELETE FROM failure_cause WHERE last_ms < ?1")?
-        .execute([oldest])?;
-    tx.prepare_cached("DELETE FROM day_total WHERE day < date(?1, ?2)")?
-        .execute(params![day, format!("-{KEEP_DAYS} days")])?;
+/// Keeps the newest [`KEEP_DAYS`] days that have commands, and drops what is before them.
+///
+/// The days are counted, never measured from this command's date, because a computer's clock can
+/// be wrong. One date far ahead then costs at most the oldest day, not the history. One far behind
+/// is itself the oldest day. And a computer that was off for months still has what it had.
+fn prune(tx: &Transaction<'_>, day: &str) -> rusqlite::Result<()> {
+    let new = tx
+        .prepare_cached("INSERT OR IGNORE INTO command_day (day) VALUES (?1)")?
+        .execute([day])?;
+    if new == 0 {
+        return Ok(());
+    }
+    let oldest: Option<String> = tx
+        .prepare_cached("SELECT day FROM command_day ORDER BY day DESC LIMIT 1 OFFSET ?1")?
+        .query_row([KEEP_DAYS - 1], |row| row.get(0))
+        .optional()?;
+    let Some(oldest) = oldest else {
+        return Ok(());
+    };
+    tx.execute("DELETE FROM command_day WHERE day < ?1", [&oldest])?;
+    tx.execute("DELETE FROM day_total WHERE day < ?1", [&oldest])?;
+    tx.execute(
+        "DELETE FROM command_run WHERE started_ms < 1000 * unixepoch(?1, 'utc')",
+        [&oldest],
+    )?;
+    tx.execute(
+        "DELETE FROM failure_cause WHERE NOT EXISTS (
+           SELECT 1 FROM command_failure f JOIN command_run c ON c.id = f.command_id
+           WHERE f.cause_key = failure_cause.cause_key AND c.project = failure_cause.project)",
+        [],
+    )?;
     Ok(())
 }

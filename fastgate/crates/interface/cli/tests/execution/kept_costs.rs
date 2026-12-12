@@ -223,12 +223,29 @@ fn a_gate_is_one_row_with_its_steps_beside_its_targets() {
     );
 }
 
+/// Runs the three targets twice and gives the fixture, where the second run reuses every pass, or
+/// runs each again as a sample when `draw` is set.
+fn twice(draw: bool) -> super::stage_timers::Fixture {
+    let fixture = super::stage_timers::Fixture::new();
+    let marks = tempfile::tempdir().expect("temp");
+    let file = marks.path().join("draw");
+    let env = [("FG_TEST_DRAW_SAMPLES", file.to_str().expect("UTF-8"))];
+    fixture.run_json(&[], &env);
+    if draw {
+        fs::write(&file, "").expect("draw every sample");
+    }
+    let second = fixture.run_json(&[], &env);
+    for target in second["targets"].as_array().expect("targets") {
+        assert_eq!(target["cache"]["state"] == "sampled", draw, "{second}");
+    }
+    fixture
+}
+
+const DAY: &str = "SELECT target || '|' || runs || '|' || reused FROM day_total ORDER BY target";
+
 #[test]
 fn a_reused_pass_is_kept_apart_with_the_time_of_the_run_that_earned_it() {
-    let fixture = super::stage_timers::Fixture::new();
-    for _ in 0..2 {
-        fixture.run_json(&[], &[]);
-    }
+    let fixture = twice(false);
     let reused = rows(
         &fixture.sample,
         "SELECT r.target || '|' || (r.saved_ns = t.wall_ns) FROM command_reused r \
@@ -243,10 +260,46 @@ fn a_reused_pass_is_kept_apart_with_the_time_of_the_run_that_earned_it() {
     );
     assert_eq!(built, ["1"], "the first run built its targets");
     assert_eq!(
-        rows(
-            &fixture.sample,
-            "SELECT target || '|' || runs || '|' || reused FROM day_total ORDER BY target"
-        ),
+        rows(&fixture.sample, DAY),
         ["alpha|1|1", "beta|1|1", "gamma|1|1"]
     );
+}
+
+#[test]
+fn a_pass_run_again_as_a_sample_is_a_run_and_saved_nothing() {
+    let fixture = twice(true);
+    let saved = "SELECT CAST(count(*) AS TEXT) FROM command_reused";
+    assert_eq!(rows(&fixture.sample, saved), ["0"]);
+    assert_eq!(
+        rows(&fixture.sample, DAY),
+        ["alpha|2|0", "beta|2|0", "gamma|2|0"]
+    );
+}
+
+#[test]
+fn a_kept_cause_shows_no_secret_of_the_failure_it_came_from() {
+    let secret = "s3cr3t-value-123";
+    let sample = Sample::new();
+    config(
+        &sample,
+        "[target.t]\nrunner = 'command'\njunit = true\ncommand = ['sh', 'leaks.sh']\n",
+    );
+    let script = r#"cat > "$FASTGATE_JUNIT" <<END
+<testsuites><testsuite name="s"><testcase classname="s" name="case $API_TOKEN" time="0.01">
+<failure message="token $API_TOKEN">panicked at src/$API_TOKEN.rs:3:4:
+refused $API_TOKEN</failure></testcase></testsuite></testsuites>
+END
+exit 1
+"#;
+    fs::write(sample.dir.path().join("leaks.sh"), script).expect("script");
+    let (doc, out) = sample.json_env(&["run", "t"], &[("API_TOKEN", secret)]);
+    assert_eq!(code(&out), 1, "{doc}");
+    let kept = rows(
+        &sample,
+        "SELECT coalesce(c.location, '') || '|' || c.cause || '|' || f.case_id || '|' || f.same_cases
+         FROM command_failure f JOIN failure_cause c USING (cause_key)",
+    );
+    assert_eq!(kept.len(), 1, "{kept:?}");
+    assert!(kept[0].contains("[redacted]"), "{kept:?}");
+    assert!(!kept[0].contains(secret), "{kept:?}");
 }

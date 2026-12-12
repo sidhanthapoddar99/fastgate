@@ -272,16 +272,21 @@ CREATE TABLE day_total (
   phases_unknown INTEGER NOT NULL,
   PRIMARY KEY (day, project, kind, target, worktree)
 ) STRICT;
+CREATE TABLE command_day (day TEXT PRIMARY KEY NOT NULL) STRICT;
 CREATE TABLE disk_day (
-  day TEXT NOT NULL,
   disk TEXT NOT NULL,
+  day TEXT NOT NULL,
   bytes INTEGER NOT NULL,
   since_ms INTEGER NOT NULL,
+  partial INTEGER NOT NULL,
+  PRIMARY KEY (disk, day)
+) STRICT;
+CREATE TABLE disk_last (
+  disk TEXT PRIMARY KEY NOT NULL,
+  day TEXT NOT NULL,
   boot TEXT NOT NULL,
   counter INTEGER NOT NULL,
-  read_ms INTEGER NOT NULL,
-  partial INTEGER NOT NULL,
-  PRIMARY KEY (day, disk)
+  read_ms INTEGER NOT NULL
 ) STRICT;
 ";
 

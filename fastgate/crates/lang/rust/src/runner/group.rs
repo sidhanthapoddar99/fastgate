@@ -13,6 +13,7 @@
 
 mod call;
 
+use super::cargo::compile_error::CompileError;
 use super::cargo::{self, Artifact, Build, BuildMessages};
 use super::{Planned, incomplete, shared};
 use crate::jobs::Funding;
@@ -87,7 +88,10 @@ pub(super) fn build(
             ctx.launcher.note(&why);
             Ok(None)
         }
-        Outcome::Failed(broken) => Ok(Some((failed(ctx, &broken), shared_build))),
+        Outcome::Failed(broken) => {
+            let error = parsed.first_error(|package| own.contains(package));
+            Ok(Some((failed(ctx, &broken, error), shared_build)))
+        }
         Outcome::Fault(why) => Err(incomplete(ctx, why)),
     }
 }
@@ -166,7 +170,7 @@ fn unfinished<'m>(
 ) -> Option<Outcome<'m>> {
     let broken: Vec<&str> = parsed
         .broken
-        .iter()
+        .keys()
         .filter(|package| own.contains(*package))
         .filter_map(|id| metadata.find(id).map(|package| package.name.as_str()))
         .collect();
@@ -327,13 +331,16 @@ fn library(kind: &[String]) -> bool {
 }
 
 /// The target's failure: Cargo reported a compile error in one of its own packages.
-fn failed(ctx: &RunCtx<'_>, broken: &[&str]) -> Build {
+fn failed(ctx: &RunCtx<'_>, broken: &[&str], error: Option<CompileError>) -> Build {
     let names = ticked(broken);
-    Build::Failed(Diagnostic::error(
-        &code::TARGET_FAILED,
-        format!(
-            "target `{}`: Cargo failed to build the tests ({names} did not compile)",
-            ctx.target
+    Build::Failed(CompileError::explain(
+        error,
+        Diagnostic::error(
+            &code::TARGET_FAILED,
+            format!(
+                "target `{}`: Cargo failed to build the tests ({names} did not compile)",
+                ctx.target
+            ),
         ),
     ))
 }

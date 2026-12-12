@@ -6,7 +6,7 @@
 
 use super::{DiskDay, KEEP_DAYS, Today};
 use crate::timings::clamp;
-use rusqlite::{OptionalExtension, Transaction, params};
+use rusqlite::{OptionalExtension, Row, Transaction, params};
 
 /// One reading of a disk's counter.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -21,11 +21,23 @@ pub struct DiskReading {
     pub counter: u64,
 }
 
-struct Last {
-    day: String,
-    boot: String,
-    counter: i64,
-    read_ms: i64,
+/// The newest reading of a disk that was written down.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Last {
+    pub disk: String,
+    pub day: String,
+    pub boot: String,
+    pub counter: i64,
+    pub read_ms: i64,
+}
+
+impl Last {
+    /// Whether `now` was made before this one: two runs that end together can write their readings
+    /// in the other order. The clock alone cannot say, because it may have been set back, and the
+    /// counter only grows within one boot, so both must say so.
+    fn is_after(&self, now: &DiskReading) -> bool {
+        self.boot == now.boot && now.read_ms <= self.read_ms && clamp(now.counter) <= self.counter
+    }
 }
 
 /// What a reading adds to its day.
@@ -36,52 +48,42 @@ struct Added {
 }
 
 /// What a disk took today up to `now`, as [`add`] would count it, so a view agrees with the next
-/// command's record. `last` is the disk's newest kept day.
-pub fn so_far(last: Option<&DiskDay>, today: &Today, now: &DiskReading) -> DiskDay {
-    let before = last.map(|day| Last {
-        day: day.day.clone(),
-        boot: day.boot.clone(),
-        counter: day.counter,
-        read_ms: day.read_ms,
-    });
-    let same_day = last.filter(|day| day.day == today.day);
-    if let Some(day) = same_day.filter(|day| now.read_ms <= day.read_ms) {
-        return day.clone();
+/// command's record. `kept` is the disk's row of today, when it has one.
+pub fn so_far(
+    last: Option<&Last>,
+    kept: Option<&DiskDay>,
+    today: &Today,
+    now: &DiskReading,
+) -> DiskDay {
+    if last.is_some_and(|last| last.is_after(now)) {
+        return kept.cloned().unwrap_or_else(|| DiskDay {
+            age: 0,
+            day: today.day.clone(),
+            disk: now.disk.clone(),
+            bytes: 0,
+            since_ms: now.read_ms,
+            partial: true,
+        });
     }
-    let booted_today = now.booted_ms >= today.starts_ms;
-    let added = added(now, before.as_ref(), &today.day, booted_today);
+    let added = added(now, last, &today.day, now.booted_ms >= today.starts_ms);
     DiskDay {
         age: 0,
         day: today.day.clone(),
         disk: now.disk.clone(),
-        bytes: same_day
+        bytes: kept
             .map_or(0, |day| day.bytes)
             .saturating_add(added.bytes.unsigned_abs()),
-        since_ms: same_day.map_or(added.since_ms, |day| day.since_ms),
-        partial: added.partial || same_day.is_some_and(|day| day.partial),
-        boot: now.boot.clone(),
-        counter: clamp(now.counter),
-        read_ms: now.read_ms,
+        since_ms: kept.map_or(added.since_ms, |day| day.since_ms),
+        partial: added.partial || kept.is_some_and(|day| day.partial),
     }
 }
 
 pub(super) fn add(tx: &Transaction<'_>, reading: &DiskReading) -> rusqlite::Result<()> {
     let last = tx
-        .prepare_cached(
-            "SELECT day, boot, counter, read_ms FROM disk_day WHERE disk = ?1
-             ORDER BY read_ms DESC LIMIT 1",
-        )?
-        .query_row([&reading.disk], |row| {
-            Ok(Last {
-                day: row.get(0)?,
-                boot: row.get(1)?,
-                counter: row.get(2)?,
-                read_ms: row.get(3)?,
-            })
-        })
+        .prepare_cached("SELECT disk, day, boot, counter, read_ms FROM disk_last WHERE disk = ?1")?
+        .query_row([&reading.disk], last_row)
         .optional()?;
-    // Two runs that end together can write their readings in the other order.
-    if last.as_ref().is_some_and(|l| reading.read_ms <= l.read_ms) {
+    if last.as_ref().is_some_and(|last| last.is_after(reading)) {
         return Ok(());
     }
     let today = day_of(tx, reading.read_ms)?;
@@ -94,25 +96,46 @@ pub(super) fn add(tx: &Transaction<'_>, reading: &DiskReading) -> rusqlite::Resu
         )?;
     }
     tx.prepare_cached(
-        "INSERT INTO disk_day (day, disk, bytes, since_ms, boot, counter, read_ms, partial)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
-         ON CONFLICT (day, disk) DO UPDATE SET bytes = bytes + excluded.bytes,
-           boot = excluded.boot, counter = excluded.counter, read_ms = excluded.read_ms,
+        "INSERT INTO disk_day (disk, day, bytes, since_ms, partial) VALUES (?1, ?2, ?3, ?4, ?5)
+         ON CONFLICT (disk, day) DO UPDATE SET bytes = bytes + excluded.bytes,
            partial = max(partial, excluded.partial)",
     )?
     .execute(params![
-        today,
         reading.disk,
+        today,
         added.bytes,
         added.since_ms,
+        added.partial,
+    ])?;
+    tx.prepare_cached(
+        "INSERT OR REPLACE INTO disk_last (disk, day, boot, counter, read_ms)
+         VALUES (?1, ?2, ?3, ?4, ?5)",
+    )?
+    .execute(params![
+        reading.disk,
+        today,
         reading.boot,
         clamp(reading.counter),
         reading.read_ms,
-        added.partial,
     ])?;
-    tx.prepare_cached("DELETE FROM disk_day WHERE day < date(?1, ?2)")?
-        .execute(params![today, format!("-{KEEP_DAYS} days")])?;
+    // The days are counted, so a reading dated far ahead costs at most the oldest day.
+    tx.prepare_cached(
+        "DELETE FROM disk_day WHERE disk = ?1 AND day <
+           (SELECT day FROM disk_day WHERE disk = ?1 ORDER BY day DESC LIMIT 1 OFFSET ?2)",
+    )?
+    .execute(params![reading.disk, KEEP_DAYS - 1])?;
     Ok(())
+}
+
+/// A row of `disk_last`, with its columns in the order [`Last`] has them.
+pub(super) fn last_row(row: &Row<'_>) -> rusqlite::Result<Last> {
+    Ok(Last {
+        disk: row.get(0)?,
+        day: row.get(1)?,
+        boot: row.get(2)?,
+        counter: row.get(3)?,
+        read_ms: row.get(4)?,
+    })
 }
 
 fn added(reading: &DiskReading, last: Option<&Last>, today: &str, booted_today: bool) -> Added {
@@ -136,13 +159,15 @@ fn added(reading: &DiskReading, last: Option<&Last>, today: &str, booted_today: 
         // it holds now was written since, so it is a floor.
         Some(l) if counter < l.counter => Added {
             bytes: counter,
-            since_ms: l.read_ms,
+            since_ms: l.read_ms.min(reading.read_ms),
             partial: true,
         },
+        // A last reading dated after this one was made with the clock ahead. What it counted is
+        // under a day that has not come, so today is a floor.
         Some(l) => Added {
             bytes: counter - l.counter,
-            since_ms: l.read_ms,
-            partial: false,
+            since_ms: l.read_ms.min(reading.read_ms),
+            partial: l.day.as_str() > today,
         },
     }
 }

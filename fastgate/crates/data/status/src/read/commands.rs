@@ -27,6 +27,7 @@ pub(crate) struct Read {
     /// Every disk's kept days, and the day they were read on. `None` before this version's first
     /// command.
     pub disks: Vec<kept::DiskDay>,
+    pub disk_last: Vec<kept::Last>,
     pub today: Option<kept::Today>,
 }
 
@@ -36,7 +37,11 @@ pub(crate) fn read(
     now_ms: u64,
     history: &[RunResult],
 ) -> fastgate_diag::Result<Read> {
-    let read = kept::read(reader, RUNS, CAUSES)?;
+    let read = kept::read(
+        reader,
+        i64::try_from(now_ms).unwrap_or(i64::MAX),
+        (RUNS, CAUSES),
+    )?;
     let today = read.as_ref().map(|read| read.today.clone());
     let read = read.unwrap_or_default();
     let mut runs: Vec<CommandRun> = read.commands.iter().map(run).collect();
@@ -49,6 +54,7 @@ pub(crate) fn read(
         commands: Commands {
             runs,
             kept: read.kept,
+            ahead: read.ahead,
             oldest_ms: read.oldest_ms,
             keep_days: KEEP_DAYS,
             causes: read.causes.iter().map(cause).collect(),
@@ -57,6 +63,7 @@ pub(crate) fn read(
             read_at_ms: now_ms,
         },
         disks: read.disks,
+        disk_last: read.disk_last,
         today,
     })
 }

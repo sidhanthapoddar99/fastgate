@@ -8,10 +8,13 @@ use serde::{Deserialize, Serialize};
 pub struct Commands {
     /// The newest commands, newest first. The numbers of the days count every kept one.
     pub runs: Vec<CommandRun>,
-    /// How many commands are kept, and when the oldest started.
+    /// How many commands dated after today are kept. The clock was ahead when they ran, so no
+    /// other number here counts them until their day comes.
+    pub ahead: u64,
+    /// How many other commands are kept, and when the oldest started.
     pub kept: u64,
     pub oldest_ms: Option<i64>,
-    /// A command, a cause and a day's totals are kept this long.
+    /// The newest days with commands are kept, this many of them.
     pub keep_days: u32,
     /// The causes met last, newest first.
     pub causes: Vec<FailureCause>,

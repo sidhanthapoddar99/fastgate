@@ -1,10 +1,13 @@
 //! Cargo supplies build completion, compiled harnesses, package roots and runtime paths.
 
+pub(super) mod compile_error;
+
 use super::ids::rust_binary_id;
 use super::{DocPackage, incomplete, remaining};
 use crate::jobs::Funding;
 use crate::metadata::Query;
 use crate::metadata::runner::{Metadata, Package};
+use compile_error::CompileError;
 use fastgate_diag::{Diagnostic, codes::run as code};
 use fastgate_exec::process::Retire;
 use fastgate_exec::process::capture::MAX_OUTPUT;
@@ -296,9 +299,15 @@ fn alone(
     match (result.end.exit, parsed.finished) {
         (Some(0), Some(true)) => {}
         (Some(101), Some(false)) => {
-            return Ok(Build::Failed(Diagnostic::error(
-                &code::TARGET_FAILED,
-                format!("target `{}`: Cargo failed to build the tests", ctx.target),
+            let error = parsed
+                .first_error(|_| true)
+                .or_else(|| CompileError::printed(&result.stderr));
+            return Ok(Build::Failed(CompileError::explain(
+                error,
+                Diagnostic::error(
+                    &code::TARGET_FAILED,
+                    format!("target `{}`: Cargo failed to build the tests", ctx.target),
+                ),
             )));
         }
         _ => {
@@ -312,6 +321,15 @@ fn alone(
 }
 
 impl BuildMessages {
+    /// The error of the first broken package that `counts`, in the order of their IDs, because the
+    /// order Cargo builds them in differs from run to run.
+    pub(super) fn first_error(&self, counts: impl Fn(&str) -> bool) -> Option<CompileError> {
+        let mut broken = self.broken.iter();
+        broken
+            .find(|(package, _)| counts(package))
+            .map(|(_, error)| error.clone())
+    }
+
     /// Whether the binaries load Rust's dynamic runtime, which only a rustc call can place.
     pub(super) fn needs_runtime(&self, ctx: &RunCtx<'_>) -> bool {
         self.dynamic_runtime || prefers_dynamic(ctx)
@@ -392,8 +410,8 @@ pub(super) struct BuildMessages {
     pub artifacts: Vec<Artifact>,
     linked: BTreeSet<PathBuf>,
     dynamic_runtime: bool,
-    /// The packages whose code Cargo reported an error in.
-    pub broken: BTreeSet<String>,
+    /// The packages whose code Cargo reported an error in, each with its first one.
+    pub broken: BTreeMap<String, CompileError>,
 }
 
 /// The compiled target an artifact message names.
@@ -486,11 +504,11 @@ impl BuildMessages {
                 {
                     ctx.launcher.note(rendered);
                 }
-                if message["message"]["level"] == "error" {
+                if let Some(error) = CompileError::read(&message) {
                     let package = message["package_id"].as_str().ok_or_else(|| {
                         incomplete(ctx, "a Cargo compiler error named no package")
                     })?;
-                    build.broken.insert(package.to_owned());
+                    build.broken.entry(package.to_owned()).or_insert(error);
                 }
             }
             Some("build-script-executed") => {

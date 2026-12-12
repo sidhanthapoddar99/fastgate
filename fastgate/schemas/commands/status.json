@@ -347,6 +347,7 @@
           "required": [
             "state",
             "runs",
+            "ahead",
             "kept",
             "oldest_ms",
             "keep_days",
@@ -358,6 +359,11 @@
           "properties": {
             "state": {"const": "read"},
             "runs": {"type": "array", "items": {"$ref": "#/$defs/command_run"}},
+            "ahead": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "Commands dated after today, made with the clock ahead. Nothing else here counts them."
+            },
             "kept": {"type": "integer", "minimum": 0},
             "oldest_ms": {"oneOf": [{"type": "integer"}, {"type": "null"}]},
             "keep_days": {"type": "integer", "minimum": 0},

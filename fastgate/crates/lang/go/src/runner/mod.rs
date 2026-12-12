@@ -123,11 +123,13 @@ impl GoRunner<'_> {
         if ended.exit == Some(1)
             && (listed.packages.build_failed || listed.packages.failed().next().is_some())
         {
-            return Err(Box::new(Listing::Unbuilt(Diagnostic::error(
-                &code::TARGET_FAILED,
-                format!(
-                    "target `{}`: Go could not build or list its tests",
-                    ctx.target
+            return Err(Box::new(Listing::Unbuilt(listed.packages.explain(
+                Diagnostic::error(
+                    &code::TARGET_FAILED,
+                    format!(
+                        "target `{}`: Go could not build or list its tests",
+                        ctx.target
+                    ),
                 ),
             ))));
         }
@@ -180,10 +182,10 @@ fn report(
 ) -> (RunEnd, Vec<Diagnostic>) {
     let mut faults = Vec::new();
     if results.packages.build_failed {
-        faults.push(Diagnostic::error(
+        faults.push(results.packages.explain(Diagnostic::error(
             &code::TARGET_FAILED,
             format!("target `{target}`: Go could not build its tests"),
-        ));
+        )));
     }
     if let Some(why) = &results.fault {
         faults.push(Diagnostic::error(&code::REPORT_DISAGREES, why.clone()));

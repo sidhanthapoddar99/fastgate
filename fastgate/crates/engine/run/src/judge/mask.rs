@@ -27,9 +27,14 @@ pub fn shown(
     v
 }
 
-/// `d` with `redact` applied to its cause, notes and next command.
+/// `d` with `redact` applied to its cause, place, notes and next command.
 pub fn mask_diagnostic(d: &mut Diagnostic, redact: &dyn Fn(&str) -> String) {
     d.cause = redact(&d.cause);
+    if let Some(place) = &mut d.location
+        && let Some(file) = place.file.to_str()
+    {
+        place.file = redact(file).into();
+    }
     for n in &mut d.notes {
         *n = redact(n);
     }
@@ -76,6 +81,21 @@ fn shown_ids<'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use fastgate_diag::{Location, codes::run::TARGET_FAILED};
+
+    #[test]
+    fn a_diagnostic_shows_no_secret_in_any_of_its_parts() {
+        let mut said = Diagnostic::error(&TARGET_FAILED, "no key")
+            .at(Location::file("src/key.rs").at(1, 2))
+            .note("key")
+            .next("cat key");
+        mask_diagnostic(&mut said, &|s| s.replace("key", "*"));
+        assert!(
+            !format!("{said:?}").replace("key: None", "").contains("key"),
+            "{said:?}"
+        );
+        assert_eq!(said.location, Some(Location::file("src/*.rs").at(1, 2)));
+    }
 
     #[test]
     fn ids_that_meet_once_masked_stay_apart_and_keep_their_order() {

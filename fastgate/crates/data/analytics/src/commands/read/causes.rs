@@ -9,6 +9,7 @@ use std::collections::HashMap;
 struct Met {
     worktree: String,
     started_ms: i64,
+    ended_ms: i64,
     commit: Option<String>,
     filter: Option<String>,
     command: String,
@@ -30,7 +31,8 @@ struct Pass {
 /// Passes by project, target and worktree, oldest first.
 type Passes = HashMap<(String, String, String), Vec<Pass>>;
 
-pub(super) fn seen(conn: &Connection, limit: usize) -> rusqlite::Result<Vec<Seen>> {
+/// The newest `limit` causes, from the commands that started before `before_ms`.
+pub(super) fn seen(conn: &Connection, limit: usize, before_ms: i64) -> rusqlite::Result<Vec<Seen>> {
     let mut statement = conn.prepare(
         "SELECT project, cause_key, target, location, cause, first_ms, last_ms FROM failure_cause
          ORDER BY last_ms DESC, cause_key LIMIT ?1",
@@ -60,8 +62,8 @@ pub(super) fn seen(conn: &Connection, limit: usize) -> rusqlite::Result<Vec<Seen
             })
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
-    let mut met = met(conn)?;
-    let passes = passes(conn)?;
+    let mut met = met(conn, before_ms)?;
+    let passes = passes(conn, before_ms)?;
     for cause in &mut causes {
         let key = (cause.project.clone(), cause.key.clone());
         if let Some(met) = met.remove(&key) {
@@ -70,18 +72,21 @@ pub(super) fn seen(conn: &Connection, limit: usize) -> rusqlite::Result<Vec<Seen
     }
     // A cause whose last command is gone has nothing left to show.
     causes.retain(|cause| !cause.places.is_empty());
+    causes.sort_by_key(|cause| std::cmp::Reverse(cause.last_ms));
     Ok(causes)
 }
 
 /// Every kept failure by project and cause, oldest first.
-fn met(conn: &Connection) -> rusqlite::Result<HashMap<(String, String), Vec<Met>>> {
+fn met(conn: &Connection, before_ms: i64) -> rusqlite::Result<HashMap<(String, String), Vec<Met>>> {
     let mut statement = conn.prepare(
         "SELECT c.project, f.cause_key, c.worktree, c.started_ms, c.commit_id, c.filter, c.id,
-           f.status, f.case_id, f.same_cause, f.same_cases, f.rerun, f.log
+           f.status, f.case_id, f.same_cause, f.same_cases, f.rerun, f.log,
+           c.started_ms + c.whole_ns / 1000000
          FROM command_failure f JOIN command_run c ON c.id = f.command_id
+         WHERE c.started_ms < ?1
          ORDER BY c.started_ms, f.rowid",
     )?;
-    let mut rows = statement.query([])?;
+    let mut rows = statement.query([before_ms])?;
     let mut out: HashMap<_, Vec<Met>> = HashMap::new();
     while let Some(row) = rows.next()? {
         let case: String = row.get(8)?;
@@ -104,6 +109,7 @@ fn met(conn: &Connection) -> rusqlite::Result<HashMap<(String, String), Vec<Met>
                 count,
                 rerun: row.get(11)?,
                 log: row.get(12)?,
+                ended_ms: row.get(13)?,
             });
     }
     Ok(out)
@@ -111,22 +117,22 @@ fn met(conn: &Connection) -> rusqlite::Result<HashMap<(String, String), Vec<Met>
 
 /// The passes of every target and command that ever failed. A reused pass counts, because the
 /// same inputs passed; a command passes when it exits 0.
-fn passes(conn: &Connection) -> rusqlite::Result<Passes> {
+fn passes(conn: &Connection, before_ms: i64) -> rusqlite::Result<Passes> {
     let mut statement = conn.prepare(
         "WITH failing AS (SELECT DISTINCT target FROM failure_cause)
          SELECT c.project, t.target, c.worktree, c.started_ms, c.commit_id, c.filter
          FROM command_run c JOIN command_target t ON t.command_id = c.id
-         WHERE t.status = 'passed' AND t.target IN failing
+         WHERE t.status = 'passed' AND t.target IN failing AND c.started_ms < ?1
          UNION ALL
          SELECT c.project, r.target, c.worktree, c.started_ms, c.commit_id, c.filter
          FROM command_run c JOIN command_reused r ON r.command_id = c.id
-         WHERE r.target IN failing
+         WHERE r.target IN failing AND c.started_ms < ?1
          UNION ALL
          SELECT project, command, worktree, started_ms, commit_id, filter FROM command_run
-         WHERE exit = 0 AND command IN failing
+         WHERE exit = 0 AND command IN failing AND started_ms < ?1
          ORDER BY 4",
     )?;
-    let mut rows = statement.query([])?;
+    let mut rows = statement.query([before_ms])?;
     let mut out = Passes::new();
     while let Some(row) = rows.next()? {
         out.entry((row.get(0)?, row.get(1)?, row.get(2)?))
@@ -146,6 +152,7 @@ fn fill(cause: &mut Seen, met: &[Met], passes: &Passes) {
         return;
     };
     cause.status.clone_from(&last.status);
+    cause.last_ms = last.ended_ms;
     if first.started_ms <= cause.first_ms {
         cause.first_commit.clone_from(&first.commit);
     }

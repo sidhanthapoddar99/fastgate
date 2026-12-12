@@ -5,6 +5,8 @@ use std::path::Path;
 
 const NOON: i64 = 1_797_076_800_000;
 const DAY: i64 = 86_400_000;
+/// Late enough for every command a test writes near [`NOON`].
+const NOW: i64 = NOON + 3_600_000;
 
 fn open(dir: &Path) -> Store {
     Store::open_at(&dir.join("store.sqlite"), MIGRATIONS).expect("open")
@@ -170,22 +172,115 @@ fn a_cause_remembers_when_it_was_first_seen() {
     assert_eq!(runs, 2);
 }
 
+/// A command that failed its one target, `days` days after [`NOON`].
+fn on_day(id: &str, days: i64) -> Command {
+    let mut c = command(id, NOON + days * DAY);
+    c.targets.push(cost("t", Ok(1)));
+    c.failures.push(Failed {
+        cause: Cause {
+            target: "t".into(),
+            location: None,
+            lines: vec![format!("cause of {id}")],
+        },
+        case_id: "x".into(),
+        status: "failed".into(),
+        why: None,
+        same_cause: 0,
+        same_cases: Vec::new(),
+        rerun: None,
+        log: None,
+    });
+    c
+}
+
+const KEPT: [&str; 5] = [
+    "command_run",
+    "command_target",
+    "day_total",
+    "command_day",
+    "failure_cause",
+];
+
 #[test]
-fn commands_causes_and_totals_past_the_limit_are_dropped() {
+fn the_newest_days_with_commands_are_kept_and_one_before_them_goes_with_its_causes() {
     let dir = tempfile::tempdir().expect("temp");
     let mut store = open(dir.path());
-    for (id, at) in [
-        ("old", NOON),
-        ("new", NOON + (i64::from(KEEP_DAYS) + 2) * DAY),
+    let days = i64::from(KEEP_DAYS);
+    for day in 0..days {
+        keep(&mut store, &on_day(&format!("d{day}"), day));
+    }
+    let count = |table: &str| one::<i64>(dir.path(), &format!("SELECT count(*) FROM {table}"));
+    assert_eq!(KEPT.map(count), [days; 5]);
+    keep(&mut store, &on_day("next", days));
+    assert_eq!(KEPT.map(count), [days; 5]);
+    assert_eq!(
+        one::<i64>(
+            dir.path(),
+            "SELECT count(*) FROM command_run WHERE id = 'd0'"
+        ),
+        0
+    );
+    // Months without a command take nothing away but the one day the new one needs.
+    keep(&mut store, &on_day("after a pause", days + 300));
+    assert_eq!(KEPT.map(count), [days; 5]);
+}
+
+#[test]
+fn one_wrong_date_takes_away_at_most_the_oldest_day_and_is_not_shown() {
+    for wrong in [400, -400] {
+        let dir = tempfile::tempdir().expect("temp");
+        let mut store = open(dir.path());
+        let days = i64::from(KEEP_DAYS);
+        for day in 1 - days..=0 {
+            keep(&mut store, &on_day(&format!("d{day}"), day));
+        }
+        keep(&mut store, &on_day("wrong", wrong));
+        keep(&mut store, &on_day("right again", 0));
+        let reader = Reader::open(&dir.path().join("store.sqlite"), MIGRATIONS).expect("reader");
+        let read = read(&reader, NOON, (500, 500))
+            .expect("read")
+            .expect("kept");
+        assert!(read.kept >= u64::from(KEEP_DAYS), "{wrong}: {}", read.kept);
+        assert_eq!(read.ahead, u64::from(wrong > 0));
+        assert!(read.commands.iter().all(|c| c.id != "wrong"));
+        assert_eq!(read.commands[0].id, "right again");
+        assert!(
+            read.causes
+                .iter()
+                .all(|c| c.cause.lines != ["cause of wrong"])
+        );
+        assert!(read.causes.len() >= KEEP_DAYS as usize);
+        let oldest = read.days.iter().map(|day| day.age).max();
+        assert!(oldest >= Some(KEEP_DAYS - 2), "{oldest:?}");
+    }
+}
+
+#[test]
+fn a_reading_dated_ahead_blocks_no_later_one_and_its_day_is_not_shown() {
+    let booted = NOON - 5 * DAY;
+    let dir = tempfile::tempdir().expect("temp");
+    let mut store = open(dir.path());
+    for (at, counter) in [
+        (NOON, 100),
+        (NOON + 400 * DAY, 150),
+        (NOON + 60_000, 170),
+        (NOON + 120_000, 200),
     ] {
-        let mut c = command(id, at);
-        c.targets.push(cost("t", Ok(1)));
-        keep(&mut store, &c);
+        let ended = Ended {
+            disks: &[reading("a", booted, at, counter)],
+            ..Ended::default()
+        };
+        record_ended(&mut store, ended).expect("record");
     }
-    for table in ["command_run", "command_target", "day_total"] {
-        let left: i64 = one(dir.path(), &format!("SELECT count(*) FROM {table}"));
-        assert_eq!(left, 1, "{table}");
-    }
+    let reader = Reader::open(&dir.path().join("store.sqlite"), MIGRATIONS).expect("reader");
+    let read = read(&reader, NOON, (0, 0)).expect("read").expect("kept");
+    let shown: Vec<_> = read
+        .disks
+        .iter()
+        .map(|d| (d.age, d.bytes, d.partial))
+        .collect();
+    // The 50 bytes counted under the wrong date are missing, and the day says so.
+    assert_eq!(shown, [(0, 50, true)]);
 }
 
 #[test]
@@ -278,7 +373,7 @@ fn a_counter_that_goes_back_in_one_boot_never_adds_a_huge_number() {
 fn what_was_written_reads_back_whole() {
     let dir = tempfile::tempdir().expect("temp");
     let mut store = open(dir.path());
-    let now = i64::try_from(fastgate_base::time::now_ms()).expect("now");
+    let now = NOON;
     let ms = Duration::from_millis;
     let mut c = command("a", now - 5_000);
     c.commit = Some("abc".into());
@@ -335,7 +430,7 @@ fn what_was_written_reads_back_whole() {
     }];
     keep(&mut store, &c);
     let reader = Reader::open(&dir.path().join("store.sqlite"), MIGRATIONS).expect("reader");
-    let read = read(&reader, 10, 10).expect("read").expect("kept");
+    let read = read(&reader, NOW, (10, 10)).expect("read").expect("kept");
     assert_eq!(read.commands, [c]);
     assert_eq!((read.kept, read.oldest_ms), (1, Some(now - 5_000)));
     let [seen] = read.causes.as_slice() else {
@@ -363,7 +458,7 @@ fn a_store_an_older_build_made_holds_no_commands_and_says_so() {
     let older = MIGRATIONS.len() - 1;
     drop(Store::open_at(&path, &MIGRATIONS[..older]).expect("older"));
     let reader = Reader::open(&path, MIGRATIONS).expect("reader");
-    assert_eq!(read(&reader, 10, 10).expect("read"), None);
+    assert_eq!(read(&reader, NOW, (10, 10)).expect("read"), None);
 }
 
 #[test]
@@ -391,10 +486,11 @@ fn a_view_counts_a_disk_up_to_now_as_the_next_record_will() {
                     record_ended(&mut store, ended).expect("record");
                 }
                 let reader = Reader::open(&dir.path().join("store.sqlite"), MIGRATIONS);
-                let read = read(&reader.expect("reader"), 0, 0).expect("read");
-                read.expect("kept").disks.pop()
+                let read = read(&reader.expect("reader"), NOON, (0, 0)).expect("read");
+                let mut read = read.expect("kept");
+                (read.disk_last.pop(), read.disks)
             };
-            let last = newest(history);
+            let (last, days) = newest(history);
             let today = Today {
                 day: one(
                     dir.path(),
@@ -403,9 +499,10 @@ fn a_view_counts_a_disk_up_to_now_as_the_next_record_will() {
                 starts_ms: NOON - 1_000,
                 ends_ms: NOON + 1_000,
             };
-            let shown = so_far(last.as_ref(), &today, &now);
-            let kept = newest(std::slice::from_ref(&now)).expect("a row");
-            assert_eq!(shown, DiskDay { age: 0, ..kept }, "{history:?} {booted}");
+            let kept = days.iter().find(|row| row.day == today.day);
+            let shown = so_far(last.as_ref(), kept, &today, &now);
+            let (_, after) = newest(std::slice::from_ref(&now));
+            assert_eq!(Some(&shown), after.last(), "{history:?} {booted}");
         }
     }
 }
@@ -443,7 +540,7 @@ fn after(
     }
     keep(&mut open(dir), &c);
     let reader = Reader::open(&dir.join("store.sqlite"), MIGRATIONS).expect("reader");
-    let read = read(&reader, 0, 10).expect("read").expect("kept");
+    let read = read(&reader, NOW, (0, 10)).expect("read").expect("kept");
     read.causes.into_iter().next().expect("a cause")
 }
 

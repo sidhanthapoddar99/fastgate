@@ -88,7 +88,10 @@ fn messages(finished: bool, artifacts: Vec<Artifact>, broken: &[&str]) -> BuildM
     let mut messages = BuildMessages::default();
     messages.finished = Some(finished);
     messages.artifacts = artifacts;
-    messages.broken = broken.iter().map(|id| (*id).to_owned()).collect();
+    messages.broken = broken
+        .iter()
+        .map(|id| ((*id).to_owned(), Default::default()))
+        .collect();
     messages
 }
 
