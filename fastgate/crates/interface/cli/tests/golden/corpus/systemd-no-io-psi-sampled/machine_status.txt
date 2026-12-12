@@ -210,19 +210,13 @@ exit: Some(0)
           "overrides": 0
         },
         {
-          "key": "defaults.budget",
-          "value": "30s",
+          "key": "general.include",
+          "value": "[]",
           "source": "built-in default",
           "overrides": 0
         },
         {
-          "key": "defaults.fail_fast",
-          "value": "true",
-          "source": "built-in default",
-          "overrides": 0
-        },
-        {
-          "key": "defaults.tier",
+          "key": "general.tier",
           "value": "fast",
           "source": "built-in default",
           "overrides": 0
@@ -234,25 +228,19 @@ exit: Some(0)
           "overrides": 0
         },
         {
-          "key": "project.include",
-          "value": "[]",
-          "source": "built-in default",
-          "overrides": 0
-        },
-        {
           "key": "rule",
           "value": "[]",
           "source": "built-in default",
           "overrides": 0
         },
         {
-          "key": "rust.build-once",
+          "key": "rust.test.build-once",
           "value": "true",
           "source": "built-in default",
           "overrides": 0
         },
         {
-          "key": "rust.one-target",
+          "key": "rust.test.one-target",
           "value": "alone",
           "source": "built-in default",
           "overrides": 0
@@ -476,6 +464,18 @@ exit: Some(0)
         {
           "key": "target.pass.tier",
           "value": "fast",
+          "source": "built-in default",
+          "overrides": 0
+        },
+        {
+          "key": "test.budget",
+          "value": "30s",
+          "source": "built-in default",
+          "overrides": 0
+        },
+        {
+          "key": "test.fail-fast",
+          "value": "true",
           "source": "built-in default",
           "overrides": 0
         }

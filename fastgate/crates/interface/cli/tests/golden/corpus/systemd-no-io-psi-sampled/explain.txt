@@ -97,7 +97,7 @@ Every error code, its exit code and its title:
   FG2015  2  a rule needs exactly one of `owner` and `ignore`
   FG2016  2  a group needs exactly one of `reaches` and `selects`
   FG2017  2  an include is not valid
-  FG2018  2  this key belongs only in fastgate.toml
+  FG2018  2  this key is not allowed in this config file
   FG2019  2  a key is set in two project files
   FG2020  2  a target or group name is not valid
   FG2021  2  an include glob matches no file
@@ -110,6 +110,9 @@ Every error code, its exit code and its title:
   FG2030  2  no config key has this name
   FG2031  2  one config file was used in more than one layer
   FG2032  2  the built-in directory list has no effect when git-ignore is on
+  FG2033  2  this config key has moved to a new table
+  FG2034  2  a config key is set under both its old and new names in one file
+  FG2035  2  this project requires a newer version of fastgate
   FG3001  2  the project is not inside a git work tree
   FG3002  2  the ref names no commit
   FG3003  2  the ref has no merge base with HEAD
@@ -481,15 +484,15 @@ exit: Some(0)
       "exit_class": "usage",
       "exit_code": 2,
       "title": "an include is not valid",
-      "explain": "`project.include` lists paths and globs such as `fastgate.d/*.toml`. Relative globs stay in the project. An explicit absolute or home-prefixed folder can hold external parts, and a link may not leave the include's root. A literal path must name a file. Parts merge in path order.",
+      "explain": "`general.include` lists paths and globs such as `fastgate.d/*.toml`. Relative globs stay in the project. An explicit absolute or home-prefixed folder can hold external parts, and a link may not leave the include's root. A literal path must name a file. Parts merge in path order.",
       "next": "fastgate help config-files"
     },
     {
       "code": "FG2018",
       "exit_class": "usage",
       "exit_code": 2,
-      "title": "this key belongs only in fastgate.toml",
-      "explain": "`[project]` names the project and its includes, so only the project file itself may set it. Only a project or its local TOML may choose config-dir. Project sections belong in the project files.",
+      "title": "this key is not allowed in this config file",
+      "explain": "Each config key belongs to specific files: `general.min-version`, `general.id`, and `general.include` belong only in `fastgate.toml`; `config-dir` and `[share]` belong in `fastgate.toml` or `fastgate.local.toml`; `[ram]`, `[retention]`, `[reserve]`, and `[db]` belong in the global `fastgate.toml`; and targets, rules, steps, and groups belong in project files.",
       "next": "fastgate help config-files"
     },
     {
@@ -513,7 +516,7 @@ exit: Some(0)
       "exit_class": "usage",
       "exit_code": 2,
       "title": "an include glob matches no file",
-      "explain": "A glob in `project.include` matched no file, so it adds nothing. This is a warning: an empty folder of parts can be on purpose. Remove the glob if it is a leftover.",
+      "explain": "A glob in `general.include` matched no file, so it adds nothing. This is a warning: an empty folder of parts can be on purpose. Remove the glob if it is a leftover.",
       "next": "fastgate help config-files"
     },
     {
@@ -569,7 +572,7 @@ exit: Some(0)
       "exit_class": "usage",
       "exit_code": 2,
       "title": "no config key has this name",
-      "explain": "`fastgate config explain <key>` takes a dotted key such as `defaults.tier`, `rule.paths` or `target.<name>.reaches`. A name in angle brackets stands for any target or group name.",
+      "explain": "`fastgate config explain <key>` takes a dotted key such as `general.tier`, `rule.paths` or `target.<name>.reaches`. A name in angle brackets stands for any target or group name.",
       "next": "fastgate config show"
     },
     {
@@ -587,6 +590,30 @@ exit: Some(0)
       "title": "the built-in directory list has no effect when git-ignore is on",
       "explain": "Git's ignore rules determine which paths a declared input glob skips when +`git-ignore` is on. The `cache.default-excludes` setting only controls the built-in list +for targets with `git-ignore` turned off.",
       "next": "fastgate config explain cache.default-excludes"
+    },
+    {
+      "code": "FG2033",
+      "exit_class": "usage",
+      "exit_code": 2,
+      "title": "this config key has moved to a new table",
+      "explain": "The old key name still loads during the transition window, with a warning naming its replacement. Update the file to the new table and key name.",
+      "next": "fastgate config show"
+    },
+    {
+      "code": "FG2034",
+      "exit_class": "usage",
+      "exit_code": 2,
+      "title": "a config key is set under both its old and new names in one file",
+      "explain": "Setting the same setting under its old and new names, or under both [test] and [testing], in one project or local file is ambiguous. In the global file both names may stand together only when their values are equal.",
+      "next": "fastgate config show"
+    },
+    {
+      "code": "FG2035",
+      "exit_class": "usage",
+      "exit_code": 2,
+      "title": "this project requires a newer version of fastgate",
+      "explain": "The project's [general] min-version is newer than the running fastgate binary. Upgrade fastgate before running commands in this repository.",
+      "next": "fastgate --version"
     },
     {
       "code": "FG3001",
@@ -969,8 +996,8 @@ exit: Some(0)
       "exit_class": "usage",
       "exit_code": 2,
       "title": "a heavy-tier target sets no budget",
-      "explain": "A fast-tier target takes `defaults.budget` for each test case. A heavy-tier target holds slow cases on purpose, such as sweeps and real limits, so the fast budget would fail them and no other number is written down. Set `budget` on the target, such as `budget = \"5m\"`; raising a budget is a recorded decision.",
-      "next": "fastgate config explain defaults.budget"
+      "explain": "A fast-tier target takes `test.budget` for each test case. A heavy-tier target holds slow cases on purpose, such as sweeps and real limits, so the fast budget would fail them and no other number is written down. Set `budget` on the target, such as `budget = \"5m\"`; raising a budget is a recorded decision.",
+      "next": "fastgate config explain test.budget"
     },
     {
       "code": "FG6010",
