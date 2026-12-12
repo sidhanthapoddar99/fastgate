@@ -84,7 +84,14 @@ command = ["/bin/sh", "-c", 'test -z "${INVOCATION_ID+x}"']
         let dir = bin_root.path().join(folder);
         std::fs::create_dir(&dir).unwrap();
         let copy = dir.join("fastgate");
-        std::fs::copy(env!("CARGO_BIN_EXE_fastgate"), &copy).unwrap();
+        // `cp` writes the program, not this process: a child that another test starts during the
+        // write would hold the file open, and starting it would fail with "text file busy".
+        let copied = std::process::Command::new("cp")
+            .arg(env!("CARGO_BIN_EXE_fastgate"))
+            .arg(&copy)
+            .status()
+            .unwrap();
+        assert!(copied.success(), "{copied}");
         let (made, _rt) = crate::common::fixture::command(sample.dir.path(), &home);
         let mut cmd = std::process::Command::new(&copy);
         cmd.current_dir(sample.dir.path());
